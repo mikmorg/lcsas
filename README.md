@@ -515,6 +515,19 @@ rustic restore abc123def456 /srv/restored \
   --filter /srv/family2
 ```
 
+### The master catalog is lost
+
+If the master catalog is gone (a dead disk, a deleted file) and the archive already has burned discs, do **not** run `lcsas init`. An empty catalog gives every repository a new id, `scan` then reports every pack as unarchived, and the next `stage` would burn everything again beside the discs that carry the old ids.
+
+Every disc carries a disc catalog, so rebuild the master catalog from the discs. Mount or extract the discs you hold, the newest one among them, and name the catalog path from your config as `--output`:
+
+```bash
+lcsas catalog rebuild /mnt/disc1 /mnt/disc2 \
+  --output /var/lib/lcsas/catalog.db
+```
+
+The rebuilt catalog knows what the newest disc read knew. The command lists what it could not know and the commands that record it again, such as where the discs of the newest burn session are kept (`lcsas verify LABEL --disc --location NAME`). Then run `lcsas scan` and `lcsas status` as usual. Details: [`lcsas catalog rebuild`](docs/workflows/consolidate-and-catalog-ops.md#lcsas-catalog-rebuild).
+
 ### Summary
 
 | Step | Frequency | What Happens |

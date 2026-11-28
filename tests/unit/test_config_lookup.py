@@ -5,7 +5,8 @@ The config is ``--config``, then ``$LCSAS_CONFIG``, then
 The catalog is ``--catalog``, then the config's ``[paths] catalog``; with
 neither there is no catalog, and the refusal names the ways to give one.
 No command but ``init`` creates a catalog (#941): a missing one is "No
-catalog at X. Run `lcsas init` first."
+catalog at X." with a hint that names ``lcsas init`` for a new archive
+and ``lcsas catalog rebuild`` for one that has burned discs (#1004).
 
 Before #964 every command needed ``--config`` typed out, and forgetting it
 made ``repo add``, ``verify --all``, ``copy destroy``, ``consolidate`` and
@@ -202,7 +203,8 @@ def test_a_mistyped_catalog_is_refused_and_not_created(
 ) -> None:
     """A config at the default path whose ``[paths] catalog`` names a
     file that is not there: every command that opens the catalog says
-    "No catalog at X ... Run `lcsas init` first", and none creates X
+    "No catalog at X" with the hint that names `lcsas init`, and none
+    creates X
     (#941).  ``init`` is the one command that creates it."""
     db_dir = tmp_path / "db"
     db_dir.mkdir()
@@ -220,7 +222,8 @@ def test_a_mistyped_catalog_is_refused_and_not_created(
     if name not in _NO_MASTER_CATALOG:
         assert rc != 0
         assert f"No catalog at {catalog}" in caplog.text
-        # "Run `lcsas init` first"; password split words its own.
+        # "for a NEW archive, run `lcsas init`"; password split words
+        # its own.
         assert "init" in caplog.text
 
 
@@ -376,5 +379,8 @@ def test_repo_add_with_catalog_flag_and_no_init_is_refused(
     (mirror / "config").write_text("")
     assert main(["--catalog", str(db), "repo", "add", "work", str(mirror)]) == 1
     assert f"No catalog at {db}" in caplog.text
-    assert "Run `lcsas init` first" in caplog.text
+    assert "for a NEW archive, run `lcsas init`" in caplog.text
+    assert f"lcsas catalog rebuild <disc folder>... --output {db}" in (
+        caplog.text
+    )
     assert not db.exists()

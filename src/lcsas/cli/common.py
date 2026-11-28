@@ -252,11 +252,35 @@ def _old_catalog_beside(db_path: Path) -> Path | None:
     return None
 
 
+def _no_catalog_hint(db_path: Path | str) -> str:
+    """The two ways out of "No catalog at X" (#1004).
+
+    An owner whose master catalog is lost must not be sent to ``lcsas
+    init``: an empty catalog gives every repository a new id, and the
+    next ``stage`` burns everything again beside the discs that carry
+    the old ids.
+    """
+    return (
+        "for a NEW archive, run `lcsas init`.\n"
+        "If this archive already has burned discs, do NOT run init: "
+        "rebuild the catalog\n"
+        "from the discs with `lcsas catalog rebuild <disc folder>... "
+        f"--output {db_path}`."
+    )
+
+
+#: What ``lcsas init`` says before it creates a catalog (#1004).
+_EMPTY_CATALOG_NOTE = (
+    "This creates an EMPTY catalog. If this archive already has burned "
+    "discs, stop and run `lcsas catalog rebuild` instead."
+)
+
+
 def _missing_catalog_hint(db_path: Path) -> str:
     """The hint for a catalog path that does not exist."""
     old = _old_catalog_beside(db_path)
     if old is None:
-        return "Run `lcsas init` first."
+        return _no_catalog_hint(db_path)
     return (
         f"{old} is there: the master catalog's default name changed "
         "from archive.db to catalog.db (#934).  Rename that file to "
@@ -288,8 +312,9 @@ def _open_existing_catalog(db_path: Path | str) -> sqlite3.Connection:
     Read-only commands must NOT create the catalog as a side effect (that
     masks a missing/mistyped path and writes outside the lock).  This opens
     an existing catalog and verifies its schema without migrating it; an
-    uninitialized path raises :class:`CatalogError` telling the owner to
-    run ``lcsas init``.
+    uninitialized path raises :class:`CatalogError` with the two ways
+    out: ``lcsas init`` for a new archive, ``lcsas catalog rebuild`` for
+    one that has burned discs (:func:`_no_catalog_hint`).
     """
     from lcsas.db.connection import get_connection
     from lcsas.db.schema import get_schema_version
@@ -306,7 +331,7 @@ def _open_existing_catalog(db_path: Path | str) -> sqlite3.Connection:
         conn.close()
         raise CatalogError(
             f"No catalog at {db_path}.",
-            recovery_hint="Run `lcsas init` first.",
+            recovery_hint=_no_catalog_hint(db_path),
         )
     _refuse_too_old_or_close(conn)
     return conn
@@ -359,12 +384,14 @@ def _open_catalog(
     :func:`_resolve_db_path` of *args* and *config*.  Only ``create``
     makes a catalog that is not there (#941, #964): for every other mode
     a missing or uninitialised catalog is a :class:`CatalogError` ("No
-    catalog at X.  Run `lcsas init` first."), so a mistyped path is an
-    error and not a new, empty catalog.  *mode*:
+    catalog at X." with :func:`_no_catalog_hint`), so a mistyped path is
+    an error and not a new, empty catalog.  *mode*:
 
     ``create``
         ``lcsas init`` alone.  Take the catalog lock, create the catalog
-        when it is not there, and bring its schema up to date.
+        when it is not there, and bring its schema up to date.  Before
+        it creates one it says so (``_EMPTY_CATALOG_NOTE``, #1004); it
+        asks nothing, so ``init`` stays non-interactive.
     ``write`` (the default), ``write-existing``
         Take the catalog lock (waiting up to ``--lock-timeout``) and bring
         the schema up to date.  The two are the same since #964.
@@ -390,6 +417,8 @@ def _open_catalog(
     if mode in ("create", "write", "write-existing"):
         if mode != "create":
             _open_existing_catalog(db_path).close()
+        elif str(db_path) != ":memory:" and not Path(db_path).exists():
+            logger.warning(_EMPTY_CATALOG_NOTE)
         with locked_connection(db_path, timeout=_resolve_lock_timeout(args)) as conn:
             ensure_schema(conn)
             yield conn

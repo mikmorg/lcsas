@@ -74,7 +74,8 @@ def test_init_repo_add_scan_stage_with_no_config_flag(
     caplog.clear()
     assert main(["--config", str(other), "repo", "list"]) == 1
     assert f"No catalog at {other_db}" in caplog.text
-    assert "Run `lcsas init` first" in caplog.text
+    assert "for a NEW archive, run `lcsas init`" in caplog.text
+    assert f"--output {other_db}" in caplog.text
     assert not other_db.exists()
     assert main(["--config", str(other), "init"]) == 0
     assert other_db.is_file()
