@@ -11,6 +11,9 @@ as written under POSIX ``sh`` (only ``/tmp/`` is moved into the test's
 folder and the placeholders are filled in), against disc trees extracted
 from the real ISOs with xorriso (read-only files, as on a disc), with a
 stock rustic, and compares the restore with the backed-up files.
+
+#1001: the split-set route (step 5: the disc's own combine_shares.py) is
+run the same way, from a read-only extracted disc.
 """
 from __future__ import annotations
 
@@ -18,6 +21,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -90,8 +94,9 @@ def test_manual_steps_restore_a_two_disc_set(tmp_path: Path) -> None:
                .replace("VOLUME.iso", str(iso)))
         run = _run_sh(cmd, env)
         assert run.returncode == 0, run.stderr
-    # Steps 3 to 5 as written, in one POSIX shell.
-    script = "\n".join(fill(c) for s in (3, 4, 5) for c in steps[s]
+    # Steps 3, 4 and 6 as written, in one POSIX shell (step 5 is only
+    # for a password split into share cards: the test below).
+    script = "\n".join(fill(c) for s in (3, 4, 6) for c in steps[s]
                        if not c.startswith("grep "))
     run = _run_sh(script, env)
     assert run.returncode == 0, (script, run.stdout, run.stderr)
@@ -119,6 +124,95 @@ def test_manual_steps_restore_a_two_disc_set(tmp_path: Path) -> None:
     restored = tree_digest(work / "output-py")
     got = {k.rsplit("/", 1)[-1]: v for k, v in restored.items()}
     assert got == expected, sorted(restored)
+
+
+def test_manual_steps_restore_a_split_set_with_no_meta_disc(tmp_path: Path) -> None:
+    """#1001 item 6 (owner decision 2026-11-29): share cards, a data disc
+    and no META disc.  Step 5 of the manual steps, as written, rebuilds
+    the password with the disc's own combine_shares.py from two card
+    files printed by ``lcsas password split``; step 6 restores with it.
+
+    The disc is extracted from the real ISO and made read-only, and
+    ``python3`` is a Python with nothing installed (``-I -S``: no
+    site-packages, no PYTHONPATH), so the combiner can only use what
+    the disc carries."""
+    inst = ScratchInstall(tmp_path / "x", repos=("alpha",))
+    with inst.config.open("a", encoding="utf-8") as f:   # [repos.alpha]
+        f.write("split = true\nsplit_threshold = 2\nsplit_shares = 3\n")
+    inst.backup("alpha", "letters.bin", size=40_000)
+    inst.backup("alpha", "small.txt", size=3000)
+    inst.add_repos()
+    cards_dir = tmp_path / "cards"
+    assert inst.lcsas("password", "split", "--repo", "alpha",
+                      "--out", str(cards_dir)) == 0
+    cards = sorted(cards_dir.glob("*-share-*-card.txt"))
+    assert len(cards) == 3
+    assert inst.lcsas("scan") == 0
+    assert inst.lcsas("stage") == 0
+    (iso,) = sorted(inst.staging.rglob("*.iso"))
+
+    work = tmp_path / "heir"
+    tmp = work / "tmp"          # stands in for /tmp
+    bindir = work / "bin"
+    tmp.mkdir(parents=True)
+    bindir.mkdir()
+    shim = bindir / "python3"
+    shim.write_text(f'#!/bin/sh\nexec {sys.executable} -I -S "$@"\n')
+    shim.chmod(0o755)
+    password_file = work / "password.txt"
+    text = (inst.disc_trees()[inst.labels()[0]]
+            / "RESTORE_INSTRUCTIONS.txt").read_text()
+    steps = _manual_steps(text)
+    assert sorted(steps) == [1, 2, 3, 4, 5, 6]
+    (combine,) = steps[5]
+    assert combine == ("python3 /tmp/vol1/combine_shares.py ~/card1.txt "
+                       "~/card2.txt > ~/password.txt")
+
+    def fill(cmd: str) -> str:
+        return (cmd.replace("/tmp/", f"{tmp}/")
+                .replace("REPO_ID", inst.repo_id("alpha"))
+                .replace("~/card1.txt", str(cards[0]))
+                .replace("~/card2.txt", str(cards[2]))
+                .replace("~/password.txt", str(password_file))
+                .replace(" /output ", f" {work / 'output'} "))
+
+    env = {"PATH": f"{bindir}:{os.environ['PATH']}", "HOME": str(work),
+           "TMPDIR": str(tmp)}
+    (xorriso_line,) = [c for c in steps[1] if c.startswith("xorriso")]
+    run = _run_sh(fill(xorriso_line).replace("VOLUME.iso", str(iso)), env)
+    assert run.returncode == 0, run.stderr
+    disc = tmp / "vol1"
+    subprocess.run(["chmod", "-R", "a-w", str(disc)], check=True)
+    try:
+        # The disc holds the combiner, all it imports, and the format
+        # page, byte-identical to their sources.
+        root = Path(__file__).resolve().parents[2]
+        src = root / "src" / "lcsas"
+        assert (disc / "combine_shares.py").read_bytes() == (
+            src / "meta" / "combine_shares.py").read_bytes()
+        assert (disc / "SHARE_FORMAT.md").read_bytes() == (
+            root / "docs" / "SHARE_FORMAT.md").read_bytes()
+        for name in ("__init__.py", "slip39.py", "cards.py", "codec.py",
+                     "wordlist.py", "wordlist.txt"):
+            assert (disc / "keyshare" / name).read_bytes() == (
+                src / "keyshare" / name).read_bytes(), name
+
+        # Steps 3 to 6 as written, in one POSIX shell.
+        script = "\n".join(fill(c) for s in (3, 4, 5, 6) for c in steps[s]
+                           if not c.startswith("grep "))
+        run = _run_sh(script, env)
+        assert run.returncode == 0, (script, run.stdout, run.stderr)
+        # The combiner left nothing on the disc, and what it printed is
+        # the password.
+        assert not list(disc.rglob("__pycache__"))
+        assert password_file.read_bytes() == (
+            inst.key("alpha").read_bytes().rstrip(b"\n"))
+    finally:
+        subprocess.run(["chmod", "-R", "u+w", str(disc)], check=False)
+
+    restored = tree_digest(work / "output")
+    got = {k.rsplit("/", 1)[-1]: v for k, v in restored.items()}
+    assert got == tree_digest(inst.data("alpha")), sorted(restored)
 
 
 def test_standard_tools_runbook_restores_a_two_disc_set(tmp_path: Path) -> None:

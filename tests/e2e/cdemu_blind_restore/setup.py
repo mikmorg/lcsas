@@ -984,7 +984,8 @@ def _create_agent_user(labels: list[str]) -> None:
     # It stages the PRODUCTION printable -card.txt artifacts (header + usage
     # text + mnemonic) — what a holder actually receives — NOT bare mnemonic
     # files.  Only 2 of the 5 cards are staged (a 2-of-5 split), so card-file
-    # parsing and the on-disc START_HERE STEP 1/STEP 2 instructions are
+    # parsing and the on-disc PASSWORD_INFO.txt STEP 1/STEP 2 instructions
+    # (START_HERE.txt points at them since #1001) are
     # load-bearing.
     secret_files: list[Path] = []
     variant = os.environ.get("LCSAS_VARIANT", "")

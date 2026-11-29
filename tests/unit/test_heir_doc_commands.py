@@ -94,7 +94,12 @@ def test_rendered_disc_docs_use_only_real_flags(
     accepted = _accepted_flags()
     for name, text in rendered_docs.items():
         refs = _restore_sh_flag_refs(text)
-        assert refs, f"{name}: expected at least one restore.sh flag ref"
+        if name == "START_HERE.txt":
+            # #1001: a data disc's START_HERE.txt holds no command; the
+            # by-hand steps are in PASSWORD_INFO.txt only.
+            assert not refs, f"{name}: a restore.sh flag came back: {refs}"
+        else:
+            assert refs, f"{name}: expected at least one restore.sh flag ref"
         phantom = refs - accepted
         assert not phantom, (
             f"{name} tells the heir to use restore.sh flag(s) {sorted(phantom)} "
@@ -105,12 +110,22 @@ def test_rendered_disc_docs_use_only_real_flags(
 def test_rendered_split_blocks_use_mount_robust_command(
     rendered_docs: dict[str, str],
 ) -> None:
-    """STEP 2 must be typeable from a freshly-mounted disc."""
-    for name, text in rendered_docs.items():
-        assert "sh /mnt/restore.sh --restore-folder ~/restored" in text, (
-            f"{name}: split block must show the mount-robust "
-            "'sh /mnt/restore.sh --restore-folder ~/restored' command"
-        )
+    """STEP 2 must be typeable from a freshly-mounted disc.
+
+    #1001: the steps are in PASSWORD_INFO.txt only, STEP 2 is the
+    estate card's start command (no flag: the script asks for the
+    folder), and one line gives the /mnt fallback for a disc that does
+    not open by itself.
+    """
+    text = rendered_docs["PASSWORD_INFO.txt"]
+    lines = [line.strip() for line in text.splitlines()]
+    assert "sh /media/$USER/LCSAS_META/restore.sh" in lines
+    assert "sudo mount /dev/sr0 /mnt" in lines
+    flat = " ".join(text.split())
+    assert ("and then use /mnt in place of /media/$USER/LCSAS_META in every "
+            "command on this page") in flat
+    assert "--restore-folder" not in text
+    assert "sh /" not in rendered_docs["START_HERE.txt"]
 
 
 def test_combine_shares_header_uses_only_real_flags() -> None:

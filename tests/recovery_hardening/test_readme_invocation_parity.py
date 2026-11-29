@@ -58,15 +58,19 @@ def test_readme_no_obsolete_flag_ux(pattern: str) -> None:
     )
 
 
-def test_readme_documents_restore_folder_form() -> None:
-    """Sanity: the README should actually show the --restore-folder invocation."""
-    readme = _read_readme_source()
-    assert re.search(
-        r"\b(?:sh\s+)?\.?/?restore\.sh\s+--restore-folder\b", readme
-    ), (
-        "README_RESTORE does not show a restore.sh --restore-folder "
-        "invocation -- operators won't know how to call it."
+def test_readme_shows_the_one_start_command() -> None:
+    """The README shows how restore.sh is started: the estate card's
+    command, with no flag (#1001: the script asks for the folder; up to
+    rc12 the README showed ``--restore-folder ~/restored --snapshot
+    latest``, a third form of the command), and the same command from
+    /mnt for a disc mounted by hand."""
+    lines = [line.strip() for line in _read_readme_source().splitlines()]
+    assert "sh /media/$USER/LCSAS_META/restore.sh" in lines, (
+        "README_RESTORE does not show the start command -- operators "
+        "won't know how to call restore.sh."
     )
+    assert "sh /mnt/restore.sh" in lines
+    assert not [ln for ln in lines if re.search(r"restore\.sh\s+--", ln)]
 
 
 def test_recovery_scripts_restore_documents_restore_folder() -> None:

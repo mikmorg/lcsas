@@ -447,8 +447,11 @@ class TestHeirDocGating:
         HolographicInjector(root).write_start_here(config)
         txt = (root / "START_HERE.txt").read_text()
         assert "SPLIT INTO 5 SHARE CARDS" in txt
-        assert "combine_shares.py" in txt
-        assert "Password:" in txt
+        # #1001: the page says where the by-hand steps are, and gives
+        # the one command of the combiner this disc carries.
+        assert "python3 <disc>/combine_shares.py <card1> <card2>" in txt
+        assert "PASSWORD_INFO.txt on this disc has the steps." in txt
+        assert "lcsas-shares" not in txt
         # No leftover template placeholder.
         assert "SPLIT_BLOCK" not in txt
 

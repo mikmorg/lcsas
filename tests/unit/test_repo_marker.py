@@ -535,7 +535,7 @@ def test_stage_writes_a_marker_for_each_set_of_a_mixed_archive(
 
     info = (root / "PASSWORD_INFO.txt").read_text(encoding="utf-8")
     assert "photos : any 2 of 3 share cards" in info
-    assert "Every other repository (documents) has an ordinary password." in info
+    assert "Every other backup set (documents) has an ordinary password." in info
 
     volume_info = (root / "VOLUME_INFO.txt").read_text(encoding="utf-8")
     pad = " " * 17

@@ -12,23 +12,31 @@ The step-by-step instructions are on this disc, in one place:
 | Windows | `recovery/docs/RESTORE_WINDOWS.txt` (you run `restore.bat`) |
 
 `START_HERE.txt`, at the top of this disc, is the one-page version.
-This file only shows the first two commands.
+This file only shows the command that starts the restore.
 
 ## Single-Drive Mode (the usual case)
 
-You have one optical drive and a stack of discs. On Linux:
+You have one optical drive and a stack of discs. On Linux, with this
+disc in the drive:
+
+```sh
+sh /media/$USER/LCSAS_META/restore.sh
+```
+
+If the disc does not open by itself, mount it and run the script from
+there:
 
 ```sh
 sudo mount /dev/sr0 /mnt
-sh /mnt/restore.sh --restore-folder ~/restored --snapshot latest
+sh /mnt/restore.sh
 ```
 
-`restore.sh` asks for your newest data disc, the backup set and the
-password, and then for each disc it needs. It first copies itself off
-the disc, so the meta disc can come out of the drive (set
-`LCSAS_NO_RELOCATE=1` to run it where it is). To swap a disc that you
-mounted by hand, leave the restore waiting at its question and type
-the commands (`sudo umount /mnt`, `sudo eject /dev/sr0`, then
+`restore.sh` asks for your newest data disc, the backup set, the folder
+to restore into and the password, and then for each disc it needs. It
+first copies itself off the disc, so the meta disc can come out of the
+drive (set `LCSAS_NO_RELOCATE=1` to run it where it is). To swap a disc
+that you mounted by hand, leave the restore waiting at its question and
+type the commands (`sudo umount /mnt`, `sudo eject /dev/sr0`, then
 `sudo mount /dev/sr0 /mnt` for the next disc) in a second terminal
 window.
 

@@ -124,6 +124,11 @@ def _share_card_text(
     restore, which asks for the share cards (since #607); rebuilding the
     password by hand is the fallback.  The words are numbered in rows of
     four, with their count; no line is over 66 characters.
+
+    #1001: the restore asks for K cards in any order and counts them, so
+    the card names no card number ("when it asks for share card 1" was
+    printed on card 3 too), and it points at the META disc's
+    START_HERE.txt, the one that says how to start.
     """
     words = mnemonic.split()
     lines = [
@@ -144,10 +149,11 @@ def _share_card_text(
         "  password.  Fewer than that reveal NOTHING about it.",
         "",
         "  Start the restore as the estate card says (or as START_HERE.txt",
-        "  on any disc says).  When it asks for share card 1, type the",
-        "  words of this card in order, then ENTER (the first 4 letters",
-        f"  of each word are enough).  It asks for {threshold} cards: type a",
-        "  different card at each question.",
+        "  on the META disc says).  When it asks for a share card, type",
+        "  the words of this card in order, then ENTER (the first 4",
+        "  letters of each word are enough).  It asks for "
+        f"{threshold} cards in",
+        "  all, in any order: type a different card each time.",
         "",
         "  If the restore does not ask for the share cards, rebuild the",
         "  password by hand: put each card's words in a text file, then",
@@ -227,8 +233,8 @@ def _recovery_card_text(
         *_card_lines(hints, "  ", "  "),
         "",
         "HOW TO USE IT",
-        "  Start the restore as the estate card (or START_HERE.txt on",
-        "  any disc) says, choose the backup set",
+        "  Start the restore as the estate card says (or as START_HERE.txt",
+        "  on the META disc says), choose the backup set",
         f"  '{repo}',",
         "  and type this password when the restore asks for it.",
         "",
@@ -341,9 +347,9 @@ def _estate_card_text(
         "                sh /Volumes/LCSAS_META/restore.sh",
         "    Linux   : open a terminal and type",
         "                sh /media/$USER/LCSAS_META/restore.sh",
-        "  Then answer its questions (START_HERE.txt on any disc has",
-        "  the full walkthrough): the newest data disc, the backup set,",
-        "  the folder to restore into, then the password.",
+        "  Then answer its questions (START_HERE.txt on the META disc",
+        "  lists them): the newest data disc, the backup set, the folder",
+        "  to restore into, then the password.",
     ]
     by_hand = [
         "  If the restore does not ask for the cards, rebuild the",

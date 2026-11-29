@@ -649,6 +649,9 @@ class BurnOrchestrator:
             injector.write_retired_sets(retired)
             injector.write_restore_instructions()
             injector.write_standalone_restorer()
+            # #1001: the share combiner, on every disc (test media too:
+            # the disc's pages name it).
+            injector.write_share_combiner()
             if not media_type.is_test:
                 injector.write_lcsas_source()
             injector.write_start_here(

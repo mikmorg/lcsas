@@ -235,10 +235,13 @@ def test_mixed_archive_disc_text_names_each_repository(tmp_path: Path) -> None:
     assert "SPLIT PASSWORDS — SOME PASSWORDS ARE IN SHARE CARDS" in info
     for text in (start, info):
         assert "photos : any 2 of 3 share cards" in text
-        assert "Every other repository (documents) has an ordinary password." in text
+        assert "Every other backup set (documents) has an ordinary password." in text
         assert "This archive's password" not in text
         assert "any 2 of 5" not in text
-        assert "lcsas-shares" in text
+    # #1001: the by-hand commands are in PASSWORD_INFO.txt only.
+    assert "lcsas-shares" in info
+    assert "lcsas-shares" not in start
+    assert "PASSWORD_INFO.txt on this disc has the steps." in start
     assert "Password: SPLIT into 3 share cards (any 2 rebuild it)" in info
     assert "Password: an ordinary password (not split)" in info
     # Each repository's line sits in its own entry.
