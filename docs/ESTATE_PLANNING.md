@@ -178,10 +178,17 @@ theft.
 #### ROTATION — when you change the repository password
 
 Changing the repository password (for example by a `rustic key` rotation)
-**invalidates every distributed share card immediately.** The shares
+**invalidates every distributed share card immediately, for the mirror and
+for every disc staged from then on.** The shares
 reconstruct the *old* password, which no longer unlocks the repository — and
 nothing in the cards themselves says so. A share holder cannot tell a current
 card from a void one by looking at it.
+
+**The discs already burned are the other way round** (#1003): each carries
+the key files of the day it was staged, so every disc burned before the
+change opens only with the *old* password. Until a disc staged after the
+change is burned, the old cards are the only ones that open any disc. Do not
+destroy them at the change (step 3 below).
 
 `lcsas password split` defaults to checking the password against the repository's
 real key files before writing any card, and re-checks the written cards
@@ -196,8 +203,13 @@ the date of the split, until you split the new password (or clear the record
 with `lcsas password unsplit --repo R`, if the password is no longer split).
 New discs carry only the mirror's current key files, so a disc staged after
 the change would tell the heir to gather cards that do not open it. For a
-repository that is not split, `stage` only warns once that the password
-changed since it was registered: write a new password card.
+repository that is not split, `stage` only warns that the password
+changed since it was registered: write a new password card, and keep the old
+one as step 3 below says. `lcsas status` gives the same warning, and `stage`
+gives it (or refuses) with nothing to stage too, until the new key file is
+recorded: by the next stage that stages a volume, or by the new split. After
+that the tool is quiet, although the old password is still needed until
+step 3 is done.
 
 A password change also does nothing against someone who holds an **older**
 disc and the **old** password: rustic's master key does not change with the
@@ -205,6 +217,20 @@ password, so that disc's old key file, together with the index and snapshots
 of a newer disc, opens everything backed up after the change too. Changing
 the password protects nothing that an old disc and an old card already reach
 (see [DISC_CONFIDENTIALITY.md](DISC_CONFIDENTIALITY.md), section 4).
+
+The change itself, for repository R (`MIRROR` is its mirror; `OLD` and `NEW`
+are password files):
+
+```
+rustic -r MIRROR --password-file OLD key add --new-password-file NEW
+rustic -r MIRROR --password-file NEW key list
+rustic -r MIRROR --password-file NEW key remove ID
+```
+
+`key list` marks the new key with `*`; `ID` is the other one, the old key.
+Then update `password_file`: the file that `password_file` names under
+`[repos.R]` in lcsas.toml must hold the new password, because the backups and
+`lcsas` read it. Keep the old password too, on its card or share cards.
 
 Procedure after any password change:
 
@@ -217,12 +243,35 @@ Procedure after any password change:
    pass `--out` with an empty folder (#683). Cards of two splits never
    combine with each other.
 2. **Redistribute** the new cards to the same share holders and places.
-3. **Recall and destroy** the superseded cards (shred / incinerate). Note the
-   superseded `Split ID` in your estate notes so a stray old card is
-   recognisable as void.
+3. **Keep the superseded cards** (and an old password card) until a disc
+   staged after the change is burned and a restore from that disc has passed
+   with the new password, **then recall and destroy them** (shred /
+   incinerate). Every disc burned before the change opens only with the old
+   password.
+   - **Getting such a disc.** The next `lcsas stage` that stages a volume
+     makes one; burn it. (If `stage` holds a last volume back for its
+     minimum fill, `--partial` stages it now.) While there is nothing new
+     to stage, `lcsas stage` says `No packs need staging.` and makes none:
+     wait for the next backups, or run
+     `lcsas --config ... stage --for-location LOCATION` for a location that
+     has no discs yet (add it with `lcsas location add`). That burns every
+     pack again, as a second full set of discs.
+   - **Testing it.** With that disc mounted:
+     `lcsas restore from-disc DISC FOLDER --password-file NEW`
+     (`DISC` is where it is mounted, `FOLDER` a new, empty folder). A
+     password that does not open the disc stops it at once with `wrong
+     password`; `Master key decrypted successfully` shows that it does. It
+     then asks for each older disc it needs, or takes them from
+     `--volume-dir`. The test has passed when it ends with `Restore
+     complete`.
+
+   Note the superseded `Split ID` in your estate notes so that a stray old
+   card is recognisable as void afterwards.
 4. **Confirm** the new cards work end-to-end:
    `lcsas --config ... password verify --repo R --share-file CARD1 --share-file CARD2`
-   (any K). Exit 0 + an `OK:` line means the new split is good.
+   (any K). Exit 0 + an `OK:` line means the new split is good. This checks
+   the cards against the mirror, not against any disc: the disc test is
+   step 3.
 
 The annual READINESS drill (`docs/development/recovery/READINESS_CHECKLIST.txt` in the source repository,
 "PASSWORD REDUNDANCY") runs that same `lcsas password verify` so a silent

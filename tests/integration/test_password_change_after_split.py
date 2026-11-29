@@ -18,6 +18,7 @@ the heir's side through the real ``restore.sh`` of a META disc.
 """
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 from pathlib import Path
@@ -33,6 +34,13 @@ pytestmark = [
 ]
 
 _REFUSAL = "was changed after it was split"
+# #1003: said wherever a changed password is reported.
+_KEEP_OLD = (
+    "Discs burned before the change open only with the OLD password. Keep "
+    "the old password card or share cards until a disc staged after the "
+    "change is burned and a restore from that disc has passed with the new "
+    "one."
+)
 
 
 def _install(root: Path, *, split: bool) -> ScratchInstall:
@@ -232,12 +240,225 @@ def test_record_existing_clears_a_refusal_from_an_older_record(
         assert inst.lcsas("stage", "--dry-run") == 1
     assert _REFUSAL in caplog.text
 
-    assert inst.lcsas(
-        "password", "split", "--repo", "alpha", "--record-existing",
-        "--share-file", str(cards / "alpha-share-1-card.txt"),
-        "--share-file", str(cards / "alpha-share-2-card.txt"),
-    ) == 0
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        assert inst.lcsas(
+            "password", "split", "--repo", "alpha", "--record-existing",
+            "--share-file", str(cards / "alpha-share-1-card.txt"),
+            "--share-file", str(cards / "alpha-share-2-card.txt"),
+        ) == 0
+    assert _KEEP_OLD in caplog.text  # #1003
     caplog.clear()
     with caplog.at_level(logging.INFO):
         assert inst.lcsas("stage") == 0
     assert _REFUSAL not in caplog.text
+
+
+# -- #1003: the discs burned before the change still need the old password --
+
+def test_stage_warning_says_old_discs_need_the_old_password(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    inst = _install(tmp_path / "x", split=False)
+    _stage_and_burn(inst)
+    (old_disc,) = inst.labels()
+    old_pw = inst.root / "old.key"
+    old_pw.write_text(inst.key("alpha").read_text())
+    _change_password(inst, "scratch-password-alpha-changed")
+    inst.backup("alpha", "f2.bin")
+    assert inst.lcsas("scan") == 0
+
+    for argv in (("stage", "--dry-run"), ("stage",)):
+        caplog.clear()
+        with caplog.at_level(logging.INFO):
+            assert inst.lcsas(*argv) == 0, argv
+        assert _KEEP_OLD in caplog.text, argv
+    inst.mark_burned(inst.sessions()[-1])
+
+    # What the sentence says, with the owner's own restore command: the
+    # old disc opens only with the old password; the disc staged after
+    # the change opens with the new one, and then reads the old disc too.
+    trees = inst.disc_trees()
+    new_disc = inst.labels()[-1]
+
+    def from_disc(label: str, password: Path, *more: str) -> int:
+        out = inst.root / f"out-{label[-4:]}-{password.stem}"
+        return inst.lcsas("restore", "from-disc", str(trees[label]), str(out),
+                          "--password-file", str(password), *more)
+
+    assert from_disc(old_disc, inst.key("alpha")) == 77
+    assert from_disc(old_disc, old_pw) == 0
+    assert from_disc(new_disc, old_pw) == 77
+    assert from_disc(new_disc, inst.key("alpha"), "--volume-dir",
+                     str(trees[old_disc].parent)) == 0
+    restored = tree_digest(inst.root / f"out-{new_disc[-4:]}-alpha")
+    assert {k.rsplit("/", 1)[-1]: v for k, v in restored.items()
+            if k.endswith(".bin")} == tree_digest(inst.data("alpha"))
+
+
+def test_refusal_and_new_split_say_keep_the_old_cards(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    inst = _install(tmp_path / "x", split=True)
+    with caplog.at_level(logging.INFO):
+        _split(inst, inst.root / "cards1")
+    assert _KEEP_OLD not in caplog.text, "no password change yet"
+    _stage_and_burn(inst)
+    _change_password(inst, "scratch-password-alpha-changed")
+    inst.backup("alpha", "f2.bin")
+    assert inst.lcsas("scan") == 0
+
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        assert inst.lcsas("stage") == 1
+    assert _REFUSAL in caplog.text
+    assert _KEEP_OLD in caplog.text
+
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        _split(inst, inst.root / "cards2")
+    assert _KEEP_OLD in caplog.text
+
+
+def test_verify_ok_line_says_it_checked_the_mirror(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    inst = _install(tmp_path / "x", split=True)
+    cards = inst.root / "cards"
+    _split(inst, cards)
+    checked = (
+        "(1 key file(s) checked against the mirror; a disc burned before a "
+        "password change opens only with the password of its day)."
+    )
+    for argv in (
+        ("--password-file", str(inst.key("alpha"))),
+        ("--share-file", str(cards / "alpha-share-1-card.txt"),
+         "--share-file", str(cards / "alpha-share-2-card.txt")),
+    ):
+        capsys.readouterr()
+        assert inst.lcsas("password", "verify", "--repo", "alpha", *argv) == 0
+        out = capsys.readouterr().out
+        assert out.startswith("OK: "), out
+        assert checked in out, out
+
+
+def test_verify_of_the_old_password_says_it_still_opens_old_discs(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    inst = _install(tmp_path / "x", split=True)
+    cards = inst.root / "cards"
+    _split(inst, cards)
+    old_pw = inst.root / "old.key"
+    old_pw.write_text(inst.key("alpha").read_text())
+    _change_password(inst, "scratch-password-alpha-changed")
+    for argv in (
+        ("--password-file", str(old_pw)),
+        ("--share-file", str(cards / "alpha-share-1-card.txt"),
+         "--share-file", str(cards / "alpha-share-2-card.txt")),
+    ):
+        caplog.clear()
+        with caplog.at_level(logging.INFO):
+            assert inst.lcsas("password", "verify", "--repo", "alpha",
+                              *argv) == 1
+        assert "this is the old one" in caplog.text
+        assert _KEEP_OLD in caplog.text, argv
+
+
+def _status(inst: ScratchInstall, caplog: pytest.LogCaptureFixture,
+            capsys: pytest.CaptureFixture[str]) -> tuple[str, list[object]]:
+    """``status`` as text, and the ``password_changed`` of ``--json``."""
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        assert inst.lcsas("status") == 0
+    text = caplog.text
+    capsys.readouterr()
+    assert inst.lcsas("status", "--json") == 0
+    return text, json.loads(capsys.readouterr().out)["password_changed"]
+
+
+def test_status_and_a_stage_with_nothing_to_stage_warn(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Not split.  The months with nothing new to stage are the ones in
+    which nothing spoke: `status`, and `stage` each time it is run."""
+    inst = _install(tmp_path / "x", split=False)
+    _stage_and_burn(inst)
+    changed = "password of 'alpha' changed since its key file was recorded"
+    text, doc = _status(inst, caplog, capsys)
+    assert changed not in text
+    assert doc == []
+    (old_key,) = _key_files(inst)
+    _change_password(inst, "scratch-password-alpha-changed")
+    assert inst.lcsas("scan") == 0
+
+    for _ in range(2):
+        text, doc = _status(inst, caplog, capsys)
+        assert changed in text
+        assert "no volume has been staged since" in text
+        assert _KEEP_OLD in text
+        assert doc == [{"repository": "alpha", "split_on": None}]
+        # Nothing to stage: the warning all the same, the exit code as
+        # before, and nothing recorded, so it is said again next time.
+        caplog.clear()
+        with caplog.at_level(logging.INFO):
+            assert inst.lcsas("stage") == 1
+        assert "password of 'alpha' changed since" in caplog.text
+        assert _KEEP_OLD in caplog.text
+        assert "No packs need staging." in caplog.text
+        (row,) = inst.query("SELECT encryption_key_id FROM repositories")
+        assert row[0] == old_key
+
+    # A last volume held back for its minimum fill: the same.
+    inst.backup("alpha", "f2.bin")
+    assert inst.lcsas("scan") == 0
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        assert inst.lcsas("stage", "--min-fill", "90") == 0
+    assert "Nothing staged" in caplog.text
+    assert _KEEP_OLD in caplog.text
+    (row,) = inst.query("SELECT encryption_key_id FROM repositories")
+    assert row[0] == old_key
+
+    # The mirror out of reach: status says nothing of it, and still runs.
+    keys = inst.mirror("alpha") / "keys"
+    keys.rename(keys.with_name("keys.away"))
+    text, doc = _status(inst, caplog, capsys)
+    assert changed not in text
+    assert doc == []
+    keys.with_name("keys.away").rename(keys)
+
+    # A volume staged after the change and burned: status has no more to
+    # say of it.
+    assert inst.lcsas("stage", "--partial") == 0
+    inst.mark_burned(inst.sessions()[-1])
+    text, doc = _status(inst, caplog, capsys)
+    assert changed not in text
+    assert doc == []
+
+
+def test_status_and_a_stage_with_nothing_to_stage_say_split_again(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    inst = _install(tmp_path / "x", split=True)
+    _split(inst, inst.root / "cards1")
+    _stage_and_burn(inst)
+    (row,) = inst.query("SELECT split_at FROM key_escrow")
+    _change_password(inst, "scratch-password-alpha-changed")
+    assert inst.lcsas("scan") == 0
+
+    text, doc = _status(inst, caplog, capsys)
+    assert _REFUSAL in text
+    assert "lcsas password split --repo alpha" in text
+    assert _KEEP_OLD in text
+    assert doc == [{"repository": "alpha", "split_on": row[0][:10]}]
+
+    # Nothing to stage: refused all the same, with the same text.
+    before = inst.snapshot()
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        assert inst.lcsas("stage") == 1
+    assert _REFUSAL in caplog.text
+    assert _KEEP_OLD in caplog.text
+    assert inst.snapshot() == before

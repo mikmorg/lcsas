@@ -7,13 +7,20 @@ import json
 import sqlite3
 from typing import TYPE_CHECKING, Any
 
-from lcsas.cli.common import _open_catalog, _reburn_hint, _resolve_db_path
+from lcsas.cli.common import (
+    _load_config_opt,
+    _open_catalog,
+    _reburn_hint,
+    _resolve_db_path,
+)
 from lcsas.constants import SESSION_CLEANED
 from lcsas.log import get_logger, log_to_stderr
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from lcsas.burn.orchestrator import PasswordChange
+    from lcsas.config.settings import LCSASConfig
     from lcsas.db.models import Pack
 
 logger = get_logger()
@@ -183,6 +190,39 @@ def _volumes_needing_reburn(
     return sorted(result)
 
 
+def _password_changes(
+    conn: sqlite3.Connection, config: LCSASConfig | None,
+) -> list[PasswordChange]:
+    """The repositories whose recorded key file is no longer in their
+    mirror (#1003): the test ``stage`` makes (#956), read-only.
+
+    It holds from the password change until the next stage that stages a
+    volume (not split) or the next ``password split`` (split), which
+    record the new key file.  A mirror that cannot be placed or read says
+    nothing.
+    """
+    from lcsas.burn.orchestrator import password_changes
+    from lcsas.config.mirrors import config_for_repo, mirror_path
+    from lcsas.db.repos import list_repos
+    from lcsas.exceptions import ConfigError
+
+    mirrors: dict[str, Path] = {}
+    names: dict[str, str] = {}
+    for repo in list_repos(conn):
+        try:
+            path = mirror_path(config, repo)
+        except (ConfigError, OSError):
+            continue
+        if path is None:
+            continue
+        mirrors[repo.repo_id] = path
+        cfg = (config_for_repo(config, repo.name, repo.mirror_path)
+               if config is not None else None)
+        if cfg is not None:
+            names[repo.repo_id] = cfg.name
+    return password_changes(conn, mirrors, names)
+
+
 # Version of the `lcsas status --json` document.  Bump it when a field
 # changes meaning or is removed; adding a field does not need a bump.
 STATUS_JSON_FORMAT = 1
@@ -207,6 +247,7 @@ def _status_json(
     stale_count: int,
     older_than_days: int,
     stage_running: dict[str, Any] | None = None,
+    password_changed: list[PasswordChange] | None = None,
 ) -> dict[str, Any]:
     """The ``lcsas status --json`` document (#701).
 
@@ -225,6 +266,11 @@ def _status_json(
     finish, never to be burned: an ISO never finished (#665), or a
     session folder with no session.json, left by a stage killed hard
     (#862).
+
+    ``password_changed`` (#1003) lists the repositories whose recorded
+    key file is no longer in the mirror, with the date of the recorded
+    split (null when the password is not split).  An empty list does not
+    say that every disc opens with today's passwords.
     """
     from lcsas.db.locations import list_locations
 
@@ -288,6 +334,10 @@ def _status_json(
         "stale_discs": {"count": stale_count,
                         "older_than_days": older_than_days},
         "stage_running": stage_running,
+        "password_changed": [
+            {"repository": c.name, "split_on": c.split_on}
+            for c in password_changed or []
+        ],
     }
 
 
@@ -353,7 +403,10 @@ def cmd_status(args: argparse.Namespace) -> int:
 
 
 def _cmd_status(args: argparse.Namespace) -> int:
-    from lcsas.burn.orchestrator import unfinished_stage_refusal
+    from lcsas.burn.orchestrator import (
+        KEEP_OLD_PASSWORD,
+        unfinished_stage_refusal,
+    )
     from lcsas.db.lifecycle import VolumeLifecycle
     from lcsas.db.queries import (
         get_archive_status_summary,
@@ -373,7 +426,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
     from lcsas.db.volumes import list_volumes
 
     doc: dict[str, Any] = {}
-    db_path = _resolve_db_path(args)
+    config = _load_config_opt(args)
+    db_path = _resolve_db_path(args, config)
     with _open_catalog(args, mode="read", db_path=db_path) as conn:
         if args.stale_copies:
             return _print_stale_copies(conn, args.older_than_days)
@@ -512,6 +566,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
         under = get_redundancy_report(conn, min_copies=2)
         live_map = get_live_volumes_for_packs(conn, [p.pack_id for p in under])
         single_disc_packs = [p for p in under if live_map.get(p.pack_id)]
+        password_changed = _password_changes(conn, config)
         if getattr(args, "json", False):
             doc = _status_json(
                 conn,
@@ -533,6 +588,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
                 older_than_days=args.older_than_days,
                 stage_running=None if running is None else {
                     k: v for k, v in running.items() if k != "holder"},
+                password_changed=password_changed,
             )
 
     if getattr(args, "json", False):
@@ -565,6 +621,20 @@ def _cmd_status(args: argparse.Namespace) -> int:
             "A stage is running (%s)%s. Do not abort or burn it; run "
             "'lcsas status' again when it has finished.",
             running["holder"], making,
+        )
+    # #1003: only what is true while it shows.  Once the new key file is
+    # recorded this goes quiet, whether or not a new disc is burned.
+    for change in password_changed:
+        if change.split_on is not None:
+            logger.warning("WARNING: %s %s", change.split_text(),
+                           KEEP_OLD_PASSWORD)
+            continue
+        logger.warning(
+            "WARNING: the password of '%s' changed since its key file was "
+            "recorded, and no volume has been staged since: no disc staged "
+            "after the change exists yet. Write a new password card (lcsas "
+            "password card --repo %s). %s",
+            change.name, change.name, KEEP_OLD_PASSWORD,
         )
     for sid, labels in killed:
         logger.warning(

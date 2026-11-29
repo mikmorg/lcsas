@@ -166,8 +166,12 @@ re-implementation must pass all 45. The pieces:
 - **Card stamps & rotation.** Each printed card carries `Split on : <date>` and
   `Split ID : NNNNN` — the 15-bit SLIP-0039 identifier, identical across all
   cards of one split and (almost certainly) different between splits. After a
-  password change, *all* old cards are void; re-split, redistribute, destroy
-  superseded cards, and `lcsas password verify` the new set. See `docs/ESTATE_PLANNING.md`
+  password change, *all* old cards are void for the mirror and for every disc
+  staged after the change, but they still open every disc burned before it:
+  re-split, redistribute, and `lcsas password verify` the new set. Keep the
+  superseded cards until a disc staged after the change is burned and a
+  restore from that disc has passed with the new password; then destroy
+  them. See `docs/ESTATE_PLANNING.md`
   "ROTATION". Cards from before this stamping (no `Split on`/`Split ID` lines)
   remain valid combiner input — the extractor ignores non-wordlist lines.
 - **Where shares live.** Off-disc, by design — printed share cards in separate

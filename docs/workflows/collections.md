@@ -244,7 +244,8 @@ output of plain `lcsas status` is unchanged.
   "needs_reburn": [],
   "single_disc_packs": 0,
   "stale_discs": {"count": 0, "older_than_days": 365},
-  "stage_running": null
+  "stage_running": null,
+  "password_changed": []
 }
 ```
 
@@ -276,6 +277,13 @@ output of plain `lcsas status` is unchanged.
   and the `labels` of its volumes so far. Those volumes are being made:
   they are not listed as `incomplete`, and the text output says "A stage
   is running" instead of advising `session abort`.
+- `password_changed` lists each repository whose recorded key file is
+  no longer in its mirror (#1003), as `{"repository": NAME, "split_on":
+  DATE or null}`: its password changed, and the text output says to keep
+  the old password card or share cards. It is listed from the change
+  until the next `stage` that stages a volume (not split) or the next
+  `password split` (split). An empty list does not say that a disc opens
+  with today's password.
 - `format` is 1. It changes only when a field changes meaning or is
   removed. New fields can appear without a change.
 
