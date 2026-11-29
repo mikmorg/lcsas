@@ -483,7 +483,7 @@ If your home shelf discs are lost or damaged, the offsite discs work identically
 ```bash
 # Check the damaged home disc
 lcsas --config /etc/lcsas/config.toml \
-  verify ARCHIVE_MD100_2026_0001
+  verify ARCHIVE_MD100_2026_0001 --disc --location Home_Shelf
 # → If verification fails, a VERIFY_FAIL event is recorded in the
 #   volume's audit trail. Taking the disc out of service is a
 #   separate, explicit step:

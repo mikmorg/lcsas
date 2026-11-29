@@ -382,7 +382,12 @@ class TestCmdVerifyShaFallback:
         finally:
             conn.close()
         assert "stays BURNED" in out
-        assert "lcsas verify VOL_SHA --disc" in out
+        # #1005: the last line says no disc was read, and how to read one.
+        assert out.rstrip().splitlines()[-1] == (
+            "Checked the ISO image in the staging area. No disc was read. "
+            "To read a disc back: lcsas verify VOL_SHA --disc "
+            "[--location NAME]"
+        )
 
     def test_dvdisaster_missing_with_bad_sha_fails(self, tmp_path, capsys):
         """SHA fallback that catches actual corruption → verify fails
@@ -402,6 +407,10 @@ class TestCmdVerifyShaFallback:
         assert result == 1
         out = capsys.readouterr().out
         assert "FAIL" in out
+        # #1005: a FAIL is the ISO image's too, and the last line says so.
+        assert out.rstrip().splitlines()[-1].startswith(
+            "Checked the ISO image in the staging area. No disc was read."
+        )
 
     def test_dvdisaster_missing_no_recorded_sha_returns_error(
         self, tmp_path, capsys,
@@ -427,6 +436,11 @@ class TestCmdVerifyShaFallback:
         assert (
             "No recorded ISO SHA-256" in out
             or "cannot verify without dvdisaster" in out.lower()
+        )
+        # #1005: nothing could be checked, and no disc was read either.
+        assert out.rstrip().splitlines()[-1] == (
+            "No disc was read. To read a disc back: lcsas verify VOL_SHA "
+            "--disc [--location NAME]"
         )
 
 

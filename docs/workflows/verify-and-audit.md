@@ -72,8 +72,9 @@ one place that decides it
 9. If `--disc`: resolve which disc is in the drive (`--location`, or the volume's sole ACTIVE disc; a volume with no disc recorded needs `--location`, as `--mark-verified` does (#673, #906), and is refused before the drive is read), then run `_check_disc_for_volume` (`src/lcsas/cli/commands/verify.py`): an **identity gate** first (read the disc's ISO 9660 Volume ID; a mismatch / unreadable ID is `WRONG_DISC` and records *nothing* — FMA-03), then `verify_disc` (`-check_media` readability), then a **device read-back SHA-256** compared against the hash recorded at stage time (BURN-04). A PASS stamps `last_verified_at` on the disc (FMA-05).
 10. Else (ISO mode): confirm the ISO image exists, then **FMT-01 ECC chain** via `select_ecc_runner()` — prefer real `dvdisaster` (RS03 verify, can detect *and* repair); else fall back to the bundled in-house `lcsas-ecc` (decode-only); if *neither* ECC tool is present, fall back to a portable **SHA-256** compare against the catalog-recorded hash (detect-only).
 11. Append a `VERIFY_PASS` or `VERIFY_FAIL` event with detail describing the source; the valid event types come from `VALID_EVENT_TYPES` (`src/lcsas/db/volume_events.py`) and the underlying insert is `add_event`.
-12. If a disc check passed *and* the volume was `BURNED`, promote it to `VERIFIED`: the `VolumeLifecycle` event `disc_check_passed` (`src/lcsas/db/lifecycle.py`) decides; a disc check that just recorded the disc of a `STAGING`/`BURNING` volume promotes it too (#678).  An ISO check changes no status: `VERIFIED` means a disc was read back (#906), so a `BURNED` volume whose ISO passes stays `BURNED` and the command says to read its disc back.
-13. Return `0` on pass, `1` on fail.
+12. If a disc check passed *and* the volume was `BURNED`, promote it to `VERIFIED`: the `VolumeLifecycle` event `disc_check_passed` (`src/lcsas/db/lifecycle.py`) decides; a disc check that just recorded the disc of a `STAGING`/`BURNING` volume promotes it too (#678).  An ISO check changes no status: `VERIFIED` means a disc was read back (#906), so a `BURNED` volume whose ISO passes stays `BURNED` and the command says so.
+13. **An ISO-mode run says that it read no disc (#1005).** Pass or fail, its last line is `Checked the ISO image in the staging area. No disc was read. To read a disc back: lcsas verify <label> --disc [--location NAME]` (with `--iso PATH`: `Checked the ISO image at PATH. ...`). When the ISO is gone (`ISO file not found: ...`, the normal state after `stage --clean`), the next line is `No disc was read. To read a disc back: ...`: a missing ISO says nothing about the disc (`_no_disc_read`, `src/lcsas/cli/commands/verify.py`).
+14. Return `0` on pass, `1` on fail.
 
 **Expected outcome:**
 - Stdout shows `Verifying ISO: <path>` (or `Verifying disc on <device> ...`) and a `PASS`/`FAIL` line.
@@ -125,7 +126,7 @@ one place that decides it
 4. For each candidate, look up the most-recent `session_volumes.iso_path`; if missing/gone, report and point at `verify --all --disc`.
 5. Run `ecc_runner.verify_iso(iso_path)` (or the SHA-256 fallback), append a `VERIFY_PASS` / `VERIFY_FAIL` event (`"Batch ISO verify"` / `"Batch SHA-256 verify"`).
 6. A pass changes no status: a `BURNED` volume stays `BURNED` until a disc of it is read back (#906).
-7. Print a summary line: passed / failed / skipped.
+7. Print a summary line: passed / failed / skipped.  The last line then says that no disc was read (#1005): `Checked the ISO images in the staging area. No disc was read. To read the discs back: lcsas verify --all --disc` (with the `--location` given, if any); when every volume was skipped it starts at `No disc was read.`
 8. Exit `1` if any volume failed *or* if every candidate was skipped; `0` otherwise.
 
 **Steps (disc mode, `--all --disc`):** iterate the ACTIVE discs of BURNED/VERIFIED volumes (optionally `--location`-filtered); for each, prompt to insert the disc, run the same identity-gate + readability + device-hash check as single `--disc`; a PASS stamps `last_verified_at` on the disc and records `VERIFY_PASS` (location-tagged); a wrong disc records nothing.

@@ -19,6 +19,21 @@ from lcsas.log import get_logger
 logger = get_logger()
 
 
+def _no_disc_read(
+    command: str, checked: str | None = None, discs: str = "a disc",
+) -> str:
+    """The last line of every check that read no disc (#1005).
+
+    Without ``--disc``, ``lcsas verify`` checks ISO images in the staging
+    area.  "PASS" then says nothing about a burned disc, and "ISO file
+    not found" does not mean a disc failed: the line says so, and names
+    *command*, which reads *discs* back.  *checked* is what was checked
+    (None when nothing was).
+    """
+    head = f"Checked {checked}. " if checked else ""
+    return f"{head}No disc was read. To read {discs} back: {command}"
+
+
 def _verify_disc_against_recorded_hash(
     conn: sqlite3.Connection,
     volume_id: int,
@@ -270,6 +285,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
         passed = True
         recorded_disc = False
+        read_disc = f"lcsas verify {vol.label} --disc [--location NAME]"
 
         if args.disc:
             from lcsas.db.volume_copies import (
@@ -372,6 +388,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
         else:
             if not iso_path.exists():
                 logger.error(f"ISO file not found: {iso_path}")
+                logger.error(_no_disc_read(read_disc))
                 return 1
 
             # Phase 21.3 / FMT-01: try an RS03 ECC verify first (can detect
@@ -408,6 +425,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
                         "Phase 13 don't carry the hash.)",
                         args.volume_label,
                     )
+                    logger.error(_no_disc_read(read_disc))
                     return 1
                 ok = verify_iso_sha256(iso_path, expected)
                 logger.info(f"  SHA-256 verify: {'PASS' if ok else 'FAIL'}")
@@ -434,10 +452,14 @@ def cmd_verify(args: argparse.Namespace) -> int:
         elif passed and vol.status == "BURNED":
             logger.info(
                 f"Volume {vol.label} stays BURNED: checking its ISO image "
-                f"does not verify a disc.  Read its disc back with "
-                f"'lcsas verify {vol.label} --disc'."
+                f"does not verify a disc."
             )
 
+        if not args.disc:
+            # #1005: PASS or FAIL, it was the ISO image's, not a disc's.
+            where = (f"at {iso_path}" if args.iso is not None
+                     else "in the staging area")
+            logger.info(_no_disc_read(read_disc, f"the ISO image {where}"))
         return 0 if passed else 1
 
 
@@ -467,6 +489,9 @@ def _verify_all(conn: sqlite3.Connection, args: argparse.Namespace, config: Any)
     logger.info(f"Verifying {len(candidates)} volume(s)...")
     passed_count = 0
     failed_count = 0
+    read_discs = "lcsas verify --all --disc"
+    if args.location:
+        read_discs += f" --location {args.location}"
 
     # Phase 21.5.a / FMT-01: probe the ECC tool ONCE up front, not
     # per-volume.  Prefer real dvdisaster, else the in-house lcsas-ecc
@@ -543,12 +568,15 @@ def _verify_all(conn: sqlite3.Connection, args: argparse.Namespace, config: Any)
 
     logger.info(f"Verification complete: {passed_count} passed, {failed_count} failed, "
                 f"{len(candidates) - passed_count - failed_count} skipped")
-    if failed_count > 0:
-        return 1
-    if passed_count == 0:
+    if passed_count == 0 and failed_count == 0:
         logger.warning("No volumes were actually verified (all skipped).")
+        logger.info(_no_disc_read(read_discs, discs="the discs"))
         return 1
-    return 0
+    # #1005: every PASS and FAIL above is an ISO image's, not a disc's.
+    logger.info(_no_disc_read(
+        read_discs, "the ISO images in the staging area", "the discs",
+    ))
+    return 1 if failed_count > 0 else 0
 
 
 def _verify_all_disc(
