@@ -784,10 +784,11 @@ SCRATCHED / DAMAGED DISC?
 QUICK START:
   1. Insert the disc labelled LCSAS_META into your drive.
   2. Mount it (typically: sudo mount /dev/sr0 /mnt).
-  3. Run: sh /mnt/restore.sh --restore-folder ~/restored
-  4. Answer the prompts: put in your newest data disc (or type S to
-     skip), choose the backup set, then type its password (or the
-     words of its share cards).
+  3. Run: sh /mnt/restore.sh
+  4. Answer its questions: put in your newest data disc (or type S
+     to skip), choose the backup set, then the folder to restore
+     into (ENTER: ~/restored), then type its password (or the words
+     of its share cards).
   5. When asked to swap discs, do so and press Enter.
   To stop, type q at a disc prompt (or press Ctrl-C).  The tools stay
   in ~/lcsas-tools; run 'sh ~/lcsas-tools/resume.sh'

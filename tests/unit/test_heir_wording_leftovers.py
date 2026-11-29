@@ -236,3 +236,33 @@ def test_combine_shares_header_gives_password_txt_and_the_bare_command() -> None
     cmds = [ln.lstrip("#").strip() for ln in head.splitlines()]
     assert "python3 combine_shares.py ~/card1.txt ~/card2.txt > ~/password.txt" in cmds
     assert f"{LINUX_START} --password-file ~/password.txt" in cmds
+
+
+# ── restore.sh --help and the other recovery docs ───────────────────
+
+
+def test_restore_sh_help_quick_start_matches_restore_txt() -> None:
+    """The --help QUICK START gives the bare command and the questions
+    in the order RESTORE.txt lists them, the folder among them."""
+    import subprocess
+
+    res = subprocess.run(["sh", str(RESTORE_SH), "--help"],
+                         capture_output=True, text=True, timeout=30)
+    assert res.returncode == 0, res.stderr
+    quick = res.stdout[res.stdout.index("QUICK START:"):res.stdout.index("To stop,")]
+    assert "  3. Run: sh /mnt/restore.sh\n" in quick, quick
+    assert "--restore-folder" not in quick, quick
+    flat = _flat(quick)
+    order = ["newest data disc", "the backup set",
+             "the folder to restore into (ENTER: ~/restored)", "its password"]
+    at = [flat.find(p) for p in order]
+    assert -1 not in at and at == sorted(at), (at, flat)
+
+
+def test_recovery_docs_save_the_password_as_password_txt() -> None:
+    docs = REPO_ROOT / "recovery" / "docs"
+    bad = [f"{p.name}: {ln.strip()}" for p in sorted(docs.glob("*.txt"))
+           for ln in p.read_text(encoding="utf-8").splitlines() if "repo.key" in ln]
+    assert not bad, "\n".join(bad)
+    win = (docs / "RESTORE_WINDOWS.txt").read_text(encoding="utf-8")
+    assert '" > C:\\Users\\me\\password.txt"' in win
