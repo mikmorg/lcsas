@@ -23,10 +23,12 @@
 #  first 4 letters, in a file or on stdin.  The reconstructed password
 #  is written to stdout as RAW BYTES with no trailing newline:
 #
-#    python3 combine_shares.py ~/card1.txt ~/card2.txt > ~/repo.key
-#    sh /mnt/restore.sh --password-file ~/repo.key --restore-folder ~/restored
+#    python3 combine_shares.py ~/card1.txt ~/card2.txt > ~/password.txt
+#    sh /media/$USER/LCSAS_META/restore.sh --password-file ~/password.txt
 #
-#  Give each file by its full path, as above (~/repo.key).
+#  Give each file by its full path, as above (~/password.txt).  If the
+#  META disc does not open by itself, mount it (sudo mount /dev/sr0 /mnt)
+#  and use /mnt in place of /media/$USER/LCSAS_META.
 #
 #  ...or paste the printed password at restore.sh's "Password:" prompt.
 #

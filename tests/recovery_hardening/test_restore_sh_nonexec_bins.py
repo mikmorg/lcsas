@@ -76,6 +76,9 @@ def test_no_runnable_copy_says_the_disc_is_fine(tmp_path: Path) -> None:
     assert "will not run them" in res.stderr, res.stderr
     assert "The disc itself is fine" in res.stderr, res.stderr
     assert "chmod -R u+x ~/lcsas-meta/recovery/bin" in res.stderr, res.stderr
+    # #1010: the copy asks for the folder, as META START_HERE.txt says.
+    assert "\n    sh ~/lcsas-meta/restore.sh\n" in res.stderr, res.stderr
+    assert "--restore-folder <folder>" not in res.stderr, res.stderr
     assert "lacks all recovery binaries" not in res.stderr, (
         "a present-but-unexecutable binary was blamed on the disc"
     )

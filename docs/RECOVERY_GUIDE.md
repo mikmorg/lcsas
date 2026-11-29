@@ -233,23 +233,27 @@ Print this and tape it to the inside of your disc binder:
 │                                                         │
 │  1. Find the encryption password                        │
 │     (USB / paper / password manager — see               │
-│      START_HERE.txt on any disc)                        │
+│      START_HERE.txt on the META disc)                   │
 │                                                         │
 │  2. Find the newest META disc (labeled "LCSAS_META")    │
 │                                                         │
 │  3. On a Linux computer, insert META and run:           │
 │                                                         │
+│     sh /media/$USER/LCSAS_META/restore.sh               │
+│                                                         │
+│     If the disc does not open by itself, type:          │
 │     sudo mount /dev/sr0 /mnt                            │
-│     sh /mnt/restore.sh --restore-folder ~/restored               │
+│     sh /mnt/restore.sh                                  │
 │                                                         │
 │  4. When asked, swap META for the data disc with the    │
 │     newest label (latest year, then highest number).    │
 │                                                         │
-│  5. Choose the repository, type its password.  When     │
-│     asked, eject + insert the named data disc, press    │
-│     Enter.  Repeat per disc.                            │
+│  5. Choose the backup set and the folder to restore     │
+│     into (ENTER: ~/restored), then type its password.   │
+│     When asked, eject + insert the named data disc,     │
+│     press Enter.  Repeat per disc.                      │
 │                                                         │
-│  6. Files appear in ~/restored/                         │
+│  6. Files appear in the folder you chose.               │
 │                                                         │
 │  On macOS or Windows?  See RECOVERY_GUIDE.md "Which     │
 │  walkthrough should I follow?" table.                   │

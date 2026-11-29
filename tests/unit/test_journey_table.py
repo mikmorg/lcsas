@@ -142,8 +142,10 @@ def test_tier1_box_is_one_question_with_its_labels() -> None:
 
 def test_the_retired_sentence_is_retiredset_sentence() -> None:
     """#992: the journeys look for #959's sentence as the scripts print
-    it, whose wording is ``RetiredSet.sentence()``'s (the discs, the
-    estate card and ``repo retire`` print that one)."""
+    it.  Its first two sentences are ``RetiredSet.sentence()``'s (the
+    discs, the estate card and ``repo retire`` print that one); the
+    scripts' last sentence is their own (#1010): they know one label
+    only, which since #1019 may be a disc kept at another location."""
     import re
 
     from lcsas.db.repos import RetiredSet
@@ -151,4 +153,13 @@ def test_the_retired_sentence_is_retiredset_sentence() -> None:
 
     said = RetiredSet("photos", "LCSAS_BD25_2026_0010", "2026-03-02",
                       "0f1e2d3c").sentence()
-    assert re.fullmatch(_RETIRED_SENTENCE, said), said
+    shared = said[:said.index("To restore it,")]
+    assert shared == ("photos: retired after 2026-03-02.  Its backups are on the "
+                      "discs up to LCSAS_BD25_2026_0010.  "), said
+    script = (shared + "To restore it, use LCSAS_BD25_2026_0010 as the newest data "
+              "disc, or, if you do not have it, the highest-numbered data disc "
+              "you have that is listed for it on the estate card.")
+    assert re.fullmatch(_RETIRED_SENTENCE, script), script
+    # Both labels are the one label of RETIRED_SETS.txt.
+    other = script.replace("use LCSAS_BD25_2026_0010", "use LCSAS_BD25_2026_0009")
+    assert not re.fullmatch(_RETIRED_SENTENCE, other)

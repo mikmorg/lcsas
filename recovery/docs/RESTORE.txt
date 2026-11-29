@@ -47,12 +47,12 @@ DECISION FLOW
   Q: Does /mnt contain restore.sh and recovery/bin/<arch>/lcsas-restore?
      YES -> primary path:
 
-         sh /mnt/restore.sh --restore-folder ~/restored
+         sh /mnt/restore.sh
 
-       This asks a few questions (see "WHAT restore.sh ASKS"), then
-       writes restored files under ~/restored.  The script
-       auto-detects architecture and falls back through the cascade
-       if the primary binary is missing.
+       This asks a few questions (see "WHAT restore.sh ASKS"),
+       among them the folder to restore into (ENTER takes
+       ~/restored).  The script auto-detects architecture and falls
+       back through the cascade if the primary binary is missing.
 
      NO  -> fall back to the Python reader (tier 3) from a
             data disc that ships its own python_reader.py.
@@ -102,7 +102,7 @@ snapshots.
 
       cp -R /Volumes/<label> ~/lcsas-meta
       xattr -dr com.apple.quarantine ~/lcsas-meta
-      sh ~/lcsas-meta/restore.sh --restore-folder ~/restored
+      sh ~/lcsas-meta/restore.sh
 
   Linux -- "Permission denied"; restore.sh reporting that "the
   recovery programs are on this disc, but this computer will not run
@@ -113,7 +113,7 @@ snapshots.
 
       cp -R /media/$USER/<label> ~/lcsas-meta
       chmod -R u+x ~/lcsas-meta/recovery/bin
-      sh ~/lcsas-meta/restore.sh --restore-folder ~/restored
+      sh ~/lcsas-meta/restore.sh
 
 A plain optical disc rarely needs this: restore.sh already copies
 itself and the binaries off a read-only disc into its tools folder
@@ -165,8 +165,20 @@ in this order.  Each one says how to answer.
          2) photos (password split: any 2 of 3 share cards)
      Type the number, the name, or the set's id (its folder name
      under metadata/).  Q then ENTER, or the end of the input, stops
-     (exit code 65); after question 5 it means no other set, and
+     (exit code 65); after question 6 it means no other set, and
      the run ends with 0.
+
+  3. The folder to restore into.  restore.sh offers one:
+         Restore to which folder? (ENTER: /home/alice/restored; Q then ENTER: stop):
+     ENTER takes ~/restored; or type the full path of a folder,
+     starting with / or ~/.  Q then ENTER stops (exit code 65).  A
+     folder inside the tools folder, or one it cannot restore into,
+     is refused, and it asks again.  Name the folder in advance with
+     --restore-folder DIR and this question is not asked for the
+     first set; with nobody to answer, ~/restored is used.  For a
+     second backup set (see question 6) the folder offered is a NEW,
+     numbered one beside the first:
+         Folder to restore it into (ENTER: /home/alice/restored-2; Q then ENTER: no other set):
 
      Only when a disk looks too small for that set (see
      PREREQUISITES): restore.sh gives the numbers and asks
@@ -174,7 +186,7 @@ in this order.  Each one says how to answer.
      y carries on; any other answer stops, with nothing restored
      (exit code 1).
 
-  3. The password.  What you type is not shown, and restore.sh says
+  4. The password.  What you type is not shown, and restore.sh says
      so ("Nothing shows on the screen while you type the password:
      that is normal.").  An empty answer is
      asked again, and so is a password the backup set does not
@@ -187,7 +199,7 @@ in this order.  Each one says how to answer.
      When the set's password is split, restore.sh asks for the share
      cards instead (see "SHARE CARDS (SPLIT PASSWORDS)").
 
-  4. The discs, one by one, while the restore runs (see "MULTI-DISC
+  5. The discs, one by one, while the restore runs (see "MULTI-DISC
      RESTORE").  Before it starts, the restore says which backup it
      is, by its date (the backup computer's own clock):
          Restoring the backup of 2026-11-21 14:02, the newest on these discs.
@@ -196,7 +208,7 @@ in this order.  Each one says how to answer.
      expected may be on a newer data disc ("A WRONG OR MIXED-UP
      DISC").
 
-  5. After a restore that succeeds, the end says which backup it was,
+  6. After a restore that succeeds, the end says which backup it was,
      where the files are and how many:
          The backup of 2026-11-21 14:02 is restored.
          ...
@@ -208,8 +220,8 @@ in this order.  Each one says how to answer.
      (see "THE TOOLS FOLDER").  ENTER alone asks again: a stray ENTER
      (pressed for a disc that then mounted by itself) does not end it.  y starts again at
      question 2, with no META disc and nothing copied again, and once
-     the set is chosen asks for the folder to restore it into (as
-     restore.bat does).
+     the set is chosen asks for the folder to restore it into (question
+     3, as restore.bat does).
      At the folder question: ENTER takes a NEW folder beside the
      first (for example ~/restored-2), because two sets restored into
      one folder would be mixed together.  Q then ENTER restores no
@@ -218,11 +230,10 @@ in this order.  Each one says how to answer.
          The restore is finished.  You may take the disc out of the drive.
          The tools folder (/home/alice/lcsas-tools) was removed.
 
-Question 1, the free-space question, the check of the password, and
-question 5 come only on a terminal: never when the answers come from
-a pipe or a script.  To run with no questions at all, give the
-answers in advance (see
-"ENVIRONMENT VARIABLES"):
+Question 1, the folder question, the free-space question, the check
+of the password, and question 6 come only on a terminal: never when
+the answers come from a pipe or a script.  To run with no questions
+at all, give the answers in advance (see "ENVIRONMENT VARIABLES"):
 
     LCSAS_BACKUP_SET=photos LCSAS_PASSWORD_FILE=/path/to/password-file \
     LCSAS_NEWEST_DISC_PROMPT=0 LCSAS_ANOTHER_SET=0 \
@@ -341,7 +352,7 @@ A wrong password exits with code 77.
 
 RESTORE A SPECIFIC SNAPSHOT
 
-  sh /mnt/restore.sh --restore-folder ~/restored --snapshot a1b2c3d4
+  sh /mnt/restore.sh --snapshot a1b2c3d4
 
 The snapshot may be 'latest', an exact ID, or the first few
 characters of one.  When no snapshot of the backup set starts with
@@ -739,7 +750,7 @@ To give the cards without typing them, put each card (the printed
 card's text, or a file with just its words) in its own file in one
 folder, and name that folder:
 
-    LCSAS_SHARES_DIR=/path/to/cards sh /mnt/restore.sh --restore-folder ~/restored
+    LCSAS_SHARES_DIR=/path/to/cards sh /mnt/restore.sh
 
 A card file with a mistake in it is named and left out, and the other
 cards are combined if enough of them are left.  If they cannot be
@@ -757,14 +768,14 @@ password.  Rebuild it first, by hand:
   1. Gather any K share cards of that backup set (printed pages with
      "SHARE CARD" in the title -- older cards are titled "LCSAS KEY
      SHARE" -- or the share text files).  Each card names its
-     repository.
+     backup set.
 
   2. On the meta disc, run the static combiner for your machine.
      Give each path in full, and save the password in your home
      folder (the disc cannot be written to):
 
          /mnt/recovery/bin/<arch>/lcsas-shares \
-             ~/card1.txt ~/card2.txt > ~/repo.key
+             ~/card1.txt ~/card2.txt > ~/password.txt
 
      <arch> is your machine's target dir under recovery/bin/ -- run
      `ls /mnt/recovery/bin/` to see the exact name (the burned dirs use
@@ -777,13 +788,13 @@ password.  Rebuild it first, by hand:
      Python fallback at the disc root:
 
          python3 /mnt/combine_shares.py \
-             ~/card1.txt ~/card2.txt > ~/repo.key
+             ~/card1.txt ~/card2.txt > ~/password.txt
 
   4. Continue with the normal cascade above.  Type the
      rebuilt password at the  Password:  prompt, or pass the
      saved password file:
 
-         sh /mnt/restore.sh --password-file ~/repo.key --restore-folder ~/restored
+         sh /mnt/restore.sh --password-file ~/password.txt
 
 Format + re-implementation details: docs/SHARE_FORMAT.md on the
 meta disc.
@@ -830,8 +841,10 @@ data disc in reach.  Two things can go wrong, and the script says so:
     used, and the script says which disc each retired set is
     restored from:
         photos: retired after 2026-03-02.  Its backups are on the discs
-        up to LCSAS_BD25_2026_0010.  To restore it, use that disc as
-        the "newest data disc".
+        up to LCSAS_BD25_2026_0010.  To restore it,
+        use LCSAS_BD25_2026_0010 as the newest data disc, or, if you do not
+        have it, the highest-numbered data disc you have that is listed for
+        it on the estate card.
 
 DISCS WITH THE SAME LABEL
 
@@ -1033,7 +1046,7 @@ still carries the old catalog.
   1. Insert the META disc and mount it:
          sudo mount /dev/sr0 /mnt
   2. Run:
-         sh /mnt/restore.sh --restore-folder ~/restored
+         sh /mnt/restore.sh
   3. restore.sh copies itself, the binaries for this computer and the
      META disc's metadata into its tools folder (see "THE TOOLS
      FOLDER") so the META disc can later be ejected.  This can take a
@@ -1044,7 +1057,8 @@ still carries the old catalog.
          [lcsas-restore] copying the backup-set metadata (about 2 MB) ...
   4. It asks you to take the META disc out and put in the data disc
      with the newest label, as described above, and then for the
-     backup set and its password.  The copy is done, so the META disc
+     backup set, the folder to restore into (ENTER takes ~/restored)
+     and its password.  The copy is done, so the META disc
      can come out now.
   5. When the binary has loaded the index and needs a pack that lives
      on another DATA disc, it pauses and prints a prompt (see below).

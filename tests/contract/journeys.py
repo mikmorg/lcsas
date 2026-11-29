@@ -1298,12 +1298,18 @@ _DATE = r"\d{4}-\d\d-\d\d \d\d:\d\d"
 
 #: #992: the retired set of the archive "a retired set's disc".
 RETIRED = "photos"
-#: #959's sentence (``RetiredSet.sentence``), as either script prints it
-#: (with its own line breaks).
+#: #959's sentence as either script prints it (with its own line
+#: breaks).  It begins as ``RetiredSet.sentence`` does; since #1019 the
+#: one label it names may be a disc kept at another location, so the
+#: scripts also offer the highest-numbered disc the heir has that the
+#: estate card lists for the set (#1010).  Both labels are the same one.
 _RETIRED_WORDS = ('photos: retired after DATE.  Its backups are on the discs up to '
-                  'LABEL.  To restore it, use that disc as the "newest data disc".')
+                  'LABEL.  To restore it, use LABEL as the newest data disc, or, if '
+                  'you do not have it, the highest-numbered data disc you have that '
+                  'is listed for it on the estate card.')
 _RETIRED_SENTENCE = r"\s+".join(
-    {"DATE.": r"\d{4}-\d\d-\d\d\.", "LABEL.": r"LCSAS_\w+\."}.get(w, re.escape(w))
+    {"DATE.": r"\d{4}-\d\d-\d\d\.", "LABEL.": r"(?P<retired_label>LCSAS_\w+)\.",
+     "LABEL": r"(?P=retired_label)"}.get(w, re.escape(w))
     for w in _RETIRED_WORDS.split())
 
 #: #1002: the older-disc question, the same four lines in both scripts.

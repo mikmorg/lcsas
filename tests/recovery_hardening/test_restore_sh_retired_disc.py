@@ -108,8 +108,9 @@ def _restored(archive: Archive, tmp: Path, name: str = RETIRED) -> bool:
 def _sentence(label: str) -> re.Pattern[str]:
     return re.compile(
         rf"{RETIRED}: retired after \d{{4}}-\d\d-\d\d\. Its backups are on the "
-        rf"discs up to {label}\. To restore it, use that disc as the "
-        r'"newest data disc"\.')
+        rf"discs up to {label}\. To restore it, use {label} as the newest data "
+        r"disc, or, if you do not have it, the highest-numbered data disc you "
+        r"have that is listed for it on the estate card\.")
 
 
 def test_the_retired_sets_disc_alone_is_used_and_named(

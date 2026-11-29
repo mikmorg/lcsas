@@ -504,7 +504,7 @@ rebuild the password yourself and type it at the "Password:" prompt:
                    C:\Users\me\card1.txt C:\Users\me\card2.txt
 
            It prints the password and nothing else.  Append
-           " > C:\Users\me\repo.key" to the command to save it to
+           " > C:\Users\me\password.txt" to the command to save it to
            a file instead, and use that file as LCSAS_PASSWORD_FILE (see
            "THE PASSWORD" above).
 
