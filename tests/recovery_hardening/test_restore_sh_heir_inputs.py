@@ -119,6 +119,8 @@ def test_list_snapshots_lists_with_dates_and_restores_nothing(
     res = _run(archive, tmp_path, "--list-snapshots")
     assert res.returncode == 0, res.stderr[-3000:]
     assert "The snapshots of documents" in res.stderr
+    # #1002 item 6: nothing was restored, so no closing line.
+    assert "The restore is finished." not in res.stderr
     rows = [ln for ln in res.stdout.splitlines()[1:] if ln.strip()]
     assert len(rows) == 2, res.stdout
     for row in rows:

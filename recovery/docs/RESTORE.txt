@@ -174,7 +174,9 @@ in this order.  Each one says how to answer.
      y carries on; any other answer stops, with nothing restored
      (exit code 1).
 
-  3. The password.  What you type is not shown.  An empty answer is
+  3. The password.  What you type is not shown, and restore.sh says
+     so ("Nothing shows on the screen while you type the password:
+     that is normal.").  An empty answer is
      asked again, and so is a password the backup set does not
      accept: it is checked before the restore starts.  Q then ENTER
      stops (exit code 77).  A password that is just the letter q
@@ -212,6 +214,9 @@ in this order.  Each one says how to answer.
      first (for example ~/restored-2), because two sets restored into
      one folder would be mixed together.  Q then ENTER restores no
      other set.
+     A run that ends after a complete restore says so last of all:
+         The restore is finished.  You may take the disc out of the drive.
+         The tools folder (/home/alice/lcsas-tools) was removed.
 
 Question 1, the free-space question, the check of the password, and
 question 5 come only on a terminal: never when the answers come from
@@ -379,8 +384,10 @@ Not a problem (the restore still counts as complete, exit code 0):
 Every other reason is an error.  The restore ends with "finished with
 errors" (exit code 4 from lcsas-restore and from tier 3).
 Everything not listed was restored.  restore.sh and restore.bat then
-say "The restore finished, but N item(s) could not be restored", give
-the path of RESTORE_FAILURES.txt, and exit with code 4.  The restore
+say "The restore finished, but N entries could not be restored", give
+the path of RESTORE_FAILURES.txt, and exit with code 4.  An entry is
+one row of that file, and it can be a whole folder: the files inside
+it are missing too, so N is not a count of files.  The restore
 is over: resume.sh would only skip the same items again, so it is not
 offered, and the tools folder is removed.  Not when a row says "pack
 not found" (below): then the tools folder and resume.sh stay, and the
@@ -703,9 +710,13 @@ split:
 
     The password for photos is split into 3 share cards;
     you need any 2 of them (Split ID 01234).
-    Share card 1 of 2: type all the words on one line, then ENTER
-    (or Q to quit).
+    Share cards typed so far: 0 of the 2 needed.
+    Type the words of any share card you have not typed yet, on one line,
+    then ENTER (or Q to quit).
 
+The question names no card by a number: type the cards you have, in
+any order (a card's heading, such as Share : 1 of 3, gives that
+card's own number).  The first line counts the cards typed so far.
 Type the words of exactly K different cards, one card per line; the
 words show as you type, and a word may be cut to its first 4 letters.
 The numbers a card prints beside its words may be typed or left out.
@@ -788,9 +799,21 @@ data disc in reach.  Two things can go wrong, and the script says so:
         This disc carries 1 backup of 'documents'; the copy from the META disc knows 2.
         It may be an older disc, or a newer one from which a backup was removed.
 
-    Put in a newer data disc if you have one, then press ENTER: it is
-    looked at again.  ENTER with that disc still in uses it (and so
-    its older backup).  S then ENTER uses the copy in hand instead:
+    It then asks, and each key means one thing:
+
+        If you have a newer data disc, put it in now.
+        ENTER: I put in another disc: look again.
+        O then ENTER: I have no newer disc: restore the OLDER backup on this one.
+        S then ENTER: use the copy from the META disc.  Q then ENTER: quit.
+
+    ENTER looks again.  With the same disc still in, the script says
+    so and asks again: ENTER never uses the disc.  O uses it, and so
+    its older backup; the restore then says so before it starts ("You
+    chose an older disc.") and in the frame at its end ("This was an
+    OLDER backup (disc ...)."): if you find a data disc with a later
+    label, run the restore again with it.  S then ENTER uses the
+    copy in hand instead (the S line names it: the META disc's, or the
+    one read from a disc it names):
     the newest backup, whose data may be on discs you are then asked
     for (type s at a disc you do not have; see A DISC IS MISSING OR
     WILL NOT READ).  The script cannot tell an older disc from a newer

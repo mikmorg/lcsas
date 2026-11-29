@@ -636,7 +636,9 @@ def test_restore_bat_resume_cfg_never_holds_the_password():
             assert word not in ln, f"resume.cfg/launcher writer touches {word}: {ln}"
     cfg = [ln[ln.index("echo ") + 5:] for ln in body if '"%CFG%" echo ' in ln]
     keys = [c.split("=", 1)[0] for c in cfg if not c.startswith("#")]
-    assert keys == ["backup_set", "restore_folder", "meta", "letters", "snapshot"], cfg
+    # older (#1002): the label of the older disc chosen with O, or nothing.
+    assert keys == ["backup_set", "restore_folder", "meta", "letters", "snapshot",
+                    "older"], cfg
     code = _code(content)
     assert code.index("if defined LCSAS_RELOCATED call :save_resume") < code.index(
         'set /p "PW_TYPED=Password: "')
@@ -1220,7 +1222,14 @@ def test_restore_bat_refuses_a_disc_of_another_archive_and_asks_about_an_older_o
     # The older-disc question before the merge, and S keeps the copy.
     i = code.index(":merge_fresh")
     assert code[i + 1] == "call :older_check"
-    assert 'set /p "OC_ANS=ENTER (this disc), S (the copy) or Q: "' in code
+    # #1002: ENTER looks again, O uses the disc (and the restore says so),
+    # S keeps the copy; the same words as restore.sh.
+    assert 'set /p "OC_ANS=ENTER, O, S or Q: "' in code
+    assert "echo  ENTER: I put in another disc: look again." in code
+    assert ("echo  O then ENTER: I have no newer disc: restore the OLDER backup "
+            "on this one.") in code
+    assert 'for %%T in (%OC_LIST%) do set "OLDER_%%T=!OC_LABEL!"' in code
+    assert "ENTER: use this disc" not in text
     assert 'if "!KEPT_%~1!"=="1" goto :eof' in code
     assert "if defined OC_QUIT goto :newest_quit" in code
 

@@ -793,9 +793,9 @@ def test_split_password_from_two_of_three_cards(fresh: _Wine, tmp_path: Path) ->
                {"LCSAS_RELOCATED": "D:\\"})
     try:
         run.answer("Restore to which folder?", "C:\\photos")
-        intro = run.answer("Words of card 1: ", typo)
-        bad = run.answer("Words of card 1: ", photos.shares[0])
-        run.answer("Words of card 2: ", photos.shares[2])
+        intro = run.answer("Words of the card: ", typo)
+        bad = run.answer("Words of the card: ", photos.shares[0])
+        run.answer("Words of the card: ", photos.shares[2])
         run.expect("Restore complete")
     finally:
         rc = run.finish()
@@ -807,9 +807,13 @@ def test_split_password_from_two_of_three_cards(fresh: _Wine, tmp_path: Path) ->
     assert "type P then ENTER" in intro, intro
     assert "'zqzq' is not a share word" in bad, bad
     assert "Share card 1 was not typed right" in bad, bad
-    assert "Words of card 3" not in out, out
-    assert ("Share card 2 of 2: type all the words on one line, then ENTER\r\n"
-            "(or Q to quit).") in out, out
+    assert "typed so far: 2 of" not in out, out
+    # #1002: no card is asked for by a number, only how many are typed.
+    assert out.count("Share cards typed so far: 0 of the 2 needed.") == 2, out
+    assert ("Share cards typed so far: 1 of the 2 needed.\r\n"
+            "Type the words of any share card you have not typed yet, on one line,\r\n"
+            "then ENTER (or Q to quit).") in out, out
+    assert "Share card 2 of 2" not in out and "Words of card" not in out, out
     assert "the share cards rebuilt the password" in out, out
     assert "Password: " not in out, out
     _assert_restored(wine.drive_c / "photos", photos, out)
@@ -863,7 +867,7 @@ def test_shares_dir_rebuilds_the_password_without_questions(
     assert rc == 0, f"rc={rc}\n{out}"
     assert ("rebuilt the password from the share cards in LCSAS_SHARES_DIR"
             in out), out
-    assert "Words of card" not in out and "Password: " not in out, out
+    assert "Words of the card" not in out and "Password: " not in out, out
     _assert_restored(wine.drive_c / "photos", photos, out)
     assert not list(wine.temp.glob("lcsas-shares-*")), "card copies left"
     assert len(list(cards.iterdir())) == 3, "the reader's cards were touched"
@@ -1627,7 +1631,7 @@ def test_cards_from_two_splits_then_q_at_a_card(fresh: _Wine, tmp_path: Path) ->
     card 1") and card 2 is asked again; R starts again with card 1.  Two
     cards of one 3-of-3 split, where the set says 2, are each good alone
     and together "do not fit together"; ENTER types the cards again, and
-    Q at "Words of card 2" (a card file already written) ends the run
+    Q at the second card's question (a card file already written) ends the run
     with 77, with no lcsas-shares-* folder and no password file left in
     %TEMP%."""
     from lcsas.keyshare import encode_master_secret, split_secret
@@ -1648,15 +1652,15 @@ def test_cards_from_two_splits_then_q_at_a_card(fresh: _Wine, tmp_path: Path) ->
                {"LCSAS_RELOCATED": "D:\\"})
     try:
         run.answer("Restore to which folder?", "C:\\photos-mix")
-        run.answer("Words of card 1: ", photos.shares[0])
-        run.answer("Words of card 2: ", other[1])
-        named = run.answer("Words of card 2: ", "R")
-        run.answer("Words of card 1: ", three[0])
-        run.answer("Words of card 2: ", three[1])
+        run.answer("Words of the card: ", photos.shares[0])
+        run.answer("Words of the card: ", other[1])
+        named = run.answer("Words of the card: ", "R")
+        run.answer("Words of the card: ", three[0])
+        run.answer("Words of the card: ", three[1])
         misfit = run.answer(
             "Press ENTER to type the cards again, or Q then ENTER to quit: ", "")
-        run.answer("Words of card 1: ", photos.shares[0])
-        run.answer("Words of card 2: ", "q")
+        run.answer("Words of the card: ", photos.shares[0])
+        run.answer("Words of the card: ", "q")
         run.expect("Press any key")
     finally:
         rc = run.finish()
@@ -1715,7 +1719,7 @@ def test_shares_dir_leaves_out_a_bad_card_and_falls_back_to_the_keyboard(
     assert "'zqzq' is not a share word" in out, out
     assert "combining the other 2 card files" in out, out
     assert "rebuilt the password from the share cards in LCSAS_SHARES_DIR" in out, out
-    assert "Words of card" not in out and "Password: " not in out, out
+    assert "Words of the card" not in out and "Password: " not in out, out
     _assert_restored(wine.drive_c / "photos-leave", photos, out)
     assert not list(wine.temp.glob("lcsas-shares-*")), "card copies left"
 
@@ -1726,7 +1730,7 @@ def test_shares_dir_leaves_out_a_bad_card_and_falls_back_to_the_keyboard(
                {"LCSAS_RELOCATED": "D:\\", "LCSAS_SHARES_DIR": "C:\\cards one"})
     try:
         run.answer("Restore to which folder?", "C:\\photos-one")
-        asked = run.answer("Words of card 1: ", "q")
+        asked = run.answer("Words of the card: ", "q")
         run.expect("Press any key")
     finally:
         rc = run.finish()
