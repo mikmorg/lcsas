@@ -1835,8 +1835,12 @@ say_retired() {
     else
         printf '  %s: retired after %s.  Its backups are on the discs\n' \
                "$_sy_name" "$_sy_date" >&2
-        printf '  up to %s.  To restore it, use that disc as\n' "$_sy_lab" >&2
-        printf '  the "newest data disc".\n' >&2
+        # The one label of RETIRED_SETS.txt may be a disc kept at another
+        # location (#1019): the estate card lists each location's (#1010).
+        printf '  up to %s.  To restore it,\n' "$_sy_lab" >&2
+        printf '  use %s as the newest data disc, or, if you do not\n' "$_sy_lab" >&2
+        printf '  have it, the highest-numbered data disc you have that is listed for\n' >&2
+        printf '  it on the estate card.\n' >&2
     fi
 }
 
@@ -3052,7 +3056,7 @@ then
             printf 'your home folder and run the copy:\n\n'
             printf '    cp -R <this disc> ~/lcsas-meta\n'
             printf '    chmod -R u+x ~/lcsas-meta/recovery/bin\n'
-            printf '    sh ~/lcsas-meta/restore.sh --restore-folder <folder>\n\n'
+            printf '    sh ~/lcsas-meta/restore.sh\n\n'
             printf 'Exit code %d = no_recovery_binary_available.\n' \
                    "$EXIT_NO_RECOVERY_BIN"
         } >&2

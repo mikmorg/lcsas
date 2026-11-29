@@ -1315,7 +1315,7 @@ HOW TO RESTORE (manual)
        sqlite3 /tmp/vol1/catalog.db "SELECT label FROM volumes"
 
 3. Copy the pack files of every disc into one cache folder,
-   /tmp/cache/REPO_ID: REPO_ID is the repository's ID (step 4 says
+   /tmp/cache/REPO_ID: REPO_ID is the backup set's id (step 4 says
    which), and the Python reader takes it from the folder's name.  On
    a disc the packs are in data/<first 2 characters>/<name>; keep that
    layout:
@@ -1325,8 +1325,8 @@ HOW TO RESTORE (manual)
        done
 
 4. Copy metadata (index, snapshots, keys, config) from any disc.
-   Each folder in metadata/ is one repository, named by its ID.  The
-   LCSAS_BACKUP_SET.txt file in the folder gives the repository's name:
+   Each folder in metadata/ is one backup set, named by its id.  The
+   LCSAS_BACKUP_SET.txt file in the folder gives the backup set's name:
        grep -H '^name=' /tmp/vol1/metadata/*/LCSAS_BACKUP_SET.txt
        cp -r /tmp/vol1/metadata/REPO_ID/* /tmp/cache/REPO_ID/
 
@@ -1345,14 +1345,14 @@ DISC CONTENTS
 --------------
 
   data/                     Pack files (encrypted, each named by its SHA-256)
-  metadata/                 Repository index, snapshot, and key files:
-                            one folder per repository, and an
+  metadata/                 Each backup set's index, snapshot, and key
+                            files: one folder per backup set, and an
                             LCSAS_BACKUP_SET.txt in each gives its name
   catalog.db                Disc catalog (SQLite), as of this disc's burn
   VOLUME_INFO.txt           This disc's label and contents, in plain text
   volume_info.json          Machine-readable volume identity and manifest
   START_HERE.txt            Plain-language description of this archive
-  PASSWORD_INFO.txt         Which password each repository needs
+  PASSWORD_INFO.txt         Which password each backup set needs
   CONFIG_SUMMARY.txt        Archive configuration summary
   DISC_CARE.txt             Storage and handling guidance for optical media
   python_reader.py          Python restore script (no binaries needed)

@@ -2677,7 +2677,8 @@ goto :eof
 
 :say_retired
 REM %~1 = a backup set's folder, %~2 = its id.  When the set is retired
-REM (#992), #959's sentence: the disc to start it from.  Once a run for
+REM (#992), #959's sentence: the disc to start it from, or the highest
+REM one the estate card lists for it (#1019, #1010).  Once a run for
 REM each set.  The name is its marker's name_cmd, as the menu shows it,
 REM printed with delayed expansion (never run); else its id.
 if defined RTS_SAID_%~2 goto :eof
@@ -2692,8 +2693,10 @@ echo A retired backup set:
 if not defined RT_LABEL echo   !RT_NAME!: retired.  None of its backups is on a disc.
 if not defined RT_LABEL goto :eof
 echo   !RT_NAME!: retired after !RT_DATE!.  Its backups are on the discs
-echo   up to !RT_LABEL!.  To restore it, use that disc as
-echo   the "newest data disc".
+echo   up to !RT_LABEL!.  To restore it,
+echo   use !RT_LABEL! as the newest data disc, or, if you do not
+echo   have it, the highest-numbered data disc you have that is listed for
+echo   it on the estate card.
 goto :eof
 
 :say_foreign
