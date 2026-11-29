@@ -1,0 +1,711 @@
+# Occasional tasks
+
+This page is for an owner whose archive is already running. It has one
+section for each task, with the commands written out. To set an archive up
+for the first time, follow [getting-started.md](getting-started.md) first.
+
+- [What state is my archive in?](#what-state-is-my-archive-in)
+- [The monthly and yearly checks](#the-monthly-and-yearly-checks)
+- [Add a repository](#add-a-repository)
+- [Add a location](#add-a-location)
+- [A disc is damaged, destroyed or lost](#a-disc-is-damaged-destroyed-or-lost)
+- [Change a password](#change-a-password)
+- [Retire a repository](#retire-a-repository)
+- [The master catalog is lost](#the-master-catalog-is-lost)
+- [Consolidate old volumes](#consolidate-old-volumes)
+- [Make a new META disc](#make-a-new-meta-disc)
+
+## How to read this page
+
+The commands use the names of the getting-started page: the repository
+`family`, the locations `Home_Shelf` and `Offsite_Safe`, the media type
+`BD25`, the folder `~/lcsas/`, and the config at
+`~/.config/lcsas/lcsas.toml`, which LCSAS finds by itself.
+
+The labels in the examples (`ARCHIVE_BD25_2026_0001` and so on) are the
+ones you would get by doing the tasks on this page in order, starting from
+the archive of the getting-started page. Yours will differ: take them from
+`lcsas status`.
+
+**A disc in the drive.** Where a command takes the path of a disc, the
+disc must be mounted. On most desktop systems a disc you put in the drive
+is mounted by itself at `/media/$USER/` followed by its label, and this
+page writes that path. If yours is not, mount it with
+`sudo mount -o ro /dev/sr0 /mnt/disc` and use `/mnt/disc` instead.
+`lcsas verify --disc` takes no path: it reads the disc straight from the
+drive.
+
+Two kinds of output lines can be ignored: lines from rustic that start
+with `[INFO]`, and lines from LCSAS that start with `[restic-fallback]`,
+which are progress messages of its own reader and not errors.
+
+**The cycle.** Several tasks end with "run the cycle". That is step 11 of
+the getting-started page:
+
+```bash
+rustic backup --repo ~/lcsas/mirror/family --password-file ~/lcsas/passwords/family.txt ~/Documents
+lcsas scan
+lcsas stage
+lcsas burn --session latest
+lcsas burn --session latest --location Offsite_Safe
+lcsas stage --clean --session latest
+lcsas status
+```
+
+`lcsas stage` says `No packs need staging.` when the backup added nothing
+new; then there is nothing to burn.
+
+## What state is my archive in?
+
+```bash
+lcsas status
+```
+
+The first line counts the packs (a pack is one backup file in a mirror):
+
+| Word | Meaning |
+|---|---|
+| `archived` | On a burned disc. |
+| `staged` | In an ISO image that is not burned yet. Not on any disc. |
+| `unarchived` | In the mirror only. The next `lcsas stage` takes them. |
+| `pruned` | Deleted from the mirror by rustic. They may still be on discs. |
+
+Then a `Volumes:` line with the count, and one line for each volume, with
+its status and the locations that hold a disc of it:
+
+| Status | Meaning |
+|---|---|
+| `STAGING` | The ISO image is made; no disc is burned yet. |
+| `BURNED` | Burned, but no disc of it was read back and compared. |
+| `VERIFIED` | At least one disc was read back in full and matched. |
+| `CONSOLIDATING` | Its packs are being moved to a new volume. |
+| `DEPRECATED` | Another volume holds everything on it. Its discs are no longer needed. |
+| `LOST` | No disc of it is left in service. |
+
+Below that come warnings, each with the command to run next. An archive in
+good order shows no warning.
+
+More detail, when you want it:
+
+```bash
+lcsas location list
+lcsas location status Offsite_Safe
+lcsas status --redundancy
+lcsas status --stale-copies
+lcsas session list
+lcsas repo list
+lcsas config check
+```
+
+- `location list` shows, for each location, how many volumes it holds and
+  whether it is `all current` or some packs `behind`.
+- `location status` shows what one location is missing.
+- `status --redundancy` lists the packs that are on fewer than two discs.
+- `status --stale-copies` lists the discs that were not read back within
+  the last year.
+- `session list` lists the burn sessions. `STAGED` and `PARTIAL` ones still
+  have discs to burn; `CLEANED` ones have had their ISO images deleted.
+- `repo list` lists the repositories and their mirrors.
+- `config check` checks the config against the catalog.
+
+## The monthly and yearly checks
+
+A disc that is never read may have gone bad without anyone knowing. These
+checks are the owner's schedule.
+
+### Every month: read some discs back
+
+List every disc in service, the ones never read first:
+
+```bash
+lcsas status --stale-copies --older-than-days 0
+```
+
+Read back the discs at the top of the list, about a twelfth of them, so
+that every disc is read once a year. Put a disc in the drive and run, with
+its label and its location:
+
+```bash
+lcsas verify ARCHIVE_BD25_2026_0001 --disc --location Home_Shelf
+```
+
+It reads the whole disc, compares it with the checksum recorded when the
+volume was staged, prints `PASS` or `FAIL` for each check, and records the
+date. To read every disc of one location in one sitting, run this instead:
+
+```bash
+lcsas verify --all --disc --location Home_Shelf
+```
+
+For each disc it asks `Insert disc LABEL and press Enter (s = skip, q = quit)`,
+and at the end it lists each disc with its result. Without `--location`
+it asks for every disc of every location.
+
+`--disc` is what makes these commands read a disc. Without it, `lcsas
+verify` checks only an ISO image in the staging area and reads no disc.
+
+If a disc fails, replace it now: see
+[A disc is damaged, destroyed or lost](#a-disc-is-damaged-destroyed-or-lost).
+
+### Every month: a test restore
+
+First list the discs the newest backup needs. No disc is read for this:
+
+```bash
+lcsas restore plan latest --repo family
+```
+
+Then restore it into an empty folder. The command names each disc it needs
+and asks where it is mounted: put the disc in and type its path, such as
+`/media/$USER/ARCHIVE_BD25_2026_0001`.
+
+```bash
+lcsas restore exec latest ~/lcsas/restore-test --repo family --password-file ~/lcsas/passwords/family.txt
+```
+
+It ends with `Restore complete!`. The files are under the restore folder
+with their full original path. Compare them with the originals, then
+delete the test:
+
+```bash
+diff -r ~/Documents ~/lcsas/restore-test$HOME/Documents
+rm -rf ~/lcsas/restore-test
+```
+
+`diff` prints nothing when the two are the same. Files you changed since
+the last backup will show as different.
+
+This test reads the backup files from the discs, but it takes the list of
+backups and the password check from the mirror on your computer. The test
+that reads everything from the discs, as an heir would, is in step 6 of
+[Change a password](#change-a-password). It can be run at any time, with
+the password file you have, to see that the newest disc opens.
+
+### Every year: check the cards and the META disc
+
+Check that the password still opens each repository:
+
+```bash
+lcsas password verify --repo family --password-file ~/lcsas/passwords/family.txt
+```
+
+That checks the password file. To check a password card itself, type the
+password from the card, on one line, into `~/lcsas/passwords/typed.txt`,
+check that file the same way, and delete it:
+
+```bash
+lcsas password verify --repo family --password-file ~/lcsas/passwords/typed.txt
+rm ~/lcsas/passwords/typed.txt
+```
+
+For share cards, type the words of any two cards into two files (or use
+the card files you printed from) and check them:
+
+```bash
+lcsas password verify --repo family --share-file ~/lcsas/cards/family-shares/family-share-1-card.txt --share-file ~/lcsas/cards/family-shares/family-share-2-card.txt
+```
+
+Each prints a line that starts with `OK:` when the password still opens the
+repository. Both check the mirror on your computer. A disc burned before a
+password change opens only with the password of its day.
+
+Read each META disc once a year as well. Put it in the drive and run:
+
+```bash
+lcsas meta verify /media/$USER/LCSAS_META
+```
+
+The full schedule, with the yearly drill, is the owner schedule in
+[verify-and-audit.md](../workflows/verify-and-audit.md#owner-schedule).
+
+## Add a repository
+
+A second repository has its own password, so someone can be given one
+without the other. This adds `photos`, which backs up `~/Pictures`.
+
+Make its password and its mirror:
+
+```bash
+grep -E '^[a-z]{3,8}$' /usr/share/dict/words | shuf --random-source=/dev/urandom -n 7 | paste -sd ' ' > ~/lcsas/passwords/photos.txt
+chmod 600 ~/lcsas/passwords/photos.txt
+wc -w < ~/lcsas/passwords/photos.txt
+rustic init --repo ~/lcsas/mirror/photos --password-file ~/lcsas/passwords/photos.txt
+```
+
+`wc` must print 7: the password is seven random words, as in step 3 of the
+getting-started page. If it prints 0, the word list `/usr/share/dict/words`
+is missing (on Debian and Ubuntu, the package `wamerican`); install it and
+start again.
+
+Add it to the end of the config, check the config, and register it:
+
+```bash
+cat >> ~/.config/lcsas/lcsas.toml <<EOF
+
+[repos.photos]
+mirror_path   = "$HOME/lcsas/mirror/photos"
+password_file = "$HOME/lcsas/passwords/photos.txt"
+sources       = ["$HOME/Pictures"]
+EOF
+lcsas config check
+lcsas repo add photos ~/lcsas/mirror/photos
+lcsas repo list
+```
+
+`password_hints` in the config is printed on every disc and card, for all
+repositories. If the new password is kept by someone else, change it now,
+before the card and the next `lcsas stage`, so that it names both, for
+example `password_hints = "family: ask my sister Ann; photos: ask my
+brother Ben"`.
+
+Make its card before the next `lcsas stage`, as in step 10 of the
+getting-started page. For one password card:
+
+```bash
+lcsas password card --repo photos --out ~/lcsas/cards/photos-password-card.txt
+lcsas password verify --repo photos --password-file ~/lcsas/passwords/photos.txt
+```
+
+Print the card and write the password on it by hand; the card's check code
+checks what you wrote, as in step 10 of the getting-started page.
+
+(To split it instead, run `lcsas password split --repo photos --out
+~/lcsas/cards/photos-shares` and add `split = true`, `split_threshold = 2`
+and `split_shares = 5` under `[repos.photos]` in the config.)
+
+Back it up and run the rest of the cycle:
+
+```bash
+rustic backup --repo ~/lcsas/mirror/photos --password-file ~/lcsas/passwords/photos.txt ~/Pictures
+lcsas scan
+lcsas stage
+lcsas burn --session latest
+lcsas burn --session latest --location Offsite_Safe
+lcsas stage --clean --session latest
+```
+
+The estate card lists the repositories, so make it again:
+
+```bash
+lcsas estate card --output ~/lcsas/cards/estate-card.txt
+```
+
+From now on the cycle has one more backup line, after the first:
+
+```text
+rustic backup --repo ~/lcsas/mirror/photos --password-file ~/lcsas/passwords/photos.txt ~/Pictures
+```
+
+**Cards to print again:** the new repository's password card (or share
+cards), and the estate card for every location. The cards of the other
+repositories do not change. Then make a new META disc
+([below](#make-a-new-meta-disc)): it carries the new repository's locked
+key files.
+
+## Add a location
+
+This adds a third place for discs, `Bank_Box`, and burns it a full set.
+
+```bash
+lcsas location add Bank_Box
+lcsas location status Bank_Box
+```
+
+`location status` shows every pack as missing there. Stage what the
+location is missing, burn it for that location, and clear the staging
+area:
+
+```bash
+lcsas stage --for-location Bank_Box
+lcsas burn --session latest --location Bank_Box
+lcsas stage --clean --session latest
+lcsas location list
+```
+
+`location list` now shows `Bank_Box` as `all current`. The discs made for
+it are new volumes with new labels; they hold the same packs as the older
+discs elsewhere.
+
+From now on the cycle has one more burn, between the burn for
+`Offsite_Safe` and `lcsas stage --clean`:
+`lcsas burn --session latest --location Bank_Box`. While the ISO images of
+a burn session are still in the staging area, that one command is all a new
+location needs for that burn session: nothing has to be staged again.
+
+Print an estate card for the new location, and keep a META disc there:
+burn one more from the ISO image of your last META disc if you kept it, or
+make a new one ([below](#make-a-new-meta-disc)).
+
+## A disc is damaged, destroyed or lost
+
+First record what happened to the disc, with its label and the location it
+was kept at. Run the one line that fits.
+
+A disc that failed `lcsas verify --disc`, or that is scratched or cracked,
+but that you still have:
+
+```bash
+lcsas copy deprecate ARCHIVE_BD25_2026_0001 Home_Shelf
+```
+
+A disc that you destroyed yourself:
+
+```bash
+lcsas copy destroy ARCHIVE_BD25_2026_0001 Home_Shelf
+```
+
+A disc that you cannot find. It may be in a stranger's hands, and the
+command says what such a person could and could not read from it:
+
+```bash
+lcsas copy destroy --lost ARCHIVE_BD25_2026_0001 Home_Shelf
+```
+
+Each command says how many packs the location now lacks. Then burn that
+location a replacement, and clear the staging area:
+
+```bash
+lcsas stage --for-location Home_Shelf
+lcsas burn --session latest --location Home_Shelf
+lcsas stage --clean --session latest
+lcsas status
+lcsas location list
+```
+
+The replacement is a new volume with a new label. `location list` shows the
+location as `all current` again. A deprecated disc is no longer relied on;
+break it before you throw it away, because like every disc it carries the
+locked key files.
+
+When the disc was the last one of its volume, `lcsas status` shows the
+volume as `LOST`. Any pack that no other volume holds is then burned again
+from the mirror by the next plain `lcsas stage`.
+
+After any read error, read the other discs of that age back soon: discs
+from one box of blanks can fail together.
+
+## Change a password
+
+Read this before you start: **after a password change, every disc burned
+before it still opens only with the old password.** Keep the old password
+card, or the old share cards, until step 6 below has passed.
+
+A password change also does not lock out someone who already has an old
+disc and the old password.
+
+1. Make the new password in a new file:
+
+   ```bash
+   grep -E '^[a-z]{3,8}$' /usr/share/dict/words | shuf --random-source=/dev/urandom -n 7 | paste -sd ' ' > ~/lcsas/passwords/family-new.txt
+   chmod 600 ~/lcsas/passwords/family-new.txt
+   wc -w < ~/lcsas/passwords/family-new.txt
+   ```
+
+   `wc` must print 7: the password is seven random words.
+
+2. Add the new password to the repository, then list its keys with the new
+   password:
+
+   ```bash
+   rustic key add --repo ~/lcsas/mirror/family --password-file ~/lcsas/passwords/family.txt --new-password-file ~/lcsas/passwords/family-new.txt
+   rustic key list --repo ~/lcsas/mirror/family --password-file ~/lcsas/passwords/family-new.txt
+   ```
+
+   The list has two rows. The row marked `*` belongs to the new password.
+   The other row belongs to the old one: note its ID.
+
+3. Remove the old password from the repository. Replace `OLD_ID` with the
+   ID you noted:
+
+   ```bash
+   rustic key remove OLD_ID --repo ~/lcsas/mirror/family --password-file ~/lcsas/passwords/family-new.txt
+   ```
+
+4. Swap the files, so that `family.txt` holds the new password and
+   `family-old.txt` the old one, and check:
+
+   ```bash
+   mv ~/lcsas/passwords/family.txt ~/lcsas/passwords/family-old.txt
+   mv ~/lcsas/passwords/family-new.txt ~/lcsas/passwords/family.txt
+   lcsas config check
+   lcsas password verify --repo family --password-file ~/lcsas/passwords/family.txt
+   ```
+
+   The last line prints `OK:`. The config, the cycle and the other commands
+   on this page keep naming `family.txt`, which now holds the new password.
+   Keep `family-old.txt` until step 7: the older discs still need it.
+
+5. Make the new cards. For one password card:
+
+   ```bash
+   lcsas password card --repo family --out ~/lcsas/cards/family-password-card-2.txt
+   ```
+
+   For share cards, split the new password into a new, empty folder, and
+   check two of the new cards:
+
+   ```bash
+   lcsas password split --repo family --out ~/lcsas/cards/family-shares-2
+   lcsas password verify --repo family --share-file ~/lcsas/cards/family-shares-2/family-share-1-card.txt --share-file ~/lcsas/cards/family-shares-2/family-share-2-card.txt
+   ```
+
+   Print the new cards and hand them out. **Do not take the old cards back
+   yet.** Each share card shows a split ID, which tells the new cards from
+   the old. (For a split password, `lcsas stage` makes no disc until the
+   new password has been split, because a new disc must not send an heir
+   to the old cards.)
+
+6. Burn a disc that was staged after the change, and restore from it with
+   the new password. Run the cycle (back up, `lcsas scan`, `lcsas stage`,
+   burn for every location). The disc it makes is the first one that opens
+   with the new password. If `lcsas stage` says there is nothing to stage,
+   wait until a backup has added something; until then the old cards are
+   the only ones that open any disc. `lcsas stage` may say that the
+   password changed and that cards written before today name the old one:
+   that is expected, and step 5 has made the new cards.
+
+   Then put that newest disc in the drive, mount it at a fixed place, and
+   restore from it with the new password file:
+
+   ```bash
+   sudo mkdir -p /mnt/disc
+   sudo mount -o ro /dev/sr0 /mnt/disc
+   lcsas restore from-disc /mnt/disc ~/lcsas/restore-test --repo family --password-file ~/lcsas/passwords/family.txt
+   ```
+
+   Give it the newest disc: its list of backups decides what is restored,
+   and an older disc knows only older backups. When it asks for another
+   disc, run `sudo umount /mnt/disc` in a second terminal, change the disc,
+   mount it again, and press Enter. It ends with `Restore complete`.
+   Compare and tidy up:
+
+   ```bash
+   diff -r ~/Documents ~/lcsas/restore-test$HOME/Documents
+   rm -rf ~/lcsas/restore-test
+   sudo umount /mnt/disc
+   ```
+
+7. Only now: take back and destroy the old password card or the old share
+   cards, and delete the old password file:
+
+   ```bash
+   rm ~/lcsas/passwords/family-old.txt
+   ```
+
+   Delete any other copy of the old password you made. Make the estate card
+   again if `password_hints` changed, and make a new META disc
+   ([below](#make-a-new-meta-disc)): it carries the repository's key files
+   as they are now.
+
+[ESTATE_PLANNING.md](../ESTATE_PLANNING.md) has more on handing out and
+taking back cards.
+
+## Retire a repository
+
+Retire a repository when you stop backing it up for good and will delete
+its mirror. Its discs are kept and can still be restored; nothing is
+deleted from the catalog.
+
+Before you delete the mirror, run `lcsas location list` and see that every
+location is `all current`. A replacement disc is made from the mirror, so
+once the mirror is gone a damaged or lost disc of this repository can no
+longer be replaced that way.
+
+```bash
+lcsas repo retire photos
+lcsas repo list
+```
+
+The first command prints which disc an heir must start from to restore the
+retired repository. `repo list` shows it as `retired`.
+
+Then open `~/.config/lcsas/lcsas.toml` in an editor and delete the
+`[repos.photos]` table: its heading and the lines under it. Check, and
+make the estate card again, because it names retired repositories:
+
+```bash
+lcsas config check
+lcsas estate card --output ~/lcsas/cards/estate-card.txt
+```
+
+Print the estate card for every location. Then, if you no longer want it,
+delete the mirror:
+
+```bash
+rm -rf ~/lcsas/mirror/photos
+```
+
+Keep `~/lcsas/passwords/photos.txt` and the retired repository's password
+card or share cards: restoring it from its discs needs the password.
+
+`lcsas repo activate photos` undoes a retirement.
+
+## The master catalog is lost
+
+The master catalog is the file `~/lcsas/catalog.db`. If it is gone or
+damaged, any LCSAS command says that there is no catalog.
+
+**Do not run `lcsas init`.** That makes an empty catalog; the archive would
+then get new repository IDs and burn everything again beside the discs you
+have. Rebuild the catalog from the discs instead: every data disc carries a
+copy of the catalog as it was when that disc was made.
+
+1. Put the data disc with the highest number in the drive and rebuild:
+
+   ```bash
+   lcsas catalog rebuild /media/$USER/ARCHIVE_BD25_2026_0005 --output ~/lcsas/catalog.db
+   ```
+
+   It prints what it found, and then what it could not know. If a catalog
+   made by a mistaken `lcsas init` is at that path, move it away first.
+   More than one disc may be named in one command; the newest disc is the
+   one that matters.
+
+2. Record the discs of the newest burn session. The copy on a disc was made
+   just before that disc was burned, so it does not know where the discs
+   of its own burn session went. For each location that has one, put the
+   disc in the drive and run the line for it (the rebuild's own message
+   adds `--catalog`; with the catalog at its usual path that is not
+   needed):
+
+   ```bash
+   lcsas verify ARCHIVE_BD25_2026_0005 --disc --location Home_Shelf
+   lcsas verify ARCHIVE_BD25_2026_0005 --disc --location Offsite_Safe
+   lcsas verify ARCHIVE_BD25_2026_0005 --disc --location Bank_Box
+   ```
+
+3. Record again whatever you did after that newest disc was staged. The
+   rebuilt catalog cannot know it: a disc deprecated, destroyed or lost
+   ([above](#a-disc-is-damaged-destroyed-or-lost)), a repository retired
+   ([above](#retire-a-repository)), old volumes deprecated after a
+   consolidation ([below](#consolidate-old-volumes)).
+
+   A password split made after that disc was staged is not in the rebuilt
+   catalog either. The rebuild then prints a paragraph that starts
+   `The rebuilt catalog records no password split for 'family'`. Do not split
+   the password again: that would make the cards you handed out useless.
+   Record the split you have from one of its share cards, which makes no
+   new cards:
+
+   ```bash
+   lcsas password split --repo family --record-existing --share-file ~/lcsas/cards/family-shares/family-share-1-card.txt
+   ```
+
+   Run it only when the rebuild named the repository.
+
+4. Scan the mirrors, mark the newest burn session as done (its ISO images
+   are long gone), and look at the result:
+
+   ```bash
+   lcsas scan
+   lcsas stage --clean --session latest
+   lcsas status
+   lcsas location list
+   ```
+
+   `status` must list the volumes you hold. Compare `location list` with
+   the discs that are really at each location before you burn anything.
+
+The README's section "The master catalog is lost" gives the same rebuild
+command in short.
+
+## Consolidate old volumes
+
+Consolidation moves the packs of several old volumes onto one new volume,
+so that the old discs are no longer needed. It is worth doing when old
+discs hold little that is still in use (after `rustic forget --prune`
+removed old backups), or to move to larger discs. The packs must still be
+in the mirror.
+
+Show the plan. Name the volumes, and name the media type of the new
+volume: without `--media-type` the plan is for `MDISC100`, not for the
+media type of your config. Start with the oldest volumes in `lcsas status`:
+the plan shows how many of their packs are still in use (`Active packs`)
+and how many new volumes would hold them (`Volumes needed`). When it needs
+about as many volumes as you named, consolidating them gains nothing.
+
+```bash
+lcsas consolidate ARCHIVE_BD25_2026_0001 ARCHIVE_BD25_2026_0005 --media-type BD25
+```
+
+Stage the new volume. It asks you to type `yes`:
+
+```bash
+lcsas consolidate ARCHIVE_BD25_2026_0001 ARCHIVE_BD25_2026_0005 --media-type BD25 --execute
+```
+
+Burn the new volume for every location. `lcsas burn` reads each new disc
+back, which is the verify that the command's own "Next steps" ask for:
+
+```bash
+lcsas burn --session latest
+lcsas burn --session latest --location Offsite_Safe
+lcsas burn --session latest --location Bank_Box
+```
+
+Only then mark the old volumes as no longer needed, and clear the staging
+area:
+
+```bash
+lcsas consolidate --deprecate ARCHIVE_BD25_2026_0001 ARCHIVE_BD25_2026_0005
+lcsas stage --clean --session latest
+lcsas status
+```
+
+`--deprecate` prints the plan again, with the default media type; that
+line does not matter here. `status` shows the old volumes as `DEPRECATED`.
+Their discs may be kept or destroyed. Record each one you destroy with `lcsas copy destroy`, as in
+[A disc is damaged, destroyed or lost](#a-disc-is-damaged-destroyed-or-lost).
+
+To give up after `--execute` and before burning, run
+`lcsas session abort latest`: the old volumes go back to `VERIFIED`.
+
+## Make a new META disc
+
+Make a new META disc after every LCSAS upgrade, and when you add a
+repository or change a password. Keep the old META discs with the others:
+an heir uses the newest, and an older one if the newest will not run.
+
+LCSAS was installed from a source folder, `~/lcsas-src`, into
+`~/lcsas-venv` (step 1 of the getting-started page). To move to a new
+release, update that folder and install it; `git tag --list 'v*'` lists
+the releases, and the newest without `rc` in its name is the one to use
+(here `v1.0.1`). Skip this block when LCSAS itself has not changed:
+
+```bash
+cd ~/lcsas-src
+git fetch --tags
+git checkout v1.0.1
+~/lcsas-venv/bin/pip install -e ".[zstd]"
+lcsas --version
+```
+
+Then build, check and make the ISO image, as in step 12 of the
+getting-started page. `make fetch-recovery` downloads the pinned tools
+that go on the disc the first time (about 600 MB) and only checks them
+after that. `meta verify --strict` must end with a line that says
+`Meta disc verify PASSED`.
+
+```bash
+cd ~/lcsas-src
+make fetch-recovery
+lcsas meta build --output ~/lcsas/meta
+lcsas meta verify --strict ~/lcsas/meta
+xorriso -as mkisofs -r -J -joliet-long -iso-level 3 -V LCSAS_META -o ~/lcsas/meta.iso ~/lcsas/meta
+```
+
+Put in a blank disc and burn it, once for each location (three times
+with `Bank_Box`). `burn-iso` uses the drive of the config, reads the disc
+back and compares it with the ISO image:
+
+```bash
+lcsas burn-iso ~/lcsas/meta.iso
+```
+
+Write `LCSAS_META` and the date on each disc. Then delete the folder. Keep
+`meta.iso` if you may want one more META disc later (for a new location);
+otherwise delete it too:
+
+```bash
+rm -rf ~/lcsas/meta ~/lcsas/meta.iso
+```
