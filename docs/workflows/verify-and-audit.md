@@ -74,7 +74,7 @@ one place that decides it
 11. Append a `VERIFY_PASS` or `VERIFY_FAIL` event with detail describing the source; the valid event types come from `VALID_EVENT_TYPES` (`src/lcsas/db/volume_events.py`) and the underlying insert is `add_event`.
 12. If a disc check passed *and* the volume was `BURNED`, promote it to `VERIFIED`: the `VolumeLifecycle` event `disc_check_passed` (`src/lcsas/db/lifecycle.py`) decides; a disc check that just recorded the disc of a `STAGING`/`BURNING` volume promotes it too (#678).  An ISO check changes no status: `VERIFIED` means a disc was read back (#906), so a `BURNED` volume whose ISO passes stays `BURNED` and the command says so.
 13. **An ISO-mode run says that it read no disc (#1005).** Pass or fail, its last line is `Checked the ISO image in the staging area. No disc was read. To read a disc back: lcsas verify <label> --disc [--location NAME]` (with `--iso PATH`: `Checked the ISO image at PATH. ...`). When the ISO is gone (`ISO file not found: ...`, the normal state after `stage --clean`), the next line is `No disc was read. To read a disc back: ...`: a missing ISO says nothing about the disc (`_no_disc_read`, `src/lcsas/cli/commands/verify.py`).
-13. Return `0` on pass, `1` on fail.
+14. Return `0` on pass, `1` on fail.
 
 **Expected outcome:**
 - Stdout shows `Verifying ISO: <path>` (or `Verifying disc on <device> ...`) and a `PASS`/`FAIL` line.
