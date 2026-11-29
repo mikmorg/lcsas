@@ -217,11 +217,13 @@ def _verify_password_unlocks_repo(
                 "You were about to split a wrong password. If you really "
                 "intend this, pass --no-verify-repo."
             )
+        from lcsas.burn.orchestrator import KEEP_OLD_PASSWORD
         return msg + (
             f"If the password of '{repo}' was changed (rustic key add and "
             f"key remove), this is the old one, and share cards made before "
             f"the change rebuild it too: split the new password (lcsas "
-            f"password split --repo {repo}) and hand out new cards."
+            f"password split --repo {repo}) and hand out new cards. "
+            f"{KEEP_OLD_PASSWORD}"
         )
     except IntegrityError as e:
         return f"cannot check the password for repository '{repo}': {e}"

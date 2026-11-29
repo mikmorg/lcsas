@@ -201,9 +201,13 @@ the date of the split, until you split the new password (or clear the record
 with `lcsas password unsplit --repo R`, if the password is no longer split).
 New discs carry only the mirror's current key files, so a disc staged after
 the change would tell the heir to gather cards that do not open it. For a
-repository that is not split, `stage` only warns once that the password
+repository that is not split, `stage` only warns that the password
 changed since it was registered: write a new password card, and keep the old
-one as step 3 below says.
+one as step 3 below says. `lcsas status` gives the same warning, and `stage`
+gives it (or refuses) with nothing to stage too, until the new key file is
+recorded: by the next stage that stages a volume, or by the new split. After
+that the tool is quiet, although the old password is still needed until
+step 3 is done.
 
 A password change also does nothing against someone who holds an **older**
 disc and the **old** password: rustic's master key does not change with the

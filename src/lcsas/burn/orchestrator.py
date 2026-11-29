@@ -13,7 +13,7 @@ import logging
 import os
 import shutil
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -131,6 +131,75 @@ KEEP_OLD_PASSWORD = (
     "change is burned and a restore from that disc has passed with the new "
     "one."
 )
+
+
+@dataclass(frozen=True)
+class PasswordChange:
+    """A repository whose recorded key file is gone from its mirror (#956)."""
+
+    repo_id: str
+    name: str
+    #: The date of the recorded split; None when the password is not split.
+    split_on: str | None
+    #: The mirror's first key file now.
+    key: str
+
+    def split_text(self) -> str:
+        """What ``stage`` and ``status`` say of a changed split password."""
+        return (
+            f"The password of '{self.name}' was changed after it was "
+            f"split on {self.split_on}: the share cards "
+            f"rebuild a password that no longer opens new discs. "
+            f"Split the new password (lcsas password split --repo "
+            f"{self.name}) and hand out new cards, or clear the record "
+            f"(lcsas password unsplit --repo {self.name}). If the cards "
+            f"were made after the change, show that with K of them "
+            f"(lcsas password split --repo {self.name} --record-existing "
+            f"--share-file CARD ...)."
+        )
+
+
+def password_changes(
+    conn: sqlite3.Connection, mirrors: Mapping[str, Path],
+    names: Mapping[str, str],
+) -> list[PasswordChange]:
+    """#956: the repositories whose password changed since it was recorded.
+
+    ``repositories.encryption_key_id`` names the key file the password
+    opened when it was recorded: the one a split password opens
+    (``password split``), else the first key file at ``repo add``.  A
+    repository of *mirrors* (repo_id -> mirror) is listed when that key
+    file is no longer in its mirror, under its name in *names* (repo_id
+    -> config key) or else its catalog name.
+
+    A mirror with no readable or no non-empty ``keys/`` (not mounted, a
+    retired repository), or no recorded key file, is skipped: that is
+    not a password change.
+    """
+    from lcsas.db.repos import get_repo
+    from lcsas.utils.fs import read_repo_key_ids
+
+    changes: list[PasswordChange] = []
+    for repo_id, mirror in sorted(mirrors.items()):
+        try:
+            repo = get_repo(conn, repo_id)
+        except ValueError:  # the "default" fallback: no catalog row
+            continue
+        recorded = repo.encryption_key_id
+        if not recorded:
+            continue
+        try:
+            keys = read_repo_key_ids(mirror)
+        except OSError:
+            continue
+        if not keys or recorded in keys:
+            continue
+        record = get_split_for_repo(conn, repo_id)
+        changes.append(PasswordChange(
+            repo_id, names.get(repo_id, repo.name),
+            None if record is None else record.split_at[:10], keys[0],
+        ))
+    return changes
 
 
 class WaitingSessionGapError(StagingError):
@@ -1003,65 +1072,30 @@ class BurnOrchestrator:
     def _password_change_preflight(self) -> dict[str, str]:
         """#956: notice a repository password changed since it was recorded.
 
-        ``repositories.encryption_key_id`` names the key file the
-        password opened when it was recorded: the one a split password
-        opens (``password split``), else the first key file at ``repo
-        add``.  Every repository whose ``keys/`` go on the discs is
-        checked (every disc carries every repository's metadata, so a
-        password change needs no new packs to matter).  When that key
-        file is no longer in the mirror:
+        Every repository whose ``keys/`` go on the discs is checked
+        (every disc carries every repository's metadata, so a password
+        change needs no new packs to matter), with
+        :func:`password_changes`.  For each one it lists:
 
         - a split is recorded: raise :class:`PasswordChangedAfterSplitError`
           (the cards rebuild a password that does not open new discs);
         - no split: warn, and return ``{repo_id: current key file}`` for
           :meth:`stage` to record once the stage passes its checks.
-
-        A mirror with no readable or no non-empty ``keys/`` (not mounted,
-        a retired repository), or no recorded key file, is skipped: that
-        is not a password change.
         """
-        from lcsas.db.repos import get_repo
-        from lcsas.utils.fs import read_repo_key_ids
-
-        names = self._config_names()
-        refusals: list[str] = []
+        changes = password_changes(
+            self._conn, self._get_mirror_paths(), self._config_names())
+        refusals = [c.split_text() for c in changes if c.split_on is not None]
         updates: dict[str, str] = {}
-        for repo_id, mirror in sorted(self._get_mirror_paths().items()):
-            try:
-                repo = get_repo(self._conn, repo_id)
-            except ValueError:  # the "default" fallback: no catalog row
-                continue
-            recorded = repo.encryption_key_id
-            if not recorded:
-                continue
-            try:
-                keys = read_repo_key_ids(mirror)
-            except OSError:
-                continue
-            if not keys or recorded in keys:
-                continue
-            name = names.get(repo_id, repo.name)
-            record = get_split_for_repo(self._conn, repo_id)
-            if record is not None:
-                refusals.append(
-                    f"The password of '{name}' was changed after it was "
-                    f"split on {record.split_at[:10]}: the share cards "
-                    f"rebuild a password that no longer opens new discs. "
-                    f"Split the new password (lcsas password split --repo "
-                    f"{name}) and hand out new cards, or clear the record "
-                    f"(lcsas password unsplit --repo {name}). If the cards "
-                    f"were made after the change, show that with K of them "
-                    f"(lcsas password split --repo {name} --record-existing "
-                    f"--share-file CARD ...)."
-                )
+        for change in changes:
+            if change.split_on is not None:
                 continue
             _logger.warning(
                 "The password of '%s' changed since it was registered: "
                 "password cards and hints written before today name the old "
                 "one. Write new ones (lcsas password card --repo %s). %s",
-                name, name, KEEP_OLD_PASSWORD,
+                change.name, change.name, KEEP_OLD_PASSWORD,
             )
-            updates[repo_id] = keys[0]
+            updates[change.repo_id] = change.key
         if refusals:
             raise PasswordChangedAfterSplitError(
                 " ".join(refusals) + f" {KEEP_OLD_PASSWORD} Nothing was staged."
@@ -1183,6 +1217,10 @@ class BurnOrchestrator:
                 )
 
         if not packs_to_stage:
+            # #1003: a changed password is reported (split: refused) on a
+            # stage with nothing to stage too.  Nothing is recorded, so
+            # it is said again each time, until a stage that stages.
+            self._password_change_preflight()
             if killed and not held:
                 raise NothingToStageError(
                     "No packs need staging: every unarchived pack is on a "
@@ -1222,6 +1260,7 @@ class BurnOrchestrator:
             volume_plans, mt, min_fill_pct, partial=partial, reserve=reserve,
         )
         if not volume_plans:
+            self._password_change_preflight()  # #1003, as above
             logger.info(
                 "%sNothing staged: the only volume would hold %s. Its "
                 "packs wait for a later stage; pass --partial to stage "
