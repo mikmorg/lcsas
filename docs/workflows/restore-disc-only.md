@@ -319,10 +319,12 @@ not yet read, so the packs cannot be planned before reading.
 
 - LCSAS package importable on the host (`pip install -e .` from the
   bundled `lcsas_src/` or the meta disc's tree).
-- A mounted or extracted disc (path `DISC`) containing `catalog.db`
-  and `metadata/<repo_id>/`.  It may be read-only (a mounted disc, or
-  an `xorriso -osirrox` extract whose files are 0444); an ordinary
-  user is enough.
+- The **newest** data disc you have, mounted or extracted (path
+  `DISC`), containing `catalog.db` and `metadata/<repo_id>/`.  Its
+  snapshot list decides what can be restored: an older disc does not
+  know the backups made after it.  It may be read-only (a mounted
+  disc, or an `xorriso -osirrox` extract whose files are 0444); an
+  ordinary user is enough.
 - The password file.
 - Optional: `--volume-dir` holding the other discs, one per
   sub-directory (mounted or extracted), for a restore with no disc
@@ -335,6 +337,24 @@ unless noted otherwise.
 
 **Steps:**
 
+0. **A newer disc under `--volume-dir` stops the command (#1006)**
+   (`_newer_disc_under()` in `src/lcsas/cli/commands/restore.py`,
+   before `restore_from_disc()` is called).  Only when the latest
+   backup is wanted (no `--snapshot`): if a disc under `--volume-dir`
+   (the folder itself, or a sub-folder) has a later label than `DISC`
+   and carries `metadata/<repo_id>/` of the repository being restored,
+   nothing is restored and the exit code is `2`:
+   `<NEWER> under --volume-dir is a newer disc than <DISC's label>.
+   The newest disc knows the latest backup: pass it as the disc. To
+   restore an older backup on purpose, name it with --snapshot.`
+   Labels are read from each disc's `volume_info.json` and ordered as
+   `restore.sh` orders them: the year, then the number (`_label_key()`,
+   the twin of `label_key` in `recovery/scripts/restore.sh`).  A newer
+   disc without the repository's metadata is not counted (the
+   repository was retired before it).  With `--snapshot ID`, or when a
+   label or the catalog cannot be read, the check is skipped and the
+   steps below run as before.  Without `--volume-dir` the command
+   cannot see a newer disc: the help says to pass the newest.
 1. Check that the disc path is a directory and the password file
    exists (early validation in `restore_from_disc()`).
 2. Locate `catalog.db` — default `DISC/catalog.db`, override with
@@ -393,8 +413,15 @@ that does not blame the password.
   — `test_from_disc_single_disc` and `test_from_disc_two_discs`
   restore byte-identically, as an ordinary user, from discs extracted
   from real staged ISOs with `xorriso -osirrox` (read-only files);
-  in the two-disc test the second disc is reachable only through
-  `--volume-dir` (#948).
+  in the two-disc test the newest disc is given and the other is
+  reachable only through `--volume-dir` (#948).
+- Existing, real discs from two burn sessions:
+  `tests/integration/test_from_disc_newest.py` — the older disc first
+  with the newer under `--volume-dir` exits 2 and writes nothing; the
+  newest disc first restores the newest backup; the older disc with
+  `--snapshot ID` restores that backup (#1006).  The rule with faked
+  disc trees (label order, a retired repository, unreadable labels) —
+  `tests/unit/test_restore_from_disc.py::TestFromDiscNewerDisc`.
 - Existing: argparse registration and option defaults —
   `tests/unit/test_restore_from_disc.py::TestFromDiscParser`.
 - Existing: validation failures (missing disc path, missing catalog,

@@ -711,7 +711,9 @@ def build_parser() -> argparse.ArgumentParser:
     fromdisc_p.set_defaults(func=cmd_restore_from_disc)
     fromdisc_p.add_argument(
         "disc", type=Path,
-        help="Path to a mounted or extracted LCSAS disc (must contain catalog.db).",
+        help="The NEWEST data disc you have, mounted or extracted (it must "
+             "contain catalog.db). Its snapshot list decides what can be "
+             "restored.",
     )
     fromdisc_p.add_argument(
         "restore_folder", type=Path,

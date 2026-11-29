@@ -484,3 +484,126 @@ class TestFromDiscPythonReader:
         rc = self._run(tmp_path, None, failures=2)
         assert rc == 4
         assert "RESTORE_FAILURES.txt" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# A newer disc under --volume-dir (#1006)
+# ---------------------------------------------------------------------------
+
+
+def _labelled(folder: Path, label: str) -> Path:
+    """Give the disc tree at *folder* a ``volume_info.json`` label."""
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "volume_info.json").write_text(f'{{"label": "{label}"}}')
+    return folder
+
+
+class TestFromDiscNewerDisc:
+    """The snapshot list comes from the disc given: with a newer disc
+    under ``--volume-dir`` and no ``--snapshot``, the command stops."""
+
+    OLD = "LCSAS_BD25_2026_0001"
+    NEW = "LCSAS_BD25_2026_0003"
+
+    def _args(self, tmp_path, **kwargs) -> argparse.Namespace:
+        disc = _labelled(_disc(tmp_path), self.OLD)
+        return _make_disc_args(
+            disc=disc, password_file=_password(tmp_path),
+            restore_folder=tmp_path / "restored",
+            volume_dir=tmp_path / "vols", **kwargs,
+        )
+
+    def test_label_key_is_year_then_number(self):
+        from lcsas.cli.commands.restore import _label_key
+
+        # The example in restore.sh's label_key.
+        assert _label_key("LCSAS_CD700_2026_0002") > _label_key(
+            "LCSAS_CD700_2025_0019")
+        # The media type in the label does not count.
+        assert _label_key("LCSAS_BD25_2026_0010") > _label_key(
+            "LCSAS_MD100_2026_0009")
+        # A label of another shape counts as the oldest.
+        for odd in ("", "backup", "LCSAS_BD25_2026_000x", "2026_0001"):
+            assert _label_key(odd) == (0, 0), odd
+
+    def test_newer_disc_with_the_repository_is_refused(self, tmp_path, caplog):
+        args = self._args(tmp_path)
+        newer = _labelled(args.volume_dir / "any-folder-name", self.NEW)
+        _write_disc_metadata(newer / "metadata" / "family")
+        # A disc older than the one given changes nothing.
+        _labelled(args.volume_dir / "older", "LCSAS_BD25_2025_0009")
+        rc, reader_cls, _ = _run_reader(args)
+        assert rc == 2
+        reader_cls.assert_not_called()
+        assert (
+            f"{self.NEW} under --volume-dir is a newer disc than {self.OLD}. "
+            "The newest disc knows the latest backup: pass it as the disc. "
+            "To restore an older backup on purpose, name it with --snapshot."
+        ) in caplog.text
+        assert not args.restore_folder.exists()
+
+    def test_volume_dir_that_is_itself_the_newer_disc(self, tmp_path):
+        args = self._args(tmp_path)
+        _labelled(args.volume_dir, self.NEW)
+        _write_disc_metadata(args.volume_dir / "metadata" / "family")
+        rc, reader_cls, _ = _run_reader(args)
+        assert rc == 2
+        reader_cls.assert_not_called()
+
+    def test_snapshot_named_is_restored_as_before(self, tmp_path):
+        args = self._args(tmp_path, snapshot="abc123")
+        newer = _labelled(args.volume_dir / self.NEW, self.NEW)
+        _write_disc_metadata(newer / "metadata" / "family")
+        rc, _, restorer = _run_reader(args)
+        assert rc == 0
+        assert restorer.restore.call_args.kwargs["snapshot_id"] == "abc123"
+
+    def test_newer_disc_without_the_repository_is_not_counted(self, tmp_path):
+        """A set retired before the newer disc: this disc is its last."""
+        args = self._args(tmp_path)
+        newer = _labelled(args.volume_dir / self.NEW, self.NEW)
+        _write_disc_metadata(newer / "metadata" / "another-set")
+        rc, reader_cls, _ = _run_reader(args)
+        assert rc == 0
+        reader_cls.assert_called_once()
+
+    def test_a_meta_disc_under_volume_dir_is_not_counted(self, tmp_path):
+        """The META disc carries the repository's metadata too, but its
+        ``volume_info.json`` has no label (``"type": "meta"``): it is
+        never the newer disc, and nobody is told to pass it."""
+        args = self._args(tmp_path)
+        meta = args.volume_dir / "LCSAS_META"
+        _write_disc_metadata(meta / "metadata" / "family")
+        (meta / "volume_info.json").write_text(
+            '{"type": "meta", "created_at": "2027-01-01T00:00:00+00:00"}')
+        rc, reader_cls, _ = _run_reader(args)
+        assert rc == 0
+        reader_cls.assert_called_once()
+
+    def test_same_and_older_labels_are_not_newer(self, tmp_path):
+        args = self._args(tmp_path)
+        for label in (self.OLD, "LCSAS_BD25_2025_0007"):
+            other = _labelled(args.volume_dir / label, label)
+            _write_disc_metadata(other / "metadata" / "family")
+        rc, _, _ = _run_reader(args)
+        assert rc == 0
+
+    def test_a_disc_without_a_label_is_restored_as_before(self, tmp_path):
+        """No ``volume_info.json`` on the disc given: nothing to compare."""
+        args = self._args(tmp_path)
+        (args.disc / "volume_info.json").unlink()
+        newer = _labelled(args.volume_dir / self.NEW, self.NEW)
+        _write_disc_metadata(newer / "metadata" / "family")
+        rc, _, _ = _run_reader(args)
+        assert rc == 0
+
+    def test_an_unreadable_catalog_is_reported_as_before(self, tmp_path, caplog):
+        args = self._args(tmp_path)
+        newer = _labelled(args.volume_dir / self.NEW, self.NEW)
+        _write_disc_metadata(newer / "metadata" / "family")
+        (args.disc / "catalog.db").write_bytes(b"not a database" * 100)
+        rc, reader_cls, _ = _run_reader(args)
+        assert rc == 1
+        reader_cls.assert_not_called()
+        assert "another disc" in caplog.text
+        assert "newer disc" not in caplog.text

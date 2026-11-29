@@ -567,8 +567,9 @@ packs from this disc and the discs under --volume-dir, and asks for any other
 disc it needs.
 
 positional arguments:
-  disc                  Path to a mounted or extracted LCSAS disc (must
-                        contain catalog.db).
+  disc                  The NEWEST data disc you have, mounted or extracted
+                        (it must contain catalog.db). Its snapshot list
+                        decides what can be restored.
   restore_folder        The restore folder: where the restored files go.
 
 options:

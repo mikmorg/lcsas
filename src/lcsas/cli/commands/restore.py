@@ -7,6 +7,8 @@ itself is in :mod:`lcsas.restore.orchestrator`.
 from __future__ import annotations
 
 import argparse
+import sqlite3
+from pathlib import Path
 
 from lcsas.cli.common import (
     _load_config_opt,
@@ -146,6 +148,81 @@ def cmd_restore_exec(args: argparse.Namespace) -> int:
     )
 
 
+def _label_key(label: str) -> tuple[int, int]:
+    """Order volume labels by age, as ``label_key`` in ``restore.sh`` does.
+
+    The second-to-last ``_`` token is the year and the last the disc's
+    number, so ``LCSAS_CD700_2026_0002`` is newer than
+    ``LCSAS_CD700_2025_0019``.  A label of another shape counts as the
+    oldest.
+    """
+    parts = label.split("_")
+    if len(parts) >= 3 and all(
+        t.isascii() and t.isdigit() and len(t) <= 9 for t in parts[-2:]
+    ):
+        return int(parts[-2]), int(parts[-1])
+    return 0, 0
+
+
+def _newer_disc_under(
+    disc: Path, volume_dir: Path, catalog: Path | None, repo: str | None,
+) -> tuple[str, str] | None:
+    """A disc under *volume_dir* that is newer than *disc* (#1006).
+
+    Returns ``(its label, disc's label)`` when a disc under *volume_dir*
+    (the folder itself, or one of its sub-folders) has a later label than
+    *disc* and carries the metadata of the repository being restored;
+    else None.  A newer disc without that metadata is not counted: the
+    repository was retired before it, and *disc* may be its last.
+
+    Labels are read from each disc's ``volume_info.json``, never from a
+    folder name.  Whatever cannot be read (no label, no catalog, no one
+    repository to pick) gives None: ``restore_from_disc`` then reports it
+    in its own words, as before.
+    """
+    from lcsas.db.disc_catalog import open_disc_catalog
+    from lcsas.db.rebuild import _disc_label
+    from lcsas.exceptions import CatalogError
+
+    label = _disc_label(disc)
+    if label is None:
+        return None
+    try:
+        folders = [volume_dir, *sorted(volume_dir.iterdir())]
+    except OSError:
+        return None
+    newer: list[tuple[str, Path]] = []
+    for folder in folders:
+        other = _disc_label(folder)
+        if other is not None and _label_key(other) > _label_key(label):
+            newer.append((other, folder))
+    if not newer:
+        return None
+    newer.sort(key=lambda found: _label_key(found[0]), reverse=True)
+
+    try:
+        conn = open_disc_catalog(catalog or disc / "catalog.db")
+    except (CatalogError, OSError, sqlite3.Error):
+        return None
+    try:
+        rows = conn.execute("SELECT repo_id, name FROM repositories").fetchall()
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+    if repo:
+        rows = [r for r in rows if r["name"] == repo]
+    if len(rows) != 1:
+        return None
+    # metadata/<repo_id>/, or metadata/<name>/ for a repository whose id
+    # is its name: as restore_from_disc finds it.
+    names = (rows[0]["repo_id"], rows[0]["name"])
+    for other, folder in newer:
+        if any((folder / "metadata" / name).is_dir() for name in names):
+            return other, label
+    return None
+
+
 def cmd_restore_from_disc(args: argparse.Namespace) -> int:
     """Restore from optical discs without a config file or mirror.
 
@@ -167,7 +244,25 @@ def cmd_restore_from_disc(args: argparse.Namespace) -> int:
         lcsas restore from-disc /tmp/disc1 ~/restored/ \\
             --password-file ~/secret.key \\
             --volume-dir /tmp/extracted_discs/
+
+    The snapshot list comes from the disc given, so that disc must be
+    the newest one.  When the latest backup is wanted (no ``--snapshot``)
+    and a newer disc of the repository is under ``--volume-dir``, the
+    command stops with exit code 2 before anything is restored (#1006):
+    it would restore an older backup as the newest.
     """
+    if args.snapshot == "latest" and args.volume_dir is not None:
+        newer = _newer_disc_under(
+            args.disc, args.volume_dir, args.catalog, args.repo,
+        )
+        if newer is not None:
+            logger.error(
+                f"{newer[0]} under --volume-dir is a newer disc than "
+                f"{newer[1]}. The newest disc knows the latest backup: "
+                "pass it as the disc. To restore an older backup on "
+                "purpose, name it with --snapshot."
+            )
+            return 2
     return restore_from_disc(
         args.disc,
         args.restore_folder,
