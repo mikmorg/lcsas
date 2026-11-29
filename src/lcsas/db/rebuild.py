@@ -648,7 +648,7 @@ def _own_volume_uuid(disc_path: Path) -> str | None:
     return uuid_ if isinstance(uuid_, str) and uuid_ else None
 
 
-def _disc_label(disc_path: Path) -> str | None:
+def disc_label(disc_path: Path) -> str | None:
     """The label in a disc's ``volume_info.json`` (None if absent/unreadable)."""
     try:
         info = json.loads(
@@ -663,7 +663,7 @@ def _disc_label(disc_path: Path) -> str | None:
 def _disc_name(disc_path: Path) -> str:
     """How a message names a disc: its label (from ``volume_info.json``)
     and the folder it was read from, or the folder alone."""
-    label = _disc_label(disc_path)
+    label = disc_label(disc_path)
     if label is not None:
         return f"disc {label} ({disc_path})"
     return f"disc at {disc_path}"
@@ -1121,7 +1121,7 @@ def rebuild_catalog(
             # Newest first: the first disc merged is the newest read.
             stamp = freshness[0] if freshness[0] != float("-inf") else freshness[1]
             result.as_of = datetime.fromtimestamp(stamp, UTC).date().isoformat()
-            result.newest_disc = _disc_label(disc_path) or str(disc_path)
+            result.newest_disc = disc_label(disc_path) or str(disc_path)
         if source.newer:
             result.warnings.append(
                 f"{source.name} was written by a newer LCSAS (schema "

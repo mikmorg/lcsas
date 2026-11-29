@@ -208,10 +208,10 @@ def _newer_disc_under(
     A later disc whose snapshot list cannot be read is not counted.
     """
     from lcsas.db.disc_catalog import open_disc_catalog
-    from lcsas.db.rebuild import _disc_label
+    from lcsas.db.rebuild import disc_label
     from lcsas.exceptions import CatalogError
 
-    label = _disc_label(disc)
+    label = disc_label(disc)
     if label is None:
         return None
     try:
@@ -220,7 +220,7 @@ def _newer_disc_under(
         return None
     newer: list[tuple[str, Path]] = []
     for folder in folders:
-        other = _disc_label(folder)
+        other = disc_label(folder)
         if other is not None and _label_key(other) > _label_key(label):
             newer.append((other, folder))
     if not newer:
