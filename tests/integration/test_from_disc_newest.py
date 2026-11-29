@@ -105,9 +105,9 @@ def test_an_older_disc_first_is_refused(
     assert rc == 2, caplog.text
     assert caplog.records[-1].getMessage() == (
         f"{world.newer} under --volume-dir is a newer disc than "
-        f"{world.older}. The newest disc knows the latest backup: pass it "
-        "as the disc. To restore an older backup on purpose, name it with "
-        "--snapshot."
+        f"{world.older} and knows a backup that {world.older} does not. "
+        "The newest disc knows the latest backup: pass it as the disc. To "
+        "restore an older backup on purpose, name it with --snapshot."
     )
     assert "Restore complete" not in caplog.text
     assert not out.exists() or not any(out.iterdir()), (

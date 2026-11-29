@@ -212,17 +212,16 @@ def _from_disc(*argv: str) -> int:
 def test_from_disc_two_discs(
     world: _World, tmp_path: Path, caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """The newest disc in the drive, the other only under --volume-dir:
-    the reader finds the packs of both, as an ordinary user, from
-    read-only files.  (The newest disc is the one to give, #1006.)"""
+    """Disc 1 in the drive, disc 2 only under --volume-dir: the reader
+    finds the packs of both, as an ordinary user, from read-only files."""
     inst = world.inst
     first, second = world.labels
     drive = tmp_path / "drive"
-    _extract_iso(_iso_of(inst, second), drive)
+    _extract_iso(_iso_of(inst, first), drive)
     others = tmp_path / "others"
-    _extract_iso(_iso_of(inst, first), others / first)
+    _extract_iso(_iso_of(inst, second), others / second)
     alpha = _packs(inst.mirror("alpha"))
-    on_first, on_second = _disc_packs(others / first), _disc_packs(drive)
+    on_first, on_second = _disc_packs(drive), _disc_packs(others / second)
     assert alpha & on_first and alpha & on_second
     assert alpha <= on_first | on_second
 
@@ -236,25 +235,27 @@ def test_from_disc_two_discs(
     assert _digests(out) == _digests(inst.data("alpha"))
 
 
-def test_from_disc_lower_label_of_one_session_is_refused(
+def test_from_disc_lower_label_of_one_session_is_accepted(
     world: _World, tmp_path: Path, caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """#1006 goes by the label alone: of two discs of ONE burn session
-    the lower label is refused too, although both carry the same
-    snapshot list.  The message says which disc to give."""
+    """#1006: two discs of ONE burn session carry the same snapshot list,
+    so the lower label may be given with the higher one under
+    --volume-dir.  Only a later disc that knows a backup the disc given
+    does not stops the command (tests/integration/test_from_disc_newest.py)."""
+    inst = world.inst
     first, second = world.labels
+    assert inst.disc_snapshots(first, "alpha") == inst.disc_snapshots(
+        second, "alpha") != set()
     out = tmp_path / "restored"
     with caplog.at_level(logging.INFO):
         rc = _from_disc(
             str(world.discs / first), str(out), "--password-file",
-            str(world.inst.key("alpha")), "--repo", "alpha",
+            str(inst.key("alpha")), "--repo", "alpha",
             "--volume-dir", str(world.discs),
         )
-    assert rc == 2, caplog.text
-    assert f"{second} under --volume-dir is a newer disc than {first}." in (
-        caplog.text
-    )
-    assert not out.exists()
+    assert rc == 0, caplog.text
+    assert "newer disc than" not in caplog.text
+    assert _digests(out) == _digests(inst.data("alpha"))
 
 
 def _discs_of(catalog: Path, packs: set[str]) -> set[tuple[str, str]]:

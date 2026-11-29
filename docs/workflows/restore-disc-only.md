@@ -337,24 +337,32 @@ unless noted otherwise.
 
 **Steps:**
 
-0. **A newer disc under `--volume-dir` stops the command (#1006)**
-   (`_newer_disc_under()` in `src/lcsas/cli/commands/restore.py`,
-   before `restore_from_disc()` is called).  Only when the latest
-   backup is wanted (no `--snapshot`): if a disc under `--volume-dir`
-   (the folder itself, or a sub-folder) has a later label than `DISC`
-   and carries `metadata/<repo_id>/` of the repository being restored,
-   nothing is restored and the exit code is `2`:
-   `<NEWER> under --volume-dir is a newer disc than <DISC's label>.
-   The newest disc knows the latest backup: pass it as the disc. To
-   restore an older backup on purpose, name it with --snapshot.`
-   Labels are read from each disc's `volume_info.json` and ordered as
-   `restore.sh` orders them: the year, then the number (`_label_key()`,
-   the twin of `label_key` in `recovery/scripts/restore.sh`).  A newer
-   disc without the repository's metadata is not counted (the
-   repository was retired before it).  With `--snapshot ID`, or when a
-   label or the catalog cannot be read, the check is skipped and the
-   steps below run as before.  Without `--volume-dir` the command
-   cannot see a newer disc: the help says to pass the newest.
+0. **A later disc under `--volume-dir` that knows a newer backup
+   stops the command (#1006)** (`_newer_disc_under()` in
+   `src/lcsas/cli/commands/restore.py`, before `restore_from_disc()` is
+   called).  Only when the latest backup is wanted (no `--snapshot`):
+   if a disc under `--volume-dir` (the folder itself, or a sub-folder)
+   has a later label than `DISC` and its
+   `metadata/<repo_id>/snapshots/` holds at least one snapshot file
+   that `DISC`'s does not, nothing is restored and the exit code is
+   `2`:
+   `<NEWER> under --volume-dir is a newer disc than <DISC's label> and
+   knows a backup that <DISC's label> does not. The newest disc knows
+   the latest backup: pass it as the disc. To restore an older backup
+   on purpose, name it with --snapshot.`
+   The label alone would be too wide a rule: the discs of one burn
+   session carry the same snapshot list, so the lower label of a
+   session is accepted, and so is a later disc from which a snapshot
+   was only removed (a forget).  Labels are read from each disc's
+   `volume_info.json` and ordered as `restore.sh` orders them: the
+   year, then the number (`_label_key()`, the twin of `label_key` in
+   `recovery/scripts/restore.sh`).  A later disc without the
+   repository's metadata is not counted (the repository was retired
+   before it), nor is one whose snapshot list cannot be read.  With
+   `--snapshot ID`, or when `DISC`'s label, catalog or snapshot list
+   cannot be read, the check is skipped and the steps below run as
+   before.  Without `--volume-dir` the command cannot see a later
+   disc: the help says to give the newest.
 1. Check that the disc path is a directory and the password file
    exists (early validation in `restore_from_disc()`).
 2. Locate `catalog.db` — default `DISC/catalog.db`, override with
@@ -413,14 +421,18 @@ that does not blame the password.
   — `test_from_disc_single_disc` and `test_from_disc_two_discs`
   restore byte-identically, as an ordinary user, from discs extracted
   from real staged ISOs with `xorriso -osirrox` (read-only files);
-  in the two-disc test the newest disc is given and the other is
-  reachable only through `--volume-dir` (#948).
+  in the two-disc test the second disc is reachable only through
+  `--volume-dir` (#948).
+  `test_from_disc_lower_label_of_one_session_is_accepted`: the lower
+  label of two discs of one burn session is accepted (#1006).
 - Existing, real discs from two burn sessions:
   `tests/integration/test_from_disc_newest.py` — the older disc first
   with the newer under `--volume-dir` exits 2 and writes nothing; the
   newest disc first restores the newest backup; the older disc with
   `--snapshot ID` restores that backup (#1006).  The rule with faked
-  disc trees (label order, a retired repository, unreadable labels) —
+  disc trees (label order; the same, a longer and a shorter snapshot
+  list; a retired repository; a META disc; unreadable labels, catalog
+  and snapshot folders) —
   `tests/unit/test_restore_from_disc.py::TestFromDiscNewerDisc`.
 - Existing: argparse registration and option defaults —
   `tests/unit/test_restore_from_disc.py::TestFromDiscParser`.
