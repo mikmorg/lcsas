@@ -235,6 +235,29 @@ def test_from_disc_two_discs(
     assert _digests(out) == _digests(inst.data("alpha"))
 
 
+def test_from_disc_lower_label_of_one_session_is_accepted(
+    world: _World, tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#1006: two discs of ONE burn session carry the same snapshot list,
+    so the lower label may be given with the higher one under
+    --volume-dir.  Only a later disc that knows a backup the disc given
+    does not stops the command (tests/integration/test_from_disc_newest.py)."""
+    inst = world.inst
+    first, second = world.labels
+    assert inst.disc_snapshots(first, "alpha") == inst.disc_snapshots(
+        second, "alpha") != set()
+    out = tmp_path / "restored"
+    with caplog.at_level(logging.INFO):
+        rc = _from_disc(
+            str(world.discs / first), str(out), "--password-file",
+            str(inst.key("alpha")), "--repo", "alpha",
+            "--volume-dir", str(world.discs),
+        )
+    assert rc == 0, caplog.text
+    assert "newer disc than" not in caplog.text
+    assert _digests(out) == _digests(inst.data("alpha"))
+
+
 def _discs_of(catalog: Path, packs: set[str]) -> set[tuple[str, str]]:
     """(pack, label) of every volume *catalog* puts each of *packs* on."""
     conn = sqlite3.connect(f"file:{catalog}?mode=ro", uri=True)

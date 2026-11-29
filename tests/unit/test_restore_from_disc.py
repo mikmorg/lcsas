@@ -9,9 +9,12 @@ in tests/integration/test_owner_restore_commands.py.
 from __future__ import annotations
 
 import argparse
+import os
 import sqlite3
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 from lcsas.cli.main import build_parser, cmd_restore_from_disc
 from lcsas.db.repos import register_repo
@@ -484,3 +487,227 @@ class TestFromDiscPythonReader:
         rc = self._run(tmp_path, None, failures=2)
         assert rc == 4
         assert "RESTORE_FAILURES.txt" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# A newer disc under --volume-dir (#1006)
+# ---------------------------------------------------------------------------
+
+
+def _labelled(folder: Path, label: str) -> Path:
+    """Give the disc tree at *folder* a ``volume_info.json`` label."""
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "volume_info.json").write_text(f'{{"label": "{label}"}}')
+    return folder
+
+
+def _snapshots(disc: Path, *names: str, repo: str = "family") -> Path:
+    """Make *names* the snapshot list of *repo* on the disc tree *disc*."""
+    snaps = disc / "metadata" / repo / "snapshots"
+    _write_disc_metadata(disc / "metadata" / repo)
+    for old in snaps.iterdir():
+        old.unlink()
+    for name in names:
+        (snaps / name).write_bytes(b"")
+    return snaps
+
+
+class TestFromDiscNewerDisc:
+    """The snapshot list comes from the disc given.  With no
+    ``--snapshot``, the command stops when a later disc under
+    ``--volume-dir`` knows a snapshot of the repository that the disc
+    given does not."""
+
+    OLD = "LCSAS_BD25_2026_0001"
+    NEW = "LCSAS_BD25_2026_0003"
+
+    def _args(self, tmp_path, **kwargs) -> argparse.Namespace:
+        """The disc given: label OLD, snapshots ``aaa`` and ``bbb``."""
+        disc = _labelled(_disc(tmp_path), self.OLD)
+        _snapshots(disc, "aaa", "bbb")
+        return _make_disc_args(
+            disc=disc, password_file=_password(tmp_path),
+            restore_folder=tmp_path / "restored",
+            volume_dir=tmp_path / "vols", **kwargs,
+        )
+
+    def _later(self, args, *names: str, repo: str = "family") -> Path:
+        """A disc labelled NEW under --volume-dir with those snapshots
+        of *repo*; returns its snapshots folder."""
+        later = _labelled(args.volume_dir / "any-folder-name", self.NEW)
+        return _snapshots(later, *names, repo=repo)
+
+    def test_label_key_is_year_then_number(self):
+        from lcsas.cli.commands.restore import _label_key
+
+        # The example in restore.sh's label_key.
+        assert _label_key("LCSAS_CD700_2026_0002") > _label_key(
+            "LCSAS_CD700_2025_0019")
+        # The media type in the label does not count.
+        assert _label_key("LCSAS_BD25_2026_0010") > _label_key(
+            "LCSAS_MD100_2026_0009")
+        # A label of another shape counts as the oldest.
+        for odd in ("", "backup", "LCSAS_BD25_2026_000x", "2026_0001"):
+            assert _label_key(odd) == (0, 0), odd
+
+    def test_later_disc_with_a_new_snapshot_is_refused(self, tmp_path, caplog):
+        args = self._args(tmp_path)
+        self._later(args, "aaa", "bbb", "ccc")
+        # A disc older than the one given changes nothing.
+        _labelled(args.volume_dir / "older", "LCSAS_BD25_2025_0009")
+        rc, reader_cls, _ = _run_reader(args)
+        assert rc == 2
+        reader_cls.assert_not_called()
+        assert (
+            f"{self.NEW} under --volume-dir is a newer disc than {self.OLD} "
+            f"and knows a backup that {self.OLD} does not. The newest disc "
+            "knows the latest backup: pass it as the disc. To restore an "
+            "older backup on purpose, name it with --snapshot."
+        ) in caplog.text
+        assert not args.restore_folder.exists()
+
+    def test_later_disc_with_one_new_and_one_forgotten_is_refused(
+        self, tmp_path,
+    ):
+        args = self._args(tmp_path)
+        self._later(args, "bbb", "ccc")
+        rc, reader_cls, _ = _run_reader(args)
+        assert rc == 2
+        reader_cls.assert_not_called()
+
+    def test_volume_dir_that_is_itself_the_later_disc(self, tmp_path):
+        args = self._args(tmp_path)
+        _labelled(args.volume_dir, self.NEW)
+        _snapshots(args.volume_dir, "aaa", "bbb", "ccc")
+        rc, reader_cls, _ = _run_reader(args)
+        assert rc == 2
+        reader_cls.assert_not_called()
+
+    def test_same_snapshot_lists_are_accepted(self, tmp_path, caplog):
+        """Two discs of one burn session: either may be given."""
+        args = self._args(tmp_path)
+        self._later(args, "aaa", "bbb")
+        rc, reader_cls, _ = _run_reader(args)
+        assert rc == 0
+        reader_cls.assert_called_once()
+        assert "newer disc than" not in caplog.text
+
+    def test_later_disc_with_fewer_snapshots_only_is_accepted(self, tmp_path):
+        """A snapshot forgotten since: the later disc knows nothing new."""
+        args = self._args(tmp_path)
+        self._later(args, "aaa")
+        rc, reader_cls, _ = _run_reader(args)
+        assert rc == 0
+        reader_cls.assert_called_once()
+
+    def test_later_disc_without_a_snapshots_folder_is_not_counted(
+        self, tmp_path,
+    ):
+        args = self._args(tmp_path)
+        self._later(args).rmdir()
+        rc, reader_cls, _ = _run_reader(args)
+        assert rc == 0
+        reader_cls.assert_called_once()
+
+    def test_later_disc_with_an_unreadable_snapshots_folder_is_not_counted(
+        self, tmp_path,
+    ):
+        if os.geteuid() == 0:
+            pytest.skip("root reads any folder")
+        args = self._args(tmp_path)
+        snaps = self._later(args, "aaa", "bbb", "ccc")
+        snaps.chmod(0)
+        try:
+            rc, reader_cls, _ = _run_reader(args)
+        finally:
+            snaps.chmod(0o755)
+        assert rc == 0
+        reader_cls.assert_called_once()
+
+    def test_no_snapshots_folder_on_the_disc_given_skips_the_check(
+        self, tmp_path, caplog,
+    ):
+        """``restore_from_disc`` refuses that disc in its own words."""
+        args = self._args(tmp_path)
+        self._later(args, "aaa", "bbb", "ccc")
+        _snapshots(args.disc).rmdir()
+        rc, reader_cls, _ = _run_reader(args)
+        assert rc == 1
+        reader_cls.assert_not_called()
+        assert "carries no snapshot of repository 'family'" in caplog.text
+        assert "newer disc than" not in caplog.text
+
+    def test_unreadable_snapshots_folder_on_the_disc_given_skips_the_check(
+        self, tmp_path,
+    ):
+        if os.geteuid() == 0:
+            pytest.skip("root reads any folder")
+        from lcsas.cli.commands.restore import _newer_disc_under
+
+        args = self._args(tmp_path)
+        self._later(args, "aaa", "bbb", "ccc")
+        assert _newer_disc_under(
+            args.disc, args.volume_dir, None, None,
+        ) == (self.NEW, self.OLD)
+        snaps = args.disc / "metadata" / "family" / "snapshots"
+        snaps.chmod(0)
+        try:
+            found = _newer_disc_under(args.disc, args.volume_dir, None, None)
+        finally:
+            snaps.chmod(0o755)
+        assert found is None
+
+    def test_snapshot_named_is_restored_as_before(self, tmp_path):
+        args = self._args(tmp_path, snapshot="abc123")
+        self._later(args, "aaa", "bbb", "ccc")
+        rc, _, restorer = _run_reader(args)
+        assert rc == 0
+        assert restorer.restore.call_args.kwargs["snapshot_id"] == "abc123"
+
+    def test_later_disc_without_the_repository_is_not_counted(self, tmp_path):
+        """A set retired before the later disc: this disc is its last."""
+        args = self._args(tmp_path)
+        self._later(args, "ccc", repo="another-set")
+        rc, reader_cls, _ = _run_reader(args)
+        assert rc == 0
+        reader_cls.assert_called_once()
+
+    def test_a_meta_disc_under_volume_dir_is_not_counted(self, tmp_path):
+        """The META disc carries the repository's metadata too, but its
+        ``volume_info.json`` has no label (``"type": "meta"``): it is
+        never the newer disc, and nobody is told to pass it."""
+        args = self._args(tmp_path)
+        meta = args.volume_dir / "LCSAS_META"
+        _snapshots(meta, "aaa", "bbb", "ccc")
+        (meta / "volume_info.json").write_text(
+            '{"type": "meta", "created_at": "2027-01-01T00:00:00+00:00"}')
+        rc, reader_cls, _ = _run_reader(args)
+        assert rc == 0
+        reader_cls.assert_called_once()
+
+    def test_same_and_older_labels_are_not_newer(self, tmp_path):
+        """Only a LATER label is looked at, whatever its snapshot list."""
+        args = self._args(tmp_path)
+        for label in (self.OLD, "LCSAS_BD25_2025_0007"):
+            other = _labelled(args.volume_dir / label, label)
+            _snapshots(other, "aaa", "bbb", "ccc")
+        rc, _, _ = _run_reader(args)
+        assert rc == 0
+
+    def test_a_disc_without_a_label_is_restored_as_before(self, tmp_path):
+        """No ``volume_info.json`` on the disc given: nothing to compare."""
+        args = self._args(tmp_path)
+        (args.disc / "volume_info.json").unlink()
+        self._later(args, "aaa", "bbb", "ccc")
+        rc, _, _ = _run_reader(args)
+        assert rc == 0
+
+    def test_an_unreadable_catalog_is_reported_as_before(self, tmp_path, caplog):
+        args = self._args(tmp_path)
+        self._later(args, "aaa", "bbb", "ccc")
+        (args.disc / "catalog.db").write_bytes(b"not a database" * 100)
+        rc, reader_cls, _ = _run_reader(args)
+        assert rc == 1
+        reader_cls.assert_not_called()
+        assert "another disc" in caplog.text
+        assert "newer disc than" not in caplog.text

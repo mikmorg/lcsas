@@ -701,8 +701,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Restore directly from disc — no config file or mirror needed.",
         description=(
             "Restore from a mounted or extracted LCSAS disc without any config "
-            "file or live mirror. Works offline from any disc that contains "
-            "catalog.db and the repository metadata. "
+            "file or live mirror. Works offline from a disc that contains "
+            "catalog.db and the repository metadata: give the newest data "
+            "disc you have, because its snapshot list decides what can be "
+            "restored. "
             "The restore is done by the tier-3 Python reader: it reads packs "
             "from this disc and the discs under --volume-dir, and asks for "
             "any other disc it needs."
@@ -711,7 +713,9 @@ def build_parser() -> argparse.ArgumentParser:
     fromdisc_p.set_defaults(func=cmd_restore_from_disc)
     fromdisc_p.add_argument(
         "disc", type=Path,
-        help="Path to a mounted or extracted LCSAS disc (must contain catalog.db).",
+        help="The NEWEST data disc you have, mounted or extracted (it must "
+             "contain catalog.db). Its snapshot list decides what can be "
+             "restored.",
     )
     fromdisc_p.add_argument(
         "restore_folder", type=Path,
