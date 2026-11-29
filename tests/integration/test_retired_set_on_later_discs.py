@@ -118,3 +118,61 @@ def test_retired_sets_file_on_data_discs_and_the_meta_disc(tmp_path: Path) -> No
     assert not (meta / "metadata" / alpha).exists()
     lines = _set_lines(meta / "metadata" / "RETIRED_SETS.txt")
     assert len(lines) == 1 and line.fullmatch(lines[0]), lines
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def test_retired_set_kept_at_locations_with_different_discs(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#1018: the set's highest-numbered volume was staged for one location
+    only (``stage --for-location Offsite_B``): its one disc is kept there.
+    The heir at Home_Shelf or Offsite_A holds only the first volume, so
+    `repo retire`, the estate card and every later disc name each
+    location's own disc, not the one Offsite_B holds."""
+    inst = ScratchInstall(tmp_path / "x", locations=("Home_Shelf", "Offsite_A"))
+    for name in inst.repos:
+        inst.backup(name, "f1.bin")
+    inst.add_repos()
+    assert inst.lcsas("scan") == 0
+    assert inst.lcsas("stage") == 0
+    first_session = inst.sessions()[-1]
+    inst.mark_burned(first_session, "Home_Shelf")
+    inst.mark_burned(first_session, "Offsite_A")
+    (first,) = inst.labels()
+    assert inst.lcsas("location", "add", "Offsite_B") == 0
+    assert inst.lcsas("stage", "--for-location", "Offsite_B") == 0
+    inst.mark_burned(inst.sessions()[-1], "Offsite_B")
+    (second,) = (lab for lab in inst.labels() if lab != first)
+
+    shutil.rmtree(inst.mirror("alpha"))
+    with caplog.at_level(logging.INFO):
+        assert inst.lcsas("repo", "retire", "alpha") == 0
+    (date,) = re.findall(r"alpha: retired after (\d{4}-\d\d-\d\d)\.",
+                         caplog.text)
+    sentence = _flat(
+        f"alpha: retired after {date}.  Its backups are on the discs up to "
+        f"{second} at Offsite_B, and up to {first} at Home_Shelf and "
+        "Offsite_A.  To restore it, use the highest-numbered of those discs "
+        'that you have as the "newest data disc".')
+    assert sentence in _flat(caplog.text), caplog.text
+    text = inst.config.read_text()
+    inst.config.write_text(re.sub(r"\[repos\.alpha\]\n(?:[^\[\n].*\n)*", "", text))
+
+    inst.backup("beta", "f2.bin")
+    assert inst.lcsas("scan") == 0
+    assert inst.lcsas("stage") == 0
+    newest = inst.labels()[-1]
+    assert newest not in (first, second)
+    tree = inst.disc_trees()[newest]
+    for name in ("VOLUME_INFO.txt", "START_HERE.txt"):
+        assert sentence in _flat((tree / name).read_text()), name
+    # The restore scripts' field keeps one label, the highest (#992).
+    lines = _set_lines(tree / "metadata" / "RETIRED_SETS.txt")
+    assert lines == [f"{inst.repo_id('alpha')}|{second}|{date}|alpha"], lines
+
+    out = tmp_path / "estate.txt"
+    assert inst.lcsas("estate", "card", "--output", str(out)) == 0
+    assert sentence in _flat(out.read_text()), out.read_text()

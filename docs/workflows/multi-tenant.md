@@ -217,6 +217,23 @@ The disc is the highest-numbered burned volume holding a pack of the set
 no retirement date, so the date is that disc's and the sentence says
 "after". Reprint the estate card after retiring a set.
 
+An heir starts from the newest disc of the set that they hold (#1018).
+When the locations hold different newest discs of it (say its last
+volume was staged with `stage --for-location Offsite_B`, so only
+Offsite_B has a disc of it), the sentence names each location's own:
+
+    alpha: retired after 2026-11-23.  Its backups are on the discs up to
+    LCSAS_BD25_2026_0011 at Offsite_B, and up to LCSAS_BD25_2026_0010
+    at Home_Shelf.  To restore it, use the highest-numbered of those
+    discs that you have as the "newest data disc".
+
+A location holds a volume when an in-service disc of it is there and
+the volume is burned, the same rule as `location list`. When the catalog
+has no disc record for a burned volume of the set, it cannot say where
+each disc is, and the one highest-numbered disc is named.
+`metadata/RETIRED_SETS.txt` keeps one label, the highest-numbered: the
+restore scripts read that field and print #959's one-disc sentence.
+
 **Also remove its `[repos.<name>]` block from the config.** Retirement is
 a *catalog* fact, but mirror-existence validation is a *config* one:
 `validate_config` (`src/lcsas/config/settings.py`) treats a missing
