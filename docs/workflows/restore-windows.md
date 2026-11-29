@@ -354,9 +354,11 @@ layout) or several.
     answer in a row, ends with exit 77 (`:pw_gave_up`).
     - **Share cards** (`:shares_ask`): `The password for <name> is
       split into N share cards; you need any K of them (Split ID
-      NNNNN).`, then for each card `Share card i of K: type all the
-      words on one line, then ENTER` / `(or Q to quit).` and `Words of
-      card i:`. Each card goes in its own file in a new
+      NNNNN).`, then for each card `Share cards typed so far: i of
+      the K needed.` / `Type the words of any share card you have not
+      typed yet, on one line,` / `then ENTER (or Q to quit).` and
+      `Words of the card:` (no card is asked for by a number, #1002).
+      Each card goes in its own file in a new
       `%TEMP%\lcsas-shares-*` folder and is checked alone with
       `lcsas-shares.exe <file>`: exit 3 names the mistyped word and
       asks for that card again; any code but 0, 1 and 3 means the

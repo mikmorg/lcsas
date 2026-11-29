@@ -69,13 +69,29 @@ def test_find_prompt_reads_restore_sh_questions_in_order() -> None:
         "Several backup sets on this archive:\r\n  1) a\r\n  2) b\r\n"
         "Choose a backup set (number or name): a\r\n"
         "Type the password for a, then ENTER (Q then ENTER to quit).\r\n"
+        "Nothing shows on the screen while you type the password: that is "
+        "normal.\r\n"
         "Password: \r\n"
-        "Share card 2 of 2: type all the words on one line, then ENTER "
-        "(or Q to quit).\r\n> words\r\n"
+        "Share cards typed so far: 1 of the 2 needed.\r\n"
+        "Type the words of any share card you have not typed yet, on one line,\r\n"
+        "then ENTER (or Q to quit).\r\n> words\r\n"
         "\r\nRestore another backup set from these discs? [y/N] "
     )
     assert _keys(text, "sh") == ["newest data disc", "which set", "password",
-                                 "card 2", "another set"]
+                                 "card, 1 typed", "another set"]
+
+
+def test_find_prompt_reads_the_older_disc_question_in_both_scripts() -> None:
+    """#1002: the older-disc question ends "ENTER, O, S or Q: " in both
+    scripts, and is not taken for the newest data disc question."""
+    sh = ("ENTER, S or Q: \r\n"
+          "S then ENTER: use the copy from the META disc.  Q then ENTER: quit.\r\n"
+          "ENTER, O, S or Q: ")
+    assert _keys(sh, "sh") == ["newest data disc", "fewer backups"]
+    bat = ("Newest data disc: \r\n"
+           " S then ENTER: use the copy from the META disc.  Q then ENTER: quit.\r\n"
+           "ENTER, O, S or Q: ")
+    assert _keys(bat, "bat") == ["newest data disc", "fewer backups"]
 
 
 def test_find_prompt_reads_restore_bat_questions_in_order() -> None:
@@ -83,13 +99,17 @@ def test_find_prompt_reads_restore_bat_questions_in_order() -> None:
         "Newest data disc: \r\n"
         "Which one do you want to restore? [1]: \r\n"
         "Restore to which folder? [C:\\Users\\me\\Documents\\restored]: \r\n"
-        "Words of card 1: \r\n"
+        "Share cards typed so far: 0 of the 2 needed.\r\n"
+        "Type the words of any share card you have not typed yet, on one line,\r\n"
+        "then ENTER (or Q to quit).\r\n"
+        "Words of the card: \r\n"
         "Password: \r\n"
         "Restore another backup set from these discs? [y/N]: \r\n"
         "Press any key to continue . . . "
     )
     assert _keys(text, "bat") == ["newest data disc", "which set", "folder",
-                                  "card 1", "password", "another set", "pause"]
+                                  "card, 0 typed", "password", "another set",
+                                  "pause"]
     # "Password: " inside a word is not the question.
     assert _keys("the Repository password: is wrong", "bat") == []
 

@@ -201,13 +201,21 @@ class Phrase:
 #: box ends with the abort line, perhaps a note, the frame, then "> ".
 TIER1_BOX_END = r"Type 'q' then ENTER to stop for now\.[\s\S]*?\n\+-+\+\r?\n> "
 
+#: The share card question, the same words in both scripts (#1002).
+_CARD_QUESTION = (
+    r"Share cards typed so far: (?P<n>\d+) of the \d+ needed\.\r?\n"
+    r"Type the words of any share card you have not typed yet, on one line,\r?\n"
+    r"then ENTER \(or Q to quit\)\.")
+
 PROMPTS: tuple[Phrase, ...] = (
     Phrase("newest data disc", sh=r"ENTER, S or Q: ", bat=r"Newest data disc: "),
     # #952: the disc put in knows fewer backups of a set than the copy in
     # hand (the META disc's, or one read from a newer disc).
+    # ENTER looks again, O restores this disc's older backup, S keeps
+    # the copy in hand (#1002: no key with two meanings).
     Phrase("fewer backups",
-           sh=r"ENTER \(this disc\), S \(the copy\) or Q: ",
-           bat=r"ENTER \(this disc\), S \(the copy\) or Q: "),
+           sh=r"ENTER, O, S or Q: ",
+           bat=r"ENTER, O, S or Q: "),
     Phrase("which set",
            sh=r"Choose a backup set \(number or name\): ",
            bat=r"Which one do you want to restore\? \[1\]: "),
@@ -219,10 +227,12 @@ PROMPTS: tuple[Phrase, ...] = (
                r"Q then ENTER: no other set\): )"),
            bat=r"Restore to which folder\? \[[^\]\r\n]*\]: ", by_driver=True),
     Phrase("password", sh=r"(?<![a-z])Password: ", bat=r"(?<![a-z])Password: "),
-    Phrase("card {n}",
-           sh=(r"Share card (?P<n>\d+) of \d+: type all the words on one line, "
-               r"then ENTER \(or Q to quit\)\.\r?\n> "),
-           bat=r"Words of card (?P<n>\d+): "),
+    # The share card question (#1002): it names no card by a number (a
+    # card's own heading is "Share : 3 of 3"), only how many are typed.
+    # The same two lines in both scripts; ``n`` is that count.
+    Phrase("card, {n} typed",
+           sh=_CARD_QUESTION + r"\r?\n> ",
+           bat=_CARD_QUESTION + r"\r?\nWords of the card: "),
     Phrase("another set",
            sh=r"Restore another backup set from these discs\? \[y/N\] ",
            bat=r"Restore another backup set from these discs\? \[y/N\]: "),
@@ -337,6 +347,23 @@ DIFFERENCES: dict[str, Difference] = {
         why=("kept (#966): restore.bat shows its default in brackets "
              "([1]), and cmd cannot tell an empty answer from the end of "
              "its input"),
+        deliberate=True,
+    ),
+    "password shown": Difference(
+        what=("restore.sh hides the password as it is typed, and says that "
+              "nothing shows on the screen; restore.bat shows it, and says "
+              "that it is shown"),
+        why=("cmd has no hidden input (#607); #1002 item 3 adds restore.sh's "
+             "line only"),
+        deliberate=True,
+    ),
+    "empty at the older disc": Difference(
+        what=("ENTER at the older-disc question with the same disc still in: "
+              "restore.sh asks again for as long as it is pressed; restore.bat "
+              "uses the disc at the third empty answer in a row, and says so"),
+        why=("#1002: cmd cannot tell an empty answer from the end of its "
+             "input, so restore.bat counts them, and a run whose input has "
+             "ended goes on with the disc as it did before"),
         deliberate=True,
     ),
     "too big to count": Difference(
@@ -1279,9 +1306,31 @@ _RETIRED_SENTENCE = r"\s+".join(
     {"DATE.": r"\d{4}-\d\d-\d\d\.", "LABEL.": r"LCSAS_\w+\."}.get(w, re.escape(w))
     for w in _RETIRED_WORDS.split())
 
+#: #1002: the older-disc question, the same four lines in both scripts.
+_OLDER_QUESTION = (
+    r"If you have a newer data disc, put it in now\.\s+"
+    r"ENTER: I put in another disc: look again\.\s+"
+    r"O then ENTER: I have no newer disc: restore the OLDER backup on this one\.\s+"
+    r"S then ENTER: use the copy from the META disc\.\s+Q then ENTER: quit\.")
+#: #1002: after O, said before the restore starts and in the closing banner.
+_OLDER_BEFORE = (r"You chose an older disc\.\s+The backup restored next is the newest "
+                 r"on THIS\s+disc; a later disc holds a newer one\.")
+_OLDER_BANNER = (r"This was an OLDER backup \(disc LCSAS_\w+_0001\)\.\s+If you find\s+"
+                 r"a data disc with a later label, run the restore again with it\.")
+#: #1002: ENTER with the same disc still in.
+_SAME_DISC = r"No newer data disc found: this is still the disc labelled LCSAS_\w+_0001\."
+#: #1002: the last lines of a run that ends after a complete restore.
+_CLOSING = (r"The restore is finished\.\s+You may take the disc out of the drive\.\s+"
+            r"The tools folder \([^)\r\n]+\) (?:was removed|is removed when this "
+            r"script ends)\.")
+#: #1002: the share card question's first line (see :data:`_CARD_QUESTION`).
+_CARDS_SO_FAR = r"Share cards typed so far: {} of the 2 needed\."
+
 JOURNEYS: tuple[Journey, ...] = (
     # #952 b, #966 item 2: before the restore and at its end, the
-    # backup is named by its date.
+    # backup is named by its date.  #1002: restore.sh says that the
+    # password does not show (restore.bat shows it, and says so), and
+    # the run ends with a closing line.
     Journey(
         name="one set, password typed, one disc",
         archive="one set",
@@ -1290,7 +1339,18 @@ JOURNEYS: tuple[Journey, ...] = (
                       restored=PHOTOS, tools_folder="removed", disc_asked=False,
                       says=(rf"Restoring the backup of {_DATE}, the newest on "
                             r"these discs\.",
-                            rf"The backup of {_DATE} is restored\.")),
+                            rf"The backup of {_DATE} is restored\.",
+                            r"Nothing shows on the screen while you type the "
+                            r"password: that is normal\.\r?\nPassword: ",
+                            _CLOSING),
+                      never_says=(r"OLDER backup", r"You chose an older disc")),
+        differs={"bat": Differs(
+            because=("password shown",),
+            says=(rf"Restoring the backup of {_DATE}, the newest on "
+                  r"these discs\.",
+                  rf"The backup of {_DATE} is restored\.",
+                  r"What you type for the password is shown on the screen",
+                  _CLOSING))},
     ),
     Journey(
         name="two sets, pick by name, newest data disc asked first",
@@ -1309,9 +1369,13 @@ JOURNEYS: tuple[Journey, ...] = (
                Card(DOCS, 3), "n"),
         expect=Expect(exit=ScriptExit.OK,
                       asked=("newest data disc", "which set", "folder",
-                             "card 1", "card 1", "card 2", "another set"),
+                             "card, 0 typed", "card, 0 typed", "card, 1 typed",
+                             "another set"),
                       restored=DOCS, tools_folder="removed",
-                      says=(rf"'{TYPO_WORD}' is not a share word",)),
+                      says=(rf"'{TYPO_WORD}' is not a share word",
+                            _CARDS_SO_FAR.format(0), _CARDS_SO_FAR.format(1)),
+                      # #1002: no card is asked for by a number.
+                      never_says=(r"Share card \d+ of \d+", r"Words of card \d")),
         differs={"bat": Differs(because=("menu by number",))},
     ),
     # #955: the share card as printed: the words typed with their
@@ -1323,7 +1387,7 @@ JOURNEYS: tuple[Journey, ...] = (
                Card(DOCS, 3, numbered=True), "n"),
         expect=Expect(exit=ScriptExit.OK,
                       asked=("newest data disc", "which set", "folder",
-                             "card 1", "card 2", "another set"),
+                             "card, 0 typed", "card, 1 typed", "another set"),
                       restored=DOCS, tools_folder="removed"),
         differs={"bat": Differs(because=("menu by number",))},
     ),
@@ -1336,7 +1400,8 @@ JOURNEYS: tuple[Journey, ...] = (
                Card(DOCS, 3), "n"),
         expect=Expect(exit=ScriptExit.OK,
                       asked=("newest data disc", "which set", "folder",
-                             "card 1", "card 2", "card 2", "another set"),
+                             "card, 0 typed", "card, 1 typed", "card, 1 typed",
+                             "another set"),
                       restored=DOCS, tools_folder="removed",
                       says=(r"That is a card you already typed",)),
         differs={"bat": Differs(because=("menu by number",))},
@@ -1350,8 +1415,8 @@ JOURNEYS: tuple[Journey, ...] = (
                Card(DOCS, 1), Card(DOCS, 3), "n"),
         expect=Expect(exit=ScriptExit.OK,
                       asked=("newest data disc", "which set", "folder",
-                             "card 1", "card 2", "card 2", "card 1", "card 2",
-                             "another set"),
+                             "card, 0 typed", "card, 1 typed", "card, 1 typed",
+                             "card, 0 typed", "card, 1 typed", "another set"),
                       restored=DOCS, tools_folder="removed",
                       says=(r"Card 2 is not from the same split as card 1",
                             r"Card 1 begins 'duckling enlarge'")),
@@ -1365,8 +1430,8 @@ JOURNEYS: tuple[Journey, ...] = (
                Card(DOCS, 1), Card(DOCS, 3), "n"),
         expect=Expect(exit=ScriptExit.OK,
                       asked=("newest data disc", "which set", "folder",
-                             "card 1", "password", "password", "card 1",
-                             "card 2", "another set"),
+                             "card, 0 typed", "password", "password", "card, 0 typed",
+                             "card, 1 typed", "another set"),
                       restored=DOCS, tools_folder="removed",
                       says=(r"C then ENTER to type the share cards\s+instead",)),
         differs={"bat": Differs(because=("menu by number",))},
@@ -1380,7 +1445,7 @@ JOURNEYS: tuple[Journey, ...] = (
         typed=(NEWEST, Pick(DOCS), "P", Rebuilt(DOCS, (1, 3)), "n"),
         expect=Expect(exit=ScriptExit.OK,
                       asked=("newest data disc", "which set", "folder",
-                             "card 1", "password", "another set"),
+                             "card, 0 typed", "password", "another set"),
                       restored=DOCS, tools_folder="removed"),
         differs={"bat": Differs(because=("menu by number",))},
     ),
@@ -1455,7 +1520,12 @@ JOURNEYS: tuple[Journey, ...] = (
         expect=Expect(exit=ScriptExit.NOT_ALL_RESTORED,
                       asked=("newest data disc", "folder", "password"),
                       tools_folder="removed",
-                      says=(r"could not be restored", r"RESTORE_FAILURES\.txt")),
+                      # #1002: entries, and what an entry can be.
+                      says=(r"but \d+ entr(?:y|ies) could not be restored\.",
+                            r"An entry can be a whole folder: the files inside it\s+"
+                            r"are missing too\.",
+                            r"RESTORE_FAILURES\.txt"),
+                      never_says=(r"The restore is finished",)),
     ),
     Journey(
         name="--backup-set with an unknown name",
@@ -1534,7 +1604,7 @@ JOURNEYS: tuple[Journey, ...] = (
         expect=Expect(exit=ScriptExit.OK,
                       asked=("newest data disc", "which set", "folder",
                              "password", "another set", "which set", "folder",
-                             "card 1", "card 2"),
+                             "card, 0 typed", "card, 1 typed"),
                       restored=(PHOTOS, DOCS), tools_folder="removed"),
         differs={"bat": Differs(because=("menu by number",))},
     ),
@@ -1599,8 +1669,12 @@ JOURNEYS: tuple[Journey, ...] = (
     ),
     # #952: a data disc that knows fewer backups than the META disc's
     # copy, put in at the newest data disc question.  The person is
-    # asked; S restores the newest backup (tier 1 then asks for the
-    # newer disc, which holds its packs), ENTER this disc's.
+    # asked.  #1002: no key has two meanings there.  ENTER looks again
+    # (the same disc still in: said, and asked again; a newer disc put
+    # in: the restore goes on with it); O restores this disc's older
+    # backup, and says so before the restore and in the closing banner;
+    # S restores the newest backup from the copy in hand (tier 1 then
+    # asks for the newer disc, which holds its packs); Q stops.
     Journey(
         name="older disc at the question, S: the META disc's copy",
         archive="two sessions",
@@ -1610,16 +1684,35 @@ JOURNEYS: tuple[Journey, ...] = (
                              "password"),
                       restored=DOC, tools_folder="removed",
                       says=(r"This disc carries 1 backup of 'documents'; "
-                            r"the copy from the META disc knows 2",)),
+                            r"the copy from the META disc knows 2",
+                            _OLDER_QUESTION,
+                            r"Using that copy: the restore asks for the discs it needs\."),
+                      never_says=(r"OLDER backup \(disc", r"You chose an older disc")),
     ),
     Journey(
-        name="older disc at the question, ENTER: this disc's backup",
+        name="older disc at the question, ENTER with it still in asks again, then O",
         archive="two sessions",
-        typed=(Insert("oldest"), "", Password(DOC)),
+        typed=(Insert("oldest"), "", "o", Password(DOC)),
+        expect=Expect(exit=ScriptExit.OK,
+                      asked=("newest data disc", "fewer backups", "fewer backups",
+                             "folder", "password"),
+                      restored=FIRST.format(DOC), tools_folder="removed",
+                      says=(_OLDER_QUESTION, _SAME_DISC, _OLDER_BEFORE,
+                            _OLDER_BANNER, _CLOSING)),
+    ),
+    Journey(
+        name="older disc at the question, O: this disc's older backup, and said",
+        archive="two sessions",
+        typed=(Insert("oldest"), "O", Password(DOC)),
         expect=Expect(exit=ScriptExit.OK,
                       asked=("newest data disc", "fewer backups", "folder",
                              "password"),
-                      restored=FIRST.format(DOC), tools_folder="removed"),
+                      restored=FIRST.format(DOC), tools_folder="removed",
+                      # Before tier 1's own line, and inside the banner.
+                      says=(_OLDER_BEFORE + rf"[\s\S]*Restoring the backup of {_DATE}, "
+                            r"the newest on these discs\.",
+                            r"Restore complete\.[\s\S]*" + _OLDER_BANNER),
+                      never_says=(r"No newer data disc found",)),
     ),
     Journey(
         name="older disc at the question, then the newer one put in",
@@ -1628,7 +1721,41 @@ JOURNEYS: tuple[Journey, ...] = (
         expect=Expect(exit=ScriptExit.OK,
                       asked=("newest data disc", "fewer backups", "folder",
                              "password"),
-                      restored=DOC, tools_folder="removed"),
+                      restored=DOC, tools_folder="removed",
+                      never_says=(r"OLDER backup \(disc", r"You chose an older disc",
+                                  r"No newer data disc found")),
+    ),
+    Journey(
+        name="older disc at the question, Q stops",
+        archive="two sessions",
+        typed=(Insert("oldest"), "q"),
+        expect=Expect(exit=ScriptExit.USER_ABORT,
+                      asked=("newest data disc", "fewer backups"),
+                      says=(_OLDER_QUESTION,),
+                      never_says=(r"Restoring the backup",)),
+    ),
+    # #1002: ENTER, again and again, with the same disc still in.
+    # restore.sh asks for as long as it is pressed; restore.bat cannot
+    # tell an empty answer from the end of its input, so the third in a
+    # row uses the disc, as a run with nobody to answer did before, and
+    # says so.
+    Journey(
+        name="older disc at the question, ENTER three times with it still in",
+        archive="two sessions",
+        typed=(Insert("oldest"), "", "", "", "q"),
+        expect=Expect(exit=ScriptExit.USER_ABORT,
+                      asked=("newest data disc", "fewer backups", "fewer backups",
+                             "fewer backups", "fewer backups"),
+                      says=(_SAME_DISC,)),
+        differs={"bat": Differs(
+            because=("empty at the older disc",),
+            exit=ScriptExit.OK,
+            asked=("newest data disc", "fewer backups", "fewer backups",
+                   "fewer backups", "folder", "password"),
+            typed=(Insert("oldest"), "", "", "", Password(DOC)),
+            says=(_SAME_DISC,
+                  r"No other disc after three tries, so this disc "
+                  r"\(LCSAS_\w+_0001\) is used\."))},
     ),
     Journey(
         name="the newest data disc knows as many backups: no question",

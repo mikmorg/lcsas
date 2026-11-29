@@ -550,7 +550,9 @@ def test_finished_with_errors_is_reported_as_finished(tmp_path: Path) -> None:
                    extra_env={"LCSAS_PASSWORD": "test-password"})
     out = res.stdout + res.stderr
     assert res.returncode == 4, f"rc={res.returncode}\n--- output ---\n{out}"
-    assert "The restore finished, but 1 item(s) could not be restored." in out, out
+    # #1002: "entries", and what one can be.
+    assert "The restore finished, but 1 entry could not be restored." in out, out
+    assert "An entry can be a whole folder: the files inside it are missing too." in out, out
     assert "E:\\restored\\RESTORE_FAILURES.txt" in out, out
     assert "stopped before it finished" not in out, out
     assert "[tier 2]" not in out and "trying tier 2" not in out, out

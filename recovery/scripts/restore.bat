@@ -52,7 +52,7 @@ REM own environment; without this a later run from the same prompt
 REM would think it had already been relocated.
 for %%R in ("%LCSAS_RELOCATED%") do (set "LCSAS_RELOCATED=" & setlocal enabledelayedexpansion & set "LCSAS_RELOCATED=%%~R")
 REM The script's own state, never taken from the caller's environment.
-for %%V in (CACHE_SET_HERE ANOTHER_PASS STAYING_ON_DISC METADATA_SET_HERE PW_NOTE_SAID NEWEST_ROOT LIST_SNAPSHOTS) do set "%%V="
+for %%V in (CACHE_SET_HERE ANOTHER_PASS STAYING_ON_DISC METADATA_SET_HERE PW_NOTE_SAID NEWEST_ROOT LIST_SNAPSHOTS OLDER_LABEL) do set "%%V="
 REM The ids of the backup sets restored in this run, and how many (#966).
 set "RESTORED_LIST= "
 set "RESTORED_N=0"
@@ -957,6 +957,19 @@ if not defined SET_NAME set "SET_NAME=!CAND_NAME_%SEL%!"
 set "SPLIT_K=!CAND_K_%SEL%!"
 set "SPLIT_N=!CAND_N_%SEL%!"
 set "SPLIT_SID=!CAND_SID_%SEL%!"
+REM OLDER_LABEL (#1002): the label of the older disc the reader chose
+REM with O at the older-disc question, when this set is one of those the
+REM question named and its newest backup is restored (a backup named
+REM with --snapshot is the reader's own choice).  A restore that carries
+REM on takes it from resume.cfg; the label is checked as any label read
+REM from a file (:label_ok).
+set "OLDER_LABEL=!OLDER_%SET_ID%!"
+if not defined RESUME goto :older_label_known
+set "RL_LABEL=!RS_older!"
+call :label_ok
+set "OLDER_LABEL=!RL_LABEL!"
+:older_label_known
+if /i not "!SNAP!"=="latest" set "OLDER_LABEL="
 REM A retired set (#992): where its newest files are (said once a run).
 call :say_retired "!REPO!" "!SET_ID!"
 
@@ -1572,11 +1585,16 @@ echo of a card, and then the password.
 set "SI=1"
 :share_next
 if %SI% gtr %SPLIT_K% goto :shares_combine
+REM #1002: no card is asked for by a number (the question said "Share
+REM card 1 of 2" to a reader holding the card headed "Share : 3 of 3"),
+REM only how many are typed: restore.sh's two lines.
+set /a SH_DONE=SI-1
 echo.
-echo Share card %SI% of %SPLIT_K%: type all the words on one line, then ENTER
-echo ^(or Q to quit^).
+echo Share cards typed so far: %SH_DONE% of the %SPLIT_K% needed.
+echo Type the words of any share card you have not typed yet, on one line,
+echo then ENTER ^(or Q to quit^).
 set "SHARE="
-set /p "SHARE=Words of card %SI%: "
+set /p "SHARE=Words of the card: "
 if not defined SHARE goto :share_empty
 if /i "!SHARE!"=="q" goto :shares_gave_up
 if /i "!SHARE!"=="p" goto :shares_own
@@ -1694,7 +1712,7 @@ goto :share_next
 :share_empty
 set /a PW_EMPTY+=1
 if %PW_EMPTY% geq 3 goto :shares_gave_up
-echo Type the words of share card %SI%, or Q then ENTER to quit.
+echo No words typed.
 goto :share_next
 
 :share_bad
@@ -1832,6 +1850,16 @@ pause
 exit /b 1
 :snap_found
 
+REM The reader chose an older disc at the older-disc question (#1002):
+REM say so before the restore starts.  The reader program then says
+REM "Restoring the backup of DATE, the newest on these discs": the discs
+REM in reach, of which this is the newest, so the two lines agree.
+if not defined OLDER_LABEL goto :older_said
+echo.
+echo You chose an older disc.  The backup restored next is the newest on THIS
+echo disc; a later disc holds a newer one.
+:older_said
+
 REM ----- Tier 1: prebuilt lcsas-restore.exe -------------------------
 set "BIN=%RECOVERY%\bin\%ARCH%\lcsas-restore.exe"
 if exist "%BIN%" (
@@ -1960,6 +1988,9 @@ echo.
 echo ============================================================
 echo  Restore complete.  !RC_N! !RC_F! restored to:
 echo     !TARGET!
+REM #1002: nothing after the choice said an older backup was restored.
+if defined OLDER_LABEL echo  This was an OLDER backup ^(disc !OLDER_LABEL!^).  If you find
+if defined OLDER_LABEL echo  a data disc with a later label, run the restore again with it.
 echo ============================================================
 goto :restore_asked
 :restore_partial
@@ -1967,7 +1998,11 @@ set "PARTIAL=1"
 del /f /q "%PWFILE%" >nul 2>nul
 echo.
 echo ============================================================
-echo  The restore finished, but !NR_N! item^(s^) could not be restored.
+REM #1002: "entries", and what one can be: a row of the list may be a
+REM whole folder, so the count is not a count of files.
+if "!NR_N!"=="1" echo  The restore finished, but 1 entry could not be restored.
+if not "!NR_N!"=="1" echo  The restore finished, but !NR_N! entries could not be restored.
+echo  An entry can be a whole folder: the files inside it are missing too.
 echo  Everything else was restored to: !TARGET!
 echo  The items, and why, are listed in
 echo    !TARGET!\RESTORE_FAILURES.txt
@@ -2025,13 +2060,26 @@ REM which goes; then the tools folder goes too if nothing else is in it
 REM (a stopped restore's files stay, and .lcsas-tools with them).
 if not defined LCSAS_RELOCATED goto :all_done_in_place
 (2>nul > "%TOOLS%\.done" echo.) 2>nul
+set "CLOSE_DIR=!TOOLS!"
+set "CLOSE_SAYS=is removed when this script ends"
 goto :all_done_end
 :all_done_in_place
 if /i "!TOOLS!"=="!TOOLS_TOP!\in-place" rmdir /s /q "!TOOLS!" 2>nul
 del /f /q "!TOOLS_TOP!\.lcsas-tools" >nul 2>nul
 rmdir "!TOOLS_TOP!" >nul 2>nul
 if exist "!TOOLS_TOP!\" call :claim_tools "%TOOLS_TOP%"
+set "CLOSE_DIR=!TOOLS_TOP!"
+set "CLOSE_SAYS=was removed"
+if exist "!TOOLS_TOP!\" set "CLOSE_SAYS=was kept: it holds other files"
 :all_done_end
+REM #1002: the run ended after a complete restore with no closing line.
+REM Not after a restore that could not restore every entry (PARTIAL).
+REM Relocated, the folder goes once this copy has returned (.done).
+if defined PARTIAL goto :all_done_said
+echo.
+echo The restore is finished.  You may take the disc out of the drive.
+echo The tools folder ^(!CLOSE_DIR!^) !CLOSE_SAYS!.
+:all_done_said
 pause
 if defined PARTIAL exit /b 4
 exit /b 0
@@ -2673,15 +2721,24 @@ REM the set's snapshots, and they are never merged across discs (a
 REM backup the owner removed would come back), but it may be an older
 REM disc, or a newer one from which a backup was removed: the script
 REM cannot tell, so it asks.  Snapshot files are named by their content,
-REM so the lists compare by name.  ENTER: this disc (also when the input
-REM has ended), after looking again, as a newer disc may have been put
-REM in.  S: the copy in hand stays for those sets (KEPT_<id>, for the
-REM rest of the run).  Q: OC_QUIT.  Labels are not compared: they are
-REM numbered across all locations.
+REM so the lists compare by name.
+REM No key has two meanings there (#1002), in restore.sh's words.  ENTER
+REM looks again, for a newer disc put in; the same disc still in is said,
+REM and the question asked again.  O uses this disc, and its older
+REM backup: OLDER_<id> = its label, for the lines before the restore and
+REM in the closing banner (resume.cfg carries it on).  S: the copy in
+REM hand stays for those sets (KEPT_<id>, for the rest of the run).
+REM Q: OC_QUIT.  cmd cannot tell an empty answer from the end of its
+REM input, so the third empty answer in a row with no other disc uses
+REM this disc, as every empty answer did up to rc12, and says so: a run
+REM whose input has ended does not ask for ever.  Labels are not
+REM compared: they are numbered across all locations.
 set "OC_QUIT="
 :older_again
 set "OC_ANY="
 set "OC_LIST="
+set "OC_FROM="
+set "OC_EMPTY=0"
 set "OC_LABEL=!NEWEST_LABEL!"
 set "OC_ROOT=!NEWEST_ROOT!"
 for /f "delims=" %%T in ('dir /ad /b "!NEWEST_ROOT!metadata" 2^>nul ^<nul') do call :older_one "%%T"
@@ -2689,26 +2746,59 @@ if not defined OC_ANY goto :eof
 echo  It may be an older disc, or a newer one from which a backup was removed.
 :older_ask
 echo.
-echo  Insert a newer data disc if you have one, then press ENTER.
-echo  ENTER: use this disc.  S then ENTER: use that copy.  Q then ENTER: quit.
+echo  If you have a newer data disc, put it in now.
+echo  ENTER: I put in another disc: look again.
+echo  O then ENTER: I have no newer disc: restore the OLDER backup on this one.
+REM S keeps the copy in hand, which is not always the META disc's: the
+REM line says which, as the lines above it do.
+if defined OC_FROM goto :older_ask_from
+echo  S then ENTER: use the copy from the META disc.  Q then ENTER: quit.
+goto :older_ask_answer
+:older_ask_from
+echo  S then ENTER: use the copy read from the disc labelled !OC_FROM!.
+echo  Q then ENTER: quit.
+:older_ask_answer
 set "OC_ANS="
-set /p "OC_ANS=ENTER (this disc), S (the copy) or Q: "
+set /p "OC_ANS=ENTER, O, S or Q: "
 if /i "!OC_ANS!"=="q" goto :older_quit
 if /i "!OC_ANS!"=="s" goto :older_keep
+if /i "!OC_ANS!"=="o" goto :older_look
 if not defined OC_ANS goto :older_look
-echo  Press ENTER, or type S or Q, then ENTER.
+set "OC_EMPTY=0"
+echo  Press ENTER, or type O, S or Q, then ENTER.
 goto :older_ask
 :older_look
+REM ENTER or O: what is in the drives now.  Another disc is looked at,
+REM whatever was typed (O was about the disc before it).
 call :find_newest
 if not defined NEWEST_ROOT goto :older_gone
-if "!NEWEST_LABEL!"=="!OC_LABEL!" goto :eof
+if "!NEWEST_LABEL!"=="!OC_LABEL!" goto :older_same
 echo.
 echo [lcsas-restore] newest data disc: !NEWEST_LABEL! in drive !NEWEST_ROOT:~0,2!
 goto :older_again
-:older_gone
-REM The disc was taken out: the copy in hand is used as it is.
-set "NEWEST_ROOT=%OC_ROOT%"
+:older_same
+if defined OC_ANS goto :older_use
+set /a OC_EMPTY+=1
+if %OC_EMPTY% geq 3 goto :older_tired
+echo  No newer data disc found: this is still the disc labelled !OC_LABEL!.
+goto :older_ask
+:older_tired
+echo  No other disc after three tries, so this disc ^(!OC_LABEL!^) is used.
 goto :eof
+:older_use
+for %%T in (%OC_LIST%) do set "OLDER_%%T=!OC_LABEL!"
+goto :eof
+:older_gone
+REM The disc was taken out and no data disc is in: asked again.  At the
+REM third empty answer in a row the copy in hand is used as it is, as
+REM before.
+set "NEWEST_ROOT=%OC_ROOT%"
+if defined OC_ANS goto :older_gone_say
+set /a OC_EMPTY+=1
+if %OC_EMPTY% geq 3 goto :eof
+:older_gone_say
+echo  No data disc is in a drive now.  Put a data disc in, then press ENTER.
+goto :older_ask
 :older_keep
 for %%T in (%OC_LIST%) do set "KEPT_%%T=1"
 echo  Using that copy: the restore asks for the discs it needs.
@@ -2747,6 +2837,8 @@ if %OS_N% equ 1 set "OS_B=backup"
 if not defined OC_ANY echo.
 echo  This disc carries !OS_N! !OS_B! of '!OS_NAME!'; !OS_WHERE! knows !OS_M!.
 set "OC_ANY=1"
+REM What S keeps, for its line (#1002): the copy read from MF_LABEL.
+if defined LCSAS_RELOCATED if defined MF_LABEL set "OC_FROM=!MF_LABEL!"
 set "OC_LIST=!OC_LIST! %~1"
 goto :eof
 
@@ -2944,6 +3036,7 @@ if exist "!MS_OLD!\" move "!MS_OLD!" "!MS_DST!" >nul 2>nul
 :merge_set_bad
 echo [lcsas-restore] could not read metadata\%~1 on that disc; using
 echo                 the copy from the META disc.
+set "OLDER_%~1="
 rmdir /s /q "!MS_NEW!" 2>nul
 goto :eof
 
@@ -2960,8 +3053,9 @@ goto :eof
 
 :read_resume
 REM Read TOOLS\resume.cfg (key=value lines; # starts a comment) into
-REM RS_backup_set, RS_restore_folder, RS_meta, RS_letters and RS_snapshot.
-for %%K in (backup_set restore_folder meta letters snapshot) do set "RS_%%K="
+REM RS_backup_set, RS_restore_folder, RS_meta, RS_letters, RS_snapshot and
+REM RS_older (#1002: the label of the older disc chosen with O, or nothing).
+for %%K in (backup_set restore_folder meta letters snapshot older) do set "RS_%%K="
 if not exist "%TOOLS%\resume.cfg" goto :eof
 for /f "usebackq eol=# tokens=1,* delims==" %%A in ("%TOOLS%\resume.cfg") do set "RS_%%A=%%B"
 goto :eof
@@ -2987,6 +3081,7 @@ set "CFG=%TOOLS%\resume.cfg"
 >>"%CFG%" echo meta=!LCSAS_RELOCATED!
 >>"%CFG%" echo letters=!SAVE_LETTERS!
 >>"%CFG%" echo snapshot=!SNAP!
+>>"%CFG%" echo older=!OLDER_LABEL!
 REM Read it back: a folder name that cmd cannot carry through a file
 REM (one with a "!" in it) must not send a resumed restore elsewhere.
 call :read_resume
@@ -3183,7 +3278,11 @@ REM At top level for the same reason as :wrong_password.
 del /f /q "%PWFILE%" >nul 2>nul
 echo.
 echo ============================================================
-echo  The restore finished, but !NR_N! item^(s^) could not be restored.
+REM #1002: "entries", and what one can be: a row of the list may be a
+REM whole folder, so the count is not a count of files.
+if "!NR_N!"=="1" echo  The restore finished, but 1 entry could not be restored.
+if not "!NR_N!"=="1" echo  The restore finished, but !NR_N! entries could not be restored.
+echo  An entry can be a whole folder: the files inside it are missing too.
 echo  Everything else was restored to: !TARGET!
 echo  The items, and why, are listed in
 echo    !TARGET!\RESTORE_FAILURES.txt

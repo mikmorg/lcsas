@@ -66,7 +66,9 @@ QUICK START (90 SECONDS)
      backup of ..., the newest on these discs."), and at the end it
      says "The backup of ... is restored.".  When the script says
      "Restore complete", the files are in the folder you chose.  If the archive has more than one
-     backup set, it then asks whether to restore another one.
+     backup set, it then asks whether to restore another one.  Its
+     last lines are "The restore is finished.  You may take the disc
+     out of the drive." and what became of the tools folder.
 
 If you have multiple discs, the script will tell you when to swap.
 If you stop, or the window closes, you can carry on later without
@@ -445,10 +447,14 @@ and the script asks for the cards instead of the password:
      The password for Holiday photos is split into 3 share cards; you
      need any 2 of them (Split ID 01234).
 
-     Share card 1 of 2: type all the words on one line, then ENTER
-     (or Q to quit).
-     Words of card 1:
+     Share cards typed so far: 0 of the 2 needed.
+     Type the words of any share card you have not typed yet, on one line,
+     then ENTER (or Q to quit).
+     Words of the card:
 
+The question names no card by a number: type the cards you have, in
+any order (a card's heading, such as Share : 1 of 3, gives that
+card's own number).  The first line counts the cards typed so far.
 Take any K cards whose "Split ID" is the one shown.  For each card,
 type all its words on one line, in order, with a space between
 them, and press Enter.  The first 4 letters of each word are enough,
@@ -578,8 +584,19 @@ word:
      This disc carries 1 backup of 'documents'; the copy from the META disc knows 2.
      It may be an older disc, or a newer one from which a backup was removed.
 
-Put in a newer data disc if you have one, then press ENTER.  ENTER
-with that disc still in uses it; S then ENTER uses the copy in hand
+It then asks, and each key means one thing:
+
+     If you have a newer data disc, put it in now.
+     ENTER: I put in another disc: look again.
+     O then ENTER: I have no newer disc: restore the OLDER backup on this one.
+     S then ENTER: use the copy from the META disc.  Q then ENTER: quit.
+
+ENTER looks again; with the same disc still in, the script says so
+and asks again (the third ENTER in a row with no other disc uses the
+disc, and says so: the script cannot tell ENTER from the end of its
+input).  O uses the disc, and so its older backup: the restore says
+so before it starts and in the frame at its end ("This was an OLDER
+backup (disc ...).").  S then ENTER uses the copy in hand
 (the newest backup).  A disc of ANOTHER LCSAS archive, none of whose
 backup sets is this archive's, is refused: its sets are not listed.
 A disc whose sets were all retired (the META disc's
