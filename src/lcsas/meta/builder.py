@@ -1966,11 +1966,16 @@ class MetaVolumeBuilder:
         macOS / Linux) with mount-path-qualified commands and the
         honest no-OS routing (UX-03).  When *config* is given, the
         survivability fields (owner, description, password-storage hints,
-        technical contact) and the share-combining pre-step are merged in.
+        technical contact) and the share-card section are merged in.
+
+        #1001: one start command per system, the estate card's (no
+        flag: the script asks for the folder); what the restore will
+        ask, in its order; and a share-card section that points at
+        PASSWORD_INFO.txt for the by-hand commands.
         Every file the text references must exist on the meta disc
         (guarded by tests/unit/test_meta_builder.py).
         """
-        from lcsas.staging.metadata import share_recovery_lines, split_view
+        from lcsas.staging.metadata import share_card_pointer, split_view
 
         # The meta disc is always labelled LCSAS_META, whatever the archive's
         # label_prefix (#588): the estate card and every heir doc name that
@@ -2029,12 +2034,13 @@ class MetaVolumeBuilder:
                 "  * PASSWORD_INFO.txt on this disc lists which password\n"
                 "    unlocks which backup set.\n"
             )
-            if split_view(config, recorded=recorded) is not None:
-                # Same share-combining pre-step text as PASSWORD_INFO.txt — one
-                # source so the doc-contract gates cover both.
+            view = split_view(config, recorded=recorded)
+            if view is not None:
+                # #1001: which sets are split, that the restore asks
+                # for the cards, and where the by-hand steps are.  The
+                # commands are in PASSWORD_INFO.txt only.
                 split_block = "\n" + "\n".join(
-                    share_recovery_lines(config, recorded=recorded,
-                                         disc=f"/media/$USER/{label}")
+                    share_card_pointer(view, data_disc=False)
                 ).rstrip() + "\n"
             if config.technical_contact:
                 contact_block = (
@@ -2063,12 +2069,12 @@ to restore the files on the LCSAS archive discs.
 
   >>> macOS <<<
        Open Terminal, then run:
-           sh /Volumes/{label}/restore.sh --restore-folder ~/restored
+           sh /Volumes/{label}/restore.sh
        (See recovery/docs/RESTORE.txt for details.)
 
   >>> Linux <<<
        Open a terminal, then run:
-           sh /media/$USER/{label}/restore.sh --restore-folder ~/restored
+           sh /media/$USER/{label}/restore.sh
        If the disc does not open by itself, type
            sudo mount /dev/sr0 /mnt
        and then use /mnt in place of /media/$USER/{label}
@@ -2077,6 +2083,20 @@ to restore the files on the LCSAS archive discs.
 
 {no_os_block}
 ╚══════════════════════════════════════════════════════════╝
+
+WHAT THE RESTORE WILL ASK YOU
+
+  1. Your NEWEST data disc: take this disc out and put that one
+     in (the latest year in its label, then the highest number).
+  2. Which backup set, when the discs hold more than one.
+  3. The folder to restore into (ENTER takes the one it offers).
+  4. The password, or the share cards when the password is
+     split.  On macOS and Linux nothing shows on the screen
+     while you type a password: that is normal.
+  5. Each further data disc, by its label.  If you do not have
+     a disc, type S and ENTER: the files on it are left out.
+  It ends with "Restore complete", the number of files restored
+  and the folder they are in.
 
 IF THE COMPUTER REFUSES TO RUN IT
 
@@ -2089,16 +2109,16 @@ IF THE COMPUTER REFUSES TO RUN IT
   be verified", or the restore stops with "Killed":
       cp -R /Volumes/{label} ~/lcsas-meta
       xattr -dr com.apple.quarantine ~/lcsas-meta
-      sh ~/lcsas-meta/restore.sh --restore-folder ~/restored
+      sh ~/lcsas-meta/restore.sh
 
-  Linux says "Permission denied", says this disc "lacks all
-  recovery binaries" although the files are there, or falls
-  back to the slow Python tier (tier 3).  That happens when
-  the files sit on a USB stick or another place that may not
-  run programs:
+  Linux says "Permission denied", says "the recovery programs
+  are on this disc, but this computer will not run them", or
+  falls back to the slow Python tier (tier 3).  That happens
+  when the files sit on a USB stick or another place that may
+  not run programs:
       cp -R /media/$USER/{label} ~/lcsas-meta
       chmod -R u+x ~/lcsas-meta/recovery/bin
-      sh ~/lcsas-meta/restore.sh --restore-folder ~/restored
+      sh ~/lcsas-meta/restore.sh
 
 WHAT YOU NEED
 

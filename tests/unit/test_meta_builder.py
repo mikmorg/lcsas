@@ -1660,9 +1660,12 @@ class TestMetaStartHereVariants:
                 "xattr -dr com.apple.quarantine ~/lcsas-meta",
                 f"cp -R /media/$USER/{label} ~/lcsas-meta",
                 "chmod -R u+x ~/lcsas-meta/recovery/bin",
-                "sh ~/lcsas-meta/restore.sh --restore-folder ~/restored",
             ):
                 assert cmd in text, f"missing workaround command {cmd!r}"
+            # #1001: the copy is started like the disc, with no flag (a
+            # copy run where it is asks for the folder too).
+            lines = [line.strip() for line in text.splitlines()]
+            assert lines.count("sh ~/lcsas-meta/restore.sh") == 2, text
         # The copied tree must actually hold what the commands touch.
         assert (out / "restore.sh").is_file()
         assert (out / "recovery" / "bin").is_dir()
@@ -1756,22 +1759,31 @@ class TestMetaStartHereVariants:
         content = (out / "START_HERE.txt").read_text(encoding="utf-8")
 
         assert "SPLIT PASSWORD — YOUR PASSWORD IS IN SHARE CARDS" in content
-        assert "combine_shares.py" in content
+        # #1001: the by-hand commands are in PASSWORD_INFO.txt only;
+        # START_HERE.txt points at it.
+        assert "combine_shares.py" not in content
+        assert "PASSWORD_INFO.txt on this disc has the steps." in content
+        info = (out / "PASSWORD_INFO.txt").read_text(encoding="utf-8")
+        assert "SPLIT PASSWORD — YOUR PASSWORD IS IN SHARE CARDS" in info
+        assert "/media/$USER/LCSAS_META/combine_shares.py" in info
 
         # Every --flag attached to a restore.sh command must be one
         # recovery/scripts/restore.sh actually accepts.
         accepted = _accepted_flags()
-        flag_refs = {
-            flag
-            for line in content.splitlines()
-            if "restore.sh" in line
-            for flag in re.findall(r"--[a-z][a-z-]*", line)
-        }
-        phantom = flag_refs - accepted
-        assert not phantom, (
-            f"META START_HERE tells the heir to use restore.sh flag(s) "
-            f"{sorted(phantom)} that restore.sh does not accept"
-        )
+        for name, text in (("START_HERE.txt", content),
+                           ("PASSWORD_INFO.txt", info)):
+            flag_refs = {
+                flag
+                for line in text.splitlines()
+                if "restore.sh" in line
+                for flag in re.findall(r"--[a-z][a-z-]*", line)
+            }
+            phantom = flag_refs - accepted
+            assert not phantom, (
+                f"META {name} tells the heir to use restore.sh flag(s) "
+                f"{sorted(phantom)} that restore.sh does not accept"
+            )
+        assert "--password-file" in info
 
         single_key = dataclasses.replace(
             _survivability_config(out), key_split=False

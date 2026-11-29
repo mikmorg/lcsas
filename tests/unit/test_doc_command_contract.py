@@ -482,7 +482,7 @@ def test_restore_sh_doc_commands_use_only_real_flags(tmp_path: Path) -> None:
                         f"{flag}: restore.sh {cmd}"
                     )
     # Extractor self-check: the corpus is known to contain flagged
-    # restore.sh commands (e.g. PASSWORD_INFO's --restore-folder STEP 2); a count
+    # restore.sh commands (e.g. PASSWORD_INFO's --password-file STEP 2); a count
     # of zero means the scanner broke, not that the docs are clean.
     assert flagged_commands >= 3, (
         f"extractor self-check: only {flagged_commands} restore.sh "
@@ -612,11 +612,13 @@ def test_split_key_python_fallback_matches_bundle_layout(tmp_path: Path) -> None
     """
     fallback = "recovery/bin/<platform>/python/bin/python3"
     docs = _rendered_heir_docs(tmp_path)
-    for name in (
-        "<data-disc>/START_HERE.txt",
-        "<data-disc>/PASSWORD_INFO.txt",
-        "<meta>/START_HERE.txt",
-    ):
+    # #1001: the by-hand steps are in PASSWORD_INFO.txt only (the same
+    # file on a data disc and on the META disc); each START_HERE.txt
+    # points at it.
+    for name in ("<data-disc>/START_HERE.txt", "<meta>/START_HERE.txt"):
+        assert fallback not in docs[name], name
+        assert "PASSWORD_INFO.txt on this disc has the steps." in docs[name], name
+    for name in ("<data-disc>/PASSWORD_INFO.txt",):
         text = docs[name]
         idx = text.find(fallback)
         assert idx != -1, (

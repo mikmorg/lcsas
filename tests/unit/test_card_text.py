@@ -129,10 +129,9 @@ def test_share_card_starts_with_the_restore() -> None:
     card, _ = _share_card()
     flat = " ".join(card.split())
     start = flat.find("Start the restore")
-    asks = flat.find("When it asks for share card 1, type the words of this card")
+    asks = flat.find("When it asks for a share card, type the words of this card")
     fallback = flat.find("lcsas-shares")
     assert 0 <= start < asks < fallback, card
-    assert "It asks for 2 cards" in flat
     assert "first 4 letters of each word are enough" in flat
     assert "put each card's words in a text file" in flat
     # The machine folder is not left to guess: the card points at the
@@ -185,3 +184,62 @@ def test_estate_card_points_at_repairing_a_damaged_disc() -> None:
         assert ('"REPAIRING A DAMAGED DISC" in RESTORE.txt' in flat), card
         assert ('"A DISC IS MISSING OR WILL NOT READ" in RESTORE_WINDOWS.txt'
                 in flat), card
+
+
+# ── #1001 (rc13): where the walkthrough is, and no card numbers ──────
+
+
+@pytest.mark.parametrize("k,n,index", [(2, 3, 1), (2, 3, 3), (3, 5, 4), (9, 16, 16)])
+def test_share_card_names_no_card_number_at_the_question(k: int, n: int,
+                                                         index: int) -> None:
+    """The screen counts the cards typed, in any order; card 3 of 3 said
+    "When it asks for share card 1, type the words of this card"."""
+    m = _shares(64, k, n)[index - 1]
+    card = _share_card_text("Family documents", index, k, n, m, "2026-11-28", 1234)
+    flat = " ".join(card.split())
+    assert ("When it asks for a share card, type the words of this card in "
+            "order, then ENTER (the first 4 letters of each word are enough). "
+            f"It asks for {k} cards in all, in any order: type a different "
+            "card each time.") in flat, card
+    assert "share card 1" not in flat
+    assert "at each question" not in flat
+    # The card still combines as it is printed.
+    assert extract_mnemonic(card) == m
+
+
+def test_cards_send_the_heir_to_the_meta_disc_s_start_here() -> None:
+    """No START_HERE.txt but the META disc's says how to start, and
+    none has "the full walkthrough": the cards name the META disc's."""
+    share, _ = _share_card()
+    flat = " ".join(share.split())
+    assert ("Start the restore as the estate card says (or as START_HERE.txt "
+            "on the META disc says).") in flat
+    password = " ".join(_password_card().split())
+    assert ("Start the restore as the estate card says (or as START_HERE.txt "
+            "on the META disc says), choose the backup set") in password
+    for card in (_estate(), _estate(key_split=False)):
+        flat = " ".join(card.split())
+        assert ("Then answer its questions (START_HERE.txt on the META disc "
+                "lists them): the newest data disc, the backup set, the "
+                "folder to restore into, then the password.") in flat, card
+
+
+@pytest.mark.parametrize("name,card", _all_cards(), ids=[n for n, _ in _all_cards()])
+def test_no_card_says_on_any_disc(name: str, card: str) -> None:
+    flat = " ".join(card.split())
+    assert "on any disc" not in flat
+    assert "any disc)" not in flat
+    assert "full walkthrough" not in flat
+
+
+def test_password_card_template_names_the_meta_disc_s_start_here() -> None:
+    """docs/PASSWORD_CARD.txt, the fill-in template of the password card."""
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parents[2] / "docs"
+            / "PASSWORD_CARD.txt").read_text(encoding="utf-8")
+    flat = " ".join(text.split())
+    assert ("Start the restore as the estate card says (or as START_HERE.txt "
+            "on the META disc says), choose the backup set named above, and "
+            "type this password when the restore asks for it.") in flat
+    assert "any disc" not in flat

@@ -90,12 +90,13 @@ def test_readme_swaps_discs_from_a_second_terminal() -> None:
 
 
 def test_readme_quick_start_is_two_commands() -> None:
-    """The Single-Drive Mode quick-start is a 2-command recipe, not 4.
+    """The Single-Drive Mode quick-start is a short recipe, not 4 steps.
 
-    The first fenced block under the ``Single-Drive Mode`` heading
-    should contain at most two shell commands (mount + run).  The old
-    recipe was ``mount`` / ``cp -r`` / ``cd`` / ``umount`` followed by
-    a second block with ``sh restore.sh ...``.
+    The old recipe was ``mount`` / ``cp -r`` / ``cd`` / ``umount``
+    followed by a second block with ``sh restore.sh ...``.  Since #1001
+    the section's first fenced block is the one start command (the
+    estate card's), and its second the same for a disc mounted by hand
+    (mount + run): no block has more than two shell commands.
     """
     readme = _read_readme_source()
     # Slice the Single-Drive Mode section.
@@ -108,30 +109,31 @@ def test_readme_quick_start_is_two_commands() -> None:
     )
     section = sd.group(0)
 
-    # First fenced ``` block in that section.
-    block = re.search(r"```[a-zA-Z]*\n(.*?)\n```", section, re.DOTALL)
-    assert block is not None, (
+    blocks = re.findall(r"```[a-zA-Z]*\n(.*?)\n```", section, re.DOTALL)
+    assert blocks, (
         "Single-Drive Mode section has no fenced code block — "
         "operators have no copyable recipe."
     )
-    body = block.group(1)
 
     # Count non-blank, non-comment shell command lines.
-    cmd_lines = [
-        line for line in body.splitlines()
-        if line.strip() and not line.lstrip().startswith("#")
+    recipes = [
+        [line for line in body.splitlines()
+         if line.strip() and not line.lstrip().startswith("#")]
+        for body in blocks
     ]
-    assert len(cmd_lines) <= 2, (
-        f"Single-Drive Mode quick-start has {len(cmd_lines)} command "
-        f"lines; the simplified recipe is at most 2 (mount + run). "
-        f"Found:\n  " + "\n  ".join(cmd_lines)
-    )
-    # Sanity: the surviving recipe should actually mount and run.
-    joined = "\n".join(cmd_lines)
-    assert "mount" in joined, (
-        "Single-Drive Mode quick-start no longer contains a `mount` "
-        "command — operators need to mount the disc."
-    )
-    assert "restore.sh" in joined, (
+    for cmd_lines in recipes:
+        assert len(cmd_lines) <= 2, (
+            f"Single-Drive Mode quick-start has {len(cmd_lines)} command "
+            f"lines; the simplified recipe is at most 2 (mount + run). "
+            f"Found:\n  " + "\n  ".join(cmd_lines)
+        )
+    # Sanity: the first recipe starts the restore, and one mounts and runs.
+    assert len(recipes[0]) == 1 and "restore.sh" in recipes[0][0], (
         "Single-Drive Mode quick-start no longer invokes `restore.sh`."
+    )
+    assert any(len(r) == 2 and "mount" in r[0] and "restore.sh" in r[1]
+               for r in recipes), (
+        "Single-Drive Mode quick-start no longer contains a `mount` "
+        "command — operators need to mount a disc that does not open "
+        "by itself."
     )

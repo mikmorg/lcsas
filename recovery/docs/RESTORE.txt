@@ -88,10 +88,12 @@ The programs on the disc are fine; a safety setting on the computer
 is in the way.  The fix is the same everywhere: copy the meta disc to
 a folder the computer lets you run programs from, and run the copy.
 It needs about 1 GB of free space; delete the copy afterwards.  A copy
-run where it is does not ask for your newest data disc (see question 1
-below), so once the copy is made, take the meta disc out, put your
-NEWEST data disc in and mount it, and only then run the copy: it then
-uses that disc's newer list of snapshots.
+run where it is asks for your newest data disc, as a run from the disc
+does (see question 1 below).  The meta disc is not needed once the copy
+is made: take it out, and put your NEWEST data disc in when the copy
+asks for it.  If that disc is already in and mounted when you start
+the copy, it does not ask, and uses that disc's newer list of
+snapshots.
 
   macOS -- "cannot be opened because the developer cannot be
   verified", or the restore stops with "Killed".  macOS has marked

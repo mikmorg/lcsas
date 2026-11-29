@@ -132,7 +132,13 @@ def test_large_index_moves_packs_to_more_volumes(tmp_path, monkeypatch):
                                pack_size=200_000)
     before = len(orch._multi_bin_pack(get_unarchived_packs(conn),
                                       MediaType.TEST_TINY))
-    _big_index(config, 700_000)
+    # 600,000 since #1001 (it was 700,000): every disc now also carries
+    # the share combiner (96,768 bytes on the ISO, 106,445 with the
+    # margin), and with a 700,000-byte index a TEST_TINY disc would keep
+    # 162,596 bytes for packs, less than one of these 200,000-byte packs
+    # (269,041 before #1001).  With 600,000 it keeps about as much as
+    # it did.
+    _big_index(config, 600_000)
     plans = orch._multi_bin_pack(get_unarchived_packs(conn),
                                  MediaType.TEST_TINY)
     assert len(plans) > before

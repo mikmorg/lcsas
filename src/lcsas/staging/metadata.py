@@ -41,6 +41,39 @@ _METADATA_FILES = ["config"]
 # The LCSAS source subpackages copied onto production discs.
 _SOURCE_SUBPACKAGES = ("restore", "utils", "db")
 
+# --- The share combiner on every data disc (#1001 item 6) -----------------
+#
+# Owner decision 2026-11-29: a data disc carries what rebuilds a split
+# password with nothing but Python 3, so share cards are of use with no
+# META disc.  combine_shares.py is the file the META disc carries; it
+# imports only the ``keyshare`` package, which it finds beside itself;
+# SHARE_FORMAT.md is the page on the share cards.  ``lcsas stage`` runs
+# from the installed package, which has no ``docs/`` folder, so the
+# page is kept as package data (tests/unit/test_heir_pages.py keeps it
+# the same as docs/SHARE_FORMAT.md).
+_LCSAS_PACKAGE = Path(__file__).resolve().parent.parent
+_COMBINER_SOURCE = _LCSAS_PACKAGE / "meta" / "combine_shares.py"
+_KEYSHARE_SOURCE = _LCSAS_PACKAGE / "keyshare"
+_SHARE_FORMAT_SOURCE = Path(__file__).resolve().with_name("assets") / "SHARE_FORMAT.md"
+
+
+def _keyshare_files() -> list[Path]:
+    """The files of the ``keyshare`` package, without bytecode."""
+    return sorted(
+        p for p in _KEYSHARE_SOURCE.iterdir()
+        if p.is_file() and p.suffix not in (".pyc", ".pyo")
+    )
+
+
+def share_combiner_iso_bytes() -> int:
+    """What ``HolographicInjector.write_share_combiner`` adds to a disc."""
+    return (
+        iso_file_bytes(_COMBINER_SOURCE.stat().st_size)
+        + iso_file_bytes(_SHARE_FORMAT_SOURCE.stat().st_size)
+        + ISO_DIR_BYTES  # keyshare/
+        + sum(iso_file_bytes(p.stat().st_size) for p in _keyshare_files())
+    )
+
 # --- Measuring the disc metadata before bin-packing (#811) -----------------
 #
 # Every data disc carries the disc catalog, each repository's index,
@@ -208,6 +241,8 @@ def measure_disc_metadata(
             repositories += repo
 
     tools = iso_file_bytes(len(build_standalone().encode("utf-8")))
+    # #1001: combine_shares.py, keyshare/ and SHARE_FORMAT.md, on every disc.
+    tools += share_combiner_iso_bytes()
     if with_source:
         lcsas_pkg = Path(__file__).parent.parent
         tools += ISO_DIR_BYTES  # lcsas_src/
@@ -292,22 +327,21 @@ def _split_repo_list(view: SplitView, indent: str) -> list[str]:
     ]
 
 
-def _share_card_section(
-    view: SplitView, *, start_here: bool = False, disc: str = "/mnt",
-) -> list[str]:
-    """The share-card section of the heir text: one source (#819).
+#: Where the heir pages' commands find the META disc on Linux: the
+#: path of the estate card's start command (#966, #1001).
+META_MOUNT = "/media/$USER/LCSAS_META"
 
-    *disc* is where the commands find the META disc: ``/mnt``, or
-    ``/media/$USER/LCSAS_META`` on the META disc's own START_HERE.txt,
-    whose commands all use that path (#966).
 
-    PASSWORD_INFO.txt and the meta disc's START_HERE.txt show it under a
+def _split_intro(
+    view: SplitView, *, start_here: bool,
+) -> tuple[str, list[str]]:
+    """The heading of a share-card section and its first lines: which
+    backup sets are split and how many cards rebuild each password.
+
+    PASSWORD_INFO.txt and the meta disc's START_HERE.txt use a
     ``SPLIT PASSWORD(S) — ...`` heading; a data disc's START_HERE.txt
-    (*start_here*) under ``YOUR PASSWORD IS SPLIT INTO N SHARE CARDS``
-    or ``SOME PASSWORDS ARE SPLIT INTO SHARE CARDS``.  The rest is the
-    same text: the K/N, how a newer restore script asks for the cards,
-    and the by-hand steps for a script that asks for a password.  The
-    heading is at column 0, the text below it at column 2.
+    (*start_here*) ``YOUR PASSWORD IS SPLIT INTO N SHARE CARDS`` or
+    ``SOME PASSWORDS ARE SPLIT INTO SHARE CARDS``.
     """
     if view.uniform is not None:
         k, n = view.uniform
@@ -315,37 +349,109 @@ def _share_card_section(
             f"YOUR PASSWORD IS SPLIT INTO {n} SHARE CARDS" if start_here
             else "SPLIT PASSWORD — YOUR PASSWORD IS IN SHARE CARDS"
         )
-        intro = [
+        return heading, [
             f"This archive's password is SPLIT into {n} share cards.",
             f"You need ANY {k} of them.  Fewer than {k} cards reveal nothing.",
         ]
+    heading = (
+        "SOME PASSWORDS ARE SPLIT INTO SHARE CARDS" if start_here
+        else "SPLIT PASSWORDS — SOME PASSWORDS ARE IN SHARE CARDS"
+    )
+    intro = [
+        "The password of each backup set listed here is SPLIT into",
+        "share cards:",
+        "",
+        *_split_repo_list(view, "    "),
+        "",
+    ]
+    if view.unsplit:
+        intro.append(
+            f"Every other backup set ({', '.join(view.unsplit)}) has an "
+            "ordinary password."
+        )
+    intro += [
+        "Each share card names its backup set: use the cards of the",
+        "backup set you are restoring.  Fewer cards than it needs",
+        "reveal nothing.",
+    ]
+    return heading, intro
+
+
+def _section(heading: str, body: list[str]) -> list[str]:
+    """A section of the heir text: the heading at column 0, a rule, and
+    the text below it at column 2."""
+    return [
+        heading,
+        "-" * len(heading),
+        "",
+        *(f"  {line}" if line else "" for line in body),
+    ]
+
+
+def share_card_pointer(view: SplitView, *, data_disc: bool) -> list[str]:
+    """The share-card section of a START_HERE.txt (#1001).
+
+    Which backup sets are split and how many cards each needs; that the
+    restore asks for the cards itself; and where the by-hand steps are
+    (PASSWORD_INFO.txt, on the same disc).  No command: at rc12 the
+    by-hand commands filled 65 lines here, ahead of what to do next.
+
+    A data disc (*data_disc*) carries the combiner itself
+    (``write_share_combiner``; owner decision 2026-11-29), so its page
+    also says how to rebuild the password with share cards and no META
+    disc, for the manual steps of RESTORE_INSTRUCTIONS.txt.
+    """
+    heading, intro = _split_intro(view, start_here=data_disc)
+    if data_disc:
+        asks = [
+            "The restore (restore.sh or restore.bat, on the META disc)",
+            "asks for the share cards itself.  Only if it asks for a",
+            "password instead, rebuild the password by hand:",
+            "PASSWORD_INFO.txt on this disc has the steps.",
+            "",
+            "With share cards and no META disc, rebuild the password with",
+            "the program on this disc, which needs only Python 3 (3.10 or",
+            "newer).  Put the words of each card in a text file of its own,",
+            "then run",
+            "",
+            "    python3 <disc>/combine_shares.py <card1> <card2>",
+            "",
+            "(<disc> is where this disc is mounted; give each card file by",
+            "its full path).  It prints the password: use it as the",
+            "password file in the manual steps of RESTORE_INSTRUCTIONS.txt",
+            "on this disc.  The format of the share cards is in",
+            "SHARE_FORMAT.md on this disc.",
+        ]
+    else:
+        asks = [
+            "The restore asks for the share cards itself.  Only if it",
+            "asks for a password instead, rebuild the password by hand:",
+            "PASSWORD_INFO.txt on this disc has the steps.",
+        ]
+    return _section(heading, [*intro, "", *asks])
+
+
+def _share_card_section(view: SplitView, *, disc: str = META_MOUNT) -> list[str]:
+    """PASSWORD_INFO.txt's share-card section: the by-hand steps (#819).
+
+    *disc* is where the commands find the META disc on Linux
+    (:data:`META_MOUNT`, as in the estate card's start command); one
+    line says what to use when the disc does not open by itself.
+
+    The K/N, that the restore asks for the cards itself, and the steps
+    for a restore that asks for a password instead.  Since #1001 these
+    commands are here only: each START_HERE.txt points at this file
+    (:func:`share_card_pointer`).
+    """
+    heading, intro = _split_intro(view, start_here=False)
+    if view.uniform is not None:
+        k, _n = view.uniform
         gather = [
             f"STEP 1: gather any {k} share cards.  On the META disc, run",
             "  the share combiner for your machine:",
         ]
         which_cards = f"any {k} card files"
     else:
-        heading = (
-            "SOME PASSWORDS ARE SPLIT INTO SHARE CARDS" if start_here
-            else "SPLIT PASSWORDS — SOME PASSWORDS ARE IN SHARE CARDS"
-        )
-        intro = [
-            "The password of each repository listed here is SPLIT into",
-            "share cards:",
-            "",
-            *_split_repo_list(view, "    "),
-            "",
-        ]
-        if view.unsplit:
-            intro.append(
-                f"Every other repository ({', '.join(view.unsplit)}) has an "
-                "ordinary password."
-            )
-        intro += [
-            "Each share card names its backup set: use the cards of the",
-            "backup set you are restoring.  Fewer cards than it needs",
-            "reveal nothing.",
-        ]
         gather = [
             "STEP 1: gather enough share cards of that backup set (the",
             "  list above says how many).  On the META disc, run the",
@@ -355,11 +461,11 @@ def _share_card_section(
     body = [
         *intro,
         "",
-        "A newer restore.sh or restore.bat asks for the share cards",
-        "itself: type the words of each card when it asks.  If it asks",
-        "for a password instead (an older disc, or a split that was",
-        "never recorded), rebuild the password from the cards first,",
-        "in two steps.",
+        "The restore (restore.sh or restore.bat) asks for the share",
+        "cards itself: type the words of each card when it asks.  If it",
+        "asks for a password instead (an older disc, or a split that was",
+        "never recorded), rebuild the password from the cards first, in",
+        "two steps.",
         "",
         *gather,
         "",
@@ -373,6 +479,11 @@ def _share_card_section(
         "  aarch64-unknown-linux-musl for 64-bit ARM, aarch64-apple-darwin",
         "  for an Apple Silicon Mac (on Windows: x86_64-pc-windows-gnu,",
         "  and the program is lcsas-shares.exe).",
+        "",
+        "  If the META disc does not open by itself, type",
+        "      sudo mount /dev/sr0 /mnt",
+        f"  and then use /mnt in place of {disc}",
+        "  in every command on this page.",
         "",
         "  If that program will not run, the fallback is:",
         "",
@@ -390,18 +501,18 @@ def _share_card_section(
         "  it in your home folder (the disc cannot be written to), e.g.:",
         "",
         f"      {disc}/recovery/bin/<machine>/lcsas-shares \\",
-        "          <card1> <card2> > ~/repo.key",
+        "          <card1> <card2> > ~/password.txt",
         "",
         "STEP 2: run the normal restore and use that password:",
         "",
-        f"      sh {disc}/restore.sh --restore-folder ~/restored",
+        f"      sh {disc}/restore.sh",
         "",
         "  When restore.sh shows the  Password:  prompt, type the",
         "  password from STEP 1, or give the saved file by its full",
         "  path:",
         "",
-        f"      sh {disc}/restore.sh --password-file ~/repo.key \\",
-        "          --restore-folder ~/restored",
+        *_command_lines(f"sh {disc}/restore.sh",
+                        "--password-file ~/password.txt"),
         "",
         "  If it asks for the share cards instead, type P, then the",
         "  password.",
@@ -409,12 +520,7 @@ def _share_card_section(
         "How the share cards work, for a programmer:",
         "docs/SHARE_FORMAT.md on the META disc.",
     ]
-    return [
-        heading,
-        "-" * len(heading),
-        "",
-        *(f"  {line}" if line else "" for line in body),
-    ]
+    return _section(heading, body)
 
 
 #: START_HERE.txt on a data disc is at most this wide (#854).
@@ -461,12 +567,12 @@ def share_recovery_lines(
     escrow_override: tuple[int, int] | None = None,
     recorded: Mapping[str, tuple[int, int]] | None = None,
     *,
-    disc: str = "/mnt",
+    disc: str = META_MOUNT,
 ) -> list[str]:
     """Plain-language steps for the heir to rebuild a split password.
 
-    The share-card section (``_share_card_section``) of PASSWORD_INFO.txt
-    and of the meta disc's START_HERE.txt, then a blank line.  Only
+    The share-card section (``_share_card_section``) of PASSWORD_INFO.txt,
+    then a blank line.  Only
     emitted when a password is actually split (``split_view``); called
     without a split it shows the config's archive-wide K/N.  An archive
     split alike throughout gets the archive-wide text; a mixed archive
@@ -691,17 +797,17 @@ def _password_note(config: LCSASConfig) -> list[str]:
     known = [os.path.normpath(str(f)) for f in files if f is not None]
     if len(known) == len(files) and len(set(known)) == 1:
         return [
-            "NOTE: Every repository listed above uses the same",
+            "NOTE: Every backup set listed above uses the same",
             "password file, so its one password opens all of them.",
         ]
     if len(known) == len(files) and len(set(known)) == len(known):
         return [
-            "NOTE: Each repository listed above has its own password",
-            "file.  You need the password of the repository you want",
+            "NOTE: Each backup set listed above has its own password",
+            "file.  You need the password of the backup set you want",
             "to restore.",
         ]
     return [
-        "NOTE: You need the password of the repository you want to",
+        "NOTE: You need the password of the backup set you want to",
         "restore.",
     ]
 
@@ -1077,6 +1183,35 @@ class HolographicInjector:
         text = build_standalone()
         self._write_text("python_reader.py", text)
 
+    def write_share_combiner(self) -> None:
+        """Copy the share combiner and its format page to the staging root.
+
+        ``combine_shares.py`` (the META disc's file, unchanged), the
+        ``keyshare`` package it imports, as ``keyshare/`` beside it, and
+        ``SHARE_FORMAT.md`` (#1001 item 6).  With these a split password
+        is rebuilt from its share cards on any computer with Python
+        3.10 or newer (``keyshare`` uses ``zip(strict=True)``, as the
+        Python reader needs 3.10) and no META disc:
+        ``python3 <disc>/combine_shares.py <cards>``.
+        The script puts its own folder on the import path, so it runs
+        from a read-only disc.  A missing source stops the stage: the
+        disc's pages name these files.
+        """
+        missing = [str(p) for p in (_COMBINER_SOURCE, _SHARE_FORMAT_SOURCE,
+                                    _KEYSHARE_SOURCE / "__init__.py",
+                                    _KEYSHARE_SOURCE / "wordlist.txt")
+                   if not p.is_file()]
+        if missing:
+            raise FileNotFoundError(
+                "the share combiner's files are missing from the LCSAS "
+                "install: " + ", ".join(missing)
+            )
+        copy_file(_COMBINER_SOURCE, self._root / "combine_shares.py")
+        copy_file(_SHARE_FORMAT_SOURCE, self._root / "SHARE_FORMAT.md")
+        ensure_dir(self._root / "keyshare")
+        for src in _keyshare_files():
+            copy_file(src, self._root / "keyshare" / src.name)
+
     def write_restore_instructions(self) -> None:
         """Write a human-readable RESTORE_INSTRUCTIONS.txt to the staging root.
 
@@ -1107,6 +1242,10 @@ WHAT YOU NEED TO RESTORE
    those key files forever, so the password must be long and random.
    See docs/DISC_CONFIDENTIALITY.md (on the meta disc) for the full
    stolen-disc threat model.
+   If the password is split into share cards (PASSWORD_INFO.txt on this
+   disc then has a section on them) and you have no meta disc, rebuild
+   it with combine_shares.py on this disc: see step 5 of "HOW TO RESTORE
+   (manual)" below.
 3. The LCSAS meta disc (contains all required tools), OR:
    - rustic (https://rustic.cli.rs/) or restic (https://restic.net/)
    - Python 3.10+ and the LCSAS source code
@@ -1115,21 +1254,29 @@ HOW TO RESTORE (with the meta disc)
 -----------------------------------
 
 If you have the LCSAS meta disc (use the newest one if you have
-several), insert it and mount it, then run the interactive restore
-script:
+several), insert it and run the interactive restore script.  On
+Linux:
+
+    sh /media/$USER/LCSAS_META/restore.sh
+
+If the disc does not open by itself, mount it and run the script
+from there:
 
     sudo mount /dev/sr0 /mnt
-    sh /mnt/restore.sh --restore-folder ~/restored --snapshot latest
+    sh /mnt/restore.sh
+
+(START_HERE.txt on the meta disc has the command for Windows and for
+macOS.)
 
 It first copies its tools to a folder on this computer
 (~/lcsas-tools), so the meta disc can come out of the drive.
 Then it asks, one question at a time: for your NEWEST data disc (the
 latest year in its label, then the highest number), for the backup
-set when there is more than one, and for its password, or for the
-share cards when the password is split.  Then it pauses for each data
-disc it needs: eject the current disc, insert the named data disc,
-and press Enter.  It is done when it prints
-"[lcsas-restore] restore complete".
+set when there is more than one, for the folder to restore into, and
+for its password, or for the share cards when the password is split.
+Then it pauses for each data disc it needs: eject the current disc,
+insert the named data disc, and press Enter.  It is done when it
+prints "[lcsas-restore] restore complete".
 
 To stop, type q at a disc prompt.  To carry on later, with no meta
 disc, run:  sh ~/lcsas-tools/resume.sh
@@ -1183,7 +1330,15 @@ HOW TO RESTORE (manual)
        grep -H '^name=' /tmp/vol1/metadata/*/LCSAS_BACKUP_SET.txt
        cp -r /tmp/vol1/metadata/REPO_ID/* /tmp/cache/REPO_ID/
 
-5. Restore:
+5. Only if the password is split into share cards: rebuild it from the
+   cards with the program on this disc, which needs only Python 3 (3.10
+   or newer).  Put the words of each card in a text file of its own
+   (PASSWORD_INFO.txt on this disc says how many cards are needed), give
+   each file by its full path, and save the password it prints:
+       python3 /tmp/vol1/combine_shares.py ~/card1.txt ~/card2.txt > ~/password.txt
+   SHARE_FORMAT.md on this disc describes the share cards.
+
+6. Restore (~/password.txt is a file that holds the password):
        rustic restore latest /output -r /tmp/cache/REPO_ID --password-file ~/password.txt
 
 DISC CONTENTS
@@ -1201,6 +1356,9 @@ DISC CONTENTS
   CONFIG_SUMMARY.txt        Archive configuration summary
   DISC_CARE.txt             Storage and handling guidance for optical media
   python_reader.py          Python restore script (no binaries needed)
+  combine_shares.py         Rebuilds a split password from its share cards
+  keyshare/                 Python code that combine_shares.py uses
+  SHARE_FORMAT.md           How the share cards work, for a programmer
   RESTORE_INSTRUCTIONS.txt  This file
 
 For the encryption/pack file format specification, see
@@ -1283,13 +1441,30 @@ docs/RESTIC_FORMAT_SPEC.md on the LCSAS meta disc.
             "",
         ]
 
-        # Archives with a split password need an extra "rebuild the password
-        # first" pre-step: the same section as PASSWORD_INFO.txt, under
-        # this file's own heading (#819).  Archives whose password is not
-        # split must NOT show share instructions.
+        # #1001: what to do next comes first, straight after what the
+        # discs are; at rc12 it was at line 118, below the combiner
+        # commands.
+        lines += [
+            "WHAT TO DO NEXT",
+            "----------------",
+            "",
+            "  - Look for a disc labeled \"META\" — it contains the recovery",
+            "    tools and a script called restore.sh that automates",
+            "    everything.  If you find more than one, use the newest.",
+            "",
+            "  - If you cannot find the meta disc, the file",
+            "    RESTORE_INSTRUCTIONS.txt on this disc has step-by-step",
+            "    manual restore instructions.",
+            "",
+        ]
+
+        # Archives with a split password say which sets are split and
+        # where the by-hand steps are (PASSWORD_INFO.txt), under this
+        # file's own heading (#819, #1001).  Archives whose password is
+        # not split must NOT show share instructions.
         view = split_view(config, escrow_override, recorded)
         if view is not None:
-            lines += [*_share_card_section(view, start_here=True), ""]
+            lines += [*share_card_pointer(view, data_disc=True), ""]
 
         lines += [
             "HOW TO GET YOUR FILES BACK",
@@ -1324,17 +1499,6 @@ docs/RESTIC_FORMAT_SPEC.md on the LCSAS meta disc.
             "",
             "WARNING: WITHOUT THE PASSWORD, THE DATA ON THESE DISCS",
             "CANNOT BE RESTORED.  EVER.  BY ANYONE.  Keep the password safe.",
-            "",
-            "WHAT TO DO NEXT",
-            "----------------",
-            "",
-            "  - Look for a disc labeled \"META\" — it contains the recovery",
-            "    tools and a script called restore.sh that automates",
-            "    everything.  If you find more than one, use the newest.",
-            "",
-            "  - If you cannot find the meta disc, the file",
-            "    RESTORE_INSTRUCTIONS.txt on this disc has step-by-step",
-            "    manual restore instructions.",
             "",
             "ABOUT THIS DISC'S CATALOG",
             "-------------------------",
@@ -1385,7 +1549,7 @@ docs/RESTIC_FORMAT_SPEC.md on the LCSAS meta disc.
         ]
 
         if not config.repositories:
-            lines.append("No repositories are configured.")
+            lines.append("No backup sets are configured.")
             lines.append("")
         else:
             for name, repo in sorted(config.repositories.items()):
@@ -1482,8 +1646,8 @@ docs/RESTIC_FORMAT_SPEC.md on the LCSAS meta disc.
             lines.append("")
 
         if config.repositories:
-            lines.append("REPOSITORIES")
-            lines.append("------------")
+            lines.append("BACKUP SETS")
+            lines.append("-----------")
             for name, repo in sorted(config.repositories.items()):
                 lines.append(f"  {name}")
                 if repo.encryption_key_id:

@@ -157,6 +157,9 @@ def _build_representative_staging(
     injector.write_volume_info(volume)
     injector.write_restore_instructions()
     injector.write_standalone_restorer()
+    # #1001: the share combiner (combine_shares.py, keyshare/ and
+    # SHARE_FORMAT.md, about 82 KB) goes on every disc, test media too.
+    injector.write_share_combiner()
     # NOTE: write_lcsas_source is skipped by the orchestrator on test
     # media; we mirror that here.
     injector.write_start_here(config)

@@ -53,8 +53,19 @@ def _render(tmp_path: Path, *, key_split: bool) -> dict[str, str]:
 
 def test_split_block_names_c_combiner(tmp_path: Path) -> None:
     """split=True renders must present lcsas-shares (with its
-    recovery/bin on-disc path) BEFORE any python3 mention."""
-    for name, text in _render(tmp_path, key_split=True).items():
+    recovery/bin on-disc path) BEFORE any python3 mention.
+
+    #1001: the META disc's commands are in PASSWORD_INFO.txt only;
+    START_HERE.txt points at that file, and names only the combiner the
+    data disc itself carries."""
+    renders = _render(tmp_path, key_split=True)
+    start = renders.pop("START_HERE.txt")
+    assert "lcsas-shares" not in start
+    assert "PASSWORD_INFO.txt on this disc has the steps." in start
+    assert [line.strip() for line in start.splitlines()
+            if "python3" in line] == [
+        "python3 <disc>/combine_shares.py <card1> <card2>"]
+    for name, text in renders.items():
         assert "recovery/bin" in text, (
             f"{name}: missing the recovery/bin on-disc combiner path"
         )
@@ -77,7 +88,10 @@ def test_split_block_offers_bundled_python_fallback(tmp_path: Path) -> None:
     META disc (UX-02).  Chain: lcsas-shares → python3 → bundled
     recovery/bin/<platform>/python/bin/python3."""
     fallback = "recovery/bin/<platform>/python/bin/python3"
-    for name, text in _render(tmp_path, key_split=True).items():
+    renders = _render(tmp_path, key_split=True)
+    # #1001: in PASSWORD_INFO.txt only.
+    assert fallback not in renders.pop("START_HERE.txt")
+    for name, text in renders.items():
         idx = text.find(fallback)
         assert idx != -1, (
             f"{name}: no bundled-python fallback for the combiner pre-step"
@@ -160,17 +174,21 @@ def test_split_blocks_name_the_disc_folders_and_the_card_prompt(
         **{f"mixed/{k}": v for k, v in _render_mixed(tmp_path).items()},
     }
     for name, text in renders.items():
-        for triple in ("x86_64-unknown-linux-musl", "x86_64-pc-windows-gnu"):
-            assert triple in text, f"{name}: does not name the {triple} folder"
         assert "x86_64 for" not in text, f"{name}: source-tree folder name"
         assert "x86_64-windows" not in text, f"{name}: source-tree folder name"
         assert "must FIRST rebuild" not in text, (
-            f"{name}: a newer script asks for the cards itself"
+            f"{name}: the script asks for the cards itself"
         )
+        assert "asks for the share" in " ".join(text.split()), name
+        if name.endswith("START_HERE.txt"):
+            # #1001: no by-hand step here; PASSWORD_INFO.txt has them.
+            assert "lcsas-shares" not in text, name
+            continue
+        for triple in ("x86_64-unknown-linux-musl", "x86_64-pc-windows-gnu"):
+            assert triple in text, f"{name}: does not name the {triple} folder"
         assert "type P" in text, f"{name}: no word on P for a rebuilt password"
-        assert "/mnt/recovery/bin/<machine>/lcsas-shares" in text, (
-            f"{name}: the combiner must be given by its full path"
-        )
+        assert ("/media/$USER/LCSAS_META/recovery/bin/<machine>/lcsas-shares"
+                in text), f"{name}: the combiner must be given by its full path"
 
 
 def test_restore_instructions_follow_the_rc6_journey(tmp_path: Path) -> None:
@@ -242,8 +260,10 @@ def _share_section(text: str, heading: str) -> list[str]:
 
 def test_share_card_steps_have_one_source(tmp_path: Path) -> None:
     """#819: START_HERE.txt and PASSWORD_INFO.txt wrote the share-card
-    steps twice, with different wording.  Under their own headings both
-    now carry the same text, for an archive split alike and a mixed one.
+    steps twice, with different wording.  #1001: the steps are written
+    once, in PASSWORD_INFO.txt; under their own headings both pages
+    open with the same lines (which sets are split, how many cards),
+    and START_HERE.txt then points at PASSWORD_INFO.txt.
     The saved-password advice keeps the full path, which works with
     restore.sh on master and with #849, and drops the claim that a short
     name "is not found" (#849 makes restore.sh resolve it)."""
@@ -262,8 +282,16 @@ def test_share_card_steps_have_one_source(tmp_path: Path) -> None:
     for kind, (texts, start_heading, info_heading) in cases.items():
         start = _share_section(texts["START_HERE.txt"], start_heading)
         info = _share_section(texts["PASSWORD_INFO.txt"], info_heading)
-        assert start == info, kind
+        # The same opening: up to the paragraph on what the restore asks.
+        intro = info[:next(i for i, line in enumerate(info)
+                           if line.lstrip().startswith("The restore"))]
+        assert len(intro) >= 3, kind
+        assert start[:len(intro)] == intro, kind
+        assert "STEP 1" not in "\n".join(start), kind
+        assert "PASSWORD_INFO.txt on this disc has the steps." in "\n".join(start)
         joined = "\n".join(info)
-        assert "sh /mnt/restore.sh --password-file ~/repo.key" in joined
-        assert "--restore-folder ~/restored" in joined
+        assert ("sh /media/$USER/LCSAS_META/restore.sh "
+                "--password-file ~/password.txt") in joined
+        assert "--restore-folder" not in joined
+        assert "repo.key" not in joined
         assert "not found" not in joined, kind

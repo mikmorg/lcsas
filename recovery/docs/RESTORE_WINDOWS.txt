@@ -8,17 +8,6 @@ or Windows 11.  You have inherited a collection of LCSAS discs and
 you want to read the files on them.  You have the password for the
 archive, or enough of its share cards.
 
-WHY 1709?
-
-  Our prebuilt lcsas-restore.exe imports the Windows Universal C
-  Runtime (UCRT, the api-ms-win-crt-*.dll family).  UCRT ships in
-  the OS starting with Windows 10 1709.  Windows 7 SP1 / 8 / 8.1
-  also have it IF Windows Update KB2999226 (Sep 2015) was installed;
-  most patched systems do.
-
-  Windows XP / Vista / unpatched 7-8 cannot run the bundled binary.
-  For those systems, see "ON OLDER WINDOWS" below.
-
 You do NOT need:
 
   * Admin rights.
@@ -71,6 +60,17 @@ QUICK START (90 SECONDS)
 If you have multiple discs, the script will tell you when to swap.
 If you stop, or the window closes, you can carry on later without
 the meta disc: see "STOPPING AND CARRYING ON" below.
+
+WHY 1709?
+
+  Our prebuilt lcsas-restore.exe imports the Windows Universal C
+  Runtime (UCRT, the api-ms-win-crt-*.dll family).  UCRT ships in
+  the OS starting with Windows 10 1709.  Windows 7 SP1 / 8 / 8.1
+  also have it IF Windows Update KB2999226 (Sep 2015) was installed;
+  most patched systems do.
+
+  Windows XP / Vista / unpatched 7-8 cannot run the bundled binary.
+  For those systems, see "ON OLDER WINDOWS" below.
 
 ────────────────────────────────────────────────────────────────────
 A CLICK IN THE WINDOW PAUSES THE RESTORE (QuickEdit)

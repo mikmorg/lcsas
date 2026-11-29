@@ -457,7 +457,7 @@ class TestHolographicInjector:
 
         txt = (staging_root / "PASSWORD_INFO.txt").read_text()
         assert "PASSWORD INFORMATION" in txt
-        assert "No repositories" in txt
+        assert "No backup sets are configured." in txt
 
     def test_write_config_summary_with_repos(self, tmp_path):
         """CONFIG_SUMMARY.txt includes config fields and repo names."""
@@ -855,8 +855,8 @@ def _key_info(tmp_path: Path, files: dict[str, Path | None]) -> str:
 
 
 _SHARED = "uses the same password file"
-_OWN = "Each repository listed above has its own password file."
-_NEED = "You need the password of the repository you want to restore."
+_OWN = "Each backup set listed above has its own password file."
+_NEED = "You need the password of the backup set you want to restore."
 
 
 class TestPasswordInfoSharedSentence:
@@ -882,7 +882,7 @@ class TestPasswordInfoSharedSentence:
             "work": Path("/keys/work.key"),
         })
         assert _OWN in text
-        assert "the password of the repository you want to restore" in text
+        assert "the password of the backup set you want to restore" in text
         assert _SHARED not in text
         # The old unconditional sentence is gone.
         assert "likely works for all" not in text

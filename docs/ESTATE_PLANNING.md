@@ -111,9 +111,11 @@ theft.
   is split, or in the repository's own `[repos.<name>]` table when only some
   are. One archive can hold split and ordinary passwords side by side
   (#587). When split, every disc's `PASSWORD_INFO.txt` and `START_HERE.txt`
-  tell the heir to **first reconstruct the password, then restore
-  normally**; in a mixed archive they name each split repository with its
-  own K/N, and say which repositories have an ordinary password.
+  say so: the restore asks for the share cards itself, and
+  `PASSWORD_INFO.txt` has the steps to **rebuild the password by hand** for
+  a restore that asks for a password instead; in a mixed archive they name
+  each split repository with its own K/N, and say which repositories have
+  an ordinary password.
 
   > **Drift guard (KEY-08).** `lcsas stage` aborts if a repository's `split` /
   > `split_threshold` / `split_shares` in `lcsas.toml` (its own table, else
@@ -318,8 +320,10 @@ one-line password; plain `base64` of 64 bytes wraps onto two lines.
 
 This information is automatically written to `START_HERE.txt` on every
 disc you burn — so your heirs can read it even without this document.
-When a password is split, each disc's `START_HERE.txt` and
-`PASSWORD_INFO.txt` also include the two-step share-reconstruction pre-step.
+When a password is split, each disc's `START_HERE.txt` says which backup
+sets are split, and `PASSWORD_INFO.txt` has the two-step share-reconstruction
+steps for a restore that does not ask for the cards.  Every data disc also
+carries `combine_shares.py`, so share cards can be combined with no META disc.
 
 ### 5. Periodic Maintenance
 
