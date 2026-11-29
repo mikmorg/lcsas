@@ -1,0 +1,194 @@
+"""#1018: the disc a retired backup set starts from, at each location.
+
+#959 names one disc for a retired set: the highest-numbered burned volume
+holding a pack of it.  When that volume's discs are kept at one location
+only (a volume staged with ``stage --for-location``), the estate card and
+later discs sent the heir at every other location to a disc their box
+does not hold.  The rule now: an heir starts from the newest disc THEY
+hold, so when the locations hold different start discs, the sentence
+names each location's own.
+"""
+from __future__ import annotations
+
+import sqlite3
+
+import pytest
+
+from lcsas.db.locations import create_location
+from lcsas.db.packs import register_pack
+from lcsas.db.repos import (
+    REPO_STATUS_RETIRED,
+    RetiredSet,
+    register_repo,
+    retired_backup_sets,
+    set_repo_status,
+)
+from lcsas.db.volume_copies import add_volume_copy
+from lcsas.db.volume_packs import bulk_link_packs
+from lcsas.db.volumes import create_volume
+from lcsas.utils.labels import generate_uuid
+
+L1 = "LCSAS_BD25_2026_0001"
+L2 = "LCSAS_BD25_2026_0002"
+L3 = "LCSAS_BD25_2026_0003"
+
+#: #959's sentence, unchanged when every location starts from one disc.
+ONE_DISC = ('alpha: retired after {date}.  Its backups are on the discs up '
+            'to {label}.  To restore it, use that disc as the "newest data '
+            'disc".')
+
+
+@pytest.fixture
+def cat(conn: sqlite3.Connection) -> sqlite3.Connection:
+    register_repo(conn, "a-id", "alpha", "/mnt/mirror/alpha")
+    register_repo(conn, "b-id", "beta", "/mnt/mirror/beta")
+    for loc in ("Home_Shelf", "Offsite_A", "Offsite_B"):
+        create_location(conn, loc)
+    return conn
+
+
+def _volume(conn: sqlite3.Connection, label: str, packs: list[str],
+            *locations: str, status: str = "VERIFIED") -> int:
+    vol = create_volume(conn, label, generate_uuid(), "BD25", 25_000_000_000,
+                        status=status)
+    ids = []
+    for name in packs:
+        row = conn.execute("SELECT pack_id FROM packs WHERE sha256 = ?",
+                           (name,)).fetchone()
+        if row is None:
+            repo = "a-id" if name.startswith("a") else "b-id"
+            ids.append(register_pack(conn, name, 100, repo).pack_id)
+        else:
+            ids.append(int(row[0]))
+    bulk_link_packs(conn, vol.volume_id, ids)
+    for loc in locations:
+        add_volume_copy(conn, vol.volume_id, loc)
+    return vol.volume_id
+
+
+def _retire(conn: sqlite3.Connection) -> RetiredSet:
+    set_repo_status(conn, "a-id", REPO_STATUS_RETIRED)
+    (rs,) = retired_backup_sets(conn)
+    return rs
+
+
+def _date(conn: sqlite3.Connection, label: str) -> str:
+    row = conn.execute("SELECT created_at FROM volumes WHERE label = ?",
+                       (label,)).fetchone()
+    return str(row[0])[:10]
+
+
+def test_a_volume_kept_at_one_location_names_each_locations_disc(
+    cat: sqlite3.Connection,
+) -> None:
+    """The reported case: 0001 is at Home_Shelf and Offsite_A, 0002 (staged
+    for Offsite_B, every pack again) only at Offsite_B."""
+    _volume(cat, L1, ["a1", "b1"], "Home_Shelf", "Offsite_A")
+    _volume(cat, L2, ["a1", "b1"], "Offsite_B")
+    rs = _retire(cat)
+    assert rs.last_label == L2  # RETIRED_SETS.txt keeps the highest overall
+    assert rs.sentence() == (
+        f"alpha: retired after {_date(cat, L2)}.  Its backups are on the "
+        f"discs up to {L2} at Offsite_B, and up to {L1} at Home_Shelf and "
+        "Offsite_A.  To restore it, use the highest-numbered of those discs "
+        'that you have as the "newest data disc".')
+
+
+def test_three_locations_three_discs(cat: sqlite3.Connection) -> None:
+    _volume(cat, L1, ["a1"], "Home_Shelf")
+    _volume(cat, L2, ["a1"], "Offsite_A")
+    _volume(cat, L3, ["a1"], "Offsite_B")
+    said = _retire(cat).sentence()
+    assert (f"up to {L3} at Offsite_B, up to {L2} at Offsite_A, and up to "
+            f"{L1} at Home_Shelf.") in said, said
+
+
+def test_every_location_holds_the_same_disc_is_unchanged(
+    cat: sqlite3.Connection,
+) -> None:
+    _volume(cat, L1, ["a1"], "Home_Shelf", "Offsite_A")
+    _volume(cat, L2, ["a2"], "Home_Shelf", "Offsite_A", "Offsite_B")
+    rs = _retire(cat)
+    assert rs.last_label == L2
+    assert rs.sentence() == ONE_DISC.format(date=_date(cat, L2), label=L2)
+
+
+def test_one_location_is_unchanged(cat: sqlite3.Connection) -> None:
+    _volume(cat, L1, ["a1"], "Home_Shelf")
+    _volume(cat, L2, ["a2", "b1"], "Home_Shelf")
+    assert _retire(cat).sentence() == ONE_DISC.format(
+        date=_date(cat, L2), label=L2)
+
+
+def test_a_later_volume_without_the_set_does_not_count(
+    cat: sqlite3.Connection,
+) -> None:
+    """Only volumes that carry the set count: 0002 at Offsite_B holds beta
+    alone, so every location starts alpha from 0001."""
+    _volume(cat, L1, ["a1", "b1"], "Home_Shelf", "Offsite_B")
+    _volume(cat, L2, ["b2"], "Offsite_B")
+    assert _retire(cat).sentence() == ONE_DISC.format(
+        date=_date(cat, L1), label=L1)
+
+
+@pytest.mark.parametrize("disc_status", ["DEPRECATED", "DESTROYED"])
+def test_a_disc_out_of_service_is_not_held(
+    cat: sqlite3.Connection, disc_status: str,
+) -> None:
+    """Offsite_B's disc of 0002 is out of service: Offsite_B starts from
+    its disc of 0001, like the other locations."""
+    _volume(cat, L1, ["a1"], "Home_Shelf", "Offsite_B")
+    v2 = _volume(cat, L2, ["a1"], "Home_Shelf", "Offsite_B")
+    cat.execute("UPDATE volume_copies SET status = ? WHERE volume_id = ? "
+                "AND location = 'Offsite_B'", (disc_status, v2))
+    said = _retire(cat).sentence()
+    assert said == (
+        f"alpha: retired after {_date(cat, L2)}.  Its backups are on the "
+        f"discs up to {L2} at Home_Shelf, and up to {L1} at Offsite_B.  To "
+        "restore it, use the highest-numbered of those discs that you have "
+        'as the "newest data disc".'), said
+
+
+def test_the_highest_volume_kept_nowhere_is_not_named(
+    cat: sqlite3.Connection,
+) -> None:
+    """0002's only disc (at Offsite_B) was destroyed: every location now
+    starts from 0001, and so does the text and RETIRED_SETS.txt's label."""
+    _volume(cat, L1, ["a1"], "Home_Shelf", "Offsite_A")
+    v2 = _volume(cat, L2, ["a1"], "Offsite_B")
+    cat.execute("UPDATE volume_copies SET status = 'DESTROYED' "
+                "WHERE volume_id = ?", (v2,))
+    rs = _retire(cat)
+    assert rs.last_label == L1
+    assert rs.sentence() == ONE_DISC.format(date=_date(cat, L1), label=L1)
+
+
+def test_a_volume_with_no_disc_records_keeps_one_disc(
+    cat: sqlite3.Connection,
+) -> None:
+    """A catalog that records no disc for a volume of the set (burned
+    before discs were recorded) cannot say where each disc is: the one
+    highest-numbered disc, as before."""
+    _volume(cat, L1, ["a1"], "Home_Shelf")
+    _volume(cat, L2, ["a1"])
+    assert _retire(cat).sentence() == ONE_DISC.format(
+        date=_date(cat, L2), label=L2)
+
+
+def test_a_catalog_without_disc_records_keeps_one_disc(
+    cat: sqlite3.Connection,
+) -> None:
+    """A catalog older than the volume_copies table (or a hand-rolled one)
+    still names the set: the location query must not raise (the META
+    disc build turns an exception into "no retired set", #992)."""
+    _volume(cat, L1, ["a1"], "Home_Shelf")
+    _volume(cat, L2, ["a1"], "Offsite_B")
+    cat.execute("DROP TABLE volume_copies")
+    assert _retire(cat).sentence() == ONE_DISC.format(
+        date=_date(cat, L2), label=L2)
+
+
+def test_retiredset_without_locations_is_959s_sentence() -> None:
+    """The four-argument RetiredSet (as the journey table builds it)."""
+    said = RetiredSet("alpha", L2, "2026-03-02", "a-id").sentence()
+    assert said == ONE_DISC.format(date="2026-03-02", label=L2)

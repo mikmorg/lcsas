@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -351,7 +351,8 @@ class RetiredSet:
     """A retired backup set and the disc an heir starts it from (#959)."""
 
     def __init__(self, name: str, last_label: str | None,
-                 last_date: str | None, repo_id: str = "") -> None:
+                 last_date: str | None, repo_id: str = "",
+                 starts: Sequence[tuple[str, Sequence[str]]] = ()) -> None:
         self.name = name
         #: Its id: the folder name of its metadata on its discs (#992).
         self.repo_id = repo_id
@@ -360,17 +361,99 @@ class RetiredSet:
         self.last_label = last_label
         #: The date (YYYY-MM-DD) that volume was prepared.
         self.last_date = last_date
+        #: #1018: when the locations hold different start discs, each
+        #: start disc (highest label first) and the locations whose
+        #: newest disc of the set it is.  Empty: one disc for all.
+        self.starts: tuple[tuple[str, tuple[str, ...]], ...] = tuple(
+            (label, tuple(locs)) for label, locs in starts)
 
     def sentence(self) -> str:
         """The one sentence the discs, the estate card and `repo retire`
         print.  The catalog records no retirement date, so the date is
-        that of the set's last disc, and the sentence says "after"."""
+        that of the set's last disc, and the sentence says "after".
+
+        #1018: an heir starts from the newest disc of the set that THEY
+        hold, so when the locations hold different ones the sentence
+        names each location's own."""
         if self.last_label is None:
             return (f"{self.name}: retired.  None of its backups is on a "
                     "disc.")
+        if len(self.starts) > 1:
+            parts = [f"up to {label} at {_and_list(locs)}"
+                     for label, locs in self.starts]
+            where = (", ".join(parts[:-1]) + ", and " + parts[-1])
+            return (f"{self.name}: retired after {self.last_date}.  Its "
+                    f"backups are on the discs {where}.  To restore it, use "
+                    "the highest-numbered of those discs that you have as "
+                    'the "newest data disc".')
         return (f"{self.name}: retired after {self.last_date}.  Its backups "
                 f"are on the discs up to {self.last_label}.  To restore it, "
                 'use that disc as the "newest data disc".')
+
+
+def _and_list(items: Sequence[str]) -> str:
+    """"A", "A and B", "A, B and C"."""
+    if len(items) <= 1:
+        return "".join(items)
+    return ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def _start_discs(
+    conn: sqlite3.Connection, repo_id: str,
+) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """#1018: the newest disc of repository *repo_id* at each location,
+    grouped by label, highest label first.  Empty when the catalog cannot
+    say where every disc of the set is (a burned volume of it with no
+    disc record, or no ``volume_copies`` table): one disc is then named,
+    as before.
+
+    A location holds a volume when an ACTIVE disc of it is there and the
+    volume is durable: the same rule as ``location list`` and
+    ``stage --for-location`` (``_HELD_AT_LOCATION`` in db/queries.py).
+    """
+    from lcsas.db.label_mark import label_seq
+    from lcsas.db.queries import DURABLE_VOLUME_STATUSES
+
+    durable = ", ".join(f"'{s}'" for s in DURABLE_VOLUME_STATUSES)
+    try:
+        unrecorded = conn.execute(
+            """SELECT 1 FROM volumes v
+               JOIN volume_packs vp ON vp.volume_id = v.volume_id
+               JOIN packs p ON p.pack_id = vp.pack_id
+               WHERE p.repo_id = ?
+                 AND v.status NOT IN ('STAGING', 'BURNING', 'DESTROYED')
+                 AND NOT EXISTS (SELECT 1 FROM volume_copies vc
+                                 WHERE vc.volume_id = v.volume_id)
+               LIMIT 1""",
+            (repo_id,),
+        ).fetchone()
+        if unrecorded is not None:
+            return ()
+        rows = conn.execute(
+            f"""SELECT DISTINCT vc.location, v.label FROM volumes v
+               JOIN volume_copies vc ON vc.volume_id = v.volume_id
+               JOIN volume_packs vp ON vp.volume_id = v.volume_id
+               JOIN packs p ON p.pack_id = vp.pack_id
+               WHERE p.repo_id = ?
+                 AND vc.status = 'ACTIVE'
+                 AND v.status IN ({durable})""",
+            (repo_id,),
+        ).fetchall()
+    except sqlite3.Error:
+        return ()
+
+    def rank(label: str) -> tuple[int, str]:
+        return (label_seq(label) or 0, label)
+
+    newest: dict[str, str] = {}
+    for loc, label in ((str(r[0]), str(r[1])) for r in rows):
+        if loc not in newest or rank(label) > rank(newest[loc]):
+            newest[loc] = label
+    by_label: dict[str, list[str]] = {}
+    for loc in sorted(newest):
+        by_label.setdefault(newest[loc], []).append(loc)
+    return tuple((label, tuple(by_label[label]))
+                 for label in sorted(by_label, key=rank, reverse=True))
 
 
 def retired_backup_sets(conn: sqlite3.Connection) -> list[RetiredSet]:
@@ -378,7 +461,10 @@ def retired_backup_sets(conn: sqlite3.Connection) -> list[RetiredSet]:
 
     "Burned" is a volume that has left STAGING/BURNING and was not
     DESTROYED; the last one is the highest label number (the number at
-    the end of the label, as the heir ranks discs).
+    the end of the label, as the heir ranks discs).  #1018: when the
+    catalog records where each disc of it is, the last one is the
+    highest-numbered disc still kept at a location, and when the
+    locations hold different newest discs of it, each location's too.
     """
     from lcsas.db.label_mark import label_seq
 
@@ -397,9 +483,13 @@ def retired_backup_sets(conn: sqlite3.Connection) -> list[RetiredSet]:
         if not rows:
             out.append(RetiredSet(repo.name, None, None, repo.repo_id))
             continue
-        label, created = max(
-            ((str(r[0]), str(r[1] or "")) for r in rows),
-            key=lambda lc: (label_seq(lc[0]) or 0, lc[0]),
-        )
-        out.append(RetiredSet(repo.name, label, created[:10], repo.repo_id))
+        dates = {str(r[0]): str(r[1] or "") for r in rows}
+        label = max(dates, key=lambda lab: (label_seq(lab) or 0, lab))
+        starts = _start_discs(conn, repo.repo_id)
+        if starts and starts[0][0] in dates:
+            # #1018: the highest-numbered disc still kept somewhere, not
+            # one no location holds any more (lost, destroyed).
+            label = starts[0][0]
+        out.append(RetiredSet(repo.name, label, dates[label][:10],
+                              repo.repo_id, starts=starts))
     return out

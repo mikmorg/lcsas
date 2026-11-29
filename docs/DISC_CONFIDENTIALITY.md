@@ -49,6 +49,10 @@ following in the clear. The meta disc carries the same key files and
   repository ids).
 - **`metadata/RETIRED_SETS.txt`** (#992): each retired repository's id and
   name, its last disc's label and the date that disc was prepared.
+  When the locations hold different newest discs of a retired set,
+  `VOLUME_INFO.txt` and `START_HERE.txt` name each of those locations
+  beside its disc (#1018); the disc catalog already holds every location
+  name.
 - **`START_HERE.txt` and `CONFIG_SUMMARY.txt`**: the archive owner,
   description and technical contact when the config sets them, and every
   configured repository's name and key id. Filesystem paths are left out.
