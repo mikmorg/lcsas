@@ -6,7 +6,7 @@ repository and no binaries:
 * #799 / #783: a restore that FINISHED but could not restore some items
   (tier 1 exit 4 since #872, tier 3 exit 4 since #875; an older tier 3
   exit 2 with its words and the list in RESTORE_FAILURES.txt written by
-  this run) is reported as "finished, N item(s) could not be restored",
+  this run) is reported as "finished, N entries could not be restored",
   exits 4 (not 1 or 2), and gives no resume advice.  Tier 1's exit 1 (a
   damaged disc) stays a failure that can be carried on, whatever it
   printed and whatever list is there.  A
@@ -155,8 +155,14 @@ def test_tier1_finished_with_errors_is_reported_as_finished(
 
     assert res.returncode == 4, res.stderr
     target = tmp_path / "restored"
-    assert ("The restore finished, but 2 item(s) could not be restored."
-            in res.stderr), res.stderr
+    # #1002 item 5: "entries", and what one can be (the count was read
+    # as a count of files).
+    assert ("[restore.sh] The restore finished, but 2 entries could not be restored.\n"
+            "[restore.sh] An entry can be a whole folder: the files inside it are "
+            "missing too.\n" in res.stderr), res.stderr
+    assert "item(s) could not be restored" not in res.stderr
+    # Item 6: not a complete restore, so no closing line.
+    assert "The restore is finished." not in res.stderr
     assert f"{target}/RESTORE_FAILURES.txt" in res.stderr, res.stderr
     assert "ITEMS NOT RESTORED" in res.stderr, res.stderr
     assert "resume.sh" not in res.stderr, res.stderr
@@ -237,7 +243,7 @@ def test_tier3_exit_4_is_finished(tmp_path: Path) -> None:
     res = _run(recovery, tmp_path)
 
     assert res.returncode == 4, res.stderr
-    assert ("The restore finished, but 2 item(s) could not be restored."
+    assert ("The restore finished, but 2 entries could not be restored."
             in res.stderr), res.stderr
     assert "[tier 3] FAILED" not in res.stderr, res.stderr
     assert "resume.sh" not in res.stderr, res.stderr
@@ -259,7 +265,7 @@ def test_older_tier3_exit_2_with_list_is_finished(tmp_path: Path) -> None:
     res = _run(recovery, tmp_path)
 
     assert res.returncode == 4, res.stderr
-    assert ("The restore finished, but 2 item(s) could not be restored."
+    assert ("The restore finished, but 2 entries could not be restored."
             in res.stderr), res.stderr
     assert "[tier 3] FAILED" not in res.stderr, res.stderr
     assert "resume.sh" not in res.stderr, res.stderr
@@ -283,7 +289,7 @@ def test_tier3_count_from_the_list_when_not_said(
     res = _run(recovery, tmp_path)
 
     assert res.returncode == 4, res.stderr
-    assert "but 2 item(s) could not be restored" in res.stderr, res.stderr
+    assert "but 2 entries could not be restored" in res.stderr, res.stderr
 
 
 def test_tier3_usage_error_is_still_a_failure(tmp_path: Path) -> None:
@@ -687,7 +693,7 @@ def test_real_tier_finished_with_errors_exits_4(tmp_path: Path,
                LCSAS_FORCE_NONEMPTY_RESTORE_FOLDER="1", LCSAS_ANOTHER_SET="0")
 
     assert res.returncode == 4, res.stderr
-    assert ("The restore finished, but 1 item(s) could not be restored."
+    assert ("The restore finished, but 1 entry could not be restored."
             in res.stderr), res.stderr
     assert "a folder with this name is already there" in (
         target / "RESTORE_FAILURES.txt").read_text()

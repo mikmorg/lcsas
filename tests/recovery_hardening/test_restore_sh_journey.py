@@ -941,9 +941,14 @@ def test_typed_share_cards_rebuild_the_password(tmp_path: Path) -> None:
     assert "card 1" in res.stderr and "'zzzzq'" in res.stderr
     assert "share." not in res.stderr, "the temporary file was named"
     assert "That is a card you already typed." in res.stderr
-    assert res.stderr.count("Share card 1 of 2") == 3
-    assert res.stderr.count("Share card 2 of 2") == 2
-    assert "Share card 3" not in res.stderr
+    assert res.stderr.count("Share cards typed so far: 0 of the 2 needed.") == 3
+    assert res.stderr.count("Share cards typed so far: 1 of the 2 needed.") == 2
+    assert "typed so far: 2 of" not in res.stderr
+    # #1002: no card is asked for by a number.
+    assert "Share card 1 of" not in res.stderr
+    assert ("Share cards typed so far: 0 of the 2 needed.\n"
+            "Type the words of any share card you have not typed yet, on one line,\n"
+            "then ENTER (or Q to quit).\n> ") in res.stderr
     assert _runs(tmp_path) == [
         f"RUN repo={tmp_path}/meta/metadata/{PHOTOS_ID} target={tmp_path}/out pw={GOOD_PW}",
     ]
@@ -995,7 +1000,7 @@ def test_a_card_typed_again_in_other_spelling_is_caught(tmp_path: Path) -> None:
                stdin=f"{good[0]}\n{_four_letters(good[0])}\n{good[1]}\n")
     assert res.returncode == 0, res.stderr
     assert "That is a card you already typed." in res.stderr
-    assert res.stderr.count("Share card 2 of 2") == 2
+    assert res.stderr.count("Share cards typed so far: 1 of the 2 needed.") == 2
     assert "Start again with card 1" not in res.stderr
     assert _runs(tmp_path)[-1].endswith(f"pw={GOOD_PW}")
 
@@ -1018,7 +1023,7 @@ def test_a_card_of_another_split_is_named_and_r_starts_again(tmp_path: Path) -> 
             f"split all begin with the same two words.\nCard 1 begins "
             f"'{begins}'") in res.stderr, res.stderr
     assert "R then ENTER to start again with card 1" in res.stderr
-    assert res.stderr.count("Share card 1 of 2") == 2
+    assert res.stderr.count("Share cards typed so far: 0 of the 2 needed.") == 2
     assert _runs(tmp_path)[-1].endswith(f"pw={GOOD_PW}")
 
 
@@ -1054,7 +1059,7 @@ def test_after_p_and_a_wrong_password_c_goes_back_to_the_cards(
                stdin=f"P\nnot-it\nC\n{good[0]}\n{good[2]}\n")
     assert res.returncode == 0, res.stderr
     assert "C then ENTER to type the share cards instead" in res.stderr
-    assert res.stderr.count("Share card 1 of 2") == 2
+    assert res.stderr.count("Share cards typed so far: 0 of the 2 needed.") == 2
     assert _runs(tmp_path)[-1].endswith(f"pw={GOOD_PW}")
 
 
@@ -1081,7 +1086,7 @@ def test_p_types_the_password_and_q_quits(tmp_path: Path, answer: str, rc: int) 
         assert not _runs(tmp_path)
         assert "Stopped at your request; no password was given." in res.stderr
     if answer.startswith("CARD1"):
-        assert "Share card 2 of 2" in res.stderr, res.stderr
+        assert "Share cards typed so far: 1 of the 2 needed." in res.stderr, res.stderr
     left = sorted(p.name for p in (tmp_path / "tmpdir").iterdir())
     assert left == [], f"left in $TMPDIR: {left}"
 
@@ -1098,7 +1103,7 @@ def test_lcsas_shares_dir_rebuilds_the_password_with_no_questions(tmp_path: Path
     res = _run(recovery, tmp_path / "out",
                _env(tmp_path, LCSAS_BACKUP_SET=PHOTOS, LCSAS_SHARES_DIR=str(shares)))
     assert res.returncode == 0, res.stderr
-    assert "Share card" not in res.stderr and "Password:" not in res.stderr
+    assert "Share cards typed so far" not in res.stderr and "Password:" not in res.stderr
     assert "from the 3 card files in" in res.stderr
     assert _runs(tmp_path)[0].endswith(f"pw={GOOD_PW}")
 
@@ -1161,7 +1166,7 @@ def test_no_private_folder_for_the_cards_asks_for_the_password(tmp_path: Path) -
                stdin=f"{GOOD_PW}\n")
     assert res.returncode == 0, res.stderr
     assert "Cannot make a private temporary folder" in res.stderr
-    assert "Share card 1 of 2" not in res.stderr
+    assert "Share cards typed so far: 0 of the 2 needed." not in res.stderr
     assert _runs(tmp_path)[0].endswith(f"pw={GOOD_PW}")
 
 
@@ -1204,6 +1209,9 @@ def test_another_set_restores_the_next_set_then_removes_the_tools(tmp_path: Path
     ]
     assert not tools.exists(), "the tools folder must go after the last set"
     assert list((tmp_path / "tmpdir").iterdir()) == []
+    # #1002 item 6: said once, at the very end, not after the first set.
+    assert res.stderr.count("The restore is finished.") == 1
+    assert res.stderr.endswith(_closing(tools)), res.stderr[-600:]
 
 
 @pytest.mark.parametrize("folder", ["", "~"])
@@ -1405,6 +1413,9 @@ def test_another_set_q_or_no_input_at_the_folder_prompt_ends_the_run(
     assert "Type the full path" not in res.stderr
     assert len(_runs(tmp_path)) == 1
     assert not (tmp_path / "tools").exists()
+    # #1002 item 6: the first set is restored, so the run ends as one
+    # that restored its last set does.
+    assert res.stderr.endswith(_closing(tmp_path / "tools")), res.stderr[-600:]
 
 
 @pytest.mark.parametrize("answer", ["q\n", ""])
@@ -1427,6 +1438,8 @@ def test_quitting_the_next_set_does_not_offer_to_resume_the_first(
     assert "stopped before it finished" not in res.stderr
     assert len(_runs(tmp_path)) == 1
     assert not (tmp_path / "tools").exists()
+    assert res.stderr.count("The restore is finished.") == 1
+    assert res.stderr.endswith(_closing(tmp_path / "tools")), res.stderr[-600:]
 
 
 def test_q_at_the_first_set_list_still_stops_with_65(tmp_path: Path) -> None:
@@ -1437,6 +1450,7 @@ def test_q_at_the_first_set_list_still_stops_with_65(tmp_path: Path) -> None:
     assert res.returncode == 65, res.stderr
     assert "No other backup set restored." not in res.stderr
     assert not _runs(tmp_path)
+    assert "The restore is finished." not in res.stderr
 
 
 def test_ctrl_c_at_the_another_set_question_removes_the_tools(tmp_path: Path) -> None:
@@ -1644,7 +1658,7 @@ def test_a_zero_byte_share_combiner_is_not_used(tmp_path: Path) -> None:
                     LCSAS_ANOTHER_SET="0"), stdin=f"{GOOD_PW}\n")
     assert res.returncode == 0, res.stderr
     assert "combiner (lcsas-shares) is missing here" in res.stderr
-    assert "Share card" not in res.stderr
+    assert "Share cards typed so far" not in res.stderr
 
 
 @pytest.mark.parametrize("rc", [2, 139])
@@ -1739,3 +1753,73 @@ def test_an_empty_answer_at_another_set_asks_again(tmp_path: Path) -> None:
     assert res.stderr.count("Restore another backup set from these discs? [y/N]") == 3
     assert res.stderr.count("Please type y or n, then ENTER.") == 2
     assert f"restored to:\n    {tmp_path}/out\n" in res.stderr
+
+
+# ── #1002: the closing line, the stop text ───────────────────────────
+
+
+def _closing(tools: Path) -> str:
+    """The last lines of a run that ends after a complete restore."""
+    return ("\nThe restore is finished.  You may take the disc out of the drive.\n"
+            f"The tools folder ({tools}) was removed.\n")
+
+
+def test_a_complete_restore_ends_with_a_closing_line(tmp_path: Path) -> None:
+    """#1002 item 6: after the last set the script ended with no closing
+    line.  It now says that the restore is finished, that the disc can
+    come out, and whether the tools folder was removed."""
+    recovery = _meta(tmp_path / "meta")
+    _set(tmp_path / "meta", DOCS_ID, DOCS)
+    tools = tmp_path / "tools"
+    res = _run(recovery, tmp_path / "out", _env(tmp_path, LCSAS_PASSWORD=GOOD_PW))
+    assert res.returncode == 0, res.stderr
+    assert res.stderr.endswith(_closing(tools)), res.stderr[-600:]
+    assert not tools.exists()
+    # After the banner, not inside it.
+    assert res.stderr.index("Restore complete.") < res.stderr.index("The restore is finished.")
+
+
+def test_the_closing_line_says_when_the_tools_folder_is_kept(tmp_path: Path) -> None:
+    """A tools folder that holds a file the script did not put there is
+    kept (never a blanket delete): the closing line says so."""
+    recovery = _meta(tmp_path / "meta")
+    _set(tmp_path / "meta", DOCS_ID, DOCS)
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / ".lcsas-tools").write_text("")
+    (tools / "notes.txt").write_text("mine\n")
+    res = _run(recovery, tmp_path / "out", _env(tmp_path, LCSAS_PASSWORD=GOOD_PW))
+    assert res.returncode == 0, res.stderr
+    assert res.stderr.endswith(
+        "\nThe restore is finished.  You may take the disc out of the drive.\n"
+        f"The tools folder ({tools}) was kept: it holds other files.\n"), res.stderr[-600:]
+    assert (tools / "notes.txt").read_text() == "mine\n"
+
+
+@needs_keyshare
+@pytest.mark.parametrize("split", [False, True])
+def test_the_stop_text_says_what_is_asked_again_and_names_the_tools_folder(
+        tmp_path: Path, split: bool) -> None:
+    """#1002 item 4: the stop text said "It asks for the password again.
+    Delete that folder when you are done."  A split set asks for the
+    share cards, and "that folder" followed a sentence about the folder
+    of restored files.  Q at the password (or at the first card)."""
+    if split:
+        _cards, split_id = _shares(GOOD_PW.encode(), 2, 3)
+        recovery = _split_sets(tmp_path, split_id)
+        chosen, asks = PHOTOS_ID, "share cards"
+    else:
+        recovery = _two_sets(tmp_path)
+        chosen, asks = DOCS_ID, "password"
+    tools = tmp_path / "tools"
+    res = _run(recovery, tmp_path / "out",
+               _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_BACKUP_SET=chosen),
+               stdin="q\n")
+    assert res.returncode == 77, res.stderr
+    assert ("To carry on later (the META disc is not needed), run:\n"
+            f"    sh {tools}/resume.sh\n"
+            f"It asks for the {asks} again.  When everything is restored you may\n"
+            f"delete the tools folder {tools} (not your restored files).\n") in res.stderr
+    assert "Delete that folder" not in res.stderr
+    assert "The restore is finished." not in res.stderr
+    assert (tools / "resume.sh").is_file()

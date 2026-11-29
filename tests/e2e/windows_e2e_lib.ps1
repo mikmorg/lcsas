@@ -1811,9 +1811,11 @@ function Find-CardText {
 # each box gets the disc it names in that letter.
 #   * The menu lists the set with "(password split: any 2 of 3 share
 #     cards)" (Invoke-SetMenu checks it) and it is chosen from there.
-#   * At "Words of card 1: " card 1 with ONE word changed to a word that
-#     is no share word: lcsas-shares.exe names it and card 1 is asked
-#     again.  Then card 1 right, and card 3 at "Words of card 2: ".
+#   * At the first "Words of the card: " (under "Share cards typed so
+#     far: 0 of the 2 needed.", #1002: no card is asked for by a number)
+#     card 1 with ONE word changed to a word that is no share word:
+#     lcsas-shares.exe names it and the card is asked again, still 0
+#     typed.  Then card 1 right, and card 3 once 1 is typed.
 #   * The cards rebuild the password; "Password: " is never asked.
 #   * At "Restore another backup set from these discs? [y/N]" (the tools
 #     folder is still there): no three card words in a row in any file of
@@ -1895,18 +1897,22 @@ function Invoke-SplitCardsLeg {
         if ($text -cnotmatch 'Restore to which folder\?') { throw "no folder prompt; output so far:`n$text" }
         $proc.StandardInput.WriteLine($target)
 
-        $text = Wait-ForOutput -Path $outFile -Pattern 'Words of card 1: ' -Proc $proc -Seconds 120
-        if ($text -cnotmatch 'Words of card 1: ') { throw "no question for card 1; output so far:`n$text" }
+        # #1002: the question names no card by a number, only how many
+        # are typed: its first line, then the prompt.
+        $first = '(?s)Share cards typed so far: 0 of the 2 needed\..*?Words of the card: '
+        $text = Wait-ForOutput -Path $outFile -Pattern $first -Proc $proc -Seconds 120
+        if ($text -cnotmatch $first) { throw "no question for the first card; output so far:`n$text" }
         Write-Host "card 1, with one word wrong"
         $proc.StandardInput.WriteLine($typo)
-        $again = '(?s)Words of card 1: .*Words of card 1: '
+        $again = '(?s)Words of the card: .*typed so far: 0 of the 2 needed\..*?Words of the card: '
         $text = Wait-ForOutput -Path $outFile -Pattern $again -Proc $proc -Seconds 120
-        if ($text -cnotmatch $again) { throw "card 1 with a wrong word was not asked again; output so far:`n$text" }
+        if ($text -cnotmatch $again) { throw "the card with a wrong word was not asked again; output so far:`n$text" }
         Write-Host "card 1 again, right"
         $proc.StandardInput.WriteLine($card1)
-        $text = Wait-ForOutput -Path $outFile -Pattern 'Words of card 2: ' -Proc $proc -Seconds 120
-        if ($text -cnotmatch 'Words of card 2: ') { throw "no question for card 2; output so far:`n$text" }
-        Write-Host "card 3, at the question for card 2"
+        $second = '(?s)Share cards typed so far: 1 of the 2 needed\..*?Words of the card: '
+        $text = Wait-ForOutput -Path $outFile -Pattern $second -Proc $proc -Seconds 120
+        if ($text -cnotmatch $second) { throw "no question for the second card; output so far:`n$text" }
+        Write-Host "card 3, at the question for the second card"
         $proc.StandardInput.WriteLine($card3)
 
         $result = Invoke-DiscBoxes -Proc $proc -OutFile $outFile -Letter $letter -Current $stepIso `
@@ -1949,7 +1955,8 @@ function Invoke-SplitCardsLeg {
     if ($out -notmatch "'zqzq' is not a share word") { $problems.Add("lcsas-shares.exe did not name the wrong word 'zqzq'") }
     if ($out -notmatch 'Share card 1 was not typed right') { $problems.Add('no line saying card 1 was not typed right') }
     if ($out -notmatch 'the share cards rebuilt the password') { $problems.Add("no 'the share cards rebuilt the password' line") }
-    if ($out -match 'Words of card 3') { $problems.Add('asked for a third card of a 2-of-N split') }
+    if ($out -match 'typed so far: 2 of') { $problems.Add('asked for a third card of a 2-of-N split') }
+    if ($out -match 'Share card \d+ of \d+:|Words of card \d') { $problems.Add('a card was asked for by a number (#1002)') }
     if ($out -cmatch 'Password: ') { $problems.Add("asked 'Password: ' for a set whose cards rebuilt it") }
     if ($out -match 'That password is wrong|does not open the backup|do not fit together') { $problems.Add('the rebuilt password was refused') }
     if ($out -match 'trying tier 2') { $problems.Add('fell through to tier 2') }

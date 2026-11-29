@@ -154,8 +154,11 @@ _NOT_ALL_SAID = ("[lcsas-restore] ERROR: 2 item(s) were NOT restored.",
                  "was restored")
 
 # Messages, per script.
-_SH_FINISHED = r"The restore finished, but 2 item\(s\) could not be restored\."
-_BAT_FINISHED = r"The restore finished, but 2 item\(s\) could not be restored\."
+_ENTRIES = (r"The restore finished, but 2 entries could not be restored\."
+            r"[\s\S]*An entry can be a whole folder: the files inside it "
+            r"are missing too\.")
+_SH_FINISHED = _ENTRIES
+_BAT_FINISHED = _ENTRIES
 _SH_STOPPED = r"The restore stopped before it finished \(exit code {rc}\)"
 _BAT_STOPPED = r"The restore stopped before it finished \(code {rc}\)"
 _SH_FAILED_LINE = r"stopped with exit code"

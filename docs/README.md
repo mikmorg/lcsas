@@ -32,6 +32,13 @@ How the bytes on a disc are laid out, encrypted, and protected:
 
 Task-oriented walkthroughs for running an archive and restoring from it:
 
+- [guides/getting-started.md](guides/getting-started.md) — for an owner,
+  the first time: install, the config, the cards, the first burned and
+  checked discs, the META disc. Every step is a command.
+- [guides/occasional-tasks.md](guides/occasional-tasks.md) — for an owner,
+  afterwards: the monthly and yearly checks, a new repository or location,
+  a damaged or lost disc, a password change, a lost master catalog,
+  consolidation, a new META disc.
 - [guides/recovery-runbook.md](guides/recovery-runbook.md) — owner-side Linux
   restore context. The heir's steps are `recovery/docs/RESTORE.txt`.
 - [TROUBLESHOOTING.md](TROUBLESHOOTING.md) — diagnosing and

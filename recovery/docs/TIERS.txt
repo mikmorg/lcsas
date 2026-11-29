@@ -331,7 +331,7 @@ either tier.
     target listing each item not restored (path, reason, blob id), and
     plain-English summary lines are printed (see "ITEMS NOT RESTORED"
     below).
-  * Exit code 4 means "finished, but K item(s) could not be restored"
+  * Exit code 4 means "finished, but K entries could not be restored"
     (distinct from exit 1, a setup-level failure like a missing
     repository).  Before rc10 tier 3 used exit 2 for this, which is
     also its usage error (#875).  The generated script prints a plain-English
@@ -546,8 +546,8 @@ is restored.  The items not restored are in RESTORE_FAILURES.txt
 tier starts).  Tier 3 on a disc made before rc10 says the same with
 exit 2, which is also its usage error; restore.sh takes that exit 2
 as "finished" only when tier 3 also said so in its own words and this
-run wrote RESTORE_FAILURES.txt.  restore.sh and restore.bat say "The restore finished, but N item(s) could not be
-restored", name the file, and exit 4.  That is the end of that backup
+run wrote RESTORE_FAILURES.txt.  restore.sh and restore.bat say "The restore finished, but N entries could not be
+restored" (an entry can be a whole folder), name the file, and exit 4.  That is the end of that backup
 set, as for a restore that succeeded: no resume.sh advice (a resume
 would skip the same items again), the tools folder goes, "Restore
 another backup set?" is asked, and the next tier is not tried, even

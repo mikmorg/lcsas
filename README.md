@@ -18,16 +18,18 @@ Durable, offline-first cold archival for Linux — built so data stays restorabl
 
 ## Quick Start
 
-```bash
-# Install in development mode
-make dev
+To run an archive of your own, follow the two owner pages. Every step in
+them is a command you can paste:
 
-# Run unit tests (no external tools required)
-make test-unit
+- **[docs/guides/getting-started.md](docs/guides/getting-started.md)** —
+  from nothing to the first burned and checked discs: install, the config,
+  the cards, the burn cycle, the META disc.
+- **[docs/guides/occasional-tasks.md](docs/guides/occasional-tasks.md)** —
+  the monthly and yearly checks, and what to do when something changes or
+  goes wrong: a new repository or location, a damaged or lost disc, a
+  password change, a lost master catalog.
 
-# Run all tests (requires rustic, xorriso, dvdisaster)
-make test-all
-```
+To work on LCSAS itself, see [Development](#development).
 
 ## Documentation
 
@@ -100,40 +102,56 @@ This walkthrough covers a realistic home archival scenario: two family members a
 
 Both repositories write to 100 GB M-Discs. Each burn cycle produces two discs of every volume — one for the home shelf, one for an offsite safe.
 
-### 1. Install and Initialize
+### 1. Install
 
 ```bash
 # Install LCSAS
 pip install -e .
-
-# Initialize the master catalog
-lcsas init --catalog-path /var/lib/lcsas/catalog.db
 ```
+
+The master catalog is created in step 5, after the config is written:
+`lcsas init` reads the config.
 
 ### 2. Create Password Files
 
 Each repository gets its own password so that compromise of one password does not expose the other repository.
 
 ```bash
-# Generate a separate password file for each repository.  Keep the
-# password on ONE line: rustic and every LCSAS reader use only the first
-# line (base64 wraps long output, so 48 bytes, not 64).
+# Make a separate password file for each repository: seven random words
+# on ONE line (rustic and every LCSAS reader use only the first line).
+# Seven words picked at random are what docs/ESTATE_PLANNING.md asks for,
+# and they can be written on a card by hand.  The word list is the package
+# `wamerican` on Debian and Ubuntu; without it the files come out empty.
 mkdir -p /root/keys
-head -c 48 /dev/urandom | base64 | tr -d '\n' > /root/keys/family.key
-head -c 48 /dev/urandom | base64 | tr -d '\n' > /root/keys/personal.key
+grep -E '^[a-z]{3,8}$' /usr/share/dict/words | shuf --random-source=/dev/urandom -n 7 | paste -sd ' ' > /root/keys/family.key
+grep -E '^[a-z]{3,8}$' /usr/share/dict/words | shuf --random-source=/dev/urandom -n 7 | paste -sd ' ' > /root/keys/personal.key
 chmod 600 /root/keys/*.key
+wc -w /root/keys/*.key        # must show 7 words for each file
 ```
 
 ### Password Backup (Critical)
 
 **Your passwords are the single point of total failure.** If the passwords are
 lost, all archived data can never be restored — no matter how many discs
-exist. Back up each password to at least two of the following:
+exist. Put each password on paper with one of these, once the repository
+is registered (step 6) and before the first `lcsas stage`:
 
-- **Paper copy** — `base64` the password file, print it, laminate, store in a safe
-- **Separate USB drive** — store in a fire-rated safe or safe deposit box
-- **Cryptosteel / Coldcard** — metal seed backup resistant to fire and flood
-- **Trusted family member** — sealed envelope at a relative's home
+- **A password card** — `lcsas password card --repo family --out family-card.txt`
+  prints a card with a box for the password, which you write in by hand, and
+  a check code that shows a copied password is right
+  (`lcsas password card --check FILE --code CODE`).
+- **Share cards** — `lcsas password split --repo family` splits the password
+  into five cards, any two of which rebuild it; one card alone tells
+  nothing. Give each card to a different person, and set `split = true` for
+  the repository in the config.
+
+Check either one with `lcsas password verify --repo family`
+(`--password-file FILE`, or `--share-file CARD` twice), and print the estate
+card, which goes with the discs: `lcsas estate card --output estate-card.txt`.
+Step 10 of [docs/guides/getting-started.md](docs/guides/getting-started.md)
+has these commands in order, and
+[docs/ESTATE_PLANNING.md](docs/ESTATE_PLANNING.md) says where each card is
+kept.
 
 Passwords must **never** be stored on the same discs as the archive data. The
 meta disc intentionally excludes password files.
@@ -156,7 +174,8 @@ rustic init \
 
 ### 4. Write the LCSAS Config
 
-Create `/etc/lcsas/config.toml`:
+Create `~/.config/lcsas/lcsas.toml`. LCSAS finds the config there by itself,
+so no command below names it:
 
 ```toml
 [paths]
@@ -171,13 +190,15 @@ optical_device     = "/dev/sr0"
 label_prefix       = "ARCHIVE"
 metadata_reserve_mb = 100
 
-# Printed on every disc and on the estate card: where the heir finds the
-# password.  Name a person, not a findable place (docs/DISC_CONFIDENTIALITY.md).
-# `lcsas stage` refuses without a real hint (#960).
+# Printed on every disc and on the estate card.  Replace each EDIT ME with
+# your own text.  password_hints says where the heir finds the password:
+# name a person, not a findable place (docs/DISC_CONFIDENTIALITY.md).
+# `lcsas stage` refuses a password_hints that still says EDIT ME (#960);
+# the other two are printed as they are, so replace them too.
 [survivability]
-archive_owner     = "Jane Doe"
-technical_contact = "John Doe (john@example.com)"
-password_hints    = "Ask my sister Ann; the sealed envelope is with her"
+archive_owner     = "EDIT ME: your full name"
+technical_contact = "EDIT ME: a name and how to reach them"
+password_hints    = "EDIT ME: who holds the password, for example: Ask my sister Ann"
 
 [repos.family]
 mirror_path   = "/mnt/mirror/family"
@@ -217,7 +238,7 @@ this path once per operation and forwards it to `rustic` via the
 `--password-file` flag for every subprocess invocation (backup, scan,
 restore, etc.). The archival CLI honors **no** `$LCSAS_PASSWORD` or
 `$RESTIC_PASSWORD` environment variable: where each password file lives
-is set in the config, so the same `config.toml` is reproducible across
+is set in the config, so the same `lcsas.toml` is reproducible across
 machines and the CLI never accepts secret material on the command line
 or via the environment. (The restore script on the meta disc is the
 one exception — `restore.sh` accepts `LCSAS_PASSWORD` to skip its
@@ -225,36 +246,52 @@ interactive prompt; see `recovery/docs/ENV_VARS.txt`.)
 
 The `password_file` value is the only supported way to tell LCSAS where
 a repository's password file lives. The file itself must already exist
-on disk and be readable by the user running `lcsas` — see
+on disk and be readable by the user running `lcsas` — see step 2 and
 [Password Backup (Critical)](#password-backup-critical) above for how
-to generate, store, and back up the password files this field points
-to. Password files are deliberately excluded from the meta disc, so a
+to make the password files this field points to and put the passwords
+on paper. Password files are deliberately excluded from the meta disc, so a
 separate backup is mandatory.
 
 **Where `lcsas` finds the config.** `--config PATH` if given, else the
 `LCSAS_CONFIG` environment variable, else `~/.config/lcsas/lcsas.toml`
 (`$XDG_CONFIG_HOME/lcsas/lcsas.toml`) when that file is there. With
-`export LCSAS_CONFIG=/etc/lcsas/config.toml`, or the config at that
-default path, every `--config` below can be left off. The catalog is
+the config at that default path no command needs `--config`; a config
+kept somewhere else is named with `export LCSAS_CONFIG=PATH`. The catalog is
 `--catalog`, else the config's `[paths] catalog`; there is no
 current-folder default, and only `lcsas init` creates a catalog (any
 other command at a path with none says `No catalog at X` and names
 `lcsas init`).
 
-### 5. Register Repositories
+### 5. Check the Config and Create the Master Catalog
 
 ```bash
-lcsas --config /etc/lcsas/config.toml \
-  repo add family /mnt/mirror/family
+# Must say "Configuration is valid."
+lcsas config check
 
-lcsas --config /etc/lcsas/config.toml \
-  repo add personal /mnt/mirror/personal
-
-# Check
-lcsas --config /etc/lcsas/config.toml repo list
+# Create the master catalog, once.  It registers the config's default
+# location (Home_Shelf).  Never run it again on an archive that has discs.
+lcsas init
 ```
 
-### 6. Monthly Backup Cycle
+### 6. Register Repositories and Locations
+
+```bash
+lcsas repo add family /mnt/mirror/family
+
+lcsas repo add personal /mnt/mirror/personal
+
+# Check
+lcsas repo list
+
+# The second place discs are kept.  `lcsas burn --location` refuses a
+# location that is not registered.
+lcsas location add Offsite_Safe
+```
+
+Make the cards now, before the first `lcsas stage`: see
+[Password Backup (Critical)](#password-backup-critical) above.
+
+### 7. Monthly Backup Cycle
 
 Run this each month. Rustic's CDC (content-defined chunking) means only changed data produces new packs — even if files were moved or renamed.
 
@@ -278,9 +315,9 @@ rustic backup \
 # LCSAS detects new packs created by the backup and registers them
 # in the master catalog. Only genuinely new data is flagged for archival.
 
-lcsas --config /etc/lcsas/config.toml scan
+lcsas scan
 
-lcsas --config /etc/lcsas/config.toml status
+lcsas status
 # Output shows unarchived pack count per repository
 
 # ── Step 3: Stage volumes ──
@@ -292,8 +329,7 @@ lcsas --config /etc/lcsas/config.toml status
 # Staging decouples ISO creation from burning — the machine holding
 # the data need not have an optical drive.
 
-lcsas --config /etc/lcsas/config.toml \
-  stage --media MDISC100
+lcsas stage --media MDISC100
 
 # Output:
 #   Session: 2026-02-14T19:30:00+00:00
@@ -320,8 +356,7 @@ lcsas --config /etc/lcsas/config.toml \
 #
 #   # Sync burn receipts back to the archival machine:
 #   rsync -avP burner:/tmp/session/receipts/ archiver:/tmp/receipts/
-#   lcsas --config /etc/lcsas/config.toml \
-#     catalog import-receipts /tmp/receipts/*.json
+#   lcsas catalog import-receipts /tmp/receipts/*.json
 
 # ── Step 4: Burn the Home Shelf discs ──
 #
@@ -331,8 +366,7 @@ lcsas --config /etc/lcsas/config.toml \
 # they are kept until Step 6 so more discs can be burned without
 # re-staging.
 
-lcsas --config /etc/lcsas/config.toml \
-  burn --session latest --location Home_Shelf
+lcsas burn --session latest --location Home_Shelf
 
 # Burns ARCHIVE_MD100_2026_0001.iso → [insert blank disc] → burning → done
 # Burns ARCHIVE_MD100_2026_0002.iso → [insert blank disc] → burning → done
@@ -343,8 +377,7 @@ lcsas --config /etc/lcsas/config.toml \
 # Burns the same staged ISO images again. No re-staging, no re-scan.
 # Same burn session, different location tag.
 
-lcsas --config /etc/lcsas/config.toml \
-  burn --session latest --location Offsite_Safe
+lcsas burn --session latest --location Offsite_Safe
 
 # Catalog updated: each pack now has 2 archived copies.
 
@@ -352,12 +385,11 @@ lcsas --config /etc/lcsas/config.toml \
 #
 # Remove staged ISO images after all discs are burned.
 
-lcsas --config /etc/lcsas/config.toml \
-  stage --clean --session latest
+lcsas stage --clean --session latest
 
 # ── Step 7: Check status ──
 
-lcsas --config /etc/lcsas/config.toml status
+lcsas status
 # All packs archived, 0 unarchived. Each pack shows 2 copies.
 ```
 
@@ -378,19 +410,18 @@ every archived pack.
 ```bash
 # ── List all known locations and their volume counts ──
 
-lcsas --config /etc/lcsas/config.toml location list
+lcsas location list
 # Output:
 #   Home_Shelf    12 volumes, 847 packs, all current
 #   Offsite_Safe  10 volumes, 803 packs, 44 packs behind
 
 # ── Record that a disc has moved between locations ──
 
-lcsas --config /etc/lcsas/config.toml \
-  location move ARCHIVE_MD100_2026_0003 --from Home_Shelf --to Offsite_Safe
+lcsas location move ARCHIVE_MD100_2026_0003 --from Home_Shelf --to Offsite_Safe
 
 # ── Show which packs a location is missing ──
 
-lcsas --config /etc/lcsas/config.toml location status Offsite_Safe
+lcsas location status Offsite_Safe
 # Output:
 #   Location: Offsite_Safe
 #   Packs archived here: 803
@@ -400,24 +431,20 @@ lcsas --config /etc/lcsas/config.toml location status Offsite_Safe
 
 # ── Stage & burn only the packs missing from a location ──
 
-lcsas --config /etc/lcsas/config.toml \
-  stage --media MDISC100 --for-location Offsite_Safe
+lcsas stage --media MDISC100 --for-location Offsite_Safe
 
-lcsas --config /etc/lcsas/config.toml \
-  burn --session latest --location Offsite_Safe
+lcsas burn --session latest --location Offsite_Safe
 
 # ── Add a new location and bring it up to date ──
 
-lcsas --config /etc/lcsas/config.toml location add Bank_Vault
+lcsas location add Bank_Vault
 
-lcsas --config /etc/lcsas/config.toml \
-  stage --media MDISC100 --for-location Bank_Vault
+lcsas stage --media MDISC100 --for-location Bank_Vault
 
-lcsas --config /etc/lcsas/config.toml \
-  burn --session latest --location Bank_Vault
+lcsas burn --session latest --location Bank_Vault
 ```
 
-### 7. Restoring All of Family
+### 8. Restoring All of Family
 
 To restore the `family` repository (both `/srv/family1` and `/srv/family2`), you need:
 1. The password file (`/root/keys/family.key`)
@@ -439,8 +466,7 @@ rustic snapshots \
 # This queries the master catalog to map the snapshot's required
 # packs to disc labels.
 
-lcsas --config /etc/lcsas/config.toml \
-  restore plan abc123def456 --repo family
+lcsas restore plan abc123def456 --repo family
 
 # Output:
 #   Restore Pick List for snapshot abc123def456
@@ -462,8 +488,7 @@ lcsas --config /etc/lcsas/config.toml \
 # needed packs into a restore cache, then runs Rustic restore
 # against the assembled cache.
 
-lcsas --config /etc/lcsas/config.toml \
-  restore exec abc123def456 /srv/restored \
+lcsas restore exec abc123def456 /srv/restored \
   --repo family --password-file /root/keys/family.key
 
 # LCSAS will:
@@ -499,8 +524,7 @@ lcsas --config /etc/lcsas/config.toml \
 Record a disc you destroyed with `copy destroy`, and one you cannot find with `copy destroy --lost`: both get the disc status `DESTROYED`, and the volume's events say which. A lost disc may be in a stranger's hands, so the command reminds you that it carries the disc catalog and the locked key files (see [docs/DISC_CONFIDENTIALITY.md](docs/DISC_CONFIDENTIALITY.md)). When the last in-service disc of a volume goes, the volume is lost: `lcsas status` shows it as `LOST` (the catalog records `DEPRECATED`), and the command lists the packs now only in the mirror, which the next `lcsas stage` burns again, and, loudly, any pack that was also pruned from the mirror, which neither the mirror nor any disc in service holds any more.
 
 ```bash
-lcsas --config /etc/lcsas/config.toml \
-  copy destroy --lost ARCHIVE_MD100_2026_0001 Offsite_Safe
+lcsas copy destroy --lost ARCHIVE_MD100_2026_0001 Offsite_Safe
 ```
 
 #### Restoring a Single Directory
@@ -576,7 +600,7 @@ lcsas meta build --output /mnt/staging/meta
 lcsas meta build --output /mnt/staging/meta --project-root /opt/lcsas
 ```
 
-The output directory can then be mastered to an ISO image and burned alongside your data volumes, with one meta disc kept at each location.
+The output directory can then be mastered to an ISO image and burned alongside your data volumes, with one meta disc kept at each location. The commands that master and burn it are in step 12 of [docs/guides/getting-started.md](docs/guides/getting-started.md).
 
 ### Restoring from Discs Only
 
@@ -750,6 +774,17 @@ make coverage          # HTML coverage report
 ```
 
 ## Development
+
+```bash
+# Install in development mode
+make dev
+
+# Run unit tests (no external tools required)
+make test-unit
+
+# Run all tests (requires rustic, xorriso, dvdisaster)
+make test-all
+```
 
 LCSAS shells out to three external binaries: **rustic**, **xorriso**, and **dvdisaster**. The integration test suite exercises real subprocess calls against these tools (no Protocol mocks), so you need them on your `PATH` before running `make test-integration`. CI runs the same versions documented here.
 

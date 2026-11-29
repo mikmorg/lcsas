@@ -217,11 +217,13 @@ def _verify_password_unlocks_repo(
                 "You were about to split a wrong password. If you really "
                 "intend this, pass --no-verify-repo."
             )
+        from lcsas.burn.orchestrator import KEEP_OLD_PASSWORD
         return msg + (
             f"If the password of '{repo}' was changed (rustic key add and "
             f"key remove), this is the old one, and share cards made before "
             f"the change rebuild it too: split the new password (lcsas "
-            f"password split --repo {repo}) and hand out new cards."
+            f"password split --repo {repo}) and hand out new cards. "
+            f"{KEEP_OLD_PASSWORD}"
         )
     except IntegrityError as e:
         return f"cannot check the password for repository '{repo}': {e}"
@@ -421,6 +423,32 @@ def _unopenable_catalog(db_path: Path, exc: BaseException) -> str:
     )
 
 
+def _say_old_discs_need_old_password(
+    name: str, recorded_key: str, mirror_path: Path | None,
+) -> None:
+    """#1003: when the password of *name* changed, say that the discs
+    burned before the change still need the old one.
+
+    The test is the one ``stage`` makes (#956): the recorded key file is
+    no longer in the mirror.  Called just before a split records the key
+    file its password opens; after that, nothing shows the change.
+    """
+    from lcsas.burn.orchestrator import KEEP_OLD_PASSWORD
+    from lcsas.utils.fs import read_repo_key_ids
+
+    if mirror_path is None or not recorded_key:
+        return
+    try:
+        keys = read_repo_key_ids(mirror_path)
+    except OSError:
+        return
+    if keys and recorded_key not in keys:
+        logger.warning(
+            "The password of '%s' changed since its key file was recorded. "
+            "%s", name, KEEP_OLD_PASSWORD,
+        )
+
+
 def _record_split_by_name(
     conn: sqlite3.Connection,
     name: str,
@@ -447,6 +475,7 @@ def _record_split_by_name(
     repo = resolve_repo(conn, name, mirror_path)
     if repo is None:
         raise ValueError(f"repository '{name}' is not registered in the catalog")
+    _say_old_discs_need_old_password(name, repo.encryption_key_id, mirror_path)
     record_split(conn, repo.repo_id, threshold, shares, split_id,
                  split_at=split_at, commit=False)
     if key_file is not None:
@@ -651,6 +680,9 @@ def _record_existing_split(args: argparse.Namespace) -> int:
                     # record it, so stage does not take the split for one
                     # made before a password change.
                     from lcsas.db.repos import set_encryption_key_id
+                    _say_old_discs_need_old_password(
+                        name, repo.encryption_key_id,
+                        _config_mirror(config, name))
                     set_encryption_key_id(conn, repo.repo_id, key_file)
                     logger.info(
                         "The catalog already records this %d-of-%d split "
@@ -1248,14 +1280,16 @@ def cmd_key_verify(args: argparse.Namespace) -> int:
         return 1
 
     n_keys = sum(1 for p in keys_dir.iterdir() if p.is_file())
+    # #1003: say what was checked.  The mirror holds today's key files.
+    checked = (
+        f"({n_keys} key file(s) checked against the mirror; a disc burned "
+        "before a password change opens only with the password of its day)."
+    )
     if n_shares:
         print(
             f"OK: these {n_shares} share(s) reconstruct the password that "
-            f"unlocks '{args.repo}' ({n_keys} key file(s) checked)."
+            f"unlocks '{args.repo}' {checked}"
         )
     else:
-        print(
-            f"OK: the password unlocks '{args.repo}' "
-            f"({n_keys} key file(s) checked)."
-        )
+        print(f"OK: the password unlocks '{args.repo}' {checked}")
     return 0

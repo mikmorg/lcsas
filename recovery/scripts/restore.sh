@@ -1379,9 +1379,14 @@ TIER_ERR=""
 # not there, so the tools folder stays (#887).
 NOT_ALL_SAID=0
 DISCS_MISSING=0
+# 1 when the run ends after a complete restore (#1002): the exit handler
+# then says that it is finished, that the disc can come out, and whether
+# the tools folder was removed.
+SAY_FINISHED=0
 # shellcheck disable=SC2317  # runs from the EXIT/INT/TERM trap below
 _restore_exit_handler() {
     rc=$?
+    _eh_tools=""
     # Every step below is best-effort: under set -e one failed rm used to
     # abort the handler and turn a restore that succeeded into exit 1.
     # A signal can land while IFS is changed (the set list splits on
@@ -1412,11 +1417,19 @@ _restore_exit_handler() {
         if [ "$rc" -eq 0 ] || [ "${RESTORE_DONE:-0}" = 1 ]; then
             cd / 2>/dev/null
             tools_dir_remove "$TOOLS"
+            _eh_tools="$TOOLS"
         elif [ "${DISCS_MISSING:-0}" = 1 ]; then
             # Finished without the data of a disc that was not there
             # (#887): kept, and not_all_restored said how to carry on.
             :
         elif [ -f "$TOOLS/resume.sh" ] && [ -z "${NO_METHOD:-}" ]; then
+            # #1002: a split set's resumed run asks for the share cards
+            # (ask_typed), and "that folder" followed a sentence about
+            # the folder of restored files: the tools folder is named.
+            _eh_asks=password
+            if [ -n "${_pw_split:-}" ] && [ -n "${KEYSHARE_BIN:-}" ]; then
+                _eh_asks="share cards"
+            fi
             cat >&2 <<EOF
 
 The restore stopped before it finished (exit code $rc).  The files
@@ -1425,7 +1438,8 @@ the disc stay in
     $TOOLS
 To carry on later (the META disc is not needed), run:
     sh $(sh_word "$TOOLS/resume.sh")
-It asks for the password again.  Delete that folder when you are done.
+It asks for the $_eh_asks again.  When everything is restored you may
+delete the tools folder $TOOLS (not your restored files).
 EOF
         elif [ -d "$TOOLS/recovery" ] || [ -d "$TOOLS/pack-cache" ]; then
             printf '[restore.sh] the tools copied from the disc stay in %s for the next run\n' \
@@ -1440,6 +1454,17 @@ EOF
     # Exit 4 (#799) is a restore that finished, and said so.
     if [ "$rc" -ne 0 ] && { [ "$rc" -ne 4 ] || [ "${NOT_ALL_SAID:-0}" != 1 ]; }; then
         printf '[restore.sh] stopped with exit code %d\n' "$rc" >&2
+    fi
+    # #1002: the run ended after a complete restore with no closing line.
+    if [ "$rc" -eq 0 ] && [ "${SAY_FINISHED:-0}" = 1 ]; then
+        printf '\nThe restore is finished.  You may take the disc out of the drive.\n' >&2
+        if [ -z "${_eh_tools:-}" ]; then
+            :
+        elif [ -d "$_eh_tools" ]; then
+            printf 'The tools folder (%s) was kept: it holds other files.\n' "$_eh_tools" >&2
+        else
+            printf 'The tools folder (%s) was removed.\n' "$_eh_tools" >&2
+        fi
     fi
     # Return 0 so the trap does not clobber the script's exit status
     # (POSIX traps inherit the trap action's return code under some
@@ -2186,18 +2211,37 @@ fi
 # the copy's, and the disc's copy would be used (the copy is the META
 # disc's, or was read from an older disc), the person is asked: it may
 # be an older disc, or a newer one from which a backup was removed, and
-# the script cannot tell which.  ENTER uses the disc (as before; also
-# with nobody to answer, with a note); S keeps the copy in hand for
+# the script cannot tell which.  No key has two meanings there (#1002):
+# ENTER looks again, for a newer disc put in (the same disc still in is
+# said, and the question asked again); O uses the disc, and its older
+# backup (OLDER_SETS, and <tools>/metadata/.older-sets, so that the
+# restore says so before it starts and in its closing banner, in the
+# next set's run and a resumed one too); S keeps the copy in hand for
 # those sets (KEEP_IDS, and <tools>/metadata/.kept-sets for the next set
-# and a resumed run); a newer disc put in first is looked at again.
+# and a resumed run).  With nobody to answer the disc is used, with a
+# note, as before; so it is when the input ends.
 # Labels are not compared: they are numbered across all locations, so
 # the newest disc in one box may rightly be older than the META disc.
 KEEP_IDS=""
 KEEP_FILE=""
+# "ID<TAB>LABEL" lines: the sets whose older backup on the disc LABEL the
+# person chose with O.
+OLDER_SETS=""
+OLDER_FILE=""
 if [ -n "$TOOLS" ]; then
     KEEP_FILE="$TOOLS/metadata/.kept-sets"
     if [ -f "$KEEP_FILE" ]; then KEEP_IDS="$(cat "$KEEP_FILE" 2>/dev/null || true)"; fi
+    OLDER_FILE="$TOOLS/metadata/.older-sets"
+    if [ -f "$OLDER_FILE" ]; then OLDER_SETS="$(cat "$OLDER_FILE" 2>/dev/null || true)"; fi
 fi
+
+# older_mark ID: the label of the disc whose older backup of set ID the
+# person chose with O (the last such choice), or nothing.
+older_mark() {
+    printf '%s\n' "$OLDER_SETS" | OM_ID="$1" awk -F "$TAB" '
+        $1 == ENVIRON["OM_ID"] { l = $2 }
+        END { if (l != "") print l }'
+}
 
 # kept ID: 0 when the person chose the copy in hand of set ID.
 kept() {
@@ -2263,6 +2307,8 @@ if [ "${LCSAS_RESUME:-0}" != 1 ]; then
         _od_list="$(older_sets "$_od_dir" "$_od_lab")"
         [ -n "$_od_list" ] || break
         printf '\n' >&2
+        # _od_use: what S keeps, in the words of the lines above it.
+        _od_use=""
         while IFS="$TAB" read -r _od_id _od_n _od_m _od_from; do
             [ -n "$_od_id" ] || continue
             _od_b=backups
@@ -2272,6 +2318,10 @@ if [ "${LCSAS_RESUME:-0}" != 1 ]; then
             else
                 _od_where="the copy from the META disc"
             fi
+            case "$_od_use" in
+                ''|"$_od_where") _od_use="$_od_where" ;;
+                *) _od_use="the copies named above" ;;
+            esac
             printf "This disc carries %s %s of '%s'; %s knows %s.\n" \
                    "$_od_n" "$_od_b" "$(set_label "$_od_dir/metadata/$_od_id")" \
                    "$_od_where" "$_od_m" >&2
@@ -2283,39 +2333,78 @@ ODEOF
             printf 'Nobody is here to answer, so this disc (%s) is used.\n' "${_od_lab:-$_od_dir}" >&2
             break
         fi
-        printf '\nInsert a newer data disc if you have one, then press ENTER.\n' >&2
-        printf 'ENTER: use this disc.  S then ENTER: use that copy.  Q then ENTER: quit.\n' >&2
-        printf 'ENTER (this disc), S (the copy) or Q: ' >&2
-        _od_ans=""
-        if ! IFS= read -r _od_ans; then
-            printf '\n' >&2
-            break
-        fi
-        case "$_od_ans" in
-            '')
-                # A newer disc put in is looked at again.
-                [ "$(data_discs | sed -n 1p)" != "$_od_top" ] || break ;;
-            s|S)
-                while IFS="$TAB" read -r _od_id _od_rest; do
-                    [ -n "$_od_id" ] || continue
-                    KEEP_IDS="$KEEP_IDS${KEEP_IDS:+$NL}$_od_id"
-                done <<ODEOF
+        # Asked until an answer settles it: _od_go is "look" (another
+        # disc is in: look at it) or "on" (go on with the restore).
+        _od_go=""
+        while [ -z "$_od_go" ]; do
+            printf '\nIf you have a newer data disc, put it in now.\n' >&2
+            printf 'ENTER: I put in another disc: look again.\n' >&2
+            printf 'O then ENTER: I have no newer disc: restore the OLDER backup on this one.\n' >&2
+            if [ "$_od_use" = "the copy from the META disc" ]; then
+                printf 'S then ENTER: use the copy from the META disc.  Q then ENTER: quit.\n' >&2
+            else
+                # S keeps the copy in hand, which is not always the META
+                # disc's: the line says which, as the lines above do.
+                printf 'S then ENTER: use %s.\n' "$_od_use" >&2
+                printf 'Q then ENTER: quit.\n' >&2
+            fi
+            printf 'ENTER, O, S or Q: ' >&2
+            _od_ans=""
+            if ! IFS= read -r _od_ans; then
+                # The input ended: nobody is there, and the disc is used.
+                printf '\n' >&2
+                _od_go=on
+                break
+            fi
+            _od_now="$(data_discs | sed -n 1p)"
+            case "$_od_ans" in
+                ''|o|O)
+                    if [ -z "$_od_now" ]; then
+                        printf 'No data disc found now in %s.\n' "$LCSAS_MOUNT_DIRS_EFFECTIVE" >&2
+                        printf 'Put a data disc in, then press ENTER.\n' >&2
+                    elif [ "$_od_now" != "$_od_top" ]; then
+                        # Another disc is in: it is looked at, whatever
+                        # was typed (O was about the disc before it).
+                        _od_go=look
+                    elif [ -z "$_od_ans" ]; then
+                        printf 'No newer data disc found: this is still the disc labelled %s.\n' \
+                               "${_od_lab:-$_od_dir}" >&2
+                    else
+                        while IFS="$TAB" read -r _od_id _od_rest; do
+                            [ -n "$_od_id" ] || continue
+                            OLDER_SETS="$OLDER_SETS${OLDER_SETS:+$NL}$_od_id$TAB${_od_lab:-$_od_dir}"
+                        done <<ODEOF
 $_od_list
 ODEOF
-                if [ -n "$KEEP_FILE" ]; then
-                    mkdir -p "$TOOLS/metadata" 2>/dev/null || true
-                    printf '%s\n' "$KEEP_IDS" > "$KEEP_FILE" 2>/dev/null || true
-                fi
-                printf 'Using that copy: the restore asks for the discs it needs.\n' >&2
-                break ;;
-            q|Q)
-                printf 'Stopped at your request.\n' >&2
-                exit "$EXIT_USER_ABORT" ;;
-            *)
-                printf 'Press ENTER, or type S or Q, then ENTER.\n' >&2 ;;
-        esac
+                        if [ -n "$OLDER_FILE" ]; then
+                            mkdir -p "$TOOLS/metadata" 2>/dev/null || true
+                            printf '%s\n' "$OLDER_SETS" > "$OLDER_FILE" 2>/dev/null || true
+                        fi
+                        _od_go=on
+                    fi ;;
+                s|S)
+                    while IFS="$TAB" read -r _od_id _od_rest; do
+                        [ -n "$_od_id" ] || continue
+                        KEEP_IDS="$KEEP_IDS${KEEP_IDS:+$NL}$_od_id"
+                    done <<ODEOF
+$_od_list
+ODEOF
+                    if [ -n "$KEEP_FILE" ]; then
+                        mkdir -p "$TOOLS/metadata" 2>/dev/null || true
+                        printf '%s\n' "$KEEP_IDS" > "$KEEP_FILE" 2>/dev/null || true
+                    fi
+                    printf 'Using that copy: the restore asks for the discs it needs.\n' >&2
+                    _od_go=on ;;
+                q|Q)
+                    printf 'Stopped at your request.\n' >&2
+                    exit "$EXIT_USER_ABORT" ;;
+                *)
+                    printf 'Press ENTER, or type O, S or Q, then ENTER.\n' >&2 ;;
+            esac
+        done
+        [ "$_od_go" = look ] || break
     done
-    unset _od_top _od_dir _od_lab _od_list _od_ans
+    unset _od_top _od_dir _od_lab _od_list _od_ans _od_go _od_now _od_use
 fi
 
 # The newest data disc mounted now refreshes the tools folder's copy of
@@ -2570,6 +2659,8 @@ set_match_loose() {
 another_pass_done() {
     [ "${LCSAS_ANOTHER_PASS:-0}" = 1 ] || return 0
     printf 'No other backup set restored.\n' >&2
+    # The sets before it are restored: the closing line (#1002).
+    SAY_FINISHED=1
     exit 0
 }
 
@@ -2710,6 +2801,27 @@ if [ "${LCSAS_RESUME:-0}" = 1 ] && [ -n "$TOOLS" ] \
 fi
 printf '[restore.sh] using backup set folder %s\n' "$REPO" >&2
 SET_NAME="$(set_label "$REPO")"
+# OLDER_DISC (#1002): the label of the older disc the person chose with
+# O at the older-disc question, when the copy of the set used here is
+# the one from that disc (the disc itself, or the tools folder's copy
+# read from it, in the next set's run and a resumed one too) and its
+# newest backup is restored.  Empty otherwise: a newer disc read since,
+# or a backup named with --snapshot, which is the person's own choice.
+OLDER_DISC=""
+_ol_mark="$(older_mark "${REPO##*/}")"
+if [ -n "$_ol_mark" ] && [ "$SNAP" = latest ]; then
+    _ol_from=""
+    if [ -n "$TOOLS" ] && [ "$REPO" = "$TOOLS/metadata/${REPO##*/}" ]; then
+        if [ -f "$TOOLS/metadata/.from/${REPO##*/}" ]; then
+            _ol_from="$(clean_text < "$TOOLS/metadata/.from/${REPO##*/}")"
+        fi
+    elif [ "$(basename "$(dirname "$REPO")")" = metadata ]; then
+        _ol_from="$(disc_label "$(dirname "$(dirname "$REPO")")")"
+        [ -n "$_ol_from" ] || _ol_from="$(dirname "$(dirname "$REPO")")"
+    fi
+    [ "$_ol_from" != "$_ol_mark" ] || OLDER_DISC="$_ol_mark"
+fi
+unset _ol_mark _ol_from
 [ "$SET_NAME" = "${REPO##*/}" ] || printf '[restore.sh] backup set: %s\n' "$SET_NAME" >&2
 # A retired set (#992): where its newest files are (said once a run).
 say_retired "${REPO##*/}"
@@ -3647,6 +3759,11 @@ password_ok() {
 ask_password() {
     printf 'Type the password for %s, then ENTER (Q then ENTER to quit).\n' \
            "$SET_NAME" >&2
+    # #1002: nothing said that the typing is invisible.  Only on a
+    # terminal, where read_hidden turns the echo off.
+    if stty -g >/dev/null 2>&1; then
+        printf 'Nothing shows on the screen while you type the password: that is normal.\n' >&2
+    fi
     while :; do
         _ap_pw=""
         read_hidden _ap_pw 'Password: ' || quit_password
@@ -3740,8 +3857,14 @@ ask_shares() {
         _as_i=1
         set --   # the card files typed so far
         while [ "$_as_i" -le "$_as_k" ]; do
-            printf 'Share card %d of %d: type all the words on one line, then ENTER (or Q to quit).\n> ' \
-                   "$_as_i" "$_as_k" >&2
+            # #1002: no card is asked for by a number (the question said
+            # "Share card 1 of 2" to a person holding the card headed
+            # "Share : 3 of 3"); only how many are typed.  restore.bat
+            # asks in the same words.
+            printf 'Share cards typed so far: %d of the %d needed.\n' \
+                   "$((_as_i - 1))" "$_as_k" >&2
+            printf 'Type the words of any share card you have not typed yet, on one line,\n' >&2
+            printf 'then ENTER (or Q to quit).\n> ' >&2
             _as_line=""
             IFS= read -r _as_line || quit_password
             case "$_as_line" in
@@ -4300,6 +4423,9 @@ restore_succeeded() {
     restore_done
     say_restored
     offer_another_set
+    # The run ends here after a complete restore: the exit handler says
+    # so, once the tools folder is gone (#1002).
+    SAY_FINISHED=1
     exit 0
 }
 
@@ -4313,6 +4439,11 @@ say_restored() {
     printf '\n============================================================\n' >&2
     printf ' Restore complete.  %s %s restored to:\n' "${_sr_n:-0}" "$_sr_f" >&2
     printf '    %s\n' "$TARGET_ABS" >&2
+    if [ -n "$OLDER_DISC" ]; then
+        # #1002: nothing after the choice said an older backup was restored.
+        printf ' This was an OLDER backup (disc %s).  If you find\n' "$OLDER_DISC" >&2
+        printf ' a data disc with a later label, run the restore again with it.\n' >&2
+    fi
     printf '============================================================\n' >&2
 }
 
@@ -4419,7 +4550,14 @@ not_all_restored() {
     _nr_missing="$(failures_missing)"
     write_session_log "$1" not-all-restored
     {
-        printf '\n[restore.sh] The restore finished, but %s item(s) could not be restored.\n' "$_nr_n"
+        # #1002: "entries", and what one can be: a row of the list may
+        # be a whole folder, so the count is not a count of files.
+        if [ "$_nr_n" = 1 ]; then
+            printf '\n[restore.sh] The restore finished, but 1 entry could not be restored.\n'
+        else
+            printf '\n[restore.sh] The restore finished, but %s entries could not be restored.\n' "$_nr_n"
+        fi
+        printf '[restore.sh] An entry can be a whole folder: the files inside it are missing too.\n'
         printf '[restore.sh] Everything else was restored to %s\n' "$RESTORE_FOLDER"
         printf '[restore.sh] The items, and why, are listed in\n'
         printf '                 %s\n' "$FAILURES_FILE"
@@ -4631,6 +4769,15 @@ try_tier() {
 RESTORE_BIN="$RECOVERY/bin/$TARGET/lcsas-restore"
 RUSTIC_BIN="$RECOVERY/bin/$TARGET/rustic-static"
 FALLBACK="${LCSAS_TIER_FALLBACK:-0}"
+
+# The person chose an older disc at the older-disc question (#1002): say
+# so before the restore starts.  The reader then says "Restoring the
+# backup of DATE, the newest on these discs": the discs in reach, of
+# which this is the newest, so the two lines agree.
+if [ -n "$OLDER_DISC" ]; then
+    printf '\nYou chose an older disc.  The backup restored next is the newest on THIS\n' >&2
+    printf 'disc; a later disc holds a newer one.\n' >&2
+fi
 if [ -n "$OLD_ARM" ]; then
     # #803: built for ARMv7, they stop with an illegal instruction here.
     printf '[tier 1] skipped: lcsas-restore needs an ARMv7 or newer processor\n' >&2
