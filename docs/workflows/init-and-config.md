@@ -12,7 +12,18 @@ Schema version is 10 (`CURRENT_SCHEMA_VERSION` in `src/lcsas/db/schema.py`); the
 
 So on a configured machine `lcsas status` needs no flags. `--verbose` says which config a lookup found. The catalog is `--catalog PATH`, else the config's `[paths] catalog`; with neither there is no catalog, and the command refuses with `No config found, so no catalog is named.` and a hint naming the three places above and `--catalog`. There is no current-folder `catalog.db` any more. A command that needs the config itself (`scan`, `stage`, `burn`, ...) says `A config is required for <command>, and none was found.` with the same hint.
 
-**Only `lcsas init` creates a catalog (#941, #964).** Every other command opens an existing one: a missing or mistyped path is `No catalog at X.` with the hint ``Run `lcsas init` first.``, and no file is made (`_open_catalog`'s `create` mode is `init`'s alone). `catalog rebuild --output` still writes the catalog it rebuilds.
+**Only `lcsas init` creates a catalog (#941, #964).** Every other command opens an existing one: a missing or mistyped path is `No catalog at X.` with a hint, and no file is made (`_open_catalog`'s `create` mode is `init`'s alone). `catalog rebuild --output` still writes the catalog it rebuilds.
+
+**A lost master catalog is rebuilt, not initialised (#1004).** The hint gives both ways out (`_no_catalog_hint` in `src/lcsas/cli/common.py`):
+
+```
+No catalog at X.
+Hint: for a NEW archive, run `lcsas init`.
+If this archive already has burned discs, do NOT run init: rebuild the catalog
+from the discs with `lcsas catalog rebuild <disc folder>... --output X`.
+```
+
+An empty catalog gives every repository a new id on `repo add`, and `scan` then reports every pack as unarchived, so the next `stage` would burn everything again beside the discs that carry the old ids. `lcsas init` therefore says, before it creates a catalog that is not there: ``This creates an EMPTY catalog. If this archive already has burned discs, stop and run `lcsas catalog rebuild` instead.`` It asks nothing (`init` stays non-interactive), and says nothing when the catalog already exists. See [`lcsas catalog rebuild`](consolidate-and-catalog-ops.md#lcsas-catalog-rebuild).
 
 ## Table of contents
 
@@ -55,6 +66,7 @@ So on a configured machine `lcsas status` needs no flags. `--verbose` says which
 - Existing:
   - `tests/unit/test_cli_init.py::TestCLIInit::test_init_creates_db` — catalog file created.
   - `tests/unit/test_config_lookup.py` — the config lookup order, the refusals with no config, and two walks over every command the parser has: with no config nothing is written anywhere, and with a mistyped `[paths] catalog` every command that opens the catalog says `No catalog at X` and none creates X (#964). `tests/integration/test_default_config_real.py` runs `init`, `repo add`, `scan` and `stage` on real rustic with the config at `~/.config/lcsas/lcsas.toml` and no `--config`.
+  - `tests/unit/test_lost_catalog_hint.py` — the missing-catalog hint names `lcsas catalog rebuild` with the missing path as `--output`; `init` prints the empty-catalog line only when it creates a catalog (#1004). `tests/integration/test_lost_catalog_hint.py` deletes a real install's master catalog and follows the hint: the rebuilt catalog has the same repository ids and volumes.
   - `tests/unit/test_cli_init.py::TestCLIInit::test_init_honors_config_flag` — `--config` is honored (regression test for issue #17).
   - `tests/unit/test_cli.py::TestCLIParsing::test_init_command` — argparse wiring.
   - `tests/unit/test_cli_init.py::TestCmdInit::test_reinit_on_existing_db` — idempotent re-init.

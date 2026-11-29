@@ -43,7 +43,7 @@ class TestCmdStatusEdges:
         FUP-02 mitigation 4: read-only commands are genuinely read-only — they
         no longer call ``create_all`` as a side effect (which used to write
         outside the catalog lock and masked a mistyped path).  A missing
-        catalog yields a non-zero exit and the "Run `lcsas init`" hint.
+        catalog yields a non-zero exit and the hint that names `lcsas init`.
         """
         db = tmp_path / "fresh-subdir" / "catalog.db"
         assert not db.exists()

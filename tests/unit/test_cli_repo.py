@@ -30,7 +30,8 @@ class TestCmdRepoAdd:
         assert result == 1
         out = capsys.readouterr().out
         assert f"No catalog at {db}" in out
-        assert "Run `lcsas init` first" in out
+        assert "for a NEW archive, run `lcsas init`" in out
+        assert "lcsas catalog rebuild" in out
         assert "Registered" not in out
         assert not db.exists()
 
