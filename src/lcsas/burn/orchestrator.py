@@ -123,6 +123,16 @@ class PasswordChangedAfterSplitError(StagingError):
     """
 
 
+# #1003: said wherever a changed password is reported.  A password change
+# does not reach the discs already burned: they carry the old key file.
+KEEP_OLD_PASSWORD = (
+    "Discs burned before the change open only with the OLD password. Keep "
+    "the old password card or share cards until a disc staged after the "
+    "change is burned and a restore from that disc has passed with the new "
+    "one."
+)
+
+
 class WaitingSessionGapError(StagingError):
     """Staging now would leave snapshots off the new discs for good (#946).
 
@@ -1048,13 +1058,13 @@ class BurnOrchestrator:
             _logger.warning(
                 "The password of '%s' changed since it was registered: "
                 "password cards and hints written before today name the old "
-                "one. Write new ones (lcsas password card --repo %s).",
-                name, name,
+                "one. Write new ones (lcsas password card --repo %s). %s",
+                name, name, KEEP_OLD_PASSWORD,
             )
             updates[repo_id] = keys[0]
         if refusals:
             raise PasswordChangedAfterSplitError(
-                " ".join(refusals) + " Nothing was staged."
+                " ".join(refusals) + f" {KEEP_OLD_PASSWORD} Nothing was staged."
             )
         return updates
 
