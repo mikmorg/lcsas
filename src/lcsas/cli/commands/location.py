@@ -66,6 +66,7 @@ def cmd_location(args: argparse.Namespace) -> int:
                     "  %-20s %d volumes, %d packs, %s",
                     loc.name, s["volumes"], s["packs"], status,
                 )
+            _log_retired_absent(conn)
             _log_packs_on_no_disc(conn)
 
         elif args.location_command == "add":
@@ -175,3 +176,21 @@ def cmd_location(args: argparse.Namespace) -> int:
             )
             return 1
     return 0
+
+
+def _log_retired_absent(conn: Any) -> None:
+    """#1020: a location that keeps discs but none of a retired
+    repository gets none by any stage.  The counts above are unchanged;
+    this says why such a location stays behind."""
+    from lcsas.db.repos import retired_backup_sets
+
+    for rs in retired_backup_sets(conn):
+        held = sorted({loc for _label, locs in rs.starts for loc in locs})
+        there = (", ".join(held[:-1]) + " and " + held[-1]
+                 if len(held) > 1 else "".join(held))
+        for loc in rs.absent:
+            logger.info(
+                "Retired repository '%s' has no disc at %s; its discs are "
+                "at %s. A stage never burns a retired repository again.",
+                rs.name, loc, there,
+            )

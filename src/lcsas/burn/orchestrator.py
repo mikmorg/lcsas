@@ -39,6 +39,7 @@ from lcsas.db.lifecycle import Refusal, VolumeLifecycle
 from lcsas.db.locations import ensure_location
 from lcsas.db.models import Pack, SessionVolume
 from lcsas.db.queries import (
+    DURABLE_VOLUME_STATUSES,
     get_unarchived_or_missing_at_location,
     get_unarchived_packs,
 )
@@ -239,6 +240,13 @@ def _describe_waiting(held: dict[str, list[str]]) -> str:
         f"{', '.join(labels)} in session {sid}"
         for sid, labels in sorted(held.items())
     )
+
+
+def _and_names(items: list[str]) -> str:
+    """"a", "a and b", "a, b and c"."""
+    if len(items) <= 1:
+        return "".join(items)
+    return ", ".join(items[:-1]) + " and " + items[-1]
 
 
 def _unrecorded_burn_refusal(
@@ -716,8 +724,11 @@ class BurnOrchestrator:
             # 5. Write volume info files
             vol = get_volume_by_id(self._conn, volume.volume_id)
             # #959: name each retired backup set and its last disc.
+            # #1020: this volume is still STAGING, but the location it
+            # is staged for counts among the locations that keep discs.
             from lcsas.db.repos import retired_backup_sets
-            retired = retired_backup_sets(self._conn)
+            retired = retired_backup_sets(
+                self._conn, also_locations=(location,) if location else ())
             injector.write_volume_info(
                 vol, packs=selected_packs,
                 burn_session_position=burn_session_position,
@@ -1189,6 +1200,12 @@ class BurnOrchestrator:
                 for_location=for_location,
                 repo_ids=repo_ids,
             )
+        # #1020: a stage never burns a retired repository again.  Before
+        # the dry-run return, so the dry run plans what the real run does.
+        retired_left_out: list[str] = []
+        if pack_sha256s is None:
+            packs_to_stage, retired_left_out = self._leave_out_retired(
+                packs_to_stage, for_location, repo_ids)
 
         # #672: plain stage leaves out packs whose disc is on its way: a
         # never-burned volume whose finished ISO waits in the staging area.
@@ -1238,6 +1255,16 @@ class BurnOrchestrator:
                         "lcsas burn --session <id> --location <name>, or "
                         "lcsas session abort <id> to discard the waiting ISOs."
                     ),
+                )
+            if retired_left_out:
+                names = _and_names([f"'{n}'" for n in retired_left_out])
+                what = (f"retired repositor{'ies' if len(retired_left_out) > 1 else 'y'} "
+                        f"{names}, which a stage never burns again.")
+                raise NothingToStageError(
+                    f"No packs need staging for {for_location}: the only "
+                    f"packs it lacks are those of {what}" if for_location
+                    else "No packs need staging: the only unarchived packs "
+                    f"are those of {what}",
                 )
             # A StagingError, so the CLI prints it as it is, not as an
             # "Unexpected error" (#701: a scheduled collection stage
@@ -2867,6 +2894,116 @@ class BurnOrchestrator:
                 + (" …" if len(unknown) > 5 else "")
             )
         return packs
+
+    def _leave_out_retired(
+        self,
+        packs: list[Pack],
+        for_location: str | None,
+        repo_ids: list[str] | None,
+    ) -> tuple[list[Pack], list[str]]:
+        """#1020: a stage never burns a retired repository again.
+
+        Its packs on a disc in service (a durable volume: the stage
+        pool's own rule) are left out with a line saying where its discs
+        are.  Its packs on no disc in service are refused while its
+        mirror can still burn them (they would be lost with it), and left
+        out with a WARNING once it is gone.  ``--repo`` naming a retired
+        repository is refused.  Returns the packs left and the names of
+        the retired repositories whose packs were left out.  Raises
+        :class:`StagingError` before any side effect.
+        """
+        from lcsas.config.mirrors import (
+            retired_mirror,
+            retired_mirror_line,
+            retired_table_step,
+        )
+        from lcsas.db.repos import REPO_STATUS_RETIRED, retired_backup_sets
+        from lcsas.log import get_logger
+        logger = get_logger()
+
+        repos = list_repos(self._conn)
+        retired = {r.repo_id: r for r in repos
+                   if r.status == REPO_STATUS_RETIRED}
+        if not retired:
+            return packs, []
+        where_to = for_location or "a location"
+        again = "run this stage again and burn it"
+        for rid in repo_ids or ():
+            if rid in retired:
+                repo = retired[rid]
+                raise StagingError(
+                    f"Repository '{repo.name}' is retired: a stage never "
+                    "burns a retired repository again. "
+                    + retired_mirror_line(self._config, repo,
+                                          where=where_to, again=again))
+        mine = [p for p in packs if p.repo_id in retired]
+        if not mine:
+            return packs, []
+
+        durable = ", ".join(f"'{s}'" for s in DURABLE_VOLUME_STATUSES)
+        held_ids: set[int] = set()
+        ids = [p.pack_id for p in mine]
+        for start in range(0, len(ids), 500):
+            chunk = ids[start:start + 500]
+            held_ids.update(int(r[0]) for r in self._conn.execute(
+                f"""SELECT DISTINCT vp.pack_id FROM volume_packs vp
+                   JOIN volumes v ON v.volume_id = vp.volume_id
+                   WHERE v.status IN ({durable})
+                     AND vp.pack_id IN ({",".join("?" * len(chunk))})""",
+                chunk,
+            ))
+        flag = f" --for-location {for_location}" if for_location else ""
+        live = sorted(r.name for r in repos if r.repo_id not in retired)
+        order = sorted({p.repo_id for p in mine},
+                       key=lambda rid: retired[rid].name)
+        # Refusals first: nothing is said about the rest of a refused stage.
+        for rid in order:
+            repo = retired[rid]
+            unheld = [p for p in mine
+                      if p.repo_id == rid and p.pack_id not in held_ids]
+            path = retired_mirror(self._config, repo) if unheld else None
+            if path is None:
+                continue
+            other = (f" To stage your other repositories now, run: lcsas "
+                     f"stage{flag} --repo {' '.join(live)}" if live else "")
+            raise StagingError(
+                f"Repository '{repo.name}' is retired, and {len(unheld)} of "
+                "its pack(s) are on no disc in service. A stage never burns "
+                "a retired repository, so they are not staged. Its mirror "
+                f"is still at {path}. To burn them, "
+                f"{retired_table_step(self._config, repo)}, run 'lcsas repo "
+                f"activate {repo.name}', run 'lcsas stage{flag}' and burn, "
+                f"then run 'lcsas repo retire {repo.name}' and remove the "
+                f"table.{other}")
+        sets = {rs.repo_id: rs for rs in retired_backup_sets(self._conn)}
+        for rid in order:
+            repo = retired[rid]
+            unheld = [p for p in mine
+                      if p.repo_id == rid and p.pack_id not in held_ids]
+            held = [p for p in mine
+                    if p.repo_id == rid and p.pack_id in held_ids]
+            if unheld:
+                logger.warning(
+                    "WARNING: %d pack(s) of retired repository '%s' are on "
+                    "no disc in service, and its mirror is gone, so they "
+                    "cannot be burned again. Backups that need them cannot "
+                    "be fully restored.", len(unheld), repo.name,
+                )
+            if held:
+                rs = sets.get(rid)
+                where = (f" {rs.where()}" if rs is not None
+                         and rs.last_label is not None else "")
+                logger.info(
+                    "Not staging %d pack(s) of retired repository '%s'%s: a "
+                    "stage never burns a retired repository again. Its packs "
+                    "stay on the discs%s. %s",
+                    len(held), repo.name,
+                    f" for {for_location}" if for_location else "", where,
+                    retired_mirror_line(self._config, repo, where=where_to,
+                                        again=again),
+                )
+        return ([p for p in packs if p.repo_id not in retired],
+                [retired[rid].name for rid in order])
 
     def _gather_packs_for_staging(
         self,

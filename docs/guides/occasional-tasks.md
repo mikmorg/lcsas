@@ -383,24 +383,15 @@ When the disc was the last one of its volume, `lcsas status` shows the
 volume as `LOST`. Any pack that no other volume holds is then burned again
 from the mirror by the next plain `lcsas stage`.
 
-**Once you have [retired a repository](#retire-a-repository), this does
-not always work yet** (open issue #1020). If the damaged disc holds packs
-of a retired repository, `lcsas stage --for-location Home_Shelf` stops with
-`Unexpected error: repo 'photos': no password_file configured` and stages
-nothing. If it was the last disc of its volume, a plain `lcsas stage`
-stops the same way, and stages nothing, the other repositories' new
-backups included. Until #1020 is fixed, choose one of these:
-
-- Name the repositories that are not retired, for example
-  `lcsas stage --for-location Home_Shelf --repo family` or
-  `lcsas stage --repo family`. That works, but the retired repository's
-  packs are not burned again, so the new disc does not replace it for
-  them.
-- If the retired repository's mirror is still there, undo the retirement
-  as described under [Retire a repository](#retire-a-repository), then run
-  the stage and burn for every location, then retire it again. Burn or
-  abort any staged volume that is waiting first: `lcsas stage` refuses
-  while one is.
+**A stage never burns a [retired repository](#retire-a-repository)
+again.** If the damaged disc holds packs of a retired repository, the
+replacement carries your live repositories only, and the stage says where
+the retired repository's discs are. To give the location a disc of it while
+its mirror still exists, follow the steps under
+[Retire a repository](#retire-a-repository). If the damaged disc was the
+last disc in service of some of its packs, `lcsas stage` stops while the
+mirror is still there and prints the commands that burn them, or the
+`--repo` command that stages your other repositories now.
 
 If the retired repository's mirror is gone, its packs cannot be burned
 again; the discs of it that are left are the ones to restore it from.
@@ -533,10 +524,16 @@ Retire a repository when you stop backing it up for good and will delete
 its mirror. Its discs are kept and can still be restored; nothing is
 deleted from the catalog.
 
-Before you delete the mirror, run `lcsas location list` and see that every
-location is `all current`. A replacement disc is made from the mirror, so
-once the mirror is gone a damaged or lost disc of this repository can no
-longer be replaced that way.
+Before you retire it, run `lcsas location list` and see that every
+location is `all current`. If a location is behind, run
+`lcsas stage --for-location <location>` and burn that location's disc
+first, and run the cycle if a backup is not on a disc yet.
+
+A stage never burns a retired repository again: a new location, or a
+replacement for a lost or damaged disc, gets discs of your live
+repositories only. To give a location a disc of a retired repository
+while its mirror still exists: put back its table, run
+`lcsas repo activate`, stage and burn, then retire it again.
 
 ```bash
 lcsas repo retire photos
@@ -545,7 +542,9 @@ lcsas repo list
 
 The first command prints the disc an heir starts from to restore the
 retired repository; when the locations hold different discs of it, it
-names one for each location. `repo list` shows it as `retired`.
+names one for each location. If a location still lacks some of its packs,
+or some are on no disc, it says so and prints the commands that burn them.
+`repo list` shows it as `retired`.
 
 Then open `~/.config/lcsas/lcsas.toml` in an editor and delete the
 `[repos.photos]` table: its heading and the lines under it. Check, and
@@ -579,7 +578,7 @@ Print the new estate card for every location. `lcsas repo activate photos`
 alone is not enough: without the table, `lcsas repo list` shows the
 repository as `active`, but `lcsas scan` leaves it out without a word, and
 `lcsas stage` stops with `Unexpected error: repo 'photos': no
-password_file configured`. That is an open issue (#1020).
+password_file configured`.
 
 ## The master catalog is lost
 

@@ -12,6 +12,7 @@ from lcsas.log import get_logger
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from lcsas.config.settings import LCSASConfig
     from lcsas.db.models import Pack
 
 logger = get_logger()
@@ -46,10 +47,15 @@ def _print_lost_volume_packs(
     mirror too, which neither the mirror nor any disc in service holds.
     """
     from lcsas.db.queries import get_lost_volume_packs
-    from lcsas.db.repos import list_repos
+    from lcsas.db.repos import REPO_STATUS_RETIRED, list_repos
 
     left = get_lost_volume_packs(conn, volume_id)
-    repo_names = {r.repo_id: r.name for r in list_repos(conn)}
+    repos = list_repos(conn)
+    repo_names = {r.repo_id: r.name for r in repos}
+    # #1020: a stage never burns a retired repository's packs again;
+    # _warn_retired_on_no_disc says what became of them.
+    retired = {r.repo_id for r in repos if r.status == REPO_STATUS_RETIRED}
+    mirror_only = [p for p in left.mirror_only if p.repo_id not in retired]
 
     def by_repo(packs: list[Pack]) -> dict[str, list[Pack]]:
         groups: dict[str, list[Pack]] = {}
@@ -57,23 +63,25 @@ def _print_lost_volume_packs(
             groups.setdefault(repo_names.get(p.repo_id, p.repo_id), []).append(p)
         return groups
 
-    if not left.mirror_only and not left.gone:
+    if not mirror_only and not left.gone:
+        if left.mirror_only:
+            return
         logger.info(
             "  Every pack on %s is also on another volume in service; "
             "nothing needs burning again.", label,
         )
         return
 
-    if left.mirror_only:
+    if mirror_only:
         logger.warning(
             "  %d pack(s) (%.2f GB) from %s are now on no disc in service, "
             "only in the mirror. The next 'lcsas stage' will burn them "
             "again onto a new volume:",
-            len(left.mirror_only),
-            sum(p.size_bytes for p in left.mirror_only) / 1e9,
+            len(mirror_only),
+            sum(p.size_bytes for p in mirror_only) / 1e9,
             label,
         )
-        for repo, packs in sorted(by_repo(left.mirror_only).items()):
+        for repo, packs in sorted(by_repo(mirror_only).items()):
             logger.warning(
                 "    repo %s: %d pack(s) (%.2f GB)",
                 repo, len(packs), sum(p.size_bytes for p in packs) / 1e9,
@@ -156,6 +164,7 @@ def cmd_copy(args: argparse.Namespace) -> int:
                 args.volume_label,
             )
             _print_lost_volume_packs(conn, args.volume_label, vol.volume_id)
+            _warn_retired_on_no_disc(conn, config, vol.volume_id)
             logger.info(
                 "  To also bring %s back up to date, run: "
                 "lcsas stage --for-location %s",
@@ -176,4 +185,42 @@ def cmd_copy(args: argparse.Namespace) -> int:
                     "lcsas stage --for-location %s",
                     args.location, len(behind), args.location, args.location,
                 )
+                _say_retired_not_burned(conn, behind)
     return 0
+
+
+def _say_retired_not_burned(conn: sqlite3.Connection, behind: list[Pack]) -> None:
+    """#1020: of the packs a location lacks, those of a retired
+    repository are not burned again by ``stage --for-location``."""
+    from lcsas.db.repos import retired_backup_sets
+
+    for rs in retired_backup_sets(conn):
+        k = sum(1 for p in behind if p.repo_id == rs.repo_id)
+        if k and rs.last_label is not None:
+            logger.info(
+                "  That stage does not burn retired repository '%s' again: "
+                "%d of those pack(s) are its, and they stay on the discs %s.",
+                rs.name, k, rs.where(),
+            )
+
+
+def _warn_retired_on_no_disc(
+    conn: sqlite3.Connection, config: LCSASConfig | None, volume_id: int,
+) -> None:
+    """#1020: a lost volume left packs of a retired repository on no disc
+    in service.  A stage does not burn them again."""
+    from lcsas.config.mirrors import retired_mirror_line
+    from lcsas.db.queries import get_lost_volume_packs
+    from lcsas.db.repos import REPO_STATUS_RETIRED, list_repos
+
+    left = get_lost_volume_packs(conn, volume_id)
+    for repo in list_repos(conn):
+        if repo.status != REPO_STATUS_RETIRED:
+            continue
+        k = sum(1 for p in left.mirror_only if p.repo_id == repo.repo_id)
+        if k:
+            logger.warning(
+                "WARNING: %d pack(s) of retired repository '%s' are now on "
+                "no disc in service. %s", k, repo.name,
+                retired_mirror_line(config, repo),
+            )
