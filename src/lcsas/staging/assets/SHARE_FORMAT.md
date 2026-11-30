@@ -5,7 +5,9 @@
 > tells a competent engineer how to reconstruct the password from those shares
 > **using nothing but this spec** — no surviving LCSAS tool, no internet. It is
 > the password-splitting sibling of `RESTIC_FORMAT_SPEC.md` and
-> `DVDISASTER_RS03_FORMAT.md`, and it is bundled on every meta disc.
+> `DVDISASTER_RS03_FORMAT.md` (in `docs/` on the META disc). This page is on
+> the META disc as `docs/SHARE_FORMAT.md`, and at the top of every data disc
+> made since rc13 as `SHARE_FORMAT.md`, beside `combine_shares.py`.
 
 ---
 
@@ -57,7 +59,7 @@ read the same way.
 
 ## 2. How to reconstruct (summary)
 
-The restore scripts on the meta disc (`restore.sh`, `restore.bat`) ask for
+The restore scripts on the META disc (`restore.sh`, `restore.bat`) ask for
 the share cards themselves when a backup set's password is split: type the
 words of one card at each question. The steps below are the fallback, for a
 restore that does not ask (discs made by an older LCSAS) or for a person
@@ -65,16 +67,20 @@ doing it by hand.
 
 1. Gather **any K** shares (default K=2). Each share is an ordered list of
    words from the LCSAS/SLIP-0039 wordlist (1024 words, each uniquely
-   identified by its first 4 letters; shipped inside the bundled
-   `lcsas.keyshare` python package on the meta disc, and compiled into
-   `lcsas-shares` as `wordlist.c`). You may type just the first 4
+   identified by its first 4 letters). The list is the file
+   `keyshare/wordlist.txt`: in the `keyshare/` folder beside `combine_shares.py`
+   on a data disc, and on the META disc under `tools/lib/` and in
+   `lcsas/src/lcsas/keyshare/`; it is compiled into `lcsas-shares` as
+   `wordlist.c`. You may type just the first 4
    letters of each word — the bundled combiners (`lcsas-shares`,
    `combine_shares.py`, and `lcsas password combine`) expand any unambiguous
    prefix to the full word — and the card's numbers may be left in.
 2. Put each card's words in a text file of its own (or use the printed
-   card's text as it is) and run the combiner bundled on the meta disc:
-   `recovery/bin/<machine>/lcsas-shares <card1> <card2> ...`
-   If that binary won't run, use the Python fallback:
+   card's text as it is) and run a combiner. `lcsas-shares` is on the META
+   disc only: `recovery/bin/<machine>/lcsas-shares <card1> <card2> ...`
+   `combine_shares.py` is at the top of the META disc and of every data disc
+   made since rc13, and needs Python 3.10 or newer (it uses the `keyshare/`
+   folder beside it on a data disc):
    `python3 combine_shares.py <card1> <card2> ...`
    Any SLIP-0039-compatible tool also works, **or** re-implement §4 below.
 3. The output bytes are the repository password. Type it when the restore
@@ -113,9 +119,11 @@ group count 1, member threshold K, member count N).
 
 The canonical, authoritative spec is **SLIP-0039**
 (`https://github.com/satoshilabs/slips/blob/master/slip-0039.md`); the reference
-implementation is `trezor/python-shamir-mnemonic`. The 45 official test vectors
-are checked into this repo at `tests/fixtures/keyshare/vectors.json` — a correct
-re-implementation must pass all 45. The pieces:
+implementation is `trezor/python-shamir-mnemonic`, which publishes the 45
+official test vectors (`vectors.json`); the LCSAS source repository keeps a copy at
+`tests/fixtures/keyshare/vectors.json`, and the META disc has them compiled into
+`recovery/tests/keyshare_vectors.h`. A correct re-implementation must pass all
+45. The pieces:
 
 1. **Wordlist → bits.** Map each word to its 10-bit index; concatenate.
 2. **RS1024 checksum.** A Reed-Solomon checksum over GF(1024) with the customization
@@ -146,7 +154,7 @@ re-implementation must pass all 45. The pieces:
   password — a diceware passphrase of **7+ words** (≈ 90 bits) or an equivalent
   random string. `lcsas password split` prints a non-blocking warning when the
   password is under 16 chars or below ~60 estimated bits. Full threat model and
-  entropy table: `docs/DISC_CONFIDENTIALITY.md`.
+  entropy table: `docs/DISC_CONFIDENTIALITY.md` (on the META disc).
 - **Default split: 2-of-5.** A backup's dominant risk is *loss*, so K is kept
   low for restorability; raise it for more privacy at the cost of more ways to
   lose the data.
@@ -171,26 +179,29 @@ re-implementation must pass all 45. The pieces:
   re-split, redistribute, and `lcsas password verify` the new set. Keep the
   superseded cards until a disc staged after the change is burned and a
   restore from that disc has passed with the new password; then destroy
-  them. See `docs/ESTATE_PLANNING.md`
+  them. See `docs/ESTATE_PLANNING.md` (on the META disc)
   "ROTATION". Cards from before this stamping (no `Split on`/`Split ID` lines)
   remain valid combiner input — the extractor ignores non-wordlist lines.
 - **Where shares live.** Off-disc, by design — printed share cards in separate
   places / with separate share holders, per `docs/ESTATE_PLANNING.md`. Shares
   are **never** written to any LCSAS disc (that would defeat the split).
 - **Wordlist provenance.** The bundled `wordlist.txt` is the official 1024-word
-  SLIP-0039 list (unique 4-letter prefixes). It is git-pinned in this
-  repository and guarded by the 45 official SLIP-0039 test vectors
-  (`recovery/tests/test_keyshare.c`, `tests/unit/test_keyshare.py`).
+  SLIP-0039 list (unique 4-letter prefixes). It is git-pinned in the LCSAS
+  source repository and guarded by the 45 official SLIP-0039 test vectors
+  (`recovery/tests/test_keyshare.c`, also on the META disc, and
+  `tests/unit/test_keyshare.py`).
   SHA-256 of `wordlist.txt` (1024 LF-terminated words):
   `bcc4555340332d169718aed8bf31dd9d5248cb7da6e5d355140ef4f1e601eec3`
-  — check with `sha256sum wordlist.txt`. The C combiner's `wordlist.c` is
-  generated from the same list.
+  — check with `sha256sum keyshare/wordlist.txt` beside `combine_shares.py`
+  on a data disc. The C combiner's `wordlist.c` is generated from the same
+  list.
 
 ## 6. Minimal reconstruction, no tools
 
 If neither the LCSAS combiner nor any SLIP-0039 tool runs, §4 is implementable
-in well under 300 lines against this repo's vendored implementation
-(`src/lcsas/keyshare/slip39.py`) and the 45 vectors as a conformance gate. The
+in well under 300 lines against LCSAS's own implementation (`keyshare/slip39.py`
+beside `combine_shares.py` on a data disc; `lcsas/src/lcsas/keyshare/slip39.py`
+on the META disc) and the 45 vectors as a conformance gate. The
 only primitives required — SHA-256, HMAC, PBKDF2 — are in every language's
 standard library and are specified by FIPS 180-4 / RFC 2104 / RFC 8018, which
 have not changed since publication.

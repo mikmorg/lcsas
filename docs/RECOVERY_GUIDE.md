@@ -42,8 +42,10 @@ You need **three things** to restore your files:
 > `x86_64-unknown-linux-musl` for most PCs; on Windows, run
 > `lcsas-shares.exe`, see the Windows walkthrough).  If the binary
 > won't run, the fallback is `python3 combine_shares.py card1.txt
-> card2.txt`.  Either prints the password — then continue below as
-> normal.
+> card2.txt` (Python 3.10 or newer).  With no META disc,
+> `python3 combine_shares.py card1.txt card2.txt` on any data disc made
+> since rc13 does the same.  Either prints the password — then continue
+> below as normal.
 
 ---
 
@@ -67,9 +69,13 @@ If none of those fit your situation, see
 
 ## The short version
 
-Mount the newest meta disc and run `restore.sh` from it. It asks which
-repository to restore and for its password, then tells you which data disc
-to insert. The exact commands, the questions it asks, and how to resume a
+Mount the newest meta disc and run `restore.sh` from it. It asks you to
+swap the META disc for your NEWEST data disc (the latest year in its label,
+then the highest number); if that disc may be an older one, it asks what to
+do (see "A WRONG OR MIXED-UP DISC" in `RESTORE.txt`). Then it asks for the
+backup set, the folder to restore into and the password (or the share
+cards), and then for each further data disc it needs, by its label. The
+exact commands, the questions it asks, and how to resume a
 stopped restore are in `recovery/docs/RESTORE.txt` (Linux and macOS) and
 `recovery/docs/RESTORE_WINDOWS.txt` (Windows). Follow those.
 
@@ -86,7 +92,7 @@ The disc may be mounted without execute permission:
 
 ```sh
 # Option 1: invoke via sh (always works)
-sh /mnt/restore.sh --restore-folder ~/restored
+sh /mnt/restore.sh
 
 # Option 2: remount with exec
 sudo mount -o remount,exec /mnt
@@ -94,11 +100,11 @@ sudo mount -o remount,exec /mnt
 
 ### "wrong password" or "unable to open key"
 
-- Double-check you're using the correct password for the repository you
+- Double-check you're using the correct password for the backup set you
   chose at the `Choose a backup set` prompt.
-- If the archive has multiple repositories, they may use different
+- If the archive has several backup sets, they may use different
   passwords.  Check `PASSWORD_INFO.txt` on any disc for which password
-  goes with which repository.
+  goes with which backup set.
 - If you have the password in a file (e.g. on a USB drive), set
   `LCSAS_PASSWORD_FILE=/path/to/file` before launching `restore.sh` to skip
   the interactive prompt.
@@ -181,10 +187,15 @@ Every LCSAS data disc contains:
 ```
 LCSAS_BD25_2026_0001.iso
 ├── START_HERE.txt           Read this first (plain English)
-├── PASSWORD_INFO.txt        Which password unlocks which repository
+├── PASSWORD_INFO.txt        Which password unlocks which backup set
+├── RESTORE_INSTRUCTIONS.txt How to restore, also with no META disc
 ├── CONFIG_SUMMARY.txt       Archive settings summary
 ├── DISC_CARE.txt            How to store discs safely
-├── python_reader.py   Tier 3 Python reader (no dependencies)
+├── python_reader.py         Tier 3 Python reader (no dependencies)
+├── combine_shares.py        Rebuilds a split password from share cards
+│                            (Python 3.10 or newer; since rc13)
+├── keyshare/                The Python code combine_shares.py uses
+├── SHARE_FORMAT.md          The share-card format, for rebuilding by hand
 ├── VOLUME_INFO.txt          This disc's label and contents, in plain text
 ├── volume_info.json         Machine-readable disc identity
 ├── catalog.db               Disc catalog (SQLite): which disc holds each pack
@@ -193,8 +204,8 @@ LCSAS_BD25_2026_0001.iso
 └── metadata/
     ├── RETIRED_SETS.txt     The retired backup sets, by id, and the disc to
     │                        start each from (id|label|date|name lines)
-    └── <id>/                One folder per repository, named by its id
-        ├── LCSAS_BACKUP_SET.txt   The repository's name, and whether its
+    └── <id>/                One folder per backup set, named by its id
+        ├── LCSAS_BACKUP_SET.txt   The backup set's name, and whether its
         │                    password is split
         ├── config
         ├── keys/
@@ -210,7 +221,7 @@ LCSAS_META.iso
 ├── restore.bat              Start here (Windows).
 ├── README_RESTORE.md        Short guide: points at recovery/docs/RESTORE.txt
 ├── VOLUME_INFO.txt          What this disc is and when it was built
-├── metadata/<id>/           Every repository's metadata, as of this disc
+├── metadata/<id>/           Every backup set's metadata, as of this disc
 ├── recovery/bin/<triple>/   Per-platform recovery binaries
 ├── recovery/docs/           On-disc reference (RESTORE.txt, TIERS.txt, …)
 ├── tools/                   Portable Linux x86_64 tools (rustic, Python 3)

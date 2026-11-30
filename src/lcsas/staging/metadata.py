@@ -365,10 +365,11 @@ def _split_intro(
         "",
     ]
     if view.unsplit:
-        intro.append(
+        # Wrapped (#1010 pre-tag): with long set names it ran past the
+        # page.  As wide as the lines around it (the section indents 2).
+        intro += _wrap_text(
             f"Every other backup set ({', '.join(view.unsplit)}) has an "
-            "ordinary password."
-        )
+            "ordinary password.", "", width=60)
     intro += [
         "Each share card names its backup set: use the cards of the",
         "backup set you are restoring.  Fewer cards than it needs",
@@ -517,8 +518,11 @@ def _share_card_section(view: SplitView, *, disc: str = META_MOUNT) -> list[str]
         "  If it asks for the share cards instead, type P, then the",
         "  password.",
         "",
-        "How the share cards work, for a programmer:",
-        "docs/SHARE_FORMAT.md on the META disc.",
+        # The same file on both discs (#1010 pre-tag): the page is on
+        # each of them, at a different place.
+        "How the share cards work, for a programmer: SHARE_FORMAT.md",
+        "at the top of every data disc, and docs/SHARE_FORMAT.md on the",
+        "META disc.",
     ]
     return _section(heading, body)
 
@@ -1271,12 +1275,14 @@ macOS.)
 It first copies its tools to a folder on this computer
 (~/lcsas-tools), so the meta disc can come out of the drive.
 Then it asks, one question at a time: for your NEWEST data disc (the
-latest year in its label, then the highest number), for the backup
-set when there is more than one, for the folder to restore into, and
-for its password, or for the share cards when the password is split.
-Then it pauses for each data disc it needs: eject the current disc,
-insert the named data disc, and press Enter.  It is done when it
-prints "[lcsas-restore] restore complete".
+latest year in its label, then the highest number), and if that disc
+may be an older one, what to do (see "A WRONG OR MIXED-UP DISC" in
+recovery/docs/RESTORE.txt on the meta disc); for the backup set when
+there is more than one, for the folder to restore into, and for its
+password, or for the share cards when the password is split.  Then it
+pauses for each data disc it needs: eject the current disc, insert
+the named data disc, and press Enter.  It is done when it says
+"The restore is finished.  You may take the disc out of the drive."
 
 To stop, type q at a disc prompt.  To carry on later, with no meta
 disc, run:  sh ~/lcsas-tools/resume.sh
@@ -1559,10 +1565,11 @@ docs/RESTIC_FORMAT_SPEC.md on the LCSAS meta disc.
                 if repo.password_file:
                     # #955: the owner's file, which the heir does not
                     # have; the heir types the password itself.
-                    lines.append(
-                        "  The owner's password file (not on these discs): "
-                        f"{repo.password_file.name}"
-                    )
+                    # Wrapped (#1010 pre-tag): a long file name ran past
+                    # the page.
+                    lines += _wrap_text(
+                        "The owner's password file (not on these discs): "
+                        f"{repo.password_file.name}", "    ", first="  ")
                 else:
                     lines.append(
                         "  The owner's password file: (not named in the config)"
@@ -1583,7 +1590,7 @@ docs/RESTIC_FORMAT_SPEC.md on the LCSAS meta disc.
         if usable_password_hint(config):
             lines.append("WHERE TO FIND THE PASSWORD(S)")
             lines.append("-----------------------------")
-            lines.append(usable_password_hint(config))
+            lines += _wrap_text(usable_password_hint(config), "")
             lines.append("")
 
         # #491: say that one password opens every repository ONLY when the
@@ -1636,12 +1643,15 @@ docs/RESTIC_FORMAT_SPEC.md on the LCSAS meta disc.
             "",
         ]
 
-        if config.archive_owner:
-            lines.append(f"Archive owner:       {config.archive_owner}")
-        if config.archive_description:
-            lines.append(f"Archive description: {config.archive_description}")
-        if config.technical_contact:
-            lines.append(f"Technical contact:   {config.technical_contact}")
+        # The owner's text, wrapped under its label (#1010 pre-tag: a long
+        # contact ran past the page; a description's later lines started
+        # at the margin).
+        indent = " " * len("Archive description: ")
+        for label, value in (("Archive owner:       ", config.archive_owner),
+                             ("Archive description: ", config.archive_description),
+                             ("Technical contact:   ", config.technical_contact)):
+            if value:
+                lines += _wrap_text(value, indent, first=label)
         if config.archive_owner or config.archive_description:
             lines.append("")
 

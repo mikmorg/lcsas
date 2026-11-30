@@ -201,7 +201,10 @@ def test_restore_instructions_follow_the_rc6_journey(tmp_path: Path) -> None:
     HolographicInjector(root).write_restore_instructions()
     text = (root / "RESTORE_INSTRUCTIONS.txt").read_text(encoding="utf-8")
     assert "RESTORE COMPLETE" not in text
-    assert "[lcsas-restore] restore complete" in text
+    # #1010 pre-tag: the scripts' closing line, which every tier
+    # reaches ("[lcsas-restore] restore complete" is tier 1's alone).
+    assert ('"The restore is finished.  You may take the disc out of the '
+            'drive."') in text
     assert "NEWEST data disc" in text
     assert "share cards" in text
     assert "~/lcsas-tools/resume.sh" in text

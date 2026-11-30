@@ -227,7 +227,14 @@ VOLUME LAYOUT (LCSAS data disc)
                              another archive's.  No set line: none
                              retired.  Older discs have no file.
   /catalog.db                the disc catalog (see LCSAS CATALOG)
-  /python_reader.py    the Python reader (tier 3)
+  /python_reader.py          the Python reader (tier 3)
+  /combine_shares.py         rebuilds a split password from its share
+                             cards (Python 3.10 or newer; since rc13)
+  /keyshare/                 the Python package combine_shares.py
+                             imports (the same files as the META
+                             disc's)
+  /SHARE_FORMAT.md           the share-card format (the META disc's
+                             docs/SHARE_FORMAT.md)
   /volume_info.json          this disc: label, uuid, media type,
                              pack count, the repositories with packs
                              here, and the SHA-256 of every pack

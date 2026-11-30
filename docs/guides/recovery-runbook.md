@@ -184,7 +184,7 @@ Type `q` at any disc prompt to stop the restore cleanly (exit code
 
 ---
 
-## Step 4 — Wait for `restore complete`
+## Step 4 — Wait for "The restore is finished"
 
 The binary prints periodic progress on stderr:
 
@@ -201,14 +201,28 @@ The first line names the backup by its date (the backup computer's
 own clock).  The progress lines count what is done so far; there is
 no total.
 
-When you see `[lcsas-restore] restore complete`, your files are at the
-folder you gave as `--restore-folder` (e.g. `~/restored/`).  Check with
-`ls -laR ~/restored/`.
+`[lcsas-restore] restore complete` is tier 1's own line; the other
+tiers print other lines.  `restore.sh` then frames the result, with the
+number of files and the folder they are in (the one you chose, e.g.
+`~/restored/`):
 
-If the archive holds more than one repository, the script then asks
+```
+ Restore complete.  4 files restored to:
+     /home/you/restored
+```
+
+If the archive holds more than one backup set, the script then asks
 `Restore another backup set from these discs? [y/N]` (see
 [Restoring several repositories](#restoring-several-repositories)).
-`N` or Enter ends the run and deletes the tools folder.
+`N` ends the run (ENTER alone asks again).  The run is over when it says,
+last of all:
+
+```
+The restore is finished.  You may take the disc out of the drive.
+The tools folder (/home/you/lcsas-tools) was removed.
+```
+
+Check the files with `ls -laR ~/restored/`.
 
 ---
 

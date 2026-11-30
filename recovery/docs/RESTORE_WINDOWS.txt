@@ -41,7 +41,8 @@ QUICK START (90 SECONDS)
      asks, one question at a time:
         - for your newest data disc: take the meta disc out, put
           that disc in, and press Enter (see "THE NEWEST DATA DISC
-          FIRST" below).
+          FIRST" below).  If that disc may be an older one, it says
+          so and asks what to do (see the same section).
         - which backup set to restore, if the archive has more
           than one: type its number and press Enter.
         - for the restore folder: press Enter to accept the default
@@ -184,6 +185,10 @@ If data discs are already in their drives when you start (a
 computer with several drives), the script does not ask: it uses the
 one with the newest label.
 
+If the disc you put in may be an older one (it knows fewer backups
+of a set than the copy in hand), the script says so and asks what to
+do: see the end of "MORE THAN ONE BACKUP SET" below.
+
 ────────────────────────────────────────────────────────────────────
 SWAPPING DISCS
 ────────────────────────────────────────────────────────────────────
@@ -247,6 +252,7 @@ STOPPING AND CARRYING ON
 To stop, type Q and press Enter at a disc box.  The script says:
 
      The restore stopped before it finished (code 75).
+     You stopped it at the disc box.
 
      The files restored so far are kept in:
        C:\Users\<you>\Documents\restored
@@ -254,6 +260,8 @@ To stop, type Q and press Enter at a disc box.  The script says:
      To carry on, double-click "Resume LCSAS restore.bat" on
      your Desktop, or type this command:
        "C:\Users\<you>\AppData\Local\lcsas-tools\Resume LCSAS restore.bat"
+     The META disc is not needed for that.  It skips the files that
+     are already there and goes on from where it stopped.
 
 The files restored so far stay in the folder you chose, and the
 tools folder stays too, with the disc copies made so far.
@@ -446,6 +454,8 @@ and the script asks for the cards instead of the password:
 
      The password for Holiday photos is split into 3 share cards; you
      need any 2 of them (Split ID 01234).
+     If you have already rebuilt the password, type P then ENTER instead
+     of a card, and then the password.
 
      Share cards typed so far: 0 of the 2 needed.
      Type the words of any share card you have not typed yet, on one line,
