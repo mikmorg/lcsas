@@ -2,8 +2,8 @@
 # ═══════════════════════════════════════════════════════════════════
 #  LCSAS Standalone Share Combiner
 #
-#  Reconstructs the repository password from SLIP-0039 shares so an
-#  heir can feed it to the normal restore (restore.sh -> "Password:").
+#  Reconstructs the backup set's password from SLIP-0039 shares, for a
+#  restore that asks for the password, or for the manual steps.
 #
 #  This is a PRE-STEP, not a restore.  It depends ONLY on the bundled
 #  ``lcsas.keyshare`` package (which itself imports nothing else from
@@ -30,7 +30,11 @@
 #  META disc does not open by itself, mount it (sudo mount /dev/sr0 /mnt)
 #  and use /mnt in place of /media/$USER/LCSAS_META.
 #
-#  ...or paste the printed password at restore.sh's "Password:" prompt.
+#  ...or type the printed password at restore.sh's "Password:" prompt
+#  (if it asks for the share cards instead, type P then ENTER first).
+#
+#  It needs Python 3.10 or newer: an older one stops at once with a
+#  message, exit status 2, and prints no password.
 #
 #  More than K shares is fine.  If you supply fewer than K shares, or a
 #  share is mistyped, or the shares come from a different archive, the
@@ -61,7 +65,22 @@ from __future__ import annotations
 
 import os
 import sys
-from pathlib import Path
+
+# #1010 (pre-tag D6-1): keyshare needs 3.10 (zip(strict=True)).  On an
+# older Python stop here, before any card is read: it would print "OK"
+# for each card, then a traceback with exit 1 (the code for cards that
+# cannot be combined), and "> ~/password.txt" would leave an empty file.
+# Plain enough to run on any Python 3: no f-string.
+if tuple(sys.version_info[:2]) < (3, 10):  # noqa: UP036 - runs on old Pythons
+    sys.stderr.write(
+        "combine_shares.py needs Python 3.10 or newer, and this is Python "
+        + ".".join(str(part) for part in sys.version_info[:2])
+        + ".\nNo password was written.  Use a newer Python 3, or the "
+        "share combiner on\nthe META disc (PASSWORD_INFO.txt says how).\n"
+    )
+    sys.exit(2)  # EXIT_USAGE, as below: not "the cards cannot be combined"
+
+from pathlib import Path  # noqa: E402
 
 # ── Make the bundled keyshare package importable ─────────────────────
 # On the meta disc the ``keyshare`` package is bundled by the builder's

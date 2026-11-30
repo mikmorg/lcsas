@@ -217,7 +217,9 @@ def test_the_mount_fallback_stays_with_the_bare_command(tmp_path: Path) -> None:
 def test_meta_start_here_says_what_the_restore_will_ask(tmp_path: Path, kind: str) -> None:
     text = _meta_disc(tmp_path, kind)["START_HERE.txt"]
     section = _section(text, "WHAT THE RESTORE WILL ASK YOU")
-    assert len(section) <= 14, section
+    # 19 since the pre-tag review of #1010 added the older-disc pointer,
+    # the another-set question and the closing line (was 14).
+    assert len(section) <= 20, section
     assert max(len(line) for line in section) <= 66
     flat = " ".join(" ".join(section).split())
     for words in (
@@ -459,7 +461,10 @@ def test_password_info_by_hand_steps(tmp_path: Path, kind: str) -> None:
         assert ("sudo mount /dev/sr0 /mnt and then use /mnt in place of "
                 "/media/$USER/LCSAS_META") in flat
         assert "STEP 1" in text and "STEP 2" in text
-        assert "docs/SHARE_FORMAT.md on the META disc" in flat
+        # #1010 pre-tag: the page is on both discs, at two places.
+        assert ("How the share cards work, for a programmer: SHARE_FORMAT.md "
+                "at the top of every data disc, and docs/SHARE_FORMAT.md on "
+                "the META disc.") in flat
         assert max(len(ln) for ln in text.splitlines()) <= START_HERE_WIDTH
 
 

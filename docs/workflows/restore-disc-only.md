@@ -97,6 +97,7 @@ of each ISO contains:
 | `python_reader.py` | written by `write_standalone_restorer()` | The Python reader, tier 3 (this document's hero). |
 | `RESTORE_INSTRUCTIONS.txt` | written by `write_restore_instructions()` | Plain-text steps for a human. |
 | `START_HERE.txt`, `PASSWORD_INFO.txt`, `CONFIG_SUMMARY.txt`, `DISC_CARE.txt` | survivability docs (`write_start_here()`, `write_key_info()`, `write_config_summary()`, `write_disc_care()`) | Onboarding for a non-technical finder. |
+| `combine_shares.py`, `keyshare/`, `SHARE_FORMAT.md` | written by `write_share_combiner()` (#1001) | Rebuilds a split password from its share cards with Python 3.10 or newer, no META disc needed: `python3 combine_shares.py card1.txt card2.txt > ~/password.txt`. |
 | `lcsas_src/restore/`, `lcsas_src/utils/`, `lcsas_src/db/` | `write_lcsas_source()` | The LCSAS source subpackages (for inspection or re-running). |
 
 The password (`PASSWORD_INFO.txt` lists which one) is **never** on the

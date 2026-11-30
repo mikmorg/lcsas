@@ -362,10 +362,13 @@ def _estate_card_text(
         "  If you rebuilt the password by hand, type P at the",
         "  share-card question and then the password.",
     ]
+    # One line for each share card (#1010 pre-tag): five lines whatever
+    # the number of cards left a 3-of-5 and a 2-of-3 split three short.
+    cards = (sum(n for _k, n in split_repos.values()) if split_repos
+             else key_shares)
+    blanks = [f"{i}. ______________________" for i in range(1, cards + 1)]
     holders = [
-        "    1. ______________________   2. ______________________",
-        "    3. ______________________   4. ______________________",
-        "    5. ______________________",
+        "    " + "   ".join(blanks[i:i + 2]) for i in range(0, len(blanks), 2)
     ]
     if split_repos:
         lines += [
@@ -411,7 +414,9 @@ def _estate_card_text(
         '  "REPAIRING A DAMAGED DISC" in RESTORE.txt (Windows: "A DISC',
         '  IS MISSING OR WILL NOT READ" in RESTORE_WINDOWS.txt), on the',
         "  META disc in recovery/docs.",
-        f"  Technical contact: {or_blank(technical_contact)}",
+        # #1010 pre-tag: a long contact ran past the card.
+        *_card_lines(or_blank(technical_contact), "  Technical contact: ",
+                     " " * len("  Technical contact: ")),
         "  Or take ALL the discs AND the password to any computer",
         "  professional — the instructions travel on the discs.",
         "",

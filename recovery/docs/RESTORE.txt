@@ -157,6 +157,9 @@ in this order.  Each one says how to answer.
      computer) run where it is, as restore.bat does.  A run from the
      META disc itself that does not move off it (LCSAS_NO_RELOCATE=1)
      does not ask: that disc cannot come out of the drive.
+     If the disc you put in may be an older one (it knows fewer
+     backups of a set than the copy in hand), restore.sh says so and
+     asks what to do: see "A WRONG OR MIXED-UP DISC".
 
   2. The backup set, when the discs hold more than one.  The sets are
      listed by name, with a note when a set's password is split into
@@ -721,6 +724,8 @@ split:
 
     The password for photos is split into 3 share cards;
     you need any 2 of them (Split ID 01234).
+    Type the words of each card on one line; they show as you type.
+    P then ENTER instead: type the password itself.
     Share cards typed so far: 0 of the 2 needed.
     Type the words of any share card you have not typed yet, on one line,
     then ENTER (or Q to quit).

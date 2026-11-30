@@ -327,6 +327,64 @@ class TestCombinerIsolation:
         assert result.stdout.strip() == "blocked-ok"
 
 
+# ── (a'') a Python older than 3.10 (#1010 pre-tag D6-1) ─────────────
+
+
+class TestCombinerOldPython:
+    """``keyshare`` needs 3.10 (``zip(strict=True)``).  On an older
+    Python the combiner said "OK" for each card and then died with a
+    traceback, exit 1 (the code for cards that cannot be combined), and
+    the page's ``> ~/password.txt`` left an empty file.  It now stops
+    first, with a plain message and the usage code, printing nothing."""
+
+    MESSAGE = ("combine_shares.py needs Python 3.10 or newer, and this is "
+               "Python 3.9. No password was written.")
+
+    def test_stops_before_anything_else(self, monkeypatch, capsys, tmp_path):
+        import runpy
+
+        mns = _make_2of5()
+        a, b = tmp_path / "a.txt", tmp_path / "b.txt"
+        a.write_text(mns[0] + "\n")
+        b.write_text(mns[1] + "\n")
+        monkeypatch.setattr(sys, "version_info", (3, 9, 18, "final", 0))
+        monkeypatch.setattr(sys, "argv", ["combine_shares.py", str(a), str(b)])
+        with pytest.raises(SystemExit) as exc:
+            runpy.run_path(str(_COMBINER_SRC), run_name="__main__")
+        assert exc.value.code == combine_shares.EXIT_USAGE == 2
+        out, err = capsys.readouterr()
+        assert out == ""
+        assert self.MESSAGE in " ".join(err.split()), err
+        assert "OK" not in err
+
+    def test_the_disc_copy_leaves_no_password_behind(self, tmp_path):
+        """The data disc's own copy, beside its keyshare/ folder, run
+        as the page says with the output sent to a file."""
+        disc = tmp_path / "disc"
+        disc.mkdir()
+        HolographicInjector(disc).write_share_combiner()
+        mns = _make_2of5()
+        (tmp_path / "a.txt").write_text(mns[0] + "\n")
+        (tmp_path / "b.txt").write_text(mns[1] + "\n")
+        runner = tmp_path / "old_python.py"
+        runner.write_text(textwrap.dedent(f"""
+            import runpy, sys
+            sys.version_info = (3, 9, 18, "final", 0)
+            sys.argv = ["combine_shares.py", "a.txt", "b.txt"]
+            runpy.run_path({str(disc / "combine_shares.py")!r}, run_name="__main__")
+            """))
+        pw = tmp_path / "password.txt"
+        with pw.open("wb") as out:
+            result = subprocess.run(
+                [sys.executable, "-I", "-S", str(runner)], cwd=tmp_path,
+                stdout=out, stderr=subprocess.PIPE, text=False)
+        err = result.stderr.decode()
+        assert result.returncode == 2, err
+        assert pw.read_bytes() == b""
+        assert self.MESSAGE in " ".join(err.split()), err
+        assert "Traceback" not in err and "OK" not in err
+
+
 # ── (b) meta bundler ships package + wordlist + combiner ────────────
 
 

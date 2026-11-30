@@ -74,6 +74,10 @@ _OPTIONAL_TOOLS = ("dvdisaster",)
 # Directories / files to copy from the LCSAS source tree.
 _SOURCE_ITEMS = ("src",)
 _DOC_ITEMS = ("docs", "README.md", "pyproject.toml")
+#: The widest line of the owner's text on the META disc's START_HERE.txt
+#: (#1010 pre-tag): as on a data disc's (START_HERE_WIDTH), where the
+#: owner's own line breaks are kept too.
+_START_HERE_TEXT_WIDTH = 78
 
 # FMT-02: the pinned dvdisaster RS03 source tarball is bundled on every
 # meta disc so a future engineer can re-implement RS03 repair from the
@@ -1975,7 +1979,13 @@ class MetaVolumeBuilder:
         Every file the text references must exist on the meta disc
         (guarded by tests/unit/test_meta_builder.py).
         """
-        from lcsas.staging.metadata import share_card_pointer, split_view
+        from lcsas.staging.metadata import share_card_pointer, split_view, wrap_text
+
+        def wrapped(text: str, indent: str, first: str | None = None) -> str:
+            """The owner's *text*, wrapped to the page (#1010 pre-tag: a
+            long contact or list of sets ran past it)."""
+            return "".join(f"{line}\n" for line in wrap_text(
+                text, indent, first=first, width=_START_HERE_TEXT_WIDTH))
 
         # The meta disc is always labelled LCSAS_META, whatever the archive's
         # label_prefix (#588): the estate card and every heir doc name that
@@ -2013,23 +2023,24 @@ class MetaVolumeBuilder:
             repo_line = ""
             if config.repositories:
                 repo_names = ", ".join(sorted(config.repositories.keys()))
-                repo_line = f"  Backup sets in this archive: {repo_names}\n"
+                repo_line = wrapped(repo_names, "    ",
+                                    first="  Backup sets in this archive: ")
             about_block = (
                 "WHOSE FILES ARE THESE?\n"
                 "\n"
                 "  These discs hold backup copies of digital files\n"
-                f"  created by {owner}.\n"
-                "\n"
-                f"  Contents: {description}\n"
-                f"{repo_line}"
-                "\n"
+                + wrapped(f"created by {owner}.", "  ")
+                + "\n"
+                + wrapped(description, "  ", first="  Contents: ")
+                + repo_line
+                + "\n"
             )
             if config.key_storage_hints:
-                hints = "\n".join(
-                    f"      {line.strip()}"
+                hints = wrapped("\n".join(
+                    line.strip()
                     for line in config.key_storage_hints.strip().splitlines()
-                )
-                key_hints_block = f"    Where to find the password:\n{hints}\n"
+                ), "      ")
+                key_hints_block = f"    Where to find the password:\n{hints}"
             key_info_line = (
                 "  * PASSWORD_INFO.txt on this disc lists which password\n"
                 "    unlocks which backup set.\n"
@@ -2045,13 +2056,13 @@ class MetaVolumeBuilder:
             if config.technical_contact:
                 contact_block = (
                     "  The archive owner suggested this technical contact:\n"
-                    f"      {config.technical_contact}\n"
-                    "\n"
+                    + wrapped(config.technical_contact, "      ")
+                    + "\n"
                 )
 
         return f"""\
 ╔══════════════════════════════════════════════════════════╗
-║                    START HERE                           ║
+║                        START HERE                        ║
 ╚══════════════════════════════════════════════════════════╝
 
 This is the LCSAS META disc — it contains everything needed
@@ -2088,6 +2099,10 @@ WHAT THE RESTORE WILL ASK YOU
 
   1. Your NEWEST data disc: take this disc out and put that one
      in (the latest year in its label, then the highest number).
+     If it says that disc may be an older one, see "A WRONG OR
+     MIXED-UP DISC" in recovery/docs/RESTORE.txt (on Windows, the
+     end of "MORE THAN ONE BACKUP SET" in
+     recovery/docs/RESTORE_WINDOWS.txt).
   2. Which backup set, when the discs hold more than one.
   3. The folder to restore into (ENTER takes the one it offers).
   4. The password, or the share cards when the password is
@@ -2095,8 +2110,11 @@ WHAT THE RESTORE WILL ASK YOU
      while you type a password: that is normal.
   5. Each further data disc, by its label.  If you do not have
      a disc, type S and ENTER: the files on it are left out.
-  It ends with "Restore complete", the number of files restored
-  and the folder they are in.
+  6. Whether to restore another backup set, when the discs hold
+     more than one.
+  After "Restore complete", the number of files restored and the
+  folder they are in, it is done when it says "The restore is
+  finished.  You may take the disc out of the drive."
 
 IF THE COMPUTER REFUSES TO RUN IT
 
