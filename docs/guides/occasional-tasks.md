@@ -383,19 +383,27 @@ When the disc was the last one of its volume, `lcsas status` shows the
 volume as `LOST`. Any pack that no other volume holds is then burned again
 from the mirror by the next plain `lcsas stage`.
 
-If that volume also holds packs of a [retired
-repository](#retire-a-repository), a plain `lcsas stage` stops instead,
-with `Unexpected error: repo 'photos': no password_file configured`, and
-stages nothing, the other repositories' new backups included. This is an
-open issue (#1020). Until it is fixed:
+**Once you have [retired a repository](#retire-a-repository), this does
+not always work yet** (open issue #1020). If the damaged disc holds packs
+of a retired repository, `lcsas stage --for-location Home_Shelf` stops with
+`Unexpected error: repo 'photos': no password_file configured` and stages
+nothing. If it was the last disc of its volume, a plain `lcsas stage`
+stops the same way, and stages nothing, the other repositories' new
+backups included. Until #1020 is fixed, choose one of these:
 
-- Stage the other repositories by name, for example
-  `lcsas stage --repo family`. That works.
+- Name the repositories that are not retired, for example
+  `lcsas stage --for-location Home_Shelf --repo family` or
+  `lcsas stage --repo family`. That works, but the retired repository's
+  packs are not burned again, so the new disc does not replace it for
+  them.
 - If the retired repository's mirror is still there, undo the retirement
-  as described under [Retire a repository](#retire-a-repository), run the
-  plain `lcsas stage` and burn for every location, then retire it again.
-- If its mirror is gone, its packs on the lost volume cannot be burned
-  again. Its other discs are still the ones to restore it from.
+  as described under [Retire a repository](#retire-a-repository), then run
+  the stage and burn for every location, then retire it again. Burn or
+  abort any staged volume that is waiting first: `lcsas stage` refuses
+  while one is.
+
+If the retired repository's mirror is gone, its packs cannot be burned
+again; the discs of it that are left are the ones to restore it from.
 
 After any read error, read the other discs of that age back soon: discs
 from one box of blanks can fail together.
@@ -569,9 +577,9 @@ lcsas estate card --output ~/lcsas/cards/estate-card.txt
 
 Print the new estate card for every location. `lcsas repo activate photos`
 alone is not enough: without the table, `lcsas repo list` shows the
-repository as `active`, but `lcsas scan` and `lcsas stage` leave it out and
-say nothing about it, so its new backups never reach a disc. That is an
-open issue (#1020).
+repository as `active`, but `lcsas scan` leaves it out without a word, and
+`lcsas stage` stops with `Unexpected error: repo 'photos': no
+password_file configured`. That is an open issue (#1020).
 
 ## The master catalog is lost
 
