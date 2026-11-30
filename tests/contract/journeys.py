@@ -150,10 +150,13 @@ class Folder:
 class Insert:
     """Put a disc in the drive at the newest data disc question (or at
     the question an older disc asks, #952), then ENTER: ``"oldest"``,
-    the oldest data disc of the archive; ``"newest"``; or
-    ``"foreign"``, the disc of another archive (:attr:`Archive.foreign`)."""
+    the oldest data disc of the archive; ``"newest"``; ``"foreign"``,
+    the disc of another archive (:attr:`Archive.foreign`); or
+    ``"none"``: the disc in the drive taken out, and none put in.
+    ``answer``: typed before the ENTER (as S, after the disc is in)."""
 
     which: str
+    answer: str = ""
 
 
 Typed = (str | Newest | Pick | Password | Card | OtherCard | Rebuilt | Folder
@@ -358,12 +361,17 @@ DIFFERENCES: dict[str, Difference] = {
         deliberate=True,
     ),
     "empty at the older disc": Difference(
-        what=("ENTER at the older-disc question with the same disc still in: "
-              "restore.sh asks again for as long as it is pressed; restore.bat "
-              "uses the disc at the third empty answer in a row, and says so"),
+        what=("ENTER at the older-disc question: restore.sh asks again for as "
+              "long as it is pressed; restore.bat, at the third empty answer in "
+              "a row with the same disc still in, uses the disc (its OLDER "
+              "backup, as O, and the restore says so before it starts and in "
+              "its closing frame), and at the fifth in a row with no data disc "
+              "in goes on with the copy in hand; it says so each time"),
         why=("#1002: cmd cannot tell an empty answer from the end of its "
              "input, so restore.bat counts them, and a run whose input has "
-             "ended goes on with the disc as it did before"),
+             "ended goes on with the disc as it did before; the pre-tag "
+             "review (D1-4, D2-4) made it say OLDER, and give up aloud with "
+             "no disc in"),
         deliberate=True,
     ),
     "too big to count": Difference(
@@ -685,6 +693,7 @@ class SessionsSpec:
 
 SESSIONS: dict[str, SessionsSpec] = {
     "two sessions": SessionsSpec(("documents",)),
+    "two sets, two sessions": SessionsSpec(("documents", "pictures")),
     "two sessions, another archive's disc": SessionsSpec(("documents",), foreign=True),
     "a retired set's disc": SessionsSpec(("documents",), retired="photos"),
 }
@@ -1105,8 +1114,11 @@ def run_journey_sh(journey: Journey, archive: Archive, work: Path,
                 insert(archive.newest)
                 return ENTER
             if isinstance(item, Insert):
-                insert_which(item.which)
-                return ENTER
+                if item.which == "none":
+                    eject()
+                else:
+                    insert_which(item.which)
+                return (item.answer + "\n").encode()
             return (type_line(item, "sh", archive, "") + "\n").encode()
 
         t0 = time.monotonic()
@@ -1241,8 +1253,11 @@ def run_journey_bat(journey: Journey, archive: Archive, wine: Any,
                         _map_drive(wine.prefix, "d", archive.discs[archive.newest])
                         run.send("")
                     elif isinstance(item, Insert):
-                        _map_drive(wine.prefix, "d", archive.disc(item.which))
-                        run.send("")
+                        if item.which == "none":
+                            _map_drive(wine.prefix, "d", wine.prefix / "_no_drive")
+                        else:
+                            _map_drive(wine.prefix, "d", archive.disc(item.which))
+                        run.send(item.answer)
                     else:
                         run.send(type_line(item, "bat", archive, text[:hit.end]))
         finally:
@@ -1289,6 +1304,8 @@ def run_journey_bat(journey: Journey, archive: Archive, wine: Any,
 PHOTOS = "Holiday photos"
 DOCS = "Family documents"
 DOC = "documents"
+#: The second set of the archive "two sets, two sessions".
+PICTURES = "pictures"
 #: A set no archive has (not one of its names in other letters: a name
 #: matched case-blind is #627 item 8).
 UNKNOWN_SET = "Garden photos"
@@ -1384,6 +1401,29 @@ JOURNEYS: tuple[Journey, ...] = (
                       never_says=(r"Share card \d+ of \d+", r"Words of card \d")),
         differs={"bat": Differs(because=("menu by number",))},
     ),
+    # Pre-tag review D1-1: the card headed "Share : 3 of 3" typed first,
+    # then the card headed "1 of 3" with a word wrong.  The lines said
+    # "share 1 (card 2): ..." and "Type card 2 again": a number on no
+    # card the person holds.
+    Journey(
+        name="split password, the card headed 3 of 3 first, then a mistyped card",
+        archive="two sets",
+        typed=(NEWEST, Pick(DOCS), Card(DOCS, 3), Card(DOCS, 1, typo=True),
+               Card(DOCS, 1), "n"),
+        expect=Expect(exit=ScriptExit.OK,
+                      asked=("newest data disc", "which set", "folder",
+                             "card, 0 typed", "card, 1 typed", "card, 1 typed",
+                             "another set"),
+                      restored=DOCS, tools_folder="removed",
+                      says=(r"share 1 \(the card you just typed\): word 5 "
+                            rf"'{TYPO_WORD}' is not a share word",),
+                      never_says=(r"\b[Cc]ard \d",)),
+        differs={"bat": Differs(
+            because=("menu by number",),
+            says=(r"share 1 \(the card you just typed\): word 5 "
+                  rf"'{TYPO_WORD}' is not a share word",
+                  r"That share card was not typed right: the line above says where\."))},
+    ),
     # #955: the share card as printed: the words typed with their
     # numbers, a card at each question.
     Journey(
@@ -1413,7 +1453,7 @@ JOURNEYS: tuple[Journey, ...] = (
         differs={"bat": Differs(because=("menu by number",))},
     ),
     # #966 item 7: a card of another split is named as it is typed; R
-    # starts again with card 1.
+    # starts again, with any card.
     Journey(
         name="split password, a card of another split named, then R",
         archive="two sets",
@@ -1424,8 +1464,12 @@ JOURNEYS: tuple[Journey, ...] = (
                              "card, 0 typed", "card, 1 typed", "card, 1 typed",
                              "card, 0 typed", "card, 1 typed", "another set"),
                       restored=DOCS, tools_folder="removed",
-                      says=(r"Card 2 is not from the same split as card 1",
-                            r"Card 1 begins 'duckling enlarge'")),
+                      # Pre-tag review D1-1: no card named by the order
+                      # it was typed in.
+                      says=(r"This card is not from the same split as the first "
+                            r"card you typed",
+                            r"The first card you typed begins 'duckling enlarge'"),
+                      never_says=(r"\b[Cc]ard \d",)),
         differs={"bat": Differs(because=("menu by number",))},
     ),
     # #966 item 7: P, then a wrong password: C goes back to the cards.
@@ -1759,9 +1803,83 @@ JOURNEYS: tuple[Journey, ...] = (
             asked=("newest data disc", "fewer backups", "fewer backups",
                    "fewer backups", "folder", "password"),
             typed=(Insert("oldest"), "", "", "", Password(DOC)),
+            # Pre-tag review D1-4: the disc is used as O uses it, and
+            # the restore says so before it starts and in its frame.
             says=(_SAME_DISC,
-                  r"No other disc after three tries, so this disc "
-                  r"\(LCSAS_\w+_0001\) is used\."))},
+                  r"No other disc after three tries, so the OLDER backup on "
+                  r"this disc\s+\(LCSAS_\w+_0001\) is used\.",
+                  _OLDER_BEFORE, _OLDER_BANNER))},
+    ),
+    # Pre-tag review D2-4: the disc taken out at the question.  ENTER
+    # with no disc in is asked again; restore.bat counted it with the
+    # same-disc ENTERs and, at the third, went on without a word.
+    Journey(
+        name="older disc at the question, ENTER, then taken out: asked again",
+        archive="two sessions",
+        typed=(Insert("oldest"), "", Insert("none"), Insert("none"), "q"),
+        expect=Expect(exit=ScriptExit.USER_ABORT,
+                      asked=("newest data disc", "fewer backups", "fewer backups",
+                             "fewer backups", "fewer backups"),
+                      says=(_SAME_DISC,),
+                      never_says=(r"Restoring the backup",)),
+    ),
+    # Pre-tag review D2-4: with no data disc in, restore.bat gives up at
+    # the fifth empty answer in a row, as at the newest data disc
+    # question, and says what it goes on with.
+    Journey(
+        name="older disc at the question, taken out and none put in",
+        archive="two sessions",
+        typed=(Insert("oldest"), *(Insert("none"),) * 5, "q"),
+        expect=Expect(exit=ScriptExit.USER_ABORT,
+                      asked=("newest data disc", *("fewer backups",) * 6)),
+        differs={"bat": Differs(
+            because=("empty at the older disc",),
+            exit=ScriptExit.OK,
+            asked=("newest data disc", *("fewer backups",) * 5, "folder", "password"),
+            typed=(Insert("oldest"), *(Insert("none"),) * 5, Password(DOC)),
+            says=(r"No data disc after five tries: the restore goes on with the "
+                  r"copy from the META disc,\s+and asks for the discs it needs\.",))},
+    ),
+    # Pre-tag review D2-3: the disc taken out, put back, then S.
+    # restore.bat merged what was in that drive unchecked, under an
+    # empty label ("reading the backup sets on :"), and wrote "ECHO is
+    # off." as the label read.
+    Journey(
+        name="older disc at the question, taken out and put back, then S",
+        archive="two sessions",
+        typed=(Insert("oldest"), Insert("none"), Insert("oldest", answer="s"),
+               Password(DOC)),
+        expect=Expect(exit=ScriptExit.OK,
+                      asked=("newest data disc", "fewer backups", "fewer backups",
+                             "folder", "password"),
+                      restored=DOC, tools_folder="removed",
+                      says=(r"Using that copy: the restore asks for the discs it needs\.",),
+                      never_says=(r"OLDER backup \(disc", r"reading the backup sets on :",
+                                  r"ECHO is off")),
+    ),
+    # Pre-tag review D2-2: O, a stop at the password, then the restore
+    # carried on, and the other set restored in the same run: both are
+    # the older disc's backups, and both are said to be.  restore.bat
+    # kept the choice only for the set carried on.
+    Journey(
+        name="older disc at the question, O, stopped, carried on, then the other set",
+        archive="two sets, two sessions",
+        typed=(Insert("oldest"), "o", Pick(DOC), Folder(1), "q"),
+        expect=Expect(exit=ScriptExit.WRONG_PASSWORD,
+                      asked=("newest data disc", "fewer backups", "which set",
+                             "folder", "password"),
+                      tools_folder="kept"),
+        differs={"bat": Differs(because=("menu by number",))},
+        then=Leg(typed=(Password(DOC), "y", Pick(PICTURES), Folder(2),
+                        Password(PICTURES)),
+                 expect=Expect(exit=ScriptExit.OK,
+                               asked=("password", "another set", "which set",
+                                      "folder", "password"),
+                               restored=(FIRST.format(DOC), FIRST.format(PICTURES)),
+                               tools_folder="removed",
+                               says=(_OLDER_BANNER + r"[\s\S]*Restore complete\.[\s\S]*"
+                                     + _OLDER_BANNER,)),
+                 differs={"bat": Differs(because=("menu by number",))}),
     ),
     Journey(
         name="the newest data disc knows as many backups: no question",

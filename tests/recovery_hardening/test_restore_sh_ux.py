@@ -607,3 +607,19 @@ def test_help_includes_quick_start() -> None:
         f"--help must not route the operator to a data disc; got:\n"
         f"{res.stdout}"
     )
+
+
+def test_help_says_the_password_file_is_its_first_line() -> None:
+    """Pre-tag review D1-6: --help said a password file "preserves any
+    trailing newline"; tier 1 (#641) and ENV_VARS.txt drop it: the
+    password is the file's first line."""
+    res = subprocess.run(
+        ["sh", str(RESTORE_SH), "--help"],
+        capture_output=True, text=True, timeout=10,
+    )
+    assert res.returncode == 0, res.stderr
+    assert "trailing newline" not in res.stdout
+    assert ("Path to a file that holds the password.\n"
+            "                          Read instead of prompting; only its first\n"
+            "                          line is the password (a line break at the\n"
+            "                          end is ignored).\n") in res.stdout, res.stdout

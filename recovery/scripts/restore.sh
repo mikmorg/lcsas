@@ -820,9 +820,10 @@ FLAGS AND ENVIRONMENT VARIABLES:
   LCSAS_PASSWORD          The backup set's password (skips the Password: prompt).
                           Mutually exclusive with LCSAS_PASSWORD_FILE.
   LCSAS_PASSWORD_FILE
-                          Path to a file whose contents are the password.
-                          Read instead of prompting; preserves any
-                          trailing newline in the file.
+                          Path to a file that holds the password.
+                          Read instead of prompting; only its first
+                          line is the password (a line break at the
+                          end is ignored).
   LCSAS_SHARES_DIR        Folder of share card files, one card per file.
                           The password is rebuilt from them with the
                           bundled lcsas-shares instead of prompting.
@@ -1427,10 +1428,20 @@ _restore_exit_handler() {
             # #1002: a split set's resumed run asks for the share cards
             # (ask_typed), and "that folder" followed a sentence about
             # the folder of restored files: the tools folder is named.
-            _eh_asks=password
-            if [ -n "${_pw_split:-}" ] && [ -n "${KEYSHARE_BIN:-}" ]; then
-                _eh_asks="share cards"
-            fi
+            # What the resume.sh named asks for, as it recorded when it
+            # was written: this run may have stopped before a set was
+            # chosen, with resume.sh left by an earlier run of another
+            # set (pre-tag review D3-3).
+            _eh_asks="$(sed -n 's/^# asks: //p' "$TOOLS/resume.sh" 2>/dev/null | sed -n 1p)"
+            # A run that looked for the share combiner and found none
+            # asks for the password (ask_typed).
+            case "$_eh_asks" in
+                "share cards")
+                    if [ -n "${KEYSHARE_BIN+set}" ] && [ -z "$KEYSHARE_BIN" ]; then
+                        _eh_asks=password
+                    fi ;;
+                *) _eh_asks=password ;;
+            esac
             cat >&2 <<EOF
 
 The restore stopped before it finished (exit code $rc).  The files
@@ -1461,8 +1472,13 @@ EOF
         printf '\nThe restore is finished.  You may take the disc out of the drive.\n' >&2
         if [ -z "${_eh_tools:-}" ]; then
             :
-        elif [ -d "$_eh_tools" ]; then
+        elif [ -n "$(ls -A "$_eh_tools" 2>/dev/null)" ]; then
             printf 'The tools folder (%s) was kept: it holds other files.\n' "$_eh_tools" >&2
+        elif [ -d "$_eh_tools" ]; then
+            # Empty, but rmdir failed: a read-only parent, a mount point
+            # (pre-tag review D3-2).
+            printf 'The tools folder (%s) is empty but could not be removed; you may delete it.\n' \
+                   "$_eh_tools" >&2
         else
             printf 'The tools folder (%s) was removed.\n' "$_eh_tools" >&2
         fi
@@ -3588,6 +3604,10 @@ if [ -n "$TOOLS" ] && [ "$LIST_SNAPSHOTS" != 1 ]; then
         _rs_env="${_rs_env}LCSAS_RESUME=1; export LCSAS_RESUME$NL"
     fi
     unset _rs_frozen
+    # "# asks:": what the resumed run asks for, for the stop text
+    # (a split set asks for its share cards, ask_typed).
+    _rs_asks=password
+    [ -z "$(set_split "$REPO")" ] || _rs_asks="share cards"
     # LCSAS_NEWEST_DISC_PROMPT=0: the tools folder already holds the
     # newest disc's copy of the sets, if this run saw one.
     cat > "$TOOLS/resume.sh" <<EOF
@@ -3595,6 +3615,7 @@ if [ -n "$TOOLS" ] && [ "$LIST_SNAPSHOTS" != 1 ]; then
 # Carries on the LCSAS restore that stopped.  Written by restore.sh;
 # it holds no password (the restore asks for it again).  Flags such as
 # --password-file FILE are passed on.
+# asks: $_rs_asks
 ${_rs_env}LCSAS_TOOLS_DIR=$(sh_quote "$TOOLS"); export LCSAS_TOOLS_DIR
 LCSAS_BACKUP_SET=$(sh_quote "$(basename "$REPO")"); export LCSAS_BACKUP_SET
 LCSAS_NEWEST_DISC_PROMPT=0; export LCSAS_NEWEST_DISC_PROMPT
@@ -3875,7 +3896,7 @@ ask_shares() {
             case "$_as_line" in
                 q|Q) quit_password ;;
                 p|P) drop_shares; return 1 ;;
-                # Start again with card 1 (#966).
+                # Start again, with any card (#966).
                 r|R) continue 2 ;;
                 *[!' 	']*) ;;
                 *)
@@ -3913,12 +3934,13 @@ ask_shares() {
                 0|1)
                     if [ "$_as_i" -gt 1 ] && [ "$_as_two" != "$_as_first" ]; then
                         rm -f "$_as_f"
-                        printf 'Card %d is not from the same split as card 1: the cards of one split all begin with the same two words.\n' \
-                               "$_as_i" >&2
-                        printf "Card 1 begins '%s'; this card begins '%s'.\n" \
+                        # No card is named by the order it was typed
+                        # in: the card's own heading has a number
+                        # (pre-tag review D1-1, as #1002 for the question).
+                        printf 'This card is not from the same split as the first card you typed: the cards of one split all begin with the same two words.\n' >&2
+                        printf "The first card you typed begins '%s'; this card begins '%s'.\n" \
                                "$_as_first_shown" "$_as_shown" >&2
-                        printf 'Type card %d again from a card of the same split, or R then ENTER to start again with card 1.\n' \
-                               "$_as_i" >&2
+                        printf 'Type another card of that split, or R then ENTER to start again with any card.\n' >&2
                         continue
                     fi
                     if [ "$_as_i" -eq 1 ]; then
@@ -3931,14 +3953,14 @@ ask_shares() {
                     _as_i=$((_as_i + 1)) ;;
                 3)
                     # lcsas-shares names the bad word; the file it
-                    # names is this card.
-                    SC_FILE="$_as_f" SC_CARD="card $_as_i" awk '{
+                    # names is this card, named so (not by the order it
+                    # was typed in, pre-tag review D1-1).
+                    SC_FILE="$_as_f" SC_CARD="the card you just typed" awk '{
                         f = ENVIRON["SC_FILE"]; i = index($0, f)
                         if (i) $0 = substr($0, 1, i - 1) ENVIRON["SC_CARD"] substr($0, i + length(f))
                         print "  " $0 }' "$SHARE_DIR/check.err" >&2
                     rm -f "$_as_f"
-                    printf 'That card has a mistake (see above).  Type card %d again.\n' \
-                           "$_as_i" >&2 ;;
+                    printf 'That card has a mistake (see above).  Type that card again.\n' >&2 ;;
                 *)
                     # 2 (usage), 126/127 (cannot run), a crash: never a
                     # card's fault.
@@ -3968,7 +3990,7 @@ ask_shares() {
                 keyshare_broken "$_as_rc"
                 return 1 ;;
         esac
-        printf 'Start again with card 1, or Q then ENTER to quit.\n' >&2
+        printf 'Start again with any card, or Q then ENTER to quit.\n' >&2
     done
 }
 

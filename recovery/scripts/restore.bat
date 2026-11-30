@@ -960,10 +960,17 @@ set "SPLIT_SID=!CAND_SID_%SEL%!"
 REM OLDER_LABEL (#1002): the label of the older disc the reader chose
 REM with O at the older-disc question, when this set is one of those the
 REM question named and its newest backup is restored (a backup named
-REM with --snapshot is the reader's own choice).  A restore that carries
-REM on takes it from resume.cfg; the label is checked as any label read
-REM from a file (:label_ok).
+REM with --snapshot is the reader's own choice).  Chosen in this run:
+REM OLDER_<id>.  Else, as restore.sh does (pre-tag review D2-2), from
+REM the tools folder, when the set's copy there was read from that very
+REM disc (:older_from_files): the next set of a resumed run, or a run
+REM again from the META disc, says so too.  Last, a restore that
+REM carries on takes it from resume.cfg.  A label read from a file is
+REM checked as any (:label_ok).
 set "OLDER_LABEL=!OLDER_%SET_ID%!"
+if defined OLDER_LABEL goto :older_label_known
+call :older_from_files
+if defined OLDER_LABEL goto :older_label_known
 if not defined RESUME goto :older_label_known
 set "RL_LABEL=!RS_older!"
 call :label_ok
@@ -1598,18 +1605,22 @@ set /p "SHARE=Words of the card: "
 if not defined SHARE goto :share_empty
 if /i "!SHARE!"=="q" goto :shares_gave_up
 if /i "!SHARE!"=="p" goto :shares_own
-REM R starts again with card 1 (#966).
+REM R starts again, with any card (#966).
 if /i "!SHARE!"=="r" goto :shares_again
 set "PW_EMPTY=0"
 REM One word cannot be a card (a card has 20 words or more), and
 REM `echo on` would act on echo itself.  The line is handed on as typed:
 REM lcsas-shares skips the numbers a card prints beside its words (#955).
 if "!SHARE!"=="!SHARE: =!" goto :share_one_word
-> "%SH_DIR%\card%SI%.txt" echo !SHARE!
+REM The card is checked in a file named "the card you just typed", so
+REM that lcsas-shares' line about it names it so, not by the order it
+REM was typed in (pre-tag review D1-1, as #1002 for the question); a
+REM good card is then kept as card<SI>.txt for the combiner.
+> "%SH_DIR%\the card you just typed" echo !SHARE!
 set "SH_TYPED=!SHARE!"
 set "SHARE="
 pushd "%SH_DIR%"
-"%KS_EXE%" "card%SI%.txt" >nul 2> "keyshare.txt" <nul
+"%KS_EXE%" "the card you just typed" >nul 2> "keyshare.txt" <nul
 set "KRC=%ERRORLEVEL%"
 popd
 REM 0: a card that holds the whole password; 1: a good card that needs
@@ -1618,10 +1629,12 @@ REM file the script wrote cannot be read, or the program does not run
 REM here) is not the card's fault, and typing it again would not help:
 REM the password is asked for instead, as restore.sh does (#627 item 8).
 if "%KRC%"=="3" goto :share_bad
-if "%KRC%"=="0" goto :share_good
-if "%KRC%"=="1" goto :share_good
+if "%KRC%"=="0" goto :share_kept
+if "%KRC%"=="1" goto :share_kept
 rmdir /s /q "%SH_DIR%" 2>nul
 goto :keyshare_broken
+:share_kept
+move /y "%SH_DIR%\the card you just typed" "%SH_DIR%\card%SI%.txt" >nul 2>nul <nul
 :share_good
 REM #966: the same card twice counts once, so the cards could not be
 REM combined: said now.  Typed with or without the card's numbers, in
@@ -1650,11 +1663,12 @@ goto :share_next
 
 :share_other_split
 del "%SH_DIR%\card%SI%.txt" 2>nul
-echo Card %SI% is not from the same split as card 1: the cards of one
-echo split all begin with the same two words.
-echo Card 1 begins '!SKW_FIRST!'; this card begins '!SKW!'.
-echo Type card %SI% again from a card of the same split, or R then ENTER
-echo to start again with card 1.
+REM No card is named by the order it was typed in (pre-tag review D1-1).
+echo This card is not from the same split as the first card you typed:
+echo the cards of one split all begin with the same two words.
+echo The first card you typed begins '!SKW_FIRST!'; this card begins '!SKW!'.
+echo Type another card of that split, or R then ENTER to start again
+echo with any card.
 goto :share_next
 
 :shares_again
@@ -1718,9 +1732,9 @@ goto :share_next
 :share_bad
 echo.
 type "%SH_DIR%\keyshare.txt"
-echo Share card %SI% was not typed right: the line above says where.
+echo That share card was not typed right: the line above says where.
 echo Check each word against the card and type the card again.
-del "%SH_DIR%\card%SI%.txt" 2>nul
+del "%SH_DIR%\the card you just typed" 2>nul
 goto :share_next
 
 :shares_combine
@@ -2064,21 +2078,43 @@ set "CLOSE_DIR=!TOOLS!"
 set "CLOSE_SAYS=is removed when this script ends"
 goto :all_done_end
 :all_done_in_place
+REM The tools line only for a folder there was (pre-tag review D2-7: a
+REM run that could not make it, STAYING_ON_DISC, said it "was
+REM removed"); "holds other files" only when it does (D3-2).
+set "CLOSE_DIR="
+if exist "!TOOLS_TOP!\" set "CLOSE_DIR=!TOOLS_TOP!"
 if /i "!TOOLS!"=="!TOOLS_TOP!\in-place" rmdir /s /q "!TOOLS!" 2>nul
 del /f /q "!TOOLS_TOP!\.lcsas-tools" >nul 2>nul
 rmdir "!TOOLS_TOP!" >nul 2>nul
-if exist "!TOOLS_TOP!\" call :claim_tools "%TOOLS_TOP%"
-set "CLOSE_DIR=!TOOLS_TOP!"
+set "TT_FULL="
+if exist "!TOOLS_TOP!\" for /f "delims=" %%F in ('dir /b /a "!TOOLS_TOP!" 2^>nul ^<nul') do set "TT_FULL=1"
+if defined TT_FULL call :claim_tools "%TOOLS_TOP%"
 set "CLOSE_SAYS=was removed"
-if exist "!TOOLS_TOP!\" set "CLOSE_SAYS=was kept: it holds other files"
+if exist "!TOOLS_TOP!\" set "CLOSE_SAYS=is empty but could not be removed; you may delete it"
+if defined TT_FULL set "CLOSE_SAYS=was kept: it holds other files"
 :all_done_end
 REM #1002: the run ended after a complete restore with no closing line.
 REM Not after a restore that could not restore every entry (PARTIAL).
 REM Relocated, the folder goes once this copy has returned (.done).
+REM Run from the disc itself (STAYING_ON_DISC, or LCSAS_NO_RELOCATE=1
+REM with this script on a disc it cannot write to), cmd still reads
+REM this file from the disc until the window closes (pre-tag review
+REM D2-7): the disc comes out after that.
 if defined PARTIAL goto :all_done_said
+set "ON_DISC="
+if defined STAYING_ON_DISC set "ON_DISC=1"
+if defined LCSAS_RELOCATED goto :all_done_where
+if defined ON_DISC goto :all_done_where
+if /i not "%LCSAS_NO_RELOCATE%"=="1" goto :all_done_where
+set "SOD_PROBE=%~dp0lcsas-probe-%RANDOM%.tmp"
+(2>nul > "%SOD_PROBE%" echo.) 2>nul
+if not exist "%SOD_PROBE%" set "ON_DISC=1"
+del "%SOD_PROBE%" 2>nul
+:all_done_where
 echo.
-echo The restore is finished.  You may take the disc out of the drive.
-echo The tools folder ^(!CLOSE_DIR!^) !CLOSE_SAYS!.
+if defined ON_DISC echo The restore is finished.  Take the disc out once this window has closed.
+if not defined ON_DISC echo The restore is finished.  You may take the disc out of the drive.
+if defined CLOSE_DIR echo The tools folder ^(!CLOSE_DIR!^) !CLOSE_SAYS!.
 :all_done_said
 pause
 if defined PARTIAL exit /b 4
@@ -2729,19 +2765,28 @@ REM No key has two meanings there (#1002), in restore.sh's words.  ENTER
 REM looks again, for a newer disc put in; the same disc still in is said,
 REM and the question asked again.  O uses this disc, and its older
 REM backup: OLDER_<id> = its label, for the lines before the restore and
-REM in the closing banner (resume.cfg carries it on).  S: the copy in
-REM hand stays for those sets (KEPT_<id>, for the rest of the run).
+REM in the closing banner; :merge_set keeps it in the tools folder
+REM (<id>.older.txt), for the next set's run, a resumed one and a run
+REM again from the META disc, as restore.sh's .older-sets.  S: the copy
+REM in hand stays for those sets (KEPT_<id>, for the rest of the run),
+REM and the drives are looked at again (the disc may have come out).
 REM Q: OC_QUIT.  cmd cannot tell an empty answer from the end of its
-REM input, so the third empty answer in a row with no other disc uses
-REM this disc, as every empty answer did up to rc12, and says so: a run
-REM whose input has ended does not ask for ever.  Labels are not
-REM compared: they are numbered across all locations.
+REM input, so the third empty answer in a row with this disc still in
+REM uses it, as O does (OLDER_<id>), as every empty answer did up to
+REM rc12, and says so; with no data disc in, the fifth in a row goes on
+REM with the copy in hand, as the newest data disc question does: a run
+REM whose input has ended does not ask for ever (pre-tag review D2-1,
+REM D2-4).  Labels are not compared: they are numbered across all
+REM locations.
 set "OC_QUIT="
+if not defined NEWEST_ROOT goto :eof
 :older_again
 set "OC_ANY="
 set "OC_LIST="
 set "OC_FROM="
+set "OC_MIXED="
 set "OC_EMPTY=0"
+set "OC_NONE=0"
 set "OC_LABEL=!NEWEST_LABEL!"
 set "OC_ROOT=!NEWEST_ROOT!"
 for /f "delims=" %%T in ('dir /ad /b "!NEWEST_ROOT!metadata" 2^>nul ^<nul') do call :older_one "%%T"
@@ -2753,12 +2798,20 @@ echo  If you have a newer data disc, put it in now.
 echo  ENTER: I put in another disc: look again.
 echo  O then ENTER: I have no newer disc: restore the OLDER backup on this one.
 REM S keeps the copy in hand, which is not always the META disc's: the
-REM line says which, as the lines above it do.
+REM line says which, as the lines above it do (OC_USE); "the copies
+REM named above" when the sets' copies came from different places.
+if defined OC_MIXED goto :older_ask_mixed
 if defined OC_FROM goto :older_ask_from
+set "OC_USE=the copy from the META disc"
 echo  S then ENTER: use the copy from the META disc.  Q then ENTER: quit.
 goto :older_ask_answer
+:older_ask_mixed
+set "OC_USE=the copies named above"
+goto :older_ask_use
 :older_ask_from
-echo  S then ENTER: use the copy read from the disc labelled !OC_FROM!.
+set "OC_USE=the copy read from the disc labelled !OC_FROM!"
+:older_ask_use
+echo  S then ENTER: use !OC_USE!.
 echo  Q then ENTER: quit.
 :older_ask_answer
 set "OC_ANS="
@@ -2780,31 +2833,43 @@ echo.
 echo [lcsas-restore] newest data disc: !NEWEST_LABEL! in drive !NEWEST_ROOT:~0,2!
 goto :older_again
 :older_same
+set "OC_NONE=0"
 if defined OC_ANS goto :older_use
 set /a OC_EMPTY+=1
 if %OC_EMPTY% geq 3 goto :older_tired
 echo  No newer data disc found: this is still the disc labelled !OC_LABEL!.
 goto :older_ask
 :older_tired
-echo  No other disc after three tries, so this disc ^(!OC_LABEL!^) is used.
-goto :eof
+REM The disc is used, and so its older backup: as O (pre-tag review
+REM D1-4), so that the restore says so before it starts and at its end.
+echo  No other disc after three tries, so the OLDER backup on this disc
+echo  ^(!OC_LABEL!^) is used.
 :older_use
 for %%T in (%OC_LIST%) do set "OLDER_%%T=!OC_LABEL!"
 goto :eof
 :older_gone
-REM The disc was taken out and no data disc is in: asked again.  At the
-REM third empty answer in a row the copy in hand is used as it is, as
-REM before.
-set "NEWEST_ROOT=%OC_ROOT%"
+REM The disc was taken out and no data disc is in (:find_newest left
+REM NEWEST_ROOT empty): asked again.  An empty answer with no disc in
+REM counts on its own (OC_NONE): at the fifth in a row the restore goes
+REM on with the copy in hand, and says so (pre-tag review D2-4).
 if defined OC_ANS goto :older_gone_say
-set /a OC_EMPTY+=1
-if %OC_EMPTY% geq 3 goto :eof
+set "OC_EMPTY=0"
+set /a OC_NONE+=1
+if %OC_NONE% geq 5 goto :older_none
 :older_gone_say
 echo  No data disc is in a drive now.  Put a data disc in, then press ENTER.
 goto :older_ask
+:older_none
+echo  No data disc after five tries: the restore goes on with !OC_USE!,
+echo  and asks for the discs it needs.
+goto :eof
 :older_keep
 for %%T in (%OC_LIST%) do set "KEPT_%%T=1"
 echo  Using that copy: the restore asks for the discs it needs.
+REM The disc may have come out, or another be in, since the question
+REM was asked: what is merged next is what is in the drives now, as in
+REM restore.sh (pre-tag review D2-3).  Nothing, when no data disc is in.
+call :find_newest
 goto :eof
 :older_quit
 set "OC_QUIT=1"
@@ -2818,12 +2883,21 @@ set "OS_SRC=!NEWEST_ROOT!metadata\%~1"
 if not exist "!OS_SRC!\keys\" goto :eof
 if not exist "!OS_SRC!\snapshots\" goto :eof
 if "!KEPT_%~1!"=="1" goto :eof
-set "OS_WHERE=the copy from the META disc"
+REM OS_FROM: the label of the disc the copy in hand was read from
+REM (<id>.from.txt, written by :merge_set), or nothing: the META disc's
+REM (pre-tag review D2-8: one label for the whole tools folder named a
+REM set's copy by a disc that did not carry it).
+set "OS_FROM="
 set "OS_COPY=%DISC_ROOT_S%metadata\%~1"
 if not defined LCSAS_RELOCATED goto :older_copy_known
 set "OS_COPY=%TOOLS%\metadata\%~1"
-if defined MF_LABEL set "OS_WHERE=the copy read from the disc labelled !MF_LABEL!"
+set "RL_LABEL="
+if exist "%TOOLS%\metadata\%~1.from.txt" for /f "usebackq delims=" %%A in ("%TOOLS%\metadata\%~1.from.txt") do if not defined RL_LABEL set "RL_LABEL=%%A"
+call :label_ok
+set "OS_FROM=!RL_LABEL!"
 :older_copy_known
+set "OS_WHERE=the copy from the META disc"
+if defined OS_FROM set "OS_WHERE=the copy read from the disc labelled !OS_FROM!"
 if not exist "!OS_COPY!\snapshots\" goto :eof
 set "OS_N=0"
 set "OS_M=0"
@@ -2839,9 +2913,11 @@ set "OS_B=backups"
 if %OS_N% equ 1 set "OS_B=backup"
 if not defined OC_ANY echo.
 echo  This disc carries !OS_N! !OS_B! of '!OS_NAME!'; !OS_WHERE! knows !OS_M!.
+REM What S keeps, for its line (#1002): OC_FROM, the first set's copy;
+REM OC_MIXED when another set's came from elsewhere.
+if not defined OC_ANY set "OC_FROM=!OS_FROM!"
+if not "!OS_FROM!"=="!OC_FROM!" set "OC_MIXED=1"
 set "OC_ANY=1"
-REM What S keeps, for its line (#1002): the copy read from MF_LABEL.
-if defined LCSAS_RELOCATED if defined MF_LABEL set "OC_FROM=!MF_LABEL!"
 set "OC_LIST=!OC_LIST! %~1"
 goto :eof
 
@@ -2888,6 +2964,28 @@ for /f "tokens=1,* delims=:" %%A in ('findstr /c:"label" "%~1volume_info.json" 2
 )
 :read_label_ok
 call :label_ok
+goto :eof
+
+:older_from_files
+REM OLDER_LABEL = the label in <id>.older.txt beside REPO (a copy in the
+REM tools folder; a disc has no such file) when <id>.from.txt there, the
+REM disc that copy was read from, names the same disc.  Else nothing.
+set "OLDER_LABEL="
+set "OF_DIR="
+for %%I in ("!REPO!\..") do set "OF_DIR=%%~fI"
+if not defined OF_DIR goto :eof
+if not exist "%OF_DIR%\%SET_ID%.older.txt" goto :eof
+if not exist "%OF_DIR%\%SET_ID%.from.txt" goto :eof
+set "RL_LABEL="
+for /f "usebackq delims=" %%A in ("%OF_DIR%\%SET_ID%.from.txt") do if not defined RL_LABEL set "RL_LABEL=%%A"
+call :label_ok
+set "OF_FROM=!RL_LABEL!"
+set "RL_LABEL="
+for /f "usebackq delims=" %%A in ("%OF_DIR%\%SET_ID%.older.txt") do if not defined RL_LABEL set "RL_LABEL=%%A"
+call :label_ok
+if not defined RL_LABEL goto :eof
+if not "!RL_LABEL!"=="!OF_FROM!" goto :eof
+set "OLDER_LABEL=!RL_LABEL!"
 goto :eof
 
 :label_ok
@@ -2968,6 +3066,7 @@ if not defined MF_LABEL goto :merge_fresh
 if not defined LCSAS_RELOCATED goto :merge_fresh
 set "RL_LABEL=!MF_LABEL!"
 call :label_ok
+set "MF_LABEL=!RL_LABEL!"
 call :parse_label
 if not defined PL_YEAR goto :merge_fresh
 if %PL_YEAR% lss %NEWEST_Y% goto :merge_fresh
@@ -2978,6 +3077,10 @@ goto :eof
 :merge_fresh
 call :older_check
 if defined OC_QUIT goto :eof
+REM No data disc in after the question (pre-tag review D2-3, D2-4): the
+REM copy in hand, as it is.  "!NEWEST_ROOT!metadata" would then name a
+REM folder below the current one.
+if not defined NEWEST_ROOT goto :eof
 if not exist "!NEWEST_ROOT!metadata\" goto :eof
 if defined LCSAS_RELOCATED goto :merge_into
 REM Not relocated: TOOLS is TOOLS\in-place, this run's own.
@@ -2999,12 +3102,16 @@ if not exist "%TOOLS%\metadata\RETIRED_SETS.txt" if exist "!NEWEST_ROOT!metadata
     attrib -r "!TOOLS!\metadata\RETIRED_SETS.txt" >nul 2>nul <nul
 )
 if exist "%TOOLS%\metadata-new\" rmdir /s /q "%TOOLS%\metadata-new" 2>nul
+if not defined NEWEST_LABEL goto :eof
 (2>nul > "%TOOLS%\merged-from.txt" echo !NEWEST_LABEL!) 2>nul
 goto :eof
 :merge_cannot
 echo [lcsas-restore] cannot write to !TOOLS!, so the backup sets on the
 echo                 META disc are used as they are.
 set "METADATA_SET_HERE="
+REM The META disc's copy is restored, not the older disc's (pre-tag
+REM review D2-6).
+for %%T in (%OC_LIST%) do set "OLDER_%%T="
 goto :eof
 
 :merge_set
@@ -3034,13 +3141,23 @@ if exist "!MS_DST!\keys\" xcopy /e /i /q /y "!MS_DST!\keys" "!MS_NEW!\keys" >nul
 if exist "!MS_DST!\" move "!MS_DST!" "!MS_OLD!" >nul 2>nul
 if exist "!MS_DST!\" goto :merge_set_bad
 move "!MS_NEW!" "!MS_DST!" >nul 2>nul
-if exist "!MS_DST!\index\" goto :eof
+if exist "!MS_DST!\index\" goto :merge_set_done
 if exist "!MS_OLD!\" move "!MS_OLD!" "!MS_DST!" >nul 2>nul
 :merge_set_bad
 echo [lcsas-restore] could not read metadata\%~1 on that disc; using
 echo                 the copy from the META disc.
 set "OLDER_%~1="
 rmdir /s /q "!MS_NEW!" 2>nul
+goto :eof
+:merge_set_done
+REM Where this copy came from (<id>.from.txt: the older-disc question's
+REM lines name it), and, when the reader chose this disc's older backup
+REM with O, that label (<id>.older.txt).  The restore says OLDER only
+REM while the two agree: a newer disc read since replaces the first
+REM (pre-tag review D2-2, as restore.sh's .from and .older-sets).
+(2>nul > "%TOOLS%\metadata\%~1.from.txt" echo !NEWEST_LABEL!) 2>nul
+if not defined OLDER_%~1 goto :eof
+(2>nul > "%TOOLS%\metadata\%~1.older.txt" echo !OLDER_%~1!) 2>nul
 goto :eof
 
 :copy_one
