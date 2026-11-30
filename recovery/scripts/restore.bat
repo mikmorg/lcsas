@@ -2978,8 +2978,12 @@ REM tools folder; a disc has no such file) when <id>.from.txt there, the
 REM disc that copy was read from, names the same disc.  Else nothing.
 set "OLDER_LABEL="
 set "OF_DIR="
-for %%I in ("!REPO!\..") do set "OF_DIR=%%~fI"
+REM The folder REPO is in, as %%~dp gives it (with a trailing "\").
+REM REPO is read with %%, as the other FOR sets here are: with !!, the
+REM set came out as the current folder under wine (pre-tag D2-2).
+for %%I in ("%REPO%") do set "OF_DIR=%%~dpI"
 if not defined OF_DIR goto :eof
+if "!OF_DIR:~-1!"=="\" set "OF_DIR=!OF_DIR:~0,-1!"
 if not exist "%OF_DIR%\%SET_ID%.older.txt" goto :eof
 if not exist "%OF_DIR%\%SET_ID%.from.txt" goto :eof
 set "RL_LABEL="
