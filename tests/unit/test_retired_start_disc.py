@@ -213,8 +213,8 @@ def test_a_location_with_no_disc_of_the_set_names_the_others(
         'the "newest data disc".')
     assert rs.sentence(card=True) == (
         f"alpha: retired after {date}.  Its backups are on the discs up to "
-        f"{L1} at Home_Shelf and Offsite_A.  There is no disc of it at "
-        'Offsite_B.  To restore it, use that disc as the "newest data disc".')
+        f"{L1} at Home_Shelf and Offsite_A.  To restore it, use that disc as "
+        'the "newest data disc".  There is no disc of it at Offsite_B.')
 
 
 def test_card_clause_in_the_several_discs_sentence(
@@ -229,8 +229,9 @@ def test_card_clause_in_the_several_discs_sentence(
         f"discs up to {L2} at Offsite_A, and up to {L1} at Home_Shelf.  To "
         "restore it, use the highest-numbered of those discs that you have "
         'as the "newest data disc".')
-    assert ("Home_Shelf.  There is no disc of it at Offsite_B.  To restore "
-            "it,") in rs.sentence(card=True)
+    # Last, so that "those discs" and "that disc" follow the discs meant.
+    assert rs.sentence(card=True).endswith(
+        'as the "newest data disc".  There is no disc of it at Offsite_B.')
 
 
 def test_no_absent_location_card_is_the_same_text(

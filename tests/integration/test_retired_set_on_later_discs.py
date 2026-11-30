@@ -288,7 +288,8 @@ def test_stage_for_a_new_location_leaves_the_retired_set_out(
     out = tmp_path / "estate.txt"
     assert inst.lcsas("estate", "card", "--output", str(out)) == 0
     card = _flat(out.read_text())
-    assert f"{at} There is no disc of it at Offsite_B." in card, card
+    assert (f'{at} To restore it, use that disc as the "newest data disc". '
+            "There is no disc of it at Offsite_B.") in card, card
     caplog.clear()
     with caplog.at_level(logging.INFO):
         assert inst.lcsas("location", "list") == 0
