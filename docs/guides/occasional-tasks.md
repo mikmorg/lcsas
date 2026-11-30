@@ -156,8 +156,10 @@ lcsas restore plan latest --repo family
 ```
 
 Then restore it into an empty folder. The command names each disc it needs
-and asks where it is mounted: put the disc in and type its path, such as
-`/media/$USER/ARCHIVE_BD25_2026_0001`.
+and asks where it is mounted: put the disc in and type its path, with your
+own user name in place of `$USER`, such as
+`/media/ann/ARCHIVE_BD25_2026_0001`. The prompt takes the path as typed:
+it does not expand `$USER` or `~`.
 
 ```bash
 lcsas restore exec latest ~/lcsas/restore-test --repo family --password-file ~/lcsas/passwords/family.txt
@@ -381,6 +383,20 @@ When the disc was the last one of its volume, `lcsas status` shows the
 volume as `LOST`. Any pack that no other volume holds is then burned again
 from the mirror by the next plain `lcsas stage`.
 
+If that volume also holds packs of a [retired
+repository](#retire-a-repository), a plain `lcsas stage` stops instead,
+with `Unexpected error: repo 'photos': no password_file configured`, and
+stages nothing, the other repositories' new backups included. This is an
+open issue (#1020). Until it is fixed:
+
+- Stage the other repositories by name, for example
+  `lcsas stage --repo family`. That works.
+- If the retired repository's mirror is still there, undo the retirement
+  as described under [Retire a repository](#retire-a-repository), run the
+  plain `lcsas stage` and burn for every location, then retire it again.
+- If its mirror is gone, its packs on the lost volume cannot be burned
+  again. Its other discs are still the ones to restore it from.
+
 After any read error, read the other discs of that age back soon: discs
 from one box of blanks can fail together.
 
@@ -462,7 +478,10 @@ disc and the old password.
    wait until a backup has added something; until then the old cards are
    the only ones that open any disc. `lcsas stage` may say that the
    password changed and that cards written before today name the old one:
-   that is expected, and step 5 has made the new cards.
+   that is expected, and step 5 has made the new cards. `lcsas status`
+   shows a warning that the password changed, and asks for a new password
+   card, until a `lcsas stage` has staged a volume after the change. Once
+   step 5 is done, the card it asks for is already made.
 
    Then put that newest disc in the drive, mount it at a fixed place, and
    restore from it with the new password file:
@@ -516,8 +535,9 @@ lcsas repo retire photos
 lcsas repo list
 ```
 
-The first command prints which disc an heir must start from to restore the
-retired repository. `repo list` shows it as `retired`.
+The first command prints the disc an heir starts from to restore the
+retired repository; when the locations hold different discs of it, it
+names one for each location. `repo list` shows it as `retired`.
 
 Then open `~/.config/lcsas/lcsas.toml` in an editor and delete the
 `[repos.photos]` table: its heading and the lines under it. Check, and
@@ -538,28 +558,48 @@ rm -rf ~/lcsas/mirror/photos
 Keep `~/lcsas/passwords/photos.txt` and the retired repository's password
 card or share cards: restoring it from its discs needs the password.
 
-`lcsas repo activate photos` undoes a retirement.
+To undo a retirement, the mirror must still exist. Put the
+`[repos.photos]` table back in `~/.config/lcsas/lcsas.toml`, then run:
+
+```bash
+lcsas repo activate photos
+lcsas config check
+lcsas estate card --output ~/lcsas/cards/estate-card.txt
+```
+
+Print the new estate card for every location. `lcsas repo activate photos`
+alone is not enough: without the table, `lcsas repo list` shows the
+repository as `active`, but `lcsas scan` and `lcsas stage` leave it out and
+say nothing about it, so its new backups never reach a disc. That is an
+open issue (#1020).
 
 ## The master catalog is lost
 
-The master catalog is the file `~/lcsas/catalog.db`. If it is gone or
-damaged, any LCSAS command says that there is no catalog.
+The master catalog is the file `~/lcsas/catalog.db`. If it is gone, any
+LCSAS command says `No catalog at ~/lcsas/catalog.db`. If it is damaged,
+any LCSAS command says that the catalog is damaged or is not a catalog.
 
 **Do not run `lcsas init`.** That makes an empty catalog; the archive would
 then get new repository IDs and burn everything again beside the discs you
 have. Rebuild the catalog from the discs instead: every data disc carries a
 copy of the catalog as it was when that disc was made.
 
-1. Put the data disc with the highest number in the drive and rebuild:
+1. If a file is still at `~/lcsas/catalog.db` (a damaged catalog, or an
+   empty one made by a mistaken `lcsas init`), rename it first and keep it:
+
+   ```bash
+   mv ~/lcsas/catalog.db ~/lcsas/catalog.db.old
+   ```
+
+   Then put the data disc with the highest number in the drive and rebuild:
 
    ```bash
    lcsas catalog rebuild /media/$USER/ARCHIVE_BD25_2026_0005 --output ~/lcsas/catalog.db
    ```
 
-   It prints what it found, and then what it could not know. If a catalog
-   made by a mistaken `lcsas init` is at that path, move it away first.
-   More than one disc may be named in one command; the newest disc is the
-   one that matters.
+   It prints what it found, and then what it could not know. More than one
+   disc may be named in one command; the newest disc is the one that
+   matters.
 
 2. Record the discs of the newest burn session. The copy on a disc was made
    just before that disc was burned, so it does not know where the discs

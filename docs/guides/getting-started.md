@@ -260,8 +260,9 @@ there.
 lcsas init
 ```
 
-It says that it registered the location `Home_Shelf` (the `location` of the
-config) and where it made the master catalog.
+It first says that it creates an empty catalog, which is right for a new
+archive. Then it says that it registered the location `Home_Shelf` (the
+`location` of the config) and where it made the master catalog.
 
 Run `lcsas init` once, for a new archive. Never run it again to "repair" an
 archive that already has discs: it makes an empty catalog. If the master

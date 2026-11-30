@@ -259,8 +259,10 @@ the config at that default path no command needs `--config`; a config
 kept somewhere else is named with `export LCSAS_CONFIG=PATH`. The catalog is
 `--catalog`, else the config's `[paths] catalog`; there is no
 current-folder default, and only `lcsas init` creates a catalog (any
-other command at a path with none says `No catalog at X` and names
-`lcsas init`).
+other command at a path with none says `No catalog at X`, and says to run
+`lcsas init` only for a new archive and `lcsas catalog rebuild` for one
+that already has discs; see [The master catalog is
+lost](docs/guides/occasional-tasks.md#the-master-catalog-is-lost)).
 
 ### 5. Check the Config and Create the Master Catalog
 
@@ -507,17 +509,14 @@ If your home shelf discs are lost or damaged, the offsite discs work identically
 
 ```bash
 # Check the damaged home disc
-lcsas --config /etc/lcsas/config.toml \
-  verify ARCHIVE_MD100_2026_0001 --disc --location Home_Shelf
+lcsas verify ARCHIVE_MD100_2026_0001 --disc --location Home_Shelf
 # → If verification fails, a VERIFY_FAIL event is recorded in the
 #   volume's audit trail. Taking the disc out of service is a
 #   separate, explicit step:
-lcsas --config /etc/lcsas/config.toml \
-  copy deprecate ARCHIVE_MD100_2026_0001 Home_Shelf
+lcsas copy deprecate ARCHIVE_MD100_2026_0001 Home_Shelf
 
 # Re-plan — LCSAS routes to surviving offsite discs
-lcsas --config /etc/lcsas/config.toml \
-  restore plan abc123def456 --repo family
+lcsas restore plan abc123def456 --repo family
 # Pick list now points to offsite discs instead
 ```
 
