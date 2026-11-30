@@ -2867,10 +2867,16 @@ goto :eof
 for %%T in (%OC_LIST%) do set "KEPT_%%T=1"
 echo  Using that copy: the restore asks for the discs it needs.
 REM The disc may have come out, or another be in, since the question
-REM was asked: what is merged next is what is in the drives now, as in
-REM restore.sh (pre-tag review D2-3).  Nothing, when no data disc is in.
+REM was asked (pre-tag review D2-3): the drives are read again.  No data
+REM disc in: nothing is merged.  Another disc: it is looked at as a disc
+REM put in at ENTER is, so its other sets get the same check (the sets
+REM kept here are not asked about again).
 call :find_newest
-goto :eof
+if not defined NEWEST_ROOT goto :eof
+if "!NEWEST_LABEL!"=="!OC_LABEL!" goto :eof
+echo.
+echo [lcsas-restore] newest data disc: !NEWEST_LABEL! in drive !NEWEST_ROOT:~0,2!
+goto :older_again
 :older_quit
 set "OC_QUIT=1"
 goto :eof

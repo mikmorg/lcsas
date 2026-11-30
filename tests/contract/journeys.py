@@ -1834,9 +1834,9 @@ JOURNEYS: tuple[Journey, ...] = (
                       asked=("newest data disc", *("fewer backups",) * 6)),
         differs={"bat": Differs(
             because=("empty at the older disc",),
-            exit=ScriptExit.OK,
+            exit=ScriptExit.WRONG_PASSWORD,
             asked=("newest data disc", *("fewer backups",) * 5, "folder", "password"),
-            typed=(Insert("oldest"), *(Insert("none"),) * 5, Password(DOC)),
+            typed=(Insert("oldest"), *(Insert("none"),) * 5, "q"),
             says=(r"No data disc after five tries: the restore goes on with the "
                   r"copy from the META disc,\s+and asks for the discs it needs\.",))},
     ),

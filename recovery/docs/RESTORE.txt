@@ -732,8 +732,8 @@ Type the words of exactly K different cards, one card per line; the
 words show as you type, and a word may be cut to its first 4 letters.
 The numbers a card prints beside its words may be typed or left out.
 Each card is checked on its own as you type it: a mistyped word is
-named ("the card you just typed: word 5 ..."), and that card is asked
-for again.  A card typed twice is named (in full or in 4-letter
+named ("share 1 (the card you just typed): word 5 ..."), and that
+card is asked for again.  A card typed twice is named (in full or in 4-letter
 words, it is the same card).  Every card of one split begins with the
 same two words, so a card of another split is named as you type it
 ("This card is not from the same split as the first card you

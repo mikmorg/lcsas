@@ -1944,3 +1944,21 @@ def test_the_stop_text_names_what_the_resume_script_asks_for(tmp_path: Path) -> 
     assert res.returncode == 65, res.stderr
     assert (f"    sh {tools}/resume.sh\n"
             "It asks for the share cards again.") in res.stderr, res.stderr[-800:]
+
+
+def test_the_stop_text_of_a_split_set_with_no_combiner_says_password(
+        tmp_path: Path) -> None:
+    """Pre-tag review D3-3: a split set where no share combiner runs asks
+    for the password (ask_typed), and the stop text says so, whatever
+    resume.sh recorded."""
+    _cards, split_id = _shares(GOOD_PW.encode(), 2, 3)
+    recovery = _split_sets(tmp_path, split_id, keyshare=False)
+    tools = tmp_path / "tools"
+    res = _run(recovery, tmp_path / "out",
+               _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_BACKUP_SET=PHOTOS_ID),
+               stdin="q\n")
+    assert res.returncode == 77, res.stderr
+    assert "combiner (lcsas-shares) is missing here" in res.stderr
+    assert "# asks: share cards" in (tools / "resume.sh").read_text()
+    assert (f"    sh {tools}/resume.sh\n"
+            "It asks for the password again.") in res.stderr, res.stderr[-800:]

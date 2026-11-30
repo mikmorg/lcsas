@@ -1350,8 +1350,17 @@ def test_restore_bat_s_after_the_disc_came_out_reads_the_drives_again():
     "older disc at the question, taken out and put back, then S"."""
     content = RESTORE_BAT.read_text()
     code = _code(content)
-    keep = _label_body(content, ":older_keep")
-    assert keep[-2:] == ["call :find_newest", "goto :eof"], keep
+    i = code.index(":older_keep")
+    keep = code[i:code.index(":older_quit")]
+    assert keep[3:] == [
+        "call :find_newest",
+        "if not defined NEWEST_ROOT goto :eof",
+        'if "!NEWEST_LABEL!"=="!OC_LABEL!" goto :eof',
+        "echo.",
+        "echo [lcsas-restore] newest data disc: !NEWEST_LABEL! in drive !NEWEST_ROOT:~0,2!",
+        "goto :older_again"], keep
+    # Another disc is checked again; the sets kept are not asked about.
+    assert 'if "!KEPT_%~1!"=="1" goto :eof' in _label_body(content, ":older_one")
     gone = "\n".join(code[code.index(":older_gone"):code.index(":older_keep")])
     assert 'set "NEWEST_ROOT=%OC_ROOT%"' not in gone
     i = code.index(":merge_fresh")
