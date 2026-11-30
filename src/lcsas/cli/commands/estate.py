@@ -81,7 +81,7 @@ def cmd_estate_card(args: argparse.Namespace) -> int:
             # config's K/N.
             # #959: each retired backup set and the disc it starts from.
             from lcsas.db.repos import retired_backup_sets
-            retired = tuple(rs.sentence()
+            retired = tuple(rs.sentence(card=True)
                             for rs in retired_backup_sets(conn))
             from lcsas.db.key_escrow import recorded_splits_by_name
             recorded = recorded_splits_by_name(conn, {

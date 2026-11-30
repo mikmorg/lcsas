@@ -247,8 +247,52 @@ def cmd_repo_retire(args: argparse.Namespace) -> int:
                     if rs.name == repo_name:
                         logger.info("Later discs and the estate card say: %s",
                                     rs.sentence())
+                        _warn_retired_lacking(conn, rs.repo_id, repo_name)
             _warn_if_still_in_config(args, repo_name)
     return rc
+
+
+def _warn_retired_lacking(conn: Any, repo_id: str, name: str) -> None:
+    """#1020: a stage never burns a retired repository again, so say
+    which of its packs a location lacks, or no disc holds, while its
+    mirror can still burn them."""
+    from lcsas.db.queries import (
+        DURABLE_VOLUME_STATUSES,
+        get_packs_missing_at_location,
+    )
+    from lcsas.db.repos import locations_keeping_discs
+
+    durable = ", ".join(f"'{s}'" for s in DURABLE_VOLUME_STATUSES)
+    lacking = [(loc, k) for loc in locations_keeping_discs(conn)
+               if (k := sum(1 for p in get_packs_missing_at_location(conn, loc)
+                            if p.repo_id == repo_id))]
+    unburned = int(conn.execute(
+        f"""SELECT COUNT(*) FROM packs p
+           WHERE p.repo_id = ? AND p.is_pruned = 0
+             AND NOT EXISTS (
+                 SELECT 1 FROM volume_packs vp
+                 JOIN volumes v ON v.volume_id = vp.volume_id
+                 WHERE vp.pack_id = p.pack_id AND v.status IN ({durable}))""",
+        (repo_id,),
+    ).fetchone()[0])
+    if not lacking and not unburned:
+        return
+    what = " and ".join(f"{loc} lacks {k}" for loc, k in lacking)
+    if what:
+        what += " of its pack(s)"
+        if unburned:
+            what += f"; {unburned} are on no disc"
+    else:
+        what = f"{unburned} of its pack(s) are on no disc"
+    stages = [f"'lcsas stage --for-location {loc}'" for loc, _k in lacking]
+    if unburned:
+        stages.append("'lcsas stage'")
+    logger.warning(
+        "Before you delete its mirror: %s. A stage never burns a retired "
+        "repository again, so burn them now: run 'lcsas repo activate %s', "
+        "then %s, burn, then 'lcsas repo retire %s' again.",
+        what, name, " and ".join(stages), name,
+    )
 
 
 def cmd_repo_activate(args: argparse.Namespace) -> int:

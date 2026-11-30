@@ -234,6 +234,16 @@ each disc is, and the one highest-numbered disc is named.
 `metadata/RETIRED_SETS.txt` keeps one label, the highest-numbered: the
 restore scripts read that field and print #959's one-disc sentence.
 
+**A stage never burns a retired repository again (#1020).** Plain
+`stage`, `--for-location`, `--collection` and `--dry-run` all leave its
+packs out and say where its discs are; `--repo <retired>` is refused, and
+so are its packs on no disc in service while its mirror still exists.
+When a location keeps discs but none of the set, the one-disc sentence
+names the locations that do ("up to LCSAS_BD25_2026_0010 at Home_Shelf"),
+and the estate card alone adds "There is no disc of it at Offsite_B."
+To give that location a disc of it, `repo activate` it, stage, burn, and
+retire it again.
+
 **Also remove its `[repos.<name>]` block from the config.** Retirement is
 a *catalog* fact, but mirror-existence validation is a *config* one:
 `validate_config` (`src/lcsas/config/settings.py`) treats a missing

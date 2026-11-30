@@ -112,3 +112,44 @@ def mirror_paths(
         if path is not None:
             paths[repo.repo_id] = path
     return paths
+
+
+def retired_mirror(config: LCSASConfig | None, repo: Repository) -> Path | None:
+    """A retired repository's mirror while it can still be read (#1020):
+    :func:`mirror_path` (the catalog's path when its table is gone), when
+    it has a ``data/`` folder; else None."""
+    try:
+        path = mirror_path(config, repo)
+    except ConfigError:
+        path = Path(repo.mirror_path) if repo.mirror_path else None
+    if path is None:
+        return None
+    try:
+        return path if (path / "data").is_dir() else None
+    except OSError:
+        return None
+
+
+def retired_mirror_line(
+    config: LCSASConfig | None, repo: Repository, *,
+    where: str = "a location", again: str = "run 'lcsas stage' and burn it",
+) -> str:
+    """What the owner can still do for retired *repo* (#1020): while its
+    mirror is there, give *where* a disc of it the one way there is (it
+    is active again for one stage); once it is gone, nothing."""
+    path = retired_mirror(config, repo)
+    if path is None:
+        return "Its mirror is gone, so no new disc of it can be made."
+    return (f"Its mirror is still at {path}. To give {where} a disc of it, "
+            f"{retired_table_step(config, repo)}, run 'lcsas repo activate "
+            f"{repo.name}', {again}, then run 'lcsas repo retire "
+            f"{repo.name}' and remove the table.")
+
+
+def retired_table_step(config: LCSASConfig | None, repo: Repository) -> str:
+    """"put back its [repos.X] table (with its password_file)", or "keep"
+    when the config still has it."""
+    kept = (config is not None
+            and config_for_repo(config, repo.name, repo.mirror_path) is not None)
+    return (f"{'keep' if kept else 'put back'} its [repos.{repo.name}] table "
+            "(with its password_file)")

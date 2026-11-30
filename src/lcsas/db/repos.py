@@ -352,7 +352,8 @@ class RetiredSet:
 
     def __init__(self, name: str, last_label: str | None,
                  last_date: str | None, repo_id: str = "",
-                 starts: Sequence[tuple[str, Sequence[str]]] = ()) -> None:
+                 starts: Sequence[tuple[str, Sequence[str]]] = (),
+                 absent: Sequence[str] = ()) -> None:
         self.name = name
         #: Its id: the folder name of its metadata on its discs (#992).
         self.repo_id = repo_id
@@ -366,28 +367,51 @@ class RetiredSet:
         #: newest disc of the set it is.  Empty: one disc for all.
         self.starts: tuple[tuple[str, tuple[str, ...]], ...] = tuple(
             (label, tuple(locs)) for label, locs in starts)
+        #: #1020: the locations that keep discs but none of this set
+        #: (empty when *starts* is).  A stage never burns a retired set
+        #: again, so a location added after the retirement has none.
+        self.absent: tuple[str, ...] = tuple(absent)
 
-    def sentence(self) -> str:
+    def where(self) -> str:
+        """Where its discs are, for owner messages (#1020): "up to X at A
+        and B", several joined as in :meth:`sentence`; "up to X" when the
+        catalog cannot say where every disc of it is."""
+        if not self.starts:
+            return f"up to {self.last_label}"
+        parts = [f"up to {label} at {_and_list(locs)}"
+                 for label, locs in self.starts]
+        if len(parts) == 1:
+            return parts[0]
+        return ", ".join(parts[:-1]) + ", and " + parts[-1]
+
+    def sentence(self, card: bool = False) -> str:
         """The one sentence the discs, the estate card and `repo retire`
         print.  The catalog records no retirement date, so the date is
         that of the set's last disc, and the sentence says "after".
 
         #1018: an heir starts from the newest disc of the set that THEY
         hold, so when the locations hold different ones the sentence
-        names each location's own."""
+        names each location's own.
+
+        #1020: when some location holds no disc of it, the one-disc
+        sentence names the locations that do; the estate card (*card*,
+        reprinted by the owner) also names those that do not.  A disc
+        never says so: a later disc of the set may reach them."""
         if self.last_label is None:
             return (f"{self.name}: retired.  None of its backups is on a "
                     "disc.")
+        missing = ""
+        if card and self.absent:
+            missing = f"  There is no disc of it at {_and_list(self.absent)}."
         if len(self.starts) > 1:
-            parts = [f"up to {label} at {_and_list(locs)}"
-                     for label, locs in self.starts]
-            where = (", ".join(parts[:-1]) + ", and " + parts[-1])
             return (f"{self.name}: retired after {self.last_date}.  Its "
-                    f"backups are on the discs {where}.  To restore it, use "
-                    "the highest-numbered of those discs that you have as "
-                    'the "newest data disc".')
+                    f"backups are on the discs {self.where()}.{missing}  To "
+                    "restore it, use the highest-numbered of those discs "
+                    'that you have as the "newest data disc".')
+        where = (self.where() if self.absent
+                 else f"up to {self.last_label}")
         return (f"{self.name}: retired after {self.last_date}.  Its backups "
-                f"are on the discs up to {self.last_label}.  To restore it, "
+                f"are on the discs {where}.{missing}  To restore it, "
                 'use that disc as the "newest data disc".')
 
 
@@ -456,7 +480,27 @@ def _start_discs(
                  for label in sorted(by_label, key=rank, reverse=True))
 
 
-def retired_backup_sets(conn: sqlite3.Connection) -> list[RetiredSet]:
+def locations_keeping_discs(conn: sqlite3.Connection) -> tuple[str, ...]:
+    """The locations that keep an ACTIVE disc of a durable volume, sorted
+    (#1020).  A location registered with nothing burned there is not
+    one: heir text never names a location that holds no disc at all."""
+    from lcsas.db.queries import DURABLE_VOLUME_STATUSES
+
+    durable = ", ".join(f"'{s}'" for s in DURABLE_VOLUME_STATUSES)
+    try:
+        rows = conn.execute(
+            f"""SELECT DISTINCT vc.location FROM volume_copies vc
+               JOIN volumes v ON v.volume_id = vc.volume_id
+               WHERE vc.status = 'ACTIVE' AND v.status IN ({durable})"""
+        ).fetchall()
+    except sqlite3.Error:
+        return ()
+    return tuple(sorted(str(r[0]) for r in rows))
+
+
+def retired_backup_sets(
+    conn: sqlite3.Connection, also_locations: Sequence[str] = (),
+) -> list[RetiredSet]:
     """Each retired repository, by name, with its last burned disc (#959).
 
     "Burned" is a volume that has left STAGING/BURNING and was not
@@ -465,9 +509,14 @@ def retired_backup_sets(conn: sqlite3.Connection) -> list[RetiredSet]:
     catalog records where each disc of it is, the last one is the
     highest-numbered disc still kept at a location, and when the
     locations hold different newest discs of it, each location's too.
+
+    #1020: ``absent`` is the locations that keep discs
+    (:func:`locations_keeping_discs`, plus *also_locations*: the
+    location of a volume being staged) but none of the set.
     """
     from lcsas.db.label_mark import label_seq
 
+    keeping = sorted(set(locations_keeping_discs(conn)) | set(also_locations))
     out: list[RetiredSet] = []
     for repo in sorted(list_repos(conn), key=lambda r: r.name):
         if repo.status != REPO_STATUS_RETIRED:
@@ -490,6 +539,8 @@ def retired_backup_sets(conn: sqlite3.Connection) -> list[RetiredSet]:
             # #1018: the highest-numbered disc still kept somewhere, not
             # one no location holds any more (lost, destroyed).
             label = starts[0][0]
+        held = {loc for _label, locs in starts for loc in locs}
+        absent = [loc for loc in keeping if loc not in held] if starts else []
         out.append(RetiredSet(repo.name, label, dates[label][:10],
-                              repo.repo_id, starts=starts))
+                              repo.repo_id, starts=starts, absent=absent))
     return out
