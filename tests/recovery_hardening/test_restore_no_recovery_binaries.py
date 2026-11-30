@@ -95,7 +95,7 @@ def test_all_tiers_missing_exits_with_documented_code(tmp_path: Path) -> None:
         f"{res.returncode}\nstdout:{res.stdout}\nstderr:{res.stderr}"
     )
     # Headline message verbatim per issue #225.
-    assert "meta disc lacks all recovery binaries" in res.stderr, (
+    assert "META disc lacks all recovery binaries" in res.stderr, (
         f"missing headline message in stderr:\n{res.stderr}"
     )
     # Tier-by-tier diagnostic.
@@ -184,6 +184,6 @@ def test_guard_does_not_fire_when_tier3_is_available(tmp_path: Path) -> None:
     assert "TIER3_RAN" in res.stdout, (
         f"tier 3 should have run; stdout:\n{res.stdout}"
     )
-    assert "meta disc lacks all recovery binaries" not in res.stderr, (
+    assert "META disc lacks all recovery binaries" not in res.stderr, (
         f"guard fired spuriously:\n{res.stderr}"
     )

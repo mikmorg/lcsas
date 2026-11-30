@@ -196,7 +196,9 @@ def test_format_txt_lists_the_share_combiner_files() -> None:
 def test_meta_start_here_ends_with_the_closing_line(tmp_path: Path) -> None:
     text = _meta_pages(tmp_path, _prod_config(tmp_path))["START_HERE.txt"]
     asks = _flat(_section(text, "WHAT THE RESTORE WILL ASK YOU"))
-    assert f'"{_flat(FINISHED)}"' in asks, asks
+    # rc13 final review: the words both scripts print (restore.bat run
+    # from the disc itself ends its line otherwise).
+    assert '"The restore is finished."' in asks, asks
     assert "Whether to restore another backup set" in asks
     # The older-disc question, by its section, not by its prompt.
     assert "A WRONG OR MIXED-UP DISC" in asks
@@ -210,9 +212,9 @@ def test_the_closing_line_is_what_both_scripts_print() -> None:
 
 def test_restore_instructions_end_with_the_closing_line(tmp_path: Path) -> None:
     text = _data_pages(tmp_path, _prod_config(tmp_path))["RESTORE_INSTRUCTIONS.txt"]
-    meta = _flat(text[text.index("HOW TO RESTORE (with the meta disc)"):
+    meta = _flat(text[text.index("HOW TO RESTORE (with the META disc)"):
                       text.index("HOW TO RESTORE (pure Python")])
-    assert f'It is done when it says "{_flat(FINISHED)}"' in meta
+    assert 'It is done when it says "The restore is finished."' in meta
     assert "[lcsas-restore] restore complete" not in meta
     assert "A WRONG OR MIXED-UP DISC" in meta
 

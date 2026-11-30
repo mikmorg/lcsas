@@ -14,7 +14,7 @@ QUICK START
   # Run tests:
   make test
 
-  # Restore from a meta disc:
+  # Restore from a META disc:
   sh scripts/restore.sh --restore-folder /path/to/folder /path/to/recovery
 
 DOCUMENTATION
@@ -40,7 +40,7 @@ SOURCE LAYOUT
     main                                    -- CLI
 
   scripts/             POSIX-sh drivers: restore.sh (the one restore
-                       driver; a meta disc copies it to its root),
+                       driver; a META disc copies it to its root),
                        restore_auto.sh (automation only), restore.bat
   tests/               FIPS/RFC test vectors
   docs/                plain-text documentation

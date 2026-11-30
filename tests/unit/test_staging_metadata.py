@@ -203,8 +203,8 @@ def test_restore_instructions_follow_the_rc6_journey(tmp_path: Path) -> None:
     assert "RESTORE COMPLETE" not in text
     # #1010 pre-tag: the scripts' closing line, which every tier
     # reaches ("[lcsas-restore] restore complete" is tier 1's alone).
-    assert ('"The restore is finished.  You may take the disc out of the '
-            'drive."') in text
+    # (rc13 final review: its first words, which both scripts print.)
+    assert '"The restore is finished."' in text
     assert "NEWEST data disc" in text
     assert "share cards" in text
     assert "~/lcsas-tools/resume.sh" in text

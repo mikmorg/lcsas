@@ -27,7 +27,7 @@ QUICK START (90 SECONDS)
 ────────────────────────────────────────────────────────────────────
 
   1. Plug in your USB Blu-ray reader.
-  2. Insert the meta disc (labelled "LCSAS_META").  If you have
+  2. Insert the META disc (labelled "LCSAS_META").  If you have
      several, use the newest; if that fails, use the one burned
      closest in date to your data discs.
   3. Open File Explorer.  The disc should appear under "This PC" as
@@ -39,7 +39,7 @@ QUICK START (90 SECONDS)
      RESTORE" below).  It first copies its programs to this
      computer (see "THE COPY ON THIS COMPUTER" below).  Then it
      asks, one question at a time:
-        - for your newest data disc: take the meta disc out, put
+        - for your newest data disc: take the META disc out, put
           that disc in, and press Enter (see "THE NEWEST DATA DISC
           FIRST" below).  If that disc may be an older one, it says
           so and asks what to do (see the same section).
@@ -56,13 +56,15 @@ QUICK START (90 SECONDS)
      backup of ..., the newest on these discs."), and at the end it
      says "The backup of ... is restored.".  When the script says
      "Restore complete", the files are in the folder you chose.  If the archive has more than one
-     backup set, it then asks whether to restore another one.  Its
-     last lines are "The restore is finished.  You may take the disc
-     out of the drive." and what became of the tools folder.
+     backup set, it then asks whether to restore another one.  It
+     is done when it says "The restore is finished."  The rest of
+     that line says when the disc can come out (run from the disc
+     itself: once this window has closed), and the next line what
+     became of the tools folder.
 
 If you have multiple discs, the script will tell you when to swap.
 If you stop, or the window closes, you can carry on later without
-the meta disc: see "STOPPING AND CARRYING ON" below.
+the META disc: see "STOPPING AND CARRYING ON" below.
 
 WHY 1709?
 
@@ -104,13 +106,13 @@ THE COPY ON THIS COMPUTER (the tools folder)
 ────────────────────────────────────────────────────────────────────
 
 You do NOT need two Blu-ray drives.  Before the first question,
-restore.bat copies what this computer needs from the meta disc into
+restore.bat copies what this computer needs from the META disc into
 a folder on this computer, the tools folder:
 
      %LOCALAPPDATA%\lcsas-tools
      (usually C:\Users\<you>\AppData\Local\lcsas-tools)
 
-and runs that copy.  From then on nothing on the meta disc is in
+and runs that copy.  From then on nothing on the META disc is in
 use, so it can come out of the drive.  The copy is small, a few MB:
 the three restore programs for Windows (lcsas-restore.exe,
 lcsas-shares.exe, lcsas-ecc.exe), this guide, and the index of
@@ -126,9 +128,9 @@ as it copies it:
 
 The tools folder stays until the restore has finished, and is then
 deleted.  If a tools folder from an earlier run is there and was
-copied from this same meta disc, the script uses it as it is
+copied from this same META disc, the script uses it as it is
 ("using the recovery files already copied to ...").  One copied
-from another meta disc, or by another version, is replaced.  To
+from another META disc, or by another version, is replaced.  To
 put the tools folder somewhere else, set LCSAS_TOOLS_DIR to an
 empty or new folder before you start (see ENV_VARS.txt).  Because
 the script deletes the tools folder at the end, it will not use a
@@ -139,10 +141,10 @@ E:\: it stops with an error before it changes anything there.
 THE NEWEST DATA DISC FIRST
 ────────────────────────────────────────────────────────────────────
 
-The meta disc knows your backups only as they were when it was
+The META disc knows your backups only as they were when it was
 burned.  Every data disc knows them as they were when that disc was
 burned, so the newest data disc knows the latest backup, and any
-backup set added after the meta disc was made.  When no data disc
+backup set added after the META disc was made.  When no data disc
 is in a drive yet, the script asks for that disc first:
 
      Take the META disc out and put in your NEWEST data disc: the one
@@ -153,12 +155,12 @@ is in a drive yet, the script asks for that disc first:
      Press ENTER when it is in; S then ENTER to skip (use the copies
      on the META disc); Q then ENTER to quit.
 
-Take the meta disc out (nothing on it is in use any more), put in
+Take the META disc out (nothing on it is in use any more), put in
 the data disc whose label has the latest year and then the highest
 number, wait until File Explorer shows it, and only then press
 Enter: a drive can take half a minute to read a disc.  Each Enter
 with no data disc in counts as a try, and after five tries the
-script goes on with the copies on the meta disc, just as S does
+script goes on with the copies on the META disc, just as S does
 (see below).  The script prints the label it read from the disc,
 for example:
 
@@ -174,8 +176,8 @@ The script then uses that disc's list of backups and its catalog,
 which says which disc holds what.  Leave the disc in the drive: the
 restore reads from it first.
 
-S skips this step.  The restore then uses the copies on the meta
-disc, which may lack the latest backups.  Worse, if the meta disc
+S skips this step.  The restore then uses the copies on the META
+disc, which may lack the latest backups.  Worse, if the META disc
 was made AFTER your newest data disc, its latest backup can need
 files that are on no disc yet: the restore then asks for a disc
 that does not exist.  Skip only when you have no data disc at
@@ -200,7 +202,7 @@ When the restore needs a data disc, it shows a box like this:
       LCSAS_BD25_2026_0003
 
 Take the disc that is in the drive out, put in the disc the box
-names, and press Enter.  Use the same drive the meta disc was in.
+names, and press Enter.  Use the same drive the META disc was in.
 If you do not have that disc, type S and press Enter (see "A DISC IS
 MISSING OR WILL NOT READ").
 
@@ -268,7 +270,7 @@ tools folder stays too, with the disc copies made so far.
 
 To carry on, later or on another day, double-click "Resume LCSAS
 restore.bat" on your Desktop (the same file is in the tools
-folder).  You do NOT need the meta disc for that, and nothing is
+folder).  You do NOT need the META disc for that, and nothing is
 copied again.  It carries on with the same backup set, into the
 same folder, and looks in the same drives, even one that is empty
 when you start it.  It asks for the password again (or for the share
@@ -284,8 +286,8 @@ restarted, once you had answered the question about the restore
 folder: the script makes "Resume LCSAS restore.bat" right after
 that question, before it asks for the password.  If the window
 closed before then, there is nothing to carry on yet: run
-restore.bat from the meta disc again.  Running restore.bat from
-the meta disc again always works too: it asks the questions again
+restore.bat from the META disc again.  Running restore.bat from
+the META disc again always works too: it asks the questions again
 and uses the tools folder that is already there.
 
 When the restore has finished, and you have said no to restoring
@@ -508,7 +510,7 @@ rebuild the password yourself and type it at the "Password:" prompt:
            into its own text file, e.g. C:\Users\me\card1.txt and
            C:\Users\me\card2.txt.
 
-  STEP 2.  Open a Command Prompt at the meta disc root (e.g. D:)
+  STEP 2.  Open a Command Prompt at the META disc root (e.g. D:)
            and run the bundled combiner:
 
                recovery\bin\x86_64-pc-windows-gnu\lcsas-shares.exe ^
@@ -524,13 +526,13 @@ rebuild the password yourself and type it at the "Password:" prompt:
 
 If lcsas-shares.exe will not run on your host, install Python 3
 (see "MANUAL PYTHON RESTORE" below for the python.org steps) and
-use the pure-Python fallback at the meta disc root:
+use the pure-Python fallback at the META disc root:
 
                python D:\combine_shares.py ^
                    C:\Users\me\card1.txt C:\Users\me\card2.txt
 
 Format + re-implementation details: docs/SHARE_FORMAT.md on the
-meta disc.
+META disc.
 
 ────────────────────────────────────────────────────────────────────
 MORE THAN ONE BACKUP SET
@@ -611,11 +613,12 @@ uses the disc, and so its older backup: the restore says so before
 it starts and in the frame at its end ("This was an OLDER backup
 (disc ...)."), and so does a restore carried on later, or the next
 backup set restored from the same tools folder.  S then ENTER uses
-the copy in hand (the newest backup).  A disc of ANOTHER LCSAS archive, none of whose
-backup sets is this archive's, is refused: its sets are not listed.
-A disc whose sets were all retired (the META disc's
-metadata\RETIRED_SETS.txt names them) is this archive's: it is used,
-and the script says which disc each retired set is restored from.
+the copy in hand (the newest backup).  A disc of ANOTHER LCSAS
+archive, none of whose backup sets is this archive's, is refused: its
+sets are not listed.  A disc whose sets were all retired (the META
+disc's metadata\RETIRED_SETS.txt names them) is this archive's: it
+is used, and the script says which disc each retired set is restored
+from.
 See RESTORE.txt, "A WRONG OR MIXED-UP DISC".
 
 ────────────────────────────────────────────────────────────────────
@@ -666,7 +669,7 @@ RESTORE FOLDER NOTES
 
     The check needs a catalog.db.  Without one, there is no check;
     to size the restore by hand, do this.  It works with one drive
-    (D: here).  With the meta disc
+    (D: here).  With the META disc
     in the drive, open a Command Prompt and copy the program to a
     new folder on this computer:
 
@@ -674,7 +677,7 @@ RESTORE FOLDER NOTES
         copy D:\recovery\bin\x86_64-pc-windows-gnu\lcsas-restore.exe ^
             C:\lcsas-check\
 
-    Then take the meta disc out, put in the data disc whose label is
+    Then take the META disc out, put in the data disc whose label is
     newest (the latest year, then the highest number; its catalog is
     the fullest), and copy its catalog too:
 
@@ -748,7 +751,7 @@ CASE C.  "lcsas-restore.exe is not recognized as an internal or
          external command."
          restore.bat looks for the .exe under
          recovery\bin\x86_64-pc-windows-gnu\.  If that path is empty
-         on your meta disc, it was built without the Windows binary.
+         on your META disc, it was built without the Windows binary.
          Options:
 
            (a) Cross-build on another machine and copy the .exe in.
@@ -858,8 +861,8 @@ TROUBLESHOOTING -- error messages
       read the same keys, so they would fail the same way.
 
 "That share card was not typed right"
-   -> The line above it ("share 1 (the card you just typed): ...")
-      names the word that is not a share word, or says that a word is
+   -> The line above it ("The card you just typed: ...") names
+      the word that is not a share word, or says that a word is
       missing or the card's check failed.  Type the card again, word
       by word against the paper.
 
@@ -903,7 +906,7 @@ TROUBLESHOOTING -- error messages
       lcsas-restore.exe stopped on an error shown above.  The files
       restored so far are kept, and so is the tools folder.  To
       carry on, double-click "Resume LCSAS restore.bat" on your
-      Desktop, or run the command the message shows: no meta disc
+      Desktop, or run the command the message shows: no META disc
       needed (see "STOPPING AND CARRYING ON" above).  It skips the
       files already there.
 
@@ -967,10 +970,10 @@ folder.  To see which folder is which set:
 (VOLUME_INFO.txt on a data disc lists each set's name too, with an
 "ID <id>" line under it.)  Use the copy on your NEWEST data disc
 (the latest year, then the highest number, in its label): it has the
-latest backups.  The meta disc's copy knows only the backups made
-before the meta disc was burned, and none of the sets added later.
+latest backups.  The META disc's copy knows only the backups made
+before the META disc was burned, and none of the sets added later.
 
-Example, with the meta disc in D: and the newest data disc in E:
+Example, with the META disc in D: and the newest data disc in E:
 (a second drive):
 
     D:
@@ -1055,7 +1058,7 @@ in order of effort:
 
   C. Use a Linux/macOS machine instead.  Boot a Linux live USB
      (Ubuntu, Mint, Debian -- any modern distro will do), insert
-     the meta disc, and run:
+     the META disc, and run:
         sh /media/<user>/<DISC>/restore.sh --restore-folder ~/restored
      The Linux binary has NO UCRT dependency; it only needs glibc
      or musl, both universal on Linux.
@@ -1087,14 +1090,14 @@ MANUAL PYTHON RESTORE (last resort, no binaries needed)
 If both lcsas-restore.exe and rustic-static.exe are unusable on
 your host -- missing UCRT, antivirus quarantine, broken bits, wrong
 architecture -- you can still restore using the Python reader
-(python_reader.py) that ships on every meta disc.
+(python_reader.py) that ships on every META disc.
 
 restore.bat does NOT chain to this script.  Older versions did, but
 the chain required the `py` launcher to be on PATH, which is not a
 safe assumption on a stock Windows host that has never had Python
 installed.  We removed the chain so the .bat fails fast with a
 clear error instead of pretending a Python restore is automatic.
-The python_reader.py file is still on the meta disc; you
+The python_reader.py file is still on the META disc; you
 invoke it directly when you need it.
 
 STEP 1.  Install Python 3 from https://www.python.org if it is not
@@ -1102,7 +1105,7 @@ STEP 1.  Install Python 3 from https://www.python.org if it is not
          script exits with a clear message on anything older).
          Tick "Add Python to PATH" in the installer.
 
-STEP 2.  Open a Command Prompt at the meta disc root.  For example,
+STEP 2.  Open a Command Prompt at the META disc root.  For example,
          if the disc is mounted at D::
 
              D:
@@ -1126,8 +1129,8 @@ STEP 4.  Copy the backup set's folder to this computer.  Each set's
 
          Take the copy from your NEWEST data disc (the latest year,
          then the highest number, in its label): it has the latest
-         backups, and the meta disc's copy may lack them.  With that
-         disc in drive E: (with one drive: take the meta disc out, put
+         backups, and the META disc's copy may lack them.  With that
+         disc in drive E: (with one drive: take the META disc out, put
          the data disc in, and use D: wherever E: is written here):
 
              xcopy /e /i E:\metadata\<id> C:\lcsas-set\<id>
@@ -1174,14 +1177,14 @@ If the disc itself is unreadable (cracks, scratches, drive errors):
   1. Try a different optical drive (drives differ in how aggressively
      they retry weak sectors).
   2. The discs include RS03 error-correction data (~15% of capacity),
-     and the meta disc ships its OWN repair tool -- lcsas-ecc.exe --
+     and the META disc ships its OWN repair tool -- lcsas-ecc.exe --
      so you do NOT need to install dvdisaster or any other program.
 
      a. Make an image of the scratched disc.  Use any imaging tool;
         the free, open-source ImgBurn (Read mode: Disc -> Image) is a
         common choice on Windows.  Save it as, e.g., C:\temp\disc.iso.
 
-     b. From a CMD prompt at the meta disc root, run the bundled
+     b. From a CMD prompt at the META disc root, run the bundled
         helper, which scans the image and offers to repair it in
         place:
 
@@ -1204,6 +1207,6 @@ If the disc itself is unreadable (cracks, scratches, drive errors):
      bit-identical.
 
 The in-house repair tool (lcsas-ecc) is built from source we ship and
-audit on the meta disc; the dvdisaster RS03 reference source is pinned
+audit on the META disc; the dvdisaster RS03 reference source is pinned
 in recovery/UPSTREAM.sha256 and travels on the disc too.  There is no
 dependency on any external download or fan-maintained mirror.

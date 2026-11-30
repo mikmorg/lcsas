@@ -1244,20 +1244,20 @@ WHAT YOU NEED TO RESTORE
    disc.  The discs DO carry password-locked key files — that is what the
    password opens.  Anyone holding a disc can try password guesses against
    those key files forever, so the password must be long and random.
-   See docs/DISC_CONFIDENTIALITY.md (on the meta disc) for the full
+   See docs/DISC_CONFIDENTIALITY.md (on the META disc) for the full
    stolen-disc threat model.
    If the password is split into share cards (PASSWORD_INFO.txt on this
-   disc then has a section on them) and you have no meta disc, rebuild
+   disc then has a section on them) and you have no META disc, rebuild
    it with combine_shares.py on this disc: see step 5 of "HOW TO RESTORE
    (manual)" below.
-3. The LCSAS meta disc (contains all required tools), OR:
+3. The LCSAS META disc (contains all required tools), OR:
    - rustic (https://rustic.cli.rs/) or restic (https://restic.net/)
    - Python 3.10+ and the LCSAS source code
 
-HOW TO RESTORE (with the meta disc)
+HOW TO RESTORE (with the META disc)
 -----------------------------------
 
-If you have the LCSAS meta disc (use the newest one if you have
+If you have the LCSAS META disc (use the newest one if you have
 several), insert it and run the interactive restore script.  On
 Linux:
 
@@ -1269,22 +1269,23 @@ from there:
     sudo mount /dev/sr0 /mnt
     sh /mnt/restore.sh
 
-(START_HERE.txt on the meta disc has the command for Windows and for
+(START_HERE.txt on the META disc has the command for Windows and for
 macOS.)
 
 It first copies its tools to a folder on this computer
-(~/lcsas-tools), so the meta disc can come out of the drive.
+(~/lcsas-tools), so the META disc can come out of the drive.
 Then it asks, one question at a time: for your NEWEST data disc (the
 latest year in its label, then the highest number), and if that disc
 may be an older one, what to do (see "A WRONG OR MIXED-UP DISC" in
-recovery/docs/RESTORE.txt on the meta disc); for the backup set when
+recovery/docs/RESTORE.txt on the META disc); for the backup set when
 there is more than one, for the folder to restore into, and for its
 password, or for the share cards when the password is split.  Then it
 pauses for each data disc it needs: eject the current disc, insert
 the named data disc, and press Enter.  It is done when it says
-"The restore is finished.  You may take the disc out of the drive."
+"The restore is finished.", and the disc can then come out of the
+drive.
 
-To stop, type q at a disc prompt.  To carry on later, with no meta
+To stop, type q at a disc prompt.  To carry on later, with no META
 disc, run:  sh ~/lcsas-tools/resume.sh
 
 If you prefer a password file over the interactive prompt, set
@@ -1368,7 +1369,7 @@ DISC CONTENTS
   RESTORE_INSTRUCTIONS.txt  This file
 
 For the encryption/pack file format specification, see
-docs/RESTIC_FORMAT_SPEC.md on the LCSAS meta disc.
+docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
 """
         self._write_text("RESTORE_INSTRUCTIONS.txt", text)
 
@@ -1458,7 +1459,7 @@ docs/RESTIC_FORMAT_SPEC.md on the LCSAS meta disc.
             "    tools and a script called restore.sh that automates",
             "    everything.  If you find more than one, use the newest.",
             "",
-            "  - If you cannot find the meta disc, the file",
+            "  - If you cannot find the META disc, the file",
             "    RESTORE_INSTRUCTIONS.txt on this disc has step-by-step",
             "    manual restore instructions.",
             "",
@@ -1607,7 +1608,7 @@ docs/RESTIC_FORMAT_SPEC.md on the LCSAS meta disc.
         lines.append("password opens.  Anyone who holds a disc can try password")
         lines.append("guesses against it forever, so the password must be long")
         lines.append("and random.  See docs/DISC_CONFIDENTIALITY.md (on the")
-        lines.append("meta disc) for the full stolen-disc threat model.")
+        lines.append("META disc) for the full stolen-disc threat model.")
         lines.append("")
 
         if view is not None:

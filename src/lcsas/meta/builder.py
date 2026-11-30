@@ -2033,7 +2033,7 @@ WHAT THE RESTORE WILL ASK YOU
      more than one.
   After "Restore complete", the number of files restored and the
   folder they are in, it is done when it says "The restore is
-  finished.  You may take the disc out of the drive."
+  finished." (the same line says when the disc can come out).
 
 IF THE COMPUTER REFUSES TO RUN IT
 

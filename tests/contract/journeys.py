@@ -1366,7 +1366,11 @@ JOURNEYS: tuple[Journey, ...] = (
                             r"Nothing shows on the screen while you type the "
                             r"password: that is normal\.\r?\nPassword: ",
                             _CLOSING),
-                      never_says=(r"OLDER backup", r"You chose an older disc")),
+                      # rc13 final review: the set's marker says one
+                      # password, so restore.bat does not point at the
+                      # share combiner ("rebuild it first").
+                      never_says=(r"OLDER backup", r"You chose an older disc",
+                                  r"rebuild it first", r"SPLIT into share cards")),
         differs={"bat": Differs(
             because=("password shown",),
             says=(rf"Restoring the backup of {_DATE}, the newest on "
@@ -1395,10 +1399,14 @@ JOURNEYS: tuple[Journey, ...] = (
                              "card, 0 typed", "card, 0 typed", "card, 1 typed",
                              "another set"),
                       restored=DOCS, tools_folder="removed",
-                      says=(rf"'{TYPO_WORD}' is not a share word",
+                      says=(rf"  The card you just typed: word 5 '{TYPO_WORD}' "
+                            r"is not a share word",
                             _CARDS_SO_FAR.format(0), _CARDS_SO_FAR.format(1)),
-                      # #1002: no card is asked for by a number.
-                      never_says=(r"Share card \d+ of \d+", r"Words of card \d")),
+                      # #1002: no card is asked for by a number.  rc13
+                      # final review: nor numbered by lcsas-shares'
+                      # "share 1 (...)", and no "individual validation".
+                      never_says=(r"Share card \d+ of \d+", r"Words of card \d",
+                                  r"share \d+ \(", r"individual validation")),
         differs={"bat": Differs(because=("menu by number",))},
     ),
     # Pre-tag review D1-1: the card headed "Share : 3 of 3" typed first,
@@ -1415,13 +1423,14 @@ JOURNEYS: tuple[Journey, ...] = (
                              "card, 0 typed", "card, 1 typed", "card, 1 typed",
                              "another set"),
                       restored=DOCS, tools_folder="removed",
-                      says=(r"share 1 \(the card you just typed\): word 5 "
-                            rf"'{TYPO_WORD}' is not a share word",),
-                      never_says=(r"\b[Cc]ard \d",)),
+                      says=(rf"  The card you just typed: word 5 '{TYPO_WORD}' "
+                            r"is not a share word",),
+                      never_says=(r"\b[Cc]ard \d", r"share \d+ \(",
+                                  r"individual validation")),
         differs={"bat": Differs(
             because=("menu by number",),
-            says=(r"share 1 \(the card you just typed\): word 5 "
-                  rf"'{TYPO_WORD}' is not a share word",
+            says=(rf"  The card you just typed: word 5 '{TYPO_WORD}' "
+                  r"is not a share word",
                   r"That share card was not typed right: the line above says where\."))},
     ),
     # #955: the share card as printed: the words typed with their

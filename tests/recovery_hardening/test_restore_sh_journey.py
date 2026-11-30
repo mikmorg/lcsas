@@ -939,8 +939,10 @@ def test_typed_share_cards_rebuild_the_password(tmp_path: Path) -> None:
     assert (f"The password for {PHOTOS} is split into 3 share cards;\n"
             f"you need any 2 of them (Split ID {split_id}).") in res.stderr
     assert "No words typed." in res.stderr
-    # Pre-tag review D1-1: "the card you just typed", not "card 1".
-    assert "share 1 (the card you just typed): word 4 'zzzzq'" in res.stderr
+    # Pre-tag review D1-1: "the card you just typed", not "card 1"; rc13
+    # final review: and not "share 1 (...)".
+    assert "  The card you just typed: word 4 'zzzzq'" in res.stderr
+    assert "share 1 (" not in res.stderr
     assert "share." not in res.stderr, "the temporary file was named"
     assert "That is a card you already typed." in res.stderr
     assert res.stderr.count("Share cards typed so far: 0 of the 2 needed.") == 3
@@ -1850,8 +1852,12 @@ def test_a_mistyped_card_is_not_named_by_the_order_it_was_typed_in(
                     LCSAS_ANOTHER_SET="0"),
                stdin=f"{cards[2]}\n{mistyped}\n{cards[0]}\n")
     assert res.returncode == 0, res.stderr
-    assert ("  share 1 (the card you just typed): word 4 'zzzzq' is not a share word\n"
+    # rc13 final review: no "share 1 (...)" number, and no "failed
+    # individual validation" line between the word and what to do.
+    assert ("  The card you just typed: word 4 'zzzzq' is not a share word\n"
+            "That card has a mistake (see above).  Type that card again.\n"
             in res.stderr), res.stderr
+    assert "individual validation" not in res.stderr
     assert ("That card has a mistake (see above).  Type that card again.\n"
             in res.stderr), res.stderr
     assert not re.search(r"\b[Cc]ard \d", res.stderr), res.stderr
@@ -1962,3 +1968,29 @@ def test_the_stop_text_of_a_split_set_with_no_combiner_says_password(
     assert "# asks: share cards" in (tools / "resume.sh").read_text()
     assert (f"    sh {tools}/resume.sh\n"
             "It asks for the password again.") in res.stderr, res.stderr[-800:]
+
+
+@needs_keyshare
+def test_q_at_the_share_cards_says_nothing_was_restored(tmp_path: Path) -> None:
+    """rc13 final heir review: Q at the share cards said "The files
+    restored so far stay in the target folder" when nothing had been
+    restored, beside exit code 77, the wrong-password code.  The code
+    stays 77; the text says only what is true."""
+    _cards, split_id = _shares(GOOD_PW.encode(), 2, 3)
+    recovery = _split_sets(tmp_path, split_id)
+    tools = tmp_path / "tools"
+    res = _run(recovery, tmp_path / "out",
+               _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_BACKUP_SET=PHOTOS_ID),
+               stdin="q\n")
+    assert res.returncode == 77, res.stderr
+    assert "restored so far" not in res.stderr
+    assert "target folder" not in res.stderr
+    assert ("Stopped at your request; no password was given.\n\n"
+            f"Nothing of {PHOTOS} was restored this time: you stopped before\n"
+            "its restore began (exit code 77).  The tools copied from the disc\n"
+            "stay in\n"
+            f"    {tools}\n"
+            "To carry on later (the META disc is not needed), run:\n"
+            f"    sh {tools}/resume.sh\n"
+            "It asks for the share cards again.") in res.stderr, res.stderr[-900:]
+
