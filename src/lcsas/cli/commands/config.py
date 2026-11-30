@@ -7,7 +7,13 @@ from contextlib import ExitStack
 from typing import TYPE_CHECKING
 
 from lcsas.cli.commands.stage import _collection_catalog_check
-from lcsas.cli.common import _load_config_opt, _log_no_config, _open_catalog, _resolve_db_path
+from lcsas.cli.common import (
+    _load_config_opt,
+    _log_no_config,
+    _no_catalog_hint,
+    _open_catalog,
+    _resolve_db_path,
+)
 from lcsas.log import get_logger
 
 if TYPE_CHECKING:
@@ -170,12 +176,14 @@ def _config_check_collections(
             )
         except CatalogUnreadableError as e:  # #968: there, but damaged
             return [*errors, str(e)]
-        except CatalogError:
+        except CatalogError as e:
+            # Pre-tag D4-4: the hint every other command gives (#1004): a
+            # lost master catalog is rebuilt from the discs, not init'ed.
             logger.warning(
-                "No catalog at %s yet: the collections' locations and "
+                "No catalog at %s: the collections' locations and "
                 "repositories are not checked against it. Run this check "
-                "again after 'lcsas init', 'lcsas repo add' and 'lcsas "
-                "location add'.", db_path,
+                "again once the catalog is there.\nHint: %s", db_path,
+                e.recovery_hint or _no_catalog_hint(db_path),
             )
             return errors
         for coll in config.collections.values():

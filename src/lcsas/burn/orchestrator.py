@@ -1400,9 +1400,15 @@ class BurnOrchestrator:
 
         # #956: every check passed, so the changed password reported above
         # is recorded now (once: the next stage does not report it again).
+        # Pre-tag D4-1: the key files it replaces are kept, and put back
+        # if no volume of this stage is made (_after_failed_stage), so the
+        # change is still reported until a disc staged after it exists.
+        key_before: dict[str, str] = {}
         if key_updates:
-            from lcsas.db.repos import set_encryption_key_id
+            from lcsas.db.repos import get_repo, set_encryption_key_id
             for repo_id, key_id in key_updates.items():
+                key_before[repo_id] = get_repo(
+                    self._conn, repo_id).encryption_key_id
                 set_encryption_key_id(self._conn, repo_id, key_id,
                                       commit=False)
             self._conn.commit()
@@ -1441,7 +1447,7 @@ class BurnOrchestrator:
             self._snapshot_allow = None
             self._after_failed_stage(
                 session_id, session_dir, manifests, len(volume_plans),
-                snapshot_needs, mt,
+                snapshot_needs, mt, key_before,
             )
             raise
 
@@ -1670,6 +1676,7 @@ class BurnOrchestrator:
         planned: int,
         snapshot_needs: dict[str, dict[str, frozenset[str]]],
         media_type: MediaType,
+        key_before: Mapping[str, str] | None = None,
     ) -> None:
         """Clean up after :meth:`stage` failed inside its session (#753).
 
@@ -1685,6 +1692,11 @@ class BurnOrchestrator:
         which volumes were finished (the failed one is already deleted),
         not *manifests*, which an interrupt can catch one volume behind.
         Never raises: the stage's own error is what the caller sees.
+
+        *key_before* (repo_id -> key file) is what the stage's password
+        record replaced (#956).  With no finished volume it is written
+        back, so ``status`` and the next ``stage`` still report the change
+        (pre-tag D4-1): no disc staged after the change exists.
         """
         try:
             self._conn.rollback()
@@ -1699,6 +1711,7 @@ class BurnOrchestrator:
                 )
             ]
             if not kept:
+                self._restore_key_ids(key_before)
                 if session_dir.exists():
                     safe_remove_tree(session_dir)
                 delete_empty_session(self._conn, session_id)
@@ -1724,6 +1737,27 @@ class BurnOrchestrator:
             _logger.error(
                 "Could not clean up burn session %s after the failed stage: "
                 "%s. See 'lcsas session list'.", session_id, exc,
+            )
+
+    def _restore_key_ids(self, key_before: Mapping[str, str] | None) -> None:
+        """Put back the key files a failed stage recorded (pre-tag D4-1).
+
+        Committed on its own, before the session is removed, so a later
+        cleanup failure cannot lose it.  Never raises.
+        """
+        if not key_before:
+            return
+        from lcsas.db.repos import set_encryption_key_id
+        try:
+            for repo_id, key_id in key_before.items():
+                set_encryption_key_id(self._conn, repo_id, key_id,
+                                      commit=False)
+            self._conn.commit()
+        except Exception as exc:  # never hide the stage's own error
+            _logger.error(
+                "Could not put back the recorded key file of %s after the "
+                "failed stage: %s. 'lcsas status' may not report the "
+                "password change.", ", ".join(sorted(key_before)), exc,
             )
 
     def _refinalise_kept(

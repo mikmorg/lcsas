@@ -61,3 +61,29 @@ def test_the_hint_for_a_lost_catalog_brings_it_back(
         "SELECT COUNT(*) FROM packs p WHERE NOT EXISTS ("
         "SELECT 1 FROM volume_packs vp WHERE vp.pack_id = p.pack_id)"
     )[0][0] == 0, "a pack came back as unarchived"
+
+
+def test_config_check_with_a_lost_catalog_gives_the_same_hint(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Pre-tag D4-4: `config check` with collections and no catalog said
+    to run the check again after 'lcsas init', the trap #1004 closed for
+    every other command."""
+    inst = ScratchInstall(
+        tmp_path / "install", repos=("family",),
+        extra_config=(
+            "[collections.home]\n"
+            'location = "Home_Shelf"\n'
+            'repos = ["family"]\n'
+        ),
+    )
+    inst.db.unlink()
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        assert inst.lcsas("config", "check") == 0
+    assert "lcsas init'" not in caplog.text
+    assert "do NOT run init" in caplog.text
+    assert (
+        f"`lcsas catalog rebuild <disc folder>... --output {inst.db}`"
+    ) in caplog.text
+    assert not inst.db.exists()

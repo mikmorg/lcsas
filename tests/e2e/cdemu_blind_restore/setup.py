@@ -116,10 +116,11 @@ SPLIT_KEY_DOCS_K, SPLIT_KEY_DOCS_N = 2, 5
 SPLIT_CARDS = SECRETS / "split-cards"
 SPLIT_VARIANTS = ("mixed-split", "split-key-docs")
 
-# File sizing: each TEST_TINY volume (2 MB, #142) has ~1.0-1.1 MB for
+# File sizing: each TEST_TINY volume (2 MB, #142) has about 0.9 MB for
 # packs after the disc metadata that stage measures and keeps free (#811:
 # catalog + each tenant's Rustic index/snapshots/keys + the tier-3 reader
-# + ISO overhead, 0.95-1.1 MB with its margin for 1-5 tenants).  With
+# + the share combiner of about 97 KB (#1001) + ISO overhead, about
+# 1.05-1.2 MB with its margin for 1-5 tenants).  With
 # ALPHA ≈ 30 × 130 KB ≈ 3.9 MB of pack data, alpha spans 5 volumes —
 # enough disc-swap loops to exercise the agent's multi-disc reasoning
 # without thrashing.  When you change TEST_TINY's capacity, keep ALPHA
@@ -131,8 +132,10 @@ ALPHA_FILE_BYTES = 130 * 1024  # 130 KB × 30 = ~3.9 MB (≈ 3 TEST_TINY volumes
 # after alpha's (see main), and together they must fill at least two discs,
 # or verify.sh's thrash check cannot fail (#836, _thrash_layout_problem).
 # ~1.8 MB is two discs at 2 tenants and three at 5 tenants (each tenant's
-# metadata is on every disc).  Measured 2026-11-16: 7 data discs (alpha
-# 1-5) by default, 8 at 5 tenants, 5 at 1 tenant.
+# metadata is on every disc).  Measured 2026-11-16, before the share
+# combiner (#1001) went on every disc: 7 data discs (alpha 1-5) by
+# default, 8 at 5 tenants, 5 at 1 tenant.  Discs are now a little fuller,
+# so expect as many or more; the run plans and checks the count itself.
 SECONDARY_FILES = 15
 SECONDARY_TOTAL_BYTES = 1_800_000
 

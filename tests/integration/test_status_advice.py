@@ -203,3 +203,32 @@ def test_stage_prints_its_complete_line_once_a_volume(
     assert len(lines) == 1, out
     ((n,),) = inst.query("SELECT COUNT(*) FROM volume_packs")
     assert f"{n}/{n} complete" in lines[0]
+
+
+# -- pre-tag D4-3 ------------------------------------------------------------
+
+@pytest.mark.parametrize("how", ["--config", "LCSAS_CONFIG", "missing"])
+def test_status_of_a_named_catalog_does_not_need_the_config(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch, how: str,
+) -> None:
+    """``status --catalog X`` reads only X, as in rc12: a broken config
+    (named, from LCSAS_CONFIG, or a path that is not there) does not stop
+    it.  The password check, which needs the config, then says nothing."""
+    from lcsas.cli.main import main
+
+    inst = _scanned(tmp_path / "x")
+    bad = inst.root / "bad.toml"
+    bad.write_text(inst.config.read_text() + "this is = = broken\n")
+    if how == "missing":
+        bad = inst.root / "not-there.toml"
+    argv = ["--catalog", str(inst.db), "status"]
+    if how == "LCSAS_CONFIG":
+        monkeypatch.setenv("LCSAS_CONFIG", str(bad))
+    else:
+        argv = ["--config", str(bad), *argv]
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="lcsas"):
+        rc = main(argv)
+    assert rc == 0, caplog.text
+    assert "Packs: " in caplog.text
