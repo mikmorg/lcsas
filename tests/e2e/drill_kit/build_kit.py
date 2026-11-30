@@ -17,8 +17,8 @@ disc.  The meta disc is built from the drill config and catalog (owner
 decision Q19) and labelled ``LCSAS_META`` (#588).
 
 It drives the real CLI (``python3 -m lcsas`` from ``--project-root``) the
-way an owner would: rustic init/backup, ``init``, ``repo add``, ``key
-split``, ``key card``, ``scan``, ``stage --media CD700``; then a second
+way an owner would: rustic init/backup, ``init``, ``repo add``,
+``password split``, ``password card``, ``scan``, ``stage --media CD700``; then a second
 rustic backup, ``scan`` and ``stage``; ``estate card``, ``meta build`` +
 ``meta verify --strict``, and xorriso for the meta ISO.  manifest.json is
 written from the corpus tree as it was backed up the second time.
