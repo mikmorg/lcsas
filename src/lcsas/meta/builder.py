@@ -1979,12 +1979,12 @@ class MetaVolumeBuilder:
         Every file the text references must exist on the meta disc
         (guarded by tests/unit/test_meta_builder.py).
         """
-        from lcsas.staging.metadata import _wrap_text, share_card_pointer, split_view
+        from lcsas.staging.metadata import share_card_pointer, split_view, wrap_text
 
         def wrapped(text: str, indent: str, first: str | None = None) -> str:
             """The owner's *text*, wrapped to the page (#1010 pre-tag: a
             long contact or list of sets ran past it)."""
-            return "".join(f"{line}\n" for line in _wrap_text(
+            return "".join(f"{line}\n" for line in wrap_text(
                 text, indent, first=first, width=_START_HERE_TEXT_WIDTH))
 
         # The meta disc is always labelled LCSAS_META, whatever the archive's

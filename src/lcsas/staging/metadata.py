@@ -367,7 +367,7 @@ def _split_intro(
     if view.unsplit:
         # Wrapped (#1010 pre-tag): with long set names it ran past the
         # page.  As wide as the lines around it (the section indents 2).
-        intro += _wrap_text(
+        intro += wrap_text(
             f"Every other backup set ({', '.join(view.unsplit)}) has an "
             "ordinary password.", "", width=60)
     intro += [
@@ -540,7 +540,7 @@ def _command_lines(command: str, args: str) -> list[str]:
     return [f"      {command} \\", f"          {args}"]
 
 
-def _wrap_text(
+def wrap_text(
     text: str, indent: str, *, first: str | None = None,
     width: int = START_HERE_WIDTH,
 ) -> list[str]:
@@ -1423,15 +1423,15 @@ docs/RESTIC_FORMAT_SPEC.md on the LCSAS meta disc.
             "---------------------",
             "",
             "  These discs contain backup copies of digital files created",
-            *_wrap_text(f"by {owner}.", "  "),
+            *wrap_text(f"by {owner}.", "  "),
             "",
-            *_wrap_text(description, "  ", first="  Contents: "),
+            *wrap_text(description, "  ", first="  Contents: "),
             "",
         ]
         if config.repositories:
             names = ", ".join(sorted(config.repositories))
             lines += [
-                *_wrap_text(names, "    ",
+                *wrap_text(names, "    ",
                             first="  Backup sets on these discs: "),
                 "",
             ]
@@ -1439,7 +1439,7 @@ docs/RESTIC_FORMAT_SPEC.md on the LCSAS meta disc.
             # #959: a retired set's metadata is not on this disc.
             lines.append("  Retired backup sets (not on this disc):")
             for rs in retired:
-                lines += _wrap_text(rs.sentence(), "      ", first="    ")
+                lines += wrap_text(rs.sentence(), "      ", first="    ")
             lines.append("")
         lines += [
             "  VOLUME_INFO.txt on this disc gives this disc's label,",
@@ -1486,7 +1486,7 @@ docs/RESTIC_FORMAT_SPEC.md on the LCSAS meta disc.
             "     META disc.)",
             "",
             "     Where to find the password:",
-            *_wrap_text(key_hints, "     "),
+            *wrap_text(key_hints, "     "),
             "",
             "  2. You need ALL of the discs (or at least the ones containing",
             "     the files you want).  If one is missing, the restore can",
@@ -1501,7 +1501,7 @@ docs/RESTIC_FORMAT_SPEC.md on the LCSAS meta disc.
             "to understand this system — the instructions are on the discs.",
             "",
             "  Who can help:",
-            *_wrap_text(contact, "  "),
+            *wrap_text(contact, "  "),
             "",
             "WARNING: WITHOUT THE PASSWORD, THE DATA ON THESE DISCS",
             "CANNOT BE RESTORED.  EVER.  BY ANYONE.  Keep the password safe.",
@@ -1567,7 +1567,7 @@ docs/RESTIC_FORMAT_SPEC.md on the LCSAS meta disc.
                     # have; the heir types the password itself.
                     # Wrapped (#1010 pre-tag): a long file name ran past
                     # the page.
-                    lines += _wrap_text(
+                    lines += wrap_text(
                         "The owner's password file (not on these discs): "
                         f"{repo.password_file.name}", "    ", first="  ")
                 else:
@@ -1590,7 +1590,7 @@ docs/RESTIC_FORMAT_SPEC.md on the LCSAS meta disc.
         if usable_password_hint(config):
             lines.append("WHERE TO FIND THE PASSWORD(S)")
             lines.append("-----------------------------")
-            lines += _wrap_text(usable_password_hint(config), "")
+            lines += wrap_text(usable_password_hint(config), "")
             lines.append("")
 
         # #491: say that one password opens every repository ONLY when the
@@ -1651,7 +1651,7 @@ docs/RESTIC_FORMAT_SPEC.md on the LCSAS meta disc.
                              ("Archive description: ", config.archive_description),
                              ("Technical contact:   ", config.technical_contact)):
             if value:
-                lines += _wrap_text(value, indent, first=label)
+                lines += wrap_text(value, indent, first=label)
         if config.archive_owner or config.archive_description:
             lines.append("")
 
