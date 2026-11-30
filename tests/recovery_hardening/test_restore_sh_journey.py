@@ -35,6 +35,7 @@ from __future__ import annotations
 import contextlib
 import os
 import platform
+import re
 import shutil
 import signal
 import stat
@@ -938,7 +939,8 @@ def test_typed_share_cards_rebuild_the_password(tmp_path: Path) -> None:
     assert (f"The password for {PHOTOS} is split into 3 share cards;\n"
             f"you need any 2 of them (Split ID {split_id}).") in res.stderr
     assert "No words typed." in res.stderr
-    assert "card 1" in res.stderr and "'zzzzq'" in res.stderr
+    # Pre-tag review D1-1: "the card you just typed", not "card 1".
+    assert "share 1 (the card you just typed): word 4 'zzzzq'" in res.stderr
     assert "share." not in res.stderr, "the temporary file was named"
     assert "That is a card you already typed." in res.stderr
     assert res.stderr.count("Share cards typed so far: 0 of the 2 needed.") == 3
@@ -975,8 +977,8 @@ def test_cards_from_two_splits_or_another_set_start_again(tmp_path: Path) -> Non
     assert res.returncode == 0, res.stderr
     assert (f"The password rebuilt from these cards was not accepted for {PHOTOS}."
             in res.stderr)
-    assert res.stderr.count("Start again with card 1") == 1
-    assert "Card 2 is not from the same split as card 1" in res.stderr
+    assert res.stderr.count("Start again with any card") == 1
+    assert "This card is not from the same split as the first card you typed" in res.stderr
     assert "These cards could not be combined" not in res.stderr
     assert _runs(tmp_path)[-1].endswith(f"pw={GOOD_PW}")
 
@@ -1001,7 +1003,7 @@ def test_a_card_typed_again_in_other_spelling_is_caught(tmp_path: Path) -> None:
     assert res.returncode == 0, res.stderr
     assert "That is a card you already typed." in res.stderr
     assert res.stderr.count("Share cards typed so far: 1 of the 2 needed.") == 2
-    assert "Start again with card 1" not in res.stderr
+    assert "Start again with any card" not in res.stderr
     assert _runs(tmp_path)[-1].endswith(f"pw={GOOD_PW}")
 
 
@@ -1019,10 +1021,10 @@ def test_a_card_of_another_split_is_named_and_r_starts_again(tmp_path: Path) -> 
                stdin=f"{other[0]}\n{good[1]}\nR\n{good[0]}\n{good[1]}\n")
     assert res.returncode == 0, res.stderr
     begins = " ".join(other[0].split()[:2])
-    assert (f"Card 2 is not from the same split as card 1: the cards of one "
-            f"split all begin with the same two words.\nCard 1 begins "
-            f"'{begins}'") in res.stderr, res.stderr
-    assert "R then ENTER to start again with card 1" in res.stderr
+    assert ("This card is not from the same split as the first card you typed: "
+            "the cards of one split all begin with the same two words.\n"
+            f"The first card you typed begins '{begins}'") in res.stderr, res.stderr
+    assert "R then ENTER to start again with any card" in res.stderr
     assert res.stderr.count("Share cards typed so far: 0 of the 2 needed.") == 2
     assert _runs(tmp_path)[-1].endswith(f"pw={GOOD_PW}")
 
@@ -1823,3 +1825,140 @@ def test_the_stop_text_says_what_is_asked_again_and_names_the_tools_folder(
     assert "Delete that folder" not in res.stderr
     assert "The restore is finished." not in res.stderr
     assert (tools / "resume.sh").is_file()
+
+
+# ── rc13 pre-tag review: the share card lines, the closing line, the
+#    stop text ────────────────────────────────────────────────────────
+
+
+@needs_keyshare
+def test_a_mistyped_card_is_not_named_by_the_order_it_was_typed_in(
+        tmp_path: Path) -> None:
+    """Pre-tag review D1-1/D3-1: the card headed "Share : 3 of 3" typed
+    first, then the card headed "Share : 1 of 3" with a word wrong.  The
+    lines said "share 1 (card 2): ..." and "Type card 2 again", a number
+    on no card the person holds (#1002 took the numbers out of the
+    question for that reason).  They now say "the card you just typed"
+    and "that card"."""
+    cards, split_id = _shares(GOOD_PW.encode(), 2, 3)
+    words = cards[0].split()
+    words[3] = "zzzzq"
+    mistyped = " ".join(words)
+    recovery = _split_sets(tmp_path, split_id)
+    res = _run(recovery, tmp_path / "out",
+               _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_BACKUP_SET=PHOTOS,
+                    LCSAS_ANOTHER_SET="0"),
+               stdin=f"{cards[2]}\n{mistyped}\n{cards[0]}\n")
+    assert res.returncode == 0, res.stderr
+    assert ("  share 1 (the card you just typed): word 4 'zzzzq' is not a share word\n"
+            in res.stderr), res.stderr
+    assert ("That card has a mistake (see above).  Type that card again.\n"
+            in res.stderr), res.stderr
+    assert not re.search(r"\b[Cc]ard \d", res.stderr), res.stderr
+    assert _runs(tmp_path)[-1].endswith(f"pw={GOOD_PW}")
+
+
+@needs_keyshare
+def test_a_card_of_another_split_is_named_without_card_numbers(tmp_path: Path) -> None:
+    """Pre-tag review D1-1: "Card 2 is not from the same split as card 1",
+    "Card 1 begins ..." and "Type card 2 again ... start again with card
+    1" numbered the cards by the order they were typed in.  The card
+    headed "Share : 3 of 3" was "card 1"."""
+    good, split_id = _shares(GOOD_PW.encode(), 2, 3)
+    other, _ = _shares(b"another archive", 2, 3)
+    recovery = _split_sets(tmp_path, split_id)
+    res = _run(recovery, tmp_path / "out",
+               _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_BACKUP_SET=PHOTOS_ID,
+                    LCSAS_ANOTHER_SET="0"),
+               stdin=f"{good[2]}\n{other[1]}\n{good[0]}\n")
+    assert res.returncode == 0, res.stderr
+    first = " ".join(good[2].split()[:2])
+    this = " ".join(other[1].split()[:2])
+    assert ("This card is not from the same split as the first card you typed: "
+            "the cards of one split all begin with the same two words.\n"
+            f"The first card you typed begins '{first}'; this card begins '{this}'.\n"
+            "Type another card of that split, or R then ENTER to start again "
+            "with any card.\n") in res.stderr, res.stderr
+    assert not re.search(r"\b[Cc]ard \d", res.stderr), res.stderr
+    assert _runs(tmp_path)[-1].endswith(f"pw={GOOD_PW}")
+
+
+@needs_keyshare
+def test_cards_that_do_not_combine_start_again_with_any_card(tmp_path: Path) -> None:
+    """Pre-tag review D1-1: after cards that could not be combined, "Start
+    again with card 1" named a card by the order it was typed in."""
+    three, split_id = _shares(GOOD_PW.encode(), 3, 3)
+    recovery = _split_sets(tmp_path, split_id)
+    res = _run(recovery, tmp_path / "out",
+               _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_BACKUP_SET=PHOTOS_ID,
+                    LCSAS_ANOTHER_SET="0"),
+               stdin=f"{three[2]}\n{three[0]}\nQ\n")
+    assert res.returncode == 77, res.stderr
+    assert "Start again with any card, or Q then ENTER to quit.\n" in res.stderr
+    assert "Start again with card 1" not in res.stderr
+
+
+def test_the_closing_line_names_an_empty_tools_folder_that_stays(tmp_path: Path) -> None:
+    """Pre-tag review D3-2: a tools folder that is empty but cannot be
+    removed (here, its parent is read-only) was said to hold other
+    files."""
+    recovery = _meta(tmp_path / "meta")
+    _set(tmp_path / "meta", DOCS_ID, DOCS)
+    parent = tmp_path / "ro"
+    tools = parent / "tools"
+    tools.mkdir(parents=True)
+    parent.chmod(0o555)
+    try:
+        res = _run(recovery, tmp_path / "out",
+                   _env(tmp_path, LCSAS_PASSWORD=GOOD_PW, LCSAS_TOOLS_DIR=str(tools)))
+        left = sorted(os.listdir(tools))
+    finally:
+        parent.chmod(0o755)
+    assert res.returncode == 0, res.stderr
+    assert left == [], left
+    assert res.stderr.endswith(
+        "\nThe restore is finished.  You may take the disc out of the drive.\n"
+        f"The tools folder ({tools}) is empty but could not be removed; "
+        "you may delete it.\n"), res.stderr[-600:]
+    assert "holds other files" not in res.stderr
+
+
+@needs_keyshare
+def test_the_stop_text_names_what_the_resume_script_asks_for(tmp_path: Path) -> None:
+    """Pre-tag review D3-3: a run that stopped before a set was chosen
+    named the resume.sh left by an earlier run of a split set, and said
+    "It asks for the password again": that script asks for the share
+    cards.  The noun now comes from the resume.sh named."""
+    _cards, split_id = _shares(GOOD_PW.encode(), 2, 3)
+    recovery = _split_sets(tmp_path, split_id)
+    tools = tmp_path / "tools"
+    first = _run(recovery, tmp_path / "out",
+                 _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_BACKUP_SET=PHOTOS_ID),
+                 stdin="q\n")
+    assert first.returncode == 77, first.stderr
+    assert "It asks for the share cards again." in first.stderr
+    assert (tools / "resume.sh").is_file()
+    # Stopped at the set list: no set is chosen in this run.
+    res = _run(recovery, tmp_path / "out",
+               _env(tmp_path, LCSAS_INTERACTIVE="on"), stdin="q\n")
+    assert res.returncode == 65, res.stderr
+    assert (f"    sh {tools}/resume.sh\n"
+            "It asks for the share cards again.") in res.stderr, res.stderr[-800:]
+
+
+def test_the_stop_text_of_a_split_set_with_no_combiner_says_password(
+        tmp_path: Path) -> None:
+    """Pre-tag review D3-3: a split set where no share combiner runs asks
+    for the password (ask_typed), and the stop text says so, whatever
+    resume.sh recorded."""
+    _cards, split_id = _shares(GOOD_PW.encode(), 2, 3)
+    recovery = _split_sets(tmp_path, split_id, keyshare=False)
+    tools = tmp_path / "tools"
+    res = _run(recovery, tmp_path / "out",
+               _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_BACKUP_SET=PHOTOS_ID),
+               stdin="q\n")
+    assert res.returncode == 77, res.stderr
+    assert "combiner (lcsas-shares) is missing here" in res.stderr
+    assert "# asks: share cards" in (tools / "resume.sh").read_text()
+    assert (f"    sh {tools}/resume.sh\n"
+            "It asks for the password again.") in res.stderr, res.stderr[-800:]

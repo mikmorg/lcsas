@@ -9,6 +9,7 @@ workaround.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 RESTORE_BAT = Path(__file__).resolve().parents[2] / "recovery" / "scripts" / "restore.bat"
@@ -784,7 +785,9 @@ def test_restore_bat_share_cards_live_in_temp_never_in_the_tools_folder():
     new_dir = _label_body(content, ":new_shares_dir")
     assert 'set "SH_DIR=%TEMP%\\lcsas-shares-%RANDOM%%RANDOM%"' in new_dir
     assert not [ln for ln in code if "SH_DIR=" in ln and "TOOLS" in ln]
-    assert '"%KS_EXE%" "card%SI%.txt" >nul 2> "keyshare.txt" <nul' in code
+    # Checked as "the card you just typed" (pre-tag review D1-1), kept as
+    # card<SI>.txt for the combiner.
+    assert '"%KS_EXE%" "the card you just typed" >nul 2> "keyshare.txt" <nul' in code
     assert '"%KS_EXE%" %SH_ARGS% > "%PWFILE%" 2> "keyshare.txt" <nul' in code
     assert 'if "%KRC%"=="3" goto :share_bad' in code
     assert 'if /i "!SHARE!"=="p" goto :shares_own' in code
@@ -880,11 +883,16 @@ def test_restore_bat_runs_that_do_not_relocate_use_in_place():
     assert not any('"%DISC_ROOT_S%"=="%TOOLS%\\"' in ln for ln in merge)
     done = _label_body(content, ":restore_done")
     i = done.index(":all_done_in_place")
-    assert done[i + 1:i + 5] == [
+    # Pre-tag review D2-7: whether the folder was there is noted first;
+    # it is claimed again only when it holds other files (D3-2).
+    assert done[i + 3:i + 9] == [
         'if /i "!TOOLS!"=="!TOOLS_TOP!\\in-place" rmdir /s /q "!TOOLS!" 2>nul',
         'del /f /q "!TOOLS_TOP!\\.lcsas-tools" >nul 2>nul',
         'rmdir "!TOOLS_TOP!" >nul 2>nul',
-        'if exist "!TOOLS_TOP!\\" call :claim_tools "%TOOLS_TOP%"',
+        'set "TT_FULL="',
+        'if exist "!TOOLS_TOP!\\" for /f "delims=" %%F in (\'dir /b /a "!TOOLS_TOP!" '
+        '2^>nul ^<nul\') do set "TT_FULL=1"',
+        'if defined TT_FULL call :claim_tools "%TOOLS_TOP%"',
     ], done[i:]
 
 
@@ -958,7 +966,8 @@ def test_restore_bat_disc_text_never_breaks_out_of_quotes():
     assert 'set "NEWEST_LABEL=!RL_LABEL!"' in code
     assert not [ln for ln in code if "%RL_LABEL%" in ln or "%MF_LABEL%" in ln]
     mf = code.index('set "RL_LABEL=!MF_LABEL!"')
-    assert code[mf + 1:mf + 3] == ["call :label_ok", "call :parse_label"]
+    assert code[mf + 1:mf + 4] == ["call :label_ok", 'set "MF_LABEL=!RL_LABEL!"',
+                                   "call :parse_label"]
     marker = code[code.index(":read_marker"):code.index(":marker_nosplit")]
     nc = marker.index('set "_T=!MK_NC: =!"')
     assert marker[nc + 1] == 'set "_T=!_T:"=#!"' and '("x%_T%")' in marker[nc + 2]
@@ -1256,3 +1265,152 @@ def test_restore_bat_heir_inputs_966():
     done = _label_body(content, ":restore_done")
     assert "echo  Restore complete.  !RC_N! !RC_F! restored to:" in done
     assert 'if defined REPO_PICK set "REPO_PICK=!REPO_PICK: =!"' in code
+
+
+# ── rc13 pre-tag review (#1010): the share card lines and the older-disc
+#    question.  Functional proof: the rows of tests/contract/journeys.py
+#    named in each test (wine in CI, and real cmd in windows-e2e).
+
+
+def test_restore_bat_share_card_lines_name_no_card_by_number():
+    """D1-1/D2-5: "Share card 1 was not typed right", "Card 2 is not from
+    the same split as card 1" and "Type card 2 again" numbered the cards
+    by the order they were typed in, which the card's own heading
+    ("Share : 3 of 3") contradicts.  The card is checked in a file named
+    "the card you just typed", which is how lcsas-shares' line names it.
+    Rows: "split password, the card headed 3 of 3 first, then a mistyped
+    card"; "split password, a card of another split named, then R"."""
+    content = RESTORE_BAT.read_text()
+    code = _code(content)
+    assert '> "%SH_DIR%\\the card you just typed" echo !SHARE!' in code
+    assert ('move /y "%SH_DIR%\\the card you just typed" "%SH_DIR%\\card%SI%.txt" '
+            '>nul 2>nul <nul') in code
+    bad = _label_body(content, ":share_bad")
+    assert "echo That share card was not typed right: the line above says where." in bad
+    other = "\n".join(_label_body(content, ":share_other_split"))
+    assert "This card is not from the same split as the first card you typed:" in other
+    assert "The first card you typed begins '!SKW_FIRST!'; this card begins '!SKW!'." in other
+    assert "Type another card of that split, or R then ENTER to start again" in other
+    shown = [ln for ln in code if ln.startswith("echo") and re.search(
+        r"\b[Cc]ard (?:%SI%|\d)", ln)]
+    assert not shown, shown
+
+
+def test_restore_bat_third_enter_at_the_older_disc_says_older():
+    """D1-4/D2-1: the third ENTER with the older disc still in used it
+    (and restored its older backup) without OLDER_<id>, so neither the
+    line before the restore nor the closing frame said OLDER.  Row:
+    "older disc at the question, ENTER three times with it still in"."""
+    content = RESTORE_BAT.read_text()
+    code = _code(content)
+    i = code.index(":older_tired")
+    assert code[i + 1:i + 4] == [
+        "echo  No other disc after three tries, so the OLDER backup on this disc",
+        "echo  ^(!OC_LABEL!^) is used.",
+        ":older_use"], code[i:i + 5]
+
+
+def test_restore_bat_keeps_the_older_choice_in_the_tools_folder():
+    """D2-2: the O choice lived only in this process's OLDER_<id> (and
+    resume.cfg for the set carried on), so a resumed run's next set, or a
+    run again from the META disc, restored the older backup with no
+    OLDER line.  As restore.sh's .from and .older-sets: <id>.from.txt
+    names the disc each copy was read from, <id>.older.txt the disc
+    chosen with O; OLDER while they agree.  D2-8: the question's lines
+    name each set's own source.  Row: "older disc at the question, O,
+    stopped, carried on, then the other set"."""
+    content = RESTORE_BAT.read_text()
+    code = _code(content)
+    done = _label_body(content, ":merge_set_done")
+    assert done == [
+        ":merge_set_done",
+        '(2>nul > "%TOOLS%\\metadata\\%~1.from.txt" echo !NEWEST_LABEL!) 2>nul',
+        "if not defined OLDER_%~1 goto :eof",
+        '(2>nul > "%TOOLS%\\metadata\\%~1.older.txt" echo !OLDER_%~1!) 2>nul',
+        "goto :eof"], done
+    assert 'if exist "!MS_DST!\\index\\" goto :merge_set_done' in code
+    sel = code[code.index(":repo_selected"):code.index(":older_label_known")]
+    assert sel[-6:-4] == ["call :older_from_files",
+                          "if defined OLDER_LABEL goto :older_label_known"], sel
+    files = "\n".join(_label_body(content, ":older_from_files"))
+    assert files.count("call :label_ok") == 2
+    assert 'if not "!RL_LABEL!"=="!OF_FROM!" goto :eof' in files
+    one = "\n".join(_label_body(content, ":older_one"))
+    assert "MF_LABEL" not in one
+    assert 'if defined OS_FROM set "OS_WHERE=the copy read from the disc labelled !OS_FROM!"' in one
+    assert 'if not "!OS_FROM!"=="!OC_FROM!" set "OC_MIXED=1"' in one
+    assert 'set "OC_USE=the copies named above"' in code
+    assert "echo  S then ENTER: use !OC_USE!." in code
+
+
+def test_restore_bat_s_after_the_disc_came_out_reads_the_drives_again():
+    """D2-3: after the disc was taken out at the older-disc question, S
+    merged whatever disc was then in that drive, unchecked, under an
+    empty label, and wrote "ECHO is off." into merged-from.txt.  Row:
+    "older disc at the question, taken out and put back, then S"."""
+    content = RESTORE_BAT.read_text()
+    code = _code(content)
+    i = code.index(":older_keep")
+    keep = code[i:code.index(":older_quit")]
+    assert keep[3:] == [
+        "call :find_newest",
+        "if not defined NEWEST_ROOT goto :eof",
+        'if "!NEWEST_LABEL!"=="!OC_LABEL!" goto :eof',
+        "echo.",
+        "echo [lcsas-restore] newest data disc: !NEWEST_LABEL! in drive !NEWEST_ROOT:~0,2!",
+        "goto :older_again"], keep
+    # Another disc is checked again; the sets kept are not asked about.
+    assert 'if "!KEPT_%~1!"=="1" goto :eof' in _label_body(content, ":older_one")
+    gone = "\n".join(code[code.index(":older_gone"):code.index(":older_keep")])
+    assert 'set "NEWEST_ROOT=%OC_ROOT%"' not in gone
+    i = code.index(":merge_fresh")
+    assert code[i + 3] == "if not defined NEWEST_ROOT goto :eof", code[i:i + 5]
+    w = code.index('(2>nul > "%TOOLS%\\merged-from.txt" echo !NEWEST_LABEL!) 2>nul')
+    assert code[w - 1] == "if not defined NEWEST_LABEL goto :eof"
+
+
+def test_restore_bat_no_disc_at_the_older_disc_question_gives_up_aloud():
+    """D2-4: the third empty answer with no disc in went on silently
+    (sharing the same-disc counter).  No-disc answers now count on their
+    own, five as at the newest data disc question, and the script says
+    what it goes on with.  Rows: "older disc at the question, ENTER, then
+    taken out: asked again"; "older disc at the question, taken out and
+    none put in"."""
+    content = RESTORE_BAT.read_text()
+    code = _code(content)
+    gone = code[code.index(":older_gone"):code.index(":older_keep")]
+    assert "set /a OC_NONE+=1" in gone
+    assert "if %OC_NONE% geq 5 goto :older_none" in gone
+    assert "if %OC_EMPTY% geq 3 goto :eof" not in gone
+    assert ("echo  No data disc after five tries: the restore goes on with !OC_USE!,"
+            in gone)
+
+
+def test_restore_bat_merge_cannot_drops_the_older_mark():
+    """D2-6: with the tools folder unwritable the META disc's copy is
+    restored, yet OLDER_<id> stayed, so the frame said OLDER."""
+    content = RESTORE_BAT.read_text()
+    code = _code(content)
+    i = code.index(":merge_cannot")
+    body = code[i:code.index("goto :eof", i) + 1]
+    assert 'for %%T in (%OC_LIST%) do set "OLDER_%%T="' in body, body
+
+
+def test_restore_bat_closing_line_in_place():
+    """D2-7: run in place, the closing line said the tools folder "was
+    removed" when it was never made (STAYING_ON_DISC), and invited taking
+    the disc out while cmd still read the script from it.  D3-2: an
+    empty folder that could not be removed was said to hold other
+    files."""
+    content = RESTORE_BAT.read_text()
+    code = _code(content)
+    i = code.index(":all_done_in_place")
+    end = code[i:code.index(":all_done_said", i) + 1]
+    assert 'if exist "!TOOLS_TOP!\\" set "CLOSE_DIR=!TOOLS_TOP!"' in end
+    assert "if defined CLOSE_DIR echo The tools folder ^(!CLOSE_DIR!^) !CLOSE_SAYS!." in end
+    assert ('if exist "!TOOLS_TOP!\\" set "CLOSE_SAYS=is empty but could not be '
+            'removed; you may delete it"') in end
+    assert 'if defined TT_FULL set "CLOSE_SAYS=was kept: it holds other files"' in end
+    assert ("if defined ON_DISC echo The restore is finished.  Take the disc out "
+            "once this window has closed.") in end
+    assert 'if defined STAYING_ON_DISC set "ON_DISC=1"' in end

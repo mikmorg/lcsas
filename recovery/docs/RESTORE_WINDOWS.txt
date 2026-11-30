@@ -484,7 +484,8 @@ password; if that password is wrong, C then ENTER goes back to the
 cards.  A card typed twice (in full or in 4-letter words) is named,
 and so is a card of another split, as you type it: every card of one
 split begins with the same two words.  Type another card, or R then
-ENTER to start again with card 1.
+ENTER to start again with any card.  No message names a card by the
+order you typed it in.
 
 TO TYPE NO CARDS: put each card in a text file of its own, all in
 one folder (a retyped card, or the card file as it was printed: its
@@ -602,12 +603,15 @@ It then asks, and each key means one thing:
      S then ENTER: use the copy from the META disc.  Q then ENTER: quit.
 
 ENTER looks again; with the same disc still in, the script says so
-and asks again (the third ENTER in a row with no other disc uses the
-disc, and says so: the script cannot tell ENTER from the end of its
-input).  O uses the disc, and so its older backup: the restore says
-so before it starts and in the frame at its end ("This was an OLDER
-backup (disc ...).").  S then ENTER uses the copy in hand
-(the newest backup).  A disc of ANOTHER LCSAS archive, none of whose
+and asks again.  The script cannot tell ENTER from the end of its
+input, so the third ENTER in a row with the same disc still in uses
+that disc, as O does, and says so; with no data disc in a drive, the
+fifth ENTER in a row goes on with the copy in hand, and says so.  O
+uses the disc, and so its older backup: the restore says so before
+it starts and in the frame at its end ("This was an OLDER backup
+(disc ...)."), and so does a restore carried on later, or the next
+backup set restored from the same tools folder.  S then ENTER uses
+the copy in hand (the newest backup).  A disc of ANOTHER LCSAS archive, none of whose
 backup sets is this archive's, is refused: its sets are not listed.
 A disc whose sets were all retired (the META disc's
 metadata\RETIRED_SETS.txt names them) is this archive's: it is used,
@@ -853,10 +857,11 @@ TROUBLESHOOTING -- error messages
       restored, and no other recovery tier was tried -- they all
       read the same keys, so they would fail the same way.
 
-"Share card N was not typed right"
-   -> The line above it names the word that is not a share word, or
-      says that a word is missing or the card's check failed.  Type
-      the card again, word by word against the paper.
+"That share card was not typed right"
+   -> The line above it ("share 1 (the card you just typed): ...")
+      names the word that is not a share word, or says that a word is
+      missing or the card's check failed.  Type the card again, word
+      by word against the paper.
 
 "Those share cards do not fit together"
    -> Each card is fine on its own, but together they do not rebuild

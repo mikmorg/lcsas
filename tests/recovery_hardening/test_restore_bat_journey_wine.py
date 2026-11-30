@@ -806,7 +806,10 @@ def test_split_password_from_two_of_three_cards(fresh: _Wine, tmp_path: Path) ->
             f"need any 2 of them (Split ID {photos.split_id:05d}).") in intro, intro
     assert "type P then ENTER" in intro, intro
     assert "'zqzq' is not a share word" in bad, bad
-    assert "Share card 1 was not typed right" in bad, bad
+    # Pre-tag review D1-1: the card is not named by the order it was
+    # typed in.
+    assert "share 1 (the card you just typed): word" in bad, bad
+    assert "That share card was not typed right" in bad, bad
     assert "typed so far: 2 of" not in out, out
     # #1002: no card is asked for by a number, only how many are typed.
     assert out.count("Share cards typed so far: 0 of the 2 needed.") == 2, out
@@ -1628,7 +1631,8 @@ def test_tier1_missing_stops_a_set_read_from_the_discs(
 def test_cards_from_two_splits_then_q_at_a_card(fresh: _Wine, tmp_path: Path) -> None:
     """#607: a card of the same password from another split is good
     alone.  #966: it is named as it is typed ("not from the same split as
-    card 1") and card 2 is asked again; R starts again with card 1.  Two
+    the first card you typed", pre-tag review D1-1) and another card is
+    asked for; R starts again, with any card.  Two
     cards of one 3-of-3 split, where the set says 2, are each good alone
     and together "do not fit together"; ENTER types the cards again, and
     Q at the second card's question (a card file already written) ends the run
@@ -1667,9 +1671,10 @@ def test_cards_from_two_splits_then_q_at_a_card(fresh: _Wine, tmp_path: Path) ->
     out = run.text
     _assert_clean(out)
     assert rc == 77, f"rc={rc}\n{out}"
-    assert "Card 2 is not from the same split as card 1" in named, named
+    assert ("This card is not from the same split as the first card you typed"
+            in named), named
     begins = " ".join(photos.shares[0].split()[:2])
-    assert f"Card 1 begins '{begins}'" in named, named
+    assert f"The first card you typed begins '{begins}'" in named, named
     assert "Those share cards do not fit together" in misfit, misfit
     assert "No password was given, so nothing was restored." in out, out
     assert "[tier 1] running" not in out, out
