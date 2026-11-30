@@ -859,8 +859,7 @@ set "CAND_K_%NCAND%=!MK_K!"
 set "CAND_N_%NCAND%=!MK_N!"
 set "CAND_SID_%NCAND%=!MK_SID!"
 REM CAND_ONE_<n>: its marker says split=none, one password.
-set "CAND_ONE_%NCAND%="
-if /i "!MK_SPLIT!"=="none" set "CAND_ONE_%NCAND%=1"
+set "CAND_ONE_%NCAND%=!MK_ONE!"
 set "_LB=!MK_NC!"
 if not defined _LB set "_LB=!_CN!"
 if defined MK_K set "_LB=!_LB! (password split: any !MK_K! of !MK_N! share cards)"
@@ -879,7 +878,7 @@ REM name_cmd=), and name_cmd= is fetched alone with findstr.  Real cmd
 REM puts a for variable's text in after it has parsed the command, but
 REM wine puts it in before, so a name with & or | in it would be run
 REM there.  (The "#" lines have no "=": they set nothing.)
-for %%K in (ID NC SPLIT SID K N) do set "MK_%%K="
+for %%K in (ID NC SPLIT SID K N ONE) do set "MK_%%K="
 if not exist "%~1\LCSAS_BACKUP_SET.txt" goto :eof
 for /f "usebackq eol=n tokens=1,* delims==" %%A in ("%~1\LCSAS_BACKUP_SET.txt") do (
     if "%%A"=="id" set "MK_ID=%%B"
@@ -912,6 +911,9 @@ for /f "tokens=1,2" %%a in ("%_T%") do (
     set "MK_K=%%a"
     set "MK_N=%%b"
 )
+REM MK_ONE: split=none, one password (rc13 final review).  Compared with
+REM %%...%%, once the quotes are gone: wine reads a "!VAR!" too early.
+if /i "%_T%"=="none" set "MK_ONE=1"
 call :to_number "%MK_K%" MK_K
 call :to_number "%MK_N%" MK_N
 if not defined MK_N set "MK_K="
@@ -1748,6 +1750,9 @@ REM say what to do (rc13 final heir review).  Read with set /p and shown
 REM with !...!, so no character typed is ever parsed as a command.
 set "KS_LINE="
 set /p "KS_LINE=" <"%SH_DIR%\keyshare.txt"
+REM Where lcsas-shares ends its lines with LF alone (as under wine),
+REM set /p reads both lines: the second is cut out here.
+if defined KS_LINE set "KS_LINE=!KS_LINE:lcsas-shares: one or more shares failed individual validation; fix the flagged words above and retry=!"
 if not defined KS_LINE goto :share_bad_said
 if not "!KS_LINE:~0,35!"=="share 1 (the card you just typed): " goto :share_bad_other
 echo   The card you just typed: !KS_LINE:~35!

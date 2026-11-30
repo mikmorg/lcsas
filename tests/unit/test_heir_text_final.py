@@ -57,6 +57,11 @@ def test_restore_bat_shows_the_bad_word_without_the_share_number() -> None:
     assert ('if not "!KS_LINE:~0,35!"=="share 1 (the card you just typed): " '
             "goto :share_bad_other") in code
     assert len("share 1 (the card you just typed): ") == 35
+    # Under wine lcsas-shares ends its lines with LF alone, and set /p
+    # read both: the jargon line is cut out of what it read.
+    assert ('if defined KS_LINE set "KS_LINE=!KS_LINE:lcsas-shares: one or more '
+            'shares failed individual validation; fix the flagged words above '
+            'and retry=!"') in code
     assert "echo   The card you just typed: !KS_LINE:~35!" in RESTORE_BAT
 
 
@@ -115,7 +120,8 @@ def test_restore_bat_points_at_the_combiner_only_when_the_split_is_unknown() -> 
     before = [ln.strip() for ln in pw_ask[:at]]
     assert "if defined SPLIT_K goto :pw_prompt" in before
     assert "if defined SPLIT_NONE goto :pw_prompt" in before
-    assert 'if /i "!MK_SPLIT!"=="none" set "CAND_ONE_%NCAND%=1"' in RESTORE_BAT
+    assert 'if /i "%_T%"=="none" set "MK_ONE=1"' in RESTORE_BAT
+    assert 'set "CAND_ONE_%NCAND%=!MK_ONE!"' in RESTORE_BAT
     assert 'set "SPLIT_NONE=!CAND_ONE_%SEL%!"' in RESTORE_BAT
 
 

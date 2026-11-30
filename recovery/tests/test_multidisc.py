@@ -759,7 +759,7 @@ def case_single_drive_script_relocation() -> int:
             print("FAIL (script-relocation): no 'copied recovery binaries' "
                   "message in log", file=sys.stderr)
             return 1
-        if "you may eject the meta disc" not in log:
+        if "you may eject the META disc" not in log:
             print("FAIL (script-relocation): no eject-hint in log",
                   file=sys.stderr)
             return 1
