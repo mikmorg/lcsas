@@ -218,7 +218,7 @@ def _password_changes(
     from lcsas.burn.orchestrator import password_changes
     from lcsas.config.mirrors import config_for_repo
     from lcsas.db.repos import REPO_STATUS_RETIRED, list_repos, same_mirror_path
-    from lcsas.meta.builder import _is_dir_bounded
+    from lcsas.utils.fs import is_dir_bounded
 
     mirrors: dict[str, Path] = {}
     names: dict[str, str] = {}
@@ -242,7 +242,7 @@ def _password_changes(
             path = Path(repo.mirror_path)
         else:
             continue
-        if _is_dir_bounded(path / "keys", MIRROR_PROBE_TIMEOUT_S) is not True:
+        if is_dir_bounded(path / "keys", MIRROR_PROBE_TIMEOUT_S) is not True:
             logger.debug("Password check: %s/keys is not there or did not "
                          "answer; nothing is said of '%s'.", path, repo.name)
             continue

@@ -22,10 +22,8 @@ import logging
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
-import time
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path, PurePosixPath
@@ -56,7 +54,7 @@ from lcsas.meta.upstream import (
     write_payload,
 )
 from lcsas.meta.upstream import payload as upstream_payload
-from lcsas.utils.fs import PYTHON_BYTECODE
+from lcsas.utils.fs import PYTHON_BYTECODE, is_dir_bounded
 from lcsas.utils.hashing import sha256_file
 
 _logger = logging.getLogger(__name__)
@@ -530,87 +528,8 @@ def recovery_manifests(recovery_root: Path) -> dict[str, str]:
 _MIRROR_PROBE_TIMEOUT_S = 5.0
 
 
-def _is_dir_bounded(
-    path: Path, timeout: float = _MIRROR_PROBE_TIMEOUT_S
-) -> bool | None:
-    """``path.is_dir()`` with a wall-clock bound.
-
-    Returns ``True``/``False`` as ``is_dir()`` would, or ``None`` when
-    the probe did not answer within *timeout* — i.e. the path is on a
-    hung mount and the answer is unknowable without blocking.
-
-    The probe runs in a forked **child process**, not a thread.  That is
-    not a style preference: a blocking ``stat()`` cannot be interrupted,
-    so the probe must be *abandonable*, and an abandoned daemon thread
-    still stops CPython 3.12 from exiting — it never reaches a GIL
-    checkpoint where finalization could discard it, so the build hangs
-    at exit instead of in the middle.  Measured against a FUSE mount
-    whose ``getattr`` never returns: with a thread the process never
-    exits; with a child process it exits immediately.  A child that
-    ignores SIGKILL (a hard NFS mount's uninterruptible ``stat()``) is
-    simply left behind and reparented to init when we exit — which is
-    why the kill below is *not* followed by a blocking wait.
-
-    ``OSError`` is caught in the child: ``pathlib`` swallows
-    ENOENT/ENOTDIR/ELOOP but not ESTALE, and "cannot read this mirror"
-    is the same decision as ``False``.
-    """
-    if not hasattr(os, "fork"):  # pragma: no cover — Linux build host
-        try:
-            return path.is_dir()
-        except OSError:
-            return False
-    try:
-        pid = os.fork()
-    except OSError:  # pragma: no cover — fork exhaustion
-        try:
-            return path.is_dir()
-        except OSError:
-            return False
-
-    if pid == 0:
-        # Child: report through the exit status and never run any
-        # interpreter cleanup (our parent's buffers are shared).
-        code = 1
-        try:
-            # Detach the inherited stdio first.  An abandoned child
-            # holding the write end of our stdout keeps a downstream
-            # `lcsas meta build | tee` (or any pipeline, or CI's log
-            # capture) waiting for EOF long after we exit — measured:
-            # the build itself finished in 5s and the pipeline hung
-            # forever.  Nothing here writes, so /dev/null loses nothing.
-            devnull = os.open(os.devnull, os.O_RDWR)
-            for fd in (0, 1, 2):
-                os.dup2(devnull, fd)
-            code = 0 if path.is_dir() else 1
-        except BaseException:
-            code = 1
-        finally:
-            os._exit(code)
-
-    deadline = time.monotonic() + timeout
-    while True:
-        try:
-            reaped, status = os.waitpid(pid, os.WNOHANG)
-        except ChildProcessError:
-            # Someone else reaped it (a host application's SIGCHLD
-            # handler) — the answer is gone, so report "unknown" rather
-            # than invent one.
-            return None
-        if reaped == pid:
-            return os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
-        if time.monotonic() >= deadline:
-            break
-        time.sleep(0.01)
-
-    # Abandon it.  SIGKILL is best-effort — a process wedged in an
-    # uninterruptible stat() will not take it — so the reap is
-    # non-blocking and the child, if still alive, is left to init.
-    with contextlib.suppress(OSError):
-        os.kill(pid, signal.SIGKILL)
-    with contextlib.suppress(OSError):
-        os.waitpid(pid, os.WNOHANG)
-    return None
+#: The bounded mirror probe lives in lcsas.utils.fs (shared with `lcsas status`, #1003).
+_is_dir_bounded = is_dir_bounded
 
 
 @dataclass(frozen=True)
