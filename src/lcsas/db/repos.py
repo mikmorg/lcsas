@@ -395,7 +395,8 @@ class RetiredSet:
 
         #1020: when some location holds no disc of it, the one-disc
         sentence names the locations that do; the estate card (*card*,
-        reprinted by the owner) also names those that do not.  A disc
+        reprinted by the owner) also names those that do not, last, so that
+        "that disc" still follows the disc it means.  A disc
         never says so: a later disc of the set may reach them."""
         if self.last_label is None:
             return (f"{self.name}: retired.  None of its backups is on a "
@@ -405,14 +406,14 @@ class RetiredSet:
             missing = f"  There is no disc of it at {_and_list(self.absent)}."
         if len(self.starts) > 1:
             return (f"{self.name}: retired after {self.last_date}.  Its "
-                    f"backups are on the discs {self.where()}.{missing}  To "
+                    f"backups are on the discs {self.where()}.  To "
                     "restore it, use the highest-numbered of those discs "
-                    'that you have as the "newest data disc".')
+                    f'that you have as the "newest data disc".{missing}')
         where = (self.where() if self.absent
                  else f"up to {self.last_label}")
         return (f"{self.name}: retired after {self.last_date}.  Its backups "
-                f"are on the discs {where}.{missing}  To restore it, "
-                'use that disc as the "newest data disc".')
+                f"are on the discs {where}.  To restore it, "
+                f'use that disc as the "newest data disc".{missing}')
 
 
 def _and_list(items: Sequence[str]) -> str:
