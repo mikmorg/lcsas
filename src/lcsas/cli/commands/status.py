@@ -190,6 +190,12 @@ def _volumes_needing_reburn(
     return sorted(result)
 
 
+#: How long ``status`` waits for a mirror's ``keys/`` to answer (#427): a
+#: stale NFS/CIFS mount blocks a stat() for the mount's timeout.  The
+#: meta build's probe bound (``lcsas.meta.builder._MIRROR_PROBE_TIMEOUT_S``).
+MIRROR_PROBE_TIMEOUT_S = 5.0
+
+
 def _password_changes(
     conn: sqlite3.Connection, config: LCSASConfig | None,
 ) -> list[PasswordChange]:
@@ -200,26 +206,47 @@ def _password_changes(
     volume (not split) or the next ``password split`` (split), which
     record the new key file.  A mirror that cannot be placed or read says
     nothing.
+
+    Pre-tag D4-2 (#427): a retired repository is skipped, and its mirror
+    is not touched.  Each other mirror is placed without touching the
+    file system, and its ``keys/`` is probed with a time bound
+    (:data:`MIRROR_PROBE_TIMEOUT_S`) before it is read; one that does not
+    answer in time says nothing, so a stale mount cannot hang ``status``.
     """
+    from pathlib import Path
+
     from lcsas.burn.orchestrator import password_changes
-    from lcsas.config.mirrors import config_for_repo, mirror_path
-    from lcsas.db.repos import list_repos
-    from lcsas.exceptions import ConfigError
+    from lcsas.config.mirrors import config_for_repo
+    from lcsas.db.repos import REPO_STATUS_RETIRED, list_repos, same_mirror_path
+    from lcsas.meta.builder import _is_dir_bounded
 
     mirrors: dict[str, Path] = {}
     names: dict[str, str] = {}
     for repo in list_repos(conn):
-        try:
-            path = mirror_path(config, repo)
-        except (ConfigError, OSError):
+        if repo.status == REPO_STATUS_RETIRED:
             continue
-        if path is None:
+        cfg = None
+        if config is not None:
+            # The config_for_repo join, lexical only: its resolve() step
+            # is a stat() of every mirror.
+            cfg = next(
+                (c for c in config.repositories.values()
+                 if repo.mirror_path
+                 and same_mirror_path(c.mirror_path, repo.mirror_path)),
+                None,
+            ) or config_for_repo(config, repo.name, "")
+        if cfg is not None:
+            path = cfg.mirror_path
+            names[repo.repo_id] = cfg.name
+        elif repo.mirror_path:
+            path = Path(repo.mirror_path)
+        else:
+            continue
+        if _is_dir_bounded(path / "keys", MIRROR_PROBE_TIMEOUT_S) is not True:
+            logger.debug("Password check: %s/keys is not there or did not "
+                         "answer; nothing is said of '%s'.", path, repo.name)
             continue
         mirrors[repo.repo_id] = path
-        cfg = (config_for_repo(config, repo.name, repo.mirror_path)
-               if config is not None else None)
-        if cfg is not None:
-            names[repo.repo_id] = cfg.name
     return password_changes(conn, mirrors, names)
 
 
@@ -424,9 +451,21 @@ def _cmd_status(args: argparse.Namespace) -> int:
     )
     from lcsas.db.volume_copies import find_stale_copies
     from lcsas.db.volumes import list_volumes
+    from lcsas.exceptions import ConfigError
 
     doc: dict[str, Any] = {}
-    config = _load_config_opt(args)
+    if getattr(args, "db", None):
+        # Pre-tag D4-3: with --catalog the config is needed only for the
+        # password check (#1003).  As in rc12, a config that does not load
+        # does not stop the status; the password check then says nothing.
+        try:
+            config = _load_config_opt(args)
+        except ConfigError as e:
+            logger.debug("Config not loaded (%s); the password check is "
+                         "left out.", e)
+            config = None
+    else:
+        config = _load_config_opt(args)
     db_path = _resolve_db_path(args, config)
     with _open_catalog(args, mode="read", db_path=db_path) as conn:
         if args.stale_copies:

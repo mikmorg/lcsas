@@ -20,8 +20,12 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import shutil
 import sqlite3
+import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -462,3 +466,126 @@ def test_status_and_a_stage_with_nothing_to_stage_say_split_again(
     assert _REFUSAL in caplog.text
     assert _KEEP_OLD in caplog.text
     assert inst.snapshot() == before
+
+
+def _failing_xorriso(root: Path) -> Path:
+    """A folder with an ``xorriso`` that answers the version probe with the
+    real one and fails every mastering run, as a full or broken staging
+    disk would."""
+    real = shutil.which("xorriso")
+    assert real is not None
+    fakebin = root / "fakebin"
+    fakebin.mkdir()
+    tool = fakebin / "xorriso"
+    tool.write_text(
+        "#!/bin/sh\n"
+        f'case "$*" in *version*) exec "{real}" "$@" ;; esac\n'
+        'echo "mastering failed (test)" >&2\n'
+        "exit 1\n"
+    )
+    tool.chmod(0o755)
+    return fakebin
+
+
+def test_a_stage_that_stages_nothing_keeps_the_change_reported(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pre-tag D4-1: a stage that passed its checks and then failed before
+    any volume was made recorded the new key file, so `status` went quiet
+    although no disc staged after the change existed."""
+    inst = _install(tmp_path / "x", split=False)
+    _stage_and_burn(inst)
+    (old_key,) = _key_files(inst)
+    new_key = _change_password(inst, "scratch-password-alpha-changed")
+    inst.backup("alpha", "f2.bin")
+    assert inst.lcsas("scan") == 0
+    changed = "password of 'alpha' changed since its key file was recorded"
+
+    path = os.environ["PATH"]
+    monkeypatch.setenv("PATH", f"{_failing_xorriso(inst.root)}:{path}")
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        assert inst.lcsas("stage", "--partial") == 1
+    assert "no volume was staged" in caplog.text
+    monkeypatch.setenv("PATH", path)
+
+    (row,) = inst.query("SELECT encryption_key_id FROM repositories")
+    assert row[0] == old_key
+    text, doc = _status(inst, caplog, capsys)
+    assert changed in text
+    assert doc == [{"repository": "alpha", "split_on": None}]
+
+    # The next stage that stages a volume says it and records it.
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        assert inst.lcsas("stage", "--partial") == 0
+    assert "password of 'alpha' changed since" in caplog.text
+    (row,) = inst.query("SELECT encryption_key_id FROM repositories")
+    assert row[0] == new_key
+    text, doc = _status(inst, caplog, capsys)
+    assert changed not in text
+    assert doc == []
+
+
+def test_status_reads_no_retired_mirror(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pre-tag D4-2: a retired repository is backed up no more, so `status`
+    says nothing of its password and does not look at its mirror (an old
+    NAS mount that may no longer answer)."""
+    inst = _install(tmp_path / "x", split=False)
+    _stage_and_burn(inst)
+    _change_password(inst, "scratch-password-alpha-changed")
+    _text, doc = _status(inst, caplog, capsys)
+    assert doc == [{"repository": "alpha", "split_on": None}]
+
+    assert inst.lcsas("repo", "retire", "alpha") == 0
+    mirror = str(inst.mirror("alpha"))
+    looked: list[str] = []
+    real_stat = os.stat
+
+    def stat(path: Any, *a: Any, **k: Any) -> os.stat_result:
+        if os.fspath(path).startswith(mirror):
+            looked.append(os.fspath(path))
+        return real_stat(path, *a, **k)
+
+    monkeypatch.setattr(os, "stat", stat)
+    text, doc = _status(inst, caplog, capsys)
+    monkeypatch.undo()
+    assert "password of 'alpha' changed" not in text
+    assert doc == []
+    assert looked == []
+
+
+def test_status_does_not_hang_on_a_mirror_that_does_not_answer(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pre-tag D4-2 (#427): a stale NFS/CIFS mount blocks a stat() for the
+    mount's timeout.  Here every stat() under the mirror blocks for 20 s;
+    `status` (text, then --json) still finishes in seconds and says
+    nothing of that mirror."""
+    import lcsas.cli.commands.status as status_mod
+
+    inst = _install(tmp_path / "x", split=False)
+    _stage_and_burn(inst)
+    _change_password(inst, "scratch-password-alpha-changed")
+    mirror = str(inst.mirror("alpha"))
+    real_stat = os.stat
+
+    def hung_stat(path: Any, *a: Any, **k: Any) -> os.stat_result:
+        if os.fspath(path).startswith(mirror):
+            time.sleep(20)
+        return real_stat(path, *a, **k)
+
+    monkeypatch.setattr(os, "stat", hung_stat)
+    monkeypatch.setattr(status_mod, "MIRROR_PROBE_TIMEOUT_S", 1.0,
+                        raising=False)
+    start = time.monotonic()
+    _text, doc = _status(inst, caplog, capsys)
+    took = time.monotonic() - start
+    monkeypatch.undo()
+    assert took < 15, f"status waited {took:.0f} s on the mirror"
+    assert doc == []
