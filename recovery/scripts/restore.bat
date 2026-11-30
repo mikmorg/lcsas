@@ -425,7 +425,7 @@ if defined COPY_BAD (
 )
 
 echo [lcsas-restore] copied recovery files to !TOOLS!
-echo [lcsas-restore] you may eject the meta disc when the binary
+echo [lcsas-restore] you may eject the META disc when the binary
 echo                 prompts for a data disc.
 
 REM Re-launch the copy in the tools folder, and end THIS one first.
@@ -495,7 +495,7 @@ if /i "%~1"=="--check-disc" (
     set "ECC_BIN=%RECOVERY%\bin\%ARCH%\lcsas-ecc.exe"
     if not exist "!ECC_BIN!" (
         echo ERROR: no lcsas-ecc.exe under !RECOVERY!\bin\%ARCH%\ --
-        echo this meta disc cannot repair discs.  Try the newest META disc.
+        echo this META disc cannot repair discs.  Try the newest META disc.
         pause
         exit /b 3
     )
@@ -858,6 +858,9 @@ set "CAND_NC_%NCAND%=!MK_NC!"
 set "CAND_K_%NCAND%=!MK_K!"
 set "CAND_N_%NCAND%=!MK_N!"
 set "CAND_SID_%NCAND%=!MK_SID!"
+REM CAND_ONE_<n>: its marker says split=none, one password.
+set "CAND_ONE_%NCAND%="
+if /i "!MK_SPLIT!"=="none" set "CAND_ONE_%NCAND%=1"
 set "_LB=!MK_NC!"
 if not defined _LB set "_LB=!_CN!"
 if defined MK_K set "_LB=!_LB! (password split: any !MK_K! of !MK_N! share cards)"
@@ -957,6 +960,7 @@ if not defined SET_NAME set "SET_NAME=!CAND_NAME_%SEL%!"
 set "SPLIT_K=!CAND_K_%SEL%!"
 set "SPLIT_N=!CAND_N_%SEL%!"
 set "SPLIT_SID=!CAND_SID_%SEL%!"
+set "SPLIT_NONE=!CAND_ONE_%SEL%!"
 REM OLDER_LABEL (#1002): the label of the older disc the reader chose
 REM with O at the older-disc question, when this set is one of those the
 REM question named and its newest backup is restored (a backup named
@@ -1442,7 +1446,12 @@ set "PW_NOTE_SAID=1"
 echo.
 echo What you type for the password is shown on the screen: make sure
 echo nobody is looking.  RESTORE_WINDOWS.txt shows how to type it hidden.
+REM Split: the script asks for the cards itself (or has said why it
+REM cannot).  One password, as the set's marker says: no cards to
+REM rebuild it from.  Only a set whose marker says neither (an older
+REM disc) gets the pointer to the share combiner (rc13 final review).
 if defined SPLIT_K goto :pw_prompt
+if defined SPLIT_NONE goto :pw_prompt
 echo If PASSWORD_INFO.txt says the password is SPLIT into share cards,
 echo rebuild it first with bin\%ARCH%\lcsas-shares.exe -- see
 echo recovery\docs\RESTORE_WINDOWS.txt, "SHARE CARDS (SPLIT PASSWORDS)".
@@ -1731,7 +1740,22 @@ goto :share_next
 
 :share_bad
 echo.
-type "%SH_DIR%\keyshare.txt"
+REM lcsas-shares' first line names the bad word: "share 1 (the card you
+REM just typed): word 5 'x' is not a share word".  It is shown as "The
+REM card you just typed: word 5 ...", with no number, and its second
+REM line ("failed individual validation") is left out: the lines below
+REM say what to do (rc13 final heir review).  Read with set /p and shown
+REM with !...!, so no character typed is ever parsed as a command.
+set "KS_LINE="
+set /p "KS_LINE=" <"%SH_DIR%\keyshare.txt"
+if not defined KS_LINE goto :share_bad_said
+if not "!KS_LINE:~0,35!"=="share 1 (the card you just typed): " goto :share_bad_other
+echo   The card you just typed: !KS_LINE:~35!
+goto :share_bad_said
+:share_bad_other
+echo   !KS_LINE!
+:share_bad_said
+set "KS_LINE="
 echo That share card was not typed right: the line above says where.
 echo Check each word against the card and type the card again.
 del "%SH_DIR%\the card you just typed" 2>nul

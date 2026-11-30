@@ -53,12 +53,10 @@ NOT_OURS = {
 COMPOSED = {
     "AES-256-CTR: using the openssl command (/usr/bin/openssl, ...)": [
         "AES-256-CTR: using \x00", "the openssl command (\x00\x00)"],
-    # lcsas-shares prints "share N (FILE): ..."; the scripts name the
-    # card's file "the card you just typed".
-    "share 1 (the card you just typed): word 5 ...": [
-        "share \x00 (\x00): \x00", "the card you just typed"],
-    "share 1 (the card you just typed): ...": [
-        "share \x00 (\x00): \x00", "the card you just typed"],
+    # lcsas-shares prints "share N (FILE): word N ..."; the scripts show
+    # it as "The card you just typed: word N ..." (rc13 final review).
+    "The card you just typed: word 5 ...": [
+        "The card you just typed: ", "word ", "' is not a share word"],
 }
 
 _WILD = "\x00"

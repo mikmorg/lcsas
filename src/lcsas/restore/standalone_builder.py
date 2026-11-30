@@ -227,7 +227,7 @@ _HEADER = textwrap.dedent("""\
         sys.exit(
             "This restore script needs Python 3.10 or newer. "
             f"You are running {sys.version.split()[0]}. "
-            "Use the bundled python3 from the meta disc instead "
+            "Use the bundled python3 from the META disc instead "
             "(see START_HERE.txt)."
         )
 
@@ -244,7 +244,7 @@ _CLI_BLOCK = textwrap.dedent("""\
             description="LCSAS tier-3 Python reader: restores a restic/rustic repository",
             epilog=(
                 "Place this script on every data disc so that data can be "
-                "restored even without the meta disc or any native binaries."
+                "restored even without the META disc or any native binaries."
             ),
         )
         parser.add_argument(
@@ -307,7 +307,7 @@ _CLI_BLOCK = textwrap.dedent("""\
         parser.add_argument(
             "--meta-disc", default=os.environ.get("LCSAS_META_DISC") or None,
             help=(
-                "Mount point of the meta disc (default: LCSAS_META_DISC).  "
+                "Mount point of the META disc (default: LCSAS_META_DISC).  "
                 "While it is mounted nothing on it is searched, so it can "
                 "come out and the drive be used for data discs."
             ),

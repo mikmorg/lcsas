@@ -29,8 +29,8 @@ from lcsas.meta.builder import (
 
 _ASSETS = Path(__file__).resolve().parents[2] / "src" / "lcsas" / "meta" / "assets"
 
-_README_MD = "a8ef8b0cf305aad7986e35e69aac6d6d97a9daf57546f638e893906e46b76999"
-_README_TXT = "eb62ee769e426371e8e63cde312895ed6a7e014ce88c7ad5223e6651713a73e3"
+_README_MD = "032c8d1045b2d48cc096f4bcc85a0f9a65a5faa0e70c700102c54ed95e9cc736"
+_README_TXT = "44000e7cbb605e725ac2cd98069bc47a5206e42ee01c0250e420dd435e9f90b4"
 
 # The asset files themselves: README_RESTORE.md is the only one left.
 _GOLDEN_ASSETS = {"README_RESTORE.md": _README_MD}

@@ -98,7 +98,7 @@ current one never does.
 
 WHAT IS ON THE DISC
 
-The meta disc bundles prebuilt static recovery binaries for
+The META disc bundles prebuilt static recovery binaries for
 several architectures (recovery/bin/<arch>/), the complete C source
 to rebuild them (recovery/src/), and plain-text documentation
 (recovery/docs/).  It does not bundle an operating system, a C
@@ -106,7 +106,7 @@ compiler, or network tools.
 
 HISTORICAL NOTE
 
-Earlier revisions of this document described a bootable meta disc
+Earlier revisions of this document described a bootable META disc
 (four-entry boot menu, bundled Linux/FreeBSD kernels, and a build
 flag that never existed in the CLI).  That boot stack was never
 built and no LCSAS disc was ever bootable; the scaffolding was

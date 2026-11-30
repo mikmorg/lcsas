@@ -1,6 +1,6 @@
 # LCSAS — Restore from Discs
 
-This is the LCSAS **meta disc**. It holds the tools to restore the files
+This is the LCSAS **META disc**. It holds the tools to restore the files
 on the archive's data discs. The only thing you must bring is your
 **password** (or your share cards, when the password was split).
 
@@ -33,7 +33,7 @@ sh /mnt/restore.sh
 
 `restore.sh` asks for your newest data disc, the backup set, the folder
 to restore into and the password, and then for each disc it needs. It
-first copies itself off the disc, so the meta disc can come out of the
+first copies itself off the disc, so the META disc can come out of the
 drive (set `LCSAS_NO_RELOCATE=1` to run it where it is). To swap a disc
 that you mounted by hand, leave the restore waiting at its question and
 type the commands (`sudo umount /mnt`, `sudo eject /dev/sr0`, then

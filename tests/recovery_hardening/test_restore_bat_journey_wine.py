@@ -807,8 +807,10 @@ def test_split_password_from_two_of_three_cards(fresh: _Wine, tmp_path: Path) ->
     assert "type P then ENTER" in intro, intro
     assert "'zqzq' is not a share word" in bad, bad
     # Pre-tag review D1-1: the card is not named by the order it was
-    # typed in.
-    assert "share 1 (the card you just typed): word" in bad, bad
+    # typed in; rc13 final review: nor by lcsas-shares' "share 1 (...)",
+    # and its "failed individual validation" line is not shown.
+    assert "  The card you just typed: word 5 'zqzq'" in bad, bad
+    assert "share 1 (" not in bad and "individual validation" not in bad, bad
     assert "That share card was not typed right" in bad, bad
     assert "typed so far: 2 of" not in out, out
     # #1002: no card is asked for by a number, only how many are typed.

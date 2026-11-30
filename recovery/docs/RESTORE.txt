@@ -4,14 +4,14 @@ LCSAS RECOVERY TOOLCHAIN -- ON-DISC RESTORE MANUAL
 PURPOSE
 
 This document describes how to restore files from an LCSAS optical
-archive using only the tools bundled on the meta disc.  It assumes
+archive using only the tools bundled on the META disc.  It assumes
 nothing about the computer you restore on beyond a working
 POSIX-like OS with shell access.
 
 PREREQUISITES
 
 You will need:
-  - The LCSAS meta disc (BD-R / DVD), labelled LCSAS_META.
+  - The LCSAS META disc (BD-R / DVD), labelled LCSAS_META.
   - The backup set's password (set when the archive was created).
   - A restore folder with free space of AT LEAST the size of the
     backup set you restore (the size shown by `lcsas restore plan`,
@@ -36,7 +36,7 @@ DECISION FLOW
             (The LCSAS discs themselves are NOT bootable.)
      YES -> Continue.
 
-  Q: Can you mount the meta disc as an ISO9660 filesystem?
+  Q: Can you mount the META disc as an ISO9660 filesystem?
      NO  -> See "REPAIRING A DAMAGED DISC" below.
      YES -> mount it read-only:
 
@@ -69,7 +69,7 @@ DECISION FLOW
             name: the reader takes the set's id from it to tell
             this archive's disc catalogs from another archive's.)
 
-            No python3 on this computer?  Use the one on a meta
+            No python3 on this computer?  Use the one on a META
             disc instead of "python3" above (<meta> is where that
             disc is mounted).  On a 64-bit PC with Linux, run it
             through the loader next to it, which works whether or
@@ -85,11 +85,11 @@ DECISION FLOW
 IF THE COMPUTER REFUSES TO RUN THE TOOLS
 
 The programs on the disc are fine; a safety setting on the computer
-is in the way.  The fix is the same everywhere: copy the meta disc to
+is in the way.  The fix is the same everywhere: copy the META disc to
 a folder the computer lets you run programs from, and run the copy.
 It needs about 1 GB of free space; delete the copy afterwards.  A copy
 run where it is asks for your newest data disc, as a run from the disc
-does (see question 1 below).  The meta disc is not needed once the copy
+does (see question 1 below).  The META disc is not needed once the copy
 is made: take it out, and put your NEWEST data disc in when the copy
 asks for it.  If that disc is already in and mounted when you start
 the copy, it does not ask, and uses that disc's newer list of
@@ -417,7 +417,7 @@ to do:
     (it asks only on a terminal).  Insert that disc and run the same
     restore again, into the same folder: with resume.sh (restore.sh
     prints the command; on Windows "Resume LCSAS restore.bat"), or
-    from the meta disc.  The files already restored are skipped.  Run
+    from the META disc.  The files already restored are skipped.  Run
     it in a terminal window and it asks for each disc it needs by its
     label.  The Python reader (tier 3) also names those discs, from
     the disc catalog, at the end of the restore and above the rows of
@@ -430,7 +430,7 @@ to do:
     disc that has the same label.  Nothing is left at the item's path;
     a copy an earlier restore put there is kept as it was.
   * "blob not in index: <id>": the backup's index does not list this
-    data.  Re-run from the newest meta disc.
+    data.  Re-run from the newest META disc.
   * "name refused" or "link refused": the backup holds a name or a
     link this computer cannot use.  Try another computer (for example
     Linux instead of Windows), or restore with rustic (tier 2).
@@ -672,7 +672,7 @@ If the disc returns I/O errors:
 
   2. Repair the image with the BUNDLED in-house ECC tool.  Every disc
      is augmented with DVDisaster RS03 parity (~15% of capacity), and
-     the meta disc ships its own RS03 repair tool -- lcsas-ecc -- so
+     the META disc ships its own RS03 repair tool -- lcsas-ecc -- so
      you do NOT need to install dvdisaster or anything else.  The
      easiest path is the one-shot helper, which scans the image and
      offers to repair it:
@@ -737,8 +737,8 @@ Type the words of exactly K different cards, one card per line; the
 words show as you type, and a word may be cut to its first 4 letters.
 The numbers a card prints beside its words may be typed or left out.
 Each card is checked on its own as you type it: a mistyped word is
-named ("share 1 (the card you just typed): word 5 ..."), and that
-card is asked for again.  A card typed twice is named (in full or in 4-letter
+named ("The card you just typed: word 5 ..."), and that card is
+asked for again.  A card typed twice is named (in full or in 4-letter
 words, it is the same card).  Every card of one split begins with the
 same two words, so a card of another split is named as you type it
 ("This card is not from the same split as the first card you
@@ -747,11 +747,13 @@ another card, or R then ENTER to start again with any card (when the
 first card was the odd one).  No message names a card by the order
 you typed it in.  The cards are then combined with the bundled
 lcsas-shares.  If they cannot be combined, or the password they make
-is not this set's, it starts again, with any card.  P then ENTER instead of a card lets you
-type the password itself; after a wrong password there, C then ENTER
-goes back to the cards.  Q then ENTER stops (exit code 77).  Each card you type is kept in its
-own private temporary file, deleted as soon as the cards are combined
-and on any exit.
+is not this set's, it starts again, with any card.  P then ENTER
+instead of a card lets you type the password itself; after a wrong
+password there, C then ENTER goes back to the cards.  Q then ENTER
+stops (exit code 77) with nothing restored: it says "Nothing of ...
+was restored this time", and resume.sh asks for the cards again.  Each
+card you type is kept in its own private temporary file, deleted as
+soon as the cards are combined and on any exit.
 
 To give the cards without typing them, put each card (the printed
 card's text, or a file with just its words) in its own file in one
@@ -777,7 +779,7 @@ password.  Rebuild it first, by hand:
      SHARE" -- or the share text files).  Each card names its
      backup set.
 
-  2. On the meta disc, run the static combiner for your machine.
+  2. On the META disc, run the static combiner for your machine.
      Give each path in full, and save the password in your home
      folder (the disc cannot be written to):
 
@@ -804,7 +806,7 @@ password.  Rebuild it first, by hand:
          sh /mnt/restore.sh --password-file ~/password.txt
 
 Format + re-implementation details: docs/SHARE_FORMAT.md on the
-meta disc.
+META disc.
 
 A WRONG OR MIXED-UP DISC
 
@@ -908,7 +910,7 @@ EXIT CODES
     5  -- --check-disc only: the image has no ECC data, so there is
           nothing to repair: that disc was burned without ECC.  If it
           cannot be read, use another disc with the same label
-    64 -- no recovery program on this meta disc can run on this
+    64 -- no recovery program on this META disc can run on this
           computer (see below)
     65 -- you stopped at a question restore.sh asked (the newest
           data disc, the backup set, the overwrite warning for a
@@ -932,12 +934,12 @@ EXIT CODES
   folder question after it: that set is restored, nothing is left to
   carry on, and the folder goes.
 Exit 64 means every tier (1, 2, 2b, AND 3) was missing or unrunnable on
-the current meta disc, before any password was prompted.
-This is most likely on a corrupted meta disc (all binaries lost to
-bit-rot) or a wrong-arch host (e.g. an aarch64 meta disc used on
+the current META disc, before any password was prompted.
+This is most likely on a corrupted META disc (all binaries lost to
+bit-rot) or a wrong-arch host (e.g. an aarch64 META disc used on
 an x86_64 machine when LCSAS_PLATFORM was not overridden).
 The diagnostic that precedes the exit names each missing tier with
-its expected path; cross-reference those paths against the meta
+its expected path; cross-reference those paths against the META
 disc contents to confirm which is the case.
 
 ENVIRONMENT VARIABLES
@@ -1176,10 +1178,10 @@ regardless of how many packs it contributes to the restore.
 IF YOU HAVE ONLY ONE OPTICAL DRIVE
 
 You do NOT need two Blu-ray drives.  restore.sh detects that it is
-running from a read-only mount (the meta disc), copies itself plus the
+running from a read-only mount (the META disc), copies itself plus the
 binaries for this computer to its tools folder (~/lcsas-tools
 by default), and re-executes from there.  After this relocation, no
-file handles remain on the meta disc, so you can eject it and insert
+file handles remain on the META disc, so you can eject it and insert
 a data disc into the same drive.  The first question after the copy
 asks for exactly that: your newest data disc (see "WHAT restore.sh
 ASKS").  If you skip it, the META disc can come out at the first disc
@@ -1209,7 +1211,7 @@ development).
 REBUILDING THE MASTER CATALOG FROM MIXED-AGE DISCS
 
 Every LCSAS data disc carries a disc catalog: a full copy of the
-catalog as it was when that disc was burned.  (The meta disc holds no
+catalog as it was when that disc was burned.  (The META disc holds no
 catalog.)  If the master catalog is lost, rebuild it from any pile of
 data discs:
 

@@ -356,7 +356,7 @@ def test_restore_instructions_have_the_split_set_route(tmp_path: Path) -> None:
     contents = text.split("\nDISC CONTENTS", 1)[1]
     for name in ("combine_shares.py", "keyshare/", "SHARE_FORMAT.md"):
         assert re.search(rf"^  {re.escape(name)}\s", contents, re.MULTILINE), name
-    assert "SLIP-0039" not in text.split("HOW TO RESTORE (with the meta disc)")[0]
+    assert "SLIP-0039" not in text.split("HOW TO RESTORE (with the META disc)")[0]
 
 
 def test_every_data_disc_gets_the_combiner_and_the_format_page(tmp_path: Path) -> None:

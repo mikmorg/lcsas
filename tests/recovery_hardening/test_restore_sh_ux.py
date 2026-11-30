@@ -619,7 +619,15 @@ def test_help_says_the_password_file_is_its_first_line() -> None:
     )
     assert res.returncode == 0, res.stderr
     assert "trailing newline" not in res.stdout
-    assert ("Path to a file that holds the password.\n"
-            "                          Read instead of prompting; only its first\n"
-            "                          line is the password (a line break at the\n"
-            "                          end is ignored).\n") in res.stdout, res.stdout
+    # rc13 final review: --password-file says the same, and the
+    # LCSAS_PASSWORD_FILE entry starts on its own line, as the others do.
+    pad = " " * 26
+    assert ("  --password-file FILE    Path to a file that holds the password (same as\n"
+            f"{pad}LCSAS_PASSWORD_FILE=FILE): only its first line\n"
+            f"{pad}is the password (a line break at the end is\n"
+            f"{pad}ignored).  Skips the Password: prompt.\n") in res.stdout, res.stdout
+    assert ("  LCSAS_PASSWORD_FILE     Path to a file that holds the password: only\n"
+            f"{pad}its first line is the password (a line break\n"
+            f"{pad}at the end is ignored).  Read instead of\n"
+            f"{pad}prompting.\n") in res.stdout, res.stdout
+    assert "whose contents are the password" not in res.stdout

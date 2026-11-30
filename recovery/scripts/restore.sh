@@ -778,7 +778,7 @@ SCRATCHED / DAMAGED DISC?
   image for damage and, if any is found, offers to REPAIR it using the
   ~15% parity that was burned alongside your data.  No externally
   installed dvdisaster or ddrescue is required -- the repair tool ships
-  on this meta disc.  (Image a damaged optical disc first with, e.g.,
+  on this META disc.  (Image a damaged optical disc first with, e.g.,
   'dd if=/dev/sr0 of=disc.iso conv=noerror,sync bs=2048'.)
 
 QUICK START:
@@ -810,20 +810,20 @@ FLAGS AND ENVIRONMENT VARIABLES:
   --snapshot ID           Which snapshot to restore: 'latest' (the
                           default), an ID or the start of one:
                             sh restore.sh --restore-folder ~/restored --snapshot a1b2c3d4
-  --password-file FILE    Path to a file whose contents are the password
-                          (same as LCSAS_PASSWORD_FILE=FILE).  Skips the
-                          Password: prompt.
+  --password-file FILE    Path to a file that holds the password (same as
+                          LCSAS_PASSWORD_FILE=FILE): only its first line
+                          is the password (a line break at the end is
+                          ignored).  Skips the Password: prompt.
   --list-snapshots        List the backup set's snapshots, with their
                           dates, and restore nothing (asks the set and
                           its password).  Give one to --snapshot.
   --version               Print the build commit SHA and date, then exit.
   LCSAS_PASSWORD          The backup set's password (skips the Password: prompt).
                           Mutually exclusive with LCSAS_PASSWORD_FILE.
-  LCSAS_PASSWORD_FILE
-                          Path to a file that holds the password.
-                          Read instead of prompting; only its first
-                          line is the password (a line break at the
-                          end is ignored).
+  LCSAS_PASSWORD_FILE     Path to a file that holds the password: only
+                          its first line is the password (a line break
+                          at the end is ignored).  Read instead of
+                          prompting.
   LCSAS_SHARES_DIR        Folder of share card files, one card per file.
                           The password is rebuilt from them with the
                           bundled lcsas-shares instead of prompting.
@@ -841,7 +841,7 @@ FLAGS AND ENVIRONMENT VARIABLES:
                           Override the auto-detected rust-triple (e.g.
                           force x86_64-unknown-linux-musl on a host
                           where uname -m misreports).
-  LCSAS_META_DISC         Mount point of the meta disc.
+  LCSAS_META_DISC         Mount point of the META disc.
                           Tells the tier-1 binary not to look for
                           packs there and to chdir out before prompts.
                           Auto-detected via mtab when omitted.
@@ -921,7 +921,7 @@ FLAGS AND ENVIRONMENT VARIABLES:
   LCSAS_PROGRESS          0 → silence the periodic tier-3 progress
                           stderr lines.  Default ON.
 
-Most heirs don't need any of these.  See the meta disc's
+Most heirs don't need any of these.  See the META disc's
 recovery/docs/RESTORE.txt for the heir-friendly walkthrough, and
 docs/TROUBLESHOOTING.md when something goes wrong.
 EOF
@@ -1080,7 +1080,7 @@ if [ -n "$CHECK_DISC_IMG" ]; then
     fi
     if [ -z "$cd_ecc_bin" ]; then
         printf 'restore.sh: --check-disc: no lcsas-ecc binary found under ' >&2
-        printf '%s/bin/%s/ -- this meta disc cannot repair discs.\n' \
+        printf '%s/bin/%s/ -- this META disc cannot repair discs.\n' \
                "$cd_recovery" "$cd_triple" >&2
         printf 'Try the newest META disc you have (its tooling can repair ' >&2
         printf 'older data discs).\n' >&2
@@ -1385,6 +1385,9 @@ DISCS_MISSING=0
 # then says that it is finished, that the disc can come out, and whether
 # the tools folder was removed.
 SAY_FINISHED=0
+# 1 when the reader stopped at the password or the share cards
+# (quit_password): the stop text then says nothing was restored.
+STOPPED_AT_PASSWORD=0
 # shellcheck disable=SC2317  # runs from the EXIT/INT/TERM trap below
 _restore_exit_handler() {
     rc=$?
@@ -1442,11 +1445,21 @@ _restore_exit_handler() {
                     fi ;;
                 *) _eh_asks=password ;;
             esac
+            if [ "$rc" -eq 77 ] && [ "${STOPPED_AT_PASSWORD:-0}" = 1 ]; then
+                # Q at the password or the share cards (rc13 final heir
+                # review): this run restored nothing of the set, and its
+                # 77 is no wrong password.  The set is named: a run
+                # started for another set (y at "Restore another backup
+                # set?") follows one that restored a set.
+                printf '\nNothing of %s was restored this time: you stopped before\n' "${SET_NAME:-this backup set}" >&2
+                printf 'its restore began (exit code 77).  The tools copied from the disc\n' >&2
+                printf 'stay in\n' >&2
+            else
+                printf '\nThe restore stopped before it finished (exit code %s).  The files\n' "$rc" >&2
+                printf 'restored so far stay in the target folder, and the tools copied from\n' >&2
+                printf 'the disc stay in\n' >&2
+            fi
             cat >&2 <<EOF
-
-The restore stopped before it finished (exit code $rc).  The files
-restored so far stay in the target folder, and the tools copied from
-the disc stay in
     $TOOLS
 To carry on later (the META disc is not needed), run:
     sh $(sh_word "$TOOLS/resume.sh")
@@ -2189,7 +2202,7 @@ fi
 # (that question says to take the META disc out): say it may come out.
 # Said once (#966: it was said twice, one line apart).
 if [ -n "${META_DISC:-}" ] && [ "$_nd_asked" = 0 ] && [ "${LCSAS_ANOTHER_PASS:-0}" != 1 ]; then
-    printf '[lcsas-restore] you may eject the meta disc when the ' >&2
+    printf '[lcsas-restore] you may eject the META disc when the ' >&2
     printf 'binary prompts for a data disc.\n' >&2
 fi
 
@@ -3080,7 +3093,7 @@ then
         exit "$EXIT_NO_RECOVERY_BIN"
     fi
     {
-        printf 'ERROR: meta disc lacks all recovery binaries -- check disc integrity.\n'
+        printf 'ERROR: META disc lacks all recovery binaries -- check disc integrity.\n'
         printf '\n'
         printf 'Missing components (no tier is runnable on this host):\n'
         printf '  tier 1: %s -- not executable\n' "$_RESTORE_BIN_PROBE"
@@ -3099,8 +3112,8 @@ then
             fi
         fi
         printf '\n'
-        printf 'This meta disc cannot be used to restore.  Try another\n'
-        printf 'meta disc: the newest one first, then the one burned\n'
+        printf 'This META disc cannot be used to restore.  Try another\n'
+        printf 'META disc: the newest one first, then the one burned\n'
         printf 'closest in date to the data discs.  If none works, see\n'
         printf '%s/docs/RESTORE.txt for manual restore instructions.\n' "$RECOVERY"
         printf '\n'
@@ -3675,6 +3688,7 @@ keyshare_broken() {
 # or share card prompt.
 quit_password() {
     printf 'Stopped at your request; no password was given.\n' >&2
+    STOPPED_AT_PASSWORD=1
     exit 77
 }
 
@@ -3952,12 +3966,22 @@ ask_shares() {
                     set -- "$@" "$_as_f"
                     _as_i=$((_as_i + 1)) ;;
                 3)
-                    # lcsas-shares names the bad word; the file it
-                    # names is this card, named so (not by the order it
-                    # was typed in, pre-tag review D1-1).
+                    # lcsas-shares names the bad word in a line
+                    # "share 1 (FILE): word 5 'x' ...": shown as "The
+                    # card you just typed: word 5 ...", with no number
+                    # (no card is named by the order it was typed in,
+                    # pre-tag review D1-1).  Its "failed individual
+                    # validation" line is left out: the line below says
+                    # what to do (rc13 final heir review).  Any other
+                    # line names the file as "the card you just typed".
                     SC_FILE="$_as_f" SC_CARD="the card you just typed" awk '{
-                        f = ENVIRON["SC_FILE"]; i = index($0, f)
-                        if (i) $0 = substr($0, 1, i - 1) ENVIRON["SC_CARD"] substr($0, i + length(f))
+                        if (index($0, "failed individual validation")) next
+                        f = ENVIRON["SC_FILE"]; p = " (" f "): "; i = index($0, p)
+                        if (i && substr($0, 1, 6) == "share ") {
+                            $0 = "The card you just typed: " substr($0, i + length(p))
+                        } else if ((i = index($0, f)) > 0) {
+                            $0 = substr($0, 1, i - 1) ENVIRON["SC_CARD"] substr($0, i + length(f))
+                        }
                         print "  " $0 }' "$SHARE_DIR/check.err" >&2
                     rm -f "$_as_f"
                     printf 'That card has a mistake (see above).  Type that card again.\n' >&2 ;;
