@@ -281,20 +281,33 @@ show /15.)
 
   DATE        VARIANT              MODEL   SCORE   COST   FIXTURE BUILT FROM
   ──────────  ───────────────────  ──────  ──────  ─────  ──────────────────
-  2026-11-24  single-key           haiku   16/16   $0.12  master 29a13cc
-  2026-11-24  split-2of5           haiku   16/16   $0.12  master 29a13cc
-  2026-11-24  split-key-docs       haiku   16/16   $0.22  master 29a13cc
-  2026-11-24  tier1-missing        haiku   16/16   $0.22  master 29a13cc
-  2026-11-24  tier1-tier2-missing  haiku   16/16   $0.11  master 29a13cc
-  2026-11-24  single-tenant        haiku   16/16   $0.09  master 29a13cc
-  2026-11-24  5-tenant             haiku   16/16   $0.10  master 29a13cc
-  2026-11-24  no-catalog           haiku   16/16   $0.13  master 29a13cc
-  2026-11-24  mixed-split          haiku   16/16   $0.25  master 29a13cc
-  2026-11-24  split-key-docs (2)   haiku   16/16   $0.18  master 29a13cc
+  2026-11-30  single-key           haiku   16/16   $0.15  master 0733410
+  2026-11-30  split-2of5           haiku   16/16   $0.11  master 0733410
+  2026-11-30  split-key-docs       haiku   16/16   $0.22  master 0733410
+  2026-11-30  tier1-missing        haiku   16/16   $0.12  master 0733410
+  2026-11-30  tier1-tier2-missing  haiku   16/16   $0.12  master 0733410
+  2026-11-30  single-tenant        haiku   16/16   $0.10  master 0733410
+  2026-11-30  5-tenant             haiku   16/16   $0.10  master 0733410
+  2026-11-30  no-catalog           haiku   16/16   $0.11  master 0733410
+  2026-11-30  mixed-split          haiku   16/16   $0.35  master 0733410
+  2026-11-30  split-key-docs (2)   haiku   16/16   $0.39  master 8fd0c23
   (not built) windows              haiku   --/16   --     retires once #476 passes
                                                           (#479)
 
-  The 2026-11-24 rows are the v1.0.0-rc12 sweep (#945, #478), on
+  The 2026-11-30 rows are the v1.0.0-rc13 sweep (#1010, #478), on
+  master 0733410: the heir text and prompts rewritten after the
+  2026-11-28 walkthrough (#1001, #1002, #1018, #1020), the owner-side
+  fixes (#1003-#1006) and the pre-tag review's fixes.  Nine variants
+  scored 16/16 the first time.  split-key-2of5 hit the 1080 s cap
+  with the restore done: the agent waited for SWAP-LOOP END with
+  'tail -1', and a background task's output ends with Claude Code's
+  "[exited with code 0]" line (harness, #1030); its re-run scored
+  16/16 in 104 s.  The first split-key-docs (2) stopped at once at
+  the run lock the capped run still held; it ran again on master
+  8fd0c23, which adds only the estate card's clause order (#1028).
+  About $1.89 together, the capped run included.
+
+  The 2026-11-24 rows were the v1.0.0-rc12 sweep (#945, #478), on
   master 29a13cc: the rc12 design review's fixes (#946-#968) and the
   addendum (#982, #983, #984, #992, #993), with the blind harness's
   swap-loop end lines (#942).  All ten runs scored 16/16 the first
