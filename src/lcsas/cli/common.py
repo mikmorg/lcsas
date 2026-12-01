@@ -537,6 +537,36 @@ def _reburn_hint(
     )
 
 
+def _size_text(n: int) -> str:
+    """A size for owner output (#1009): GB from 0.1 GB up, else MB (or
+    KB, or bytes), so a small volume does not read "0.0 GB"."""
+    if n >= 10**8:
+        return f"{n / 1e9:.1f} GB"
+    if n >= 10**5:
+        return f"{n / 1e6:.1f} MB"
+    if n >= 1000:
+        return f"{n / 1e3:.1f} KB"
+    return f"{n:,} bytes"
+
+
+def _no_drive_message(device: str) -> str:
+    """What to say when the optical drive path does not exist (#1009).
+
+    A missing path means no drive there, not a missing disc: name the
+    ways to point at the right drive, and the drives this computer has.
+    """
+    import glob
+
+    found = sorted(glob.glob("/dev/sr[0-9]*"))
+    drives = (f" Optical drives found here: {', '.join(found)}." if found
+              else " No optical drive (/dev/sr*) was found on this computer.")
+    return (
+        f"No optical drive at {device}: that path does not exist.{drives} "
+        f"Connect the drive, or name it with --device (or optical_device "
+        f"in [defaults] of lcsas.toml). Nothing was burned."
+    )
+
+
 def _unknown_location_msg(exc: Any) -> str:
     """Error for an unknown --location that this command will not create."""
     msg = f"Unknown location '{exc.name}'"

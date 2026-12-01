@@ -314,6 +314,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
                 logger.info(f"  Snapshots persisted: {total_snaps}")
 
         summary = get_archive_status_summary(conn)
+        from lcsas.burn.next_step import stageable_pack_count
+        to_stage = stageable_pack_count(conn)
 
     # Count what was scanned, not what is configured (#516).
     skipped = ""
@@ -352,6 +354,12 @@ def cmd_scan(args: argparse.Namespace) -> int:
         return 1
     if snapshot_failures:
         return 1
+    if to_stage:
+        # #1009: the next step.
+        logger.info(
+            f"Next: stage the {to_stage} pack(s) that are on no disc yet "
+            "with 'lcsas stage', then burn."
+        )
     return 0
 
 

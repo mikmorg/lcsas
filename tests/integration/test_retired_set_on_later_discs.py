@@ -315,7 +315,8 @@ def test_escape_route_gives_a_location_a_disc_of_a_retired_set(
     inst.config.write_text(original)
     assert inst.lcsas("repo", "activate", "alpha") == 0
     caplog.clear()
-    with caplog.at_level(logging.INFO):
+    # The format check's result is a --verbose line since #1009.
+    with caplog.at_level(logging.DEBUG, logger="lcsas"):
         assert inst.lcsas("stage", "--for-location", "Offsite_B") == 0
     assert (f"format preflight OK for {inst.mirror('alpha')}: config "
             "version") in caplog.text, caplog.text

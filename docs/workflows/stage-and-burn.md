@@ -433,9 +433,11 @@ the same volumes to a different location.
 **Prerequisites:**
 
 - `--config <path>` (`cmd_burn_session`).
-- `--session <id|latest>` is **required** — `lcsas burn` has no
-  "burn everything" mode without a session. Stage first to create one. The
-  ref is resolved by `resolve_session_id` (UUID or `latest`).
+- `--session <id|latest>` names the session; the ref is resolved by
+  `resolve_session_id` (UUID or `latest`). Without it, `burn` takes the
+  one session waiting to be burned (`waiting_sessions` in
+  `src/lcsas/burn/next_step.py`); with none or several waiting it burns
+  nothing and prints the full command for each. Stage first to create one.
 - Staged ISO files must still exist on disk; deleted ISOs raise
   `FileNotFoundError` (`BurnOrchestrator.burn_session`).
 - A writable disc in the device; `cmd_burn_session` validates the device
@@ -506,10 +508,12 @@ in `src/lcsas/cli/commands/burn.py` and `src/lcsas/cli/parser.py`; `BurnOrchestr
 ## `lcsas burn --dry-run` — plan + ISO build without burning
 
 **Purpose:** Validate the plan and current device state without writing to
-physical media. `--session` is required (as with any `lcsas burn`
-invocation); the dry-run resolves the session and prints each volume label
-+ status with no I/O performed and the optical device existence check
-skipped (`cmd_burn_session`).
+physical media. The session is chosen as for any `lcsas burn` invocation;
+the dry-run prints the location the discs would be recorded at, the device
+(and whether that path exists), each volume label with its status, size
+and media type and whether it would be skipped, and the number of blank
+discs of each media type the burn needs, with no I/O performed
+(`_burn_dry_run`).
 
 To preview the plan for a *new* set of unarchived packs before staging,
 use `lcsas stage --dry-run` instead (next section).

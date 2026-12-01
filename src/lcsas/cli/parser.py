@@ -219,9 +219,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     repo_retire = repo_sub.add_parser(
         "retire",
-        help="Mark a repository retired (its mirror is gone for good).",
-        description="Mark a repository retired: its mirror is gone for good, "
-                    "so `lcsas meta build` stops requiring its Rustic keys. "
+        help="Mark a repository retired (no longer backed up; its discs "
+             "are kept).",
+        description="Mark a repository retired: it is no longer backed up, "
+                    "and its discs are kept. A stage never burns it again, "
+                    "and `lcsas meta build` stops requiring its Rustic keys. "
                     "The catalog row and its pack history are kept intact. "
                     "Reversible with `lcsas repo activate`.",
     )
@@ -282,13 +284,13 @@ def build_parser() -> argparse.ArgumentParser:
     status_p.set_defaults(func=cmd_status)
     status_p.add_argument("--stale-copies", action="store_true", default=False,
                           help="List discs never verified or not "
-                               "verified within the threshold (FMA-05).")
+                               "verified within the threshold.")
     status_p.add_argument("--older-than-days", type=int, default=365,
                           help="Staleness threshold in days for --stale-copies "
                                "and the summary warning (default: 365).")
     status_p.add_argument("--redundancy", action="store_true", default=False,
                           help="Blast-radius report: under-replicated packs "
-                               "grouped by the volume holding them (FMA-08).")
+                               "grouped by the volume holding them.")
     status_p.add_argument("--min-copies", type=int, default=2,
                           help="Copy threshold for --redundancy (default: 2).")
     status_p.add_argument("--json", action="store_true", default=False,
@@ -309,9 +311,11 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Accepted but ignored: a burn session burns every "
                              "volume it was staged with (choose repositories "
                              "with `lcsas stage --repo`).")
-    burn_p.add_argument("--session", type=str, required=True,
-                        help="Burn a previously staged session (ID or 'latest'). "
-                             "Required; use `lcsas stage` first to create a session.")
+    burn_p.add_argument("--session", type=str, default=None,
+                        help="The burn session to burn (its ID or 'latest'). "
+                             "Default: the one session waiting to be "
+                             "burned; with none or several waiting, burn "
+                             "lists them. `lcsas stage` makes a session.")
     burn_p.add_argument("--location", type=str, default=None,
                         help="Location where these discs are kept. Must "
                              "already be registered (use `lcsas location "
@@ -392,7 +396,7 @@ def build_parser() -> argparse.ArgumentParser:
     stage_p.add_argument("--allow-split-drift", dest="allow_escrow_drift",
                          action="store_true", default=False,
                          help="Proceed even if lcsas.toml's split/K/N "
-                              "disagrees with the recorded split (KEY-08). "
+                              "disagrees with the recorded split. "
                               "Logged as a volume event. For multi-config "
                               "edge cases only — discs may print share "
                               "instructions that do not match the real split.")
@@ -543,7 +547,7 @@ def build_parser() -> argparse.ArgumentParser:
     vol_impact_p = volume_sub.add_parser(
         "impact",
         help="Blast radius: what becomes unrestorable if every disc of "
-             "this volume fails? (FMA-08)",
+             "this volume fails?",
     )
     vol_impact_p.set_defaults(func=cmd_volume_impact)
     vol_impact_p.add_argument("volume_label",
@@ -690,7 +694,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Directory holding original <label>.iso files alongside the "
                              "mounted discs.  When supplied, each volume's ISO is "
                              "SHA-256-verified against the catalog before its packs are "
-                             "read.  Phase 21.9 — applies to interactive restore where "
+                             "read.  Applies to interactive restore where "
                              "--volume-dir is not used.")
     exec_p.add_argument("--skip-verify", action="store_true", default=False,
                         help="Skip SHA-256 verification of ingested packs.")
@@ -759,10 +763,14 @@ def build_parser() -> argparse.ArgumentParser:
                         type=_volume_ref,
                         help="Volume labels (or catalog volume IDs) to "
                              "consolidate.")
-    cons_p.add_argument("--media-type", dest="target_media", type=str, default="MDISC100",
-                        help="Media type for consolidated volume.")
+    cons_p.add_argument("--media-type", dest="target_media", type=str, default=None,
+                        help="Media type for the consolidated volumes "
+                             "(default: media_type in [defaults] of "
+                             "lcsas.toml; MDISC100 with no config).")
     cons_p.add_argument("--execute", action="store_true", default=False,
-                        help="Stage active packs (without deprecating source volumes).")
+                        help="Stage the active packs on new volumes (without "
+                             "deprecating the source volumes); burn them "
+                             "with `lcsas burn`.")
     cons_p.add_argument("--deprecate", action="store_true", default=False,
                         help="Mark source volumes as DEPRECATED (run after --execute succeeds).")
     cons_p.add_argument("--location", default=None,

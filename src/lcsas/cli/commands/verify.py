@@ -507,8 +507,7 @@ def _verify_all(conn: sqlite3.Connection, args: argparse.Namespace, config: Any)
     if not ecc_available:
         logger.info(
             "  no ECC tool (dvdisaster / lcsas-ecc) available; falling "
-            "back to portable SHA-256 verify for all volumes "
-            "(Phase 21.3 / 21.5 / FMT-01)."
+            "back to portable SHA-256 verify for all volumes."
         )
 
     for vol in candidates:

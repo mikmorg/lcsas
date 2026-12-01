@@ -430,7 +430,10 @@ leaves a last volume that is less than 90% full for the next time.
 lcsas burn --session latest
 ```
 
-`--session latest` is required: it means the burn session just staged. For
+`--session latest` means the burn session just staged; `stage` prints the
+same command with the session's id. Without `--session`, `burn` takes the
+one session waiting to be burned, and lists the waiting sessions when
+there are several. For
 each volume LCSAS asks for a blank disc (put it in and press Enter), burns
 it, reads the whole disc back and compares it with the ISO image, then
 shows the label and the location to write on the disc. Write both, with a

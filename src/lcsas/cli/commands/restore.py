@@ -7,7 +7,10 @@ itself is in :mod:`lcsas.restore.orchestrator`.
 from __future__ import annotations
 
 import argparse
+import builtins
+import re
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
 
 from lcsas.cli.common import (
@@ -40,13 +43,40 @@ def cmd_restore_plan(args: argparse.Namespace) -> int:
         planned = plan_restore(
             config, conn, repo_name=args.repo, snapshot_id=args.snapshot_id,
         )
-    if planned is None:
-        return 1
-    return _log_pick_list(args, planned)
+        if planned is None:
+            return 1
+        from lcsas.db.queries import get_lost_volume_ids
+        from lcsas.db.volumes import get_volume_by_label
+        lost_ids = get_lost_volume_ids(conn)
+        shown: dict[str, str] = {}
+        for label in planned.pick_list.deprecated_disc_labels:
+            vol = get_volume_by_label(conn, label)
+            if vol is not None:
+                shown[label] = ("LOST" if vol.volume_id in lost_ids
+                                else vol.status)
+    return _log_pick_list(args, planned, shown)
 
 
-def _log_pick_list(args: argparse.Namespace, planned: PlannedRestore) -> int:
-    """Print the ``restore plan`` pick list; 1 when packs are missing."""
+def _in_mirror(mirror: Path, pack_id: str) -> bool:
+    """True when the pack file is in the mirror (``data/<2>/<id>``)."""
+    data = mirror / "data"
+    return ((data / pack_id[:2] / pack_id).is_file()
+            or (data / pack_id).is_file())
+
+
+def _log_pick_list(
+    args: argparse.Namespace, planned: PlannedRestore,
+    shown: dict[str, str] | None = None,
+) -> int:
+    """Print the ``restore plan`` pick list; 1 when packs are missing.
+
+    *shown* is the status to print for each volume with no disc in
+    service (LOST for a lost one, Q33).  A pack on no disc in service
+    that is still in the mirror is not lost: the next ``lcsas stage``
+    puts it on a new disc (#1009).  Only the rest make a restore from
+    discs impossible.
+    """
+    shown = shown or {}
     pick_list = planned.pick_list
     resolved = planned.plan.snapshot_id
     asked = (f" ({args.snapshot_id})"
@@ -72,18 +102,16 @@ def _log_pick_list(args: argparse.Namespace, planned: PlannedRestore) -> int:
 
     if pick_list.deprecated_disc_labels:
         logger.warning(
-            "\n  WARNING: %d pack(s) are only available on DEPRECATED or "
-            "DESTROYED volumes. These discs may still be physically "
-            "retrievable if you have kept them.",
+            "\n  WARNING: %d pack(s) are only on volumes with no disc in "
+            "service (deprecated, lost or destroyed). If you still have "
+            "one of those discs, it can be read.",
             sum(len(v) for v in pick_list.deprecated_disc_labels.values()),
         )
         for label, hashes in sorted(pick_list.deprecated_disc_labels.items()):
+            status = f"  [{shown[label]}]" if label in shown else ""
             logger.warning(
-                "    %s  (%d pack(s))", label, len(hashes)
+                "    %s%s  (%d pack(s))", label, status, len(hashes)
             )
-        logger.warning(
-            "  If you can locate these discs, mount them and re-run restore."
-        )
 
     for label, hashes in sorted(pick_list.unconfirmed_volume_labels.items()):
         logger.warning(
@@ -95,22 +123,35 @@ def _log_pick_list(args: argparse.Namespace, planned: PlannedRestore) -> int:
         )
 
     if pick_list.missing_packs:
-        logger.error(
-            "\n  ERROR: %d pack(s) required for this snapshot are not found in "
-            "any archived volume. Restore is impossible without these packs.",
-            len(pick_list.missing_packs),
-        )
-        for sha in pick_list.missing_packs[:10]:
-            logger.error(f"    missing: {sha}")
-        if len(pick_list.missing_packs) > 10:
-            logger.error(
-                "    ... and %d more missing packs",
-                len(pick_list.missing_packs) - 10,
+        in_mirror = [sha for sha in pick_list.missing_packs
+                     if _in_mirror(planned.mirror_path, sha)]
+        kept = set(in_mirror)
+        gone = [sha for sha in pick_list.missing_packs if sha not in kept]
+        if in_mirror:
+            logger.warning(
+                "\n  WARNING: %d pack(s) required for this snapshot are on "
+                "no disc in service, but are still in the mirror. Put them "
+                "on a new disc: run 'lcsas stage', then burn it. Until then "
+                "a restore from discs alone lacks them.",
+                len(in_mirror),
             )
-        logger.error(
-            "  If discs are physically present but not yet scanned, run "
-            "`lcsas catalog validate /mnt/disc` to check each disc."
-        )
+        if gone:
+            logger.error(
+                "\n  ERROR: %d pack(s) required for this snapshot are on no "
+                "disc in service and not in the mirror. A restore from discs "
+                "is impossible without these packs.",
+                len(gone),
+            )
+            for sha in gone[:10]:
+                logger.error(f"    missing: {sha}")
+            if len(gone) > 10:
+                logger.error(
+                    "    ... and %d more missing packs", len(gone) - 10,
+                )
+            logger.error(
+                "  If you have a disc the catalog does not record, run "
+                "`lcsas catalog validate /mnt/disc` to check it."
+            )
         return 1
 
     return 0
@@ -134,18 +175,78 @@ def cmd_restore_exec(args: argparse.Namespace) -> int:
     if planned is None:
         return 1
 
-    return run_restore(
-        planned,
-        staging_path=config.staging_path,
-        snapshot_id=args.snapshot_id,
-        target_path=args.restore_folder,
-        password_file=args.password_file,
-        cache_dir=args.cache_dir,
-        volume_dir=args.volume_dir,
-        # Only the interactive path reads --iso-dir.
-        iso_dir=getattr(args, "iso_dir", None),
-        skip_verify=args.skip_verify,
-    )
+    from lcsas.restore.executor import PackCorruptionError
+    try:
+        return run_restore(
+            planned,
+            staging_path=config.staging_path,
+            snapshot_id=args.snapshot_id,
+            target_path=args.restore_folder,
+            password_file=args.password_file,
+            cache_dir=args.cache_dir,
+            volume_dir=args.volume_dir,
+            # Only the interactive path reads --iso-dir.
+            iso_dir=getattr(args, "iso_dir", None),
+            skip_verify=args.skip_verify,
+            prompt=_disc_checking_prompt(),
+        )
+    except PackCorruptionError as exc:
+        # #1009: one error, not "Unexpected error".
+        logger.error("%s", exc)
+        logger.error("Nothing was restored.")
+        return 1
+
+
+#: The interactive restore's questions for a disc's mount path
+#: (``run_restore`` and its retry from alternate discs).
+_MOUNT_QUESTION = re.compile(r"Mount (?:disc )?'([^']+)' and enter ")
+
+
+def _wrong_disc(path: Path, label: str) -> str | None:
+    """Why the folder *path* is not the mounted disc *label*, or None.
+
+    A folder holding another disc, or holding no LCSAS disc at all (no
+    ``volume_info.json`` and no ``data/`` folder), is a wrong mount path,
+    not a disc whose packs failed (#1009).  A folder that does not exist
+    is left to the restore, which asks again.
+    """
+    from lcsas.db.rebuild import disc_label
+
+    if not path.is_dir():
+        return None
+    found = disc_label(path)
+    if found == label:
+        return None
+    if found is not None:
+        return (f"  {path} holds disc {found}, not {label}. Put {label} in "
+                f"the drive and give the folder it is mounted on.")
+    if (path / "data").is_dir():
+        return None
+    return (f"  {path} holds no LCSAS disc (no volume_info.json there). "
+            f"Give the folder disc {label} is mounted on, for example "
+            f"/media/$USER/{label}.")
+
+
+def _disc_checking_prompt() -> Callable[[str], str]:
+    """The terminal prompt for ``restore exec`` (#1009).
+
+    When the restore asks for the mount path of a disc, a folder that is
+    not that disc is refused here, and the question asked again, so a
+    wrong path is never taken as a disc whose packs all failed.
+    ``input`` is looked up at each call (the tests replace it).
+    """
+    def ask(text: str) -> str:
+        match = _MOUNT_QUESTION.search(text)
+        while True:
+            answer = builtins.input(text)
+            if match is None or answer.strip().lower() == "skip":
+                return answer
+            why = _wrong_disc(Path(answer.strip()), match.group(1))
+            if why is None:
+                return answer
+            logger.info("%s", why)
+
+    return ask
 
 
 def _label_key(label: str) -> tuple[int, int]:

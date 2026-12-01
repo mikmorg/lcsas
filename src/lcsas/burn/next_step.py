@@ -1,0 +1,150 @@
+"""The next step the owner's commands name, as a full command (#1009).
+
+``status``, ``stage``, ``scan`` and ``burn`` end by saying what to run
+next.  They share the facts here, so a command one of them prints is the
+one ``burn`` itself would pick.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+@dataclass
+class WaitingSession:
+    """A burn session with at least one volume waiting to be burned."""
+
+    session_id: str
+    #: The location its volumes were staged for.
+    location: str
+    labels: list[str] = field(default_factory=list)
+
+
+def burn_command(session_id: str, location: str) -> str:
+    """The full ``lcsas burn`` command for *session_id* at *location*."""
+    return f"lcsas burn --session {session_id} --location {location}"
+
+
+def waiting_sessions(conn: sqlite3.Connection) -> list[WaitingSession]:
+    """The burn sessions waiting to be burned, oldest first.
+
+    A session waits while one of its volumes was never burned (STAGING
+    or BURNING), its stage finished (#665: the ISO's hash is recorded),
+    and its ISO is still in the staging area.  A cleaned session does not
+    wait, nor does one whose staging folder has no session.json (#862: a
+    stage killed hard; ``burn`` refuses it).
+    """
+    from lcsas.burn.orchestrator import unfinished_stage_refusal
+    from lcsas.db.sessions import recorded_path
+
+    found: dict[str, WaitingSession] = {}
+    refused: set[str] = set()
+    for row in conn.execute(
+        """SELECT bs.session_id, bs.staging_dir, sv.iso_path, sv.iso_sha256,
+                  v.label, v.location
+           FROM burn_sessions bs
+           JOIN session_volumes sv ON sv.session_id = bs.session_id
+           JOIN volumes v ON v.volume_id = sv.volume_id
+           WHERE bs.status != 'CLEANED'
+             AND v.status IN ('STAGING', 'BURNING')
+           ORDER BY julianday(bs.created_at), bs.rowid, v.label"""
+    ):
+        sid = str(row["session_id"])
+        if sid in refused:
+            continue
+        if not row["iso_sha256"] or not row["iso_path"]:
+            continue
+        if not Path(row["iso_path"]).is_file():
+            continue
+        if sid not in found:
+            folder = recorded_path(row["staging_dir"])
+            if folder is not None and unfinished_stage_refusal(
+                    folder, sid) is not None:
+                refused.add(sid)
+                continue
+            found[sid] = WaitingSession(sid, str(row["location"]))
+        found[sid].labels.append(str(row["label"]))
+    return list(found.values())
+
+
+def kept_sessions(conn: sqlite3.Connection) -> list[WaitingSession]:
+    """Burn sessions not cleaned whose ISOs are still in the staging area,
+    though every volume of them was burned (BURN-06): their ISOs burn
+    discs for another location.  Oldest first; *location* is the one
+    they were staged for."""
+    found: dict[str, WaitingSession] = {}
+    for row in conn.execute(
+        """SELECT bs.session_id, sv.iso_path, v.label, v.location
+           FROM burn_sessions bs
+           JOIN session_volumes sv ON sv.session_id = bs.session_id
+           JOIN volumes v ON v.volume_id = sv.volume_id
+           WHERE bs.status != 'CLEANED' AND sv.iso_path != ''
+           ORDER BY julianday(bs.created_at), bs.rowid, v.label"""
+    ):
+        if not Path(row["iso_path"]).is_file():
+            continue
+        sid = str(row["session_id"])
+        found.setdefault(sid, WaitingSession(sid, str(row["location"])))
+        found[sid].labels.append(str(row["label"]))
+    return list(found.values())
+
+
+def stageable_pack_count(conn: sqlite3.Connection) -> int:
+    """How many packs the next plain ``lcsas stage`` would take.
+
+    Packs in the mirror (not pruned) that are on no volume at all, or
+    only on volumes out of service (deprecated, lost or destroyed), of a
+    repository that is not retired: a stage never burns a retired
+    repository again (#1020).
+    """
+    from lcsas.db.queries import DURABLE_VOLUME_STATUSES
+    from lcsas.db.repos import REPO_STATUS_RETIRED, list_repos
+
+    held = ", ".join(f"'{s}'" for s in (*DURABLE_VOLUME_STATUSES,
+                                         "STAGING", "BURNING"))
+    retired = [r.repo_id for r in list_repos(conn)
+               if r.status == REPO_STATUS_RETIRED]
+    skip = (f" AND p.repo_id NOT IN ({','.join('?' * len(retired))})"
+            if retired else "")
+    return int(conn.execute(
+        f"""SELECT COUNT(*) FROM packs p
+            WHERE p.is_pruned = 0{skip} AND NOT EXISTS (
+                SELECT 1 FROM volume_packs vp
+                JOIN volumes v ON v.volume_id = vp.volume_id
+                WHERE vp.pack_id = p.pack_id AND v.status IN ({held}))""",
+        retired,
+    ).fetchone()[0])
+
+
+def packs_on_no_disc(conn: sqlite3.Connection, labels: list[str]) -> int:
+    """How many packs of the volumes *labels* are on no disc in service.
+
+    A volume staged for one more location holds packs that discs at
+    other locations already carry; only the rest are on no disc until
+    it is burned.
+    """
+    from lcsas.db.queries import get_live_volumes_for_packs
+
+    if not labels:
+        return 0
+    marks = ",".join("?" * len(labels))
+    pack_ids = sorted({int(r[0]) for r in conn.execute(
+        f"""SELECT vp.pack_id FROM volume_packs vp
+            JOIN volumes v ON v.volume_id = vp.volume_id
+            WHERE v.label IN ({marks})""",
+        labels,
+    )})
+    live = get_live_volumes_for_packs(conn, pack_ids)
+    return sum(1 for p in pack_ids if not live.get(p))
+
+
+def off_disc_clause(conn: sqlite3.Connection, labels: list[str]) -> str:
+    """The sentence a status warning ends with: whether the packs of the
+    never-burned volumes *labels* are on no disc, or on discs elsewhere."""
+    missing = packs_on_no_disc(conn, labels)
+    if missing:
+        return f"Until then {missing} of their pack(s) are NOT on any disc."
+    return ("Their packs are already on discs at other locations; until "
+            "then the location they were staged for lacks them.")

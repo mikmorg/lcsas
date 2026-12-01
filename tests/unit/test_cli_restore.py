@@ -621,12 +621,12 @@ class TestCmdRestoreExec:
     @pytest.mark.skipif(
         not shutil.which("rustic"), reason="rustic binary not installed"
     )
-    def test_final_missing_error_names_volume_labels(self, tmp_path):
+    def test_final_missing_error_names_volume_labels(self, tmp_path, caplog):
         """RST-07: skipping every disc (including the alternate prompt) fails
-        with a PackCorruptionError naming the primary disc *and* the redundant
+        with an error naming the primary disc *and* the redundant
         alternate; the bare SHA-256 is never the only identifier.
         """
-        from lcsas.restore.executor import PackCorruptionError
+        import logging
         conn = get_memory_connection()
         create_all(conn)
         pack = "aa" * 32
@@ -664,15 +664,18 @@ class TestCmdRestoreExec:
             _packs(mock_plan),
             patch("builtins.input", return_value="skip"),
             patch("sys.stdin") as mock_stdin,
-            pytest.raises(PackCorruptionError) as exc,
+            caplog.at_level(logging.INFO),
         ):
             mock_stdin.isatty.return_value = True
-            cmd_restore_exec(args)
+            # #1009: said as one error, exit 1, not "Unexpected error".
+            assert cmd_restore_exec(args) == 1
 
-        msg = str(exc.value)
+        msg = "\n".join(r.getMessage() for r in caplog.records)
         assert "VOL_A" in msg
         assert "VOL_B" in msg
         assert pack not in msg
+        assert "Nothing was restored." in msg
+        assert "Unexpected error" not in msg
         mock_runner.restore.assert_not_called()
 
     def test_exec_dispatches_via_main(self):

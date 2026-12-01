@@ -192,8 +192,10 @@ class TestRetireWarnsWhenStillInConfig:
         return cfg
 
     def test_warns_when_repo_still_has_a_config_block(self, tmp_path, caplog):
+        """The mirror is gone and its block is still there: scan fails."""
         db, repo_id = _init_with_repo(tmp_path, "family")
         cfg = self._config(tmp_path, db, tmp_path / "family", "family")
+        (tmp_path / "family").rmdir()
 
         caplog.clear()
         assert main(
@@ -202,6 +204,24 @@ class TestRetireWarnsWhenStillInConfig:
         assert "still listed as [repos.family]" in caplog.text
         assert "catalog, not the config" in caplog.text
         assert _status(db, repo_id) == "retired"
+
+    def test_a_kept_mirror_keeps_its_block(self, tmp_path, caplog):
+        """#1009: a retired repository is no longer backed up; its mirror
+        may be kept, and nothing fails while it is there."""
+        db, repo_id = _init_with_repo(tmp_path, "family")
+        cfg = self._config(tmp_path, db, tmp_path / "family", "family")
+
+        caplog.clear()
+        assert main(
+            ["--config", str(cfg), "--catalog", str(db), "repo", "retire", repo_id]
+        ) == 0
+        assert "still listed as" not in caplog.text
+        assert ("Its [repos.family] block can stay in your config while you "
+                "keep the mirror") in caplog.text
+        assert "If you delete the mirror, remove that block too" in caplog.text
+        assert "gone for good" not in caplog.text
+        assert "no longer backed up" in caplog.text
+        assert "Print the estate card again (lcsas estate card)" in caplog.text
 
     def test_silent_when_repo_is_absent_from_config(self, tmp_path, caplog):
         """The operator already removed the block — nothing to say."""
