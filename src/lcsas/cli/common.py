@@ -445,6 +445,49 @@ def _confirm(prompt: str, answer: str = "yes") -> bool:
     return input(prompt).strip().lower() == answer
 
 
+def _unresolved_repo_warning(
+    conn: sqlite3.Connection, name: str, config: LCSASConfig | None,
+) -> str:
+    """The warning for a ``--repo`` *name* no catalog repository answers to.
+
+    #997: a ``[repos.<name>]`` table whose key differs from the catalog
+    name joins its repository by the key file in its mirror
+    (:func:`lcsas.db.repos.join_config_tables`, #982) until ``scan``
+    records the mirror path.  Before that first ``scan`` (a catalog
+    rebuilt from discs has no mirror paths) it is registered all the
+    same: say to run ``scan``, not that it is unknown.
+    """
+    mirror = _config_mirror(config, name)
+    if mirror is not None:
+        from lcsas.db.repos import join_config_tables
+
+        join = join_config_tables(conn, {name: mirror})
+        if name in join.refused:
+            return f"{join.refused[name]} Skipping '{name}'."
+        placed = join.placed.get(name)
+        if placed is not None:
+            return (
+                f"repository '{name}' is the catalog repository "
+                f"'{placed.name}' (its mirror holds the key file the catalog "
+                f"recorded for it), but 'lcsas scan' has not joined "
+                f"[repos.{name}] to it yet: run 'lcsas scan' first. "
+                f"Skipping '{name}'."
+            )
+        from lcsas.db.repos import list_repos
+
+        pathless = [r.name for r in list_repos(conn) if not r.mirror_path]
+        if pathless:
+            return (
+                f"repository '{name}' is not in the catalog by that name, "
+                f"and the catalog has no mirror path for "
+                f"{', '.join(repr(n) for n in pathless)} (a catalog rebuilt "
+                f"from discs): run 'lcsas scan' first; it joins "
+                f"[repos.{name}] to its catalog repository or says what to "
+                f"do. Skipping '{name}'."
+            )
+    return f"repository '{name}' not registered in the catalog, skipping."
+
+
 def _resolve_repo_names_to_ids(
     conn: sqlite3.Connection,
     names: list[str] | None,
@@ -466,7 +509,7 @@ def _resolve_repo_names_to_ids(
     for n in names:
         repo = resolve_repo(conn, n, _config_mirror(config, n))
         if repo is None:
-            logger.warning(f"repository '{n}' not registered in the catalog, skipping.")
+            logger.warning("%s", _unresolved_repo_warning(conn, n, config))
         else:
             ids.append(repo.repo_id)
     if not ids:
