@@ -797,8 +797,8 @@ def test_fixture_backup_date_lines(tmp_path: Path) -> None:
     res = _run(bin_path, "--repo", str(repo), "--password-file", str(pwfile),
                "--restore-folder", str(tmp_path / "latest"), timeout=10)
     assert res.returncode == 0, res.stderr
-    assert (f"Restoring the backup of {date(new_time)}, the newest on these "
-            "discs.") in res.stderr, res.stderr
+    assert (f"Restoring the backup of {date(new_time)}, the newest on this "
+            "disc.") in res.stderr, res.stderr
     assert f"The backup of {date(new_time)} is restored." in res.stderr
 
     # The older snapshot names a blob the fixture leaves out, so its
@@ -807,8 +807,8 @@ def test_fixture_backup_date_lines(tmp_path: Path) -> None:
     res = _run(bin_path, "--repo", str(repo), "--password-file", str(pwfile),
                "--restore-folder", str(tmp_path / "older"),
                "--snapshot", old_id, timeout=10)
-    assert (f"Restoring the backup of {date(old_time)}; the newest on these "
-            f"discs is of {date(new_time)}.") in res.stderr, res.stderr
+    assert (f"Restoring the backup of {date(old_time)}; the newest on this "
+            f"disc is of {date(new_time)}.") in res.stderr, res.stderr
     if res.returncode != 0:
         assert "is restored." not in res.stderr, res.stderr
 
