@@ -325,7 +325,7 @@ class TestCopyCommandWarnings:
     def test_last_disc_lost_warns_mirror_only_and_pruned(self, tmp_path, capsys):
         db = tmp_path / "test.db"
         _cli_catalog(db)
-        assert main(["--catalog", str(db), "copy", "destroy", "--lost",
+        assert main(["--catalog", str(db), "copy", "destroy", "--lost", "--yes",
                      "LOST_ME", "Home_Shelf"]) == 0
         out = _out(capsys)
 
@@ -366,7 +366,7 @@ class TestCopyCommandWarnings:
         may be in a stranger's hands) but the volume is not lost."""
         db = tmp_path / "test.db"
         _cli_catalog(db, discs=("Home_Shelf", "Offsite_Safe"))
-        assert main(["--catalog", str(db), "copy", "destroy", "--lost",
+        assert main(["--catalog", str(db), "copy", "destroy", "--lost", "--yes",
                      "LOST_ME", "Offsite_Safe"]) == 0
         out = _out(capsys)
         assert "stranger's hands" in out

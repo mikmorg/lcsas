@@ -357,7 +357,9 @@ lcsas copy destroy ARCHIVE_BD25_2026_0001 Home_Shelf
 ```
 
 A disc that you cannot find. It may be in a stranger's hands, and the
-command says what such a person could and could not read from it:
+command says what such a person could and could not read from it. It
+first asks you to type `yes`: a disc recorded as lost cannot be recorded
+as found later. (A script with no terminal adds `--yes`.)
 
 ```bash
 lcsas copy destroy --lost ARCHIVE_BD25_2026_0001 Home_Shelf

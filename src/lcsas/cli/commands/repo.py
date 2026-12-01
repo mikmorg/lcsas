@@ -461,14 +461,21 @@ def cmd_repo_remove(args: argparse.Namespace) -> int:
                 "and %d snapshot(s).",
                 repo.name, len(all_packs), snap_count,
             )
-            try:
-                prompt = "Type 'yes' to confirm deletion, or anything else to cancel: "
-                if not _confirm(prompt):
-                    logger.info("Removal canceled.")
-                    return 0
-            except EOFError:
-                logger.error("No terminal available for confirmation (redirected input).")
-                return 1
+            # Owner 2026-12-01 (#1032): --yes confirms without a terminal.
+            if not getattr(args, "yes", False):
+                try:
+                    prompt = ("Type 'yes' to confirm deletion, or anything "
+                              "else to cancel: ")
+                    if not _confirm(prompt):
+                        logger.info("Removal canceled.")
+                        return 0
+                except (EOFError, OSError):
+                    logger.error(
+                        "No terminal available for confirmation (redirected "
+                        "input). Nothing was deleted. Run it from a "
+                        "terminal, or add --yes to confirm without one."
+                    )
+                    return 1
 
         # Delete packs, snapshots, then the repository itself.  Packs must
         # be removed before the repository to satisfy FK constraints.
