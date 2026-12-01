@@ -42,11 +42,22 @@ def _print_snapshot_impact(
         logger.warning("%s (pass --config).", degrade)
         return
 
+    from lcsas.db.repos import join_config_tables
+
+    # #997: each [repos.<key>] table joins its catalog repository as in
+    # 'scan' (mirror path, then name, then key id, #687/#982); the
+    # config key may differ from the catalog name.
+    join = join_config_tables(conn, {
+        key: cfg.mirror_path for key, cfg in config.repositories.items()
+    })
+    key_by_repo = {repo.repo_id: key for key, repo in join.placed.items()}
+
     logger.info("")
     for repo_id in sorted(at_risk_by_repo, key=lambda r: repo_names.get(r, r)):
         at_risk_shas = at_risk_by_repo[repo_id]
         name = repo_names.get(repo_id, repo_id)
-        repo_cfg = config.repositories.get(name)
+        key = key_by_repo.get(repo_id)
+        repo_cfg = config.repositories.get(key) if key is not None else None
         if repo_cfg is None or repo_cfg.password_file is None:
             logger.warning(
                 "repo %s: %s (repository or password_file missing from "
