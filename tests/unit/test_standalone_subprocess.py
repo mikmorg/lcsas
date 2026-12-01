@@ -407,7 +407,8 @@ class TestStandaloneSubprocess:
         away = tmp_path / "away"
         (repo / "data").rename(away)
         (repo / "data").mkdir()
-        for stdin, said in (("q\n", "aborted by user"), ("", "input ended")):
+        # #1008: q says nothing of its own; the stop line follows.
+        for stdin, said in (("q\n", ""), ("", "input ended")):
             target = tmp_path / f"output-{len(stdin)}"
             result = subprocess.run(
                 [
@@ -429,8 +430,12 @@ class TestStandaloneSubprocess:
             err = result.stderr
             assert "Traceback (most recent call last)" not in err, err
             assert err.count("is required for the next file") == 1, err
-            assert err.count(said) == 1, err
-            assert err.count("[lcsas-restore] stopped at the disc prompt") == 1
+            if said:
+                assert err.count(said) == 1, err
+            assert "aborted by user" not in err, err
+            assert err.count("[lcsas-restore] Stopped at the disc prompt.  "
+                             "Files restored so far are kept.") == 1, err
+            assert "run the same command" not in err, err
             assert "could not start" not in err
 
     def test_escaping_symlink_restored_as_stored(self, tmp_path):

@@ -454,11 +454,13 @@ class TestFromDiscPythonReader:
         )
 
         rc = self._run(tmp_path, RestoreAbortedError(
-            "stopped at the disc prompt.  Files restored so far are kept.",
+            "Stopped at the disc prompt.  Files restored so far are kept.",
             exit_code=EXIT_READER_QUIT,
         ))
         assert rc == 75
-        assert "stopped at the disc prompt" in caplog.text
+        assert "Stopped at the disc prompt" in caplog.text
+        # #1008: the owner's command carries on when run again.
+        assert "To carry on, run the same command again" in caplog.text
 
     def test_full_disk_exits_1(self, tmp_path, caplog):
         from lcsas.restore.restic_fallback import RestoreAbortedError

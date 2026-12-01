@@ -88,8 +88,8 @@ LIVES_ON_RE = re.compile(
 CATALOG_UNQUERYABLE_MARK = "catalog could not be"
 STILL_MISSING_MARK = "(still not found"
 AUTO_DETECT_MARK = "new disc detected -- no ENTER needed"
-PACK_PREFIX_RE = re.compile(r"Pack ([0-9a-f]{16})\.\.\.")
-CONTINUING_RE = re.compile(r"found [0-9a-f]{16}\.\.\.; continuing\.")
+# #1008: the box and these lines name no pack id.
+CONTINUING_RE = re.compile(r"found the disc; continuing\.")
 WRONG_PW_MARK = "could not decrypt any key file"
 
 
@@ -582,10 +582,11 @@ def at_prompt(text: str, since: int) -> bool:
 
 
 def last_box(text: str) -> str:
-    """The most recent full prompt box ("Pack ... is required ..." to its ``+---+``)."""
+    """The most recent full prompt box (its "... is required for the next
+    file." line to its ``+---+``)."""
     mark = text.rfind(PROMPT_MARK)
-    start = text.rfind("| Pack ", 0, mark + 1)  # the line that holds the pack id
-    box = text[start if start >= 0 else mark:]
+    start = text.rfind("\n", 0, mark) + 1  # the start of that line
+    box = text[start:]
     m = PROMPT_END_RE.search(box)
     return box[: m.end()] if m else box
 
@@ -609,20 +610,22 @@ def check_prompt_text(box: str) -> None:
             raise CheckError(f"swap prompt lacks {want!r}:\n{box}")
 
 
-def right_label(
-    box: str, named: list[str], free: list[str], packmap: dict[str, list[str]]
-) -> str | None:
-    """The still-unattached disc that carries the pack the prompt asks for: the
-    one the catalog hint names, else the one the fixture's pack map says."""
+def right_label(named: list[str], free: list[str]) -> str | None:
+    """The still-unattached disc that carries the pack the prompt asks for:
+    the one the catalog hint names (#1008: the box names no pack, so the
+    fixture's pack map cannot say)."""
     for label in named:
         if label in free:
             return label
-    m = PACK_PREFIX_RE.search(box)
-    if m:
-        for label in free:
-            if any(pack.startswith(m.group(1)) for pack in packmap.get(label, [])):
-                return label
     return None
+
+
+def still_missing_names(new: str, label: str) -> bool:
+    """#1008: the "(still not found" line in *new* names *label*, the disc
+    just put in ("the disc in the drive is LABEL" or "the discs in the
+    drives are ..., LABEL, ...")."""
+    at = new.find(STILL_MISSING_MARK)
+    return at >= 0 and label in new[at:].split("\n", 1)[0]
 
 
 def case_swap(
@@ -630,14 +633,16 @@ def case_swap(
 ) -> None:
     """Meta ISO + first data ISO attached; tier 1 asks for the rest, one by one.
 
-    The harness plays the heir at a single-drive Mac.  Swap 1 deliberately
-    inserts a WRONG disc and answers ENTER (tier 1 must say "still not found"
-    and re-prompt); swap 2 inserts the right disc and answers ENTER (the
-    documented path: it must resume); every later swap inserts the right disc
-    and types nothing, so only tier 1's own 2 s rescan (#455) can notice it.
-    "Right" comes from the prompt's catalog hint when it has one, else from the
-    fixture's pack map -- the catalog on disc 1 predates the later discs, so the
-    first prompt names no volume.
+    The harness plays the heir at a single-drive Mac.  The first swap whose
+    prompt names the disc deliberately inserts a WRONG disc (tier 1 must say
+    "still not found", naming the disc in the drive (#1008), and re-prompt);
+    the swap after it inserts the right disc.  Swaps 1 and 2 answer ENTER (the
+    documented path: it must resume); every later swap types nothing, so only
+    tier 1's own 2 s rescan (#455) can notice it.  "Right" comes from the
+    prompt's catalog hint.  The catalog on disc 1 predates the later discs,
+    so the first prompt names no volume: then the newest free disc goes in,
+    whose catalog names every disc for the prompts after it.  (The box names
+    no pack since #1008, so the fixture's pack map cannot pick it.)
     """
     data_labels = [p.stem for p in fx.data]
     by_label = {p.stem: p for p in fx.data}
@@ -651,6 +656,7 @@ def case_swap(
     )
     deadline = time.monotonic() + timeout
     swaps = 0
+    wrong_seen = False  # a disc that was not the one asked for went in
     answered = 0  # text offset: prompts before it have been dealt with
     try:
         while True:
@@ -680,11 +686,11 @@ def case_swap(
                     f"tier 1 still prompts (names {named or 'no disc'}) with every "
                     f"data disc attached: {sorted(mounts.attached)}"
                 )
-            right = right_label(box, named, free, fx.packmap)
+            right = right_label(named, free)
             swaps += 1
-            if right is None:  # no hint and no map: try the discs in order
-                label, wrong = free[0], False
-            elif swaps == 1 and len(free) > 1:
+            if right is None:  # no hint: the newest disc, whose catalog names all
+                label, wrong = free[-1], False
+            elif not wrong_seen and len(free) > 1:
                 label, wrong = next(x for x in free if x != right), True
             else:
                 label, wrong = right, False
@@ -707,9 +713,24 @@ def case_swap(
                 if time.monotonic() > deadline:
                     raise CheckError(f"tier 1 did not react to {label} being attached")
                 run.pump(0.5)
+            # The "(still not found" line may still be arriving: wait for its end.
+            while STILL_MISSING_MARK in run.text[answered:] and not run.finished:
+                tail = run.text[answered:]
+                if "\n" in tail[tail.find(STILL_MISSING_MARK):]:
+                    break
+                if time.monotonic() > deadline:
+                    raise CheckError("the '(still not found' line never ended")
+                run.pump(0.5)
             new = run.text[answered:]
             if wrong and STILL_MISSING_MARK not in new:
                 raise CheckError(f"wrong disc {label} did not earn '(still not found'")
+            if STILL_MISSING_MARK in new:
+                wrong_seen = True
+                if not still_missing_names(new, label):
+                    raise CheckError(
+                        f"'(still not found' does not name {label}, the disc put in:\n"
+                        + new[new.find(STILL_MISSING_MARK):][:300]
+                    )
             if right == label and not CONTINUING_RE.search(new) and not run.finished:
                 raise CheckError(f"right disc {label} attached but tier 1 did not resume")
             if right == label and not enter and AUTO_DETECT_MARK not in new:
@@ -727,7 +748,7 @@ def case_swap(
         run.kill()
 
     dump("restore.sh output (swap case)", run.text)
-    log(f"restore.sh exit code: {rc}; swaps: {swaps}")
+    log(f"restore.sh exit code: {rc}; swaps: {swaps}; a wrong disc went in: {wrong_seen}")
     if rc != 0:
         raise CheckError(f"restore.sh failed (rc={rc})")
     if swaps != len(fx.data) - 1:

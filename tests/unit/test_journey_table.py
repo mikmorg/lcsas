@@ -117,7 +117,7 @@ def test_find_prompt_reads_restore_bat_questions_in_order() -> None:
 def _box(labels: list[str], note: bool = False) -> str:
     """Tier 1's disc question, as disc_locator.c prints it."""
     frame = "+" + "-" * 58 + "+"
-    lines = ["", frame, "| Pack 0123456789abcdef... is required for the next file.  |"]
+    lines = ["", frame, "| A disc is required for the next file.                    |"]
     if labels:
         lines.append("| It is on any disc labelled:                              |")
         lines += [f"|   {lab:<54} |" for lab in labels]

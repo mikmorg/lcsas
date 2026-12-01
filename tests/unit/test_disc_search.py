@@ -14,6 +14,7 @@ from __future__ import annotations
 import collections
 import errno
 import hashlib
+import json
 import shutil
 from pathlib import Path
 
@@ -240,7 +241,9 @@ class TestSwapPromptCatalogStates:
         assert len(box) >= 8, err
         for line in box:
             assert len(line) == 60, f"{len(line)} columns: {line!r}"
-        assert "| Pack abababababababab... is required for the next file.  |" in box
+        # #1008: no pack id on the heir's screen.
+        assert "| A disc is required for the next file.                    |" in box
+        assert "abababab" not in box
         if lookup is not None and lookup[0]:
             assert any(line.endswith("LLL0042 |") for line in box), box
 
@@ -459,8 +462,12 @@ class TestInteractiveReadPackRange:
         with pytest.raises(RestoreAbortedError) as ei:
             search.read_pack_range("deadbeef" * 8, 0, 1)
         assert ei.value.exit_code == EXIT_READER_QUIT
-        assert "stopped at the disc prompt" in str(ei.value)
-        assert "aborted by user" in "".join(out)
+        # #1008: one way to carry on, the script's (resume.sh): the
+        # reader says only that it stopped.
+        assert str(ei.value) == ("Stopped at the disc prompt.  Files "
+                                 "restored so far are kept.")
+        assert "aborted by user" not in "".join(out)
+        assert "".join(out).endswith("> \n")
 
     def test_retries_exhausted_still_fails_only_the_file(
         self, tmp_path: Path,
@@ -495,5 +502,90 @@ class TestInteractiveReadPackRange:
         assert search.read_pack_range(pack_id, 2, 3) == b"234"
         err = "".join(out)
         assert "still not found" in err
-        assert "continuing" in err
+        assert "[lcsas-restore] found the disc; continuing." in err
+        assert "deadbeef" not in err  # #1008: no pack id on the screen
         assert len(presses) == 2
+
+
+# ── #1008: the disc box and the closing lines, as tier 1's ─────────
+
+
+def _labelled(path: Path, label: str | None) -> Path:
+    path.mkdir(parents=True)
+    if label:
+        (path / "volume_info.json").write_text(json.dumps({"label": label}))
+    return path
+
+
+class TestDiscsInTheBox1008:
+    def _wrong_disc(self, tmp_path: Path, roots: list[Path]) -> str:
+        answers = iter(["\n", "q\n"])
+        search, out = _search(tmp_path, roots, interactive=True,
+                              prompt_in=lambda: next(answers))
+        with pytest.raises(RestoreAbortedError):
+            search.read_pack_range("deadbeef" * 8, 0, 1)
+        return "".join(out)
+
+    def test_wrong_disc_names_the_discs_in_the_drives(self, tmp_path: Path) -> None:
+        a = _labelled(tmp_path / "A", "DISC_A_0001")
+        b = _labelled(tmp_path / "B", "DISC_B_0002")
+        plain = _labelled(tmp_path / "plain", None)
+        gone = tmp_path / "gone"
+        err = self._wrong_disc(tmp_path, [a, gone, plain, b])
+        assert ("(still not found -- the discs in the drives are DISC_A_0001, "
+                "DISC_B_0002; check the disc labels and try again)") in err
+        # A disc taken out is not listed; a plain folder still is (a
+        # long path is cut from the left in the box).
+        assert "/gone " not in err
+        assert err.count("/plain ") == 2
+
+    def test_wrong_disc_names_the_one_disc(self, tmp_path: Path) -> None:
+        a = _labelled(tmp_path / "A", "DISC_A_0001")
+        err = self._wrong_disc(tmp_path, [a])
+        assert ("(still not found -- the disc in the drive is DISC_A_0001; "
+                "check the disc label and try again)") in err
+
+    def test_no_disc_at_all(self, tmp_path: Path) -> None:
+        err = self._wrong_disc(tmp_path, [tmp_path / "gone"])
+        assert err.count("|   (no disc found)") == 2
+        assert "(still not found -- check the disc label and try again)" in err
+
+
+class TestReportSkips1008:
+    """Word for word tier 1's lcsas_disc_locator_report_skips
+    (recovery/tests/test_disc_locator.c)."""
+
+    def test_named_discs(self, tmp_path: Path) -> None:
+        search, _ = _search(tmp_path)
+        search.skipped_labels = ["DISC_B_0002", "DISC_A_0001"]
+        search.skipped_misses = 3
+        assert search.report_skips(4, 7, True) == [
+            "finished with errors: 4 of 7 files were restored; 3 need discs "
+            "DISC_B_0002, DISC_A_0001."]
+        assert search.report_skips(6, 7, False) == [
+            "finished with errors: 6 of 7 files were restored; 1 was not.",
+            "Skipped discs: DISC_B_0002, DISC_A_0001."]
+        search.skipped_labels = ["DISC_B_0002"]
+        assert search.report_skips(6, 7, True) == [
+            "finished with errors: 6 of 7 files were restored; 1 needs disc "
+            "DISC_B_0002."]
+
+    def test_no_total_and_no_discs_named(self, tmp_path: Path) -> None:
+        search, _ = _search(tmp_path)
+        search.stop_asking = True
+        search.skipped_misses = 2
+        assert search.report_skips(1, None, True) == [
+            "finished with errors: 1 file was restored; the others need a "
+            "disc that was not in a drive.",
+            "No disc was asked for after the answer 's'."]
+        assert search.report_skips(0, None, False)[0] == (
+            "finished with errors: 0 files were restored; some were not.")
+
+    def test_no_answer_s(self, tmp_path: Path) -> None:
+        search, _ = _search(tmp_path)
+        assert search.report_skips(2, 3, True) == [
+            "finished with errors: 2 of 3 files were restored; 1 needs a "
+            "disc that was not in a drive."]
+        # A total below the files made is no total.
+        assert search.report_skips(5, 3, False) == [
+            "finished with errors: 5 files were restored; some were not."]

@@ -43,7 +43,8 @@ from .test_tier1_rescan import _require_binary, _verify_restore
 
 _RIGHT = "LCSAS_BD25_2026_0002"
 _WRONG = "LCSAS_BD25_2026_0009"
-_STILL = "(still not found -- check the disc label and try again)"
+# #1008: the line names the disc in the drive (here the wrong one).
+_STILL = "(still not found -- "
 
 
 def _write_label(disc: Path, label: str) -> None:
@@ -106,8 +107,10 @@ def test_poll_names_the_wrong_disc_then_the_right_one(tmp_path: Path) -> None:
     assert len(starts) == 1, (
         f"wrong disc named {len(starts)} times, on its own line; want once"
     )
-    assert lines[starts[0] + 1] == _STILL, (
-        "naming the wrong disc must be followed by 'still not found'"
+    still = lines[starts[0] + 1]
+    assert still.startswith(_STILL) and _WRONG in still, (
+        "naming the wrong disc must be followed by 'still not found', "
+        f"naming it: {still!r}"
     )
     rights = [i for i, ln in enumerate(lines) if ln.startswith(right_line)]
     assert len(rights) == 1 and rights[0] > starts[0], (

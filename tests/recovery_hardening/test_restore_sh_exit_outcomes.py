@@ -141,7 +141,7 @@ def _tools(tmp_path: Path) -> Path:
 FINISHED_WITH_ERRORS = f"""\
 printf '%s%s' '{HEADER}' '{ROWS}' > "$target/RESTORE_FAILURES.txt"
 echo '[lcsas-restore] ERROR: 2 item(s) were NOT restored.' >&2
-echo '[lcsas-restore] finished with errors: every other item was restored' >&2
+echo '[lcsas-restore] finished with errors: 3 of 5 files were restored; 2 were not.' >&2
 exit 4
 """
 
@@ -182,7 +182,7 @@ def test_tier1_exit_1_with_the_list_is_a_failure(tmp_path: Path) -> None:
     _tier1(recovery, f"""\
         printf '%s%s' '{HEADER}' '{ROWS}' > "$target/RESTORE_FAILURES.txt"
         echo 'ERROR: tree restore failed' >&2
-        echo '[lcsas-restore] finished with errors: every other item' >&2
+        echo '[lcsas-restore] finished with errors: 3 of 5 files were restored; 2 were not.' >&2
         exit 1
     """)
 
@@ -204,7 +204,7 @@ def test_old_failures_file_does_not_count(tmp_path: Path) -> None:
     (target / "RESTORE_FAILURES.txt").write_text(HEADER + ROWS)
     _tier1(recovery, """\
         test -e "$target/RESTORE_FAILURES.txt" && echo STALE_STILL_THERE
-        echo '[lcsas-restore] finished with errors: every other item' >&2
+        echo '[lcsas-restore] finished with errors: 3 of 5 files were restored; 2 were not.' >&2
         exit 1
     """)
 
@@ -635,10 +635,11 @@ def test_tier_words_restore_sh_reads_are_still_printed() -> None:
     green.  (What restore.sh does with those words is run in
     tests/contract/script_contract.py, #887; the script's own source
     lines are no longer pinned here.)"""
-    main_c = (TIER1_C / "main.c").read_text()
+    locator_c = (TIER1_C / "disc_locator.c").read_text()
     tree_c = (TIER1_C / "tree.c").read_text()
     fallback = FALLBACK.read_text()
-    assert '"[lcsas-restore] finished with errors: every other "' in main_c
+    # #1008: the closing count of files (lcsas_disc_locator_report_skips).
+    assert '"[lcsas-restore] finished with errors: ' in locator_c
     for src in (tree_c, fallback):
         assert "item(s) were NOT restored." in src
         assert '"LCSAS restore: items that were NOT restored."' in src

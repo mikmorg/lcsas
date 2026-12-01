@@ -205,7 +205,7 @@ in this order.  Each one says how to answer.
   5. The discs, one by one, while the restore runs (see "MULTI-DISC
      RESTORE").  Before it starts, the restore says which backup it
      is, by its date (the backup computer's own clock):
-         Restoring the backup of 2026-11-21 14:02, the newest on these discs.
+         Restoring the backup of 2026-11-21 14:02, the newest on this disc.
      An older backup, chosen with --snapshot, is named with the
      newest beside it.  Check the date: a newer backup than you
      expected may be on a newer data disc ("A WRONG OR MIXED-UP
@@ -1079,7 +1079,7 @@ When lcsas-restore cannot find the next required pack on the currently
 mounted disc it prints (to stderr):
 
   +----------------------------------------------------------+
-  | Pack ... is required for the next file.                  |
+  | A disc is required for the next file.                    |
   | It is on any disc labelled:                              |
   |   LCSAS_BD25_2026_0003                                   |
   | ...                                                      |
@@ -1130,8 +1130,9 @@ PHYSICAL SWAP STEPS (single optical drive)
   6. lcsas-restore rescans the mount directories and continues.
      It names each disc it finds by the label printed on it, e.g.
          [lcsas-restore] mounted the disc labelled LCSAS_BD25_2026_0003 at /media/...
-     If the wrong disc was inserted it says
-         (still not found -- check the disc label and try again)
+     If the wrong disc was inserted it says which disc it read:
+         (still not found -- the disc in the drive is LCSAS_BD25_2026_0002;
+         check the disc label and try again)
      and keeps waiting; eject and retry with the correct disc.
   7. Repeat for each additional DATA disc as prompted.
 
@@ -1192,7 +1193,7 @@ While the META disc is still in the drive, the prompt tells you how
 to swap:
 
   +----------------------------------------------------------+
-  | Pack ... is required for the next file.                  |
+  | A disc is required for the next file.                    |
   | It is on any disc labelled:                              |
   |   LCSAS_BD25_2026_0003                                   |
   | ...                                                      |

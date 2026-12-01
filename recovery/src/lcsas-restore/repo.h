@@ -130,6 +130,10 @@ typedef struct {
     char tree_id_hex[LCSAS_HEX_BLOB_ID_LEN + 1];
     char time[64];                              /* ISO 8601 string */
     char first_path[1024];                      /* first path in `paths` list */
+    /* #1008: the snapshot's summary (rustic writes one): its count of
+     * items that are not folders and their bytes; -1 when absent. */
+    long long total_files;
+    long long total_bytes;
 } lcsas_snapshot;
 
 typedef struct {
