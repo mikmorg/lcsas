@@ -271,3 +271,106 @@ class TestVolumeImpactSnapshots:
                 "report above is catalog-only") in out
         assert "2 pack(s) (1.50 GB) become unrestorable" in out
         walker.assert_not_called()
+
+
+class TestVolumeImpactConfigJoin:
+    """#997: ``volume impact --snapshots`` finds a ``[repos.<key>]`` table
+    whose key differs from the catalog name, joined as in ``scan``."""
+
+    KEY = "a" * 64
+
+    @staticmethod
+    def _aliased_config(tmp_path, *, key_file: str | None = None) -> str:
+        """Config key ``pics`` for catalog repository ``photos``."""
+        staging = tmp_path / "staging"
+        staging.mkdir(exist_ok=True)
+        mirror = tmp_path / "mirror" / "pics"
+        mirror.mkdir(parents=True, exist_ok=True)
+        if key_file is not None:
+            (mirror / "keys").mkdir()
+            (mirror / "keys" / key_file).write_text("{}")
+        pw = tmp_path / "pics.key"
+        pw.write_text("secret\n")
+        cfg = tmp_path / "lcsas.toml"
+        cfg.write_text(f"""
+[paths]
+mirror_base = "{tmp_path / 'mirror'}"
+staging = "{staging}"
+catalog = "{tmp_path / 'test.db'}"
+
+[repos.pics]
+mirror_path = "{mirror}"
+password_file = "{pw}"
+""")
+        return str(cfg)
+
+    @staticmethod
+    def _set_catalog_repo(db, *, mirror_path: str, key_id: str = "") -> None:
+        from lcsas.db.connection import get_connection
+
+        conn = get_connection(str(db))
+        try:
+            conn.execute(
+                "UPDATE repositories SET mirror_path = ?, "
+                "encryption_key_id = ? WHERE repo_id = 'repo-photos'",
+                (mirror_path, key_id),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _impact(cfg, db, capsys):
+        from unittest.mock import patch
+
+        walk = TestVolumeImpactSnapshots._walk(("snapS", ["51" * 32], []))
+        with patch("lcsas.packs.snapshot_coverage.snapshot_packs",
+                   return_value=walk) as walker:
+            result = main(["--config", cfg, "--catalog", str(db),
+                           "volume", "impact", "VOL_SINGLE", "--snapshots"])
+        assert result == 0
+        captured = capsys.readouterr()
+        return walker, captured.out + captured.err
+
+    @staticmethod
+    def _catalog(tmp_path):
+        db = tmp_path / "test.db"
+        _blast_radius_catalog(db)
+        TestVolumeImpactSnapshots()._seed_snapshots(db)
+        return db
+
+    def test_joined_by_mirror_path(self, tmp_path, capsys):
+        """After 'scan' the catalog records the mirror path: the table
+        joins by it although its key is not the catalog name."""
+        db = self._catalog(tmp_path)
+        cfg = self._aliased_config(tmp_path)
+        self._set_catalog_repo(db, mirror_path=str(tmp_path / "mirror" / "pics"))
+
+        walker, out = self._impact(cfg, db, capsys)
+        walker.assert_called_once()
+        assert walker.call_args.args[0] == tmp_path / "mirror" / "pics"
+        assert "repo photos: 1 snapshot(s) would become unrestorable" in out
+        assert "repo photos: snapshot impact needs the live mirror" not in out
+
+    def test_joined_by_key_id_on_a_rebuilt_catalog(self, tmp_path, capsys):
+        """A catalog rebuilt from discs has no mirror path: the table
+        joins by the key file in its mirror (#982)."""
+        db = self._catalog(tmp_path)
+        cfg = self._aliased_config(tmp_path, key_file=self.KEY)
+        self._set_catalog_repo(db, mirror_path="", key_id=self.KEY)
+
+        walker, out = self._impact(cfg, db, capsys)
+        walker.assert_called_once()
+        assert "repo photos: 1 snapshot(s) would become unrestorable" in out
+
+    def test_no_table_joins_it(self, tmp_path, capsys):
+        """Neither path, name nor key id: the degrade message, as before."""
+        db = self._catalog(tmp_path)
+        cfg = self._aliased_config(tmp_path, key_file="b" * 64)
+        self._set_catalog_repo(db, mirror_path="", key_id=self.KEY)
+
+        walker, out = self._impact(cfg, db, capsys)
+        walker.assert_not_called()
+        assert ("repo photos: snapshot impact needs the live mirror — "
+                "pack-level report above is catalog-only (repository or "
+                "password_file missing from --config)") in out
