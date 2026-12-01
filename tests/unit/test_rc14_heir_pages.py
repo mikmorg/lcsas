@@ -81,7 +81,7 @@ def test_env_vars_marks_what_a_restore_never_needs() -> None:
     internal = text[text.index("INTERNAL VARIABLES (DO NOT SET)"):]
     for name in INTERNAL:
         assert re.search(rf"^{name}\n", internal, re.MULTILINE), name
-        assert "do not set manually" in _entry(internal, name), name
+        assert "do not set manually" in " ".join(_entry(internal, name).split()), name
     # The list near the top names every one of them.
     top = _section(text, "TEST-ONLY, DEVELOPER AND INTERNAL VARIABLES")
     for name in (*NOT_FOR_A_RESTORE, *INTERNAL):

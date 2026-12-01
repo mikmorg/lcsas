@@ -427,7 +427,7 @@ def check_tier1_ran(output: str) -> None:
     # The session log's last line names the tier and the programs' triple.
     log_file = Path.home() / ".lcsas-restore-log"
     last = (log_file.read_text().splitlines() or [""])[-1] if log_file.is_file() else ""
-    if f"tier=1  platform={triple} " not in last:
+    if f"platform={triple}  tier=1 " not in last:
         raise CheckError(f"tier 1 ({triple}) did not run: the last line of "
                          f"{log_file} is {last!r}")
     for bad in ("falling through", "tier 2", "tier 3"):

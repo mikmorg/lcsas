@@ -1232,7 +1232,8 @@ def test_another_set_enter_takes_a_new_folder_and_tilde_is_home(
     home.mkdir()
     res = _run(recovery, tmp_path / "out",
                # The home folder holds the session log by then.
-               _env(tmp_path, LCSAS_INTERACTIVE="on", HOME=str(home)),
+               _env(tmp_path, LCSAS_INTERACTIVE="on", HOME=str(home),
+                    LCSAS_FORCE_NONEMPTY_RESTORE_FOLDER="1"),
                stdin=f"1\n{GOOD_PW}\ny\n2\n{folder}\n{GOOD_PW}\nn\n")
     assert res.returncode == 0, res.stderr
     # The fixture's markers say name_cmd=x.
@@ -1552,14 +1553,18 @@ def test_ctrl_c_at_the_password_prompt_keeps_the_tools_and_says_how_to_resume(
 ) -> None:
     """A signal at one of the script's own questions (not inside tier 1,
     whose exit code would hide the trap's): exit 130, resume.sh kept.  The
-    old INT trap ran the exit handler and carried on (here: 77)."""
+    old INT trap ran the exit handler and carried on (here: 77).  #1029
+    item 1: no tier began, so the stop says that nothing was restored."""
     recovery = _two_sets(tmp_path)
     s = _Session([str(RESTORE_SH), "--restore-folder", str(tmp_path / "out"), str(recovery)],
                  _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_BACKUP_SET=DOCS))
     s.expect("Password: ")
     s.proc.send_signal(signal.SIGINT)
     assert s.finish() == 130, s.text
-    assert "The restore stopped before it finished (exit code 130)" in s.text
+    assert (f"Stopped before the restore of {DOCS} began:\n"
+            "none of its files were restored this time.") in s.text, s.text
+    assert "restored so far" not in s.text
+    assert "[restore.sh] stopped with exit code 130" in s.text
     assert (tmp_path / "tools" / "resume.sh").is_file()
     assert not _runs(tmp_path)
 

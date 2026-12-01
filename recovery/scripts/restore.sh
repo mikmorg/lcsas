@@ -4443,8 +4443,8 @@ write_session_log() {
     [ -n "$_ts" ] || return 0
     _tenant="$(basename "$REPO" 2>/dev/null || printf 'unknown')"
     _discs="$(session_disc_count)"
-    _line="$_ts  backup_set=$_tenant  restore_folder=$RESTORE_FOLDER  snapshot=$SNAP"
-    _line="$_line  tier=$_tier  platform=$TARGET  discs=$_discs  result=$2"
+    _line="$_ts  backup_set=$_tenant  restore_folder=$RESTORE_FOLDER  snapshot=$SNAP  platform=$TARGET"
+    _line="$_line  tier=$_tier  discs=$_discs  result=$2"
     printf '%s\n' "$_line" >> "$_logfile" 2>/dev/null || true
 }
 
