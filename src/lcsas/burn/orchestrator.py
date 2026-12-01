@@ -1312,7 +1312,7 @@ class BurnOrchestrator:
         # 2. Measure the metadata every disc carries (#811), then
         #    bin-pack into multiple volumes.  Both before any side effect.
         reserve, measured = self._metadata_reserve(packs_to_stage, mt)
-        logger.info(
+        logger.debug(
             "%sDisc metadata: about %s bytes measured (%s); reserving "
             "%s bytes on each %s disc (metadata_reserve_mb: %s bytes).",
             "[DRY RUN] " if dry_run else "", f"{measured.total:,}",

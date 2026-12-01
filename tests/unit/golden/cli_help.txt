@@ -67,8 +67,8 @@ positional arguments:
     list                List registered repositories.
     remove              Delete a repository from the catalog (never one with
                         packs on a burned volume).
-    retire              Mark a repository retired (its mirror is gone for
-                        good).
+    retire              Mark a repository retired (no longer backed up; its
+                        discs are kept).
     activate            Mark a retired repository active again.
 
 options:
@@ -108,9 +108,10 @@ options:
 ===== lcsas repo retire --help =====
 usage: lcsas repo retire [-h] REPO
 
-Mark a repository retired: its mirror is gone for good, so `lcsas meta build`
-stops requiring its Rustic keys. The catalog row and its pack history are kept
-intact. Reversible with `lcsas repo activate`.
+Mark a repository retired: it is no longer backed up, and its discs are kept.
+A stage never burns it again, and `lcsas meta build` stops requiring its
+Rustic keys. The catalog row and its pack history are kept intact. Reversible
+with `lcsas repo activate`.
 
 positional arguments:
   REPO        Repository name (or its catalog ID) to retire.
@@ -160,12 +161,12 @@ usage: lcsas status [-h] [--stale-copies] [--older-than-days OLDER_THAN_DAYS]
 options:
   -h, --help            show this help message and exit
   --stale-copies        List discs never verified or not verified within the
-                        threshold (FMA-05).
+                        threshold.
   --older-than-days OLDER_THAN_DAYS
                         Staleness threshold in days for --stale-copies and the
                         summary warning (default: 365).
   --redundancy          Blast-radius report: under-replicated packs grouped by
-                        the volume holding them (FMA-08).
+                        the volume holding them.
   --min-copies MIN_COPIES
                         Copy threshold for --redundancy (default: 2).
   --json                Print the summary as one JSON document on stdout
@@ -173,7 +174,7 @@ options:
                         be burned per location. For scripts; see
                         docs/workflows/collections.md.
 ===== lcsas burn --help =====
-usage: lcsas burn [-h] [--media MEDIA] [--repo [REPO ...]] --session SESSION
+usage: lcsas burn [-h] [--media MEDIA] [--repo [REPO ...]] [--session SESSION]
                   [--location LOCATION] [--create-location] [--device DEVICE]
                   [--no-prompt] [--reburn] [--dry-run]
 
@@ -185,8 +186,10 @@ options:
   --repo [REPO ...]    Accepted but ignored: a burn session burns every volume
                        it was staged with (choose repositories with `lcsas
                        stage --repo`).
-  --session SESSION    Burn a previously staged session (ID or 'latest').
-                       Required; use `lcsas stage` first to create a session.
+  --session SESSION    The burn session to burn (its ID or 'latest'). Default:
+                       the one session waiting to be burned; with none or
+                       several waiting, burn lists them. `lcsas stage` makes a
+                       session.
   --location LOCATION  Location where these discs are kept. Must already be
                        registered (use `lcsas location add` first or pass
                        --create-location).
@@ -238,9 +241,9 @@ options:
   --dry-run, -n         Show staging plan without creating ISOs or catalog
                         rows.
   --allow-split-drift   Proceed even if lcsas.toml's split/K/N disagrees with
-                        the recorded split (KEY-08). Logged as a volume event.
-                        For multi-config edge cases only — discs may print
-                        share instructions that do not match the real split.
+                        the recorded split. Logged as a volume event. For
+                        multi-config edge cases only — discs may print share
+                        instructions that do not match the real split.
   --allow-no-password-hint
                         Stage even though [survivability] password_hints is
                         missing, empty or a placeholder. The discs then say no
@@ -411,7 +414,7 @@ usage: lcsas volume [-h] {impact} ...
 positional arguments:
   {impact}
     impact    Blast radius: what becomes unrestorable if every disc of this
-              volume fails? (FMA-08)
+              volume fails?
 
 options:
   -h, --help  show this help message and exit
@@ -555,8 +558,8 @@ options:
   --iso-dir ISO_DIR     Directory holding original <label>.iso files alongside
                         the mounted discs. When supplied, each volume's ISO is
                         SHA-256-verified against the catalog before its packs
-                        are read. Phase 21.9 — applies to interactive restore
-                        where --volume-dir is not used.
+                        are read. Applies to interactive restore where
+                        --volume-dir is not used.
   --skip-verify         Skip SHA-256 verification of ingested packs.
 ===== lcsas restore from-disc --help =====
 usage: lcsas restore from-disc [-h] --password-file PASSWORD_FILE
@@ -608,9 +611,12 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
   --media-type TARGET_MEDIA
-                        Media type for consolidated volume.
-  --execute             Stage active packs (without deprecating source
-                        volumes).
+                        Media type for the consolidated volumes (default:
+                        media_type in [defaults] of lcsas.toml; MDISC100 with
+                        no config).
+  --execute             Stage the active packs on new volumes (without
+                        deprecating the source volumes); burn them with `lcsas
+                        burn`.
   --deprecate           Mark source volumes as DEPRECATED (run after --execute
                         succeeds).
   --location LOCATION   With --execute: the location the new volumes are

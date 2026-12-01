@@ -17,21 +17,15 @@ class TestCmdBurnSession:
         out = capsys.readouterr().out
         assert "required" in out.lower()
 
-    def test_burn_requires_session(self, capsys):
-        """`lcsas burn` without `--session` fails fast via argparse.
+    def test_burn_session_is_optional(self):
+        """#1009: `--session` defaults to the one session waiting to be
+        burned (#60 removed the legacy stage+burn handler; a bare `burn`
+        still never stages).  tests/unit/test_owner_next_steps.py covers
+        the choice."""
+        from lcsas.cli.main import build_parser
 
-        Regression test for #60: the legacy stage+burn handler was
-        removed, so `--session` is now required and argparse should
-        reject the bare `burn` invocation with a non-zero exit code and
-        a message referencing `--session`.
-        """
-        import pytest
-
-        with pytest.raises(SystemExit) as excinfo:
-            main(["burn"])
-        assert excinfo.value.code != 0
-        err = capsys.readouterr().err
-        assert "--session" in err
+        args = build_parser().parse_args(["burn"])
+        assert args.session is None
 
 
 def _fake_iso(path: Path, volid: str) -> Path:

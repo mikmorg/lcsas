@@ -10,6 +10,7 @@ from lcsas.cli.common import (
     _load_config_opt,
     _log_no_config,
     _open_catalog,
+    _size_text,
     _unknown_location_msg,
 )
 from lcsas.log import get_logger
@@ -49,11 +50,17 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
 
     config = _load_config_opt(args)
     with _open_catalog(args, config) as conn:
+        # #1009: the configured media type, as stage uses, not a fixed
+        # MDISC100 the plan showed whatever the config said.
+        target = args.target_media
+        if target is None:
+            target = (config.default_media_type.name if config is not None
+                      else "MDISC100")
         try:
-            media_type = MediaType[args.target_media]
+            media_type = MediaType[target]
         except KeyError:
             valid = ", ".join(m.name for m in MediaType)
-            logger.error(f"Unknown media type '{args.target_media}'. "
+            logger.error(f"Unknown media type '{target}'. "
                          f"Valid types: {valid}")
             return 1
 
@@ -92,7 +99,7 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
         logger.info("Consolidation Plan:")
         logger.info(f"  Source volumes: {', '.join(plan.source_labels)}")
         logger.info(f"  Active packs:  {len(plan.active_packs)}")
-        logger.info(f"  Total size:    {plan.total_active_bytes / 1e9:.1f} GB")
+        logger.info(f"  Total size:    {_size_text(plan.total_active_bytes)}")
         logger.info(f"  Target media:  {plan.target_media_type.name}")
         logger.info(f"  Volumes needed: {plan.volumes_needed}")
         if plan.pruned_left_behind:
@@ -132,9 +139,17 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
         )
         if not args.execute:
             logger.info("")
-            logger.info("To execute: add --execute to stage and burn.")
-            logger.info("Then verify the new volumes and run: lcsas "
-                        "consolidate --deprecate %s", source_labels)
+            given = "".join(
+                f" {flag} {value}" for flag, value in (
+                    ("--media-type", args.target_media),
+                    ("--location", getattr(args, "location", None)),
+                ) if value
+            )
+            logger.info("To stage the new volumes: lcsas consolidate %s%s "
+                        "--execute", source_labels, given)
+            logger.info("Then burn them (lcsas burn), verify their discs, "
+                        "and run: lcsas consolidate --deprecate %s",
+                        source_labels)
             return 0
 
         if config is None or orch is None:
@@ -179,11 +194,17 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
                 logger.error(_unknown_location_msg(exc))
                 return 1
 
-        # Confirmation prompt before executing irreversible staging
+        # Confirmation prompt before staging.  Not irreversible: 'lcsas
+        # session abort' of the new session returns the sources to
+        # VERIFIED, as the text after the stage says (#1009).
         logger.warning("")
         logger.warning(
-            "This will stage %d packs across %d volume(s) — an irreversible catalog change.",
-            len(plan.active_packs), plan.volumes_needed,
+            "This stages %d packs on %d new volume(s) for %s, and marks the "
+            "%d source volume(s) CONSOLIDATING until you deprecate them. "
+            "Until the new volumes are burned, 'lcsas session abort' of "
+            "their burn session undoes it.",
+            len(plan.active_packs), plan.volumes_needed, location,
+            len(args.volume_ids),
         )
         try:
             if not _confirm("Are you sure you want to proceed? Type 'yes' to confirm: "):
@@ -217,17 +238,18 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
             args.volume_ids, session_id=session.session_id,
         )
         logger.info("Marked %d source volume(s) as CONSOLIDATING", len(args.volume_ids))
+        from lcsas.burn.next_step import burn_command
 
         logger.info(f"Staged {len(session.manifests)} volume(s) for {location}.")
         logger.info(
             "Consolidation staged.  Next steps:\n"
-            "  1. burn session %s\n"
+            "  1. burn them: %s\n"
             "  2. verify the new volumes (%s)\n"
             "  3. then deprecate sources with: lcsas consolidate "
             "--deprecate %s\n"
             "To cancel instead: lcsas session abort %s (the sources return "
             "to VERIFIED)",
-            session.session_id,
+            burn_command(session.session_id, location),
             " ".join(m.volume_label for m in session.manifests),
             source_labels,
             session.session_id,

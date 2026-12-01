@@ -92,7 +92,8 @@ def test_ctrl_c_before_the_first_volume_says_nothing_was_staged(
 ) -> None:
     """The interrupt lands in the stage's checks, after the metadata
     reserve is measured and before the burn session exists."""
-    proc = _spawn(inst, "stage")
+    # The "Disc metadata:" line is shown with --verbose only (#1009).
+    proc = _spawn(inst, "--verbose", "stage")
     out = _interrupt_after(proc, "Disc metadata:")
     assert "Traceback" not in out, out
     assert "KeyboardInterrupt" not in out, out

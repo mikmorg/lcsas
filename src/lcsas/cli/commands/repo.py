@@ -107,7 +107,45 @@ def cmd_repo_add(args: argparse.Namespace) -> int:
             encryption_key_id=encryption_key_id,
         )
     logger.info(f"Registered repository '{args.name}' (id: {repo_id})")
+    _warn_if_not_in_config(args, args.name, mirror)
     return 0
+
+
+def _warn_if_not_in_config(
+    args: argparse.Namespace, name: str, mirror: Path,
+) -> None:
+    """#1009: a repository the config does not name is skipped by scan,
+    and stage stops on it; say so when it is registered.
+
+    Advisory only: a config that is absent or does not load says
+    nothing, and the registration stands.
+    """
+    from lcsas.config.mirrors import config_for_repo
+
+    config = _config_if_loadable(args)
+    if config is None:
+        return
+    cfg = config_for_repo(config, name, str(mirror))
+    if cfg is None:
+        logger.warning(
+            "lcsas.toml has no [repos.<name>] table for '%s'. Add a "
+            "[repos.<name>] table for '%s' with its password_file, for "
+            "example:\n"
+            "  [repos.%s]\n"
+            "  mirror_path = \"%s\"\n"
+            "  password_file = \"<the file holding its password>\"\n"
+            "Until then 'lcsas scan' skips it, and 'lcsas stage' refuses "
+            "to stage: it cannot check which of its snapshots have all "
+            "their packs on discs.", name, name, name, mirror,
+        )
+    elif cfg.password_file is None:
+        logger.warning(
+            "[repos.%s] in lcsas.toml has no password_file. Set "
+            "password_file in [repos.%s]: until then 'lcsas stage' refuses "
+            "to stage, as it cannot check which of its snapshots have all "
+            "their packs on discs.",
+            cfg.name, cfg.name,
+        )
 
 
 def cmd_repo_list(args: argparse.Namespace) -> int:
@@ -217,25 +255,41 @@ def _warn_if_still_in_config(args: argparse.Namespace, repo_name: str) -> None:
         return
     if config is None or repo_name not in getattr(config, "repositories", {}):
         return
-    logger.warning(
-        "Repository '%s' is still listed as [repos.%s] in your config. "
-        "Retirement is recorded in the catalog, not the config — until you "
-        "remove that block, commands that read mirrors (scan, burn, verify, "
-        "status) will still fail with 'mirror_path does not exist'.",
-        repo_name, repo_name,
+    mirror = config.repositories[repo_name].mirror_path
+    try:
+        gone = not mirror.exists()
+    except OSError:
+        gone = True
+    if gone:
+        logger.warning(
+            "Repository '%s' is still listed as [repos.%s] in your config, "
+            "and its mirror %s is not there. Retirement is recorded in the "
+            "catalog, not the config: until you remove that block, commands "
+            "that read mirrors (scan, burn, verify, status) fail with "
+            "'mirror_path does not exist'.",
+            repo_name, repo_name, mirror,
+        )
+        return
+    logger.info(
+        "Its [repos.%s] block can stay in your config while you keep the "
+        "mirror. If you delete the mirror, remove that block too: commands "
+        "that read mirrors (scan, burn, verify, status) fail with "
+        "'mirror_path does not exist' while it names a mirror that is gone.",
+        repo_name,
     )
 
 
 def cmd_repo_retire(args: argparse.Namespace) -> int:
-    """Mark a repository retired — its mirror is gone for good (#437)."""
+    """Mark a repository retired: no longer backed up, its discs kept
+    (#437)."""
     from lcsas.db.repos import REPO_STATUS_RETIRED
 
     rc, repo_name = _cmd_repo_set_status(args, REPO_STATUS_RETIRED)
     if rc == 0:
         logger.info(
-            "Its packs and snapshots are untouched — retirement records "
-            "that the mirror is gone for good, it does not delete history. "
-            "Re-enable with `lcsas repo activate %s`.",
+            "Its packs, snapshots and discs are untouched: retirement "
+            "records that it is no longer backed up, and a stage never "
+            "burns it again. Re-enable with `lcsas repo activate %s`.",
             repo_name or args.repo_id,
         )
         if repo_name:
@@ -249,6 +303,11 @@ def cmd_repo_retire(args: argparse.Namespace) -> int:
                                     rs.sentence())
                         _warn_retired_lacking(conn, rs.repo_id, repo_name)
             _warn_if_still_in_config(args, repo_name)
+            # #1009: the estate card lists the backup sets.
+            logger.info(
+                "Print the estate card again (lcsas estate card), so the "
+                "copy you keep says '%s' is retired.", repo_name,
+            )
     return rc
 
 

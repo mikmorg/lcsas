@@ -32,7 +32,7 @@ from pathlib import Path
 # The tier-3 reader on purpose (see above).  restic_fallback is a leaf: it
 # imports nothing from LCSAS but its pure-Python helpers, so burn depends on
 # nothing else in restore/ (tests/unit/test_import_boundaries.py).
-from lcsas.restore.restic_fallback import IntegrityError, PurePythonRestorer
+from lcsas.restore.restic_fallback import IntegrityError, PurePythonRestorer, quiet_log
 
 _logger = logging.getLogger(__name__)
 
@@ -54,6 +54,21 @@ class FormatDriftError(Exception):
 
 
 def check_repo_recoverable(mirror_path: Path, password_file: Path) -> None:
+    """Raise :class:`FormatDriftError` unless *mirror_path* decodes with the
+    pinned readers (see :func:`_check_repo_recoverable`).
+
+    The reader's own progress lines ("[restic-fallback] ...") mean nothing
+    to someone staging discs: they are shown only with ``--verbose``
+    (#1009), as the result line is.
+    """
+    if _logger.isEnabledFor(logging.DEBUG):
+        _check_repo_recoverable(mirror_path, password_file)
+        return
+    with quiet_log():
+        _check_repo_recoverable(mirror_path, password_file)
+
+
+def _check_repo_recoverable(mirror_path: Path, password_file: Path) -> None:
     """Raise :class:`FormatDriftError` unless *mirror_path* decodes with the
     pinned readers.
 
@@ -152,7 +167,7 @@ def check_repo_recoverable(mirror_path: Path, password_file: Path) -> None:
             f"See docs/RESTIC_FORMAT_SPEC.md."
         ) from exc
 
-    _logger.info(
+    _logger.debug(
         "format preflight OK for %s: config version %s, index + blob "
         "decoded by the pinned readers", mirror_path, version,
     )

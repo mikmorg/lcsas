@@ -859,14 +859,16 @@ def validate_config(config: LCSASConfig) -> list[str]:
         )
 
     # metadata_reserve_bytes (must be non-negative; zero is allowed but risky)
+    # #1009: the owner wrote metadata_reserve_mb, so the error names it.
     if config.metadata_reserve_bytes < 0:
         errors.append(
-            f"metadata_reserve_bytes must not be negative: "
-            f"{config.metadata_reserve_bytes}"
+            f"metadata_reserve_mb must not be negative: "
+            f"{config.metadata_reserve_bytes / 1_048_576:g}"
         )
     elif config.metadata_reserve_bytes >= config.default_media_type.usable_bytes:
         errors.append(
-            f"metadata_reserve_bytes ({config.metadata_reserve_bytes:,}) must be "
+            f"metadata_reserve_mb ({config.metadata_reserve_bytes / 1_048_576:g}, "
+            f"{config.metadata_reserve_bytes:,} bytes) must be "
             f"less than the usable capacity of the configured media type "
             f"({config.default_media_type.name}: "
             f"{config.default_media_type.usable_bytes:,} bytes)"

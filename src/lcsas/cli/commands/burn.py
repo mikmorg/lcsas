@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 from lcsas.cli.common import (
     _load_config_opt,
     _log_no_config,
+    _no_drive_message,
     _open_catalog,
     _resolve_device,
     _validate_config_or_exit,
@@ -18,6 +19,9 @@ from lcsas.cli.common import (
 from lcsas.log import get_logger
 
 if TYPE_CHECKING:
+    import sqlite3
+
+    from lcsas.config.settings import LCSASConfig
     from lcsas.iso.xorriso import XorrisoRunner
 
 logger = get_logger()
@@ -43,7 +47,14 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
             SubprocessDVDisasterRunner(tmpdir=config.staging_path),
         )
 
-        location = args.location or config.default_location
+        picked = _session_to_burn(conn, args)
+        if picked is None:
+            return 1
+        session_ref, staged_for = picked
+        # #1009: a session burn picks itself is burned for the location it
+        # was staged for, unless --location says otherwise; an explicit
+        # --session keeps the configured default, as before.
+        location = args.location or staged_for or config.default_location
         # Issue #19: reject unknown --location names rather than silently
         # auto-creating a phantom row. Owners opt into creation with
         # --create-location (or by pre-registering via `location add`).
@@ -58,46 +69,21 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
             return 1
 
         if getattr(args, "dry_run", False):
-            from lcsas.db.queries import get_lost_volume_ids, volume_display_status
-            from lcsas.db.sessions import get_session_volumes, resolve_session_id
-            from lcsas.db.volume_copies import has_verified_disc_at
-            from lcsas.db.volumes import get_volume_by_id
-            sid = resolve_session_id(conn, args.session or "latest")
-            vols = get_session_volumes(conn, sid)
-            lost_ids = get_lost_volume_ids(conn)
-            logger.info(f"[DRY RUN] Session {sid}: {len(vols)} volume(s)")
-            reburn = getattr(args, "reburn", False)
-            for sv in vols:
-                vol = get_volume_by_id(conn, sv.volume_id)
-                shown = volume_display_status(vol, lost_ids)
-                # #814: what a real run would skip.
-                skip = (
-                    "" if reburn
-                    or not has_verified_disc_at(conn, sv.volume_id, location)
-                    else f"  (verified disc at {location}: skipped)"
-                )
-                if not skip and not Path(sv.iso_path).is_file():
-                    # #968: what the real burn stops on.
-                    skip = (
-                        "  (its ISO is gone: the session's staging area was "
-                        "cleaned; a burn stops here. Stage it again with "
-                        f"'lcsas stage --for-location {location}')"
-                    )
-                logger.info(f"  {vol.label}  status={shown}{skip}")
-            return 0
+            from lcsas.db.sessions import resolve_session_id
+            try:
+                session_id = resolve_session_id(conn, session_ref)
+            except ValueError as e:
+                logger.error("%s", e)
+                return 1
+            return _burn_dry_run(conn, args, config, session_id, location)
 
         device = _resolve_device(args, config)
-        import os
         if not os.path.exists(device):
-            logger.error(
-                "Optical device '%s' not found.\n"
-                "Insert a disc or specify the correct device with --device.",
-                device,
-            )
+            logger.error("%s", _no_drive_message(device))
             return 1
 
         receipts = orch.burn_session(
-            session_ref=args.session,
+            session_ref=session_ref,
             location=location,
             device=device,
             interactive=not getattr(args, "no_prompt", False),
@@ -130,9 +116,147 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
         return 1
     # BURN-06: ISOs persist so the same session can be burned at more
     # locations; cleanup is the explicit `stage --clean` step.
+    sid = receipts[0].session_id
     logger.info(
-        "ISOs retained for additional copies. After burning all "
-        "locations, free the staging area with: lcsas stage --clean"
+        "The ISOs of burn session %s are kept in the staging area, so "
+        "the same volumes can be burned for another location with: "
+        "lcsas burn --session %s --location <location>",
+        sid, sid,
+    )
+    logger.info(
+        "When every location has its discs, remove the ISOs with: "
+        "lcsas stage --clean --session %s", sid,
+    )
+    return 0
+
+
+def _session_to_burn(
+    conn: sqlite3.Connection, args: argparse.Namespace,
+) -> tuple[str, str | None] | None:
+    """The burn session ``burn`` works on (#1009), or None after saying why.
+
+    ``--session`` names it (an id or 'latest'): ``(ref, None)``.  Without
+    it, the one session waiting to be burned is taken, with the location
+    it was staged for: ``(id, location)``.  With none or several waiting,
+    nothing is guessed: the full command for each is printed.
+    """
+    from lcsas.burn.next_step import burn_command, kept_sessions, waiting_sessions
+
+    if args.session:
+        # Resolved by the burn itself, as before #1009.
+        return str(args.session), None
+    waiting = waiting_sessions(conn)
+    if len(waiting) == 1:
+        ws = waiting[0]
+        logger.info("Burn session %s is the one waiting to be burned "
+                    "(%s; for location %s).", ws.session_id,
+                    ", ".join(ws.labels), args.location or ws.location)
+        return ws.session_id, ws.location
+    if waiting:
+        logger.error(
+            "%d burn sessions are waiting to be burned; name one with "
+            "--session:", len(waiting),
+        )
+        for ws in waiting:
+            logger.error("  %s    (%s)",
+                         burn_command(ws.session_id,
+                                      args.location or ws.location),
+                         ", ".join(ws.labels))
+        return None
+    kept = kept_sessions(conn)
+    if kept:
+        logger.error(
+            "No burn session is waiting to be burned. These sessions' ISOs "
+            "are still in the staging area, to burn discs for another "
+            "location; name one with --session:"
+        )
+        for ws in kept:
+            logger.error("  %s    (%s)",
+                         burn_command(ws.session_id,
+                                      args.location or "<location>"),
+                         ", ".join(ws.labels))
+        return None
+    logger.error(
+        "No burn session is waiting to be burned. Stage one first with: "
+        "lcsas stage"
+    )
+    return None
+
+
+def _burn_dry_run(
+    conn: sqlite3.Connection,
+    args: argparse.Namespace,
+    config: LCSASConfig,
+    session_id: str,
+    location: str,
+) -> int:
+    """``burn --dry-run``: what a real run would do (#814, #968, #1009).
+
+    The location the discs would be recorded at, the drive, each volume
+    with its media type and whether it would be skipped, and how many
+    blank discs of which type the burn needs.  Nothing is touched.
+    """
+    from lcsas.burn.next_step import burn_command
+    from lcsas.config.media import MediaType
+    from lcsas.db.queries import get_lost_volume_ids, volume_display_status
+    from lcsas.db.sessions import get_session_volumes
+    from lcsas.db.volume_copies import has_verified_disc_at
+    from lcsas.db.volumes import get_volume_by_id
+
+    vols = get_session_volumes(conn, session_id)
+    lost_ids = get_lost_volume_ids(conn)
+    reburn = getattr(args, "reburn", False)
+    device = _resolve_device(args, config)
+    logger.info(f"[DRY RUN] Session {session_id}: {len(vols)} volume(s)")
+    logger.info(f"  Location: {location} (the discs would be recorded there)")
+    drive = "" if os.path.exists(device) else (
+        "  (that path does not exist now: a burn would stop)")
+    logger.info(f"  Device:   {device}{drive}")
+    blanks: dict[str, int] = {}
+    skipped = 0
+    stops = 0
+    for sv in vols:
+        vol = get_volume_by_id(conn, sv.volume_id)
+        shown = volume_display_status(vol, lost_ids)
+        # #814: what a real run would skip.
+        skip = (
+            "" if reburn
+            or not has_verified_disc_at(conn, sv.volume_id, location)
+            else f"  (verified disc at {location}: skipped)"
+        )
+        if skip:
+            skipped += 1
+        elif not Path(sv.iso_path).is_file():
+            # #968: what the real burn stops on.
+            stops += 1
+            skip = (
+                "  (its ISO is gone: the session's staging area was "
+                "cleaned; a burn stops here. Stage it again with "
+                f"'lcsas stage --for-location {location}')"
+            )
+        else:
+            blanks[vol.media_type] = blanks.get(vol.media_type, 0) + 1
+        logger.info(f"  {vol.label}  status={shown}{skip}")
+    if blanks:
+        def _kind(name: str) -> str:
+            try:
+                return f" ({MediaType[name].family})"
+            except KeyError:
+                return ""
+        need = ", ".join(f"{n} x {name}{_kind(name)}"
+                         for name, n in sorted(blanks.items()))
+        logger.info(f"  Blank discs needed: {need}")
+    else:
+        logger.info("  Blank discs needed: none")
+    if skipped:
+        logger.info(f"  Skipped: {skipped} volume(s) already have a verified "
+                    f"disc at {location} (--reburn burns them again).")
+    if stops:
+        logger.info(f"  Stops: {stops} volume(s) have no ISO to burn.")
+    logger.info(
+        f"[DRY RUN] Nothing was burned. To burn: "
+        f"{burn_command(session_id, location)}"
+        f"{' --reburn' if reburn else ''}"
     )
     return 0
 
@@ -225,13 +349,30 @@ def cmd_burn_iso(args: argparse.Namespace) -> int:
                 )
                 return 1
             if status is MediaStatus.UNKNOWN:
+                if not os.path.exists(device):
+                    # #1009: no drive there, so nothing to burn on.
+                    logger.error("%s", _no_drive_message(device))
+                    return 1
                 logger.warning(
                     "Could not determine the media status of %s — "
                     "proceeding anyway.", device,
                 )
 
         logger.info(f"Burning {iso_path} to {device} ...")
-        runner.burn_iso(iso_path, device=device)
+        import subprocess
+        try:
+            runner.burn_iso(iso_path, device=device)
+        except subprocess.CalledProcessError as exc:
+            # #1009: said as one error, not "Unexpected error".
+            if not os.path.exists(device):
+                logger.error("%s", _no_drive_message(device))
+            else:
+                logger.error(
+                    "The burn to %s failed (xorriso exit %s; its messages "
+                    "are above).",
+                    device, exc.returncode,
+                )
+            return 1
         logger.info("Burn complete.")
 
     # None = not verified (--no-verify).  It used to default to True, so a

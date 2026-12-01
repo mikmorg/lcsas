@@ -119,11 +119,14 @@ def test_reserve_is_the_larger_of_configured_and_measured(tmp_path,
 
 def test_stage_prints_the_reserve(tmp_path, monkeypatch, caplog):
     orch, _conn, _config = _orch(tmp_path, monkeypatch)
-    with caplog.at_level(logging.INFO):
+    # A --verbose line since #1009.
+    with caplog.at_level(logging.DEBUG, logger="lcsas"):
         orch.stage(dry_run=True)
     lines = [r.getMessage() for r in caplog.records
              if "Disc metadata" in r.getMessage()]
     assert lines and "reserving" in lines[0] and "TEST_TINY" in lines[0]
+    assert all(r.levelno == logging.DEBUG for r in caplog.records
+               if "Disc metadata" in r.getMessage())
 
 
 def test_large_index_moves_packs_to_more_volumes(tmp_path, monkeypatch):

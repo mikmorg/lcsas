@@ -314,7 +314,8 @@ class TestCmdConsolidate:
         assert result == 0, caplog.text
         assert len(staged) == 1 and len(staged[0]) == 2
         assert "Unexpected error" not in caplog.text
-        assert "burn session SESSION-469" in caplog.text
+        assert "burn them: lcsas burn --session SESSION-469 --location" \
+            in caplog.text
         conn = get_connection(str(db))
         try:
             labels = [get_volume_by_id(conn, vid).label for vid in vol_ids]

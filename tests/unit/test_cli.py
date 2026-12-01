@@ -174,7 +174,7 @@ class TestResolveRepoNamesToIds:
         conn = _mem_conn()
         register_repo(conn, "family", "Family", "/mnt/mirror/family")
 
-        with pytest.raises(ValueError, match="None of the specified repositories"):
+        with pytest.raises(ValueError, match="None of the repositories given can be used"):
             _resolve_repo_names_to_ids(conn, ["typo_name", "bogus"])
 
     def test_partial_valid_returns_valid_only(self):

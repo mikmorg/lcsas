@@ -7,11 +7,18 @@ import json
 import sqlite3
 from typing import TYPE_CHECKING, Any
 
+from lcsas.burn.next_step import (
+    burn_command,
+    off_disc_clause,
+    stageable_pack_count,
+    waiting_sessions,
+)
 from lcsas.cli.common import (
     _load_config_opt,
     _open_catalog,
     _reburn_hint,
     _resolve_db_path,
+    _size_text,
 )
 from lcsas.constants import SESSION_CLEANED
 from lcsas.log import get_logger, log_to_stderr
@@ -606,6 +613,17 @@ def _cmd_status(args: argparse.Namespace) -> int:
         live_map = get_live_volumes_for_packs(conn, [p.pack_id for p in under])
         single_disc_packs = [p for p in under if live_map.get(p.pack_id)]
         password_changed = _password_changes(conn, config)
+        # #1009: the next step as a full command, and whether the packs
+        # of never-burned volumes are on discs elsewhere.
+        burn_cmds = [
+            (ws, [label for label in ws.labels if label in waiting])
+            for ws in waiting_sessions(conn)
+        ]
+        burn_cmds = [(ws, labels) for ws, labels in burn_cmds if labels]
+        waiting_off_disc = off_disc_clause(conn, waiting) if waiting else ""
+        incomplete_off_disc = (off_disc_clause(conn, incomplete)
+                               if incomplete else "")
+        to_stage = stageable_pack_count(conn)
         if getattr(args, "json", False):
             doc = _status_json(
                 conn,
@@ -689,19 +707,25 @@ def _cmd_status(args: argparse.Namespace) -> int:
             "WARNING: %d volume(s) are INCOMPLETE: their staging did not "
             "finish, so their ISOs may lack error-correction data: %s. Do "
             "not burn them. Run 'lcsas session abort <id>' for session %s, "
-            "then 'lcsas stage' again. Until then their packs are NOT on "
-            "any disc.",
+            "then 'lcsas stage' again. %s",
             len(incomplete), ", ".join(incomplete),
-            ", ".join(incomplete_sessions),
+            ", ".join(incomplete_sessions), incomplete_off_disc,
         )
     if waiting:
         logger.warning(
             "WARNING: %d volume(s) are staged and waiting to be burned "
-            "(their ISOs are in the staging area): %s. Burn them with "
-            "'lcsas burn', or burn the ISOs elsewhere with 'lcsas burn-iso "
+            "(their ISOs are in the staging area): %s. %s",
+            len(waiting), ", ".join(waiting), waiting_off_disc,
+        )
+        if burn_cmds:
+            logger.warning("  Burn them with:")
+            for ws, _labels in burn_cmds:
+                logger.warning("    %s", burn_command(ws.session_id,
+                                                      ws.location))
+        logger.warning(
+            "  Or burn the ISOs elsewhere with 'lcsas burn-iso "
             "--emit-receipt' and import the receipts with 'lcsas catalog "
-            "import-receipts'. Until then their packs are NOT on any disc.",
-            len(waiting), ", ".join(waiting),
+            "import-receipts'."
         )
     if ghost_labels:
         logger.warning(
@@ -776,10 +800,15 @@ def _cmd_status(args: argparse.Namespace) -> int:
             )
     if single_disc_packs:
         logger.warning(
-            "WARNING: %d pack(s) (%.1f GB) exist on only one disc — run "
-            "'lcsas status --redundancy' for the blast-radius report.",
+            "WARNING: %d pack(s) (%s) exist on only one disc. To put them "
+            "on a second disc at another location: while their burn "
+            "session's ISOs are kept, burn the same volumes there with "
+            "'lcsas burn --session <id> --location <location>' (the discs "
+            "keep their labels); otherwise stage new volumes for it with "
+            "'lcsas stage --for-location <location>' and burn them. 'lcsas "
+            "status --redundancy' lists them by volume.",
             len(single_disc_packs),
-            sum(p.size_bytes for p in single_disc_packs) / 1e9,
+            _size_text(sum(p.size_bytes for p in single_disc_packs)),
         )
     if stale_count > 0:
         logger.warning(
@@ -787,5 +816,19 @@ def _cmd_status(args: argparse.Namespace) -> int:
             "days — run 'lcsas status --stale-copies' to list them and "
             "'lcsas verify --all --disc' to re-verify.",
             stale_count, args.older_than_days,
+        )
+    # #1009: name the next step.  A waiting burn is named above.
+    if to_stage:
+        logger.info(
+            "Next: %d pack(s) are on no disc and on no staged volume yet: "
+            "stage them with 'lcsas stage', then burn.", to_stage,
+        )
+    elif not (waiting or incomplete or ghost_labels or burned_unrecorded
+              or burn_unknown or killed or needs_reburn or partial_sessions
+              or running or summary["staged"]):
+        logger.info(
+            "Nothing waits to be staged or burned. After the next backup, "
+            "run 'lcsas stage': it registers the new pack files in the "
+            "mirrors first."
         )
     return 0

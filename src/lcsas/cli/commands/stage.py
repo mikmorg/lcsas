@@ -12,6 +12,7 @@ from lcsas.cli.common import (
     _log_no_config,
     _open_catalog,
     _resolve_repo_names_to_ids,
+    _size_text,
     _validate_config_or_exit,
 )
 from lcsas.log import get_logger
@@ -357,11 +358,18 @@ def cmd_stage(args: argparse.Namespace) -> int:
         for m in result.manifests:
             iso_size = m.iso_path.stat().st_size if m.iso_path and m.iso_path.exists() else 0
             logger.info(
-                "  %s  (%.1f GB, %d packs)",
-                m.iso_path, iso_size / 1e9, len(m.selected_packs),
+                "  %s  (%s, %d packs)",
+                m.iso_path, _size_text(iso_size), len(m.selected_packs),
             )
         logger.info(f"Manifest: {result.staging_dir / 'session.json'}")
         _report_snapshot_coverage(result)
+        # #1009: the next step, as the full command.
+        from lcsas.burn.next_step import burn_command
+        logger.info(
+            "Next: burn the discs with: %s",
+            burn_command(result.session_id,
+                         for_location or config.default_location),
+        )
     return 0
 
 
