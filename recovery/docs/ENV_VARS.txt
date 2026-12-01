@@ -805,10 +805,11 @@ LCSAS_ANOTHER_PASS
   in restore.bat.  Not a knob; do not set manually.
 
 LCSAS_NEXT_FOLDER
-  Internal: restore.sh passes the default folder for the next backup
-  set (a NEW folder beside the last one, for example ~/restored-2) to
-  its run for that set, which asks "Folder to restore it into" after
-  its list of sets, as restore.bat does (#984).  Not a knob; do not
+  Internal: restore.sh passes the first set's folder to its run for
+  the next backup set, which asks "Folder to restore it into" after
+  its list of sets, as restore.bat does (#984).  The folder it offers
+  is that one, a dash and the set's name: a NEW folder beside the
+  first, for example ~/restored-photos (#1008).  Not a knob; do not
   set manually.
 
 LCSAS_SETS_RESTORED

@@ -1388,6 +1388,10 @@ SAY_FINISHED=0
 # 1 when the reader stopped at the password or the share cards
 # (quit_password): the stop text then says nothing was restored.
 STOPPED_AT_PASSWORD=0
+# 1 once a tier's program has started the restore (try_tier).  Before
+# that, a stop (Ctrl-C at the password, say) restored nothing of the
+# set (#1029 item 1).
+TIER_STARTED=0
 # shellcheck disable=SC2317  # runs from the EXIT/INT/TERM trap below
 _restore_exit_handler() {
     rc=$?
@@ -1445,15 +1449,24 @@ _restore_exit_handler() {
                     fi ;;
                 *) _eh_asks=password ;;
             esac
-            if [ "$rc" -eq 77 ] && [ "${STOPPED_AT_PASSWORD:-0}" = 1 ]; then
-                # Q at the password or the share cards (rc13 final heir
-                # review): this run restored nothing of the set, and its
-                # 77 is no wrong password.  The set is named: a run
-                # started for another set (y at "Restore another backup
-                # set?") follows one that restored a set.
-                printf '\nNothing of %s was restored this time: you stopped before\n' "${SET_NAME:-this backup set}" >&2
-                printf 'its restore began (exit code 77).  The tools copied from the disc\n' >&2
-                printf 'stay in\n' >&2
+            if [ "$rc" -eq 77 ] || [ "${TIER_STARTED:-0}" != 1 ]; then
+                # This run restored nothing of the set (#1029 item 1):
+                # it stopped before a tier began (Q at the password or
+                # the share cards, Ctrl-C), or no key took the password
+                # (77: every tier checks it before it writes a file).
+                # The set is named: a run started for another set (y at
+                # "Restore another backup set?") follows one that
+                # restored a set, and that set stays restored.
+                if [ "$rc" -eq 77 ] && [ "${STOPPED_AT_PASSWORD:-0}" != 1 ]; then
+                    printf '\nThe password did not open %s:\n' "${SET_NAME:-this backup set}" >&2
+                else
+                    printf '\nStopped before the restore of %s began:\n' "${SET_NAME:-this backup set}" >&2
+                fi
+                printf 'none of its files were restored this time.\n' >&2
+                if [ -n "${LCSAS_SETS_RESTORED:-}" ]; then
+                    printf 'The backup sets restored before it stay restored.\n' >&2
+                fi
+                printf 'The tools copied from the disc stay in\n' >&2
             else
                 printf '\nThe restore stopped before it finished (exit code %s).  The files\n' "$rc" >&2
                 printf 'restored so far stay in the target folder, and the tools copied from\n' >&2
@@ -1713,6 +1726,19 @@ set_label() {
     esac
 }
 
+# set_folder_name SET_DIR: the set's name as part of a folder name
+# (#1008: the next set's default folder is <first folder>-<this>): its
+# marker's name_cmd, the plain-letters name restore.bat shows and names
+# that folder by, else its id.  The marker is text off a disc: any
+# character but [A-Za-z0-9 ._+,-] becomes _, as name_cmd's own rule.
+set_folder_name() {
+    _sfn="$(set_field "$1" name_cmd | tr -c 'A-Za-z0-9 ._+,-' '_')"
+    case "$_sfn" in
+        *[A-Za-z0-9]*) printf '%s' "$_sfn" ;;
+        *) printf '%s' "${1##*/}" | tr -c 'A-Za-z0-9 ._+,-' '_' ;;
+    esac
+}
+
 # set_split SET_DIR: "K N" when the marker says the set's password is
 # split into N share cards, any K of which rebuild it; else nothing.
 set_split() {
@@ -1726,6 +1752,15 @@ set_split_text() {
     _st="$(set_split "$1")"
     [ -n "$_st" ] || return 0
     printf ' (password split: any %s of %s share cards)' "${_st% *}" "${_st#* }"
+}
+
+# set_restored_text SET_DIR: the menu's note for a set this run, or the
+# runs before it that restored another set (LCSAS_SETS_RESTORED), has
+# restored (#1008).
+set_restored_text() {
+    case "$NL${LCSAS_SETS_RESTORED:-}$NL" in
+        *"$NL${1##*/}$NL"*) printf ' (already restored)' ;;
+    esac
 }
 
 # file_mtime FILE: its mtime in seconds, 0 when it is missing.
@@ -2369,7 +2404,18 @@ ODEOF
         fi
         # Asked until an answer settles it: _od_go is "look" (another
         # disc is in: look at it) or "on" (go on with the restore).
+        # #1029 item 7, as restore.bat: the third empty answer in a row
+        # with this disc still in uses its OLDER backup, as O does, and
+        # says so; with no data disc in, the fifth goes on with the copy
+        # in hand.  restore.bat cannot tell an empty answer from the end
+        # of its input, so it needs that bound, and restore.sh now keeps
+        # it too: the end of the input counts as empty answers, so the
+        # two scripts end the same way whether ENTER is pressed or the
+        # input has ended.
         _od_go=""
+        _od_same=0
+        _od_none=0
+        _od_eof=0
         while [ -z "$_od_go" ]; do
             printf '\nIf you have a newer data disc, put it in now.\n' >&2
             printf 'ENTER: I put in another disc: look again.\n' >&2
@@ -2384,26 +2430,44 @@ ODEOF
             fi
             printf 'ENTER, O, S or Q: ' >&2
             _od_ans=""
-            if ! IFS= read -r _od_ans; then
-                # The input ended: nobody is there, and the disc is used.
+            if [ "$_od_eof" = 1 ] || ! IFS= read -r _od_ans; then
+                # The input ended: an empty answer, as restore.bat reads
+                # it (see above).
                 printf '\n' >&2
-                _od_go=on
-                break
+                _od_ans=""
+                _od_eof=1
             fi
             _od_now="$(data_discs | sed -n 1p)"
             case "$_od_ans" in
                 ''|o|O)
                     if [ -z "$_od_now" ]; then
-                        printf 'No data disc found now in %s.\n' "$LCSAS_MOUNT_DIRS_EFFECTIVE" >&2
-                        printf 'Put a data disc in, then press ENTER.\n' >&2
+                        if [ -z "$_od_ans" ]; then
+                            _od_same=0
+                            _od_none=$((_od_none + 1))
+                        fi
+                        if [ "$_od_none" -ge 5 ]; then
+                            printf 'No data disc after five tries: the restore goes on with %s,\n' "$_od_use" >&2
+                            printf 'and asks for the discs it needs.\n' >&2
+                            _od_go=on
+                        else
+                            printf 'No data disc found now in %s.\n' "$LCSAS_MOUNT_DIRS_EFFECTIVE" >&2
+                            printf 'Put a data disc in, then press ENTER.\n' >&2
+                        fi
                     elif [ "$_od_now" != "$_od_top" ]; then
                         # Another disc is in: it is looked at, whatever
                         # was typed (O was about the disc before it).
                         _od_go=look
-                    elif [ -z "$_od_ans" ]; then
+                    elif [ -z "$_od_ans" ] && [ "$_od_same" -lt 2 ]; then
+                        _od_none=0
+                        _od_same=$((_od_same + 1))
                         printf 'No newer data disc found: this is still the disc labelled %s.\n' \
                                "${_od_lab:-$_od_dir}" >&2
                     else
+                        if [ -z "$_od_ans" ]; then
+                            # The third ENTER in a row: as O (see above).
+                            printf 'No other disc after three tries, so the OLDER backup on this disc\n' >&2
+                            printf '(%s) is used.\n' "${_od_lab:-$_od_dir}" >&2
+                        fi
                         while IFS="$TAB" read -r _od_id _od_rest; do
                             [ -n "$_od_id" ] || continue
                             OLDER_SETS="$OLDER_SETS${OLDER_SETS:+$NL}$_od_id$TAB${_od_lab:-$_od_dir}"
@@ -2433,6 +2497,7 @@ ODEOF
                     printf 'Stopped at your request.\n' >&2
                     exit "$EXIT_USER_ABORT" ;;
                 *)
+                    _od_same=0
                     printf 'Press ENTER, or type O, S or Q, then ENTER.\n' >&2 ;;
             esac
         done
@@ -2759,8 +2824,8 @@ EOF
                     repo_idx=$((repo_idx + 1))
                     # The name is untrusted text off a disc: printed as
                     # data with %s, never run or re-parsed (#606).
-                    printf '  %d) %s%s\n' "$repo_idx" "$(set_label "$cand")" \
-                           "$(set_split_text "$cand")" >&2
+                    printf '  %d) %s%s%s\n' "$repo_idx" "$(set_label "$cand")" \
+                           "$(set_split_text "$cand")" "$(set_restored_text "$cand")" >&2
                 done
                 printf 'Choose a backup set (number or name): ' >&2
                 if ! IFS= read -r repo_choice; then
@@ -3285,9 +3350,11 @@ if [ -z "$RESTORE_FOLDER" ]; then
     fi
     if [ "${LCSAS_ANOTHER_PASS:-0}" = 1 ] && [ -n "${LCSAS_NEXT_FOLDER:-}" ]; then
         # The next backup set, chosen above (#984): by default a NEW
-        # folder beside the last one (offer_another_set).  Q, or the end
-        # of the input, restores no other set.
-        _rf_default="$LCSAS_NEXT_FOLDER"
+        # folder beside the first one, named after the set (#1008:
+        # <first folder>-<set>, as restore.bat's <folder>-<set>; it was
+        # <first folder>-2).  Q, or the end of the input, restores no
+        # other set.
+        _rf_default="$LCSAS_NEXT_FOLDER-$(set_folder_name "$REPO")"
         if is_interactive; then
             if ! ask_folder 'Folder to restore it into' "$_rf_default" 'no other set'; then
                 another_pass_done
@@ -3474,7 +3541,7 @@ if [ "${LCSAS_SKIP_SPACE_CHECK:-0}" != "1" ]; then
             case "$_sp_ans" in
                 y|Y|yes|YES|Yes) ;;
                 *)
-                    printf 'Not enough free space for this restore; nothing was restored.\n' >&2
+                    printf 'Not enough free space for this restore; nothing of this backup set was restored.\n' >&2
                     printf 'Free space or choose a different --restore-folder, then re-run.\n' >&2
                     printf '(set LCSAS_SKIP_SPACE_CHECK=1 to bypass this check.)\n' >&2
                     exit 1 ;;
@@ -3687,7 +3754,9 @@ keyshare_broken() {
 # quit_password: the reader typed Q, or the input ended, at the password
 # or share card prompt.
 quit_password() {
-    printf 'Stopped at your request; no password was given.\n' >&2
+    # Not "no password was given": one may have been typed, and refused
+    # (#1029 item 1).  The exit handler says what was restored.
+    printf 'Stopped at your request.\n' >&2
     STOPPED_AT_PASSWORD=1
     exit 77
 }
@@ -4389,8 +4458,9 @@ write_session_log() {
 # another set not restored yet, and someone can answer (is_interactive);
 # LCSAS_ANOTHER_SET=0 skips it.  N, Q or the end of the input ends the
 # run, and the tools folder goes; an empty answer asks again (#966).  The next set goes into
-# a NEW folder by default (<target>-2, -3, ...): restored on top of this
-# one, the two sets' files would be mixed (the target guard says so too).
+# a NEW folder by default, <first set's folder>-<set> (#1008): restored on
+# top of this one, the two sets' files would be mixed (the target guard
+# says so too).
 offer_another_set() {
     [ "${LCSAS_ANOTHER_SET:-1}" != 0 ] || return 0
     [ "$REPO_COUNT" -gt 1 ] || return 0
@@ -4424,19 +4494,18 @@ offer_another_set() {
             *) printf 'Please type y or n, then ENTER.\n' >&2 ;;
         esac
     done
-    _os_base="$TARGET_ABS"
-    case "${_os_base##*-}" in
-        ''|*[!0-9]*) ;;
-        *) _os_base="${_os_base%-*}" ;;
-    esac
-    _os_n=2
-    while [ -n "$(ls -A "$_os_base-$_os_n" 2>/dev/null)" ]; do
-        _os_n=$((_os_n + 1))
-    done
     # The folder is asked after the next run's set list, as restore.bat
-    # asks it (#984): pick the set, then where it goes.  This is its
-    # default.
-    LCSAS_NEXT_FOLDER="$_os_base-$_os_n"
+    # asks it (#984): pick the set, then where it goes.  Its default is
+    # this base, a dash and the set's name (#1008).  The base is the
+    # first set's folder, kept for a third set; a resumed run (resume.sh
+    # does not carry it) restored into <base>-<this set> finds it again.
+    if [ -z "${LCSAS_NEXT_FOLDER:-}" ]; then
+        LCSAS_NEXT_FOLDER="$TARGET_ABS"
+        _os_own="-$(set_folder_name "$REPO")"
+        case "$LCSAS_NEXT_FOLDER" in
+            ?*"$_os_own") LCSAS_NEXT_FOLDER="${LCSAS_NEXT_FOLDER%"$_os_own"}" ;;
+        esac
+    fi
     # This run's own files go now (exec skips the exit handler); the
     # tools folder stays for the next set.
     [ -z "${PWFILE_TMP:-}" ] || rm -f "$PWFILE_TMP"
@@ -4773,6 +4842,7 @@ tier3_replay() {
 # copied: tier_ended finds a wrong password by asking them again.
 try_tier() {
     _tt_tier="$1"; _tt_kind="$2"; _tt_next="$3"; shift 3
+    TIER_STARTED=1
     case "$_tt_kind" in
         lcsas|python)
             tier_err_file

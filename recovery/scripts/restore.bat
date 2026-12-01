@@ -785,8 +785,13 @@ exit /b 65
 
 :menu_line
 REM %~1 = a candidate's number.  Delayed expansion prints the text as it
-REM is: nothing in it is run.
-echo    [%~1] !CAND_LABEL_%~1!
+REM is: nothing in it is run.  A set restored in this run is marked
+REM (#1008), as restore.sh marks it: RESTORED_LIST holds its id.
+set "ML_ID=!CAND_NAME_%~1!"
+set "ML_MARK="
+set "_T=!RESTORED_LIST: %ML_ID% =!"
+if not "!_T!"=="!RESTORED_LIST!" set "ML_MARK= (already restored)"
+echo    [%~1] !CAND_LABEL_%~1!!ML_MARK!
 goto :eof
 
 :id_line
@@ -1849,11 +1854,16 @@ echo set !SET_NAME!.  Check that every card belongs to it.
 goto :pw_next
 
 :pw_gave_up
+REM Q (or the end of the input) at the password or the share cards: this
+REM set's restore never began, whatever was typed before (a wrong
+REM password, then C, then Q, said "could not decrypt"), and a set
+REM restored before it in this run stays restored (#1029 item 1).
 del /f /q "%PWFILE%" >nul 2>nul
 echo.
 echo ============================================================
-if defined PW_WRONG echo  ERROR: could not decrypt the backup set with that password.
-if not defined PW_WRONG echo  No password was given, so nothing was restored.
+echo  Stopped before the restore of !SET_NAME! began:
+echo  none of its files were restored this time.
+if !RESTORED_N! gtr 0 echo  The backup sets restored before it stay restored.
 if defined RESUME_CMD echo  To try again, run "!RESUME_CMD!"
 if not defined RESUME_CMD echo  To try again, run restore.bat again.
 echo ============================================================
@@ -2805,8 +2815,9 @@ REM uses it, as O does (OLDER_<id>), as every empty answer did up to
 REM rc12, and says so; with no data disc in, the fifth in a row goes on
 REM with the copy in hand, as the newest data disc question does: a run
 REM whose input has ended does not ask for ever (pre-tag review D2-1,
-REM D2-4).  Labels are not compared: they are numbered across all
-REM locations.
+REM D2-4).  restore.sh does the same since rc14 (#1029 item 7), and
+REM reads the end of its input as these empty answers.  Labels are not
+REM compared: they are numbered across all locations.
 set "OC_QUIT="
 if not defined NEWEST_ROOT goto :eof
 :older_again
@@ -3322,13 +3333,13 @@ REM `cmd /c`, as for :wrong_password.
 echo.
 echo ============================================================
 if defined SP_HUGE goto :space_short_huge
-echo  Not enough free space for this restore; nothing was restored.
+echo  Not enough free space for this restore; nothing of this backup set was restored.
 echo  Free some space, or choose a folder on another drive, then
 echo  run restore.bat again.
 goto :space_short_how
 :space_short_huge
-echo  Stopped before the restore; nothing was restored.  Run
-echo  restore.bat again once a drive has room for it.
+echo  Stopped before the restore; nothing of this backup set was
+echo  restored.  Run restore.bat again once a drive has room for it.
 :space_short_how
 echo.
 echo  The size is an estimate from the catalog.  To restore anyway,

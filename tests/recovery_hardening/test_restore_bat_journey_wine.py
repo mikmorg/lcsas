@@ -726,7 +726,9 @@ def test_menu_shows_names_never_runs_them(fresh: _Wine, tmp_path: Path) -> None:
         out = run.text
         assert rc == 77, f"rc={rc}\n{out}"
         assert f"Backup set:    {accents.name_cmd}" in out, out
-        assert "No password was given, so nothing was restored." in out, out
+        assert ("Stopped before the restore of " + accents.name_cmd + " began:"
+                in out), out
+        assert "none of its files were restored this time." in out, out
     finally:
         _make_writable(meta)
 
@@ -1678,7 +1680,7 @@ def test_cards_from_two_splits_then_q_at_a_card(fresh: _Wine, tmp_path: Path) ->
     begins = " ".join(photos.shares[0].split()[:2])
     assert f"The first card you typed begins '{begins}'" in named, named
     assert "Those share cards do not fit together" in misfit, misfit
-    assert "No password was given, so nothing was restored." in out, out
+    assert "none of its files were restored this time." in out, out
     assert "[tier 1] running" not in out, out
     assert not list(wine.temp.glob("lcsas-shares-*")), "share cards left in %TEMP%"
     assert not list(wine.temp.glob("lcsas-pw-*")), "password file left"

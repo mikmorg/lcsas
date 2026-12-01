@@ -832,7 +832,7 @@ def test_q_or_the_end_of_input_at_the_password_exits_77(tmp_path: Path, answer: 
                _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_BACKUP_SET=DOCS_ID),
                stdin=answer)
     assert res.returncode == 77, res.stderr
-    assert "Stopped at your request; no password was given." in res.stderr
+    assert "Stopped at your request.\n" in res.stderr
     assert not _runs(tmp_path)
 
 
@@ -1088,7 +1088,7 @@ def test_p_types_the_password_and_q_quits(tmp_path: Path, answer: str, rc: int) 
         assert _runs(tmp_path)[0].endswith(f"pw={GOOD_PW}")
     else:
         assert not _runs(tmp_path)
-        assert "Stopped at your request; no password was given." in res.stderr
+        assert "Stopped at your request.\n" in res.stderr
     if answer.startswith("CARD1"):
         assert "Share cards typed so far: 1 of the 2 needed." in res.stderr, res.stderr
     left = sorted(p.name for p in (tmp_path / "tmpdir").iterdir())
@@ -1222,24 +1222,100 @@ def test_another_set_restores_the_next_set_then_removes_the_tools(tmp_path: Path
 def test_another_set_enter_takes_a_new_folder_and_tilde_is_home(
     tmp_path: Path, folder: str,
 ) -> None:
-    """ENTER is a NEW folder beside the first (<target>-2, the first
-    number free): the next set restored on top of the first would mix
-    them.  (This test used to pin ENTER = the same folder.)"""
+    """ENTER is a NEW folder beside the first, named after the set
+    (#1008: <target>-<name_cmd>, as restore.bat's <folder>-<set>; it was
+    <target>-2): the next set restored on top of the first would mix
+    them.  (This test used to pin ENTER = the same folder.)  The set
+    menu marks the set restored already (#1008)."""
     recovery = _two_sets(tmp_path)
     home = tmp_path / "home"
     home.mkdir()
-    (tmp_path / "out-2").mkdir()
-    (tmp_path / "out-2" / "taken.txt").write_text("someone's")
     res = _run(recovery, tmp_path / "out",
                # The home folder holds the session log by then.
-               _env(tmp_path, LCSAS_INTERACTIVE="on", HOME=str(home),
-                    LCSAS_FORCE_NONEMPTY_RESTORE_FOLDER="1"),
+               _env(tmp_path, LCSAS_INTERACTIVE="on", HOME=str(home)),
                stdin=f"1\n{GOOD_PW}\ny\n2\n{folder}\n{GOOD_PW}\nn\n")
     assert res.returncode == 0, res.stderr
-    assert f"(ENTER: {tmp_path}/out-3; Q then ENTER: no other set)" in res.stderr
-    second = tmp_path / "out-3" if folder == "" else home
+    # The fixture's markers say name_cmd=x.
+    assert f"(ENTER: {tmp_path}/out-x; Q then ENTER: no other set)" in res.stderr
+    second = tmp_path / "out-x" if folder == "" else home
     assert _runs(tmp_path)[1] == (
         f"RUN repo={tmp_path}/meta/metadata/{PHOTOS_ID} target={second} pw={GOOD_PW}")
+    first_menu, second_menu = res.stderr.split("Several backup sets on this archive:")[1:3]
+    assert "(already restored)" not in first_menu
+    assert f"  1) {DOCS} (already restored)\n" in second_menu, second_menu
+    assert f"  2) {PHOTOS}\n" in second_menu, second_menu
+
+
+def test_another_set_default_folder_keeps_the_first_folder_as_its_base(
+    tmp_path: Path,
+) -> None:
+    """#1008: a third set's default is <first folder>-<set>, not
+    <second folder>-<set>; a marker's name_cmd is text off a disc, so
+    any character outside [A-Za-z0-9 ._+,-] becomes _; a set with no
+    name_cmd gives its id."""
+    recovery = _two_sets(tmp_path)
+    meta = tmp_path / "meta"
+    marker = meta / "metadata" / PHOTOS_ID / "LCSAS_BACKUP_SET.txt"
+    marker.write_text(marker.read_text().replace("name_cmd=x", "name_cmd=a/b"))
+
+    def next_run(restored: str, stdin: str) -> subprocess.CompletedProcess[str]:
+        # As offer_another_set starts it: no --restore-folder.
+        env = _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_ANOTHER_PASS="1",
+                   LCSAS_NEXT_FOLDER=str(tmp_path / "first"),
+                   LCSAS_SETS_RESTORED=restored, LCSAS_ANOTHER_SET="0")
+        return subprocess.run(
+            ["sh", str(RESTORE_SH), "--snapshot", "latest", "--", str(recovery)],
+            input=stdin, capture_output=True, text=True, env=env, timeout=30)
+
+    res = next_run(DOCS_ID, f"2\n\n{GOOD_PW}\n")
+    assert res.returncode == 0, res.stderr
+    assert f"(ENTER: {tmp_path}/first-a_b; Q then ENTER: no other set)" in res.stderr
+    assert f"  1) {DOCS} (already restored)\n" in res.stderr, res.stderr
+    (meta / "metadata" / DOCS_ID / "LCSAS_BACKUP_SET.txt").write_text(
+        f"format=1\nid={DOCS_ID}\nname={DOCS}\n")
+    res = next_run(PHOTOS_ID, "1\nq\n")
+    assert f"(ENTER: {tmp_path}/first-{DOCS_ID}; Q then ENTER: no other set)" in res.stderr
+    assert f"  2) {PHOTOS} (already restored)\n" in res.stderr, res.stderr
+
+
+def test_q_at_the_next_sets_password_says_the_first_stays_restored(
+    tmp_path: Path,
+) -> None:
+    """#1029 item 1: Q at the password of a second set says that nothing
+    of THAT set was restored, and that the set before it stays restored."""
+    recovery = _two_sets(tmp_path)
+    tools = tmp_path / "tools"
+    res = _run(recovery, tmp_path / "out", _env(tmp_path, LCSAS_INTERACTIVE="on"),
+               stdin=f"1\n{GOOD_PW}\ny\n2\n\nq\n")
+    assert res.returncode == 77, res.stderr
+    assert ("Stopped at your request.\n\n"
+            f"Stopped before the restore of {PHOTOS} began:\n"
+            "none of its files were restored this time.\n"
+            "The backup sets restored before it stay restored.\n"
+            "The tools copied from the disc stay in\n"
+            f"    {tools}\n") in res.stderr, res.stderr[-1200:]
+    assert "restored so far" not in res.stderr
+
+
+def test_a_wrong_password_found_by_the_restore_says_nothing_was_restored(
+    tmp_path: Path,
+) -> None:
+    """#1029 item 1: with nobody to ask again (LCSAS_INTERACTIVE=off),
+    tier 1 refuses the password (77).  It refuses it before it writes a
+    file, so the stop text says so, not "The files restored so far stay
+    in the target folder"."""
+    recovery = _two_sets(tmp_path)
+    tools = tmp_path / "tools"
+    res = _run(recovery, tmp_path / "out",
+               _env(tmp_path, LCSAS_INTERACTIVE="off", LCSAS_BACKUP_SET=DOCS,
+                    LCSAS_PASSWORD="wrong"))
+    assert res.returncode == 77, res.stderr
+    assert (f"\nThe password did not open {DOCS}:\n"
+            "none of its files were restored this time.\n"
+            "The tools copied from the disc stay in\n"
+            f"    {tools}\n") in res.stderr, res.stderr[-1200:]
+    assert "restored so far" not in res.stderr
+    assert "restored before it" not in res.stderr
 
 
 @pytest.mark.parametrize(("extra", "answer"), [
@@ -1985,10 +2061,12 @@ def test_q_at_the_share_cards_says_nothing_was_restored(tmp_path: Path) -> None:
     assert res.returncode == 77, res.stderr
     assert "restored so far" not in res.stderr
     assert "target folder" not in res.stderr
-    assert ("Stopped at your request; no password was given.\n\n"
-            f"Nothing of {PHOTOS} was restored this time: you stopped before\n"
-            "its restore began (exit code 77).  The tools copied from the disc\n"
-            "stay in\n"
+    # #1029 item 1: in plain words, with no exit code (the line after
+    # the paragraph gives it).
+    assert ("Stopped at your request.\n\n"
+            f"Stopped before the restore of {PHOTOS} began:\n"
+            "none of its files were restored this time.\n"
+            "The tools copied from the disc stay in\n"
             f"    {tools}\n"
             "To carry on later (the META disc is not needed), run:\n"
             f"    sh {tools}/resume.sh\n"

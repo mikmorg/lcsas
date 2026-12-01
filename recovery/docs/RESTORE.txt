@@ -169,7 +169,9 @@ in this order.  Each one says how to answer.
      Type the number, the name, or the set's id (its folder name
      under metadata/).  Q then ENTER, or the end of the input, stops
      (exit code 65); after question 6 it means no other set, and
-     the run ends with 0.
+     the run ends with 0.  After question 6 a set restored already
+     is marked:
+         1) documents (already restored)
 
   3. The folder to restore into.  restore.sh offers one:
          Restore to which folder? (ENTER: /home/alice/restored; Q then ENTER: stop):
@@ -179,9 +181,9 @@ in this order.  Each one says how to answer.
      is refused, and it asks again.  Name the folder in advance with
      --restore-folder DIR and this question is not asked for the
      first set; with nobody to answer, ~/restored is used.  For a
-     second backup set (see question 6) the folder offered is a NEW,
-     numbered one beside the first:
-         Folder to restore it into (ENTER: /home/alice/restored-2; Q then ENTER: no other set):
+     second backup set (see question 6) the folder offered is a NEW
+     one beside the first, named after that set:
+         Folder to restore it into (ENTER: /home/alice/restored-photos; Q then ENTER: no other set):
 
      Only when a disk looks too small for that set (see
      PREREQUISITES): restore.sh gives the numbers and asks
@@ -226,9 +228,9 @@ in this order.  Each one says how to answer.
      the set is chosen asks for the folder to restore it into (question
      3, as restore.bat does).
      At the folder question: ENTER takes a NEW folder beside the
-     first (for example ~/restored-2), because two sets restored into
-     one folder would be mixed together.  Q then ENTER restores no
-     other set.
+     first, named after the set (for example ~/restored-photos),
+     because two sets restored into one folder would be mixed
+     together.  Q then ENTER restores no other set.
      A run that ends after a complete restore says so last of all:
          The restore is finished.  You may take the disc out of the drive.
          The tools folder (/home/alice/lcsas-tools) was removed.
@@ -750,8 +752,8 @@ lcsas-shares.  If they cannot be combined, or the password they make
 is not this set's, it starts again, with any card.  P then ENTER
 instead of a card lets you type the password itself; after a wrong
 password there, C then ENTER goes back to the cards.  Q then ENTER
-stops (exit code 77) with nothing restored: it says "Nothing of ...
-was restored this time", and resume.sh asks for the cards again.  Each
+stops (exit code 77) with nothing restored: it says "Stopped before
+the restore of ... began", and resume.sh asks for the cards again.  Each
 card you type is kept in its own private temporary file, deleted as
 soon as the cards are combined and on any exit.
 
@@ -827,7 +829,11 @@ data disc in reach.  Two things can go wrong, and the script says so:
         S then ENTER: use the copy from the META disc.  Q then ENTER: quit.
 
     ENTER looks again.  With the same disc still in, the script says
-    so and asks again: ENTER never uses the disc.  O uses it, and so
+    so and asks again; the third ENTER in a row with the same disc
+    still in uses that disc, as O does, and says so (restore.bat
+    does the same: it cannot tell ENTER from the end of its input).
+    With no data disc in a drive, the fifth ENTER in a row goes on
+    with the copy in hand, and says so.  O uses the disc, and so
     its older backup; the restore then says so before it starts ("You
     chose an older disc.") and in the frame at its end ("This was an
     OLDER backup (disc ...)."): if you find a data disc with a later

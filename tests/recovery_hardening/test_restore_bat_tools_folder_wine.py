@@ -427,7 +427,7 @@ def _run_from_the_disc(fx: _Fixture,
     finally:
         rc = run.finish()
     out = run.text
-    assert rc == 77 and "No password was given" in out, f"rc={rc}\n{out}"
+    assert rc == 77 and "none of its files were restored this time" in out, f"rc={rc}\n{out}"
     assert "[tier 1]" not in out, out
     return rc, out
 

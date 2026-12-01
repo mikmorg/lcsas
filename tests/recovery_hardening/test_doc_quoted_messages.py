@@ -250,8 +250,9 @@ def test_a_message_no_program_prints_is_caught(quote: str) -> None:
 
 def test_the_next_set_folder_example_matches_the_script() -> None:
     """#809: RESTORE.txt's example of the next set's folder is the one
-    restore.sh offers: the first folder's name with -2."""
+    restore.sh offers: the first folder's name, a dash and the set's
+    name (#1008; it was -2)."""
     sh = (RECOVERY / "scripts" / "restore.sh").read_text(encoding="utf-8")
-    assert "_os_n=2" in sh and '"$_os_base-$_os_n"' in sh
-    assert "~/restored-2)" in (RECOVERY / "docs" / "RESTORE.txt").read_text(
+    assert '_rf_default="$LCSAS_NEXT_FOLDER-$(set_folder_name "$REPO")"' in sh
+    assert "~/restored-photos)" in (RECOVERY / "docs" / "RESTORE.txt").read_text(
         encoding="utf-8")

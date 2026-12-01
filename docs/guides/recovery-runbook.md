@@ -258,8 +258,8 @@ Restore another backup set from these discs? [y/N]
 ```
 
 Type `y`.  It asks for a folder (Enter takes a new folder beside
-the first, e.g. `~/restored-2`: two repositories restored into one
-folder would be mixed together), then shows the list of repositories
+the first, named after the set, e.g. `~/restored-photos`: two
+repositories restored into one folder would be mixed together), then shows the list of repositories
 again and asks for the next one's password.  The META disc is not
 needed again, and the discs already copied into the pack cache are
 not asked for again.  `N` or Enter ends the run; only then is the

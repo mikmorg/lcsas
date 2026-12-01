@@ -325,9 +325,12 @@ def test_wrong_password_is_terminal_no_tier2_fallthrough(
         "restore.bat must propagate tier-1's wrong-password exit 77; "
         f"rc={res.returncode}\n--- output ---\n{out}"
     )
-    assert "could not decrypt the backup set" in out.lower(), (
-        f"operator-facing wrong-password banner missing:\n{out}"
+    # #1029 item 1: the wrong password is said when it is tried; the stop
+    # says that nothing of the set was restored.
+    assert "that password is wrong: it does not open the backup set" in out.lower(), (
+        f"operator-facing wrong-password line missing:\n{out}"
     )
+    assert "none of its files were restored this time" in out, out
     assert "trying tier 2" not in out and "[tier 2] running" not in out, (
         f"restore.bat fell through to tier 2 on a wrong password:\n{out}"
     )
