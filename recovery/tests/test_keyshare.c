@@ -284,7 +284,7 @@ static void run_check_share(void)
         "fridge kidney coal piece deal husband erode duke ajar critical "
         "decision keyboard";
 
-    char err[128];
+    char err[256];
     int rc;
 
     /* A valid share passes the per-share check with no message. */
@@ -369,8 +369,8 @@ static void run_check_share(void)
         }
     }
 
-    /* A whole-share checksum failure (swap two value words) is reported as a
-     * checksum error, not a word error. */
+    /* A whole-share checksum failure (swap two value words) is reported by
+     * its word count, not as a word error (#1008: not "checksum FAILED"). */
     {
         static const char BADCK[] =
             "duckling enlarge academic academic agency result length solution "
@@ -381,10 +381,46 @@ static void run_check_share(void)
         if (rc == 0) {
             fprintf(stderr, "FAIL check_share: bad-checksum share accepted\n");
             fails++;
-        } else if (strstr(err, "checksum") == NULL) {
+        } else if (strcmp(err, "it has 20 words, and a word is wrong or "
+                               "missing: compare the number of words with "
+                               "the card, then each word") != 0) {
             fprintf(stderr,
                     "FAIL check_share: checksum error not reported: '%s'\n",
                     err);
+            fails++;
+        }
+    }
+
+    /* #1008: a word short of the minimum names the count. */
+    {
+        static const char SHORT19[] =
+            "duckling enlarge academic academic agency result length solution "
+            "fridge kidney coal piece deal husband erode duke ajar critical "
+            "decision";
+        err[0] = '\0';
+        rc = lcsas_keyshare_check_share(SHORT19, err, sizeof(err));
+        if (rc == 0 || strcmp(err, "it has 19 words, and a share card has "
+                                   "at least 20") != 0) {
+            fprintf(stderr, "FAIL check_share: 19 words: rc=%d '%s'\n",
+                    rc, err);
+            fails++;
+        }
+    }
+
+    /* #1008: a word typed twice gives a count no share has (21: its
+     * padding would be 12 bits), named as such. */
+    {
+        static const char LONG21[] =
+            "duckling enlarge academic academic agency result length length "
+            "solution fridge kidney coal piece deal husband erode duke ajar "
+            "critical decision keyboard";
+        err[0] = '\0';
+        rc = lcsas_keyshare_check_share(LONG21, err, sizeof(err));
+        if (rc == 0 || strcmp(err, "it has 21 words, and no share card has "
+                                   "that many: a word is missing or typed "
+                                   "twice") != 0) {
+            fprintf(stderr, "FAIL check_share: 21 words: rc=%d '%s'\n",
+                    rc, err);
             fails++;
         }
     }

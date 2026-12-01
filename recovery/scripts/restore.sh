@@ -3853,22 +3853,6 @@ share_key() {
     } END { print "" }'
 }
 
-# say_cards_err ERRFILE CARDFILE...: lcsas-shares' messages, indented,
-# each card file named "card N" by its place in the list (#966: the
-# temporary files' paths were shown).
-say_cards_err() {
-    _sc_err="$1"; shift
-    SC_FILES="$(printf '%s\n' "$@")" awk '
-        BEGIN { n = split(ENVIRON["SC_FILES"], f, "\n") }
-        {
-            for (i = 1; i <= n; i++) {
-                j = f[i] == "" ? 0 : index($0, f[i])
-                if (j) $0 = substr($0, 1, j - 1) "card " i substr($0, j + length(f[i]))
-            }
-            print "  " $0
-        }' "$_sc_err" >&2
-}
-
 # ask_shares K N: the share card prompts (C7).  Each card is typed on one
 # line (with or without the numbers the card prints, #955: lcsas-shares
 # skips them), checked alone with lcsas-shares (a typo is named and that card
@@ -3883,7 +3867,9 @@ ask_shares() {
            "$SET_NAME" "$_as_n" >&2
     printf 'you need any %s of them%s.\n' "$_as_k" "${_as_sid:+ (Split ID $_as_sid)}" >&2
     printf 'Type the words of each card on one line; they show as you type.\n' >&2
-    printf 'P then ENTER instead: type the password itself.\n' >&2
+    # #1029 item 4: the same sentence as restore.bat.
+    printf 'If you have already rebuilt the password, type P then ENTER instead\n' >&2
+    printf 'of a card, then type the password.\n' >&2
     while :; do
         drop_shares
         SHARE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/lcsas-shares.XXXXXX" 2>/dev/null || true)"
@@ -3895,16 +3881,24 @@ ask_shares() {
             return 1
         fi
         _as_i=1
+        _as_again=0   # 1: the card just typed had a mistake
         set --   # the card files typed so far
         while [ "$_as_i" -le "$_as_k" ]; do
             # #1002: no card is asked for by a number (the question said
             # "Share card 1 of 2" to a person holding the card headed
             # "Share : 3 of 3"); only how many are typed.  restore.bat
-            # asks in the same words.
-            printf 'Share cards typed so far: %d of the %d needed.\n' \
-                   "$((_as_i - 1))" "$_as_k" >&2
-            printf 'Type the words of any share card you have not typed yet, on one line,\n' >&2
-            printf 'then ENTER (or Q to quit).\n> ' >&2
+            # asks in the same words.  #1029 item 2: after a card with a
+            # mistake, the line that says so is the only question ("Type
+            # that card again." was followed by "any share card you have
+            # not typed yet").
+            if [ "$_as_again" = 1 ]; then
+                _as_again=0
+            else
+                printf 'Share cards typed so far: %d of the %d needed.\n' \
+                       "$((_as_i - 1))" "$_as_k" >&2
+                printf 'Type the words of any share card you have not typed yet, on one line,\n' >&2
+                printf 'then ENTER (or Q to quit).\n> ' >&2
+            fi
             _as_line=""
             IFS= read -r _as_line || quit_password
             case "$_as_line" in
@@ -3960,20 +3954,23 @@ ask_shares() {
                     if [ "$_as_i" -eq 1 ]; then
                         _as_first="$_as_two"
                         _as_first_shown="$_as_shown"
+                        _as_first_nw="$(printf '%s\n' "$_as_line" | share_words | awk '{ print NF }')"
                     fi
                     # Valid on its own (1: it cannot rebuild the password
-                    # alone, as expected below K).
+                    # alone, as expected below K).  #1008: said, so the
+                    # reader knows the card was taken.
                     set -- "$@" "$_as_f"
+                    printf 'Card accepted.\n' >&2
                     _as_i=$((_as_i + 1)) ;;
                 3)
                     # lcsas-shares names the bad word in a line
-                    # "share 1 (FILE): word 5 'x' ...": shown as "The
-                    # card you just typed: word 5 ...", with no number
-                    # (no card is named by the order it was typed in,
-                    # pre-tag review D1-1).  Its "failed individual
-                    # validation" line is left out: the line below says
-                    # what to do (rc13 final heir review).  Any other
-                    # line names the file as "the card you just typed".
+                    # "share (FILE): word 5 'x' ...": shown as "The
+                    # card you just typed: word 5 ..." (no card is named
+                    # by the order it was typed in, pre-tag review
+                    # D1-1).  Its "failed individual validation" line is
+                    # left out: the lines below say what to do (rc13
+                    # final heir review).  Any other line names the file
+                    # as "the card you just typed".
                     SC_FILE="$_as_f" SC_CARD="the card you just typed" awk '{
                         if (index($0, "failed individual validation")) next
                         f = ENVIRON["SC_FILE"]; p = " (" f "): "; i = index($0, p)
@@ -3984,7 +3981,17 @@ ask_shares() {
                         }
                         print "  " $0 }' "$SHARE_DIR/check.err" >&2
                     rm -f "$_as_f"
-                    printf 'That card has a mistake (see above).  Type that card again.\n' >&2 ;;
+                    # #1008: every card of one split has as many words
+                    # as the first card typed.
+                    _as_nw="$(printf '%s\n' "$_as_line" | share_words | awk '{ print NF }')"
+                    if [ "$_as_i" -gt 1 ] && [ "$_as_nw" != "$_as_first_nw" ]; then
+                        printf '  The first card you typed has %s words.\n' "$_as_first_nw" >&2
+                    fi
+                    # The same words as restore.bat.
+                    printf 'That share card was not typed right: the line above says where.\n' >&2
+                    printf 'Check each word against the card and type it again, on one line,\n' >&2
+                    printf 'then ENTER (or Q to quit).\n> ' >&2
+                    _as_again=1 ;;
                 *)
                     # 2 (usage), 126/127 (cannot run), a crash: never a
                     # card's fault.
@@ -4006,9 +4013,13 @@ ask_shares() {
                        "$SET_NAME" >&2
                 printf 'The cards may belong to another backup set: compare the Split ID.\n' >&2 ;;
             1|3)
-                say_cards_err "$SHARE_DIR/check.err" "$@"
-                printf 'These cards could not be combined: they may come from different\n' >&2
-                printf 'splits (compare the Split ID on each card).\n' >&2 ;;
+                # #1029 item 5: lcsas-shares' lines are not shown: they
+                # said "share 1 (card 1): OK", numbering the cards by the
+                # order they were typed in, and each card was accepted.
+                # The same words as restore.bat.
+                printf 'Those share cards do not fit together, so they do not rebuild the\n' >&2
+                printf 'password.  Every card must have the same Split ID and belong to\n' >&2
+                printf '%s, and no card may be typed twice.\n' "$SET_NAME" >&2 ;;
             *)
                 drop_shares
                 keyshare_broken "$_as_rc"

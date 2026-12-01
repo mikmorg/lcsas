@@ -575,16 +575,16 @@ int main(int argc, char **argv)
 
     /* Per-share pre-pass: validate each share independently and print a
      * named verdict, so a single mistyped card is pinpointed (file + word
-     * position + token) instead of collapsing into one generic failure. */
+     * position + token) instead of collapsing into one generic failure.
+     * #1008: the share is named once, by its file or stdin line, as the
+     * Python combiner names it ("share 1 (card2.txt)" had two numbers). */
     for (i = 0; i < n; i++) {
-        char err[128];
+        char err[256];
         err[0] = '\0';
         if (lcsas_keyshare_check_share(mnemonics[i], err, sizeof(err)) == 0) {
-            fprintf(stderr, "share %lu (%s): OK\n",
-                    (unsigned long)(i + 1), labels[i]);
+            fprintf(stderr, "share (%s): OK\n", labels[i]);
         } else {
-            fprintf(stderr, "share %lu (%s): %s\n",
-                    (unsigned long)(i + 1), labels[i], err);
+            fprintf(stderr, "share (%s): %s\n", labels[i], err);
             any_bad = 1;
         }
     }

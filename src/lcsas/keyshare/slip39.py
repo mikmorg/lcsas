@@ -881,10 +881,11 @@ def check_share(mnemonic: str) -> str | None:
 
     Returns ``None`` if the share is individually valid.  Otherwise returns a
     one-line, human-readable reason naming the offending word position/token
-    or the checksum failure, e.g.::
+    or, for any other failure, the word count (#1008), e.g.::
 
         word 7 'buidling' is not a share word
-        checksum FAILED - recheck your typing against the card
+        it has 27 words, and a word is wrong or missing: compare the number
+        of words with the card, then each word
 
     A pass means the share is internally consistent; it does *not* mean the
     share belongs to the same split as the others (that mismatch surfaces only
@@ -902,14 +903,28 @@ def check_share(mnemonic: str) -> str | None:
         except KeyShareError:
             return f"word {position} {token.lower()!r} is not a share word"
 
-    if len(indices) < MIN_MNEMONIC_LENGTH_WORDS:
+    # #1008: a card a word short (or long) is named by its word count,
+    # which the card's heading gives, not by a failed checksum.
+    count = len(indices)
+    if count < MIN_MNEMONIC_LENGTH_WORDS:
         return (
-            f"found {len(indices)} share words, "
-            f"expected at least {MIN_MNEMONIC_LENGTH_WORDS}"
+            f"it has {count} words, and a share card has at least "
+            f"{MIN_MNEMONIC_LENGTH_WORDS}"
+        )
+
+    # A count no share has: its padding would be more than 8 bits, as
+    # Share.from_mnemonic checks.  A word is missing or typed twice.
+    if (RADIX_BITS * (count - METADATA_LENGTH_WORDS)) % 16 > 8:
+        return (
+            f"it has {count} words, and no share card has that many: "
+            "a word is missing or typed twice"
         )
 
     id_exp_int = _int_from_word_indices(indices[:ID_EXP_LENGTH_WORDS])
     extendable = bool((id_exp_int >> ITERATION_EXP_LENGTH_BITS) & 1)
     if not _rs1024_verify_checksum(indices, _customization_string(extendable)):
-        return "checksum FAILED - recheck your typing against the card"
+        return (
+            f"it has {count} words, and a word is wrong or missing: "
+            "compare the number of words with the card, then each word"
+        )
     return None

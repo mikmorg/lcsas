@@ -130,7 +130,10 @@ int lcsas_keyshare_extract(const char *text, char *out, size_t cap,
  * nonzero and writes a one-line, human-readable reason into `errbuf`
  * (capacity `errcap`, truncated to fit; may be NULL to discard), e.g.:
  *   word 7 'buidling' is not a share word
- *   checksum FAILED - recheck your typing against the card
+ *   it has 27 words, and a word is wrong or missing: compare the number
+ *   of words with the card, then each word
+ * Any reason but a wrong word names the word count (#1008): a card a
+ * word short fails its checksum, or has a count no share has.
  *
  * A pass here means the share is internally consistent; it does NOT mean
  * the share belongs to the same split as the others — that mismatch only
