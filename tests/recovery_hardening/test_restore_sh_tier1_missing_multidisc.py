@@ -187,7 +187,7 @@ def test_tier1_missing_multidisc_falls_to_tier3_byte_identical(
     # Tier 1 never ran (no binary present): its success banner must be
     # absent.  (restore.sh prints no banner at all for an absent tier-1
     # binary -- it silently skips both arms of the dispatch.)
-    assert "[tier 1] using prebuilt lcsas-restore" not in res.stderr, (
+    assert "[tier 1] starting the restore program (lcsas-restore)" not in res.stderr, (
         f"tier 1 unexpectedly ran; stderr:\n{res.stderr}"
     )
     # Tier 2 was SKIPPED for the multi-disc layout (issue #227 logic).

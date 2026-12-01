@@ -23,7 +23,7 @@ This document provides a checklist and templates to make that possible.
   - Archive name (e.g. "Smith Family Archive")
   - Volume label (printed on the disc by LCSAS, e.g. `LCSAS_BD25_2026_0001`)
   - Date burned
-  - "META" on the meta disc (the disc that carries the recovery tools)
+  - "META" on the META disc (the disc that carries the recovery tools)
 
 - [ ] **Store discs in a binder or case**
   - Use a disc binder with individual sleeves (not spindle stacking)
@@ -173,7 +173,7 @@ theft.
      question and then the password.
 
   The share format and a from-scratch re-implementation guide are in
-  `docs/SHARE_FORMAT.md`, bundled on every meta disc.
+  `docs/SHARE_FORMAT.md`, bundled on every META disc.
 
 #### ROTATION — when you change the repository password
 
@@ -435,7 +435,7 @@ Why this is acceptable:
 | `data/` | Encrypted backup data (pack files) |
 | `metadata/` | Repository metadata (index, snapshots, keys) |
 
-The **meta disc** holds no catalog. It contains:
+The **META disc** holds no catalog. It contains:
 
 | File | Purpose |
 |------|---------|

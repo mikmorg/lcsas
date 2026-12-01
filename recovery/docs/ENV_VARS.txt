@@ -29,6 +29,24 @@ A variable that tier 1 or lcsas-shares reads works with both
 scripts: they pass their environment on.  A "Windows:" paragraph says
 what restore.bat does when it differs from restore.sh.
 
+TEST-ONLY, DEVELOPER AND INTERNAL VARIABLES
+────────────────────────────────────────────
+A restore never needs any of these, and an heir should not set them.
+Each entry says so on its "Only for:" line, and the QUICK REFERENCE at
+the end lists them apart from the variables you may set.
+
+  Test only: a test rig sets them, to play the person at the keyboard
+  or to run the scripts from a source checkout:
+      LCSAS_INTERACTIVE, LCSAS_NO_RELOCATE, LCSAS_ALLOW_NO_PACK_SEARCH,
+      LCSAS_PROC_MOUNTS, LCSAS_SHELL_TRACE
+  Developer only: read by the Makefile, the META disc build or the
+  test suite, never by a restore program:
+      LCSAS_BLIND_ACK_COST, LCSAS_RECOVERY_CACHE, LCSAS_OPTIONAL_ARCHES
+  Internal: the scripts set them for their own next run (see INTERNAL
+  VARIABLES below):
+      LCSAS_RELOCATED, LCSAS_RESUME, LCSAS_ANOTHER_PASS,
+      LCSAS_NEXT_FOLDER, LCSAS_SETS_RESTORED
+
 ────────────────────────────────────────────────────────────────────
 VARIABLE               DEFAULT   SINCE   WHAT IT DOES
 ────────────────────────────────────────────────────────────────────
@@ -168,10 +186,10 @@ LCSAS_META_DISC
   Since:    Phase 20
   Read by:  restore.sh and tier 1 (tier 1 reads it only when its
             own --meta-disc option is not given)
-  What:     Mount point of the meta disc.  Tells restore.sh
+  What:     Mount point of the META disc.  Tells restore.sh
             and the tier-1 binary to exclude that path from pack
             searches so an heir with a single optical drive can eject
-            the meta disc and reuse the drive for data discs.  Both
+            the META disc and reuse the drive for data discs.  Both
             skip it only while the META disc is still in it: once a
             data disc is in that drive, it is searched.  restore.sh
             finds the mount point itself only when it relocates off
@@ -267,6 +285,7 @@ LCSAS_PACK_CACHE_DIR
 LCSAS_INTERACTIVE
   Default:  unset → auto  (opt-in)
   Since:    rc6 (#617)
+  Only for: tests.  A person at a terminal never needs it.
   Read by:  restore.sh and restore.bat (both pass it to tier 1 as
             --interactive; restore.sh to tier 3 too)
   What:     restore.bat passes it to tier 1 as --interactive on, off
@@ -567,12 +586,13 @@ LCSAS_PROGRESS
 LCSAS_NO_RELOCATE
   Default:  0  (opt-in / default OFF)
   Since:    Phase 20
+  Only for: tests and development.  A restore from a disc never needs it.
   Read by:  restore.sh and restore.bat
   What:     1 → skip the relocation step.  Normally restore.sh
             detects when it is running off a read-only optical medium
             and copies itself + the recovery binaries to the tools
             folder (LCSAS_TOOLS_DIR) before exec()ing the copy.  This
-            lets you eject the meta disc and reuse the drive for data
+            lets you eject the META disc and reuse the drive for data
             discs.
             0 → perform relocation when the medium appears read-only.
   Windows:  restore.bat reads it too: 1 skips the copy into the tools
@@ -585,12 +605,13 @@ LCSAS_NO_RELOCATE
             is only appropriate in test / development environments
             (e.g., running restore.sh from a source checkout on a
             writable disk).  Accidentally disabling it during a real
-            single-drive restore holds the meta disc open and prevents
+            single-drive restore holds the META disc open and prevents
             ejecting.
 
 LCSAS_ALLOW_NO_PACK_SEARCH
   Default:  0  (opt-in / default OFF)
   Since:    Phase 23
+  Only for: tests.  A restore from discs never needs it.
   Read by:  restore.sh only
   What:     1 → suppress the "no data discs detected" hard error.
             Normally restore.sh aborts before asking for a password if
@@ -716,6 +737,7 @@ BUILD / CI GATES
 LCSAS_BLIND_ACK_COST
   Default:  unset → OFF  (opt-in / default OFF)
   Since:    Phase 22
+  Only for: developers.  No restore program reads it.
   Read by:  the Makefile (not a restore program)
   What:     Gate for `make blind-restore` and `make blind-restore-x5`.
             These targets spawn a real Claude sub-agent against a live
@@ -731,7 +753,8 @@ TOOLCHAIN / DEVELOPER
 LCSAS_RECOVERY_CACHE
   Default:  unset → ${HOME}/.cache/lcsas/recovery-binaries
   Since:    Phase 21
-  Read by:  recovery/scripts/fetch_upstream.sh and the meta disc
+  Only for: developers.  No restore program reads it.
+  Read by:  recovery/scripts/fetch_upstream.sh and the META disc
             builder (lcsas meta build); not a restore program
   What:     Directory used by recovery/scripts/fetch_upstream.sh as a
             local cache for downloaded upstream recovery binaries
@@ -746,9 +769,10 @@ LCSAS_RECOVERY_CACHE
 LCSAS_OPTIONAL_ARCHES
   Default:  unset
   Since:    Phase 21
+  Only for: developers.  No restore program reads it.
   Read by:  the test suite (not a restore program)
   What:     Space-separated list of rust-triples that are allowed to
-            be absent from a built meta disc without failing tests.
+            be absent from a built META disc without failing tests.
             Used by test_meta_bundling_completeness.py to mark
             cross-compile targets that a developer hasn't built yet.
   Why:      Test-only.  No restore behavior is affected.
@@ -761,7 +785,7 @@ LCSAS_RELOCATED
   Internal sentinel set by restore.sh on re-exec after relocation to
   the tools folder (resume.sh sets it too), and by restore.bat when it
   runs its copy in the tools folder (also from resume.cfg when "Resume
-  LCSAS restore.bat" carries a restore on).  Its value is the meta
+  LCSAS restore.bat" carries a restore on).  Its value is the META
   disc's original mount path or drive letter.  Not a knob; do not set
   manually.  (restore.sh's relocation also exports LCSAS_TOOLS_DIR with
   the folder it used.)
@@ -781,10 +805,11 @@ LCSAS_ANOTHER_PASS
   in restore.bat.  Not a knob; do not set manually.
 
 LCSAS_NEXT_FOLDER
-  Internal: restore.sh passes the default folder for the next backup
-  set (a NEW folder beside the last one, for example ~/restored-2) to
-  its run for that set, which asks "Folder to restore it into" after
-  its list of sets, as restore.bat does (#984).  Not a knob; do not
+  Internal: restore.sh passes the first set's folder to its run for
+  the next backup set, which asks "Folder to restore it into" after
+  its list of sets, as restore.bat does (#984).  The folder it offers
+  is that one, a dash and the set's name: a NEW folder beside the
+  first, for example ~/restored-photos (#1008).  Not a knob; do not
   set manually.
 
 LCSAS_SETS_RESTORED
@@ -792,6 +817,18 @@ LCSAS_SETS_RESTORED
   far, one a line, to its run for the next set, so that "Restore
   another backup set?" is not asked once every set is restored.  Not
   a knob; do not set manually.
+
+LCSAS_PROC_MOUNTS
+  Internal test seam: restore.sh reads this file instead of
+  /proc/mounts when it checks whether the restore folder is in RAM
+  (and findmnt is not used).  The tests point it at a mount table of
+  their own.  Not a knob; do not set manually.
+
+LCSAS_SHELL_TRACE
+  Internal test seam: when restore.sh runs under bash, it appends a
+  trace of the lines it runs to this file (make shell-coverage reads
+  it to measure which lines of restore.sh the tests reach).  Under
+  any other sh it does nothing.  Not a knob; do not set manually.
 
 ────────────────────────────────────────────────────────────────────
 QUICK REFERENCE (knobs you may set)
@@ -810,7 +847,6 @@ LCSAS_PACK_CACHE_DIR        auto      opt-out     set ''  to disable cache
 LCSAS_NEWEST_DISC_PROMPT    1         opt-out     set 0 to skip that step
 LCSAS_ANOTHER_SET           1         opt-out     set 0 to never ask
 LCSAS_TOOLS_DIR             (home/local) opt-out  tools folder elsewhere
-LCSAS_INTERACTIVE           unset     opt-in      set on for piped test rigs
 LCSAS_MAX_JSON_MIB          256       opt-in      lower on tiny 32-bit hosts
 LCSAS_MAX_TREE_DEPTH        1000      opt-in      raise + 'ulimit -s unlimited'
 LCSAS_TIER_FALLBACK         0         opt-in      set 1 to walk cascade
@@ -819,10 +855,19 @@ LCSAS_CHECK_DISC_AUTOFIX    0         opt-in      unattended ECC repair
 LCSAS_FORCE_NONEMPTY_RESTORE_FOLDER 0         opt-in      scripted overwrite ack
 LCSAS_PROGRESS              unset     opt-out     set 0 to quiet tier 3
 LCSAS_TIER3_AES             auto      opt-out     set pure on shared hosts
-LCSAS_NO_RELOCATE           0         opt-in      set 1 for testing
-LCSAS_ALLOW_NO_PACK_SEARCH  0         opt-in      set 1 for test rigs
 LCSAS_ALLOW_TMPFS_RESTORE_FOLDER    0         opt-in      set 1 to skip RAM-target prompt
 LCSAS_FORBID_TMPFS_RESTORE_FOLDER   0         opt-in      set 1 to ban RAM targets
 LCSAS_SKIP_SPACE_CHECK      0         opt-out     set 1 to skip space preflight
-LCSAS_BLIND_ACK_COST        unset     opt-in      set 1 to run blind e2e
-LCSAS_RECOVERY_CACHE        (home)    opt-in      CI shared binary cache
+
+────────────────────────────────────────────────────────────────────
+QUICK REFERENCE (test-only and developer variables: do not set them)
+────────────────────────────────────────────────────────────────────
+
+Variable                    Default   Only for    Typical use
+──────────────────────────  ────────  ──────────  ────────────────────
+LCSAS_INTERACTIVE           unset     tests       set on for piped test rigs
+LCSAS_NO_RELOCATE           0         tests       set 1 to run from a checkout
+LCSAS_ALLOW_NO_PACK_SEARCH  0         tests       set 1 for test rigs
+LCSAS_BLIND_ACK_COST        unset     developers  set 1 to run blind e2e
+LCSAS_RECOVERY_CACHE        (home)    developers  CI shared binary cache
+LCSAS_OPTIONAL_ARCHES       unset     developers  targets not built yet

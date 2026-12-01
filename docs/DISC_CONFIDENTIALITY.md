@@ -14,14 +14,14 @@ of a burned LCSAS disc (restorability findings live elsewhere). It exists so
 that an owner choosing where to store discs and cards can weigh the
 tradeoff with eyes open. It is referenced from `docs/ESTATE_PLANNING.md`,
 `docs/guides/survivability.md`, and `recovery/docs/TIERS.txt`, and is bundled on
-every meta disc.
+every META disc.
 
 ---
 
 ## 1. What someone holding ONE disc learns (plaintext)
 
 Every data disc carries, for **every repository** in the archive, the
-following in the clear. The meta disc carries the same key files and
+following in the clear. The META disc carries the same key files and
 `password_hints`, but no catalog.
 
 - **The disc catalog** (`catalog.db`, a SQLite copy of the whole catalog
@@ -66,7 +66,7 @@ following in the clear. The meta disc carries the same key files and
   much as the catalog's snapshot times do.
 - **On discs made before v1.0.0-rc10 only: Python `.pyc` files.** The
   LCSAS source copied to a data disc (`lcsas_src/`), and the bundled
-  Python on a meta disc, could carry `__pycache__/*.pyc` files. Each one
+  Python on a META disc, could carry `__pycache__/*.pyc` files. Each one
   records the full path of the file it was compiled from on the computer
   that made the disc, which shows a user name and a folder layout.
   Discs made since leave all `.pyc` files out (#815).
@@ -273,7 +273,7 @@ repository has its own password (#491).
 SLIP-0039 is Shamir sharing: any **K−1 cards reveal nothing** about the
 password. A disc adds only the wrapped key, which still needs that password.
 So K−1 cards plus any number of discs leave an attacker exactly where §3 puts
-them. `SHARE_FORMAT.md` on the meta disc documents a public standard, and
+them. `SHARE_FORMAT.md` on the META disc documents a public standard, and
 knowing the format weakens nothing. The one real risk is a card stored *with* a
 disc; §5 and `ESTATE_PLANNING.md` already forbid that.
 

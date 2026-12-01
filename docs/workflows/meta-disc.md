@@ -1,15 +1,15 @@
 # Workflows: Meta Disc (Self-Contained Recovery Tools)
 
-The **meta disc** is the *entry point* for a worst-case LCSAS restore: the
+The **META disc** is the *entry point* for a worst-case LCSAS restore: the
 machine that owned the archive is gone, the operating system is gone, the
 LCSAS source tree is gone, and the only artifacts left in the world are:
 
 1. One or more **data discs** (BD25 / MDISC100 / BDXL100 — each with its
    own disc catalog).
-2. The **meta disc** described in this document.
+2. The **META disc** described in this document.
 3. The owner's **password** (deliberately *not* on any disc).
 
-A meta disc is a single optical disc (typically BD25 or MDISC100 — the
+A META disc is a single optical disc (typically BD25 or MDISC100 — the
 smaller media types, because the recovery tools are small) that carries
 *everything else needed to drive a restore*: per-target static tool binaries
 (`rustic`, `xorriso`, `python3`, `dvdisaster` if present, plus our own
@@ -21,13 +21,13 @@ and the orchestrating scripts: `restore.sh` (the one restore driver),
 
 **LCSAS discs are NOT bootable.** The Alpine live-boot stack was removed
 (BOOT-07); there is no kernel, no initramfs, no GRUB/isolinux, and no boot
-wizard. The meta disc is an ordinary *non-bootable* disc that the heir
+wizard. The META disc is an ordinary *non-bootable* disc that the heir
 mounts on an existing OS. If the target machine has no OS at all, the heir
 uses any other computer — a friend's, a library's, a second-hand laptop —
 or makes a live Linux USB and runs `restore.sh` from there (see
 `recovery/docs/BOOT.txt`).
 
-The meta disc *deliberately omits* `catalog.db`; see
+The META disc *deliberately omits* `catalog.db`; see
 [Catalog Policy](#catalog-policy-why-no-catalogdb-on-the-meta-disc) below.
 
 Sibling docs: [`docs/workflows/recovery-toolchain.md`](recovery-toolchain.md)
@@ -38,21 +38,21 @@ Sibling docs: [`docs/workflows/recovery-toolchain.md`](recovery-toolchain.md)
 
 ## Table of Contents
 
-- [Workflow: `lcsas meta build` — produce the meta disc tree](#workflow-lcsas-meta-build--produce-the-meta-disc-tree)
+- [Workflow: `lcsas meta build` — produce the META disc tree](#workflow-lcsas-meta-build--produce-the-meta-disc-tree)
 - [Cross-platform recovery tools (the six APPROVED_TARGETS)](#cross-platform-recovery-tools-the-six-approved_targets)
-- [Inventory: what lives on a meta disc](#inventory-what-lives-on-a-meta-disc)
-- [Workflow: `lcsas meta verify` — audit a built meta disc](#workflow-lcsas-meta-verify--audit-a-built-meta-disc)
-- [Workflow: Single-drive bootstrap (meta disc occupies the only drive)](#workflow-single-drive-bootstrap-meta-disc-occupies-the-only-drive)
-- [Catalog policy: why no `catalog.db` on the meta disc](#catalog-policy-why-no-catalogdb-on-the-meta-disc)
-- [Workflow: Refresh the meta disc when LCSAS source changes](#workflow-refresh-the-meta-disc-when-lcsas-source-changes)
+- [Inventory: what lives on a META disc](#inventory-what-lives-on-a-meta-disc)
+- [Workflow: `lcsas meta verify` — audit a built META disc](#workflow-lcsas-meta-verify--audit-a-built-meta-disc)
+- [Workflow: Single-drive bootstrap (META disc occupies the only drive)](#workflow-single-drive-bootstrap-meta-disc-occupies-the-only-drive)
+- [Catalog policy: why no `catalog.db` on the META disc](#catalog-policy-why-no-catalogdb-on-the-meta-disc)
+- [Workflow: Refresh the META disc when LCSAS source changes](#workflow-refresh-the-meta-disc-when-lcsas-source-changes)
 - [Variant axes summary](#variant-axes-summary)
 - [Test coverage summary](#test-coverage-summary)
 
 ---
 
-## Workflow: `lcsas meta build` — produce the meta disc tree
+## Workflow: `lcsas meta build` — produce the META disc tree
 
-**Purpose:** Assemble the self-contained meta disc — bundled tools,
+**Purpose:** Assemble the self-contained META disc — bundled tools,
 LCSAS source, documentation, restore scripts, the recovery toolchain
 artifacts (per-target tier-1/2/3 binaries), optional repository
 metadata, and the survivability docs — into an output directory ready
@@ -115,7 +115,7 @@ subcommand. `--output` / `-o` is required.
       `snapshots`) into `metadata/<repo_id>/`. This stage *does not* copy
       `catalog.db` — see the policy section. A repository whose
       `mirror_path` is unreachable is **skipped, not fatal** (a stale
-      catalog row must not block a meta disc) — but never silently (#435):
+      catalog row must not block a META disc) — but never silently (#435):
       the skip is warned with the repository ID and path, counted in the
       build summary
       (`Rustic metadata bundled for N of M catalogued repo(s)`), and
@@ -128,7 +128,7 @@ subcommand. `--output` / `-o` is required.
       on volumes that still exist — the two facts the key gate below
       decides on.
    8. `_bundle_recovery_toolchain_artifacts` — copy `recovery/` onto the
-      meta disc, add the per-target binaries (`lcsas-restore`,
+      META disc, add the per-target binaries (`lcsas-restore`,
       **`lcsas-ecc`**, `rustic-static`, and the bundled CPython)
       (`_bundle_upstream_binaries` + `_bundle_tier1_binaries`), then compute
       `recovery/MANIFEST.sha256` and `recovery/docs/MANIFEST.sha256` from
@@ -178,7 +178,7 @@ subcommand. `--output` / `-o` is required.
        bundled-tool list, tool versions, timestamps, and `repo_metadata`
        (which catalogued repositories' keys this disc does — and does
        not — carry), plus its plain-text twin `VOLUME_INFO.txt` (this is
-       the meta disc, when it was built, the LCSAS version, and that it
+       the META disc, when it was built, the LCSAS version, and that it
        holds the tools but no catalog).
    12. `_write_start_here` — write `START_HERE.txt`, plus `PASSWORD_INFO.txt`,
        `CONFIG_SUMMARY.txt` (config builds), and `DISC_CARE.txt` via the
@@ -203,7 +203,7 @@ subcommand. `--output` / `-o` is required.
    guide tell the heir to look for that label (#588).
    `xorriso -as mkisofs -r -J -joliet-long -iso-level 3 -V LCSAS_META -o meta.iso <output>`
 
-**Expected outcome:** `args.output` contains a complete meta disc tree,
+**Expected outcome:** `args.output` contains a complete META disc tree,
 no `.incomplete` marker, and a `volume_info.json` whose `type` field is
 `"meta"`. With a populated recovery `bin/` tree the RST-05 gate passes.
 The directory is ready to feed to `xorriso` for ISO mastering.
@@ -212,10 +212,10 @@ The directory is ready to feed to `xorriso` for ISO mastering.
 - **Media type:** BD25 or MDISC100 in practice — the meta payload is small
   (a few hundred MB of tools + source + docs + per-target binaries).
 - **Optical drive count:** *biggest behavior difference* at restore time.
-  With multiple drives, leave the meta disc in one drive and rotate data
+  With multiple drives, leave the META disc in one drive and rotate data
   discs through the other(s); with a single drive, self-extract the
-  meta disc first — see [Single-drive bootstrap](#workflow-single-drive-bootstrap-meta-disc-occupies-the-only-drive).
-- **Storage stage:** the meta disc is always one of the discs; each
+  META disc first — see [Single-drive bootstrap](#workflow-single-drive-bootstrap-meta-disc-occupies-the-only-drive).
+- **Storage stage:** the META disc is always one of the discs; each
   refresh re-bundles tools and source from the current project tree.
 - **Completeness:** default builds enforce the full per-target contract
   (RST-05); `--allow-incomplete` permits a single-arch dev build.
@@ -233,7 +233,7 @@ The directory is ready to feed to `xorriso` for ISO mastering.
   bundled upstream bytes come from the pinned archives; a changed
   unpacked copy fails the build; `meta verify --strict` compares).
 - `tests/integration/test_meta_volume_restore.py` end-to-end (build a
-  meta disc, nuke everything else, run its `restore.sh` against the
+  META disc, nuke everything else, run its `restore.sh` against the
   unpacked data discs, check byte-for-byte file hashes).
 - Contract gates: `tests/unit/test_doc_command_contract.py`
   (`test_meta_build_flags_in_docs_exist`) holds every doc-quoted
@@ -250,7 +250,7 @@ The directory is ready to feed to `xorriso` for ISO mastering.
 
 ## Cross-platform recovery tools (the six APPROVED_TARGETS)
 
-A complete meta disc bundles, **per approved target**, the full tier
+A complete META disc bundles, **per approved target**, the full tier
 stack: tier-1 `lcsas-restore` (our C89 reader), tier-2 `rustic-static`,
 tier-3 a bundled CPython, and the in-house **`lcsas-ecc`** RS03
 verify/repair tool (FMT-01). `required_meta_paths()`
@@ -305,7 +305,7 @@ required-contents contract. See
 
 ---
 
-## Inventory: what lives on a meta disc
+## Inventory: what lives on a META disc
 
 Authoritative sources: `MetaVolumeBuilder.build` and the layout docstring
 on `MetaVolumeBuilder` (`src/lcsas/meta/builder.py`), plus the
@@ -334,16 +334,16 @@ required-contents contract (`required_meta_paths`,
 | `recovery/bin/<target>/python/lib/ld-musl-<arch>.so.1` | `_bundle_upstream_binaries` | musl's loader for the Linux x86_64 / aarch64 CPython, so tier 3 runs on glibc hosts that lack musl (#714). Pinned in `recovery/UPSTREAM.sha256` (`musl/`, from an Alpine release). Required for those two targets. |
 | `recovery/MANIFEST.sha256` | computed by `_bundle_recovery_toolchain_artifacts` from the bundled files (#894) | SHA-256 of the bundled recovery source/scripts (audited by `lcsas meta verify`). |
 | `metadata/<repo_id>/{config,keys,index,snapshots}` (optional) | `_bundle_metadata` | Per-repository Rustic state that *doesn't* go stale (keys decrypt any future pack). A repository whose mirror was unreachable at build time is absent here — and named in the build summary and in `volume_info.json` (#435), and fails the build outright if it is a live repository with packs on discs (#437). |
-| `VOLUME_INFO.txt` | `_write_volume_info` | Plain-text twin of `volume_info.json` for heirs: this is the meta disc, when it was built, the LCSAS version, and that it holds the tools but no catalog. |
+| `VOLUME_INFO.txt` | `_write_volume_info` | Plain-text twin of `volume_info.json` for heirs: this is the META disc, when it was built, the LCSAS version, and that it holds the tools but no catalog. |
 | `volume_info.json` | `_write_volume_info` | `type: "meta"` + bundled-tool inventory + tool versions + `repo_metadata` (repositories whose keys are / are not on this disc, each with its `retired` flag and `packs_on_discs` count, plus `acknowledged` — whether the build was waved through with `--allow-missing-metadata`). |
 | **NOT present:** `catalog.db` | — | Deliberately absent — see [Catalog policy](#catalog-policy-why-no-catalogdb-on-the-meta-disc). |
 | **NOT present:** any kernel / initramfs / GRUB / isolinux / boot wizard | — | LCSAS discs are NOT bootable (the Alpine live stack was removed, BOOT-07). |
 
 ---
 
-## Workflow: `lcsas meta verify` — audit a built meta disc
+## Workflow: `lcsas meta verify` — audit a built META disc
 
-**Purpose:** Confirm a built meta disc directory (or a mounted meta disc)
+**Purpose:** Confirm a built META disc directory (or a mounted META disc)
 is intact and complete before — or long after — it is mastered into an
 ISO image.
 
@@ -366,17 +366,17 @@ lcsas meta verify <output-dir> [--strict]
    artifact (a never-bundled target the manifest can't catch). The
    `VINTAGE_NOTE` explains that an ABSENT verdict against an older disc may
    be expected.
-5. Exit 0 when the meta disc is intact and complete; exit 1 on any
+5. Exit 0 when the META disc is intact and complete; exit 1 on any
    issue.
 
 **Expected outcome:** `Meta disc verify PASSED: N files match …; all
-required-contents artifacts present.` on a clean meta disc; a per-issue
+required-contents artifacts present.` on a clean META disc; a per-issue
 listing and exit 1 otherwise.
 
 This mirrors `make verify-recovery` (which audits the *build-host* upstream
 cache) but operates on the output of `lcsas meta build` — useful for
-catching bit-rot on a meta disc tree before mastering, or periodic
-disc-health checks on a mounted meta disc. See
+catching bit-rot on a META disc tree before mastering, or periodic
+disc-health checks on a mounted META disc. See
 [`verify-and-audit.md`](verify-and-audit.md) for the full integrity story.
 
 **Source refs:** `cmd_meta_verify` (`src/lcsas/cli/commands/meta.py`);
@@ -384,16 +384,16 @@ disc-health checks on a mounted meta disc. See
 
 ---
 
-## Workflow: Single-drive bootstrap (meta disc occupies the only drive)
+## Workflow: Single-drive bootstrap (META disc occupies the only drive)
 
 **Purpose:** Handle the worst-case hardware configuration: one optical
-drive, a stack of data discs, and the meta disc. The meta disc occupies
+drive, a stack of data discs, and the META disc. The META disc occupies
 the drive at the start, so `restore.sh` copies everything it needs onto
 local disk *before* the drive is freed to accept data discs. (This is a
 software step on a running OS — the disc is not bootable.)
 
 **Prerequisites:**
-- A meta disc and the host's existing OS (or a live Linux USB).
+- A META disc and the host's existing OS (or a live Linux USB).
 - Room in the home folder for the tools folder (about 130 MB for one
   platform's binaries, plus the pack cache: about the size of the data
   discs read).
@@ -401,7 +401,7 @@ software step on a running OS — the disc is not bootable.)
 
 **Steps:**
 
-1. Mount the meta disc and run the restore from it:
+1. Mount the META disc and run the restore from it:
    ```bash
    sudo mount /dev/sr0 /mnt
    sh /mnt/restore.sh --restore-folder ~/restored
@@ -410,10 +410,10 @@ software step on a running OS — the disc is not bootable.)
    this computer's `recovery/bin/<triple>/`, the docs and the disc's
    `metadata/` into its tools folder, `~/lcsas-tools`, then runs
    that copy. Nothing on the disc is in use any more.
-3. It asks for the **newest data disc**: eject the meta disc, insert the
+3. It asks for the **newest data disc**: eject the META disc, insert the
    data disc with the latest year and then the highest number in its
    label, mount it if it does not open by itself, and press Enter. That
-   disc's snapshots and index replace the meta disc's copies in the
+   disc's snapshots and index replace the META disc's copies in the
    tools folder, and its `catalog.db` is copied there too.
 4. It asks for the backup set (`Choose a backup set (number or name):`)
    and its password (or the set's share cards).
@@ -431,16 +431,16 @@ driver `restore_legacy.sh`, with its `INSERT DISC:` prompt and
 "Directory Mode", was retired in #689.)
 
 **Expected outcome:** The restore completes; the optical drive holds the
-meta disc only at the very start and is free for data discs afterward.
+META disc only at the very start and is free for data discs afterward.
 If the restore stops (`q` at a disc box, Ctrl-C), the tools folder stays
 with the discs already copied, and `sh ~/lcsas-tools/resume.sh`
-carries it on with no meta disc.
+carries it on with no META disc.
 
 **Variant axes that apply:**
 - **Media type:** the data-disc media type determines swap count, not the
   bootstrap mechanism.
 - **Optical drive count:** **single-drive is the only configuration where
-  this bootstrap matters** — with multiple drives the meta disc never needs
+  this bootstrap matters** — with multiple drives the META disc never needs
   to leave its drive.
 - **Storage stage:** the cache lives on the restoring computer's local disk
   and is filled from the discs.
@@ -453,12 +453,12 @@ carries it on with no meta disc.
   `test_restore_sh_tools_folder.py`: the newest-disc step, the set list,
   the password, another set, the tools folder and resume.sh.
 - `tests/unit/test_meta_builder.py::TestMovedRestoreScripts` (one
-  restore driver; `restore_auto.sh` finds the sets on the meta disc).
-- `tests/integration/test_meta_volume_restore.py` runs the meta disc's
+  restore driver; `restore_auto.sh` finds the sets on the META disc).
+- `tests/integration/test_meta_volume_restore.py` runs the META disc's
   `restore.sh` end-to-end against unpacked data discs. Tier 1's own
   swap prompt is covered by
   `recovery/tests/test_multidisc.py::case_interactive_swap`.
-- `tests/integration/test_interactive_restore.py` drives the meta
+- `tests/integration/test_interactive_restore.py` drives the META
   disc's `restore.sh` through a pseudoterminal with one drive (#756,
   #630): the newest-disc step, tier 1's disc question for each disc,
   the wrong disc and an empty drive (asked again), and `q` (exit 75).
@@ -538,7 +538,7 @@ bundled at all. But the RST-05 completeness gate (`missing_required_contents()`,
 [above](#workflow-lcsas-meta-build--produce-the-meta-disc-tree)) can
 *also* fail a build for a mirror that **was** reachable and bundled but
 whose `keys/` subtree was itself absent — `metadata/<repo>/keys`. Both
-are the identical failure ("this meta disc cannot decrypt repository X"),
+are the identical failure ("this META disc cannot decrypt repository X"),
 just reached by different routes, so both answer to the same valve:
 `--allow-missing-metadata` only. `--allow-incomplete` covers neither.
 
@@ -553,15 +553,15 @@ the exit-code decision in `cmd_meta_build` (`src/lcsas/cli/commands/meta.py`).
 
 ---
 
-## Catalog policy: why no `catalog.db` on the meta disc
+## Catalog policy: why no `catalog.db` on the META disc
 
 **Policy:** `_bundle_metadata` deliberately copies each repository's
 metadata (`config`, `keys`, `index`, `snapshots`) but **never** copies the
 LCSAS catalog (`catalog.db`). The decision is documented in the docstring of
 `_bundle_metadata` (`src/lcsas/meta/builder.py`):
 
-> The meta disc does NOT carry a catalog.db — it would always be stale
-> (pre-dating data discs burned after the meta disc). Instead, the restore
+> The META disc does NOT carry a catalog.db — it would always be stale
+> (pre-dating data discs burned after the META disc). Instead, the restore
 > script reads the catalog on the data discs. We do bundle repository
 > metadata (keys, config, index, snapshots) because keys are needed to
 > decrypt packs and don't go stale.
@@ -577,19 +577,19 @@ Therefore:
 2. Discs of older volumes carry older disc catalogs; discs of newer
    volumes carry newer ones (a disc burned later to replace a disc of an
    old volume carries that old volume's catalog).
-3. So `restore.sh`, run off the meta disc, first asks for the NEWEST data
+3. So `restore.sh`, run off the META disc, first asks for the NEWEST data
    disc (the latest year, then the highest number, in its label): its
    catalog and its copy of each backup set's metadata are the fullest,
-   including volumes burned *after* the meta disc. The metadata copies
-   on the data discs rank above the meta disc's own (C2, #605).
+   including volumes burned *after* the META disc. The metadata copies
+   on the data discs rank above the META disc's own (C2, #605).
 4. Tier 1 never swaps to a catalog older than the one it started with.
    `recovery/scripts/restore_auto.sh` runs `restore.sh` per backup set
    with the newest-disc question off, so mount the newest data disc
    before running it.  It lists the sets on the mounted discs too, so a
-   set added after the meta disc was made is restored (#801).
+   set added after the META disc was made is restored (#801).
 
-**Net effect:** the meta disc never goes stale in a way that matters.
-Rustic keys never go stale (a 2020-burnt meta disc can still decrypt a
+**Net effect:** the META disc never goes stale in a way that matters.
+Rustic keys never go stale (a 2020-burnt META disc can still decrypt a
 2030-burnt pack with the same key file), and the catalog gap is bridged by
 the disc catalog on the freshest data disc.
 
@@ -599,15 +599,15 @@ catalog pick and the newest-disc step in `recovery/scripts/restore.sh`;
 
 ---
 
-## Workflow: Refresh the meta disc when LCSAS source changes
+## Workflow: Refresh the META disc when LCSAS source changes
 
-**Purpose:** Re-mint the meta disc so it carries the latest LCSAS code,
+**Purpose:** Re-mint the META disc so it carries the latest LCSAS code,
 bumped tool versions, freshly cross-built tier-1 binaries, and (if
 newly-added repositories exist) updated repository metadata.
 
 **Prerequisites:**
 - A development checkout of LCSAS with the desired source revision. For a
-  meta disc you will burn, use a clean git checkout of that revision (a
+  META disc you will burn, use a clean git checkout of that revision (a
   `git worktree` of the tag, say). The builder bundles only the
   git-tracked files under `recovery/`, so untracked files cannot reach
   the disc, but it copies tracked files as they are in the work tree,
@@ -631,13 +631,13 @@ newly-added repositories exist) updated repository metadata.
 4. Master the directory into an ISO image with `xorriso`, volume label
    `LCSAS_META` (`-V LCSAS_META`; see the build steps above), optionally
    RS03-ECC it, and burn it the same way as a data disc.
-5. Nothing is recorded in the catalog: the meta disc is not a volume, and
+5. Nothing is recorded in the catalog: the META disc is not a volume, and
    `meta build` never writes to the master catalog.
-6. Keep the previous meta disc(s) with the other discs: an heir uses the
+6. Keep the previous META disc(s) with the other discs: an heir uses the
    newest, and if its tools fail, the one burned closest in date to the
    data discs (`docs/ESTATE_PLANNING.md`).
 
-**Expected outcome:** A new meta disc carrying the current LCSAS source, the
+**Expected outcome:** A new META disc carrying the current LCSAS source, the
 same `volume_info.json` schema with a newer `created_at`, and the same
 catalog policy (no `catalog.db`).
 
@@ -667,11 +667,11 @@ catalog policy (no `catalog.db`).
 | Axis | Values | Where it matters |
 |---|---|---|
 | Media type | BD25, MDISC100 (typical), TEST_TINY (CI) | `lcsas meta build` output size and mastering choice (`src/lcsas/config/media.py`). |
-| Optical drive count | 1 (must self-extract before swap) vs ≥2 (meta disc stays loaded) | **Biggest behavior difference** — see [Single-drive bootstrap](#workflow-single-drive-bootstrap-meta-disc-occupies-the-only-drive). |
-| Storage stage | The discs (the meta disc itself), local disk (extracted copy + cache) | Drives how the heir copies tools off before swapping discs. |
+| Optical drive count | 1 (must self-extract before swap) vs ≥2 (META disc stays loaded) | **Biggest behavior difference** — see [Single-drive bootstrap](#workflow-single-drive-bootstrap-meta-disc-occupies-the-only-drive). |
+| Storage stage | The discs (the META disc itself), local disk (extracted copy + cache) | Drives how the heir copies tools off before swapping discs. |
 | Completeness (RST-05) | full per-target contract vs `--allow-incomplete` dev build | `missing_required_contents()` (`src/lcsas/meta/builder.py`). |
 | Target arch at restore | one of the six APPROVED_TARGETS | `restore.sh` `(uname -s, uname -m)` dispatch; `$LCSAS_PLATFORM` override. |
-| Catalog freshness | Newest data disc first vs the meta disc's older copies | The newest-disc step and catalog pick in `recovery/scripts/restore.sh`. |
+| Catalog freshness | Newest data disc first vs the META disc's older copies | The newest-disc step and catalog pick in `recovery/scripts/restore.sh`. |
 
 ---
 
@@ -681,7 +681,7 @@ catalog policy (no `catalog.db`).
 |---|---|---|---|
 | `lcsas meta build` | `tests/unit/test_meta_builder.py::TestMetaVolumeBuilder`, `::TestBundleUpstreamBinaries` | `tests/integration/test_meta_volume_restore.py` | No `--catalog`-populated `metadata/` assertion. |
 | `lcsas meta verify` | `tests/unit/test_meta_builder.py` (manifest + required-contents) | — | None significant. |
-| Meta disc inventory | `test_build_creates_directory_structure`, `test_bundled_*_works`, `test_start_here_generated`, `test_standalone_restorer_bundled`, `TestMovedRestoreScripts` (the two scripts under `recovery/scripts/` run from there, manifest rows), `TestMetaVolumeInfoTxt` | `TestMetaVolumeRestore::test_meta_volume_has_all_tools` / `_has_source` / `_has_docs` | None significant. |
+| META disc inventory | `test_build_creates_directory_structure`, `test_bundled_*_works`, `test_start_here_generated`, `test_standalone_restorer_bundled`, `TestMovedRestoreScripts` (the two scripts under `recovery/scripts/` run from there, manifest rows), `TestMetaVolumeInfoTxt` | `TestMetaVolumeRestore::test_meta_volume_has_all_tools` / `_has_source` / `_has_docs` | None significant. |
 | Cross-platform bundling | `TestBundleUpstreamBinaries` (5 tests), `test_restore_sh_dispatcher.py` | — | Per-target restore exercised in recovery-toolchain CI. |
 | Single-drive bootstrap | `test_restore_sh_journey.py` (the newest-disc step), `recovery/tests/test_multidisc.py::case_interactive_swap` (tier 1's swap prompt) | `TestMetaVolumeRestore` (directory mode), `test_interactive_restore.py` (disc swaps in one drive through `restore.sh`, no root) | A real optical device node only in `scripts/smoke_single_drive.py` (cdemu, root; a drill aid run by hand). |
 | Catalog policy | Code inspection | `TestMetaVolumeRestore` exercises the disc catalog implicitly | No direct `--reseed` precedence test. |

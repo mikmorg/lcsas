@@ -1,21 +1,21 @@
 # Restore from a Running macOS Host
 
-> **Single source for the steps:** the heir's step-by-step procedure is `recovery/docs/RESTORE.txt` (Linux and macOS) and `recovery/docs/RESTORE_WINDOWS.txt` (Windows) on the meta disc. In the repository: [RESTORE.txt](../../recovery/docs/RESTORE.txt), [RESTORE_WINDOWS.txt](../../recovery/docs/RESTORE_WINDOWS.txt). This file covers the macOS-specific context, variant axes, and the tests that validate this path. If it differs from RESTORE.txt, RESTORE.txt wins.
+> **Single source for the steps:** the heir's step-by-step procedure is `recovery/docs/RESTORE.txt` (Linux and macOS) and `recovery/docs/RESTORE_WINDOWS.txt` (Windows) on the META disc. In the repository: [RESTORE.txt](../../recovery/docs/RESTORE.txt), [RESTORE_WINDOWS.txt](../../recovery/docs/RESTORE_WINDOWS.txt). This file covers the macOS-specific context, variant axes, and the tests that validate this path. If it differs from RESTORE.txt, RESTORE.txt wins.
 
 > **Storage stage:** the discs — exercises the repository metadata +
 > packs on optical discs from a macOS host.
 
 ## Purpose
 
-Walk an heir from "fresh macOS box with the meta disc + data
+Walk an heir from "fresh macOS box with the META disc + data
 discs in hand" to "files restored to `~/Restored/`".  Phase 21.1
 unlocked this path by bundling per-target rustic + Python binaries on
-the meta disc; this doc is the heir-facing companion.
+the META disc; this doc is the heir-facing companion.
 
 ## Table of contents
 
 - [Assumed environment](#assumed-environment)
-- [Workflow: bootstrap from the meta disc](#workflow-bootstrap-from-the-meta-disc)
+- [Workflow: bootstrap from the META disc](#workflow-bootstrap-from-the-meta-disc)
 - [Workflow: mounting data discs (`hdiutil` and the GUI)](#workflow-mounting-data-discs-hdiutil-and-the-gui)
 - [Workflow: ISO verification without dvdisaster](#workflow-iso-verification-without-dvdisaster)
 - [Apple Silicon vs Intel — which target wins](#apple-silicon-vs-intel--which-target-wins)
@@ -27,13 +27,13 @@ the meta disc; this doc is the heir-facing companion.
 
 - A working macOS Big Sur (11.x) or later.  Earlier macOS versions
   ship Python 2 by default; the bundled CPython 3.12 on the
-  meta disc covers them too, but `hdiutil` semantics changed across
+  META disc covers them too, but `hdiutil` semantics changed across
   10.13/10.14 and we don't test pre-Big Sur.
 - An external USB or Thunderbolt **optical drive** (the Mac itself
   hasn't shipped a built-in optical drive since 2012).  Any
   USB BD-R / DVD drive that macOS Finder can mount is enough — the
   recovery scripts never go below the filesystem layer.
-- The LCSAS **meta disc** burned via Phase 21.1's
+- The LCSAS **META disc** burned via Phase 21.1's
   `make fetch-recovery` + `lcsas meta build` pipeline so the disc
   contains `recovery/bin/aarch64-apple-darwin/` and
   `recovery/bin/x86_64-apple-darwin/` subtrees.
@@ -41,9 +41,9 @@ the meta disc; this doc is the heir-facing companion.
 - The repository **password** on an offline medium (paper
   printout, USB stick, etc. — see `docs/ESTATE_PLANNING.md`).
 
-## Workflow: bootstrap from the meta disc
+## Workflow: bootstrap from the META disc
 
-1. Insert the newest meta disc (if it fails, use the meta disc burned
+1. Insert the newest META disc (if it fails, use the META disc burned
    closest in date to the data discs).  Finder mounts it under
    `/Volumes/LCSAS_META` (or similar — the label is whatever
    `lcsas meta build` produced).
@@ -59,13 +59,13 @@ the meta disc; this doc is the heir-facing companion.
    arm of the target-dispatch block in `recovery/scripts/restore.sh`).
 3. The script copies itself, the binaries for this Mac and the backup
    sets' metadata into its tools folder, `~/lcsas-tools`, and
-   runs from there, so the meta disc can come out of the drive.  It
+   runs from there, so the META disc can come out of the drive.  It
    then asks, in order (see `recovery/docs/RESTORE.txt`, "WHAT
    restore.sh ASKS"):
-   - for your **newest data disc**: eject the meta disc
+   - for your **newest data disc**: eject the META disc
      (`drutil eject`, or Finder's Eject), insert the data disc with the
      latest year and then the highest number in its label, and press
-     Enter.  `S` skips (the meta disc's copies are used), `Q` quits;
+     Enter.  `S` skips (the META disc's copies are used), `Q` quits;
    - which **backup set**, when there are several (number, name or
      id);
    - for the **password**, which is not shown as you type; a wrong one
@@ -84,7 +84,7 @@ the meta disc; this doc is the heir-facing companion.
    bundled combiner — primary path is the static
    `recovery/bin/aarch64-apple-darwin/lcsas-shares <card1> <card2> ...`
    (or the `x86_64-apple-darwin` build on Intel); the Python fallback is
-   `python3 combine_shares.py <card1> <card2> ...` run under the meta
+   `python3 combine_shares.py <card1> <card2> ...` run under the META
    disc's bundled CPython at
    `recovery/bin/<platform>/python/bin/python3`.  See
    [`docs/SHARE_FORMAT.md`](../SHARE_FORMAT.md) for the share
@@ -93,7 +93,7 @@ the meta disc; this doc is the heir-facing companion.
 
 4. Tier 1 (prebuilt C89 `lcsas-restore`) runs.  If it succeeds, restored
    files land in `~/Restored/`.  Tier 2 (`rustic-static`) and
-   tier 3 (`python3 python_reader.py`, using the meta disc's
+   tier 3 (`python3 python_reader.py`, using the META disc's
    bundled CPython at `recovery/bin/<target>/python/bin/python3`)
    are reached only when tier 1 is missing or will not run on this
    Mac; the cascade is transparent to the heir.  Tier-1 fall-through
@@ -102,7 +102,7 @@ the meta disc; this doc is the heir-facing companion.
    code, so a tier-1 regression surfaces loudly — see
    `recovery/docs/ENV_VARS.txt`).  If you stop (`q` at a disc prompt,
    exit 75, or Ctrl-C), the tools folder stays: carry on with
-   `sh ~/lcsas-tools/resume.sh`, no meta disc needed.  The macOS tier-1 binaries are
+   `sh ~/lcsas-tools/resume.sh`, no META disc needed.  The macOS tier-1 binaries are
    cross-built with `zig cc -target <arch>-macos` (Phase 21.12; no
    Apple SDK required).
 
@@ -208,11 +208,11 @@ target-dispatch block); see `recovery/docs/ENV_VARS.txt` (LCSAS_PLATFORM).
   the committed Mach-O binaries on `macos-15` (Apple Silicon) and
   `macos-15-intel` (Intel) via
   `tests/recovery_hardening/test_tier1_macos_native.py`.
-- **Boot directly from the meta disc (intentional: no LCSAS disc is
+- **Boot directly from the META disc (intentional: no LCSAS disc is
   bootable, BOOT-01):** Mac firmware doesn't boot ISO
   9660 on USB optical drives well.  If your Mac is fully bricked,
-  a restore from this meta disc is *not* the path — use macOS Recovery
-  Mode or a target-disk-mode dump first, then run the meta disc
+  a restore from this META disc is *not* the path — use macOS Recovery
+  Mode or a target-disk-mode dump first, then run the META disc
   restore on another Mac.
 - **Single-drive multi-disc swap:** tier 1 (`lcsas-restore`) has its
   own swap prompt: it names the missing disc, waits for ENTER and
@@ -237,7 +237,7 @@ target-dispatch block); see `recovery/docs/ENV_VARS.txt` (LCSAS_PLATFORM).
   all in `/Volumes`) and running the restore remains the simplest path
   for a first run.  The
   `INSERT DISC:` box was the older bash flow in `restore_legacy.sh`,
-  retired from the meta disc in #689.
+  retired from the META disc in #689.
 - (Fixed, #533) **Repository picker with two or more data discs
   mounted:** every data disc carries `metadata/<repo>/`, and repository
   discovery de-duplicated by path, so with N data discs mounted a
@@ -245,11 +245,11 @@ target-dispatch block); see `recovery/docs/ENV_VARS.txt` (LCSAS_PLATFORM).
   this archive: 1) win  2) win ...") and a run without a terminal exited
   1 at the picker.  Candidates are now de-duplicated by repository id
   (the folder name).  Found by `macos-e2e.yml`; not macOS-specific.
-  Which copy is kept changed in rc6 (#605): the meta disc's own copy is
+  Which copy is kept changed in rc6 (#605): the META disc's own copy is
   only the fallback, for a set that no mounted data disc carries.  A
   mounted data disc's copy wins, because the meta copy can be older than
-  the data discs (and a set added after the meta disc was made is on the
-  data discs only).  Keeping the meta disc's copy first, as #533 did, is
+  the data discs (and a set added after the META disc was made is on the
+  data discs only).  Keeping the META disc's copy first, as #533 did, is
   what made the reader restore a stale "latest" snapshot.
 - **Quarantine attribute (intentional: OS behaviour, with a documented
   workaround; the heir-docs half is #490):** macOS may attach

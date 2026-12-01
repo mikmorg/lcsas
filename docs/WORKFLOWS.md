@@ -36,7 +36,7 @@ multi-tenant, recovery-toolchain) are called out as such in their detail files.
 | restore-windows | [workflows/restore-windows.md](workflows/restore-windows.md) | `restore.bat` end-to-end from a Windows host. |
 | restore-disc-only | [workflows/restore-disc-only.md](workflows/restore-disc-only.md) | Tier-3 single-disc restore with the Python reader. |
 | recovery-toolchain | [workflows/recovery-toolchain.md](workflows/recovery-toolchain.md) | `recovery build/test/manifest/verify`, cross-arch. |
-| meta-disc | [workflows/meta-disc.md](workflows/meta-disc.md) | The meta disc (not bootable): bundled recovery binaries + source. |
+| meta-disc | [workflows/meta-disc.md](workflows/meta-disc.md) | The META disc (not bootable): bundled recovery binaries + source. |
 | consolidate-and-catalog-ops | [workflows/consolidate-and-catalog-ops.md](workflows/consolidate-and-catalog-ops.md) | `consolidate` plus `catalog validate/rebuild`. |
 | verify-and-audit | [workflows/verify-and-audit.md](workflows/verify-and-audit.md) | `verify`, `status`, `session list`. |
 | collections | [workflows/collections.md](workflows/collections.md) | `[collections.<name>]` in lcsas.toml: `stage --collection`, `--min-fill`/`--partial`, `status --json` for scripts. |

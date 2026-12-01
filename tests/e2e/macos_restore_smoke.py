@@ -415,10 +415,21 @@ def verify_restored(fx: Fixture, target: Path) -> None:
     log(f"restored tree is byte-identical to the manifest ({len(fx.manifest)} files)")
 
 
+#: restore.sh's line when tier 1 starts (#1008: no rust-triple on the
+#: screen; restore.sh writes it to its session log instead).
+TIER1_MARK = "[tier 1] starting the restore program (lcsas-restore)"
+
+
 def check_tier1_ran(output: str) -> None:
     triple = expected_triple()
-    if f"[tier 1] using prebuilt lcsas-restore ({triple})" not in output:
-        raise CheckError(f"tier 1 ({triple}) did not run; no '[tier 1] using prebuilt' line")
+    if TIER1_MARK not in output:
+        raise CheckError(f"tier 1 did not run; no {TIER1_MARK!r} line")
+    # The session log's last line names the tier and the programs' triple.
+    log_file = Path.home() / ".lcsas-restore-log"
+    last = (log_file.read_text().splitlines() or [""])[-1] if log_file.is_file() else ""
+    if f"platform={triple}  tier=1 " not in last:
+        raise CheckError(f"tier 1 ({triple}) did not run: the last line of "
+                         f"{log_file} is {last!r}")
     for bad in ("falling through", "tier 2", "tier 3"):
         if bad in output:
             raise CheckError(f"restore.sh mentions {bad!r}: the cascade did not stay on tier 1")

@@ -1,6 +1,6 @@
 # LCSAS — Linux End-to-End Restore Runbook
 
-> **Single source for the steps:** the heir's step-by-step procedure is `recovery/docs/RESTORE.txt` (Linux and macOS) and `recovery/docs/RESTORE_WINDOWS.txt` (Windows) on the meta disc. In the repository: [RESTORE.txt](../../recovery/docs/RESTORE.txt), [RESTORE_WINDOWS.txt](../../recovery/docs/RESTORE_WINDOWS.txt). This file is a longer owner-side walkthrough for Linux with the meta disc, with extra context and troubleshooting. If it differs from RESTORE.txt, RESTORE.txt wins.
+> **Single source for the steps:** the heir's step-by-step procedure is `recovery/docs/RESTORE.txt` (Linux and macOS) and `recovery/docs/RESTORE_WINDOWS.txt` (Windows) on the META disc. In the repository: [RESTORE.txt](../../recovery/docs/RESTORE.txt), [RESTORE_WINDOWS.txt](../../recovery/docs/RESTORE_WINDOWS.txt). This file is a longer owner-side walkthrough for Linux with the META disc, with extra context and troubleshooting. If it differs from RESTORE.txt, RESTORE.txt wins.
 
 > **New here?** Start at [RECOVERY_GUIDE.md](../RECOVERY_GUIDE.md) — the
 > short entry-point that routes you to the right walkthrough for your OS
@@ -29,7 +29,7 @@ You need:
 1. **A laptop or desktop** with:
    - Linux x86_64, aarch64, or armv7 (Intel/AMD or ARM); macOS
      Intel or Apple Silicon; or Windows x86_64 with WSL or MinGW.
-     (The meta disc ships a per-arch `lcsas-restore` tier-1
+     (The META disc ships a per-arch `lcsas-restore` tier-1
      binary for each of these.)
    - An optical drive — internal or USB.  Any reader that can
      mount the disc filesystem is fine; you don't need a writer.
@@ -44,7 +44,7 @@ You need:
    fullest, so you swap discs less often.  Any data disc still
    works.
 3. **The encryption password** for the repository you're restoring.
-   The meta disc itself does NOT contain the password (intentionally
+   The META disc itself does NOT contain the password (intentionally
    — that would defeat the encryption).  You're expected to have
    it stored separately: paper, password manager, etc.
 
@@ -65,7 +65,7 @@ that's the recovery toolchain.  If you have more than one
 `LCSAS_META` disc, use the newest; if its tools fail, use the one
 burned closest in date to your data discs.
 
-> The meta disc is the smallest one in your stack (~50–200 MB).
+> The META disc is the smallest one in your stack (~50–200 MB).
 > Don't confuse it with the data discs (each one ~25 GB on BD25
 > production media).
 
@@ -88,10 +88,10 @@ The script will:
 
 - Copy itself, this computer's recovery programs and the backup sets'
   metadata into its tools folder, `~/lcsas-tools`, and run
-  from there, so the meta disc can come out of the drive.  It prints
+  from there, so the META disc can come out of the drive.  It prints
   how much it copies first; on a slow drive this takes a few minutes.
 - Auto-discover repository metadata (per-repository `keys/` +
-  `index/` pairs) on the meta disc and on any currently-mounted data
+  `index/` pairs) on the META disc and on any currently-mounted data
   disc.
 
 ---
@@ -108,12 +108,12 @@ example `LCSAS_TEST_TINY_2026_0003` is newer than
 `LCSAS_TEST_TINY_2026_0002`).  Its list of snapshots is the newest, so
 `latest` really is the latest.
 
-1. Eject the meta disc (`sudo eject /dev/sr0`, or the drive's button).
+1. Eject the META disc (`sudo eject /dev/sr0`, or the drive's button).
 2. Insert the newest data disc.  If it does not open by itself, mount
    it: `sudo mount /dev/sr0 /mnt`.
 3. Press Enter.  The script prints the full label it found.
 
-`S` then Enter skips this and uses the copies on the meta disc (they
+`S` then Enter skips this and uses the copies on the META disc (they
 may lack the latest backups).  `Q` then Enter stops (exit code 65).
 
 ### `Choose a backup set (number or name):` (only on archives with several repositories)
@@ -259,9 +259,9 @@ Restore another backup set from these discs? [y/N]
 ```
 
 Type `y`.  It asks for a folder (Enter takes a new folder beside
-the first, e.g. `~/restored-2`: two repositories restored into one
-folder would be mixed together), then shows the list of repositories
-again and asks for the next one's password.  The meta disc is not
+the first, named after the set, e.g. `~/restored-photos`: two
+repositories restored into one folder would be mixed together), then shows the list of repositories
+again and asks for the next one's password.  The META disc is not
 needed again, and the discs already copied into the pack cache are
 not asked for again.  `N` or Enter ends the run; only then is the
 tools folder, with its pack cache, deleted.
@@ -339,10 +339,10 @@ script prints the command that carries on:
 sh ~/lcsas-tools/resume.sh
 ```
 
-It needs no meta disc, asks only for the password (or the share
+It needs no META disc, asks only for the password (or the share
 cards) again (it never stores the password), skips the files that are
 already complete and does not ask again for the discs it already
-copied.  Re-running the first command from the meta disc works too.
+copied.  Re-running the first command from the META disc works too.
 To give up, delete `~/lcsas-tools` yourself.
 
 ---
@@ -350,18 +350,18 @@ To give up, delete `~/lcsas-tools` yourself.
 ## When `restore.sh` won't work — fallbacks
 
 If `restore.sh` produces an error you can't resolve via
-[troubleshooting.md](../TROUBLESHOOTING.md), the meta disc also
+[troubleshooting.md](../TROUBLESHOOTING.md), the META disc also
 ships fallback paths:
 
 - **`recovery/scripts/restore_auto.sh`** — non-interactive POSIX-sh
-  wrapper intended for CI pipelines, the meta disc's one automation
+  wrapper intended for CI pipelines, the META disc's one automation
   script.  Takes two positional arguments
-  (`restore_auto.sh RECOVERY_ROOT TARGET_ROOT`; on the meta disc
+  (`restore_auto.sh RECOVERY_ROOT TARGET_ROOT`; on the META disc
   `RECOVERY_ROOT` is `/mnt/recovery`) and reads the password from the
   `LCSAS_PASSWORD_FILE` environment variable (which must be set).  It runs
-  `restore.sh` once for every backup set it finds (in the meta disc's
+  `restore.sh` once for every backup set it finds (in the META disc's
   `metadata/` and on every mounted disc in `LCSAS_MOUNT_DIRS`, so a set
-  added after the meta disc was made is restored too), restoring its
+  added after the META disc was made is restored too), restoring its
   latest snapshot into `TARGET_ROOT/<id>`, and exits 1 when it finds
   none.  It turns off the newest-disc and "another set?" questions, so
   mount your newest data disc first.  Each set gets its own tools
@@ -388,15 +388,15 @@ ships fallback paths:
   system without links, are listed there too but do not change the
   exit code (see `recovery/docs/RESTORE.txt`, "ITEMS NOT RESTORED").
 
-All four are documented in `README_RESTORE.md` on the meta disc.
+All four are documented in `README_RESTORE.md` on the META disc.
 
 ---
 
 ## When even tier 3 won't work — the manual escape hatch
 
-If every recovery tier on the meta disc fails, the disc layout is
+If every recovery tier on the META disc fails, the disc layout is
 documented in `docs/RESTIC_FORMAT_SPEC.md` (also bundled on the
-meta disc).  A programmer with that document, the password, and
+META disc).  A programmer with that document, the password, and
 the data discs can decrypt and reassemble the original files
 from scratch in any language.
 

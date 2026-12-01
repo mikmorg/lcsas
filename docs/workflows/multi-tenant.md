@@ -202,8 +202,9 @@ snapshots, and `volume_packs` links are untouched; `lcsas meta build`
 stops failing on that repository's absent keys.
 
 **What later discs say (#959).** Discs staged after a retirement do not
-carry the retired set's metadata (only live repositories' metadata is
-copied, and the mirror may be gone). So every later disc, in
+carry the retired set's packs, and once its mirror is gone not its
+metadata either (while the mirror is still there, its metadata is still
+copied). So every later disc, in
 `VOLUME_INFO.txt`, `volume_info.json` (`retired_backup_sets`) and
 `START_HERE.txt`, and the estate card name each retired set and the disc
 to start it from, and `repo retire` prints the same sentence:
@@ -241,6 +242,9 @@ so are its packs on no disc in service while its mirror still exists.
 When a location keeps discs but none of the set, the one-disc sentence
 names the locations that do ("up to LCSAS_BD25_2026_0010 at Home_Shelf"),
 and the estate card alone adds "There is no disc of it at Offsite_B."
+A disc may be read at such a location, so then its text says "get that
+disc and use it" (or "get the highest-numbered of those discs that you
+can, and use it") instead of "use that disc" (#1029 item 6).
 To give that location a disc of it, `repo activate` it, stage, burn, and
 retire it again.
 

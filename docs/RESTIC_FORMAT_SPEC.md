@@ -1,6 +1,6 @@
 # Restic Repository Format Specification
 
-> Bundled on every LCSAS meta disc for long-term survivability.
+> Bundled on every LCSAS META disc for long-term survivability.
 > This document enables a future programmer to write a compatible
 > decoder if the `rustic` and `restic` binaries are no longer available.
 >
@@ -440,4 +440,4 @@ To reconstruct a repository from discs:
    (where `<prefix>` is the first 2 hex chars of the filename)
 3. Point rustic/restic at the temporary directory as a repository
 
-This is exactly what `restore.sh` on the meta disc automates.
+This is exactly what `restore.sh` on the META disc automates.

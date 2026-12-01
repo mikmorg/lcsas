@@ -75,7 +75,7 @@ def test_restore_sh_shows_the_bad_word_without_the_share_number() -> None:
 
 def test_restore_txt_says_what_q_at_the_cards_prints() -> None:
     text = _flat(_read(RECOVERY_DOCS / "RESTORE.txt"))
-    assert '"Nothing of ... was restored this time"' in text
+    assert '"Stopped before the restore of ... began"' in text
 
 
 # ── Item 3: the closing line ────────────────────────────────────────

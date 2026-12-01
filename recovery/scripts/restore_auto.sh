@@ -3,7 +3,14 @@
 #
 # Reads password from $LCSAS_PASSWORD_FILE (must be set).  Restores the latest
 # snapshot of every backup set (repository) it finds, each into its own
-# folder TARGET_ROOT/<id>, by running restore.sh once per set.  This is
+# folder TARGET_ROOT/<id>, by running restore.sh once per set.
+#
+# ONE PASSWORD FOR EVERY SET: it serves only an archive whose backup
+# sets all open with the same password, the one in that file.  It hands
+# the same file to every set, and a set with a password of its own
+# stops with exit 77 ("wrong password") and counts as failed.  For
+# such an archive run restore.sh itself, once per set (it asks which
+# set, and its password).  This is
 # the meta disc's one automation script (#689); on the disc run it as
 #   LCSAS_PASSWORD_FILE=/full/path/pw sh /mnt/recovery/scripts/restore_auto.sh \
 #       /mnt/recovery ~/restored

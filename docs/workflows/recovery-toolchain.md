@@ -10,7 +10,7 @@ tooling that keeps it durable.  It is driven by
 disc catalog model, see [`docs/architecture.md`](../architecture.md).
 
 Sibling docs: [`docs/workflows/meta-disc.md`](meta-disc.md) (how
-these binaries get bundled onto the meta disc),
+these binaries get bundled onto the META disc),
 [`docs/workflows/verify-and-audit.md`](verify-and-audit.md) (the
 disc-integrity / ECC verify flow), and the on-disc tier doc
 `recovery/docs/TIERS.txt`.
@@ -21,7 +21,7 @@ LCSAS is built on a strict **zero runtime dependencies** rule
 (`CLAUDE.md`): the Python codebase uses only the standard library
 plus an optional `zstandard`, so a fresh machine can decrypt and
 extract a Rustic repository with nothing but a Python 3 interpreter
-(`src/lcsas/restore/restic_fallback.py`).  The meta disc goes
+(`src/lcsas/restore/restic_fallback.py`).  The META disc goes
 further — it bundles static binaries (rustic, xorriso, python3, and
 our own tier-1 binaries) so a bare machine with no network and no
 package manager can still drive the full restore pipeline.
@@ -49,7 +49,7 @@ Python, no third-party shared library.  The `recovery/` tree gives us:
    (`SOURCE_DATE_EPOCH` pinned) so each artefact's SHA-256 is stable
    across rebuilds.
 4. A **SHA-256 manifest** (`recovery/MANIFEST.sha256`) covering every
-   file under `recovery/` on the meta disc, computed when the disc is
+   file under `recovery/` on the META disc, computed when the disc is
    built (#894), so an heir
    restoring decades from now can check that nothing has bit-rotted or
    been tampered with.
@@ -108,7 +108,7 @@ recovery/
 
 The owner's other recovery records (`READINESS_CHECKLIST.txt`,
 `UX_CONCERNS.txt`, `WINDOWS_RECOVERY_PLAN.txt`) live in
-`docs/development/recovery/`, which the meta disc does not carry either.
+`docs/development/recovery/`, which the META disc does not carry either.
 
 The Python orchestrator lives at `src/lcsas/recovery/build.py`
 (`RecoveryBuilder`); its CLI surface is the `recovery` subparser in
@@ -130,7 +130,7 @@ The `--arch` choices are `host` plus the six
 | `x86_64-macos`   | `zig cc -target x86_64-macos` | Mach-O; no `-static`; no `lcsas-iso9660` |
 | `aarch64-macos`  | `zig cc -target aarch64-macos` | Mach-O; no `-static`; no `lcsas-iso9660` |
 
-The six cross targets are exactly the **APPROVED_TARGETS** the meta
+The six cross targets are exactly the **APPROVED_TARGETS** the META
 disc's required-contents contract demands a tier-1 binary for
 (`src/lcsas/meta/required_contents.py`): the three Linux musl targets
 (`x86_64`, `aarch64`, `armv7`), the two macOS targets, and
@@ -151,7 +151,7 @@ Source refs: `RecoveryBuilder.SUPPORTED_ARCHES`,
 its companions, incl. `lcsas-ecc`) for one target — the host arch by
 default, or a cross-target via `--arch`.  This is what a release
 engineer runs to populate `recovery/bin/<arch>/` before bundling a
-meta disc.  *Heirs* never rebuild at restore time: if a
+META disc.  *Heirs* never rebuild at restore time: if a
 bundled binary won't run, the on-disc cascade falls through to the
 next tier.
 
@@ -313,17 +313,17 @@ which are reproducible-but-rebuildable).  Exit 0.
 **Variant axes that apply:**
 
 - Target architecture: n/a — the manifest is arch-independent source.
-- Recovery tier: produces the artefact the meta disc ships so a future
+- Recovery tier: produces the artefact the META disc ships so a future
   heir can audit the source before rebuilding **Tier 1**.
 - Reproducibility: the manifest is itself deterministic (sorted walk).
 
 **Note:** upstream opaque binaries (rustic, CPython) are pinned
-separately in `recovery/UPSTREAM.sha256`; the meta disc's bundled
+separately in `recovery/UPSTREAM.sha256`; the META disc's bundled
 copy is audited by `lcsas meta verify` against the merged
-`recovery/MANIFEST.sha256` in the built meta disc tree (see
+`recovery/MANIFEST.sha256` in the built META disc tree (see
 [`meta-disc.md`](meta-disc.md)).
 
-**What goes onto the meta disc:** this listing is a developer's tool,
+**What goes onto the META disc:** this listing is a developer's tool,
 not the disc's manifest.  `lcsas meta build` bundles the git-tracked
 files under `recovery/` (minus the developer records in
 `DEV_ONLY_RECOVERY_FILES`), plus `recovery/bin/` as it stands, and then
@@ -333,7 +333,7 @@ in git).  `make -C recovery manifest` writes the manifests a disc built
 from the checkout would carry to `recovery/build/manifest/`, for review. Untracked files, such as the fuzzer output a local
 `make audit-gate` adds to `recovery/fuzz/corpus/`, never reach the disc,
 so `lcsas meta verify --strict` passes even when the checkout has them
-(#562). Tracked files are copied with any local edits, so build a meta
+(#562). Tracked files are copied with any local edits, so build a META
 disc you will burn from a clean checkout of the release; that keeps the
 disc reproducible.
 
@@ -388,7 +388,7 @@ non-zero (the make target's code) otherwise.
 or `restore.bat` on Windows) chooses *which* tool reads the bytes.
 There is **no bootable live environment** (the Alpine live stack was
 removed — BOOT-07; LCSAS discs are NOT bootable).  The heir runs
-`restore.sh` from a meta disc mounted on an existing OS — or, on a
+`restore.sh` from a META disc mounted on an existing OS — or, on a
 machine with no OS at all, from any other computer / a live Linux USB
 (see `recovery/docs/BOOT.txt`).  The dispatcher tries the tiers in
 order and stops at the first that succeeds.  The canonical text ships
@@ -539,7 +539,7 @@ the full `(OS, machine)` matrix and explicit rejections.
 - `recovery/docs/TIERS.txt`, `recovery/docs/BUILD.txt`,
   `recovery/docs/RESTORE.txt` — on-disc restore/tier docs.
 - `APPROVED_TARGETS` (`src/lcsas/meta/required_contents.py`) — the six
-  targets the meta disc contract requires a tier-1 binary for.
+  targets the META disc contract requires a tier-1 binary for.
 - `src/lcsas/restore/restic_fallback.py` /
   `src/lcsas/restore/standalone_builder.py` — Tier 3, the Python reader.
 - [`docs/architecture.md`](../architecture.md) — system overview;
