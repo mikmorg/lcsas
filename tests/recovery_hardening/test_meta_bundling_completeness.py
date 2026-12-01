@@ -450,7 +450,7 @@ def test_built_meta_volume_satisfies_required_contents() -> None:
     )
 
     have = top_level(built)
-    assert META_TOP_LEVEL <= have, sorted(META_TOP_LEVEL - have)
+    assert have >= META_TOP_LEVEL, sorted(META_TOP_LEVEL - have)
     extra = have - META_TOP_LEVEL - CONFIG_TOP_LEVEL - CATALOG_TOP_LEVEL
     assert not extra, f"unexpected entries at the META disc's top: {sorted(extra)}"
 
