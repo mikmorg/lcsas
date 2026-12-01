@@ -260,13 +260,16 @@ def test_sweep_shape_outer_timeout_over_sudo(rig: Rig) -> None:
     )
     # Root must run the stand-in sudo, never the real one: run.sh's real
     # sudo calls would clean the real agent home.
+    # The real sudo, by its path: the run's PATH puts the stand-in first.
+    real_sudo = shutil.which("sudo")
+    assert real_sudo is not None
     which = subprocess.run(
-        ["bash", "-c", f"sudo -n env {stub_env} sh -c 'command -v sudo'"],
+        ["bash", "-c", f"{real_sudo} -n env {stub_env} sh -c 'command -v sudo'"],
         capture_output=True, text=True, timeout=30,
     )
     assert which.stdout.strip() == str(rig.stub / "bin" / "sudo"), which
     script = (
-        f"sudo -n env {stub_env} bash {rig.here / 'run_variant.sh'} default; "
+        f"{real_sudo} -n env {stub_env} bash {rig.here / 'run_variant.sh'} default; "
         "echo outer-bash-went-on"
     )
     agent = 0
