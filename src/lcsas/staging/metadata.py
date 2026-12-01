@@ -742,8 +742,9 @@ RETIRED_SETS_FILE = "RETIRED_SETS.txt"
 
 _RETIRED_SETS_HEADER = """\
 # RETIRED_SETS.txt: the backup sets of this archive that were retired
-# (#992, #959).  A retired set's metadata is not on this disc; its files
-# are on older discs.  restore.sh and restore.bat read this file: a disc
+# (#992, #959).  A retired set's files are not on this disc (a copy of
+# its metadata may be); they are on older discs.  restore.sh and
+# restore.bat read this file: a disc
 # that holds only retired sets is this archive's, not another's.
 # One line for each retired set, four fields separated by "|":
 #   id|label|date|name
@@ -1437,8 +1438,10 @@ docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
                 "",
             ]
         if retired:
-            # #959: a retired set's metadata is not on this disc.
-            lines.append("  Retired backup sets (not on this disc):")
+            # #959: a retired set's files are not on this disc.  A copy
+            # of its metadata may be (#1029 item 6: its mirror is still
+            # there), so the line says "files", as VOLUME_INFO.txt does.
+            lines.append("  Retired backup sets (their files are not on this disc):")
             for rs in retired:
                 lines += wrap_text(rs.sentence(), "      ", first="    ")
             lines.append("")
