@@ -1,12 +1,10 @@
-"""Hardening test #2: README ↔ restore.sh invocation parity.
+"""Hardening test #2: META start page ↔ restore.sh invocation parity.
 
-The README on the meta disc must document the same invocation form
-that `restore.sh` actually accepts.  A README that documents a flag
-``restore.sh`` no longer parses sends operators into an error.  This
-test fails the build if a retired flag leaks back in.
-
-Catches the failure mode where the meta-disc README and the script
-shipped alongside it disagree on how to call the script.
+The start page on the META disc (START_HERE.txt; README_RESTORE, which
+also showed the command, was retired in #1008) must document the same
+invocation form that `restore.sh` actually accepts.  A page that
+documents a flag ``restore.sh`` no longer parses sends operators into an
+error.  This test fails the build if a retired flag leaks back in.
 """
 
 from __future__ import annotations
@@ -16,18 +14,16 @@ from pathlib import Path
 
 import pytest
 
+from lcsas.meta.builder import MetaVolumeBuilder
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
-README_ASSET = REPO_ROOT / "src" / "lcsas" / "meta" / "assets" / "README_RESTORE.md"
 
 
-def _read_readme_source() -> str:
-    """The README_RESTORE.md text the meta builder writes to the disc.
-
-    It is copied verbatim from ``src/lcsas/meta/assets/README_RESTORE.md``
-    (#689), so we read that file rather than build a meta disc just to
-    inspect it.
-    """
-    return README_ASSET.read_text(encoding="utf-8")
+@pytest.fixture(scope="module")
+def start_here(tmp_path_factory: pytest.TempPathFactory) -> str:
+    """The META disc's START_HERE.txt as the builder renders it."""
+    out = tmp_path_factory.mktemp("meta")
+    return MetaVolumeBuilder(out)._render_meta_start_here(None)
 
 
 # Patterns that indicate a retired flag is being documented for
@@ -47,29 +43,25 @@ FORBIDDEN_INVOCATIONS = [
 
 
 @pytest.mark.parametrize("pattern", FORBIDDEN_INVOCATIONS)
-def test_readme_no_obsolete_flag_ux(pattern: str) -> None:
-    readme = _read_readme_source()
-    matches = re.findall(pattern, readme)
+def test_start_here_no_obsolete_flag_ux(start_here: str, pattern: str) -> None:
+    matches = re.findall(pattern, start_here)
     assert not matches, (
-        f"README_RESTORE documents a retired flag for restore.sh "
+        f"START_HERE.txt documents a retired flag for restore.sh "
         f"({pattern!r}) -- restore.sh takes --restore-folder DIR, "
-        f"--snapshot ID, --backup-set NAME and --password-file FILE. "
-        f"Update src/lcsas/meta/assets/README_RESTORE.md."
+        f"--snapshot ID, --backup-set NAME and --password-file FILE."
     )
 
 
-def test_readme_shows_the_one_start_command() -> None:
-    """The README shows how restore.sh is started: the estate card's
-    command, with no flag (#1001: the script asks for the folder; up to
-    rc12 the README showed ``--restore-folder ~/restored --snapshot
-    latest``, a third form of the command), and the same command from
-    /mnt for a disc mounted by hand."""
-    lines = [line.strip() for line in _read_readme_source().splitlines()]
+def test_start_here_shows_the_one_start_command(start_here: str) -> None:
+    """The page shows how restore.sh is started: the estate card's
+    command, with no flag (#1001: the script asks for the folder), and
+    the mount for a disc that does not open by itself."""
+    lines = [line.strip() for line in start_here.splitlines()]
     assert "sh /media/$USER/LCSAS_META/restore.sh" in lines, (
-        "README_RESTORE does not show the start command -- operators "
+        "START_HERE.txt does not show the start command -- operators "
         "won't know how to call restore.sh."
     )
-    assert "sh /mnt/restore.sh" in lines
+    assert "sudo mount /dev/sr0 /mnt" in lines
     assert not [ln for ln in lines if re.search(r"restore\.sh\s+--", ln)]
 
 
@@ -81,5 +73,5 @@ def test_recovery_scripts_restore_documents_restore_folder() -> None:
     assert re.search(r"usage:.*--restore-folder", src), (
         "recovery/scripts/restore.sh no longer documents --restore-folder "
         "in its usage line -- its CLI may have changed in a way "
-        "that contradicts what README_RESTORE.md documents."
+        "that contradicts what START_HERE.txt documents."
     )

@@ -439,6 +439,21 @@ def test_built_meta_volume_satisfies_required_contents() -> None:
         "see `make meta-gate`."
     )
 
+    # #1008: the top level is the owner's listing, plus what a config
+    # (PASSWORD_INFO.txt, CONFIG_SUMMARY.txt) or a catalog (metadata/)
+    # build adds.
+    from tests.unit.test_meta_top_level import (
+        CATALOG_TOP_LEVEL,
+        CONFIG_TOP_LEVEL,
+        META_TOP_LEVEL,
+        top_level,
+    )
+
+    have = top_level(built)
+    assert have >= META_TOP_LEVEL, sorted(META_TOP_LEVEL - have)
+    extra = have - META_TOP_LEVEL - CONFIG_TOP_LEVEL - CATALOG_TOP_LEVEL
+    assert not extra, f"unexpected entries at the META disc's top: {sorted(extra)}"
+
 
 # ── #404: Windows python lives under the msvc triple in the cache ──────
 #

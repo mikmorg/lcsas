@@ -29,7 +29,6 @@ from lcsas.staging.metadata import START_HERE_WIDTH, HolographicInjector
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RECOVERY_DOCS = REPO_ROOT / "recovery" / "docs"
 RESTORE_SH = REPO_ROOT / "recovery" / "scripts" / "restore.sh"
-README_ASSET = REPO_ROOT / "src" / "lcsas" / "meta" / "assets" / "README_RESTORE.md"
 
 #: The one Linux start command: the estate card's.
 LINUX_START = "sh /media/$USER/LCSAS_META/restore.sh"
@@ -116,8 +115,6 @@ def _meta_disc(tmp_path: Path, kind: str) -> dict[str, str]:
     builder._bundle_keyshare_combiner()
     builder._bundle_recovery_toolchain_artifacts()
     builder._write_restore_script()
-    builder._write_readme()
-    builder._write_readme_txt()
     builder._write_start_here()
     _PAGES["meta", kind] = {
         p.name: p.read_text(encoding="utf-8")
@@ -173,8 +170,6 @@ def test_one_linux_start_command_on_the_card_and_every_page(tmp_path: Path) -> N
     found = {
         "estate card": linux_start_command(_estate_card()),
         "META START_HERE.txt": linux_start_command(meta["START_HERE.txt"]),
-        "META README_RESTORE.md": linux_start_command(meta["README_RESTORE.md"]),
-        "META README_RESTORE.txt": linux_start_command(meta["README_RESTORE.txt"]),
         "data disc RESTORE_INSTRUCTIONS.txt":
             linux_start_command(data["RESTORE_INSTRUCTIONS.txt"]),
     }
@@ -198,7 +193,6 @@ def test_no_page_starts_the_restore_with_a_folder_flag(tmp_path: Path, kind: str
 
 def test_the_mount_fallback_stays_with_the_bare_command(tmp_path: Path) -> None:
     for name, text in (
-        ("README_RESTORE.md", README_ASSET.read_text(encoding="utf-8")),
         ("RESTORE_INSTRUCTIONS.txt",
          _data_disc(tmp_path, "plain")["RESTORE_INSTRUCTIONS.txt"]),
     ):
@@ -463,8 +457,8 @@ def test_password_info_by_hand_steps(tmp_path: Path, kind: str) -> None:
         assert "STEP 1" in text and "STEP 2" in text
         # #1010 pre-tag: the page is on both discs, at two places.
         assert ("How the share cards work, for a programmer: SHARE_FORMAT.md "
-                "at the top of every data disc, and docs/SHARE_FORMAT.md on "
-                "the META disc.") in flat
+                "at the top of every data disc, and source/docs/SHARE_FORMAT.md "
+                "on the META disc.") in flat
         assert max(len(ln) for ln in text.splitlines()) <= START_HERE_WIDTH
 
 
@@ -510,3 +504,55 @@ def test_restore_windows_txt_quick_start_comes_before_why_1709() -> None:
     # What the reader needs still comes first.
     assert lines.index("You do NOT need:") < quick
     assert lines.index("You DO need:") < quick
+
+
+# ── #1008: what README_RESTORE said, now in RESTORE.txt / START_HERE ──
+#
+# rc14 dropped README_RESTORE.md/.txt from the META disc.  Three things
+# only they said were carried over (lead review of #1041); these pins
+# replace the retired README_RESTORE hardening tests.
+
+
+def _restore_txt() -> str:
+    return (RECOVERY_DOCS / "RESTORE.txt").read_text(encoding="utf-8")
+
+
+def test_restore_txt_says_how_to_swap_a_disc_mounted_by_hand() -> None:
+    flat = " ".join(_restore_txt().split())
+    assert ("To swap a disc that you mounted by hand, leave the restore "
+            "waiting at its question and type the commands (sudo umount /mnt, "
+            "sudo eject /dev/sr0, then sudo mount /dev/sr0 /mnt for the next "
+            "disc) in a second terminal window.") in flat
+    # No Ctrl+Z: after fg at the password question the password echoes (#966).
+    assert not re.search(r"ctrl[\s+\-]?z", flat, re.IGNORECASE)
+
+
+def test_restore_txt_lists_what_is_on_the_meta_disc() -> None:
+    from tests.unit.test_meta_top_level import META_TOP_LEVEL
+
+    table = _section(_restore_txt(), "WHAT'S ON THE META DISC")
+    names = {ln.split()[0] for ln in table[1:]
+             if ln.startswith("  ") and not ln.startswith("   ")}
+    assert names == set(META_TOP_LEVEL) | {"recovery/scripts/restore_auto.sh"}, names
+    assert "docs/" not in names
+    flat = " ".join(" ".join(table).split())
+    assert ("source/ The LCSAS source's project files and documentation "
+            "(README.md, pyproject.toml, docs/); not needed for a restore.") in flat
+
+
+def test_restore_txt_gives_the_restore_auto_command() -> None:
+    text = _restore_txt()
+    lines = [ln.strip() for ln in text.splitlines()]
+    at = lines.index("LCSAS_PASSWORD_FILE=/full/path/to/password.txt \\")
+    assert lines[at + 1] == (
+        "sh /mnt/recovery/scripts/restore_auto.sh /mnt/recovery ~/restored")
+    flat = " ".join(text.split())
+    assert "restore_auto.sh is for scripted tests, not for an heir." in flat
+    assert "run the same command again to carry on." in flat
+
+
+@pytest.mark.parametrize("kind", ["plain", "mixed"])
+def test_meta_start_here_says_source_is_not_needed(tmp_path: Path, kind: str) -> None:
+    start = _meta_disc(tmp_path, kind)["START_HERE.txt"]
+    assert ("  source/ (project files and documentation) is not needed "
+            "for a restore.") in start.splitlines()

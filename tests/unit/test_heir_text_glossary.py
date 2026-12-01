@@ -3,9 +3,8 @@
 CONTEXT.md names what an heir meets: a backup set (not a repository),
 a data disc, the tools folder, the restore folder, the meta disc.  This
 test reads the text an heir reads -- the walkthroughs on the meta disc
-(RESTORE*.txt, README.txt, BOOT.txt, README_RESTORE.md, the README the
-meta builder writes), the restore scripts' messages and the card text --
-and fails on:
+(RESTORE*.txt, README.txt, BOOT.txt), the restore scripts' messages and
+the card text -- and fails on:
 
 * an avoided phrase in prose (the hand-kept list below);
 * a name #934 retired (tests/contract/renames.py), anywhere in that
@@ -62,7 +61,6 @@ WALKTHROUGHS = (
     DOCS / "RESTORE_STANDARD_TOOLS.txt",
     DOCS / "README.txt",
     DOCS / "BOOT.txt",
-    REPO_ROOT / "src" / "lcsas" / "meta" / "assets" / "README_RESTORE.md",
     REPO_ROOT / "docs" / "PASSWORD_CARD.txt",
 )
 #: The scripts an heir runs: what they print is heir-facing.

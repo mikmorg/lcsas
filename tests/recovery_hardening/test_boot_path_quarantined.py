@@ -104,16 +104,10 @@ def _generated_heir_docs(tmp_path: Path) -> dict[str, str]:
     meta = tmp_path / "meta"
     meta.mkdir()
     builder = MetaVolumeBuilder(meta, config=config)
-    builder._write_readme()
-    builder._write_readme_txt()
     builder._write_start_here()
     docs = {
         f"<meta>/{name}": (meta / name).read_text(encoding="utf-8")
-        for name in (
-            "README_RESTORE.md",
-            "README_RESTORE.txt",
-            "START_HERE.txt",
-        )
+        for name in ("START_HERE.txt",)
     }
     docs["<meta-noconfig>/START_HERE.txt"] = builder._render_meta_start_here(
         None

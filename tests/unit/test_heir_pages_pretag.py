@@ -96,8 +96,6 @@ def _meta_pages(tmp_path: Path, config: LCSASConfig) -> dict[str, str]:
     builder._bundle_keyshare_combiner()
     builder._bundle_recovery_toolchain_artifacts()
     builder._write_restore_script()
-    builder._write_readme()
-    builder._write_readme_txt()
     builder._write_start_here()  # also CONFIG_SUMMARY.txt, PASSWORD_INFO.txt
     return {p.name: _read(p) for p in out.iterdir() if p.suffix in (".txt", ".md")}
 
@@ -322,7 +320,7 @@ def test_share_format_is_true_on_a_data_disc_and_on_the_meta_disc() -> None:
     ):
         assert words in flat, words
     # The companion specs are on the META disc.
-    assert "`DVDISASTER_RS03_FORMAT.md` (in `docs/` on the META disc)" in flat
+    assert "`DVDISASTER_RS03_FORMAT.md` (in `source/docs/` on the META disc)" in flat
 
 
 def test_password_info_points_at_the_format_page_on_either_disc(tmp_path: Path) -> None:
@@ -331,8 +329,8 @@ def test_password_info_points_at_the_format_page_on_either_disc(tmp_path: Path) 
         flat = _flat(pages["PASSWORD_INFO.txt"])
         assert "programmer: docs/SHARE_FORMAT.md on the META disc" not in flat
         assert ("How the share cards work, for a programmer: SHARE_FORMAT.md "
-                "at the top of every data disc, and docs/SHARE_FORMAT.md on "
-                "the META disc.") in flat
+                "at the top of every data disc, and source/docs/SHARE_FORMAT.md "
+                "on the META disc.") in flat
 
 
 # ── Critic gap 4: a production-shaped archive fits the page ─────────

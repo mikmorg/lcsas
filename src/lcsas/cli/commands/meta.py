@@ -289,7 +289,7 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
     logger.info("  tools/          Portable rustic, xorriso, python3 + libraries")
     logger.info("  lcsas/          LCSAS source code")
     logger.info("  restore.sh      Bootstrap restore script")
-    logger.info("  README_RESTORE.md  Restore instructions")
+    logger.info("  source/         README.md, pyproject.toml, docs/")
     logger.info("  START_HERE.txt  Plain-language guide for heirs")
     return 0
 

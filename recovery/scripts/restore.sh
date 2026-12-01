@@ -923,7 +923,7 @@ FLAGS AND ENVIRONMENT VARIABLES:
 
 Most heirs don't need any of these.  See the META disc's
 recovery/docs/RESTORE.txt for the heir-friendly walkthrough, and
-docs/TROUBLESHOOTING.md when something goes wrong.
+source/docs/TROUBLESHOOTING.md when something goes wrong.
 EOF
             exit 0 ;;
         --backup-set)

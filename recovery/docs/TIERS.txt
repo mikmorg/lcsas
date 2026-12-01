@@ -189,7 +189,7 @@ and every disc carries every repository's password-locked key files, so
 the password is the only thing protecting your data against unlimited
 offline guessing.  The stolen-disc threat model, the entropy guidance,
 and the no-rotation reality are documented in
-``docs/DISC_CONFIDENTIALITY.md`` (bundled on every META disc).
+``source/docs/DISC_CONFIDENTIALITY.md`` (bundled on every META disc).
 
 TIER 3: WHICH PYTHON
 
@@ -669,7 +669,7 @@ able to restore.  No `pip install`, no package manager, no upstream
 release matrix that still needs to exist in 2076.  That's why
 tier 1 deserves the cross-compile work even though Phase 21 shipped
 the tier-2 cross-bundle as a shortcut -- see
-docs/history/CROSS_PLATFORM_META_RFC.md §6 Q6.
+source/docs/history/CROSS_PLATFORM_META_RFC.md §6 Q6.
 
 WHY THE REBUILD-FROM-SOURCE TIERS WERE REMOVED
 

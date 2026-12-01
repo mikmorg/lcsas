@@ -5,13 +5,17 @@ providing everything needed to restore data without ANY system-installed
 software — the only missing piece is the password.
 
 Contents of a meta disc:
-    tools/          Portable binaries (rustic, xorriso, python3) + shared libs
-    lcsas/          LCSAS source code
-    docs/           Architecture and project documentation
-    restore.sh      The one restore driver (POSIX sh, from recovery/scripts/)
-    recovery/       Recovery tools: tier-1 binaries, restore_auto.sh
-                    (automation), docs (RESTORE.txt, RESTORE_WINDOWS.txt)
-    README_RESTORE.md   Short pointer to the restore manuals
+    START_HERE.txt      The one-page start
+    restore.sh          The one restore driver (POSIX sh, from recovery/scripts/)
+    restore.bat         The restore script for Windows
+    DISC_CARE.txt       How to store and handle the discs
     VOLUME_INFO.txt     What this disc is, in plain text
     volume_info.json    Self-describing disc metadata
+    combine_shares.py   The share-card combiner (Python)
+    python_reader.py    The tier-3 Python reader
+    lcsas/          LCSAS source code
+    recovery/       Recovery tools: tier-1 binaries, restore_auto.sh
+                    (automation), docs (RESTORE.txt, RESTORE_WINDOWS.txt)
+    tools/          Portable binaries (rustic, xorriso, python3) + shared libs
+    source/         The developer files: README.md, pyproject.toml, docs/
 """

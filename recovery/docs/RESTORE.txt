@@ -28,6 +28,34 @@ You will need:
     code 1).  A restore that carries on counts what it already wrote.
     Override with LCSAS_SKIP_SPACE_CHECK=1 if you know better.
 
+WHAT'S ON THE META DISC
+
+  restore.sh                        Start here (Linux, macOS).  The one
+                                    restore script.
+  restore.bat                       The restore script for Windows.
+  START_HERE.txt                    The one-page start.
+  DISC_CARE.txt                     Storage and handling guidance for
+                                    optical media.
+  recovery/                         The recovery programs for each kind
+                                    of computer; their manuals are in
+                                    recovery/docs/.
+  recovery/scripts/restore_auto.sh  Automation only: restores every
+                                    backup set with no questions.
+  python_reader.py                  The Python reader, the last resort.
+                                    restore.sh uses it when it must.
+  combine_shares.py                 Rebuilds a split password from its
+                                    share cards.
+  tools/                            Programs copied from the computer
+                                    that made this disc.
+  lcsas/                            The LCSAS source code.
+  source/                           The LCSAS source's project files and
+                                    documentation (README.md,
+                                    pyproject.toml, docs/); not needed
+                                    for a restore.
+  VOLUME_INFO.txt                   What this disc is, when it was made,
+                                    and the LCSAS version.
+  volume_info.json                  The same, for computer programs.
+
 DECISION FLOW
 
   Q: Do you have a working OS?
@@ -57,7 +85,8 @@ DECISION FLOW
      NO  -> fall back to the Python reader (tier 3) from a
             data disc that ships its own python_reader.py.
             You first need to assemble a pack cache from the disc
-            (see "Manual pack assembly" in docs/TROUBLESHOOTING.md), then run:
+            (see "Manual pack assembly" in
+            source/docs/TROUBLESHOOTING.md), then run:
 
          python3 /mnt/python_reader.py \
              --repo /tmp/cache/<id> \
@@ -160,6 +189,10 @@ in this order.  Each one says how to answer.
      If the disc you put in may be an older one (it knows fewer
      backups of a set than the copy in hand), restore.sh says so and
      asks what to do: see "A WRONG OR MIXED-UP DISC".
+     To swap a disc that you mounted by hand, leave the restore
+     waiting at its question and type the commands (sudo umount /mnt,
+     sudo eject /dev/sr0, then sudo mount /dev/sr0 /mnt for the next
+     disc) in a second terminal window.
 
   2. The backup set, when the discs hold more than one.  The sets are
      listed by name, with a note when a set's password is split into
@@ -243,6 +276,18 @@ at all, give the answers in advance (see "ENVIRONMENT VARIABLES"):
     LCSAS_BACKUP_SET=photos LCSAS_PASSWORD_FILE=/path/to/password-file \
     LCSAS_NEWEST_DISC_PROMPT=0 LCSAS_ANOTHER_SET=0 \
         sh /mnt/restore.sh --restore-folder ~/restored
+
+restore_auto.sh is for scripted tests, not for an heir.  It serves
+only an archive whose backup sets all open with the same password,
+and it needs that password in a file:
+
+    LCSAS_PASSWORD_FILE=/full/path/to/password.txt \
+        sh /mnt/recovery/scripts/restore_auto.sh /mnt/recovery ~/restored
+
+Each backup set goes into its own folder under ~/restored.  Mount your
+newest data disc first: the script also restores the backup sets on it.
+If it stops (you typed q, or the disk is full), run the same command
+again to carry on.
 
 CASCADE DETAILS
 
@@ -808,8 +853,8 @@ password.  Rebuild it first, by hand:
 
          sh /mnt/restore.sh --password-file ~/password.txt
 
-Format + re-implementation details: docs/SHARE_FORMAT.md on the
-META disc.
+Format + re-implementation details: source/docs/SHARE_FORMAT.md on
+the META disc.
 
 A WRONG OR MIXED-UP DISC
 

@@ -265,7 +265,8 @@ class TestMetaVolumeRestore:
 
     def test_meta_volume_has_docs(self):
         """Meta-volume contains project documentation."""
-        assert (self.meta_dir / "README_RESTORE.md").is_file()
+        assert (self.meta_dir / "START_HERE.txt").is_file()
+        assert (self.meta_dir / "source" / "docs" / "RESTIC_FORMAT_SPEC.md").is_file()
         vi = json.loads((self.meta_dir / "volume_info.json").read_text())
         assert vi["type"] == "meta"
 
@@ -339,7 +340,7 @@ class TestMetaVolumeRestore:
 
     def test_restore_auto_sh_restores_every_set(self):
         """#689: recovery/scripts/restore_auto.sh, the disc's one automation
-        script, run as README_RESTORE says (RECOVERY = the disc's recovery/
+        script, run as its header says (RECOVERY = the disc's recovery/
         folder), finds the set in the meta disc's metadata/ and restores it
         into TARGET/<id> through restore.sh."""
         result = self._run_on_discs([

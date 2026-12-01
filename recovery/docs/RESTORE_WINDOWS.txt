@@ -531,8 +531,8 @@ use the pure-Python fallback at the META disc root:
                python D:\combine_shares.py ^
                    C:\Users\me\card1.txt C:\Users\me\card2.txt
 
-Format + re-implementation details: docs/SHARE_FORMAT.md on the
-META disc.
+Format + re-implementation details: source/docs/SHARE_FORMAT.md on
+the META disc.
 
 ────────────────────────────────────────────────────────────────────
 MORE THAN ONE BACKUP SET
@@ -839,7 +839,7 @@ PRIVACY / SECURITY
     drive letters.  The tools folder does hold a copy of the packs
     read so far; they are encrypted, as on the discs.  It also holds
     a copy of the catalog, which is not encrypted, as on every data
-    disc (see docs/DISC_CONFIDENTIALITY.md on the META disc).
+    disc (see source/docs/DISC_CONFIDENTIALITY.md on the META disc).
 
   * The .exe is fully offline.  It makes no network connections.
     You can run it on an air-gapped machine.

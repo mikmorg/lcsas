@@ -18,14 +18,18 @@ The docs are bundled by the real builder (``_bundle_docs``,
 temporary meta disc tree, and every Markdown and text doc in it is read:
 
 * A Markdown link ``[text](target)`` must reach a file or folder on the
-  disc.  One relocation is allowed: the builder puts the LCSAS source
+  disc.  Two relocations are allowed: the builder puts the LCSAS source
   tree ``src/`` at ``lcsas/src/``, so a link into ``src/`` counts when
-  the file is there.
-* A path to a doc (``docs/...`` or ``recovery/docs/...`` ending in .md
-  or .txt, with or without backticks) or to a folder the builder leaves
-  off the disc may name a file the disc does not carry only when its
-  paragraph says where it is: "in the source repository", "not on this
-  disc", "stays off the disc" or "does not carry".
+  the file is there; and it puts the developer files (``README.md``,
+  ``docs/``) under ``source/`` (#1008), so a doc there is read as if
+  ``source/`` were the repository root, where ``recovery/`` and
+  ``src/`` sit beside ``docs/`` (on the disc they are at the top).
+* A path to a doc (``docs/...``, ``source/docs/...`` or
+  ``recovery/docs/...`` ending in .md or .txt, with or without
+  backticks) or to a folder the builder leaves off the disc may name a
+  file the disc does not carry only when its paragraph says where it
+  is: "in the source repository", "not on this disc", "stays off the
+  disc" or "does not carry".
 """
 
 from __future__ import annotations
@@ -39,6 +43,7 @@ import pytest
 
 from lcsas.meta.builder import (
     DEV_ONLY_DOC_DIRS,
+    SOURCE_DIR,
     MetaVolumeBuilder,
 )
 
@@ -61,11 +66,11 @@ _MD_LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)")
 # A doc path, with or without backticks: docs/... or recovery/docs/...,
 # ending in .md or .txt, maybe behind ../ steps.
 _DOC_PATH = re.compile(
-    r"(?<![\w./-])((?:\.\./)*(?:recovery/)?docs/[\w./-]*\w\.(?:md|txt))"
+    r"(?<![\w./-])((?:\.\./)*(?:recovery/|source/)?docs/[\w./-]*\w\.(?:md|txt))"
 )
 # A folder the builder leaves off the disc (docs/development/recovery/).
 _OFF_DISC_DIR = re.compile(
-    r"(?<![\w.-])((?:\.\./)*(?:docs/)?(?:"
+    r"(?<![\w.-])((?:\.\./)*(?:(?:source/)?docs/)?(?:"
     + "|".join(re.escape(d) for d in sorted(DEV_ONLY_DOC_DIRS))
     + r")(?:/[\w.-]+)*/?)"
 )
@@ -128,6 +133,25 @@ def _on_disc(disc: Path, doc: Path, target: str) -> bool:
     target = target.split("#", 1)[0]
     if not target:
         return True
+    if _on_disc_at(disc, doc, target):
+        return True
+    rel = doc.relative_to(disc)
+    if rel.parts[0] != SOURCE_DIR:
+        return False
+    # #1008: read the doc where it is in the repository (source/ is the
+    # repository root), then find that path on the disc.
+    source = disc / SOURCE_DIR
+    if _on_disc_at(source, doc, target):
+        return True
+    repo_path = os.path.relpath(os.path.normpath(doc.parent / target), source)
+    if repo_path.startswith("recovery/"):
+        return (disc / repo_path).exists()
+    if repo_path.startswith("src/"):
+        return (disc / "lcsas" / repo_path).exists()
+    return False
+
+
+def _on_disc_at(disc: Path, doc: Path, target: str) -> bool:
     bases = [doc.parent, disc]
     rel = doc.relative_to(disc)
     if rel.parts[0] == "recovery":
@@ -147,10 +171,12 @@ def _on_disc(disc: Path, doc: Path, target: str) -> bool:
 
 def test_the_tree_has_the_docs_under_test(disc: Path) -> None:
     names = {p.relative_to(disc).as_posix() for p in _docs(disc)}
-    assert "docs/ESTATE_PLANNING.md" in names
-    assert "docs/workflows/verify-and-audit.md" in names
+    assert "source/docs/ESTATE_PLANNING.md" in names
+    assert "source/docs/workflows/verify-and-audit.md" in names
+    assert "source/README.md" in names
     assert "recovery/docs/FORMAT.txt" in names
-    assert not any(n.startswith("docs/development/recovery/") for n in names)
+    assert not any(n.startswith("source/docs/development/recovery/") for n in names)
+    assert not any(n.startswith("docs/") for n in names)
 
 
 def test_markdown_links_reach_the_disc(disc: Path) -> None:
