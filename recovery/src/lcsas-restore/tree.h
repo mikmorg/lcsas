@@ -70,7 +70,7 @@ void lcsas_progress_init(lcsas_progress *p);
  * Record one decrypted/decompressed blob (`blob_len` bytes) towards
  * progress and emit a `[lcsas-restore] progress: ...` stderr line if a
  * tick threshold has been crossed.  Safe to call with p == NULL (no-op)
- * or p->enabled == 0.
+ * or p->enabled == 0 (counted, no line).
  */
 void lcsas_progress_tick(lcsas_progress *p, unsigned long long blob_len);
 

@@ -783,9 +783,11 @@ lcsas_progress_tick(lcsas_progress *p, unsigned long long blob_len)
     unsigned long long d_blobs;
     unsigned long long d_bytes;
 
-    if (!p || !p->enabled) return;
+    if (!p) return;
+    /* #1008: counted with the lines off too (the closing count). */
     p->blobs_done++;
     p->bytes_done += blob_len;
+    if (!p->enabled) return;
 
     d_blobs = p->blobs_done - p->last_tick_blobs;
     d_bytes = p->bytes_done - p->last_tick_bytes;
