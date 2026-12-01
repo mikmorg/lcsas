@@ -271,12 +271,17 @@ def test_stage_for_a_new_location_leaves_the_retired_set_out(
     assert _packs_by_set(inst, second) == {"beta": 2}
 
     # The disc names where the set's discs are, and never what is absent.
+    # #1029 item 6: Offsite_B's own disc does not tell its reader to
+    # "use that disc", which Offsite_B lacks.
     tree = inst.disc_trees()[second]
     at = f"up to {first} at Home_Shelf and Offsite_A."
     for name in ("VOLUME_INFO.txt", "START_HERE.txt"):
         flat = _flat((tree / name).read_text())
         assert at in flat, (name, flat)
         assert "There is no disc of it" not in flat, name
+        assert (f'{at} To restore it, get that disc and use it as the '
+                '"newest data disc".') in flat, (name, flat)
+        assert "use that disc" not in flat, name
     lines = _set_lines(tree / "metadata" / "RETIRED_SETS.txt")
     assert len(lines) == 1 and re.fullmatch(
         rf"{re.escape(inst.repo_id('alpha'))}\|{first}\|\d{{4}}-\d\d-\d\d"

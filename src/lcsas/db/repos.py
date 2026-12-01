@@ -396,24 +396,33 @@ class RetiredSet:
         #1020: when some location holds no disc of it, the one-disc
         sentence names the locations that do; the estate card (*card*,
         reprinted by the owner) also names those that do not, last, so that
-        "that disc" still follows the disc it means.  A disc
-        never says so: a later disc of the set may reach them."""
+        "that disc" still follows the disc it means.
+
+        #1029 item 6: a disc says nothing of a location that has none,
+        and it may be read at that location (a disc staged for it), so
+        there it does not presume the reader holds a disc of the set:
+        "get that disc and use it", not "use that disc"."""
         if self.last_label is None:
             return (f"{self.name}: retired.  None of its backups is on a "
                     "disc.")
         missing = ""
         if card and self.absent:
             missing = f"  There is no disc of it at {_and_list(self.absent)}."
+        # The disc text, when some location keeps none of its discs.
+        fetch = bool(self.absent) and not card
         if len(self.starts) > 1:
+            how = ("get the highest-numbered of those discs that you can, "
+                   "and use it" if fetch else
+                   "use the highest-numbered of those discs that you have")
             return (f"{self.name}: retired after {self.last_date}.  Its "
                     f"backups are on the discs {self.where()}.  To "
-                    "restore it, use the highest-numbered of those discs "
-                    f'that you have as the "newest data disc".{missing}')
+                    f'restore it, {how} as the "newest data disc".{missing}')
         where = (self.where() if self.absent
                  else f"up to {self.last_label}")
+        how = "get that disc and use it" if fetch else "use that disc"
         return (f"{self.name}: retired after {self.last_date}.  Its backups "
                 f"are on the discs {where}.  To restore it, "
-                f'use that disc as the "newest data disc".{missing}')
+                f'{how} as the "newest data disc".{missing}')
 
 
 def _and_list(items: Sequence[str]) -> str:

@@ -33,7 +33,7 @@ all else fails.
 ## `no restic repository found.`
 
 **Cause**: the script looked for `keys/` + `index/` in the legacy
-path only.  Means either (a) the meta disc you have is a
+path only.  Means either (a) the META disc you have is a
 pre-Phase-22 build, OR (b) you're invoking the wrong recovery
 script.
 
@@ -46,7 +46,7 @@ sudo mount /dev/sr0 /mnt
 sh restore.sh --restore-folder ~/restored
 ```
 
-If you have NO data disc yet and only the meta disc, the meta
+If you have NO data disc yet and only the META disc, the META
 disc itself carries repository metadata under `metadata/<repo>/`
 — the script will find it there too.
 
@@ -87,7 +87,7 @@ with:
 lcsas recovery build --arch host
 ```
 
-or use a fresher meta disc.  The fix has been in master since
+or use a fresher META disc.  The fix has been in master since
 2026-05-18.
 
 ---
@@ -111,7 +111,7 @@ sudo mount /dev/sr0 /mnt
 ```
 
 Older recovery binaries said `(no --catalog supplied; cannot
-suggest a disc)` here.  Meta discs made before #689 also carried a
+suggest a disc)` here.  META discs made before #689 also carried a
 legacy `restore_legacy.sh` that printed `INSERT DISC: <label>` instead
 (blank for the first disc); there, insert the disc it names, or your
 newest data disc when it names none.

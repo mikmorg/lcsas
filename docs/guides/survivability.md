@@ -33,7 +33,7 @@ know what Linux, encryption, or a "repository" is.
 **Current state:** Data discs have `RESTORE_INSTRUCTIONS.txt` which
 opens with *"This disc is part of an LCSAS (Linux Cold Storage Archival
 Suite) archive.  It contains encrypted, deduplicated backup pack
-files..."* — technically accurate, humanly useless.  Meta discs have
+files..."* — technically accurate, humanly useless.  META discs have
 `README_RESTORE.md` (Markdown, requires rendering for readability).
 Neither file explains in plain terms what the data IS.
 
@@ -42,7 +42,7 @@ meta) written in plain English:
 - What these discs are ("backup copies of family files created by [NAME]")
 - That a password is required and where it might be found
 - That a technical person can help with restoration
-- What the "meta disc" is and which disc it is
+- What the "META disc" is and which disc it is
 - Contact info for someone who can help
 
 Requires: new config fields `archive_owner`, `archive_description`,
@@ -121,13 +121,13 @@ in the disc binder.
 **Resolution:** Created `docs/ESTATE_PLANNING.md` with a printable
 checklist, letter-to-heirs template, disc labeling conventions,
 periodic verification schedule, and config examples.  Bundled on
-the meta disc automatically via `_DOC_ITEMS`.
+the META disc automatically via `_DOC_ITEMS`.
 
 ---
 
 ## 2. Bundled Tools Architecture
 
-These concerns relate to whether the meta disc's bundled tools will
+These concerns relate to whether the META disc's bundled tools will
 still function in 10, 25, or 50 years.
 
 ### 2.1 ELF binaries are architecture-locked — P0 ✅ (resolved)
@@ -142,7 +142,7 @@ support indefinitely.
 
 **Fix:** Bundle a statically-linked musl `rustic` binary (`rustic-static`)
 that eliminates glibc dependency entirely.  Add `--static-rustic` option
-to the meta disc builder.
+to the META disc builder.
 
 ### 2.2 glibc ABI dependency — P0 ✅ (resolved)
 
@@ -162,7 +162,7 @@ the critical-path tool.  xorriso dependency is being eliminated from
 `rustic` or `xorriso` versions.
 
 **Fix:** Run `rustic --version`, `xorriso --version`, `dvdisaster
---version` during the meta disc build.  Record in `volume_info.json`
+--version` during the META disc build.  Record in `volume_info.json`
 under `tool_versions`.
 
 ### 2.4 xorriso dependency in restore.sh — P1 ✅ (resolved)
@@ -181,7 +181,7 @@ ISO 9660 is kernel-native on every Linux — no userspace tool needed.
 dvdisaster.  If ECC repair is needed in 50 years, the format would need
 reverse-engineering unless the bundled binary still works.
 
-**Fix:** Bundle the RS03 format documentation on the meta disc.
+**Fix:** Bundle the RS03 format documentation on the META disc.
 Long-term: consider a pure-Python RS03 decoder.
 
 **Resolution (FMT-02):** The abandonment risk is closed by three
@@ -190,7 +190,7 @@ concrete things, not just "docs written":
 1. **Source pinned + bundled.** The exact dvdisaster 0.79.x source
    tarball is pinned by SHA-256 in `recovery/UPSTREAM.sha256`
    (`dvdisaster/src/`), fetched by `fetch_upstream.sh`, and bundled on
-   every meta disc under `tools/src/` (fail-loud if missing — see
+   every META disc under `tools/src/` (fail-loud if missing — see
    `MetaVolumeBuilder._bundle_dvdisaster_source`).  The code that
    defines the format now travels with the disc.
 2. **Spec is definitive, not hand-wavy.** `docs/DVDISASTER_RS03_FORMAT.md`
@@ -219,7 +219,7 @@ binary format, encryption scheme, or key derivation.
 **Fix:** Create `docs/RESTIC_FORMAT_SPEC.md` documenting the repository
 format (directory structure, key file JSON + scrypt KDF, AES-256-CTR
 encryption, pack binary format, index JSON, snapshot JSON).  Bundle on
-every meta disc.  Long-term: implement a Python restore fallback (tier 3).
+every META disc.  Long-term: implement a Python restore fallback (tier 3).
 
 ### 2.7 No Python restore fallback (tier 3) — P2 ✅
 
@@ -278,7 +278,7 @@ on each disc.
 `CONFIG_SUMMARY.txt` with media type, ECC redundancy, label prefix,
 survivability fields, and repository names + key IDs.  Filesystem paths
 are intentionally omitted (host-specific, useless on a standalone
-disc).  Called from both orchestrator paths and the meta disc
+disc).  Called from both orchestrator paths and the META disc
 builder.
 
 ---
@@ -296,7 +296,7 @@ Windows' native CDFS driver (the `Mount-DiskImage` path behind
 `restore.bat`) does not reassemble multi-extent files — the heir
 sees a silently truncated file.  LCSAS closes this at the mastering
 choke point: `iso/xorriso.py` raises `OversizeFileError` for any
-file over the single-extent limit (both data volumes and the meta disc), and
+file over the single-extent limit (both data volumes and the META disc), and
 the bin-packer warns at plan time.  See
 `recovery/docs/RESTORE_WINDOWS.txt` for the 7-Zip extraction
 workaround on any pre-guard disc.
@@ -318,7 +318,7 @@ standalone `DISC_CARE.txt` covering handling, storage (vertical,
 binder sleeves), environment (15–25 °C, 30–50 % RH, dark),
 media longevity (M-DISC 1000+ yr, BD-R HTL 50–100 yr, DVD-R
 10–50 yr), periodic verification schedule, and drive availability
-advice.  Included on both data volumes and the meta disc.
+advice.  Included on both data volumes and the META disc.
 
 ---
 
@@ -328,8 +328,8 @@ advice.  Included on both data volumes and the meta disc.
 |---|---|---|---|---|
 | Password lost | Medium | Total loss | README advises backup | Storage hints not on disc |
 | Family doesn't know discs exist | High | Total loss | None | No estate guidance |
-| Meta disc lost | Low | Harder restore | Manual procedure in RESTORE_INSTRUCTIONS | Requires expertise |
-| x86_64 obsolete | Low (50yr) | Meta disc ELF fails | None → static musl binary | In progress |
+| META disc lost | Low | Harder restore | Manual procedure in RESTORE_INSTRUCTIONS | Requires expertise |
+| x86_64 obsolete | Low (50yr) | META disc ELF fails | None → static musl binary | In progress |
 | glibc ABI break | Medium (50yr) | Dynamic ELF fails | None → static musl binary | In progress |
 | Rustic project abandoned | Possible | Must find compatible tool | None → format spec on disc | In progress |
 | Blu-ray drive unavailable | Medium | Can't read disc | None | No guidance |

@@ -539,7 +539,7 @@ This is the `.packs` field of the `MirrorScanResult` returned by
 
 *Document generated as part of the LCSAS workflow matrix — see
 `docs/workflows/` for sibling docs covering bin-packing, staging, ISO
-mastering, ECC, burning, restore, consolidation, and meta disc
+mastering, ECC, burning, restore, consolidation, and META disc
 workflows. For the system-level picture (storage stages, disc catalog,
 schema v10), see [`docs/architecture.md`](../architecture.md); for the Rustic
 on-disk pack format the scanner walks, see

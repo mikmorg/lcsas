@@ -355,7 +355,7 @@ Follow this schedule while you, the owner, maintain the archive.
    lcsas --config lcsas.toml verify <LABEL> --disc --location <LOCATION>
    ```
 
-   A pass stamps the disc as read. Plain `lcsas status` warns about any disc not read for a year (365 days). To read every disc in one sitting instead, run `lcsas --config lcsas.toml verify --all --disc` (add `--location <LOCATION>` for one location). Meta discs are not on the list: read each one once a year too, by mounting it and running `lcsas meta verify <MOUNT>`.
+   A pass stamps the disc as read. Plain `lcsas status` warns about any disc not read for a year (365 days). To read every disc in one sitting instead, run `lcsas --config lcsas.toml verify --all --disc` (add `--location <LOCATION>` for one location). META discs are not on the list: read each one once a year too, by mounting it and running `lcsas meta verify <MOUNT>`.
 
 2. **Re-burn as soon as there is any read error.** Do not wait for the next month. A failed `verify` records a `VERIFY_FAIL` event, and `lcsas status` then warns that the volume needs a re-burn. Take the disc out of service, then burn a replacement for its location:
 
@@ -412,7 +412,7 @@ For whoever holds the archive after the owner. Every disc carries this schedule 
 - The schedule text is pinned by `tests/unit/test_reverify_schedules.py` (the long-term bullets in this doc and in DISC_CARE.txt must match, neither may pair a re-burn with a time interval, and the 'After ANY read error' re-burn bullet must stay) and `tests/unit/test_disc_care_media_guidance.py` (MEDIA LONGEVITY: re-burn onto fresh discs after any read error, but never just because a disc is old). The monthly list (`status --stale-copies`, including `--older-than-days 0`) is tested in `tests/unit/test_cli_status.py`, and `tests/recovery_hardening/test_last_verified_writer_exists.py` pins that `verify --disc` writes the stamp it reads.
 - Gaps:
   - There is no scheduled-task / hook integration; the owner runs the schedule by hand.
-  - `lcsas status --stale-copies` does not list meta discs, so their yearly read is not tracked.
+  - `lcsas status --stale-copies` does not list META discs, so their yearly read is not tracked.
 
 **Source refs:**
 - `src/lcsas/staging/metadata.py` (`write_disc_care`: the long-term schedule on every disc)

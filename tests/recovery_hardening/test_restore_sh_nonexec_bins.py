@@ -135,7 +135,7 @@ def test_unexecutable_bins_trigger_relocation_and_run(tmp_path: Path) -> None:
     # Where it lands depends on the host: a TMPDIR on the same filesystem
     # as the "stick" is skipped (it counts as inside the meta mount).
     assert "copied recovery binaries to" in res.stderr, res.stderr
-    assert "[tier 1] using prebuilt lcsas-restore" in res.stderr, res.stderr
+    assert "[tier 1] starting the restore program (lcsas-restore)" in res.stderr, res.stderr
     assert "ARG: --repo" in res.stdout, res.stdout
 
 
@@ -201,6 +201,6 @@ def test_too_small_candidate_is_skipped(tmp_path: Path) -> None:
         assert f"copied recovery binaries to {roomy}/lcsas-restore." in res.stderr, (
             res.stderr
         )
-        assert "[tier 1] using prebuilt lcsas-restore" in res.stderr, res.stderr
+        assert "[tier 1] starting the restore program (lcsas-restore)" in res.stderr, res.stderr
     finally:
         shutil.rmtree(base, ignore_errors=True)

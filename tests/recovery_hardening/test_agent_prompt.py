@@ -13,6 +13,8 @@ These are static assertions — no binary is invoked.
 
 from __future__ import annotations
 
+import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -306,3 +308,55 @@ def test_restore_shell_help_names_the_swap_loop_end_lines() -> None:
     help_text = " ".join(help_text.split())
     for name in ("SWAP_LOOP_DONE", "SWAP_LOOP_STOPPED"):
         assert _shell_constant(name) in help_text, name
+
+
+# #1030: the rc13 split-key-2of5 agent waited with `tail -1 OUTPUT | grep -q
+# "^SWAP-LOOP END:"`.  Claude Code appends "[exited with code N]" to a
+# background task's output file, so the last line was never the END line,
+# the wait ran out and the run hit the sweep's cap.
+def _prompt_grep_wait(text: str) -> str:
+    """The whole-output wait a prompt tells the agent to use."""
+    m = re.search(r"`(grep '\^SWAP-LOOP END:' OUTPUT_FILE)`", text)
+    assert m, "the prompt names no whole-output grep for SWAP-LOOP END:"
+    return m.group(1)
+
+
+@pytest.mark.parametrize("prompt", _ALL_PROMPTS, ids=lambda p: p.name)
+def test_prompts_warn_against_a_last_line_wait(prompt: Path) -> None:
+    text = " ".join(prompt.read_text().split())
+    assert "Its LAST line" not in text, prompt.name
+    assert "Search the WHOLE output" in text, prompt.name
+    assert "Never test only the last line (`tail -1`)" in text, prompt.name
+    assert "`[exited with code 0]`" in text, prompt.name
+
+
+@pytest.mark.parametrize("prompt", _ALL_PROMPTS, ids=lambda p: p.name)
+def test_prompt_wait_matches_a_background_task_output(
+    prompt: Path, tmp_path: Path,
+) -> None:
+    """Real swap-loop output plus the line Claude Code adds after it: the
+    wait the prompt gives matches; the rc13 agent's `tail -1` wait does not."""
+    only_meta = tmp_path / "meta-only.txt"
+    only_meta.write_text("LCSAS_META\n")
+    loop = subprocess.run(
+        ["sh", str(RESTORE_SHELL), "swap-loop"],
+        env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path),
+             "RESTORE_SHELL_DISC_LABELS": str(only_meta)},
+        capture_output=True, text=True, timeout=30,
+    )
+    assert loop.returncode == 2, loop.stderr
+    output = tmp_path / "task.output"
+    output.write_text(
+        loop.stderr + loop.stdout + f"\n[exited with code {loop.returncode}]\n",
+    )
+    wait = _prompt_grep_wait(" ".join(prompt.read_text().split()))
+    cmd = wait.replace("OUTPUT_FILE", str(output))
+    assert subprocess.run(["sh", "-c", cmd], capture_output=True).returncode == 0
+    old = f'tail -1 {output} | grep -q "^SWAP-LOOP END:"'
+    assert subprocess.run(["sh", "-c", old], capture_output=True).returncode == 1
+
+
+def test_restore_shell_help_warns_against_tail_1() -> None:
+    src = RESTORE_SHELL.read_text()
+    assert "not tail -1" in src
+    assert "never with\n#       `tail -1`" in src

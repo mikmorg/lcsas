@@ -372,20 +372,6 @@ DIFFERENCES: dict[str, Difference] = {
              "line only"),
         deliberate=True,
     ),
-    "empty at the older disc": Difference(
-        what=("ENTER at the older-disc question: restore.sh asks again for as "
-              "long as it is pressed; restore.bat, at the third empty answer in "
-              "a row with the same disc still in, uses the disc (its OLDER "
-              "backup, as O, and the restore says so before it starts and in "
-              "its closing frame), and at the fifth in a row with no data disc "
-              "in goes on with the copy in hand; it says so each time"),
-        why=("#1002: cmd cannot tell an empty answer from the end of its "
-             "input, so restore.bat counts them, and a run whose input has "
-             "ended goes on with the disc as it did before; the pre-tag "
-             "review (D1-4, D2-4) made it say OLDER, and give up aloud with "
-             "no disc in"),
-        deliberate=True,
-    ),
     "too big to count": Difference(
         what=("restore.bat cannot compare a size of 100 TB or more with the "
               "free space (set /a counts to 2147483647 MB); it says it "
@@ -933,9 +919,11 @@ _BAT_MENU_LINE = re.compile(r"^ {3}\[(\d+)\] (.*?)\r?$", re.MULTILINE)
 
 def _bat_menu_number(screen: str, set_: ArchiveSet) -> str:
     """The number restore.bat's menu shows ``set_`` under (its name_cmd,
-    perhaps followed by the split note)."""
+    perhaps followed by the split note, and by the note that this run
+    restored it, #1008)."""
     menu = screen[screen.rfind(_MENU_HEAD):]
     for num, text in _BAT_MENU_LINE.findall(menu):
+        text = text.removesuffix(" (already restored)")
         if text == set_.name_cmd or text.startswith(set_.name_cmd + " (password split"):
             return num
     raise AssertionError(f"{set_.name_cmd!r} is not on restore.bat's menu:\n{menu}")
@@ -1583,9 +1571,11 @@ JOURNEYS: tuple[Journey, ...] = (
         archive="one set, catalog sizes in petabytes",
         typed=(NEWEST, "n"),
         expect=Expect(exit=ScriptExit.FAILED, asked=("newest data disc", "folder", "space"),
-                      says=(r"nothing was restored",)),
+                      # #1029 item 1: nothing of THIS set (a set before it
+                      # may have been restored).
+                      says=(r"nothing of this backup set\s+was\s+restored",)),
         differs={"bat": Differs(because=("too big to count",),
-                                says=(r"nothing was restored",
+                                says=(r"nothing of this backup set\s+was\s+restored",
                                       r"cannot check the free space"))},
     ),
     Journey(
@@ -1810,30 +1800,23 @@ JOURNEYS: tuple[Journey, ...] = (
                       never_says=(r"Restoring the backup",)),
     ),
     # #1002: ENTER, again and again, with the same disc still in.
-    # restore.sh asks for as long as it is pressed; restore.bat cannot
-    # tell an empty answer from the end of its input, so the third in a
-    # row uses the disc, as a run with nobody to answer did before, and
-    # says so.
+    # restore.bat cannot tell an empty answer from the end of its input,
+    # so the third in a row uses the disc, as O does, and says so; since
+    # rc14 restore.sh does the same (#1029 item 7: it asked for as long
+    # as ENTER was pressed).  Pre-tag review D1-4: the restore says so
+    # before it starts and in its frame.
     Journey(
         name="older disc at the question, ENTER three times with it still in",
         archive="two sessions",
-        typed=(Insert("oldest"), "", "", "", "q"),
-        expect=Expect(exit=ScriptExit.USER_ABORT,
+        typed=(Insert("oldest"), "", "", "", Password(DOC)),
+        expect=Expect(exit=ScriptExit.OK,
                       asked=("newest data disc", "fewer backups", "fewer backups",
-                             "fewer backups", "fewer backups"),
-                      says=(_SAME_DISC,)),
-        differs={"bat": Differs(
-            because=("empty at the older disc",),
-            exit=ScriptExit.OK,
-            asked=("newest data disc", "fewer backups", "fewer backups",
-                   "fewer backups", "folder", "password"),
-            typed=(Insert("oldest"), "", "", "", Password(DOC)),
-            # Pre-tag review D1-4: the disc is used as O uses it, and
-            # the restore says so before it starts and in its frame.
-            says=(_SAME_DISC,
-                  r"No other disc after three tries, so the OLDER backup on "
-                  r"this disc\s+\(LCSAS_\w+_0001\) is used\.",
-                  _OLDER_BEFORE, _OLDER_BANNER))},
+                             "fewer backups", "folder", "password"),
+                      restored=FIRST.format(DOC),
+                      says=(_SAME_DISC,
+                            r"No other disc after three tries, so the OLDER backup on "
+                            r"this disc\s+\(LCSAS_\w+_0001\) is used\.",
+                            _OLDER_BEFORE, _OLDER_BANNER)),
     ),
     # Pre-tag review D2-4: the disc taken out at the question.  ENTER
     # with no disc in is asked again; restore.bat counted it with the
@@ -1850,20 +1833,17 @@ JOURNEYS: tuple[Journey, ...] = (
     ),
     # Pre-tag review D2-4: with no data disc in, restore.bat gives up at
     # the fifth empty answer in a row, as at the newest data disc
-    # question, and says what it goes on with.
+    # question, and says what it goes on with; restore.sh too since
+    # rc14 (#1029 item 7).
     Journey(
         name="older disc at the question, taken out and none put in",
         archive="two sessions",
         typed=(Insert("oldest"), *(Insert("none"),) * 5, "q"),
-        expect=Expect(exit=ScriptExit.USER_ABORT,
-                      asked=("newest data disc", *("fewer backups",) * 6)),
-        differs={"bat": Differs(
-            because=("empty at the older disc",),
-            exit=ScriptExit.WRONG_PASSWORD,
-            asked=("newest data disc", *("fewer backups",) * 5, "folder", "password"),
-            typed=(Insert("oldest"), *(Insert("none"),) * 5, "q"),
-            says=(r"No data disc after five tries: the restore goes on with the "
-                  r"copy from the META disc,\s+and asks for the discs it needs\.",))},
+        expect=Expect(exit=ScriptExit.WRONG_PASSWORD,
+                      asked=("newest data disc", *("fewer backups",) * 5, "folder",
+                             "password"),
+                      says=(r"No data disc after five tries: the restore goes on with the "
+                            r"copy from the META disc,\s+and asks for the discs it needs\.",)),
     ),
     # Pre-tag review D2-3: the disc taken out, put back, then S.
     # restore.bat merged what was in that drive unchecked, under an

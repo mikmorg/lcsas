@@ -6,7 +6,7 @@
 
 > **The heir's step-by-step procedure is not repeated here.** It lives in one
 > place: `recovery/docs/RESTORE.txt` (Linux and macOS) and
-> `recovery/docs/RESTORE_WINDOWS.txt` (Windows). Both are on the meta disc.
+> `recovery/docs/RESTORE_WINDOWS.txt` (Windows). Both are on the META disc.
 > In the repository they are
 > [recovery/docs/RESTORE.txt](../recovery/docs/RESTORE.txt) and
 > [recovery/docs/RESTORE_WINDOWS.txt](../recovery/docs/RESTORE_WINDOWS.txt).
@@ -69,7 +69,7 @@ If none of those fit your situation, see
 
 ## The short version
 
-Mount the newest meta disc and run `restore.sh` from it. It asks you to
+Mount the newest META disc and run `restore.sh` from it. It asks you to
 swap the META disc for your NEWEST data disc (the latest year in its label,
 then the highest number); if that disc may be an older one, it asks what to
 do (see "A WRONG OR MIXED-UP DISC" in `RESTORE.txt`). Then it asks for the

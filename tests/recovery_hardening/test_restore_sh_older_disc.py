@@ -208,16 +208,40 @@ def test_older_disc_enter_looks_again_and_o_restores_the_older_backup(
 
 def test_older_disc_enter_then_the_end_of_the_input_uses_the_disc(
         archive: Archive, tmp_path: Path) -> None:
-    """ENTER with the same disc still in asks again (it no longer uses
-    the disc); the input then ends, and with nobody to answer the disc
-    is used, as before.  Nobody chose O, so its lines are not said."""
-    res = _run(archive, tmp_path, [_oldest(archive)], stdin="\n")
-    assert res.returncode == 0, res.stderr[-3000:]
-    assert res.stderr.count(QUESTION) == 2, res.stderr[-3000:]
-    assert res.stderr.count("No newer data disc found: this is still the disc") == 1
+    """ENTER with the same disc still in asks again; the input then
+    ends, which counts as more ENTERs, as restore.bat reads it (#1029
+    item 7): the third in a row uses the disc, as O does, and says so,
+    before the restore and in its closing banner."""
+    oldest = _oldest(archive)
+    res = _run(archive, tmp_path, [oldest], stdin="\n")
+    err = res.stderr
+    assert res.returncode == 0, err[-3000:]
+    assert err.count(QUESTION) == 3, err[-3000:]
+    assert err.count("No newer data disc found: this is still the disc") == 2
+    assert ("No other disc after three tries, so the OLDER backup on this disc\n"
+            f"({oldest.name}) is used.\n") in err, err[-3000:]
     assert set(archive.sets[FIRST.format(DOC)].manifest.values()) <= _shas(tmp_path / "out")
-    assert "You chose an older disc" not in res.stderr
-    assert "This was an OLDER backup" not in res.stderr
+    assert OLDER_BEFORE in err
+    assert _older_banner(oldest.name) in err
+
+
+def test_older_disc_enter_three_times_uses_its_older_backup(
+        archive: Archive, tmp_path: Path) -> None:
+    """#1029 item 7: restore.sh asked for as long as ENTER was pressed;
+    restore.bat used the disc at the third.  Both now use it at the
+    third ENTER in a row with the same disc still in; an answer that is
+    not a key starts the count again."""
+    oldest = _oldest(archive)
+    res = _run(archive, tmp_path, [oldest], stdin="\n\nx\n\n\n\n")
+    err = res.stderr
+    assert res.returncode == 0, err[-3000:]
+    assert err.count(QUESTION) == 6, err[-3000:]
+    assert err.count("No newer data disc found: this is still the disc") == 4
+    assert err.count("No other disc after three tries") == 1
+    assert OLDER_BEFORE in err and _older_banner(oldest.name) in err
+    # (The disc taken out and five ENTERs with none in: the journey
+    # "older disc at the question, taken out and none put in", both
+    # scripts under a terminal.)
 
 
 def test_older_disc_enter_after_a_newer_disc_goes_on_with_it(

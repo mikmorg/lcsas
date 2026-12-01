@@ -90,7 +90,8 @@ def test_tiers_txt_documents_tolerant_tier3() -> None:
     )
     # The remedy note: old data discs ship the old script; re-run tier 3
     # from a newer meta disc against them.
-    assert "newer meta disc" in text or "newer meta-disc" in text, (
+    # (#1029 item 3: the page says "META disc".)
+    assert "newer meta disc" in text.lower() or "newer meta-disc" in text.lower(), (
         "TIERS.txt does not document the remedy for already-burned data "
         "discs (re-run tier 3 from a newer meta disc)."
     )

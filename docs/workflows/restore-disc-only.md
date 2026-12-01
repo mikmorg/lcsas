@@ -1,10 +1,10 @@
 # Disc-Only Restore with the Python Reader (Tier 3)
 
-> **Single source for the steps:** the heir's step-by-step procedure is `recovery/docs/RESTORE.txt` (Linux and macOS) and `recovery/docs/RESTORE_WINDOWS.txt` (Windows) on the meta disc. In the repository: [RESTORE.txt](../../recovery/docs/RESTORE.txt), [RESTORE_WINDOWS.txt](../../recovery/docs/RESTORE_WINDOWS.txt). This file covers the tier-3 Python reader in depth, with its variant axes, expected outcomes, and tests. The heir's short route to tier 3 is in RESTORE.txt.
+> **Single source for the steps:** the heir's step-by-step procedure is `recovery/docs/RESTORE.txt` (Linux and macOS) and `recovery/docs/RESTORE_WINDOWS.txt` (Windows) on the META disc. In the repository: [RESTORE.txt](../../recovery/docs/RESTORE.txt), [RESTORE_WINDOWS.txt](../../recovery/docs/RESTORE_WINDOWS.txt). This file covers the tier-3 Python reader in depth, with its variant axes, expected outcomes, and tests. The heir's short route to tier 3 is in RESTORE.txt.
 
 > Recovery tier 3 — the fallback of last resort. A single LCSAS data disc,
 > a Python 3.10+ interpreter, the password, and **nothing else**.
-> No meta disc. No network. No `rustic`/`restic` binary. No installed
+> No META disc. No network. No `rustic`/`restic` binary. No installed
 > `lcsas` package. No cross-disc reconstruction.
 
 This document is the doomsday playbook that proves the project's
@@ -21,7 +21,7 @@ Sibling restore routes (more capable, prefer them when available):
 - `docs/workflows/restore-live-usb.md` — no working computer: boot a
   live-Linux USB (no LCSAS disc is bootable)
 - `docs/workflows/restore-windows.md` — Windows host with rustic.exe
-- `docs/workflows/meta-disc.md` — how the meta disc is built
+- `docs/workflows/meta-disc.md` — how the META disc is built
 
 ---
 
@@ -57,7 +57,7 @@ Pick Tier 3 when, and only when:
 
 - No working `rustic` or `restic` binary is available for the host
   architecture.
-- The meta disc is lost, damaged, or its bundled binaries cannot
+- The META disc is lost, damaged, or its bundled binaries cannot
   execute (different CPU, glibc ABI break).
 - Internet access is unavailable, so a new binary cannot be downloaded.
 - You hold **at least one** data disc (and the password) whose
@@ -309,7 +309,7 @@ effort (`PurePythonRestorer._restore_tree()` / `_apply_metadata()`).
 
 ## Workflow C — `lcsas restore from-disc` (convenience wrapper)
 
-**Purpose:** When LCSAS *is* installed (e.g., from the meta disc's
+**Purpose:** When LCSAS *is* installed (e.g., from the META disc's
 source bundle) but there is no config file or mirror, the
 `lcsas restore from-disc` subcommand hands the restore to
 `PurePythonRestorer` (tier 3) and its own disc loop (#948).  No `rustic`
@@ -319,7 +319,7 @@ not yet read, so the packs cannot be planned before reading.
 **Prerequisites:**
 
 - LCSAS package importable on the host (`pip install -e .` from the
-  bundled `lcsas_src/` or the meta disc's tree).
+  bundled `lcsas_src/` or the META disc's tree).
 - The **newest** data disc you have, mounted or extracted (path
   `DISC`), containing `catalog.db` and `metadata/<repo_id>/`.  Its
   snapshot list decides what can be restored: an older disc does not

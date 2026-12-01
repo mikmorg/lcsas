@@ -558,11 +558,13 @@ When a set has been restored, the script asks:
 
      Restore another backup set from these discs? [y/N]:
 
-Type Y and press Enter to choose the next set from the same list.
+Type Y and press Enter to choose the next set from the same list,
+where a set restored already is marked "(already restored)".
 The copy on this computer is kept, and so are the copies of the
 discs read so far, so those discs are not asked for again.  The next
-set goes into a folder of its own by default
-(Documents\restored-<its name>).  N ends the run (Enter alone asks
+set goes into a folder of its own by default: the first set's
+folder, a dash and the set's name (Documents\restored-<its name>
+after Documents\restored).  N ends the run (Enter alone asks
 again; after three it ends too),
 and only then is the tools folder deleted.
 
@@ -855,8 +857,8 @@ TROUBLESHOOTING -- error messages
       of each letter and the keyboard layout.  A password with
       characters CMD may change (letters outside A-Z, quotes) is
       safer through the PowerShell lines in "THE PASSWORD" above.
-      Q stops the script (exit code 77) and prints "could not
-      decrypt the backup set with that password".  Nothing was
+      Q stops the script (exit code 77) and prints "Stopped before
+      the restore of ... began".  Nothing of that backup set was
       restored, and no other recovery tier was tried -- they all
       read the same keys, so they would fail the same way.
 

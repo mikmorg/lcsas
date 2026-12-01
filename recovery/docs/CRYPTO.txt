@@ -9,7 +9,7 @@ test vector.
 REFERENCES
 
   Every spec referenced below is also bundled in plain text under
-  recovery/specs/ on every meta disc.  See recovery/specs/README.txt
+  recovery/specs/ on every META disc.  See recovery/specs/README.txt
   for the full inventory and the mapping from spec -> implementation.
 
   FIPS 180-4   Secure Hash Standard (SHA-2 family)

@@ -201,7 +201,9 @@ def test_a_location_with_no_disc_of_the_set_names_the_others(
 ) -> None:
     """0001 (alpha and beta) at Home_Shelf and Offsite_A; 0002 (beta only,
     a stage after the retirement) at Offsite_B.  The one-disc sentence
-    names where the disc is; only the estate card says where it is not."""
+    names where the disc is; only the estate card says where it is not.
+    #1029 item 6: the disc text does not presume its reader holds that
+    disc (Offsite_B's own disc 0002 says it too): "get that disc"."""
     _volume(cat, L1, ["a1", "b1"], "Home_Shelf", "Offsite_A")
     _volume(cat, L2, ["b1"], "Offsite_B")
     rs = _retire(cat)
@@ -209,8 +211,8 @@ def test_a_location_with_no_disc_of_the_set_names_the_others(
     date = _date(cat, L1)
     assert rs.sentence() == (
         f"alpha: retired after {date}.  Its backups are on the discs up to "
-        f"{L1} at Home_Shelf and Offsite_A.  To restore it, use that disc as "
-        'the "newest data disc".')
+        f"{L1} at Home_Shelf and Offsite_A.  To restore it, get that disc and "
+        'use it as the "newest data disc".')
     assert rs.sentence(card=True) == (
         f"alpha: retired after {date}.  Its backups are on the discs up to "
         f"{L1} at Home_Shelf and Offsite_A.  To restore it, use that disc as "
@@ -224,11 +226,12 @@ def test_card_clause_in_the_several_discs_sentence(
     _volume(cat, L2, ["a1"], "Offsite_A")
     _volume(cat, L3, ["b1"], "Offsite_B")
     rs = _retire(cat)
+    # #1029 item 6: Offsite_B "has" none of those discs.
     assert rs.sentence() == (
         f"alpha: retired after {_date(cat, L2)}.  Its backups are on the "
         f"discs up to {L2} at Offsite_A, and up to {L1} at Home_Shelf.  To "
-        "restore it, use the highest-numbered of those discs that you have "
-        'as the "newest data disc".')
+        "restore it, get the highest-numbered of those discs that you can, "
+        'and use it as the "newest data disc".')
     # Last, so that "those discs" and "that disc" follow the discs meant.
     assert rs.sentence(card=True).endswith(
         'as the "newest data disc".  There is no disc of it at Offsite_B.')

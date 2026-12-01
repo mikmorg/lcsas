@@ -66,7 +66,7 @@ Tier 2 (rustic-static) skips itself entirely on multi-disc archives
 because rustic cannot drive the LCSAS disc-swap protocol -- it
 expects every pack to live under a single ``$REPO/data/`` tree.
 When restore.sh detects the multi-disc layout (the repository
-metadata on the meta disc has no ``data/`` subdir), it prints a
+metadata on the META disc has no ``data/`` subdir), it prints a
 one-line skip diagnostic and falls through directly to tier 3.
 
 On a multi-disc archive the effective cascade is therefore
@@ -145,7 +145,7 @@ guards applied before/within any tier:
     original bytes.  The parity is spent at restore time by the
     BUNDLED in-house repair tool ``lcsas-ecc`` -- a small C89 RS03
     decoder cross-built for all six approved targets and shipped on the
-    meta disc next to ``lcsas-restore`` -- so the repair half of this
+    META disc next to ``lcsas-restore`` -- so the repair half of this
     layer needs NOTHING installed (no dvdisaster, no ddrescue).  The
     heir-facing entry point is ``restore.sh --check-disc <image>``
     (``restore.bat --check-disc`` on Windows): it runs
@@ -153,7 +153,7 @@ guards applied before/within any tier:
     An image with no ECC data (``lcsas-ecc``'s exit 2) ends the check
     with the script's exit 5: 2 is the scripts' usage error (#887).
     The parity format is dvdisaster's RS03, unchanged, so the newest
-    meta disc's ``lcsas-ecc`` repairs every disc already burned.
+    META disc's ``lcsas-ecc`` repairs every disc already burned.
   * The tier-1 binary then authenticates every blob (Poly1305 MAC +
     SHA-256 content hash) and REFUSES corrupt data rather than
     propagating it -- so disc corruption is either repaired by ECC or
@@ -189,7 +189,7 @@ and every disc carries every repository's password-locked key files, so
 the password is the only thing protecting your data against unlimited
 offline guessing.  The stolen-disc threat model, the entropy guidance,
 and the no-rotation reality are documented in
-``docs/DISC_CONFIDENTIALITY.md`` (bundled on every meta disc).
+``docs/DISC_CONFIDENTIALITY.md`` (bundled on every META disc).
 
 TIER 3: WHICH PYTHON
 
@@ -325,7 +325,7 @@ either tier.
     asked for about once (rc10, #602; see ENV_VARS.txt).
   * Like tier 1, tier 3 finds a data disc mounted one folder below a
     mount folder (/media/<user>/<LABEL>, /run/media/<user>/<LABEL>,
-    /Volumes/<LABEL>), and while the meta disc is mounted it reads
+    /Volumes/<LABEL>), and while the META disc is mounted it reads
     nothing from it (rc10).
   * After traversal, ``RESTORE_FAILURES.txt`` is written under the
     target listing each item not restored (path, reason, blob id), and
@@ -338,13 +338,13 @@ either tier.
     message, never a raw Python traceback, for any outcome.
 
 NOTE for ALREADY-BURNED data discs: python_reader.py is
-generated from the LCSAS source, so newer meta discs carry this
+generated from the LCSAS source, so newer META discs carry this
 behaviour automatically, but data discs burned BEFORE this change ship
 the older abort-on-first-error script forever.  The remedy is to run
-tier 3 from the NEWEST meta disc against those old data discs -- the
-packs come from the data discs, the script comes from the meta disc.
-An heir always starts from the newest meta disc: every generation of
-meta disc reads every disc.
+tier 3 from the NEWEST META disc against those old data discs -- the
+packs come from the data discs, the script comes from the META disc.
+An heir always starts from the newest META disc: every generation of
+META disc reads every disc.
 
 LINKS, SPECIAL FILES AND ITEMS NOT RESTORED (TIERS 1 AND 3)
 
@@ -409,7 +409,7 @@ does.
 NOTE for ALREADY-BURNED data discs: the tier-3 script on a data disc
 is the one that disc was burned with; an older one skipped absolute
 links and links pointing out of the restore folder.  Restore from the
-newest meta disc to get these rules.
+newest META disc to get these rules.
 
 WHICH DISCS THE PROMPT NAMES (TIERS 1 AND 3)
 
@@ -458,7 +458,7 @@ since a destroyed volume never comes back.
 
 NOTE for ALREADY-BURNED discs: before rc11, tier 1 listed the discs
 oldest volume first; tier 3 also named DESTROYED volumes and listed the
-discs in label order.  Use the tools on the newest meta disc.
+discs in label order.  Use the tools on the newest META disc.
 
 TIER 3: ZSTD DECOMPRESSION (rustic v2 default)
 
@@ -470,20 +470,20 @@ be able to decompress zstd to be useful.  Two backends, fast-path first:
     BUILD HOST's copy (tools/lib/pythonX.Y/zstandard), so it helps only
     a restore host that matches that arch + CPython minor.
   * Pure-Python decoder (lcsas.restore._zstd_pure), the fallback.  It is
-    stdlib-only and ships in the LCSAS source on every meta disc AND
+    stdlib-only and ships in the LCSAS source on every META disc AND
     inlined into the per-disc python_reader.py, so it works under
     ANY of the bundled per-target CPython interpreters (all six approved
     targets) and on any future CPython -- slower, but always available.
     The reader prints one line when it uses the slow decoder.
 
-The build records native-zstd capability per meta disc in
+The build records native-zstd capability per META disc in
 volume_info.json ("zstd_support"); ``lcsas meta build`` fails loud if
 the build host has no native zstandard (pass --allow-no-zstd to accept
 the pure-Python-only fast-path gap).
 
-NOTE for ALREADY-BURNED meta discs: a meta disc burned before this
+NOTE for ALREADY-BURNED META discs: a META disc burned before this
 change carries native-zstd-only tier-3 (host-arch only).  The remedy is
-the same as above -- burn a NEW meta disc; its inlined pure-Python
+the same as above -- burn a NEW META disc; its inlined pure-Python
 decoder reads the same (already-burned) zstd-compressed data discs on
 any architecture.
 
@@ -625,7 +625,7 @@ Python is a healthy ecosystem today, but at a 50-year horizon:
     Python 3.10 (the generated script exits with a clear message on
     anything older).  That single ecosystem version pin is itself a
     risk.
-  * The interpreter binary on the meta disc depends on a C library
+  * The interpreter binary on the META disc depends on a C library
     and its loader (on Linux, musl's, shipped next to it) + dozens of
     optional shared libraries (ssl, expat, libffi, etc.).
     Static-link is possible but uncommon.
@@ -652,7 +652,7 @@ party":
   * VENDORED SOURCE -- we ship the C source for sqlite + zstd inside
     recovery/vendored/, compile it ourselves alongside our own code,
     and pin it by SHA-256 in VENDORED.sha256 (MANIFEST.sha256 on the
-    meta disc lists it too, with every other file there).  The build is reproducible from those sources.  An
+    META disc lists it too, with every other file there).  The build is reproducible from those sources.  An
     auditor can read every line that ends up in the lcsas-restore
     binary.  Vendored source is acceptable on the bare path.
 
@@ -664,7 +664,7 @@ party":
     (tiers 2 and 3); the bare path stays clean of them.
 
 The intent: an heir with nothing but a working CPU, a kernel,
-a libc, and the lcsas-restore binary off the meta disc should be
+a libc, and the lcsas-restore binary off the META disc should be
 able to restore.  No `pip install`, no package manager, no upstream
 release matrix that still needs to exist in 2076.  That's why
 tier 1 deserves the cross-compile work even though Phase 21 shipped

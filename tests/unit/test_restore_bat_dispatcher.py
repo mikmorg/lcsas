@@ -744,7 +744,8 @@ def test_restore_bat_menu_shows_name_cmd_and_never_reparses_it():
     content = RESTORE_BAT.read_text()
     code = _code(content)
     assert not [ln for ln in code if ln.startswith("call echo") or " call echo " in ln]
-    assert "echo    [%~1] !CAND_LABEL_%~1!" in code
+    # #1008: a set restored in this run is marked after its label.
+    assert "echo    [%~1] !CAND_LABEL_%~1!!ML_MARK!" in code
     assert ('if defined MK_K set "_LB=!_LB! (password split: any !MK_K! '
             'of !MK_N! share cards)"') in code
     marker = "\n".join(_label_body(content, ":read_marker"))

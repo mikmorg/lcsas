@@ -82,8 +82,9 @@ def test_restore_txt_lists_the_questions_in_the_scripts_order() -> None:
     assert "Restore to which folder? (ENTER: /home/alice/restored; Q then ENTER: stop):" in folder
     assert "ENTER takes ~/restored" in folder
     assert "--restore-folder" in folder
-    # The second set's default is a numbered folder beside the first.
-    assert "Folder to restore it into (ENTER: /home/alice/restored-2;" in folder
+    # The second set's default is a folder beside the first, named
+    # after the set (#1008).
+    assert "Folder to restore it into (ENTER: /home/alice/restored-photos;" in folder
     # The free-space question comes after the folder: it checks that
     # folder's disk.
     assert "Carry on anyway? [y/N]" in folder

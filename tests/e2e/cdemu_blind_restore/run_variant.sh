@@ -140,12 +140,72 @@ mkdir -p "$RUN_DIR"
 echo "RUN_DIR: $RUN_DIR"
 
 # 45-minute wall-clock cap, matching make blind-restore.
-timeout --foreground 2700 \
+RUN_CAP=2700
+
+# stop_agent: end every process of the agent user.  run.sh does the same
+# when it is stopped; this also covers a run.sh that is already gone.
+stop_agent() {
+    if id lcsas-blind >/dev/null 2>&1; then
+        pkill -u lcsas-blind 2>/dev/null || true
+        sleep 1
+        pkill -9 -u lcsas-blind 2>/dev/null || true
+    fi
+}
+
+# A run cut short must not keep the run lock (#1030).  run.sh holds the
+# lock, and a signal for this script reaches only this script: a sweep's
+# outer `timeout` runs as the invoking user, so it cannot signal the
+# root-owned run.sh, and sudo passes the TERM on to this script alone.
+# Left alone, run.sh lived on with the lock until the agent ended, and the
+# next variant failed "another blind-restore run is already in progress".
+# So the run goes in the background (bash runs a trap only after its
+# foreground command ends) and a TERM, INT or HUP here stops it: timeout
+# passes the TERM on to run.sh, which ends the agent and exits, freeing
+# the lock; anything still there after 30 s is killed.  `<&0` keeps this
+# script's stdin for the run (a background job would get /dev/null).
+RUN_PID=""
+stop_run() {
+    trap - TERM INT HUP
+    if [ -n "$RUN_PID" ]; then
+        kill -TERM "$RUN_PID" 2>/dev/null || true
+    fi
+    stop_agent
+    if [ -n "$RUN_PID" ]; then
+        for _ in $(seq 30); do
+            kill -0 "$RUN_PID" 2>/dev/null || break
+            sleep 1
+        done
+        pkill -KILL -P "$RUN_PID" 2>/dev/null || true
+        kill -KILL "$RUN_PID" 2>/dev/null || true
+    fi
+}
+on_stop_signal() {
+    echo "run_variant.sh: stopped by SIG$1; ending the run (variant=$VARIANT)" >&2
+    stop_run
+    exit "$2"
+}
+trap 'on_stop_signal TERM 143' TERM
+trap 'on_stop_signal INT 130' INT
+trap 'on_stop_signal HUP 129' HUP
+
+timeout --foreground "$RUN_CAP" \
     env RUN_DIR="$RUN_DIR" \
         LCSAS_VARIANT="$VARIANT" \
         ${LCSAS_TENANT_COUNT:+LCSAS_TENANT_COUNT=$LCSAS_TENANT_COUNT} \
         ${LCSAS_TIER_FALLBACK:+LCSAS_TIER_FALLBACK=$LCSAS_TIER_FALLBACK} \
-    "$HERE/run.sh"
+    "$HERE/run.sh" <&0 &
+RUN_PID=$!
+run_rc=0
+wait "$RUN_PID" || run_rc=$?
+RUN_PID=""
+trap - TERM INT HUP
+if [ "$run_rc" -ne 0 ]; then
+    # The cap (124) or a failed run.sh: nothing to score.  The agent may
+    # outlive run.sh (timeout --foreground signals run.sh alone).
+    echo "run_variant.sh: the run ended with exit $run_rc (variant=$VARIANT); ending the agent" >&2
+    stop_agent
+    exit "$run_rc"
+fi
 
 # Score THIS run's folder.  blind_runs.py prints verify.sh's output, the
 # SCORE line and the RESULT line; exit 0 = 16/16, 1 = scored and failed,

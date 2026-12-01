@@ -1,6 +1,6 @@
 # Windows Restore Workflows
 
-> **Single source for the steps:** the heir's step-by-step procedure is `recovery/docs/RESTORE.txt` (Linux and macOS) and `recovery/docs/RESTORE_WINDOWS.txt` (Windows) on the meta disc. In the repository: [RESTORE.txt](../../recovery/docs/RESTORE.txt), [RESTORE_WINDOWS.txt](../../recovery/docs/RESTORE_WINDOWS.txt). This file is the maintainer companion: variant axes, expected outcomes, and the tests that validate the Windows path. If it differs from RESTORE_WINDOWS.txt, RESTORE_WINDOWS.txt wins.
+> **Single source for the steps:** the heir's step-by-step procedure is `recovery/docs/RESTORE.txt` (Linux and macOS) and `recovery/docs/RESTORE_WINDOWS.txt` (Windows) on the META disc. In the repository: [RESTORE.txt](../../recovery/docs/RESTORE.txt), [RESTORE_WINDOWS.txt](../../recovery/docs/RESTORE_WINDOWS.txt). This file is the maintainer companion: variant axes, expected outcomes, and the tests that validate the Windows path. If it differs from RESTORE_WINDOWS.txt, RESTORE_WINDOWS.txt wins.
 
 This document covers restoring LCSAS-backed data on a Windows host. The
 intended audience is the **non-technical heir** scenario: an heir
@@ -8,12 +8,12 @@ intended audience is the **non-technical heir** scenario: an heir
 laptop, has the password, but does not have Linux, WSL, admin
 rights, developer tools, or any pre-existing LCSAS installation. The
 recovery toolchain ships a prebuilt `lcsas-restore.exe` and a
-`restore.bat` orchestrator on the meta disc; the entire restore path
-is "insert the meta disc, double-click `restore.bat`, answer its
+`restore.bat` orchestrator on the META disc; the entire restore path
+is "insert the META disc, double-click `restore.bat`, answer its
 questions, swap discs when asked."
 
 The heir-facing walkthrough is `recovery/docs/RESTORE_WINDOWS.txt` on
-the meta disc. This document is its companion for people who maintain
+the META disc. This document is its companion for people who maintain
 or check the Windows path: what `restore.bat` does, in order, and what
 tests cover it.
 
@@ -48,12 +48,12 @@ recovery/scripts/restore.bat` finds one.
 ## Common context
 
 The Windows recovery stack is the file `recovery/scripts/restore.bat`
-(also at the meta disc's root) plus three prebuilt programs:
+(also at the META disc's root) plus three prebuilt programs:
 `lcsas-restore.exe` (tier 1), `lcsas-shares.exe` (the share card
 combiner) and `lcsas-ecc.exe` (the disc repair tool for
 `restore.bat --check-disc`). They live at
 `recovery/bin/x86_64-windows/` in the **source tree** (build-host output
-dir); the meta disc builder bundles them onto the disc under the rust
+dir); the META disc builder bundles them onto the disc under the rust
 target triple `recovery\bin\x86_64-pc-windows-gnu\`, next to the
 upstream `rustic-static.exe` (tier 2). On-disc paths always use the
 triple (see `docs/development/recovery/WINDOWS_RECOVERY_PLAN.txt` in the source repository for the design
@@ -115,7 +115,7 @@ Windows version floor is **Windows 10 1709 / October 2017** (or Windows
 
 ## The restore, step by step
 
-**Purpose:** Restore files on a Windows 10/11 machine from the meta disc
+**Purpose:** Restore files on a Windows 10/11 machine from the META disc
 and the data discs, with **one** optical drive (the usual cheap-laptop
 layout) or several.
 
@@ -125,7 +125,7 @@ layout) or several.
   Windows is rejected (no aarch64 Windows binary ships).
 - A USB optical drive (or built-in) that reads the disc format the
   archive was burned to.
-- The meta disc plus the data discs.
+- The META disc plus the data discs.
 - The password, or enough of the set's share cards.
 - No admin rights, no installer, no toolchain.
 - Free space on the drive that holds `%LOCALAPPDATA%` (usually C:) for
@@ -144,8 +144,8 @@ layout) or several.
 
 **Steps:**
 
-1. Insert the newest meta disc (labelled `LCSAS_META`; if it fails, use
-   the meta disc burned closest in date to the data discs). Put it in the
+1. Insert the newest META disc (labelled `LCSAS_META`; if it fails, use
+   the META disc burned closest in date to the data discs). Put it in the
    drive you will use for the data discs. `restore.bat` passes tier 1
    only the drives that hold a disc when it starts (`if exist X:\` is
    false for an empty drive); tier 1 itself also looks at the root of
@@ -209,7 +209,7 @@ layout) or several.
      staying on disc.` The restore still works, but the disc cannot
      come out until it has finished.
    - It prints `copied recovery files to <TOOLS>` and `you may eject
-     the meta disc when the binary prompts for a data disc.` The
+     the META disc when the binary prompts for a data disc.` The
      newest-disc step (step 6) asks for it sooner: the copy is done, so
      the META disc can come out as soon as that step asks. The line
      predates the step; its wording is restore.bat's (and restore.sh's)
@@ -414,8 +414,9 @@ layout) or several.
     more than one set asks `Restore another backup set from these
     discs? [y/N]:` (unless `LCSAS_ANOTHER_SET=0`). `y` goes back to the
     menu (step 7) with the tools folder, the pack cache and the catalog
-    copy as they are; the next folder defaults to
-    `Documents\restored-<name>`. `Q` at the menu or the folder question
+    copy as they are; the next folder defaults to the first set's
+    folder with `-<name>` (`Documents\restored-<name>` after the default,
+    #1008). `Q` at the menu or the folder question
     in that pass ends the run with 0.
 16. **The end** (`:all_done`). The pack cache goes if this run chose
     it, and the Desktop launcher goes. Relocated, the copy writes `.done`
@@ -431,9 +432,9 @@ any other exit.
 ## Carrying on a restore that stopped
 
 **Purpose:** Finish a restore that stopped (`q` at a disc box, a window
-closed, the computer restarted) without the meta disc and without
+closed, the computer restarted) without the META disc and without
 copying anything again (#609). Up to rc5 the copy went into a random
-`%TEMP%` folder that every run deleted, so carrying on meant the meta
+`%TEMP%` folder that every run deleted, so carrying on meant the META
 disc and the whole copy again.
 
 **Steps:**
@@ -455,7 +456,7 @@ disc and the whole copy again.
 5. After exit 0 the launcher deletes itself and `TOOLS` (when `.done`
    and `.lcsas-tools` are there).
 
-Running `restore.bat` from the meta disc again works too: it asks the
+Running `restore.bat` from the META disc again works too: it asks the
 questions again and reuses the tools folder (step 5).
 
 ## A run that does not relocate (`in-place\`)
@@ -507,7 +508,7 @@ vendored `rustic-static.exe` (Tier 2) are unavailable on the host —
 e.g. older Windows missing UCRT, antivirus quarantine, or broken
 .exe bits — and the heir is willing to install Python 3 themselves.
 
-The Python reader (`python_reader.py`) still ships on every meta
+The Python reader (`python_reader.py`) still ships on every META
 disc, but `restore.bat` no longer launches it. The previous inner
 cascade depended on the `py` launcher being installed on the target
 Windows host, which is not a safe assumption for the
@@ -522,14 +523,14 @@ need it.
   Windows 7 and older (`recovery/docs/RESTORE_WINDOWS.txt`).
 - Python 3 installed from python.org (which adds `python` and `py`
   to `PATH` by default).
-- `python_reader.py` on the meta disc (it is bundled by the
-  meta disc builder; see `meta/`).
+- `python_reader.py` on the META disc (it is bundled by the
+  META disc builder; see `meta/`).
 
 **Steps:**
 
 1. Install Python 3 from python.org. The standard installer adds
    `python` to `PATH`.
-2. Open a Command Prompt at the meta disc root, e.g.:
+2. Open a Command Prompt at the META disc root, e.g.:
 
    ```
    D:
@@ -599,7 +600,7 @@ replace it, because Python 3.10 does not install on Windows 7 or older.
 Heirs on those systems move the discs to a newer machine, or on
 Windows 7 install KB2999226.
 
-**Source refs:** `python_reader.py` (root of the meta disc),
+**Source refs:** `python_reader.py` (root of the META disc),
 `recovery/docs/RESTORE_WINDOWS.txt` ("MANUAL PYTHON RESTORE"),
 `src/lcsas/restore/restic_fallback.py` (the underlying pure-Python
 AES/zstd code).
@@ -689,7 +690,7 @@ owner's #627 decisions):
 | `LCSAS_PASSWORD` / `LCSAS_PASSWORD_FILE` / `LCSAS_SHARES_DIR` for the next set | reused (each is checked first) | dropped: the next set's password is asked |
 | `LCSAS_INTERACTIVE` | passed to tier 1 only; the script's own questions are always asked (cmd cannot test for a console) | also decides whether the script's own questions are asked |
 | Newest-disc step, end of input | five ENTERs go on with the META copies | quits 65 |
-| Another set: the folder's default | `restored-<name>` (both ask the set, then the folder, #984) | `<target>-2` |
+| Another set: the folder's default | `<first folder>-<name>` (both ask the set, then the folder, #984; the same since #1008) | `<first folder>-<name>` |
 | `LCSAS_BACKUP_SET` match | case-blind | exact |
 | Catalog copy with no labelled data disc | the last `catalog.db` by drive letter | the freshest file by mtime (tier 1 takes a newer one either way) |
 | Tools folder reuse | the same `restore.bat` from the same META disc (`created_at`) | the same build from any META disc of the archive (a set id in common) |
@@ -725,14 +726,14 @@ owner's #627 decisions):
     folder left, and no "Access is denied." (#611).
   - *Negative case — wrong password fails cleanly* and *Relocated wrong
     password — exit 77 survives the cleanup*: exit 77, no tier-2
-    fall-through, the "could not decrypt the backup set" banner, no
-    partial tree.
+    fall-through, the "That password is wrong" line and the stop's
+    "none of its files were restored this time" (#1029), no partial tree.
   - *Eject leg — relocated restore survives a meta-disc eject*: the
     meta ISO is dismounted once the relocated copy is up; exit 0, no
     "The system cannot find the path specified." (#532).
   - *Single-drive leg — every data disc swapped into one drive letter*
     (#604, #617): only the meta ISO is mounted; the newest-disc step is
-    answered by putting the newest data ISO into the meta disc's letter,
+    answered by putting the newest data ISO into the META disc's letter,
     and at each disc box the named data ISO is moved into that SAME
     letter (`Dismount-DiskImage`, `Mount-DiskImage -NoDriveLetter`,
     `mountvol`) with `LCSAS_INTERACTIVE=on`. It asserts exit 0, a
@@ -741,7 +742,7 @@ owner's #627 decisions):
   - *Stop-and-resume leg — q at a disc box, then the Desktop launcher*
     (#609, #615): `q` at the second box exits 75 and keeps the tools
     folder, `resume.cfg` (no password) and the Desktop launcher; the
-    launcher then finishes the restore with no meta disc, exit 0, and
+    launcher then finishes the restore with no META disc, exit 0, and
     the tools folder and launcher are gone.
 - The wine suites run the real `restore.bat` through wine's `cmd`. They
   are local pre-filters, not gates: wine's `cmd` is an approximation of
@@ -781,7 +782,7 @@ owner's #627 decisions):
 - **A real optical drive.** Every Windows leg mounts ISO images.
   `Dismount-DiskImage` detaches an image without asking whether anything
   holds a handle on it, so the legs show the restore survives the loss
-  of the meta disc, not that Explorer's own Eject would be allowed. The
+  of the META disc, not that Explorer's own Eject would be allowed. The
   manual drill (#476, a Windows 10 VM on the lab host with one optical
   drive) covers that.
 - **`%TEMP%` / `%LOCALAPPDATA%` exhaustion** has no test.
