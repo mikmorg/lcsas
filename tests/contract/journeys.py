@@ -1571,9 +1571,9 @@ JOURNEYS: tuple[Journey, ...] = (
         expect=Expect(exit=ScriptExit.FAILED, asked=("newest data disc", "folder", "space"),
                       # #1029 item 1: nothing of THIS set (a set before it
                       # may have been restored).
-                      says=(r"nothing of this backup set\s+was restored",)),
+                      says=(r"nothing of this backup set\s+was\s+restored",)),
         differs={"bat": Differs(because=("too big to count",),
-                                says=(r"nothing of this backup set\s+was restored",
+                                says=(r"nothing of this backup set\s+was\s+restored",
                                       r"cannot check the free space"))},
     ),
     Journey(
