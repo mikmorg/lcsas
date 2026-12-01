@@ -213,6 +213,44 @@ class WaitingSessionGapError(StagingError):
     """
 
 
+class UncheckedSnapshotsError(StagingError):
+    """A repository's snapshots cannot be checked against the discs (#994).
+
+    Without its password file, stage cannot read which packs each
+    snapshot needs, so it cannot leave off the snapshots whose packs are
+    on no disc (#657) or refuse a waiting session's gap (#946).  Every
+    disc carries every repository's snapshot files, so this holds for a
+    repository with nothing new to stage as well.
+    """
+
+
+def _unchecked_message(
+    repo_name: str, repo_cfg: RepositoryConfig | None,
+    password_file: Path | None,
+) -> str:
+    """#994: the refusal for a repository stage cannot read."""
+    if repo_cfg is None:
+        why = "has no [repos.<name>] table in the config"
+        fix = (f"Add a [repos.<name>] table for '{repo_name}' with its "
+               f"password_file (or, if its mirror is gone for good, 'lcsas "
+               f"repo retire {repo_name}')")
+    elif password_file is None:
+        why = f"has no password_file in [repos.{repo_cfg.name}]"
+        fix = f"Set password_file in [repos.{repo_cfg.name}]"
+    else:
+        why = f"password_file {password_file} is not a file"
+        fix = f"Fix password_file in [repos.{repo_cfg.name}]"
+    return (
+        f"Repository '{repo_name}' {why}, so stage cannot check which of "
+        f"its snapshots have all their packs on discs. Every snapshot "
+        f"file would go on these discs, including any whose packs are on "
+        f"no disc, and a staged session waiting to be burned could leave "
+        f"its newest snapshots off the new discs unnoticed. {fix}, or set "
+        f"allow_unverified_repo_format = true in [defaults] of lcsas.toml "
+        f"to stage anyway (NOT recommended)."
+    )
+
+
 def _device_of(path: Path) -> int:
     """The file system *path* is on (``st_dev``); raises OSError (#965)."""
     return os.stat(path).st_dev
@@ -1882,10 +1920,13 @@ class BurnOrchestrator:
         do not hold all its needed packs; :meth:`_stage_volumes` decides
         per volume (#813).  A repository that cannot be checked (no
         password_file, or the walk fails) is not filtered — every
-        snapshot is copied, as before — and is reported as unchecked.
+        snapshot is copied — and is reported as unchecked; with no
+        password_file that is refused (#994, :class:`UncheckedSnapshotsError`)
+        unless ``allow_unverified_repo_format`` is set or the repository
+        is retired.
         """
         from lcsas.db.queries import get_archived_pack_ids
-        from lcsas.db.repos import get_repo
+        from lcsas.db.repos import REPO_STATUS_RETIRED, get_repo
         from lcsas.restore.restic_fallback import IntegrityError
 
         needs: dict[str, dict[str, frozenset[str]]] = {}
@@ -1898,6 +1939,17 @@ class BurnOrchestrator:
             repo_cfg = self._match_repo_config(repo.name, repo.mirror_path)
             password_file = repo_cfg.password_file if repo_cfg else None
             if password_file is None or not password_file.is_file():
+                # #994: unreadable, so unfiltered: every snapshot file
+                # would go on these discs, some perhaps with packs on no
+                # disc (#657), and the #946 gap check could not run.
+                # Refused like an unproven format (FMT-03), unless the
+                # owner chose allow_unverified_repo_format.  A retired
+                # repository is never staged again (#1020) and may have
+                # lost its table: its snapshot files are copied as before.
+                if (not self._config.allow_unverified_repo_format
+                        and repo.status != REPO_STATUS_RETIRED):
+                    raise UncheckedSnapshotsError(_unchecked_message(
+                        repo.name, repo_cfg, password_file))
                 unchecked[repo.name] = "no password_file configured"
                 continue
             held = get_archived_pack_ids(self._conn, repo_id)
