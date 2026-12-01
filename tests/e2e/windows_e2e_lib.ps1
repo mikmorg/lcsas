@@ -940,8 +940,10 @@ function Invoke-SetMenu {
 # pack since #1008: the first disc of its "It is on any disc labelled:"
 # list that is not in the drive is the data ISO of that name (the
 # catalog comes from the newest data disc, so the boxes name the disc
-# they need); it goes into $Letter and ENTER is pressed.  At box
-# $QuitAt, q instead.  ($PackMap is no longer read.)
+# they need).  A box that names none ("insert your newest data disc")
+# gets the newest data ISO not put in yet, as it says.  That ISO goes
+# into $Letter and ENTER is pressed.  At box $QuitAt, q instead.
+# ($PackMap is no longer read.)
 # Returns @{ Boxes; Swaps; Current; Inserted }: Inserted lists the data
 # ISOs put into the drive at the boxes, in order (one per swap).
 function Invoke-DiscBoxes {
@@ -998,6 +1000,13 @@ function Invoke-DiscBoxes {
                 }
             }
             if ($next) { break }
+        }
+        if (-not $next -and $named.Count -eq 0) {
+            # No disc named: the newest data disc not put in yet.
+            $next = @($DataIsos | Where-Object { $_ -ne $Current -and -not $inserted.Contains($_) } |
+                      Sort-Object { [IO.Path]::GetFileNameWithoutExtension($_) } -Descending |
+                      Select-Object -First 1)[0]
+            $named = @("no disc; the newest one not put in yet")
         }
         if (-not $next) {
             $Problems.Add("box ${boxes} names no data ISO that is not in the drive ($($named -join ', ')); typed q")
