@@ -178,7 +178,9 @@ def test_a_meta_disc_passed_as_a_root_is_skipped_while_mounted(
 ) -> None:
     mounts = tmp_path / "media" / "user"
     meta = _meta(mounts)
-    assert _searched(build_repo(tmp_path, _TREE), [meta], meta_disc=meta) == []
+    # #1008: with nothing else to list, the box says so.
+    assert _searched(build_repo(tmp_path, _TREE), [meta], meta_disc=meta) == [
+        "(no disc found)"]
 
 
 def test_disc_roots_and_pack_folders_are_not_listed(tmp_path: Path) -> None:

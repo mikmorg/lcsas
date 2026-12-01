@@ -534,9 +534,10 @@ class TestDiscsInTheBox1008:
         err = self._wrong_disc(tmp_path, [a, gone, plain, b])
         assert ("(still not found -- the discs in the drives are DISC_A_0001, "
                 "DISC_B_0002; check the disc labels and try again)") in err
-        # A disc taken out is not listed; a plain folder still is.
-        assert str(gone) not in err
-        assert err.count(str(plain)) == 2
+        # A disc taken out is not listed; a plain folder still is (a
+        # long path is cut from the left in the box).
+        assert "/gone " not in err
+        assert err.count("/plain ") == 2
 
     def test_wrong_disc_names_the_one_disc(self, tmp_path: Path) -> None:
         a = _labelled(tmp_path / "A", "DISC_A_0001")

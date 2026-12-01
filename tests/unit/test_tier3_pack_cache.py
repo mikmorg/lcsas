@@ -17,7 +17,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -100,10 +99,17 @@ def _restore(
     prompts: list[str] = []
 
     def prompt_out(text: str) -> None:
-        """The prompt names the first 16 hex digits of the pack."""
-        for m in re.finditer(r"\| Pack ([0-9a-f]{16})\.\.\. is required", text):
-            (pack_id,) = (p for p in arc.disc_of if p.startswith(m[1]))
-            prompts.append(pack_id)
+        """The prompt's text is not needed here."""
+
+    # #1008: the prompt names no pack on the screen; the pack it asks
+    # for is taken where the prompt is drawn.
+    real_prompt = fb.DiscSearch._print_swap_prompt
+
+    def spy(self: fb.DiscSearch, pack_id: str, *args: object) -> None:
+        prompts.append(pack_id)
+        real_prompt(self, pack_id, *args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(fb.DiscSearch, "_print_swap_prompt", spy)
 
     def prompt_in() -> str:
         """ENTER after putting in the disc the prompt asked for."""
