@@ -184,7 +184,7 @@ official test vectors (`vectors.json`); the LCSAS source repository keeps a copy
   "ROTATION". Cards from before this stamping (no `Split on`/`Split ID` lines)
   remain valid combiner input — the extractor ignores non-wordlist lines.
 - **Where shares live.** Off-disc, by design — printed share cards in separate
-  places / with separate share holders, per `docs/ESTATE_PLANNING.md`. Shares
+  places / with separate share holders, per `source/docs/ESTATE_PLANNING.md`. Shares
   are **never** written to any LCSAS disc (that would defeat the split).
 - **Wordlist provenance.** The bundled `wordlist.txt` is the official 1024-word
   SLIP-0039 list (unique 4-letter prefixes). It is git-pinned in the LCSAS
