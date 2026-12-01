@@ -85,11 +85,11 @@ Dated records, kept as written. They are not current descriptions. See
 - [history/READINESS_ASSESSMENT_2026-06.md](history/READINESS_ASSESSMENT_2026-06.md) —
   "is it ready?" assessment against the decades-long survivability bar.
 - [history/CROSS_PLATFORM_META_RFC.md](history/CROSS_PLATFORM_META_RFC.md) — the
-  design RFC for the cross-platform meta disc (implemented 2026-05).
+  design RFC for the cross-platform META disc (implemented 2026-05).
 
 ## On-disc recovery manuals
 
-Plain-text manuals burned onto every meta disc and followed literally by an
+Plain-text manuals burned onto every META disc and followed literally by an
 heir on a machine with nothing else installed:
 
 - [../recovery/docs/](../recovery/docs/) — `RESTORE.txt`, `TIERS.txt`,

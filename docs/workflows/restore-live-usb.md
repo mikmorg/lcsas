@@ -1,6 +1,6 @@
 # Live-USB Restore (No Working Operating System)
 
-> **Single source for the steps:** the heir's step-by-step procedure is `recovery/docs/RESTORE.txt` (Linux and macOS) and `recovery/docs/RESTORE_WINDOWS.txt` (Windows) on the meta disc. In the repository: [RESTORE.txt](../../recovery/docs/RESTORE.txt), [RESTORE_WINDOWS.txt](../../recovery/docs/RESTORE_WINDOWS.txt). This file covers the no-OS journey and the tests that validate it. The steps themselves are in BOOT.txt and RESTORE.txt.
+> **Single source for the steps:** the heir's step-by-step procedure is `recovery/docs/RESTORE.txt` (Linux and macOS) and `recovery/docs/RESTORE_WINDOWS.txt` (Windows) on the META disc. In the repository: [RESTORE.txt](../../recovery/docs/RESTORE.txt), [RESTORE_WINDOWS.txt](../../recovery/docs/RESTORE_WINDOWS.txt). This file covers the no-OS journey and the tests that validate it. The steps themselves are in BOOT.txt and RESTORE.txt.
 
 > The *no-OS* restore journey: the heir (or the owner) has the LCSAS
 > discs but no computer with a working operating system. **LCSAS discs
@@ -9,7 +9,7 @@
 > on-disc `recovery/docs/BOOT.txt` procedure in repo-docs form (owned by
 > plan BOOT-01; the live-USB path itself is validated under BOOT-04).
 
-Historical note: earlier docs routed this scenario to "boot the meta
+Historical note: earlier docs routed this scenario to "boot the META
 disc directly". No disc any build ever produced was bootable — the boot
 scaffolding was never built. It was dropped in 2026-06 and deleted in
 2026-11 (#688). The repository tag `archive/pre-1.0-history` still holds it;
