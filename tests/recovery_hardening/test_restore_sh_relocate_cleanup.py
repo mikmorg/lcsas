@@ -112,7 +112,7 @@ def test_only_the_host_target_is_copied(tmp_path: Path, shm_dir: Path) -> None:
 def test_relocated_copy_is_removed_on_exit(tmp_path: Path, shm_dir: Path) -> None:
     res = _run(_stick(tmp_path), tmp_path, shm_dir)
     assert res.returncode == 0, res.stderr
-    assert "[tier 1] using prebuilt lcsas-restore" in res.stderr, res.stderr
+    assert "[tier 1] starting the restore program (lcsas-restore)" in res.stderr, res.stderr
     left = sorted(p.name for p in shm_dir.iterdir())
     assert left == [], f"relocated copy left behind: {left}"
 
@@ -256,7 +256,7 @@ def test_temporary_tools_folder_can_be_carried_on(
         env=env, timeout=60,
     )
     assert again.returncode == 0, again.stderr
-    assert "[tier 1] using prebuilt lcsas-restore" in again.stderr, again.stderr
+    assert "[tier 1] starting the restore program (lcsas-restore)" in again.stderr, again.stderr
     assert "copying the recovery tools" not in again.stderr, again.stderr
     assert not temps[0].exists(), "the tools folder must go after a success"
     assert blocker.is_file()

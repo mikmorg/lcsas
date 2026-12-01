@@ -4343,6 +4343,8 @@ esac
 # returning heir can see what worked last time.  The line is written
 # when a tier has run, with its outcome (result=, #805): ok, not-all-
 # restored, wrong-password, stopped, disk-full or failed-<exit code>.
+# platform= is the rust-triple of the programs that ran (#1008: it is
+# not on the screen any more).
 # Silently skipped
 # when $HOME is unset/empty or not writable -- the log is a
 # convenience, never a precondition for restore success.
@@ -4373,7 +4375,7 @@ write_session_log() {
     _tenant="$(basename "$REPO" 2>/dev/null || printf 'unknown')"
     _discs="$(session_disc_count)"
     _line="$_ts  backup_set=$_tenant  restore_folder=$RESTORE_FOLDER  snapshot=$SNAP"
-    _line="$_line  tier=$_tier  discs=$_discs  result=$2"
+    _line="$_line  tier=$_tier  platform=$TARGET  discs=$_discs  result=$2"
     printf '%s\n' "$_line" >> "$_logfile" 2>/dev/null || true
 }
 
@@ -4855,7 +4857,8 @@ elif [ -s "$RESTORE_BIN" ] && [ ! -x "$RESTORE_BIN" ]; then
     printf '(no executable permission, or a noexec mount); skipping.  See ' >&2
     printf 'START_HERE.txt "IF THE COMPUTER REFUSES TO RUN IT".\n' >&2
 elif [ -x "$RESTORE_BIN" ]; then
-    printf '[tier 1] using prebuilt lcsas-restore (%s)\n' "$TARGET" >&2
+    # #1008: the heir's words; the rust-triple goes to the session log.
+    printf '[tier 1] starting the restore program (lcsas-restore)\n' >&2
     # Leave the meta disc, so this shell does not keep it busy.
     if [ -n "${META_DISC:-}" ]; then cd / 2>/dev/null || true; fi
     # The pack-search / catalog / meta-disc flags as positional params.

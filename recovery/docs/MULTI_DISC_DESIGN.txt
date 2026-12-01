@@ -468,7 +468,7 @@ WORKFLOW EXAMPLE (after this lands)
 ────────────────────────────────────────────────────────────────────
 
   $ sh /Volumes/LCSAS_META/restore.sh --restore-folder ~/restored
-  [tier 1] using prebuilt lcsas-restore (x86_64)
+  [tier 1] starting the restore program (lcsas-restore)
   [lcsas-restore] master key loaded
   [lcsas-restore] indexed 12,847 blobs
   [lcsas-restore] loaded 4 snapshot(s)
@@ -618,7 +618,7 @@ WORKFLOW EXAMPLE (one-drive case)
   (the newest-data-disc step, the set menu and the password; see
    THE NEWEST DATA DISC FIRST below.  With S at the first, no data
    disc and no catalog is in yet when tier 1 starts)
-  [tier 1] using prebuilt lcsas-restore (x86_64-unknown-linux-musl)
+  [tier 1] starting the restore program (lcsas-restore)
   [lcsas-restore] master key loaded
   [lcsas-restore] indexed 12,847 blobs
   [lcsas-restore] loaded 4 snapshot(s)
