@@ -6,7 +6,12 @@ import argparse
 import sqlite3
 from typing import TYPE_CHECKING
 
-from lcsas.cli.common import _load_config_opt, _open_catalog, _resolve_db_path
+from lcsas.cli.common import (
+    _confirm,
+    _load_config_opt,
+    _open_catalog,
+    _resolve_db_path,
+)
 from lcsas.log import get_logger
 
 if TYPE_CHECKING:
@@ -131,6 +136,11 @@ def cmd_copy(args: argparse.Namespace) -> int:
         # once more.  Since #726 a regained disc puts the volume back in
         # service, and losing it again demotes it.
         was_lost = vol.volume_id in get_lost_volume_ids(conn)
+        if lost and not getattr(args, "yes", False):
+            answer = _confirm_lost(conn, vol.volume_id, args.volume_label,
+                                   args.location)
+            if answer is not None:
+                return answer
         try:
             if args.copy_command == "deprecate":
                 demoted = deprecate_copy(conn, vol.volume_id, args.location)
@@ -187,6 +197,52 @@ def cmd_copy(args: argparse.Namespace) -> int:
                 )
                 _say_retired_not_burned(conn, behind)
     return 0
+
+
+def _confirm_lost(
+    conn: sqlite3.Connection, volume_id: int, label: str, location: str,
+) -> int | None:
+    """Ask before recording a disc as lost (owner 2026-12-01, #1032).
+
+    Returns None to go on, or the exit code: 0 when the owner cancels,
+    1 when there is no terminal to ask on (``--yes`` confirms without
+    one).  A location with no disc of the volume is left to
+    ``destroy_copy``, which says so, before anything is asked.
+    """
+    row = conn.execute(
+        "SELECT 1 FROM volume_copies WHERE volume_id = ? AND location = ?",
+        (volume_id, location),
+    ).fetchone()
+    if row is None:
+        return None
+    others = int(conn.execute(
+        "SELECT COUNT(*) FROM volume_copies WHERE volume_id = ? "
+        "AND location != ? AND status = 'ACTIVE'",
+        (volume_id, location),
+    ).fetchone()[0])
+    last = ("" if others else
+            f" It is the last disc of {label} in service, so {label} becomes "
+            f"a lost volume and the next 'lcsas stage' puts its packs on a "
+            f"new volume.")
+    logger.warning(
+        "This records the disc of %s at %s as lost (disc status "
+        "DESTROYED).%s There is no way back: a disc recorded as lost cannot "
+        "be recorded as found later, even if it turns up.",
+        label, location, last,
+    )
+    try:
+        if not _confirm("Type 'yes' to record it as lost, or anything else "
+                        "to cancel: "):
+            logger.info("Canceled: nothing was recorded.")
+            return 0
+    except (EOFError, OSError):
+        logger.error(
+            "No terminal available for confirmation (redirected input). "
+            "Nothing was recorded. Run it from a terminal, or add --yes to "
+            "record it without asking."
+        )
+        return 1
+    return None
 
 
 def _say_retired_not_burned(conn: sqlite3.Connection, behind: list[Pack]) -> None:
