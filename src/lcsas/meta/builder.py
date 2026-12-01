@@ -2021,4 +2021,6 @@ NEED HELP?
   motivated future implementer can rebuild the tooling from
   scratch even if every prebuilt binary on the disc has gone
   unusable.
+
+  source/ (project files and documentation) is not needed for a restore.
 """
