@@ -136,7 +136,7 @@ def _box(*labels: str, auto: bool = True, no_record: bool = False) -> bytes:
     """A tier 1 disc question as print_prompt writes it, through a pty
     (\\r\\n line ends)."""
     rows = ["", "+" + "-" * 58 + "+",
-            "| Pack 0123456789abcdef... is required for the next file.  |"]
+            "| A disc is required for the next file.                    |"]
     if labels:
         rows.append("| It is on any disc labelled:                              |")
         rows += [f"|   {lab:<54} |" for lab in labels]

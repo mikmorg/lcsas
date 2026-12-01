@@ -53,7 +53,7 @@ QUICK START (90 SECONDS)
           for the cards instead (see "SHARE CARDS" below).
   7. Wait.  Before it starts, the restore names the backup by its
      date and time, for example 2026-11-21 14:02 ("Restoring the
-     backup of ..., the newest on these discs."), and at the end it
+     backup of ..., the newest on this disc."), and at the end it
      says "The backup of ... is restored.".  When the script says
      "Restore complete", the files are in the folder you chose.  If the archive has more than one
      backup set, it then asks whether to restore another one.  It
@@ -197,7 +197,7 @@ SWAPPING DISCS
 
 When the restore needs a data disc, it shows a box like this:
 
-    Pack 4f3e2a1b9c8d0e7f... is required for the next file.
+    A disc is required for the next file.
     It is on any disc labelled:
       LCSAS_BD25_2026_0003
 

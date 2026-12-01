@@ -1071,6 +1071,7 @@ def _restore_with_python_reader(
     """
     from lcsas.restore.restic_fallback import (
         EXIT_NOT_ALL_RESTORED,
+        EXIT_READER_QUIT,
         EXIT_WRONG_PASSWORD,
         NoKeyUnlockedError,
         PurePythonRestorer,
@@ -1113,6 +1114,12 @@ def _restore_with_python_reader(
         # full disk 74, as the bundled python_reader.py does
         # (#658).
         logger.error("Python reader restore stopped: %s", exc)
+        if exc.exit_code == EXIT_READER_QUIT:
+            # #1008: the reader no longer says how to carry on (the
+            # heir's scripts do, with resume.sh); the owner's command
+            # carries on when run again.
+            logger.error("To carry on, run the same command again; "
+                         "finished files are skipped.")
         return exc.exit_code
     except NoKeyUnlockedError as exc:
         # A key file rejected the password: exit 77, as the bundled

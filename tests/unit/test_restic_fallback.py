@@ -2950,12 +2950,14 @@ class TestRestoreAborts:
         self._on_a_missing_disc(r, data_ids)
 
     @pytest.mark.parametrize(("stdin", "said"), [
-        ("q\n", "aborted by user"),
+        # #1008: q says nothing of its own ("aborted by user" is gone);
+        # the CLI says the restore stopped.
+        ("q\n", None),
         ("", "input ended"),
     ])
     def test_stop_at_prompt_ends_restore_at_once(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys,
-        stdin: str, said: str,
+        stdin: str, said: str | None,
     ):
         r = self._restorer(tmp_path, prompt_in=stdin)
         self._data_packs_missing(r)
@@ -2966,7 +2968,12 @@ class TestRestoreAborts:
         err = capsys.readouterr().err
         # One prompt, one stop: not a prompt per remaining file.
         assert err.count("is required for the next file") == 1
-        assert err.count(said) == 1
+        if said:
+            assert err.count(said) == 1
+        assert "aborted by user" not in err
+        assert "pack not found" not in err and "FAILED" not in err
+        assert str(ei.value) == ("Stopped at the disc prompt.  Files "
+                                 "restored so far are kept.")
         assert r.failures == 0
         assert sorted(p.name for p in target.iterdir()) == []
 

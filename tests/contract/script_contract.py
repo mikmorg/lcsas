@@ -150,8 +150,8 @@ _DAMAGED = _rows(("a/one", f"pack damaged: {PACK_A}"),
 _NOT_FOUND = _rows(("a/one", f"pack not found: {PACK_A}"),
                    ("a/two", f"pack damaged: {PACK_B}"))
 _NOT_ALL_SAID = ("[lcsas-restore] ERROR: 2 item(s) were NOT restored.",
-                 "[lcsas-restore] finished with errors: every other item "
-                 "was restored")
+                 "[lcsas-restore] finished with errors: 3 of 5 files were "
+                 "restored; 2 were not.")
 
 # Messages, per script.
 _ENTRIES = (r"The restore finished, but 2 entries could not be restored\."

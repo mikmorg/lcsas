@@ -27,15 +27,26 @@ extern int lcsas_tree_max_depth;
  * A progress line is emitted to stderr each time *either* threshold
  * (blobs_per_tick or bytes_per_tick) is crossed since the last tick.
  *
- * A line counts the blobs done, with no total (#966): the size of the
- * index, shown before, is not the snapshot's, so a finished restore
- * ended below 100 %; and counting the snapshot's blobs first would
- * read every tree blob twice, some of them on discs not in a drive.
- * This exists to reassure the heir that work is happening, not to be
- * an ETA.
+ * A line counts the files made and the MB written (#1008).  The total
+ * of each is the snapshot's own count (its summary, which rustic
+ * writes): files_total and bytes_total, -1 when the snapshot has none,
+ * and the line then has no total.  (#966 dropped the size of the
+ * index as a total: it is not the snapshot's, so a finished restore
+ * ended below 100 %.)  A file an earlier run finished, or a hardlink
+ * to a file made before, counts its size too, so a finished restore
+ * ends at its total.  This exists to reassure the heir that work is
+ * happening, not to be an ETA.
+ *
+ * "Files" are what the summary counts: every item that is not a
+ * folder (files, links, special files).  lcsas_tree_restore also
+ * leaves here how many items it did not restore (the rows of
+ * RESTORE_FAILURES.txt): items_failed errors, items_missing of them
+ * "pack not found" (data on a disc that was not in a drive), and
+ * items_listed special files and links not made (not errors).
  *
  * Zero-init via {0} disables progress reporting.  Field `enabled` must
- * be set to 1 explicitly to turn output on.
+ * be set to 1 explicitly to turn output on.  The counts are kept
+ * either way.
  */
 typedef struct {
     int enabled;
@@ -45,17 +56,26 @@ typedef struct {
     unsigned long long last_tick_bytes;
     unsigned long long blobs_per_tick;  /* default 16 */
     unsigned long long bytes_per_tick;  /* default 1<<20 */
+    unsigned long long files_done;      /* #1008: items made, not folders */
+    long long files_total;              /* the snapshot's, or -1 */
+    long long bytes_total;              /* the snapshot's, or -1 */
+    unsigned long items_failed;         /* set by lcsas_tree_restore */
+    unsigned long items_missing;
+    unsigned long items_listed;
 } lcsas_progress;
 
 void lcsas_progress_init(lcsas_progress *p);
 
 /*
  * Record one decrypted/decompressed blob (`blob_len` bytes) towards
- * progress and emit a `[lcsas-restore] progress: N blobs, X MB`
- * stderr line if a tick threshold has been crossed.  Safe to call with
- * p == NULL (no-op) or p->enabled == 0.
+ * progress and emit a `[lcsas-restore] progress: ...` stderr line if a
+ * tick threshold has been crossed.  Safe to call with p == NULL (no-op)
+ * or p->enabled == 0.
  */
 void lcsas_progress_tick(lcsas_progress *p, unsigned long long blob_len);
+
+/* #1008: print the first line, at 0.  Safe with NULL / disabled. */
+void lcsas_progress_start(const lcsas_progress *p);
 
 /* Emit a final summary line.  Safe with NULL / disabled. */
 void lcsas_progress_finish(const lcsas_progress *p);
@@ -86,7 +106,10 @@ void lcsas_progress_finish(const lcsas_progress *p);
  *
  * Every node not restored has a "NOT RESTORED: <path> (<reason>)" line
  * on stderr and a row in `target_root`/RESTORE_FAILURES.txt (the same
- * file tier 3 writes).  With nothing to list after a finished walk, a
+ * file tier 3 writes).  A folder's row has a path that ends in "/"
+ * (#1008).  Data on a disc the reader answered 's' for gets the row
+ * only: the end of the restore counts those (#1008), so the screen is
+ * not a page of ids.  With nothing to list after a finished walk, a
  * RESTORE_FAILURES.txt an earlier run left there is removed; a walk
  * that stopped early leaves it.
  */

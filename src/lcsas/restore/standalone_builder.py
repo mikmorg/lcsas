@@ -461,16 +461,9 @@ _CLI_BLOCK = textwrap.dedent("""\
         # errors: special files this system cannot create and links the
         # target cannot hold are listed in RESTORE_FAILURES.txt but do
         # not fail the restore (#783).  Exit 2 stays argparse's usage
-        # error.
+        # error.  #1008: restore() has said how many files were restored
+        # and what the others need, as tier 1 does; nothing more here.
         if restorer.failures:
-            print(
-                f"[lcsas-restore] {restorer.failures} item(s) could NOT be "
-                f"restored. See {target}/RESTORE_FAILURES.txt for the list.\\n"
-                "  The rest of your data restored successfully. To restore "
-                "files that failed on a bad disc, re-run from a newer meta "
-                "disc or from another undamaged disc with the same label.",
-                file=sys.stderr,
-            )
             sys.exit(EXIT_NOT_ALL_RESTORED)
 
 

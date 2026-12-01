@@ -231,6 +231,9 @@ static char *scripted_blob(int call, size_t *len_out)
     return blob;
 }
 
+/* #1008: the counts of the last scripted run (progress lines off). */
+static lcsas_progress g_progress;
+
 static int run_scripted(const char *target)
 {
     lcsas_master_key mk;
@@ -240,8 +243,10 @@ static int run_scripted(const char *target)
     g_blob_fn = scripted_blob;
     g_call = 0;
     lcsas_tree_max_depth = 1000;
+    lcsas_progress_init(&g_progress);
+    g_progress.enabled = 0;
     return lcsas_tree_restore("/repo", &mk, &ix, TREE_ID,
-                              target, target, NULL, NULL);
+                              target, target, NULL, &g_progress);
 }
 
 static void write_file(const char *path, const char *data, int mode)
@@ -1309,8 +1314,10 @@ static int run_scripted_with(const char *target,
     g_blob_fn = scripted_blob;
     g_call = 0;
     lcsas_tree_max_depth = 1000;
+    lcsas_progress_init(&g_progress);
+    g_progress.enabled = 0;
     return lcsas_tree_restore("/repo", &mk, &ix, TREE_ID,
-                              target, target, locator, NULL);
+                              target, target, locator, &g_progress);
 }
 
 static void file_is(const char *target, const char *name, const char *want,
@@ -1337,7 +1344,10 @@ static void listed(const char *target, const char *name, const char *reason,
                    const char *tag)
 {
     char row[1024];
-    if (*name) sprintf(row, "\n%s/%s\t%s\t", target, name, reason);
+    /* #1008: "/" is the target itself, as a folder. */
+    if (strcmp(name, "/") == 0)
+        sprintf(row, "\n%s/\t%s\t", target, reason);
+    else if (*name) sprintf(row, "\n%s/%s\t%s\t", target, name, reason);
     else sprintf(row, "\n%s\t%s\t", target, reason);
     if (!failures_has(target, row)) {
         fprintf(stderr, "FAIL %s: no row '%s' in:\n%s\n", tag, row + 1,
@@ -1592,8 +1602,9 @@ static void test_909_folder_listing_fails(void)
     }
     file_is(target, "a", "A\n", "909_folder");
     file_is(target, "z", "Z\n", "909_folder");
-    listed(target, "sub", "pack damaged: " ZERO_PACK, "909_folder");
-    listed(target, "bad", "blob not in index: gggggggggggggggggggggggggggg"
+    /* #1008: a folder's path ends in "/". */
+    listed(target, "sub/", "pack damaged: " ZERO_PACK, "909_folder");
+    listed(target, "bad/", "blob not in index: gggggggggggggggggggggggggggg"
            "gggggggggggggggggggggggggggggggggggg", "909_folder");
     if (failure_rows(target) != 2) {
         fprintf(stderr, "FAIL 909_folder: %d rows, want 2\n",
@@ -1613,7 +1624,8 @@ static void test_909_folder_listing_fails(void)
 static void test_909_root_listing_fails(void)
 {
     /* The snapshot's own tree cannot be read: the target is listed
-     * (its path, with no "/"), and the walk ends INCOMPLETE. */
+     * (#1008: its path, as a folder's, ends in "/"), and the walk ends
+     * INCOMPLETE. */
     char *target = mktarget();
     g_blobs[0] = NULL;
     memset(g_fail_codes, 0, sizeof g_fail_codes);
@@ -1622,9 +1634,86 @@ static void test_909_root_listing_fails(void)
         fprintf(stderr, "FAIL 909_root: rc not INCOMPLETE\n");
         fails++;
     }
-    listed(target, "", "pack not found: " ZERO_PACK, "909_root");
+    listed(target, "/", "pack not found: " ZERO_PACK, "909_root");
     memset(g_fail_codes, 0, sizeof g_fail_codes);
     rmrf(target);
+}
+
+static void test_1008_counts(void)
+{
+    /* What main's closing lines are made of: items made that are not
+     * folders (a, z, the link l), and the rows: the folder sub and the
+     * file b, both on a disc the reader answered 's' for (the locator's
+     * last_miss_skipped): "pack not found" rows, with no NOT RESTORED
+     * line.  A file an earlier run finished counts its bytes. */
+    char *target = mktarget();
+    lcsas_disc_locator loc;
+    memset(&loc, 0, sizeof loc);
+    loc.last_miss_skipped = 1;
+    g_blobs[0] = "{\"nodes\":["
+                 FILE_NODE("a", 2) ","
+                 "{\"name\":\"sub\",\"type\":\"dir\",\"mode\":493,"
+                 "\"subtree\":\"" TREE_ID "\"},"
+                 FILE_NODE("b", 2) ","
+                 "{\"name\":\"l\",\"type\":\"symlink\",\"linktarget\":\"a\"},"
+                 FILE_NODE("z", 2) "]}";
+    g_blobs[1] = "A\n";
+    g_blobs[2] = NULL;          /* sub's listing */
+    g_blobs[3] = NULL;          /* b's data */
+    g_blobs[4] = "Z\n";
+    g_blobs[5] = NULL;
+    memset(g_fail_codes, 0, sizeof g_fail_codes);
+    g_fail_codes[2] = LCSAS_REPO_ERR_NOT_FOUND;
+    g_fail_codes[3] = LCSAS_REPO_ERR_NOT_FOUND;
+    if (run_scripted_with(target, &loc) != LCSAS_TREE_INCOMPLETE) {
+        fprintf(stderr, "FAIL 1008_counts: rc not INCOMPLETE\n");
+        fails++;
+    }
+    listed(target, "sub/", "pack not found: " ZERO_PACK, "1008_counts");
+    listed(target, "b", "pack not found: " ZERO_PACK, "1008_counts");
+    if (g_progress.files_done != 3 || g_progress.bytes_done != 4
+            || g_progress.items_failed != 2 || g_progress.items_missing != 2
+            || g_progress.items_listed != 0) {
+        fprintf(stderr, "FAIL 1008_counts: done %llu bytes %llu failed %lu "
+                "missing %lu listed %lu\n", g_progress.files_done,
+                g_progress.bytes_done, g_progress.items_failed,
+                g_progress.items_missing, g_progress.items_listed);
+        fails++;
+    }
+    /* Again: a and z were finished by that run, so no data is read for
+     * them (the calls are the root, sub's listing and b's data), and
+     * their bytes count all the same. */
+    g_blobs[1] = NULL;
+    g_blobs[2] = NULL;
+    g_blobs[3] = NULL;
+    memset(g_fail_codes, 0, sizeof g_fail_codes);
+    g_fail_codes[1] = LCSAS_REPO_ERR_NOT_FOUND;
+    g_fail_codes[2] = LCSAS_REPO_ERR_NOT_FOUND;
+    if (run_scripted_with(target, &loc) != LCSAS_TREE_INCOMPLETE
+            || g_progress.files_done != 3 || g_progress.bytes_done != 4) {
+        fprintf(stderr, "FAIL 1008_counts: resumed run done %llu bytes %llu\n",
+                g_progress.files_done, g_progress.bytes_done);
+        fails++;
+    }
+    memset(g_fail_codes, 0, sizeof g_fail_codes);
+    rmrf(target);
+}
+
+static void test_1008_progress_lines(void)
+{
+    /* The line has the snapshot's totals when it has them. */
+    lcsas_progress p;
+    lcsas_progress_init(&p);
+    lcsas_progress_start(&p);
+    p.files_total = 73;
+    p.bytes_total = 5LL * 1024 * 1024;
+    p.files_done = 13;
+    p.bytes_done = 2ULL * 1024 * 1024;
+    lcsas_progress_start(&p);
+    lcsas_progress_finish(&p);
+    p.enabled = 0;
+    lcsas_progress_start(&p);
+    lcsas_progress_start(NULL);
 }
 
 static void test_909_quit_stops(void)
@@ -1769,6 +1858,8 @@ int main(void)
     test_909_resume_removes_stale_partial();
     test_909_folder_listing_fails();
     test_909_root_listing_fails();
+    test_1008_counts();
+    test_1008_progress_lines();
     test_909_quit_stops();
     test_909_hardlink_not_to_failed_file();
     test_909_readonly_stale_partial();

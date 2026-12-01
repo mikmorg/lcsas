@@ -315,7 +315,8 @@ def test_q_at_the_disc_prompt_exits_75(world) -> None:
     rc, out, prompts = _drive(world, "quit", {}, lambda pack: b"q\n")
     assert prompts == 1, out[-3000:]
     assert rc == 75, out[-3000:]
-    assert "To carry on, run the same command again" in out
+    # #1008: how to carry on is the script's to say (resume.sh).
+    assert "[lcsas-restore] Stopped at the disc prompt." in out
 
 
 def test_mount_dirs_split_on_semicolon(world) -> None:

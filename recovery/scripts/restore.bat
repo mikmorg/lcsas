@@ -1895,8 +1895,8 @@ exit /b 1
 
 REM The reader chose an older disc at the older-disc question (#1002):
 REM say so before the restore starts.  The reader program then says
-REM "Restoring the backup of DATE, the newest on these discs": the discs
-REM in reach, of which this is the newest, so the two lines agree.
+REM "Restoring the backup of DATE, the newest on this disc" (#1008), so
+REM the two lines agree.
 if not defined OLDER_LABEL goto :older_said
 echo.
 echo You chose an older disc.  The backup restored next is the newest on THIS

@@ -934,7 +934,7 @@ function Invoke-SetMenu {
 #
 # How a disc box is spotted: tier 1 prints the box on stderr, which the
 # cmd /c string sends to $OutFile.  Its first line is
-# "| Pack <16 hex>... is required for the next file." and it ends with
+# "| A disc is required for the next file." and it ends with
 # the bare prompt "> ".  One more line holding 'is required for the next
 # file', with the file ending in "> ", is a new box.  The 16-hex pack
 # prefix is looked up in $PackMap; that data ISO goes into $Letter (if it

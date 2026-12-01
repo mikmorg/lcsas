@@ -1769,7 +1769,7 @@ JOURNEYS: tuple[Journey, ...] = (
                       restored=FIRST.format(DOC), tools_folder="removed",
                       # Before tier 1's own line, and inside the banner.
                       says=(_OLDER_BEFORE + rf"[\s\S]*Restoring the backup of {_DATE}, "
-                            r"the newest on these discs\.",
+                            r"the newest on this disc\.",
                             r"Restore complete\.[\s\S]*" + _OLDER_BANNER),
                       never_says=(r"No newer data disc found",)),
     ),
