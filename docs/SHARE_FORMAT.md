@@ -91,7 +91,8 @@ A wrong or incomplete share set **fails loudly** (checksum/digest mismatch or
 "insufficient shares") rather than returning garbage — see §4.6. Before
 combining, the bundled combiners run a per-share pre-pass: each
 share is validated on its own and a named verdict is printed (e.g.
-`share 2 (alpha-share-2-card.txt): word 7 'buidling' is not a share word`),
+`share (alpha-share-2-card.txt): word 7 'buidling' is not a share word`,
+or its word count when it is not a wrong word),
 so a single mistyped card is pinpointed instead of failing generically.
 
 ## 3. Share anatomy (SLIP-0039)

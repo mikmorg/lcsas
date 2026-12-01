@@ -1923,7 +1923,8 @@ function Invoke-SplitCardsLeg {
         if ($text -cnotmatch $first) { throw "no question for the first card; output so far:`n$text" }
         Write-Host "card 1, with one word wrong"
         $proc.StandardInput.WriteLine($typo)
-        $again = '(?s)Words of the card: .*typed so far: 0 of the 2 needed\..*?Words of the card: '
+        # #1029 item 2: after a mistake, its own lines are the question.
+        $again = '(?s)Words of the card: .*type it again, on one line,.*?Words of the card: '
         $text = Wait-ForOutput -Path $outFile -Pattern $again -Proc $proc -Seconds 120
         if ($text -cnotmatch $again) { throw "the card with a wrong word was not asked again; output so far:`n$text" }
         Write-Host "card 1 again, right"
@@ -1974,7 +1975,7 @@ function Invoke-SplitCardsLeg {
     if ($out -notmatch "'zqzq' is not a share word") { $problems.Add("lcsas-shares.exe did not name the wrong word 'zqzq'") }
     if ($out -notmatch 'That share card was not typed right') { $problems.Add('no line saying the share card was not typed right') }
     if ($out -notmatch 'The card you just typed: word') { $problems.Add('the wrong word was not named for the card just typed') }
-    if ($out -match 'share 1 \(|individual validation') { $problems.Add("lcsas-shares' own lines were shown (rc13 final review)") }
+    if ($out -match 'share (\d+ )?\(|individual validation') { $problems.Add("lcsas-shares' own lines were shown (rc13 final review)") }
     if ($out -notmatch 'the share cards rebuilt the password') { $problems.Add("no 'the share cards rebuilt the password' line") }
     if ($out -match 'typed so far: 2 of') { $problems.Add('asked for a third card of a 2-of-N split') }
     if ($out -match 'Share card \d+ of \d+:|Words of card \d') { $problems.Add('a card was asked for by a number (#1002)') }
