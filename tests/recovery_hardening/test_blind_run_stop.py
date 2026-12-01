@@ -29,6 +29,8 @@ from pathlib import Path
 
 import pytest
 
+from .conftest import _scaled_timeout
+
 REPO = Path(__file__).resolve().parents[2]
 HARNESS = REPO / "tests" / "e2e" / "cdemu_blind_restore"
 # A cap long enough for run.sh to reach the agent on a loaded machine.
@@ -110,16 +112,22 @@ class Rig:
             "PYTHONDONTWRITEBYTECODE": "1",
         }
 
-    def agent_pid(self, timeout: float = 20.0) -> int:
-        """The stand-in agent's pid, once run.sh has started it."""
+    def agent_pid(self, proc: subprocess.Popen[str] | None = None) -> int:
+        """The stand-in agent's pid, once run.sh has started it.  When
+        *proc* (the run) ends first, its output is in the failure."""
         path = self.stub / "agent.pid"
-        deadline = time.monotonic() + timeout
+        deadline = time.monotonic() + float(_scaled_timeout(20))  # type: ignore[arg-type]
         while time.monotonic() < deadline:
             text = path.read_text().strip() if path.exists() else ""
             if text:
                 pid = int(text)
                 if _alive(pid):
                     return pid
+            if proc is not None and proc.poll() is not None:
+                out = proc.stdout.read() if proc.stdout else ""
+                raise AssertionError(
+                    f"the run ended (rc {proc.returncode}) before the "
+                    f"stand-in agent started:\n{out}")
             time.sleep(0.1)
         raise AssertionError("run.sh never started the stand-in agent")
 
@@ -152,7 +160,7 @@ def _alive(pid: int) -> bool:
 
 
 def _wait_until(cond: Callable[[], bool], secs: float) -> bool:
-    deadline = time.monotonic() + secs
+    deadline = time.monotonic() + float(_scaled_timeout(secs))  # type: ignore[arg-type]
     while time.monotonic() < deadline:
         if cond():
             return True
@@ -182,9 +190,9 @@ def test_run_sh_at_its_cap_ends_the_agent_and_frees_the_lock(rig: Rig) -> None:
     """make blind-restore's shape: ``timeout --foreground`` signals run.sh
     alone.  run.sh's trap ends the agent and its exit frees the lock."""
     p = _start(rig, ["timeout", "--foreground", str(CAP), str(rig.here / "run.sh")])
-    agent = rig.agent_pid()
+    agent = rig.agent_pid(p)
     assert not rig.lock_free(), "run.sh should hold the run lock while the agent runs"
-    out, _ = p.communicate(timeout=30)
+    out, _ = p.communicate(timeout=_scaled_timeout(30))
     assert p.returncode == 124, out
     assert "run.sh: stopped by SIGTERM; ending the agent" in out
     assert _wait_until(lambda: not _alive(agent), 10), "the agent outlived run.sh"
@@ -195,10 +203,10 @@ def test_the_agent_never_holds_the_lock(rig: Rig) -> None:
     """Even a run.sh killed outright (no trap) frees the lock: the agent is
     started with fd 9 closed, so it never shares the lock."""
     p = _start(rig, [str(rig.here / "run.sh")])
-    agent = rig.agent_pid()
+    agent = rig.agent_pid(p)
     assert not rig.lock_free()
     p.send_signal(signal.SIGKILL)
-    p.communicate(timeout=30)
+    p.communicate(timeout=_scaled_timeout(30))
     assert _alive(agent), "the stand-in agent should still be running"
     assert _wait_until(rig.lock_free, 10), "the agent kept the run lock"
 
@@ -208,10 +216,10 @@ def test_run_variant_stopped_by_term_ends_the_run(rig: Rig) -> None:
     to its command, never to the command's children).  It stops run.sh and
     the agent, and the lock is free before it exits."""
     p = _start(rig, ["bash", str(rig.here / "run_variant.sh"), "default"])
-    agent = rig.agent_pid()
+    agent = rig.agent_pid(p)
     assert not rig.lock_free()
     p.send_signal(signal.SIGTERM)
-    out, _ = p.communicate(timeout=60)
+    out, _ = p.communicate(timeout=_scaled_timeout(60))
     assert p.returncode == 143, out
     assert "run_variant.sh: stopped by SIGTERM; ending the run" in out
     assert not _alive(agent), out
@@ -224,8 +232,8 @@ def test_run_variant_at_its_cap_ends_the_agent(rig: Rig) -> None:
     ended and the lock free."""
     rig.set_cap(CAP)
     p = _start(rig, ["bash", str(rig.here / "run_variant.sh"), "default"])
-    agent = rig.agent_pid()
-    out, _ = p.communicate(timeout=60)
+    agent = rig.agent_pid(p)
+    out, _ = p.communicate(timeout=_scaled_timeout(60))
     assert p.returncode == 124, out
     assert not _alive(agent), out
     assert rig.lock_free(), out
@@ -245,7 +253,10 @@ def test_sweep_shape_outer_timeout_over_sudo(rig: Rig) -> None:
     and kept the lock; now the lock is free soon after the cap."""
     stub_env = " ".join(
         f"{k}={rig.env[k]}"
-        for k in ("PATH", "STUB_DIR", "LCSAS_BLIND_TMPDIR", "PYTHONDONTWRITEBYTECODE")
+        # LD_LIBRARY_PATH: a CI runner's python needs it, and sudo drops it.
+        for k in ("PATH", "STUB_DIR", "LCSAS_BLIND_TMPDIR", "PYTHONDONTWRITEBYTECODE",
+                  "LD_LIBRARY_PATH")
+        if k in rig.env
     )
     # Root must run the stand-in sudo, never the real one: run.sh's real
     # sudo calls would clean the real agent home.
@@ -261,8 +272,8 @@ def test_sweep_shape_outer_timeout_over_sudo(rig: Rig) -> None:
     agent = 0
     try:
         p = _start(rig, ["timeout", "--kill-after=5", str(CAP), "bash", "-c", script])
-        agent = rig.agent_pid()
-        out, _ = p.communicate(timeout=60)
+        agent = rig.agent_pid(p)
+        out, _ = p.communicate(timeout=_scaled_timeout(60))
         assert p.returncode in (124, 137), out
         assert _wait_until(rig.lock_free, 40), "a run cut short still holds the lock"
         assert _wait_until(lambda: not _alive(agent), 10), "the agent outlived the run"
@@ -307,7 +318,7 @@ def test_teardown_ends_a_leftover_lock_holder(tmp_path: Path) -> None:
         r = subprocess.run(["bash", str(script)], capture_output=True, text=True, timeout=90)
         assert r.returncode == 0, r.stdout + r.stderr
         assert "ending a blind run that still holds the run lock" in r.stdout
-        holder.wait(timeout=30)
+        holder.wait(timeout=_scaled_timeout(30))
         free = subprocess.run(["flock", "-n", str(here), "true"], timeout=10)
         assert free.returncode == 0, "the lock is still held after teardown"
     finally:
