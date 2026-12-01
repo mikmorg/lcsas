@@ -29,6 +29,24 @@ A variable that tier 1 or lcsas-shares reads works with both
 scripts: they pass their environment on.  A "Windows:" paragraph says
 what restore.bat does when it differs from restore.sh.
 
+TEST-ONLY, DEVELOPER AND INTERNAL VARIABLES
+────────────────────────────────────────────
+A restore never needs any of these, and an heir should not set them.
+Each entry says so on its "Only for:" line, and the QUICK REFERENCE at
+the end lists them apart from the variables you may set.
+
+  Test only: a test rig sets them, to play the person at the keyboard
+  or to run the scripts from a source checkout:
+      LCSAS_INTERACTIVE, LCSAS_NO_RELOCATE, LCSAS_ALLOW_NO_PACK_SEARCH,
+      LCSAS_PROC_MOUNTS, LCSAS_SHELL_TRACE
+  Developer only: read by the Makefile, the META disc build or the
+  test suite, never by a restore program:
+      LCSAS_BLIND_ACK_COST, LCSAS_RECOVERY_CACHE, LCSAS_OPTIONAL_ARCHES
+  Internal: the scripts set them for their own next run (see INTERNAL
+  VARIABLES below):
+      LCSAS_RELOCATED, LCSAS_RESUME, LCSAS_ANOTHER_PASS,
+      LCSAS_NEXT_FOLDER, LCSAS_SETS_RESTORED
+
 ────────────────────────────────────────────────────────────────────
 VARIABLE               DEFAULT   SINCE   WHAT IT DOES
 ────────────────────────────────────────────────────────────────────
@@ -267,6 +285,7 @@ LCSAS_PACK_CACHE_DIR
 LCSAS_INTERACTIVE
   Default:  unset → auto  (opt-in)
   Since:    rc6 (#617)
+  Only for: tests.  A person at a terminal never needs it.
   Read by:  restore.sh and restore.bat (both pass it to tier 1 as
             --interactive; restore.sh to tier 3 too)
   What:     restore.bat passes it to tier 1 as --interactive on, off
@@ -567,6 +586,7 @@ LCSAS_PROGRESS
 LCSAS_NO_RELOCATE
   Default:  0  (opt-in / default OFF)
   Since:    Phase 20
+  Only for: tests and development.  A restore from a disc never needs it.
   Read by:  restore.sh and restore.bat
   What:     1 → skip the relocation step.  Normally restore.sh
             detects when it is running off a read-only optical medium
@@ -591,6 +611,7 @@ LCSAS_NO_RELOCATE
 LCSAS_ALLOW_NO_PACK_SEARCH
   Default:  0  (opt-in / default OFF)
   Since:    Phase 23
+  Only for: tests.  A restore from discs never needs it.
   Read by:  restore.sh only
   What:     1 → suppress the "no data discs detected" hard error.
             Normally restore.sh aborts before asking for a password if
@@ -716,6 +737,7 @@ BUILD / CI GATES
 LCSAS_BLIND_ACK_COST
   Default:  unset → OFF  (opt-in / default OFF)
   Since:    Phase 22
+  Only for: developers.  No restore program reads it.
   Read by:  the Makefile (not a restore program)
   What:     Gate for `make blind-restore` and `make blind-restore-x5`.
             These targets spawn a real Claude sub-agent against a live
@@ -731,6 +753,7 @@ TOOLCHAIN / DEVELOPER
 LCSAS_RECOVERY_CACHE
   Default:  unset → ${HOME}/.cache/lcsas/recovery-binaries
   Since:    Phase 21
+  Only for: developers.  No restore program reads it.
   Read by:  recovery/scripts/fetch_upstream.sh and the META disc
             builder (lcsas meta build); not a restore program
   What:     Directory used by recovery/scripts/fetch_upstream.sh as a
@@ -746,6 +769,7 @@ LCSAS_RECOVERY_CACHE
 LCSAS_OPTIONAL_ARCHES
   Default:  unset
   Since:    Phase 21
+  Only for: developers.  No restore program reads it.
   Read by:  the test suite (not a restore program)
   What:     Space-separated list of rust-triples that are allowed to
             be absent from a built META disc without failing tests.
@@ -793,6 +817,18 @@ LCSAS_SETS_RESTORED
   another backup set?" is not asked once every set is restored.  Not
   a knob; do not set manually.
 
+LCSAS_PROC_MOUNTS
+  Internal test seam: restore.sh reads this file instead of
+  /proc/mounts when it checks whether the restore folder is in RAM
+  (and findmnt is not used).  The tests point it at a mount table of
+  their own.  Not a knob; do not set manually.
+
+LCSAS_SHELL_TRACE
+  Internal test seam: when restore.sh runs under bash, it appends a
+  trace of the lines it runs to this file (make shell-coverage reads
+  it to measure which lines of restore.sh the tests reach).  Under
+  any other sh it does nothing.  Not a knob; do not set manually.
+
 ────────────────────────────────────────────────────────────────────
 QUICK REFERENCE (knobs you may set)
 ────────────────────────────────────────────────────────────────────
@@ -810,7 +846,6 @@ LCSAS_PACK_CACHE_DIR        auto      opt-out     set ''  to disable cache
 LCSAS_NEWEST_DISC_PROMPT    1         opt-out     set 0 to skip that step
 LCSAS_ANOTHER_SET           1         opt-out     set 0 to never ask
 LCSAS_TOOLS_DIR             (home/local) opt-out  tools folder elsewhere
-LCSAS_INTERACTIVE           unset     opt-in      set on for piped test rigs
 LCSAS_MAX_JSON_MIB          256       opt-in      lower on tiny 32-bit hosts
 LCSAS_MAX_TREE_DEPTH        1000      opt-in      raise + 'ulimit -s unlimited'
 LCSAS_TIER_FALLBACK         0         opt-in      set 1 to walk cascade
@@ -819,10 +854,19 @@ LCSAS_CHECK_DISC_AUTOFIX    0         opt-in      unattended ECC repair
 LCSAS_FORCE_NONEMPTY_RESTORE_FOLDER 0         opt-in      scripted overwrite ack
 LCSAS_PROGRESS              unset     opt-out     set 0 to quiet tier 3
 LCSAS_TIER3_AES             auto      opt-out     set pure on shared hosts
-LCSAS_NO_RELOCATE           0         opt-in      set 1 for testing
-LCSAS_ALLOW_NO_PACK_SEARCH  0         opt-in      set 1 for test rigs
 LCSAS_ALLOW_TMPFS_RESTORE_FOLDER    0         opt-in      set 1 to skip RAM-target prompt
 LCSAS_FORBID_TMPFS_RESTORE_FOLDER   0         opt-in      set 1 to ban RAM targets
 LCSAS_SKIP_SPACE_CHECK      0         opt-out     set 1 to skip space preflight
-LCSAS_BLIND_ACK_COST        unset     opt-in      set 1 to run blind e2e
-LCSAS_RECOVERY_CACHE        (home)    opt-in      CI shared binary cache
+
+────────────────────────────────────────────────────────────────────
+QUICK REFERENCE (test-only and developer variables: do not set them)
+────────────────────────────────────────────────────────────────────
+
+Variable                    Default   Only for    Typical use
+──────────────────────────  ────────  ──────────  ────────────────────
+LCSAS_INTERACTIVE           unset     tests       set on for piped test rigs
+LCSAS_NO_RELOCATE           0         tests       set 1 to run from a checkout
+LCSAS_ALLOW_NO_PACK_SEARCH  0         tests       set 1 for test rigs
+LCSAS_BLIND_ACK_COST        unset     developers  set 1 to run blind e2e
+LCSAS_RECOVERY_CACHE        (home)    developers  CI shared binary cache
+LCSAS_OPTIONAL_ARCHES       unset     developers  targets not built yet

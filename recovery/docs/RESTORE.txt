@@ -989,6 +989,7 @@ before invoking restore.sh.
       "THE TOOLS FOLDER").
 
   LCSAS_INTERACTIVE=on|off|auto
+      For test rigs only: a person at a terminal never needs it.
       Passed to the tier-1 binary as --interactive.  auto (default)
       asks at the disc prompt only on a terminal.  It also decides
       whether restore.sh asks its own extra questions (the newest
