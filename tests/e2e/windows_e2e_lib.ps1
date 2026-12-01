@@ -936,9 +936,12 @@ function Invoke-SetMenu {
 # cmd /c string sends to $OutFile.  Its first line is
 # "| A disc is required for the next file." and it ends with
 # the bare prompt "> ".  One more line holding 'is required for the next
-# file', with the file ending in "> ", is a new box.  The 16-hex pack
-# prefix is looked up in $PackMap; that data ISO goes into $Letter (if it
-# is not in already) and ENTER is pressed.  At box $QuitAt, q instead.
+# file', with the file ending in "> ", is a new box.  The box names no
+# pack since #1008: the first disc of its "It is on any disc labelled:"
+# list that is not in the drive is the data ISO of that name (the
+# catalog comes from the newest data disc, so the boxes name the disc
+# they need); it goes into $Letter and ENTER is pressed.  At box
+# $QuitAt, q instead.  ($PackMap is no longer read.)
 # Returns @{ Boxes; Swaps; Current; Inserted }: Inserted lists the data
 # ISOs put into the drive at the boxes, in order (one per swap).
 function Invoke-DiscBoxes {
@@ -979,22 +982,29 @@ function Invoke-DiscBoxes {
             $Proc.StandardInput.WriteLine('q')
             continue
         }
-        $packs = [regex]::Matches($text, '\| Pack ([0-9a-f]{16})\.\.\.')
-        if ($packs.Count -eq 0) {
-            $Problems.Add("box ${boxes} names no pack; typed q")
-            $Proc.StandardInput.WriteLine('q')
-            continue
+        $box = $text.Substring($text.LastIndexOf('is required for the next file'))
+        $named = @()
+        $inList = $false
+        foreach ($line in ($box -split "`r?`n")) {
+            if ($line -cmatch '^\| It is on any disc labelled:') { $inList = $true; continue }
+            if ($inList -and $line -cmatch '^\|   (\S+) +\|$') { $named += $Matches[1]; continue }
+            $inList = $false
         }
-        $prefix = $packs[$packs.Count - 1].Groups[1].Value
         $next = $null
-        foreach ($iso in $DataIsos) {
-            if (@($PackMap[$iso] | Where-Object { $_.StartsWith($prefix) }).Count -gt 0) { $next = $iso }
+        foreach ($label in $named) {
+            foreach ($iso in $DataIsos) {
+                if ([IO.Path]::GetFileNameWithoutExtension($iso) -eq $label -and $iso -ne $Current) {
+                    $next = $iso; break
+                }
+            }
+            if ($next) { break }
         }
         if (-not $next) {
-            $Problems.Add("box ${boxes} asks for pack $prefix, which is on no data ISO; typed q")
+            $Problems.Add("box ${boxes} names no data ISO that is not in the drive ($($named -join ', ')); typed q")
             $Proc.StandardInput.WriteLine('q')
             continue
         }
+        $prefix = $named -join ", "
         if ($next -ne $Current) {
             if ($Current) {
                 Switch-DiscInLetter -Letter $Letter -Current $Current -Iso $next
@@ -1006,7 +1016,7 @@ function Invoke-DiscBoxes {
             $inserted.Add($next)
         }
         $isoName = Split-Path $next -Leaf
-        Write-Host "box ${boxes}: pack $prefix is on $isoName, now in ${Letter}: (swaps so far: $swaps); ENTER"
+        Write-Host "box ${boxes}: the box names $prefix; $isoName now in ${Letter}: (swaps so far: $swaps); ENTER"
         $Proc.StandardInput.WriteLine('')
     }
     return @{ Boxes = $boxes; Swaps = $swaps; Current = $Current; Inserted = @($inserted) }

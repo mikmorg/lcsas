@@ -713,6 +713,14 @@ def case_swap(
                 if time.monotonic() > deadline:
                     raise CheckError(f"tier 1 did not react to {label} being attached")
                 run.pump(0.5)
+            # The "(still not found" line may still be arriving: wait for its end.
+            while STILL_MISSING_MARK in run.text[answered:] and not run.finished:
+                tail = run.text[answered:]
+                if "\n" in tail[tail.find(STILL_MISSING_MARK):]:
+                    break
+                if time.monotonic() > deadline:
+                    raise CheckError("the '(still not found' line never ended")
+                run.pump(0.5)
             new = run.text[answered:]
             if wrong and STILL_MISSING_MARK not in new:
                 raise CheckError(f"wrong disc {label} did not earn '(still not found'")
