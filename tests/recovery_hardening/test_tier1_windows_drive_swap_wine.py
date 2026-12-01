@@ -62,7 +62,8 @@ PASSWORD = "correct-horse-battery-staple"
 LABEL_A = "LCSAS_TEST_2026_0001"
 LABEL_B = "LCSAS_TEST_2026_0002"
 BOX_END = re.compile(r"\+-{58}\+\r?\n> ")
-PACK_RE = re.compile(r"\| Pack ([0-9a-f]{16})\.\.\.")
+# #1008: the box names no pack.
+PROMPT = "is required for the next file"
 
 
 def _win(path: Path) -> str:
@@ -191,8 +192,8 @@ def _point_d(world, target: Path) -> None:
 def _drive(world, name: str, extra_env: dict[str, str],
            on_prompt) -> tuple[int, str, int]:
     """Run tier 1 with the META disc in D:.  At each disc prompt call
-    on_prompt(pack_prefix) -> the bytes to type.  Returns (rc, output,
-    number of prompts)."""
+    on_prompt(None) -> the bytes to type (#1008: the box names no pack).
+    Returns (rc, output, number of prompts)."""
     base = world["base"]
     target = base / f"restored-{name}"
     cmd = ["wine", str(base / "lcsas-restore.exe"),
@@ -231,9 +232,7 @@ def _drive(world, name: str, extra_env: dict[str, str],
             if len(ends) <= prompts:
                 continue
             prompts = len(ends)
-            asked = PACK_RE.findall(text[: ends[-1].end()])
-            pack = asked[-1] if asked else None
-            answer = on_prompt(pack) if prompts <= 4 else b"q\n"
+            answer = on_prompt(None) if prompts <= 4 else b"q\n"
             assert proc.stdin is not None
             proc.stdin.write(answer)
             proc.stdin.flush()
@@ -256,16 +255,17 @@ def _box(text: str, n: int) -> list[str]:
 
 
 def test_one_drive_swap_finishes_with_each_disc_inserted_once(world) -> None:
-    """META disc in D:; each prompt, put the disc holding the pack into
-    D: and press ENTER.  The restore must finish, byte-exact, with one
-    insertion per data disc."""
+    """META disc in D:; each prompt, put the next data disc not put in
+    yet into D: and press ENTER (#1008: the box names no pack; a disc put
+    in is copied into the cache, so the order does not matter).  The
+    restore must finish, byte-exact, with one insertion per data disc."""
     base = world["base"]
     cache = base / "cache" / "nested" / "deeper"   # made with '\' separators
     inserted: list[str] = []
 
-    def swap(pack: str | None) -> bytes:
-        disc = next(d for h, d in world["disc_of"].items()
-                    if pack and h.startswith(pack))
+    def swap(_pack: str | None) -> bytes:
+        disc = next(d for d in sorted(set(world["disc_of"].values()))
+                    if d not in inserted)
         inserted.append(disc)
         _point_d(world, base / disc)
         time.sleep(0.3)
