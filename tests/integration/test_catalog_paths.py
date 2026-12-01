@@ -397,7 +397,14 @@ def test_rebuilt_master_refuses_a_key_id_of_two_repositories(
                       str(inst.mirror("alpha"))) == 0
     assert inst.lcsas("repo", "add", "Old Photos", str(copy)) == 0
     assert inst.lcsas("scan") == 0
+    # #994: 'Old Photos' has no [repos] table, so stage cannot check its
+    # snapshots and refuses unless the owner opts out; the opt-out is
+    # only for this setup stage.
+    text = inst.config.read_text()
+    inst.config.write_text(text.replace(
+        "[defaults]\n", "[defaults]\nallow_unverified_repo_format = true\n", 1))
     assert inst.lcsas("stage") == 0
+    inst.config.write_text(text)
     inst.mark_burned(inst.sessions()[-1])
     inst, _labels = _replacement_master(inst, tmp_path)
     rows_before = [tuple(r) for r in inst.query(
