@@ -1569,9 +1569,11 @@ JOURNEYS: tuple[Journey, ...] = (
         archive="one set, catalog sizes in petabytes",
         typed=(NEWEST, "n"),
         expect=Expect(exit=ScriptExit.FAILED, asked=("newest data disc", "folder", "space"),
-                      says=(r"nothing was restored",)),
+                      # #1029 item 1: nothing of THIS set (a set before it
+                      # may have been restored).
+                      says=(r"nothing of this backup set\s+was restored",)),
         differs={"bat": Differs(because=("too big to count",),
-                                says=(r"nothing was restored",
+                                says=(r"nothing of this backup set\s+was restored",
                                       r"cannot check the free space"))},
     ),
     Journey(
