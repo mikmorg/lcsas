@@ -66,7 +66,13 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
             return 1
 
         if getattr(args, "dry_run", False):
-            return _burn_dry_run(conn, args, config, session_ref, location)
+            from lcsas.db.sessions import resolve_session_id
+            try:
+                session_id = resolve_session_id(conn, session_ref)
+            except ValueError as e:
+                logger.error("%s", e)
+                return 1
+            return _burn_dry_run(conn, args, config, session_id, location)
 
         device = _resolve_device(args, config)
         if not os.path.exists(device):
@@ -131,14 +137,10 @@ def _session_to_burn(
     nothing is guessed: the full command for each is printed.
     """
     from lcsas.burn.next_step import burn_command, kept_sessions, waiting_sessions
-    from lcsas.db.sessions import resolve_session_id
 
     if args.session:
-        try:
-            return resolve_session_id(conn, args.session)
-        except ValueError as e:
-            logger.error("%s", e)
-            return None
+        # Resolved by the burn itself, as before #1009.
+        return str(args.session)
     waiting = waiting_sessions(conn)
     if len(waiting) == 1:
         ws = waiting[0]

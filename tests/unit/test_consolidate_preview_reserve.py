@@ -124,4 +124,4 @@ def test_preview_volume_count_is_what_execute_stages(tmp_path, caplog):
     # The measured disc metadata leaves room for fewer packs per disc.
     assert staged > 1
     assert int(shown) == staged
-    assert f"across {staged} volume(s)" in caplog.text
+    assert f"on {staged} new volume(s)" in caplog.text

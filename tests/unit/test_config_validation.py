@@ -157,7 +157,8 @@ class TestMetadataReserve:
         cfg = _base_config(tmp_path)
         cfg = LCSASConfig(**{**cfg.__dict__, "metadata_reserve_bytes": -1})
         errors = validate_config(cfg)
-        assert any("metadata_reserve_bytes" in e for e in errors)
+        # #1009: named as the owner writes it in lcsas.toml.
+        assert any("metadata_reserve_mb" in e for e in errors)
 
     def test_zero_metadata_reserve_ok(self, tmp_path):
         """Zero is allowed (risky but not invalid)."""
