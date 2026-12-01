@@ -450,18 +450,44 @@ def test_check_share_valid_returns_none() -> None:
     assert check_share(_prefix4(mnemonics[0])) is None
 
 
+#: Said by the per-share check when the words fail the share's checksum:
+#: the word count, not "checksum FAILED" (#1008).
+_WRONG_OR_MISSING = (
+    "it has {} words, and a word is wrong or missing: "
+    "compare the number of words with the card, then each word"
+)
+
+
 def test_check_share_bad_checksum() -> None:
-    """A share whose checksum fails is reported as a checksum error."""
+    """A share whose checksum fails is reported by its word count (#1008)."""
     mnemonics = split_secret(_MS, threshold=2, count=3)
     words = mnemonics[0].split()
     words[-1], words[-2] = words[-2], words[-1]  # disturb the RS1024 checksum
-    reason = check_share(" ".join(words))
-    assert reason is not None
-    assert "checksum" in reason.lower()
+    assert check_share(" ".join(words)) == _WRONG_OR_MISSING.format(20)
 
 
 def test_check_share_too_few_words() -> None:
     """A truncated share names the word count and the minimum."""
-    reason = check_share("academic academic academic")
-    assert reason is not None
-    assert "found 3" in reason
+    assert (check_share("academic academic academic")
+            == "it has 3 words, and a share card has at least 20")
+
+
+def test_check_share_one_word_short_names_the_count() -> None:
+    """#1008: a card typed one word short said "checksum FAILED".  A
+    28-word share less one word has 27, a length a share may have, so
+    only the checksum catches it: the count is named, and the card's
+    heading ("THE SHARE WORDS (28 words; ...)") gives the right one."""
+    share = split_secret(bytes(range(26)), threshold=2, count=3)[0].split()
+    assert len(share) == 28
+    del share[10]
+    assert check_share(" ".join(share)) == _WRONG_OR_MISSING.format(27)
+
+
+def test_check_share_a_word_typed_twice_names_the_count() -> None:
+    """#1008: 29 words is a length no share has (its padding would be 12
+    bits), so a word typed twice is named as missing or doubled."""
+    share = split_secret(bytes(range(26)), threshold=2, count=3)[0].split()
+    share.insert(5, share[5])
+    assert check_share(" ".join(share)) == (
+        "it has 29 words, and no share card has that many: "
+        "a word is missing or typed twice")

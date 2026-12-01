@@ -1292,12 +1292,28 @@ int lcsas_keyshare_check_share(const char *mnemonic, char *errbuf, size_t errcap
         words[count++] = (unsigned int)idx;
     }
 
+    /* #1008: a card a word short (or long) is named by its word count,
+     * which the card's heading gives, not by a failed checksum. */
     if (count < (size_t)MIN_MNEMONIC_LENGTH_WORDS) {
         if (errbuf != NULL && errcap > 0) {
-            sb_append(errbuf, errcap, &pos, "found ");
+            sb_append(errbuf, errcap, &pos, "it has ");
             sb_append_uint(errbuf, errcap, &pos, count);
             sb_append(errbuf, errcap, &pos,
-                      " share words, expected at least 20");
+                      " words, and a share card has at least 20");
+        }
+        free(words);
+        return -1;
+    }
+
+    /* A count no share has: its padding would be more than 8 bits, as
+     * lcsas_slip39_recover checks.  A word is missing or typed twice. */
+    if ((RADIX_BITS * (count - METADATA_LENGTH_WORDS)) % 16 > 8) {
+        if (errbuf != NULL && errcap > 0) {
+            sb_append(errbuf, errcap, &pos, "it has ");
+            sb_append_uint(errbuf, errcap, &pos, count);
+            sb_append(errbuf, errcap, &pos,
+                      " words, and no share card has that many: a word is "
+                      "missing or typed twice");
         }
         free(words);
         return -1;
@@ -1312,8 +1328,11 @@ int lcsas_keyshare_check_share(const char *mnemonic, char *errbuf, size_t errcap
 
     if (!rs1024_verify(words, count, extendable)) {
         if (errbuf != NULL && errcap > 0) {
+            sb_append(errbuf, errcap, &pos, "it has ");
+            sb_append_uint(errbuf, errcap, &pos, count);
             sb_append(errbuf, errcap, &pos,
-                      "checksum FAILED - recheck your typing against the card");
+                      " words, and a word is wrong or missing: compare the "
+                      "number of words with the card, then each word");
         }
         rc = -1;
     } else {
