@@ -562,8 +562,9 @@ Type Y and press Enter to choose the next set from the same list,
 where a set restored already is marked "(already restored)".
 The copy on this computer is kept, and so are the copies of the
 discs read so far, so those discs are not asked for again.  The next
-set goes into a folder of its own by default
-(Documents\restored-<its name>).  N ends the run (Enter alone asks
+set goes into a folder of its own by default: the first set's
+folder, a dash and the set's name (Documents\restored-<its name>
+after Documents\restored).  N ends the run (Enter alone asks
 again; after three it ends too),
 and only then is the tools folder deleted.
 

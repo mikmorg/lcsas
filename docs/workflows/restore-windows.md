@@ -414,8 +414,9 @@ layout) or several.
     more than one set asks `Restore another backup set from these
     discs? [y/N]:` (unless `LCSAS_ANOTHER_SET=0`). `y` goes back to the
     menu (step 7) with the tools folder, the pack cache and the catalog
-    copy as they are; the next folder defaults to
-    `Documents\restored-<name>`. `Q` at the menu or the folder question
+    copy as they are; the next folder defaults to the first set's
+    folder with `-<name>` (`Documents\restored-<name>` after the default,
+    #1008). `Q` at the menu or the folder question
     in that pass ends the run with 0.
 16. **The end** (`:all_done`). The pack cache goes if this run chose
     it, and the Desktop launcher goes. Relocated, the copy writes `.done`
@@ -689,7 +690,7 @@ owner's #627 decisions):
 | `LCSAS_PASSWORD` / `LCSAS_PASSWORD_FILE` / `LCSAS_SHARES_DIR` for the next set | reused (each is checked first) | dropped: the next set's password is asked |
 | `LCSAS_INTERACTIVE` | passed to tier 1 only; the script's own questions are always asked (cmd cannot test for a console) | also decides whether the script's own questions are asked |
 | Newest-disc step, end of input | five ENTERs go on with the META copies | quits 65 |
-| Another set: the folder's default | `restored-<name>` (both ask the set, then the folder, #984) | `<first folder>-<name>` (#1008) |
+| Another set: the folder's default | `<first folder>-<name>` (both ask the set, then the folder, #984; the same since #1008) | `<first folder>-<name>` |
 | `LCSAS_BACKUP_SET` match | case-blind | exact |
 | Catalog copy with no labelled data disc | the last `catalog.db` by drive letter | the freshest file by mtime (tier 1 takes a newer one either way) |
 | Tools folder reuse | the same `restore.bat` from the same META disc (`created_at`) | the same build from any META disc of the archive (a set id in common) |

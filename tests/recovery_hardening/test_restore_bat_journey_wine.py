@@ -937,8 +937,9 @@ def test_another_set_then_the_tools_folder_goes(fresh: _Wine, tmp_path: Path) ->
     assert not between_done, "the tools folder was marked for deletion before the end"
     assert between_cache, "the pack cache was removed before the end"
     _assert_restored(wine.drive_c / "docs", docs, out)
-    own = wine.user_dir / "Documents" / f"restored-{photos.name_cmd}"
-    assert f"\\Documents\\restored-{photos.name_cmd}]" in folder, folder
+    # #1008: <first set's folder>-<set>, as restore.sh.
+    own = wine.drive_c / f"docs-{photos.name_cmd}"
+    assert f"[C:\\docs-{photos.name_cmd}]" in folder, folder
     _assert_restored(own, photos, out)
     assert out.count("Restore complete") == 2, out
     assert (tools / ".done").is_file(), "no .done after 'no'"

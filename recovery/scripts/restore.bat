@@ -107,7 +107,8 @@ REM --backup-set NAME: restore that backup set, by its name or its id: the
 REM same as LCSAS_BACKUP_SET=NAME, as restore.sh takes it (#925).
 REM --restore-folder DIR: restore into that folder, and do not ask for it
 REM for the first backup set; another set asks, with DIR-<set> as the
-REM default (#934).
+REM default (#934).  Without it, another set's default is the first
+REM set's folder, a dash and the set's name, as restore.sh's (#1008).
 REM The retired --repo and --target are refused with the name that
 REM replaced them, and any other argument is refused with exit 2, as
 REM restore.sh refuses an unknown flag: up to rc10 restore.bat passed
@@ -2182,6 +2183,10 @@ REM backup set.  Back to the menu, which shows every set again; the next
 REM one asks for its folder and its password.
 :another_set
 set "ANOTHER_PASS=1"
+REM The next set's default folder is <first set's folder>-<set>, as in
+REM restore.sh (#1008): the folder just restored into is the base, unless
+REM --restore-folder gave one; a third set keeps the first set's.
+if not defined FOLDER_BASE set "FOLDER_BASE=!TARGET!"
 set "PARTIAL="
 set "LCSAS_BACKUP_SET="
 set "SNAP=latest"
