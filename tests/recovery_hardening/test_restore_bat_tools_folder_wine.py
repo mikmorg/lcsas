@@ -89,7 +89,8 @@ DEADLINE_S = 240
 MAX_BOXES = 6
 
 BOX_END = re.compile(r"\+-{58}\+\r?\n> ")
-PACK_RE = re.compile(r"\| Pack ([0-9a-f]{16})\.\.\.")
+# #1008: the box's first line; it names no pack.
+PROMPT = "is required for the next file"
 ACCESS_DENIED = re.compile(r"Access (is )?denied", re.IGNORECASE)
 
 _WINE_OK = shutil.which("wine") is not None
@@ -194,10 +195,17 @@ class _Fixture:
     def target(self) -> Path:
         return self.drive_c / "restored"
 
-    def disc_holding(self, pack_prefix: str) -> Path | None:
-        for disc in self.discs.values():
-            if any(p.name.startswith(pack_prefix)
-                   for p in (disc / "data").rglob("*") if p.is_file()):
+    def next_disc(self, current: Path | None) -> Path | None:
+        """#1008: the box names no pack.  The next data disc, in name
+        order, other than the one in the drive, that holds a pack no
+        pack cache under the wine prefix holds yet: the disc tier 1 asks
+        for in these fixtures, which it reads in that order."""
+        cached = {p.name for c in self.prefix.rglob("pack-cache")
+                  for p in c.rglob("*") if p.is_file()}
+        for disc in sorted(self.discs.values(), key=lambda d: d.name):
+            if disc != current and any(
+                    p.name not in cached
+                    for p in (disc / "data").rglob("*") if p.is_file()):
                 return disc
         return None
 
@@ -379,8 +387,9 @@ def _drive(fx: _Fixture, run: _Run, *, target_win: str | None = TARGET_WIN,
     """Answer restore.bat's prompts, then tier 1's disc prompts.
 
     ``target_win`` None: a resumed restore, which asks no folder.  At each
-    disc prompt the disc holding the named pack goes into D: (the
-    symlink is re-pointed) and ENTER is pressed; at prompt ``quit_at``,
+    disc prompt the next disc that holds a pack not cached yet goes
+    into D: (the symlink is re-pointed; #1008: the box names no pack)
+    and ENTER is pressed; at prompt ``quit_at``,
     q.  Returns the text of every disc prompt, in order.
     """
     if target_win is not None:
@@ -390,6 +399,7 @@ def _drive(fx: _Fixture, run: _Run, *, target_win: str | None = TARGET_WIN,
     run.send(PASSWORD)
 
     boxes: list[str] = []
+    current: Path | None = None
     while True:
         run.wait_for(lambda t: len(BOX_END.findall(t)) > len(boxes)
                      or "Press any key" in t)
@@ -398,15 +408,15 @@ def _drive(fx: _Fixture, run: _Run, *, target_win: str | None = TARGET_WIN,
         if len(ends) <= len(boxes):
             return boxes  # the end banner, an exit, or the deadline
         end = ends[len(boxes)]
-        box = text[text.rfind("| Pack ", 0, end):end]
+        box = text[text.rfind("\n", 0, text.rfind(PROMPT, 0, end)) + 1:end]
         boxes.append(box)
         if len(boxes) == quit_at or len(boxes) > MAX_BOXES:
             run.send("q")
             continue
-        m = PACK_RE.search(box)
-        disc = fx.disc_holding(m.group(1)) if m else None
+        disc = fx.next_disc(current)
         if disc is not None:
             _map_drive(fx.prefix, "d", disc)  # eject, insert, same letter
+            current = disc
         run.send("")
 
 

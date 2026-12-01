@@ -252,8 +252,9 @@ _BOTH: dict[str, set[str]] = {
     # The pack search (candidates, the cache copy), the meta disc's
     # marker and the catalog search at the prompt.
     "is_file": {"sibling", "first_copy", "catalog", "meta_marker"},
-    # Below the mount folder: is a name there a folder (a disc)?
-    "is_dir": {"sibling"},
+    # Below the mount folder: is a name there a folder (a disc)?  And
+    # (#1008) is each root still there, for the box's list.
+    "is_dir": {"sibling", "mount"},
     # The mount folder, listed for the discs mounted below it.
     "listdir": {"mount"},
     # The mode check on a candidate copy (#877).

@@ -205,8 +205,11 @@ def test_enter_and_q_still_work_while_polling(tmp_path: Path) -> None:
     # rc6: 'q' is "paused by the reader", exit 75, not the generic 1, so
     # a driver script can keep its files and say how to carry on.
     assert rc == 75, f"'q' while polling exited {rc}, not 75"
-    assert "aborted by user" in out
-    assert "To carry on, run the same command again" in out
+    # #1008: the reader says it stopped; how to carry on is the
+    # script's (resume.sh), so the reader no longer says it.
+    assert "[lcsas-restore] Stopped at the disc prompt." in out
+    assert "aborted by user" not in out
+    assert "run the same command again" not in out
 
 
 def test_eof_while_polling_aborts(tmp_path: Path) -> None:
@@ -222,7 +225,7 @@ def test_eof_while_polling_aborts(tmp_path: Path) -> None:
     finally:
         run.reap()
     assert rc == 75, f"EOF on stdin while polling exited {rc}, not 75"
-    assert "aborted by user" in run.output()
+    assert "[lcsas-restore] Stopped at the disc prompt." in run.output()
 
 
 def test_auto_mount_rejects_anything_but_on_or_off(tmp_path: Path) -> None:

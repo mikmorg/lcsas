@@ -1361,7 +1361,7 @@ JOURNEYS: tuple[Journey, ...] = (
         expect=Expect(exit=ScriptExit.OK, asked=("newest data disc", "folder", "password"),
                       restored=PHOTOS, tools_folder="removed", disc_asked=False,
                       says=(rf"Restoring the backup of {_DATE}, the newest on "
-                            r"these discs\.",
+                            r"this disc\.",
                             rf"The backup of {_DATE} is restored\.",
                             r"Nothing shows on the screen while you type the "
                             r"password: that is normal\.\r?\nPassword: ",
@@ -1374,7 +1374,7 @@ JOURNEYS: tuple[Journey, ...] = (
         differs={"bat": Differs(
             because=("password shown",),
             says=(rf"Restoring the backup of {_DATE}, the newest on "
-                  r"these discs\.",
+                  r"this disc\.",
                   rf"The backup of {_DATE} is restored\.",
                   r"What you type for the password is shown on the screen",
                   _CLOSING))},
@@ -1547,7 +1547,9 @@ JOURNEYS: tuple[Journey, ...] = (
                       asked=("newest data disc", "which set", "folder",
                              "password"),
                       tools_folder="kept", disc_asked=True,
-                      says=(r"Skipped discs: LCSAS_\w+",
+                      # #1008: the files restored, and the disc the
+                      # others need.
+                      says=(r"files were restored; \d+ needs? discs? LCSAS_\w+",
                             r"type s at its\s+question")),
         differs={"bat": Differs(because=("menu by number",))},
         then=Leg(typed=(Password(PHOTOS), "n"),
@@ -1773,7 +1775,7 @@ JOURNEYS: tuple[Journey, ...] = (
                       restored=FIRST.format(DOC), tools_folder="removed",
                       # Before tier 1's own line, and inside the banner.
                       says=(_OLDER_BEFORE + rf"[\s\S]*Restoring the backup of {_DATE}, "
-                            r"the newest on these discs\.",
+                            r"the newest on this disc\.",
                             r"Restore complete\.[\s\S]*" + _OLDER_BANNER),
                       never_says=(r"No newer data disc found",)),
     ),

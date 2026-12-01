@@ -153,7 +153,7 @@ isn't on the disc currently in your drive:
 
 ```
 +----------------------------------------------------------+
-| Pack 4f3e2a1b9c8d0e7f... is required for the next file.  |
+| A disc is required for the next file.                    |
 | It is on any disc labelled:                              |
 |   LCSAS_TEST_TINY_2026_0003                              |
 | ...                                                      |
@@ -176,8 +176,9 @@ At that prompt:
    and continue.
 
 If you accidentally insert the wrong disc, the binary prints
-`(still not found -- check the disc label and try again)` and
-waits.  Eject and try again.
+`(still not found -- the disc in the drive is LABEL; check the disc
+label and try again)`, naming the disc it read, and waits.  Eject and
+try again.
 
 Type `q` at any disc prompt to stop the restore cleanly (exit code
 75); see [Aborting / re-running](#aborting--re-running).
@@ -189,10 +190,10 @@ Type `q` at any disc prompt to stop the restore cleanly (exit code
 The binary prints periodic progress on stderr:
 
 ```
-[lcsas-restore] Restoring the backup of 2026-11-21 14:02, the newest on these discs.
-[lcsas-restore] restoring snapshot 3f2a9c1d8e4b -> /home/you/restored
-[lcsas-restore] progress: 0 blobs, 0 MB
-[lcsas-restore] progress: 16 blobs, 1 MB
+[lcsas-restore] Restoring the backup of 2026-11-21 14:02, the newest on this disc.
+[lcsas-restore] Restoring to /home/you/restored
+[lcsas-restore] progress: 0 of 73 files, 0 of 228 MB
+[lcsas-restore] progress: 16 of 73 files, 41 of 228 MB
 [lcsas-restore] The backup of 2026-11-21 14:02 is restored.
 [lcsas-restore] restore complete
 ```

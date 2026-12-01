@@ -44,7 +44,8 @@ def build_repo(repo_dir: Path, password: str,
                files: dict[str, bytes],
                v2: bool = False,
                split_packs: int = 1,
-               incompressible: set[str] | None = None) -> str:
+               incompressible: set[str] | None = None,
+               summary: object = None) -> str:
     """Build a synthetic restic repo (v1 by default) containing the given files.
 
     With v2=True, blob plaintexts are zstd-compressed before encryption
@@ -62,6 +63,9 @@ def build_repo(repo_dir: Path, password: str,
     written verbatim and its index entry OMITS uncompressed_length.  Used
     to model an archived .zst file whose content begins with the zstd
     magic; the reader must NOT decompress it.
+
+    *summary*, when not None, is the snapshot's "summary" (#1008: rustic
+    writes one, with total_files_processed and total_bytes_processed).
 
     Returns the snapshot ID (hex).
     """
@@ -235,6 +239,8 @@ def build_repo(repo_dir: Path, password: str,
         "username": "test",
         "tags": [],
     }
+    if summary is not None:
+        snap_doc["summary"] = summary
     snap_plain = json.dumps(snap_doc).encode()
     snap_enc = _encode_repo_file(snap_plain)
     snap_id = hashlib.sha256(snap_enc).hexdigest()

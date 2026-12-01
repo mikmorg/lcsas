@@ -41,6 +41,7 @@
 static int copy_file(const char *src, const char *dst, const char *want_hex);
 static void drain_disc(lcsas_disc_locator *l, const char *root);
 static void disc_name(const char *root, char *out, size_t cap);
+static int folder_of_a_disc(const lcsas_disc_locator *l, const char *path);
 
 /*
  * A disc root whose volume_info.json has been announced (#456).  The
@@ -141,6 +142,7 @@ lcsas_disc_locator_init(lcsas_disc_locator *l,
     l->n_skipped           = 0;
     l->stop_asking         = 0;
     l->skipped_misses      = 0;
+    l->last_miss_skipped   = 0;
     l->auto_mount          = 1;
     /* 2 s: a desktop auto-mount takes a second or two, so a faster
      * poll gains nothing, and each tick costs one readdir per mount
@@ -148,28 +150,63 @@ lcsas_disc_locator_init(lcsas_disc_locator *l,
     l->poll_ms             = 2000;
 }
 
-void
-lcsas_disc_locator_report_skips(const lcsas_disc_locator *l, FILE *o)
+/* #1008: the discs the reader answered 's' for, as "A, B" on `o`. */
+static void
+print_skipped_labels(const lcsas_disc_locator *l, FILE *o)
 {
     size_t i;
-    if (l->skipped_misses == 0) return;
+    for (i = 0; i < l->n_skipped; i++) {
+        fprintf(o, "%s%s", i ? ", " : "", l->skipped_labels[i]);
+    }
+}
+
+void
+lcsas_disc_locator_report_skips(const lcsas_disc_locator *l, FILE *o,
+                                unsigned long long files_done,
+                                long long files_total,
+                                int need_disc)
+{
+    /* The discs are named when an 's' was answered for each of them;
+     * after an 's' at a box that named none, they are not known. */
+    int named = need_disc && l->n_skipped > 0 && !l->stop_asking;
+    int known = files_total > 0
+                && (unsigned long long)files_total >= files_done;
+    unsigned long long rest = known
+        ? (unsigned long long)files_total - files_done : 0;
+
+    if (known) {
+        fprintf(o, "[lcsas-restore] finished with errors: %llu of %lld "
+                   "files were restored; ", files_done, files_total);
+        if (need_disc)
+            fprintf(o, "%llu %s ", rest, rest == 1 ? "needs" : "need");
+        else
+            fprintf(o, "%llu %s not.\n", rest, rest == 1 ? "was" : "were");
+    } else {
+        fprintf(o, "[lcsas-restore] finished with errors: %llu %s "
+                   "restored; ", files_done,
+                files_done == 1 ? "file was" : "files were");
+        if (need_disc)
+            fputs("the others need ", o);
+        else
+            fputs("some were not.\n", o);
+    }
+    if (named) {
+        fputs(l->n_skipped == 1 ? "disc " : "discs ", o);
+        print_skipped_labels(l, o);
+        fputs(".\n", o);
+    } else if (need_disc) {
+        fputs("a disc that was not in a drive.\n", o);
+    }
+    if (l->skipped_misses == 0 || named) return;
     if (l->n_skipped > 0) {
-        fputs("[lcsas-restore] Skipped discs:", o);
-        for (i = 0; i < l->n_skipped; i++) {
-            fprintf(o, "%s %s", i ? "," : "", l->skipped_labels[i]);
-        }
+        fputs("[lcsas-restore] Skipped discs: ", o);
+        print_skipped_labels(l, o);
         fputs(".\n", o);
     }
     if (l->stop_asking) {
         fputs("[lcsas-restore] No disc was asked for after the answer "
               "'s'.\n", o);
     }
-    fprintf(o,
-            "[lcsas-restore] %lu item(s) need a disc that was not in a "
-            "drive; see RESTORE_FAILURES.txt.\n"
-            "[lcsas-restore] If you find a disc later, run the same restore "
-            "again with it in a drive; files already restored are "
-            "skipped.\n", l->skipped_misses);
 }
 
 void
@@ -762,6 +799,25 @@ disc_name(const char *root, char *out, size_t cap)
                                 out, cap, &why) == 1)
         return;
     snprintf(out, cap, "%s", root);
+}
+
+/*
+ * #1008: the label in the volume_info.json at `root`, in `out`.
+ * Returns 1 with it, 0 when there is none (no file, the META disc, a
+ * file that cannot be used).
+ */
+static int
+root_label(const char *root, char *out, size_t cap)
+{
+    char info_path[4096];
+    struct stat st;
+    const char *why;
+    int rc = snprintf(info_path, sizeof info_path, "%s/volume_info.json",
+                      root);
+    return rc > 0 && (size_t)rc < sizeof info_path
+        && stat(info_path, &st) == 0
+        && read_volume_info(info_path, (long long)st.st_size,
+                            out, cap, &why) == 1;
 }
 
 /*
@@ -1499,6 +1555,62 @@ auto_detect_active(const lcsas_disc_locator *l)
 #endif
 }
 
+/* #1008: 1 when `path` is a folder now (a disc taken out is not). */
+static int
+is_dir(const char *path)
+{
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+/*
+ * #1008: the line after a wrong disc: "(still not found -- the disc in
+ * the drive is LABEL; check ...)", naming each disc the box lists
+ * under "Currently searching" by the label in its volume_info.json
+ * (the META disc has none).  With none, the line names no disc.  The
+ * Python reader prints the same (_still_not_found).
+ */
+static void
+print_still_not_found(lcsas_disc_locator *l)
+{
+    FILE *o = l->prompt_out;
+    size_t i;
+    size_t n = l->n_paths + l->n_discovered;
+    int named = 0;
+    int pass;
+
+    /* Pass 0 counts, pass 1 prints. */
+    for (pass = 0; pass < 2; pass++) {
+        int k = 0;
+        if (pass == 1) {
+            if (named == 0) {
+                fputs("(still not found -- check the disc label and try "
+                      "again)\n", o);
+                return;
+            }
+            fputs(named == 1 ? "(still not found -- the disc in the drive is "
+                             : "(still not found -- the discs in the drives "
+                               "are ", o);
+        }
+        for (i = 0; i < n; i++) {
+            const char *root = i < l->n_paths
+                ? l->search_paths[i] : l->discovered_paths[i - l->n_paths];
+            char label[128];
+            if (i >= l->n_paths && folder_of_a_disc(l, root)) continue;
+            if (!is_dir(root) || !root_label(root, label, sizeof label))
+                continue;
+            if (pass == 0) {
+                named++;
+            } else {
+                fprintf(o, "%s%s", k ? ", " : "", label);
+                k++;
+            }
+        }
+    }
+    fputs(named == 1 ? "; check the disc label and try again)\n"
+                     : "; check the disc labels and try again)\n", o);
+}
+
 /*
  * Render one search-path candidate into the prompt's "Currently
  * searching:" block, truncating with a "..." prefix when too long.
@@ -1614,11 +1726,13 @@ print_prompt(lcsas_disc_locator *l, const char *hex, int names_discs)
     FILE *o = l->prompt_out;
     lcsas_catalog *cat = effective_catalog(l);
     size_t i;
+    int listed;
 
     fputc('\n', o);
     fputs("+----------------------------------------------------------+\n", o);
-    fprintf(o, "| Pack %.16s... is required for the next file.  |\n",
-            hex);
+    /* #1008: no pack id on the heir's screen.  "is required for the
+     * next file" is what the test harnesses look for. */
+    fputs("| A disc is required for the next file.                    |\n", o);
 
     if (cat) {
         lcsas_catalog_pack pk;
@@ -1675,15 +1789,22 @@ print_prompt(lcsas_disc_locator *l, const char *hex, int names_discs)
 
     fputs("|                                                          |\n", o);
     fputs("| Currently searching:                                     |\n", o);
+    listed = 0;
     for (i = 0; i < l->n_paths; i++) {
+        /* #1008: not a disc taken out (its mount folder is gone). */
+        if (!is_dir(l->search_paths[i])) continue;
         print_search_path(o, l->search_paths[i]);
+        listed++;
     }
     for (i = 0; i < l->n_discovered; i++) {
         /* #966: not a disc's own folders (the Python reader lists
          * none either). */
         if (folder_of_a_disc(l, l->discovered_paths[i])) continue;
+        if (!is_dir(l->discovered_paths[i])) continue;
         print_search_path(o, l->discovered_paths[i]);
+        listed++;
     }
+    if (listed == 0) print_search_path(o, "(no disc found)");
 
     fputs("|                                                          |\n", o);
     if (l->meta_disc && meta_disc_is_live(l->meta_disc)) {
@@ -1806,8 +1927,8 @@ wait_for_answer_or_disc(lcsas_disc_locator *l, const char *hex,
         if (announced) {
             /* A disc went in, but not the one with this pack.  Say so,
              * and put the "> " back under the line just printed. */
-            fputs("(still not found -- check the disc label and try "
-                  "again)\n> ", l->prompt_out);
+            print_still_not_found(l);
+            fputs("> ", l->prompt_out);
             fflush(l->prompt_out);
             l->mid_prompt_line = 1;
         }
@@ -1827,6 +1948,7 @@ lcsas_disc_locate_pack(lcsas_disc_locator *l,
 
     lcsas_hex_encode(pack_id, 32, hex);
     hex[64] = '\0';
+    l->last_miss_skipped = 0;
 
     /* Fast path: scan all known search paths once (with whatever
      * discoveries are already cached from a prior call). */
@@ -1842,9 +1964,14 @@ lcsas_disc_locate_pack(lcsas_disc_locator *l,
         if (scan_paths(l, hex, out_path, out_path_cap)) return 0;
     }
 
-    if (!l->interactive || l->stop_asking) {
+    if (l->stop_asking) {
+        /* #1008: counted at the end of the restore, not printed. */
+        l->skipped_misses++;
+        l->last_miss_skipped = 1;
+        return -1;
+    }
+    if (!l->interactive) {
         fprintf(stderr, "pack not found: %s\n", hex);
-        if (l->stop_asking) l->skipped_misses++;
         return -1;
     }
 
@@ -1889,8 +2016,9 @@ lcsas_disc_locate_pack(lcsas_disc_locator *l,
         /* #949: every disc that holds the pack was skipped: not found
          * at once, as in a run with no terminal. */
         if (all_skipped) {
-            fprintf(stderr, "pack not found: %s (on a skipped disc)\n", hex);
+            /* #1008: counted at the end of the restore, not printed. */
             l->skipped_misses++;
+            l->last_miss_skipped = 1;
             return -1;
         }
         l->misses++;
@@ -1900,6 +2028,7 @@ lcsas_disc_locate_pack(lcsas_disc_locator *l,
             int j;
             begin_line(l);
             l->skipped_misses++;
+            l->last_miss_skipped = 1;
             if (n_vols <= 0) {
                 l->stop_asking = 1;
                 fprintf(l->prompt_out,
@@ -1918,25 +2047,26 @@ lcsas_disc_locate_pack(lcsas_disc_locator *l,
             return -1;
         }
         if (answer < 0) {
-            fprintf(stderr, "[lcsas-restore] aborted by user\n");
+            /* #1008: main() says the restore stopped, and the script
+             * how to carry on; a blank line sets that apart (and ends
+             * the "> " line when the input ended there). */
+            fputc('\n', l->prompt_out);
             l->reader_quit = 1;
             return -1;
         }
         if (answer > 0) {
             begin_line(l);
-            fprintf(l->prompt_out,
-                    "[lcsas-restore] new disc detected -- no ENTER "
-                    "needed.\n"
-                    "[lcsas-restore] found %.16s...; continuing.\n", hex);
+            fputs("[lcsas-restore] new disc detected -- no ENTER needed.\n"
+                  "[lcsas-restore] found the disc; continuing.\n",
+                  l->prompt_out);
             return 0;
         }
         refresh_discovered(l);
         if (scan_paths(l, hex, out_path, out_path_cap)) {
-            fprintf(l->prompt_out,
-                    "[lcsas-restore] found %.16s...; continuing.\n", hex);
+            fputs("[lcsas-restore] found the disc; continuing.\n",
+                  l->prompt_out);
             return 0;
         }
-        fprintf(l->prompt_out,
-                "(still not found -- check the disc label and try again)\n");
+        print_still_not_found(l);
     }
 }

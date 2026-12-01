@@ -42,8 +42,8 @@
  * the meta disc and reuse the same drive for data discs.
  *
  * Exit status: 0 restored (or listed); 1 failed; 2 usage error;
- * 4 finished, but some items were not restored (each named on stderr
- * and in RESTORE_FAILURES.txt); 74 the target disk is full (free space, then run the same command
+ * 4 finished, but some items were not restored (each listed in
+ * RESTORE_FAILURES.txt); 74 the target disk is full (free space, then run the same command
  * again); 75 the reader typed q at the disc prompt (run the same
  * command again to carry on); 77 wrong password.
  */
@@ -103,8 +103,8 @@
 #define EXIT_DISK_FULL 74
 
 /* Distinct exit status for "the restore finished, but some items could
- * not be restored" (#872): each is named in a NOT RESTORED line and
- * listed in RESTORE_FAILURES.txt (#909: a missing or damaged pack too).
+ * not be restored" (#872): each is listed in RESTORE_FAILURES.txt (#909:
+ * a missing or damaged pack too), most in a NOT RESTORED line too.
  * Exit 1 stays "failed" (the walk stopped early: run again).  restore.sh and
  * restore.bat use 4 for this outcome too, so they pass it on. */
 #define EXIT_NOT_ALL_RESTORED 4
@@ -214,8 +214,7 @@ usage(const char *argv0)
         "    1   failed\n"
         "    2   usage error\n"
         "    4   finished, but some items were not restored (each one\n"
-        "        is named in a NOT RESTORED line and listed in\n"
-        "        RESTORE_FAILURES.txt)\n"
+        "        is listed in RESTORE_FAILURES.txt)\n"
         "    74  the disk you restore to is full; free some space, then\n"
         "        run the same command again\n"
         "    75  you typed q at the disc prompt; run the same command\n"
@@ -669,8 +668,11 @@ main(int argc, char **argv)
 
     /* #952: which backup this is, by its date, as the heir reads it.
      * "The newest" only when no snapshot file was unreadable: one that
-     * could not be read may be newer (#662).  The Python reader says
-     * the same (restic_fallback.py, restore() and backup_date). */
+     * could not be read may be newer (#662).  #1008: "on this disc": the
+     * list is the one disc's the backup set folder came from, and the
+     * heir may have chosen an older disc (the scripts' older-disc
+     * question).  The Python reader says the same (restic_fallback.py,
+     * restore() and backup_date). */
     {
         long newest = lcsas_snapshot_latest(&snaps);
         lcsas_snapshot_date_text(snaps.items[sidx].time, backup_date,
@@ -680,18 +682,21 @@ main(int argc, char **argv)
                     backup_date);
         } else if (sidx == newest) {
             fprintf(stderr, "[lcsas-restore] Restoring the backup of %s, "
-                            "the newest on these discs.\n", backup_date);
+                            "the newest on this disc.\n", backup_date);
         } else {
             char newest_date[64];
             lcsas_snapshot_date_text(snaps.items[newest].time, newest_date,
                                      sizeof newest_date);
             fprintf(stderr, "[lcsas-restore] Restoring the backup of %s; "
-                            "the newest on these discs is of %s.\n",
+                            "the newest on this disc is of %s.\n",
                     backup_date, newest_date);
         }
     }
-    fprintf(stderr, "[lcsas-restore] restoring snapshot %.12s -> %s\n",
-            snaps.items[sidx].file_name, target);
+    /* #1008: where to, not the snapshot id (in --verbose only). */
+    if (verbose)
+        fprintf(stderr, "[lcsas-restore] snapshot %.12s\n",
+                snaps.items[sidx].file_name);
+    fprintf(stderr, "[lcsas-restore] Restoring to %s\n", target);
 
     if (lcsas_mkdir_p(target) != 0) {
         int saved_errno = errno;
@@ -712,10 +717,12 @@ main(int argc, char **argv)
     {
         lcsas_progress progress;
         int tree_rc;
-        /* #966: no denominator.  The index size it showed is not the
-         * snapshot's, so a finished restore ended below 100 %. */
+        /* #1008: the totals are the snapshot's own (its summary); #966
+         * dropped the index size, which is not the snapshot's. */
         lcsas_progress_init(&progress);
-        fputs("[lcsas-restore] progress: 0 blobs, 0 MB\n", stderr);
+        progress.files_total = snaps.items[sidx].total_files;
+        progress.bytes_total = snaps.items[sidx].total_bytes;
+        lcsas_progress_start(&progress);
 
         tree_rc = lcsas_tree_restore(repo_path, &mk, &ix,
                                      snaps.items[sidx].tree_id_hex,
@@ -723,11 +730,11 @@ main(int argc, char **argv)
                                      &progress);
         lcsas_progress_finish(&progress);
         if (tree_rc != 0 && locator.reader_quit) {
+            /* #1008: how to carry on is the script's to say (resume.sh),
+             * and the usage text's (exit 75). */
             fprintf(stderr,
-                    "[lcsas-restore] stopped at the disc prompt.  Files "
-                    "restored so far are kept.\n"
-                    "[lcsas-restore] To carry on, run the same command "
-                    "again; finished files are skipped.\n");
+                    "[lcsas-restore] Stopped at the disc prompt.  Files "
+                    "restored so far are kept.\n");
             rc = EXIT_READER_QUIT;
             goto out;
         }
@@ -746,10 +753,14 @@ main(int argc, char **argv)
              * restored (each one is named above).  Not 0, so the
              * restore is never reported as complete; 4, not 1 (#872),
              * so a script can tell it from a failed run. */
-            fprintf(stderr,
-                    "[lcsas-restore] finished with errors: every other "
-                    "item was restored to %s\n", target);
-            lcsas_disc_locator_report_skips(&locator, stderr);
+            /* #1008: files, not rows (a folder is one row), and what
+             * the others need. */
+            lcsas_disc_locator_report_skips(
+                &locator, stderr, progress.files_done,
+                progress.files_total,
+                progress.items_missing > 0
+                    && progress.items_missing == progress.items_failed
+                    && progress.items_listed == 0);
             rc = EXIT_NOT_ALL_RESTORED;
             goto out;
         }

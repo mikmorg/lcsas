@@ -31,7 +31,7 @@ LABELS = [f"LCSAS_TEST_TINY_2026_000{n}" for n in range(1, 5)]
 # names the disc.
 BOX_NO_HINT = """\
 +----------------------------------------------------------+
-| Pack c3e2247d2646d9f7... is required for the next file.  |
+| A disc is required for the next file.                    |
 | (catalog has the pack, but lists no disc for it)         |
 |                                                          |
 | Currently searching:                                     |
@@ -52,7 +52,7 @@ BOX_HINT = BOX_NO_HINT.replace(
     "| (catalog has the pack, but lists no disc for it)         |\n",
     "| It is on any disc labelled:                              |\n"
     "|   LCSAS_TEST_TINY_2026_0003                              |\n",
-).replace("c3e2247d2646d9f7", "3895a5111808328e")
+)
 
 
 def test_prompt_text_checks_accept_the_real_box() -> None:
@@ -68,10 +68,10 @@ def test_prompt_text_checks_reject_a_reworded_box() -> None:
         smoke.check_prompt_text(reworded)
 
 
-def test_last_box_starts_at_the_pack_line_and_ends_at_the_prompt() -> None:
+def test_last_box_starts_at_the_first_line_and_ends_at_the_prompt() -> None:
     text = "before\n" + BOX_NO_HINT + "\n(still not found -- try again)\n"
     box = smoke.last_box(text)
-    assert box.startswith("| Pack c3e2247d2646d9f7...")
+    assert box.startswith("| A disc is required for the next file.")
     assert box.endswith("+\n> ")  # the closing rule and the "> " tier 1 waits behind
 
 
@@ -82,14 +82,25 @@ def test_labels_named_reads_only_the_lives_on_section() -> None:
     assert smoke.labels_named(BOX_HINT, LABELS) == [LABELS[2]]
 
 
-def test_right_label_prefers_the_hint_then_the_pack_map() -> None:
+def test_right_label_is_the_hint() -> None:
     free = LABELS[1:]
-    packmap = {LABELS[3]: ["c3e2247d2646d9f7" + "0" * 48], LABELS[1]: ["ab" * 32]}
-    assert smoke.right_label(BOX_HINT, [LABELS[2]], free, packmap) == LABELS[2]
-    assert smoke.right_label(BOX_NO_HINT, [], free, packmap) == LABELS[3]
+    assert smoke.right_label([LABELS[2]], free) == LABELS[2]
+    # No hint: not known (#1008: the box names no pack).
+    assert smoke.right_label([], free) is None
     # A disc that is already attached is never "the right one" again.
-    assert smoke.right_label(BOX_NO_HINT, [], LABELS[1:3], packmap) is None
-    assert smoke.right_label(BOX_NO_HINT, [], free, {}) is None
+    assert smoke.right_label([LABELS[0]], free) is None
+
+
+def test_still_missing_names_the_disc_put_in() -> None:
+    one = ("(still not found -- the disc in the drive is "
+           f"{LABELS[1]}; check the disc label and try again)\n> ")
+    two = ("noise\n(still not found -- the discs in the drives are "
+           f"{LABELS[0]}, {LABELS[1]}; check the disc labels and try again)\n")
+    assert smoke.still_missing_names(one, LABELS[1])
+    assert smoke.still_missing_names(two, LABELS[1])
+    assert not smoke.still_missing_names(one, LABELS[2])
+    assert not smoke.still_missing_names(
+        "(still not found -- check the disc label and try again)\n", LABELS[1])
 
 
 def test_at_prompt_needs_a_prompt_printed_after_the_offset() -> None:
@@ -101,8 +112,8 @@ def test_at_prompt_needs_a_prompt_printed_after_the_offset() -> None:
 
 
 def test_continuing_marker_matches_what_tier1_prints() -> None:
-    assert smoke.CONTINUING_RE.search("[lcsas-restore] found c3e2247d2646d9f7...; continuing.")
-    assert not smoke.CONTINUING_RE.search("found c3e2247d...; continuing.")
+    assert smoke.CONTINUING_RE.search("[lcsas-restore] found the disc; continuing.")
+    assert not smoke.CONTINUING_RE.search("found c3e2247d2646d9f7...; continuing.")
 
 
 def test_compare_tree_reports_missing_mismatched_and_extra(tmp_path: Path) -> None:

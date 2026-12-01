@@ -69,6 +69,7 @@ from lcsas.restore._aes_pure import (
 )
 from lcsas.restore._disc_search import (
     _DISK_FULL_ERRNOS,
+    SKIPPED_ATTR,
     DiscSearch,
     _visible,
 )
@@ -531,6 +532,7 @@ def _windows_name_refusal(text: str) -> str | None:
 _FAILURES_HEADER = (
     "LCSAS restore: items that were NOT restored.",
     "Written by the Python reader (tier 3).  Everything else was restored.",
+    "A path that ends in / is a whole folder: no file in it was restored.",
     'A row whose reason starts "special file" is a pipe, socket or',
     "device that this system cannot create.  It holds no data.",
     'A row whose reason starts "link not created: the target file',
@@ -1006,6 +1008,10 @@ class SnapshotMeta:
     paths: list[str] = field(default_factory=list)
     hostname: str = ""
     tags: list[str] = field(default_factory=list)
+    #: #1008: the snapshot's summary (rustic writes one): its count of
+    #: items that are not folders, and their bytes; None when absent.
+    total_files: int | None = None
+    total_bytes: int | None = None
 
 
 class PurePythonRestorer:
@@ -1225,6 +1231,7 @@ class PurePythonRestorer:
         self._failures = []
         self._rows = []
         self._skipped = {_NR_SPECIAL: 0, _NR_LINK: 0}
+        self._files_done = 0
 
         if snapshot_id is not None:
             snap = self._find_snapshot(snapshot_id)
@@ -1233,17 +1240,18 @@ class PurePythonRestorer:
 
         # #952: which backup this is, by its date, as tier 1 says it
         # (main.c).  (A snapshot file that cannot be read stops this
-        # reader before here, so the newest is always known.)
+        # reader before here, so the newest is always known.)  #1008:
+        # "on this disc", the one the backup set folder came from: the
+        # heir may have chosen an older disc.
         date = backup_date(snap.time)
         newest = self._latest_snapshot()
         if snap is newest:
-            _log(f"Restoring the backup of {date}, the newest on these discs.")
+            _log(f"Restoring the backup of {date}, the newest on this disc.")
         else:
-            _log(f"Restoring the backup of {date}; the newest on these discs "
+            _log(f"Restoring the backup of {date}; the newest on this disc "
                  f"is of {backup_date(newest.time)}.")
-        _log(f"Restoring snapshot {snap.snapshot_id[:12]}... "
-             f"({', '.join(snap.paths)})")
-        _log(f"Target: {target}")
+        # #1008: where to, not the snapshot id.
+        _log(f"Restoring to {target}")
 
         # Reset progress state for this restore call.  The pre-pass
         # below only reads tree blobs (which are small), not data
@@ -1258,6 +1266,12 @@ class PurePythonRestorer:
         self._resumed = 0
         if self._progress_enabled:
             self._progress_total_files = self._count_files(snap.tree)
+            # #1008: the snapshot's own totals when it has them: the
+            # count above stops at a folder on a disc not in a drive.
+            if snap.total_files is not None:
+                self._progress_total_files = snap.total_files
+            if snap.total_bytes is not None:
+                self._progress_total_bytes = snap.total_bytes
             _log(f"Counted {self._progress_total_files} file(s) to restore.")
             self._say_slow_aes_estimate()
         self._progress_started = time.monotonic()
@@ -1320,10 +1334,16 @@ class PurePythonRestorer:
         self._write_failure_manifest(target, discs)
         if self._rows:
             _log(f"See {target}/{_FAILURES_NAME} for the list.")
-        # #949: the discs the reader answered 's' for (tier 1 prints the
-        # same lines at the end of an incomplete restore).
-        for line in self._search.report_skips():
-            _log(line)
+        # #949, #1008: files, not rows (a folder is one row), and what the
+        # others need (tier 1 prints the same lines at the end of an
+        # incomplete restore).
+        if self._failures:
+            need_disc = not any(self._skipped.values()) and all(
+                reason.startswith(_PACK_NOT_FOUND)
+                for _path, _blob, reason in self._failures)
+            for line in self._search.report_skips(
+                    self._files_done, snap.total_files, need_disc):
+                _log(line)
         if not self._failures:
             _log(f"The backup of {date} is restored.")
             _log("Restore complete.")
@@ -1506,6 +1526,9 @@ class PurePythonRestorer:
             if not snap_file.is_file():
                 continue
             snap_doc = self._read_json_file(snap_file)
+            summary = snap_doc.get("summary")
+            if not isinstance(summary, dict):
+                summary = {}
             self._snapshots.append(
                 SnapshotMeta(
                     snapshot_id=snap_file.name,
@@ -1514,6 +1537,10 @@ class PurePythonRestorer:
                     paths=snap_doc.get("paths", []),
                     hostname=snap_doc.get("hostname", ""),
                     tags=snap_doc.get("tags", []),
+                    total_files=_summary_count(summary,
+                                               "total_files_processed"),
+                    total_bytes=_summary_count(summary,
+                                               "total_bytes_processed"),
                 )
             )
 
@@ -1711,7 +1738,8 @@ class PurePythonRestorer:
         except (IntegrityError, KeyError, OSError, json.JSONDecodeError) as exc:
             if self._strict:
                 raise
-            self._record_failure(target_dir, tree_id, exc)
+            # #1008: a folder's row ends in "/" (as tier 1's).
+            self._record_failure(target_dir, tree_id, exc, folder=True)
             return
 
         # Track hardlink targets across the whole traversal (one map for
@@ -1782,6 +1810,7 @@ class PurePythonRestorer:
                             # (os.link never overwrites).
                             node_path.unlink(missing_ok=True)
                             os.link(src, node_path)
+                            self._item_done(_node_size(node))
                             continue
                         except OSError:
                             # Cross-device or permission issue — fall
@@ -1792,6 +1821,8 @@ class PurePythonRestorer:
                             )
 
                     self._restore_file(node, node_path)
+                    # (_restore_file counts it for the progress line.)
+                    self._files_done += 1
 
                     # Register as hardlink source for future occurrences
                     if inode and links > 1:
@@ -1827,6 +1858,7 @@ class PurePythonRestorer:
                             _NR_SPECIAL,
                         )
                     else:
+                        self._item_done()
                         self._apply_metadata(node, node_path)
             except _NodeFailed:
                 # Already recorded + logged by the failing leaf; the
@@ -1873,6 +1905,7 @@ class PurePythonRestorer:
                     f"link not created: {os.strerror(exc.errno or 0)}",
                 )
             return
+        self._item_done()
         self._apply_metadata(node, path, is_link=True)
 
     def _restore_file(self, node: dict[str, Any], path: Path) -> None:
@@ -1960,6 +1993,15 @@ class PurePythonRestorer:
         self._progress_done_files += 1
         self._emit_progress()
 
+    def _item_done(self, size: int = 0) -> None:
+        """#1008: an item made that is not a folder and whose data was
+        not written here (a link, a special file, a hardlink of *size*
+        bytes): counted as the snapshot's summary counts it, so a
+        finished restore ends at its totals."""
+        self._files_done += 1
+        self._progress_done_files += 1
+        self._progress_done_bytes += size
+
     def _node_fs_name(self, stored: object, target_dir: Path) -> str | None:
         """The file-system name for a node whose stored name is *stored*,
         or ``None`` (after recording a failure) when it is refused.
@@ -2004,21 +2046,26 @@ class PurePythonRestorer:
         _log(f"NOT RESTORED: {_visible(str(path))} ({_visible(reason)})")
 
     def _record_failure(
-        self, path: Path, blob_id: str, exc: BaseException
+        self, path: Path, blob_id: str, exc: BaseException,
+        *, folder: bool = False,
     ) -> None:
         """Record one per-node failure for the manifest + summary.
 
         A blob that cannot be read gets the reason tier 1 gives it
         (#909: ``pack not found``, ``pack damaged``, ``pack unreadable``
         or ``blob not in index``, then the id); any other error its
-        class and message."""
+        class and message.  A *folder*'s path ends in "/" (#1008).
+        Data on a disc the reader answered 's' for is listed only: the
+        end of the restore counts those (#1008), as tier 1 does."""
         reason = getattr(exc, _REASON_ATTR, None)
         if not isinstance(reason, str):
             reason = f"{type(exc).__name__}: {exc}"
-        row = (str(path), blob_id, reason)
+        shown = f"{path}/" if folder else str(path)
+        row = (shown, blob_id, reason)
         self._failures.append(row)
         self._rows.append(row)
-        _log(f"FAILED (continuing): {path} — {exc}")
+        if not getattr(exc, SKIPPED_ATTR, False):
+            _log(f"FAILED (continuing): {shown} — {exc}")
 
     def _count_files(self, tree_id: str) -> int:
         """Pre-pass: count file nodes reachable from *tree_id*.
@@ -2284,6 +2331,15 @@ class PurePythonRestorer:
 
 
 # ── Resume (#729) ────────────────────────────────────────────────
+
+
+def _summary_count(summary: dict[str, Any], key: str) -> int | None:
+    """#1008: a count of a snapshot's summary (tier 1: summary_count), or
+    None when absent or not a whole number of 0 or more."""
+    n = summary.get(key)
+    if isinstance(n, bool) or not isinstance(n, int) or n < 0:
+        return None
+    return n
 
 
 def _already_restored(node: dict[str, Any], path: Path) -> bool:

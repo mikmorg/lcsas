@@ -77,7 +77,8 @@ MAX_BOXES = 6
 
 # The last line of a disc prompt, then the "> " it waits behind.
 BOX_END = re.compile(r"\+-{58}\+\r?\n> ")
-PACK_RE = re.compile(r"\| Pack ([0-9a-f]{16})\.\.\.")
+# #1008: the box's first line; it names no pack.
+PROMPT = "is required for the next file"
 POSIX_PARENTS = ("/Volumes", "/media", "/mnt", "/run/media")
 
 _WINE_OK = shutil.which("wine") is not None
@@ -143,10 +144,17 @@ class _Fixture:
     def target(self) -> Path:
         return self.prefix / "drive_c" / "restored"
 
-    def disc_holding(self, pack_prefix: str) -> Path | None:
-        for disc in self.discs.values():
-            if any(p.name.startswith(pack_prefix)
-                   for p in (disc / "data").rglob("*") if p.is_file()):
+    def next_disc(self, current: Path | None) -> Path | None:
+        """#1008: the box names no pack.  The next data disc, in name
+        order, other than the one in the drive, that holds a pack no
+        pack cache under the wine prefix holds yet: the disc tier 1 asks
+        for in these fixtures, which it reads in that order."""
+        cached = {p.name for c in self.prefix.rglob("pack-cache")
+                  for p in c.rglob("*") if p.is_file()}
+        for disc in sorted(self.discs.values(), key=lambda d: d.name):
+            if disc != current and any(
+                    p.name not in cached
+                    for p in (disc / "data").rglob("*") if p.is_file()):
                 return disc
         return None
 
@@ -315,7 +323,8 @@ def _drive(fx: _Fixture, run: _Run, *, quit_at: int | None = None,
            swaps: list[str] | None = None) -> list[str]:
     """Answer restore.bat's prompts and tier 1's disc prompts.
 
-    At each disc prompt, put the disc that holds the named pack into D:
+    At each disc prompt, put the next disc that holds a pack not
+    cached yet into D: (#1008: the box names no pack)
     (re-point the symlink) and press ENTER; at prompt ``quit_at`` type q
     instead.  Returns the text of every disc prompt, in order.  ``swaps``
     gets the name of each disc put in that was not in D: already (the
@@ -336,13 +345,12 @@ def _drive(fx: _Fixture, run: _Run, *, quit_at: int | None = None,
         if len(ends) <= len(boxes):
             return boxes  # the end banner, an exit, or the deadline
         end = ends[len(boxes)]
-        box = text[text.rfind("| Pack ", 0, end):end]
+        box = text[text.rfind("\n", 0, text.rfind(PROMPT, 0, end)) + 1:end]
         boxes.append(box)
         if len(boxes) == quit_at or len(boxes) > MAX_BOXES:
             run.send("q")
             continue
-        m = PACK_RE.search(box)
-        disc = fx.disc_holding(m.group(1)) if m else None
+        disc = fx.next_disc(current)
         if disc is not None:
             _map_drive(fx.prefix, "d", disc)  # eject, insert, same letter
             if disc != current and swaps is not None:

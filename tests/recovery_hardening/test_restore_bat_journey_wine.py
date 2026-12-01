@@ -953,7 +953,9 @@ def test_another_set_then_the_tools_folder_goes(fresh: _Wine, tmp_path: Path) ->
 LABEL_C = "LCSAS_TEST_2026_0003"
 LAUNCHER = "Resume LCSAS restore.bat"
 BOX_END = re.compile(r"\+-{58}\+\r?\n> ")
-PACK_RE = re.compile(r"\| Pack ([0-9a-f]{16})\.\.\.")
+# #1008: the box's first line; it names no pack.
+PROMPT = "is required for the next file"
+NAMED = re.compile(r"^\|   (LCSAS_\w+) +\|$", re.M)
 ANY_LABEL = re.compile(r"LCSAS_TEST_\d{4}_\d{4}")
 
 
@@ -988,8 +990,9 @@ def _catalog_of(path: Path, s: _Set, discs: list[tuple[str, list[Path]]]) -> Pat
 
 def _answer_boxes(wine: _Wine, run: _Run, holder: dict[str, Path],
                   quit_at: int | None = None) -> list[str]:
-    """Tier 1's disc prompts, once the password is in: at each, the disc
-    holding the named pack goes into D: (the one drive) and ENTER is
+    """Tier 1's disc prompts, once the password is in: at each, the
+    first disc the prompt names (``holder``: label to disc folder; #1008:
+    the box names no pack) goes into D: (the one drive) and ENTER is
     pressed; at prompt ``quit_at``, q.  Returns each prompt's text."""
     boxes: list[str] = []
     while True:
@@ -1005,12 +1008,13 @@ def _answer_boxes(wine: _Wine, run: _Run, holder: dict[str, Path],
         if len(ends) <= len(boxes):
             return boxes
         end = ends[len(boxes)]
-        boxes.append(text[text.rfind("| Pack ", 0, end):end])
+        boxes.append(text[text.rfind("\n", 0, text.rfind(PROMPT, 0, end)) + 1:end])
         if len(boxes) == quit_at or len(boxes) > 6:
             run.send("q")
             continue
-        m = PACK_RE.search(boxes[-1])
-        disc = holder.get(m.group(1)) if m else None
+        named = [lb for lb in NAMED.findall(boxes[-1].replace("\r", ""))
+                 if lb in holder]
+        disc = holder[named[0]] if named else None
         if disc is not None:
             _map_drive(wine.prefix, "d", disc)  # eject, insert: same letter
         run.send("")
@@ -1078,7 +1082,7 @@ def test_three_discs_one_drive_carry_on_keeps_the_newest_catalog(
         _write_disc(disc, label, [docs], [docs], cat, only={packs[i].name})
         discs[label] = disc
         catalogs[label] = cat
-    holder = {p.name[:16]: discs[lb] for p, lb in zip(packs, labels, strict=True)}
+    holder = dict(discs)  # #1008: by the label the prompt names
     meta = tmp_path / "meta"
     _write_meta(meta, [docs])
     tools = _tools_folder(wine, _Archive(meta, discs, [docs]), "lcsas-three")
