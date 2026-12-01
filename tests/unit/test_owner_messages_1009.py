@@ -183,7 +183,9 @@ def test_repo_add_with_no_config_table_warns(tmp_path, caplog):
     assert "Registered repository 'music'" in text
     assert "lcsas.toml has no [repos.<name>] table for 'music'" in text
     assert "[repos.music]" in text and "password_file = " in text
-    assert "'lcsas scan' skips it, and 'lcsas stage' stops on it" in text
+    assert "Add a [repos.<name>] table for 'music' with its password_file" \
+        in text
+    assert "'lcsas scan' skips it, and 'lcsas stage' refuses to stage" in text
 
 
 def test_repo_add_with_a_table_and_no_password_file_warns(tmp_path, caplog):
@@ -195,6 +197,7 @@ def test_repo_add_with_a_table_and_no_password_file_warns(tmp_path, caplog):
                  str(mirror)]) == 0
     text = _messages(caplog)
     assert "[repos.songs] in lcsas.toml has no password_file" in text
+    assert "Set password_file in [repos.songs]" in text
     assert "has no [repos.<name>] table" not in text
 
 

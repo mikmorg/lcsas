@@ -128,20 +128,23 @@ def _warn_if_not_in_config(
     cfg = config_for_repo(config, name, str(mirror))
     if cfg is None:
         logger.warning(
-            "lcsas.toml has no [repos.<name>] table for '%s'. Add one, "
-            "for example:\n"
+            "lcsas.toml has no [repos.<name>] table for '%s'. Add a "
+            "[repos.<name>] table for '%s' with its password_file, for "
+            "example:\n"
             "  [repos.%s]\n"
             "  mirror_path = \"%s\"\n"
             "  password_file = \"<the file holding its password>\"\n"
-            "Until then 'lcsas scan' skips it, and 'lcsas stage' stops on "
-            "it.", name, name, mirror,
+            "Until then 'lcsas scan' skips it, and 'lcsas stage' refuses "
+            "to stage: it cannot check which of its snapshots have all "
+            "their packs on discs.", name, name, name, mirror,
         )
     elif cfg.password_file is None:
         logger.warning(
-            "[repos.%s] in lcsas.toml has no password_file. Add one "
-            "(password_file = \"<the file holding its password>\"): "
-            "'lcsas stage' cannot check this repository without it.",
-            cfg.name,
+            "[repos.%s] in lcsas.toml has no password_file. Set "
+            "password_file in [repos.%s]: until then 'lcsas stage' refuses "
+            "to stage, as it cannot check which of its snapshots have all "
+            "their packs on discs.",
+            cfg.name, cfg.name,
         )
 
 

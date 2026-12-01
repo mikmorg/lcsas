@@ -27,7 +27,6 @@ from lcsas.burn.next_step import (
 )
 from lcsas.cli.common import _no_drive_message, _size_text
 from lcsas.cli.main import main
-from lcsas.db.connection import get_connection
 from lcsas.db.sessions import create_session
 from lcsas.iso.xorriso import MediaStatus
 from tests.unit.test_burn_keeps_status import _burn, _setup
@@ -52,7 +51,7 @@ def _messages(caplog: pytest.LogCaptureFixture) -> str:
 
 @pytest.mark.parametrize(("n", "text"), [
     (0, "0 bytes"), (999, "999 bytes"), (1024, "1.0 KB"),
-    (450_000, "450.0 KB"), (3_000_000, "3.0 MB"), (99_000_000, "99.0 MB"),
+    (99_999, "100.0 KB"), (450_000, "0.5 MB"), (3_000_000, "3.0 MB"), (99_000_000, "99.0 MB"),
     (100_000_000, "0.1 GB"), (25_000_000_000, "25.0 GB"),
 ])
 def test_sizes_under_a_tenth_of_a_gigabyte_are_not_zero_gb(n, text):
