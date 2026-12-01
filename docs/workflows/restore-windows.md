@@ -378,7 +378,7 @@ layout) or several.
 
     ```
     +----------------------------------------------------------+
-    | Pack 4f3e2a1b9c8d0e7f... is required for the next file.  |
+    | A disc is required for the next file.                    |
     | It is on any disc labelled:                              |
     |   LCSAS_CD700_2026_0001                                  |
     |                                                          |

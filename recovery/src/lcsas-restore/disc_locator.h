@@ -189,6 +189,11 @@ typedef struct lcsas_disc_locator {
     /* #949: packs answered "not found" because of an 's' answer, the
      * one at the prompt included (each fails the item that needed it). */
     unsigned long skipped_misses;
+    /* #1008: 1 when the last lcsas_disc_locate_pack call failed because
+     * of an 's' answer (that one, or one before): the item is listed in
+     * RESTORE_FAILURES.txt, and its "pack not found" lines are not
+     * printed (the end of the restore counts them). */
+    int    last_miss_skipped;
 } lcsas_disc_locator;
 
 /*
@@ -205,11 +210,20 @@ void lcsas_disc_locator_init(lcsas_disc_locator *l,
                              int interactive);
 
 /*
- * #949: at the end of a restore that left items out, name the discs
- * the reader answered 's' for and how many items needed them, on `o`.
- * Prints nothing when no 's' was answered.
+ * #949, #1008: the closing lines of a restore that finished without
+ * some items, on `o`: how many files were restored, of how many, and
+ * what the others need, as "finished with errors: 13 of 73 files were
+ * restored; 60 need disc LABEL."  `files_done` counts the items made
+ * that are not folders; `files_total` is the snapshot's count of them,
+ * or -1 (no summary: the line then has no total).  `need_disc` is 1 when every item not
+ * restored is data on a disc that was not in a drive; the discs are
+ * named when the reader answered 's' for each of them.  Then, when an
+ * 's' did not name them, the skipped discs.
  */
-void lcsas_disc_locator_report_skips(const lcsas_disc_locator *l, FILE *o);
+void lcsas_disc_locator_report_skips(const lcsas_disc_locator *l, FILE *o,
+                                     unsigned long long files_done,
+                                     long long files_total,
+                                     int need_disc);
 
 /*
  * Mark `meta_disc` as the meta disc so the locator (a) never

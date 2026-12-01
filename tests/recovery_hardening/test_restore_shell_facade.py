@@ -416,7 +416,7 @@ def test_swap_loop_swaps_for_a_box_already_seen(swap_env: dict[str, str]) -> Non
 # Tier 1's disc box as the 2026-11-19 runs' screens show it (#917).
 _TIER1_BOX = """\
 +----------------------------------------------------------+
-| Pack 69b14ed4e3a67f16... is required for the next file.  |
+| A disc is required for the next file.                    |
 | It is on any disc labelled:                              |
 |   LCSAS_TEST_TINY_2026_0003                              |
 |                                                          |
@@ -486,9 +486,10 @@ def test_swap_loop_needs_a_data_disc(swap_env: dict[str, str], tmp_path: Path) -
 # for each pack of a spec.  It finds the pack only once the disc that holds
 # it is the one last inserted (read from the stub disc-loader's log).  A
 # wrong disc gets "(still not found ...)" and the same box again, as tier 1
-# does.  Spec lines: PACK HOLDER NAMED...  NAMED is the box's "It is on any
-# disc labelled:" list, "-" for a box that lists none, or "newer:LABEL" for
-# tier 3's "It is on a disc newer than: LABEL".
+# does.  (The box names no pack since #1008.)  Spec lines: PACK HOLDER
+# NAMED...  NAMED is the box's "It is on any disc labelled:" list, "-"
+# for a box that lists none, or "newer:LABEL" for tier 3's "It is on a
+# disc newer than: LABEL".
 
 _FAKE_TIER1 = r'''
 log=$1; spec=$2
@@ -496,7 +497,7 @@ frame() { printf '|   %-54s |\n' "$1"; }
 box() {
     echo
     echo "+----------------------------------------------------------+"
-    printf '| Pack %.16s... is required for the next file.  |\n' "$1"
+    echo "| A disc is required for the next file.                    |"
     case "$2" in
         -) echo "| (catalog has the pack, but lists no disc for it)         |" ;;
         newer:*)
@@ -533,7 +534,7 @@ while read -r pack holder named <&3; do
         echo "(still not found -- check the disc label and try again)"
         box "$pack" "$named"
     done
-    echo "[lcsas-restore] found $pack...; continuing."
+    echo "[lcsas-restore] found the disc; continuing."
 done
 echo "[lcsas-restore] restore complete"
 printf 'Restore another backup set from these discs? [y/N] '
@@ -583,6 +584,21 @@ def test_swap_loop_tries_the_next_named_disc_when_the_box_comes_back(
     done = _swap_loop_within(swap_env, 60)
     assert done.returncode == 0, f"{done.stdout}\n{done.stderr}"
     assert _inserts(swap_env) == ["LCSAS_D2", "LCSAS_D3"]
+
+
+def test_swap_loop_tries_afresh_for_the_next_box(
+    swap_env: dict[str, str], tmp_path: Path,
+) -> None:
+    """#1008: the box names no pack, so a box is "the same one back" only
+    after a "(still not found" line.  The next pack's box, naming the same
+    discs, starts its tries afresh: its first named disc goes in again."""
+    _start_fake_tier1(swap_env, tmp_path, [
+        "dddddddddddddddd44 LCSAS_D2 LCSAS_D2 LCSAS_D3",
+        "eeeeeeeeeeeeeeee55 LCSAS_D3 LCSAS_D2 LCSAS_D3",
+    ])
+    done = _swap_loop_within(swap_env, 60)
+    assert done.returncode == 0, f"{done.stdout}\n{done.stderr}"
+    assert _inserts(swap_env) == ["LCSAS_D2", "LCSAS_D2", "LCSAS_D3"]
 
 
 @pytest.mark.parametrize("named", ["-", "newer:LCSAS_D3"])

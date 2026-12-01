@@ -128,6 +128,7 @@ typedef struct {
 
 typedef struct {
     unsigned long count[3];
+    unsigned long missing; /* #1008: NR_FAILED rows "pack not found" */
     char **rows;           /* "path\treason\t" (blob id empty), malloc'd */
     size_t nrows;
     size_t cap;
@@ -195,16 +196,18 @@ visible_text(char *out, const char *s, size_t n)
 
 /* "<dir>/<name>\t<reason>\t" with each part made visible; malloc'd,
  * or NULL when out of memory.  A NULL `name` makes `dir` the whole
- * path (#909: a folder whose listing cannot be read, the restore
- * target itself included).  *path_len gets the length of the path
- * part. */
+ * path (#909: a file whose data cannot be read, or a folder whose
+ * listing cannot be read, the restore target itself included).  A
+ * folder's path ends in "/" (`folder`, #1008).  *path_len gets the
+ * length of the path part. */
 static char *
 nr_row(const char *dir, const char *name, size_t name_len,
-       const char *reason, size_t *path_len)
+       const char *reason, int folder, size_t *path_len)
 {
     size_t dl = strlen(dir), rl = strlen(reason);
     size_t pn = visible_text(NULL, dir, dl)
-                + (name ? 1 + visible_text(NULL, name, name_len) : 0);
+                + (name ? 1 + visible_text(NULL, name, name_len) : 0)
+                + (folder ? 1 : 0);
     size_t total = pn + 1 + visible_text(NULL, reason, rl) + 1;
     char *row = (char *)malloc(total + 1);
     size_t o = 0;
@@ -214,6 +217,7 @@ nr_row(const char *dir, const char *name, size_t name_len,
         row[o++] = '/';
         o += visible_text(row + o, name, name_len);
     }
+    if (folder) row[o++] = '/';
     row[o++] = '\t';
     o += visible_text(row + o, reason, rl);
     row[o++] = '\t';
@@ -222,23 +226,33 @@ nr_row(const char *dir, const char *name, size_t name_len,
     return row;
 }
 
-/* Name one item that is not restored: a "NOT RESTORED" line on stderr,
- * a row for RESTORE_FAILURES.txt, and a count of its kind. */
+/* #1008: how nr_report_entry lists an item. */
+#define NR_FOLDER 1   /* a folder: its path ends in "/" */
+#define NR_QUIET  2   /* the row only, no NOT RESTORED line */
+
+/* Name one item that is not restored: a "NOT RESTORED" line on stderr
+ * (not with NR_QUIET), a row for RESTORE_FAILURES.txt, and a count of
+ * its kind. */
 static void
-nr_report_item(nr_report *rep, int kind, const char *dir,
-               const char *name, size_t name_len, const char *reason)
+nr_report_entry(nr_report *rep, int kind, const char *dir,
+                const char *name, size_t name_len, const char *reason,
+                int flags)
 {
     size_t plen = 0;
-    char *row = nr_row(dir, name, name_len, reason, &plen);
+    char *row = nr_row(dir, name, name_len, reason, flags & NR_FOLDER,
+                       &plen);
     rep->count[kind]++;
+    if (kind == NR_FAILED && strncmp(reason, "pack not found", 14) == 0)
+        rep->missing++;
     if (!row) {
         fprintf(stderr, "NOT RESTORED: %s/... (%s)\n", dir, reason);
         rep->rows_lost++;
         return;
     }
     /* The row is "<path>\t<reason>\t": print both parts as shown. */
-    fprintf(stderr, "NOT RESTORED: %.*s (%.*s)\n", (int)plen, row,
-            (int)(strlen(row) - plen - 2), row + plen + 1);
+    if (!(flags & NR_QUIET))
+        fprintf(stderr, "NOT RESTORED: %.*s (%.*s)\n", (int)plen, row,
+                (int)(strlen(row) - plen - 2), row + plen + 1);
     if (rep->nrows == rep->cap) {
         size_t ncap = rep->cap ? rep->cap * 2 : 16;
         char **p = (char **)realloc(rep->rows, ncap * sizeof(char *));
@@ -251,6 +265,13 @@ nr_report_item(nr_report *rep, int kind, const char *dir,
         rep->cap = ncap;
     }
     rep->rows[rep->nrows++] = row;
+}
+
+static void
+nr_report_item(nr_report *rep, int kind, const char *dir,
+               const char *name, size_t name_len, const char *reason)
+{
+    nr_report_entry(rep, kind, dir, name, name_len, reason, 0);
 }
 
 static void
@@ -698,17 +719,62 @@ lcsas_progress_init(lcsas_progress *p)
     p->last_tick_bytes = 0;
     p->blobs_per_tick = LCSAS_PROGRESS_DEFAULT_BLOBS_PER_TICK;
     p->bytes_per_tick = LCSAS_PROGRESS_DEFAULT_BYTES_PER_TICK;
+    p->files_done = 0;
+    p->files_total = -1;
+    p->bytes_total = -1;
+    p->items_failed = 0;
+    p->items_missing = 0;
+    p->items_listed = 0;
 }
 
 static void
 emit_progress_line(const lcsas_progress *p)
 {
-    /* Bytes as whole MB (no decimal point in the number).  No total
-     * (#966): see lcsas_progress in tree.h. */
+    /* Bytes as whole MB (no decimal point in the number).  The totals
+     * are the snapshot's own (#1008): see lcsas_progress in tree.h. */
     unsigned long long mb = p->bytes_done / (1024ULL * 1024ULL);
-    fprintf(stderr,
-            "[lcsas-restore] progress: %llu blobs, %llu MB\n",
-            p->blobs_done, mb);
+    if (p->files_total > 0 && p->bytes_total >= 0) {
+        fprintf(stderr,
+                "[lcsas-restore] progress: %llu of %lld files, "
+                "%llu of %lld MB\n",
+                p->files_done, p->files_total, mb,
+                p->bytes_total / (1024LL * 1024LL));
+    } else {
+        fprintf(stderr,
+                "[lcsas-restore] progress: %llu files, %llu MB\n",
+                p->files_done, mb);
+    }
+}
+
+void
+lcsas_progress_start(const lcsas_progress *p)
+{
+    if (!p || !p->enabled) return;
+    emit_progress_line(p);
+}
+
+/* #1008: one item made that is not a folder.  `bytes` is the size of a
+ * file whose data was not read (a file an earlier run finished, a
+ * hardlink), so a finished restore ends at the snapshot's total. */
+static void
+progress_item(lcsas_progress *p, unsigned long long bytes)
+{
+    if (!p) return;
+    p->files_done++;
+    p->bytes_done += bytes;
+}
+
+/* #1008: the "size" of the node at toks[node_idx], or 0. */
+static unsigned long long
+node_size(const char *src, const lcsas_json_tok *toks, long node_idx)
+{
+    long size_idx = lcsas_json_obj_get(src, toks, node_idx, "size");
+    long long n = 0;
+    if (size_idx < 0 || toks[size_idx].type != LCSAS_JSON_NUMBER
+            || lcsas_json_decode_int(src, &toks[size_idx], &n) != 0
+            || n < 0)
+        return 0;
+    return (unsigned long long)n;
 }
 
 void
@@ -717,9 +783,11 @@ lcsas_progress_tick(lcsas_progress *p, unsigned long long blob_len)
     unsigned long long d_blobs;
     unsigned long long d_bytes;
 
-    if (!p || !p->enabled) return;
+    if (!p) return;
+    /* #1008: counted with the lines off too (the closing count). */
     p->blobs_done++;
     p->bytes_done += blob_len;
+    if (!p->enabled) return;
 
     d_blobs = p->blobs_done - p->last_tick_blobs;
     d_bytes = p->bytes_done - p->last_tick_bytes;
@@ -766,6 +834,16 @@ read_fail_reason(int code, const unsigned char pack_id[LCSAS_BLOB_ID_LEN],
     hex[LCSAS_HEX_BLOB_ID_LEN] = '\0';
     sprintf(reason, "%s: %s", what, hex);
     return 0;
+}
+
+/* #1008: 1 when `reason` is a pack not found because the reader
+ * answered 's' for its disc: listed in RESTORE_FAILURES.txt and counted
+ * at the end, with no NOT RESTORED line. */
+static int
+skip_caused(const struct lcsas_disc_locator *locator, const char *reason)
+{
+    return locator && locator->last_miss_skipped
+        && strncmp(reason, "pack not found", 14) == 0;
 }
 
 /* Issue #909 -- "blob not in index: <id>", the id as stored (at most
@@ -892,6 +970,11 @@ restore_file_node(const char *repo_path,
                     fprintf(stderr,
                             "[lcsas-restore] skipping already-restored: %s\n",
                             target_path);
+                    /* #1008: its bytes count as done (the walk counts
+                     * the file). */
+                    if (progress)
+                        progress->bytes_done +=
+                            (unsigned long long)expected_size;
                     /* #909: a partial file a later, stopped run left
                      * is not needed (tier 3 removes it too). */
                     if (pk == LCSAS_ENTRY_FILE || pk == LCSAS_ENTRY_LINK) {
@@ -947,6 +1030,9 @@ restore_file_node(const char *repo_path,
                             (void)utimensat(AT_FDCWD, target_path, ts, 0);
                         }
                     }
+                    /* #1008: its bytes count as done. */
+                    if (progress)
+                        progress->bytes_done += node_size(src, toks, node_idx);
                     return 0;
                 }
                 /* link() failed (cross-device? EXDEV on weird
@@ -1178,7 +1264,8 @@ restore_file_node(const char *repo_path,
         errno = saved_errno;
     }
     if (rc == TREE_ITEM_LISTED) {
-        nr_report_item(rep, NR_FAILED, target_path, NULL, 0, reason);
+        nr_report_entry(rep, NR_FAILED, target_path, NULL, 0, reason,
+                        skip_caused(locator, reason) ? NR_QUIET : 0);
     }
     return rc;
 }
@@ -1383,7 +1470,8 @@ tree_restore_recurse(const char *repo_path,
     if (!loc) {
         fprintf(stderr, "tree blob not found: %s\n", tree_id_hex);
         not_in_index_reason(tree_id_hex, strlen(tree_id_hex), g_reason);
-        nr_report_item(rep, NR_FAILED, target_dir, NULL, 0, g_reason);
+        nr_report_entry(rep, NR_FAILED, target_dir, NULL, 0, g_reason,
+                        NR_FOLDER);
         return 0;
     }
     {
@@ -1393,7 +1481,9 @@ tree_restore_recurse(const char *repo_path,
             if (read_fail_reason(brc, loc->pack_id, locator, g_reason) != 0) {
                 return -1;
             }
-            nr_report_item(rep, NR_FAILED, target_dir, NULL, 0, g_reason);
+            nr_report_entry(rep, NR_FAILED, target_dir, NULL, 0, g_reason,
+                            NR_FOLDER | (skip_caused(locator, g_reason)
+                                         ? NR_QUIET : 0));
             return 0;
         }
     }
@@ -1519,12 +1609,16 @@ tree_restore_recurse(const char *repo_path,
                                         hlmap, rep);
                 /* #909: its data could not be read; it is listed. */
                 if (frc == TREE_ITEM_LISTED) continue;
+                if (frc == 0) progress_item(progress, 0);
                 if (frc != 0) {
                     /* Issue #654 — name the system error when there is
                      * one, so "permission denied" or "read-only file
                      * system" is not hidden behind a bare failure. */
                     int saved_errno = errno;
                     if (frc == LCSAS_TREE_DISK_FULL) rc = frc;
+                    /* #1008: 'q' at the disc prompt is no failure; main
+                     * says the restore stopped. */
+                    if (locator && locator->reader_quit) goto out;
                     if (saved_errno != 0) {
                         fprintf(stderr, "file restore failed: %s (%s)\n",
                                 node_path, strerror(saved_errno));
@@ -1642,15 +1736,16 @@ tree_restore_recurse(const char *repo_path,
                                        name_buf, strlen(name_buf), reason);
                     }
                 }
-#ifndef _WIN32
                 else {
+                    progress_item(progress, 0);
+#ifndef _WIN32
                     /* Issues #188, #189, #190, #785 — the link's own
                      * owner (lchown), xattrs and times
                      * (AT_SYMLINK_NOFOLLOW), never its target's. */
                     apply_path_meta((char *)blob, toks, ntoks, t,
                                     node_path, 1, 0);
-                }
 #endif
+                }
             } else {
                 /* Issue #783: a FIFO, socket or device.  Made as rustic
                  * makes it; when this system will not (a device needs
@@ -1675,13 +1770,14 @@ tree_restore_recurse(const char *repo_path,
                     nr_report_item(rep, NR_SPECIAL, target_dir, name_buf,
                                    strlen(name_buf), reason);
                 }
-#ifndef _WIN32
                 else {
+                    progress_item(progress, 0);
+#ifndef _WIN32
                     apply_path_meta((char *)blob, toks, ntoks, t, node_path,
                                     0, node_posix_mode((char *)blob, toks,
                                                        t, 0600));
-                }
 #endif
+                }
             }
         }
         if (toks[t].start >= toks[nodes_arr].end) break;
@@ -1700,6 +1796,7 @@ out:
 static const char *const failures_header[] = {
     "LCSAS restore: items that were NOT restored.",
     "Written by lcsas-restore (tier 1).  Everything else was restored.",
+    "A path that ends in / is a whole folder: no file in it was restored.",
     "A row whose reason starts \"special file\" is a pipe, socket or",
     "device that this system cannot create.  It holds no data.",
     "A row whose reason starts \"link not created: the target file",
@@ -1795,6 +1892,12 @@ lcsas_tree_restore(const char *repo_path,
                               &rep, 0);
     walk_done = (rc == 0);
     hardlink_map_free(&hlmap);
+    /* #1008: for the closing lines (lcsas_disc_locator_report_skips). */
+    if (progress) {
+        progress->items_failed = rep.count[NR_FAILED];
+        progress->items_missing = rep.missing;
+        progress->items_listed = rep.count[NR_SPECIAL] + rep.count[NR_LINK];
+    }
     /* Issues #781, #783: say how many items were not restored, of each
      * kind, and where the list is.  Tier 3 prints the same sentences.
      * Only errors make the restore "finished with errors". */

@@ -3,7 +3,7 @@
 #966 item 2 wanted the date at the end of a restore too.
 
 - Before the restore: "Restoring the backup of 2026-11-21 14:02, the
-  newest on these discs."  An older backup, chosen with ``--snapshot``,
+  newest on this disc."  An older backup, chosen with ``--snapshot``,
   is named with the newest beside it.
 - At the end of a restore that worked: "The backup of 2026-11-21 14:02
   is restored."
@@ -110,7 +110,7 @@ def test_the_newest_backup_is_named_by_its_date(
     res = _restore(reader, repo, pw, tmp_path / "out")
     out = res.stdout + res.stderr
     assert res.returncode == 0, out
-    start = f"Restoring the backup of {newest}, the newest on these discs."
+    start = f"Restoring the backup of {newest}, the newest on this disc."
     end = f"The backup of {newest} is restored."
     assert start in out, out
     assert end in out, out
@@ -126,10 +126,10 @@ def test_an_older_backup_is_named_with_the_newest(
     res = _restore(reader, repo, pw, tmp_path / "out", "--snapshot", old_id[:8])
     out = res.stdout + res.stderr
     assert res.returncode == 0, out
-    assert (f"Restoring the backup of {old}; the newest on these discs "
+    assert (f"Restoring the backup of {old}; the newest on this disc "
             f"is of {newest}.") in out, out
     assert f"The backup of {old} is restored." in out, out
-    assert "the newest on these discs." not in out, out
+    assert "the newest on this disc." not in out, out
 
 
 @pytest.mark.parametrize("reader", READERS)

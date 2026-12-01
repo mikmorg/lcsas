@@ -622,10 +622,10 @@ WORKFLOW EXAMPLE (one-drive case)
   [lcsas-restore] master key loaded
   [lcsas-restore] indexed 12,847 blobs
   [lcsas-restore] loaded 4 snapshot(s)
-  [lcsas-restore] restoring snapshot a1b2c3d4 -> /home/alice/restored
+  [lcsas-restore] Restoring to /home/alice/restored
 
   +----------------------------------------------------------+
-  | Pack 4f3e2a1b9c8d1234... is required for the next file.  |
+  | A disc is required for the next file.                    |
   | (no disc catalog yet: insert your newest data disc)      |
   |                                                          |
   | Currently searching: ...                                 |
@@ -648,7 +648,7 @@ WORKFLOW EXAMPLE (one-drive case)
 
   (heir ejects meta disc, inserts data disc, presses ENTER)
 
-  [lcsas-restore] found 4f3e2a1b9c8d...; continuing.
+  [lcsas-restore] found the disc; continuing.
 
   With the pack cache on (the default), the first time tier 1 sees a
   data disc it copies all of it into the cache and says so:
@@ -661,18 +661,19 @@ WORKFLOW EXAMPLE (one-drive case)
   the OS mounts while it waits is picked up on the next 2 s re-scan:
 
   [lcsas-restore] new disc detected -- no ENTER needed.
-  [lcsas-restore] found 4f3e2a1b9c8d...; continuing.
+  [lcsas-restore] found the disc; continuing.
 
   Each re-scan also names every newly mounted disc by its
-  volume_info.json label (#456).  A wrong disc is named and flagged,
-  and the prompt keeps waiting:
+  volume_info.json label (#456).  A wrong disc is named and flagged
+  (#1008: by the label of each disc the box lists), and the prompt keeps
+  waiting:
 
   [lcsas-restore] mounted the disc labelled LCSAS_BD25_2027_0005 at /media/alice/...
-  (still not found -- check the disc label and try again)
+  (still not found -- the disc in the drive is LCSAS_BD25_2027_0005; check the disc label and try again)
   >
   [lcsas-restore] mounted the disc labelled LCSAS_BD25_2027_0003 at /media/alice/...
   [lcsas-restore] new disc detected -- no ENTER needed.
-  [lcsas-restore] found 4f3e2a1b9c8d...; continuing.
+  [lcsas-restore] found the disc; continuing.
 
 KNOWN LIMITATIONS
 ─────────────────

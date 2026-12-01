@@ -948,6 +948,34 @@ snap_time_qsort_cmp(const void *a, const void *b)
     return lcsas_snapshot_time_cmp(sa->time, sb->time);
 }
 
+/* #1008: the counts of the snapshot's "summary" object (rustic writes
+ * one): total_files_processed, the items that are not folders, and
+ * total_bytes_processed, their bytes.  -1 for one that is absent or not
+ * a whole number of 0 or more. */
+static long long
+summary_count(const char *src, const lcsas_json_tok *toks, long obj,
+              const char *key)
+{
+    long long n = -1;
+    long i = lcsas_json_obj_get(src, toks, obj, key);
+    if (i < 0 || toks[i].type != LCSAS_JSON_NUMBER
+            || lcsas_json_decode_int(src, &toks[i], &n) != 0 || n < 0)
+        return -1;
+    return n;
+}
+
+static void
+snapshot_summary(const char *src, const lcsas_json_tok *toks,
+                 lcsas_snapshot *snap)
+{
+    long sum = lcsas_json_obj_get(src, toks, 0, "summary");
+    snap->total_files = -1;
+    snap->total_bytes = -1;
+    if (sum < 0 || toks[sum].type != LCSAS_JSON_OBJECT) return;
+    snap->total_files = summary_count(src, toks, sum, "total_files_processed");
+    snap->total_bytes = summary_count(src, toks, sum, "total_bytes_processed");
+}
+
 int
 lcsas_repo_load_snapshots(const char *repo_path,
                           const lcsas_master_key *mk,
@@ -1061,6 +1089,7 @@ lcsas_repo_load_snapshots(const char *repo_path,
             }
         }
 
+        snapshot_summary((char *)plain, toks, &snap);
         snap_list_push(out, &snap);
         free(plain);
         free(toks);
@@ -1154,7 +1183,11 @@ lcsas_repo_read_blob(const char *repo_path,
     }
 
     if (!found) {
-        fprintf(stderr, "pack not found: %s\n", hex);
+        /* #1008: not for a disc the reader answered 's' for (the end of
+         * the restore counts those), nor after 'q' (the restore stops). */
+        if (extra_locator == NULL || (!extra_locator->last_miss_skipped
+                                      && !extra_locator->reader_quit))
+            fprintf(stderr, "pack not found: %s\n", hex);
         return LCSAS_REPO_ERR_NOT_FOUND;
     }
 

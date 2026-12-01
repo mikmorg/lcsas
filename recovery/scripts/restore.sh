@@ -4834,8 +4834,8 @@ FALLBACK="${LCSAS_TIER_FALLBACK:-0}"
 
 # The person chose an older disc at the older-disc question (#1002): say
 # so before the restore starts.  The reader then says "Restoring the
-# backup of DATE, the newest on these discs": the discs in reach, of
-# which this is the newest, so the two lines agree.
+# backup of DATE, the newest on this disc" (#1008), so the two lines
+# agree.
 if [ -n "$OLDER_DISC" ]; then
     printf '\nYou chose an older disc.  The backup restored next is the newest on THIS\n' >&2
     printf 'disc; a later disc holds a newer one.\n' >&2

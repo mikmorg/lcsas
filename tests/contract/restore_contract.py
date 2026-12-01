@@ -611,7 +611,8 @@ CASES: list[Case] = [
             exit=ReaderExit.NOT_ALL_RESTORED,
             restored={b"a": File(b"alpha\n")},
             failures=(("b", _PACK_NOT_FOUND),),
-            summary=rf"Skipped discs: {_V2}, {_V1}\.",
+            # #1008: the files not restored, and the discs they need.
+            summary=rf"restored; (1 needs|the others need) discs {_V2}, {_V1}\.",
             discs=(_V2, _V1),
         ),
         replaces="new (#949)",
@@ -626,7 +627,8 @@ CASES: list[Case] = [
             exit=ReaderExit.NOT_ALL_RESTORED,
             restored={b"a": File(b"alpha\n")},
             failures=(("b", _PACK_NOT_FOUND), ("c", _PACK_NOT_FOUND)),
-            summary=r"2 item\(s\) need a disc that was not in a drive",
+            # #1008: files, not items, and the discs they need.
+            summary=r"restored; (2 need|the others need) discs ",
         ),
         replaces="new (#949)",
     ),
@@ -688,7 +690,8 @@ CASES: list[Case] = [
             exit=ReaderExit.NOT_ALL_RESTORED,
             restored={b"a": File(b"alpha\n"), b"sub": Dir(),
                       b"z": File(b"zed\n")},
-            failures=(("sub", _PACK_NOT_FOUND),),
+            # #1008: a folder's row ends in "/".
+            failures=(("sub/", _PACK_NOT_FOUND),),
             summary=_NOT_ALL,
         ),
     ),

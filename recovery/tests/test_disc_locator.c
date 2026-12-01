@@ -397,8 +397,103 @@ locate_with_answers(lcsas_disc_locator *l, const char *dir,
     rc = lcsas_disc_locate_pack(l, missing, found, sizeof found);
     alarm(0);
     /* Every box drawn so far in this run's transcript. */
-    *boxes = count_lines_with(l->prompt_out, "| Pack ");
+    *boxes = count_lines_with(l->prompt_out,
+                              "is required for the next file");
     return rc;
+}
+
+/*
+ * #1008: the box lists only the search paths still there (a disc taken
+ * out is not), and "(no disc found)" when none is; ENTER with a wrong
+ * disc names each disc listed, by its label.
+ */
+static int
+test_box_names_discs_1008(const char *tmpdir)
+{
+    int bad = 0;
+    unsigned char missing[32];
+    char a[512], b[512], gone[512], plain[512];
+    const char *search[4];
+    lcsas_disc_locator l;
+    FILE *out;
+    FILE *in;
+    int pfd[2];
+    int boxes;
+    int pass;
+
+    memset(missing, 0x5a, sizeof missing);
+    make_labelled_disc(tmpdir, "names_A", "{\"label\": \"NAMES_A_0001\"}");
+    make_labelled_disc(tmpdir, "names_B", "{\"label\": \"NAMES_B_0002\"}");
+    make_labelled_disc(tmpdir, "names_plain", NULL);
+    snprintf(a, sizeof a, "%s/names_A", tmpdir);
+    snprintf(b, sizeof b, "%s/names_B", tmpdir);
+    snprintf(plain, sizeof plain, "%s/names_plain", tmpdir);
+    snprintf(gone, sizeof gone, "%s/names_gone", tmpdir);
+
+    /* Pass 0: two labelled discs, a plain folder and a disc taken out.
+     * Pass 1: one labelled disc.  Pass 2: only the disc taken out. */
+    for (pass = 0; pass < 3; pass++) {
+        size_t n = 0;
+        if (pass == 0) {
+            search[n++] = a; search[n++] = gone;
+            search[n++] = plain; search[n++] = b;
+        } else if (pass == 1) {
+            search[n++] = a;
+        } else {
+            search[n++] = gone;
+        }
+        out = tmpfile();
+        if (!out || pipe(pfd) != 0) {
+            fprintf(stderr, "FAIL 1008 names: setup\n");
+            if (out) fclose(out);
+            return bad + 1;
+        }
+        /* ENTER (the wrong disc), then q. */
+        if (write(pfd[1], "\nq\n", 3) != 3) { /* input ends early: q */ }
+        close(pfd[1]);
+        in = fdopen(pfd[0], "r");
+        lcsas_disc_locator_init(&l, search, n, NULL, 1);
+        lcsas_disc_locator_set_auto_mount(&l, 0);
+        if (in) l.prompt_in = in;
+        l.prompt_out = out;
+        if (locate_with_answers(&l, tmpdir, missing, &boxes) != -1
+                || !l.reader_quit || boxes != 2
+                || box_lines_are_60(out, "1008 names") <= 0
+                || count_lines_with(out, "names_gone") != 0
+                || count_lines_with(out, "[lcsas-restore] aborted") != 0) {
+            fprintf(stderr, "FAIL 1008 names: pass %d box\n", pass);
+            bad++;
+        }
+        if (pass == 0
+                && (count_lines_with(out, "names_plain") != 2
+                    || count_lines_with(out,
+                           "(still not found -- the discs in the drives are "
+                           "NAMES_A_0001, NAMES_B_0002; check the disc labels "
+                           "and try again)") != 1)) {
+            fprintf(stderr, "FAIL 1008 names: two discs\n");
+            bad++;
+        }
+        if (pass == 1
+                && count_lines_with(out,
+                       "(still not found -- the disc in the drive is "
+                       "NAMES_A_0001; check the disc label and try "
+                       "again)") != 1) {
+            fprintf(stderr, "FAIL 1008 names: one disc\n");
+            bad++;
+        }
+        if (pass == 2
+                && (count_lines_with(out, "|   (no disc found)") != 2
+                    || count_lines_with(out,
+                           "(still not found -- check the disc label and "
+                           "try again)") != 1)) {
+            fprintf(stderr, "FAIL 1008 names: no disc\n");
+            bad++;
+        }
+        lcsas_disc_locator_free(&l);
+        if (in) fclose(in); else close(pfd[0]);
+        fclose(out);
+    }
+    return bad;
 }
 
 static int
@@ -508,12 +603,30 @@ test_skip_answer(const char *tmpdir)
     }
     rep = tmpfile();
     if (rep) {
-        lcsas_disc_locator_report_skips(&l, rep);
+        /* #1008: files, of the snapshot's total, and the discs named. */
+        lcsas_disc_locator_report_skips(&l, rep, 4, 7, 1);
         if (count_lines_with(rep,
-                "Skipped discs: DISC_B_0002, DISC_A_0001, DISC_C_0003.") != 1
-                || count_lines_with(rep, "3 item(s) need a disc") != 1
+                "[lcsas-restore] finished with errors: 4 of 7 files were "
+                "restored; 3 need discs DISC_B_0002, DISC_A_0001, "
+                "DISC_C_0003.") != 1
+                || count_lines_with(rep, "Skipped discs") != 0
                 || count_lines_with(rep, "No disc was asked for") != 0) {
             fprintf(stderr, "FAIL 949: report\n"); bad++;
+        }
+        fclose(rep);
+    }
+    rep = tmpfile();
+    if (rep) {
+        /* Not every item is on a skipped disc: not named in the count;
+         * the skipped discs follow. */
+        lcsas_disc_locator_report_skips(&l, rep, 6, 7, 0);
+        if (count_lines_with(rep,
+                "finished with errors: 6 of 7 files were restored; 1 was "
+                "not.") != 1
+                || count_lines_with(rep,
+                "[lcsas-restore] Skipped discs: DISC_B_0002, DISC_A_0001, "
+                "DISC_C_0003.") != 1) {
+            fprintf(stderr, "FAIL 949: report, other errors\n"); bad++;
         }
         fclose(rep);
     }
@@ -548,11 +661,26 @@ test_skip_answer(const char *tmpdir)
     }
     rep = tmpfile();
     if (rep) {
-        lcsas_disc_locator_report_skips(&l, rep);
+        /* #1008: no total (no summary): no number of files not
+         * restored; no disc can be named after an 's' at a box that
+         * named none. */
+        lcsas_disc_locator_report_skips(&l, rep, 1, -1, 1);
         if (count_lines_with(rep, "Skipped discs") != 0
                 || count_lines_with(rep, "No disc was asked for") != 1
-                || count_lines_with(rep, "2 item(s) need a disc") != 1) {
+                || count_lines_with(rep,
+                       "finished with errors: 1 file was restored; the "
+                       "others need a disc that was not in a drive.") != 1) {
             fprintf(stderr, "FAIL 949: report 2\n"); bad++;
+        }
+        fclose(rep);
+    }
+    rep = tmpfile();
+    if (rep) {
+        lcsas_disc_locator_report_skips(&l, rep, 0, -1, 0);
+        if (count_lines_with(rep,
+                "finished with errors: 0 files were restored; some were "
+                "not.") != 1) {
+            fprintf(stderr, "FAIL 949: report 2, other errors\n"); bad++;
         }
         fclose(rep);
     }
@@ -560,12 +688,20 @@ test_skip_answer(const char *tmpdir)
     if (in) fclose(in); else close(pfd[0]);
     fclose(out);
 
-    /* No answer 's': the report prints nothing. */
+    /* No answer 's': the count only.  #1008: a total smaller than the
+     * files made is no total; one file left "needs". */
     lcsas_disc_locator_init(&l, search, 1, NULL, 0);
     rep = tmpfile();
     if (rep) {
-        lcsas_disc_locator_report_skips(&l, rep);
-        if (ftell(rep) != 0) {
+        lcsas_disc_locator_report_skips(&l, rep, 2, 3, 1);
+        lcsas_disc_locator_report_skips(&l, rep, 5, 3, 0);
+        if (count_lines_with(rep, "Skipped discs") != 0
+                || count_lines_with(rep,
+                       "finished with errors: 2 of 3 files were restored; "
+                       "1 needs a disc that was not in a drive.") != 1
+                || count_lines_with(rep,
+                       "finished with errors: 5 files were restored; some "
+                       "were not.") != 1) {
             fprintf(stderr, "FAIL 949: report with no skip\n"); bad++;
         }
         fclose(rep);
@@ -1119,7 +1255,7 @@ test_box_texts_966(const char *tmpdir)
     if (!out) {
         fprintf(stderr, "FAIL #966 box: no transcript (mixed)\n"); f++;
     } else {
-        if (prc != 0 || quit != 0 || count_lines_with(out, "| Pack ") != 0) {
+        if (prc != 0 || quit != 0 || count_lines_with(out, "is required for the next file") != 0) {
             fprintf(stderr, "FAIL #966: a disc beside a folder named data "
                             "is not searched (rc=%d quit=%d)\n", prc, quit);
             f++;
@@ -2519,7 +2655,9 @@ main(void)
                     fails++;
                 }
                 if (iw < 0 || iw + 1 >= nl
-                        || strncmp(lines[iw + 1], "(still not found", 16) != 0) {
+                        || strncmp(lines[iw + 1], "(still not found", 16) != 0
+                        || strstr(lines[iw + 1], "the disc in the drive is "
+                                  "WRONG_DISC; check the disc label") == NULL) {
                     fprintf(stderr,
                             "FAIL: wrong disc not named, or not followed "
                             "by 'still not found'\n");
@@ -3457,6 +3595,7 @@ main(void)
     }
 
     fails += test_skip_answer(tmpdir);
+    fails += test_box_names_discs_1008(tmpdir);
     fails += test_catalog_ranking(tmpdir);
     fails += test_catalog_of_another_archive(tmpdir);
     fails += test_catalog_adopts_set_993(tmpdir);

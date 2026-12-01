@@ -74,6 +74,13 @@ class RestoreAbortedError(Exception):
         self.exit_code = exit_code
 
 
+#: #1008: set (True) on the FileNotFoundError of a pack not found
+#: because the reader answered 's' for its disc: the restore lists the
+#: item and counts it at the end, with no line of its own (tier 1:
+#: last_miss_skipped).
+SKIPPED_ATTR = "lcsas_skipped"
+
+
 #: "No space left" and "quota exceeded" (EDQUOT is absent on Windows).
 _DISK_FULL_ERRNOS = frozenset(
     {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}
@@ -502,23 +509,49 @@ class DiscSearch:
 
     # ── Interface ────────────────────────────────────────────────
 
-    def report_skips(self) -> list[str]:
-        """#949: the end-of-restore lines naming the skipped discs (tier
-        1's ``lcsas_disc_locator_report_skips``); empty with no 's'."""
-        if not self.skipped_misses:
-            return []
-        lines: list[str] = []
+    def report_skips(
+        self, files_done: int, files_total: int | None, need_disc: bool,
+    ) -> list[str]:
+        """#949, #1008: the closing lines of a restore that finished
+        without some items (tier 1's ``lcsas_disc_locator_report_skips``,
+        word for word): how many files were restored, of how many, and
+        what the others need, as "finished with errors: 13 of 73 files
+        were restored; 60 need disc LABEL."  *files_done* counts the
+        items made that are not folders; *files_total* is the snapshot's count of them (None: no
+        total).  *need_disc*: every item not restored is data on a disc
+        that was not in a drive.  Then, when an 's' did not name them,
+        the skipped discs."""
+        named = need_disc and bool(self.skipped_labels) and not self.stop_asking
+        known = files_total is not None and files_total > 0 and (
+            files_done <= files_total)
+        discs = ", ".join(self.skipped_labels)
+        if named:
+            disc = "disc" if len(self.skipped_labels) == 1 else "discs"
+            where = f"{disc} {discs}."
+        else:
+            where = "a disc that was not in a drive."
+        if known:
+            assert files_total is not None
+            rest = files_total - files_done
+            head = (f"finished with errors: {files_done} of {files_total} "
+                    "files were restored; ")
+            if need_disc:
+                line = head + f"{rest} {'needs' if rest == 1 else 'need'} {where}"
+            else:
+                line = head + f"{rest} {'was' if rest == 1 else 'were'} not."
+        else:
+            head = (f"finished with errors: {files_done} "
+                    f"{'file was' if files_done == 1 else 'files were'} "
+                    "restored; ")
+            line = head + (f"the others need {where}" if need_disc
+                           else "some were not.")
+        lines = [line]
+        if not self.skipped_misses or named:
+            return lines
         if self.skipped_labels:
-            lines.append(
-                f"Skipped discs: {', '.join(self.skipped_labels)}.")
+            lines.append(f"Skipped discs: {discs}.")
         if self.stop_asking:
             lines.append("No disc was asked for after the answer 's'.")
-        lines.append(
-            f"{self.skipped_misses} item(s) need a disc that was not in a "
-            "drive; see RESTORE_FAILURES.txt.")
-        lines.append(
-            "If you find a disc later, run the same restore again with it "
-            "in a drive; files already restored are skipped.")
         return lines
 
     def name_discs(self, pack_ids: Iterable[str]) -> list[str]:
@@ -1250,7 +1283,9 @@ class DiscSearch:
         lines = [
             "",
             bar,
-            f"| Pack {pack_id[:16]}... is required for the next file.  |",
+            # #1008: no pack id on the heir's screen.  "is required for
+            # the next file" is what the test harnesses look for.
+            "| A disc is required for the next file.                    |",
         ]
 
         # The catalog only adds a hint; a disc or folder that cannot be
@@ -1314,7 +1349,11 @@ class DiscSearch:
             "|                                                          |",
             "| Currently searching:                                     |",
         ])
-        lines.extend(self._frame_indented(str(p)) for p in self._all_roots())
+        # #1008: not a disc taken out (its mount folder is gone).
+        roots = self._present_roots()
+        lines.extend(self._frame_indented(str(p)) for p in roots)
+        if not roots:
+            lines.append(self._frame_indented("(no disc found)"))
         lines.extend([
             "|                                                          |",
             "| Insert the right disc and press ENTER to retry.          |",
@@ -1359,7 +1398,9 @@ class DiscSearch:
         )
         if not self.interactive or self.stop_asking:
             if self.stop_asking:
+                # #1008: counted at the end of the restore.
                 self.skipped_misses += 1
+                setattr(not_found, SKIPPED_ATTR, True)
             raise not_found
 
         # Interactive: prompt-and-retry loop, bounded.  'q' or the end of
@@ -1374,8 +1415,9 @@ class DiscSearch:
                 offered = [lbl for lbl in cat_result[0]
                            if lbl not in self.skipped_labels]
                 if not offered:
-                    self._log(f"pack not found: {pack_id} (on a skipped disc)")
+                    # #1008: counted at the end of the restore.
                     self.skipped_misses += 1
+                    setattr(not_found, SKIPPED_ATTR, True)
                     raise not_found
                 cat_result = (offered, cat_result[1])
             self._print_swap_prompt(pack_id, cat_result)
@@ -1383,6 +1425,7 @@ class DiscSearch:
             # Tier 1 reads the answer's first character: 's', "skip".
             if line[:1] in ("s", "S"):
                 self.skipped_misses += 1
+                setattr(not_found, SKIPPED_ATTR, True)
                 if not offered:
                     self.stop_asking = True
                     self._prompt_out(
@@ -1396,27 +1439,26 @@ class DiscSearch:
                         "that need it are listed at the end.\n")
                 raise not_found
             if not line or line.strip().lower() == "q":
+                # #1008: a blank line, then the reader says the restore
+                # stopped (tier 1: main.c), and the script how to carry
+                # on (resume.sh).
                 if line:
-                    self._prompt_out("[lcsas-restore] aborted by user\n")
+                    self._prompt_out("\n")
                 else:
                     # The cursor still sits after "> ": end that line.
                     self._prompt_out("\n[lcsas-restore] input ended\n")
                 raise RestoreAbortedError(
-                    "stopped at the disc prompt.  Files restored so far "
-                    "are kept.  To carry on, run the same command again.",
+                    "Stopped at the disc prompt.  Files restored so far "
+                    "are kept.",
                     exit_code=EXIT_READER_QUIT,
                 )
             # #602: copy whatever disc is in now, asked for or not.
             self._drain_visible_discs()
             hit = self._scan_pack_search_paths(pack_id)
             if hit is not None:
-                self._prompt_out(
-                    f"[lcsas-restore] found {pack_id[:16]}...; continuing.\n"
-                )
+                self._prompt_out("[lcsas-restore] found the disc; continuing.\n")
                 return hit
-            self._prompt_out(
-                "(still not found -- check the disc label and try again)\n"
-            )
+            self._prompt_out(self._still_not_found())
 
         raise not_found
 
@@ -1445,6 +1487,11 @@ class DiscSearch:
 
     def _disc_name(self, root: Path) -> str:
         """The disc's label from its ``volume_info.json``, else its path."""
+        return self._disc_label(root) or str(root)
+
+    def _disc_label(self, root: Path) -> str | None:
+        """The disc's label from its ``volume_info.json``, else None (no
+        file, the META disc, a file that cannot be used)."""
         raw = self._fs.read_range(root / "volume_info.json", 0, 1024 * 1024)
         if not isinstance(raw, OSError):
             try:
@@ -1454,7 +1501,26 @@ class DiscSearch:
             label = doc.get("label") if isinstance(doc, dict) else None
             if isinstance(label, str) and label.strip():
                 return _visible(label.strip())
-        return str(root)
+        return None
+
+    def _present_roots(self) -> list[Path]:
+        """#1008: the roots the disc box lists under "Currently
+        searching": those still there (a disc taken out is not)."""
+        return [r for r in self._all_roots() if self._fs.is_dir(r)]
+
+    def _still_not_found(self) -> str:
+        """#1008: the line after a wrong disc, naming each disc the box
+        lists by its label (tier 1: print_still_not_found)."""
+        self._refresh_discovered()
+        labels = [lbl for lbl in map(self._disc_label, self._present_roots())
+                  if lbl]
+        if not labels:
+            return "(still not found -- check the disc label and try again)\n"
+        if len(labels) == 1:
+            return (f"(still not found -- the disc in the drive is {labels[0]}; "
+                    "check the disc label and try again)\n")
+        return (f"(still not found -- the discs in the drives are "
+                f"{', '.join(labels)}; check the disc labels and try again)\n")
 
 
 # ── Pack cache helpers (#602) ────────────────────────────────────
