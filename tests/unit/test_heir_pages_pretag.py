@@ -263,11 +263,12 @@ def test_restore_txt_quotes_the_whole_share_prompt() -> None:
     text = _read(RECOVERY_DOCS / "RESTORE.txt")
     quote = text[text.index("    The password for photos is split into 3 share cards;"):]
     quote = quote[:quote.index("\n\n")].splitlines()
-    assert [ln.strip() for ln in quote[2:4]] == [
+    assert [ln.strip() for ln in quote[2:5]] == [
         "Type the words of each card on one line; they show as you type.",
-        "P then ENTER instead: type the password itself.",
+        "If you have already rebuilt the password, type P then ENTER instead",
+        "of a card, then type the password.",
     ], quote
-    for line in quote[2:4]:
+    for line in quote[2:5]:
         assert f"printf '{line.strip()}\\n'" in RESTORE_SH
 
 
@@ -276,7 +277,7 @@ def test_restore_windows_quotes_the_whole_share_prompt_and_stop_text() -> None:
     share = text[text.index("     The password for Holiday photos is split"):]
     share = [ln.strip() for ln in share[:share.index("Words of the card:")].splitlines()]
     for line in ("If you have already rebuilt the password, type P then ENTER instead",
-                 "of a card, and then the password."):
+                 "of a card, then type the password."):
         assert line in share, share
         assert f"echo {line}\n" in RESTORE_BAT
     stop = text[text.index("     The restore stopped before it finished (code 75)."):]

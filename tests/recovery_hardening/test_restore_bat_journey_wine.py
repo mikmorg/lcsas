@@ -812,11 +812,19 @@ def test_split_password_from_two_of_three_cards(fresh: _Wine, tmp_path: Path) ->
     # typed in; rc13 final review: nor by lcsas-shares' "share 1 (...)",
     # and its "failed individual validation" line is not shown.
     assert "  The card you just typed: word 5 'zqzq'" in bad, bad
-    assert "share 1 (" not in bad and "individual validation" not in bad, bad
-    assert "That share card was not typed right" in bad, bad
+    assert "share 1 (" not in bad and "share (" not in bad, bad
+    assert "individual validation" not in bad, bad
+    # #1029 item 2: after the mistake, its own lines are the question,
+    # not "any share card you have not typed yet".
+    assert ("That share card was not typed right: the line above says where.\r\n"
+            "Check each word against the card and type it again, on one line,\r\n"
+            "then ENTER (or Q to quit).\r\nWords of the card: ") in bad, bad
+    assert "you have not typed yet" not in bad, bad
     assert "typed so far: 2 of" not in out, out
     # #1002: no card is asked for by a number, only how many are typed.
-    assert out.count("Share cards typed so far: 0 of the 2 needed.") == 2, out
+    assert out.count("Share cards typed so far: 0 of the 2 needed.") == 1, out
+    # #1008: each card taken is said.
+    assert out.count("Card accepted.") == 2, out
     assert ("Share cards typed so far: 1 of the 2 needed.\r\n"
             "Type the words of any share card you have not typed yet, on one line,\r\n"
             "then ENTER (or Q to quit).") in out, out

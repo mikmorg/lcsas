@@ -46,7 +46,7 @@ def _label_body(text: str, label: str) -> list[str]:
 
 
 def test_restore_bat_shows_the_bad_word_without_the_share_number() -> None:
-    """lcsas-shares says "share 1 (the card you just typed): word 5 ..."
+    """lcsas-shares says "share (the card you just typed): word 5 ..."
     and "... failed individual validation ...".  restore.bat showed both
     (type keyshare.txt); it now shows "The card you just typed: word 5
     ..." and leaves the jargon line out."""
@@ -54,15 +54,15 @@ def test_restore_bat_shows_the_bad_word_without_the_share_number() -> None:
     code = [ln.strip() for ln in bad if not ln.strip().upper().startswith("REM")]
     assert not any(ln.startswith("type ") for ln in code), code
     assert 'set /p "KS_LINE=" <"%SH_DIR%\\keyshare.txt"' in code
-    assert ('if not "!KS_LINE:~0,35!"=="share 1 (the card you just typed): " '
+    assert ('if not "!KS_LINE:~0,33!"=="share (the card you just typed): " '
             "goto :share_bad_other") in code
-    assert len("share 1 (the card you just typed): ") == 35
+    assert len("share (the card you just typed): ") == 33
     # Under wine lcsas-shares ends its lines with LF alone, and set /p
     # read both: the jargon line is cut out of what it read.
     assert ('if defined KS_LINE set "KS_LINE=!KS_LINE:lcsas-shares: one or more '
             'shares failed individual validation; fix the flagged words above '
             'and retry=!"') in code
-    assert "echo   The card you just typed: !KS_LINE:~35!" in RESTORE_BAT
+    assert "echo   The card you just typed: !KS_LINE:~33!" in RESTORE_BAT
 
 
 def test_restore_sh_shows_the_bad_word_without_the_share_number() -> None:
@@ -179,3 +179,74 @@ def test_the_reviewed_paragraphs_fit_78_columns() -> None:
             para.append(ln)
         long = [ln for ln in para if len(ln) > 78]
         assert not long, long
+
+
+# ── rc14 (#1029 items 2, 4, 5; #1008 share errors): the share card
+#    lines.  Functional proof: the share card rows of
+#    tests/contract/journeys.py and test_restore_sh_journey.py.
+
+
+def _sh_printed(text: str) -> list[str]:
+    """The lines restore.sh prints with printf '...\\n' (no arguments)."""
+    return re.findall(r"printf '([^'%]*?)(?:\\n)?(?:> )?' >&2", text)
+
+
+def _bat_echoed(text: str) -> list[str]:
+    return [ln.strip()[5:] for ln in text.splitlines() if ln.strip().startswith("echo ")]
+
+
+def test_the_p_line_is_one_sentence_in_both_scripts() -> None:
+    """#1029 item 4: restore.sh said "P then ENTER instead: type the
+    password itself."; restore.bat said it in other words."""
+    lines = ("If you have already rebuilt the password, type P then ENTER instead",
+             "of a card, then type the password.")
+    for line in lines:
+        assert line in _sh_printed(RESTORE_SH), line
+        assert line in _bat_echoed(RESTORE_BAT), line
+    assert "type the password itself" not in RESTORE_SH
+    assert "and then the password." not in RESTORE_BAT
+
+
+def test_a_mistyped_card_is_asked_for_in_one_instruction() -> None:
+    """#1029 item 2: "Type that card again." was followed at once by
+    "Type the words of any share card you have not typed yet".  After a
+    mistake, the lines that say so are the question, in the same words
+    in both scripts."""
+    again = ("That share card was not typed right: the line above says where.",
+             "Check each word against the card and type it again, on one line,")
+    for line in again:
+        assert line in _sh_printed(RESTORE_SH), line
+        assert line in _bat_echoed(RESTORE_BAT), line
+    assert "Type that card again." not in RESTORE_SH
+    # restore.bat goes back to the prompt itself, past the question.
+    bad = "\n".join(_label_body(RESTORE_BAT, ":share_bad_do"))
+    assert "goto :share_read" in bad and "goto :share_next" not in bad
+    read = RESTORE_BAT.index(":share_read")
+    assert RESTORE_BAT.rindex("you have not typed yet", 0, read) > RESTORE_BAT.index(
+        ":share_next")
+    assert '_as_again=1 ;;' in RESTORE_SH
+
+
+def test_a_card_accepted_is_said_in_both_scripts() -> None:
+    """#1008: nothing said that a card was taken."""
+    assert "printf 'Card accepted.\\n' >&2" in RESTORE_SH
+    first = _label_body(RESTORE_BAT, ":share_first")
+    assert "echo Card accepted." in [ln.strip() for ln in first]
+
+
+def test_a_card_with_another_word_count_than_the_first_is_named() -> None:
+    """#1008: a card a word short said "checksum FAILED".  lcsas-shares
+    now names its word count; the scripts add the first card's."""
+    assert "printf '  The first card you typed has %s words.\\n'" in RESTORE_SH
+    assert "echo   The first card you typed has !SKN_FIRST! words." in RESTORE_BAT
+
+
+def test_cards_that_do_not_fit_are_not_numbered() -> None:
+    """#1029 item 5: say_cards_err printed lcsas-shares' "share 1 (card
+    1): OK" lines, numbered by the order the cards were typed in.  Both
+    scripts now say the same, with no card numbered."""
+    assert "say_cards_err" not in RESTORE_SH
+    for line in ("Those share cards do not fit together, so they do not rebuild the",
+                 "password.  Every card must have the same Split ID and belong to"):
+        assert line in _sh_printed(RESTORE_SH), line
+        assert line in _bat_echoed(RESTORE_BAT), line

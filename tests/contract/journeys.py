@@ -210,6 +210,13 @@ _CARD_QUESTION = (
     r"Type the words of any share card you have not typed yet, on one line,\r?\n"
     r"then ENTER \(or Q to quit\)\.")
 
+#: The question after a share card with a mistake, the same words in
+#: both scripts (#1029 item 2).
+_CARD_AGAIN = (
+    r"That share card was not typed right: the line above says where\.\r?\n"
+    r"Check each word against the card and type it again, on one line,\r?\n"
+    r"then ENTER \(or Q to quit\)\.")
+
 PROMPTS: tuple[Phrase, ...] = (
     Phrase("newest data disc", sh=r"ENTER, S or Q: ", bat=r"Newest data disc: "),
     # #952: the disc put in knows fewer backups of a set than the copy in
@@ -236,6 +243,11 @@ PROMPTS: tuple[Phrase, ...] = (
     Phrase("card, {n} typed",
            sh=_CARD_QUESTION + r"\r?\n> ",
            bat=_CARD_QUESTION + r"\r?\nWords of the card: "),
+    # #1029 item 2: after a card with a mistake, the lines that say so
+    # are the question (not "any share card you have not typed yet").
+    Phrase("card again",
+           sh=_CARD_AGAIN + r"\r?\n> ",
+           bat=_CARD_AGAIN + r"\r?\nWords of the card: "),
     Phrase("another set",
            sh=r"Restore another backup set from these discs\? \[y/N\] ",
            bat=r"Restore another backup set from these discs\? \[y/N\]: "),
@@ -1384,17 +1396,19 @@ JOURNEYS: tuple[Journey, ...] = (
                Card(DOCS, 3), "n"),
         expect=Expect(exit=ScriptExit.OK,
                       asked=("newest data disc", "which set", "folder",
-                             "card, 0 typed", "card, 0 typed", "card, 1 typed",
+                             "card, 0 typed", "card again", "card, 1 typed",
                              "another set"),
                       restored=DOCS, tools_folder="removed",
                       says=(rf"  The card you just typed: word 5 '{TYPO_WORD}' "
                             r"is not a share word",
-                            _CARDS_SO_FAR.format(0), _CARDS_SO_FAR.format(1)),
+                            _CARDS_SO_FAR.format(0), _CARDS_SO_FAR.format(1),
+                            # #1008: each card taken is said.
+                            r"Card accepted\.\r?\n"),
                       # #1002: no card is asked for by a number.  rc13
                       # final review: nor numbered by lcsas-shares'
                       # "share 1 (...)", and no "individual validation".
                       never_says=(r"Share card \d+ of \d+", r"Words of card \d",
-                                  r"share \d+ \(", r"individual validation")),
+                                  r"share (?:\d+ )?\(", r"individual validation")),
         differs={"bat": Differs(because=("menu by number",))},
     ),
     # Pre-tag review D1-1: the card headed "Share : 3 of 3" typed first,
@@ -1408,12 +1422,12 @@ JOURNEYS: tuple[Journey, ...] = (
                Card(DOCS, 1), "n"),
         expect=Expect(exit=ScriptExit.OK,
                       asked=("newest data disc", "which set", "folder",
-                             "card, 0 typed", "card, 1 typed", "card, 1 typed",
+                             "card, 0 typed", "card, 1 typed", "card again",
                              "another set"),
                       restored=DOCS, tools_folder="removed",
                       says=(rf"  The card you just typed: word 5 '{TYPO_WORD}' "
                             r"is not a share word",),
-                      never_says=(r"\b[Cc]ard \d", r"share \d+ \(",
+                      never_says=(r"\b[Cc]ard \d", r"share (?:\d+ )?\(",
                                   r"individual validation")),
         differs={"bat": Differs(
             because=("menu by number",),

@@ -223,6 +223,43 @@ def test_wrong_word_in_the_first_row(c_bin: Path, mnemonics: list[str],
         assert f"word 2 '{TYPO}' is not a share word" in r.err, r
 
 
+def _share_lines(err: str) -> list[str]:
+    return [ln for ln in err.splitlines() if ln.startswith("share (")]
+
+
+@pytest.mark.parametrize("change", ["missing", "doubled", "swapped"])
+def test_a_card_with_a_word_missing_or_doubled_names_its_count(
+        c_bin: Path, mnemonics: list[str], tmp_path: Path, change: str) -> None:
+    """#1008: a card a word short (or long) said "checksum FAILED", and
+    lcsas-shares named it "share 1 (FILE)", two numbers.  Both tools now
+    name the share once, by its file, and say the same: the word count,
+    either as a length no share has or with "a word is wrong or
+    missing"."""
+    words = mnemonics[0].split()
+    n = len(words)
+    if change == "missing":
+        del words[10]
+    elif change == "doubled":
+        words.insert(10, words[10])
+    else:
+        words[-1], words[-2] = words[-2], words[-1]
+    a = _write(tmp_path / "a.txt", rows(words))
+    b = _write(tmp_path / "b.txt", rows(mnemonics[1].split()))
+    c, py = both(c_bin, [a, b])
+    for r in (c, py):
+        assert r.rc == 3 and r.out == b"", r
+        assert "checksum" not in r.err.lower(), r
+    assert _share_lines(c.err) == _share_lines(py.err), (c, py)
+    count = len(words)
+    legal = (10 * (count - 7)) % 16 <= 8
+    reason = (f"it has {count} words, and a word is wrong or missing: compare "
+              "the number of words with the card, then each word" if legal else
+              f"it has {count} words, and no share card has that many: a word "
+              "is missing or typed twice")
+    assert _share_lines(c.err) == [f"share ({a}): {reason}", f"share ({b}): OK"], c
+    assert count == {"missing": n - 1, "doubled": n + 1, "swapped": n}[change]
+
+
 def test_stdin_numbered_cards(c_bin: Path, mnemonics: list[str]) -> None:
     """``cat card1 card2 | lcsas-shares`` with cards in the new layout,
     and with one numbered card a line."""

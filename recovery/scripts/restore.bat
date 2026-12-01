@@ -1603,8 +1603,9 @@ if defined SPLIT_SID set "SID_TEXT= (Split ID !SPLIT_SID!)"
 echo.
 echo The password for !SET_NAME! is split into !SPLIT_N! share cards; you
 echo need any !SPLIT_K! of them!SID_TEXT!.
+REM #1029 item 4: the same sentence as restore.sh.
 echo If you have already rebuilt the password, type P then ENTER instead
-echo of a card, and then the password.
+echo of a card, then type the password.
 set "SI=1"
 :share_next
 if %SI% gtr %SPLIT_K% goto :shares_combine
@@ -1616,6 +1617,10 @@ echo.
 echo Share cards typed so far: %SH_DONE% of the %SPLIT_K% needed.
 echo Type the words of any share card you have not typed yet, on one line,
 echo then ENTER ^(or Q to quit^).
+:share_read
+REM :share_bad comes here: after a card with a mistake its lines are the
+REM only question (#1029 item 2: "type the card again" was followed by
+REM "any share card you have not typed yet").
 set "SHARE="
 set /p "SHARE=Words of the card: "
 if not defined SHARE goto :share_empty
@@ -1674,6 +1679,9 @@ if /i not "!SK2!"=="!SK2_FIRST!" goto :share_other_split
 set "SKEY%SI%=!SK!"
 if %SI% equ 1 set "SK2_FIRST=!SK2!"
 if %SI% equ 1 set "SKW_FIRST=!SKW!"
+if %SI% equ 1 set "SKN_FIRST=!SK_N!"
+REM #1008: said, so the reader knows the card was taken.
+echo Card accepted.
 set /a SI+=1
 goto :share_next
 
@@ -1747,29 +1755,39 @@ goto :share_next
 
 :share_bad
 echo.
-REM lcsas-shares' first line names the bad word: "share 1 (the card you
-REM just typed): word 5 'x' is not a share word".  It is shown as "The
-REM card you just typed: word 5 ...", with no number, and its second
-REM line ("failed individual validation") is left out: the lines below
-REM say what to do (rc13 final heir review).  Read with set /p and shown
-REM with !...!, so no character typed is ever parsed as a command.
+REM lcsas-shares' first line names the bad word: "share (the card you
+REM just typed): word 5 'x' is not a share word", or the card's word
+REM count (#1008).  It is shown as "The card you just typed: word 5 ...",
+REM and its second line ("failed individual validation") is left out:
+REM the lines below say what to do (rc13 final heir review).  Read with
+REM set /p and shown with !...!, so no character typed is ever parsed as
+REM a command.
 set "KS_LINE="
 set /p "KS_LINE=" <"%SH_DIR%\keyshare.txt"
 REM Where lcsas-shares ends its lines with LF alone (as under wine),
 REM set /p reads both lines: the second is cut out here.
 if defined KS_LINE set "KS_LINE=!KS_LINE:lcsas-shares: one or more shares failed individual validation; fix the flagged words above and retry=!"
 if not defined KS_LINE goto :share_bad_said
-if not "!KS_LINE:~0,35!"=="share 1 (the card you just typed): " goto :share_bad_other
-echo   The card you just typed: !KS_LINE:~35!
+if not "!KS_LINE:~0,33!"=="share (the card you just typed): " goto :share_bad_other
+echo   The card you just typed: !KS_LINE:~33!
 goto :share_bad_said
 :share_bad_other
 echo   !KS_LINE!
 :share_bad_said
 set "KS_LINE="
-echo That share card was not typed right: the line above says where.
-echo Check each word against the card and type the card again.
 del "%SH_DIR%\the card you just typed" 2>nul
-goto :share_next
+REM #1008: every card of one split has as many words as the first card
+REM typed.  One test per line: wine's cmd cannot parse "if ... if".
+if %SI% equ 1 goto :share_bad_do
+call :share_key
+if "!SK_N!"=="!SKN_FIRST!" goto :share_bad_do
+echo   The first card you typed has !SKN_FIRST! words.
+:share_bad_do
+REM The same words as restore.sh.
+echo That share card was not typed right: the line above says where.
+echo Check each word against the card and type it again, on one line,
+echo then ENTER ^(or Q to quit^).
+goto :share_read
 
 :shares_combine
 set "SH_ARGS="

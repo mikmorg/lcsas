@@ -727,7 +727,8 @@ split:
     The password for photos is split into 3 share cards;
     you need any 2 of them (Split ID 01234).
     Type the words of each card on one line; they show as you type.
-    P then ENTER instead: type the password itself.
+    If you have already rebuilt the password, type P then ENTER instead
+    of a card, then type the password.
     Share cards typed so far: 0 of the 2 needed.
     Type the words of any share card you have not typed yet, on one line,
     then ENTER (or Q to quit).

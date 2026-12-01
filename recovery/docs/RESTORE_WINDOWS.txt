@@ -457,7 +457,7 @@ and the script asks for the cards instead of the password:
      The password for Holiday photos is split into 3 share cards; you
      need any 2 of them (Split ID 01234).
      If you have already rebuilt the password, type P then ENTER instead
-     of a card, and then the password.
+     of a card, then type the password.
 
      Share cards typed so far: 0 of the 2 needed.
      Type the words of any share card you have not typed yet, on one line,
@@ -863,9 +863,9 @@ TROUBLESHOOTING -- error messages
 
 "That share card was not typed right"
    -> The line above it ("The card you just typed: ...") names
-      the word that is not a share word, or says that a word is
-      missing or the card's check failed.  Type the card again, word
-      by word against the paper.
+      the word that is not a share word, or says how many words you
+      typed: compare that with the number of words the card gives.
+      Type the card again, word by word against the paper.
 
 "Those share cards do not fit together"
    -> Each card is fine on its own, but together they do not rebuild

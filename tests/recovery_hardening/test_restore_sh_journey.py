@@ -945,8 +945,12 @@ def test_typed_share_cards_rebuild_the_password(tmp_path: Path) -> None:
     assert "share 1 (" not in res.stderr
     assert "share." not in res.stderr, "the temporary file was named"
     assert "That is a card you already typed." in res.stderr
-    assert res.stderr.count("Share cards typed so far: 0 of the 2 needed.") == 3
+    # #1029 item 2: after the mistyped card its own lines are the
+    # question, not "Share cards typed so far: 0 ...".
+    assert res.stderr.count("Share cards typed so far: 0 of the 2 needed.") == 2
     assert res.stderr.count("Share cards typed so far: 1 of the 2 needed.") == 2
+    # #1008: each card taken is said.
+    assert res.stderr.count("Card accepted.\n") == 2
     assert "typed so far: 2 of" not in res.stderr
     # #1002: no card is asked for by a number.
     assert "Share card 1 of" not in res.stderr
@@ -1034,9 +1038,10 @@ def test_a_card_of_another_split_is_named_and_r_starts_again(tmp_path: Path) -> 
 @needs_keyshare
 def test_cards_that_cannot_be_combined_are_named_as_cards(tmp_path: Path) -> None:
     """#966 item 7: lcsas-shares' lines named the temporary files
-    ("share 1 (/tmp/.../share.LV0V9R): OK").  Here two cards of a
-    3-of-3 split, typed where the set says 2: they cannot be combined,
-    and the lines say "card 1" and "card 2"."""
+    ("share 1 (/tmp/.../share.LV0V9R): OK"); then "share 1 (card 1): OK",
+    numbered by the order the cards were typed in (#1029 item 5).  Here
+    two cards of a 3-of-3 split, typed where the set says 2: they cannot
+    be combined, and no card is numbered: restore.bat's words."""
     three, split_id = _shares(GOOD_PW.encode(), 3, 3)
     recovery = _split_sets(tmp_path, split_id)
     res = _run(recovery, tmp_path / "out",
@@ -1044,9 +1049,13 @@ def test_cards_that_cannot_be_combined_are_named_as_cards(tmp_path: Path) -> Non
                     LCSAS_ANOTHER_SET="0"),
                stdin=f"{three[0]}\n{three[1]}\nQ\n")
     assert res.returncode == 77, res.stderr
-    assert "These cards could not be combined" in res.stderr
-    assert "share 1 (card 1): OK" in res.stderr, res.stderr
-    assert "share 2 (card 2): OK" in res.stderr, res.stderr
+    assert ("Those share cards do not fit together, so they do not rebuild the\n"
+            "password.  Every card must have the same Split ID and belong to\n"
+            f"{PHOTOS}, and no card may be typed twice.\n"
+            "Start again with any card, or Q then ENTER to quit.\n") in res.stderr
+    assert "share (" not in res.stderr and "share 1 (" not in res.stderr, res.stderr
+    assert not re.search(r"\b[Cc]ard \d", res.stderr), res.stderr
+    assert "lcsas-shares:" not in res.stderr, res.stderr
     assert "share." not in res.stderr, "a temporary file was named"
 
 
@@ -1762,6 +1771,7 @@ def test_a_share_combiner_that_does_not_work_asks_for_the_password(
     assert res.returncode == 0, res.stderr
     assert f"this computer (exit {rc}); the cards are not to blame" in res.stderr
     assert "That card has a mistake" not in res.stderr
+    assert "That share card was not typed right" not in res.stderr
     assert _runs(tmp_path)[0].endswith(f"pw={GOOD_PW}")
     cards = tmp_path / "cards"
     cards.mkdir()
@@ -1935,13 +1945,47 @@ def test_a_mistyped_card_is_not_named_by_the_order_it_was_typed_in(
     assert res.returncode == 0, res.stderr
     # rc13 final review: no "share 1 (...)" number, and no "failed
     # individual validation" line between the word and what to do.
+    # #1029 item 2: one instruction ("Type that card again." was
+    # followed by "any share card you have not typed yet").
     assert ("  The card you just typed: word 4 'zzzzq' is not a share word\n"
-            "That card has a mistake (see above).  Type that card again.\n"
+            "That share card was not typed right: the line above says where.\n"
+            "Check each word against the card and type it again, on one line,\n"
+            "then ENTER (or Q to quit).\n> Card accepted.\n"
             in res.stderr), res.stderr
     assert "individual validation" not in res.stderr
-    assert ("That card has a mistake (see above).  Type that card again.\n"
-            in res.stderr), res.stderr
     assert not re.search(r"\b[Cc]ard \d", res.stderr), res.stderr
+    assert _runs(tmp_path)[-1].endswith(f"pw={GOOD_PW}")
+
+
+@needs_keyshare
+def test_a_card_a_word_short_or_long_names_its_word_count(tmp_path: Path) -> None:
+    """#1008: a card typed a word short said "checksum FAILED".  A card
+    of 28 words less one has 27, a length a share may have, so only the
+    checksum catches it: lcsas-shares names the count, and once a card
+    is taken the script names that card's.  A word typed twice gives 29,
+    a length no share has.  The doubled card comes first, so no first
+    card is named for it."""
+    cards, split_id = _shares(GOOD_PW.encode(), 2, 3)
+    assert len(cards[0].split()) == 28
+    short = cards[0].split()
+    del short[10]
+    doubled = cards[1].split()
+    doubled.insert(5, doubled[5])
+    recovery = _split_sets(tmp_path, split_id)
+    res = _run(recovery, tmp_path / "out",
+               _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_BACKUP_SET=PHOTOS,
+                    LCSAS_ANOTHER_SET="0"),
+               stdin=f"{' '.join(doubled)}\n{cards[2]}\n{' '.join(short)}\n{cards[0]}\n")
+    assert res.returncode == 0, res.stderr
+    assert ("  The card you just typed: it has 29 words, and no share card has "
+            "that many: a word is missing or typed twice\n"
+            "That share card was not typed right") in res.stderr, res.stderr
+    assert ("  The card you just typed: it has 27 words, and a word is wrong or "
+            "missing: compare the number of words with the card, then each word\n"
+            "  The first card you typed has 28 words.\n"
+            "That share card was not typed right") in res.stderr, res.stderr
+    assert res.stderr.count("The first card you typed has") == 1, res.stderr
+    assert "checksum" not in res.stderr.lower(), res.stderr
     assert _runs(tmp_path)[-1].endswith(f"pw={GOOD_PW}")
 
 
