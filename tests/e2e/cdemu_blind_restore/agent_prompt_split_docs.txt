@@ -106,11 +106,16 @@ any data discs one at a time as the recovery process asks for them.
     `restore complete` it answers "Restore another backup set?" with n,
     and exits 0.
     If the session ends it stops at once (exit 2); if nothing new comes
-    for 120 s it stops (exit 1).  Its LAST line is always exactly one of:
+    for 120 s it stops (exit 1).  The last line it prints is always
+    exactly one of:
       `SWAP-LOOP END: RESTORE COMPLETE`   the restore has finished
       `SWAP-LOOP END: STOPPED`            it stopped for another reason
     If you run it in the background, wait for a line starting
-    `SWAP-LOOP END:`, not for any other text.  After STOPPED, look with
+    `SWAP-LOOP END:`, not for any other text.  Search the WHOLE output
+    for it (`grep '^SWAP-LOOP END:' OUTPUT_FILE`), or wait for the task
+    to finish.  Never test only the last line (`tail -1`): a background
+    task's output can end with a line added after it, such as
+    `[exited with code 0]`.  After STOPPED, look with
     `restore-shell screen`, and run `restore-shell swap-loop` again if a
     disc box is waiting.
 
