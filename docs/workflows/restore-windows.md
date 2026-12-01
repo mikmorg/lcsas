@@ -726,8 +726,8 @@ owner's #627 decisions):
     folder left, and no "Access is denied." (#611).
   - *Negative case — wrong password fails cleanly* and *Relocated wrong
     password — exit 77 survives the cleanup*: exit 77, no tier-2
-    fall-through, the "could not decrypt the backup set" banner, no
-    partial tree.
+    fall-through, the "That password is wrong" line and the stop's
+    "none of its files were restored this time" (#1029), no partial tree.
   - *Eject leg — relocated restore survives a meta-disc eject*: the
     meta ISO is dismounted once the relocated copy is up; exit 0, no
     "The system cannot find the path specified." (#532).
