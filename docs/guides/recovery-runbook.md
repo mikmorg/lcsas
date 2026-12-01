@@ -59,7 +59,7 @@ ls /mnt
 ```
 
 You should see, among other things, `restore.sh` and
-`README_RESTORE.md`.  If the disc is labelled `LCSAS_TEST_TINY_…`
+`START_HERE.txt`.  If the disc is labelled `LCSAS_TEST_TINY_…`
 or similar, eject it and find the one labelled `LCSAS_META` first —
 that's the recovery toolchain.  If you have more than one
 `LCSAS_META` disc, use the newest; if its tools fail, use the one
@@ -388,7 +388,7 @@ ships fallback paths:
   system without links, are listed there too but do not change the
   exit code (see `recovery/docs/RESTORE.txt`, "ITEMS NOT RESTORED").
 
-All four are documented in `README_RESTORE.md` on the META disc.
+All four are documented in `recovery/docs/` on the META disc.
 
 ---
 

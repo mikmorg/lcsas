@@ -189,7 +189,7 @@ and every disc carries every repository's password-locked key files, so
 the password is the only thing protecting your data against unlimited
 offline guessing.  The stolen-disc threat model, the entropy guidance,
 and the no-rotation reality are documented in
-``docs/DISC_CONFIDENTIALITY.md`` (bundled on every META disc).
+``source/docs/DISC_CONFIDENTIALITY.md`` (bundled on every META disc).
 
 TIER 3: WHICH PYTHON
 

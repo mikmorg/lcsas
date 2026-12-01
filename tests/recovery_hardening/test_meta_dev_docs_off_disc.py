@@ -92,10 +92,10 @@ def test_no_developer_record_on_the_disc(
         if p.name in DEV_RECORDS
     )
     assert found == [], f"developer records on the meta disc: {found}"
-    assert not (out / "docs" / "development" / "recovery").exists()
+    assert not (out / "source" / "docs" / "development" / "recovery").exists()
     # The heir manuals are still there.
     assert (out / "recovery" / "docs" / "RESTORE.txt").is_file()
-    assert (out / "docs" / "development" / "roadmap.md").is_file()
+    assert (out / "source" / "docs" / "development" / "roadmap.md").is_file()
 
     _check_manifest(out / "recovery" / "MANIFEST.sha256")
     _check_manifest(out / "recovery" / "docs" / "MANIFEST.sha256")

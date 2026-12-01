@@ -472,7 +472,7 @@ class TestHeirDocGating:
         assert "combine_shares.py" in txt
         assert "any 2" in txt
         assert "5 share cards" in txt
-        assert "docs/SHARE_FORMAT.md" in txt
+        assert "source/docs/SHARE_FORMAT.md" in txt
 
     def test_key_info_single_key_hides_prestep(self, tmp_path):
         config = _base_config(

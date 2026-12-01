@@ -521,8 +521,8 @@ def _share_card_section(view: SplitView, *, disc: str = META_MOUNT) -> list[str]
         # The same file on both discs (#1010 pre-tag): the page is on
         # each of them, at a different place.
         "How the share cards work, for a programmer: SHARE_FORMAT.md",
-        "at the top of every data disc, and docs/SHARE_FORMAT.md on the",
-        "META disc.",
+        "at the top of every data disc, and source/docs/SHARE_FORMAT.md",
+        "on the META disc.",
     ]
     return _section(heading, body)
 
@@ -1245,8 +1245,8 @@ WHAT YOU NEED TO RESTORE
    disc.  The discs DO carry password-locked key files — that is what the
    password opens.  Anyone holding a disc can try password guesses against
    those key files forever, so the password must be long and random.
-   See docs/DISC_CONFIDENTIALITY.md (on the META disc) for the full
-   stolen-disc threat model.
+   See source/docs/DISC_CONFIDENTIALITY.md (on the META disc) for
+   the full stolen-disc threat model.
    If the password is split into share cards (PASSWORD_INFO.txt on this
    disc then has a section on them) and you have no META disc, rebuild
    it with combine_shares.py on this disc: see step 5 of "HOW TO RESTORE
@@ -1370,7 +1370,7 @@ DISC CONTENTS
   RESTORE_INSTRUCTIONS.txt  This file
 
 For the encryption/pack file format specification, see
-docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
+source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
 """
         self._write_text("RESTORE_INSTRUCTIONS.txt", text)
 
@@ -1486,8 +1486,8 @@ docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
             "     what your password opens.  Anyone who holds a disc can",
             "     try password guesses against it forever, so the password",
             "     must be long and random.  (For the full stolen-disc",
-            "     threat model, see docs/DISC_CONFIDENTIALITY.md on the",
-            "     META disc.)",
+            "     threat model, see source/docs/DISC_CONFIDENTIALITY.md on",
+            "     the META disc.)",
             "",
             "     Where to find the password:",
             *wrap_text(key_hints, "     "),
@@ -1610,8 +1610,8 @@ docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
         lines.append("carry password-locked key files — that is what your")
         lines.append("password opens.  Anyone who holds a disc can try password")
         lines.append("guesses against it forever, so the password must be long")
-        lines.append("and random.  See docs/DISC_CONFIDENTIALITY.md (on the")
-        lines.append("META disc) for the full stolen-disc threat model.")
+        lines.append("and random.  See source/docs/DISC_CONFIDENTIALITY.md (on")
+        lines.append("the META disc) for the full stolen-disc threat model.")
         lines.append("")
 
         if view is not None:

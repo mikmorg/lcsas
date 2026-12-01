@@ -101,7 +101,8 @@ subcommand. `--output` / `-o` is required.
       native `zstandard` package when available).
    2. `_bundle_source` — copy `src/` from the project root into
       `lcsas/src/` (skipping `__pycache__`, `*.pyc`, `.git`).
-   3. `_bundle_docs` — copy `docs/`, `README.md`, and `pyproject.toml`.
+   3. `_bundle_docs` — copy `docs/`, `README.md`, and `pyproject.toml`
+      into `source/` (#1008: the top level holds what an heir uses).
    4. `_bundle_dvdisaster_source` — bundle the pinned dvdisaster RS03
       source tarball (the format spec is only re-implementable against
       the source it transcribes; gated by `--allow-no-dvdisaster-source`).
@@ -168,19 +169,13 @@ subcommand. `--output` / `-o` is required.
       `lcsas meta build` from a source checkout (or pass
       `--project-root <checkout>`), not from a wheel or the host-A Docker
       image.
-   10. `_write_readme` / `_write_readme_txt` — write `README_RESTORE.md`
-       (from `src/lcsas/meta/assets/README_RESTORE.md`) and a plain-text
-       twin. The README is a short pointer to `recovery/docs/RESTORE.txt`
-       and `RESTORE_WINDOWS.txt`, where the restore steps live.
-       `tests/unit/test_meta_assets_golden.py` pins the SHA-256 of both
-       files (#689).
-   11. `_write_volume_info` — write `volume_info.json` with `type: "meta"`,
+   10. `_write_volume_info` — write `volume_info.json` with `type: "meta"`,
        bundled-tool list, tool versions, timestamps, and `repo_metadata`
        (which catalogued repositories' keys this disc does — and does
        not — carry), plus its plain-text twin `VOLUME_INFO.txt` (this is
        the META disc, when it was built, the LCSAS version, and that it
        holds the tools but no catalog).
-   12. `_write_start_here` — write `START_HERE.txt`, plus `PASSWORD_INFO.txt`,
+   11. `_write_start_here` — write `START_HERE.txt`, plus `PASSWORD_INFO.txt`,
        `CONFIG_SUMMARY.txt` (config builds), and `DISC_CARE.txt` via the
        `HolographicInjector`.
 3. The `.incomplete` marker is removed once every stage succeeds.
@@ -320,12 +315,11 @@ required-contents contract (`required_meta_paths`,
 | `tools/bin/python3` + `tools/lib/...` | `_bundle_tools` | Portable CPython interpreter + stdlib + shared libs. |
 | `tools/lib/python/zstandard/` (optional) | `_bundle_tools` | Native zstd decoder for rustic v2 repositories. |
 | `lcsas/src/lcsas/` | `_bundle_source` | LCSAS Python package source (no external deps). |
-| `docs/`, `README.md`, `pyproject.toml` | `_bundle_docs` | Project docs including the restic-format spec for last-resort decoding. |
+| `source/docs/`, `source/README.md`, `source/pyproject.toml` | `_bundle_docs` | Project docs including the restic-format spec for last-resort decoding. |
 | `restore.sh` (root), `recovery/scripts/restore.sh` (redirect stub) | `_write_restore_script` | The one restore driver: the tier dispatcher heirs run (single-drive default). |
 | `restore.bat`, `recovery/scripts/restore.bat`, `recovery/scripts/restore_auto.sh` | `_bundle_recovery_toolchain_artifacts` (copied from the source tree) | Windows dispatcher; POSIX-sh wrapper that runs `restore.sh` once per backup set it finds in the disc root's `metadata/` and on the mounted discs, with no questions (automation only). |
 | `python_reader.py` | `_bundle_standalone_restorer` | The Python reader (tier 3), for when no binary works. |
 | `combine_shares.py` | `_bundle_keyshare_combiner` | stdlib-only SLIP-0039 share combiner (heir pre-step when a password was split). |
-| `README_RESTORE.md` / `README_RESTORE.txt` | `_write_readme` / `_write_readme_txt` | Short pointer to the restore manuals, `recovery/docs/RESTORE.txt` and `RESTORE_WINDOWS.txt`. |
 | `START_HERE.txt`, `PASSWORD_INFO.txt`, `CONFIG_SUMMARY.txt`, `DISC_CARE.txt` | `_write_start_here` (via `HolographicInjector`) | Plain-language guidance for non-technical heirs. |
 | `recovery/bin/<target>/lcsas-restore` | `_bundle_tier1_binaries` | Tier-1 C89 reader, per APPROVED_TARGET (`.exe` on Windows). |
 | `recovery/bin/<target>/rustic-static` | `_bundle_upstream_binaries` | Tier-2 pinned upstream rustic, per target. |

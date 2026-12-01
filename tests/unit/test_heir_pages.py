@@ -29,7 +29,6 @@ from lcsas.staging.metadata import START_HERE_WIDTH, HolographicInjector
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RECOVERY_DOCS = REPO_ROOT / "recovery" / "docs"
 RESTORE_SH = REPO_ROOT / "recovery" / "scripts" / "restore.sh"
-README_ASSET = REPO_ROOT / "src" / "lcsas" / "meta" / "assets" / "README_RESTORE.md"
 
 #: The one Linux start command: the estate card's.
 LINUX_START = "sh /media/$USER/LCSAS_META/restore.sh"
@@ -116,8 +115,6 @@ def _meta_disc(tmp_path: Path, kind: str) -> dict[str, str]:
     builder._bundle_keyshare_combiner()
     builder._bundle_recovery_toolchain_artifacts()
     builder._write_restore_script()
-    builder._write_readme()
-    builder._write_readme_txt()
     builder._write_start_here()
     _PAGES["meta", kind] = {
         p.name: p.read_text(encoding="utf-8")
@@ -173,8 +170,6 @@ def test_one_linux_start_command_on_the_card_and_every_page(tmp_path: Path) -> N
     found = {
         "estate card": linux_start_command(_estate_card()),
         "META START_HERE.txt": linux_start_command(meta["START_HERE.txt"]),
-        "META README_RESTORE.md": linux_start_command(meta["README_RESTORE.md"]),
-        "META README_RESTORE.txt": linux_start_command(meta["README_RESTORE.txt"]),
         "data disc RESTORE_INSTRUCTIONS.txt":
             linux_start_command(data["RESTORE_INSTRUCTIONS.txt"]),
     }
@@ -198,7 +193,6 @@ def test_no_page_starts_the_restore_with_a_folder_flag(tmp_path: Path, kind: str
 
 def test_the_mount_fallback_stays_with_the_bare_command(tmp_path: Path) -> None:
     for name, text in (
-        ("README_RESTORE.md", README_ASSET.read_text(encoding="utf-8")),
         ("RESTORE_INSTRUCTIONS.txt",
          _data_disc(tmp_path, "plain")["RESTORE_INSTRUCTIONS.txt"]),
     ):
@@ -463,8 +457,8 @@ def test_password_info_by_hand_steps(tmp_path: Path, kind: str) -> None:
         assert "STEP 1" in text and "STEP 2" in text
         # #1010 pre-tag: the page is on both discs, at two places.
         assert ("How the share cards work, for a programmer: SHARE_FORMAT.md "
-                "at the top of every data disc, and docs/SHARE_FORMAT.md on "
-                "the META disc.") in flat
+                "at the top of every data disc, and source/docs/SHARE_FORMAT.md "
+                "on the META disc.") in flat
         assert max(len(ln) for ln in text.splitlines()) <= START_HERE_WIDTH
 
 

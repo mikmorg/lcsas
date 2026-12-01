@@ -8,9 +8,10 @@ archive discs, minus only the password:
 * The full LCSAS source code.
 * The one restore driver, ``restore.sh`` (``recovery/scripts/restore.sh``
   from the source tree), at the disc root.
-* A short ``README_RESTORE.md`` that points at the on-disc manuals
+* ``START_HERE.txt``, which points at the on-disc manuals
   (``recovery/docs/RESTORE.txt``, ``RESTORE_WINDOWS.txt``).
-* Project documentation (``docs/``).
+* The developer files, ``README.md``, ``pyproject.toml`` and the project
+  documentation (``docs/``), under ``source/`` (#1008).
 """
 
 from __future__ import annotations
@@ -20,7 +21,6 @@ import fnmatch
 import json
 import logging
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -72,6 +72,9 @@ _OPTIONAL_TOOLS = ("dvdisaster",)
 # Directories / files to copy from the LCSAS source tree.
 _SOURCE_ITEMS = ("src",)
 _DOC_ITEMS = ("docs", "README.md", "pyproject.toml")
+#: Where the developer files (_DOC_ITEMS) go on the META disc (#1008):
+#: under source/, so the top level holds what an heir uses.
+SOURCE_DIR = "source"
 #: The widest line of the owner's text on the META disc's START_HERE.txt
 #: (#1010 pre-tag): as on a data disc's (START_HERE_WIDTH), where the
 #: owner's own line breaks are kept too.
@@ -156,69 +159,6 @@ def _write_and_sync(path: Path, content: str) -> None:
         os.fsync(f.fileno())
 
 
-def _strip_markdown(text: str) -> str:
-    """Best-effort conversion of Markdown to plain text.
-
-    Strips ``#`` headings, ``**bold**``, ``*italic*``, ```code fences```,
-    ``| table |`` pipes, and ``> blockquotes`` while preserving structure.
-    """
-    lines: list[str] = []
-    in_code_block = False
-    for line in text.splitlines():
-        stripped = line.strip()
-        # Toggle code fences
-        if stripped.startswith("```"):
-            in_code_block = not in_code_block
-            if in_code_block:
-                lines.append("")  # blank line before code
-            else:
-                lines.append("")  # blank line after code
-            continue
-        if in_code_block:
-            lines.append(line)
-            continue
-        # Headings → plain uppercase text
-        if stripped.startswith("#"):
-            heading = stripped.lstrip("#").strip()
-            heading = re.sub(r"\*\*(.+?)\*\*", r"\1", heading)
-            heading = re.sub(r"\*(.+?)\*", r"\1", heading)
-            heading = re.sub(r"`([^`]+)`", r"\1", heading)
-            lines.append("")
-            lines.append(heading.upper())
-            lines.append("-" * len(heading))
-            continue
-        # Blockquotes
-        if stripped.startswith(">"):
-            bq = stripped.lstrip("> ").strip()
-            bq = re.sub(r"\*\*(.+?)\*\*", r"\1", bq)
-            bq = re.sub(r"\*(.+?)\*", r"\1", bq)
-            bq = re.sub(r"`([^`]+)`", r"\1", bq)
-            lines.append("  " + bq)
-            continue
-        # Table rows — keep but remove leading/trailing pipes
-        if stripped.startswith("|") and stripped.endswith("|"):
-            # Skip separator rows like |---|---|
-            if re.match(r"^\|[\s\-:|]+\|$", stripped):
-                continue
-            cells = [c.strip() for c in stripped.strip("|").split("|")]
-            # Strip inline formatting from each cell
-            clean_cells = []
-            for cell in cells:
-                cell = re.sub(r"\*\*(.+?)\*\*", r"\1", cell)
-                cell = re.sub(r"\*(.+?)\*", r"\1", cell)
-                cell = re.sub(r"`([^`]+)`", r"\1", cell)
-                clean_cells.append(cell)
-            lines.append("  " + "  |  ".join(clean_cells))
-            continue
-        # Inline formatting
-        cleaned = line
-        cleaned = re.sub(r"\*\*(.+?)\*\*", r"\1", cleaned)  # **bold**
-        cleaned = re.sub(r"\*(.+?)\*", r"\1", cleaned)       # *italic*
-        cleaned = re.sub(r"`([^`]+)`", r"\1", cleaned)       # `code`
-        lines.append(cleaned)
-    return "\n".join(lines) + "\n"
-
-
 def _get_tool_version(tool_path: Path) -> str:
     """Run *tool_path* with common version flags and return the version string.
 
@@ -248,31 +188,6 @@ def _get_tool_version(tool_path: Path) -> str:
         except (subprocess.TimeoutExpired, OSError):
             continue
     return "unknown"
-
-
-# ── On-disc README (src/lcsas/meta/assets/) ──────────────────────────
-#
-# README_RESTORE.md lives as a plain file under ``assets/`` next to this
-# module (#689), read here once at import and written to the meta disc
-# byte for byte (``tests/unit/test_meta_assets_golden.py`` pins its
-# SHA-256).  It is a short pointer: the restore steps live in one place,
-# recovery/docs/RESTORE.txt (and RESTORE_WINDOWS.txt).
-#
-# The disc has ONE restore driver, recovery/scripts/restore.sh, copied
-# to the disc root as restore.sh (#689 retired the legacy bash driver,
-# its Python helper and the bash restore-auto.sh).  The non-interactive
-# wrapper is recovery/scripts/restore_auto.sh, which runs restore.sh.
-
-_ASSETS_DIR = Path(__file__).resolve().with_name("assets")
-
-
-def _read_asset(name: str) -> str:
-    """The text of ``assets/<name>``, exactly as stored (no newline
-    translation), so the file on the disc matches the file in git."""
-    return (_ASSETS_DIR / name).read_bytes().decode("utf-8")
-
-
-README_RESTORE = _read_asset("README_RESTORE.md")
 
 
 def render_meta_volume_info_txt(built_at: datetime) -> str:
@@ -318,6 +233,9 @@ _RETIRED_META_FILES = (
     "recovery/scripts/restore_legacy.sh",
     "recovery/scripts/restore-auto.sh",
     "tools/restore_single_drive.py",
+    # #1008: START_HERE.txt covers what these said.
+    "README_RESTORE.md",
+    "README_RESTORE.txt",
 )
 
 
@@ -579,18 +497,26 @@ class MetaVolumeBuilder:
     The meta disc layout::
 
         output_dir/
+        ├── START_HERE.txt    the one-page start
+        ├── restore.sh        the one restore driver
+        ├── restore.bat       the restore script for Windows
+        ├── DISC_CARE.txt     how to store and handle the discs
+        ├── VOLUME_INFO.txt   plain-text "what this disc is"
+        ├── volume_info.json  self-describing metadata
+        ├── combine_shares.py the share-card combiner (Python)
+        ├── python_reader.py  the tier-3 Python reader
+        ├── lcsas/
+        │   └── src/lcsas/    LCSAS Python package
+        ├── recovery/         tier-1 binaries, scripts (restore_auto.sh
+        │                     for automation), docs (RESTORE.txt)
         ├── tools/
         │   ├── bin/          rustic, xorriso, python3
         │   └── lib/          shared libs + python stdlib
-        ├── lcsas/
-        │   └── src/lcsas/    LCSAS Python package
-        ├── docs/             architecture docs
-        ├── recovery/         tier-1 binaries, scripts (restore_auto.sh
-        │                     for automation), docs (RESTORE.txt)
-        ├── restore.sh        the one restore driver
-        ├── README_RESTORE.md pointer to recovery/docs/RESTORE.txt
-        ├── VOLUME_INFO.txt   plain-text "what this disc is"
-        └── volume_info.json  self-describing metadata
+        └── source/           README.md, pyproject.toml, docs/ (the
+                              developer files, #1008)
+
+    With a catalog the disc also has ``metadata/`` (every backup set's
+    keys, index and snapshots).
     """
 
     # python-build-standalone publishes Windows CPython only for the
@@ -689,8 +615,6 @@ class MetaVolumeBuilder:
         if self._bundle_recovery_toolchain:
             self._bundle_recovery_toolchain_artifacts()
         self._write_restore_script()
-        self._write_readme()
-        self._write_readme_txt()
         self._write_volume_info()
         self._write_start_here()
 
@@ -831,14 +755,21 @@ class MetaVolumeBuilder:
                 shutil.copy2(str(src), str(dst))
 
     def _bundle_docs(self) -> None:
-        """Copy documentation into the meta disc tree.
+        """Copy the developer files (``_DOC_ITEMS``) into ``source/`` on
+        the meta disc tree (#1008).
 
         ``docs/development/recovery/`` (the owner's recovery records,
-        #724) stays in the repository.
+        #724) stays in the repository.  A rebuild into an old output
+        folder removes the copies older builds put at the top.
         """
         for item_name in _DOC_ITEMS:
             src = self._project_root / item_name
-            dst = self._output / item_name
+            dst = self._output / SOURCE_DIR / item_name
+            old = self._output / item_name
+            if old.is_dir() and not old.is_symlink():
+                shutil.rmtree(str(old))
+            elif old.exists() or old.is_symlink():
+                old.unlink()
             if src.is_dir():
                 if dst.exists():
                     shutil.rmtree(str(dst))
@@ -1710,20 +1641,6 @@ class MetaVolumeBuilder:
             replaced = True
         if replaced:
             _write_and_sync(manifest, "\n".join(out) + "\n")
-
-    def _write_readme(self) -> None:
-        """Write the human-readable restore instructions."""
-        readme_path = self._output / "README_RESTORE.md"
-        _write_and_sync(readme_path, README_RESTORE)
-
-    def _write_readme_txt(self) -> None:
-        """Write a plain-text version of README_RESTORE.
-
-        Markdown is hard to read on bare terminals.  This converts
-        the Markdown to best-effort plain text by stripping formatting.
-        """
-        txt = _strip_markdown(README_RESTORE)
-        _write_and_sync(self._output / "README_RESTORE.txt", txt)
 
     def _write_volume_info(self) -> None:
         """Write self-describing metadata for the meta disc."""

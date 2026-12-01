@@ -219,12 +219,12 @@ The **META disc** holds no catalog.  It contains:
 LCSAS_META.iso
 ├── restore.sh               Start here (Linux, macOS).  Interactive restore script.
 ├── restore.bat              Start here (Windows).
-├── README_RESTORE.md        Short guide: points at recovery/docs/RESTORE.txt
 ├── VOLUME_INFO.txt          What this disc is and when it was built
 ├── metadata/<id>/           Every backup set's metadata, as of this disc
 ├── recovery/bin/<triple>/   Per-platform recovery binaries
 ├── recovery/docs/           On-disc reference (RESTORE.txt, TIERS.txt, …)
 ├── tools/                   Portable Linux x86_64 tools (rustic, Python 3)
+├── source/                  The developer files (README.md, pyproject.toml, docs/)
 └── lcsas/                   Full LCSAS source code
 ```
 

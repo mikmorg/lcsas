@@ -110,6 +110,9 @@ Uses `_strip_markdown()` to convert headings to UPPERCASE with
 underlines, strip bold/italic/inline-code formatting, and convert
 tables to aligned text.
 
+Since rc14 (#1008) the META disc carries neither file: `START_HERE.txt`
+covers them.
+
 ### 1.8 No disc labeling / estate planning guidance — P2 ✅
 
 **Current state:** No documentation tells the owner to physically

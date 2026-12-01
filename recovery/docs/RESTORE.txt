@@ -57,7 +57,8 @@ DECISION FLOW
      NO  -> fall back to the Python reader (tier 3) from a
             data disc that ships its own python_reader.py.
             You first need to assemble a pack cache from the disc
-            (see "Manual pack assembly" in docs/TROUBLESHOOTING.md), then run:
+            (see "Manual pack assembly" in
+            source/docs/TROUBLESHOOTING.md), then run:
 
          python3 /mnt/python_reader.py \
              --repo /tmp/cache/<id> \
@@ -808,8 +809,8 @@ password.  Rebuild it first, by hand:
 
          sh /mnt/restore.sh --password-file ~/password.txt
 
-Format + re-implementation details: docs/SHARE_FORMAT.md on the
-META disc.
+Format + re-implementation details: source/docs/SHARE_FORMAT.md on
+the META disc.
 
 A WRONG OR MIXED-UP DISC
 

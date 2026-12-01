@@ -173,7 +173,7 @@ theft.
      question and then the password.
 
   The share format and a from-scratch re-implementation guide are in
-  `docs/SHARE_FORMAT.md`, bundled on every META disc.
+  `source/docs/SHARE_FORMAT.md`, bundled on every META disc.
 
 #### ROTATION — when you change the repository password
 
@@ -440,11 +440,9 @@ The **META disc** holds no catalog. It contains:
 | File | Purpose |
 |------|---------|
 | `restore.sh` | Automated restore script |
-| `README_RESTORE.md` | Short guide that points at the restore manual (Markdown) |
-| `README_RESTORE.txt` | Same content, plain text |
 | `tools/` | Portable Linux binaries (rustic, xorriso, python3) |
 | `lcsas/` | Full LCSAS source code |
-| `docs/` | Architecture docs, format specifications, recovery guide |
+| `source/docs/` | Architecture docs, format specifications, recovery guide |
 
 > **Print and include** `docs/RECOVERY_GUIDE.md` in your disc binder.
 > It covers all restore scenarios step by step, including how to get

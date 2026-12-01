@@ -585,7 +585,7 @@ The **meta disc** solves this by bundling *everything* needed for a restore onto
 | `restore.bat` | Windows entry point |
 | `recovery/scripts/restore_auto.sh` | Automation only: runs `restore.sh` for every backup set with no questions (off the disc root, so heirs see one restore script) |
 | `python_reader.py` | Tier-3 Python reader (requires only Python 3.10+) |
-| `README_RESTORE.md` | Short guide that points at `recovery/docs/RESTORE.txt` (Linux, macOS) and `RESTORE_WINDOWS.txt` |
+| `source/` | The developer files: this `README.md`, `pyproject.toml` and the project documentation (`docs/`) |
 | `VOLUME_INFO.txt` | Plain-text note: this is the meta disc, when it was built, the LCSAS version |
 | `volume_info.json` | Machine-readable details of this disc |
 

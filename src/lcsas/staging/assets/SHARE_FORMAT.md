@@ -5,8 +5,8 @@
 > tells a competent engineer how to reconstruct the password from those shares
 > **using nothing but this spec** — no surviving LCSAS tool, no internet. It is
 > the password-splitting sibling of `RESTIC_FORMAT_SPEC.md` and
-> `DVDISASTER_RS03_FORMAT.md` (in `docs/` on the META disc). This page is on
-> the META disc as `docs/SHARE_FORMAT.md`, and at the top of every data disc
+> `DVDISASTER_RS03_FORMAT.md` (in `source/docs/` on the META disc). This page is on
+> the META disc as `source/docs/SHARE_FORMAT.md`, and at the top of every data disc
 > made since rc13 as `SHARE_FORMAT.md`, beside `combine_shares.py`.
 
 ---
@@ -155,7 +155,7 @@ official test vectors (`vectors.json`); the LCSAS source repository keeps a copy
   password — a diceware passphrase of **7+ words** (≈ 90 bits) or an equivalent
   random string. `lcsas password split` prints a non-blocking warning when the
   password is under 16 chars or below ~60 estimated bits. Full threat model and
-  entropy table: `docs/DISC_CONFIDENTIALITY.md` (on the META disc).
+  entropy table: `source/docs/DISC_CONFIDENTIALITY.md` (on the META disc).
 - **Default split: 2-of-5.** A backup's dominant risk is *loss*, so K is kept
   low for restorability; raise it for more privacy at the cost of more ways to
   lose the data.
@@ -180,7 +180,7 @@ official test vectors (`vectors.json`); the LCSAS source repository keeps a copy
   re-split, redistribute, and `lcsas password verify` the new set. Keep the
   superseded cards until a disc staged after the change is burned and a
   restore from that disc has passed with the new password; then destroy
-  them. See `docs/ESTATE_PLANNING.md` (on the META disc)
+  them. See `source/docs/ESTATE_PLANNING.md` (on the META disc)
   "ROTATION". Cards from before this stamping (no `Split on`/`Split ID` lines)
   remain valid combiner input — the extractor ignores non-wordlist lines.
 - **Where shares live.** Off-disc, by design — printed share cards in separate

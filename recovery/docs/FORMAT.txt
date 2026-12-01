@@ -2,7 +2,7 @@ LCSAS RECOVERY TOOLCHAIN -- ON-DISC FORMAT
 ============================================
 
 This document describes the on-disc data formats relevant to a restore.
-It is derived from docs/RESTIC_FORMAT_SPEC.md and the LCSAS source.
+It is derived from source/docs/RESTIC_FORMAT_SPEC.md and the LCSAS source.
 
 REPOSITORY LAYOUT (restic format)
 
@@ -234,7 +234,7 @@ VOLUME LAYOUT (LCSAS data disc)
                              imports (the same files as the META
                              disc's)
   /SHARE_FORMAT.md           the share-card format (the META disc's
-                             docs/SHARE_FORMAT.md)
+                             source/docs/SHARE_FORMAT.md)
   /volume_info.json          this disc: label, uuid, media type,
                              pack count, the repositories with packs
                              here, and the SHA-256 of every pack

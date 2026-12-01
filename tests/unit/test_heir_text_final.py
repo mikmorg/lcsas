@@ -131,8 +131,7 @@ def test_restore_bat_points_at_the_combiner_only_when_the_split_is_unknown() -> 
 def test_rendered_heir_pages_say_upper_case_meta_disc(tmp_path: Path) -> None:
     config = _prod_config(tmp_path)
     pages = {f"META disc {n}": t for n, t in _meta_pages(tmp_path, config).items()
-             if n in ("START_HERE.txt", "PASSWORD_INFO.txt", "README_RESTORE.txt",
-                      "CONFIG_SUMMARY.txt")}
+             if n in ("START_HERE.txt", "PASSWORD_INFO.txt", "CONFIG_SUMMARY.txt")}
     pages.update({f"data disc {n}": t for n, t in _data_pages(tmp_path, config).items()
                   if n.endswith(".txt")})
     assert len(pages) >= 6, sorted(pages)

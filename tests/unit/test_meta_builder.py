@@ -295,8 +295,10 @@ class TestMetaVolumeBuilder:
         assert (self.output / "restore.sh").is_file()
         assert os.access(str(self.output / "restore.sh"), os.X_OK)
 
-        # README
-        assert (self.output / "README_RESTORE.md").is_file()
+        # The one-page start (#1008: no README_RESTORE.md/.txt)
+        assert (self.output / "START_HERE.txt").is_file()
+        assert not (self.output / "README_RESTORE.md").exists()
+        assert not (self.output / "README_RESTORE.txt").exists()
 
         # Volume info
         assert (self.output / "volume_info.json").is_file()
@@ -334,18 +336,25 @@ class TestMetaVolumeBuilder:
         assert (self.output / "lcsas" / "src" / "lcsas" / "meta" / "builder.py").is_file()
 
     def test_build_bundles_documentation(self):
-        """Docs and README should be included."""
+        """Docs and README should be included, under source/ (#1008)."""
         # Project README
         if (self._builder.project_root / "README.md").is_file():
-            assert (self.output / "README.md").is_file()
+            assert (self.output / "source" / "README.md").is_file()
 
         # Architecture docs
         if (self._builder.project_root / "docs").is_dir():
-            assert (self.output / "docs").is_dir()
+            assert (self.output / "source" / "docs").is_dir()
+
+    def test_build_top_level_is_the_owners_listing(self):
+        """#1008: the top level of a META disc built with no config and
+        no catalog is exactly these 12 entries."""
+        from tests.unit.test_meta_top_level import META_TOP_LEVEL, top_level
+
+        assert top_level(self.output) == META_TOP_LEVEL
 
     def test_restic_format_spec_bundled(self):
         """The restic format specification must be on every meta disc."""
-        spec = self.output / "docs" / "RESTIC_FORMAT_SPEC.md"
+        spec = self.output / "source" / "docs" / "RESTIC_FORMAT_SPEC.md"
         assert spec.is_file(), "RESTIC_FORMAT_SPEC.md not bundled"
         content = spec.read_text()
         assert "AES-256-CTR" in content
@@ -479,17 +488,6 @@ class TestMetaVolumeBuilder:
             "START_HERE.txt no-OS section must offer the live-USB route"
         )
 
-    def test_readme_restore_txt_generated(self):
-        """The meta disc should have a plain-text README_RESTORE.txt."""
-        path = self.output / "README_RESTORE.txt"
-        assert path.is_file(), "README_RESTORE.txt not generated on meta disc"
-        content = path.read_text()
-        # Should not contain Markdown formatting artifacts
-        assert "## " not in content
-        assert "**" not in content
-        # Should have content from the Markdown version
-        assert len(content) > 100
-
     def test_disc_care_txt_generated(self):
         """The meta disc should have a DISC_CARE.txt file."""
         path = self.output / "DISC_CARE.txt"
@@ -587,8 +585,8 @@ def _partial_meta_tree(out: Path, cache: Path) -> None:
         builder._bundle_standalone_restorer()
         builder._bundle_recovery_toolchain_artifacts()
         builder._write_restore_script()
-        builder._write_readme()
         builder._write_volume_info()
+        builder._write_start_here()
 
 
 class TestMovedRestoreScripts:
@@ -644,24 +642,25 @@ class TestMovedRestoreScripts:
         assert (meta_tree / rel).is_file()
         assert info["contents"]["restore_script"] == "restore.sh"
 
-    def test_readme_points_at_the_manuals(self, meta_tree: Path) -> None:
-        """#689 (C): README_RESTORE is a short pointer to the manuals."""
-        readme = (meta_tree / "README_RESTORE.md").read_text()
-        assert "`recovery/docs/RESTORE.txt`" in readme
-        assert "`recovery/docs/RESTORE_WINDOWS.txt`" in readme
-        assert "| `recovery/scripts/restore_auto.sh` |" in readme
-        assert "| `VOLUME_INFO.txt` |" in readme
+    def test_start_here_points_at_the_manuals(self, meta_tree: Path) -> None:
+        """#689 (C), #1008: START_HERE.txt points at the manuals (the
+        README_RESTORE files that also did are gone)."""
+        start = (meta_tree / "START_HERE.txt").read_text(encoding="utf-8")
+        assert "recovery/docs/RESTORE.txt" in start
+        assert "recovery/docs/RESTORE_WINDOWS.txt" in start
         for stale in ("restore-auto.sh", "restore_legacy.sh", "restore_c89.sh",
                       "restore_single_drive.py", "--disc-cmd", "--isos"):
-            assert stale not in readme, f"README still names {stale}"
+            assert stale not in start, f"START_HERE.txt still names {stale}"
         for rel in ("recovery/docs/RESTORE.txt", "recovery/docs/RESTORE_WINDOWS.txt",
                     "restore.bat", RESTORE_AUTO_SCRIPT_PATH):
-            assert (meta_tree / rel).is_file(), f"README names missing {rel}"
+            assert (meta_tree / rel).is_file(), f"missing {rel}"
+        assert not (meta_tree / "README_RESTORE.md").exists()
+        assert not (meta_tree / "README_RESTORE.txt").exists()
 
     def test_auto_script_finds_the_sets_on_the_meta_disc(
         self, meta_tree: Path, tmp_path: Path
     ) -> None:
-        """Run restore_auto.sh as the README says (RECOVERY = the disc's
+        """Run restore_auto.sh as its header says (RECOVERY = the disc's
         recovery/ folder): it must find the backup sets in the disc root's
         metadata/ and run restore.sh once per set, by id.  restore.sh is
         replaced with a recording stub: this tests the discovery only."""
@@ -1984,7 +1983,8 @@ class TestBundleSourceAndDocs:
         b = MetaVolumeBuilder(out, project_root=proj)
         b._bundle_docs()
         b._bundle_docs()
-        assert (out / "docs" / "guide.md").read_text() == "# guide\n"
+        assert (out / "source" / "docs" / "guide.md").read_text() == "# guide\n"
+        assert not (out / "docs").exists()
 
 
 class TestBundleRecoveryToolchainArtifacts:
