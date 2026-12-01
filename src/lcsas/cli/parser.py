@@ -215,7 +215,12 @@ def build_parser() -> argparse.ArgumentParser:
                          help="Repository name (or its catalog ID) to delete.")
     repo_rm.add_argument("--force", action="store_true",
                          help="Also delete its packs and snapshots from the "
-                              "catalog when none is on a burned volume.")
+                              "catalog when none is on a burned volume. "
+                              "Asks you to type 'yes' first.")
+    repo_rm.add_argument("--yes", action="store_true",
+                         help="With --force: delete without asking (for "
+                              "scripts). Without a terminal, --force needs "
+                              "--yes.")
 
     repo_retire = repo_sub.add_parser(
         "retire",
@@ -530,7 +535,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--lost", action="store_true", default=False,
         help="The disc is lost (whereabouts unknown), not destroyed by you. "
              "Its status is DESTROYED either way; the volume's events "
-             "record it as lost.",
+             "record it as lost. Asks you to type 'yes' first: a disc "
+             "recorded as lost cannot be recorded as found later.",
+    )
+    copy_des_p.add_argument(
+        "--yes", action="store_true", default=False,
+        help="With --lost: record it without asking (for scripts). "
+             "Without a terminal, --lost needs --yes.",
     )
 
     # --- volume ---

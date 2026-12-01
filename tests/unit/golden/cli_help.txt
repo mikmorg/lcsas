@@ -90,7 +90,7 @@ usage: lcsas repo list [-h]
 options:
   -h, --help  show this help message and exit
 ===== lcsas repo remove --help =====
-usage: lcsas repo remove [-h] [--force] REPO
+usage: lcsas repo remove [-h] [--force] [--yes] REPO
 
 Delete a repository from the catalog. Refused, even with --force, when any of
 its packs is on a burned volume: its catalog ID is on those discs. Use `lcsas
@@ -102,7 +102,9 @@ positional arguments:
 options:
   -h, --help  show this help message and exit
   --force     Also delete its packs and snapshots from the catalog when none
-              is on a burned volume.
+              is on a burned volume. Asks you to type 'yes' first.
+  --yes       With --force: delete without asking (for scripts). Without a
+              terminal, --force needs --yes.
 ===== lcsas repo retire --help =====
 usage: lcsas repo retire [-h] REPO
 
@@ -389,7 +391,7 @@ positional arguments:
 options:
   -h, --help    show this help message and exit
 ===== lcsas copy destroy --help =====
-usage: lcsas copy destroy [-h] [--lost] volume_label location
+usage: lcsas copy destroy [-h] [--lost] [--yes] volume_label location
 
 positional arguments:
   volume_label  Volume label (e.g. LCSAS_BD25_2026_0001).
@@ -399,7 +401,10 @@ options:
   -h, --help    show this help message and exit
   --lost        The disc is lost (whereabouts unknown), not destroyed by you.
                 Its status is DESTROYED either way; the volume's events record
-                it as lost.
+                it as lost. Asks you to type 'yes' first: a disc recorded as
+                lost cannot be recorded as found later.
+  --yes         With --lost: record it without asking (for scripts). Without a
+                terminal, --lost needs --yes.
 ===== lcsas volume --help =====
 usage: lcsas volume [-h] {impact} ...
 

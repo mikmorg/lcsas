@@ -747,7 +747,7 @@ EVENTS: dict[str, Event] = {
     "the last disc is marked lost": Event(
         "lcsas copy destroy L Home --lost",
         lambda env: _main("--catalog", str(env.db), "copy", "destroy",
-                          env.label, "Home", "--lost")),
+                          env.label, "Home", "--lost", "--yes")),
     # --- consolidation and deprecation --------------------------------
     "consolidation starts": Event(
         "lcsas consolidate L --media-type TEST_TINY --execute",

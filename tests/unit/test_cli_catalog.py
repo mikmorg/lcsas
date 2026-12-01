@@ -1735,7 +1735,7 @@ class TestReimport:
         r = _receipt(tmp_path, "r.json", _good("VOL_GOOD", "Offsite"))
         assert _run(cfg, r) == 0
         assert main(["--config", str(cfg), "copy", "destroy", "VOL_GOOD",
-                     "Offsite", "--lost"]) == 0
+                     "Offsite", "--lost", "--yes"]) == 0
         capsys.readouterr()
         before = _dump(db)
 
@@ -1752,7 +1752,7 @@ class TestReimport:
         tmp_path, cfg, db = env
         assert _run(cfg, _receipt(tmp_path, "r.json", _good("VOL_GOOD", "Offsite"))) == 0
         assert main(["--config", str(cfg), "copy", "destroy", "VOL_GOOD",
-                     "Offsite", "--lost"]) == 0
+                     "Offsite", "--lost", "--yes"]) == 0
         capsys.readouterr()
         before = _dump(db)
         older = dict(_good("VOL_GOOD", "Offsite"),
@@ -1770,7 +1770,7 @@ class TestReimport:
         tmp_path, cfg, db = env
         assert _run(cfg, _receipt(tmp_path, "r.json", _good("VOL_GOOD", "Offsite"))) == 0
         assert main(["--config", str(cfg), "copy", "destroy", "VOL_GOOD",
-                     "Offsite", "--lost"]) == 0
+                     "Offsite", "--lost", "--yes"]) == 0
         reburn = dict(_good("VOL_GOOD", "Offsite"),
                       burn_date=datetime.now(UTC).isoformat())
 
