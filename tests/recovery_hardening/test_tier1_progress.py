@@ -208,6 +208,31 @@ def test_the_totals_are_the_snapshots_summary(
     assert lines and lines[-1] == want, res.stderr
 
 
+def test_files_on_a_disc_not_in_a_drive_are_counted(tmp_path: Path) -> None:
+    """#1008: a restore that cannot ask for a disc (no terminal) ends with
+    the files restored, of the snapshot's total, and what the others
+    need; the screen has no "item(s)" count of rows.  (Also runs main.c's
+    closing count under coverage-c.)"""
+    _build_repo_or_skip(tmp_path)  # skips when the binary or helper is absent
+    import test_e2e  # type: ignore
+
+    repo = tmp_path / "repo-missing"
+    files = {f"file_{i}.bin": os.urandom(64) for i in range(4)}
+    test_e2e.build_repo(repo, "p", files, v2=False, split_packs=2,
+                        summary={"total_files_processed": 4,
+                                 "total_bytes_processed": 4 * 64})
+    packs = sorted(p for p in (repo / "data").rglob("*") if p.is_file())
+    assert len(packs) == 2, packs
+    packs[0].unlink()
+    res = _run_restore(repo, tmp_path / "out-missing", tmp_path / "pw")
+    assert res.returncode == 4, res.stderr
+    assert re.search(
+        r"\[lcsas-restore\] finished with errors: \d of 4 files were "
+        r"restored; \d needs? a disc that was not in a drive\.", res.stderr
+    ), res.stderr
+    assert "need a disc that was not in a drive; see" not in res.stderr
+
+
 @pytest.mark.skipif(shutil.which("rustic") is None, reason="needs rustic")
 def test_a_finished_restore_ends_at_the_snapshots_totals(tmp_path: Path) -> None:
     """#1008: the totals are the snapshot's summary (rustic writes one),

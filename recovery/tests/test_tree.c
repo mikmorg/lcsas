@@ -1697,6 +1697,27 @@ static void test_1008_counts(void)
     }
     memset(g_fail_codes, 0, sizeof g_fail_codes);
     rmrf(target);
+
+    /* A hardlink counts its file's size, or 0 when its node has none:
+     * a and b share an inode; b (no "size") is made as a link to a. */
+    target = mktarget();
+    g_blobs[0] = "{\"nodes\":["
+                 "{\"name\":\"a\",\"type\":\"file\",\"mode\":420,"
+                 "\"size\":2,\"inode\":42,\"links\":2,"
+                 "\"content\":[\"" TREE_ID "\"]},"
+                 "{\"name\":\"b\",\"type\":\"file\",\"mode\":420,"
+                 "\"inode\":42,\"links\":2,"
+                 "\"content\":[\"" TREE_ID "\"]}]}";
+    g_blobs[1] = "A\n";
+    g_blobs[2] = NULL;
+    if (run_scripted(target) != 0 || g_progress.files_done != 2
+            || g_progress.bytes_done != 2) {
+        fprintf(stderr, "FAIL 1008_counts: hardlink done %llu bytes %llu\n",
+                g_progress.files_done, g_progress.bytes_done);
+        fails++;
+    }
+    memset(g_fail_codes, 0, sizeof g_fail_codes);
+    rmrf(target);
 }
 
 static void test_1008_progress_lines(void)
