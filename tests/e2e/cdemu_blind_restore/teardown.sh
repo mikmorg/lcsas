@@ -7,6 +7,44 @@ if [[ $EUID -ne 0 ]]; then
     exec sudo "$0" "$@"
 fi
 
+# End a blind run cut short that still holds the run lock (#1030).  The
+# lock is fd 9 of run.sh, open on this directory (run.sh, #559); a run
+# whose driver was killed (a sweep's outer timeout cannot signal the
+# root-owned run.sh) kept it, and the next run failed "another
+# blind-restore run is already in progress".  The holders are found by
+# that open directory fd, not by name; /proc/locks names the flock(1)
+# process that took the lock, which has already exited.  Each gets TERM
+# (run.sh then ends its agent), then KILL after 30 s.
+HARNESS="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+lock_holders() {
+    local p fd
+    for p in /proc/[0-9]*; do
+        for fd in "$p"/fd/*; do
+            if [[ "$(readlink "$fd" 2>/dev/null)" == "$HARNESS" ]]; then
+                echo "${p#/proc/}"
+                break
+            fi
+        done
+    done
+}
+if ! flock -n "$HARNESS" true 2>/dev/null; then
+    holders="$(lock_holders | grep -vx "$$" || true)"
+    if [[ -n "$holders" ]]; then
+        echo "teardown: ending a blind run that still holds the run lock (pid $(echo $holders))"
+        # shellcheck disable=SC2086  # one pid per word
+        kill -TERM $holders 2>/dev/null || true
+        for _ in $(seq 30); do
+            flock -n "$HARNESS" true 2>/dev/null && break
+            sleep 1
+        done
+        if ! flock -n "$HARNESS" true 2>/dev/null; then
+            holders="$(lock_holders | grep -vx "$$" || true)"
+            # shellcheck disable=SC2086
+            [[ -n "$holders" ]] && kill -KILL $holders 2>/dev/null || true
+        fi
+    fi
+fi
+
 # Unmount whatever the blind run mounted from the cdemu virtual drive
 # BEFORE unloading it -- a drive can't cleanly unload while its disc is
 # still mounted, and a left-behind mount is exactly what broke #440: wine

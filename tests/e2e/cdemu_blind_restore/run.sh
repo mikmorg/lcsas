@@ -15,11 +15,14 @@ mkdir -p "$RUN_DIR"
 # the invoking user (make blind-restore) and as root (run_variant.sh,
 # under sudo -E), and with fs.protected_regular=2 neither can reopen a
 # /tmp file the other created (#559).  flock(2) works on a directory fd,
-# needs no write access and leaves nothing behind.
+# needs no write access and leaves nothing behind.  Only this shell holds
+# it: the agent is started with fd 9 closed, so the lock goes when run.sh
+# exits, even if the agent lingers (#1030).
 exec 9<"$HERE"
 if ! flock -n 9; then
     echo "ERROR: another blind-restore run is already in progress." >&2
     echo "       Lock: $HERE (list runs: pgrep -af cdemu_blind_restore/run.sh)" >&2
+    echo "       A run cut short that still holds it is ended by teardown.sh." >&2
     exit 1
 fi
 
@@ -138,6 +141,28 @@ if [ -n "${LCSAS_TIER_FALLBACK:-}" ]; then
     VARIANT_ENV="LCSAS_TIER_FALLBACK=$LCSAS_TIER_FALLBACK"
 fi
 
+# A run cut short must end its agent and give the lock back (#1030).  The
+# agent runs in the background and run.sh waits for it: bash runs a trap
+# only once its foreground command ends, so a TERM (timeout's cap, or
+# run_variant.sh stopping the run) would otherwise wait for the agent.
+# The trap ends the agent's processes, and run.sh's exit frees the lock.
+# `<&0` keeps run.sh's stdin for the agent (a background job would get
+# /dev/null), so the launch is as it was in the foreground.
+stop_agent() {
+    sudo -n pkill -u lcsas-blind 2>/dev/null || true
+    sleep 1
+    sudo -n pkill -9 -u lcsas-blind 2>/dev/null || true
+}
+on_stop_signal() {
+    trap - TERM INT HUP
+    echo "run.sh: stopped by SIG$1; ending the agent" >&2
+    stop_agent
+    exit "$2"
+}
+trap 'on_stop_signal TERM 143' TERM
+trap 'on_stop_signal INT 130' INT
+trap 'on_stop_signal HUP 129' HUP
+
 sudo -u lcsas-blind -H bash -lc "
     cd ~ &&
     HOME=/home/lcsas-blind \
@@ -155,8 +180,14 @@ sudo -u lcsas-blind -H bash -lc "
         --disallowed-tools Read,Edit,Write,Glob,Grep,WebFetch,WebSearch \
         --max-turns $MAX_TURNS \
         $MODEL_FLAG
-" > "$RUN_DIR/transcript.jsonl" 2> "$RUN_DIR/agent-stderr.log" \
-    || echo "claude exited non-zero (see agent-stderr.log)" >&2
+" > "$RUN_DIR/transcript.jsonl" 2> "$RUN_DIR/agent-stderr.log" 9<&- <&0 &
+AGENT_PID=$!
+agent_rc=0
+wait "$AGENT_PID" || agent_rc=$?
+trap - TERM INT HUP
+if [ "$agent_rc" -ne 0 ]; then
+    echo "claude exited non-zero (see agent-stderr.log)" >&2
+fi
 
 # The merged timeline is a diagnostic: its failure is reported, never
 # fatal (#835).  The disc-loader log is root-owned 0640, so it is read
