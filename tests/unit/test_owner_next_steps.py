@@ -117,6 +117,34 @@ def test_burn_takes_the_one_waiting_session(two, caplog):
             f"{sid} --location Home") in text
 
 
+def test_the_picked_session_burns_for_its_staged_location(two, caplog):
+    """A session staged --for-location Bank, the config's default
+    elsewhere: a bare burn records its discs at Bank (lead review)."""
+    sid = two["session_id"]
+    conn = two["conn"]
+    conn.execute("UPDATE volumes SET location = 'Bank'")
+    conn.commit()
+    assert "Bank" not in Path(two["cfg"]).read_text()
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        assert main(["--config", two["cfg"], "burn", "--dry-run"]) == 0
+    text = _messages(caplog)
+    assert (f"Burn session {sid} is the one waiting to be burned ("
+            in text)
+    assert "; for location Bank)." in text
+    assert "  Location: Bank (the discs would be recorded there)" in text
+    assert f"To burn: lcsas burn --session {sid} --location Bank" in text
+
+    # --location still wins.
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        assert main(["--config", two["cfg"], "burn", "--location", "Home",
+                     "--dry-run"]) == 0
+    text = _messages(caplog)
+    assert "; for location Home)." in text
+    assert "  Location: Home (the discs would be recorded there)" in text
+
+
 def test_dry_run_counts_what_a_burn_would_skip(two, caplog):
     _burn(two)
     caplog.clear()

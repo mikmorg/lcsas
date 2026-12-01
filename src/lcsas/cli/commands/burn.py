@@ -47,7 +47,14 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
             SubprocessDVDisasterRunner(tmpdir=config.staging_path),
         )
 
-        location = args.location or config.default_location
+        picked = _session_to_burn(conn, args)
+        if picked is None:
+            return 1
+        session_ref, staged_for = picked
+        # #1009: a session burn picks itself is burned for the location it
+        # was staged for, unless --location says otherwise; an explicit
+        # --session keeps the configured default, as before.
+        location = args.location or staged_for or config.default_location
         # Issue #19: reject unknown --location names rather than silently
         # auto-creating a phantom row. Owners opt into creation with
         # --create-location (or by pre-registering via `location add`).
@@ -59,10 +66,6 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
             )
         except UnknownLocationError as exc:
             logger.error(str(exc))
-            return 1
-
-        session_ref = _session_to_burn(conn, args)
-        if session_ref is None:
             return 1
 
         if getattr(args, "dry_run", False):
@@ -129,24 +132,26 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
 
 def _session_to_burn(
     conn: sqlite3.Connection, args: argparse.Namespace,
-) -> str | None:
+) -> tuple[str, str | None] | None:
     """The burn session ``burn`` works on (#1009), or None after saying why.
 
-    ``--session`` names it (an id or 'latest').  Without it, the one
-    session waiting to be burned is taken; with none or several waiting,
+    ``--session`` names it (an id or 'latest'): ``(ref, None)``.  Without
+    it, the one session waiting to be burned is taken, with the location
+    it was staged for: ``(id, location)``.  With none or several waiting,
     nothing is guessed: the full command for each is printed.
     """
     from lcsas.burn.next_step import burn_command, kept_sessions, waiting_sessions
 
     if args.session:
         # Resolved by the burn itself, as before #1009.
-        return str(args.session)
+        return str(args.session), None
     waiting = waiting_sessions(conn)
     if len(waiting) == 1:
         ws = waiting[0]
         logger.info("Burn session %s is the one waiting to be burned "
-                    "(%s).", ws.session_id, ", ".join(ws.labels))
-        return ws.session_id
+                    "(%s; for location %s).", ws.session_id,
+                    ", ".join(ws.labels), args.location or ws.location)
+        return ws.session_id, ws.location
     if waiting:
         logger.error(
             "%d burn sessions are waiting to be burned; name one with "
