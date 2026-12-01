@@ -295,8 +295,7 @@ class TestCmdRestorePlan:
         assert result == 1
         all_msgs = " ".join(r.message for r in caplog.records)
         assert "nonexistent" in all_msgs
-        # #1009: the pack is not in the (empty) mirror either.
-        assert "on no disc in service and not in the mirror" in all_msgs
+        assert "not found" in all_msgs
 
     def test_plan_shows_missing_packs(self, caplog):
         """restore plan errors and returns 1 when packs are not found in any volume."""
@@ -343,7 +342,8 @@ class TestCmdRestorePlan:
         # Missing packs must block restore — return 1, not 0
         assert result == 1
         all_msgs = " ".join(r.message for r in caplog.records)
-        assert "not found" in all_msgs
+        # #1009: the pack is not in the (empty) mirror either.
+        assert "on no disc in service and not in the mirror" in all_msgs
         assert any(r.levelno >= logging.ERROR for r in caplog.records)
 
     def test_plan_no_packs_needed(self, caplog):

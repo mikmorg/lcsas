@@ -513,9 +513,11 @@ def _resolve_repo_names_to_ids(
         else:
             ids.append(repo.repo_id)
     if not ids:
+        # #1009: the warnings above say why for each (#997: one may be
+        # registered and wait for 'lcsas scan'), so not "none exist".
         raise ValueError(
-            f"None of the specified repositories exist in the catalog: "
-            f"{', '.join(names)}"
+            f"None of the repositories given can be used: "
+            f"{', '.join(names)} (see above). Nothing was done."
         )
     return ids
 

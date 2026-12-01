@@ -138,7 +138,7 @@ _SWEEP: list[tuple[list[str], str]] = [
     (["repo", "activate", "nosuch"], "Repository 'nosuch' not found"),
     (["repo", "add", "alpha", "ROOT/repos/alpha"], "already registered"),
     (["scan", "--repo", "nosuch"], "repository 'nosuch' not found in config"),
-    (["stage", "--repo", "nosuch"], "None of the specified repositories"),
+    (["stage", "--repo", "nosuch"], "None of the repositories given can be used"),
     (["stage", "--collection", "nosuch"], "Unknown collection 'nosuch'"),
     (["stage", "--for-location", "nosuch"], "is not registered"),
     (["stage", "--media", "NOSUCH"], "Unknown media type 'NOSUCH'"),
