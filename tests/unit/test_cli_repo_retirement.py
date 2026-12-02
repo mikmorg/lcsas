@@ -221,7 +221,9 @@ class TestRetireWarnsWhenStillInConfig:
         assert "If you delete the mirror, remove that block too" in caplog.text
         assert "gone for good" not in caplog.text
         assert "no longer backed up" in caplog.text
-        assert "Print the estate card again (lcsas estate card)" in caplog.text
+        assert ("Next: print the estate card again (lcsas --config "
+                f"{cfg} --catalog {db} estate card --output estate-card.txt) "
+                "so it says set family is retired.") in caplog.text
 
     def test_silent_when_repo_is_absent_from_config(self, tmp_path, caplog):
         """The operator already removed the block — nothing to say."""
