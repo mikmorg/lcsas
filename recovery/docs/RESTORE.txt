@@ -762,8 +762,9 @@ SHARE CARDS (SPLIT PASSWORDS)
 Some archives split a backup set's password into N shares, each on
 its own share card (any K of them rebuild it; fewer than K reveal
 nothing).  An archive may split some backup sets' passwords and not
-others.  PASSWORD_INFO.txt on any disc states, for each backup set,
-whether its password was split and the K and N in effect.
+others.  PASSWORD_INFO.txt on your highest-numbered data disc states,
+for each backup set, whether its password was split and the K and N
+in effect.
 
 restore.sh asks for the cards itself when the backup set's marker
 (metadata/<id>/LCSAS_BACKUP_SET.txt on the discs) says its password is

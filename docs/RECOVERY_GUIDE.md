@@ -30,8 +30,8 @@ You need **three things** to restore your files:
 > giving up: home safe, bank safe deposit box, attorney's office,
 > shared password manager.
 
-> **Password split into share cards?**  If `PASSWORD_INFO.txt` on any disc
-> says the password is split, gather the stated number of share cards
+> **Password split into share cards?**  If `PASSWORD_INFO.txt` on your
+> highest-numbered data disc says the password is split, gather the stated number of share cards
 > (printed pages titled "SHARE CARD"; older cards say "KEY SHARE").
 > The restore script asks for the cards itself when the disc marks the
 > set's password as split: type the words of each card when it asks.
@@ -103,8 +103,8 @@ sudo mount -o remount,exec /mnt
 - Double-check you're using the correct password for the backup set you
   chose at the `Choose a backup set` prompt.
 - If the archive has several backup sets, they may use different
-  passwords.  Check `PASSWORD_INFO.txt` on any disc for which password
-  goes with which backup set.
+  passwords.  Check `PASSWORD_INFO.txt` on your highest-numbered data
+  disc for which password goes with which backup set.
 - If you have the password in a file (e.g. on a USB drive), set
   `LCSAS_PASSWORD_FILE=/path/to/file` before launching `restore.sh` to skip
   the interactive prompt.

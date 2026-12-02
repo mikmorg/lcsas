@@ -445,8 +445,8 @@ SHARE CARDS (SPLIT PASSWORDS)
 Some archives split a backup set's password into N shares, one per
 share card: any K of them rebuild it, and fewer than K reveal
 nothing.  An archive may split some sets' passwords and not others.
-PASSWORD_INFO.txt on any disc states, for each set, whether its
-password was split, and the K and N.
+PASSWORD_INFO.txt on your highest-numbered data disc states, for
+each set, whether its password was split, and the K and N.
 
 When the set you chose is split, the menu says so, for example:
 

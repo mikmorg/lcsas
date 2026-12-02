@@ -18,8 +18,9 @@ WHAT YOU NEED
     repository metadata is copied onto every disc, so any single disc
     carries it).
   * The backup set's password, OR (if that backup set's password was split) at
-    least K of its N share cards.  PASSWORD_INFO.txt says, for each
-    backup set, whether its password was split.
+    least K of its N share cards.  PASSWORD_INFO.txt on your
+    highest-numbered data disc says, for each backup set, whether its
+    password was split.
   * A computer.  A stock restic binary AND a rustic binary are bundled on this
     disc under recovery/bin/<your-machine>/ (restic, restic.exe, rustic) -- so
     you need no internet.  You may also install restic fresh (below) if you'd
