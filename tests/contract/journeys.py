@@ -211,14 +211,22 @@ _CARD_QUESTION = (
     r"then ENTER \(or Q to quit\)\.")
 
 #: The question after a share card with a mistake, the same words in
-#: both scripts (#1029 item 2).
+#: both scripts (#1029 item 2); "the lines above" when the first card's
+#: word count is said too (rc14 Q2).
 _CARD_AGAIN = (
-    r"That share card was not typed right: the line above says where\.\r?\n"
+    r"That share card was not typed right: "
+    r"(?:the line above says|the lines above say) where\.\r?\n"
     r"Check each word against the card and type it again, on one line,\r?\n"
     r"then ENTER \(or Q to quit\)\.")
 
 PROMPTS: tuple[Phrase, ...] = (
     Phrase("newest data disc", sh=r"ENTER, S or Q: ", bat=r"Newest data disc: "),
+    # rc14 Q10: a data disc is in at the start: named, and ENTER keeps
+    # it.  (restore.bat's prompt is the newest data disc question's, so
+    # this match starts earlier and wins.)
+    Phrase("highest data disc",
+           sh=r"Otherwise put in the higher one, then press ENTER\. ",
+           bat=r"Otherwise put in the higher one, then press ENTER\.\r?\nNewest data disc: "),
     # #952: the disc put in knows fewer backups of a set than the copy in
     # hand (the META disc's, or one read from a newer disc).
     # ENTER looks again, O restores this disc's older backup, S keeps

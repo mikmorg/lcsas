@@ -705,10 +705,11 @@ def test_restore_bat_newest_disc_step_comes_before_the_menu():
     assert step < code.index(":choose_set") < ask
     assert code.index('if /i "%~1"=="--check-disc" (') < step
     for line in (
-        "echo  Take the META disc out and put in your NEWEST data disc: the one",
-        "echo  with the latest year, and then the highest number, e.g.",
-        "echo  LCSAS_CD700_2026_0002.  File Explorer shows only the first 16",
-        "echo  characters of the label; the full label is printed on the disc.",
+        # rc14 Q7a: the same words as the question with a data disc in.
+        "echo  Take the META disc out and put in your NEWEST data disc: the",
+        "echo  highest-numbered one you have.  It knows every backup set.  File",
+        "echo  Explorer shows only the first 16 characters of the label; the full",
+        "echo  label is printed on the disc.",
         "echo  Press ENTER when it is in; S then ENTER to skip ^(use the copies",
         "echo  on the META disc^); Q then ENTER to quit.",
     ):
@@ -1287,7 +1288,7 @@ def test_restore_bat_share_card_lines_name_no_card_by_number():
     assert ('move /y "%SH_DIR%\\the card you just typed" "%SH_DIR%\\card%SI%.txt" '
             '>nul 2>nul <nul') in code
     bad = _label_body(content, ":share_bad")
-    assert "echo That share card was not typed right: the line above says where." in bad
+    assert "echo That share card was not typed right: !SB_WHERE!." in bad
     other = "\n".join(_label_body(content, ":share_other_split"))
     assert "This card is not from the same split as the first card you typed:" in other
     assert "The first card you typed begins '!SKW_FIRST!'; this card begins '!SKW!'." in other

@@ -373,7 +373,9 @@ function Invoke-RelocationLeg {
     New-Item -ItemType Directory -Force -Path $target | Out-Null
     $pw = (Get-Content (Join-Path $Fixture $PasswordFile) -Raw).Trim()
     $answers = Join-Path $env:RUNNER_TEMP "answers-$TargetName.txt"
-    $lines = @($target)
+    # rc14 Q10: every ISO is mounted, so a data disc is in: the first
+    # answer is ENTER at "The disc in the drive is ...", keeping it.
+    $lines = @('', $target)
     if ($WrongFirst) { $lines += 'definitely-the-wrong-password' }
     $lines += @($pw, '', '', '', '', '', '')
     $lines | Set-Content -Path $answers -Encoding ascii
@@ -426,6 +428,10 @@ function Invoke-RelocationLeg {
     Assert-OnlyThisPlatform -Out $out -Problems $problems
     Assert-NoAccessDenied -Out $out -Problems $problems
     Assert-SetNamed -Out $out -Sets $sets -Problems $problems
+    # rc14 Q10: with a data disc in, its label is shown and ENTER keeps it.
+    if ($out -cnotmatch 'The disc in the drive is LCSAS_\w+\.') {
+        $problems.Add('no "The disc in the drive is <label>." question with the data discs in (rc14 Q10)')
+    }
 
     # 2. the tier-1 binary that ran came from the tools folder, so the
     #    programs were copied (the folder is gone by now to look in).
@@ -505,7 +511,8 @@ function Invoke-RelocatedWrongPasswordLeg {
     New-Item -ItemType Directory -Force -Path $target | Out-Null
     $wrong = 'definitely-the-wrong-password'
     $answers = Join-Path $env:RUNNER_TEMP "answers-$TargetName.txt"
-    @($target, $wrong, '', '', '', '', '', '') |
+    # rc14 Q10: ENTER first, at the question about the data disc in.
+    @('', $target, $wrong, '', '', '', '', '', '') |
         Set-Content -Path $answers -Encoding ascii
     $outFile = Join-Path $env:RUNNER_TEMP "out-$TargetName.txt"
 
@@ -613,10 +620,11 @@ function Invoke-ArgumentLeg {
 # restore proper starts, and require the restore to finish anyway.
 #
 # Determinism: restore.bat is started with a redirected stdin PIPE that we
-# do not write to.  After the relocation banner it blocks at the "Restore
-# to which folder?" prompt (set /p).  We wait for the relocated copy's
-# banner, dismount the meta ISO, confirm the drive is gone, and only THEN
-# feed the target + password.  So tier 1 runs entirely after the eject.
+# do not write to.  After the relocation banner it blocks at the question
+# about the data disc in (rc14 Q10; set /p).  We wait for the relocated
+# copy's banner, dismount the meta ISO, confirm the drive is gone, and only
+# THEN feed ENTER (keep that disc), the target and the password.  So tier 1
+# runs entirely after the eject.
 # ---------------------------------------------------------------------
 function Invoke-EjectLeg {
     param(
@@ -694,7 +702,7 @@ function Invoke-EjectLeg {
 
         # Now let the restore proceed.
         try {
-            foreach ($line in @($target, $pw, '', '', '', '', '', '')) { $proc.StandardInput.WriteLine($line) }
+            foreach ($line in @('', $target, $pw, '', '', '', '', '', '')) { $proc.StandardInput.WriteLine($line) }
             $proc.StandardInput.Close()
         } catch {
             # The script may already have exited (e.g. it aborted); the
@@ -1717,10 +1725,12 @@ function Invoke-HiddenPasswordLeg {
     $target = Join-Path $env:RUNNER_TEMP $TargetName
     if (Test-Path -LiteralPath $target) { Remove-Item -Recurse -Force -LiteralPath $target }
     New-Item -ItemType Directory -Force -Path $target | Out-Null
-    # The folder, then ENTERs: "another set?" (no) and the last pause.  No
-    # password: a question for it reads these empty lines and gives up.
+    # ENTER at the question about the data disc in (rc14 Q10: every ISO
+    # is mounted), the folder, then ENTERs: "another set?" (no) and the
+    # last pause.  No password: a question for it reads these empty lines
+    # and gives up.
     $answers = Join-Path $env:RUNNER_TEMP "answers-$TargetName.txt"
-    @($target, '', '', '', '', '', '', '') | Set-Content -Path $answers -Encoding ascii
+    @('', $target, '', '', '', '', '', '', '') | Set-Content -Path $answers -Encoding ascii
     $outFile = Join-Path $env:RUNNER_TEMP "out-$TargetName.txt"
     $pwBefore = Get-TempNames 'lcsas-pw-*'
     Write-Host "Running (cwd $env:USERPROFILE, LCSAS_PASSWORD_FILE=$($env:LCSAS_PASSWORD_FILE), LCSAS_BACKUP_SET=$($env:LCSAS_BACKUP_SET)): $bat"

@@ -139,7 +139,7 @@ def _rows(*rows: tuple[str, str]) -> tuple[tuple[str, str], ...]:
 
 
 # Two errors: a special file and a link the file system cannot hold
-# are listed, and not counted (failures_errors, :count_failures).
+# are listed, and not errors.
 _FINISHED = _rows(("a/bad1", "name refused: test"),
                   ("a/bad2", "link refused: test"),
                   ("a/fifo", "special file not created: test"),
@@ -154,7 +154,8 @@ _NOT_ALL_SAID = ("[lcsas-restore] ERROR: 2 item(s) were NOT restored.",
                  "restored; 2 were not.")
 
 # Messages, per script.
-_ENTRIES = (r"The restore finished, but 2 entries could not be restored\."
+# rc14 Q3: the scripts say no count; the restore program's is the only one.
+_ENTRIES = (r"The restore finished, but some entries could not be restored\."
             r"[\s\S]*An entry can be a whole folder: the files inside it "
             r"are missing too\.")
 _SH_FINISHED = _ENTRIES
@@ -162,7 +163,7 @@ _BAT_FINISHED = _ENTRIES
 _SH_STOPPED = r"The restore stopped before it finished \(exit code {rc}\)"
 _BAT_STOPPED = r"The restore stopped before it finished \(code {rc}\)"
 _SH_FAILED_LINE = r"stopped with exit code"
-_MISSING_DISC = (r"[\s\S]*1 of them could not be read: a data disc was not in a drive"
+_MISSING_DISC = (r"[\s\S]*Some of them could not be read: a data disc was not in a drive"
                  r"[\s\S]*Insert the data disc\(s\), then\s+run the same "
                  r"restore again, into the same folder:")
 #: restore.bat's advice to carry on (restore.sh's names resume.sh).

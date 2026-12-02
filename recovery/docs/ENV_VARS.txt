@@ -323,13 +323,16 @@ LCSAS_NEWEST_DISC_PROMPT
             since rc10 (#627), from a copy of the META disc that can be
             written to, run where it is: a USB stick, or
             LCSAS_NO_RELOCATE=1), restore.sh first asks the reader to
-            put in the NEWEST data disc (the latest year, then
-            the highest number in its label, read from the disc's
-            VOLUME_INFO.txt, never the drive's 16-character name for
-            it).  That disc's copy of each backup set it holds (its
-            snapshots and index) is the one used, and refreshes the
-            tools folder's copy.  0 skips the question: the discs
-            mounted now are used, else the copies on the META disc.
+            put in the NEWEST data disc, the highest-numbered one (the
+            latest year, then the highest number in its label, read
+            from the disc's VOLUME_INFO.txt, never the drive's
+            16-character name for it).  With a labelled data disc
+            already in, it names that disc and asks whether it is the
+            highest (since rc14, owner Q7a/Q10; ENTER keeps it).  That
+            disc's copy of each backup set it holds (its snapshots
+            and index) is the one used, and refreshes the tools
+            folder's copy.  0 skips the question: the discs mounted
+            now are used, else the copies on the META disc.
             Answering S at the question does the same; Q stops (exit
             65).  resume.sh and the next-set run set it to 0.
             The META disc's copies may lack the latest backups; and
@@ -343,8 +346,10 @@ LCSAS_NEWEST_DISC_PROMPT
             snapshots\ and index\ then replace the META disc's copies
             in the tools folder (keys\ from both; a set only on the
             META disc keeps its copy), and its catalog.db is the one
-            used.  With data discs in at the start there is no
-            question either: the newest of them is used.  The question
+            used.  With a labelled data disc in at the start it names
+            the newest of them and asks whether it is the highest, as
+            restore.sh does (since rc14; up to rc13 it asked nothing);
+            with no input, the first (empty) answer keeps it.  The question
             is not asked when carrying on a stopped restore.  It is
             also asked from a copy of the META disc that can be
             written to (a USB stick): its merged copies then go in the

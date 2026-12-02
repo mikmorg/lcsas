@@ -110,8 +110,8 @@ def test_tier1_done_and_quit_code_are_real():
 
 
 @pytest.mark.parametrize("needle", [
-    drv.NEWEST_DISC_PROMPT, drv.ANOTHER_SET_PROMPT, drv.RAM_TARGET_PROMPT,
-    drv.OVERWRITE_PROMPT,
+    drv.NEWEST_DISC_PROMPT, drv.HIGHEST_DISC_PROMPT, drv.ANOTHER_SET_PROMPT,
+    drv.RAM_TARGET_PROMPT, drv.OVERWRITE_PROMPT,
 ])
 def test_restore_sh_prompt_text_is_real(needle):
     text = drv.RESTORE_SH_SOURCE.read_text(encoding="utf-8")
@@ -177,6 +177,18 @@ def test_scanner_reads_restore_sh_questions_in_order():
            + b"\r\nRestore another backup set from these discs? [y/N] ")
     prompts = drv.PromptScanner().feed(out)
     assert [p.kind for p in prompts] == ["newest", "disc", "another"]
+
+
+def test_scanner_reads_the_highest_disc_question():
+    """rc14 Q10: a data disc in at the start is named and asked about;
+    the default answer, ENTER, keeps it."""
+    prompts = drv.PromptScanner().feed(
+        b"\r\nThe disc in the drive is VOL_B.\r\n"
+        b"Use the highest-numbered disc you have: it knows every backup set.\r\n"
+        b"If VOL_B is the highest, press ENTER.\r\n"
+        b"Otherwise put in the higher one, then press ENTER. " + _box("VOL_B"))
+    assert [p.kind for p in prompts] == ["highest", "disc"]
+    assert drv.default_answer(prompts[0]) == drv.ENTER
 
 
 def test_scanner_reads_the_overwrite_question():
