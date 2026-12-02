@@ -532,6 +532,28 @@ def _config_if_loadable(args: argparse.Namespace) -> LCSASConfig | None:
         return None
 
 
+def estate_card_reminder(args: argparse.Namespace, tail: str) -> str:
+    """The line that follows a change the estate card shows (#1032 Q7/Q11).
+
+    ``repo add``, ``password split`` and ``repo retire`` print it last, on
+    stdout, after they succeed.  The lead is the same for all three; *tail*
+    says what the new card shows ("so it names set photos").  The command
+    repeats the ``--config``/``--catalog`` the owner typed, so it reads the
+    same archive.
+    """
+    import shlex
+
+    globals_ = ""
+    if getattr(args, "config_source", None) == "--config":
+        globals_ += f" --config {shlex.quote(str(args.config))}"
+    if getattr(args, "db", None):
+        globals_ += f" --catalog {shlex.quote(str(args.db))}"
+    return (
+        f"Next: print the estate card again (lcsas{globals_} estate card "
+        f"--output estate-card.txt) {tail}."
+    )
+
+
 def _config_mirror(config: LCSASConfig | None, name: str) -> Path | None:
     """The mirror path ``[repos.<name>]`` configures, or None (#687)."""
     if config is None:
