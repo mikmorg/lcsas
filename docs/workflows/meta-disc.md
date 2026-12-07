@@ -175,9 +175,13 @@ subcommand. `--output` / `-o` is required.
        not — carry), plus its plain-text twin `VOLUME_INFO.txt` (this is
        the META disc, when it was built, the LCSAS version, and that it
        holds the tools but no catalog).
-   11. `_write_start_here` — write `START_HERE.txt`, plus `PASSWORD_INFO.txt`,
-       `CONFIG_SUMMARY.txt` (config builds), and `DISC_CARE.txt` via the
-       `HolographicInjector`.
+   11. `_write_start_here` — write `START_HERE.txt`, plus `PASSWORD_INFO.txt`
+       and `CONFIG_SUMMARY.txt` (config builds), and `DISC_CARE.txt`;
+       the last two via the `HolographicInjector`.  Neither
+       `START_HERE.txt` nor `PASSWORD_INFO.txt` names a backup set or a
+       split: both point at the highest-numbered data disc's
+       `START_HERE.txt` / `PASSWORD_INFO.txt` (#1032), so a set added
+       later does not make them out of date.
 3. The `.incomplete` marker is removed once every stage succeeds.
    `cmd_meta_build` then warns about any file in the built `recovery/`
    that `recovery/MANIFEST.sha256` does not list: the files
@@ -320,7 +324,7 @@ required-contents contract (`required_meta_paths`,
 | `restore.bat`, `recovery/scripts/restore.bat`, `recovery/scripts/restore_auto.sh` | `_bundle_recovery_toolchain_artifacts` (copied from the source tree) | Windows dispatcher; POSIX-sh wrapper that runs `restore.sh` once per backup set it finds in the disc root's `metadata/` and on the mounted discs, with no questions (automation only). |
 | `python_reader.py` | `_bundle_standalone_restorer` | The Python reader (tier 3), for when no binary works. |
 | `combine_shares.py` | `_bundle_keyshare_combiner` | stdlib-only SLIP-0039 share combiner (heir pre-step when a password was split). |
-| `START_HERE.txt`, `PASSWORD_INFO.txt`, `CONFIG_SUMMARY.txt`, `DISC_CARE.txt` | `_write_start_here` (via `HolographicInjector`) | Plain-language guidance for non-technical heirs. |
+| `START_HERE.txt`, `PASSWORD_INFO.txt`, `CONFIG_SUMMARY.txt`, `DISC_CARE.txt` | `_write_start_here` (the last two via `HolographicInjector`) | Plain-language guidance for non-technical heirs; the backup sets and their passwords are on the data discs' pages (#1032). |
 | `recovery/bin/<target>/lcsas-restore` | `_bundle_tier1_binaries` | Tier-1 C89 reader, per APPROVED_TARGET (`.exe` on Windows). |
 | `recovery/bin/<target>/rustic-static` | `_bundle_upstream_binaries` | Tier-2 pinned upstream rustic, per target. |
 | `recovery/bin/<target>/lcsas-ecc` | `_bundle_tier1_binaries` | **FMT-01:** in-house RS03 verify/repair, per target. Required, not optional. |

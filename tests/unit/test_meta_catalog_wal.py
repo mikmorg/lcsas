@@ -96,8 +96,6 @@ def test_meta_build_reads_rows_still_in_the_wal(tmp_path: Path) -> None:
         assert [(r.repo_id, r.bundled) for r in builder.metadata_results] == [
             ("uuid-photos", True)]
         assert (out / "metadata" / "uuid-photos" / "keys" / "k0").is_file()
-        # The recorded split (3 of 4), not the config's 2 of 3.
-        assert builder._recorded_splits() == {"photos": (3, 4)}
     finally:
         writer.close()
 

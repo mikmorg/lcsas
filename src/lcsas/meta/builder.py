@@ -1759,63 +1759,88 @@ class MetaVolumeBuilder:
 
         injector = HolographicInjector(self._output)
         injector.write_disc_care(self._config)
-        recorded = self._recorded_splits()
         if self._config is not None:
-            injector.write_key_info(self._config, recorded=recorded)
+            _write_and_sync(self._output / "PASSWORD_INFO.txt",
+                            self._render_meta_password_info(self._config))
             # #966: the META disc has START_HERE.txt, not a data
             # disc's RESTORE_INSTRUCTIONS.txt.
             injector.write_config_summary(self._config,
                                           restore_doc="START_HERE.txt")
-        text = self._render_meta_start_here(self._config, recorded)
+        text = self._render_meta_start_here(self._config)
         _write_and_sync(self._output / "START_HERE.txt", text)
 
-    def _recorded_splits(self) -> dict[str, tuple[int, int]]:
-        """Each configured repository's recorded split K/N, by name (KEY-08).
+    @staticmethod
+    def _render_meta_password_info(config: LCSASConfig) -> str:
+        """Render the meta disc's PASSWORD_INFO.txt text (#1032 Q7a).
 
-        Read from the catalog the build was given, so the meta disc prints
-        the split actually performed rather than the config's K/N (#573,
-        #587).  Empty without a config or a catalog.
+        Nothing here depends on the backup sets or their splits: the
+        page points at the highest-numbered data disc's PASSWORD_INFO.txt
+        (``HolographicInjector.write_key_info``), which lists each set,
+        its password and its split, with the by-hand share-card steps.
+        A set added or split after this disc was made is on that page,
+        so a META disc is rebuilt only for a new LCSAS version.  What
+        stays is archive-wide: where the owner keeps the password.
         """
-        if self._config is None or self._catalog_db_path is None:
-            return {}
-        src = Path(self._catalog_db_path)
-        if not src.is_file():
-            return {}
-        import sqlite3
+        from lcsas.config.settings import usable_password_hint
+        from lcsas.staging.metadata import wrap_text
 
-        from lcsas.db.key_escrow import recorded_splits_by_name
+        lines = [
+            "PASSWORD INFORMATION",
+            "====================",
+            "",
+            "Use the highest-numbered data disc you have: it knows every",
+            "backup set.  PASSWORD_INFO.txt at the top of that disc lists",
+            "each backup set and which password opens it.  When a",
+            "password is split into share cards, it says how many cards",
+            "rebuild it, and it has the steps to rebuild it by hand (the",
+            "restore asks for the cards itself).",
+            "",
+            "This disc does not list the backup sets or their passwords:",
+            "a backup set added after it was made would be missing.",
+            "",
+        ]
+        hint = usable_password_hint(config)
+        if hint:
+            lines += [
+                "WHERE TO FIND THE PASSWORD(S)",
+                "-----------------------------",
+                *wrap_text(hint, ""),
+                "",
+            ]
+        lines += [
+            "ABOUT THE PASSWORD AND THESE DISCS",
+            "----------------------------------",
+            "Your password is NOT written on any disc.  The discs DO",
+            "carry password-locked key files — that is what your",
+            "password opens.  Anyone who holds a disc can try password",
+            "guesses against it forever, so the password must be long",
+            "and random.  See source/docs/DISC_CONFIDENTIALITY.md on",
+            "this disc for the full stolen-disc threat model.",
+            "",
+        ]
+        return "\n".join(lines)
 
-        try:
-            with read_catalog(src) as conn:
-                conn.row_factory = sqlite3.Row
-                return recorded_splits_by_name(conn, {
-                    name: repo.mirror_path
-                    for name, repo in self._config.repositories.items()
-                })
-        except sqlite3.DatabaseError:  # pragma: no cover - not a catalog
-            return {}
-
-    def _render_meta_start_here(
-        self,
-        config: LCSASConfig | None,
-        recorded: dict[str, tuple[int, int]] | None = None,
-    ) -> str:
+    def _render_meta_start_here(self, config: LCSASConfig | None) -> str:
         """Render the meta disc's START_HERE.txt text (UX-05).
 
         The document always carries the per-OS dispatch (Windows /
         macOS / Linux) with mount-path-qualified commands and the
         honest no-OS routing (UX-03).  When *config* is given, the
         survivability fields (owner, description, password-storage hints,
-        technical contact) and the share-card section are merged in.
+        technical contact) are merged in.
 
         #1001: one start command per system, the estate card's (no
         flag: the script asks for the folder); what the restore will
-        ask, in its order; and a share-card section that points at
-        PASSWORD_INFO.txt for the by-hand commands.
+        ask, in its order.
+        #1032 Q7a: no backup set, password or split is named here.
+        The page points at the highest-numbered data disc's
+        START_HERE.txt and PASSWORD_INFO.txt, so a set added or split
+        later never makes this disc out of date.
         Every file the text references must exist on the meta disc
-        (guarded by tests/unit/test_meta_builder.py).
+        (guarded by tests/unit/test_meta_builder.py), except the two
+        files of the pointer, which are on the data disc it names.
         """
-        from lcsas.staging.metadata import share_card_pointer, split_view, wrap_text
+        from lcsas.staging.metadata import wrap_text
 
         def wrapped(text: str, indent: str, first: str | None = None) -> str:
             """The owner's *text*, wrapped to the page (#1010 pre-tag: a
@@ -1848,19 +1873,12 @@ class MetaVolumeBuilder:
 
         about_block = ""
         key_hints_block = ""
-        key_info_line = ""
-        split_block = ""
         contact_block = ""
         if config is not None:
             owner = config.archive_owner or "the person who created this archive"
             description = config.archive_description or (
                 "digital files backed up using LCSAS"
             )
-            repo_line = ""
-            if config.repositories:
-                repo_names = ", ".join(sorted(config.repositories.keys()))
-                repo_line = wrapped(repo_names, "    ",
-                                    first="  Backup sets in this archive: ")
             about_block = (
                 "WHOSE FILES ARE THESE?\n"
                 "\n"
@@ -1868,7 +1886,6 @@ class MetaVolumeBuilder:
                 + wrapped(f"created by {owner}.", "  ")
                 + "\n"
                 + wrapped(description, "  ", first="  Contents: ")
-                + repo_line
                 + "\n"
             )
             if config.key_storage_hints:
@@ -1877,18 +1894,6 @@ class MetaVolumeBuilder:
                     for line in config.key_storage_hints.strip().splitlines()
                 ), "      ")
                 key_hints_block = f"    Where to find the password:\n{hints}"
-            key_info_line = (
-                "  * PASSWORD_INFO.txt on this disc lists which password\n"
-                "    unlocks which backup set.\n"
-            )
-            view = split_view(config, recorded=recorded)
-            if view is not None:
-                # #1001: which sets are split, that the restore asks
-                # for the cards, and where the by-hand steps are.  The
-                # commands are in PASSWORD_INFO.txt only.
-                split_block = "\n" + "\n".join(
-                    share_card_pointer(view, data_disc=False)
-                ).rstrip() + "\n"
             if config.technical_contact:
                 contact_block = (
                     "  The archive owner suggested this technical contact:\n"
@@ -1979,11 +1984,18 @@ WHAT YOU NEED
   * The password for the backup set you want to restore (the
     owner should have written it down separately from the
     discs).
-{key_hints_block}{key_info_line}  * Enough free disk space on your computer for the restored
+{key_hints_block}  * Your data discs.  Use the highest-numbered data disc you
+    have: it knows every backup set.  START_HERE.txt at the top
+    of that disc names the backup sets.  PASSWORD_INFO.txt
+    beside it says which password opens each one and, for a
+    password split into share cards, how to rebuild it by hand.
+    This disc does not list them: a backup set added after it
+    was made would be missing.
+  * Enough free disk space on your computer for the restored
     files.  Typical archives are 10 GB to several TB.
   * A USB Blu-ray reader (or any optical drive that can read
     the disc format used by this archive).
-{split_block}
+
 IF A DISC WILL NOT READ
 
   A scratched or damaged disc can often be repaired: every

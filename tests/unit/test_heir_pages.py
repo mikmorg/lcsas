@@ -234,27 +234,40 @@ def test_meta_start_here_says_what_the_restore_will_ask(tmp_path: Path, kind: st
             < text.index("IF THE COMPUTER REFUSES TO RUN IT"))
 
 
-@pytest.mark.parametrize("kind", SPLIT_KINDS)
-def test_meta_start_here_split_section_points_at_password_info(
+#: #1032 Q7a: where both META pages send the reader for the backup sets.
+NEWEST_DATA_DISC = ("Use the highest-numbered data disc you have: it knows "
+                    "every backup set.")
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_meta_pages_point_at_the_newest_data_disc(
         tmp_path: Path, kind: str) -> None:
-    pages = _meta_disc(tmp_path, kind)
-    text = pages["START_HERE.txt"]
-    flat = " ".join(text.split())
-    assert ("The restore asks for the share cards itself. Only if it asks for "
-            "a password instead, rebuild the password by hand: "
-            "PASSWORD_INFO.txt on this disc has the steps.") in flat
-    assert "A newer restore.sh" not in text
-    assert not COMBINER.search(text), COMBINER.search(text)
-    assert "STEP 1" not in text
-    if kind == "mixed":
-        assert "photos : any 2 of 3 share cards" in text
-    else:
-        assert "You need ANY 2 of them." in text
-    # The commands are in PASSWORD_INFO.txt, with this disc's own path.
-    info = pages["PASSWORD_INFO.txt"]
-    assert "/media/$USER/LCSAS_META/recovery/bin/<machine>/lcsas-shares" in info
-    assert "/media/$USER/LCSAS_META/combine_shares.py <card1> <card2>" in info
-    assert "recovery/bin/<platform>/python/bin/python3" in info
+    """#1032 Q7a: the META disc's START_HERE.txt and PASSWORD_INFO.txt
+    name no backup set and no split, so a set added later never makes
+    them out of date.  They point at the highest-numbered data disc's
+    two pages, which have the sets, the splits and the by-hand steps."""
+    meta = _meta_disc(tmp_path, kind)
+    data = _data_disc(tmp_path, kind)
+    for name in ("START_HERE.txt", "PASSWORD_INFO.txt"):
+        text = meta[name]
+        flat = " ".join(text.split())
+        assert NEWEST_DATA_DISC in flat, (name, text)
+        assert f"{name} at the top of that disc" in flat, (name, text)
+        for gone in ("photos", "documents", "SPLIT PASSWORD", "share cards:",
+                     "STEP 1", "A newer restore.sh"):
+            assert gone not in text, (name, gone)
+        assert not COMBINER.search(text), (name, COMBINER.search(text))
+        assert max(len(ln) for ln in text.splitlines()) <= START_HERE_WIDTH
+    # What the META pages leave out is on the data disc.
+    if kind in SPLIT_KINDS:
+        if kind == "mixed":
+            assert "photos : any 2 of 3 share cards" in data["START_HERE.txt"]
+        else:
+            assert "You need ANY 2 of them." in data["START_HERE.txt"]
+        info = data["PASSWORD_INFO.txt"]
+        assert "/media/$USER/LCSAS_META/recovery/bin/<machine>/lcsas-shares" in info
+        assert "/media/$USER/LCSAS_META/combine_shares.py <card1> <card2>" in info
+        assert "recovery/bin/<platform>/python/bin/python3" in info
 
 
 def test_meta_start_here_quotes_what_restore_sh_prints(tmp_path: Path) -> None:
@@ -442,9 +455,11 @@ def test_config_summary_lists_backup_sets(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("kind", SPLIT_KINDS)
 def test_password_info_by_hand_steps(tmp_path: Path, kind: str) -> None:
-    """The by-hand steps stay in PASSWORD_INFO.txt, with the password
-    saved as ~/password.txt and the one start command."""
-    for pages in (_data_disc(tmp_path, kind), _meta_disc(tmp_path, kind)):
+    """The by-hand steps stay in the data disc's PASSWORD_INFO.txt, with
+    the password saved as ~/password.txt and the one start command.
+    The META disc's points at it (#1032 Q7a)."""
+    assert "STEP 1" not in _meta_disc(tmp_path, kind)["PASSWORD_INFO.txt"]
+    for pages in (_data_disc(tmp_path, kind),):
         text = pages["PASSWORD_INFO.txt"]
         cmds = [ln.strip() for ln in text.splitlines()]
         assert "<card1> <card2> > ~/password.txt" in cmds
