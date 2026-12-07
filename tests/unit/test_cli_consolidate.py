@@ -20,7 +20,9 @@ def _seed_db_with_volumes(db_path, num_volumes: int = 2, packs_per_volume: int =
     conn = get_connection(str(db_path))
     try:
         create_all(conn)
-        register_repo(conn, "test", "Test Repo", "/tmp/test_mirror")
+        # Named as its [repos.test] table (_write_consolidate_config), so
+        # the config's mirror_path is the one stage reads (Q6).
+        register_repo(conn, "test", "test", "/tmp/test_mirror")
         volume_ids: list[int] = []
         for v in range(num_volumes):
             vol = create_volume(
@@ -61,6 +63,12 @@ def _write_consolidate_config(tmp_path, db) -> str:
     mirror_base.mkdir(exist_ok=True)
     test_mirror = mirror_base / "test"
     test_mirror.mkdir(exist_ok=True)
+    # A readable repository: stage refuses an active one that is not
+    # (owner decision Q6), before the --execute prompt.
+    for sub in ("index", "snapshots", "keys"):
+        (test_mirror / sub).mkdir(exist_ok=True)
+    (test_mirror / "keys" / ("k" * 64)).write_text("{}")
+    (test_mirror / "config").write_text("{}")
     staging = tmp_path / "staging"
     staging.mkdir(exist_ok=True)
 
@@ -244,6 +252,31 @@ class TestCmdConsolidate:
         ])
         assert result == 0
         assert "Consolidation canceled" in caplog.text
+
+    def test_consolidate_execute_refuses_an_unreadable_mirror_before_the_prompt(
+        self, tmp_path, caplog, monkeypatch,
+    ):
+        """Q6 (rc14): the consolidation discs carry every active
+        repository's metadata too; say so before asking for 'yes'."""
+        db = tmp_path / "test.db"
+        vol_ids = _seed_db_with_volumes(db, num_volumes=1, packs_per_volume=1)
+        cfg = _write_consolidate_config(tmp_path, db)
+        (tmp_path / "mirror" / "test" / "config").unlink()
+
+        def _no_prompt(_prompt=""):
+            raise AssertionError("asked for 'yes' before refusing")
+
+        monkeypatch.setattr("builtins.input", _no_prompt)
+        caplog.clear()
+        result = main([
+            "--config", cfg, "consolidate",
+            *[str(v) for v in vol_ids],
+            "--media-type", "BDXL100",
+            "--execute",
+        ])
+        assert result == 1
+        assert "The mirror of repository 'test'" in caplog.text
+        assert "it has no 'config' file" in caplog.text
 
     def test_consolidate_execute_eof_aborts(
         self, tmp_path, capsys, caplog, monkeypatch

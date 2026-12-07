@@ -47,6 +47,19 @@ the catalog records intact so the volumes remain referenceable.
 
 The end-to-end flow inside a single session:
 
+0. **Every active mirror readable** (owner decision Q6, rc14) — every
+   disc carries every active repository's index, snapshot and key files,
+   so `BurnOrchestrator.check_active_mirrors` refuses the stage
+   (`UnreadableMirrorError`) when the mirror of any repository that is
+   not retired cannot be read: missing, an empty mount point, no
+   `config`, an `index/`, `snapshots/` or `keys/` folder that is missing
+   or cannot be listed, or no key file (`mirror_metadata_problem` in
+   `src/lcsas/staging/metadata.py`).  Whatever `--repo`, `--for-location`
+   or `--collection` selects, a dry run too, and before "No packs need
+   staging".  `lcsas stage` runs it before it registers unscanned packs;
+   `stage()` runs it again (for `consolidate --execute`).  A retired
+   repository is exempt.  A repository made with `rustic init` and never
+   backed up is readable (its `index/` and `snapshots/` are empty).
 1. **Gather packs** — `BurnOrchestrator._gather_packs_for_staging`
    queries the catalog for unarchived packs, optionally filtered by repository
    and/or "missing at location".
@@ -84,7 +97,10 @@ The end-to-end flow inside a single session:
      (`src/lcsas/staging/builder.py`).
    - `HolographicInjector.inject_metadata` copies each repository's `index/`,
      `snapshots/`, `keys/`, and `config` into `metadata/<repo_id>/`
-     (`src/lcsas/staging/metadata.py`).  Only the snapshots whose packs
+     (`src/lcsas/staging/metadata.py`).  Every active repository, and
+     every repository with packs on the volume, is required: a mirror
+     that cannot be read here (it went away after step 0) raises
+     `MirrorUnavailableError` before anything is copied.  Only the snapshots whose packs
      are all on discs go into `snapshots/` (see "Snapshots on a disc"
      below).
    - `create_volume` + `bulk_link_packs` + `update_used_bytes` register the
@@ -918,6 +934,11 @@ Primary unit tests for this pipeline:
 - `tests/unit/test_burn_orchestrator.py` — one-volume `stage()`,
   oversize-pack rejection, post-burn verify, burn failure rollback,
   key-split drift, and the operator burn protocol.
+- `tests/unit/test_stage_unreadable_mirror.py` and
+  `tests/integration/test_stage_unreadable_mirror.py` — Q6: the refusal
+  for an active repository's unreadable mirror, the retired-repository
+  exemption, a never-backed-up repository, and every active repository's
+  metadata on a disc that holds none of its packs.
 - `tests/unit/test_session_pipeline.py` — the broadest coverage: stage
   (single & multi-volume, multi-repository, `for_location`,
   pack ID filter, implicit ECC skip on TEST_TINY), burn_session (happy path, latest resolution,

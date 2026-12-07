@@ -16,6 +16,12 @@ def _write_config(tmp_path: Path, extra: str = "") -> Path:
     staging.mkdir(exist_ok=True)
     mirror = tmp_path / "mirror"
     mirror.mkdir(exist_ok=True)
+    # A readable repository at the mirror the tests register: stage
+    # refuses an active one that is not (owner decision Q6).
+    for sub in ("index", "snapshots", "keys"):
+        (mirror / sub).mkdir(exist_ok=True)
+    (mirror / "keys" / ("k" * 64)).write_text("{}")
+    (mirror / "config").write_text("{}")
     db = tmp_path / "catalog.db"
     cfg = tmp_path / "lcsas.toml"
     cfg.write_text(f"""

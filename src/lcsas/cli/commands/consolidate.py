@@ -194,6 +194,10 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
                 logger.error(_unknown_location_msg(exc))
                 return 1
 
+        # Q6 (rc14): an active repository's unreadable mirror refuses
+        # the stage; say so before the prompt, not after "yes".
+        orch.check_active_mirrors()
+
         # Confirmation prompt before staging.  Not irreversible: 'lcsas
         # session abort' of the new session returns the sources to
         # VERIFIED, as the text after the stage says (#1009).
