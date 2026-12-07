@@ -400,7 +400,9 @@ class Expect:
     in the folders restored into, byte-exact.  ``tools_folder``: "removed" or
     "kept".  ``says``: regexes the output must match; ``never_says``:
     regexes it must not match.  ``disc_asked``: whether tier 1 asked for
-    a disc at least once.
+    a disc at least once.  ``disc_session``: every disc question of tier
+    1 named a disc, and each disc it named, and each the driver put in,
+    was burned in that session (:attr:`Archive.session_of`, rc14 Q9).
     """
 
     exit: int
@@ -410,6 +412,7 @@ class Expect:
     says: tuple[str, ...] = ()
     disc_asked: bool | None = None
     never_says: tuple[str, ...] = ()
+    disc_session: int | None = None
 
 
 @dataclass(frozen=True)
@@ -480,6 +483,10 @@ class Journey(_PerScript):
     then: Leg | None = None
     #: A second drive holds the disc of another archive (#952).
     foreign_in_reach: bool = False
+    #: A data disc in the drive when the script starts (an
+    #: :class:`Insert` ``which``), so the newest data disc question is
+    #: asked about it (rc14 Q10); None: the drive is empty.
+    in_drive: str | None = None
 
 
 # ── The archives: real rustic sets, burned, unpacked ────────────────
@@ -554,6 +561,18 @@ class ArchiveSet:
 
 
 @dataclass(frozen=True)
+class Said:
+    """What an owner command printed while an archive was built
+    (rc14 Q9): its exit code, stdout and stderr; for a refused command,
+    whether the catalog and the staging area were left as they were."""
+
+    rc: int
+    out: str
+    err: str
+    unchanged: bool | None = None
+
+
+@dataclass(frozen=True)
 class Archive:
     #: The META disc (a read-only folder).
     meta: Path
@@ -562,6 +581,10 @@ class Archive:
     sets: dict[str, ArchiveSet]
     #: Data discs of ANOTHER archive (#952), by label.
     foreign: dict[str, Path] = field(default_factory=dict)
+    #: The burn session (1, 2) of each data disc, by label, when known.
+    session_of: dict[str, int] = field(default_factory=dict)
+    #: What owner commands printed while it was built, by step.
+    said: dict[str, Said] = field(default_factory=dict)
 
     @property
     def newest(self) -> str:
@@ -695,6 +718,15 @@ class SessionsSpec:
     #: first disc holds only a retired set, and neither the second disc
     #: nor the META disc carries its metadata.
     retired: str | None = None
+    #: Instead (rc14 Q9): the sets in ``names`` backed up once and burned
+    #: in session 1, and the META disc built then.  Then the set ``late``
+    #: is added (``repo add``), its password split 2 of 3 (``password
+    #: split``), it is backed up in small packs that need two discs, a
+    #: ``stage`` with its mirror unreadable is refused (Q6), and session
+    #: 2 is staged and burned.  So the META disc knows nothing of
+    #: ``late``, and only the session-2 discs hold it.  What the owner
+    #: commands printed is in :attr:`Archive.said` (:data:`LATE_STEPS`).
+    late: str | None = None
 
 
 SESSIONS: dict[str, SessionsSpec] = {
@@ -702,7 +734,14 @@ SESSIONS: dict[str, SessionsSpec] = {
     "two sets, two sessions": SessionsSpec(("documents", "pictures")),
     "two sessions, another archive's disc": SessionsSpec(("documents",), foreign=True),
     "a retired set's disc": SessionsSpec(("documents",), retired="photos"),
+    "a set added after the META disc": SessionsSpec(("documents", "pictures"),
+                                                    late="letters"),
 }
+
+#: The steps of a ``late`` archive whose output :attr:`Archive.said`
+#: keeps: ``repo add`` and ``password split`` of the late set, and the
+#: ``stage`` refused while its mirror was an empty mount point.
+LATE_STEPS = ("repo add", "password split", "stage, mirror unreadable")
 
 #: The first backup of a set of a :class:`SessionsSpec` archive.
 FIRST = "{}, first backup"
@@ -716,6 +755,8 @@ def build_sessions(spec: SessionsSpec, workdir: Path) -> Archive:
 
     if spec.retired is not None:
         return _build_retired(spec, spec.retired, workdir)
+    if spec.late is not None:
+        return _build_late(spec, spec.late, workdir)
     inst = ScratchInstall(workdir / "install", repos=spec.names)
     manifests: list[dict[str, str]] = []
     for n in (1, 2):
@@ -828,6 +869,105 @@ def _build_retired(spec: SessionsSpec, retired: str, workdir: Path) -> Archive:
     return Archive(meta=meta, discs=discs, sets=sets)
 
 
+def _owner_says(inst: Any, *argv: str) -> Said:
+    """Run an owner command of ``inst`` and keep what it printed."""
+    import io
+
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        rc = inst.lcsas(*argv)
+    return Said(rc=rc, out=out.getvalue(), err=err.getvalue())
+
+
+#: The late set's files: two of 600 KB, in rustic packs of at most
+#: 512 KiB, so its packs need more than one TEST_TINY (2 MB) disc (each
+#: disc's metadata takes about 1 MB of it).
+_LATE_FILES = 2
+_LATE_FILE_BYTES = 600 * 1024
+
+
+def _build_late(spec: SessionsSpec, late: str, workdir: Path) -> Archive:
+    """The archive of a :class:`SessionsSpec` with ``late`` (rc14 Q9)."""
+    from lcsas.keyshare import extract_mnemonic
+    from lcsas.meta.builder import MetaVolumeBuilder
+    from lcsas.staging.repo_marker import cmd_name
+    from tests.integration.scratch_install import ScratchInstall
+
+    inst = ScratchInstall(workdir / "install", repos=spec.names)
+    manifests: dict[str, dict[str, str]] = {}
+    # ── Session 1: the first sets, one backup each; then the META disc.
+    for name in spec.names:
+        inst.backup(name, "f1.bin")
+        manifests[name] = _manifest(inst.data(name))
+    inst.add_repos()
+    assert inst.lcsas("scan") == 0
+    assert inst.lcsas("stage") == 0
+    inst.mark_burned(inst.sessions()[-1])
+    first_labels = set(inst.labels())
+    meta = workdir / "meta" / "LCSAS_META"
+    meta.parent.mkdir()
+    MetaVolumeBuilder(meta, catalog_db_path=inst.db,
+                      allow_no_dvdisaster_source=True).build()
+    # ── The late set: added, its password split, backed up.
+    inst.config.write_text(
+        inst.config.read_text()
+        + f"[repos.{late}]\n"
+        f'mirror_path = "{inst.mirror(late)}"\n'
+        f'password_file = "{inst.key(late)}"\n'
+        "split = true\nsplit_threshold = 2\nsplit_shares = 3\n")
+    inst.key(late).write_text(f"scratch-password-{late}-late\n")
+    inst.data(late).mkdir(parents=True, exist_ok=True)
+    inst.rustic(late, "init")
+    inst.rustic(late, "config",
+                "--set-datapack-size", "256KiB", "--set-datapack-size-limit", "512KiB",
+                "--set-treepack-size", "128KiB", "--set-treepack-size-limit", "256KiB")
+    said: dict[str, Said] = {}
+    said["repo add"] = _owner_says(inst, "repo", "add", late, str(inst.mirror(late)))
+    assert said["repo add"].rc == 0, said["repo add"]
+    cards_dir = workdir / "cards"
+    said["password split"] = _owner_says(inst, "password", "split", "--repo", late,
+                                         "--out", str(cards_dir))
+    assert said["password split"].rc == 0, said["password split"]
+    for i in range(1, _LATE_FILES + 1):
+        (inst.data(late) / f"f{i}.bin").write_bytes(os.urandom(_LATE_FILE_BYTES))
+    inst.rustic(late, "backup", str(inst.data(late)), "--as-path", f"/{late}")
+    manifests[late] = _manifest(inst.data(late))
+    assert inst.lcsas("scan") == 0
+    # ── Q6: a stage while the late set's mirror is an empty mount point.
+    mirror = inst.mirror(late)
+    away = mirror.with_name(f"{late}-unmounted")
+    mirror.rename(away)
+    mirror.mkdir()
+    before = inst.snapshot()
+    refused = _owner_says(inst, "stage")
+    said["stage, mirror unreadable"] = replace(
+        refused, unchanged=inst.snapshot() == before)
+    mirror.rmdir()
+    away.rename(mirror)
+    # ── Session 2.
+    assert inst.lcsas("stage") == 0
+    inst.mark_burned(inst.sessions()[-1])
+    session_of = {label: 1 if label in first_labels else 2 for label in inst.labels()}
+    discs: dict[str, Path] = {}
+    for label, tree in sorted(inst.disc_trees().items()):
+        discs[label] = workdir / "discs" / label
+        shutil.copytree(tree, discs[label])
+    card_texts = tuple(c.read_text(encoding="utf-8")
+                       for c in sorted(cards_dir.glob("*-share-*-card.txt")))
+    sets: dict[str, ArchiveSet] = {}
+    for name in (*spec.names, late):
+        repo_id = inst.repo_id(name)
+        sets[name] = ArchiveSet(
+            repo_id=repo_id, name=name, name_cmd=cmd_name(name, repo_id),
+            password=inst.key(name).read_text().strip(), manifest=manifests[name],
+            cards=tuple(extract_mnemonic(t) for t in card_texts) if name == late else (),
+            card_texts=card_texts if name == late else ())
+    for d in (*discs.values(), meta):
+        writable(d)
+        _read_only(d)
+    return Archive(meta=meta, discs=discs, sets=sets, session_of=session_of, said=said)
+
+
 def _manifest(folder: Path) -> dict[str, str]:
     return {p.relative_to(folder).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
             for p in sorted(folder.rglob("*")) if p.is_file()}
@@ -851,6 +991,10 @@ class JourneyResult:
     output: str = field(repr=False, default="")
     #: The second leg (:class:`Leg`), when the journey has one.
     then: JourneyResult | None = None
+    #: At each of tier 1's disc questions: the labels it named.
+    disc_named: list[tuple[str, ...]] = field(default_factory=list)
+    #: The discs the driver put in at tier 1's questions.
+    disc_put_in: list[str] = field(default_factory=list)
 
 
 def mismatches(journey: Journey, got: JourneyResult, archive: Archive) -> list[str]:
@@ -891,6 +1035,17 @@ def _leg_mismatches(want: Expect, got: JourneyResult, archive: Archive) -> list[
     if want.disc_asked is not None and (got.disc_prompts > 0) != want.disc_asked:
         out.append(f"tier 1 asked for a disc {got.disc_prompts} time(s), "
                    f"want {'some' if want.disc_asked else 'none'}")
+    if want.disc_session is not None:
+        if any(not named for named in got.disc_named):
+            out.append(f"tier 1 named no disc at a question: {got.disc_named}")
+        seen = sorted({lab for named in got.disc_named for lab in named}
+                      | set(got.disc_put_in))
+        other = [lab for lab in seen
+                 if archive.session_of.get(lab) != want.disc_session]
+        if other:
+            out.append(f"tier 1 asked for {other}, not discs of session "
+                       f"{want.disc_session} (named {got.disc_named}, put in "
+                       f"{got.disc_put_in})")
     return out
 
 
@@ -1086,12 +1241,17 @@ def run_journey_sh(journey: Journey, archive: Archive, work: Path,
     env.update(journey.env)
 
     def leg(cmd: list[str], typed_: tuple[Typed, ...],
-            quit_at: int | None, skip_at: int | None = None) -> JourneyResult:
+            quit_at: int | None, skip_at: int | None = None,
+            in_drive: str | None = None) -> JourneyResult:
         typed = list(typed_)
         asked: list[str] = []
         discs = [0]
+        named: list[tuple[str, ...]] = []
+        put_in: list[str] = []
         picker = DiscPicker(list(archive.discs))
         over = [0]
+        if in_drive is not None:
+            insert_which(in_drive)
 
         def answer(prompt: Prompt, _n: int) -> bytes:
             if prompt.kind == "ram":
@@ -1106,12 +1266,14 @@ def run_journey_sh(journey: Journey, archive: Archive, work: Path,
                 return (str(targets[n - 1]) + "\n").encode()
             if prompt.kind == "disc":
                 discs[0] += 1
+                named.append(tuple(prompt.labels))
                 if discs[0] == skip_at:
                     return b"s\n"
                 label = picker.pick(prompt.labels)
                 if label is None or discs[0] == quit_at:
                     return b"q\n"
                 insert(label)
+                put_in.append(label)
                 return ENTER
             asked.append(prompt.kind)
             if not typed:
@@ -1140,6 +1302,7 @@ def run_journey_sh(journey: Journey, archive: Archive, work: Path,
             restored=_restored_shas(*targets),
             tools_folder="kept" if tools.exists() else "removed",
             untyped=len(typed) - over[0], seconds=time.monotonic() - t0, output=out,
+            disc_named=named, disc_put_in=put_in,
         )
 
     def pw_file(name: str) -> Path:
@@ -1152,7 +1315,7 @@ def run_journey_sh(journey: Journey, archive: Archive, work: Path,
     result = leg(["sh", str(archive.meta / "restore.sh"),
                   *(arg_text(a, archive, pw_file) for a in journey.args)],
                  journey.typed_for("sh"), journey.quit_at_disc,
-                 journey.skip_at_disc)
+                 journey.skip_at_disc, journey.in_drive)
     if journey.then is not None and (tools / "resume.sh").is_file():
         result.then = leg(["sh", str(tools / "resume.sh")],
                           journey.then.typed_for("sh"), None)
@@ -1202,7 +1365,10 @@ def run_journey_bat(journey: Journey, archive: Archive, wine: Any,
                    for n in range(1, FOLDERS + 1)]
     targets = [wine.drive_c / t[3:] for t in targets_win]
     _bat_tools_copy(archive, tools)
-    _map_drive(wine.prefix, "d", archive.meta)  # the one drive: META in
+    # The one drive: the META disc in (the copy was made from it), or the
+    # data disc the journey has in it at the start.
+    _map_drive(wine.prefix, "d", archive.meta if journey.in_drive is None
+               else archive.disc(journey.in_drive))
     if journey.foreign_in_reach:
         # A second drive, E:, holds the other archive's disc all along.
         _map_drive(wine.prefix, "e", archive.disc("foreign"))
@@ -1212,6 +1378,8 @@ def run_journey_bat(journey: Journey, archive: Archive, wine: Any,
         typed = list(typed_)
         asked: list[str] = []
         discs = 0
+        named: list[tuple[str, ...]] = []
+        put_in: list[str] = []
         over = 0
         picker = DiscPicker(list(archive.discs))
         t0 = time.monotonic()
@@ -1235,14 +1403,17 @@ def run_journey_bat(journey: Journey, archive: Archive, wine: Any,
                     run.send("")
                 elif hit.key == "disc":
                     discs += 1
+                    labels = box_labels(text[hit.start:hit.end])
+                    named.append(tuple(labels))
                     if discs == skip_at:
                         run.send("s")
                         continue
-                    label = picker.pick(box_labels(text[hit.start:hit.end]))
+                    label = picker.pick(labels)
                     if label is None or discs == quit_at:
                         run.send("q")
                     else:
                         _map_drive(wine.prefix, "d", archive.discs[label])
+                        put_in.append(label)
                         run.send("")
                 elif hit.key == "folder":
                     asked.append(hit.key)
@@ -1279,7 +1450,7 @@ def run_journey_bat(journey: Journey, archive: Archive, wine: Any,
             script="bat", exit=rc, asked=asked, disc_prompts=discs,
             restored=_restored_shas(*targets), tools_folder=folder,
             untyped=len(typed) - over, seconds=time.monotonic() - t0,
-            output=run.text,
+            output=run.text, disc_named=named, disc_put_in=put_in,
         )
 
     def pw_file(set_name: str) -> str:
@@ -1317,6 +1488,24 @@ PICTURES = "pictures"
 #: A set no archive has (not one of its names in other letters: a name
 #: matched case-blind is #627 item 8).
 UNKNOWN_SET = "Garden photos"
+
+#: rc14 Q9: the set of the archive "a set added after the META disc"
+#: that was added after the META disc was built, its password split.
+LETTERS = "letters"
+LATE = "a set added after the META disc"
+
+
+def _menu_line(name: str, split: bool = False) -> str:
+    """The set menu's line for the set ``name`` in either script
+    (restore.sh: "  3) name", restore.bat: "   [3] name")."""
+    note = r" \(password split: any 2 of 3 share cards\)" if split else ""
+    return rf"(?:\d\)|\[\d\]) {re.escape(name)}{note}\r?\n"
+
+
+#: rc14 Q9: the late set's menu line names it and its split, and the
+#: sets of the first session are listed too.
+_LATE_MENU = (_menu_line(LETTERS, split=True), _menu_line("documents"),
+              _menu_line("pictures"))
 
 #: #952 b: what the readers say of the backup restored, by its date.
 _DATE = r"\d{4}-\d\d-\d\d \d\d:\d\d"
@@ -1941,6 +2130,63 @@ JOURNEYS: tuple[Journey, ...] = (
                       restored=RETIRED, tools_folder="removed",
                       says=(_RETIRED_SENTENCE,),
                       never_says=(r"different\s+LCSAS\s+archive",)),
+        differs={"bat": Differs(because=("menu by number",))},
+    ),
+    # rc14 Q9 (a): a set added after the META disc was built, its
+    # password split.  The old META disc, and the highest-numbered disc
+    # put in at the question: the menu lists the late set with its split
+    # note, and tier 1 asks only for discs of the second session, the
+    # one that holds it (its packs need two discs).
+    Journey(
+        name="a set added after the META disc: the highest disc lists it, split",
+        archive=LATE,
+        typed=(NEWEST, Pick(LETTERS), Card(LETTERS, 1), Card(LETTERS, 3), "n"),
+        expect=Expect(exit=ScriptExit.OK,
+                      asked=("newest data disc", "which set", "folder",
+                             "card, 0 typed", "card, 1 typed", "another set"),
+                      restored=LETTERS, tools_folder="removed",
+                      disc_asked=True, disc_session=2, says=_LATE_MENU,
+                      never_says=(r"If you have a newer data disc, put it in now",)),
+        differs={"bat": Differs(because=("menu by number",))},
+    ),
+    # rc14 Q9 (b): a set of the first session, from the same discs: the
+    # highest disc knows as many of its backups as the META disc, so no
+    # older-disc question; tier 1 asks for the first session's disc.
+    Journey(
+        name="a set added after the META disc: an older set asks no older-disc question",
+        archive=LATE,
+        typed=(NEWEST, Pick(DOC), Password(DOC), "n"),
+        expect=Expect(exit=ScriptExit.OK,
+                      asked=("newest data disc", "which set", "folder",
+                             "password", "another set"),
+                      restored=DOC, tools_folder="removed",
+                      disc_asked=True, disc_session=1, says=_LATE_MENU,
+                      never_says=(r"If you have a newer data disc, put it in now",
+                                  r"[Cc]arries \d+ backups? of",
+                                  r"OLDER backup")),
+        differs={"bat": Differs(because=("menu by number",))},
+    ),
+    # rc14 Q9 (c), Q10: a disc of the first session in the drive at the
+    # start.  It is named, and the highest-numbered disc asked for; that
+    # one put in is taken, and the menu lists the late set.
+    Journey(
+        name="a set added after the META disc: an older disc in first, asked for the highest",
+        archive=LATE,
+        in_drive="oldest",
+        typed=(Insert("newest"), Pick(LETTERS), Card(LETTERS, 1), Card(LETTERS, 3),
+               "n"),
+        expect=Expect(exit=ScriptExit.OK,
+                      asked=("highest data disc", "which set", "folder",
+                             "card, 0 typed", "card, 1 typed", "another set"),
+                      restored=LETTERS, tools_folder="removed",
+                      disc_asked=True, disc_session=2,
+                      says=(r"The disc in the drive is LCSAS_\w+_0001\.\r?\n",
+                            r"Use the highest-numbered disc you have: it knows every "
+                            r"backup set\.",
+                            r"If LCSAS_\w+_0001 is the highest, press ENTER\.",
+                            *_LATE_MENU),
+                      never_says=(r"is lower-numbered than",
+                                  r"If you have a newer data disc, put it in now")),
         differs={"bat": Differs(because=("menu by number",))},
     ),
     # #966 item 1: an ENTER pressed late (after a disc mounted by itself)
