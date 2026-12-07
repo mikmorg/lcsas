@@ -168,7 +168,7 @@ in this order.  Each one says how to answer.
      that disc was made, so the highest-numbered disc knows the newest
      snapshots, and every backup set, even one added after the META
      disc was made.  The number is the end of the label, after the
-     year: LCSAS_CD700_2026_0002 is newer than LCSAS_CD700_2025_0019.
+     year: LCSAS_CD700_2026_0020 is newer than LCSAS_CD700_2025_0019.
      The name the computer shows for a disc may be cut short; the full
      label is printed on the disc and in its VOLUME_INFO.txt.
 

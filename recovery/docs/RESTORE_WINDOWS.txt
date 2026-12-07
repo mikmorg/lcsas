@@ -146,7 +146,7 @@ burned.  Every data disc knows them as they were when that disc was
 burned, so the newest data disc, the highest-numbered one you have,
 knows the latest backup, and every backup set, even one added after
 the META disc was made.  The number is the end of the label, after
-the year: LCSAS_CD700_2026_0002 is newer than LCSAS_CD700_2025_0019.
+the year: LCSAS_CD700_2026_0020 is newer than LCSAS_CD700_2025_0019.
 When no data disc is in a drive yet, the script asks for that disc
 first:
 
