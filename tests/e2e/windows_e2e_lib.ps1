@@ -701,9 +701,19 @@ function Invoke-EjectLeg {
         if (-not $ejected) { throw "${meta}: is still present after Dismount-DiskImage" }
         Write-Host "${meta}: is gone (meta disc ejected)."
 
-        # Now let the restore proceed.
+        # Now let the restore proceed: ENTER at the question about the data
+        # disc in, then each answer only once its prompt is on the screen.
+        # cmd's set /p reads a pipe a block at a time and keeps only the
+        # first line of it, so answers written ahead of their prompt are lost
+        # (an answers FILE is safe: set /p seeks back in it).
         try {
-            foreach ($line in @('', $target, $pw, '', '', '', '', '', '')) { $proc.StandardInput.WriteLine($line) }
+            $proc.StandardInput.WriteLine('')
+            $seen = Wait-ForOutput -Path $outFile -Pattern 'Restore to which folder\?' -Proc $proc -Seconds 120
+            if ($seen -cnotmatch 'Restore to which folder\?') { $problems.Add('no "Restore to which folder?" after ENTER at the data disc question') }
+            $proc.StandardInput.WriteLine($target)
+            $seen = Wait-ForOutput -Path $outFile -Pattern 'Password: ' -Proc $proc -Seconds 120
+            if ($seen -cnotmatch 'Password: ') { $problems.Add('no "Password: " prompt after the folder') }
+            $proc.StandardInput.WriteLine($pw)
             $proc.StandardInput.Close()
         } catch {
             # The script may already have exited (e.g. it aborted); the
