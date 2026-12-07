@@ -137,12 +137,14 @@ def test_a_set_added_after_the_meta_disc_owner_side(archives: _Archives) -> None
 
     archive = archives[LATE]
     config = shlex.quote(str(archive.meta.parents[1] / "install" / "lcsas.toml"))
-    reminder = (f"Next: print the estate card again (lcsas --config {config} "
-                f"estate card --output estate-card.txt) so it names set {LETTERS}.")
-    for step in ("repo add", "password split"):
+    lead = (f"Next: print the estate card again (lcsas --config {config} "
+            f"estate card --output estate-card.txt) ")
+    tails = {"repo add": f"so it names set {LETTERS}.",
+             "password split": f"so it shows set {LETTERS}'s share cards."}
+    for step, tail in tails.items():
         said = archive.said[step]
         assert said.rc == 0, said
-        assert said.out.rstrip("\n").splitlines()[-1] == reminder, (step, said.out)
+        assert said.out.rstrip("\n").splitlines()[-1] == lead + tail, (step, said.out)
         assert said.out.count("Next: print the estate card again") == 1, said.out
     said = archive.said["stage, mirror unreadable"]
     text = said.out + said.err

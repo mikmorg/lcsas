@@ -1665,6 +1665,7 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
     def write_config_summary(
         self, config: LCSASConfig, *,
         restore_doc: str = "RESTORE_INSTRUCTIONS.txt",
+        list_sets: bool = True,
     ) -> None:
         """Write a sanitized config summary to the staging root.
 
@@ -1678,6 +1679,8 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
                 restore: a data disc's RESTORE_INSTRUCTIONS.txt, the META
                 disc's START_HERE.txt (#966: the META disc has no
                 RESTORE_INSTRUCTIONS.txt).
+            list_sets: False on the META disc, which names no backup set
+                (#1032 Q7a): one added after it was made would be missing.
         """
         lines = [
             "LCSAS CONFIGURATION SUMMARY",
@@ -1702,7 +1705,7 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
         if config.archive_owner or config.archive_description:
             lines.append("")
 
-        if config.repositories:
+        if list_sets and config.repositories:
             lines.append("BACKUP SETS")
             lines.append("-----------")
             for name, repo in sorted(config.repositories.items()):

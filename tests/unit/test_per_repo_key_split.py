@@ -366,14 +366,14 @@ def _meta_pages(out: Path, config: LCSASConfig, catalog: Path) -> dict:
     )._write_start_here()
     return {
         f: (out / f).read_text(encoding="utf-8")
-        for f in ("START_HERE.txt", "PASSWORD_INFO.txt")
+        for f in ("START_HERE.txt", "PASSWORD_INFO.txt", "CONFIG_SUMMARY.txt")
     }
 
 
 def test_meta_pages_name_no_backup_set_or_split(tmp_path: Path) -> None:
-    """#1032 Q7a: the META disc's START_HERE.txt and PASSWORD_INFO.txt
-    name no backup set, password or split.  A set added (or split) after
-    the META disc was made changes neither page, so the META disc is
+    """#1032 Q7a: the META disc's START_HERE.txt, PASSWORD_INFO.txt and
+    CONFIG_SUMMARY.txt name no backup set, password or split.  A set added
+    (or split) after the META disc was made changes none of them, so the META disc is
     rebuilt only for a new LCSAS version; the per-set text is on the
     data discs, whose pages the META pages point at."""
     catalog = _catalog_file(tmp_path)
@@ -389,6 +389,8 @@ def test_meta_pages_name_no_backup_set_or_split(tmp_path: Path) -> None:
         for word in ("photos", "documents", "share cards:", "any 3 of 4",
                      "SPLIT PASSWORD", "lcsas-shares", "combine_shares"):
             assert word not in text, (name, word)
+        if name == "CONFIG_SUMMARY.txt":
+            continue  # it sends the reader to START_HERE.txt
         flat = " ".join(text.split())
         assert ("Use the highest-numbered data disc you have: it knows "
                 "every backup set.") in flat, (name, text)
