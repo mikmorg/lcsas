@@ -620,11 +620,11 @@ function Invoke-ArgumentLeg {
 # restore proper starts, and require the restore to finish anyway.
 #
 # Determinism: restore.bat is started with a redirected stdin PIPE that we
-# do not write to.  After the relocation banner it blocks at the question
-# about the data disc in (rc14 Q10; set /p).  We wait for the relocated
-# copy's banner, dismount the meta ISO, confirm the drive is gone, and only
-# THEN feed ENTER (keep that disc), the target and the password.  So tier 1
-# runs entirely after the eject.
+# do not write to.  The relocated copy blocks at the question about the
+# data disc in (rc14 Q10; set /p), which comes before its banner.  We wait
+# for that question, dismount the meta ISO, confirm the drive is gone, and
+# only THEN feed ENTER (keep that disc), the target and the password.  So
+# tier 1 runs entirely after the eject.
 # ---------------------------------------------------------------------
 function Invoke-EjectLeg {
     param(
@@ -671,23 +671,24 @@ function Invoke-EjectLeg {
         Write-Host "Starting (no LCSAS_NO_RELOCATE, stdin held open): $bat"
         $proc = [System.Diagnostics.Process]::Start($psi)
 
-        # Wait for the relocated copy to be RUNNING (its banner), not merely
-        # copied: the parent must already be inside `call`.
+        # Wait for the relocated copy to be RUNNING (its question about the
+        # data disc in, rc14 Q10), not merely copied: the parent must
+        # already be inside `call`.
         $deadline = (Get-Date).AddSeconds(90)
         $text = ''
         while ((Get-Date) -lt $deadline) {
             $text = Read-SharedText $outFile
-            if ($text -match 'copied recovery files to' -and $text -match 'Architecture:\s+\S+') { break }
+            if ($text -match 'copied recovery files to' -and $text -cmatch 'Newest data disc: ') { break }
             if ($proc.HasExited) { break }
             Start-Sleep -Milliseconds 200
         }
         if ($text -notmatch 'copied recovery files to') {
             throw "relocation message never appeared; output so far:`n$text"
         }
-        if ($text -notmatch 'Architecture:\s+\S+') {
-            throw "relocated copy never reached its banner; output so far:`n$text"
+        if ($text -cnotmatch 'The disc in the drive is LCSAS_\w+\.' -or $text -cnotmatch 'Newest data disc: ') {
+            throw "relocated copy never asked about the data disc in; output so far:`n$text"
         }
-        Write-Host 'Relocated copy is up and waiting for the target prompt; ejecting the meta disc now.'
+        Write-Host 'Relocated copy is up and waiting at the data disc question; ejecting the meta disc now.'
         # #612: while the copy runs, its folder holds this computer's
         # programs only.
         Assert-OnlyThisPlatform -Out $text -Problems $problems -CheckFolder
@@ -726,6 +727,7 @@ function Invoke-EjectLeg {
 
     if (-not $ejected) { $problems.Add('the meta disc was never ejected') }
     # Case-sensitive, as in Invoke-RelocationLeg: the banner, not tier 1's line.
+    if ($out -notmatch 'Architecture:\s+\S+') { $problems.Add('the relocated copy never printed its banner (Architecture:)') }
     if ($out -cnotmatch 'Restore complete') { $problems.Add("'Restore complete' banner missing after the eject") }
     if ($out -notmatch '\[lcsas-restore\] restore complete') { $problems.Add('tier-1 restore did not report completion after the eject') }
     # #532: the outer instance used to read its `exit /b` from the ejected
