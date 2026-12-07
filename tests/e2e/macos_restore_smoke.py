@@ -91,6 +91,9 @@ AUTO_DETECT_MARK = "new disc detected -- no ENTER needed"
 # #1008: the box and these lines name no pack id.
 CONTINUING_RE = re.compile(r"found the disc; continuing\.")
 WRONG_PW_MARK = "could not decrypt any key file"
+# rc14 Q10: with a data disc in at the start, restore.sh names it and asks
+# whether it is the highest-numbered disc (ENTER keeps it).
+HIGHEST_PROMPT = "Otherwise put in the higher one, then press ENTER. "
 
 
 class CheckError(Exception):
@@ -670,6 +673,20 @@ def case_swap(
     wrong_seen = False  # a disc that was not the one asked for went in
     answered = 0  # text offset: prompts before it have been dealt with
     try:
+        # rc14 Q10: disc 1 is in, so restore.sh first asks whether it is the
+        # highest-numbered disc.  ENTER keeps it: its catalog predates the
+        # later discs, which is what this case is built on (see above).
+        while not (run.finished or run.text.endswith(HIGHEST_PROMPT)):
+            if time.monotonic() > deadline:
+                raise CheckError("timed out waiting for the highest-numbered-disc question")
+            run.pump(0.5)
+        if run.finished:
+            raise CheckError("restore.sh exited before the highest-numbered-disc question")
+        if f"The disc in the drive is {fx.data[0].stem}." not in run.text:
+            raise CheckError(f"the question does not name {fx.data[0].stem}:\n{run.text}")
+        log(f"highest-numbered-disc question: ENTER keeps {fx.data[0].stem}")
+        answered = len(run.text)
+        run.send(b"\n")
         while True:
             while not (run.finished or at_prompt(run.text, answered)):
                 if time.monotonic() > deadline:

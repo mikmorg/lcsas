@@ -540,10 +540,12 @@ def test_newest_data_disc_first_on_one_drive(fresh: _Wine, tmp_path: Path) -> No
         tools = wine.user_dir / "AppData" / "Local" / "lcsas-tools"
         assert (tools / "recovery" / "scripts" / "restore.bat").is_file(), out
         assert "copied recovery files to" in step, step
-        c7 = ("Take the META disc out and put in your NEWEST data disc: the one\r\n"
-              " with the latest year, and then the highest number, e.g.\r\n"
-              " LCSAS_CD700_2026_0002.  File Explorer shows only the first 16\r\n"
-              " characters of the label; the full label is printed on the disc.")
+        # rc14 Q7a: "the highest-numbered one", as the question asked
+        # with a data disc in says.
+        c7 = ("Take the META disc out and put in your NEWEST data disc: the\r\n"
+              " highest-numbered one you have.  It knows every backup set.  File\r\n"
+              " Explorer shows only the first 16 characters of the label; the full\r\n"
+              " label is printed on the disc.")
         assert c7 in step, step
         assert ("Press ENTER when it is in; S then ENTER to skip (use the copies\r\n"
                 " on the META disc); Q then ENTER to quit.") in step, step
@@ -597,9 +599,10 @@ def test_newest_data_disc_first_on_one_drive(fresh: _Wine, tmp_path: Path) -> No
 
 
 def test_newest_of_the_discs_already_in_the_drives(fresh: _Wine, tmp_path: Path) -> None:
-    """#605 with two drives: the data discs are in at the start, so there
-    is no question, and the newest of them is used, by the label in its
-    VOLUME_INFO.txt, not by its drive letter.  Disc A, older, is in E:
+    """#605 with two drives: the data discs are in at the start, and the
+    newest of them is the one named, by the label in its VOLUME_INFO.txt,
+    not by its drive letter (rc14 Q10: named and asked about; up to
+    rc13 there was no question).  ENTER keeps it.  Disc A, older, is in E:
     (the last letter, which the catalog rule up to rc5 took); disc B in
     D:.  The documents set has a pack on each.  Disc A also lists a set
     whose name is "Label: LCSAS_TEST_2099_9999", on a line of its own:
@@ -645,6 +648,7 @@ def test_newest_of_the_discs_already_in_the_drives(fresh: _Wine, tmp_path: Path)
             "LCSAS_PASSWORD": docs.password,
         })
         try:
+            asked = run.answer("Newest data disc: ", "")
             run.answer("Restore to which folder?", "C:\\docs")
             run.expect("Restore complete")
         finally:
@@ -652,7 +656,12 @@ def test_newest_of_the_discs_already_in_the_drives(fresh: _Wine, tmp_path: Path)
         out = run.text
         _assert_clean(out)
         assert rc == 0, f"rc={rc}\n{out}"
-        assert "Newest data disc: " not in out, "asked although discs were in"
+        assert (f" The disc in the drive is {LABEL_B}.\r\n"
+                " Use the highest-numbered disc you have: it knows every backup set.\r\n"
+                f" If {LABEL_B} is the highest, press ENTER.\r\n"
+                " Otherwise put in the higher one, then press ENTER.\r\n"
+                "Newest data disc: ") in asked, asked
+        assert out.count("Newest data disc: ") == 1, out
         assert f"newest data disc: {LABEL_B} in drive D:" in out, out
         assert "using catalog D:\\catalog.db" in out, out
         assert "This archive contains more than one backup set" not in out, out
@@ -663,6 +672,54 @@ def test_newest_of_the_discs_already_in_the_drives(fresh: _Wine, tmp_path: Path)
         # Not relocated: the merged copy and the catalog copy go, and with
         # them the folder.
         assert not tools.exists(), _files(tools)
+    finally:
+        _make_writable(meta)
+
+
+def test_a_lower_disc_put_in_is_said_and_the_higher_one_put_back_is_taken(
+        fresh: _Wine, tmp_path: Path) -> None:
+    """rc14 Q10 with the data disc in D:: disc B, the newer, is named.
+    Disc A put in instead is lower-numbered: said, and asked about.  B
+    put back is taken at the next ENTER, and it is the one used."""
+    wine = fresh
+    docs = _docs()
+    _build_set(tmp_path, docs)
+    meta = tmp_path / "meta"
+    _write_meta(meta, [docs])
+    disc_a = tmp_path / "disc_a"
+    disc_b = tmp_path / "disc_b"
+    _write_disc(disc_a, LABEL_A, [docs], [docs],
+                _catalog(tmp_path / "cat-a.db", [docs], None))
+    _write_disc(disc_b, LABEL_B, [docs], [docs],
+                _catalog(tmp_path / "cat-b.db", [docs], None))
+    _make_read_only(meta)
+    try:
+        _map_drive(wine.prefix, "g", meta)
+        _map_drive(wine.prefix, "d", disc_b)
+        run = _Run(wine, "G:\\recovery\\scripts\\restore.bat",
+                   {"LCSAS_NO_RELOCATE": "1", "LCSAS_BACKUP_SET": docs.repo_id})
+        try:
+            first = run.expect("Newest data disc: ")
+            _map_drive(wine.prefix, "d", disc_a)
+            run.send("")
+            lower = run.expect("Newest data disc: ")
+            _map_drive(wine.prefix, "d", disc_b)
+            run.send("")
+            run.answer("Restore to which folder?", "q")
+            run.expect("Press any key")
+        finally:
+            rc = run.finish()
+        out = run.text
+        print(out)  # the screen, for a reviewer (pytest -s)
+        _assert_clean(out)
+        assert rc == 65, f"rc={rc}\n{out}"
+        assert f" The disc in the drive is {LABEL_B}.\r\n" in first, first
+        assert (f" {LABEL_A} is lower-numbered than {LABEL_B}.\r\n\r\n"
+                f" The disc in the drive is {LABEL_A}.\r\n") in lower, lower
+        assert f" If {LABEL_A} is the highest, press ENTER.\r\n" in lower, lower
+        assert out.count("Newest data disc: ") == 2, out
+        assert f"newest data disc: {LABEL_B} in drive D:" in out, out
+        assert f"newest data disc: {LABEL_A}" not in out, out
     finally:
         _make_writable(meta)
 
@@ -752,6 +809,7 @@ def test_password_asked_again_until_it_is_right(fresh: _Wine, tmp_path: Path) ->
     run = _Run(wine, "C:\\lcsas-pw\\recovery\\scripts\\restore.bat",
                {"LCSAS_RELOCATED": "D:\\"})
     try:
+        run.answer("Newest data disc: ", "")  # rc14 Q10: keep the disc in
         run.answer("Restore to which folder?", "C:\\docs")
         run.answer("Password: ", "")
         empty = run.answer("Password: ", "not-the-password")
@@ -794,6 +852,7 @@ def test_split_password_from_two_of_three_cards(fresh: _Wine, tmp_path: Path) ->
     run = _Run(wine, "C:\\lcsas-split\\recovery\\scripts\\restore.bat",
                {"LCSAS_RELOCATED": "D:\\"})
     try:
+        run.answer("Newest data disc: ", "")  # rc14 Q10: keep the disc in
         run.answer("Restore to which folder?", "C:\\photos")
         intro = run.answer("Words of the card: ", typo)
         bad = run.answer("Words of the card: ", photos.shares[0])
@@ -873,6 +932,7 @@ def test_shares_dir_rebuilds_the_password_without_questions(
                {"LCSAS_RELOCATED": "D:\\",
                 "LCSAS_SHARES_DIR": "C:\\my cards"})
     try:
+        run.answer("Newest data disc: ", "")  # rc14 Q10: keep the disc in
         run.answer("Restore to which folder?", "C:\\photos")
         run.expect("Restore complete")
     finally:
@@ -911,6 +971,7 @@ def test_another_set_then_the_tools_folder_goes(fresh: _Wine, tmp_path: Path) ->
     run = _Run(wine, "C:\\lcsas-two\\recovery\\scripts\\restore.bat",
                {"LCSAS_RELOCATED": "D:\\"})
     try:
+        run.answer("Newest data disc: ", "")  # rc14 Q10: keep the disc in
         first = run.expect("Which one do you want to restore? [1]: ")
         menu = _menu_lines(first)
         run.send(str(menu.index(docs.name) + 1))
@@ -1208,6 +1269,7 @@ def test_tools_folder_must_be_the_restores_own(fresh: _Wine, tmp_path: Path) -> 
             "LCSAS_NO_RELOCATE": "1", "LCSAS_PASSWORD": docs.password,
             "LCSAS_ANOTHER_SET": "0"})
         try:
+            run.answer("Newest data disc: ", "")  # rc14 Q10: keep the disc in
             run.answer("Restore to which folder?", "C:\\docs-here")
             run.expect("Restore complete")
         finally:
@@ -1439,6 +1501,7 @@ def test_read_only_password_file_and_leftovers_in_temp(
         run = _Run(wine, "C:\\lcsas-ro-pw\\recovery\\scripts\\restore.bat",
                    {"LCSAS_RELOCATED": "D:\\", "LCSAS_PASSWORD_FILE": "C:\\read-only-pw.txt"})
         try:
+            run.answer("Newest data disc: ", "")  # rc14 Q10: keep the disc in
             run.answer("Restore to which folder?", "C:\\docs-ro")
             wrong = run.answer("Password: ", docs.password)
             run.expect("Restore complete")
@@ -1509,6 +1572,7 @@ def test_password_file_with_the_right_password_restores_and_is_kept(
     run = _Run(wine, f"C:\\lcsas-pwfile-{where}\\recovery\\scripts\\restore.bat",
                {"LCSAS_RELOCATED": "D:\\", "LCSAS_PASSWORD_FILE": pw_win})
     try:
+        run.answer("Newest data disc: ", "")  # rc14 Q10: keep the disc in
         run.answer("Restore to which folder?", f"C:\\docs-{where}")
         run.expect("Restore complete")
     finally:
@@ -1672,6 +1736,7 @@ def test_cards_from_two_splits_then_q_at_a_card(fresh: _Wine, tmp_path: Path) ->
     run = _Run(wine, "C:\\lcsas-mix\\recovery\\scripts\\restore.bat",
                {"LCSAS_RELOCATED": "D:\\"})
     try:
+        run.answer("Newest data disc: ", "")  # rc14 Q10: keep the disc in
         run.answer("Restore to which folder?", "C:\\photos-mix")
         run.answer("Words of the card: ", photos.shares[0])
         run.answer("Words of the card: ", other[1])
@@ -1730,6 +1795,7 @@ def test_shares_dir_leaves_out_a_bad_card_and_falls_back_to_the_keyboard(
     run = _Run(wine, "C:\\lcsas-leave\\recovery\\scripts\\restore.bat",
                {"LCSAS_RELOCATED": "D:\\", "LCSAS_SHARES_DIR": "C:\\cards three"})
     try:
+        run.answer("Newest data disc: ", "")  # rc14 Q10: keep the disc in
         run.answer("Restore to which folder?", "C:\\photos-leave")
         run.expect("Restore complete")
     finally:
@@ -1751,6 +1817,7 @@ def test_shares_dir_leaves_out_a_bad_card_and_falls_back_to_the_keyboard(
     run = _Run(wine, "C:\\lcsas-leave\\recovery\\scripts\\restore.bat",
                {"LCSAS_RELOCATED": "D:\\", "LCSAS_SHARES_DIR": "C:\\cards one"})
     try:
+        run.answer("Newest data disc: ", "")  # rc14 Q10: keep the disc in
         run.answer("Restore to which folder?", "C:\\photos-one")
         asked = run.answer("Words of the card: ", "q")
         run.expect("Press any key")
@@ -1829,6 +1896,7 @@ def test_the_same_label_twice_takes_the_newer_catalog(
         run = _Run(wine, "G:\\recovery\\scripts\\restore.bat",
                    {"LCSAS_NO_RELOCATE": "1", "LCSAS_BACKUP_SET": docs.repo_id})
         try:
+            run.answer("Newest data disc: ", "")  # rc14 Q10: keep the disc in
             run.answer("Restore to which folder?", "q")
             run.expect("Press any key")
         finally:

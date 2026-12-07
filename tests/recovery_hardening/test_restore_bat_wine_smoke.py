@@ -553,8 +553,10 @@ def test_finished_with_errors_is_reported_as_finished(tmp_path: Path) -> None:
                    extra_env={"LCSAS_PASSWORD": "test-password"})
     out = res.stdout + res.stderr
     assert res.returncode == 4, f"rc={res.returncode}\n--- output ---\n{out}"
-    # #1002: "entries", and what one can be.
-    assert "The restore finished, but 1 entry could not be restored." in out, out
+    # #1002: "entries", and what one can be.  rc14 Q3: no count of the
+    # script's own (the restore program's is the only number).
+    assert "The restore finished, but some entries could not be restored." in out, out
+    assert "1 entry could not be restored" not in out, out
     assert "An entry can be a whole folder: the files inside it are missing too." in out, out
     assert "E:\\restored\\RESTORE_FAILURES.txt" in out, out
     assert "stopped before it finished" not in out, out

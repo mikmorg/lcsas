@@ -641,14 +641,15 @@ def test_the_newest_disc_step_skip_and_quit(
         assert not _runs(tmp_path)
 
 
-@pytest.mark.parametrize("case", ["pipe", "off", "prompt-off", "disc-in", "no-meta",
+@pytest.mark.parametrize("case", ["pipe", "off", "prompt-off", "no-meta",
                                   "read-only-meta"])
 def test_the_newest_disc_step_is_asked_only_when_it_can_be(tmp_path: Path, case: str) -> None:
     """Not for a pipe (the blind harness's restore_auto.sh, automation),
     not with LCSAS_INTERACTIVE=off or LCSAS_NEWEST_DISC_PROMPT=0, not
-    when a data disc is already mounted, not without a META disc, and
-    not run where it is from a META disc that cannot be written to (the
-    disc itself, which cannot come out while the script runs from it)."""
+    without a META disc, and not run where it is from a META disc that
+    cannot be written to (the disc itself, which cannot come out while
+    the script runs from it).  With a data disc already mounted, the
+    question about that disc is asked instead (rc14 Q10, below)."""
     meta, recovery = _single_drive(tmp_path)
     extra = {"LCSAS_INTERACTIVE": "on", "LCSAS_RELOCATED": str(meta)}
     if case == "pipe":
@@ -657,9 +658,6 @@ def test_the_newest_disc_step_is_asked_only_when_it_can_be(tmp_path: Path, case:
         extra["LCSAS_INTERACTIVE"] = "off"
     elif case == "prompt-off":
         extra["LCSAS_NEWEST_DISC_PROMPT"] = "0"
-    elif case == "disc-in":
-        _set(_data_disc(tmp_path / "media", "D", "LCSAS_TEST_TINY_2026_0001"),
-             DOCS_ID, DOCS, tag="disc")
     else:
         if case == "read-only-meta" and os.geteuid() == 0:
             pytest.skip("root writes to a 0555 folder")
@@ -677,6 +675,233 @@ def test_the_newest_disc_step_is_asked_only_when_it_can_be(tmp_path: Path, case:
         meta.chmod(0o755)
     assert res.returncode == 0, res.stderr
     assert "NEWEST data disc" not in res.stderr
+
+
+# ── rc14 Q7a, Q10: a data disc already in ───────────────────────────
+
+TINY = "LCSAS_TEST_TINY_2026_"
+
+
+def _highest_question(label: str) -> str:
+    """rc14 Q10, in the owner's words."""
+    return (f"\nThe disc in the drive is {label}.\n"
+            "Use the highest-numbered disc you have: it knows every backup set.\n"
+            f"If {label} is the highest, press ENTER.\n"
+            "Otherwise put in the higher one, then press ENTER. ")
+
+
+def _shelf_discs(tmp_path: Path, *numbers: str) -> dict[str, Path]:
+    """Data discs on a shelf (not in a drive), each holding the DOCS set
+    tagged with its label."""
+    discs = {}
+    for n in numbers:
+        root = _data_disc(tmp_path / "shelf", TINY + n, TINY + n)
+        _set(root, DOCS_ID, DOCS, tag=TINY + n)
+        discs[n] = root
+    return discs
+
+
+def _put_in(tmp_path: Path, disc: Path | None) -> None:
+    """The one drive: whatever is in goes back to the shelf, then *disc*
+    goes in (none: the drive stays empty)."""
+    media = tmp_path / "media"
+    media.mkdir(exist_ok=True)
+    for d in media.iterdir():
+        d.rename(tmp_path / "shelf" / d.name)
+    if disc is not None:
+        disc.rename(media / disc.name)
+
+
+@pytest.mark.parametrize("relocated", [True, False])
+def test_with_a_data_disc_in_its_label_is_shown_and_enter_keeps_it(
+        tmp_path: Path, relocated: bool) -> None:
+    """rc14 Q7a, Q10: a data disc in at the start may be an older one, so
+    on a terminal the script names it and asks for the highest; ENTER
+    keeps it.  Asked from the META disc itself too (read-only, not
+    relocated): the data disc is in another drive, and can be changed."""
+    meta, recovery = _single_drive(tmp_path)
+    discs = _shelf_discs(tmp_path, "0002")
+    _put_in(tmp_path, discs["0002"])
+    extra = {"LCSAS_RELOCATED": str(meta)} if relocated else {
+        "LCSAS_NEWEST_DISC_PROMPT": "1"}
+    if not relocated:
+        if os.geteuid() == 0:
+            pytest.skip("root writes to a 0555 folder")
+        meta.chmod(0o555)
+    try:
+        res = _run(recovery, tmp_path / "out",
+                   _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_PASSWORD=GOOD_PW,
+                        LCSAS_BACKUP_SET=DOCS_ID, **extra),
+                   stdin="\n")
+    finally:
+        meta.chmod(0o755)
+    assert res.returncode == 0, res.stderr
+    assert _highest_question(TINY + "0002") in res.stderr, res.stderr
+    assert res.stderr.count("The disc in the drive is") == 1, res.stderr
+    assert "NEWEST data disc" not in res.stderr
+    assert f"/{TINY}0002/metadata/{DOCS_ID} " in _runs(tmp_path)[0], res.stderr
+
+
+@pytest.mark.parametrize("case", ["pipe", "off", "prompt-off", "unlabelled"])
+def test_the_data_disc_question_is_asked_only_when_it_can_be(
+        tmp_path: Path, case: str) -> None:
+    """Not for a pipe or with LCSAS_INTERACTIVE=off (nobody to answer),
+    not with LCSAS_NEWEST_DISC_PROMPT=0 (resume.sh, the next set's run),
+    and not for a disc with no label: as before rc14, the disc in is
+    used."""
+    meta, recovery = _single_drive(tmp_path)
+    if case == "unlabelled":
+        _set(_data_disc(tmp_path / "media", "PLAIN", None), DOCS_ID, DOCS, tag="plain")
+    else:
+        _put_in(tmp_path, _shelf_discs(tmp_path, "0002")["0002"])
+    extra = {"LCSAS_INTERACTIVE": "on", "LCSAS_RELOCATED": str(meta)}
+    if case == "pipe":
+        del extra["LCSAS_INTERACTIVE"]
+    elif case == "off":
+        extra["LCSAS_INTERACTIVE"] = "off"
+    elif case == "prompt-off":
+        extra["LCSAS_NEWEST_DISC_PROMPT"] = "0"
+    res = _run(recovery, tmp_path / "out",
+               _env(tmp_path, LCSAS_PASSWORD=GOOD_PW, LCSAS_BACKUP_SET=DOCS_ID, **extra))
+    assert res.returncode == 0, res.stderr
+    assert "The disc in the drive is" not in res.stderr, res.stderr
+    assert "NEWEST data disc" not in res.stderr, res.stderr
+
+
+@pytest.mark.parametrize(("answer", "rc"), [("q\n", 65), ("Q\n", 65), ("", 0)])
+def test_the_data_disc_question_q_quits_and_the_end_of_input_is_enter(
+        tmp_path: Path, answer: str, rc: int) -> None:
+    """Q stops (65), as at every question of the script.  The end of the
+    input counts as ENTER, as at the older-disc question (#1029 item 7):
+    the disc in is kept, and nothing waits."""
+    meta, recovery = _single_drive(tmp_path)
+    _put_in(tmp_path, _shelf_discs(tmp_path, "0002")["0002"])
+    res = _run(recovery, tmp_path / "out",
+               _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_RELOCATED=str(meta),
+                    LCSAS_PASSWORD=GOOD_PW, LCSAS_BACKUP_SET=DOCS_ID),
+               stdin=answer)
+    assert res.returncode == rc, res.stderr
+    assert _highest_question(TINY + "0002") in res.stderr, res.stderr
+    if rc:
+        assert "Stopped at your request." in res.stderr
+        assert not _runs(tmp_path)
+    else:
+        assert res.stderr.count("The disc in the drive is") == 1, res.stderr
+        assert _runs(tmp_path)
+
+
+def _asking(tmp_path: Path, first: str) -> tuple[_Session, dict[str, Path]]:
+    """restore.sh on a pipe with disc *first* in, at the question."""
+    meta, recovery = _single_drive(tmp_path)
+    discs = _shelf_discs(tmp_path, "0001", "0002", "0003")
+    _put_in(tmp_path, discs[first])
+    env = _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_RELOCATED=str(meta),
+               LCSAS_PASSWORD=GOOD_PW, LCSAS_BACKUP_SET=DOCS_ID)
+    s = _Session([str(RESTORE_SH), "--restore-folder", str(tmp_path / "out"),
+                  str(recovery)], env)
+    s.expect(_highest_question(TINY + first))
+    return s, discs
+
+
+def test_a_higher_disc_put_in_is_taken(tmp_path: Path) -> None:
+    """"Otherwise put in the higher one, then press ENTER": it is taken,
+    its label said, and no question follows."""
+    s, discs = _asking(tmp_path, "0002")
+    _put_in(tmp_path, discs["0003"])
+    s.send("\n")
+    s.expect(f"Found the data disc labelled {TINY}0003\n")
+    assert s.finish() == 0, s.text
+    assert s.text.count("The disc in the drive is") == 1, s.text
+    assert f"/{TINY}0003/metadata/{DOCS_ID} " in _runs(tmp_path)[0], s.text
+
+
+def test_a_lower_disc_put_in_is_said_and_asked_about(tmp_path: Path) -> None:
+    """A lower-numbered disc put in is said once, and the question asked
+    again about it: ENTER then keeps it (the person may have no higher
+    one)."""
+    s, discs = _asking(tmp_path, "0003")
+    _put_in(tmp_path, discs["0002"])
+    s.send("\n")
+    s.expect(f"{TINY}0002 is lower-numbered than {TINY}0003.\n"
+             + _highest_question(TINY + "0002"))
+    s.send("\n")
+    assert s.finish() == 0, s.text
+    assert s.text.count("is lower-numbered than") == 1, s.text
+    assert f"/{TINY}0002/metadata/{DOCS_ID} " in _runs(tmp_path)[0], s.text
+
+
+def test_a_lower_disc_put_back_for_the_higher_one_is_taken(tmp_path: Path) -> None:
+    """After a lower disc, the higher one put back is taken at once."""
+    s, discs = _asking(tmp_path, "0003")
+    _put_in(tmp_path, discs["0001"])
+    s.send("\n")
+    s.expect(_highest_question(TINY + "0001"))
+    _put_in(tmp_path, discs["0003"])
+    s.send("\n")
+    s.expect(f"Found the data disc labelled {TINY}0003\n")
+    assert s.finish() == 0, s.text
+    assert f"/{TINY}0003/metadata/{DOCS_ID} " in _runs(tmp_path)[0], s.text
+
+
+def test_the_third_enter_goes_on_with_the_disc_that_is_in(tmp_path: Path) -> None:
+    """Lower discs swapped in at every ENTER: the third ENTER goes on
+    with the disc that is in, and says so."""
+    s, discs = _asking(tmp_path, "0003")
+    _put_in(tmp_path, discs["0002"])
+    s.send("\n")
+    s.expect(_highest_question(TINY + "0002"))
+    _put_in(tmp_path, discs["0001"])
+    s.send("\n")
+    s.expect(f"{TINY}0001 is lower-numbered than {TINY}0003.\n"
+             + _highest_question(TINY + "0001"))
+    _put_in(tmp_path, discs["0002"])
+    s.send("\n")
+    s.expect(f"Going on with the disc labelled {TINY}0002.\n")
+    assert s.finish() == 0, s.text
+    assert s.text.count("The disc in the drive is") == 3, s.text
+    assert f"/{TINY}0002/metadata/{DOCS_ID} " in _runs(tmp_path)[0], s.text
+
+
+def test_the_disc_taken_out_is_asked_for_and_the_third_enter_goes_on(
+        tmp_path: Path) -> None:
+    """The disc taken out and none put in: said, and asked for; the
+    third ENTER goes on with the copies on the META disc.  (The META
+    disc may be in another drive here: it is not said to take it out.)"""
+    s, _discs = _asking(tmp_path, "0002")
+    _put_in(tmp_path, None)
+    s.send("\n")
+    s.expect("No data disc found yet in ")
+    s.expect("Put in the highest-numbered data disc you have, then press ENTER. ")
+    s.send("\n")
+    s.expect("Put in the highest-numbered data disc you have, then press ENTER. ")
+    s.send("\n")
+    s.expect("No data disc after three tries: the restore goes on with the\n"
+             "copies on the META disc, and asks for the discs it needs.\n")
+    assert s.finish() == 0, s.text
+    assert "The META disc is still in the drive" not in s.text, s.text
+    assert f"repo={tmp_path}/meta/metadata/{DOCS_ID} " in _runs(tmp_path)[0], s.text
+
+
+def test_the_question_with_only_the_meta_disc_in_is_not_asked_again(
+        tmp_path: Path) -> None:
+    """With only the META disc in, the question is the one that asks to
+    put the newest disc in (rc14: in words that match the one above);
+    the disc found then is not asked about again."""
+    meta, recovery = _single_drive(tmp_path)
+    discs = _shelf_discs(tmp_path, "0002")
+    env = _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_RELOCATED=str(meta),
+               LCSAS_PASSWORD=GOOD_PW, LCSAS_BACKUP_SET=DOCS_ID)
+    s = _Session([str(RESTORE_SH), "--restore-folder", str(tmp_path / "out"),
+                  str(recovery)], env)
+    s.expect("  Take the META disc out and put in your NEWEST data disc: the\n"
+             "  highest-numbered one you have.  It knows every backup set.")
+    s.expect("ENTER, S or Q: ")
+    (meta / "recovery" / "scripts" / "restore.sh").unlink()   # ejected
+    _put_in(tmp_path, discs["0002"])
+    s.send("\n")
+    s.expect(f"Found the data disc labelled {TINY}0002\n")
+    assert s.finish() == 0, s.text
+    assert "The disc in the drive is" not in s.text, s.text
 
 
 @pytest.mark.parametrize(("answer", "rc", "said"), [
@@ -1977,13 +2202,17 @@ def test_a_card_a_word_short_or_long_names_its_word_count(tmp_path: Path) -> Non
                     LCSAS_ANOTHER_SET="0"),
                stdin=f"{' '.join(doubled)}\n{cards[2]}\n{' '.join(short)}\n{cards[0]}\n")
     assert res.returncode == 0, res.stderr
+    # rc14 Q2: "the line above" when one line says where, "the lines
+    # above" when the first card's word count is said too.
     assert ("  The card you just typed: it has 29 words, and no share card has "
             "that many: a word is missing or typed twice\n"
-            "That share card was not typed right") in res.stderr, res.stderr
+            "That share card was not typed right: the line above says where.\n"
+            ) in res.stderr, res.stderr
     assert ("  The card you just typed: it has 27 words, and a word is wrong or "
             "missing: compare the number of words with the card, then each word\n"
             "  The first card you typed has 28 words.\n"
-            "That share card was not typed right") in res.stderr, res.stderr
+            "That share card was not typed right: the lines above say where.\n"
+            ) in res.stderr, res.stderr
     assert res.stderr.count("The first card you typed has") == 1, res.stderr
     assert "checksum" not in res.stderr.lower(), res.stderr
     assert _runs(tmp_path)[-1].endswith(f"pw={GOOD_PW}")

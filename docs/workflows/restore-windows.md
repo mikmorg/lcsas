@@ -232,13 +232,24 @@ layout) or several.
    any drive, the script asks:
 
    ```
-   Take the META disc out and put in your NEWEST data disc: the one
-   with the latest year, and then the highest number, e.g.
-   LCSAS_CD700_2026_0002.  File Explorer shows only the first 16
-   characters of the label; the full label is printed on the disc.
+   Take the META disc out and put in your NEWEST data disc: the
+   highest-numbered one you have.  It knows every backup set.  File
+   Explorer shows only the first 16 characters of the label; the full
+   label is printed on the disc.
 
    Press ENTER when it is in; S then ENTER to skip (use the copies
    on the META disc); Q then ENTER to quit.
+   Newest data disc:
+   ```
+
+   With a labelled data disc already in (rc14 Q7a, Q10; `:newest_in`)
+   it names the newest of the discs in and asks:
+
+   ```
+   The disc in the drive is LCSAS_CD700_2026_0003.
+   Use the highest-numbered disc you have: it knows every backup set.
+   If LCSAS_CD700_2026_0003 is the highest, press ENTER.
+   Otherwise put in the higher one, then press ENTER.
    Newest data disc:
    ```
 
@@ -256,10 +267,17 @@ layout) or several.
      LCSAS label, and asks again. `S` skips, `Q` stops with exit 65
      (`:newest_quit`). cmd cannot tell an empty answer from the end of
      the input, so after five tries it goes on with the META copies.
-   - With data discs already in at the start it asks nothing and takes
-     the newest of them. `LCSAS_NEWEST_DISC_PROMPT=0` skips the step, a
-     resumed run (`--resume`) skips it, and so does a run that stayed on
-     the disc.
+   - At the question with a data disc in, ENTER with the same disc in
+     keeps it; a disc no lower than the highest shown so far is taken;
+     a lower-numbered one is said (`<label> is lower-numbered than
+     <label>.`) and the question is asked again about it. The third
+     ENTER goes on with the disc that is in (with none, the META
+     copies). `Q` stops with exit 65. Read from a pipe or a file, the
+     first empty answer keeps the disc that is in (up to rc13 the
+     newest of the discs in was taken with no question).
+     `LCSAS_NEWEST_DISC_PROMPT=0` skips the step (the discs in are
+     used), a resumed run (`--resume`) skips it, and a run that stayed
+     on the disc asks only with a data disc in another drive.
    - `:merge_newest` / `:merge_set` then bring the tools folder's
      `metadata\` up to date: for each set on that disc, its
      `snapshots\` and `index\` come from that disc only, its `keys\` are

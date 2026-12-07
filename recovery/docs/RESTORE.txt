@@ -163,29 +163,44 @@ WHAT restore.sh ASKS
 Run from the META disc on a terminal, restore.sh asks these questions,
 in this order.  Each one says how to answer.
 
-  1. Your NEWEST data disc.  When no data disc is in yet, it asks you
-     to take the META disc out and put in the data disc with the
-     latest year, and then the highest number, in its label: for
-     example, LCSAS_CD700_2026_0002 is newer than LCSAS_CD700_2025_0019.
-     Each disc holds every backup set's list of snapshots as it was
-     when that disc was made, so the newest disc knows the newest
-     snapshots, and any backup set added after the META disc was made.
-     Press ENTER once the disc is in (if it does not open by itself,
-     mount it: sudo mount /dev/sr0 /mnt).  restore.sh prints the
-     full label it found.  The name the computer shows for a disc may
-     be cut short; the full label is printed on the disc and in its
-     VOLUME_INFO.txt.  S then ENTER skips this question and uses the
-     copies on the META disc, which may lack the latest backups.
-     Worse, if the META disc was made AFTER your newest data disc,
-     its latest backup can need files that are on no disc yet, and
-     the restore then asks for a disc that does not exist.  Skip only
-     when you have no data disc at hand.  Q then ENTER stops (exit
-     code 65).
+  1. Your NEWEST data disc.  It is the highest-numbered one you have.
+     Each disc holds every backup set's list of snapshots as it was when
+     that disc was made, so the highest-numbered disc knows the newest
+     snapshots, and every backup set, even one added after the META
+     disc was made.  The number is the end of the label, after the
+     year: LCSAS_CD700_2026_0002 is newer than LCSAS_CD700_2025_0019.
+     The name the computer shows for a disc may be cut short; the full
+     label is printed on the disc and in its VOLUME_INFO.txt.
+
+     When no data disc is in yet, it asks you to take the META disc
+     out and put that disc in.  Press ENTER once the disc is in (if it
+     does not open by itself, mount it: sudo mount /dev/sr0 /mnt).
+     restore.sh prints the full label it found.  S then ENTER skips
+     this question and uses the copies on the META disc, which may
+     lack the latest backups.  Worse, if the META disc was made AFTER
+     your newest data disc, its latest backup can need files that are
+     on no disc yet, and the restore then asks for a disc that does
+     not exist.  Skip only when you have no data disc at hand.  Q then
+     ENTER stops (exit code 65).
      A run off the META disc asks this, and so does a copy of the
      disc that can be written to (a USB stick, or a folder on this
      computer) run where it is, as restore.bat does.  A run from the
      META disc itself that does not move off it (LCSAS_NO_RELOCATE=1)
      does not ask: that disc cannot come out of the drive.
+
+     When a data disc is already in, it names that disc and asks
+     whether it is the highest:
+         The disc in the drive is LCSAS_CD700_2026_0003.
+         Use the highest-numbered disc you have: it knows every backup set.
+         If LCSAS_CD700_2026_0003 is the highest, press ENTER.
+         Otherwise put in the higher one, then press ENTER.
+     ENTER with that disc still in keeps it.  Put in a higher one, then
+     press ENTER, and restore.sh prints the label it found.  If you
+     put in a lower-numbered disc, restore.sh says so and asks again
+     about that disc: ENTER then keeps it.  After the third ENTER it
+     goes on with the disc that is in.  Q then ENTER stops (exit code
+     65).  This is asked on a terminal only; LCSAS_NEWEST_DISC_PROMPT=0
+     skips it.
      If the disc you put in may be an older one (it knows fewer
      backups of a set than the copy in hand), restore.sh says so and
      asks what to do: see "A WRONG OR MIXED-UP DISC".
@@ -445,10 +460,12 @@ Not a problem (the restore still counts as complete, exit code 0):
 Every other reason is an error.  The restore ends with "finished with
 errors" (exit code 4 from lcsas-restore and from tier 3).
 Everything not listed was restored.  restore.sh and restore.bat then
-say "The restore finished, but N entries could not be restored", give
-the path of RESTORE_FAILURES.txt, and exit with code 4.  An entry is
-one row of that file, and it can be a whole folder: the files inside
-it are missing too, so N is not a count of files.  The restore
+say "The restore finished, but some entries could not be restored",
+give the path of RESTORE_FAILURES.txt, and exit with code 4.  An entry
+is one row of that file, and it can be a whole folder: the files
+inside it are missing too.  The only count on the screen is the
+restore program's own count of files ("finished with errors: ...").
+The restore
 is over: resume.sh would only skip the same items again, so it is not
 offered, and the tools folder is removed.  Not when a row says "pack
 not found" (below): then the tools folder and resume.sh stay, and the
