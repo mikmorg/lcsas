@@ -832,9 +832,9 @@ FLAGS AND ENVIRONMENT VARIABLES:
                           the backup set prompt on archives with more
                           than one backup set.
   LCSAS_NEWEST_DISC_PROMPT
-                          0 → skip the "put in your NEWEST data disc"
-                          step at the start: use the discs mounted now,
-                          else the copies on the META disc.
+                          0 → skip the question for the highest-numbered
+                          data disc at the start: use the discs mounted
+                          now, else the copies on the META disc.
   LCSAS_ANOTHER_SET       0 → do not ask "Restore another backup set?"
                           after a restore that succeeds.
   LCSAS_PLATFORM
@@ -2127,25 +2127,32 @@ if [ -n "$RESTORE_FOLDER" ] && [ "$LIST_SNAPSHOTS" != 1 ]; then
     unset _fp_why
 fi
 
-# ── Step 0: the newest data disc (#605, C2, C7) ───────────────────
+# ── Step 0: the newest data disc (#605, C2, C7, rc14 Q7a, Q10) ────
 #
 # Each disc holds every backup set's keys, index and snapshots as they
 # were when it was made, and the restore reads them once, at the start.
 # On a one-drive computer only the META disc is in at the start, and its
 # copy can be older than the newest data disc (a set added later is not
-# in it at all), so "latest" meant the META disc's latest.  So, run off
-# the META disc with no data disc in yet, ask for the newest data disc
-# first.  Only when someone can answer: on a terminal (see
-# is_interactive), never for a pipe or a script; LCSAS_NEWEST_DISC_PROMPT=0
-# skips it.  POSIX sh cannot wait with a timeout, so the reader presses
-# ENTER once the disc is in.
+# in it at all), so "latest" meant the META disc's latest.  A data disc
+# already in may be an older one too.  So, before the backup set menu,
+# the script asks for the highest-numbered data disc (owner, rc14 Q7a):
+# - run off the META disc with no data disc in yet: put it in (below);
+# - with a labelled data disc in: its label is shown, ENTER keeps it, a
+#   higher one put in is taken (highest_disc_question).
+# Only when someone can answer: on a terminal (see is_interactive),
+# never for a pipe or a script; LCSAS_NEWEST_DISC_PROMPT=0 skips it, and
+# so do the next set's run and a resumed one (they set it).  POSIX sh
+# cannot wait with a timeout, so the reader presses ENTER once the disc
+# is in.
 #
 # "Run off the META disc": relocated off it (META_DISC), or run where it
 # is from a copy of it that can be written to, such as a USB stick or a
 # folder (LCSAS_NO_RELOCATE=1), whose drive is free for the data discs.
 # restore.bat does the same (#627 item 6); up to rc9 restore.sh needed
 # META_DISC.  Not from the META disc itself without relocating: that
-# disc cannot come out of the drive while the script runs from it.
+# disc cannot come out of the drive while the script runs from it.  The
+# question with a data disc in does not need that: the data disc is in
+# another drive, and can be changed there.
 META_HERE=0
 if [ -n "${META_DISC:-}" ]; then
     META_HERE=1
@@ -2158,21 +2165,123 @@ newest_disc_wanted() {
     is_interactive || return 1
     [ -z "$(data_discs)" ]
 }
+# top_disc: TOP_LABEL, the label of the newest data disc in now, and
+# TOP_DIR, where it is; TOP_LABEL is empty with no data disc in, or none
+# with a label.
+top_disc() {
+    _tl_top="$(data_discs | sed -n 1p)"
+    TOP_DIR="${_tl_top#*"$TAB"}"
+    TOP_LABEL=""
+    [ -z "$_tl_top" ] || TOP_LABEL="$(disc_label "$TOP_DIR")"
+}
+# say_no_data_disc [META]: why no labelled data disc was found just now.
+# With META, the question that asks to take the META disc out: there a
+# META disc still in is said.
+say_no_data_disc() {
+    _sn_top="$(data_discs | sed -n 1p)"
+    if [ -n "$_sn_top" ]; then
+        printf 'The disc at %s has no label in a VOLUME_INFO.txt, so\n' "${_sn_top#*"$TAB"}" >&2
+        printf 'it is not an LCSAS data disc.  Put in a data disc.\n' >&2
+    elif [ -n "$(foreign_discs)" ]; then
+        # #952: a disc of another archive is refused.
+        say_foreign "$(foreign_discs | sed -n 1p)" always
+    elif [ "${1:-}" = meta ] && meta_disc_is_live; then
+        printf 'The META disc is still in the drive (%s).\n' "$META_DISC" >&2
+        printf 'Take it out first, then put in the highest-numbered data disc.\n' >&2
+    else
+        printf 'No data disc found yet in %s.\n' "$LCSAS_MOUNT_DIRS_EFFECTIVE" >&2
+        printf 'If it does not open by itself, mount it, for example:\n' >&2
+        printf '    sudo mount /dev/sr0 /mnt\n' >&2
+    fi
+}
+# highest_disc_wanted: the question with a data disc in (rc14 Q10).
+highest_disc_wanted() {
+    [ "${LCSAS_NEWEST_DISC_PROMPT:-1}" != 0 ] || return 1
+    is_interactive || return 1
+    top_disc
+    [ -n "$TOP_LABEL" ]
+}
+# highest_disc_question: a labelled data disc is in (rc14 Q10).  Its
+# label is shown, and ENTER with it still in keeps it.  A disc put in
+# that is not lower-numbered than every disc shown so far is taken.  A
+# lower-numbered one is said, and the question is asked again about it
+# (ENTER then keeps it).  No labelled data disc in at an ENTER: said,
+# and asked for again.  The third ENTER goes on with the disc that is
+# in (with none, the copies on the META disc).  Q quits.  The end of
+# the input counts as ENTER, as at the older-disc question below.
+highest_disc_question() {
+    top_disc
+    _hd_lab="$TOP_LABEL"
+    _hd_high="$_hd_lab"
+    _hd_n=0
+    _hd_eof=0
+    while :; do
+        if [ -n "$_hd_lab" ]; then
+            printf '\nThe disc in the drive is %s.\n' "$_hd_lab" >&2
+            printf 'Use the highest-numbered disc you have: it knows every backup set.\n' >&2
+            printf 'If %s is the highest, press ENTER.\n' "$_hd_lab" >&2
+            printf 'Otherwise put in the higher one, then press ENTER. ' >&2
+        else
+            printf 'Put in the highest-numbered data disc you have, then press ENTER. ' >&2
+        fi
+        _hd_ans=""
+        if [ "$_hd_eof" = 1 ] || ! IFS= read -r _hd_ans; then
+            printf '\n' >&2
+            _hd_ans=""
+            _hd_eof=1
+        fi
+        case "$_hd_ans" in
+            q|Q)
+                printf 'Stopped at your request.\n' >&2
+                exit "$EXIT_USER_ABORT" ;;
+        esac
+        _hd_n=$((_hd_n + 1))
+        top_disc
+        _hd_now="$TOP_LABEL"
+        if [ -z "$_hd_now" ]; then
+            if [ "$_hd_n" -ge 3 ]; then
+                printf 'No data disc after three tries: the restore goes on with the\n' >&2
+                printf 'copies on the META disc, and asks for the discs it needs.\n' >&2
+                return 0
+            fi
+            say_no_data_disc
+            _hd_lab=""
+            continue
+        fi
+        [ "$_hd_now" != "$_hd_lab" ] || return 0
+        if ! key_newer "$(label_key "$_hd_high")" "$(label_key "$_hd_now")"; then
+            printf 'Found the data disc labelled %s\n' "$_hd_now" >&2
+            printf '  (at %s).\n' "$TOP_DIR" >&2
+            return 0
+        fi
+        if [ "$_hd_n" -ge 3 ]; then
+            printf 'Going on with the disc labelled %s.\n' "$_hd_now" >&2
+            return 0
+        fi
+        printf '%s is lower-numbered than %s.\n' "$_hd_now" "$_hd_high" >&2
+        _hd_lab="$_hd_now"
+    done
+}
 _nd_asked=0
 if newest_disc_wanted; then
     _nd_asked=1
     printf '\n========================================================================\n' >&2
     if [ -n "${META_DISC:-}" ]; then
-        printf '  Take the META disc out and put in your NEWEST data disc: the one\n' >&2
-    else
-        printf '  Put your NEWEST data disc in the drive: the one\n' >&2
-    fi
-    cat >&2 <<'EOF'
-  with the latest year, and then the highest number, for example
-  LCSAS_CD700_2026_0002.  The name the computer shows for a disc may
-  be cut short; the full label is printed on the disc.
+        cat >&2 <<'EOF'
+  Take the META disc out and put in your NEWEST data disc: the
+  highest-numbered one you have.  It knows every backup set.  The
+  name the computer shows for a disc may be cut short; the full
+  label is printed on the disc.
 
 EOF
+    else
+        cat >&2 <<'EOF'
+  Put your NEWEST data disc in the drive: the highest-numbered one
+  you have.  It knows every backup set.  The name the computer shows
+  for a disc may be cut short; the full label is printed on the disc.
+
+EOF
+    fi
     if [ -n "${META_DISC:-}" ]; then
         cat >&2 <<'EOF'
   To take the META disc out, eject it: use your file manager's Eject,
@@ -2208,29 +2317,17 @@ EOF
                 printf 'Press ENTER once the disc is in, or type S or Q.\n' >&2
                 continue ;;
         esac
-        _nd_top="$(data_discs | sed -n 1p)"
-        _nd_dir="${_nd_top#*"$TAB"}"
-        _nd_lab=""
-        [ -z "$_nd_top" ] || _nd_lab="$(disc_label "$_nd_dir")"
+        top_disc
+        _nd_lab="$TOP_LABEL"
         if [ -n "$_nd_lab" ]; then
             printf 'Found the data disc labelled %s\n' "$_nd_lab" >&2
-            printf '  (at %s).\n' "$_nd_dir" >&2
+            printf '  (at %s).\n' "$TOP_DIR" >&2
             break
-        elif [ -n "$_nd_top" ]; then
-            printf 'The disc at %s has no label in a VOLUME_INFO.txt, so\n' "$_nd_dir" >&2
-            printf 'it is not an LCSAS data disc.  Put in a data disc.\n' >&2
-        elif [ -n "$(foreign_discs)" ]; then
-            # #952: a disc of another archive is refused.
-            say_foreign "$(foreign_discs | sed -n 1p)" always
-        elif meta_disc_is_live; then
-            printf 'The META disc is still in the drive (%s).\n' "$META_DISC" >&2
-            printf 'Take it out first, then put in the newest data disc.\n' >&2
-        else
-            printf 'No data disc found yet in %s.\n' "$LCSAS_MOUNT_DIRS_EFFECTIVE" >&2
-            printf 'If it does not open by itself, mount it, for example:\n' >&2
-            printf '    sudo mount /dev/sr0 /mnt\n' >&2
         fi
+        say_no_data_disc meta
     done
+elif highest_disc_wanted; then
+    highest_disc_question
 fi
 
 # Relocated off the META disc and not asked for the newest data disc
@@ -4053,11 +4150,15 @@ ask_shares() {
                     # #1008: every card of one split has as many words
                     # as the first card typed.
                     _as_nw="$(printf '%s\n' "$_as_line" | share_words | awk '{ print NF }')"
+                    # rc14 Q2: "the lines above" when the word count
+                    # of the first card is said too.
+                    _as_where="the line above says where"
                     if [ "$_as_i" -gt 1 ] && [ "$_as_nw" != "$_as_first_nw" ]; then
                         printf '  The first card you typed has %s words.\n' "$_as_first_nw" >&2
+                        _as_where="the lines above say where"
                     fi
                     # The same words as restore.bat.
-                    printf 'That share card was not typed right: the line above says where.\n' >&2
+                    printf 'That share card was not typed right: %s.\n' "$_as_where" >&2
                     printf 'Check each word against the card and type it again, on one line,\n' >&2
                     printf 'then ENTER (or Q to quit).\n> ' >&2
                     _as_again=1 ;;
@@ -4603,18 +4704,6 @@ drop_old_failures() {
     return 0
 }
 
-# failures_errors: how many rows of RESTORE_FAILURES.txt are errors: not
-# a special file this system cannot create, nor a link the target file
-# system cannot hold (those are listed, and not errors).
-failures_errors() {
-    awk -F "$TAB" '
-        { sub(/\r$/, "") }
-        body && $2 !~ /^special file/ \
-             && $2 !~ /^link not created: the target file system/ { n++ }
-        $0 == "path" FS "reason" FS "blob_id" { body = 1 }
-        END { print n + 0 }' "$FAILURES_FILE" 2>/dev/null || echo 0
-}
-
 # TIER_ERR (set with the exit handler): a copy of what the running
 # tier prints, made by run_tier.  Empty: no copy could be made (no
 # temporary file), so the messages are only shown.
@@ -4677,19 +4766,13 @@ failures_missing() {
 # the tools folder stay (no restore_done), and no other set is offered:
 # its run would write over this set's resume.sh.
 not_all_restored() {
-    _nr_n="$(sed -n 's/.*ERROR: \([0-9][0-9]*\) item(s) were NOT restored.*/\1/p' \
-                 "${TIER_ERR:-/dev/null}" 2>/dev/null | tail -n 1)"
-    [ -n "$_nr_n" ] || _nr_n="$(failures_errors)"
     _nr_missing="$(failures_missing)"
     write_session_log "$1" not-all-restored
     {
         # #1002: "entries", and what one can be: a row of the list may
-        # be a whole folder, so the count is not a count of files.
-        if [ "$_nr_n" = 1 ]; then
-            printf '\n[restore.sh] The restore finished, but 1 entry could not be restored.\n'
-        else
-            printf '\n[restore.sh] The restore finished, but %s entries could not be restored.\n' "$_nr_n"
-        fi
+        # be a whole folder.  rc14 Q3: no count here: the restore
+        # program's own count of files, just above, is the only number.
+        printf '\n[restore.sh] The restore finished, but some entries could not be restored.\n'
         printf '[restore.sh] An entry can be a whole folder: the files inside it are missing too.\n'
         printf '[restore.sh] Everything else was restored to %s\n' "$RESTORE_FOLDER"
         printf '[restore.sh] The items, and why, are listed in\n'
@@ -4700,7 +4783,7 @@ not_all_restored() {
     if [ "$_nr_missing" -gt 0 ] 2>/dev/null; then
         DISCS_MISSING=1
         {
-            printf '\n%s of them could not be read: a data disc was not in a drive\n' "$_nr_missing"
+            printf '\nSome of them could not be read: a data disc was not in a drive\n'
             printf '("pack not found" in that list).  Insert the data disc(s), then\n'
             printf 'run the same restore again, into the same folder:\n'
             if [ -n "$TOOLS" ] && [ -f "$TOOLS/resume.sh" ]; then

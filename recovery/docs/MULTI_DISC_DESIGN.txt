@@ -715,12 +715,30 @@ is in at the start, so up to rc5 "latest" meant the latest when the
 META disc was burned.
 
 So both scripts, after relocating and before the set menu, ask for
-the NEWEST data disc when no data disc is in yet:
+the NEWEST data disc, the highest-numbered one, when no data disc is
+in yet:
 
-  Take the META disc out and put in your NEWEST data disc: the one
-  with the latest year, and then the highest number, ...
+  Take the META disc out and put in your NEWEST data disc: the
+  highest-numbered one you have.  It knows every backup set.  ...
   Press ENTER when it is in; S then ENTER to skip (use the copies on
   the META disc); Q then ENTER to quit.
+
+Since rc14 (owner, Q7a and Q10) they ask on a terminal even when a
+data disc is already in, since that disc may be an older one:
+
+  The disc in the drive is LCSAS_CD700_2026_0003.
+  Use the highest-numbered disc you have: it knows every backup set.
+  If LCSAS_CD700_2026_0003 is the highest, press ENTER.
+  Otherwise put in the higher one, then press ENTER.
+
+  ENTER with that disc still in keeps it.  A disc put in that is not
+  lower-numbered than every disc named so far is taken.  A lower-
+  numbered one is said ("<LABEL> is lower-numbered than <LABEL>."),
+  and the question is asked again about it, so ENTER then keeps it.
+  No labelled data disc in at an ENTER: said, and asked for again.
+  The third ENTER goes on with the disc that is in (with none, the
+  META disc's copies).  Q stops with 65.  A disc with no label asks
+  nothing, as before.
 
   * "Newest" is the label from the disc root's VOLUME_INFO.txt line
     "  Label:  <LABEL>" (or volume_info.json "label"), read from the
@@ -730,8 +748,8 @@ the NEWEST data disc when no data disc is in yet:
     year.
   * The script prints the full label it read, and asks again when
     the disc has none (not a data disc).  Q stops with exit 65.
-  * With data discs already in, it takes the newest of them and asks
-    nothing.
+  * With data discs already in, the question above names the newest
+    of them (up to rc13 it took that one and asked nothing).
   * Merge rule, into the tools folder's metadata/: for each set on
     that disc, its snapshots/ and index/ come from that disc ONLY
     (they replace the older copy whole), its keys/ are the union of
@@ -752,12 +770,18 @@ Where the two scripts differ:
   * restore.sh asks only on a terminal (LCSAS_INTERACTIVE) and only
     when it knows the META disc's mount (relocated, or LCSAS_META_DISC
     set); a copy of the META disc run where it is does not ask.  The
-    end of the input stops it with 65.
+    end of the input stops it with 65.  The question with a data disc
+    in is asked on a terminal from any META disc run (a data disc in
+    another drive can be changed), and there the end of the input
+    counts as ENTER.
   * restore.bat asks whenever it runs from a META disc or from a
     writable copy of one (no "Label:" in VOLUME_INFO.txt and
     recovery\scripts\restore.bat at the root).  Five ENTERs with no
     data disc found go on with the META disc's copies, because cmd
-    cannot tell an empty answer from the end of the input.  A label
+    cannot tell an empty answer from the end of the input.  For the
+    same reason it asks the question with a data disc in whatever
+    its input is, and a run with no input keeps that disc at the
+    first (empty) answer.  A label
     read from a disc is used only when it holds nothing but
     A-Z, a-z, 0-9 and "_".
   * LCSAS_NEWEST_DISC_PROMPT=0 skips the step in both; a resumed

@@ -570,15 +570,25 @@ REM Up to rc5 the META disc's copy won, and with one drive no data disc
 REM is in at the start, so "latest" meant the latest when the META disc
 REM was burned.
 REM
-REM So, run from a META disc (or its copy in the tools folder) with no
-REM data disc in any drive, the script first asks for the newest data
-REM disc.  "Newest" comes from the label in the disc's VOLUME_INFO.txt
-REM (or volume_info.json), never from the drive's own name: Windows cuts
+REM So, run from a META disc (or its copy in the tools folder), the script
+REM first asks for the highest-numbered data disc (owner, rc14 Q7a).
+REM "Highest" comes from the label in the disc's VOLUME_INFO.txt (or
+REM volume_info.json), never from the drive's own name: Windows cuts
 REM that to 16 characters, LCSAS_CD700_2026 for every CD of a year.
-REM With data discs already in, it takes the newest of those.  Then the
-REM tools folder's metadata\ gets, for each backup set on that disc, its
-REM snapshots\ and index\ from that disc ONLY, keys\ from both, and its
-REM LCSAS_BACKUP_SET.txt; a set only on the META disc keeps the META copy (C2).
+REM - No data disc in any drive: put it in (:newest_ask).
+REM - A labelled data disc in (rc14 Q10, :newest_in): its label is shown,
+REM   and ENTER with it still in keeps it.  A disc put in that is not
+REM   lower-numbered than every disc shown so far is taken.  A lower-
+REM   numbered one is said, and the question is asked again about it
+REM   (ENTER then keeps it).  The third ENTER goes on with the disc that
+REM   is in.  cmd cannot tell an empty answer from the end of its input,
+REM   so with no input the first empty answer keeps the disc that is in,
+REM   as before rc14.  Up to rc13 the newest of the discs in was taken
+REM   with no question.
+REM Then the tools folder's metadata\ gets, for each backup set on that
+REM disc, its snapshots\ and index\ from that disc ONLY, keys\ from both,
+REM and its LCSAS_BACKUP_SET.txt; a set only on the META disc keeps the
+REM META copy (C2).
 REM Never a union of index\ or snapshots\: the META copy can be newer
 REM than any disc at hand, and an index entry for a pack pruned since
 REM would make tier 1 pick between two at random.  The catalog copy is
@@ -586,7 +596,9 @@ REM taken from that disc too (see the catalog below).
 REM
 REM Not when carrying on a stopped restore: that must go on with the very
 REM same snapshot.  Not when the script runs from the META disc itself
-REM (the copy failed): that disc cannot come out.
+REM (the copy failed): that disc cannot come out, so with no data disc in
+REM nothing is asked; a data disc in another drive is asked about.
+REM LCSAS_NEWEST_DISC_PROMPT=0 asks nothing (the discs in are used).
 for %%I in ("%RECOVERY%\..") do set "DISC_ROOT=%%~fI"
 set "DISC_ROOT_S=%DISC_ROOT%"
 if not "%DISC_ROOT_S:~-1%"=="\" set "DISC_ROOT_S=%DISC_ROOT_S%\"
@@ -601,17 +613,17 @@ call :read_label "%DISC_ROOT_S%"
 if defined RL_LABEL goto :newest_done
 :meta_known
 call :find_newest
-if defined DATA_SEEN goto :newest_found
+if defined DATA_SEEN goto :newest_in
 if "%LCSAS_NEWEST_DISC_PROMPT%"=="0" goto :newest_done
 REM Without lcsas-restore.exe no data disc can be read (#631): do not ask
 REM the reader to swap discs first; the banner below says what is wrong.
 if not exist "%RECOVERY%\bin\%ARCH%\lcsas-restore.exe" goto :newest_done
 if defined STAYING_ON_DISC goto :newest_done
 echo.
-echo  Take the META disc out and put in your NEWEST data disc: the one
-echo  with the latest year, and then the highest number, e.g.
-echo  LCSAS_CD700_2026_0002.  File Explorer shows only the first 16
-echo  characters of the label; the full label is printed on the disc.
+echo  Take the META disc out and put in your NEWEST data disc: the
+echo  highest-numbered one you have.  It knows every backup set.  File
+echo  Explorer shows only the first 16 characters of the label; the full
+echo  label is printed on the disc.
 set "ND_TRIES=0"
 :newest_ask
 echo.
@@ -646,6 +658,66 @@ echo  Going on with the copies on the META disc.
 goto :newest_done
 :newest_skip
 echo  Using the copies on the META disc.
+goto :newest_done
+:newest_in
+REM A data disc is in (rc14 Q7a, Q10; see above).  One with no label, or
+REM LCSAS_NEWEST_DISC_PROMPT=0, or no lcsas-restore.exe: no question.
+if not defined NEWEST_ROOT goto :newest_found
+if "%LCSAS_NEWEST_DISC_PROMPT%"=="0" goto :newest_found
+if not exist "%RECOVERY%\bin\%ARCH%\lcsas-restore.exe" goto :newest_found
+REM NI_LABEL: the disc the question names (nothing: none is in).  NI_HIGH,
+REM NI_Y, NI_S: the highest-numbered disc shown so far.  NI_N: ENTERs.
+set "NI_LABEL=!NEWEST_LABEL!"
+set "NI_HIGH=!NEWEST_LABEL!"
+set "NI_Y=%NEWEST_Y%"
+set "NI_S=%NEWEST_S%"
+set "NI_N=0"
+:newest_in_ask
+echo.
+if not defined NI_LABEL goto :newest_in_empty
+echo  The disc in the drive is !NI_LABEL!.
+echo  Use the highest-numbered disc you have: it knows every backup set.
+echo  If !NI_LABEL! is the highest, press ENTER.
+echo  Otherwise put in the higher one, then press ENTER.
+goto :newest_in_read
+:newest_in_empty
+echo  Put in the highest-numbered data disc you have, then press ENTER.
+:newest_in_read
+set "ND_ANS="
+set /p "ND_ANS=Newest data disc: "
+if /i "!ND_ANS!"=="q" goto :newest_quit
+set /a NI_N+=1
+call :find_newest
+if not defined NEWEST_ROOT goto :newest_in_gone
+if "!NEWEST_LABEL!"=="!NI_LABEL!" goto :newest_found
+REM Not lower-numbered than the highest disc shown so far: taken.  One
+REM test per line: wine's cmd cannot parse "if ... if".
+if %NEWEST_Y% gtr %NI_Y% goto :newest_found
+if %NEWEST_Y% lss %NI_Y% goto :newest_in_lower
+if %NEWEST_S% geq %NI_S% goto :newest_found
+:newest_in_lower
+if %NI_N% geq 3 goto :newest_found
+echo  !NEWEST_LABEL! is lower-numbered than !NI_HIGH!.
+set "NI_LABEL=!NEWEST_LABEL!"
+goto :newest_in_ask
+:newest_in_gone
+REM No labelled data disc in now.  The third ENTER goes on without one.
+if %NI_N% geq 3 goto :newest_in_tired
+set "NI_LABEL="
+if defined DATA_SEEN goto :newest_in_unlabelled
+if not defined FOREIGN_ROOT goto :newest_in_none
+call :say_foreign "!FOREIGN_ROOT!"
+goto :newest_in_ask
+:newest_in_none
+echo  No data disc is in a drive now.
+goto :newest_in_ask
+:newest_in_unlabelled
+echo  The disc that is in has no LCSAS label in its VOLUME_INFO.txt, so
+echo  it is not a data disc of this archive.
+goto :newest_in_ask
+:newest_in_tired
+echo  No data disc after three tries: the restore goes on with the
+echo  copies on the META disc, and asks for the discs it needs.
 goto :newest_done
 :newest_found
 if not defined NEWEST_ROOT goto :newest_done
@@ -1779,13 +1851,16 @@ set "KS_LINE="
 del "%SH_DIR%\the card you just typed" 2>nul
 REM #1008: every card of one split has as many words as the first card
 REM typed.  One test per line: wine's cmd cannot parse "if ... if".
+REM rc14 Q2: "the lines above" when the first card's word count is said.
+set "SB_WHERE=the line above says where"
 if %SI% equ 1 goto :share_bad_do
 call :share_key
 if "!SK_N!"=="!SKN_FIRST!" goto :share_bad_do
 echo   The first card you typed has !SKN_FIRST! words.
+set "SB_WHERE=the lines above say where"
 :share_bad_do
 REM The same words as restore.sh.
-echo That share card was not typed right: the line above says where.
+echo That share card was not typed right: !SB_WHERE!.
 echo Check each word against the card and type it again, on one line,
 echo then ENTER ^(or Q to quit^).
 goto :share_read
@@ -1976,8 +2051,8 @@ if exist "%BIN%" (
     REM 4: tier 1 finished, but some items could not be restored
     REM (#872): every other item is restored, and RESTORE_FAILURES.txt
     REM lists them (#799).  Tier 2 would only restore the same set
-    REM again.  :count_failures counts them for the message, and the
-    REM "pack not found" rows: a disc that was not in a drive (#909).
+    REM again.  :count_failures counts the "pack not found" rows: a
+    REM disc that was not in a drive (#909).
     REM With one of those the same restore, run again with the disc in,
     REM restores them, so the tools folder stays (#887); else nothing
     REM is left to carry on.
@@ -2071,9 +2146,9 @@ del /f /q "%PWFILE%" >nul 2>nul
 echo.
 echo ============================================================
 REM #1002: "entries", and what one can be: a row of the list may be a
-REM whole folder, so the count is not a count of files.
-if "!NR_N!"=="1" echo  The restore finished, but 1 entry could not be restored.
-if not "!NR_N!"=="1" echo  The restore finished, but !NR_N! entries could not be restored.
+REM whole folder.  rc14 Q3: no count here: the restore program's own
+REM count of files, just above, is the only number.
+echo  The restore finished, but some entries could not be restored.
 echo  An entry can be a whole folder: the files inside it are missing too.
 echo  Everything else was restored to: !TARGET!
 echo  The items, and why, are listed in
@@ -3433,17 +3508,15 @@ set /p "DOF_LINE=" <"%TARGET%\RESTORE_FAILURES.txt"
 if "!DOF_LINE:~0,6!"=="LCSAS " del /f /q "%TARGET%\RESTORE_FAILURES.txt" >nul 2>nul
 goto :eof
 
-REM :count_failures sets NR_N to the rows of RESTORE_FAILURES.txt that are
-REM errors, and NR_M to those of them that say "pack not found" (#887):
-REM not a special file Windows cannot create, nor a link (the
-REM rows are path TAB reason TAB blob id; the column line's reason is
-REM "reason", and the header lines have no TAB).  eol is the tab too:
-REM the default ; would skip a row whose path starts with ;.  Each
-REM reason is handed to :count_row in NR_R, never as an argument: it can
-REM hold " < > |, which CALL would parse again.  One test per line:
-REM wine's cmd cannot parse "if ... if /i not ..." chains.
+REM :count_failures sets NR_M to the rows of RESTORE_FAILURES.txt that say
+REM "pack not found" (#887) (the rows are path TAB reason TAB blob id;
+REM the column line's reason is "reason", and the header lines have no
+REM TAB).  Up to rc13 it counted the other errors too, for a count on
+REM screen; since rc14 (Q3) the restore program's count is the only one.
+REM eol is the tab too: the default ; would skip a row whose path starts
+REM with ;.  Each reason is handed to :count_row in NR_R, never as an
+REM argument: it can hold " < > |, which CALL would parse again.
 :count_failures
-set "NR_N=0"
 set "NR_M=0"
 if not exist "%TARGET%\RESTORE_FAILURES.txt" goto :eof
 for /f "usebackq eol=	 tokens=2 delims=	" %%B in ("%TARGET%\RESTORE_FAILURES.txt") do (
@@ -3452,12 +3525,7 @@ for /f "usebackq eol=	 tokens=2 delims=	" %%B in ("%TARGET%\RESTORE_FAILURES.txt
 )
 goto :eof
 :count_row
-if "!NR_R!"=="" goto :eof
-if "!NR_R!"=="reason" goto :eof
-if /i "!NR_R:~0,12!"=="special file" goto :eof
-if /i "!NR_R:~0,40!"=="link not created: the target file system" goto :eof
 if /i "!NR_R:~0,15!"=="pack not found:" set /a NR_M+=1
-set /a NR_N+=1
 goto :eof
 
 REM Reached only via `goto` from tier 1's exit 4 when RESTORE_FAILURES.txt
@@ -3472,16 +3540,15 @@ del /f /q "%PWFILE%" >nul 2>nul
 echo.
 echo ============================================================
 REM #1002: "entries", and what one can be: a row of the list may be a
-REM whole folder, so the count is not a count of files.
-if "!NR_N!"=="1" echo  The restore finished, but 1 entry could not be restored.
-if not "!NR_N!"=="1" echo  The restore finished, but !NR_N! entries could not be restored.
+REM whole folder.  rc14 Q3: no count here, as at :restore_partial.
+echo  The restore finished, but some entries could not be restored.
 echo  An entry can be a whole folder: the files inside it are missing too.
 echo  Everything else was restored to: !TARGET!
 echo  The items, and why, are listed in
 echo    !TARGET!\RESTORE_FAILURES.txt
 echo  See "ITEMS NOT RESTORED" in RESTORE.txt for what to do.
 echo.
-echo  !NR_M! of them could not be read: a data disc was not in a drive
+echo  Some of them could not be read: a data disc was not in a drive
 echo  ^("pack not found" in that list^).  Insert the data disc^(s^), then
 echo  run the same restore again, into the same folder:
 if defined RESUME_CMD (

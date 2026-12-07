@@ -116,6 +116,23 @@ example `LCSAS_TEST_TINY_2026_0003` is newer than
 `S` then Enter skips this and uses the copies on the META disc (they
 may lack the latest backups).  `Q` then Enter stops (exit code 65).
 
+### `The disc in the drive is LCSAS_...`
+
+When a data disc is already in, the script names it and asks whether
+it is the highest-numbered disc you have:
+
+```
+The disc in the drive is LCSAS_TEST_TINY_2026_0002.
+Use the highest-numbered disc you have: it knows every backup set.
+If LCSAS_TEST_TINY_2026_0002 is the highest, press ENTER.
+Otherwise put in the higher one, then press ENTER.
+```
+
+Press Enter to keep it, or put in a higher one first.  A lower-numbered
+disc put in is said, and the question is asked again about it; after the
+third Enter the script goes on with the disc that is in.  `Q` then Enter
+stops (exit code 65).
+
 ### `Choose a backup set (number or name):` (only on archives with several repositories)
 
 If your archive has more than one repository (e.g. `alpha` and `bravo`),

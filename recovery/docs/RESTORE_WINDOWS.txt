@@ -143,22 +143,25 @@ THE NEWEST DATA DISC FIRST
 
 The META disc knows your backups only as they were when it was
 burned.  Every data disc knows them as they were when that disc was
-burned, so the newest data disc knows the latest backup, and any
-backup set added after the META disc was made.  When no data disc
-is in a drive yet, the script asks for that disc first:
+burned, so the newest data disc, the highest-numbered one you have,
+knows the latest backup, and every backup set, even one added after
+the META disc was made.  The number is the end of the label, after
+the year: LCSAS_CD700_2026_0002 is newer than LCSAS_CD700_2025_0019.
+When no data disc is in a drive yet, the script asks for that disc
+first:
 
-     Take the META disc out and put in your NEWEST data disc: the one
-     with the latest year, and then the highest number, e.g.
-     LCSAS_CD700_2026_0002.  File Explorer shows only the first 16
-     characters of the label; the full label is printed on the disc.
+     Take the META disc out and put in your NEWEST data disc: the
+     highest-numbered one you have.  It knows every backup set.  File
+     Explorer shows only the first 16 characters of the label; the full
+     label is printed on the disc.
 
      Press ENTER when it is in; S then ENTER to skip (use the copies
      on the META disc); Q then ENTER to quit.
 
 Take the META disc out (nothing on it is in use any more), put in
-the data disc whose label has the latest year and then the highest
-number, wait until File Explorer shows it, and only then press
-Enter: a drive can take half a minute to read a disc.  Each Enter
+the highest-numbered data disc, wait until File Explorer shows it,
+and only then press Enter: a drive can take half a minute to read a
+disc.  Each Enter
 with no data disc in counts as a try, and after five tries the
 script goes on with the copies on the META disc, just as S does
 (see below).  The script prints the label it read from the disc,
@@ -183,9 +186,20 @@ files that are on no disc yet: the restore then asks for a disc
 that does not exist.  Skip only when you have no data disc at
 hand.
 
-If data discs are already in their drives when you start (a
-computer with several drives), the script does not ask: it uses the
-one with the newest label.
+If a data disc is already in a drive when you start (a computer with
+several drives), the script names the one with the newest label and
+asks whether it is the highest you have:
+
+     The disc in the drive is LCSAS_CD700_2026_0003.
+     Use the highest-numbered disc you have: it knows every backup set.
+     If LCSAS_CD700_2026_0003 is the highest, press ENTER.
+     Otherwise put in the higher one, then press ENTER.
+
+Enter with that disc still in keeps it.  Put in a higher one, then
+press Enter, and the script takes it.  If you put in a lower-numbered
+disc, the script says so and asks again about that disc: Enter then
+keeps it.  After the third Enter it goes on with the disc that is in.
+Q then Enter stops (exit code 65).
 
 If the disc you put in may be an older one (it knows fewer backups
 of a set than the copy in hand), the script says so and asks what to

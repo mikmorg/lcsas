@@ -52,6 +52,8 @@ DISC_LOCATOR_SOURCE = (
 
 # What restore.sh prints (recovery/scripts/restore.sh).
 NEWEST_DISC_PROMPT = b"ENTER, S or Q: "
+#: rc14 Q10: the question when a data disc is in at the start.
+HIGHEST_DISC_PROMPT = b"Otherwise put in the higher one, then press ENTER. "
 ANOTHER_SET_PROMPT = b"Restore another backup set from these discs? [y/N] "
 RAM_TARGET_PROMPT = b"Continue restoring into RAM anyway? [y/N] "
 OVERWRITE_PROMPT = b"Type YES to overwrite, anything else to stop: "
@@ -130,7 +132,8 @@ def build_restore_env(
 class Prompt:
     """One question the restore asked.
 
-    ``kind`` is ``"newest"`` (step 0), ``"disc"`` (tier 1), ``"another"``,
+    ``kind`` is ``"newest"`` (step 0), ``"highest"`` (step 0 with a data
+    disc in), ``"disc"`` (tier 1), ``"another"``,
     ``"ram"`` or ``"overwrite"`` (the target folder is not empty).  For
     ``"disc"``, ``labels`` are the discs tier 1 named (empty when its
     catalog has no record of the pack).
@@ -152,6 +155,7 @@ class PromptScanner:
         while True:
             hits: list[tuple[int, int, Prompt]] = []
             for needle, kind in ((NEWEST_DISC_PROMPT, "newest"),
+                                 (HIGHEST_DISC_PROMPT, "highest"),
                                  (ANOTHER_SET_PROMPT, "another"),
                                  (RAM_TARGET_PROMPT, "ram"),
                                  (OVERWRITE_PROMPT, "overwrite")):
@@ -193,7 +197,7 @@ Answer = Callable[[Prompt, int], bytes | None]
 def default_answer(prompt: Prompt) -> bytes:
     """ENTER at a disc question (after the disc is in), N at the others
     (at the overwrite question that stops the restore)."""
-    if prompt.kind in ("newest", "disc"):
+    if prompt.kind in ("newest", "highest", "disc"):
         return ENTER
     return NO
 
