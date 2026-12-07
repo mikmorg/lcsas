@@ -12,7 +12,11 @@ from unittest.mock import MagicMock
 import pytest
 
 from lcsas.burn.operator import NullOperatorPrompt
-from lcsas.burn.orchestrator import BurnManifest, BurnOrchestrator
+from lcsas.burn.orchestrator import (
+    BurnManifest,
+    BurnOrchestrator,
+    UnreadableMirrorError,
+)
 from lcsas.config.media import MediaType
 from lcsas.config.settings import LCSASConfig, RepositoryConfig
 from lcsas.db.connection import get_memory_connection
@@ -80,6 +84,17 @@ def _make_config(tmp_path: Path) -> LCSASConfig:
     )
 
 
+def _readable_metadata(mirror: Path) -> None:
+    """A mirror's repository metadata as ``rustic init`` leaves it:
+    ``config``, a key file and ``index/`` + ``snapshots/``.  Stage refuses
+    an active repository whose mirror lacks any of them (owner decision
+    Q6, rc14: ``mirror_metadata_problem``)."""
+    for subdir in ("index", "snapshots", "keys"):
+        (mirror / subdir).mkdir(parents=True, exist_ok=True)
+    (mirror / "keys" / ("k" * 64)).write_text("{}")
+    (mirror / "config").write_text('{"version": 2}')
+
+
 def _seed_db_and_mirror(conn, config: LCSASConfig, num_packs: int = 5):
     """Register a repo and packs in the DB, and create matching files on disk."""
     # Ensure db_path parent exists so inject_catalog can copy it
@@ -102,10 +117,7 @@ def _seed_db_and_mirror(conn, config: LCSASConfig, num_packs: int = 5):
         pack_file.write_bytes(content)
 
     # Also create metadata dirs for holographic injection
-    mirror_path = config.repositories["family"].mirror_path
-    for subdir in ["index", "snapshots", "keys"]:
-        (mirror_path / subdir).mkdir(exist_ok=True)
-    (mirror_path / "config").write_text('{"version": 2}')
+    _readable_metadata(config.repositories["family"].mirror_path)
 
     return packs
 
@@ -217,6 +229,7 @@ class TestStageOneVolume:
         conn = get_memory_connection()
         create_all(conn)
         register_repo(conn, "family", "Family", str(config.repositories["family"].mirror_path))
+        _readable_metadata(config.repositories["family"].mirror_path)
 
         huge_size = MediaType.TEST_TINY.capacity_bytes + 1
         register_pack(conn, sha256="huge_pack", size_bytes=huge_size, repo_id="family")
@@ -527,9 +540,7 @@ def _make_two_repo_env(tmp_path):
     for name in ("family", "work"):
         repo_dir = mirror / name
         (repo_dir / "data").mkdir(parents=True)
-        for subdir in ("index", "snapshots", "keys"):
-            (repo_dir / subdir).mkdir()
-        (repo_dir / "config").write_text('{"version": 2}')
+        _readable_metadata(repo_dir)
         repos[name] = RepositoryConfig(name=name, mirror_path=repo_dir)
         register_repo(conn, name, name.title(), str(repo_dir))
 
@@ -575,13 +586,17 @@ class TestStageFailsLoudOnMissingMirror:
         assert len(get_unarchived_packs(conn)) == len(packs)
 
     def test_stage_raises_when_mirror_path_unregistered(self, tmp_path):
-        """A DB repo row pointing at a nonexistent mirror path → fail loud."""
+        """A DB repo row pointing at a nonexistent mirror path → fail loud.
+
+        Q6 (rc14): the up-front check of every active repository's
+        mirror refuses it, before the per-pack check.
+        """
         orch, config, conn, packs = _make_two_repo_env(tmp_path)
 
         register_repo(conn, "ghost", "Ghost", str(tmp_path / "no-such-mirror"))
         register_pack(conn, sha256="f" * 64, size_bytes=100, repo_id="ghost")
 
-        with pytest.raises(MirrorUnavailableError, match="ghost"):
+        with pytest.raises(UnreadableMirrorError, match="'Ghost'"):
             orch.stage()
 
         assert list_volumes(conn) == []
@@ -1086,9 +1101,7 @@ def uuid_orch_env(tmp_path):
         sha = _sha(content)
         register_pack(conn, sha256=sha, size_bytes=100 * i, repo_id=repo_id)
         (mirror / "data" / sha).write_bytes(content)
-    for subdir in ("index", "snapshots", "keys"):
-        (mirror / subdir).mkdir(exist_ok=True)
-    (mirror / "config").write_text('{"version": 2}')
+    _readable_metadata(mirror)
     return {
         "config": config,
         "conn": conn,
@@ -1200,10 +1213,7 @@ def _seed_multi_vol(conn, config, num_packs=5, pack_size=450_000):
         sha = _sha(content)
         register_pack(conn, sha256=sha, size_bytes=pack_size, repo_id="family")
         (data_dir / sha).write_bytes(content)
-    mirror_path = config.repositories["family"].mirror_path
-    for subdir in ("index", "snapshots", "keys"):
-        (mirror_path / subdir).mkdir(exist_ok=True)
-    (mirror_path / "config").write_text('{"version": 2}')
+    _readable_metadata(config.repositories["family"].mirror_path)
 
 
 @pytest.fixture

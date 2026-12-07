@@ -313,6 +313,10 @@ def cmd_stage(args: argparse.Namespace) -> int:
         sessions_before = _session_ids(conn)
         from lcsas.db.key_escrow import EscrowDriftError
         try:
+            # Q6 (rc14): an active repository's unreadable mirror stops
+            # the stage before the catalog is touched; stage() checks
+            # again for the API (consolidate --execute).
+            orch.check_active_mirrors()
             # #656: a disc carries each mirror's snapshots as they are
             # now, so the catalog must know every pack file in the
             # mirrors first.

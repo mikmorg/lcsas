@@ -115,6 +115,10 @@ def _renamed_setup(tmp_path: Path) -> tuple[Path, Path, str]:
     for sub in ("keys", "data", "index", "snapshots"):
         (mirror / sub).mkdir(parents=True, exist_ok=True)
     _make_key_file(mirror / "keys", PASSWORD)
+    # A readable mirror has a 'config' file: stage refuses an active
+    # repository whose mirror has none (owner decision Q6, rc14).  The
+    # dry run below never decodes it.
+    (mirror / "config").write_text("{}")
     pw = _write_pw_file(tmp_path / "photos.pw")
     (tmp_path / "staging").mkdir()
     db = tmp_path / "catalog.db"

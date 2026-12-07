@@ -57,6 +57,55 @@ _KEYSHARE_SOURCE = _LCSAS_PACKAGE / "keyshare"
 _SHARE_FORMAT_SOURCE = Path(__file__).resolve().with_name("assets") / "SHARE_FORMAT.md"
 
 
+def _os_reason(exc: OSError) -> str:
+    """"Permission denied", not "[Errno 13] Permission denied: '/x'"."""
+    return exc.strerror or str(exc)
+
+
+def mirror_metadata_problem(mirror: Path) -> str | None:
+    """Why the repository metadata in *mirror* cannot be read, or None.
+
+    Owner decision Q6 (rc14): every disc carries every active
+    repository's metadata, so ``stage`` refuses a mirror it cannot read
+    (:meth:`HolographicInjector.inject_metadata` and the burn
+    orchestrator's stage preflight).  Readable means the ``config`` file
+    opens and ``index/``, ``snapshots/`` and ``keys/`` can be listed,
+    with at least one key file.  ``index/`` and ``snapshots/`` may be
+    empty: a repository that was created (``rustic init``) but never
+    backed up has all four.  The answer completes the sentence "its
+    mirror ... : <answer>".
+    """
+    try:
+        if not mirror.exists():
+            return "the folder does not exist (is it mounted?)"
+        if not mirror.is_dir():
+            return "it is not a folder"
+        with os.scandir(mirror) as it:
+            if next(it, None) is None:
+                # The mount point of a NAS that is not mounted.
+                return "the folder is empty (is it mounted?)"
+    except OSError as exc:
+        return f"the folder cannot be read ({_os_reason(exc)})"
+    try:
+        if not (mirror / "config").is_file():
+            return "it has no 'config' file, so it holds no rustic repository"
+        with open(mirror / "config", "rb") as f:
+            f.read(1)
+    except OSError as exc:
+        return f"its 'config' file cannot be read ({_os_reason(exc)})"
+    for name in _METADATA_DIRS:
+        path = mirror / name
+        try:
+            if not path.is_dir():
+                return f"it has no '{name}' folder"
+            with os.scandir(path) as it:
+                if name == "keys" and not any(e.is_file() for e in it):
+                    return "its 'keys' folder holds no key file"
+        except OSError as exc:
+            return f"its '{name}' folder cannot be read ({_os_reason(exc)})"
+    return None
+
+
 def _keyshare_files() -> list[Path]:
     """The files of the ``keyshare`` package, without bytecode."""
     return sorted(
@@ -951,12 +1000,15 @@ class HolographicInjector:
         Args:
             mirror_paths: Dict of {repo_id: mirror_root_path}.
                 Each mirror_root should contain index/, snapshots/, keys/, config.
-            required_repos: IDs of the repositories that have packs on this
-                volume.  For these, a mirror_root lacking ALL of ``config`` + ``keys``
-                (the minimum for the disc to be self-describing) raises
+            required_repos: IDs of the repositories every disc must
+                describe: every active repository, and those with packs
+                on this volume (owner decision Q6, rc14).  For these, a
+                mirror whose metadata cannot be read
+                (:func:`mirror_metadata_problem`), or no mirror in
+                *mirror_paths* at all, raises
                 :class:`MirrorUnavailableError` instead of being silently
-                skipped; any other missing metadata piece is logged as a
-                warning.  Repositories not listed keep the lenient skip.
+                skipped.  Repositories not listed (retired ones) keep the
+                lenient skip.
             markers: Each repository's backup set marker, by repo_id
                 (``repo_marker.repo_markers``).  It is written as
                 ``metadata/<repo_id>/LCSAS_BACKUP_SET.txt``.  A repository with
@@ -966,43 +1018,34 @@ class HolographicInjector:
                 whose packs are all on discs (or on this burn session's
                 discs).  A repository not listed gets every snapshot file.
 
-        A repository with nothing to copy (an unreachable mirror with no
-        packs on this volume) gets no ``metadata/<repo_id>/`` folder at
-        all, so no folder on the disc is empty.
+        A repository with nothing to copy (a retired repository whose
+        mirror is gone) gets no ``metadata/<repo_id>/`` folder at all, so
+        no folder on the disc is empty.
         """
         required = required_repos or set()
-        for repo_id, mirror_root in mirror_paths.items():
-            if repo_id in required and not (
-                (mirror_root / "config").is_file()
-                or (mirror_root / "keys").is_dir()
-            ):
+        # Checked for every required repository before anything is
+        # copied, so a refusal leaves no half-filled metadata/ behind.
+        for repo_id in sorted(required):
+            mirror_root = mirror_paths.get(repo_id)
+            problem = (
+                "neither the config nor the catalog places its mirror"
+                if mirror_root is None
+                else mirror_metadata_problem(mirror_root)
+            )
+            if problem is not None:
                 raise MirrorUnavailableError(
                     repo_id,
                     mirror_root,
                     [],
                     detail=(
-                        "repository metadata (config, keys) is missing, so "
-                        "the disc would not be self-describing"
+                        f"its repository metadata cannot be read: {problem}; "
+                        f"the disc would not describe it"
                     ),
                 )
+        for repo_id, mirror_root in mirror_paths.items():
             repo_meta_dir = self._metadata_dir / repo_id
             dirs = [d for d in _METADATA_DIRS if (mirror_root / d).is_dir()]
             files = [f for f in _METADATA_FILES if (mirror_root / f).is_file()]
-            if repo_id in required:
-                for name in _METADATA_DIRS:
-                    if name not in dirs:
-                        _logger.warning(
-                            "Repository '%s': metadata dir %s missing from "
-                            "mirror — not injected onto this volume.",
-                            repo_id, mirror_root / name,
-                        )
-                for name in _METADATA_FILES:
-                    if name not in files:
-                        _logger.warning(
-                            "Repository '%s': metadata file %s missing from "
-                            "mirror — not injected onto this volume.",
-                            repo_id, mirror_root / name,
-                        )
             if not dirs and not files:
                 continue  # nothing to copy: no empty folder on the disc
             ensure_dir(repo_meta_dir)

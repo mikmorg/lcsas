@@ -80,6 +80,7 @@ from lcsas.staging.metadata import (
     DiscMetadataSize,
     HolographicInjector,
     measure_disc_metadata,
+    mirror_metadata_problem,
     pack_disc_bytes,
 )
 from lcsas.staging.repo_marker import repo_markers
@@ -248,6 +249,49 @@ def _unchecked_message(
         f"its newest snapshots off the new discs unnoticed. {fix}, or set "
         f"allow_unverified_repo_format = true in [defaults] of lcsas.toml "
         f"to stage anyway (NOT recommended)."
+    )
+
+
+class UnreadableMirrorError(StagingError):
+    """An active repository's mirror cannot be read (owner decision Q6).
+
+    Every disc carries every active repository's metadata (its index,
+    snapshot and key files), so an heir can start from any one disc,
+    the newest above all.  A mirror that is not mounted used to be
+    skipped without a word unless the repository had packs on the
+    volume: the disc then said nothing of that repository.  A retired
+    repository is never staged again (#1020) and is exempt.
+    """
+
+
+def _unreadable_mirror_message(
+    repo_name: str, mirror: Path | None, problem: str,
+    repo_cfg: RepositoryConfig | None,
+) -> str:
+    """Q6: the refusal for an active repository whose mirror stage
+    cannot read."""
+    # Worded like #994 (_unchecked_message) for a repository the config
+    # has no table for.
+    add_table = (f"add a [repos.<name>] table for '{repo_name}' with its "
+                 f"mirror_path and password_file")
+    if mirror is None:
+        where = (f"Repository '{repo_name}' has no mirror: neither the "
+                 f"config nor the catalog says where it is")
+        fix_path = add_table
+    else:
+        where = (f"The mirror of repository '{repo_name}' at {mirror} "
+                 f"cannot be read: {problem}")
+        moved = (f"set mirror_path in [repos.{repo_cfg.name}]"
+                 if repo_cfg is not None else add_table)
+        fix_path = (f"mount it or fix its permissions, or, if it has moved, "
+                    f"{moved}")
+    return (
+        f"{where}. Every disc carries the index, snapshot and key files of "
+        f"every active repository, so stage cannot make discs without "
+        f"them. Nothing was staged. To fix: {fix_path}, then run 'lcsas "
+        f"stage' again. If '{repo_name}' will never be backed up again, "
+        f"run 'lcsas repo retire {repo_name}' instead: its discs are "
+        f"kept, and a stage no longer needs its mirror."
     )
 
 
@@ -663,12 +707,16 @@ class BurnOrchestrator:
             config=self._config, config_names=config_names,
         )
 
-        # 2. Inject repository metadata — strict for repositories with packs
-        #    on this volume (the disc must stay self-describing for them) —
-        #    and each repository's metadata/<repo_id>/LCSAS_BACKUP_SET.txt.
+        # 2. Inject repository metadata — strict for every active
+        #    repository (Q6: every disc describes each one; stage()
+        #    refused an unreadable mirror before any side effect) and for
+        #    those with packs on this volume — and each repository's
+        #    metadata/<repo_id>/LCSAS_BACKUP_SET.txt.
         injector = HolographicInjector(staging_root)
         injector.inject_metadata(
-            mirror_paths, required_repos=set(packs_by_repo), markers=markers,
+            mirror_paths,
+            required_repos=set(packs_by_repo) | self._active_repo_ids(),
+            markers=markers,
             snapshot_allow=self._snapshot_allow,
         )
 
@@ -1098,6 +1146,39 @@ class BurnOrchestrator:
 
         return paths
 
+    def _active_repo_ids(self) -> set[str]:
+        """Every catalog repository that is not retired (Q6)."""
+        from lcsas.db.repos import REPO_STATUS_RETIRED
+
+        return {r.repo_id for r in list_repos(self._conn)
+                if r.status != REPO_STATUS_RETIRED}
+
+    def check_active_mirrors(self) -> None:
+        """Owner decision Q6 (rc14): refuse the stage when the mirror of
+        an active repository cannot be read.
+
+        Every disc carries every active repository's metadata, whatever
+        ``--repo``, ``--for-location`` or the collection selects, so every
+        active repository is checked, not only those with packs to stage.
+        A retired repository is exempt: a stage never burns it again
+        (#1020), and its mirror may be gone.  Raises
+        :class:`UnreadableMirrorError` before any side effect.
+        """
+        from lcsas.config.mirrors import mirror_path
+        from lcsas.db.repos import REPO_STATUS_RETIRED
+
+        for repo in sorted(list_repos(self._conn), key=lambda r: r.name):
+            if repo.status == REPO_STATUS_RETIRED:
+                continue
+            mirror = mirror_path(self._config, repo)
+            problem = (None if mirror is None
+                       else mirror_metadata_problem(mirror))
+            if mirror is None or problem is not None:
+                raise UnreadableMirrorError(_unreadable_mirror_message(
+                    repo.name, mirror, problem or "",
+                    self._match_repo_config(repo.name, repo.mirror_path),
+                ))
+
     def _escrow_preflight(self, repo_ids: list[str]) -> str | None:
         """Abort the burn if config split/K/N drifts from the record.
 
@@ -1225,6 +1306,13 @@ class BurnOrchestrator:
         mt = media_type or self._config.default_media_type
         if max_volumes is not None and max_volumes < 1:
             raise ValueError(f"max_volumes must be 1 or more, not {max_volumes}")
+
+        # Q6 (rc14): every disc carries every active repository's
+        # metadata, so an active mirror that cannot be read stops the
+        # stage first: before the plan (a dry run refuses too, as the real
+        # run would), and before "No packs need staging", which an
+        # unmounted mirror's unseen packs would make untrue.
+        self.check_active_mirrors()
 
         # 1. Gather packs to stage
         if pack_sha256s is not None:
