@@ -30,6 +30,9 @@ from tests.contract.journeys import (
     ALTERED,
     ARCHIVES,
     JOURNEYS,
+    LATE,
+    LATE_STEPS,
+    LETTERS,
     SESSIONS,
     Archive,
     Journey,
@@ -121,6 +124,59 @@ def test_journey_restore_sh(journey: Journey, archives: _Archives,
     archive = archives[journey.archive]
     result = run_journey_sh(journey, archive, tmp_path)
     _check(journey, result, archive)
+
+
+def test_a_set_added_after_the_meta_disc_owner_side(archives: _Archives) -> None:
+    """rc14 Q9: the owner's side of the archive the late-set journeys
+    restore from.  ``repo add`` and ``password split`` of the late set end
+    with the estate-card reminder (Q7); ``stage`` refuses while its mirror
+    is an empty mount point, and changes nothing (Q6); the old META disc
+    knows nothing of it, and each session-2 disc holds the metadata of
+    every set, the late one with its split (d)."""
+    import shlex
+
+    archive = archives[LATE]
+    config = shlex.quote(str(archive.meta.parents[1] / "install" / "lcsas.toml"))
+    reminder = (f"Next: print the estate card again (lcsas --config {config} "
+                f"estate card --output estate-card.txt) so it names set {LETTERS}.")
+    for step in ("repo add", "password split"):
+        said = archive.said[step]
+        assert said.rc == 0, said
+        assert said.out.rstrip("\n").splitlines()[-1] == reminder, (step, said.out)
+        assert said.out.count("Next: print the estate card again") == 1, said.out
+    said = archive.said["stage, mirror unreadable"]
+    text = said.out + said.err
+    mirror = archive.meta.parents[1] / "install" / "repos" / LETTERS
+    assert said.rc == 1, said
+    assert (f"The mirror of repository '{LETTERS}' at {mirror} cannot be read: "
+            f"the folder is empty (is it mounted?).") in text, text
+    assert "Nothing was staged." in text, text
+    assert said.unchanged is True, "the refused stage changed the catalog or staging"
+    assert set(LATE_STEPS) == set(archive.said)
+
+    sets = {name: archive.sets[name] for name in ("documents", "pictures", LETTERS)}
+    late_id = sets[LETTERS].repo_id
+    assert not (archive.meta / "metadata" / late_id).exists()
+    first = [lab for lab, n in archive.session_of.items() if n == 1]
+    second = [lab for lab, n in archive.session_of.items() if n == 2]
+    assert len(first) == 1 and len(second) >= 2, archive.session_of
+    assert set(archive.session_of) == set(archive.discs)
+
+    def snaps(disc: Path, repo_id: str) -> set[str]:
+        return {p.name for p in (disc / "metadata" / repo_id / "snapshots").iterdir()}
+
+    for label in second:
+        disc = archive.discs[label]
+        for name, s in sets.items():
+            meta = disc / "metadata" / s.repo_id
+            assert (meta / "config").is_file(), (label, name)
+            assert any((meta / "keys").iterdir()), (label, name)
+            assert any((meta / "index").iterdir()), (label, name)
+            want = (snaps(archive.discs[first[0]], s.repo_id) if name != LETTERS
+                    else snaps(archive.discs[second[0]], s.repo_id))
+            assert snaps(disc, s.repo_id) == want and len(want) == 1, (label, name)
+        marker = (disc / "metadata" / late_id / "LCSAS_BACKUP_SET.txt").read_text()
+        assert "split=2-of-3" in marker.splitlines(), marker
 
 
 @pytest.mark.skipif(not _WINE_OK,
