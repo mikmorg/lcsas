@@ -111,7 +111,8 @@ theft.
   is split, or in the repository's own `[repos.<name>]` table when only some
   are. One archive can hold split and ordinary passwords side by side
   (#587). When split, every data disc's `PASSWORD_INFO.txt` and
-  `START_HERE.txt` say so (the META disc's point at them): the restore asks for the share cards itself, and
+  `START_HERE.txt` say so (the META disc's point at them): the restore
+  asks for the share cards itself, and
   `PASSWORD_INFO.txt` has the steps to **rebuild the password by hand** for
   a restore that asks for a password instead; in a mixed archive they name
   each split repository with its own K/N, and say which repositories have

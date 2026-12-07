@@ -31,7 +31,8 @@ You need **three things** to restore your files:
 > shared password manager.
 
 > **Password split into share cards?**  If `PASSWORD_INFO.txt` on your
-> highest-numbered data disc says the password is split, gather the stated number of share cards
+> highest-numbered data disc says the password is split, gather the
+> stated number of share cards
 > (printed pages titled "SHARE CARD"; older cards say "KEY SHARE").
 > The restore script asks for the cards itself when the disc marks the
 > set's password as split: type the words of each card when it asks.

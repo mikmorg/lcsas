@@ -176,12 +176,12 @@ subcommand. `--output` / `-o` is required.
        the META disc, when it was built, the LCSAS version, and that it
        holds the tools but no catalog).
    11. `_write_start_here` — write `START_HERE.txt`, plus `PASSWORD_INFO.txt`
-       and `CONFIG_SUMMARY.txt` (config builds; the latter via the
-       `HolographicInjector`), and `DISC_CARE.txt` via the
-       `HolographicInjector`.  Neither page names a backup set or a
+       and `CONFIG_SUMMARY.txt` (config builds), and `DISC_CARE.txt`;
+       the last two via the `HolographicInjector`.  Neither
+       `START_HERE.txt` nor `PASSWORD_INFO.txt` names a backup set or a
        split: both point at the highest-numbered data disc's
        `START_HERE.txt` / `PASSWORD_INFO.txt` (#1032), so a set added
-       later never makes the META disc out of date.
+       later does not make them out of date.
 3. The `.incomplete` marker is removed once every stage succeeds.
    `cmd_meta_build` then warns about any file in the built `recovery/`
    that `recovery/MANIFEST.sha256` does not list: the files
