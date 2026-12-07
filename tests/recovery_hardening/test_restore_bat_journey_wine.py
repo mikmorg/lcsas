@@ -809,6 +809,7 @@ def test_password_asked_again_until_it_is_right(fresh: _Wine, tmp_path: Path) ->
     run = _Run(wine, "C:\\lcsas-pw\\recovery\\scripts\\restore.bat",
                {"LCSAS_RELOCATED": "D:\\"})
     try:
+        run.answer("Newest data disc: ", "")  # rc14 Q10: keep the disc in
         run.answer("Restore to which folder?", "C:\\docs")
         run.answer("Password: ", "")
         empty = run.answer("Password: ", "not-the-password")
@@ -851,6 +852,7 @@ def test_split_password_from_two_of_three_cards(fresh: _Wine, tmp_path: Path) ->
     run = _Run(wine, "C:\\lcsas-split\\recovery\\scripts\\restore.bat",
                {"LCSAS_RELOCATED": "D:\\"})
     try:
+        run.answer("Newest data disc: ", "")  # rc14 Q10: keep the disc in
         run.answer("Restore to which folder?", "C:\\photos")
         intro = run.answer("Words of the card: ", typo)
         bad = run.answer("Words of the card: ", photos.shares[0])
@@ -930,6 +932,7 @@ def test_shares_dir_rebuilds_the_password_without_questions(
                {"LCSAS_RELOCATED": "D:\\",
                 "LCSAS_SHARES_DIR": "C:\\my cards"})
     try:
+        run.answer("Newest data disc: ", "")  # rc14 Q10: keep the disc in
         run.answer("Restore to which folder?", "C:\\photos")
         run.expect("Restore complete")
     finally:
@@ -968,6 +971,7 @@ def test_another_set_then_the_tools_folder_goes(fresh: _Wine, tmp_path: Path) ->
     run = _Run(wine, "C:\\lcsas-two\\recovery\\scripts\\restore.bat",
                {"LCSAS_RELOCATED": "D:\\"})
     try:
+        run.answer("Newest data disc: ", "")  # rc14 Q10: keep the disc in
         first = run.expect("Which one do you want to restore? [1]: ")
         menu = _menu_lines(first)
         run.send(str(menu.index(docs.name) + 1))

@@ -1593,8 +1593,9 @@ JOURNEYS: tuple[Journey, ...] = (
         expect=Expect(exit=ScriptExit.NOT_ALL_RESTORED,
                       asked=("newest data disc", "folder", "password"),
                       tools_folder="removed",
-                      # #1002: entries, and what an entry can be.
-                      says=(r"but \d+ entr(?:y|ies) could not be restored\.",
+                      # #1002: entries, and what an entry can be.  rc14
+                      # Q3: no count of the script's own.
+                      says=(r"but some entries could not be restored\.",
                             r"An entry can be a whole folder: the files inside it\s+"
                             r"are missing too\.",
                             r"RESTORE_FAILURES\.txt"),
