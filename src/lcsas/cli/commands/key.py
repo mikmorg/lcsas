@@ -20,6 +20,7 @@ from lcsas.cli.common import (
     _log_no_config,
     _open_catalog,
     _resolve_db_path,
+    estate_card_reminder,
 )
 from lcsas.log import get_logger, log_to_stderr
 
@@ -1001,6 +1002,9 @@ def cmd_key_split(args: argparse.Namespace) -> int:
         f"{threshold} of {shares} reconstruct it, fewer reveal nothing.",
         file=sys.stderr,
     )
+    # #1032 Q7: the estate card shows how each set's password is kept.
+    # Last, so it is the last line on a terminal too.
+    print(estate_card_reminder(args, f"so it names set {args.repo}"))
     return 0
 
 
