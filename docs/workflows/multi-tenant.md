@@ -59,7 +59,10 @@ key ID from the mirror's `keys/` directory.
    (`read_repo_key_ids` in `src/lcsas/utils/fs.py`)
 
 **Expected outcome:** New row with fresh UUID and absolute mirror path;
-log line `Registered repository '<name>' (id: <uuid>)`. Subsequent
+log line `Registered repository '<name>' (id: <uuid>)`, and last the line
+`Next: print the estate card again (lcsas estate card --output
+estate-card.txt) so it names set <name>.` (`password split` and
+`repo retire` end with the same reminder). Subsequent
 `lcsas scan --repo <name>` can associate packs with this repository.
 
 **One repository is registered once.** The catalog ID minted here is the
