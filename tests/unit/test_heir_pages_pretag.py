@@ -325,7 +325,10 @@ def test_share_format_is_true_on_a_data_disc_and_on_the_meta_disc() -> None:
 
 def test_password_info_points_at_the_format_page_on_either_disc(tmp_path: Path) -> None:
     config = _prod_config(tmp_path)
-    for pages in (_data_pages(tmp_path, config), _meta_pages(tmp_path, config)):
+    # #1032 Q7a: the META disc's PASSWORD_INFO.txt has no share-card
+    # section; it points at the data disc's, which has this line.
+    assert "SHARE_FORMAT.md" not in _meta_pages(tmp_path, config)["PASSWORD_INFO.txt"]
+    for pages in (_data_pages(tmp_path, config),):
         flat = _flat(pages["PASSWORD_INFO.txt"])
         assert "programmer: docs/SHARE_FORMAT.md on the META disc" not in flat
         assert ("How the share cards work, for a programmer: SHARE_FORMAT.md "

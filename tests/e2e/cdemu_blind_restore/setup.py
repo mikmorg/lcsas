@@ -656,8 +656,10 @@ def _build_meta_iso() -> Path:
     # recovery cache / network fetch.  Meta-bundle completeness is covered by
     # its own gate, not this restore-journey drill.
     # The split variants: built from the archive's config (owner decision
-    # Q19), as an owner's split archive is, so the meta START_HERE.txt /
-    # PASSWORD_INFO.txt carry the split (#587, #828).  Every other variant
+    # Q19), as an owner's split archive is, so the meta disc carries a
+    # PASSWORD_INFO.txt (#828).  Since #1032 it names no set or split: it
+    # points at the data discs' PASSWORD_INFO.txt, which carries the
+    # split (#587).  Every other variant
     # keeps the generic no-config meta disc.
     split = os.environ.get("LCSAS_VARIANT", "") in SPLIT_VARIANTS
     MetaVolumeBuilder(

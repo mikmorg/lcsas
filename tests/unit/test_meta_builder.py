@@ -1750,24 +1750,39 @@ class TestMetaStartHereVariants:
             f"START_HERE.txt references files absent from the meta tree: {missing}"
         )
 
-    def test_start_here_split_block_present_when_key_split(self, meta_tree):
-        """split=True → the split-password pre-step appears, free of
-        phantom restore.sh flags (UX-02 contract); configs whose password
-        is not split must not show it."""
+    def test_pages_point_at_the_newest_data_disc_not_the_split(self, meta_tree):
+        """#1032 Q7a: the META disc's pages carry no split section, set
+        list or share-card commands, split or not: they point at the
+        highest-numbered data disc's START_HERE.txt and PASSWORD_INFO.txt,
+        which have them.  What stays is archive-wide: where the password
+        is kept and the technical contact.  No restore.sh flag on either
+        page is one restore.sh does not accept (UX-02 contract)."""
         out, builder = meta_tree
         content = (out / "START_HERE.txt").read_text(encoding="utf-8")
-
-        assert "SPLIT PASSWORD — YOUR PASSWORD IS IN SHARE CARDS" in content
-        # #1001: the by-hand commands are in PASSWORD_INFO.txt only;
-        # START_HERE.txt points at it.
-        assert "combine_shares.py" not in content
-        assert "PASSWORD_INFO.txt on this disc has the steps." in content
         info = (out / "PASSWORD_INFO.txt").read_text(encoding="utf-8")
-        assert "SPLIT PASSWORD — YOUR PASSWORD IS IN SHARE CARDS" in info
-        assert "/media/$USER/LCSAS_META/combine_shares.py" in info
+        config = _survivability_config(out)
+        assert config.key_split
+        single_key = dataclasses.replace(config, key_split=False)
+        # Split or not, the pages are the same.
+        assert builder._render_meta_start_here(single_key) == content
+        assert builder._render_meta_password_info(single_key) == info
 
-        # Every --flag attached to a restore.sh command must be one
-        # recovery/scripts/restore.sh actually accepts.
+        for name, text in (("START_HERE.txt", content),
+                           ("PASSWORD_INFO.txt", info)):
+            flat = " ".join(text.split())
+            assert "SHARE CARDS" not in text, name
+            assert "combine_shares.py" not in text, name
+            assert "lcsas-shares" not in text, name
+            assert "Backup set" not in text, name  # no set list
+            assert ("Use the highest-numbered data disc you have: it "
+                    "knows every backup set.") in flat, (name, text)
+            assert "Check the fire safe." in text, name
+        assert "START_HERE.txt at the top of that disc" in " ".join(
+            content.split())
+        assert "PASSWORD_INFO.txt at the top of that disc" in " ".join(
+            info.split())
+        assert config.technical_contact in content
+
         accepted = _accepted_flags()
         for name, text in (("START_HERE.txt", content),
                            ("PASSWORD_INFO.txt", info)):
@@ -1782,15 +1797,11 @@ class TestMetaStartHereVariants:
                 f"META {name} tells the heir to use restore.sh flag(s) "
                 f"{sorted(phantom)} that restore.sh does not accept"
             )
-        assert "--password-file" in info
 
-        single_key = dataclasses.replace(
-            _survivability_config(out), key_split=False
-        )
-        bare = builder._render_meta_start_here(single_key)
-        assert "SHARE CARDS" not in bare, (
-            "an unsplit-password archive must not show split-password instructions"
-        )
+        # The pointer is on the no-config page too.
+        bare = " ".join(builder._render_meta_start_here(None).split())
+        assert ("Use the highest-numbered data disc you have: it knows "
+                "every backup set.") in bare
 
 
 # ── RST-04: loud failure when native zstandard is unbundleable ───

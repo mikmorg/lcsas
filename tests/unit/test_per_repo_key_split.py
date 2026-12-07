@@ -17,6 +17,7 @@ next to repositories with an ordinary password.  ``key_split`` /
 
 from __future__ import annotations
 
+import dataclasses
 import sqlite3
 import tomllib
 from pathlib import Path
@@ -358,28 +359,45 @@ def _catalog_file(tmp_path: Path) -> Path:
     return db
 
 
-def test_meta_start_here_uses_each_repositorys_recorded_split(
-    tmp_path: Path,
-) -> None:
-    config = _mixed_config(tmp_path)
-    builder = MetaVolumeBuilder(
-        tmp_path / "meta", config=config,
-        catalog_db_path=_catalog_file(tmp_path),
-    )
-    recorded = builder._recorded_splits()
-    assert recorded == {"photos": (3, 4)}
-    text = builder._render_meta_start_here(config, recorded)
-    assert "SPLIT PASSWORDS — SOME PASSWORDS ARE IN SHARE CARDS" in text
-    assert "photos : any 3 of 4 share cards" in text
-    assert "(documents) has an ordinary password" in text
+def _meta_pages(out: Path, config: LCSASConfig, catalog: Path) -> dict:
+    out.mkdir()
+    MetaVolumeBuilder(
+        out, config=config, catalog_db_path=catalog,
+    )._write_start_here()
+    return {
+        f: (out / f).read_text(encoding="utf-8")
+        for f in ("START_HERE.txt", "PASSWORD_INFO.txt")
+    }
 
 
-def test_meta_recorded_split_without_catalog_is_empty(tmp_path: Path) -> None:
+def test_meta_pages_name_no_backup_set_or_split(tmp_path: Path) -> None:
+    """#1032 Q7a: the META disc's START_HERE.txt and PASSWORD_INFO.txt
+    name no backup set, password or split.  A set added (or split) after
+    the META disc was made changes neither page, so the META disc is
+    rebuilt only for a new LCSAS version; the per-set text is on the
+    data discs, whose pages the META pages point at."""
+    catalog = _catalog_file(tmp_path)
     config = _mixed_config(tmp_path)
-    assert MetaVolumeBuilder(tmp_path / "m1", config=config)._recorded_splits() == {}
-    assert MetaVolumeBuilder(
-        tmp_path / "m2", catalog_db_path=_catalog_file(tmp_path),
-    )._recorded_splits() == {}
+    later = dataclasses.replace(config, repositories={
+        **config.repositories,
+        "music": _repo(tmp_path, "music",
+                       key_split=True, key_threshold=3, key_shares=5),
+    })
+    before = _meta_pages(tmp_path / "m1", config, catalog)
+    assert _meta_pages(tmp_path / "m2", later, catalog) == before
+    for name, text in before.items():
+        for word in ("photos", "documents", "share cards:", "any 3 of 4",
+                     "SPLIT PASSWORD", "lcsas-shares", "combine_shares"):
+            assert word not in text, (name, word)
+        flat = " ".join(text.split())
+        assert ("Use the highest-numbered data disc you have: it knows "
+                "every backup set.") in flat, (name, text)
+        assert "PASSWORD_INFO.txt" in flat, name
+    # What the META pages leave out is on every data disc.
+    data = _render(tmp_path, config, "data", recorded={"photos": (3, 4)})
+    assert "photos : any 3 of 4 share cards" in data["START_HERE.txt"]
+    assert "Backup set: documents" in data["PASSWORD_INFO.txt"]
+    assert "lcsas-shares" in data["PASSWORD_INFO.txt"]
 
 
 # ---------------------------------------------------------------------------

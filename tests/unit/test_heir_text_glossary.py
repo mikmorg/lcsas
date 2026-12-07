@@ -67,7 +67,8 @@ WALKTHROUGHS = (
 HEIR_SCRIPTS = (SCRIPTS / "restore.sh", SCRIPTS / "restore.bat", SCRIPTS / "restore_auto.sh")
 #: Python functions whose string literals are heir-facing text.
 HEIR_FUNCTIONS = (
-    (REPO_ROOT / "src" / "lcsas" / "meta" / "builder.py", {"_render_meta_start_here"}),
+    (REPO_ROOT / "src" / "lcsas" / "meta" / "builder.py",
+     {"_render_meta_start_here", "_render_meta_password_info"}),
     (REPO_ROOT / "src" / "lcsas" / "cli" / "main.py",
      {"_share_card_text", "_recovery_card_text", "_estate_card_text"}),
 )

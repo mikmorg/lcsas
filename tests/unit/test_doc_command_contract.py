@@ -422,6 +422,7 @@ def _rendered_heir_docs(tmp_path: Path) -> dict[str, str]:
     builder = MetaVolumeBuilder(tmp_path / "meta", config=config)
     docs["<meta>/START_HERE.txt"] = builder._render_meta_start_here(config)
     docs["<meta-noconfig>/START_HERE.txt"] = builder._render_meta_start_here(None)
+    docs["<meta>/PASSWORD_INFO.txt"] = builder._render_meta_password_info(config)
 
     # UX-09: the generated whole-archive Recovery Card carries per-OS
     # restore.sh commands — hold them to the same flag contract.
@@ -612,12 +613,17 @@ def test_split_key_python_fallback_matches_bundle_layout(tmp_path: Path) -> None
     """
     fallback = "recovery/bin/<platform>/python/bin/python3"
     docs = _rendered_heir_docs(tmp_path)
-    # #1001: the by-hand steps are in PASSWORD_INFO.txt only (the same
-    # file on a data disc and on the META disc); each START_HERE.txt
-    # points at it.
-    for name in ("<data-disc>/START_HERE.txt", "<meta>/START_HERE.txt"):
+    # #1001: the by-hand steps are in the data disc's PASSWORD_INFO.txt
+    # only; its START_HERE.txt points at it.  #1032 Q7a: the META disc's
+    # two pages point at the data disc's.
+    assert fallback not in docs["<data-disc>/START_HERE.txt"]
+    assert ("PASSWORD_INFO.txt on this disc has the steps."
+            in docs["<data-disc>/START_HERE.txt"])
+    for name in ("<meta>/START_HERE.txt", "<meta>/PASSWORD_INFO.txt"):
+        flat = " ".join(docs[name].split())
         assert fallback not in docs[name], name
-        assert "PASSWORD_INFO.txt on this disc has the steps." in docs[name], name
+        assert "highest-numbered data disc" in flat, name
+        assert "PASSWORD_INFO.txt" in flat, name
     for name in ("<data-disc>/PASSWORD_INFO.txt",):
         text = docs[name]
         idx = text.find(fallback)
