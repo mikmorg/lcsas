@@ -13,6 +13,7 @@ from lcsas.cli.common import (
     _load_config_opt,
     _open_catalog,
     _resolve_db_path,
+    estate_card_reminder,
 )
 from lcsas.log import get_logger
 
@@ -108,6 +109,8 @@ def cmd_repo_add(args: argparse.Namespace) -> int:
         )
     logger.info(f"Registered repository '{args.name}' (id: {repo_id})")
     _warn_if_not_in_config(args, args.name, mirror)
+    # #1032 Q7: the estate card lists the backup sets.
+    logger.info(estate_card_reminder(args, f"so it names set {args.name}"))
     return 0
 
 
@@ -190,16 +193,17 @@ def _config_sources(config: LCSASConfig | None, repo: Any) -> tuple[str, ...]:
 
 def _cmd_repo_set_status(
     args: argparse.Namespace, status: str
-) -> tuple[int, str | None]:
+) -> tuple[int, str | None, bool]:
     """Shared implementation of `repo retire` / `repo activate` (#437).
 
     No confirmation prompt: unlike `repo remove --force`, which destroys
     pack and snapshot history, this only flips a flag and is reversible
     with the opposite verb.
 
-    Returns ``(exit_code, repo_name)``; *repo_name* is None when the
-    repository could not be resolved, so callers can base follow-up advice
-    on its config name without re-opening the catalog.
+    Returns ``(exit_code, repo_name, changed)``; *repo_name* is None when
+    the repository could not be resolved, so callers can base follow-up
+    advice on its config name without re-opening the catalog.  *changed*
+    is False when the repository already had *status*.
     """
     from lcsas.db.repos import set_repo_status
 
@@ -216,20 +220,20 @@ def _cmd_repo_set_status(
             )
         except ValueError as exc:
             logger.error(str(exc))
-            return 1, None
+            return 1, None, False
         if repo is None:
             logger.error(f"Repository '{args.repo_id}' not found.")
-            return 1, None
+            return 1, None, False
         if repo.status == status:
             logger.info(
                 f"Repository '{repo.name}' ({repo.repo_id}) is already "
                 f"{status}."
             )
-            return 0, repo.name
+            return 0, repo.name, False
         set_repo_status(conn, repo.repo_id, status)
 
     logger.info(f"Repository '{repo.name}' ({repo.repo_id}) is now {status}.")
-    return 0, repo.name
+    return 0, repo.name, True
 
 
 def _warn_if_still_in_config(args: argparse.Namespace, repo_name: str) -> None:
@@ -284,7 +288,7 @@ def cmd_repo_retire(args: argparse.Namespace) -> int:
     (#437)."""
     from lcsas.db.repos import REPO_STATUS_RETIRED
 
-    rc, repo_name = _cmd_repo_set_status(args, REPO_STATUS_RETIRED)
+    rc, repo_name, changed = _cmd_repo_set_status(args, REPO_STATUS_RETIRED)
     if rc == 0:
         logger.info(
             "Its packs, snapshots and discs are untouched: retirement "
@@ -303,11 +307,10 @@ def cmd_repo_retire(args: argparse.Namespace) -> int:
                                     rs.sentence())
                         _warn_retired_lacking(conn, rs.repo_id, repo_name)
             _warn_if_still_in_config(args, repo_name)
-            # #1009: the estate card lists the backup sets.
-            logger.info(
-                "Print the estate card again (lcsas estate card), so the "
-                "copy you keep says '%s' is retired.", repo_name,
-            )
+            # #1009, #1032 Q7: the estate card names the retired sets.
+            if changed:
+                logger.info(estate_card_reminder(
+                    args, f"so it says set {repo_name} is retired"))
     return rc
 
 
@@ -358,7 +361,7 @@ def cmd_repo_activate(args: argparse.Namespace) -> int:
     """Mark a retired repository active again (#437)."""
     from lcsas.db.repos import REPO_STATUS_ACTIVE
 
-    rc, _repo_name = _cmd_repo_set_status(args, REPO_STATUS_ACTIVE)
+    rc, _repo_name, _changed = _cmd_repo_set_status(args, REPO_STATUS_ACTIVE)
     return rc
 
 

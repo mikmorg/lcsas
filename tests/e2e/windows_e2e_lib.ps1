@@ -373,7 +373,9 @@ function Invoke-RelocationLeg {
     New-Item -ItemType Directory -Force -Path $target | Out-Null
     $pw = (Get-Content (Join-Path $Fixture $PasswordFile) -Raw).Trim()
     $answers = Join-Path $env:RUNNER_TEMP "answers-$TargetName.txt"
-    $lines = @($target)
+    # rc14 Q10: every ISO is mounted, so a data disc is in: the first
+    # answer is ENTER at "The disc in the drive is ...", keeping it.
+    $lines = @('', $target)
     if ($WrongFirst) { $lines += 'definitely-the-wrong-password' }
     $lines += @($pw, '', '', '', '', '', '')
     $lines | Set-Content -Path $answers -Encoding ascii
@@ -426,6 +428,10 @@ function Invoke-RelocationLeg {
     Assert-OnlyThisPlatform -Out $out -Problems $problems
     Assert-NoAccessDenied -Out $out -Problems $problems
     Assert-SetNamed -Out $out -Sets $sets -Problems $problems
+    # rc14 Q10: with a data disc in, its label is shown and ENTER keeps it.
+    if ($out -cnotmatch 'The disc in the drive is LCSAS_\w+\.') {
+        $problems.Add('no "The disc in the drive is <label>." question with the data discs in (rc14 Q10)')
+    }
 
     # 2. the tier-1 binary that ran came from the tools folder, so the
     #    programs were copied (the folder is gone by now to look in).
@@ -505,7 +511,8 @@ function Invoke-RelocatedWrongPasswordLeg {
     New-Item -ItemType Directory -Force -Path $target | Out-Null
     $wrong = 'definitely-the-wrong-password'
     $answers = Join-Path $env:RUNNER_TEMP "answers-$TargetName.txt"
-    @($target, $wrong, '', '', '', '', '', '') |
+    # rc14 Q10: ENTER first, at the question about the data disc in.
+    @('', $target, $wrong, '', '', '', '', '', '') |
         Set-Content -Path $answers -Encoding ascii
     $outFile = Join-Path $env:RUNNER_TEMP "out-$TargetName.txt"
 
@@ -613,10 +620,11 @@ function Invoke-ArgumentLeg {
 # restore proper starts, and require the restore to finish anyway.
 #
 # Determinism: restore.bat is started with a redirected stdin PIPE that we
-# do not write to.  After the relocation banner it blocks at the "Restore
-# to which folder?" prompt (set /p).  We wait for the relocated copy's
-# banner, dismount the meta ISO, confirm the drive is gone, and only THEN
-# feed the target + password.  So tier 1 runs entirely after the eject.
+# do not write to.  The relocated copy blocks at the question about the
+# data disc in (rc14 Q10; set /p), which comes before its banner.  We wait
+# for that question, dismount the meta ISO, confirm the drive is gone, and
+# only THEN feed ENTER (keep that disc), the target and the password.  So
+# tier 1 runs entirely after the eject.
 # ---------------------------------------------------------------------
 function Invoke-EjectLeg {
     param(
@@ -663,23 +671,24 @@ function Invoke-EjectLeg {
         Write-Host "Starting (no LCSAS_NO_RELOCATE, stdin held open): $bat"
         $proc = [System.Diagnostics.Process]::Start($psi)
 
-        # Wait for the relocated copy to be RUNNING (its banner), not merely
-        # copied: the parent must already be inside `call`.
+        # Wait for the relocated copy to be RUNNING (its question about the
+        # data disc in, rc14 Q10), not merely copied: the parent must
+        # already be inside `call`.
         $deadline = (Get-Date).AddSeconds(90)
         $text = ''
         while ((Get-Date) -lt $deadline) {
             $text = Read-SharedText $outFile
-            if ($text -match 'copied recovery files to' -and $text -match 'Architecture:\s+\S+') { break }
+            if ($text -match 'copied recovery files to' -and $text -cmatch 'Newest data disc: ') { break }
             if ($proc.HasExited) { break }
             Start-Sleep -Milliseconds 200
         }
         if ($text -notmatch 'copied recovery files to') {
             throw "relocation message never appeared; output so far:`n$text"
         }
-        if ($text -notmatch 'Architecture:\s+\S+') {
-            throw "relocated copy never reached its banner; output so far:`n$text"
+        if ($text -cnotmatch 'The disc in the drive is LCSAS_\w+\.' -or $text -cnotmatch 'Newest data disc: ') {
+            throw "relocated copy never asked about the data disc in; output so far:`n$text"
         }
-        Write-Host 'Relocated copy is up and waiting for the target prompt; ejecting the meta disc now.'
+        Write-Host 'Relocated copy is up and waiting at the data disc question; ejecting the meta disc now.'
         # #612: while the copy runs, its folder holds this computer's
         # programs only.
         Assert-OnlyThisPlatform -Out $text -Problems $problems -CheckFolder
@@ -692,9 +701,19 @@ function Invoke-EjectLeg {
         if (-not $ejected) { throw "${meta}: is still present after Dismount-DiskImage" }
         Write-Host "${meta}: is gone (meta disc ejected)."
 
-        # Now let the restore proceed.
+        # Now let the restore proceed: ENTER at the question about the data
+        # disc in, then each answer only once its prompt is on the screen.
+        # cmd's set /p reads a pipe a block at a time and keeps only the
+        # first line of it, so answers written ahead of their prompt are lost
+        # (an answers FILE is safe: set /p seeks back in it).
         try {
-            foreach ($line in @($target, $pw, '', '', '', '', '', '')) { $proc.StandardInput.WriteLine($line) }
+            $proc.StandardInput.WriteLine('')
+            $seen = Wait-ForOutput -Path $outFile -Pattern 'Restore to which folder\?' -Proc $proc -Seconds 120
+            if ($seen -cnotmatch 'Restore to which folder\?') { $problems.Add('no "Restore to which folder?" after ENTER at the data disc question') }
+            $proc.StandardInput.WriteLine($target)
+            $seen = Wait-ForOutput -Path $outFile -Pattern 'Password: ' -Proc $proc -Seconds 120
+            if ($seen -cnotmatch 'Password: ') { $problems.Add('no "Password: " prompt after the folder') }
+            $proc.StandardInput.WriteLine($pw)
             $proc.StandardInput.Close()
         } catch {
             # The script may already have exited (e.g. it aborted); the
@@ -718,6 +737,7 @@ function Invoke-EjectLeg {
 
     if (-not $ejected) { $problems.Add('the meta disc was never ejected') }
     # Case-sensitive, as in Invoke-RelocationLeg: the banner, not tier 1's line.
+    if ($out -notmatch 'Architecture:\s+\S+') { $problems.Add('the relocated copy never printed its banner (Architecture:)') }
     if ($out -cnotmatch 'Restore complete') { $problems.Add("'Restore complete' banner missing after the eject") }
     if ($out -notmatch '\[lcsas-restore\] restore complete') { $problems.Add('tier-1 restore did not report completion after the eject') }
     # #532: the outer instance used to read its `exit /b` from the ejected
@@ -1717,10 +1737,12 @@ function Invoke-HiddenPasswordLeg {
     $target = Join-Path $env:RUNNER_TEMP $TargetName
     if (Test-Path -LiteralPath $target) { Remove-Item -Recurse -Force -LiteralPath $target }
     New-Item -ItemType Directory -Force -Path $target | Out-Null
-    # The folder, then ENTERs: "another set?" (no) and the last pause.  No
-    # password: a question for it reads these empty lines and gives up.
+    # ENTER at the question about the data disc in (rc14 Q10: every ISO
+    # is mounted), the folder, then ENTERs: "another set?" (no) and the
+    # last pause.  No password: a question for it reads these empty lines
+    # and gives up.
     $answers = Join-Path $env:RUNNER_TEMP "answers-$TargetName.txt"
-    @($target, '', '', '', '', '', '', '') | Set-Content -Path $answers -Encoding ascii
+    @('', $target, '', '', '', '', '', '', '') | Set-Content -Path $answers -Encoding ascii
     $outFile = Join-Path $env:RUNNER_TEMP "out-$TargetName.txt"
     $pwBefore = Get-TempNames 'lcsas-pw-*'
     Write-Host "Running (cwd $env:USERPROFILE, LCSAS_PASSWORD_FILE=$($env:LCSAS_PASSWORD_FILE), LCSAS_BACKUP_SET=$($env:LCSAS_BACKUP_SET)): $bat"

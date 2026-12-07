@@ -217,11 +217,13 @@ jobs:
           New-Item -ItemType Directory -Force -Path $target | Out-Null
           $pw = (Get-Content (Join-Path $fixture "repo.pw") -Raw).Trim()
 
-          # answers.txt: target dir, password, then generous trailing blank
-          # lines so a stray pause/set /p on any error branch never blocks
-          # on an empty stream until the job timeout.
+          # answers.txt: ENTER at the question about the data disc in (rc14
+          # Q10: every ISO is mounted; ENTER keeps it), target dir,
+          # password, then generous trailing blank lines so a stray
+          # pause/set /p on any error branch never blocks on an empty
+          # stream until the job timeout.
           $answers = Join-Path $env:RUNNER_TEMP "answers.txt"
-          @($target, $pw, "", "", "", "", "", "") | Set-Content -Path $answers -Encoding ascii
+          @("", $target, $pw, "", "", "", "", "", "") | Set-Content -Path $answers -Encoding ascii
 
           $env:LCSAS_NO_RELOCATE = "1"
           # Two backup sets: the set is named by its id (#617), so no menu
@@ -356,7 +358,8 @@ jobs:
           $target = Join-Path $env:RUNNER_TEMP "restored-wrong"
           New-Item -ItemType Directory -Force -Path $target | Out-Null
           $answers = Join-Path $env:RUNNER_TEMP "answers-wrong.txt"
-          @($target, "definitely-the-wrong-password", "", "", "", "") `
+          # ENTER first: the question about the data disc in (rc14 Q10).
+          @("", $target, "definitely-the-wrong-password", "", "", "", "") `
             | Set-Content -Path $answers -Encoding ascii
 
           $env:LCSAS_NO_RELOCATE = "1"

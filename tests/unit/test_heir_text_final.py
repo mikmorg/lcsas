@@ -211,11 +211,17 @@ def test_a_mistyped_card_is_asked_for_in_one_instruction() -> None:
     "Type the words of any share card you have not typed yet".  After a
     mistake, the lines that say so are the question, in the same words
     in both scripts."""
-    again = ("That share card was not typed right: the line above says where.",
-             "Check each word against the card and type it again, on one line,")
+    again = ("Check each word against the card and type it again, on one line,",)
     for line in again:
         assert line in _sh_printed(RESTORE_SH), line
         assert line in _bat_echoed(RESTORE_BAT), line
+    # rc14 Q2: "the lines above say where" when the first card's word
+    # count is said too, else "the line above says where".
+    assert "printf 'That share card was not typed right: %s.\\n' \"$_as_where\"" in RESTORE_SH
+    assert "That share card was not typed right: !SB_WHERE!." in _bat_echoed(RESTORE_BAT)
+    for where in ("the line above says where", "the lines above say where"):
+        assert f'_as_where="{where}"' in RESTORE_SH, where
+        assert f'set "SB_WHERE={where}"' in RESTORE_BAT, where
     assert "Type that card again." not in RESTORE_SH
     # restore.bat goes back to the prompt itself, past the question.
     bad = "\n".join(_label_body(RESTORE_BAT, ":share_bad_do"))

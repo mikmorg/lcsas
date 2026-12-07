@@ -451,7 +451,8 @@ def test_restore_bat_still_prints_the_card_texts_the_split_leg_waits_for() -> No
     # #1002: the question names no card by a number.
     assert "echo Share cards typed so far: %SH_DONE% of the %SPLIT_K% needed." in bat
     assert 'set /p "SHARE=Words of the card: "' in bat
-    assert "echo That share card was not typed right: the line above says where." in bat
+    assert "echo That share card was not typed right: !SB_WHERE!." in bat
+    assert 'set "SB_WHERE=the line above says where"' in bat
     assert "echo [lcsas-restore] the share cards rebuilt the password." in bat
     assert ('set /p "ANOTHER_ANS=Restore another backup set from these discs? '
             '[y/N]: "') in bat
