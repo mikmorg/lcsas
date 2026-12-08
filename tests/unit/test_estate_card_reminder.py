@@ -54,7 +54,7 @@ def test_password_split_reminds_last_on_stdout(tmp_path: Path, capsys) -> None:
     lines = out.rstrip("\n").splitlines()
     assert lines[-1] == (
         "Next: print the estate card again (lcsas estate card --output "
-        "estate-card.txt) so it names set photos."
+        "estate-card.txt) so it shows set photos's share cards."
     )
     # After the config step it depends on.
     assert lines[-2].startswith("NEXT STEP: set split = true")

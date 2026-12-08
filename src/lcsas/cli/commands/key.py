@@ -1004,7 +1004,8 @@ def cmd_key_split(args: argparse.Namespace) -> int:
     )
     # #1032 Q7: the estate card shows how each set's password is kept.
     # Last, so it is the last line on a terminal too.
-    print(estate_card_reminder(args, f"so it names set {args.repo}"))
+    print(estate_card_reminder(
+        args, f"so it shows set {args.repo}'s share cards"))
     return 0
 
 

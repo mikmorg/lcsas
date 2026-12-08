@@ -1764,8 +1764,10 @@ class MetaVolumeBuilder:
                             self._render_meta_password_info(self._config))
             # #966: the META disc has START_HERE.txt, not a data
             # disc's RESTORE_INSTRUCTIONS.txt.
+            # #1032 Q7a: and it lists no backup set.
             injector.write_config_summary(self._config,
-                                          restore_doc="START_HERE.txt")
+                                          restore_doc="START_HERE.txt",
+                                          list_sets=False)
         text = self._render_meta_start_here(self._config)
         _write_and_sync(self._output / "START_HERE.txt", text)
 

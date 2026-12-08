@@ -56,6 +56,7 @@ following in the clear. The META disc carries the same key files and
 - **`START_HERE.txt` and `CONFIG_SUMMARY.txt`**: the archive owner,
   description and technical contact when the config sets them, and every
   configured repository's name and key id. Filesystem paths are left out.
+  The META disc's copies of these two list no repository.
 - **`PASSWORD_INFO.txt`**: every configured repository's name and key id,
   and the **base name of its password file** (`family.key`, not the
   folder it is in). This is by decision (#816): the name stays. So do

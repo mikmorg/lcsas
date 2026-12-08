@@ -1686,8 +1686,11 @@ class TestMetaStartHereVariants:
         data = out.parent / "data_disc"
         data.mkdir(exist_ok=True)
         HolographicInjector(data).write_config_summary(builder._config)
-        assert "See RESTORE_INSTRUCTIONS.txt instead." in (
-            data / "CONFIG_SUMMARY.txt").read_text(encoding="utf-8")
+        on_data = (data / "CONFIG_SUMMARY.txt").read_text(encoding="utf-8")
+        assert "See RESTORE_INSTRUCTIONS.txt instead." in on_data
+        # #1032 Q7a: only the data disc lists the backup sets.
+        assert "BACKUP SETS" in on_data
+        assert "BACKUP SETS" not in content, content
 
     def test_start_here_one_linux_mount_path(self, meta_tree):
         """#966 item 8: START_HERE.txt switched between

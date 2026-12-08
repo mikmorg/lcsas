@@ -177,9 +177,9 @@ subcommand. `--output` / `-o` is required.
        holds the tools but no catalog).
    11. `_write_start_here` — write `START_HERE.txt`, plus `PASSWORD_INFO.txt`
        and `CONFIG_SUMMARY.txt` (config builds), and `DISC_CARE.txt`;
-       the last two via the `HolographicInjector`.  Neither
-       `START_HERE.txt` nor `PASSWORD_INFO.txt` names a backup set or a
-       split: both point at the highest-numbered data disc's
+       the last two via the `HolographicInjector`.  None of
+       `START_HERE.txt`, `PASSWORD_INFO.txt` and `CONFIG_SUMMARY.txt`
+       names a backup set or a split: the first two point at the highest-numbered data disc's
        `START_HERE.txt` / `PASSWORD_INFO.txt` (#1032), so a set added
        later does not make them out of date.
 3. The `.incomplete` marker is removed once every stage succeeds.
