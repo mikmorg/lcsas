@@ -842,6 +842,24 @@ def build_parser() -> argparse.ArgumentParser:
                                "with --mark-verified on a volume with no disc "
                                "recorded); with --mark-verified, record its "
                                "disc at this location.")
+    verify_p.add_argument(
+        "--allow-other-location", action="store_true", default=False,
+        help="With --mark-verified or --disc --location: record a volume's "
+             "first disc at a location other than the one the volume was "
+             "staged for.",
+    )
+    verify_p.add_argument(
+        "--allow-incomplete-staging", action="store_true", default=False,
+        help="With --mark-verified or --disc: accept a volume whose staging "
+             "did not finish (no ISO hash recorded; its ISO may lack RS03 "
+             "error correction). Check the disc first (#665).",
+    )
+    verify_p.add_argument(
+        "--allow-unhashed", action="store_true", default=False,
+        help="With --mark-verified: make a volume VERIFIED although no ISO "
+             "hash is on record to match its disc to the staged ISO. Check "
+             "the disc first.",
+    )
 
     # --- session ---
     session_p = subparsers.add_parser("session", help="Manage burn sessions.")

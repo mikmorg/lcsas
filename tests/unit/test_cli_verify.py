@@ -52,12 +52,15 @@ class TestCmdVerify:
         conn = get_connection(db)
         create_all(conn)
         create_volume(conn, "VOL_MV", "u1", "BD25", 25e9, "Home", "BURNED")
+        from lcsas.db.locations import create_location
+        create_location(conn, "Home")  # #1080: never created by verify
         conn.close()
 
         # #673: the volume has no disc recorded, so --location is needed.
+        # #1080: it has no staged ISO hash either, so --allow-unhashed.
         result = main(["--catalog", str(db), "verify", "VOL_MV",
                         "--mark-verified", "--detail", "Verified on remote machine",
-                        "--location", "Home"])
+                        "--location", "Home", "--allow-unhashed"])
         assert result == 0
 
         conn = get_connection(db)
@@ -930,3 +933,47 @@ def test_verify_all_disc_wrong_disc_records_nothing(tmp_path, capsys):
     ).fetchone()[0]
     assert n_events == 0, "wrong disc is operator error — nothing recorded"
     conn.close()
+
+
+def test_verify_disc_refuses_a_volume_whose_stage_did_not_finish(
+    tmp_path, caplog,
+):
+    """#1080: `verify --disc --location` recorded the disc of a STAGING
+    volume whose stage was killed before its ISO hash was recorded (#665)
+    and made it VERIFIED on readability alone.  It is refused before the
+    drive is read, unless --allow-incomplete-staging."""
+    from lcsas.db.locations import ensure_location
+    from lcsas.db.sessions import add_session_volume, create_session
+    from lcsas.db.volumes import get_volume_by_label
+
+    db = tmp_path / "test.db"
+    conn = get_connection(db)
+    create_all(conn)
+    vol = create_volume(conn, "VOL_K", "uuid-k", "TEST_TINY", 2_097_152,
+                        "Home", "STAGING")
+    ensure_location(conn, "Home")
+    session = create_session(conn, media_type="TEST_TINY", staging_dir="/tmp")
+    add_session_volume(conn, session_id=session.session_id,
+                       volume_id=vol.volume_id, iso_path="/gone/k.iso",
+                       iso_sha256="", iso_size_bytes=None)
+    conn.commit()
+    conn.close()
+
+    args = ["--catalog", str(db), "verify", "VOL_K", "--disc", "--location",
+            "Home", "--device", "/dev/null"]
+    with patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.read_disc_volume_id",
+               side_effect=AssertionError("the drive was read")) as m:
+        assert main(args) == 1
+    m.assert_not_called()
+    assert "did not finish" in caplog.text
+    assert "--allow-incomplete-staging" in caplog.text
+    conn = get_connection(db)
+    assert get_volume_by_label(conn, "VOL_K").status == "STAGING"
+    assert conn.execute("SELECT COUNT(*) FROM volume_copies").fetchone()[0] == 0
+    conn.close()
+
+    # With the flag the disc is read (here: no Volume ID, nothing recorded).
+    with patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.read_disc_volume_id",
+               return_value="") as m:
+        assert main([*args, "--allow-incomplete-staging"]) == 1
+    m.assert_called_once()

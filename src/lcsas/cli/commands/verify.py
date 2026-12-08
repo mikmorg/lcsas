@@ -162,11 +162,66 @@ def _check_disc_for_volume(
     return "FAIL"
 
 
+def _first_disc_refusal(
+    conn: sqlite3.Connection,
+    vol: Any,
+    location: str | None,
+    args: argparse.Namespace,
+    *,
+    check_hash: bool,
+) -> str | None:
+    """Why this check may not give *vol* its first disc, or None (#1080).
+
+    The checks ``catalog import-receipts`` makes before it records a
+    volume's first disc (db/first_disc.py), with its flag names: the disc
+    belongs at the location the volume was staged for (#669,
+    ``--allow-other-location``; only checked when *location* records a
+    disc), the volume's stage finished (#665,
+    ``--allow-incomplete-staging``), and with *check_hash* an ISO hash is
+    on record to tie a disc to the staged ISO (#669, ``--allow-unhashed``).
+    A volume that already has a verified disc is not checked.
+    """
+    from lcsas.db.first_disc import (
+        iso_hash_known,
+        needs_first_disc,
+        stage_unfinished,
+        staged_elsewhere,
+    )
+
+    if not needs_first_disc(vol):
+        return None
+    if (location is not None and staged_elsewhere(vol, location)
+            and not getattr(args, "allow_other_location", False)):
+        return (
+            f"Volume {vol.label} was staged for location {vol.location}, "
+            f"not {location}: a volume's first disc is recorded at the "
+            f"location it was staged for.  If its disc really is kept at "
+            f"{location}, run again with --allow-other-location."
+        )
+    if (stage_unfinished(conn, vol)
+            and not getattr(args, "allow_incomplete_staging", False)):
+        return (
+            f"The staging of {vol.label} did not finish (no ISO hash was "
+            f"recorded), so its ISO may lack RS03 error correction.  Abort "
+            f"that burn session ('lcsas session abort <session>') and stage "
+            f"again.  If you have checked the disc and want it recorded "
+            f"anyway, run again with --allow-incomplete-staging."
+        )
+    if (check_hash and not iso_hash_known(conn, vol)
+            and not getattr(args, "allow_unhashed", False)):
+        return (
+            f"No ISO hash was recorded when {vol.label} was staged, so its "
+            f"disc cannot be matched to the ISO staged for it.  Check the "
+            f"disc against the staged ISO (sha256sum), then run again with "
+            f"--allow-unhashed."
+        )
+    return None
+
+
 def _mark_verified(
     conn: sqlite3.Connection,
     label: str,
-    location: str | None,
-    detail: str,
+    args: argparse.Namespace,
 ) -> int:
     """``lcsas verify <label> --mark-verified``: the owner states that a
     disc of the volume was checked elsewhere.
@@ -176,12 +231,18 @@ def _mark_verified(
     on nothing (#673).  The disc is then recorded there, with the staged
     ISO's hash, and the volume is closed, as an imported receipt does.
     ``last_verified_at`` stays NULL: nothing here read the disc.
+
+    The owner's word stands in for a receipt, so the receipt's checks
+    apply (#1080): the location must be a registered one (nothing is
+    created), and :func:`_first_disc_refusal` with the hash check.
     """
     from lcsas.db.lifecycle import VolumeLifecycle
     from lcsas.db.queries import get_lost_volume_ids, volume_display_status
     from lcsas.db.volume_copies import get_copies_for_volume
     from lcsas.db.volumes import get_volume_by_label
 
+    location: str | None = args.location
+    detail: str = args.detail
     vol = get_volume_by_label(conn, label)
     if vol is None:
         logger.error(f"Volume '{label}' not found.")
@@ -211,6 +272,20 @@ def _mark_verified(
             f"--mark-verified records a disc only for a volume with none; "
             f"record another disc by importing its burn receipt."
         )
+        return 1
+    if not active and location:
+        # #1080 (#669): a mistyped name must not become a new location.
+        from lcsas.db.locations import UnknownLocationError, resolve_location
+        try:
+            resolve_location(conn, location)
+        except UnknownLocationError as exc:
+            logger.error(_unknown_location_msg(exc) + "  Nothing was recorded.")
+            return 1
+    refusal = _first_disc_refusal(
+        conn, vol, location if not active else None, args, check_hash=True,
+    )
+    if refusal is not None:
+        logger.error(f"{refusal}  Nothing was recorded.")
         return 1
 
     VolumeLifecycle(conn).verified_by_hand(
@@ -257,7 +332,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
         # --- Manual marking (remote verification workflow) ---
         if args.mark_verified:
-            return _mark_verified(conn, vol.label, args.location, args.detail)
+            return _mark_verified(conn, vol.label, args)
 
         if args.mark_failed:
             add_event(
@@ -344,6 +419,18 @@ def cmd_verify(args: argparse.Namespace) -> int:
                         f"verified."
                     )
                     return 1
+            # #1080: a volume whose stage did not finish is not made
+            # VERIFIED by a disc check either (#665).  The location and the
+            # ISO hash are not checked here: this check reads the disc and
+            # its label, and in a catalog rebuilt from discs (#678) the
+            # newest burn session has no hash, and its disc may be the one
+            # burned for another location.
+            refusal = _first_disc_refusal(
+                conn, vol, None, args, check_hash=False,
+            )
+            if refusal is not None:
+                logger.error(f"{refusal}  Nothing was read.")
+                return 1
             logger.info(f"Verifying disc on {device} ...")
             # FMA-03: identity gate first.  If the disc in the drive is
             # not this volume (or carries no readable Volume ID), record

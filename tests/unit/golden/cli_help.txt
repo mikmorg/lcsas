@@ -635,37 +635,51 @@ options:
 ===== lcsas verify --help =====
 usage: lcsas verify [-h] [--iso ISO] [--disc] [--device DEVICE]
                     [--mark-verified] [--mark-failed] [--detail DETAIL]
-                    [--all] [--location LOCATION]
+                    [--all] [--location LOCATION] [--allow-other-location]
+                    [--allow-incomplete-staging] [--allow-unhashed]
                     [volume_label]
 
 positional arguments:
-  volume_label         Label of the volume to verify (omit with --all).
+  volume_label          Label of the volume to verify (omit with --all).
 
 options:
-  -h, --help           show this help message and exit
-  --iso ISO            Path to the ISO file (auto-detected from session if
-                       omitted).
-  --disc               Verify a burned disc instead of an ISO file. Only a
-                       disc check makes a BURNED volume VERIFIED; an ISO check
-                       changes no status. Needs --location when the volume has
-                       no disc recorded.
-  --device DEVICE      Optical drive device (overrides config; default
-                       /dev/sr0 when neither is set).
-  --mark-verified      Manually mark the volume as verified (remote workflow).
-                       Needs --location when the volume has no disc recorded.
-  --mark-failed        Record a verification failure without checking media.
-  --detail DETAIL      Detail text for --mark-verified/--mark-failed event.
-  --all                Verify all BURNED/VERIFIED volumes in one run. Combine
-                       with --disc to re-verify each disc one at a time,
-                       stamping last_verified_at.
-  --location LOCATION  Filter --all to discs/volumes at this location; with
-                       single-volume --disc, stamp the disc at this location
-                       (defaults to the volume's only ACTIVE disc when
-                       unambiguous); with --disc, record the disc there when
-                       none of the volume is recorded at it (required with
-                       --disc and with --mark-verified on a volume with no
-                       disc recorded); with --mark-verified, record its disc
-                       at this location.
+  -h, --help            show this help message and exit
+  --iso ISO             Path to the ISO file (auto-detected from session if
+                        omitted).
+  --disc                Verify a burned disc instead of an ISO file. Only a
+                        disc check makes a BURNED volume VERIFIED; an ISO
+                        check changes no status. Needs --location when the
+                        volume has no disc recorded.
+  --device DEVICE       Optical drive device (overrides config; default
+                        /dev/sr0 when neither is set).
+  --mark-verified       Manually mark the volume as verified (remote
+                        workflow). Needs --location when the volume has no
+                        disc recorded.
+  --mark-failed         Record a verification failure without checking media.
+  --detail DETAIL       Detail text for --mark-verified/--mark-failed event.
+  --all                 Verify all BURNED/VERIFIED volumes in one run. Combine
+                        with --disc to re-verify each disc one at a time,
+                        stamping last_verified_at.
+  --location LOCATION   Filter --all to discs/volumes at this location; with
+                        single-volume --disc, stamp the disc at this location
+                        (defaults to the volume's only ACTIVE disc when
+                        unambiguous); with --disc, record the disc there when
+                        none of the volume is recorded at it (required with
+                        --disc and with --mark-verified on a volume with no
+                        disc recorded); with --mark-verified, record its disc
+                        at this location.
+  --allow-other-location
+                        With --mark-verified or --disc --location: record a
+                        volume's first disc at a location other than the one
+                        the volume was staged for.
+  --allow-incomplete-staging
+                        With --mark-verified or --disc: accept a volume whose
+                        staging did not finish (no ISO hash recorded; its ISO
+                        may lack RS03 error correction). Check the disc first
+                        (#665).
+  --allow-unhashed      With --mark-verified: make a volume VERIFIED although
+                        no ISO hash is on record to match its disc to the
+                        staged ISO. Check the disc first.
 ===== lcsas session --help =====
 usage: lcsas session [-h] {list,abort} ...
 
