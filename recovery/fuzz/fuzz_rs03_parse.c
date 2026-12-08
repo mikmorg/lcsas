@@ -11,7 +11,8 @@
  * the parser and the verify/fix decoders must never read out of bounds,
  * over-/under-flow on the geometry arithmetic, or crash -- they must
  * fail cleanly.  This harness feeds arbitrary bytes through parse →
- * verify → fix and lets ASan/UBSan catch any memory or UB defect.
+ * verify → fix (over the in-memory rs03_io backend) and lets ASan/UBSan
+ * catch any memory or UB defect.
  *
  * Compile / run:
  *   make -C recovery fuzz-rs03-smoke      # 60 s
@@ -33,6 +34,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     unsigned char *img;
     unsigned char *bad;
     rs03_layout    L;
+    rs03_io        io;
+    rs03_mem       mem;
 
     if (size > MAX_IMG) {
         size = MAX_IMG;
@@ -50,24 +53,22 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     img[size] = 0u; /* sentinel */
 
     memset(&L, 0, sizeof(L));
-    if (rs03_parse(img, size, &L) == 0) {
+    rs03_io_mem(&io, &mem, img, size);
+    if (rs03_parse(&io, &L) == 0) {
         /* Parsed a (possibly bogus but self-consistent) geometry.  The
          * verify/fix paths must tolerate it.  total_sectors comes from
-         * fuzzer-chosen fields, so guard the erasure-flag allocation. */
-        if (L.total_sectors > 0u && L.total_sectors <= MAX_IMG) {
-            bad = (unsigned char *)malloc((size_t)L.total_sectors);
+         * fuzzer-chosen fields, so guard the erasure-bitmap allocation
+         * (and the time a huge, mostly-missing medium takes). */
+        if (L.total_sectors > 0u && L.total_sectors <= MAX_IMG / 64u) {
+            bad = (unsigned char *)malloc(RS03_BITMAP_BYTES(L.total_sectors));
             if (bad != NULL) {
-                long ndmg;
-                memset(bad, 0, (size_t)L.total_sectors);
-                ndmg = rs03_verify(img, size, &L, bad);
-                /* rs03_fix requires a full-medium-sized buffer; only
-                 * call it when the image is already that big, matching
-                 * the contract in rs03.h (caller zero-extends).  This
-                 * still fuzzes the in-place decoder on conforming
+                long ndmg = rs03_verify(&io, &L, bad);
+                /* rs03_fix requires the image to cover the full medium,
+                 * matching the contract in rs03.h (caller zero-extends).
+                 * This still fuzzes the in-place decoder on conforming
                  * inputs without inventing a giant buffer here. */
-                if (ndmg >= 0 &&
-                    (size_t)L.total_sectors * RS03_SECTOR_SIZE <= size) {
-                    (void)rs03_fix(img, size, &L, bad);
+                if (ndmg >= 0 && io.nsec >= L.total_sectors) {
+                    (void)rs03_fix(&io, &L, bad);
                 }
             }
             free(bad);

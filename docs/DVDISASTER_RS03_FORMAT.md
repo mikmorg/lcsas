@@ -32,7 +32,7 @@
 > engineer holding only a META disc has both this spec and the code it
 > describes.
 >
-> Last updated: 2026-06-13
+> Last updated: 2026-12-08
 
 ---
 
@@ -189,7 +189,7 @@ struct and by parsing a real augmented image (§4.1 worked example).
 | 84 | 4 | creatorVersion | `gint32` | dvdisaster version that wrote it (e.g. 7910) |
 | 88 | 4 | neededVersion | `gint32` | Oldest version that can decode it |
 | 92 | 4 | fpSector | `gint32` | Sector used to compute `mediumFP` |
-| 96 | 4 | selfCRC | `guint32` | CRC-32 of the header (computed with this field set to `0xffffffff`) |
+| 96 | 4 | selfCRC | `guint32` | CRC-32 (§3.3) of the 4096-byte header, computed with this field holding `0x004c5047` |
 | 100 | 16 | crcSum | `guint8[16]` | MD5 of the RS02 crc section (RS02 only) |
 | 116 | 4 | inLast | `gint32` | Valid bytes in the last data sector |
 | 120 | 8 | sectorsPerLayer | `guint64` | Sectors per RS layer (8-byte aligned) |
@@ -220,9 +220,52 @@ adjacent `method` field (`"RS03"`) distinguishes RS03 from RS01/RS02.
 
 ### 3.3 CRC Sectors
 
-After the header, CRC-32 checksums are stored for each data sector.
-These provide a fast way to detect which sectors are damaged before
+The CRC layer (§4.1) holds a CRC-32 for every data sector.  These
+provide a fast way to detect which sectors are damaged before
 attempting RS correction.
+
+**The CRC.**  dvdisaster's `Crc32` (`src/crc32.c`) is the reflected
+CRC-32 (polynomial `0xEDB88320`, initial value `0xffffffff`) *without*
+the usual final inversion: a 2048-byte zero sector gives `0x0e174561`.
+
+**Slots and chain-back.**  Each CRC sector is 512 little-endian
+`uint32` slots.  The CRC of the data sector at layer `L`, position `n`
+(§4.2) is in slot `L` of the CRC sector at position `n - 1`; the last
+CRC sector (position `sectorsPerLayer - 1`) holds the CRCs of position 0.
+
+**CrcBlock.**  From slot 256 (byte 1024) on, every CRC sector carries a
+`CrcBlock` (`src/dvdisaster.h`, `struct _CrcBlock`), so a damaged CRC
+sector can be told from damaged data.  Byte offsets within the sector
+(from `offsetof()` on the struct, and read back from an image the real
+dvdisaster augmented):
+
+```
+1024  12  cookie           "*dvdisaster*"
+1036   4  method           "RS03"
+1040   4  methodFlags
+1044   4  creatorVersion   gint32
+1048   4  neededVersion    gint32
+1052   4  fpSector         gint32
+1056  16  mediumFP
+1072  16  mediumSum
+1088   8  dataSectors      guint64, 8-byte aligned
+1096   4  inLast           gint32
+1100   4  dataBytes        gint32 (ndata)
+1104   4  eccBytes         gint32 (nroots)
+1112   8  sectorsPerLayer  guint64, 8-byte aligned
+1120   4  selfCRC          guint32
+```
+
+`selfCRC` is the CRC-32 of the whole 2048-byte sector computed with
+`0x004c5047` in the `selfCRC` field (`rs03-create.c` `prepare_crc_block`,
+`rs03-recognize.c` `valid_crc_block`).  A CRC sector whose block fails
+this check is damaged: it is an erasure in its own codeword, and the
+data sectors whose CRCs it held are *unverified*, not damaged.
+`lcsas-ecc` confirms those through the Reed-Solomon syndromes of their
+codeword: a sector the decoder must change is damaged, the rest are
+good.  Images written by older versions of `lcsas-ecc augment` carry no
+CrcBlock; for them a CRC sector is taken as damaged when its CRCs
+mismatch most of the data sectors they cover.
 
 ### 3.4 Parity Sectors
 
@@ -402,7 +445,13 @@ Reads all sectors (including damaged ones), applies Reed-Solomon
 erasure correction to reconstruct missing/bad sectors, and writes the
 repaired image back in place (or to `--out F`).  `lcsas-ecc` repairs
 atomically — it refuses to write a partially repaired image if any
-codeword remains uncorrectable (exit 1).
+codeword remains uncorrectable (exit 1).  The repaired image is
+written to `<image>.part` (or `F.part`), flushed to disk and only then
+renamed over the target, so it needs free space for one more copy of
+the image; if writing fails, the original image is left as it was
+(exit 3).  `lcsas-ecc` streams the image a few codeword positions at a
+time with 64-bit file offsets, so it handles images of any medium on
+every target, 32-bit ones included.
 
 ### 5.3 Augment (create ECC)
 

@@ -9,10 +9,12 @@
  * dvdisaster binary; it reads the parity bytes already burned on the
  * disc and spends them at restore time.
  *
- * Scope of this module: verify (locate damaged sectors via CRC) and
- * fix (erasure-decode damaged sectors using the parity layers).  The
- * augment/encode side is out of scope (the burn pipeline still uses
- * dvdisaster for that) -- see FMT-01 plan, phase 2.
+ * The image is never held in memory (#1067): every pass streams it
+ * through an rs03_io, a pair of sector read/write callbacks, a few
+ * codeword positions at a time.  The CLI (main.c) backs rs03_io with a
+ * file and 64-bit offsets; the tests, the fixture generator, the fuzz
+ * harness and the augment encoder back it with a memory buffer
+ * (rs03_io_mem).
  *
  * C89; depends only on gf256 and the standard library.
  */
@@ -21,9 +23,30 @@
 
 #include <stddef.h>
 
+#ifdef _WIN32
+typedef long long rs03_off;      /* _fseeki64 takes an __int64 */
+#else
+#include <sys/types.h>
+typedef off_t rs03_off;
+#endif
+/* Refuse to compile with a 32-bit file offset: build with
+ * -D_FILE_OFFSET_BITS=64 (the recovery Makefile does). */
+typedef char rs03_off_must_be_64_bit[sizeof(rs03_off) >= 8 ? 1 : -1];
+
 #define RS03_SECTOR_SIZE 2048
 #define RS03_COOKIE      "*dvdisaster*"   /* 12 bytes, NOT NUL-terminated */
 #define RS03_COOKIE_LEN  12
+
+/*
+ * The largest sectors_per_layer any medium on dvdisaster's ladder gives
+ * (quad-layer BDXL, 60403712 sectors / 255).  rs03_parse refuses a
+ * header that claims more (#1070): the bound keeps 255 * spl, and every
+ * sector index, inside 32 bits on every target.
+ */
+#define RS03_MAX_SPL     236877UL
+
+/* Bytes of a bitmap holding one bit per sector for n sectors. */
+#define RS03_BITMAP_BYTES(n) (((size_t) (n) + 7) / 8)
 
 /*
  * Parsed + derived RS03 geometry for an augmented image.  All sector
@@ -45,6 +68,42 @@ typedef struct {
 } rs03_layout;
 
 /*
+ * Sector I/O.  `nsec` is the number of whole sectors the image holds; a
+ * sector at or past it is missing (an erasure).  read() and write()
+ * move `count` consecutive sectors starting at `first`; they return 0
+ * on success, non-zero on an I/O error.  read() is only called for
+ * sectors below nsec; write() may extend the image.
+ */
+typedef struct rs03_io {
+    void *ctx;
+    unsigned long nsec;
+    int (*read)(void *ctx, unsigned long first, unsigned long count,
+                unsigned char *buf);
+    int (*write)(void *ctx, unsigned long first, unsigned long count,
+                 const unsigned char *buf);
+} rs03_io;
+
+/* Memory backend: `buf` holds `len` bytes; writes past len fail. */
+typedef struct {
+    unsigned char *buf;
+    size_t len;
+} rs03_mem;
+
+void rs03_io_mem(rs03_io *io, rs03_mem *m, unsigned char *buf, size_t len);
+
+/*
+ * Byte offset of `sector` as a 64-bit file offset (sector * 2048).  An
+ * augmented BD image is far past 4 GiB, and `long` and `size_t` are 32
+ * bits on armv7 and `long` is 32 bits on Windows, so every file offset
+ * goes through this (#1067).
+ */
+rs03_off rs03_sector_offset(unsigned long sector);
+
+/* Bit i of a sector bitmap. */
+int  rs03_bit(const unsigned char *bm, unsigned long i);
+void rs03_set_bit(unsigned char *bm, unsigned long i, int v);
+
+/*
  * Map a (layer, position) pair to an absolute image sector index.
  * Implements RS03SectorIndex (spec sec 4.2).  `layer` is 0..254.
  */
@@ -52,11 +111,13 @@ unsigned long rs03_sector_index(const rs03_layout *L,
                                 int layer, unsigned long pos);
 
 /*
- * Locate the ECC header in `img` (whole augmented image in memory) and
- * fill *out.  Returns 0 on success, non-zero if no valid RS03 header is
- * found or the geometry is inconsistent.
+ * Locate the ECC header and fill *out.  Looks first right after the
+ * ISO volume (the volume size in the primary volume descriptor, where
+ * dvdisaster puts it), then scans every sector for the cookie.  Returns
+ * 0 on success, -1 if no valid RS03 header is found or its geometry is
+ * inconsistent, -2 on an I/O error.
  */
-int rs03_parse(const unsigned char *img, size_t img_len, rs03_layout *out);
+int rs03_parse(rs03_io *io, rs03_layout *out);
 
 /*
  * dvdisaster-compatible CRC-32 (src/crc32.c Crc32): reflected CRC-32 with
@@ -68,18 +129,36 @@ int rs03_parse(const unsigned char *img, size_t img_len, rs03_layout *out);
 unsigned long rs03_crc32(const unsigned char *data, size_t len);
 
 /*
- * Verify all data sectors against the stored CRC layer.  `bad` must
- * point to an array of at least `total_sectors` bytes; on return,
- * bad[s] is 1 for each data sector (0..first_crc_pos-1, excluding the
- * header/padding region per layout) whose CRC mismatches, else 0.
- * Returns the number of damaged data sectors, or -1 on a structural
- * error (image too short, etc).
- *
- * Sectors beyond the readable image length are treated as erasures
- * (damaged), so a truncated image is reported as damage, not crash.
+ * The CrcBlock dvdisaster lays over the end of every CRC sector (uint32
+ * slot 256 on, src/dvdisaster.h struct _CrcBlock): the cookie, method,
+ * geometry, and a self-CRC over the whole 2048-byte sector.
+ * rs03_crcblock_valid returns 1 if `sec` carries a CrcBlock that passes
+ * its self-check.  rs03_crcblock_write writes one into `sec` (whose data
+ * CRC slots must already be filled: the self-CRC covers them).
  */
-long rs03_verify(const unsigned char *img, size_t img_len,
-                 const rs03_layout *L, unsigned char *bad);
+int  rs03_crcblock_valid(const unsigned char *sec);
+void rs03_crcblock_write(unsigned char *sec, const rs03_layout *L,
+                         unsigned int in_last);
+
+/*
+ * Verify the image.  `bad` must hold RS03_BITMAP_BYTES(total_sectors)
+ * bytes; on return bit s is set for each sector found damaged:
+ *
+ *   - a data sector whose CRC mismatches a trusted CRC sector, or that
+ *     is past the end of the image;
+ *   - a CRC sector that fails its CrcBlock self-check (or, in an image
+ *     with no CrcBlocks, whose stored CRCs mismatch most of the data
+ *     sectors they cover), or that is past the end of the image (#1066).
+ *     The data sectors such a CRC sector covers are unverified, not
+ *     damaged: they are confirmed through the Reed-Solomon syndromes of
+ *     their codeword, and only a sector the decoder must change is
+ *     marked (a parity sector it must change is marked too);
+ *   - a parity sector past the end of the image.
+ *
+ * Returns the number of damaged sectors, -1 on an I/O error, -2 when
+ * out of memory.
+ */
+long rs03_verify(rs03_io *io, const rs03_layout *L, unsigned char *bad);
 
 /*
  * Compute the RS03 augmented-image layout for a plain data image of
@@ -104,9 +183,10 @@ int rs03_calc_layout(unsigned long data_sectors, rs03_layout *out);
  * freshly malloc'd full-medium image of *out_len bytes (caller frees) that
  * contains: the data sectors (zero-padded to a sector boundary), the RS03
  * ECC header at sector data_sectors (byte-for-byte what dvdisaster writes,
- * so `dvdisaster -t` recognises it), data padding, the CRC layer, and the
- * Reed-Solomon parity layers.  The output is bidirectionally conformant:
- * both real dvdisaster and rs03_verify/rs03_fix accept and repair it.
+ * so `dvdisaster -t` recognises it), data padding, the CRC layer (with a
+ * CrcBlock in every CRC sector), and the Reed-Solomon parity layers.  The
+ * output is bidirectionally conformant: both real dvdisaster and
+ * rs03_verify/rs03_fix accept and repair it.
  *
  * Returns 0 on success; -1 on a layout/size error; -2 on out-of-memory; a
  * positive count if the internal parity solve left codewords uncorrected
@@ -119,18 +199,19 @@ int rs03_augment(const unsigned char *data, size_t data_len,
                  unsigned char **out, size_t *out_len);
 
 /*
- * Repair damaged sectors in `img` (modified in place).  `bad` is the
- * per-sector erasure flag array produced by rs03_verify (or supplied by
- * the caller from drive read-error reports), length total_sectors.
- * `img_len` must be >= total_sectors * 2048 (the caller is responsible
- * for zero-extending a short image to full medium size before calling).
+ * Repair the image in place through `io`, which must be writable and
+ * cover the full medium (sectors 0 .. total_sectors-1; the caller
+ * zero-extends a short image first).  `bad` is the erasure bitmap from
+ * rs03_verify.  Each codeword is decoded with the flagged sectors as
+ * erasures; the decoder also corrects unflagged errors within capacity,
+ * and every sector it changes is written back.
  *
  * Returns 0 if every codeword was fully corrected, a positive count of
- * UNcorrectable codewords if some codeword had more than nroots
- * erasures, or -1 on a structural error.  After a successful return the
- * repaired data sectors verify clean.
+ * codeword positions it could not correct (more erasures than nroots,
+ * or a decode failure at any byte of the position: such a position is
+ * not written), -1 on an I/O error, -2 when out of memory.  After a
+ * successful return the repaired image verifies clean.
  */
-long rs03_fix(unsigned char *img, size_t img_len,
-              const rs03_layout *L, const unsigned char *bad);
+long rs03_fix(rs03_io *io, const rs03_layout *L, const unsigned char *bad);
 
 #endif /* LCSAS_ECC_RS03_H */

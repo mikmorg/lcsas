@@ -467,3 +467,74 @@ def test_dvdisaster_repairs_lcsas_ecc_augmented_image(tmp_path: Path) -> None:
             f"{name}: not recovered byte-identical after dvdisaster repaired "
             f"a lcsas-ecc-augmented image"
         )
+
+
+def test_lcsas_ecc_repairs_crc_layer_damage(tmp_path: Path) -> None:
+    """#1066 against real dvdisaster parity: a zeroed CRC sector plus one
+    data sector it covered is two damaged sectors, and lcsas-ecc repairs
+    both byte-identically.
+
+    dvdisaster lays a CrcBlock (cookie, geometry, self-CRC) over the end
+    of every CRC sector; lcsas-ecc reads it to tell a damaged CRC sector
+    from damaged data.  Before #1066 the zeroed CRC sector made verify
+    blame all 84 data sectors it covered and fix refuse to write.  This
+    is the proof that lcsas-ecc's CrcBlock reading matches the bytes
+    dvdisaster writes.
+    """
+    from lcsas.ecc.dvdisaster import LcsasEccRunner
+
+    ecc_bin = _resolve_lcsas_ecc()
+    if ecc_bin is None:
+        pytest.skip("no runnable lcsas-ecc (build: make -C recovery ecc-arches)")
+
+    dvd = SubprocessDVDisasterRunner()
+    ecc = LcsasEccRunner(ecc_binary=ecc_bin)
+
+    src = tmp_path / "src"
+    src.mkdir()
+    rng = random.Random(RNG_SEED + 13)
+    manifest: dict[str, str] = {}
+    for i in range(NUM_FILES):
+        data = rng.randbytes(rng.randint(100_000, 200_000))
+        name = f"file_{i:03d}.bin"
+        (src / name).write_bytes(data)
+        manifest[name] = hashlib.sha256(data).hexdigest()
+
+    iso = tmp_path / "vol.iso"
+    _make_iso(src, iso)
+    dvd.augment_iso(iso, redundancy_pct=REDUNDANCY_PCT)
+
+    with open(iso, "rb") as f:
+        f.seek(16 * SECTOR + 80)
+        hdr_pos = int.from_bytes(f.read(4), "little")
+        f.seek(hdr_pos * SECTOR)
+        hdr = f.read(SECTOR)
+    assert hdr[0:16] == b"*dvdisaster*RS03"
+    ndata = int.from_bytes(hdr[76:80], "little")
+    spl = int.from_bytes(hdr[120:128], "little")
+    first_crc = (ndata - 1) * spl
+    # CRC sector at position 99 holds the CRCs of position 100; layer 0
+    # position 100 is image sector 100, inside the files' data.
+    pos = DAMAGE_START_SECTOR
+    buf = bytearray(iso.read_bytes())
+    for s in (first_crc + pos - 1, pos):
+        buf[s * SECTOR:(s + 1) * SECTOR] = bytes(SECTOR)
+    iso.write_bytes(bytes(buf))
+    del buf
+
+    r = subprocess.run([ecc_bin, "verify", str(iso)],
+                       capture_output=True, text=True)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "-- 2 damaged data sector(s)" in r.stdout, r.stdout
+    assert ecc.repair_iso(iso) is True, "lcsas-ecc must repair it"
+    assert ecc.verify_iso(iso) is True
+    assert dvd.verify_iso(iso) is True, "dvdisaster must agree it is intact"
+
+    out = tmp_path / "extracted"
+    _extract(iso, out)
+    recovered = {p.name: _sha(p) for p in out.iterdir() if p.is_file()}
+    for name, expected in manifest.items():
+        assert recovered.get(name) == expected, (
+            f"{name}: not recovered byte-identical after lcsas-ecc repaired "
+            f"CRC-layer damage"
+        )
