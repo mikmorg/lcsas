@@ -4,15 +4,17 @@
  *
  * This is a TEST FIXTURE GENERATOR, not shipped tooling.  It mirrors the
  * in-memory build_image() helper in test_ecc.c: lay down deterministic
- * data sectors, write the RS03 ECC header, compute the CRC layer, then
- * fill the parity layers by treating them as erasures and letting the
- * SHIPPED rs03_fix() solve them (so the parity is exactly what the
- * shipped decoder expects).  The result is a real RS03 image small
- * enough to repair in milliseconds -- unlike a dvdisaster-padded
- * full-medium image (~700 MB) -- so the repair path can be gated
- * always-on instead of opt-in.
+ * data sectors, write the RS03 ECC header, compute the CRC layer (with a
+ * dvdisaster CrcBlock in every CRC sector), then fill the parity layers
+ * by treating them as erasures and letting the SHIPPED rs03_fix() solve
+ * them (so the parity is exactly what the shipped decoder expects).  The
+ * result is a real RS03 image small enough to repair in milliseconds --
+ * unlike a dvdisaster-padded full-medium image (~700 MB) -- so the
+ * repair path can be gated always-on instead of opt-in.
  *
- * Usage:  ecc_make_fixture <out.img> [--big]
+ * Usage:  ecc_make_fixture <out.img> [--legacy | --big]
+ *   --legacy  no CrcBlocks: the CRC layer as lcsas-ecc augment wrote it
+ *             before #1066, so old images stay covered.
  *   --big     a sparse image of 4.7 GB (#1067): ndata 247 / nroots 8,
  *             9000 sectors per layer, so the ECC header (sector
  *             2213998) and the CRC layer lie past 4 GiB.  Sector 16 is
@@ -62,7 +64,7 @@ static void put_header(unsigned char *hdr, unsigned long data_sectors,
     put_u32le(hdr + 120, spl);
 }
 
-static int write_tiny(const char *path)
+static int write_tiny(const char *path, int legacy)
 {
     rs03_layout L;
     rs03_io io;
@@ -114,6 +116,12 @@ static int write_tiny(const char *path)
             crc_sec = L.first_crc_pos + crc_pos;
             put_u32le(img + (size_t) crc_sec * RS03_SECTOR_SIZE
                           + (size_t) layer * 4, crc);
+        }
+    }
+    if (!legacy) {
+        for (pos = 0; pos < L.sectors_per_layer; pos++) {
+            rs03_crcblock_write(img + (size_t) (L.first_crc_pos + pos)
+                                      * RS03_SECTOR_SIZE, &L, 2048);
         }
     }
 
@@ -214,6 +222,7 @@ static int big_codeword(const rs03_layout *L, const rs03_layout *one,
         put_u32le(crc + (size_t) layer * 4,
                   rs03_crc32(tmp, RS03_SECTOR_SIZE));
     }
+    rs03_crcblock_write(crc, L, 2048);
 
     memset(bad, 0, sizeof(bad));
     for (layer = L->ndata; layer < 255; layer++) {
@@ -293,8 +302,9 @@ done:
 int main(int argc, char **argv)
 {
     if (argc < 2 || argc > 3
-        || (argc == 3 && strcmp(argv[2], "--big") != 0)) {
-        fprintf(stderr, "usage: %s <out.img> [--big]\n", argv[0]);
+        || (argc == 3 && strcmp(argv[2], "--legacy") != 0
+            && strcmp(argv[2], "--big") != 0)) {
+        fprintf(stderr, "usage: %s <out.img> [--legacy | --big]\n", argv[0]);
         return 2;
     }
 
@@ -303,5 +313,5 @@ int main(int argc, char **argv)
     if (argc == 3 && strcmp(argv[2], "--big") == 0) {
         return write_big(argv[1]);
     }
-    return write_tiny(argv[1]);
+    return write_tiny(argv[1], argc == 3);
 }

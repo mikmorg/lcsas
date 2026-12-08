@@ -5,7 +5,8 @@
  * layout derivation, sector-index interleaving, the 64-bit offset
  * helper, and full small-image encode -> corrupt -> verify -> fix ->
  * byte-identical round trips with NO dvdisaster dependency (the
- * always-on gate path).
+ * always-on gate path), including damage to the CRC layer itself
+ * (#1066) in images with and without CrcBlocks.
  *
  * The encoder here is a TEST FIXTURE GENERATOR, not part of the shipped
  * tool: it builds a small, unpadded RS03-format image so verify/fix can
@@ -119,8 +120,11 @@ static void put_u32le(unsigned char *p, unsigned long v)
     p[3] = (unsigned char) ((v >> 24) & 0xff);
 }
 
-/* Fill a synthetic augmented image; returns malloc'd buffer + len. */
-static unsigned char *build_image_once(rs03_layout *L, size_t *len_out)
+/* Fill a synthetic augmented image; returns malloc'd buffer + len.
+ * `crcblocks` 0 builds the CRC layer without CrcBlocks, as lcsas-ecc
+ * augment wrote it before #1066. */
+static unsigned char *build_image_ex(rs03_layout *L, size_t *len_out,
+                                     int crcblocks)
 {
     unsigned long spl = SPL;
     unsigned long total = 255UL * spl;
@@ -182,6 +186,12 @@ static unsigned char *build_image_once(rs03_layout *L, size_t *len_out)
                           + (size_t) layer * 4, crc);
         }
     }
+    if (crcblocks) {
+        for (pos = 0; pos < L->sectors_per_layer; pos++) {
+            rs03_crcblock_write(img + (size_t) (L->first_crc_pos + pos)
+                                      * RS03_SECTOR_SIZE, L, 2048);
+        }
+    }
 
     /* Compute the parity layers by treating them as erasures and letting
      * rs03_fix solve them.  Mark every parity sector "bad", run fix. */
@@ -205,28 +215,35 @@ static unsigned char *build_image_once(rs03_layout *L, size_t *len_out)
 }
 
 /* Building an image solves 170 parity roots at every position, which
- * is slow; build it once and hand out copies. */
-static unsigned char *built;
-static rs03_layout built_L;
-static size_t built_len;
+ * is slow; build each kind once and hand out copies. */
+static unsigned char *built[2];
+static rs03_layout built_L[2];
+static size_t built_len[2];
 
-static unsigned char *build_image(rs03_layout *L, size_t *len_out)
+static unsigned char *image_copy(rs03_layout *L, size_t *len_out,
+                                 int crcblocks)
 {
     unsigned char *img;
-    if (!built) {
-        built = build_image_once(&built_L, &built_len);
-        if (!built) {
+    int k = crcblocks ? 1 : 0;
+    if (!built[k]) {
+        built[k] = build_image_ex(&built_L[k], &built_len[k], crcblocks);
+        if (!built[k]) {
             return NULL;
         }
     }
-    img = (unsigned char *) malloc(built_len);
+    img = (unsigned char *) malloc(built_len[k]);
     if (!img) {
         return NULL;
     }
-    memcpy(img, built, built_len);
-    *L = built_L;
-    *len_out = built_len;
+    memcpy(img, built[k], built_len[k]);
+    *L = built_L[k];
+    *len_out = built_len[k];
     return img;
+}
+
+static unsigned char *build_image(rs03_layout *L, size_t *len_out)
+{
+    return image_copy(L, len_out, 1);
 }
 
 /* verify/fix over an in-memory image. */
@@ -286,6 +303,15 @@ static void test_layout(void)
     /* first parity layer (ndata). */
     CHECK(rs03_sector_index(&L, NDATA, 0) == L.first_ecc_pos, "idx ecc");
 
+    /* Every CRC sector carries a valid CrcBlock; a flipped bit breaks it. */
+    CHECK(rs03_crcblock_valid(img + (size_t) L.first_crc_pos
+                                    * RS03_SECTOR_SIZE),
+          "CRC sector carries a valid CrcBlock");
+    img[(size_t) L.first_crc_pos * RS03_SECTOR_SIZE + 3] ^= 1;
+    CHECK(!rs03_crcblock_valid(img + (size_t) L.first_crc_pos
+                                     * RS03_SECTOR_SIZE),
+          "a flipped slot bit fails the CrcBlock self-CRC");
+
     free(img);
 }
 
@@ -297,13 +323,18 @@ static void test_verify_clean(void)
     size_t len;
     unsigned char *img;
     unsigned char *bad;
-    img = build_image(&L, &len);
-    if (!img) { fails++; return; }
-    bad = (unsigned char *) malloc(RS03_BITMAP_BYTES(L.total_sectors));
-    if (!bad) { free(img); fails++; return; }
-    CHECK(mem_verify(img, len, &L, bad) == 0, "verify clean image == 0 damage");
-    free(bad);
-    free(img);
+    int legacy;
+    for (legacy = 0; legacy < 2; legacy++) {
+        img = image_copy(&L, &len, !legacy);
+        if (!img) { fails++; return; }
+        bad = (unsigned char *) malloc(RS03_BITMAP_BYTES(L.total_sectors));
+        if (!bad) { free(img); fails++; return; }
+        CHECK(mem_verify(img, len, &L, bad) == 0,
+              legacy ? "verify clean legacy image == 0 damage"
+                     : "verify clean image == 0 damage");
+        free(bad);
+        free(img);
+    }
 }
 
 /* ---- corrupt + repair round trip ------------------------------------ */
@@ -313,12 +344,12 @@ static void test_verify_clean(void)
  * byte flipped), then check verify flags exactly those sectors, fix
  * repairs byte-identically, and the result verifies clean.
  */
-static void round_trip(const char *name,
+static void round_trip(const char *name, int crcblocks,
                        const unsigned long *victims, int nv, int zero)
 {
     rs03_layout L;
     size_t len;
-    unsigned char *orig = build_image(&L, &len);
+    unsigned char *orig = image_copy(&L, &len, crcblocks);
     unsigned char *img, *bad;
     unsigned long s, flagged = 0, expected = 0;
     long ndmg, uncorr;
@@ -370,12 +401,74 @@ static void round_trip(const char *name,
 static void test_repair(void)
 {
     unsigned long v[3];
+    unsigned long first_crc = (unsigned long) (NDATA - 1) * SPL;
 
     /* Three data sectors at different codeword positions. */
     v[0] = 0;                        /* layer 0, pos 0 */
     v[1] = 1;                        /* layer 0, pos 1 */
     v[2] = 5UL * SPL + 2;            /* layer 5, pos 2 */
-    round_trip("data sectors", v, 3, 0);
+    round_trip("data sectors", 1, v, 3, 0);
+    round_trip("data sectors, legacy image", 0, v, 3, 0);
+
+    /* #1066: one zeroed CRC sector (as `dd conv=noerror,sync` leaves an
+     * unreadable one), data intact: one damaged sector, not 84. */
+    v[0] = first_crc + 1;            /* covers the data at position 2 */
+    round_trip("CRC sector alone", 1, v, 1, 1);
+    round_trip("CRC sector alone, legacy image", 0, v, 1, 1);
+
+    /* ... plus one data sector it vouched for (position 2): the decoder
+     * finds it through the syndromes. */
+    v[1] = 7UL * SPL + 2;
+    round_trip("CRC sector + data it covers", 1, v, 2, 1);
+    round_trip("CRC sector + data it covers, legacy image", 0, v, 2, 1);
+
+    /* ... plus one data sector another CRC sector vouches for. */
+    v[1] = 7UL * SPL + 0;
+    round_trip("CRC sector + other data", 1, v, 2, 1);
+
+    /* The wrap: the last CRC sector covers position 0. */
+    v[0] = first_crc + SPL - 1;
+    v[1] = 3UL * SPL + 0;
+    round_trip("last CRC sector + position-0 data", 1, v, 2, 1);
+
+    /* A flipped (not zeroed) CRC sector and a damaged parity sector at
+     * the position it leaves unverified. */
+    v[0] = first_crc + 0;
+    v[1] = (unsigned long) (NDATA - 1 + 1) * SPL + 1;   /* parity, pos 1 */
+    round_trip("CRC sector + parity it leaves unverified", 1, v, 2, 0);
+}
+
+/* ---- the unverified data cannot be resolved ------------------------- */
+
+static void test_crc_damage_beyond_capacity(void)
+{
+    /* A damaged CRC sector and more damaged data at the position it
+     * covered than the syndromes can locate: verify must still report
+     * the damage, and fix must refuse rather than mis-repair. */
+    rs03_layout L;
+    size_t len;
+    unsigned char *img = build_image(&L, &len);
+    unsigned char *bad;
+    long ndmg, uncorr;
+    int layer;
+
+    if (!img) { fails++; return; }
+    bad = (unsigned char *) malloc(RS03_BITMAP_BYTES(L.total_sectors));
+    if (!bad) { free(img); fails++; return; }
+    zero_sector(img, L.first_crc_pos + 0);          /* covers position 1 */
+    for (layer = 0; layer < L.ndata - 1; layer++) {
+        flip_sector(img, rs03_sector_index(&L, layer, 1));
+    }
+    for (layer = L.ndata; layer < L.ndata + 90; layer++) {
+        flip_sector(img, rs03_sector_index(&L, layer, 1));
+    }
+    ndmg = mem_verify(img, len, &L, bad);
+    CHECK(ndmg > 0, "beyond-capacity CRC + data damage is reported");
+    uncorr = mem_fix(img, len, &L, bad);
+    CHECK(uncorr > 0 || mem_verify(img, len, &L, bad) != 0,
+          "beyond-capacity CRC + data damage is not reported as repaired");
+    free(bad);
+    free(img);
 }
 
 /* ---- uncorrectable: too many erasures in one codeword --------------- */
@@ -601,6 +694,7 @@ int main(void)
     test_calc_layout();
     test_verify_clean();
     test_repair();
+    test_crc_damage_beyond_capacity();
     test_uncorrectable();
     test_uncorrectable_late_byte();
     test_truncated();
@@ -608,7 +702,8 @@ int main(void)
     test_parse_spl_bound();
     test_parse_pvd();
 
-    free(built);
+    free(built[0]);
+    free(built[1]);
     if (fails == 0) {
         printf("test_ecc: OK\n");
     }

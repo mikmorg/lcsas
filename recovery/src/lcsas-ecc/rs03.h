@@ -129,11 +129,30 @@ int rs03_parse(rs03_io *io, rs03_layout *out);
 unsigned long rs03_crc32(const unsigned char *data, size_t len);
 
 /*
+ * The CrcBlock dvdisaster lays over the end of every CRC sector (uint32
+ * slot 256 on, src/dvdisaster.h struct _CrcBlock): the cookie, method,
+ * geometry, and a self-CRC over the whole 2048-byte sector.
+ * rs03_crcblock_valid returns 1 if `sec` carries a CrcBlock that passes
+ * its self-check.  rs03_crcblock_write writes one into `sec` (whose data
+ * CRC slots must already be filled: the self-CRC covers them).
+ */
+int  rs03_crcblock_valid(const unsigned char *sec);
+void rs03_crcblock_write(unsigned char *sec, const rs03_layout *L,
+                         unsigned int in_last);
+
+/*
  * Verify the image.  `bad` must hold RS03_BITMAP_BYTES(total_sectors)
  * bytes; on return bit s is set for each sector found damaged:
  *
- *   - a data sector whose CRC mismatches its CRC slot, or that (or
- *     whose CRC slot) is past the end of the image;
+ *   - a data sector whose CRC mismatches a trusted CRC sector, or that
+ *     is past the end of the image;
+ *   - a CRC sector that fails its CrcBlock self-check (or, in an image
+ *     with no CrcBlocks, whose stored CRCs mismatch most of the data
+ *     sectors they cover), or that is past the end of the image (#1066).
+ *     The data sectors such a CRC sector covers are unverified, not
+ *     damaged: they are confirmed through the Reed-Solomon syndromes of
+ *     their codeword, and only a sector the decoder must change is
+ *     marked (a parity sector it must change is marked too);
  *   - a parity sector past the end of the image.
  *
  * Returns the number of damaged sectors, -1 on an I/O error, -2 when

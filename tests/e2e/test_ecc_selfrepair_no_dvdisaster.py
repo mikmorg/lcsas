@@ -168,20 +168,26 @@ def test_fix_to_out_leaves_source_untouched(
     assert out.read_bytes() == original, "out image must be the clean repair"
 
 
-# ---- #1071: fix never damages the image it was given ----------------------
+# ---- #1066: damage to the CRC layer itself --------------------------------
+#
+# The fixture's geometry (ecc_make_fixture.c): 3 sectors per layer, 85 data
+# layers (84 data + the CRC layer), so the CRC layer is sectors 252..254.
+# CRC sector 252+i holds the CRCs of the data sectors at position i+1.
+FIRST_CRC = 84 * 3
+
 
 @pytest.fixture(scope="module")
 def images(
     ecc_tools: tuple[Path, Path], tmp_path_factory: pytest.TempPathFactory,
 ) -> dict[bool, bytes]:
-    """The clean fixture image, built once (each build solves 170
-    parity roots per position)."""
+    """The clean fixture image, with CrcBlocks and legacy, built once
+    (each build solves 170 parity roots per position)."""
     fixture_bin, _ = ecc_tools
     d = tmp_path_factory.mktemp("ecc_images")
     out: dict[bool, bytes] = {}
-    for legacy in (False,):
+    for legacy in (False, True):
         img = d / f"legacy{int(legacy)}.img"
-        args = [str(fixture_bin), str(img)]
+        args = [str(fixture_bin), str(img)] + (["--legacy"] if legacy else [])
         assert subprocess.run(args, capture_output=True).returncode == 0
         out[legacy] = img.read_bytes()
     return out
@@ -193,6 +199,45 @@ def _zero_sectors(img: Path, sectors: list[int]) -> None:
         data[s * SECTOR:(s + 1) * SECTOR] = bytes(SECTOR)
     img.write_bytes(bytes(data))
 
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["crcblocks", "legacy"])
+@pytest.mark.parametrize(
+    "victims",
+    [
+        [FIRST_CRC + 1],                    # the CRC sector alone
+        [FIRST_CRC + 1, 7 * 3 + 2],         # + a data sector it covered
+        [FIRST_CRC + 2, 3 * 3 + 0],         # the wrap: last CRC sector
+    ],
+    ids=["crc-only", "crc+covered-data", "crc-wrap+data"],
+)
+def test_crc_layer_damage_repairs(
+    ecc_tools: tuple[Path, Path], images: dict[bool, bytes], tmp_path: Path,
+    legacy: bool, victims: list[int],
+) -> None:
+    """A zeroed CRC sector (what `dd conv=noerror,sync` leaves for an
+    unreadable one) is one damaged sector, not 84, and fix repairs it:
+    before #1066 verify blamed every data sector the CRC sector covered
+    and fix refused to write.  `legacy` is an image with no CrcBlocks,
+    as lcsas-ecc augment wrote them before."""
+    _, ecc = ecc_tools
+    img = tmp_path / "disc.img"
+    original = images[legacy]
+    img.write_bytes(original)
+    _zero_sectors(img, victims)
+
+    r = subprocess.run([str(ecc), "verify", str(img)],
+                       capture_output=True, text=True)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert f"-- {len(victims)} damaged data sector(s)" in r.stdout, r.stdout
+
+    r = subprocess.run([str(ecc), "fix", str(img)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert img.read_bytes() == original, "repair was not byte-identical"
+    assert not Path(str(img) + ".part").exists()
+
+
+# ---- #1071: fix never damages the image it was given ----------------------
 
 def _damaged_fixture(clean: bytes, img: Path) -> bytes:
     img.write_bytes(clean)

@@ -12,7 +12,7 @@
  * an *erasure* (known position, unknown value).  The decoder is
  * dvdisaster's error+erasure decoder: the erasure positions seed the
  * locator and Berlekamp-Massey finds any further errors within
- * capacity.
+ * capacity, which is how sectors that no CRC vouches for are checked.
  *
  * The image is streamed (#1067): every pass reads RS03_CHUNK_POS codeword
  * positions at a time, one contiguous run per layer, so memory is a
@@ -49,6 +49,26 @@ static unsigned long rd_u32le(const unsigned char *p)
 #define OFF_DATABYTES         76   /* ndata  */
 #define OFF_ECCBYTES          80   /* nroots */
 #define OFF_SECTORSPERLAYER   120
+
+/* ---- CrcBlock field offsets ----------------------------------------- */
+/*
+ * struct _CrcBlock (src/dvdisaster.h of the pinned 0.79.10 source, in
+ * recovery/UPSTREAM.sha256), laid over each CRC sector: 256 uint32 CRC
+ * slots, then the block.  Offsets from offsetof() on that struct (the
+ * two guint64 fields are 8-byte aligned) and confirmed on the CRC
+ * sectors of an image real dvdisaster augmented.
+ */
+#define CB_COOKIE             1024
+#define CB_METHOD             1036
+#define CB_CREATOR            1044
+#define CB_NEEDED             1048
+#define CB_FPSECTOR           1052
+#define CB_DATASECTORS        1088
+#define CB_INLAST             1096
+#define CB_DATABYTES          1100
+#define CB_ECCBYTES           1104
+#define CB_SECTORSPERLAYER    1112
+#define CB_SELFCRC            1120
 
 /* dvdisaster's selfCRC placeholder on little-endian: the bytes of the CRC
  * field hold 0x004c5047 ("PLG") while the header CRC (and the CrcBlock
@@ -320,6 +340,47 @@ int rs03_parse(rs03_io *io, rs03_layout *out)
     return -1;
 }
 
+/* ---- CrcBlock ------------------------------------------------------- */
+
+int rs03_crcblock_valid(const unsigned char *sec)
+{
+    unsigned char ph[4];
+    unsigned long c;
+
+    if (memcmp(sec + CB_COOKIE, RS03_COOKIE, RS03_COOKIE_LEN) != 0
+        || memcmp(sec + CB_METHOD, "RS03", 4) != 0) {
+        return 0;
+    }
+    /* selfCRC = Crc32 over the whole 2048-byte sector with the
+     * placeholder in the selfCRC field (rs03-recognize.c valid_crc_block). */
+    wr_u32le(ph, RS03_SELFCRC_PLACEHOLDER);
+    c = crc_update(0xffffffffUL, sec, CB_SELFCRC);
+    c = crc_update(c, ph, 4);
+    c = crc_update(c, sec + CB_SELFCRC + 4,
+                   RS03_SECTOR_SIZE - CB_SELFCRC - 4);
+    return c == rd_u32le(sec + CB_SELFCRC);
+}
+
+void rs03_crcblock_write(unsigned char *sec, const rs03_layout *L,
+                         unsigned int in_last)
+{
+    /* rs03-create.c prepare_crc_block.  methodFlags, mediumFP and
+     * mediumSum stay zero, as in the header write_ecc_header writes. */
+    memset(sec + CB_COOKIE, 0, RS03_SECTOR_SIZE - CB_COOKIE);
+    memcpy(sec + CB_COOKIE, RS03_COOKIE, RS03_COOKIE_LEN);
+    memcpy(sec + CB_METHOD, "RS03", 4);
+    wr_u32le(sec + CB_CREATOR, RS03_CREATOR_VERSION);
+    wr_u32le(sec + CB_NEEDED, RS03_NEEDED_VERSION);
+    wr_u32le(sec + CB_FPSECTOR, RS03_FINGERPRINT_SECTOR);
+    wr_u64le(sec + CB_DATASECTORS, L->data_sectors);
+    wr_u32le(sec + CB_INLAST, in_last);
+    wr_u32le(sec + CB_DATABYTES, (unsigned long) L->ndata);
+    wr_u32le(sec + CB_ECCBYTES, (unsigned long) L->nroots);
+    wr_u64le(sec + CB_SECTORSPERLAYER, L->sectors_per_layer);
+    wr_u32le(sec + CB_SELFCRC, RS03_SELFCRC_PLACEHOLDER);
+    wr_u32le(sec + CB_SELFCRC, rs03_crc32(sec, RS03_SECTOR_SIZE));
+}
+
 /* ---- Reed-Solomon error+erasure decode ------------------------------ */
 /*
  * One codeword has 255 symbols, one per layer, at a fixed (pos, byte)
@@ -382,9 +443,8 @@ static int decode_codeword(unsigned char *sym,        /* 255 symbols, in/out */
     int i, j, k, r, el, deg_lambda, deg_omega, count;
     int discr_r, tmp, num1, num2, den, syn_error;
 
-    if (nerased == 0) {
-        return 0;
-    }
+    /* No early return when nothing is erased: a codeword whose sectors
+     * no CRC vouches for is checked through its syndromes (#1066). */
     if (nerased > nroots) {
         return -1;              /* uncorrectable */
     }
@@ -639,6 +699,54 @@ static unsigned long count_bits(const unsigned char *bm, unsigned long n)
     return total;
 }
 
+/*
+ * Check the codeword at position `pos` (chunk slot `i`) through its
+ * Reed-Solomon syndromes.  `erased[layer]` marks known erasures,
+ * `trusted[layer]` sectors vouched for by a check of their own (a CRC
+ * sector with a valid CrcBlock).  On success sets changed[layer] for
+ * every non-erased sector the decoder must change and returns 0.
+ * Returns -1 when the codeword cannot be decoded, or when the decoder
+ * would change a trusted sector (a miscorrection): then nothing is
+ * known about the unverified sectors.
+ */
+static int syndrome_check(const rs03_chunk *c, unsigned long i,
+                          const unsigned char *erased,
+                          const unsigned char *trusted,
+                          unsigned char *changed)
+{
+    int erased_pos[MAXSYM];
+    int nerased = 0, layer, b;
+    unsigned char sym[MAXSYM], orig[MAXSYM];
+
+    memset(changed, 0, GF_FIELDMAX);
+    for (layer = 0; layer < GF_FIELDMAX; layer++) {
+        if (erased[layer]) {
+            erased_pos[nerased++] = layer;
+        }
+    }
+    if (nerased > c->L->nroots) {
+        return -1;
+    }
+    for (b = 0; b < RS03_SECTOR_SIZE; b++) {
+        for (layer = 0; layer < GF_FIELDMAX; layer++) {
+            sym[layer] = chunk_sec(c, layer, i)[b];
+        }
+        memcpy(orig, sym, GF_FIELDMAX);
+        if (decode_codeword(sym, erased_pos, nerased, c->L->nroots) != 0) {
+            return -1;
+        }
+        for (layer = 0; layer < GF_FIELDMAX; layer++) {
+            if (sym[layer] != orig[layer] && !erased[layer]) {
+                if (trusted[layer]) {
+                    return -1;
+                }
+                changed[layer] = 1;
+            }
+        }
+    }
+    return 0;
+}
+
 /* ---- verification --------------------------------------------------- */
 /*
  * CRC layer storage -- dvdisaster RS03 conformant (src/rs03-create.c,
@@ -657,47 +765,62 @@ static unsigned long count_bits(const unsigned char *bm, unsigned long n)
  * (lcsas-ecc's own test encoder mirrors this chain-back so the C
  * self round-trip stays self-consistent; see recovery/tests/test_ecc.c.)
  *
- * The metadata CrcBlock (cookie/method/geometry) that dvdisaster overlays
+ * The CrcBlock (cookie/method/geometry/self-CRC) that dvdisaster overlays
  * at the END of each CRC sector (uint32 slots 256+) never collides with a
- * data slot, since ndata-1 <= 254 < 256.
+ * data slot, since ndata-1 <= 254 < 256.  It lets a damaged CRC sector be
+ * told from damaged data (#1066): a CRC sector whose block fails its
+ * self-check is an erasure in its own codeword (position i), and the
+ * data sectors it vouches for (position i+1) are unverified, not bad.
+ * Images lcsas-ecc augmented before CrcBlocks were written carry none;
+ * there a CRC sector is suspect when its CRCs mismatch most of the data
+ * sectors they cover, since a damaged data sector hits one slot and a
+ * damaged CRC sector all of them.
  */
 long rs03_verify(rs03_io *io, const rs03_layout *L, unsigned char *bad)
 {
     rs03_chunk c;
     unsigned long spl = L->sectors_per_layer;
     int ndl = L->ndata - 1;           /* data layers; also the CRC layer */
-    unsigned long p0, k, i, pos;
+    unsigned long p0, k, i, pos, nblocks = 0;
+    unsigned char *crc_ok = NULL, *suspect = NULL;
     unsigned char prev[RS03_SECTOR_SIZE];
     int prev_missing, layer;
+    long result = -2;
 
     memset(bad, 0, RS03_BITMAP_BYTES(L->total_sectors));
     if (chunk_init(&c, L, io) != 0) {
         return -2;
     }
+    crc_ok = (unsigned char *) calloc(RS03_BITMAP_BYTES(spl), 1);
+    suspect = (unsigned char *) calloc(RS03_BITMAP_BYTES(spl), 1);
+    if (!crc_ok || !suspect) {
+        goto done;
+    }
+    result = -1;
 
-    /* Every data sector against the CRC slot that covers it.  The slots
-     * for position 0 are in the last CRC sector.  dvdisaster
-     * CRC-protects EVERY sector in the data layers -- including the ECC
-     * header sector and the padding region between data_sectors and the
-     * CRC layer.  A data sector, or its CRC slot, past the end of a
-     * truncated image is damage. */
+    /* Pass 1: every data sector against the CRC slot that covers it, and
+     * every CRC sector's own CrcBlock.  The slots for position 0 are in
+     * the last CRC sector. */
     prev_missing = L->first_crc_pos + spl - 1 >= io->nsec;
     memset(prev, 0, sizeof(prev));
     if (!prev_missing
         && io->read(io->ctx, L->first_crc_pos + spl - 1, 1, prev) != 0) {
-        free(c.buf);
-        return -1;
+        goto done;
     }
     for (p0 = 0; p0 < spl; p0 += k) {
         k = spl - p0 < c.kmax ? spl - p0 : c.kmax;
         if (chunk_load(&c, p0, k, 0, ndl + 1) != 0) {
-            free(c.buf);
-            return -1;
+            goto done;
         }
         for (i = 0; i < k; i++) {
             const unsigned char *slots;
             int slots_missing;
             pos = p0 + i;
+            if (L->first_crc_pos + pos < io->nsec
+                && rs03_crcblock_valid(chunk_sec(&c, ndl, i))) {
+                rs03_set_bit(crc_ok, pos, 1);
+                nblocks++;
+            }
             if (i == 0) {
                 slots = prev;
                 slots_missing = prev_missing;
@@ -726,8 +849,79 @@ long rs03_verify(rs03_io *io, const rs03_layout *L, unsigned char *bad)
         rs03_set_bit(bad, pos, 1);
     }
 
+    /* Which CRC sectors are damaged.  A missing one always is. */
+    for (pos = 0; pos < spl; pos++) {
+        int s;
+        if (L->first_crc_pos + pos >= io->nsec) {
+            s = 1;
+        } else if (nblocks > 0) {
+            s = !rs03_bit(crc_ok, pos);
+        } else {
+            unsigned long q = (pos + 1) % spl;
+            int present = 0, mism = 0;
+            for (layer = 0; layer < ndl; layer++) {
+                unsigned long sec = rs03_sector_index(L, layer, q);
+                if (sec < io->nsec) {
+                    present++;
+                    mism += rs03_bit(bad, sec);
+                }
+            }
+            s = present > 0 && 2 * mism > present;
+        }
+        rs03_set_bit(suspect, pos, s);
+        rs03_set_bit(bad, L->first_crc_pos + pos, s);
+    }
+
+    /* Pass 2: the data sectors a damaged CRC sector vouched for are
+     * unverified.  Decode their codeword with only the known erasures:
+     * a sector the decoder must change is damaged, the rest are good.
+     * If the codeword cannot be decoded, keep the CRC verdict above. */
+    for (p0 = 0; p0 < spl; p0 += k) {
+        int any = 0;
+        k = spl - p0 < c.kmax ? spl - p0 : c.kmax;
+        for (i = 0; i < k; i++) {
+            if (rs03_bit(suspect, (p0 + i + spl - 1) % spl)) {
+                any = 1;
+            }
+        }
+        if (!any) {
+            continue;
+        }
+        if (chunk_load(&c, p0, k, 0, GF_FIELDMAX) != 0) {
+            goto done;
+        }
+        for (i = 0; i < k; i++) {
+            unsigned char erased[MAXSYM], trusted[MAXSYM], changed[MAXSYM];
+            pos = p0 + i;
+            if (!rs03_bit(suspect, (pos + spl - 1) % spl)) {
+                continue;
+            }
+            for (layer = 0; layer < GF_FIELDMAX; layer++) {
+                unsigned long sec = rs03_sector_index(L, layer, pos);
+                erased[layer] = (unsigned char) (sec >= io->nsec
+                    || (layer == ndl && rs03_bit(suspect, pos)));
+                trusted[layer] = (unsigned char) (layer == ndl
+                    && nblocks > 0 && rs03_bit(crc_ok, pos));
+            }
+            if (syndrome_check(&c, i, erased, trusted, changed) != 0) {
+                continue;
+            }
+            for (layer = 0; layer < GF_FIELDMAX; layer++) {
+                if (!erased[layer]) {
+                    rs03_set_bit(bad, rs03_sector_index(L, layer, pos),
+                                 changed[layer]);
+                }
+            }
+        }
+    }
+
+    result = (long) count_bits(bad, L->total_sectors);
+
+done:
     free(c.buf);
-    return (long) count_bits(bad, L->total_sectors);
+    free(crc_ok);
+    free(suspect);
+    return result;
 }
 
 /* ---- repair --------------------------------------------------------- */
@@ -1106,6 +1300,16 @@ int rs03_augment(const unsigned char *data, size_t data_len,
                          + (size_t) layer * 4, crc);
         }
     }
+    /* Then the CrcBlock of every CRC sector, as dvdisaster writes it
+     * (prepare_crc_block), so a damaged CRC sector is recognised as such
+     * by lcsas-ecc and by dvdisaster (#1066).  Its self-CRC covers the
+     * slots, so it comes after them; the parity covers the CRC layer, so
+     * it comes before the parity. */
+    for (pos = 0; pos < L.sectors_per_layer; pos++) {
+        rs03_crcblock_write(img + (size_t) (L.first_crc_pos + pos)
+                                  * RS03_SECTOR_SIZE, &L, in_last);
+    }
+
     /* Parity layers: flag every parity sector as an erasure and let the
      * conformant decoder solve them.  This computes exactly the parity
      * dvdisaster would, because rs03_fix uses dvdisaster's RS parameters
