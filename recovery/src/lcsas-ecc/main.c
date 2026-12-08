@@ -14,13 +14,20 @@
  *   2  no RS03 ECC header / not an augmented image
  *   3  usage / I/O error
  *
- * The repaired image replaces the input by default so that the
- * recovery scripts can simply re-mount and re-extract.  --out writes a
- * repaired copy and leaves the input untouched.  Either way the new image is
+ * The repaired image replaces the input by default so that the recovery
+ * scripts can simply re-mount and re-extract.  --out writes a repaired
+ * copy and leaves the input untouched.  Either way the new image is
  * written to "<target>.part", flushed to disk, and only then renamed
  * over the target (#1071): a full disk or an I/O error part-way leaves
  * the original image -- perhaps the heir's only readable copy of the
  * disc -- exactly as it was.
+ *
+ * verify and fix stream the image (#1067): a BD image is tens of GB,
+ * far more than memory, and past 2 GiB a `long` file offset (Windows,
+ * armv7) no longer reaches it.  Offsets are 64-bit on every target
+ * (fseeko with _FILE_OFFSET_BITS=64, _fseeki64 on Windows).  augment
+ * still builds the image in memory: it runs on the owner's computer,
+ * off the restore path.
  *
  * C89; self-contained (stdio/stdlib/string plus fsync/rename).  Built
  * and cross-built exactly like lcsas-shares.
@@ -51,39 +58,71 @@
 #include <stdlib.h>
 #include <string.h>
 
-static int slurp(const char *path, unsigned char **buf, size_t *len)
+/* ---- 64-bit file I/O ------------------------------------------------ */
+
+static int seek64(FILE *f, rs03_off off, int whence)
+{
+#ifdef _WIN32
+    return _fseeki64(f, off, whence);
+#else
+    return fseeko(f, off, whence);
+#endif
+}
+
+static rs03_off tell64(FILE *f)
+{
+#ifdef _WIN32
+    return _ftelli64(f);
+#else
+    return ftello(f);
+#endif
+}
+
+static int file_read(void *ctx, unsigned long first, unsigned long count,
+                     unsigned char *buf)
+{
+    FILE *f = (FILE *) ctx;
+    if (seek64(f, rs03_sector_offset(first), SEEK_SET) != 0) {
+        return -1;
+    }
+    return fread(buf, RS03_SECTOR_SIZE, count, f) == count ? 0 : -1;
+}
+
+static int file_write(void *ctx, unsigned long first, unsigned long count,
+                      const unsigned char *buf)
+{
+    FILE *f = (FILE *) ctx;
+    if (seek64(f, rs03_sector_offset(first), SEEK_SET) != 0) {
+        return -1;
+    }
+    return fwrite(buf, RS03_SECTOR_SIZE, count, f) == count ? 0 : -1;
+}
+
+/* Open `path` as an rs03_io; *size gets its length in bytes. */
+static FILE *open_image(const char *path, rs03_io *io, rs03_off *size)
 {
     FILE *f = fopen(path, "rb");
-    long sz;
-    unsigned char *b;
-    size_t got;
+    rs03_off sz, nsec;
 
     if (!f) {
         fprintf(stderr, "lcsas-ecc: cannot open %s\n", path);
-        return -1;
+        return NULL;
     }
-    if (fseek(f, 0, SEEK_END) != 0 || (sz = ftell(f)) < 0
-        || fseek(f, 0, SEEK_SET) != 0) {
+    if (seek64(f, 0, SEEK_END) != 0 || (sz = tell64(f)) < 0
+        || seek64(f, 0, SEEK_SET) != 0) {
         fprintf(stderr, "lcsas-ecc: cannot size %s\n", path);
         fclose(f);
-        return -1;
+        return NULL;
     }
-    b = (unsigned char *) malloc((size_t) sz ? (size_t) sz : 1);
-    if (!b) {
-        fprintf(stderr, "lcsas-ecc: out of memory\n");
-        fclose(f);
-        return -1;
-    }
-    got = fread(b, 1, (size_t) sz, f);
-    fclose(f);
-    if (got != (size_t) sz) {
-        fprintf(stderr, "lcsas-ecc: short read on %s\n", path);
-        free(b);
-        return -1;
-    }
-    *buf = b;
-    *len = (size_t) sz;
-    return 0;
+    nsec = sz / RS03_SECTOR_SIZE;
+    io->ctx = f;
+    /* No medium has 2^32 sectors (8 TiB); past that is all the same. */
+    io->nsec = nsec > (rs03_off) 0xffffffffUL
+             ? 0xffffffffUL : (unsigned long) nsec;
+    io->read = file_read;
+    io->write = file_write;
+    *size = sz;
+    return f;
 }
 
 /* ---- safe replace: <target>.part, flush, sync, rename (#1071) ------- */
@@ -176,39 +215,7 @@ static int write_failed(FILE *pf, const char *part, const char *target)
     return 3;
 }
 
-/* Write `buf` to `target` through <target>.part.  0, or 3 on failure. */
-static int dump(const char *target, const unsigned char *buf, size_t len)
-{
-    char *part = part_name(target);
-    FILE *pf;
-    int rc;
-
-    if (!part) {
-        fprintf(stderr, "lcsas-ecc: out of memory\n");
-        return 3;
-    }
-    pf = fopen(part, "wb");
-    if (!pf || fwrite(buf, 1, len, pf) != len) {
-        rc = write_failed(pf, part, target);
-        free(part);
-        return rc;
-    }
-    if (sync_close(pf) != 0) {
-        rc = write_failed(NULL, part, target);
-        free(part);
-        return rc;
-    }
-    if (replace_file(part, target) != 0) {
-        /* The new image is complete and on disk; keep it for the heir. */
-        fprintf(stderr,
-                "lcsas-ecc: cannot replace %s; it is unchanged, and the "
-                "new image is %s\n", target, part);
-        free(part);
-        return 3;
-    }
-    free(part);
-    return 0;
-}
+/* ---- commands ------------------------------------------------------- */
 
 static void print_info(const rs03_layout *L)
 {
@@ -225,48 +232,72 @@ static void print_info(const rs03_layout *L)
            100.0 * (double) L->nroots / (double) L->ndata);
 }
 
+/* Open + parse.  Returns the open FILE, or NULL with *rc set (2/3). */
+static FILE *open_parsed(const char *path, rs03_io *io, rs03_layout *L,
+                         int *rc)
+{
+    rs03_off size;
+    FILE *f = open_image(path, io, &size);
+    int prc;
+    if (!f) {
+        *rc = 3;
+        return NULL;
+    }
+    prc = rs03_parse(io, L);
+    if (prc == -2) {
+        fprintf(stderr, "lcsas-ecc: cannot read %s\n", path);
+        fclose(f);
+        *rc = 3;
+        return NULL;
+    }
+    if (prc != 0) {
+        fprintf(stderr, "lcsas-ecc: no RS03 ECC header in %s\n", path);
+        fclose(f);
+        *rc = 2;
+        return NULL;
+    }
+    return f;
+}
+
 static int cmd_info(const char *path)
 {
-    unsigned char *img;
-    size_t len;
+    rs03_io io;
     rs03_layout L;
-    if (slurp(path, &img, &len) != 0) {
-        return 3;
-    }
-    if (rs03_parse(img, len, &L) != 0) {
-        fprintf(stderr, "lcsas-ecc: no RS03 ECC header in %s\n", path);
-        free(img);
-        return 2;
+    int rc = 0;
+    FILE *f = open_parsed(path, &io, &L, &rc);
+    if (!f) {
+        return rc;
     }
     print_info(&L);
-    free(img);
+    fclose(f);
     return 0;
 }
 
 static int cmd_verify(const char *path)
 {
-    unsigned char *img, *bad;
-    size_t len;
+    rs03_io io;
     rs03_layout L;
+    unsigned char *bad;
     long ndamaged;
+    int rc = 0;
+    FILE *f = open_parsed(path, &io, &L, &rc);
 
-    if (slurp(path, &img, &len) != 0) {
-        return 3;
+    if (!f) {
+        return rc;
     }
-    if (rs03_parse(img, len, &L) != 0) {
-        fprintf(stderr, "lcsas-ecc: no RS03 ECC header in %s\n", path);
-        free(img);
-        return 2;
-    }
-    bad = (unsigned char *) malloc((size_t) L.total_sectors);
+    bad = (unsigned char *) malloc(RS03_BITMAP_BYTES(L.total_sectors));
     if (!bad) {
         fprintf(stderr, "lcsas-ecc: out of memory\n");
-        free(img);
+        fclose(f);
         return 3;
     }
-    ndamaged = rs03_verify(img, len, &L, bad);
+    ndamaged = rs03_verify(&io, &L, bad);
     free(bad);
-    free(img);
+    fclose(f);
+    if (ndamaged == -2) {
+        fprintf(stderr, "lcsas-ecc: out of memory\n");
+        return 3;
+    }
     if (ndamaged < 0) {
         fprintf(stderr, "lcsas-ecc: structural error verifying %s\n", path);
         return 3;
@@ -280,90 +311,159 @@ static int cmd_verify(const char *path)
     return 1;
 }
 
+/* Copy sectors [0, total) of `src` to `dst`, zero past src's end. */
+static int copy_image(rs03_io *src, FILE *dst, unsigned long total)
+{
+    enum { BATCH = 64 };
+    unsigned char *buf = (unsigned char *) malloc(
+        (size_t) BATCH * RS03_SECTOR_SIZE);
+    unsigned long s, n, avail;
+
+    if (!buf) {
+        return -1;
+    }
+    for (s = 0; s < total; s += n) {
+        n = total - s < BATCH ? total - s : BATCH;
+        avail = 0;
+        if (s < src->nsec) {
+            avail = src->nsec - s < n ? src->nsec - s : n;
+            if (src->read(src->ctx, s, avail, buf) != 0) {
+                free(buf);
+                return -1;
+            }
+        }
+        if (avail < n) {
+            memset(buf + (size_t) avail * RS03_SECTOR_SIZE, 0,
+                   (size_t) (n - avail) * RS03_SECTOR_SIZE);
+        }
+        if (fwrite(buf, RS03_SECTOR_SIZE, n, dst) != n) {
+            free(buf);
+            return -1;
+        }
+    }
+    free(buf);
+    return 0;
+}
+
 static int cmd_fix(const char *path, const char *out)
 {
-    unsigned char *img, *bad, *work;
-    size_t len, need;
+    rs03_io io, pio;
     rs03_layout L;
+    unsigned char *bad;
     long ndamaged, uncorrectable, recheck;
+    const char *target = out ? out : path;
+    char *part;
+    FILE *f, *pf;
+    int rc = 0;
 
-    if (slurp(path, &img, &len) != 0) {
-        return 3;
+    f = open_parsed(path, &io, &L, &rc);
+    if (!f) {
+        return rc;
     }
-    if (rs03_parse(img, len, &L) != 0) {
-        fprintf(stderr, "lcsas-ecc: no RS03 ECC header in %s\n", path);
-        free(img);
-        return 2;
-    }
-
-    bad = (unsigned char *) malloc((size_t) L.total_sectors);
-    if (!bad) {
+    bad = (unsigned char *) malloc(RS03_BITMAP_BYTES(L.total_sectors));
+    part = part_name(target);
+    if (!bad || !part) {
         fprintf(stderr, "lcsas-ecc: out of memory\n");
-        free(img);
+        free(bad);
+        free(part);
+        fclose(f);
         return 3;
     }
-    ndamaged = rs03_verify(img, len, &L, bad);
+    ndamaged = rs03_verify(&io, &L, bad);
     if (ndamaged < 0) {
-        fprintf(stderr, "lcsas-ecc: structural error verifying %s\n", path);
+        if (ndamaged == -2) {
+            fprintf(stderr, "lcsas-ecc: out of memory\n");
+        } else {
+            fprintf(stderr, "lcsas-ecc: structural error verifying %s\n",
+                    path);
+        }
         free(bad);
-        free(img);
+        free(part);
+        fclose(f);
         return 3;
     }
     if (ndamaged == 0) {
         printf("OK: %s -- no repair needed\n", path);
         free(bad);
-        free(img);
+        free(part);
+        fclose(f);
         return 0;
     }
 
-    /* The decoder needs the full medium in memory.  A short/truncated
-     * image is zero-extended to total_sectors (the missing tail is all
-     * erasures already flagged by verify). */
-    need = (size_t) L.total_sectors * RS03_SECTOR_SIZE;
-    if (len >= need) {
-        work = img;
-    } else {
-        work = (unsigned char *) malloc(need);
-        if (!work) {
-            fprintf(stderr, "lcsas-ecc: out of memory\n");
-            free(bad);
-            free(img);
-            return 3;
-        }
-        memcpy(work, img, len);
-        memset(work + len, 0, need - len);
-        free(img);
-        img = work;
-    }
-
-    uncorrectable = rs03_fix(work, need, &L, bad);
-    if (uncorrectable < 0) {
-        fprintf(stderr, "lcsas-ecc: structural error repairing %s\n", path);
+    /* Work on a full-medium copy: a short/truncated image is
+     * zero-extended to total_sectors (the missing tail is all erasures
+     * already flagged by verify). */
+    pf = fopen(part, "wb+");
+    if (!pf) {
+        fclose(f);
+        rc = write_failed(NULL, part, target);
         free(bad);
-        free(work);
-        return 3;
+        free(part);
+        return rc;
+    }
+    if (copy_image(&io, pf, L.total_sectors) != 0) {
+        fclose(f);
+        rc = write_failed(pf, part, target);
+        free(bad);
+        free(part);
+        return rc;
+    }
+    fclose(f);          /* Windows cannot replace a file that is open */
+
+    pio.ctx = pf;
+    pio.nsec = L.total_sectors;
+    pio.read = file_read;
+    pio.write = file_write;
+    uncorrectable = rs03_fix(&pio, &L, bad);
+    if (uncorrectable < 0) {
+        if (uncorrectable == -2) {
+            fprintf(stderr, "lcsas-ecc: out of memory\n");
+        } else {
+            fprintf(stderr, "lcsas-ecc: structural error repairing %s\n",
+                    path);
+        }
+        rc = write_failed(pf, part, target);
+        free(bad);
+        free(part);
+        return rc;
     }
 
-    /* Re-verify the repaired data region. */
-    recheck = rs03_verify(work, need, &L, bad);
+    /* Re-verify the repaired copy. */
+    recheck = rs03_verify(&pio, &L, bad);
     free(bad);
+    if (recheck < 0) {
+        rc = write_failed(pf, part, target);
+        free(part);
+        return rc;
+    }
 
     if (uncorrectable > 0 || recheck != 0) {
         fprintf(stderr,
                 "lcsas-ecc: %s -- %ld uncorrectable codeword(s); "
                 "damage exceeds RS03 capacity, NOT writing a partial repair\n",
                 path, uncorrectable > 0 ? uncorrectable : recheck);
-        free(work);
+        fclose(pf);
+        remove(part);
+        free(part);
         return 1;
     }
 
-    if (dump(out ? out : path, work, need) != 0) {
-        free(work);
+    if (sync_close(pf) != 0) {
+        rc = write_failed(NULL, part, target);
+        free(part);
+        return rc;
+    }
+    if (replace_file(part, target) != 0) {
+        /* The repair is complete and on disk; keep it for the heir. */
+        fprintf(stderr,
+                "lcsas-ecc: cannot replace %s; it is unchanged, and the "
+                "repaired image is %s\n", target, part);
+        free(part);
         return 3;
     }
+    free(part);
     printf("REPAIRED: %s -- %ld sector(s) reconstructed -> %s\n",
-           path, ndamaged, out ? out : path);
-    free(work);
+           path, ndamaged, target);
     return 0;
 }
 
@@ -372,16 +472,41 @@ static int cmd_augment(const char *path, const char *out)
     unsigned char *data, *aug;
     size_t data_len, aug_len;
     unsigned int in_last;
+    const char *target = out ? out : path;
+    char *part;
+    rs03_io io;
+    rs03_off size;
+    FILE *f, *pf;
     int rc;
 
-    if (slurp(path, &data, &data_len) != 0) {
+    f = open_image(path, &io, &size);
+    if (!f) {
         return 3;
     }
-    if (data_len == 0) {
+    if (size == 0) {
         fprintf(stderr, "lcsas-ecc: %s is empty, cannot augment\n", path);
-        free(data);
+        fclose(f);
         return 3;
     }
+    data_len = (size_t) size;
+    if ((rs03_off) data_len != size) {
+        fprintf(stderr, "lcsas-ecc: out of memory augmenting %s\n", path);
+        fclose(f);
+        return 3;
+    }
+    data = (unsigned char *) malloc(data_len);
+    if (!data) {
+        fprintf(stderr, "lcsas-ecc: out of memory\n");
+        fclose(f);
+        return 3;
+    }
+    if (fread(data, 1, data_len, f) != data_len) {
+        fprintf(stderr, "lcsas-ecc: short read on %s\n", path);
+        free(data);
+        fclose(f);
+        return 3;
+    }
+    fclose(f);
 
     /* Bytes in the last data sector (2048 if the image is whole sectors). */
     in_last = (unsigned int) (data_len % RS03_SECTOR_SIZE);
@@ -402,14 +527,35 @@ static int cmd_augment(const char *path, const char *out)
         return 3;
     }
 
-    if (dump(out ? out : path, aug, aug_len) != 0) {
+    part = part_name(target);
+    if (!part) {
+        fprintf(stderr, "lcsas-ecc: out of memory\n");
         free(aug);
         return 3;
     }
-    printf("AUGMENTED: %s -- RS03 ECC written (%lu sectors total) -> %s\n",
-           path, (unsigned long) (aug_len / RS03_SECTOR_SIZE),
-           out ? out : path);
+    pf = fopen(part, "wb");
+    if (!pf || fwrite(aug, 1, aug_len, pf) != aug_len) {
+        free(aug);
+        rc = write_failed(pf, part, target);
+        free(part);
+        return rc;
+    }
     free(aug);
+    if (sync_close(pf) != 0) {
+        rc = write_failed(NULL, part, target);
+        free(part);
+        return rc;
+    }
+    if (replace_file(part, target) != 0) {
+        remove(part);
+        fprintf(stderr, "lcsas-ecc: cannot replace %s; it is unchanged\n",
+                target);
+        free(part);
+        return 3;
+    }
+    free(part);
+    printf("AUGMENTED: %s -- RS03 ECC written (%lu sectors total) -> %s\n",
+           path, (unsigned long) (aug_len / RS03_SECTOR_SIZE), target);
     return 0;
 }
 

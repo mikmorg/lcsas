@@ -406,7 +406,9 @@ codeword remains uncorrectable (exit 1).  The repaired image is
 written to `<image>.part` (or `F.part`), flushed to disk and only then
 renamed over the target, so it needs free space for one more copy of
 the image; if writing fails, the original image is left as it was
-(exit 3).
+(exit 3).  `lcsas-ecc` streams the image a few codeword positions at a
+time with 64-bit file offsets, so it handles images of any medium on
+every target, 32-bit ones included.
 
 ### 5.3 Augment (create ECC)
 
