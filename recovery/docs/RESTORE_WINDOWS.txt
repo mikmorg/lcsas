@@ -661,6 +661,12 @@ RESTORE FOLDER NOTES
     again).  Q then Enter at this question stops the script;
     nothing is restored (exit code 65).
 
+  * A folder with an exclamation mark (!) in its name cannot be
+    used: CMD takes the mark out of the names the script passes on.
+    The script says so and asks again.  If your Windows user name
+    has one, the default folder is C:\restored and the tools folder
+    C:\lcsas-tools instead.
+
   * While it runs, the restore also keeps a copy of the packs of
     each data disc it has read, in the tools folder
     (%LOCALAPPDATA%\lcsas-tools, usually on drive C:).  That needs

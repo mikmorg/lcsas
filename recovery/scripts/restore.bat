@@ -122,9 +122,17 @@ set "ARG_OLD_NEW="
 set "FOLDER_ARG="
 set "FOLDER_BASE="
 set "PWFILE_ARG="
+REM #1076: delayed expansion is on, so cmd takes a lone "!" out of every
+REM %1 and %VAR% this script expands: --restore-folder C:\Kim!\files
+REM would restore into C:\Kim\files.  An argument with a "!" is refused,
+REM found in a scope without delayed expansion, where %1 still has it.
+setlocal disabledelayedexpansion
+call :args_bang %*
+endlocal & set "ARGS_BANG=%ARGS_BANG%"
 call :parse_args %*
 REM Top level, not in a ( ) block: an exit /b inside one does not reach
 REM `cmd /c` on real Windows (see the exit 77 note at tier 1).
+if defined ARGS_BANG goto :arg_bang
 if defined ARG_OLD goto :arg_old
 if defined ARG_MISSING goto :arg_missing
 if defined ARG_BAD goto :arg_bad
@@ -134,6 +142,13 @@ if defined PWFILE_ARG if not exist "!LCSAS_PASSWORD_FILE!" goto :arg_pwfile_bad
 if not defined SNAP_BAD goto :snap_ok
 echo ERROR: --snapshot needs a snapshot id: the letters 0-9 and a-f,
 echo as the list of snapshots shows it, or the word latest.
+pause
+exit /b 2
+:arg_bang
+echo ERROR: an argument holds an exclamation mark.  cmd takes that mark
+echo out of the folder and file names this script passes on, so the
+echo restore would use another folder or file.  Use a folder or file
+echo whose name has no exclamation mark.
 pause
 exit /b 2
 :arg_old
@@ -213,10 +228,31 @@ REM %LOCALAPPDATA%\lcsas-tools: not %TEMP%, which Disk Cleanup and
 REM Storage Sense empty.  A run that does not relocate keeps its pack
 REM cache, its catalog copy and the metadata it merges in TOOLS\in-place
 REM (see "A run that does not relocate" below).
+REM
+REM #1076: a user name with a "!" puts one in USERPROFILE, LOCALAPPDATA
+REM and TEMP, and cmd takes it out of every %VAR% here (delayed
+REM expansion is on): the tools folder, the default folder and the
+REM password file would go somewhere else, or nowhere, and the script
+REM would stay on the disc.  Then the tools folder is
+REM %SystemDrive%\lcsas-tools, the default folder is on %SystemDrive%, no
+REM launcher goes on the Desktop, and TEMP is %SystemRoot%\Temp (a file
+REM made there is its maker's own).  LCSAS_TOOLS_DIR with a "!" is
+REM refused.
+set "PROFILE_BANG="
+call :has_bang USERPROFILE
+if defined HAS_BANG set "PROFILE_BANG=1"
+call :has_bang LOCALAPPDATA
+if defined HAS_BANG set "PROFILE_BANG=1"
+call :has_bang TEMP
+if defined HAS_BANG set "TEMP=%SystemRoot%\Temp"
+if defined HAS_BANG set "TMP=%SystemRoot%\Temp"
 if defined LCSAS_RELOCATED goto :tools_from_script
 if defined RESUME goto :tools_from_script
 set "TOOLS=%USERPROFILE%\AppData\Local\lcsas-tools"
 if defined LOCALAPPDATA set "TOOLS=%LOCALAPPDATA%\lcsas-tools"
+if defined PROFILE_BANG set "TOOLS=%SystemDrive%\lcsas-tools"
+call :has_bang LCSAS_TOOLS_DIR
+if defined HAS_BANG goto :tools_bang
 if defined LCSAS_TOOLS_DIR set "TOOLS=%LCSAS_TOOLS_DIR%"
 goto :tools_known
 :tools_from_script
@@ -1080,8 +1116,14 @@ call :say_retired "!REPO!" "!SET_ID!"
 REM ----- Ask for target directory -----------------------------------
 REM Another backup set goes into a folder of its own by default, so its
 REM files do not land among the last set's.
-set "DEFAULT_TARGET=%USERPROFILE%\Documents\restored"
-if defined ANOTHER_PASS set "DEFAULT_TARGET=%USERPROFILE%\Documents\restored-!SET_NAME!"
+REM #1076: with a "!" in USERPROFILE, on %SystemDrive% (see the tools
+REM folder above).  !DT_HOME!, not %USERPROFILE%: a "!" in that broke the
+REM line's !SET_NAME! too.
+set "DT_HOME=%USERPROFILE%\Documents"
+if defined PROFILE_BANG set "DT_HOME=%SystemDrive%"
+set "DEFAULT_TARGET=!DT_HOME!\restored"
+if defined ANOTHER_PASS set "DEFAULT_TARGET=!DT_HOME!\restored-!SET_NAME!"
+set "DT_HOME="
 if defined ANOTHER_PASS if defined FOLDER_BASE call :default_from_base
 echo.
 echo ============================================================
@@ -1139,6 +1181,18 @@ REM The programs get the folder as --restore-folder "<folder>", and a backslash
 REM right before the closing quote escapes it: the program then reads the
 REM rest of the line as part of the folder name (#615).
 if defined TARGET set "TARGET=!TARGET:"=!"
+REM #1076: a folder with a "!" in its name cannot be used: cmd takes the
+REM mark out of every %TARGET% below, so the marker, the folder made and
+REM tier 1 would use another folder than the one shown.  Asked again.
+call :has_bang TARGET
+if not defined HAS_BANG goto :target_no_bang
+echo.
+echo  !TARGET! has an exclamation mark in its name.  cmd takes that
+echo  mark out of the folder names this script passes on, so the restore
+echo  would go into another folder.  Choose a folder whose name has none.
+echo.
+goto :ask_target
+:target_no_bang
 :strip_target
 if defined TARGET if "!TARGET:~-1!"=="\" (
     set "TARGET=!TARGET:~0,-1!"
@@ -2305,6 +2359,33 @@ set "RESUME_TARGET="
 goto :choose_set
 
 REM ----- Subroutines --------------------------------------------------
+
+:has_bang
+REM HAS_BANG = 1 when the variable named %1 holds a "!" (#1076).  Its
+REM value is read as `set` prints it, in a scope without delayed
+REM expansion, where the "!" is not taken out first.  Not `set %1 2^>nul`
+REM in the for: wine's set then reads "NAME 2" as the name.
+setlocal disabledelayedexpansion
+set "HB_V="
+set "HB="
+if not defined %~1 goto :hb_done
+for /f "tokens=1,* delims==" %%A in ('set %~1') do if /i "%%A"=="%~1" set "HB_V=%%B"
+if not defined HB_V goto :hb_done
+if not "%HB_V:!=%"=="%HB_V%" set "HB=1"
+:hb_done
+endlocal & set "HAS_BANG=%HB%"
+goto :eof
+
+:args_bang
+REM ARGS_BANG = 1 when an argument holds a "!" (#1076).  Called in a
+REM scope without delayed expansion, so %1 still has it.
+set "ARGS_BANG="
+:ab_next
+if "%~1"=="" goto :eof
+set "AB_V=%~1"
+if not "%AB_V:!=%"=="%AB_V%" set "ARGS_BANG=1"
+shift
+goto :ab_next
 
 :base_from_target
 REM FOLDER_BASE = TARGET, the folder just restored into, less a
@@ -3493,6 +3574,7 @@ REM The Desktop: where Explorer has it (OneDrive may have moved it),
 REM else %USERPROFILE%\Desktop.
 set "DESKTOP="
 for /f "tokens=1,2,*" %%A in ('reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders" /v Desktop 2^>nul ^<nul') do if /i "%%A"=="Desktop" set "DESKTOP=%%C"
+if defined PROFILE_BANG goto :eof
 if not defined DESKTOP set "DESKTOP=%USERPROFILE%\Desktop"
 if not exist "!DESKTOP!\" goto :eof
 copy /Y "%LAUNCHER%" "!DESKTOP!\Resume LCSAS restore.bat" >nul 2>nul
@@ -3506,6 +3588,14 @@ goto :eof
 
 REM Reached only via `goto` from the check of the tools folder at the
 REM start, before anything in it has changed.
+:tools_bang
+echo ERROR: LCSAS_TOOLS_DIR holds an exclamation mark.  cmd takes that
+echo mark out of the folder names this script uses, so the tools would
+echo go into another folder.  Set it to a folder whose name has none,
+echo or leave it unset.
+pause
+exit /b 1
+
 :tools_taken
 echo ERROR: the tools folder !TOOLS!
 echo is a folder that already holds other files, or a whole drive.  The

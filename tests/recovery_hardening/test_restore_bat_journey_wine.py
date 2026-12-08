@@ -2001,3 +2001,77 @@ def test_a_disc_put_into_the_empty_drive_says_what_taking_it_means(
             f" A backup set added after {LABEL_A} was made may be\r\n"
             " missing: if you have a disc numbered higher than that one, quit\r\n"
             " (Q then ENTER) and start again with that disc in.\r\n") in out, out
+
+
+def test_an_exclamation_mark_in_the_profile_or_a_folder(
+        fresh: _Wine, tmp_path: Path) -> None:
+    """#1076: delayed expansion is on in restore.bat, so cmd takes a lone
+    "!" out of every %VAR% it expands.  A user name with a "!" (Kim!)
+    sent the tools folder, the default folder and the password file
+    (TEMP) to folders that do not exist; a "!" in the typed folder or in
+    --restore-folder sent the restore into another folder than the one
+    shown.
+
+    1. --restore-folder with a "!": refused, exit 2, nothing asked.
+    2. USERPROFILE, LOCALAPPDATA and TEMP with a "!" (set in a wrapper,
+       as wine sets its own): the default folder is on C:, the tools
+       folder is C:\\lcsas-tools, the password file goes to a TEMP
+       without a "!" and is accepted; a typed folder with a "!" is
+       refused and asked again; the restore lands in the default."""
+    wine = fresh
+    docs = _docs()
+    _build_set(tmp_path, docs)
+    meta = tmp_path / "meta"
+    _write_meta(meta, [docs])
+    disc_b = tmp_path / "disc_b"
+    _write_disc(disc_b, LABEL_B, [docs], [docs],
+                _catalog(tmp_path / "cat.db", [docs], None))
+    # Wine sets USERPROFILE and the rest from the prefix, so a wrapper
+    # sets them; its delayed expansion is off, so the "!" stays.
+    (wine.drive_c / "kim.bat").write_bytes(
+        b"@echo off\r\n"
+        b'set "USERPROFILE=C:\\users\\Kim!"\r\n'
+        b'set "LOCALAPPDATA=C:\\users\\Kim!\\AppData\\Local"\r\n'
+        b'set "TEMP=C:\\users\\Kim!\\Temp"\r\n'
+        b'set "TMP=C:\\users\\Kim!\\Temp"\r\n'
+        b"call D:\\recovery\\scripts\\restore.bat %*\r\n")
+    # The free-space check is skipped: with no pack cache yet its `dir`
+    # of that folder trips wine (see the resumed-set test above).  The
+    # META disc stays writable: wine says "Access denied" aloud for the
+    # probe restore.bat writes to find out whether it runs from a disc.
+    env = {"LCSAS_NO_RELOCATE": "1", "LCSAS_PASSWORD": docs.password,
+           "LCSAS_ANOTHER_SET": "0", "LCSAS_SKIP_SPACE_CHECK": "1"}
+    try:
+        _map_drive(wine.prefix, "d", meta)
+        _map_drive(wine.prefix, "e", disc_b)
+        # --- 1. --restore-folder with a "!" --------------------------------
+        rc, out = _quick(wine, "C:\\kim.bat --restore-folder C:\\bang!dir",
+                         {**env, "LCSAS_NEWEST_DISC_PROMPT": "0"})
+        assert rc == 2, f"rc={rc}\n{out}"
+        assert "an argument holds an exclamation mark" in out, out
+        assert "Restore to which folder?" not in out, out
+
+        # --- 2. the profile, then a typed folder, with a "!" ---------------
+        run = _Run(wine, "C:\\kim.bat", env)
+        try:
+            run.answer("Newest data disc: ", "")
+            first = run.expect("Restore to which folder?")
+            first += run.expect("]: ")
+            run.send("C:\\bang!dir")
+            refused = run.expect("Restore to which folder?")
+            run.expect("]: ")
+            run.send("")
+            run.expect("Restore complete")
+        finally:
+            rc = run.finish()
+        out = run.text
+        _assert_clean(out)
+        assert rc == 0, f"rc={rc}\n{out}"
+        assert "[C:\\restored]" in first, first
+        assert "C:\\bang!dir has an exclamation mark in its name." in refused, refused
+        assert not (wine.drive_c / "bangdir").exists()
+        assert not (wine.drive_c / "bang!dir").exists()
+        assert "(a copy in C:\\lcsas-tools\\in-place)" in out, out
+        _assert_restored(wine.drive_c / "restored", docs, out)
+    finally:
+        shutil.rmtree(wine.drive_c / "restored", ignore_errors=True)
