@@ -38,8 +38,7 @@ Python, no third-party shared library.  The `recovery/` tree gives us:
    blob (Poly1305 MAC + SHA-256 content hash), rejecting corrupt data
    rather than restoring it.
 2. A small family of companion C89 binaries built by the same
-   `recovery/Makefile`: `lcsas-restore` (the reader), `lcsas-iso9660`
-   (a Linux ISO mounter for hosts without a loopback mount), `lcsas-shares`
+   `recovery/Makefile`: `lcsas-restore` (the reader), `lcsas-shares`
    (SLIP-0039 share combiner), and **`lcsas-ecc`** — the in-house
    RS03 ECC verify/repair tool (FMT-01) that lets the disc-integrity
    layer repair bit-rot with *nothing* installed (no dvdisaster, no
@@ -84,7 +83,7 @@ recovery/
 ├── VENDORED.sha256                # pinned hashes of the vendored sqlite + zstd source
 ├── UPSTREAM.sha256                # pinned hashes of upstream rustic, restic, CPython, musl loader
 ├── VERSION  TOOLCHAIN             # pinned toolchain provenance
-├── src/                           # C89 source: lcsas-restore, lcsas-iso9660,
+├── src/                           # C89 source: lcsas-restore,
 │   │                              #   lcsas-shares, lcsas-ecc/
 │   └── lcsas-ecc/                 # in-house RS03 verify/repair (FMT-01)
 ├── vendored/                      # sqlite + zstd C source we compile ourselves
@@ -126,9 +125,9 @@ The `--arch` choices are `host` plus the six
 | `x86_64`         | `x86_64-linux-musl-gcc` or `zig cc` | Linux x86_64, static |
 | `aarch64`        | `aarch64-linux-musl-gcc` or `zig cc` | Linux ARM64, static |
 | `armv7`          | `armv7-linux-musleabihf-gcc` or `zig cc` | Linux 32-bit ARM hardfloat |
-| `x86_64-windows` | `zig cc -target x86_64-windows-gnu` | `.exe`; no `lcsas-iso9660` |
-| `x86_64-macos`   | `zig cc -target x86_64-macos` | Mach-O; no `-static`; no `lcsas-iso9660` |
-| `aarch64-macos`  | `zig cc -target aarch64-macos` | Mach-O; no `-static`; no `lcsas-iso9660` |
+| `x86_64-windows` | `zig cc -target x86_64-windows-gnu` | `.exe` |
+| `x86_64-macos`   | `zig cc -target x86_64-macos` | Mach-O; no `-static` |
+| `aarch64-macos`  | `zig cc -target aarch64-macos` | Mach-O; no `-static` |
 
 The six cross targets are exactly the **APPROVED_TARGETS** the META
 disc's required-contents contract demands a tier-1 binary for
@@ -192,18 +191,16 @@ lcsas recovery build [--arch ARCH] [--cc CC] [--verbose]
    - exports a pinned `SOURCE_DATE_EPOCH` (default `1735689600`) for
      reproducibility;
    - **Linux** targets: `make ... all CC=<cc> BUILD=build/<arch>
-     LDFLAGS=-static`, then copies `lcsas-restore` and `lcsas-iso9660`
+     LDFLAGS=-static`, then copies `lcsas-restore`
      into `bin/<arch>/`;
    - **Windows / macOS** targets: invoke the Makefile's dedicated
      `bin/<arch>/lcsas-restore[.exe]` rule (which encodes the
-     `zig cc -target ...` call); Windows binaries get `.exe`; neither
-     Windows nor macOS (Mach-O, non-`-static`) gets `lcsas-iso9660`.
-4. The handler prints the produced `lcsas-restore` path plus the
-   `lcsas-iso9660` if the target produced one, and
+     `zig cc -target ...` call); Windows binaries get `.exe`.
+4. The handler prints the produced `lcsas-restore` path, and
    returns 0.
 
 The `recovery/Makefile` `all:` target builds the full family per arch:
-`lcsas-restore`, `lcsas-iso9660`, `lcsas-shares`, and
+`lcsas-restore`, `lcsas-shares`, and
 `lcsas-ecc` (the in-house RS03 verify/repair tool, FMT-01).
 
 **Expected outcome:** Fresh binaries under `recovery/bin/<arch>/`
@@ -529,7 +526,7 @@ the full `(OS, machine)` matrix and explicit rejections.
   `cross_build`, `run_tests`, `write_manifest`, `SUPPORTED_ARCHES`,
   `_DEFAULT_CC`.
 - `recovery/Makefile` — `all:` (per-arch `lcsas-restore` /
-  `lcsas-iso9660` / `lcsas-shares` / `lcsas-ecc`),
+  `lcsas-shares` / `lcsas-ecc`),
   `test:`, `test-bare-path:`, `repro-check:`, and per-arch
   `bin/<arch>/lcsas-*` rules.
 - `recovery/VENDORED.sha256` — pinned vendored sqlite + zstd source hashes.

@@ -891,7 +891,6 @@ class MetaVolumeBuilder:
             ├── bin/<arch>/lcsas-restore       (if built)
             ├── bin/<arch>/lcsas-shares      (if built)
             ├── bin/<arch>/lcsas-ecc           (if built)
-            ├── bin/<arch>/lcsas-iso9660       (if built)
             ├── src/                            C source
             ├── vendored/                       sqlite + zstd amalgamation
             ├── scripts/                        POSIX-sh drivers

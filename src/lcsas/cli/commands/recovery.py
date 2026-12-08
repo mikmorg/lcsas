@@ -35,8 +35,6 @@ def cmd_recovery(args: argparse.Namespace) -> int:
             logger.error("recovery build failed: %s", exc)
             return 1
         print(f"built {a.arch}: {a.lcsas_restore}")
-        if a.lcsas_iso9660:
-            print(f"  + {a.lcsas_iso9660}")
         return 0
 
     if sub == "test":

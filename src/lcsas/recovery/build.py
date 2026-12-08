@@ -28,7 +28,6 @@ class RecoveryArtifacts:
 
     arch: str
     lcsas_restore: Path
-    lcsas_iso9660: Path | None
 
 
 class RecoveryBuilder:
@@ -99,7 +98,6 @@ class RecoveryBuilder:
         return RecoveryArtifacts(
             arch=arch,
             lcsas_restore=build / "lcsas-restore",
-            lcsas_iso9660=build / "lcsas-iso9660" if (build / "lcsas-iso9660").exists() else None,
         )
 
     def cross_build(self, arch: str, cc: str | None = None,
@@ -123,8 +121,7 @@ class RecoveryBuilder:
         uses ``zig cc -target <arch>-macos`` (no Apple SDK required —
         zig bundles enough libSystem definitions to link Mach-O
         executables for both Apple Silicon and Intel).  Binary has
-        no extension; lcsas-iso9660 is not produced (redundant on
-        Darwin).
+        no extension.
         """
         if arch not in self.SUPPORTED_ARCHES:
             raise ValueError(f"unsupported arch: {arch}")
@@ -159,10 +156,6 @@ class RecoveryBuilder:
             return RecoveryArtifacts(
                 arch=arch,
                 lcsas_restore=exe,
-                # iso9660 is not produced for non-Linux targets: it is
-                # redundant — Windows + macOS can mount ISOs natively
-                # (Mount-DiskImage / hdiutil).
-                lcsas_iso9660=None,
             )
 
         # ── Linux cross-compile path ─────────────────────────────────
@@ -200,17 +193,14 @@ class RecoveryBuilder:
         bin_dir = self._dir / "bin" / arch
         bin_dir.mkdir(parents=True, exist_ok=True)
         build = self._dir / "build" / arch
-        for name in ("lcsas-restore", "lcsas-iso9660"):
-            src = build / name
-            if src.exists():
-                shutil.copy2(str(src), str(bin_dir / name))
-                os.chmod(str(bin_dir / name), 0o755)
+        src = build / "lcsas-restore"
+        if src.exists():
+            shutil.copy2(str(src), str(bin_dir / "lcsas-restore"))
+            os.chmod(str(bin_dir / "lcsas-restore"), 0o755)
 
-        iso9660_path = bin_dir / "lcsas-iso9660"
         return RecoveryArtifacts(
             arch=arch,
             lcsas_restore=bin_dir / "lcsas-restore",
-            lcsas_iso9660=iso9660_path if iso9660_path.exists() else None,
         )
 
     def run_tests(self, verbose: bool = False) -> bool:
