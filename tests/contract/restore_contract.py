@@ -410,6 +410,18 @@ CASES: list[Case] = [
         replaces="new (tier 1 alone: test_tier1_vs_tier2_differential.py)",
     ),
     Case(
+        # #1058: the partial file "<name>.lcsas-partial" passed the
+        # 255-byte name limit, and tier 1 stopped the whole restore.
+        name="names of 254 and 255 bytes",
+        tree={
+            b"a" * 250 + b".txt": File(b"long\n"),
+            b"b" * 251 + b".txt": File(b"longest\n"),
+            b"short.txt": File(b"short\n"),
+        },
+        expect=Outcome(exit=ReaderExit.OK, summary=_DONE),
+        replaces="new (#1058)",
+    ),
+    Case(
         name="escaped names",
         tree=_NAMES_TREE,
         expect=Outcome(exit=ReaderExit.OK, summary=_DONE),
@@ -572,7 +584,7 @@ CASES: list[Case] = [
         tree={b"big.bin": File(random.Random(886).randbytes(4 << 20))},
         faults=Faults(target_full=True),
         # #909: neither reader leaves the part-written file (or its
-        # .lcsas-partial) behind: removing it gives the space back.
+        # partial file) behind: removing it gives the space back.
         expect=Outcome(exit=ReaderExit.DISK_FULL, restored={},
                        summary=r"is full"),
         replaces="new (tier 1 alone: test_tier1_target_full.py)",

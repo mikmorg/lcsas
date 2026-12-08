@@ -286,10 +286,12 @@ $(BUILD)/test_repo: $(TESTDIR)/test_repo.c \
 # only two repo.c dependencies so no encrypted fixture is needed.
 $(BUILD)/test_tree: $(TESTDIR)/test_tree.c \
 		$(BUILD)/tree.o $(BUILD)/path.o $(BUILD)/json_q.o \
-		$(BUILD)/hex.o $(BUILD)/lcsas_io.o $(BUILD)/b64.o
+		$(BUILD)/hex.o $(BUILD)/lcsas_io.o $(BUILD)/b64.o \
+		$(BUILD)/sha256.o
 	$(CC) $(CFLAGS) -I$(SRCDIR) $(TESTDIR)/test_tree.c \
 	    $(BUILD)/tree.o $(BUILD)/path.o $(BUILD)/json_q.o \
-	    $(BUILD)/hex.o $(BUILD)/lcsas_io.o $(BUILD)/b64.o -o $@
+	    $(BUILD)/hex.o $(BUILD)/lcsas_io.o $(BUILD)/b64.o \
+	    $(BUILD)/sha256.o -o $@
 
 # bench_index: the blob-index scaling benchmark scaling_bench.py runs
 # (#791: it was the LCSAS_STRESS_LOOKUPS hook inside lcsas-restore).
@@ -1108,7 +1110,8 @@ FUZZ_TREE_SRCS = \
     $(SRCDIR)/json_q.c \
     $(SRCDIR)/hex.c \
     $(SRCDIR)/lcsas_io.c \
-    $(SRCDIR)/b64.c
+    $(SRCDIR)/b64.c \
+    $(SRCDIR)/sha256.c
 
 $(FUZZ_BUILD)/fuzz_tree_restore: $(FUZZ_DIR)/fuzz_tree_restore.c \
         $(FUZZ_TREE_SRCS)

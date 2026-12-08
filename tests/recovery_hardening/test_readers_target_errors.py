@@ -7,6 +7,8 @@ Repositories come from ``tests/unit/tier3_repo_builder.py``, so no
 rustic is needed.
 
 - #1046: without a terminal, a pack that is not found is named once.
+- #1058: a file name of 242-255 bytes restores (the partial file's
+  name fits), and the restore goes on after it.
 """
 
 from __future__ import annotations
@@ -111,3 +113,27 @@ def test_pack_not_found_named_once_without_a_terminal(tmp_path: Path) -> None:
     assert len(bare) == 1, res.stderr
     assert rows(target) == [("b", f"pack not found: {pack}")]
 
+
+# ── #1058 ────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("reader", ["tier1", "tier3"])
+def test_long_names_restore(reader: str, tmp_path: Path,
+                            tmp_path_factory: pytest.TempPathFactory) -> None:
+    """The issue's repro: before #1058 tier 1 stopped at the long name
+    with exit 1 and restored nothing after it; tier 3 listed it."""
+    long254 = "a" * 250 + ".txt"
+    long255 = "b" * 251 + ".txt"
+    repo = build_repo(tmp_path, {long254: b"hello", long255: b"world",
+                                 "short.txt": b"ok"})
+    target = tmp_path / "out"
+    if reader == "tier1":
+        res = run_tier1(repo, target, tmp_path)
+    else:
+        res = run_tier3(_tier3(tmp_path_factory), repo, target, tmp_path)
+    assert res.returncode == 0, res.stderr
+    assert (target / long254).read_bytes() == b"hello"
+    assert (target / long255).read_bytes() == b"world"
+    assert (target / "short.txt").read_bytes() == b"ok"
+    assert sorted(p.name for p in target.iterdir()) == sorted(
+        [long254, long255, "short.txt"])

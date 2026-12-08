@@ -123,54 +123,54 @@ repo.c:1260   INTRACTABLE   "
 repo.c:1262   INTRACTABLE   "  (#909: the exit now returns LCSAS_REPO_ERR_UNREADABLE)
 
 # tree.c
-tree.c:248   VOLATILE   nr_report_item row malloc fail (#783): only the fault-inject sweep (coverage-c step 3c) can fail this allocation, and whether its N lands here depends on the allocation count of the test binaries
-tree.c:249   VOLATILE   "
+tree.c:249   VOLATILE   nr_report_item row malloc fail (#783): only the fault-inject sweep (coverage-c step 3c) can fail this allocation, and whether its N lands here depends on the allocation count of the test binaries
 tree.c:250   VOLATILE   "
-tree.c:260   VOLATILE   nr_report_item rows realloc fail (#783); same fault-inject dependence as 235
-tree.c:261   VOLATILE   "
+tree.c:251   VOLATILE   "
+tree.c:261   VOLATILE   nr_report_item rows realloc fail (#783); same fault-inject dependence as 235
 tree.c:262   VOLATILE   "
-tree.c:529   DEFENSIVE   decode_node_mtime decode-string fail (lcsas_json_decode_string<0); fixture mtime fields are always well-formed
-tree.c:558   INTRACTABLE   write_blob_sparse write_exact fail on the non-zero prefix; needs a RO mount or write-syscall injection
-tree.c:568   INTRACTABLE   write_blob_sparse lseek fail on the sparse-hole seek; SEEK_CUR on a writable regular fd cannot fail without syscall injection
-tree.c:572   INTRACTABLE   write_blob_sparse write_exact fail on a short (<4 KiB) zero run; same syscall-injection need as 537 (the branch itself is now covered)
-tree.c:600   INTRACTABLE   apply_node_ownership body; guarded by geteuid()!=0 early-return - only reachable when the test process runs as root, which coverage-c never does
-tree.c:601   INTRACTABLE   "
+tree.c:263   VOLATILE   "
+tree.c:530   DEFENSIVE   decode_node_mtime decode-string fail (lcsas_json_decode_string<0); fixture mtime fields are always well-formed
+tree.c:559   INTRACTABLE   write_blob_sparse write_exact fail on the non-zero prefix; needs a RO mount or write-syscall injection
+tree.c:569   INTRACTABLE   write_blob_sparse lseek fail on the sparse-hole seek; SEEK_CUR on a writable regular fd cannot fail without syscall injection
+tree.c:573   INTRACTABLE   write_blob_sparse write_exact fail on a short (<4 KiB) zero run; same syscall-injection need as 537 (the branch itself is now covered)
+tree.c:601   INTRACTABLE   apply_node_ownership body; guarded by geteuid()!=0 early-return - only reachable when the test process runs as root, which coverage-c never does
 tree.c:602   INTRACTABLE   "
 tree.c:603   INTRACTABLE   "
-tree.c:605   INTRACTABLE   "
+tree.c:604   INTRACTABLE   "
 tree.c:606   INTRACTABLE   "
-tree.c:608   INTRACTABLE   "
-tree.c:613   INTRACTABLE   apply_node_ownership lchown wrapper; only reachable when running as root with valid uid/gid fields
-tree.c:1095   INTRACTABLE   restore_file_node ENOSPC/EDQUOT branch when lcsas_create_file fails (#221); needs a filesystem-full target - integration-only (test_tier1_target_full.py).  The create failure itself is covered (#909: test_tier1_unit.py, an unwritable target)
-tree.c:1099   INTRACTABLE   "  (LCSAS_TREE_DISK_FULL, exit 74)
-tree.c:1100   INTRACTABLE   "
-tree.c:1168   INTRACTABLE   restore_file_node ENOSPC/EDQUOT classifier on write fail mid-content (#221); same constraint as 1010
-tree.c:1169   INTRACTABLE   "
-tree.c:1170   INTRACTABLE   "
-tree.c:1171   INTRACTABLE   "
-tree.c:1178   INTRACTABLE   "  (LCSAS_TREE_DISK_FULL, exit 74)
-tree.c:1179   INTRACTABLE   "
-tree.c:1181   INTRACTABLE   "
-tree.c:1247   INTRACTABLE   restore_file_node: lcsas_replace_file (rename of the complete <name>.lcsas-partial onto <name>, in the same folder it was just written in) fails (#909); only a race or a file-system fault does that
-tree.c:1248   INTRACTABLE   "
-tree.c:1249   INTRACTABLE   "
-tree.c:1250   INTRACTABLE   "
-tree.c:1370   DEFENSIVE   decode_link_target: the second lcsas_b64_decode over the same input returns a length other than the sizing pass's; the decoder is deterministic
-tree.c:1636   INTRACTABLE   tree_restore_recurse ENOSPC/EDQUOT classifier on mkdir_p fail (#221); a non-ENOSPC mkdir failure is tested, the fs-full branch is integration-only
-tree.c:1640   INTRACTABLE   "  (LCSAS_TREE_DISK_FULL, exit 74)
-tree.c:1641   INTRACTABLE   "
-tree.c:1711   INTRACTABLE   tree_restore_recurse ENOSPC/EDQUOT classifier on symlink() fail (#221); needs a filesystem-full target - integration-only
-tree.c:1715   INTRACTABLE   "  (LCSAS_TREE_DISK_FULL, exit 74)
-tree.c:1716   INTRACTABLE   "
-tree.c:1727   INTRACTABLE   symlink() EPERM/EOPNOTSUPP/ENOSYS: link listed as not restored (#224/#783); needs a non-POSIX (FAT32/exFAT/SMB) target - integration-only (test_tier1_fat32_target.py)
-tree.c:1850   INTRACTABLE   write_failures_file write fail after a successful open (#783); needs a filesystem-full target - integration-only
-tree.c:1856   INTRACTABLE   "
-tree.c:1861   INTRACTABLE   "
-tree.c:1862   INTRACTABLE   "
-tree.c:1863   INTRACTABLE   "
-tree.c:1864   INTRACTABLE   "
-tree.c:1911   INTRACTABLE   lcsas_tree_restore summary for links the target cannot hold (#783); same constraint as 1634
-tree.c:1934   VOLATILE   lcsas_tree_restore rows-lost summary (#783); reached only when 248/260 are, by the fault-inject sweep
+tree.c:607   INTRACTABLE   "
+tree.c:609   INTRACTABLE   "
+tree.c:614   INTRACTABLE   apply_node_ownership lchown wrapper; only reachable when running as root with valid uid/gid fields
+tree.c:1137   INTRACTABLE   restore_file_node ENOSPC/EDQUOT branch when lcsas_create_file fails (#221); needs a filesystem-full target - integration-only (test_tier1_target_full.py).  The create failure itself is covered (#909: test_tier1_unit.py, an unwritable target)
+tree.c:1141   INTRACTABLE   "  (LCSAS_TREE_DISK_FULL, exit 74)
+tree.c:1142   INTRACTABLE   "
+tree.c:1210   INTRACTABLE   restore_file_node ENOSPC/EDQUOT classifier on write fail mid-content (#221); same constraint as 1010
+tree.c:1211   INTRACTABLE   "
+tree.c:1212   INTRACTABLE   "
+tree.c:1213   INTRACTABLE   "
+tree.c:1220   INTRACTABLE   "  (LCSAS_TREE_DISK_FULL, exit 74)
+tree.c:1221   INTRACTABLE   "
+tree.c:1223   INTRACTABLE   "
+tree.c:1289   INTRACTABLE   restore_file_node: lcsas_replace_file (rename of the complete partial file onto <name>, in the same folder it was just written in) fails (#909); only a race or a file-system fault does that
+tree.c:1290   INTRACTABLE   "
+tree.c:1291   INTRACTABLE   "
+tree.c:1292   INTRACTABLE   "
+tree.c:1412   DEFENSIVE   decode_link_target: the second lcsas_b64_decode over the same input returns a length other than the sizing pass's; the decoder is deterministic
+tree.c:1678   INTRACTABLE   tree_restore_recurse ENOSPC/EDQUOT classifier on mkdir_p fail (#221); a non-ENOSPC mkdir failure is tested, the fs-full branch is integration-only
+tree.c:1682   INTRACTABLE   "  (LCSAS_TREE_DISK_FULL, exit 74)
+tree.c:1683   INTRACTABLE   "
+tree.c:1753   INTRACTABLE   tree_restore_recurse ENOSPC/EDQUOT classifier on symlink() fail (#221); needs a filesystem-full target - integration-only
+tree.c:1757   INTRACTABLE   "  (LCSAS_TREE_DISK_FULL, exit 74)
+tree.c:1758   INTRACTABLE   "
+tree.c:1769   INTRACTABLE   symlink() EPERM/EOPNOTSUPP/ENOSYS: link listed as not restored (#224/#783); needs a non-POSIX (FAT32/exFAT/SMB) target - integration-only (test_tier1_fat32_target.py)
+tree.c:1892   INTRACTABLE   write_failures_file write fail after a successful open (#783); needs a filesystem-full target - integration-only
+tree.c:1898   INTRACTABLE   "
+tree.c:1903   INTRACTABLE   "
+tree.c:1904   INTRACTABLE   "
+tree.c:1905   INTRACTABLE   "
+tree.c:1906   INTRACTABLE   "
+tree.c:1953   INTRACTABLE   lcsas_tree_restore summary for links the target cannot hold (#783); same constraint as 1634
+tree.c:1976   VOLATILE   lcsas_tree_restore rows-lost summary (#783); reached only when 248/260 are, by the fault-inject sweep
 ```<!-- EXEMPTIONS-FENCE-END -->
 
 ## Path forward

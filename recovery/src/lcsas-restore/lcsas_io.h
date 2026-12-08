@@ -47,8 +47,8 @@ int lcsas_write_exact(int fd, const void *buf, size_t len);
 int lcsas_create_file(const char *path, unsigned int mode);
 
 /*
- * Issue #909 -- move the finished file `from` (a "<name>.lcsas-partial"
- * file) onto `to`, replacing a file an earlier restore left there in one
+ * Issue #909 -- move the finished file `from` (its partial file in the
+ * same folder, #1058) onto `to`, replacing a file an earlier restore left there in one
  * step, so the older copy is never lost if the move fails.  On Windows
  * the partial file is created writable (so a failed one can be
  * removed), and the file is made read-only here when `mode` has no

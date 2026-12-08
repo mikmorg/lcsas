@@ -23,6 +23,7 @@
 #include "json_q.h"
 #include "lcsas_io.h"
 #include "hex.h"
+#include "sha256.h"
 #include "disc_locator.h"
 #include "posix_compat.h"
 
@@ -862,20 +863,51 @@ not_in_index_reason(const char *id, size_t len, char *reason)
 
 static const char *make_way(const char *path, int want);
 
-/* Issue #909 -- the name a file is written under until it is complete
- * (tier 3 uses the same one). */
-#define PARTIAL_SUFFIX ".lcsas-partial"
+/* Issue #1058 -- the name a file is written under until it is complete,
+ * in the folder of the file: ".lcsas-", the first 16 hex digits of the
+ * SHA-256 of the file's name (its bytes), ".partial".  31 bytes, so it
+ * fits wherever the name does; "<name>.lcsas-partial" (#909) did not
+ * for a name of 242 bytes or more, and the restore stopped there.
+ * Tier 3 uses the same name (restic_fallback.py, _partial_name). */
+#define PARTIAL_NAME_LEN 31
+/* The name earlier releases used, removed when found (#1058). */
+#define OLD_PARTIAL_SUFFIX ".lcsas-partial"
 
 /* Issue #909 -- the partial file's path (the caller keeps a file's path
  * under 4096 bytes) and a NOT RESTORED reason: one buffer each for the
  * whole walk, as g_link_target, not on the stack.  restore_file_node
  * may be inlined into the recursive walk, whose per-frame stack the
  * depth cap is sized for (T1C-04); each is used before any recursion. */
-static char g_partial[4096 + sizeof PARTIAL_SUFFIX];
+static char g_partial[4096 + PARTIAL_NAME_LEN + 1];
+static char g_old_partial[4096 + sizeof OLD_PARTIAL_SUFFIX];
 static char g_reason[96];
 
+void
+lcsas_partial_name(const char *name, size_t len, char out[32])
+{
+    unsigned char d[LCSAS_SHA256_DIGEST_SIZE];
+    lcsas_sha256(name, len, d);
+    memcpy(out, ".lcsas-", 7);
+    lcsas_hex_encode(d, 8, out + 7);
+    memcpy(out + 23, ".partial", 9);
+}
+
+/* #1058: the partial file's path for `target_path` (dir "/" name) in
+ * g_partial.  The walk joins every path with '/', and a name holds no
+ * '/', so the last one ends the folder. */
+static void
+partial_path(const char *target_path)
+{
+    const char *slash = strrchr(target_path, '/');
+    size_t dl = slash ? (size_t)(slash - target_path) + 1 : 0;
+    memcpy(g_partial, target_path, dl);
+    lcsas_partial_name(target_path + dl, strlen(target_path + dl),
+                       g_partial + dl);
+}
+
 /* Restore one file node to `target_path`.  The content is written to
- * "<target_path>.lcsas-partial", which gets the node's owner, mode,
+ * the partial file (".lcsas-<hash>.partial" beside it, #1058), which
+ * gets the node's owner, mode,
  * xattrs and times and is then moved onto `target_path` (#909): a file
  * an earlier restore left there is replaced only by a complete file,
  * and kept as it was when this one fails.  Returns 0; TREE_ITEM_LISTED
@@ -910,7 +942,17 @@ restore_file_node(const char *repo_path,
     int hl_record = 0;
     long long hl_dev = 0, hl_ino = 0;
 
-    sprintf(partial, "%s" PARTIAL_SUFFIX, target_path);
+    partial_path(target_path);
+    /* #1058: a partial file an earlier release left under the old name
+     * (a file or a link, never a folder) is removed.  Its path may be too
+     * long for the file system: there is nothing there then. */
+    sprintf(g_old_partial, "%s" OLD_PARTIAL_SUFFIX, target_path);
+    {
+        int ok = lcsas_entry_kind(g_old_partial);
+        if (ok == LCSAS_ENTRY_FILE || ok == LCSAS_ENTRY_LINK) {
+            (void)unlink(g_old_partial);
+        }
+    }
 
     /* Issue #92 — idempotent resume: skip files that are already fully
      * restored.  We compare the on-disk file size against the "size"

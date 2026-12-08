@@ -525,9 +525,9 @@ btrfs / APFS / NTFS target instead.
 RETRY SAFETY (RE-RUNNING A FAILED RESTORE)
 
 A failed or interrupted restore is safe to re-run from the same
-target directory.  Tier 1 writes each file under a name ending
-.lcsas-partial and renames it only when the file is complete, so a
-file that fails (a disc that cannot be read, a full disk, q at the
+target directory.  Tier 1 writes each file under a hidden name in
+the same folder (.lcsas-<16 letters and digits>.partial) and renames
+it only when the file is complete, so a file that fails (a disc that cannot be read, a full disk, q at the
 disc prompt) leaves nothing at its name, and a copy an earlier
 restore left there is kept as it was.  On the next run, the
 idempotent-resume check sees that file missing (or with another size
@@ -540,7 +540,8 @@ first pass (size matches manifest) are skipped; files that failed
 are retried.  There is no need to delete the target folder first.
 
 The Python reader (tier 3) carries on the same way, with the same
-.lcsas-partial names.  On the next run it keeps every file that
+hidden names.  A file left under a name ending .lcsas-partial by an
+earlier release is removed.  On the next run it keeps every file that
 already has the size and time the backup gives it, and restores the
 rest.
 

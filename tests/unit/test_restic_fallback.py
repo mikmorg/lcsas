@@ -45,6 +45,7 @@ from lcsas.restore.restic_fallback import (
     _decrypt_authenticated,
     _NodeFailed,
     _parse_timestamp,
+    _partial_name,
     _poly1305_mac,
 )
 
@@ -3159,7 +3160,7 @@ class TestTolerantTraversal:
 
     def test_partial_file_not_left_behind(self, tmp_path, password_file):
         # A 2-chunk file whose SECOND chunk is corrupt: the first chunk
-        # is written to the .lcsas-partial sibling, the second read
+        # is written to the partial file (#1058), the second read
         # fails, and nothing must remain at the final path or as litter.
         good = {"a.txt": b"alpha\n"}
         chunked = {"big.txt": [b"first-chunk-data!!", b"second-chunk-data"]}
@@ -3181,7 +3182,9 @@ class TestTolerantTraversal:
         assert (target / "a.txt").read_bytes() == good["a.txt"]
         # No final file and no partial litter for the failed chunked file.
         assert not (target / "big.txt").exists()
-        assert not (target / "big.txt.lcsas-partial").exists()
+        assert not (target / ".lcsas-ffa9d0dd71bf7bd7.partial").exists()
+        assert sorted(p.name for p in target.iterdir()) == [
+            "RESTORE_FAILURES.txt", "a.txt"]
         assert r.failures == 1
 
     def test_strict_mode_still_raises(self, tmp_path, password_file):
@@ -3482,7 +3485,8 @@ class TestTolerantRestoreFailureRecording:
         assert len(r._failures) == 1
         # Partial scratch file cleaned up; final path never created.
         assert not out.exists()
-        assert not out.with_name(out.name + ".lcsas-partial").exists()
+        assert not out.with_name(_partial_name(out.name)).exists()
+        assert list(out.parent.iterdir()) == []
 
 
 # #952: the backup's date as the heir reads it.  The same cases as
@@ -3501,3 +3505,30 @@ def test_backup_date(when: str, want: str) -> None:
     from lcsas.restore.restic_fallback import backup_date
 
     assert backup_date(when) == want
+
+
+# #1058: the partial file's name, the same as tier 1's (test_tree.c,
+# test_1058_partial_name, pins the same vectors).
+@pytest.mark.parametrize(("name", "want"), [
+    ("b", ".lcsas-3e23e8160039594a.partial"),
+    (os.fsdecode(b"caf\xe9"), ".lcsas-dafd66c0b98965e6.partial"),
+])
+def test_partial_name_is_tier1s(name: str, want: str) -> None:
+    assert _partial_name(name) == want
+    assert len(want) == 31
+
+
+def test_a_name_of_255_bytes_is_restored(tmp_path: Path) -> None:
+    """#1058: "<name>.lcsas-partial" passed NAME_MAX for a name of 242
+    bytes or more, so the file could never be restored."""
+    from tests.unit.tier3_repo_builder import build_repo
+
+    long_name = "a" * 251 + ".txt"
+    repo = build_repo(tmp_path, {long_name: b"hello", "short.txt": b"ok"})
+    target = tmp_path / "out"
+    r = PurePythonRestorer(repo, password=PASSWORD)
+    r.restore(target=target)
+    assert r.failures == 0
+    assert (target / long_name).read_bytes() == b"hello"
+    assert (target / "short.txt").read_bytes() == b"ok"
+

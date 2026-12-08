@@ -610,6 +610,21 @@ def _entry_kind(path: Path | str) -> str | None:
     return "other"
 
 
+#: #1058: the name earlier releases wrote a file under until it was
+#: complete; one left behind is removed.
+_OLD_PARTIAL_SUFFIX = ".lcsas-partial"
+
+
+def _partial_name(name: str) -> str:
+    """#1058: the name a file called *name* is written under until it is
+    complete, in the same folder: ``.lcsas-`` + the first 16 hex digits
+    of the SHA-256 of the name's bytes + ``.partial`` (31 bytes, so it
+    fits wherever the name does; ``<name>.lcsas-partial`` did not for a
+    name of 242 bytes or more).  Tier 1: lcsas_partial_name (tree.c)."""
+    digest = hashlib.sha256(os.fsencode(name)).hexdigest()
+    return f".lcsas-{digest[:16]}.partial"
+
+
 def _make_way(path: Path, want: str) -> str | None:
     """Issue #784: make room at *path* for the item the snapshot has
     there (*want* is ``"dir"``, ``"file"`` or ``"other"``: a link or a
@@ -1911,7 +1926,8 @@ class PurePythonRestorer:
     def _restore_file(self, node: dict[str, Any], path: Path) -> None:
         """Extract a file from its content blobs.
 
-        Writes to a sibling ``.lcsas-partial`` file and only
+        Writes to a partial file in the same folder (``_partial_name``,
+        #1058) and only
         ``os.replace``s it onto the final path once every content blob has been
         written and metadata applied — so an exception mid-file never
         leaves a truncated file at the final path, and a re-run is
@@ -1923,7 +1939,14 @@ class PurePythonRestorer:
         """
         path.parent.mkdir(parents=True, exist_ok=True)
         content_ids: list[str] = node.get("content", [])
-        tmp_path = path.with_name(path.name + ".lcsas-partial")
+        tmp_path = path.with_name(_partial_name(path.name))
+        # #1058: a partial file an earlier release left under the old
+        # name (a file or a link, never a folder) is removed.  That name
+        # may be too long for the file system: nothing is there then.
+        old_tmp = path.with_name(path.name + _OLD_PARTIAL_SUFFIX)
+        if _entry_kind(old_tmp) in ("file", "link"):
+            with contextlib.suppress(OSError):
+                old_tmp.unlink()
 
         if self._resume and _already_restored(node, path):
             self._resumed += 1

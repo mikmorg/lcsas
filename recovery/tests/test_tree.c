@@ -33,7 +33,10 @@
  *     the shared reason and the walk goes on (LCSAS_TREE_INCOMPLETE);
  *     nothing is left at its path, an older copy is kept, 'q' at the
  *     disc prompt still stops the walk, a hardlink never points at a
- *     file that failed, and a file is written as .lcsas-partial first.
+ *     file that failed, and a file is written as a partial file first.
+ *   - #1058: the partial file is ".lcsas-<16 hex>.partial" (the same
+ *     name as tier 3's), a name of 255 bytes restores, and a partial
+ *     file left under the old "<name>.lcsas-partial" name is removed.
  */
 #include "tree.h"
 #include "repo.h"
@@ -1356,12 +1359,21 @@ static void listed(const char *target, const char *name, const char *reason,
     }
 }
 
+/* #1058: the partial file's name for `name`, in `out` (32 bytes). */
+static const char *partial_of(const char *name, char out[32])
+{
+    lcsas_partial_name(name, strlen(name), out);
+    return out;
+}
+
 static void no_partial(const char *target, const char *name, const char *tag)
 {
-    char p[512];
+    char p[512], pn[32];
     sprintf(p, "%s.lcsas-partial", name);
-    if (path_exists(target, p)) {
-        fprintf(stderr, "FAIL %s: %s left behind\n", tag, p);
+    if (path_exists(target, p)
+            || path_exists(target, partial_of(name, pn))) {
+        fprintf(stderr, "FAIL %s: a partial file of %s left behind\n",
+                tag, name);
         fails++;
     }
 }
@@ -1500,13 +1512,13 @@ static void test_909_partial_file(void)
     /* The new content replaces an older file only when complete, and a
      * link left at the partial file's path is never written through. */
     char *target = mktarget();
-    char p[512], outside[512], buf[64];
+    char p[512], outside[512], buf[64], pn[32];
     struct stat st;
     sprintf(outside, "%s.outside", target);
     write_file(outside, "outside\n", 0644);
     sprintf(p, "%s/b", target);
     write_file(p, "older\n", 0644);
-    sprintf(p, "%s/b.lcsas-partial", target);
+    sprintf(p, "%s/%s", target, partial_of("b", pn));
     if (symlink(outside, p) != 0) {
         fprintf(stderr, "FAIL 909_partial: symlink\n");
         fails++;
@@ -1534,7 +1546,7 @@ static void test_909_partial_file(void)
     }
     /* A folder at the partial file's path stops the walk; the folder
      * and the file already there are kept. */
-    sprintf(p, "%s/b.lcsas-partial", target);
+    sprintf(p, "%s/%s", target, partial_of("b", pn));
     mkdir(p, 0700);
     g_blobs[0] = "{\"nodes\":[" FILE_NODE("b", 9) "]}";   /* not a resume */
     if (run_scripted(target) != -1) {
@@ -1551,13 +1563,13 @@ static void test_909_resume_removes_stale_partial(void)
     /* A finished file is skipped, and the partial file a killed later
      * run left next to it is removed (tier 3 does the same). */
     char *target = mktarget();
-    char p[512];
+    char p[512], pn[32];
     struct utimbuf ub;
     sprintf(p, "%s/f", target);
     write_file(p, "abc", 0644);
     ub.actime = ub.modtime = (time_t)1577836800L;
     (void)utime(p, &ub);
-    sprintf(p, "%s/f.lcsas-partial", target);
+    sprintf(p, "%s/%s", target, partial_of("f", pn));
     write_file(p, "a", 0600);
     g_blobs[0] = "{\"nodes\":[{\"name\":\"f\",\"type\":\"file\","
                  "\"mode\":420,\"size\":3,"
@@ -1818,9 +1830,9 @@ static void test_909_readonly_stale_partial(void)
      * writable and reused (lcsas_create_file's retry), and the finished
      * file ends at its own mode with no partial file left. */
     char *target = mktarget();
-    char p[512];
+    char p[512], pn[32];
     struct stat st;
-    sprintf(p, "%s/f.lcsas-partial", target);
+    sprintf(p, "%s/%s", target, partial_of("f", pn));
     write_file(p, "xx", 0444);
     g_blobs[0] = "{\"nodes\":[{\"name\":\"f\",\"type\":\"file\","
                  "\"mode\":292,\"size\":5,\"content\":[]}]}";
@@ -1840,6 +1852,74 @@ static void test_909_readonly_stale_partial(void)
         fails++;
     }
     no_partial(target, "f", "909_ro_partial");
+    rmrf(target);
+}
+
+static void test_1058_partial_name(void)
+{
+    /* The same name tier 3 gives (test_restic_fallback.py pins the same
+     * vectors): a plain name and one with a byte that is not UTF-8. */
+    char pn[32];
+    lcsas_partial_name("b", 1, pn);
+    if (strcmp(pn, ".lcsas-3e23e8160039594a.partial") != 0) {
+        fprintf(stderr, "FAIL 1058_name: b -> %s\n", pn);
+        fails++;
+    }
+    lcsas_partial_name("caf\xe9", 4, pn);
+    if (strcmp(pn, ".lcsas-dafd66c0b98965e6.partial") != 0
+            || strlen(pn) != 31) {
+        fprintf(stderr, "FAIL 1058_name: caf\\xe9 -> %s\n", pn);
+        fails++;
+    }
+}
+
+static void test_1058_long_names(void)
+{
+    /* Names of 254 and 255 bytes restore (the old "<name>.lcsas-partial"
+     * passed NAME_MAX and stopped the walk), and so does z after them.
+     * An old-style partial file of z is removed; one that is a folder
+     * (y's) is left alone. */
+    char *target = mktarget();
+    static char blob[2048];
+    char n254[256], n255[256], p[1024];
+    struct stat st;
+    memset(n254, 'a', 250);
+    strcpy(n254 + 250, ".txt");
+    memset(n255, 'b', 251);
+    strcpy(n255 + 251, ".txt");
+    sprintf(blob, "{\"nodes\":["
+            "{\"name\":\"%s\",\"type\":\"file\",\"mode\":420,\"size\":2,"
+            "\"content\":[\"" TREE_ID "\"]},"
+            "{\"name\":\"%s\",\"type\":\"file\",\"mode\":420,\"size\":2,"
+            "\"content\":[\"" TREE_ID "\"]},", n254, n255);
+    strcat(blob, "{\"name\":\"y\",\"type\":\"file\",\"mode\":420,\"size\":2,"
+                 "\"content\":[\"" TREE_ID "\"]},"
+                 FILE_NODE("z", 2) "]}");
+    sprintf(p, "%s/z.lcsas-partial", target);
+    write_file(p, "old", 0600);
+    sprintf(p, "%s/y.lcsas-partial", target);
+    mkdir(p, 0700);
+    g_blobs[0] = blob;
+    g_blobs[1] = "A\n";
+    g_blobs[2] = "B\n";
+    g_blobs[3] = "Y\n";
+    g_blobs[4] = "Z\n";
+    g_blobs[5] = NULL;
+    if (run_scripted(target) != 0) {
+        fprintf(stderr, "FAIL 1058_long: rc != 0\n");
+        fails++;
+    }
+    file_is(target, n254, "A\n", "1058_long");
+    file_is(target, n255, "B\n", "1058_long");
+    file_is(target, "z", "Z\n", "1058_long");
+    no_partial(target, n255, "1058_long");
+    no_partial(target, "z", "1058_long");
+    sprintf(p, "%s/y.lcsas-partial", target);
+    if (stat(p, &st) != 0 || !S_ISDIR(st.st_mode)) {
+        fprintf(stderr, "FAIL 1058_long: a folder y.lcsas-partial was "
+                "removed\n");
+        fails++;
+    }
     rmrf(target);
 }
 
@@ -1884,6 +1964,8 @@ int main(void)
     test_909_quit_stops();
     test_909_hardlink_not_to_failed_file();
     test_909_readonly_stale_partial();
+    test_1058_partial_name();
+    test_1058_long_names();
     if (fails) {
         fprintf(stderr, "test_tree: %d FAIL\n", fails);
         return 1;

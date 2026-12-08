@@ -306,19 +306,23 @@ does not hold, and a folder whose listing cannot be read, is listed
 and the walk goes on, with exit 4.  Both tiers write the same reason
 in RESTORE_FAILURES.txt: "pack not found: <pack id>", "pack damaged:
 <pack id>", "pack unreadable: <pack id>" or "blob not in index: <blob
-id>".  Tier 1 also writes each file to ``.lcsas-partial`` first (as
+id>".  Tier 1 also writes each file to a partial file first (as
 below).  q at the disc prompt (75) and a full disk (74) still stop
 either tier.
 
-  * Files are written to a sibling ``.lcsas-partial`` file and only
+  * Files are written to a partial file in the same folder and only
     renamed onto the final path after the last blob -- so a truncated
     file is NEVER left at a final restore path, and re-running is
-    idempotent.
+    idempotent.  Its name (rc15, #1058) is ``.lcsas-`` + the first 16
+    hex digits of the SHA-256 of the file's name + ``.partial``, 31
+    bytes, in both tiers: ``<name>.lcsas-partial`` passed the 255-byte
+    name limit for a name of 242 bytes or more.  A file left under that
+    old name is removed.
   * Re-running carries on (rc10, #729): a file already in the target
     with the size and modification time it has in the snapshot (within
     2 seconds, as FAT keeps times in 2-second steps) is kept and its
     data is not read again, as tier 1 and rustic do.  A file a stopped
-    run left only as ``.lcsas-partial``, or one with another size or
+    run left only as its partial file, or one with another size or
     time, is restored again.  ``--no-resume`` restores every file.
   * With LCSAS_PACK_CACHE_DIR set (restore.sh sets it), each data disc
     is copied into the pack cache when first found, so each disc is

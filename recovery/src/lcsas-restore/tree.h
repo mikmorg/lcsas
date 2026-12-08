@@ -96,9 +96,11 @@ void lcsas_progress_finish(const lcsas_progress *p);
  * the target itself is listed).  'q' at the disc prompt (the locator's
  * reader_quit) still stops the walk with -1, and main exits 75.
  *
- * Each file is written to "<name>.lcsas-partial" and moved onto its
- * name once complete, so a file that fails leaves nothing behind and an
- * older copy from an earlier restore is kept (#909).
+ * Each file is written to a partial file in its folder (see
+ * lcsas_partial_name) and moved onto its name once complete, so a file
+ * that fails leaves nothing behind and an older copy from an earlier
+ * restore is kept (#909).  A "<name>.lcsas-partial" file an earlier
+ * release left is removed (#1058).
  *
  * A special file (FIFO, socket, device) this system will not create,
  * and a symlink the target file system cannot hold, are not errors:
@@ -115,6 +117,15 @@ void lcsas_progress_finish(const lcsas_progress *p);
  */
 #define LCSAS_TREE_INCOMPLETE 1
 #define LCSAS_TREE_DISK_FULL  2
+
+/*
+ * #1058: the name of the partial file a file named `name` (`len` bytes,
+ * as restored) is written under until it is complete, into `out`
+ * (NUL-terminated): ".lcsas-" + the first 16 lowercase hex digits of
+ * the SHA-256 of the name + ".partial", 31 bytes.  Tier 3 uses the same
+ * name (restic_fallback.py, _partial_name).
+ */
+void lcsas_partial_name(const char *name, size_t len, char out[32]);
 
 int lcsas_tree_restore(const char *repo_path,
                        const lcsas_master_key *mk,
