@@ -762,6 +762,11 @@ RESTORE FOLDER NOTES
     in the case of an accented letter are not caught, and one may be
     restored over the other with no row.
 
+  * File dates: restored files and folders get the "Date modified"
+    they had in the backup.  lcsas-restore.exe before rc15 left the
+    date of the restore on them; a resume over a folder an older
+    release restored writes those files once more.
+
 ────────────────────────────────────────────────────────────────────
 WHAT IF restore.bat DOES NOT RUN?
 ────────────────────────────────────────────────────────────────────

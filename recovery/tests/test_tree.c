@@ -45,11 +45,15 @@
  *   - #1068: a name equal to an earlier one apart from case, on a file
  *     system that treats them as one (made here with hard links), is
  *     listed; where they stay apart, both are made, fresh and resumed.
+ *   - #1079: the FILETIME a Windows build sets, and lcsas_read_file
+ *     refuses a file larger than size_t holds (a seam stands in for
+ *     a 32-bit system).
  */
 #include "tree.h"
 #include "repo.h"
 #include "json_q.h"   /* lcsas_json_max_tok_bytes + lcsas_json_tok (#383) */
 #include "disc_locator.h"   /* reader_quit (#909) */
+#include "lcsas_io.h"   /* lcsas_read_file, FILETIME (#1079) */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -2235,6 +2239,51 @@ static void test_1068_case_kept_apart(void)
     rmrf(target);
 }
 
+/* ── #1079: Windows file times; lcsas_read_file's size limit ───── */
+
+static void test_1079_filetime(void)
+{
+    /* SetFileTime takes 100-ns steps since 1601 (Windows only; the
+     * conversion is checked here). */
+    if (lcsas_filetime_from_unix(0, 0) != 116444736000000000ULL
+            || lcsas_filetime_from_unix(1577836800LL, 123456789L)
+               != 132223104001234567ULL
+            || lcsas_filetime_from_unix(-11644473600LL, 99L) != 0ULL
+            || lcsas_filetime_from_unix(-11644473601LL, 0L) != 0ULL) {
+        fprintf(stderr, "FAIL 1079_filetime: wrong FILETIME\n");
+        fails++;
+    }
+}
+
+static void test_1079_read_file_too_big(void)
+{
+    /* A file of lcsas_read_file_max bytes or more is refused (EFBIG)
+     * instead of read short: on a 32-bit system the limit is 4 GiB. */
+    char *target = mktarget();
+    char p[512];
+    unsigned char *buf = NULL;
+    size_t len = 0;
+    unsigned long long saved = lcsas_read_file_max;
+    sprintf(p, "%s/f", target);
+    write_file(p, "0123456789A", 0644);   /* 11 bytes */
+    lcsas_read_file_max = 11;
+    errno = 0;
+    if (lcsas_read_file(p, &buf, &len) == 0 || errno != EFBIG) {
+        fprintf(stderr, "FAIL 1079_read_file: 11 bytes not refused\n");
+        fails++;
+        free(buf);
+        buf = NULL;
+    }
+    lcsas_read_file_max = 12;
+    if (lcsas_read_file(p, &buf, &len) != 0 || len != 11) {
+        fprintf(stderr, "FAIL 1079_read_file: 11 bytes refused at 12\n");
+        fails++;
+    }
+    free(buf);
+    lcsas_read_file_max = saved;
+    rmrf(target);
+}
+
 int main(void)
 {
     test_path_too_long();
@@ -2285,6 +2334,8 @@ int main(void)
     test_1060_truncate_too_big();
     test_1068_case_clash();
     test_1068_case_kept_apart();
+    test_1079_filetime();
+    test_1079_read_file_too_big();
     if (fails) {
         fprintf(stderr, "test_tree: %d FAIL\n", fails);
         return 1;

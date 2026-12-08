@@ -61,10 +61,13 @@ lcsas_write_exact(int fd, const void *buf, size_t len)
     return 0;
 }
 
+unsigned long long lcsas_read_file_max = (unsigned long long)(size_t)-1;
+
 int
 lcsas_read_file(const char *path, unsigned char **buf, size_t *len_out)
 {
     int fd;
+    int big;
     struct stat st;
     unsigned char *p;
     size_t total;
@@ -77,6 +80,10 @@ lcsas_read_file(const char *path, unsigned char **buf, size_t *len_out)
     if (fd < 0) return -1;
     if (fstat(fd, &st) < 0) { close(fd); return -1; }
     if (st.st_size < 0) { close(fd); return -1; }
+    /* #1079: size_t (32 bits on a 32-bit system) must hold the size and
+     * the NUL after it; a larger file was read short, silently. */
+    big = (unsigned long long)st.st_size >= lcsas_read_file_max;
+    if (big) { close(fd); errno = EFBIG; return -1; }
 
     total = (size_t)st.st_size;
     p = (unsigned char *)malloc(total + 1);   /* +1 for NUL ergonomic */
@@ -815,3 +822,47 @@ lcsas_replace_file(const char *from, const char *to, unsigned int mode)
     return rename(from, to);
 #endif
 }
+
+/* Issue #1079 -- see lcsas_io.h.  11644473600 s lie between 1601-01-01
+ * and 1970-01-01. */
+unsigned long long
+lcsas_filetime_from_unix(long long sec, long nsec)
+{
+    if (sec < -11644473600LL || nsec < 0) return 0;
+    return (unsigned long long)(sec + 11644473600LL) * 10000000ULL
+           + (unsigned long long)(nsec / 100);
+}
+
+#ifdef _WIN32
+/* Issue #1079 -- see lcsas_io.h. */
+int
+lcsas_set_file_time(int fd, const char *path, long long sec, long nsec)
+{
+    unsigned long long t = lcsas_filetime_from_unix(sec, nsec);
+    FILETIME ft;
+    HANDLE h;
+    BOOL ok;
+    ft.dwLowDateTime = (DWORD)(t & 0xffffffffULL);
+    ft.dwHighDateTime = (DWORD)(t >> 32);
+    if (fd >= 0) {
+        h = (HANDLE)_get_osfhandle(fd);
+        if (h == INVALID_HANDLE_VALUE) return -1;
+        return SetFileTime(h, NULL, &ft, &ft) ? 0 : -1;
+    }
+    {
+        /* A folder opens only with FILE_FLAG_BACKUP_SEMANTICS. */
+        wchar_t *w = lcsas_w_path(path);
+        if (!w) return -1;
+        h = CreateFileW(w, FILE_WRITE_ATTRIBUTES,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE
+                        | FILE_SHARE_DELETE,
+                        NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS,
+                        NULL);
+        free(w);
+    }
+    if (h == INVALID_HANDLE_VALUE) return -1;
+    ok = SetFileTime(h, NULL, &ft, &ft);
+    CloseHandle(h);
+    return ok ? 0 : -1;
+}
+#endif

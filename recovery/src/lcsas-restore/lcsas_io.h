@@ -102,4 +102,28 @@ int lcsas_parse_iso8601_utc(const char *s,
                             long long *out_sec,
                             long *out_nsec);
 
+/*
+ * Issue #1079 -- a POSIX time (seconds and nanoseconds since 1970) as a
+ * Windows FILETIME count: 100-nanosecond steps since 1601-01-01 UTC.  A
+ * time before 1601 gives 0.  Portable (and tested on any system).
+ */
+unsigned long long lcsas_filetime_from_unix(long long sec, long nsec);
+
+#ifdef _WIN32
+/*
+ * Issue #1079 -- set the last-write and last-access times of the open
+ * file `fd`, or (fd < 0) of the file or folder at `path`, with
+ * SetFileTime.  Returns 0, or -1.  Windows only: POSIX uses futimens.
+ */
+int lcsas_set_file_time(int fd, const char *path, long long sec, long nsec);
+#endif
+
+/*
+ * Issue #1079 -- the test seam for lcsas_read_file's size limit: a file
+ * of this many bytes or more is refused (EFBIG).  It is SIZE_MAX, so a
+ * file of 4 GiB or more is refused on a 32-bit system, where size_t
+ * cannot hold its size (it was read short).
+ */
+extern unsigned long long lcsas_read_file_max;
+
 #endif

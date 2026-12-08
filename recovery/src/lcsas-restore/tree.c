@@ -515,20 +515,31 @@ node_posix_mode(const char *src, const lcsas_json_tok *toks, long idx,
     return mode_from_go_filemode(v);
 }
 
+/* The node's "mtime" as seconds and nanoseconds since 1970.  Returns 0,
+ * or -1 when it is absent or cannot be read.  Every system (#1079:
+ * Windows sets file times too). */
+static int
+decode_node_time(const char *src, const lcsas_json_tok *toks,
+                 long node_idx, long long *sec, long *nsec)
+{
+    long mt_i = lcsas_json_obj_get(src, toks, node_idx, "mtime");
+    char buf[64];
+
+    if (mt_i < 0 || toks[mt_i].type != LCSAS_JSON_STRING) return -1;
+    if (lcsas_json_decode_string(src, &toks[mt_i], buf, sizeof buf) < 0)
+        return -1;
+    return lcsas_parse_iso8601_utc(buf, sec, nsec) != 0 ? -1 : 0;
+}
+
 #ifndef _WIN32
 static int
 decode_node_mtime(const char *src, const lcsas_json_tok *toks,
                   long node_idx, struct timespec ts_out[2])
 {
-    long mt_i = lcsas_json_obj_get(src, toks, node_idx, "mtime");
-    char buf[64];
     long long sec = 0;
     long nsec = 0;
 
-    if (mt_i < 0 || toks[mt_i].type != LCSAS_JSON_STRING) return -1;
-    if (lcsas_json_decode_string(src, &toks[mt_i], buf, sizeof buf) < 0)
-        return -1;
-    if (lcsas_parse_iso8601_utc(buf, &sec, &nsec) != 0) return -1;
+    if (decode_node_time(src, toks, node_idx, &sec, &nsec) != 0) return -1;
 
     ts_out[0].tv_sec = (time_t)sec;
     ts_out[0].tv_nsec = nsec;
@@ -998,7 +1009,6 @@ restore_file_node(const char *repo_path,
                         && S_ISREG(st.st_mode)
                         && (long long)st.st_size == expected_size) {
                     same = 1;
-#ifndef _WIN32
                     /* Issue #661 — size alone does not prove the file
                      * is this snapshot's file: a run of a DIFFERENT
                      * snapshot into the same folder would keep the old
@@ -1008,17 +1018,20 @@ restore_file_node(const char *repo_path,
                      * #787 -- FAT keeps times in 2-second steps, so a
                      * file with an odd-second mtime comes back 1 s off
                      * on a FAT or exFAT stick; a tolerance of less than
-                     * 2 s lets a resume skip it.  Windows tier 1 does
-                     * not restore mtimes, so it stays size-only. */
+                     * 2 s lets a resume skip it.  Issue #1079 --
+                     * Windows sets the time too now (SetFileTime), so
+                     * it is no longer size-only there; a file an older
+                     * release restored on Windows has another time and
+                     * is restored again. */
                     {
-                        struct timespec nts[2];
-                        if (decode_node_mtime(src, toks, node_idx, nts) == 0) {
-                            long long d = (long long)st.st_mtime
-                                        - (long long)nts[1].tv_sec;
+                        long long msec = 0;
+                        long mnsec = 0;
+                        if (decode_node_time(src, toks, node_idx,
+                                             &msec, &mnsec) == 0) {
+                            long long d = (long long)st.st_mtime - msec;
                             if (d >= 2 || d <= -2) same = 0;
                         }
                     }
-#endif
                 }
                 if (same) {
                     int pk = lcsas_entry_kind(partial);
@@ -1327,6 +1340,17 @@ restore_file_node(const char *repo_path,
         apply_node_xattrs(src, toks, ntoks, node_idx, partial);
         if (decode_node_mtime(src, toks, node_idx, ts) == 0) {
             (void)futimens(fd, ts);
+        }
+    }
+#else
+    /* Issue #1079 -- the times, through the open file, after the last
+     * write; MoveFileExW keeps them.  Windows tier 1 set none before,
+     * so its resume compared sizes only. */
+    if (rc == 0) {
+        long long sec = 0;
+        long nsec = 0;
+        if (decode_node_time(src, toks, node_idx, &sec, &nsec) == 0) {
+            (void)lcsas_set_file_time(fd, NULL, sec, nsec);
         }
     }
 #endif
@@ -1948,6 +1972,16 @@ tree_restore_recurse(const char *repo_path,
                  * again). */
                 apply_path_meta((char *)blob, toks, ntoks, t, node_path,
                                 0, dir_final_mode);
+#else
+                {
+                    /* Issue #1079 -- the folder's time, last. */
+                    long long sec = 0;
+                    long nsec = 0;
+                    if (decode_node_time((char *)blob, toks, t,
+                                         &sec, &nsec) == 0) {
+                        (void)lcsas_set_file_time(-1, node_path, sec, nsec);
+                    }
+                }
 #endif
                 name_set_add(&names, name_buf, strlen(name_buf));
             } else if (strcmp(type_buf, "symlink") == 0) {

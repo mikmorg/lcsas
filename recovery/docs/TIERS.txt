@@ -324,6 +324,10 @@ either tier.
     data is not read again, as tier 1 and rustic do.  A file a stopped
     run left only as its partial file, or one with another size or
     time, is restored again.  ``--no-resume`` restores every file.
+    Tier 1 on Windows set no file or folder times before rc15, so its
+    resume compared sizes only; since rc15 (#1079) it sets them
+    (SetFileTime) and compares both, as on Linux and macOS.  A file an
+    older release restored there is restored again once.
   * With LCSAS_PACK_CACHE_DIR set (restore.sh sets it), each data disc
     is copied into the pack cache when first found, so each disc is
     asked for about once (rc10, #602; see ENV_VARS.txt).
