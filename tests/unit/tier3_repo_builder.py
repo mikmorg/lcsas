@@ -67,6 +67,7 @@ def build_repo(
     pack_per_blob: bool = False,
     layout: dict[str, list[str]] | None = None,
     index_per_pack: bool = False,
+    dir_modes: dict[str, int] | None = None,
 ) -> Path:
     """Write a repository holding one snapshot of *tree*; return its path.
 
@@ -77,7 +78,8 @@ def build_repo(
     went: its path ("/"-joined; "" is the root folder) -> the pack id of
     each of its blobs, in order (a file's content blobs, a folder's tree
     blob).  With *index_per_pack* each pack gets an index file of its
-    own, named ``index-<pack id>`` in *layout*.
+    own, named ``index-<pack id>`` in *layout*.  *dir_modes* gives a
+    folder (by its path) a mode other than 0o755.
     """
     repo = tmp_path / name
     repo.mkdir()
@@ -111,7 +113,8 @@ def build_repo(
         for nm, item in t.items():
             path = f"{at}/{nm}" if at else nm
             if isinstance(item, dict):
-                nodes.append({"name": nm, "type": "dir", "mode": 0o755,
+                nodes.append({"name": nm, "type": "dir",
+                              "mode": (dir_modes or {}).get(path, 0o755),
                               "subtree": add_tree(item, path)})
                 continue
             if isinstance(item, RawNode):

@@ -708,6 +708,21 @@ def _case_clash(path: Path, other: Path) -> bool:
     return (st.st_dev, st.st_ino) == (so.st_dev, so.st_ino)
 
 
+def _owner_rwx(folder: Path) -> None:
+    """#1073: give the owner read, write and search on *folder* (a
+    folder this restore made or an earlier one left, never a link) while
+    its items are restored: a rerun could not make a file in a read-only
+    folder.  The node's mode is applied after its items, as before.  As
+    tier 1 (#654, tree.c), and rustic.  Windows: a folder's read-only
+    flag does not stop files being made in it, so nothing is done."""
+    if os.name == "nt":
+        return
+    with contextlib.suppress(OSError):
+        st = os.lstat(folder)
+        if stat.S_ISDIR(st.st_mode) and st.st_mode & 0o700 != 0o700:
+            os.chmod(folder, stat.S_IMODE(st.st_mode) | 0o700)
+
+
 def _clear_read_only(path: Path) -> None:
     """#1068: Windows will not replace a read-only file (one an earlier
     restore made read-only): make the file at *path*, if any, writable
@@ -2328,6 +2343,10 @@ class PurePythonRestorer:
 
                 elif node_type == "dir":
                     node_path.mkdir(exist_ok=True)
+                    # #1073: a read-only folder an earlier run finished
+                    # (0555, as Go's module cache) is opened up while
+                    # it is filled; its own mode is set again below.
+                    _owner_rwx(node_path)
                     if "subtree" in node:
                         yield node["subtree"], node_path
                     # Restore directory permissions after contents
