@@ -289,6 +289,11 @@ class IntegrityError(Exception):
     """MAC verification failed — data corrupted or wrong key."""
 
 
+class SnapshotChoiceError(ValueError):
+    """#1064: "latest" was not restored because a snapshot file could
+    not be read (the message is tier 1's)."""
+
+
 class KeyFileCorruptError(IntegrityError):
     """A key file could not be read or parsed (#481).
 
@@ -1430,6 +1435,12 @@ class PurePythonRestorer:
         self._tree_cache: dict[str, bytes] = {}
         self._tree_cache_bytes = 0
         self._snapshots: list[SnapshotMeta] | None = None
+        # #1064: skip a damaged index or snapshot file (see _ensure_loaded).
+        self._skip_damaged = False
+        # #1064: the snapshot files that could not be read.
+        self._unreadable_snapshots: list[str] = []
+        # #1064: the walk of the snapshot's tree began (see walk_started).
+        self._walk_started = False
 
         # #729: keep files an earlier run finished; count them.
         self._resume = resume
@@ -1505,6 +1516,7 @@ class PurePythonRestorer:
             ``self.failures`` after this returns, and a
             ``RESTORE_FAILURES.txt`` manifest is written under *target*.
         """
+        self._walk_started = False
         self._ensure_loaded()
         self._failures = []
         self._rows = []
@@ -1515,15 +1527,19 @@ class PurePythonRestorer:
             snap = self._find_snapshot(snapshot_id)
         else:
             snap = self._latest_snapshot()
+            if self._unreadable_snapshots:
+                self._choose_instead_of_latest(snap)
 
         # #952: which backup this is, by its date, as tier 1 says it
-        # (main.c).  (A snapshot file that cannot be read stops this
-        # reader before here, so the newest is always known.)  #1008:
-        # "on this disc", the one the backup set folder came from: the
-        # heir may have chosen an older disc.
+        # (main.c).  #1064: "the newest" only when every snapshot file
+        # could be read: one that could not may be newer.  #1008: "on
+        # this disc", the one the backup set folder came from: the heir
+        # may have chosen an older disc.
         date = backup_date(snap.time)
         newest = self._latest_snapshot()
-        if snap is newest:
+        if self._unreadable_snapshots:
+            _log(f"Restoring the backup of {date}.")
+        elif snap is newest:
             _log(f"Restoring the backup of {date}, the newest on this disc.")
         else:
             _log(f"Restoring the backup of {date}; the newest on this disc "
@@ -1556,11 +1572,13 @@ class PurePythonRestorer:
         self._progress_last_emit_time = self._progress_started
 
         target.mkdir(parents=True, exist_ok=True)
+        self._walk_started = True
         try:
             self._restore_tree(snap.tree, target)
-        except RestoreAbortedError:
-            # #658: the restore stops here; still list the items that
-            # were not restored before the stop.
+        except BaseException:
+            # #658, #1064: the restore stops here (a disc prompt quit, a
+            # full disk, or an error this reader did not expect); still
+            # list the items that were not restored before the stop.
             if self._rows:
                 self._write_failure_manifest(target)
             raise
@@ -1626,6 +1644,48 @@ class PurePythonRestorer:
             _log(f"The backup of {date} is restored.")
             _log("Restore complete.")
         return snap
+
+    def _choose_instead_of_latest(self, snap: SnapshotMeta) -> None:
+        """#1064, #662: a snapshot file could not be read, and it may be
+        the newest.  Restoring the newest that could be read without a
+        word would restore older data and still end well, so: stop, or
+        ask when someone is at the keyboard.  Tier 1's words (main.c).
+
+        Raises:
+            SnapshotChoiceError: not restoring "latest".
+        """
+        first = self._unreadable_snapshots[0]
+        _log(f"WARNING: {len(self._unreadable_snapshots)} snapshot file(s) "
+             f"could not be read (first: {first}).")
+        _log("         The newest snapshot may be one of them.")
+        _log(f"         The newest snapshot that could be read is "
+             f"{snap.snapshot_id[:8]} from {snap.time}.")
+        if not self._search.interactive:
+            raise SnapshotChoiceError(
+                'ERROR: not restoring "latest" without a choice.  Run again '
+                f"with --snapshot {snap.snapshot_id[:8]} to restore that "
+                "snapshot, or use another copy of the disc.")
+        answer = self._search.ask(
+            f"Restore snapshot {snap.snapshot_id[:8]} instead? [y/N] ")
+        if answer[:1] not in ("y", "Y"):
+            raise SnapshotChoiceError("Not restoring.")
+
+    @property
+    def unreadable_snapshots(self) -> list[str]:
+        """#1064: the names of the snapshot files that could not be read
+        (their warnings were said when they were loaded)."""
+        return list(self._unreadable_snapshots)
+
+    @property
+    def key_unlocked(self) -> bool:
+        """#1064: has a key file unlocked the repository?"""
+        return self._master_key is not None
+
+    @property
+    def walk_started(self) -> bool:
+        """#1064: did the last ``restore`` begin to write the snapshot's
+        files?  An error after this point stopped a restore part way."""
+        return self._walk_started
 
     @property
     def failures(self) -> int:
@@ -1711,13 +1771,23 @@ class PurePythonRestorer:
     # ── Loading / Initialization ─────────────────────────────────
 
     def _ensure_loaded(self) -> None:
-        """Load key, index, and snapshots if not already done."""
+        """Load key, index, and snapshots if not already done.
+
+        #1064: loaded here (for a restore, a listing, a walk), a damaged
+        index or snapshot file is skipped and named unless ``strict``.
+        Called directly (the burn's format check), ``_load_index`` and
+        ``_load_snapshots`` raise on one, as before.
+        """
         if self._master_key is None:
             self._load_key()
-        if self._blob_index is None:
-            self._load_index()
-        if self._snapshots is None:
-            self._load_snapshots()
+        self._skip_damaged = not self._strict
+        try:
+            if self._blob_index is None:
+                self._load_index()
+            if self._snapshots is None:
+                self._load_snapshots()
+        finally:
+            self._skip_damaged = False
 
     def _load_key(self) -> None:
         """Decrypt the master key from the repository's key files."""
@@ -1754,64 +1824,109 @@ class PurePythonRestorer:
             f"{path.parent.name}/{path.name[:12]}",
         )
 
+    def _read_repo_doc(
+        self, path: Path, what: str, parse: Callable[[Any], _T],
+    ) -> _T | None:
+        """#1064: ``parse`` of the decrypted JSON of the *what* file
+        (``"index"`` or ``"snapshot"``) at *path*, or ``None`` after a
+        warning naming it, in tier 1's words (repo.c), when it cannot be
+        read: one damaged file is skipped, not the end of the restore.
+        A file whose MAC passes but will not parse is skipped too (tier
+        1 stops there and points to tier 2; this reader is the last
+        resort).  Outside ``_ensure_loaded`` or with ``strict``: raised,
+        as IntegrityError naming the file.
+        """
+        err: BaseException
+        try:
+            return parse(self._read_json_file(path))
+        except IntegrityError as exc:
+            why, err = "failed authentication", exc
+        except OSError as exc:
+            why, err = "could not be read", exc
+        except _PARSE_ERRORS as exc:
+            why, err = "is corrupt", exc
+        if not self._skip_damaged:
+            raise IntegrityError(
+                f"{what} file {path.name} {why}: {err}") from err
+        _log(f"WARNING: {what} file {path.name} {why}; skipping")
+        return None
+
     def _load_index(self) -> None:
-        """Read and decrypt all index files → build blob location map."""
+        """Read and decrypt all index files → build blob location map.
+
+        #1064: a damaged index file is skipped and named, as tier 1 does;
+        the blobs only it knew are then listed as not in the index."""
         index_dir = self.repo_path / "index"
         if not index_dir.is_dir():
             raise FileNotFoundError(f"Index directory not found: {index_dir}")
 
         self._blob_index = {}
         supersedes: set[str] = set()
+        index_data: list[tuple[str, list[tuple[str, BlobLocation]]]] = []
+        skipped = 0
 
-        # First pass: find superseded index files
-        index_files = sorted(index_dir.iterdir())
-        index_data: list[tuple[str, dict[str, Any]]] = []
-        for idx_file in index_files:
-            if not idx_file.is_file():
-                continue
-            idx_doc = self._read_json_file(idx_file)
-            index_data.append((idx_file.name, idx_doc))
-            for sup in idx_doc.get("supersedes", []):
-                supersedes.add(sup)
-
-        # Second pass: build blob index, skipping superseded
-        for idx_name, idx_doc in index_data:
-            if idx_name in supersedes:
-                continue
-            for pack_entry in idx_doc.get("packs", []):
+        def records(
+            doc: Any,
+        ) -> tuple[list[str], list[tuple[str, BlobLocation]]]:
+            # Read whole here, so a malformed file is skipped as a whole.
+            got: list[tuple[str, BlobLocation]] = []
+            for pack_entry in doc.get("packs", []):
                 pack_id = pack_entry["id"]
                 for blob in pack_entry.get("blobs", []):
-                    blob_id = blob["id"]
-                    self._blob_index[blob_id] = BlobLocation(
+                    got.append((blob["id"], BlobLocation(
                         pack_id=pack_id,
                         offset=blob["offset"],
                         length=blob["length"],
                         blob_type=blob["type"],
                         uncompressed_length=blob.get("uncompressed_length"),
-                    )
+                    )))
+            return list(doc.get("supersedes", [])), got
 
+        # One pass over the files; the superseded ones are dropped once
+        # every "supersedes" list is known.
+        for idx_file in sorted(index_dir.iterdir()):
+            if not idx_file.is_file():
+                continue
+            parsed = self._read_repo_doc(idx_file, "index", records)
+            if parsed is None:
+                skipped += 1
+                continue
+            supersedes.update(parsed[0])
+            index_data.append((idx_file.name, parsed[1]))
+
+        for idx_name, recs in index_data:
+            if idx_name in supersedes:
+                continue
+            self._blob_index.update(recs)
+
+        if skipped:
+            _log(f"{skipped} index file(s) failed authentication and were "
+                 "skipped")
         _log(f"Loaded index: {len(self._blob_index)} blobs "
              f"across {len(index_data)} index files.")
 
     def _load_snapshots(self) -> None:
-        """Read and decrypt all snapshot files."""
+        """Read and decrypt all snapshot files.
+
+        #1064, #662: a snapshot file that cannot be read is skipped and
+        named, as tier 1 does, and remembered: "latest" is then not
+        taken without a choice (see ``restore``)."""
         snap_dir = self.repo_path / "snapshots"
         if not snap_dir.is_dir():
             raise FileNotFoundError(f"Snapshots directory not found: {snap_dir}")
 
-        self._snapshots = []
-        for snap_file in sorted(snap_dir.iterdir()):
-            if not snap_file.is_file():
-                continue
-            snap_doc = self._read_json_file(snap_file)
-            summary = snap_doc.get("summary")
-            if not isinstance(summary, dict):
-                summary = {}
-            self._snapshots.append(
-                SnapshotMeta(
-                    snapshot_id=snap_file.name,
+        def meta(name: str) -> Callable[[Any], SnapshotMeta]:
+            def parse(snap_doc: Any) -> SnapshotMeta:
+                summary = snap_doc.get("summary")
+                if not isinstance(summary, dict):
+                    summary = {}
+                tree = snap_doc["tree"]
+                if not isinstance(tree, str):
+                    raise TypeError("the snapshot's tree is not a string")
+                return SnapshotMeta(
+                    snapshot_id=name,
                     time=snap_doc.get("time", ""),
-                    tree=snap_doc["tree"],
+                    tree=tree,
                     paths=snap_doc.get("paths", []),
                     hostname=snap_doc.get("hostname", ""),
                     tags=snap_doc.get("tags", []),
@@ -1820,7 +1935,19 @@ class PurePythonRestorer:
                     total_bytes=_summary_count(summary,
                                                "total_bytes_processed"),
                 )
-            )
+            return parse
+
+        self._snapshots = []
+        self._unreadable_snapshots = []
+        for snap_file in sorted(snap_dir.iterdir()):
+            if not snap_file.is_file():
+                continue
+            snap = self._read_repo_doc(snap_file, "snapshot",
+                                       meta(snap_file.name))
+            if snap is None:
+                self._unreadable_snapshots.append(snap_file.name)
+                continue
+            self._snapshots.append(snap)
 
         # Sort by the instant, not the string (#663): two times with
         # different UTC offsets (the repeated hour when daylight saving
@@ -2456,6 +2583,11 @@ class PurePythonRestorer:
         self._ensure_loaded()
         assert self._blob_index is not None
         assert self._snapshots is not None
+        if self._unreadable_snapshots:
+            # A snapshot left out of the walk would go unnoticed.
+            raise IntegrityError(
+                f"snapshot file {self._unreadable_snapshots[0]} could not be "
+                "read")
         held = held_packs if isinstance(held_packs, (set, frozenset)) else set(held_packs)
         empty: frozenset[str] = frozenset()
         memo: dict[str, frozenset[str]] = {}

@@ -120,15 +120,17 @@ def test_a_damaged_file_is_still_reported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A right backend and a file that really is bad: the parse error is
-    raised, and the native AES is not blamed."""
+    raised (strict; #1064: a restore skips the file and names it), and
+    the native AES is not blamed."""
     repo = _repo(tmp_path)
     for f in (repo / "index").iterdir():
         f.write_bytes(_encrypt_with_master(b"{not json"))
     aes, liar, _lines = _install(monkeypatch, lambda _out: False)
     restorer = fb.PurePythonRestorer(repo, password=PASSWORD,
-                                     interactive=False)
-    with pytest.raises(json.JSONDecodeError):
+                                     interactive=False, strict=True)
+    with pytest.raises(fb.IntegrityError, match="is corrupt") as exc:
         restorer.restore(tmp_path / "out")
+    assert isinstance(exc.value.__cause__, json.JSONDecodeError)
     assert aes.backend is liar
 
 
@@ -142,9 +144,10 @@ def test_a_damaged_file_and_a_wrong_backend(
         f.write_bytes(_encrypt_with_master(b'{not json "packs"'))
     aes, liar, _lines = _install(monkeypatch, lambda out: b'"packs"' in out)
     restorer = fb.PurePythonRestorer(repo, password=PASSWORD,
-                                     interactive=False)
-    with pytest.raises(ValueError):
+                                     interactive=False, strict=True)
+    with pytest.raises(fb.IntegrityError, match="is corrupt") as exc:
         restorer.restore(tmp_path / "out")
+    assert isinstance(exc.value.__cause__, ValueError)
     assert liar.lies == 1
     assert aes.backend is liar
 

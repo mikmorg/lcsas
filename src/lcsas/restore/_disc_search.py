@@ -584,6 +584,12 @@ class DiscSearch:
             lines.append("No disc was asked for after the answer 's'.")
         return lines
 
+    def ask(self, question: str) -> str:
+        """#1064: put *question* to the reader where the disc prompt goes
+        and return the line answered, stripped ("" at the end of input)."""
+        self._prompt_out(question)
+        return self._prompt_in().strip()
+
     def name_discs(self, pack_ids: Iterable[str]) -> list[str]:
         """#983: the end-of-restore lines naming the discs that hold
         *pack_ids* (packs not found by a run that could not ask for a

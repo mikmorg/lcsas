@@ -87,6 +87,7 @@ def _run_reader(
     tty: bool = False,
     side_effect: BaseException | None = None,
     failures: int = 0,
+    walk_started: bool = False,
 ) -> tuple[int, MagicMock, MagicMock]:
     """Run the command with the Python reader replaced.
 
@@ -96,6 +97,7 @@ def _run_reader(
     """
     restorer = MagicMock()
     restorer.failures = failures
+    restorer.walk_started = walk_started
     restorer.restore.side_effect = side_effect
     with (
         patch("lcsas.restore.restic_fallback.PurePythonRestorer",
@@ -473,8 +475,27 @@ class TestFromDiscPythonReader:
     def test_setup_failure_exits_1(self, tmp_path, caplog):
         rc = self._run(tmp_path, ValueError("Snapshot not found: 'abc'"))
         assert rc == 1
-        assert "Python reader restore failed: Snapshot not found" in caplog.text
+        assert ("Python reader restore failed: ValueError: Snapshot not "
+                "found") in caplog.text
         assert "wrong password" not in caplog.text
+        assert "stopped" not in caplog.text
+
+    def test_error_after_the_walk_began_says_the_restore_stopped(
+        self, tmp_path, caplog,
+    ):
+        """#1064: not "failed" (as if nothing was restored), but where
+        it stopped and the kind of error."""
+        disc = _disc(tmp_path)
+        args = _make_disc_args(
+            disc=disc, restore_folder=tmp_path / "out",
+            cache_dir=tmp_path / "cache", password_file=_password(tmp_path),
+        )
+        rc, _, _ = _run_reader(args, side_effect=MemoryError("no room"),
+                               walk_started=True)
+        assert rc == 1
+        assert ("Python reader: the restore stopped: MemoryError: no room"
+                in caplog.text)
+        assert "restore failed" not in caplog.text
 
     def test_rejected_password_exits_77(self, tmp_path, caplog):
         from lcsas.restore.restic_fallback import NoKeyUnlockedError
@@ -713,3 +734,21 @@ class TestFromDiscNewerDisc:
         reader_cls.assert_not_called()
         assert "another disc" in caplog.text
         assert "newer disc than" not in caplog.text
+
+
+def test_python_reader_latest_refused_logs_the_hint(tmp_path, caplog):
+    """#1064: the refusal of "latest" is logged as the reader words it."""
+    from lcsas.restore.restic_fallback import SnapshotChoiceError
+
+    disc = _disc(tmp_path)
+    args = _make_disc_args(
+        disc=disc, restore_folder=tmp_path / "out",
+        cache_dir=tmp_path / "cache", password_file=_password(tmp_path),
+    )
+    rc, _, _ = _run_reader(args, side_effect=SnapshotChoiceError(
+        'ERROR: not restoring "latest" without a choice.  Run again with '
+        "--snapshot 1234abcd to restore that snapshot, or use another copy "
+        "of the disc."))
+    assert rc == 1
+    assert "--snapshot 1234abcd" in caplog.text
+    assert "restore failed" not in caplog.text
