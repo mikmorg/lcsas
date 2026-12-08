@@ -1278,8 +1278,30 @@ restore_file_node(const char *repo_path,
             long long expected_size = 0;
             if (lcsas_json_decode_int(src, &toks[size_idx], &expected_size) == 0
                     && expected_size >= 0) {
-                int ftrc = ftruncate(fd, (off_t)expected_size);
-                (void)ftrc;
+                /* #1060: a size the target cannot hold (EFBIG past
+                 * 4 GiB on FAT32) used to restore a short file with
+                 * exit 0.  Check the call and the size it left: a full
+                 * disk stops the walk, anything else lists the file. */
+                struct stat fst;
+                errno = 0;
+                if (ftruncate(fd, (off_t)expected_size) != 0
+                        || fstat(fd, &fst) != 0
+                        || (long long)fst.st_size != expected_size) {
+                    int saved_errno = errno;
+                    if (saved_errno == ENOSPC || saved_errno == EDQUOT) {
+                        fprintf(stderr,
+                                "ERROR: target directory out of space "
+                                "(path=%s, errno=%d)\n",
+                                target_path, saved_errno);
+                        errno = saved_errno;
+                        rc = LCSAS_TREE_DISK_FULL;
+                    } else {
+                        why = lcsas_target_error_reason(saved_errno, 1);
+                        strcpy(reason, why ? why
+                               : "the file could not be written in full");
+                        rc = TREE_ITEM_LISTED;
+                    }
+                }
             }
         }
     }

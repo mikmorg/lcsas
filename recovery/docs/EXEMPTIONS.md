@@ -146,24 +146,27 @@ tree.c:1233   INTRACTABLE   "
 tree.c:1240   INTRACTABLE   "  (LCSAS_TREE_DISK_FULL, exit 74)
 tree.c:1241   INTRACTABLE   "
 tree.c:1250   INTRACTABLE   "
-tree.c:1328   INTRACTABLE   restore_file_node: lcsas_replace_file (rename of the complete partial file onto <name>, in the same folder it was just written in) fails with an error that is not about the name (#909; a name too long is listed, #1059, and tested); only a race or a file-system fault does that
-tree.c:1329   INTRACTABLE   "
-tree.c:1449   DEFENSIVE   decode_link_target: the second lcsas_b64_decode over the same input returns a length other than the sizing pass's; the decoder is deterministic
-tree.c:1715   INTRACTABLE   tree_restore_recurse ENOSPC/EDQUOT classifier on mkdir_p fail (#221); a non-ENOSPC mkdir failure is tested, the fs-full branch is integration-only
-tree.c:1719   INTRACTABLE   "  (LCSAS_TREE_DISK_FULL, exit 74)
-tree.c:1720   INTRACTABLE   "
-tree.c:1799   INTRACTABLE   tree_restore_recurse ENOSPC/EDQUOT classifier on symlink() fail (#221); needs a filesystem-full target - integration-only
-tree.c:1803   INTRACTABLE   "  (LCSAS_TREE_DISK_FULL, exit 74)
-tree.c:1804   INTRACTABLE   "
-tree.c:1815   INTRACTABLE   symlink() EPERM/EOPNOTSUPP/ENOSYS: link listed as not restored (#224/#783); needs a non-POSIX (FAT32/exFAT/SMB) target - integration-only (test_tier1_fat32_target.py)
-tree.c:1938   INTRACTABLE   write_failures_file write fail after a successful open (#783); needs a filesystem-full target - integration-only
-tree.c:1944   INTRACTABLE   "
-tree.c:1949   INTRACTABLE   "
-tree.c:1950   INTRACTABLE   "
-tree.c:1951   INTRACTABLE   "
-tree.c:1952   INTRACTABLE   "
-tree.c:1999   INTRACTABLE   lcsas_tree_restore summary for links the target cannot hold (#783); same constraint as 1634
-tree.c:2022   VOLATILE   lcsas_tree_restore rows-lost summary (#783); reached only when 248/260 are, by the fault-inject sweep
+tree.c:1292   INTRACTABLE   restore_file_node ENOSPC/EDQUOT from the ftruncate that sets a file's size after a tail of zeros (#1060); needs a filesystem-full target.  The ftruncate failure itself is covered (EFBIG via RLIMIT_FSIZE)
+tree.c:1296   INTRACTABLE   "  (LCSAS_TREE_DISK_FULL, exit 74)
+tree.c:1297   INTRACTABLE   "
+tree.c:1350   INTRACTABLE   restore_file_node: lcsas_replace_file (rename of the complete partial file onto <name>, in the same folder it was just written in) fails with an error that is not about the name (#909; a name too long is listed, #1059, and tested); only a race or a file-system fault does that
+tree.c:1351   INTRACTABLE   "
+tree.c:1471   DEFENSIVE   decode_link_target: the second lcsas_b64_decode over the same input returns a length other than the sizing pass's; the decoder is deterministic
+tree.c:1737   INTRACTABLE   tree_restore_recurse ENOSPC/EDQUOT classifier on mkdir_p fail (#221); a non-ENOSPC mkdir failure is tested, the fs-full branch is integration-only
+tree.c:1741   INTRACTABLE   "  (LCSAS_TREE_DISK_FULL, exit 74)
+tree.c:1742   INTRACTABLE   "
+tree.c:1821   INTRACTABLE   tree_restore_recurse ENOSPC/EDQUOT classifier on symlink() fail (#221); needs a filesystem-full target - integration-only
+tree.c:1825   INTRACTABLE   "  (LCSAS_TREE_DISK_FULL, exit 74)
+tree.c:1826   INTRACTABLE   "
+tree.c:1837   INTRACTABLE   symlink() EPERM/EOPNOTSUPP/ENOSYS: link listed as not restored (#224/#783); needs a non-POSIX (FAT32/exFAT/SMB) target - integration-only (test_tier1_fat32_target.py)
+tree.c:1960   INTRACTABLE   write_failures_file write fail after a successful open (#783); needs a filesystem-full target - integration-only
+tree.c:1966   INTRACTABLE   "
+tree.c:1971   INTRACTABLE   "
+tree.c:1972   INTRACTABLE   "
+tree.c:1973   INTRACTABLE   "
+tree.c:1974   INTRACTABLE   "
+tree.c:2021   INTRACTABLE   lcsas_tree_restore summary for links the target cannot hold (#783); same constraint as 1634
+tree.c:2044   VOLATILE   lcsas_tree_restore rows-lost summary (#783); reached only when 248/260 are, by the fault-inject sweep
 ```<!-- EXEMPTIONS-FENCE-END -->
 
 ## Path forward

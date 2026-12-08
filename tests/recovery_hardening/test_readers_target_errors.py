@@ -11,6 +11,7 @@ rustic is needed.
   name fits), and the restore goes on after it.
 - #1059: a name too long for the target, or a file too big for it, is
   listed with the same reason by both readers (exit 4).
+- #1060: tier 1 checks the ftruncate that sets a sparse file's size.
 """
 
 from __future__ import annotations
@@ -188,6 +189,9 @@ def _fsize_limit(limit: int) -> object:
 @pytest.mark.parametrize("reader", ["tier1", "tier3"])
 @pytest.mark.parametrize("content", [
     pytest.param(b"A" * 100_000, id="write"),
+    # Tier 1 leaves the zeros as a hole and sets the size with ftruncate
+    # (#1060); tier 3 writes them.
+    pytest.param(b"A" + bytes(100_000), id="sparse-tail"),
 ])
 def test_file_too_big_is_listed(
         reader: str, content: bytes, tmp_path: Path,

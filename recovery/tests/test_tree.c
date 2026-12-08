@@ -40,6 +40,8 @@
  *   - #1059: a name too long for the file system (a folder, a file, the
  *     partial file's path) and a file too big for it (EFBIG, made with
  *     RLIMIT_FSIZE) are listed with a plain reason; the walk goes on.
+ *   - #1060: the ftruncate that sets the size after a tail of zeros is
+ *     checked: a size the file system cannot hold lists the file.
  */
 #include "tree.h"
 #include "repo.h"
@@ -2112,6 +2114,33 @@ static void test_1059_write_too_big(void)
     rmrf(target);
 }
 
+static void test_1060_truncate_too_big(void)
+{
+    /* The file's size is set by ftruncate after its data (a tail of
+     * zeros is a hole).  A size the target cannot hold used to leave a
+     * short file and a clean walk; now the file is listed. */
+    char *target = mktarget();
+    g_blobs[0] = "{\"nodes\":[" SIZED_NODE("sparse", "20000") ","
+                 FILE_NODE("z", 2) "]}";
+    g_blobs[1] = "A\n";
+    g_blobs[2] = "Z\n";
+    g_blobs[3] = NULL;
+    fsize_limit(8192);
+    if (run_scripted(target) != LCSAS_TREE_INCOMPLETE) {
+        fprintf(stderr, "FAIL 1060: rc != LCSAS_TREE_INCOMPLETE\n");
+        fails++;
+    }
+    fsize_unlimit();
+    listed(target, "sparse", TOO_BIG, "1060");
+    file_is(target, "z", "Z\n", "1060");
+    if (path_exists(target, "sparse")) {
+        fprintf(stderr, "FAIL 1060: a short sparse was left\n");
+        fails++;
+    }
+    no_partial(target, "sparse", "1060");
+    rmrf(target);
+}
+
 int main(void)
 {
     test_path_too_long();
@@ -2159,6 +2188,7 @@ int main(void)
     test_1059_names_too_long();
     test_1059_partial_path_too_long();
     test_1059_write_too_big();
+    test_1060_truncate_too_big();
     if (fails) {
         fprintf(stderr, "test_tree: %d FAIL\n", fails);
         return 1;
