@@ -1114,7 +1114,9 @@ if [ -n "$CHECK_DISC_IMG" ]; then
         cd_do_fix=1
     elif [ -t 0 ]; then
         printf 'Repair it now using the burned ECC parity? [y/N]: ' >&2
-        IFS= read -r cd_ans
+        # Ctrl-D (the end of the input) is "no" (#1079): an unguarded
+        # read ended the run under set -e with exit 1 and no word.
+        IFS= read -r cd_ans || cd_ans=""
         case "$cd_ans" in y|Y|yes|YES|Yes) cd_do_fix=1 ;; esac
     else
         printf '[check-disc] no terminal to confirm on; not repairing.\n' >&2
@@ -3728,7 +3730,9 @@ if [ -d "$RESTORE_FOLDER" ] \
     } >&2
     if [ -t 0 ]; then
         printf 'Type YES to overwrite, anything else to stop: ' >&2
-        IFS= read -r ans
+        # Ctrl-D is "anything else" (#1079): it ended the run with exit 1
+        # and no word.
+        IFS= read -r ans || ans=""
         if [ "$ans" != "YES" ]; then
             printf 'Aborting; nothing was written.\n' >&2
             exit "$EXIT_USER_ABORT"
