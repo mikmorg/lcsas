@@ -20,12 +20,38 @@ import hashlib
 import json
 import os
 import shutil
-import sqlite3
 import stat
 import sys
 import tempfile
 from collections.abc import Callable, Iterable
 from pathlib import Path
+
+# #1065: sqlite3 needs CPython's optional _sqlite3 module, which a
+# Python built from source may lack.  The reader uses it only to name
+# discs from a disc catalog, so without it the prompt names none and the
+# restore goes on.  Every ``except`` below names _SQLITE_ERRORS, never
+# ``sqlite3.Error``: an except clause is evaluated for any exception.
+try:
+    import sqlite3
+except ImportError:
+    sqlite3 = None  # type: ignore[assignment]
+
+
+class _NoSqliteError(Exception):
+    """Stands for sqlite3.Error where there is no sqlite3 (never raised)."""
+
+
+_SQLITE_ERRORS: tuple[type[Exception], ...] = (
+    (sqlite3.Error,) if sqlite3 is not None else (_NoSqliteError,)
+)
+_CATALOG_OPEN_ERRORS: tuple[type[Exception], ...] = (OSError, *_SQLITE_ERRORS)
+#: What the reader says once when a catalog is there but this Python
+#: cannot read it.
+NO_SQLITE_NOTE = (
+    "NOTE: this Python has no sqlite3 module, so it cannot read the disc "
+    "catalog: the disc prompt will not name the discs. Insert your newest "
+    "data disc when asked."
+)
 
 # The pack cache (#602), as in tier 1 (disc_locator.c, drain_disc).
 # When a pack is found on a data disc, every pack of this repository on
@@ -221,7 +247,7 @@ class _DiscFs:
         still fail with sqlite3.Error: the caller catches that."""
         try:
             return self._connect(path)
-        except (OSError, sqlite3.Error):
+        except _CATALOG_OPEN_ERRORS:
             return None
 
     # ── The pack cache and the catalog copies ────────────────────
@@ -324,6 +350,8 @@ class _DiscFs:
         # (critically) leaves a kernel reference on the mount point that
         # makes `umount /media` fail with EBUSY, preventing disc swaps.
         # Issue #284 root cause 2.
+        if sqlite3 is None:
+            raise OSError(errno.ENOSYS, "this Python has no sqlite3 module")
         return sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
 
     def _copy(
@@ -469,6 +497,8 @@ class DiscSearch:
         self._foreign_named: set[str] = set()
         # #967: the catalogs already named as not readable (once each).
         self._bad_named: set[str] = set()
+        # #1065: said once that this Python cannot read a catalog.
+        self._said_no_sqlite = False
 
         # Discs found one level below a root (refreshed on a miss), and
         # the meta disc, which is skipped while it is mounted.
@@ -1002,6 +1032,12 @@ class DiscSearch:
 
         The one place the catalog is queried.
         """
+        if sqlite3 is None:
+            # #1065: not damaged; this Python cannot read any catalog.
+            if not self._said_no_sqlite:
+                self._said_no_sqlite = True
+                self._log(NO_SQLITE_NOTE)
+            return None
         conn = self._fs.open_catalog(path)
         if conn is None:
             self._name_bad_catalog(path)
@@ -1051,7 +1087,7 @@ class DiscSearch:
                 if isinstance(row[1], str)
             ]
             return vols, known, every
-        except sqlite3.Error:
+        except _SQLITE_ERRORS:
             # Corrupt / locked / missing-tables catalog.
             self._name_bad_catalog(path)
             return None
@@ -1079,7 +1115,7 @@ class DiscSearch:
                     "LIMIT 16")
                 if isinstance(set_id, str) and set_id
             }
-        except sqlite3.Error:
+        except _SQLITE_ERRORS:
             return False
         refs = [self.catalog_path, *self._catalog_copies.values()]
         for ref in refs:
@@ -1100,7 +1136,7 @@ class DiscSearch:
                         (sha,)).fetchone()
                     if row is not None and row[0] == set_id:
                         return True
-            except sqlite3.Error:
+            except _SQLITE_ERRORS:
                 continue
             finally:
                 other.close()

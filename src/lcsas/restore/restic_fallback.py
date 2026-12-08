@@ -19,7 +19,8 @@ Crypto stack (all self-contained — no pip packages required):
     ========================  ================================
     Primitive                 Source
     ========================  ================================
-    scrypt (KDF)              ``hashlib.scrypt`` (stdlib ≥ 3.6)
+    scrypt (KDF)              ``hashlib.scrypt``, else the pure
+                              ``_scrypt_pure`` below (#1065)
     AES-256-CTR               ``lcsas.restore._aes_fast`` (native
                               OpenSSL if usable, else ``_aes_pure``)
     AES-128-ECB (Poly1305)    ``lcsas.restore._aes_pure``
@@ -53,6 +54,7 @@ import json
 import os
 import re
 import stat
+import struct
 import sys
 import time
 from collections.abc import Callable, Collection, Iterator
@@ -943,6 +945,206 @@ def _scrypt_maxmem(n: object, r: object, p: object) -> int:
     return min(max(128 * r * (n + p + 3), 2**25), 2**31 - 1)
 
 
+# ── scrypt without OpenSSL (#1065) ──────────────────────────────
+#
+# hashlib.scrypt (and hashlib.pbkdf2_hmac, from 3.12) come from
+# OpenSSL: a Python built from source without its headers has neither.
+# Tier 3 is the last resort for exactly such a Python, so RFC 7914 is
+# implemented here with hashlib.sha256 alone (always built in).  It is
+# slow (see _SCRYPT_PURE_NOTE) and is used only when hashlib.scrypt is
+# missing.  The cost limits above apply to it as well.
+
+_SCRYPT_PURE_NOTE = (
+    "This Python has no hashlib.scrypt (it was built without OpenSSL), "
+    "so the key is worked out in pure Python. This takes a few minutes "
+    "for each key file tried; the restore itself is not slowed."
+)
+_said_scrypt_pure = False
+
+
+def _hmac_sha256_pbkdf2_1(password: bytes, salt: bytes, dklen: int) -> bytes:
+    """PBKDF2-HMAC-SHA256 with one iteration (RFC 8018 section 5.2), as
+    scrypt uses it, with the HMAC made from ``hashlib.sha256`` alone."""
+    key = password if len(password) <= 64 else hashlib.sha256(password).digest()
+    key = key.ljust(64, b"\0")
+    inner = hashlib.sha256(bytes(c ^ 0x36 for c in key))
+    inner.update(salt)
+    outer = hashlib.sha256(bytes(c ^ 0x5C for c in key))
+    out = bytearray()
+    i = 1
+    while len(out) < dklen:
+        h = inner.copy()
+        h.update(i.to_bytes(4, "big"))
+        o = outer.copy()
+        o.update(h.digest())
+        out += o.digest()
+        i += 1
+    return bytes(out[:dklen])
+
+
+def _salsa20_8_xor(a: list[int], b: list[int], off: int) -> list[int]:
+    """Salsa20/8 core (RFC 7914 section 3) of the 16 words ``a`` XOR
+    ``b[off:off + 16]``, unrolled for speed."""
+    j0 = x0 = a[0] ^ b[off]
+    j1 = x1 = a[1] ^ b[off + 1]
+    j2 = x2 = a[2] ^ b[off + 2]
+    j3 = x3 = a[3] ^ b[off + 3]
+    j4 = x4 = a[4] ^ b[off + 4]
+    j5 = x5 = a[5] ^ b[off + 5]
+    j6 = x6 = a[6] ^ b[off + 6]
+    j7 = x7 = a[7] ^ b[off + 7]
+    j8 = x8 = a[8] ^ b[off + 8]
+    j9 = x9 = a[9] ^ b[off + 9]
+    j10 = x10 = a[10] ^ b[off + 10]
+    j11 = x11 = a[11] ^ b[off + 11]
+    j12 = x12 = a[12] ^ b[off + 12]
+    j13 = x13 = a[13] ^ b[off + 13]
+    j14 = x14 = a[14] ^ b[off + 14]
+    j15 = x15 = a[15] ^ b[off + 15]
+    for _ in range(4):
+        t = (x0 + x12) & 0xFFFFFFFF
+        x4 ^= ((t << 7) & 0xFFFFFFFF) | (t >> 25)
+        t = (x4 + x0) & 0xFFFFFFFF
+        x8 ^= ((t << 9) & 0xFFFFFFFF) | (t >> 23)
+        t = (x8 + x4) & 0xFFFFFFFF
+        x12 ^= ((t << 13) & 0xFFFFFFFF) | (t >> 19)
+        t = (x12 + x8) & 0xFFFFFFFF
+        x0 ^= ((t << 18) & 0xFFFFFFFF) | (t >> 14)
+        t = (x5 + x1) & 0xFFFFFFFF
+        x9 ^= ((t << 7) & 0xFFFFFFFF) | (t >> 25)
+        t = (x9 + x5) & 0xFFFFFFFF
+        x13 ^= ((t << 9) & 0xFFFFFFFF) | (t >> 23)
+        t = (x13 + x9) & 0xFFFFFFFF
+        x1 ^= ((t << 13) & 0xFFFFFFFF) | (t >> 19)
+        t = (x1 + x13) & 0xFFFFFFFF
+        x5 ^= ((t << 18) & 0xFFFFFFFF) | (t >> 14)
+        t = (x10 + x6) & 0xFFFFFFFF
+        x14 ^= ((t << 7) & 0xFFFFFFFF) | (t >> 25)
+        t = (x14 + x10) & 0xFFFFFFFF
+        x2 ^= ((t << 9) & 0xFFFFFFFF) | (t >> 23)
+        t = (x2 + x14) & 0xFFFFFFFF
+        x6 ^= ((t << 13) & 0xFFFFFFFF) | (t >> 19)
+        t = (x6 + x2) & 0xFFFFFFFF
+        x10 ^= ((t << 18) & 0xFFFFFFFF) | (t >> 14)
+        t = (x15 + x11) & 0xFFFFFFFF
+        x3 ^= ((t << 7) & 0xFFFFFFFF) | (t >> 25)
+        t = (x3 + x15) & 0xFFFFFFFF
+        x7 ^= ((t << 9) & 0xFFFFFFFF) | (t >> 23)
+        t = (x7 + x3) & 0xFFFFFFFF
+        x11 ^= ((t << 13) & 0xFFFFFFFF) | (t >> 19)
+        t = (x11 + x7) & 0xFFFFFFFF
+        x15 ^= ((t << 18) & 0xFFFFFFFF) | (t >> 14)
+        t = (x0 + x3) & 0xFFFFFFFF
+        x1 ^= ((t << 7) & 0xFFFFFFFF) | (t >> 25)
+        t = (x1 + x0) & 0xFFFFFFFF
+        x2 ^= ((t << 9) & 0xFFFFFFFF) | (t >> 23)
+        t = (x2 + x1) & 0xFFFFFFFF
+        x3 ^= ((t << 13) & 0xFFFFFFFF) | (t >> 19)
+        t = (x3 + x2) & 0xFFFFFFFF
+        x0 ^= ((t << 18) & 0xFFFFFFFF) | (t >> 14)
+        t = (x5 + x4) & 0xFFFFFFFF
+        x6 ^= ((t << 7) & 0xFFFFFFFF) | (t >> 25)
+        t = (x6 + x5) & 0xFFFFFFFF
+        x7 ^= ((t << 9) & 0xFFFFFFFF) | (t >> 23)
+        t = (x7 + x6) & 0xFFFFFFFF
+        x4 ^= ((t << 13) & 0xFFFFFFFF) | (t >> 19)
+        t = (x4 + x7) & 0xFFFFFFFF
+        x5 ^= ((t << 18) & 0xFFFFFFFF) | (t >> 14)
+        t = (x10 + x9) & 0xFFFFFFFF
+        x11 ^= ((t << 7) & 0xFFFFFFFF) | (t >> 25)
+        t = (x11 + x10) & 0xFFFFFFFF
+        x8 ^= ((t << 9) & 0xFFFFFFFF) | (t >> 23)
+        t = (x8 + x11) & 0xFFFFFFFF
+        x9 ^= ((t << 13) & 0xFFFFFFFF) | (t >> 19)
+        t = (x9 + x8) & 0xFFFFFFFF
+        x10 ^= ((t << 18) & 0xFFFFFFFF) | (t >> 14)
+        t = (x15 + x14) & 0xFFFFFFFF
+        x12 ^= ((t << 7) & 0xFFFFFFFF) | (t >> 25)
+        t = (x12 + x15) & 0xFFFFFFFF
+        x13 ^= ((t << 9) & 0xFFFFFFFF) | (t >> 23)
+        t = (x13 + x12) & 0xFFFFFFFF
+        x14 ^= ((t << 13) & 0xFFFFFFFF) | (t >> 19)
+        t = (x14 + x13) & 0xFFFFFFFF
+        x15 ^= ((t << 18) & 0xFFFFFFFF) | (t >> 14)
+    return [
+        (x0 + j0) & 0xFFFFFFFF,
+        (x1 + j1) & 0xFFFFFFFF,
+        (x2 + j2) & 0xFFFFFFFF,
+        (x3 + j3) & 0xFFFFFFFF,
+        (x4 + j4) & 0xFFFFFFFF,
+        (x5 + j5) & 0xFFFFFFFF,
+        (x6 + j6) & 0xFFFFFFFF,
+        (x7 + j7) & 0xFFFFFFFF,
+        (x8 + j8) & 0xFFFFFFFF,
+        (x9 + j9) & 0xFFFFFFFF,
+        (x10 + j10) & 0xFFFFFFFF,
+        (x11 + j11) & 0xFFFFFFFF,
+        (x12 + j12) & 0xFFFFFFFF,
+        (x13 + j13) & 0xFFFFFFFF,
+        (x14 + j14) & 0xFFFFFFFF,
+        (x15 + j15) & 0xFFFFFFFF,
+    ]
+
+
+def _scrypt_block_mix(b: list[int], r: int) -> list[int]:
+    """scryptBlockMix (RFC 7914 section 4) on 32*r words."""
+    x = b[-16:]
+    even: list[int] = []
+    odd: list[int] = []
+    for i in range(2 * r):
+        x = _salsa20_8_xor(x, b, 16 * i)
+        (odd if i & 1 else even).extend(x)
+    return even + odd
+
+
+def _scrypt_ro_mix(block: bytes, n: int, r: int) -> bytes:
+    """scryptROMix (RFC 7914 section 5) of one 128*r byte block.  V is
+    kept as packed bytes: 128*r bytes per entry, as OpenSSL needs."""
+    words = struct.Struct(f"<{32 * r}I")
+    x = list(words.unpack(block))
+    v: list[bytes] = []
+    for _ in range(n):
+        v.append(words.pack(*x))
+        x = _scrypt_block_mix(x, r)
+    last = 32 * r - 16
+    for _ in range(n):
+        # Integerify mod N: N is a power of two below 2**32, so the low
+        # word of the last 64-byte block is enough.
+        vj = words.unpack(v[x[last] & (n - 1)])
+        x = _scrypt_block_mix([c ^ d for c, d in zip(x, vj, strict=True)], r)
+    return words.pack(*x)
+
+
+def _scrypt_pure(
+    password: bytes, salt: bytes, n: int, r: int, p: int, dklen: int,
+) -> bytes:
+    """scrypt (RFC 7914 section 6) in pure Python."""
+    size = 128 * r
+    b = _hmac_sha256_pbkdf2_1(password, salt, size * p)
+    mixed = b"".join(
+        _scrypt_ro_mix(b[i * size:(i + 1) * size], n, r) for i in range(p)
+    )
+    return _hmac_sha256_pbkdf2_1(password, mixed, dklen)
+
+
+def _scrypt(
+    password: bytes, salt: bytes, n: int, r: int, p: int, maxmem: int,
+) -> bytes:
+    """The 64-byte scrypt key of a key file: ``hashlib.scrypt`` when this
+    Python has it, else the pure code, said once before it starts."""
+    fast = getattr(hashlib, "scrypt", None)
+    if fast is not None:
+        derived: bytes = fast(
+            password, salt=salt, n=n, r=r, p=p, dklen=64, maxmem=maxmem,
+        )
+        return derived
+    global _said_scrypt_pure
+    if not _said_scrypt_pure:
+        _said_scrypt_pure = True
+        _log(_SCRYPT_PURE_NOTE)
+    return _scrypt_pure(password, salt, n, r, p, 64)
+
+
 def _load_master_key(key_file: Path, password: bytes) -> MasterKey:
     """Parse a restic key file and derive the master key.
 
@@ -981,9 +1183,7 @@ def _load_master_key(key_file: Path, password: bytes) -> MasterKey:
         ) from None
 
     # Derive key-encryption key via scrypt
-    derived = hashlib.scrypt(
-        password, salt=salt, n=n, r=r, p=p, dklen=64, maxmem=maxmem,
-    )
+    derived = _scrypt(password, salt, n, r, p, maxmem)
 
     # Split derived key into AES encryption key + Poly1305 MAC keys
     kek_encrypt = derived[:32]
