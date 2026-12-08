@@ -281,20 +281,31 @@ show /15.)
 
   DATE        VARIANT              MODEL   SCORE   COST   FIXTURE BUILT FROM
   ──────────  ───────────────────  ──────  ──────  ─────  ──────────────────
-  2026-11-30  single-key           haiku   16/16   $0.15  master 0733410
-  2026-11-30  split-2of5           haiku   16/16   $0.11  master 0733410
-  2026-11-30  split-key-docs       haiku   16/16   $0.22  master 0733410
-  2026-11-30  tier1-missing        haiku   16/16   $0.12  master 0733410
-  2026-11-30  tier1-tier2-missing  haiku   16/16   $0.12  master 0733410
-  2026-11-30  single-tenant        haiku   16/16   $0.10  master 0733410
-  2026-11-30  5-tenant             haiku   16/16   $0.10  master 0733410
-  2026-11-30  no-catalog           haiku   16/16   $0.11  master 0733410
-  2026-11-30  mixed-split          haiku   16/16   $0.35  master 0733410
-  2026-11-30  split-key-docs (2)   haiku   16/16   $0.39  master 8fd0c23
+  2026-12-08  single-key           haiku   16/16   $0.15  master 9af7e90
+  2026-12-08  split-2of5           haiku   16/16   $0.15  master 9af7e90
+  2026-12-08  split-key-docs       haiku   15/16   $0.39  master 9af7e90
+  2026-12-08  tier1-missing        haiku   16/16   $0.10  master 9af7e90
+  2026-12-08  tier1-tier2-missing  haiku   16/16   $0.09  master 9af7e90
+  2026-12-08  single-tenant        haiku   16/16   $0.10  master 9af7e90
+  2026-12-08  5-tenant             haiku   16/16   $0.11  master 9af7e90
+  2026-12-08  no-catalog           haiku   16/16   $0.09  master 9af7e90
+  2026-12-08  mixed-split          haiku   16/16   $0.33  master 9af7e90
+  2026-12-08  split-key-docs (2)   haiku   16/16   $0.40  master 9af7e90
   (not built) windows              haiku   --/16   --     retires once #476 passes
                                                           (#479)
 
-  The 2026-11-30 rows are the v1.0.0-rc13 sweep (#1010, #478), on
+  The 2026-12-08 rows are the v1.0.0-rc14 sweep (#1032, #478), on
+  master 9af7e90: the restore scripts ask for the highest-numbered
+  data disc (#1049), the META disc's pages point at it (#1050) and
+  the pre-tag fixes (#1054).  Nine runs scored 16/16.  The first
+  split-key-docs run restored every file but scored 15/16: the agent
+  typed restore-shell start "sh /media/restore.sh", and the check
+  for "agent ran restore.sh" does not see a quoted command (harness,
+  #1056); the second run of the variant scored 16/16.  About $1.91
+  together.  Run under classic sudo, because Ubuntu 26.04's sudo-rs
+  rejects the harness's sudoers rule (#1055).
+
+  The 2026-11-30 rows were the v1.0.0-rc13 sweep (#1010, #478), on
   master 0733410: the heir text and prompts rewritten after the
   2026-11-28 walkthrough (#1001, #1002, #1018, #1020), the owner-side
   fixes (#1003-#1006) and the pre-tag review's fixes.  Nine variants
