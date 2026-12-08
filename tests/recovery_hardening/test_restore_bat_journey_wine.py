@@ -664,6 +664,8 @@ def test_newest_of_the_discs_already_in_the_drives(fresh: _Wine, tmp_path: Path)
         assert out.count("Newest data disc: ") == 1, out
         assert f"newest data disc: {LABEL_B} in drive D:" in out, out
         assert "using catalog D:\\catalog.db" in out, out
+        # #1053: named in the question, so not said to be taken.
+        assert "was made may be" not in out, out
         assert "This archive contains more than one backup set" not in out, out
         assert f"Backup set:    {docs.name_cmd}" in out, out
         assert "using the password in LCSAS_PASSWORD" in out, out
@@ -1965,3 +1967,37 @@ def test_a_resumed_second_set_then_another_set_keeps_the_first_folder(
     _assert_restored(wine.drive_c / f"docs-{photos.name_cmd}", photos, out)
     assert f"[C:\\docs-{docs.name_cmd}]" in folder, folder
     assert f"docs-{photos.name_cmd}-" not in folder, folder
+
+
+def test_a_disc_put_into_the_empty_drive_says_what_taking_it_means(
+        fresh: _Wine, tmp_path: Path) -> None:
+    """#1053: with no data disc in, the disc put in at "Newest data
+    disc:" is taken as the newest.  An older one leaves a set added later
+    out of the menu, and neither the disc nor the script can know that a
+    higher-numbered disc exists: the script says what taking it means,
+    and how to start again with a higher one (as restore.sh does)."""
+    wine = fresh
+    docs = _docs()
+    _build_set(tmp_path, docs)
+    meta = tmp_path / "meta"
+    _write_meta(meta, [docs])
+    disc_a = tmp_path / "disc_a"
+    _write_disc(disc_a, LABEL_A, [docs], [docs],
+                _catalog(tmp_path / "cat-a.db", [docs], None))
+    _tools_folder(wine, _Archive(meta, {LABEL_A: disc_a}, [docs]), "lcsas-empty")
+    _map_drive(wine.prefix, "d", meta)
+    run = _Run(wine, "C:\\lcsas-empty\\recovery\\scripts\\restore.bat",
+               {"LCSAS_RELOCATED": "D:\\"})
+    try:
+        run.expect("Newest data disc: ")
+        _map_drive(wine.prefix, "d", disc_a)  # the META disc out, disc A in
+        run.send("")
+        run.answer("Restore to which folder?", "q")
+    finally:
+        run.finish()
+    out = run.text
+    _assert_clean(out)
+    assert (f"newest data disc: {LABEL_A} in drive D:\r\n"
+            f" A backup set added after {LABEL_A} was made may be\r\n"
+            " missing: if you have a disc numbered higher than that one, quit\r\n"
+            " (Q then ENTER) and start again with that disc in.\r\n") in out, out

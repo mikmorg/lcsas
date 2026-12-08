@@ -2298,6 +2298,17 @@ highest_disc_question() {
         _hd_lab="$_hd_now"
     done
 }
+# say_disc_taken LABEL (#1053): a data disc put into an empty drive at
+# the question for the newest (highest-numbered) one is taken: the disc
+# cannot know whether higher-numbered discs exist, nor can the script.
+# Said once, under its label, so a person who put in an older disc knows
+# what that means and how to start again.  (A disc already in was named
+# in the question, "If ... is the highest, press ENTER": not said then.)
+say_disc_taken() {
+    printf '  A backup set added after %s was made may be\n' "$1" >&2
+    printf '  missing: if you have a disc numbered higher than that one, quit\n' >&2
+    printf '  (Q then ENTER) and start again with that disc in.\n' >&2
+}
 _nd_asked=0
 if newest_disc_wanted; then
     _nd_asked=1
@@ -2358,6 +2369,7 @@ EOF
         if [ -n "$_nd_lab" ]; then
             printf 'Found the data disc labelled %s\n' "$_nd_lab" >&2
             printf '  (at %s).\n' "$TOP_DIR" >&2
+            say_disc_taken "$_nd_lab"
             break
         fi
         say_no_data_disc meta

@@ -606,6 +606,7 @@ if defined RESUME goto :newest_done
 REM A META disc: relocated from one, or (C2) no label in VOLUME_INFO.txt
 REM and recovery\scripts\restore.bat at the root.
 set "META_HERE="
+set "ND_FRESH="
 if defined LCSAS_RELOCATED set "META_HERE=1"
 if defined META_HERE goto :meta_known
 if not exist "%DISC_ROOT_S%recovery\scripts\restore.bat" goto :newest_done
@@ -634,6 +635,8 @@ set /p "ND_ANS=Newest data disc: "
 if /i "!ND_ANS!"=="q" goto :newest_quit
 if /i "!ND_ANS!"=="s" goto :newest_skip
 call :find_newest
+REM #1053: a disc put into an empty drive is taken: said below.
+if defined NEWEST_ROOT set "ND_FRESH=1"
 if defined NEWEST_ROOT goto :newest_found
 set /a ND_TRIES+=1
 if defined DATA_SEEN goto :newest_unlabelled
@@ -723,6 +726,16 @@ goto :newest_done
 if not defined NEWEST_ROOT goto :newest_done
 echo.
 echo [lcsas-restore] newest data disc: !NEWEST_LABEL! in drive !NEWEST_ROOT:~0,2!
+REM #1053: the disc cannot know whether higher-numbered discs exist,
+REM and the script cannot either.  A disc put into an empty drive at the
+REM question is said to be taken, as restore.sh does, so a person who
+REM put in an older disc knows what that means.  (A disc already in was
+REM named in the question, "If ... is the highest": not said then.)
+if not defined ND_FRESH goto :newest_said
+echo  A backup set added after !NEWEST_LABEL! was made may be
+echo  missing: if you have a disc numbered higher than that one, quit
+echo  ^(Q then ENTER^) and start again with that disc in.
+:newest_said
 set "OC_QUIT="
 call :merge_newest
 if defined OC_QUIT goto :newest_quit
