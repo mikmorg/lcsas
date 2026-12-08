@@ -42,6 +42,9 @@
  *     RLIMIT_FSIZE) are listed with a plain reason; the walk goes on.
  *   - #1060: the ftruncate that sets the size after a tail of zeros is
  *     checked: a size the file system cannot hold lists the file.
+ *   - #1068: a name equal to an earlier one apart from case, on a file
+ *     system that treats them as one (made here with hard links), is
+ *     listed; where they stay apart, both are made, fresh and resumed.
  */
 #include "tree.h"
 #include "repo.h"
@@ -2141,6 +2144,97 @@ static void test_1060_truncate_too_big(void)
     rmrf(target);
 }
 
+/* ── #1068: names that differ only in upper/lower case ──────────── */
+
+#define CLASH "same name as another item in this folder apart from " \
+    "upper/lower case; this computer treats them as one"
+
+/* An empty file node with the mtime the resume check wants. */
+#define EMPTY_NODE(name) \
+    "{\"name\":\"" name "\",\"type\":\"file\",\"mode\":420,\"size\":0," \
+    "\"mtime\":\"2020-01-01T00:00:00Z\",\"content\":[]}"
+
+static void test_1068_case_clash(void)
+{
+    /* A file system that ignores case is made here with hard links:
+     * README (finished, so the resume keeps it), and Readme and readme,
+     * more names of the same file.  To this reader they are README, as
+     * on Windows or macOS: the folder Readme and the file readme are
+     * listed, README is not touched, and the walk goes on. */
+    char *target = mktarget();
+    char a[512], b[512], c[512];
+    struct utimbuf ub;
+    struct stat st;
+    sprintf(a, "%s/README", target);
+    sprintf(b, "%s/readme", target);
+    sprintf(c, "%s/Readme", target);
+    write_file(a, "", 0644);
+    ub.actime = ub.modtime = (time_t)1577836800L;
+    (void)utime(a, &ub);
+    if (link(a, b) != 0 || link(a, c) != 0) {
+        fprintf(stderr, "FAIL 1068_clash: no hard links here\n");
+        fails++;
+        rmrf(target);
+        return;
+    }
+    g_blobs[0] = "{\"nodes\":[" EMPTY_NODE("README") ","
+                 "{\"name\":\"Readme\",\"type\":\"dir\",\"mode\":493,"
+                 "\"subtree\":\"" TREE_ID "\"},"
+                 FILE_NODE("readme", 2) "," FILE_NODE("z", 2) "]}";
+    g_blobs[1] = "Z\n";
+    g_blobs[2] = NULL;
+    if (run_scripted(target) != LCSAS_TREE_INCOMPLETE) {
+        fprintf(stderr, "FAIL 1068_clash: rc != LCSAS_TREE_INCOMPLETE\n");
+        fails++;
+    }
+    listed(target, "Readme/", CLASH, "1068_clash");
+    listed(target, "readme", CLASH, "1068_clash");
+    file_is(target, "z", "Z\n", "1068_clash");
+    if (stat(a, &st) != 0 || st.st_nlink != 3 || st.st_size != 0) {
+        fprintf(stderr, "FAIL 1068_clash: README was changed\n");
+        fails++;
+    }
+    no_partial(target, "readme", "1068_clash");
+    rmrf(target);
+}
+
+static void test_1068_case_kept_apart(void)
+{
+    /* This file system keeps README and readme apart: both are made,
+     * fresh and on a resume, and nothing is listed.  The folder has 40
+     * more names (the table and its name buffer grow). */
+    char *target = mktarget();
+    static char blob[16384];
+    char nm[160];
+    int i, k;
+    strcpy(blob, "{\"nodes\":[" EMPTY_NODE("README") "," EMPTY_NODE("readme"));
+    for (i = 0; i < 40; i++) {
+        sprintf(nm, ",{\"name\":\"n%03d", i);
+        strcat(blob, nm);
+        memset(nm, 'x', 120);
+        nm[120] = '\0';
+        strcat(blob, nm);
+        strcat(blob, "\",\"type\":\"file\",\"mode\":420,\"size\":0,"
+                     "\"content\":[]}");
+    }
+    strcat(blob, "]}");
+    g_blobs[0] = blob;
+    g_blobs[1] = NULL;
+    for (k = 0; k < 2; k++) {   /* fresh, then a resume over it */
+        if (run_scripted(target) != 0) {
+            fprintf(stderr, "FAIL 1068_apart: run %d rc != 0\n", k);
+            fails++;
+        }
+        if (!path_exists(target, "README") || !path_exists(target, "readme")
+                || count_entries(target) != 42) {
+            fprintf(stderr, "FAIL 1068_apart: run %d did not make all\n",
+                    k);
+            fails++;
+        }
+    }
+    rmrf(target);
+}
+
 int main(void)
 {
     test_path_too_long();
@@ -2189,6 +2283,8 @@ int main(void)
     test_1059_partial_path_too_long();
     test_1059_write_too_big();
     test_1060_truncate_too_big();
+    test_1068_case_clash();
+    test_1068_case_kept_apart();
     if (fails) {
         fprintf(stderr, "test_tree: %d FAIL\n", fails);
         return 1;

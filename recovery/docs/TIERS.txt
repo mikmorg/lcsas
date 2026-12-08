@@ -404,6 +404,23 @@ file ending in a run of zeros, so on FAT32 such a file came back short
 with exit 0.  A full disk (ENOSPC, EDQUOT) still stops either tier
 with exit 74.
 
+Names that differ only in case (rc15, #1068).  Windows and macOS (as
+they come) treat README and readme as one name; before rc15 the second
+was written over the first, or kept as "already restored", with no row
+and exit 0.  Each folder now keeps the names made in it (or kept by a
+resume).  Before an item is made, an earlier name equal to its own
+apart from A-Z case is a clash when the item's path is already there
+and is that earlier item: on Windows any item there, elsewhere the same
+device and inode, so Linux (or a resume there) restores both.  The
+item is listed ("same name as another item in this folder apart from
+upper/lower case; this computer treats them as one"; a folder once,
+with its contents) and the restore ends with exit 4.  Both tiers fold
+A-Z only: names that differ in the case of another letter, or in
+Unicode normalisation (macOS), are not caught.  On Windows both tiers
+also clear the read-only attribute of a file before a new copy
+replaces it (MoveFileExW and os.replace refused, and tier 1 stopped on
+every rerun).
+
 Both tiers name each item in a line "NOT RESTORED: <path> (<reason>)",
 write the list to RESTORE_FAILURES.txt in the restore folder (one row
 per item: path, reason and blob id, separated by tabs), and end with

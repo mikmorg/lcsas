@@ -751,10 +751,16 @@ RESTORE FOLDER NOTES
     Pipes, sockets and devices from Linux or macOS are not restored
     on Windows either, and are listed the same way.
 
-  * Filename case: Windows is case-insensitive.  If the original
-    archive contained two files differing only by case (foo.txt and
-    FOO.TXT), only one will survive the restore.  This is rare in
-    practice on archives created from Linux/macOS users' home dirs.
+  * Names that differ only in case: Windows treats foo.txt and
+    FOO.TXT as one name.  If the backup has both in one folder (made
+    on Linux), the first is restored and the second is listed in
+    RESTORE_FAILURES.txt ("same name as another item in this folder
+    apart from upper/lower case; this computer treats them as one");
+    nothing is overwritten, and the restore finishes everything else
+    (exit code 4).  To get both, restore the backup set on Linux.
+    Only the letters A to Z are compared: two names that differ only
+    in the case of an accented letter are not caught, and one may be
+    restored over the other with no row.
 
 ────────────────────────────────────────────────────────────────────
 WHAT IF restore.bat DOES NOT RUN?

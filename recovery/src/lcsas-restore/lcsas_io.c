@@ -770,13 +770,27 @@ lcsas_replace_file(const char *from, const char *to, unsigned int mode)
      * failed.  MoveFileExW replaces it in one step. */
     BOOL ok;
     DWORD err = 0;
+    DWORD old;
     wchar_t *wf = lcsas_w_path(from);
     wchar_t *wt;
     if (!wf) return -1;
     wt = lcsas_w_path(to);
     if (!wt) { free(wf); return -1; }
+    /* #1068: MoveFileExW will not replace a read-only file (a read-only
+     * file an earlier restore made), and tier 1 stopped on every rerun:
+     * clear the attribute first, and put it back if the move fails. */
+    old = GetFileAttributesW(wt);
+    if (old == INVALID_FILE_ATTRIBUTES || (old & FILE_ATTRIBUTE_DIRECTORY)
+            || !(old & FILE_ATTRIBUTE_READONLY)) {
+        old = INVALID_FILE_ATTRIBUTES;
+    } else {
+        (void)SetFileAttributesW(wt, old & ~(DWORD)FILE_ATTRIBUTE_READONLY);
+    }
     ok = MoveFileExW(wf, wt, MOVEFILE_REPLACE_EXISTING);
-    if (!ok) err = GetLastError();
+    if (!ok) {
+        err = GetLastError();
+        if (old != INVALID_FILE_ATTRIBUTES) (void)SetFileAttributesW(wt, old);
+    }
     if (ok && !(mode & 0200)) {
         DWORD a = GetFileAttributesW(wt);
         if (a != INVALID_FILE_ATTRIBUTES) {

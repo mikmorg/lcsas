@@ -41,7 +41,9 @@ from lcsas.restore.restic_fallback import (
     MasterKey,
     PurePythonRestorer,
     RestoreAbortedError,
+    _ascii_lower,
     _clamp_r,
+    _clear_read_only,
     _constant_time_eq,
     _decrypt_authenticated,
     _NodeFailed,
@@ -3580,3 +3582,78 @@ def test_a_name_the_target_cannot_hold_is_listed(
     assert not (target / "a:b.txt").exists()
     assert not any(p.name.endswith(".partial") for p in target.iterdir())
     assert (target / "z.txt").read_bytes() == b"z"
+
+
+# ── #1068: names that differ only in upper/lower case ──────────────
+
+_CLASH = ("same name as another item in this folder apart from "
+          "upper/lower case; this computer treats them as one")
+
+
+def test_ascii_lower_folds_a_to_z_only() -> None:
+    """Tier 1 folds bytes A-Z; str.casefold would also fold "\u00c9"
+    and "\u00df", so the readers would disagree."""
+    assert _ascii_lower("ReadMe.TXT") == "readme.txt"
+    assert _ascii_lower("\u00c9T\u00c9") == "\u00c9t\u00c9"
+    assert _ascii_lower("STRASSE\u00df") == "strasse\u00df"
+
+
+def _ignore_case_target(target: Path, *more: str) -> None:
+    """A folder that treats README and *more* as one name, as Windows
+    and macOS do: hard links to one finished README (empty, with the
+    builder's mtime, so a resume keeps it)."""
+    target.mkdir()
+    readme = target / "README"
+    readme.write_bytes(b"")
+    t = 1768471200  # 2026-01-15T10:00:00Z, tier3_repo_builder's mtime
+    os.utime(readme, (t, t))
+    for name in more:
+        os.link(readme, target / name)
+
+
+def test_a_case_clash_is_listed(tmp_path: Path) -> None:
+    """#1068: README then readme on a file system that ignores case: the
+    second was written over the first (or kept as "already restored")
+    with no row and exit 0.  Now it is listed, README is untouched, and
+    a folder Readme is listed as a folder."""
+    from tests.unit.tier3_repo_builder import build_repo
+
+    repo = build_repo(tmp_path, {"README": b"", "Readme": {"in": b"x"},
+                                 "readme": b"other", "z.txt": b"z"})
+    target = tmp_path / "out"
+    _ignore_case_target(target, "readme", "Readme")
+    r = PurePythonRestorer(repo, password=PASSWORD)
+    r.restore(target=target)
+    assert r.failures == 2
+    rows = (target / "RESTORE_FAILURES.txt").read_text().splitlines()
+    assert f"{target}/Readme/\t{_CLASH}\t" in rows
+    assert f"{target}/readme\t{_CLASH}\t" in rows
+    assert (target / "README").stat().st_nlink == 3
+    assert (target / "README").read_bytes() == b""
+    assert (target / "z.txt").read_bytes() == b"z"
+
+
+def test_names_kept_apart_both_restore(tmp_path: Path) -> None:
+    """#1068: where the file system keeps README and readme apart (here,
+    and on a resume here), both are restored and nothing is listed."""
+    from tests.unit.tier3_repo_builder import build_repo
+
+    repo = build_repo(tmp_path, {"README": b"A", "readme": b"b"})
+    target = tmp_path / "out"
+    for _ in range(2):
+        r = PurePythonRestorer(repo, password=PASSWORD)
+        r.restore(target=target)
+        assert r.failures == 0
+        assert (target / "README").read_bytes() == b"A"
+        assert (target / "readme").read_bytes() == b"b"
+
+
+def test_clear_read_only(tmp_path: Path) -> None:
+    """#1068: on Windows a read-only file is made writable before a new
+    copy replaces it (os.replace fails on it there)."""
+    f = tmp_path / "f"
+    f.write_bytes(b"x")
+    f.chmod(0o444)
+    _clear_read_only(f)
+    assert f.stat().st_mode & stat.S_IWRITE
+    _clear_read_only(tmp_path / "missing")  # nothing there: no error

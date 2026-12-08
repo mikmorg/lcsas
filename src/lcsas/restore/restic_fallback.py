@@ -643,6 +643,51 @@ def _target_error_reason(err: int | None, *, writing: bool) -> str | None:
     return None
 
 
+#: #1068: the reason a name that clashes with another one apart from
+#: upper/lower case is not restored (tier 1: CASE_CLASH_REASON, tree.c).
+_CASE_CLASH = ("same name as another item in this folder apart from "
+               "upper/lower case; this computer treats them as one")
+
+_ASCII_LOWER = str.maketrans(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
+def _ascii_lower(name: str) -> str:
+    """*name* with A-Z lowered and nothing else (not ``str.casefold``):
+    tier 1 folds the same bytes (#1068)."""
+    return name.translate(_ASCII_LOWER)
+
+
+def _case_clash(path: Path, other: Path) -> bool:
+    """#1068: is the item at *path* the earlier item *other* of its
+    folder, whose name differs only in upper/lower case?  On a file
+    system that ignores case (Windows, macOS) they are one item.  On
+    Windows any item at *path* counts (as tier 1, whose st_ino is 0);
+    elsewhere the same device and inode, so a file system that keeps the
+    two names apart (Linux, a resume there) restores both."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    if os.name == "nt":
+        return True
+    try:
+        so = os.lstat(other)
+    except OSError:
+        return False
+    return (st.st_dev, st.st_ino) == (so.st_dev, so.st_ino)
+
+
+def _clear_read_only(path: Path) -> None:
+    """#1068: Windows will not replace a read-only file (one an earlier
+    restore made read-only): make the file at *path*, if any, writable
+    first.  Tier 1 does the same in lcsas_replace_file."""
+    with contextlib.suppress(OSError):
+        st = os.lstat(path)
+        if stat.S_ISREG(st.st_mode) and not st.st_mode & stat.S_IWRITE:
+            os.chmod(path, stat.S_IMODE(st.st_mode) | stat.S_IWRITE)
+
+
 def _make_way(path: Path, want: str) -> str | None:
     """Issue #784: make room at *path* for the item the snapshot has
     there (*want* is ``"dir"``, ``"file"`` or ``"other"``: a link or a
@@ -1781,6 +1826,9 @@ class PurePythonRestorer:
         # source devices must never be cross-linked.
         if hardlink_map is None:
             hardlink_map = {}
+        # #1068: the names made in this folder (or kept by a resume), by
+        # their A-Z-lowered form.
+        made: dict[str, list[str]] = {}
 
         for node in tree_doc.get("nodes", []):
             name = node.get("name")
@@ -1799,6 +1847,19 @@ class PurePythonRestorer:
             if safe_name is None:
                 continue
             node_path = target_dir / safe_name
+
+            # #1068: a name another item of this folder already has apart
+            # from upper/lower case, on a file system that treats them as
+            # one: checked before anything at the path is removed or kept.
+            folded = _ascii_lower(safe_name)
+            other = next((o for o in made.get(folded, ()) if o != safe_name),
+                         None)
+            if other is not None and _case_clash(node_path,
+                                                 target_dir / other):
+                self._not_restored(
+                    f"{node_path}/" if node_type == "dir" else node_path,
+                    _CASE_CLASH)
+                continue
 
             # #784: never write through what an earlier restore left at
             # this path (see _make_way).  #783: an unknown type is an
@@ -1844,6 +1905,7 @@ class PurePythonRestorer:
                             node_path.unlink(missing_ok=True)
                             os.link(src, node_path)
                             self._item_done(_node_size(node))
+                            made.setdefault(folded, []).append(safe_name)
                             continue
                         except OSError:
                             # Cross-device or permission issue — fall
@@ -1856,6 +1918,7 @@ class PurePythonRestorer:
                     self._restore_file(node, node_path)
                     # (_restore_file counts it for the progress line.)
                     self._files_done += 1
+                    made.setdefault(folded, []).append(safe_name)
 
                     # Register as hardlink source for future occurrences
                     if inode and links > 1:
@@ -1869,8 +1932,10 @@ class PurePythonRestorer:
                         )
                     # Restore directory permissions after contents
                     self._apply_metadata(node, node_path)
+                    made.setdefault(folded, []).append(safe_name)
                 elif node_type == "symlink":
-                    self._restore_symlink(node, node_path)
+                    if self._restore_symlink(node, node_path):
+                        made.setdefault(folded, []).append(safe_name)
                 else:
                     # #783: a FIFO, socket or device, made as rustic
                     # makes it; when this system will not, it is listed
@@ -1893,6 +1958,7 @@ class PurePythonRestorer:
                     else:
                         self._item_done()
                         self._apply_metadata(node, node_path)
+                        made.setdefault(folded, []).append(safe_name)
             except _NodeFailed:
                 # Already recorded + logged by the failing leaf; the
                 # subtree recursion records its own. Keep going.
@@ -1915,27 +1981,28 @@ class PurePythonRestorer:
                 self._record_failure(node_path, "", exc)
                 continue
 
-    def _restore_symlink(self, node: dict[str, Any], path: Path) -> None:
+    def _restore_symlink(self, node: dict[str, Any], path: Path) -> bool:
         """#782: make the link with its stored target (raw bytes when
         rustic kept them in ``linktarget_raw``).  A target that cannot
         be used is an error; a target file system without links is
-        listed only (#783).  Raises OSError for a full disk."""
+        listed only (#783).  Raises OSError for a full disk.  Returns
+        whether the link was made."""
         data, why = _link_target(node)
         if why is not None:
             self._not_restored(path, f"link refused: {why}")
-            return
+            return False
         try:
             target = os.fsdecode(data)
         except UnicodeDecodeError:
             self._not_restored(
                 path, "link refused: this system cannot hold the link target"
             )
-            return
+            return False
         try:
             os.symlink(target, path)
         except NotImplementedError:
             self._not_restored(path, _LINK_UNSUPPORTED, _NR_LINK)
-            return
+            return False
         except OSError as exc:
             if exc.errno in _DISK_FULL_ERRNOS:
                 raise
@@ -1946,9 +2013,10 @@ class PurePythonRestorer:
                     path,
                     f"link not created: {os.strerror(exc.errno or 0)}",
                 )
-            return
+            return False
         self._item_done()
         self._apply_metadata(node, path, is_link=True)
+        return True
 
     def _restore_file(self, node: dict[str, Any], path: Path) -> None:
         """Extract a file from its content blobs.
@@ -2021,6 +2089,8 @@ class PurePythonRestorer:
                     self._emit_progress()
             writing = False
             self._apply_metadata(node, tmp_path)
+            if os.name == "nt":
+                _clear_read_only(path)
             os.replace(tmp_path, path)
         except (_NodeFailed, RestoreAbortedError):
             tmp_path.unlink(missing_ok=True)

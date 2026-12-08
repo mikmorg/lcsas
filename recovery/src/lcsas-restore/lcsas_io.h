@@ -52,7 +52,10 @@ int lcsas_create_file(const char *path, unsigned int mode);
  * step, so the older copy is never lost if the move fails.  On Windows
  * the partial file is created writable (so a failed one can be
  * removed), and the file is made read-only here when `mode` has no
- * owner-write bit; POSIX ignores `mode` (the caller has set it).
+ * owner-write bit; POSIX ignores `mode` (the caller has set it).  On
+ * Windows a read-only file at `to` is replaced too (#1068), and the
+ * errors about the name (ENAMETOOLONG, EINVAL) and a full disk (ENOSPC)
+ * keep their errno (#1059); any other failure is EACCES.
  * Returns 0, or -1 with errno set.
  */
 int lcsas_replace_file(const char *from, const char *to, unsigned int mode);

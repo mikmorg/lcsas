@@ -12,11 +12,14 @@ rustic is needed.
 - #1059: a name too long for the target, or a file too big for it, is
   listed with the same reason by both readers (exit 4).
 - #1060: tier 1 checks the ftruncate that sets a sparse file's size.
+- #1068: a name equal to another apart from case, on a file system that
+  treats them as one, is listed the same way by both readers.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -209,3 +212,52 @@ def test_file_too_big_is_listed(
     assert not (target / "big.bin").exists()
     assert (target / "z.txt").read_bytes() == b"z"
     assert sorted(p.name for p in target.iterdir()) == [FAILURES, "z.txt"]
+
+
+# ── #1068 ────────────────────────────────────────────────────────────
+
+CLASH = ("same name as another item in this folder apart from "
+         "upper/lower case; this computer treats them as one")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="hard links stand in "
+                    "for a file system that ignores case")
+def test_case_clash_same_in_both_readers(
+        tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """#1068: both readers list the same clash, with the same reason and
+    exit 4.  A file system that ignores case (Windows, macOS) is made
+    with hard links: README (finished, so the resume keeps it), and
+    Readme and readme as more names of it."""
+    repo = build_repo(tmp_path, {"README": b"", "Readme": {"in": b"x"},
+                                 "readme": b"other", "z.txt": b"z"})
+    got = {}
+    for reader in ("tier1", "tier3"):
+        target = tmp_path / f"out-{reader}"
+        target.mkdir()
+        readme = target / "README"
+        readme.write_bytes(b"")
+        t = 1768471200  # 2026-01-15T10:00:00Z, the builder's mtime
+        os.utime(readme, (t, t))
+        os.link(readme, target / "Readme")
+        os.link(readme, target / "readme")
+        res = _restore(reader, repo, target, tmp_path, tmp_path_factory)
+        assert res.returncode == 4, res.stderr
+        assert readme.stat().st_nlink == 3, reader
+        assert (target / "z.txt").read_bytes() == b"z"
+        assert f"NOT RESTORED: {target}/readme ({CLASH})" in res.stderr
+        got[reader] = rows(target)
+    assert got["tier1"] == [("Readme/", CLASH), ("readme", CLASH)]
+    assert got["tier3"] == got["tier1"]
+
+
+def test_case_clash_reason_is_the_same_text() -> None:
+    """The two readers spell the reason the same, byte for byte."""
+    tree_c = (REPO_ROOT / "recovery" / "src" / "lcsas-restore"
+              / "tree.c").read_text(encoding="utf-8")
+    from lcsas.restore.restic_fallback import _CASE_CLASH
+
+    assert _CASE_CLASH == CLASH
+    i = tree_c.index("#define CASE_CLASH_REASON")
+    j = tree_c.index("\n\n", i)
+    c_text = "".join(re.findall(r'"([^"]*)"', tree_c[i:j]))
+    assert c_text == CLASH
