@@ -73,6 +73,28 @@ def get_location(conn: sqlite3.Connection, name: str) -> Location:
     return _row_to_location(row)
 
 
+def check_new_location_name(name: str) -> str:
+    """*name* when it may name a new location, else raise InputError (#1086).
+
+    The same rule as ``lcsas location add`` (:func:`sanitize_name`): no
+    path separators, ``..`` or NUL, at most 128 characters.  Receipt file
+    names carry the location's name, so ``Bank/Box`` would break the burn
+    after its first disc.  A name with leading or trailing spaces is
+    refused too: ``location add`` would store it stripped, and the
+    caller goes on using the name it gave.
+    """
+    from lcsas.exceptions import InputError
+    from lcsas.utils.labels import sanitize_name
+
+    clean = sanitize_name(name, "location name")
+    if clean != name:
+        raise InputError(
+            f"location name {name!r} has leading or trailing spaces; "
+            f"use {clean!r}."
+        )
+    return name
+
+
 def ensure_location(
     conn: sqlite3.Connection,
     name: str,
@@ -83,10 +105,16 @@ def ensure_location(
     """Get or create a location (race-safe via INSERT OR IGNORE).
 
     ``commit=False`` leaves the insert in the caller's transaction, so a
-    later failure rolls it back with everything else.
+    later failure rolls it back with everything else.  A name that is not
+    registered yet must pass :func:`check_new_location_name` (#1086); a
+    registered one is returned as it is.
     """
     from lcsas.utils.timestamps import utc_now
 
+    if conn.execute(
+        "SELECT 1 FROM locations WHERE name = ?", (name,)
+    ).fetchone() is None:
+        check_new_location_name(name)
     conn.execute(
         "INSERT OR IGNORE INTO locations (name, description, created_at) "
         "VALUES (?, ?, ?)",
@@ -114,13 +142,16 @@ def resolve_location(
         conn: open sqlite3 connection.
         name: the location name to look up.
         create: if True, create the location when missing (mirrors the
-            ``ensure_location`` semantics but only when callers opt in).
+            ``ensure_location`` semantics but only when callers opt in);
+            the new name must pass :func:`check_new_location_name`.
         description: description used when ``create`` is True.
 
     Raises:
         UnknownLocationError: when the name is not registered and
             ``create`` is False. The exception carries up to three
             close-match suggestions computed via stdlib ``difflib``.
+        InputError: when ``create`` is True and the name may not name a
+            location (#1086).
     """
     row = conn.execute(
         "SELECT * FROM locations WHERE name = ?", (name,)

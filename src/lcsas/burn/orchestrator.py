@@ -87,6 +87,7 @@ from lcsas.staging.repo_marker import repo_markers
 from lcsas.utils.fs import dir_size_bytes, ensure_dir, safe_remove_tree
 from lcsas.utils.hashing import sha256_file
 from lcsas.utils.labels import (
+    file_name_part,
     generate_session_id,
     generate_uuid,
     generate_volume_label,
@@ -2222,9 +2223,6 @@ class BurnOrchestrator:
             else NullOperatorPrompt()
         )
 
-        # Ensure location exists
-        ensure_location(self._conn, location)
-
         # Check every volume BEFORE the first prompt for a blank disc.
         self._burn_preflight(session_id, session_vols)
 
@@ -2282,6 +2280,10 @@ class BurnOrchestrator:
                         f"lcsas burn --session latest --location {location}."
                     ),
                 )
+
+        # The location is created (--create-location) only once every
+        # check above has passed (#1086).
+        ensure_location(self._conn, location)
 
         receipts: list[BurnReceipt] = []
         total = len(session_vols)
@@ -3529,7 +3531,7 @@ class BurnOrchestrator:
         paths: list[Path] = []
         for receipt in receipts:
             receipt_path = receipts_dir / (
-                f"{receipt.volume_label}_{location}.json"
+                f"{receipt.volume_label}_{file_name_part(location)}.json"
             )
             self._dump_receipt(receipt, receipt_path)
             paths.append(receipt_path)
@@ -3560,7 +3562,7 @@ class BurnOrchestrator:
             session_part = receipt.session_id.replace(":", "-")
             receipt_path = receipts_dir / (
                 f"{session_part}_{receipt.volume_label}_"
-                f"{location}.json"
+                f"{file_name_part(location)}.json"
             )
             self._dump_receipt(receipt, receipt_path)
             _logger.info(

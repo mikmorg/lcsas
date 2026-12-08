@@ -7,8 +7,11 @@ auto-creating a phantom location row in the catalog. Explicit
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from unittest.mock import patch
+
+import pytest
 
 from lcsas.cli.main import main
 from lcsas.db.connection import get_connection
@@ -157,12 +160,93 @@ class TestBurnLocationStrict:
         _, kwargs = mock_burn.call_args
         assert kwargs.get("location") == "new-place"
 
-        # The new location must now be in the catalog.
+        # #1086: the burn itself registers the new location, once its own
+        # checks have passed (TestCreateLocationOnlyWhenTheBurnStarts);
+        # the CLI only checks the name, so with the burn mocked out no
+        # row is written.
         conn = get_connection(db)
         try:
             names = {loc.name for loc in list_locations(conn)}
         finally:
             conn.close()
-        assert "new-place" in names, (
-            "--create-location must register the new location row"
+        assert "new-place" not in names
+
+
+# ---------------------------------------------------------------------------
+# #1086: --create-location takes only a name `location add` accepts, and
+# the location is created by the burn, once its checks pass; never by a
+# dry run or a burn that stops before its first disc.
+# ---------------------------------------------------------------------------
+
+
+class TestCreateLocationOnlyWhenTheBurnStarts:
+    @pytest.fixture
+    def env(self, tmp_path, monkeypatch):
+        from tests.unit.test_burn_keeps_status import _setup
+
+        env = _setup(tmp_path, monkeypatch, num_packs=1, pack_size=1000)
+        yield env
+        env["conn"].close()
+
+    @staticmethod
+    def _names(env) -> set[str]:
+        return {loc.name for loc in list_locations(env["conn"])}
+
+    @pytest.mark.parametrize("session", ["nosuch", "latest"])
+    def test_a_slash_in_the_name_is_refused(self, env, caplog, session):
+        before = self._names(env)
+        rc = main(["--config", env["cfg"], "burn", "--session", session,
+                   "--location", "Bank/Box", "--create-location",
+                   "--dry-run"])
+        assert rc == 1
+        assert "unsafe characters" in caplog.text
+        assert self._names(env) == before
+
+    def test_a_dry_run_creates_nothing(self, env, caplog):
+        before = self._names(env)
+        caplog.set_level(logging.INFO)
+        rc = main(["--config", env["cfg"], "burn", "--session", "latest",
+                   "--location", "Vault", "--create-location", "--dry-run"])
+        assert rc == 0, caplog.text
+        assert "Vault is not registered yet" in caplog.text
+        assert self._names(env) == before
+
+    def test_an_unknown_session_creates_nothing(self, env):
+        before = self._names(env)
+        assert main(["--config", env["cfg"], "burn", "--session", "nosuch",
+                     "--location", "Vault", "--create-location",
+                     "--dry-run"]) == 1
+        assert self._names(env) == before
+
+    def test_a_burn_refused_before_its_first_disc_creates_nothing(self, env):
+        from lcsas.exceptions import BurnError
+
+        env["conn"].execute("UPDATE session_volumes SET iso_sha256 = ''")
+        env["conn"].commit()
+        with pytest.raises(BurnError, match="did not finish"):
+            env["orch"].burn_session(env["session_id"], location="Vault",
+                                     device="/dev/sr0")
+        assert "Vault" not in self._names(env)
+
+    def test_the_burn_creates_it(self, env):
+        [receipt] = env["orch"].burn_session(
+            env["session_id"], location="Vault", device="/dev/sr0",
         )
+        assert receipt.verify_passed
+        assert "Vault" in self._names(env)
+
+    def test_receipt_names_of_an_older_slashed_location(self, env):
+        """A location recorded before names were checked still burns: its
+        receipt file names carry it with '-' for the '/'."""
+        conn = env["conn"]
+        conn.execute("INSERT INTO locations (name, description, created_at) "
+                     "VALUES ('Old/Box', '', '2026-01-01T00:00:00Z')")
+        conn.commit()
+        [receipt] = env["orch"].burn_session(
+            env["session_id"], location="Old/Box", device="/dev/sr0",
+        )
+        assert receipt.verify_passed
+        receipts = Path(env["db"]).parent / "receipts"
+        names = [p.name for p in receipts.iterdir()]
+        assert len(names) == 1 and names[0].endswith(
+            f"_{receipt.volume_label}_Old-Box.json"), names

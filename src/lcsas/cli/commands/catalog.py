@@ -146,6 +146,7 @@ def _after_receipts_imported(
 
     from lcsas.constants import SESSION_CLEANED
     from lcsas.db.sessions import get_session, update_session_status
+    from lcsas.utils.labels import file_name_part
 
     failed_in: dict[str, bool] = {}
     for volume_id, source, receipt, failed in recorded:
@@ -157,7 +158,8 @@ def _after_receipts_imported(
         label = str(receipt["volume_label"])
         location = str(receipt["location"])
         target = receipts_dir / (
-            f"{session_id.replace(':', '-')}_{label}_{location}.json"
+            f"{session_id.replace(':', '-')}_{label}_"
+            f"{file_name_part(location)}.json"
         )
         if target.exists() and target.resolve() == source.resolve():
             continue

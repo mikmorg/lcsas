@@ -142,3 +142,45 @@ def test_cli_location_rename_remove_and_unknown_status(tmp_path, capsys):
     assert main([*c, "location", "status", "New_Shelf"]) == 0
     assert main([*c, "location", "remove", "New_Shelf"]) == 0
     assert main([*c, "location", "remove", "New_Shelf"]) == 1
+
+
+class TestNewLocationNames:
+    """#1086: a location created on the way (``burn --create-location``,
+    ``ensure_location``) obeys the rule of ``lcsas location add``.  Receipt
+    file names carry the location, so ``Bank/Box`` broke the burn after
+    its first disc."""
+
+    @pytest.mark.parametrize("name", ["Bank/Box", "Bank\\Box", "..", " Bank"])
+    def test_ensure_refuses_an_unsafe_new_name(self, conn, name):
+        from lcsas.exceptions import InputError
+
+        with pytest.raises(InputError):
+            ensure_location(conn, name)
+        assert list_locations(conn) == []
+
+    @pytest.mark.parametrize("name", ["Bank/Box", " Bank"])
+    def test_resolve_with_create_refuses_an_unsafe_new_name(self, conn, name):
+        from lcsas.db.locations import resolve_location
+        from lcsas.exceptions import InputError
+
+        with pytest.raises(InputError):
+            resolve_location(conn, name, create=True)
+        assert list_locations(conn) == []
+
+    def test_a_name_recorded_before_the_check_still_resolves(self, conn):
+        """An older catalog may hold such a name: it is found, not refused."""
+        from lcsas.db.locations import resolve_location
+
+        conn.execute("INSERT INTO locations (name, description, created_at) "
+                     "VALUES ('Old/Box', '', '2026-01-01T00:00:00Z')")
+        conn.commit()
+        assert ensure_location(conn, "Old/Box").name == "Old/Box"
+        assert resolve_location(conn, "Old/Box", create=True).name == "Old/Box"
+
+    def test_file_name_part_keeps_safe_names(self):
+        from lcsas.utils.labels import file_name_part
+
+        assert file_name_part("Home_Shelf") == "Home_Shelf"
+        assert file_name_part("Offsite Safe-2") == "Offsite Safe-2"
+        assert file_name_part("Bank/Box") == "Bank-Box"
+        assert file_name_part("a\\b..c") == "a-b-c"

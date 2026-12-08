@@ -58,15 +58,29 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
         # Issue #19: reject unknown --location names rather than silently
         # auto-creating a phantom row. Owners opt into creation with
         # --create-location (or by pre-registering via `location add`).
-        from lcsas.db.locations import UnknownLocationError, resolve_location
+        # #1086: the new name must be one `location add` accepts, and it
+        # is created by the burn itself, once its own checks have passed;
+        # never by --dry-run.
+        from lcsas.db.locations import (
+            UnknownLocationError,
+            check_new_location_name,
+            resolve_location,
+        )
+        from lcsas.exceptions import InputError
+        new_location = False
         try:
-            resolve_location(
-                conn, location,
-                create=getattr(args, "create_location", False),
-            )
+            resolve_location(conn, location)
         except UnknownLocationError as exc:
-            logger.error(str(exc))
-            return 1
+            if not getattr(args, "create_location", False):
+                logger.error(str(exc))
+                return 1
+            try:
+                check_new_location_name(location)
+            except InputError as bad:
+                logger.error("--location: %s. Nothing was burned.",
+                             str(bad).rstrip("."))
+                return 1
+            new_location = True
 
         if getattr(args, "dry_run", False):
             from lcsas.db.sessions import resolve_session_id
@@ -75,7 +89,8 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
             except ValueError as e:
                 logger.error("%s", e)
                 return 1
-            return _burn_dry_run(conn, args, config, session_id, location)
+            return _burn_dry_run(conn, args, config, session_id, location,
+                                 new_location=new_location)
 
         device = _resolve_device(args, config)
         if not os.path.exists(device):
@@ -189,6 +204,8 @@ def _burn_dry_run(
     config: LCSASConfig,
     session_id: str,
     location: str,
+    *,
+    new_location: bool = False,
 ) -> int:
     """``burn --dry-run``: what a real run would do (#814, #968, #1009).
 
@@ -209,6 +226,10 @@ def _burn_dry_run(
     device = _resolve_device(args, config)
     logger.info(f"[DRY RUN] Session {session_id}: {len(vols)} volume(s)")
     logger.info(f"  Location: {location} (the discs would be recorded there)")
+    if new_location:
+        # #1086: a dry run creates nothing.
+        logger.info(f"  {location} is not registered yet: the burn "
+                    f"(--create-location) would register it.")
     drive = "" if os.path.exists(device) else (
         "  (that path does not exist now: a burn would stop)")
     logger.info(f"  Device:   {device}{drive}")
@@ -480,7 +501,9 @@ def _receipt_out_path(target: str, label: str, location: str) -> Path:
     if path.is_dir() or target.endswith(seps) or (
         not path.exists() and not path.suffix
     ):
-        return path / f"{label}_{location}.json"
+        from lcsas.utils.labels import file_name_part
+
+        return path / f"{file_name_part(label)}_{file_name_part(location)}.json"
     return path
 
 
