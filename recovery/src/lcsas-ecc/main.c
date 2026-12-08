@@ -14,13 +14,36 @@
  *   2  no RS03 ECC header / not an augmented image
  *   3  usage / I/O error
  *
- * The repaired image is written back in place by default so that the
+ * The repaired image replaces the input by default so that the
  * recovery scripts can simply re-mount and re-extract.  --out writes a
- * repaired copy and leaves the input untouched.
+ * repaired copy and leaves the input untouched.  Either way the new image is
+ * written to "<target>.part", flushed to disk, and only then renamed
+ * over the target (#1071): a full disk or an I/O error part-way leaves
+ * the original image -- perhaps the heir's only readable copy of the
+ * disc -- exactly as it was.
  *
- * C89; self-contained (stdio/stdlib/string only).  Built and cross-
- * built exactly like lcsas-shares.
+ * C89; self-contained (stdio/stdlib/string plus fsync/rename).  Built
+ * and cross-built exactly like lcsas-shares.
  */
+#ifndef _WIN32
+/* The recovery Makefile passes both; a bare `cc -std=c89` build still
+ * needs fseeko/fsync declared and a 64-bit off_t. */
+#  ifndef _POSIX_C_SOURCE
+#    define _POSIX_C_SOURCE 200809L
+#  endif
+#  ifndef _FILE_OFFSET_BITS
+#    define _FILE_OFFSET_BITS 64
+#  endif
+#endif
+#ifdef _WIN32
+#  define WIN32_LEAN_AND_MEAN
+#  include <windows.h>
+#  include <io.h>
+#else
+#  include <fcntl.h>
+#  include <unistd.h>
+#endif
+
 #include "rs03.h"
 #include "gf256.h"
 
@@ -63,19 +86,127 @@ static int slurp(const char *path, unsigned char **buf, size_t *len)
     return 0;
 }
 
-static int dump(const char *path, const unsigned char *buf, size_t len)
+/* ---- safe replace: <target>.part, flush, sync, rename (#1071) ------- */
+
+static char *part_name(const char *target)
 {
-    FILE *f = fopen(path, "wb");
-    size_t put;
-    if (!f) {
-        fprintf(stderr, "lcsas-ecc: cannot write %s\n", path);
+    size_t n = strlen(target);
+    char *p = (char *) malloc(n + 6);
+    if (p) {
+        memcpy(p, target, n);
+        memcpy(p + n, ".part", 6);
+    }
+    return p;
+}
+
+/* fflush, then push the file to the disk, then close.  0 on success. */
+static int sync_close(FILE *f)
+{
+    int rc = 0;
+    if (fflush(f) != 0) {
+        rc = -1;
+    }
+#ifdef _WIN32
+    if (rc == 0 && _commit(_fileno(f)) != 0) {
+        rc = -1;
+    }
+#else
+    if (rc == 0 && fsync(fileno(f)) != 0) {
+        rc = -1;
+    }
+#endif
+    if (fclose(f) != 0) {
+        rc = -1;
+    }
+    return rc;
+}
+
+/* Rename `part` over `target` (which may exist).  0 on success. */
+static int replace_file(const char *part, const char *target)
+{
+#ifdef _WIN32
+    /* rename() will not replace an existing file on Windows. */
+    return MoveFileExA(part, target,
+                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
+           ? 0 : -1;
+#else
+    const char *slash;
+    char *dir;
+    int fd;
+    if (rename(part, target) != 0) {
         return -1;
     }
-    put = fwrite(buf, 1, len, f);
-    if (fclose(f) != 0 || put != len) {
-        fprintf(stderr, "lcsas-ecc: short write on %s\n", path);
-        return -1;
+    /* Best effort: make the rename itself durable. */
+    slash = strrchr(target, '/');
+    if (!slash) {
+        dir = (char *) malloc(2);
+        if (dir) {
+            memcpy(dir, ".", 2);
+        }
+    } else {
+        size_t n = slash == target ? 1 : (size_t) (slash - target);
+        dir = (char *) malloc(n + 1);
+        if (dir) {
+            memcpy(dir, target, n);
+            dir[n] = '\0';
+        }
     }
+    if (dir) {
+        fd = open(dir, O_RDONLY);
+        if (fd >= 0) {
+            (void) fsync(fd);
+            (void) close(fd);
+        }
+        free(dir);
+    }
+    return 0;
+#endif
+}
+
+/* A failed write: drop the half-written copy, say the target is as it
+ * was.  Always returns 3. */
+static int write_failed(FILE *pf, const char *part, const char *target)
+{
+    if (pf) {
+        fclose(pf);
+    }
+    remove(part);
+    fprintf(stderr, "lcsas-ecc: could not write %s; %s is unchanged\n",
+            part, target);
+    return 3;
+}
+
+/* Write `buf` to `target` through <target>.part.  0, or 3 on failure. */
+static int dump(const char *target, const unsigned char *buf, size_t len)
+{
+    char *part = part_name(target);
+    FILE *pf;
+    int rc;
+
+    if (!part) {
+        fprintf(stderr, "lcsas-ecc: out of memory\n");
+        return 3;
+    }
+    pf = fopen(part, "wb");
+    if (!pf || fwrite(buf, 1, len, pf) != len) {
+        rc = write_failed(pf, part, target);
+        free(part);
+        return rc;
+    }
+    if (sync_close(pf) != 0) {
+        rc = write_failed(NULL, part, target);
+        free(part);
+        return rc;
+    }
+    if (replace_file(part, target) != 0) {
+        /* The new image is complete and on disk; keep it for the heir. */
+        fprintf(stderr,
+                "lcsas-ecc: cannot replace %s; it is unchanged, and the "
+                "new image is %s\n", target, part);
+        free(part);
+        return 3;
+    }
+    free(part);
     return 0;
 }
 

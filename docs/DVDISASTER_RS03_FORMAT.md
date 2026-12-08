@@ -32,7 +32,7 @@
 > engineer holding only a META disc has both this spec and the code it
 > describes.
 >
-> Last updated: 2026-06-13
+> Last updated: 2026-12-08
 
 ---
 
@@ -402,7 +402,11 @@ Reads all sectors (including damaged ones), applies Reed-Solomon
 erasure correction to reconstruct missing/bad sectors, and writes the
 repaired image back in place (or to `--out F`).  `lcsas-ecc` repairs
 atomically — it refuses to write a partially repaired image if any
-codeword remains uncorrectable (exit 1).
+codeword remains uncorrectable (exit 1).  The repaired image is
+written to `<image>.part` (or `F.part`), flushed to disk and only then
+renamed over the target, so it needs free space for one more copy of
+the image; if writing fails, the original image is left as it was
+(exit 3).
 
 ### 5.3 Augment (create ECC)
 

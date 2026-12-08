@@ -847,8 +847,13 @@ long rs03_fix(unsigned char *img, size_t img_len,
     int layer, b;
     long uncorrectable = 0;
     size_t need = (size_t) L->total_sectors * RS03_SECTOR_SIZE;
+    unsigned char *rec;             /* recovered erased sectors of a pos */
 
     if (img_len < need) {
+        return -1;
+    }
+    rec = (unsigned char *) malloc((size_t) MAXSYM * RS03_SECTOR_SIZE);
+    if (!rec) {
         return -1;
     }
 
@@ -857,7 +862,7 @@ long rs03_fix(unsigned char *img, size_t img_len,
          * all 2048 byte-offsets, so compute the erasure set once. */
         int erased_pos[MAXSYM];
         unsigned long erased_sec[MAXSYM];
-        int nerased = 0;
+        int nerased = 0, i, failed = 0;
 
         for (layer = 0; layer < GF_FIELDMAX; layer++) {
             unsigned long sec = rs03_sector_index(L, layer, pos);
@@ -877,28 +882,35 @@ long rs03_fix(unsigned char *img, size_t img_len,
 
         /* Repair each byte-offset's codeword.  Like dvdisaster, the
          * decoder keeps the (corrupted) erased bytes in place and applies
-         * XOR corrections -- the erasure positions seed the locator. */
-        for (b = 0; b < RS03_SECTOR_SIZE; b++) {
+         * XOR corrections -- the erasure positions seed the locator.
+         * The recovered sectors are collected first and written only if
+         * every byte decodes: a failure at any byte counts the position
+         * (#1071; it used to count only a failure at byte 0, and leave
+         * the sectors half-patched). */
+        for (b = 0; b < RS03_SECTOR_SIZE && !failed; b++) {
             unsigned char sym[MAXSYM];
-            int i;
             for (layer = 0; layer < GF_FIELDMAX; layer++) {
                 unsigned long sec = rs03_sector_index(L, layer, pos);
                 sym[layer] = img[(size_t) sec * RS03_SECTOR_SIZE + b];
             }
             if (decode_codeword(sym, erased_pos, nerased, L->nroots) != 0) {
-                /* uncorrectable for this codeword; count once per pos. */
-                if (b == 0) {
-                    uncorrectable++;
-                }
+                failed = 1;
                 break;
             }
-            /* Write recovered symbols back to their sectors. */
             for (i = 0; i < nerased; i++) {
-                img[(size_t) erased_sec[i] * RS03_SECTOR_SIZE + b]
-                    = sym[erased_pos[i]];
+                rec[(size_t) i * RS03_SECTOR_SIZE + b] = sym[erased_pos[i]];
             }
+        }
+        if (failed) {
+            uncorrectable++;
+            continue;
+        }
+        for (i = 0; i < nerased; i++) {
+            memcpy(img + (size_t) erased_sec[i] * RS03_SECTOR_SIZE,
+                   rec + (size_t) i * RS03_SECTOR_SIZE, RS03_SECTOR_SIZE);
         }
     }
 
+    free(rec);
     return uncorrectable;
 }

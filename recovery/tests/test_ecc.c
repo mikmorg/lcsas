@@ -304,6 +304,42 @@ static void test_uncorrectable(void)
 
 /* ---- reject non-RS03 input ------------------------------------------ */
 
+static void test_uncorrectable_late_byte(void)
+{
+    rs03_layout L;
+    size_t len;
+    unsigned char *img = build_image(&L, &len);
+    unsigned char *bad, *before;
+    unsigned long flagged;
+    int layer;
+    long uncorr;
+    if (!img) { fails++; return; }
+
+    /* One sector flagged at position 0 (so fix decodes the position),
+     * and 100 unflagged sectors wrong in byte 1 only: byte 0 decodes,
+     * byte 1 has more errors than the 169 spare roots can locate.  The
+     * old fix counted a position only when byte 0 failed, so it said 0
+     * and the caller trusted a half-decoded position (#1071). */
+    bad = (unsigned char *) calloc((size_t) L.total_sectors, 1);
+    before = (unsigned char *) malloc(len);
+    if (!bad || !before) { free(bad); free(img); fails++; return; }
+    flagged = rs03_sector_index(&L, 0, 0);
+    bad[flagged] = 1;
+    img[(size_t) flagged * RS03_SECTOR_SIZE] ^= 0x33;
+    for (layer = 1; layer <= 100; layer++) {
+        img[(size_t) rs03_sector_index(&L, layer, 0) * RS03_SECTOR_SIZE
+            + 1] ^= 0x5a;
+    }
+    memcpy(before, img, len);
+    uncorr = rs03_fix(img, len, &L, bad);
+    CHECK(uncorr == 1, "a decode failure at byte 1 counts the position");
+    CHECK(memcmp(before, img, len) == 0,
+          "a position that fails to decode is not written at all");
+    free(before);
+    free(bad);
+    free(img);
+}
+
 static void test_parse_reject(void)
 {
     rs03_layout L;
@@ -394,6 +430,7 @@ int main(void)
     test_verify_clean();
     test_repair();
     test_uncorrectable();
+    test_uncorrectable_late_byte();
     test_parse_reject();
     test_parse_spl_bound();
 

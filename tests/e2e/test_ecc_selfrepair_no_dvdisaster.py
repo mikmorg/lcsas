@@ -166,3 +166,114 @@ def test_fix_to_out_leaves_source_untouched(
     # Source unchanged; output is the byte-identical repair.
     assert img.read_bytes() == corrupted, "source image must be untouched"
     assert out.read_bytes() == original, "out image must be the clean repair"
+
+
+# ---- #1071: fix never damages the image it was given ----------------------
+
+@pytest.fixture(scope="module")
+def images(
+    ecc_tools: tuple[Path, Path], tmp_path_factory: pytest.TempPathFactory,
+) -> dict[bool, bytes]:
+    """The clean fixture image, built once (each build solves 170
+    parity roots per position)."""
+    fixture_bin, _ = ecc_tools
+    d = tmp_path_factory.mktemp("ecc_images")
+    out: dict[bool, bytes] = {}
+    for legacy in (False,):
+        img = d / f"legacy{int(legacy)}.img"
+        args = [str(fixture_bin), str(img)]
+        assert subprocess.run(args, capture_output=True).returncode == 0
+        out[legacy] = img.read_bytes()
+    return out
+
+
+def _zero_sectors(img: Path, sectors: list[int]) -> None:
+    data = bytearray(img.read_bytes())
+    for s in sectors:
+        data[s * SECTOR:(s + 1) * SECTOR] = bytes(SECTOR)
+    img.write_bytes(bytes(data))
+
+
+def _damaged_fixture(clean: bytes, img: Path) -> bytes:
+    img.write_bytes(clean)
+    _zero_sectors(img, [5])
+    return img.read_bytes()
+
+
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
+def test_fix_full_disk_keeps_original(
+    ecc_tools: tuple[Path, Path], images: dict[bool, bytes], tmp_path: Path,
+) -> None:
+    """The repaired copy goes to <image>.part first.  A full disk while
+    writing it (here: .part is /dev/full) leaves the image as it was and
+    says so -- the old fix truncated the image in place first."""
+    _, ecc = ecc_tools
+    img = tmp_path / "disc.img"
+    damaged = _damaged_fixture(images[False], img)
+    part = tmp_path / "disc.img.part"
+    part.symlink_to("/dev/full")
+
+    r = subprocess.run([str(ecc), "fix", str(img)],
+                       capture_output=True, text=True)
+    assert r.returncode == 3, r.stdout + r.stderr
+    assert "disc.img is unchanged" in r.stderr, r.stderr
+    assert img.read_bytes() == damaged
+    assert not part.is_symlink() and not part.exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory modes")
+def test_fix_unwritable_dir_keeps_original(
+    ecc_tools: tuple[Path, Path], images: dict[bool, bytes], tmp_path: Path,
+) -> None:
+    _, ecc = ecc_tools
+    d = tmp_path / "ro"
+    d.mkdir()
+    img = d / "disc.img"
+    damaged = _damaged_fixture(images[False], img)
+    d.chmod(0o555)
+    try:
+        r = subprocess.run([str(ecc), "fix", str(img)],
+                           capture_output=True, text=True)
+    finally:
+        d.chmod(0o755)
+    assert r.returncode == 3, r.stdout + r.stderr
+    assert "is unchanged" in r.stderr, r.stderr
+    assert img.read_bytes() == damaged
+
+
+def test_fix_replaces_stale_part(
+    ecc_tools: tuple[Path, Path], images: dict[bool, bytes], tmp_path: Path,
+) -> None:
+    """A .part left by an interrupted run is overwritten, then renamed."""
+    _, ecc = ecc_tools
+    img = tmp_path / "disc.img"
+    _damaged_fixture(images[False], img)
+    part = tmp_path / "disc.img.part"
+    part.write_bytes(b"left over from an interrupted repair")
+
+    r = subprocess.run([str(ecc), "fix", str(img)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert img.read_bytes() == images[False]
+    assert not part.exists()
+
+
+def test_fix_uncorrectable_writes_nothing(
+    ecc_tools: tuple[Path, Path], images: dict[bool, bytes], tmp_path: Path,
+) -> None:
+    """Damage past capacity: exit 1, image untouched, no .part left."""
+    _, ecc = ecc_tools
+    img = tmp_path / "disc.img"
+    img.write_bytes(images[False])
+    # Every data sector and the CRC sector at position 0, and 90 of the
+    # 170 parity sectors there: 175 damaged > 170 roots.  (Position 0
+    # spares the ECC header, sector 250 = layer 83 position 1.)
+    _zero_sectors(img, [layer * 3 for layer in range(85)]
+                  + [255 + k * 3 for k in range(90)])
+    damaged = img.read_bytes()
+    r = subprocess.run([str(ecc), "fix", str(img)],
+                       capture_output=True, text=True)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "NOT writing a partial repair" in r.stderr
+    assert img.read_bytes() == damaged
+    assert not Path(str(img) + ".part").exists()
