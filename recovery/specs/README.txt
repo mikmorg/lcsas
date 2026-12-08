@@ -57,7 +57,8 @@ MAPPING: SPEC -> IMPLEMENTATION
   rfc4648                ->  src/lcsas-restore/b64.c
   rfc8259                ->  src/lcsas-restore/json_q.c
   rfc8878                ->  vendored/zstd/  (Facebook implementation)
-  ecma-119               ->  src/lcsas-iso9660/iso9660.c
+  ecma-119               ->  (no in-house reader since #1078; the
+                              OS's own ISO 9660 driver mounts the discs)
   restic-format          ->  src/lcsas-restore/{pack,repo,tree}.c
 
 REBUILDING FROM SPEC ALONE

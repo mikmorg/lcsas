@@ -33,8 +33,8 @@ MAKEFILE = (
 TOOLS = {
     "lcsas-ecc": ("ECC_SRCS", "ECC_DIR"),
     "lcsas-shares": ("KEYSHARE_SRCS", "KEYSHARE_DIR"),
-    # restore's per-arch recipe also emits iso9660, so its source
-    # var (ARCH_SRCS) covers SRCDIR (the restore tool dir).
+    # restore's per-arch source var (ARCH_SRCS) covers SRCDIR (the
+    # restore tool dir).
     "lcsas-restore": ("ARCH_SRCS", "SRCDIR"),
 }
 

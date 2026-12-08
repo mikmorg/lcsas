@@ -2,7 +2,7 @@ name: audit-gate
 
 on:
   # Directory globs over file pins: the old hand-picked file list silently
-  # excluded vendored C, keyshare/iso9660/init/ecc sources, and every
+  # excluded vendored C, keyshare/iso9660/init/ecc sources (iso9660 and init since removed), and every
   # recovery/scripts file, and carried a ghost `sanitize.sh` entry — a
   # behavior-breaking edit there merged unbuilt and untested (GATE-04). These
   # globs subsume that list. test_workflow_path_filter.py guards them.
