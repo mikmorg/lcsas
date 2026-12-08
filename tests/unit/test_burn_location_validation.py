@@ -42,11 +42,18 @@ metadata_reserve_mb = 0
 
 
 def _init_db(tmp_path: Path) -> Path:
-    """Initialise the catalog DB and register a minimal repo."""
+    """Initialise the catalog DB and register a minimal repo, with one
+    (empty) burn session for `--session latest` to name: the CLI resolves
+    the session before it settles the location (#1090)."""
+    from lcsas.db.sessions import create_session
+
     db = tmp_path / "catalog.db"
     conn = get_connection(db)
     create_all(conn)
     register_repo(conn, "fam", "fam", str(tmp_path / "mirror"), "")
+    create_session(conn, media_type="TEST_TINY",
+                   staging_dir=str(tmp_path / "staging" / "s1"),
+                   session_id="s1")
     conn.close()
     return db
 
@@ -197,16 +204,18 @@ class TestCreateLocationOnlyWhenTheBurnStarts:
         before = self._names(env)
         rc = main(["--config", env["cfg"], "burn", "--session", session,
                    "--location", "Bank/Box", "--create-location",
-                   "--dry-run"])
+                   "--dry-run", "--allow-other-location"])
         assert rc == 1
-        assert "unsafe characters" in caplog.text
+        if session == "latest":
+            assert "unsafe characters" in caplog.text
         assert self._names(env) == before
 
     def test_a_dry_run_creates_nothing(self, env, caplog):
         before = self._names(env)
         caplog.set_level(logging.INFO)
         rc = main(["--config", env["cfg"], "burn", "--session", "latest",
-                   "--location", "Vault", "--create-location", "--dry-run"])
+                   "--location", "Vault", "--create-location", "--dry-run",
+                   "--allow-other-location"])
         assert rc == 0, caplog.text
         assert "Vault is not registered yet" in caplog.text
         assert self._names(env) == before

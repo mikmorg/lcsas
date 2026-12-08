@@ -175,36 +175,42 @@ options:
                         docs/workflows/collections.md.
 ===== lcsas burn --help =====
 usage: lcsas burn [-h] [--media MEDIA] [--repo [REPO ...]] [--session SESSION]
-                  [--location LOCATION] [--create-location] [--device DEVICE]
-                  [--no-prompt] [--reburn] [--dry-run]
+                  [--location LOCATION] [--create-location]
+                  [--allow-other-location] [--device DEVICE] [--no-prompt]
+                  [--reburn] [--dry-run]
 
 options:
-  -h, --help           show this help message and exit
-  --media MEDIA        Accepted but ignored: a burn session keeps the media
-                       type it was staged with (set it with `lcsas stage
-                       --media`).
-  --repo [REPO ...]    Accepted but ignored: a burn session burns every volume
-                       it was staged with (choose repositories with `lcsas
-                       stage --repo`).
-  --session SESSION    The burn session to burn (its ID or 'latest'). Default:
-                       the one session waiting to be burned; with none or
-                       several waiting, burn lists them. `lcsas stage` makes a
-                       session.
-  --location LOCATION  Location where these discs are kept. Must already be
-                       registered (use `lcsas location add` first or pass
-                       --create-location).
-  --create-location    Create the --location row if it does not already exist
-                       (otherwise unknown names are rejected to guard against
-                       typos).
-  --device DEVICE      Optical device path (overrides config).
-  --no-prompt          Do not pause between discs for the owner (for
-                       scripted/cdemu runs). Without this, a multi-disc burn
-                       pauses before each disc to load a blank and after each
-                       to write the label.
-  --reburn             Also burn the volumes that already have a verified disc
-                       at --location (the new disc replaces that disc's
-                       record). Without this, they are skipped.
-  --dry-run, -n        Show burn plan without making changes.
+  -h, --help            show this help message and exit
+  --media MEDIA         Accepted but ignored: a burn session keeps the media
+                        type it was staged with (set it with `lcsas stage
+                        --media`).
+  --repo [REPO ...]     Accepted but ignored: a burn session burns every
+                        volume it was staged with (choose repositories with
+                        `lcsas stage --repo`).
+  --session SESSION     The burn session to burn (its ID or 'latest').
+                        Default: the one session waiting to be burned; with
+                        none or several waiting, burn lists them. `lcsas
+                        stage` makes a session.
+  --location LOCATION   Location where these discs are kept. Must already be
+                        registered (use `lcsas location add` first or pass
+                        --create-location). Default: the location the
+                        session's volumes were staged for.
+  --create-location     Create the --location row if it does not already exist
+                        (otherwise unknown names are rejected to guard against
+                        typos).
+  --allow-other-location
+                        Record the first disc of a volume at --location even
+                        though the volume was staged for another location
+                        (without this such a burn is refused).
+  --device DEVICE       Optical device path (overrides config).
+  --no-prompt           Do not pause between discs for the owner (for
+                        scripted/cdemu runs). Without this, a multi-disc burn
+                        pauses before each disc to load a blank and after each
+                        to write the label.
+  --reburn              Also burn the volumes that already have a verified
+                        disc at --location (the new disc replaces that disc's
+                        record). Without this, they are skipped.
+  --dry-run, -n         Show burn plan without making changes.
 ===== lcsas stage --help =====
 usage: lcsas stage [-h] [--media MEDIA] [--for-location FOR_LOCATION]
                    [--repo [REPO ...]] [--collection NAME] [--min-fill PCT]

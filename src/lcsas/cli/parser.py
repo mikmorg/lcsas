@@ -324,11 +324,19 @@ def build_parser() -> argparse.ArgumentParser:
     burn_p.add_argument("--location", type=str, default=None,
                         help="Location where these discs are kept. Must "
                              "already be registered (use `lcsas location "
-                             "add` first or pass --create-location).")
+                             "add` first or pass --create-location). "
+                             "Default: the location the session's volumes "
+                             "were staged for.")
     burn_p.add_argument("--create-location", action="store_true", default=False,
                         help="Create the --location row if it does not "
                              "already exist (otherwise unknown names are "
                              "rejected to guard against typos).")
+    burn_p.add_argument("--allow-other-location", action="store_true",
+                        default=False,
+                        help="Record the first disc of a volume at "
+                             "--location even though the volume was staged "
+                             "for another location (without this such a "
+                             "burn is refused).")
     burn_p.add_argument("--device", type=str, default=None,
                         help="Optical device path (overrides config).")
     burn_p.add_argument("--no-prompt", action="store_true", default=False,

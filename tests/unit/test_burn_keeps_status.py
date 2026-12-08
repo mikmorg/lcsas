@@ -84,6 +84,10 @@ def _setup(tmp_path, monkeypatch, *, num_packs: int, pack_size: int):
     ensure_location(conn, "Home")
     ensure_location(conn, "Bank")
     result = orch.stage()
+    # Staged for Home, where these tests burn the first discs (#1090: a
+    # first disc is recorded at the location its volume was staged for).
+    conn.execute("UPDATE volumes SET location = 'Home'")
+    conn.commit()
     cfg = tmp_path / "lcsas.toml"
     cfg.write_text(
         f'[paths]\nmirror_base = "{config.mirror_base_path}"\n'
