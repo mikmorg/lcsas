@@ -339,6 +339,39 @@ static void test_parse_reject(void)
  * with dataBytes(ndata)=85, eccBytes(nroots)=170, sectorsPerLayer=1409,
  * totalSectors=359295, firstCrcPos=118356, firstEccPos=119765. */
 
+static void test_parse_spl_bound(void)
+{
+    rs03_layout L;
+    unsigned char buf[RS03_SECTOR_SIZE * 2];
+    memset(buf, 0, sizeof(buf));
+    memcpy(buf + 0, RS03_COOKIE, RS03_COOKIE_LEN);
+    memcpy(buf + 12, "RS03", 4);
+    put_u32le(buf + 68, 0);
+    put_u32le(buf + 76, 85);
+    put_u32le(buf + 80, 170);
+
+    /* 255 * 16843010 wraps to 254 in a 32-bit unsigned long: the
+     * corrupt header behind the heap overwrite on Windows/armv7. */
+    put_u32le(buf + 120, 16843010UL);
+    CHECK(rs03_parse(buf, sizeof(buf), &L) != 0,
+          "parse rejects spl whose 255x wraps 32 bits (#1070)");
+    put_u32le(buf + 120, RS03_MAX_SPL + 1);
+    CHECK(rs03_parse(buf, sizeof(buf), &L) != 0,
+          "parse rejects spl past the largest medium (#1070)");
+    put_u32le(buf + 120, RS03_MAX_SPL);
+    CHECK(rs03_parse(buf, sizeof(buf), &L) == 0
+          && L.total_sectors == 255UL * RS03_MAX_SPL,
+          "parse accepts the quad-layer BDXL spl");
+    /* A set high word of a 64-bit field is corruption. */
+    put_u32le(buf + 124, 1);
+    CHECK(rs03_parse(buf, sizeof(buf), &L) != 0,
+          "parse rejects a set high word of sectorsPerLayer");
+    put_u32le(buf + 124, 0);
+    put_u32le(buf + 72, 1);
+    CHECK(rs03_parse(buf, sizeof(buf), &L) != 0,
+          "parse rejects a set high word of sectors");
+}
+
 static void test_calc_layout(void)
 {
     rs03_layout L;
@@ -362,6 +395,7 @@ int main(void)
     test_repair();
     test_uncorrectable();
     test_parse_reject();
+    test_parse_spl_bound();
 
     if (fails == 0) {
         printf("test_ecc: OK\n");

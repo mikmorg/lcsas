@@ -26,6 +26,14 @@
 #define RS03_COOKIE_LEN  12
 
 /*
+ * The largest sectors_per_layer any medium on dvdisaster's ladder gives
+ * (quad-layer BDXL, 60403712 sectors / 255).  rs03_parse refuses a
+ * header that claims more (#1070): the bound keeps 255 * spl, and every
+ * sector index, inside 32 bits on every target.
+ */
+#define RS03_MAX_SPL     236877UL
+
+/*
  * Parsed + derived RS03 geometry for an augmented image.  All sector
  * counts are absolute image-sector indices.  Field names mirror the
  * spec (DVDISASTER_RS03_FORMAT.md sec 4.1).

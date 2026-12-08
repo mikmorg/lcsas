@@ -147,6 +147,13 @@ int rs03_parse(const unsigned char *img, size_t img_len, rs03_layout *out)
         return -1;
     }
 
+    /* The two 64-bit fields: every medium on the ladder fits the low
+     * word, so a set high word is corruption (#1070). */
+    if (rd_u32le(img + off + OFF_SECTORS + 4) != 0
+        || rd_u32le(img + off + OFF_SECTORSPERLAYER + 4) != 0) {
+        return -1;
+    }
+
     out->data_sectors      = rd_u64le_lo(img + off + OFF_SECTORS);
     out->ndata             = rd_i32le(img + off + OFF_DATABYTES);
     out->nroots            = rd_i32le(img + off + OFF_ECCBYTES);
@@ -165,12 +172,16 @@ int rs03_parse(const unsigned char *img, size_t img_len, rs03_layout *out)
      * values is signed overflow -- UB that a compiler may assume
      * cannot happen and elide the reject (#402).  Any valid split has
      * both counts in (0, GF_FIELDSIZE-1), so the bounds reject exactly
-     * the same headers the sum check would, minus the UB. */
+     * the same headers the sum check would, minus the UB.
+     * sectors_per_layer is bounded by the largest medium's BEFORE the
+     * multiply below (#1070): 255 * spl wrapped a 32-bit unsigned long
+     * (Windows, armv7), and a corrupt header then sized the damage map
+     * far smaller than the sectors verify writes into it. */
     if (out->ndata <= 0 || out->ndata >= GF_FIELDSIZE - 1
         || out->nroots <= 0 || out->nroots >= GF_FIELDSIZE - 1
         || out->ndata + out->nroots != GF_FIELDSIZE - 1
         || out->sectors_per_layer == 0
-        || out->sectors_per_layer > 0x7fffffffUL) {
+        || out->sectors_per_layer > RS03_MAX_SPL) {
         return -1;
     }
 
