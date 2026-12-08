@@ -44,7 +44,12 @@ name: weekly
 on:
   schedule:
     - cron: "17 5 * * 1"         # Mondays 05:17 UTC, off the hour
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      watchdog_dry_run:
+        description: "Run the canary watchdog on this dispatch and print what it would file (files nothing)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -106,12 +111,20 @@ jobs:
       - format-canary
       - live-usb-smoke
       - opt-in-gates
+    # Runs after every scheduled run, red or green, and decides from the
+    # run's own job list (#1083): a cancelled matrix leg inside a reusable
+    # workflow (macos-e2e's arm64 restore leg, "not acquired by Runner")
+    # did not show in needs.*.result, so the old
+    # contains(needs.*.result, 'cancelled') test skipped this job on both
+    # red scheduled runs of 2026-11-23 and 2026-12-07.
     if: >-
-      always() && github.event_name == 'schedule'
-      && (contains(needs.*.result, 'failure')
-          || contains(needs.*.result, 'cancelled'))
+      always()
+      && (github.event_name == 'schedule'
+          || (github.event_name == 'workflow_dispatch'
+              && inputs.watchdog_dry_run))
     permissions:
       issues: write
+      actions: read
     steps:
       - name: File (or bump) one tracking issue per red canary
         env:
@@ -119,15 +132,30 @@ jobs:
           GH_REPO: ${{ github.repository }}
           NEEDS_JSON: ${{ toJSON(needs) }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.watchdog_dry_run || false }}
         run: |
           set -euo pipefail
-          red=$(jq -r 'to_entries[]
+          # Every job of this run attempt that ended red, by the caller job
+          # id before " / " (reusable-workflow legs are named
+          # "<caller> / <job>"), plus any red needs result.
+          from_jobs=$(gh api --paginate \
+            "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
+            --jq '.jobs[]
+                  | select(.name != "canary-watchdog")
+                  | select(.conclusion == "failure"
+                           or .conclusion == "cancelled"
+                           or .conclusion == "timed_out")
+                  | "\(.name | split(" / ")[0]) \(.conclusion)"')
+          from_needs=$(jq -r 'to_entries[]
                        | select(.value.result == "failure"
                                 or .value.result == "cancelled")
                        | "\(.key) \(.value.result)"' <<<"$NEEDS_JSON")
+          red=$(printf '%s\n%s\n' "$from_jobs" "$from_needs" \
+                | awk 'NF && !seen[$1]++')
           if [ -z "$red" ]; then
             echo "no canary is red"; exit 0
           fi
+          echo "red canaries:"; printf '%s\n' "$red"
           # A for loop, not `while read ... <<<"$red"`: gh must not be
           # handed the loop's stdin.
           mapfile -t reds <<<"$red"
@@ -204,7 +232,9 @@ jobs:
             existing="$(gh issue list --state open \
               --search "\"$title\" in:title" \
               --json number --jq '.[0].number // empty')"
-            if [ -n "$existing" ]; then
+            if [ "$DRY_RUN" = true ]; then
+              echo "DRY RUN: would ${existing:+comment on #$existing}${existing:-file} \"$title\" ($job: $result)"
+            elif [ -n "$existing" ]; then
               gh issue comment "$existing" --body "$body"
             else
               gh issue create --title "$title" --label "$label" --body "$body"

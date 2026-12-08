@@ -180,3 +180,26 @@ def test_watchdog_covers_every_job(workflow: Path) -> None:
         f"ticket text) for {untitled}; they would be ticketed under a "
         "generic title."
     )
+
+
+def test_watchdog_reads_the_runs_own_job_list() -> None:
+    """#1083: a cancelled matrix leg inside a reusable workflow did not show
+    in ``needs.*.result``, so a fire condition built on it skipped the
+    watchdog on both red scheduled runs of 2026-11-23 and 2026-12-07.  The
+    watchdog must run after every scheduled run and read the run's jobs."""
+    text = (WORKFLOWS_DIR / "weekly.yml").read_text(encoding="utf-8")
+    block = _watchdog_block(text, "weekly.yml")
+    if_m = re.search(r"^    if:(.*?)^    \S", block, re.M | re.S)
+    assert if_m, "canary-watchdog has no if:"
+    assert "needs.*.result" not in if_m.group(1), (
+        "the fire condition must not depend on needs.*.result (#1083)"
+    )
+    assert "/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" in block
+    assert re.search(r"actions:\s*read", block), (
+        "reading the run's jobs needs `actions: read`"
+    )
+    for conclusion in ("failure", "cancelled", "timed_out"):
+        assert f'.conclusion == "{conclusion}"' in block
+    # The dry run (workflow_dispatch input) files nothing.
+    assert "inputs.watchdog_dry_run" in block
+    assert re.search(r'if \[ "\$DRY_RUN" = true \]; then\s*\n\s*echo', block)
