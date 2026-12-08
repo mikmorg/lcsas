@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import errno
 import os
+import shutil
 import subprocess
 import textwrap
 from pathlib import Path
@@ -492,6 +493,40 @@ class TestWithTheRealRestoreSh:
 
         assert res.returncode == 0, res.stderr
         assert "carrying on" not in res.stderr
+        assert (r.target / SET_A / "restored.txt").is_file()
+
+    def test_run_off_the_meta_disc_each_set_runs_from_its_tools_folder(self, tmp_path):
+        """#1061: restore_auto.sh always names RECOVERY_ROOT.  Run off the
+        META disc (LCSAS_META_DISC), restore.sh copies the tools to each
+        set's tools folder and must not hand that root on to the copy: the
+        copy runs tier 1 from the tools folder, and resume.sh names the
+        tools folder's recovery folder, so with the META disc gone it
+        still finishes the set.  Handed on, tier 1 ran from the disc and
+        resume.sh named the disc."""
+        r = _Real(tmp_path, (SET_A, SET_B))
+        disc = tmp_path / "disc"
+        tier1 = r.recovery / "bin" / HOST_TARGET / "lcsas-restore"
+        tier1.write_text(TIER1.replace("#!/bin/sh\n", '#!/bin/sh\necho "BIN: $0"\n', 1))
+
+        res = r.run(LCSAS_META_DISC=str(disc), **{f"STUB_RC_{_key(SET_A)}": "75"})
+
+        assert res.returncode == 75, res.stderr
+        tools_a = r.tools_of(SET_A)
+        assert f"copied recovery binaries to {tools_a}" in res.stderr, res.stderr
+        assert f"BIN: {tools_a}/recovery/bin/{HOST_TARGET}/lcsas-restore" in res.stdout, \
+            res.stdout
+        assert f"BIN: {r.recovery}" not in res.stdout
+        resume = (tools_a / "resume.sh").read_text()
+        assert resume.rstrip().endswith(f"'{tools_a}/recovery'"), resume
+
+        shutil.rmtree(disc)  # the META disc is taken out
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("LCSAS_", "STUB_"))}
+        env.update({"LCSAS_PASSWORD_FILE": str(r.pwfile), "TMPDIR": str(r.tmpdir),
+                    "LCSAS_SKIP_SPACE_CHECK": "1", "LCSAS_ALLOW_NO_PACK_SEARCH": "1"})
+        again = subprocess.run(["sh", str(tools_a / "resume.sh")],
+                               stdin=subprocess.DEVNULL, capture_output=True,
+                               text=True, env=env, timeout=60)
+        assert again.returncode == 0, again.stdout + again.stderr
         assert (r.target / SET_A / "restored.txt").is_file()
 
     def test_tier1_out_of_space_stops_the_loop(self, tmp_path):

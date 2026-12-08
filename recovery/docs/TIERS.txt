@@ -55,7 +55,7 @@ OPTING OUT OF TIER 3
 
 If you want a hard guarantee that the restore never touches Python:
 
-  LCSAS_ALLOW_PYTHON_TIER=0 sh /restore.sh --restore-folder ~/restored /mnt/recovery
+  LCSAS_ALLOW_PYTHON_TIER=0 sh /mnt/restore.sh --restore-folder ~/restored /mnt/recovery
 
 restore.sh will refuse to try tier 3 even if python3 and
 python_reader.py are both present.
@@ -699,15 +699,23 @@ DEPENDENCY CHAIN AT A GLANCE
 
 INVOCATION
 
+  With the META disc mounted at /mnt (its restore.sh is /mnt/restore.sh,
+  its recovery root /mnt/recovery):
+
   # Auto-discover recovery root from script location:
-  sh /restore.sh --restore-folder ~/restored
+  sh /mnt/restore.sh --restore-folder ~/restored
 
   # Explicit:
-  sh /restore.sh --restore-folder ~/restored /mnt/recovery
+  sh /mnt/restore.sh --restore-folder ~/restored /mnt/recovery
 
   # Skip Python tier:
-  LCSAS_ALLOW_PYTHON_TIER=0 sh /restore.sh --restore-folder ~/restored /mnt/recovery
+  LCSAS_ALLOW_PYTHON_TIER=0 sh /mnt/restore.sh --restore-folder ~/restored /mnt/recovery
 
   # Non-interactive (password from env or file):
-  LCSAS_PASSWORD='secret' sh /restore.sh --restore-folder ~/restored /mnt/recovery
-  LCSAS_PASSWORD_FILE=/path/pw    sh /restore.sh --restore-folder ~/restored /mnt/recovery
+  LCSAS_PASSWORD='secret' sh /mnt/restore.sh --restore-folder ~/restored /mnt/recovery
+  LCSAS_PASSWORD_FILE=/path/pw    sh /mnt/restore.sh --restore-folder ~/restored /mnt/recovery
+
+  Run off the META disc, restore.sh copies the tools to the tools folder
+  and runs that copy, so the disc can come out.  A recovery root on the
+  META disc is not handed to the copy: it uses the tools folder's own
+  copy of it (#1061), as when the root is auto-discovered.

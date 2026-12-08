@@ -1228,14 +1228,44 @@ if [ -n "${LCSAS_SHARES_DIR:-}" ]; then LCSAS_SHARES_DIR="$(abs_path "$LCSAS_SHA
 
 # relocate_with_args MOUNT: relocate_to_ram, handing the copy the
 # arguments as this run read them, every path in them full.
+#
+# A RECOVERY_ROOT given on the command line (restore_auto.sh always
+# gives it; the docs show `restore.sh ... /mnt/recovery`) is not handed
+# on when it is the recovery folder being copied, or lies inside the
+# mount being left (#1061).  The copy then finds its own recovery folder
+# in the tools folder, as it does when the root was not given.  Handed
+# on, it pointed the copy back at the META disc: tier 1 ran from the
+# disc, keeping it busy, and resume.sh named the disc, so with the disc
+# out it failed ("not a recovery folder"), and answering S at the
+# newest-disc question blamed a healthy disc ("META disc lacks all
+# recovery binaries").  A mount of "/" (a read-only folder on the root
+# file system) holds every root: there only the tree being copied is
+# dropped.
 relocate_with_args() {
-    _rw_mount="$1"
+    _rw_orig="$1"
+    _rw_mount="${1%/}"
     set -- --snapshot "$SNAP"
     if [ "$LIST_SNAPSHOTS" = 1 ]; then set -- --list-snapshots "$@"; fi
     if [ -n "$TARGET" ]; then set -- --restore-folder "$TARGET" "$@"; fi
     if [ -n "${LCSAS_BACKUP_SET:-}" ]; then set -- --backup-set "$LCSAS_BACKUP_SET" "$@"; fi
-    if [ "$RECOVERY_GIVEN" = 1 ]; then set -- "$@" -- "$RECOVERY"; fi
-    relocate_to_ram "$_rw_mount" "$@"
+    if [ "$RECOVERY_GIVEN" = 1 ]; then
+        _rw_keep=1
+        _rw_real="$(cd "$RECOVERY" 2>/dev/null && pwd -P)" || _rw_real=""
+        _rw_auto=""
+        if [ -n "$AUTO_RECOVERY" ]; then
+            _rw_auto="$(cd "$AUTO_RECOVERY" 2>/dev/null && pwd -P)" || _rw_auto=""
+        fi
+        if [ -n "$_rw_real" ] && [ "$_rw_real" = "$_rw_auto" ]; then
+            _rw_keep=0
+        elif [ -n "$_rw_mount" ]; then
+            case "$RECOVERY" in
+                "$_rw_mount"|"$_rw_mount"/*) _rw_keep=0 ;;
+            esac
+        fi
+        if [ "$_rw_keep" = 1 ]; then set -- "$@" -- "$RECOVERY"; fi
+        unset _rw_keep _rw_real _rw_auto
+    fi
+    relocate_to_ram "$_rw_orig" "$@"
 }
 
 # ── The tools folder must be a new or empty folder, or our own ────
