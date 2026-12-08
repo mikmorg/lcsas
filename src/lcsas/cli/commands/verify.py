@@ -298,6 +298,30 @@ def _mark_verified(
     return 0
 
 
+def _location_filter_refusal(
+    conn: sqlite3.Connection, location: str,
+) -> str | None:
+    """The error for a ``verify --all --location`` naming no registered
+    location, or None (#1088)."""
+    from lcsas.db.locations import (
+        UnknownLocationError,
+        list_locations,
+        resolve_location,
+    )
+
+    try:
+        resolve_location(conn, location)
+    except UnknownLocationError as exc:
+        hint = (f" (did you mean: {', '.join(exc.suggestions)}?)"
+                if exc.suggestions else "")
+        known = [loc.name for loc in list_locations(conn)]
+        listed = (f" Registered locations: {', '.join(known)}." if known
+                  else " No location is registered yet.")
+        return (f"--location: location '{location}' is not registered"
+                f"{hint}.{listed} Nothing was verified.")
+    return None
+
+
 def cmd_verify(args: argparse.Namespace) -> int:
     """Verify a volume's ISO image or burned disc.
 
@@ -316,6 +340,15 @@ def cmd_verify(args: argparse.Namespace) -> int:
     with _open_catalog(args, db_path=db_path) as conn:
         # --- All volumes: verify --all ---
         if args.verify_all:
+            if args.location is not None:
+                # #1088: a mistyped --location matched no disc, so the
+                # batch verified nothing and exited 0 (a cron job passed
+                # forever).  As `stage --for-location` does, name the
+                # registered locations.
+                refusal = _location_filter_refusal(conn, args.location)
+                if refusal is not None:
+                    logger.error(refusal)
+                    return 1
             if args.disc:
                 return _verify_all_disc(conn, args, device)
             return _verify_all(conn, args, config)

@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from lcsas.cli.main import main
 from lcsas.db.connection import get_connection
 from lcsas.db.schema import create_all
@@ -977,3 +979,37 @@ def test_verify_disc_refuses_a_volume_whose_stage_did_not_finish(
                return_value="") as m:
         assert main([*args, "--allow-incomplete-staging"]) == 1
     m.assert_called_once()
+
+
+@pytest.mark.parametrize("disc", [False, True])
+def test_verify_all_with_an_unknown_location_is_an_error(
+    tmp_path, caplog, disc,
+):
+    """#1088: `verify --all [--disc] --location Ofsite` printed "No volumes
+    to verify." / "No ACTIVE discs to verify." and exited 0, so a cron job
+    with a mistyped location passed forever."""
+    from lcsas.db.locations import ensure_location
+
+    db = tmp_path / "test.db"
+    conn = get_connection(db)
+    create_all(conn)
+    ensure_location(conn, "Offsite")
+    ensure_location(conn, "Home")
+    conn.close()
+
+    with patch("builtins.input", side_effect=AssertionError("prompted")):
+        rc = main(["--catalog", str(db), "verify", "--all",
+                   *(["--disc"] if disc else []), "--location", "Ofsite"])
+    assert rc == 1
+    text = caplog.text
+    assert "location 'Ofsite' is not registered" in text
+    assert "did you mean: Offsite" in text
+    assert "Registered locations: Home, Offsite." in text
+    assert "to verify" not in text
+
+    # A registered location with nothing there is still "nothing to do".
+    caplog.clear()
+    rc = main(["--catalog", str(db), "verify", "--all",
+               *(["--disc"] if disc else []), "--location", "Offsite"])
+    assert rc == 0
+    assert "to verify." in caplog.text
