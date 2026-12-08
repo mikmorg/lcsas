@@ -21,6 +21,8 @@ import fnmatch
 import json
 import logging
 import os
+import posixpath
+import re
 import shutil
 import subprocess
 import sys
@@ -443,6 +445,49 @@ def recovery_manifests(recovery_root: Path) -> dict[str, str]:
     return manifests
 
 
+# ── Links in the developer docs under source/ (#1045) ────────────────
+
+# The (target) half of a Markdown link [text](target).
+_MD_LINK_TARGET = re.compile(r"(\]\()([^)\s]+)")
+# Where a repository tree is on the META disc, when it is not under
+# source/: recovery/ stays at the top, src/ is lcsas/src/ (_bundle_source).
+_DISC_TREES = {"recovery": "recovery", "src": "lcsas/src"}
+
+
+def relink_disc_markdown(text: str, doc: PurePosixPath) -> str:
+    """*text* of the Markdown doc *doc* with its links fixed for the disc.
+
+    *doc* is the doc's path in the repository (``README.md``,
+    ``docs/RECOVERY_GUIDE.md``); on the META disc it is under ``source/``
+    (#1008), while ``recovery/`` is at the top and ``src/`` is
+    ``lcsas/src/``.  So a relative link into ``recovery/`` or ``src/``
+    led nowhere on the disc (#1045).  Each such link is rewritten to the
+    relative path that reaches the same file on the disc, its ``#anchor``
+    and trailing "/" kept; every other link and byte is left as it is.
+    """
+    disc_doc_dir = posixpath.dirname(posixpath.join(SOURCE_DIR, str(doc)))
+
+    def fix(match: re.Match[str]) -> str:
+        target = match.group(2)
+        if (target.startswith(("#", "/")) or "://" in target
+                or target.startswith("mailto:")):
+            return match.group(0)
+        path, hash_, anchor = target.partition("#")
+        repo_path = posixpath.normpath(
+            posixpath.join(posixpath.dirname(str(doc)), path))
+        top, _, rest = repo_path.partition("/")
+        if top not in _DISC_TREES:
+            return match.group(0)
+        on_disc = posixpath.join(_DISC_TREES[top], rest) if rest else (
+            _DISC_TREES[top])
+        new = posixpath.relpath(on_disc, disc_doc_dir)
+        if path.endswith("/"):
+            new += "/"
+        return match.group(1) + new + hash_ + anchor
+
+    return _MD_LINK_TARGET.sub(fix, text)
+
+
 # ── Per-repo metadata bundling (#435) ────────────────────────────────
 
 # Wall-clock bound on the "is this mirror reachable?" probe.  A stat()
@@ -768,6 +813,10 @@ class MetaVolumeBuilder:
         ``docs/development/recovery/`` (the owner's recovery records,
         #724) stays in the repository.  A rebuild into an old output
         folder removes the copies older builds put at the top.
+
+        Relative Markdown links into ``recovery/`` and ``src/`` are
+        rewritten to where those trees are on the disc
+        (``relink_disc_markdown``, #1045).
         """
         for item_name in _DOC_ITEMS:
             src = self._project_root / item_name
@@ -791,6 +840,18 @@ class MetaVolumeBuilder:
             elif src.is_file():
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(str(src), str(dst))
+        source = self._output / SOURCE_DIR
+        if source.is_dir():
+            for doc in sorted(source.rglob("*.md")):
+                if not doc.is_file():
+                    continue
+                rel = PurePosixPath(doc.relative_to(source).as_posix())
+                with open(doc, encoding="utf-8", newline="") as fh:
+                    text = fh.read()
+                relinked = relink_disc_markdown(text, rel)
+                if relinked != text:
+                    with open(doc, "w", encoding="utf-8", newline="") as fh:
+                        fh.write(relinked)
 
     def _bundle_dvdisaster_source(self) -> None:
         """Bundle the pinned dvdisaster RS03 source tarball (FMT-02).

@@ -107,6 +107,9 @@ subcommand. `--output` / `-o` is required.
       `lcsas/src/` (skipping `__pycache__`, `*.pyc`, `.git`).
    3. `_bundle_docs` — copy `docs/`, `README.md`, and `pyproject.toml`
       into `source/` (#1008: the top level holds what an heir uses).
+      Relative Markdown links into `recovery/` and `src/` are rewritten
+      to where those trees are on the disc (`relink_disc_markdown`,
+      #1045), so they still lead to the file.
    4. `_bundle_dvdisaster_source` — bundle the pinned dvdisaster RS03
       source tarball (the format spec is only re-implementable against
       the source it transcribes; gated by `--allow-no-dvdisaster-source`).

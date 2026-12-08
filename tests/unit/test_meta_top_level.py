@@ -95,10 +95,18 @@ def test_a_config_build_adds_only_its_two_notes(
 def test_the_developer_files_are_under_source(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from pathlib import PurePosixPath
+
+    from lcsas.meta.builder import relink_disc_markdown
+
     out = _build(tmp_path, monkeypatch)
     repo = Path(__file__).resolve().parents[2]
-    for name in ("README.md", "pyproject.toml"):
-        assert (out / "source" / name).read_bytes() == (repo / name).read_bytes()
+    assert (out / "source" / "pyproject.toml").read_bytes() == (
+        repo / "pyproject.toml").read_bytes()
+    # README.md's links into recovery/ are fixed for the disc (#1045).
+    with open(repo / "README.md", encoding="utf-8", newline="") as fh:
+        readme = relink_disc_markdown(fh.read(), PurePosixPath("README.md"))
+    assert (out / "source" / "README.md").read_bytes() == readme.encode()
     for name in ("DISC_CONFIDENTIALITY.md", "SHARE_FORMAT.md",
                  "TROUBLESHOOTING.md", "RESTIC_FORMAT_SPEC.md"):
         assert (out / "source" / "docs" / name).read_bytes() == (
