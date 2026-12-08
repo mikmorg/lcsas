@@ -2427,11 +2427,20 @@ class PurePythonRestorer:
         try:
             mtime = node.get("mtime")
             atime = node.get("atime")
-            if mtime and (not is_link or os.utime in os.supports_follow_symlinks):
+            # #1063: only where os.utime can leave a link alone.  Windows
+            # cannot: follow_symlinks=False raises NotImplementedError
+            # there before the file is touched, so no time was set and a
+            # resume skipped nothing.  A file or a folder is no link, so
+            # it is set without the argument; a link only where it works.
+            no_follow = os.utime in os.supports_follow_symlinks
+            if mtime and (no_follow or not is_link):
                 # Parse ISO 8601 nanosecond timestamp → epoch float
                 mt = _parse_timestamp(mtime)
                 at = _parse_timestamp(atime) if atime else mt
-                os.utime(path, (at, mt), follow_symlinks=False)
+                if no_follow:
+                    os.utime(path, (at, mt), follow_symlinks=False)
+                else:
+                    os.utime(path, (at, mt))
         except (OSError, ValueError, NotImplementedError) as exc:
             _log(f"Could not set timestamps on {path}: {exc}")
 
