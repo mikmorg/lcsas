@@ -1970,10 +1970,9 @@ lcsas_disc_locate_pack(lcsas_disc_locator *l,
         l->last_miss_skipped = 1;
         return -1;
     }
-    if (!l->interactive) {
-        fprintf(stderr, "pack not found: %s\n", hex);
-        return -1;
-    }
+    /* #1046: the caller (lcsas_repo_read_blob) says "pack not found";
+     * saying it here too printed it twice per item. */
+    if (!l->interactive) return -1;
 
     /* Before we block on the heir's input, make sure the process is not
      * holding the meta disc captive via its current working directory.

@@ -1,0 +1,113 @@
+"""rc15 restore-path fixes, driven through the real readers.
+
+Tier 1 is the dev-built ``lcsas-restore`` (``LCSAS_RESTORE_BIN``, else
+``recovery/build/lcsas-restore``; coverage-c points it at the
+instrumented build).  Tier 3 is the generated ``python_reader.py``.
+Repositories come from ``tests/unit/tier3_repo_builder.py``, so no
+rustic is needed.
+
+- #1046: without a terminal, a pack that is not found is named once.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from tests.unit.tier3_repo_builder import PASSWORD, build_repo
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+FAILURES = "RESTORE_FAILURES.txt"
+
+
+def _tier1() -> Path:
+    env_bin = os.environ.get("LCSAS_RESTORE_BIN")
+    p = Path(env_bin) if env_bin else (
+        REPO_ROOT / "recovery" / "build" / "lcsas-restore")
+    if not (p.is_file() and os.access(p, os.X_OK)):
+        pytest.skip("no dev-built lcsas-restore; run `make -C recovery`")
+    return p
+
+
+_SCRIPT: dict[str, Path] = {}
+
+
+def _tier3(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    if "p" not in _SCRIPT:
+        from lcsas.restore.standalone_builder import build_standalone
+
+        d = tmp_path_factory.mktemp("reader")
+        script = d / "python_reader.py"
+        script.write_text(build_standalone())
+        _SCRIPT["p"] = script
+    return _SCRIPT["p"]
+
+
+def _env() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if not k.startswith("LCSAS_")}
+
+
+def _run(cmd: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # noqa: S603 - our own reader
+        cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+        env=_env(), timeout=60, check=False, **kw)  # type: ignore[arg-type]
+
+
+def _pwfile(tmp_path: Path) -> Path:
+    pw = tmp_path / "pw"
+    pw.write_bytes(PASSWORD + b"\n")
+    return pw
+
+
+def run_tier1(repo: Path, target: Path, tmp_path: Path,
+              **kw: object) -> subprocess.CompletedProcess[str]:
+    empty = tmp_path / "no-discs"
+    empty.mkdir(exist_ok=True)
+    return _run([str(_tier1()), "--repo", str(repo),
+                 "--password-file", str(_pwfile(tmp_path)),
+                 "--mount-parent", str(empty), "--interactive", "off",
+                 "--restore-folder", str(target)], **kw)
+
+
+def run_tier3(script: Path, repo: Path, target: Path, tmp_path: Path,
+              **kw: object) -> subprocess.CompletedProcess[str]:
+    return _run([sys.executable, "-I", str(script), "--repo", str(repo),
+                 "--password-file", str(_pwfile(tmp_path)),
+                 "--interactive", "off", "--restore-folder", str(target)],
+                **kw)
+
+
+def rows(target: Path) -> list[tuple[str, str]]:
+    """RESTORE_FAILURES.txt rows as (path under target, reason)."""
+    f = target / FAILURES
+    if not f.is_file():
+        return []
+    lines = f.read_text(encoding="utf-8").splitlines()
+    out = []
+    for line in lines[lines.index("path\treason\tblob_id") + 1:]:
+        path, reason = line.split("\t")[:2]
+        out.append((path.removeprefix(f"{target}/"), reason))
+    return sorted(out)
+
+
+# ── #1046 ────────────────────────────────────────────────────────────
+
+
+def test_pack_not_found_named_once_without_a_terminal(tmp_path: Path) -> None:
+    layout: dict[str, list[str]] = {}
+    repo = build_repo(tmp_path, {"a": b"alpha\n", "b": b"beta\n"},
+                      pack_per_blob=True, layout=layout)
+    pack = layout["b"][0]
+    (repo / "data" / pack[:2] / pack).unlink()
+    target = tmp_path / "out"
+    res = run_tier1(repo, target, tmp_path)
+    assert res.returncode == 4, res.stderr
+    bare = [ln for ln in res.stderr.splitlines()
+            if ln == f"pack not found: {pack}"]
+    assert len(bare) == 1, res.stderr
+    assert rows(target) == [("b", f"pack not found: {pack}")]
+
