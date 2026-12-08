@@ -289,6 +289,7 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
     logger.info("  tools/          Portable rustic, xorriso, python3 + libraries")
     logger.info("  lcsas/          LCSAS source code")
     logger.info("  restore.sh      Bootstrap restore script")
+    logger.info("  MANIFEST.sha256 SHA-256 of every file outside recovery/")
     logger.info("  source/         README.md, pyproject.toml, docs/")
     logger.info("  START_HERE.txt  Plain-language guide for heirs")
     return 0
@@ -302,9 +303,13 @@ def cmd_meta_verify(args: argparse.Namespace) -> int:
     output of `lcsas meta build` — useful for catching bit-rot on
     a meta disc directory before it's mastered into an ISO, or
     for periodic disc-health checks on a mounted meta disc.
-    """
-    from lcsas.utils.hashing import sha256_file
 
+    ``--strict`` also checks the disc root's MANIFEST.sha256 (every file
+    outside recovery/, #1074) and reports a file on either side that its
+    manifest does not list; checks that each per-target tier-1 binary is
+    built for its target (ELF/PE/Mach-O header, #1074); and compares the
+    bundled upstream files with their pinned archives (#832).
+    """
     out = args.output.resolve()
     manifest_path = out / "recovery" / "MANIFEST.sha256"
     if not manifest_path.is_file():
@@ -315,46 +320,60 @@ def cmd_meta_verify(args: argparse.Namespace) -> int:
         return 1
 
     recovery_root = manifest_path.parent
-    expected: dict[str, str] = {}
-    for line in manifest_path.read_text().splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        parts = stripped.split("  ", 1)
-        if len(parts) != 2:
-            logger.warning("Malformed manifest line: %r", line)
-            continue
-        sha, rel = parts
-        # Manifest entries look like "./scripts/restore.sh"; normalize.
-        rel = rel[2:] if rel.startswith("./") else rel
-        expected[rel] = sha.lower()
-
+    expected = _read_manifest(manifest_path)
     if not expected:
         logger.error("Manifest %s contained no entries.", manifest_path)
         return 1
 
     mismatched: list[tuple[str, str, str]] = []
     missing: list[str] = []
-    checked = 0
-    for rel, want_sha in expected.items():
-        path = recovery_root / rel
-        if not path.is_file():
-            missing.append(rel)
-            continue
-        got = sha256_file(path)
-        if got != want_sha:
-            mismatched.append((rel, want_sha, got))
-        else:
-            checked += 1
+    checked = _check_rows(recovery_root, expected, "", missing, mismatched)
 
     extras: list[str] = []
     upstream_problems: list[str] = []
+    absent: list[str] = []
+    wrong_arch: list[str] = []
+    root_checked = 0
     if args.strict:
+        # #1074: the files outside recovery/ (the root restore.sh the heir
+        # runs, restore.bat, python_reader.py, tools/, metadata/ ...) are
+        # in the disc root's MANIFEST.sha256.  A disc built before it
+        # has none: reported ABSENT, with the vintage note.
+        from lcsas.meta.builder import ROOT_MANIFEST, root_manifest_paths
+        root_manifest = out / ROOT_MANIFEST
+        if root_manifest.is_file():
+            root_rows = _read_manifest(root_manifest)
+            root_checked = _check_rows(
+                out, root_rows, _AT_ROOT, missing, mismatched)
+            extras.extend(
+                f"{rel}{_AT_ROOT}" for rel in root_manifest_paths(out)
+                if rel not in root_rows
+            )
+        else:
+            absent.append(ROOT_MANIFEST)
+
+        # #1074: every per-target tier-1 binary must be for its target.
+        # The manifests list what was bundled, so a binary built for the
+        # wrong machine passes every hash check.  An absent one is the
+        # required-contents check's to report.
+        from lcsas.meta.binary_arch import arch_problem
+        from lcsas.meta.required_contents import (
+            APPROVED_TARGETS as _TARGETS,
+        )
+        from lcsas.meta.required_contents import tier1_binary_paths
+        for target in _TARGETS:
+            for rel in tier1_binary_paths(target):
+                binary = out / rel
+                if binary.is_file():
+                    problem = arch_problem(binary, target)
+                    if problem:
+                        wrong_arch.append(f"{rel} {problem}")
+
         # The two manifests are never counted: the curation rule in
         # recovery/Makefile keeps both out of MANIFEST.sha256 (a manifest
         # cannot list itself).  `meta build` warns with the same check.
         from lcsas.meta.builder import files_outside_manifest
-        extras = files_outside_manifest(recovery_root, expected.keys())
+        extras[:0] = files_outside_manifest(recovery_root, expected.keys())
 
         # #832: the manifest above was written by the build, so it cannot
         # show that rustic-static, restic, the python tree and the musl
@@ -389,7 +408,6 @@ def cmd_meta_verify(args: argparse.Namespace) -> int:
     # at the meta disc output dir (not recovery/), so it also covers the
     # root-level restore artifacts that live outside recovery/.
     from lcsas.meta.required_contents import VINTAGE_NOTE, required_meta_paths
-    absent: list[str] = []
     for rel in required_meta_paths():
         path = out / rel
         if rel == "tools":
@@ -411,18 +429,21 @@ def cmd_meta_verify(args: argparse.Namespace) -> int:
         logger.error("  ABSENT   %s  (required by the meta disc contract)", rel)
     for problem in upstream_problems:
         logger.error("  UPSTREAM %s", problem)
+    for problem in wrong_arch:
+        logger.error("  ARCH     %s", problem)
 
     total_issues = (
         len(missing) + len(mismatched) + len(extras) + len(absent)
-        + len(upstream_problems)
+        + len(upstream_problems) + len(wrong_arch)
     )
     if total_issues:
         logger.error(
             "Meta disc verify FAILED: %d issue(s) "
             "(%d missing, %d mismatched, %d extra, %d absent, "
-            "%d not from the pinned upstream archives).",
+            "%d not from the pinned upstream archives, "
+            "%d built for the wrong machine).",
             total_issues, len(missing), len(mismatched), len(extras),
-            len(absent), len(upstream_problems),
+            len(absent), len(upstream_problems), len(wrong_arch),
         )
         if absent:
             logger.error("Note: %s", VINTAGE_NOTE)
@@ -433,4 +454,55 @@ def cmd_meta_verify(args: argparse.Namespace) -> int:
         "all required-contents artifacts present.",
         checked,
     )
+    if args.strict:
+        logger.info(
+            "%d files match MANIFEST.sha256 at the disc root, and every "
+            "tier-1 binary is built for its target.", root_checked,
+        )
     return 0
+
+
+#: How verify names a row of the disc root's manifest: the recovery/
+#: manifest's rows are named relative to recovery/.
+_AT_ROOT = "  (MANIFEST.sha256 at the disc root)"
+
+
+def _read_manifest(manifest: Path) -> dict[str, str]:
+    """``{path: sha256}`` from a ``sha256sum``-format manifest, its "./"
+    dropped; comments and blank lines skipped."""
+    rows: dict[str, str] = {}
+    for line in manifest.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        parts = stripped.split("  ", 1)
+        if len(parts) != 2:
+            logger.warning("Malformed manifest line: %r", line)
+            continue
+        sha, rel = parts
+        # Manifest entries look like "./scripts/restore.sh"; normalize.
+        rows[rel[2:] if rel.startswith("./") else rel] = sha.lower()
+    return rows
+
+
+def _check_rows(
+    root: Path, rows: dict[str, str], label: str,
+    missing: list[str], mismatched: list[tuple[str, str, str]],
+) -> int:
+    """Hash each file *rows* lists under *root*; add each missing or
+    mismatched one (its name followed by *label*) to the lists.
+    Returns how many matched."""
+    from lcsas.utils.hashing import sha256_file
+
+    matched = 0
+    for rel, want_sha in rows.items():
+        path = root / rel
+        if not path.is_file():
+            missing.append(f"{rel}{label}")
+            continue
+        got = sha256_file(path)
+        if got != want_sha:
+            mismatched.append((f"{rel}{label}", want_sha, got))
+        else:
+            matched += 1
+    return matched

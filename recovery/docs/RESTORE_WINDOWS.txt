@@ -340,11 +340,13 @@ folder instead of the mounted drive.
 CHECK THE BINARY BEFORE RUNNING IT (optional, for the cautious)
 ────────────────────────────────────────────────────────────────────
 
-Every file on the disc has a SHA-256 hash recorded in
-recovery\MANIFEST.sha256.  Before double-clicking restore.bat, you
-can check both the script and the binary against the manifest
-using Windows' built-in certutil tool.  No third-party software
-required.
+Every file on the disc has a SHA-256 hash recorded in a manifest:
+MANIFEST.sha256 at the top of the disc lists the files outside the
+recovery folder (restore.bat among them), and
+recovery\MANIFEST.sha256 lists the files inside it.  Before
+double-clicking restore.bat, you can check both the script and the
+binary against them using Windows' built-in certutil tool.  No
+third-party software required.
 
   STEP 1.  Open a Command Prompt and change to the disc.
 
@@ -356,9 +358,11 @@ required.
       certutil -hashfile restore.bat SHA256
       certutil -hashfile recovery\bin\x86_64-pc-windows-gnu\lcsas-restore.exe SHA256
 
-  STEP 3.  Look up the expected hash in recovery\MANIFEST.sha256:
+  STEP 3.  Look up the expected hashes: restore.bat's in
+           MANIFEST.sha256, lcsas-restore.exe's in
+           recovery\MANIFEST.sha256:
 
-      findstr /C:"restore.bat" recovery\MANIFEST.sha256
+      findstr /C:"restore.bat" MANIFEST.sha256
       findstr /C:"lcsas-restore.exe" recovery\MANIFEST.sha256
 
   The two values for each file must match.  If findstr finds no

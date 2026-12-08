@@ -55,6 +55,13 @@ WHAT'S ON THE META DISC
   VOLUME_INFO.txt                   What this disc is, when it was made,
                                     and the LCSAS version.
   volume_info.json                  The same, for computer programs.
+  MANIFEST.sha256                   The SHA-256 of every file outside
+                                    recovery/ (recovery/MANIFEST.sha256
+                                    lists the files inside it).  To check
+                                    the disc, in its top folder run
+                                    sha256sum -c MANIFEST.sha256 (on
+                                    macOS: shasum -a 256 -c
+                                    MANIFEST.sha256).
 
 DECISION FLOW
 

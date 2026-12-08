@@ -767,15 +767,18 @@ usage: lcsas meta verify [-h] [--strict] output
 Reads every file listed in <output>/recovery/MANIFEST.sha256 and confirms each
 one's SHA-256 matches. Reports missing files, mismatched hashes, and (when
 --strict) any files present under recovery/ that aren't listed in the
-manifest. Exits 0 when the meta disc is intact, 1 on any issue.
+manifest. --strict also checks MANIFEST.sha256 at the disc root, which lists
+every file outside recovery/, and that each tier-1 binary is built for its
+target's machine. Exits 0 when the meta disc is intact, 1 on any issue.
 
 positional arguments:
   output      The meta disc directory built by `lcsas meta build`.
 
 options:
   -h, --help  show this help message and exit
-  --strict    Also flag files present under recovery/ but absent from the
-              manifest.
+  --strict    Also flag files absent from their manifest, check the disc
+              root's MANIFEST.sha256 and the tier-1 binaries' machine, and
+              compare the upstream files with their pinned archives.
 ===== lcsas recovery --help =====
 usage: lcsas recovery [-h] {build,test,manifest,verify} ...
 

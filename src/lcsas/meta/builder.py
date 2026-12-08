@@ -445,6 +445,55 @@ def recovery_manifests(recovery_root: Path) -> dict[str, str]:
     return manifests
 
 
+# ── The disc root's manifest (#1074) ─────────────────────────────────
+
+#: The META disc's root manifest: one ``sha256sum`` row for every file on
+#: the disc outside recovery/ (restore.sh, restore.bat, python_reader.py,
+#: combine_shares.py, the pages at the top, tools/, lcsas/, source/ and
+#: metadata/).  recovery/ keeps its own MANIFEST.sha256, made as
+#: ``make -C recovery manifest`` makes it; between them the two list
+#: every file on the disc.
+ROOT_MANIFEST = "MANIFEST.sha256"
+#: build()'s in-progress marker, removed when the build ends.
+_INCOMPLETE_MARKER = ".incomplete"
+
+
+def root_manifest_paths(disc_root: Path) -> list[str]:
+    """The files the disc root's MANIFEST.sha256 lists, sorted.
+
+    Every file under *disc_root* except recovery/ (its own manifests
+    cover it), the root manifest itself and the build's ``.incomplete``
+    marker; paths relative to *disc_root*, sorted as ``LC_ALL=C sort``
+    sorts UTF-8 names.  A link to a file counts, hashed as the file it
+    leads to (as ``sha256sum -c`` reads it); a link to a folder is not
+    followed.  ``meta verify --strict`` reports a file found here that
+    the manifest does not list.
+    """
+    found: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(disc_root):
+        rel_dir = Path(dirpath).relative_to(disc_root).as_posix()
+        if rel_dir == ".":
+            dirnames[:] = [d for d in dirnames if d != "recovery"]
+            rel_dir = ""
+        for name in filenames:
+            rel = f"{rel_dir}/{name}" if rel_dir else name
+            if rel in (ROOT_MANIFEST, _INCOMPLETE_MARKER):
+                continue
+            if os.path.isfile(os.path.join(dirpath, name)):
+                found.append(rel)
+    return sorted(found)
+
+
+def root_manifest(disc_root: Path) -> str:
+    """The text of the disc root's MANIFEST.sha256 (#1074): a
+    ``<sha256>  ./<path>`` row, as ``sha256sum`` writes it, for each of
+    ``root_manifest_paths``."""
+    return "".join(
+        f"{sha256_file(disc_root / rel)}  ./{rel}\n"
+        for rel in root_manifest_paths(disc_root)
+    )
+
+
 # ── Links in the developer docs under source/ (#1045) ────────────────
 
 # The (target) half of a Markdown link [text](target).
@@ -545,6 +594,7 @@ class MetaVolumeBuilder:
     The meta disc layout::
 
         output_dir/
+        ├── MANIFEST.sha256   SHA-256 of every file outside recovery/
         ├── START_HERE.txt    the one-page start
         ├── restore.sh        the one restore driver
         ├── restore.bat       the restore script for Windows
@@ -654,7 +704,7 @@ class MetaVolumeBuilder:
         self._output.mkdir(parents=True, exist_ok=True)
 
         # Mark incomplete until all steps succeed
-        incomplete_marker = self._output / ".incomplete"
+        incomplete_marker = self._output / _INCOMPLETE_MARKER
         incomplete_marker.write_text("Meta disc build in progress\n")
 
         self._bundle_tools()
@@ -669,6 +719,8 @@ class MetaVolumeBuilder:
         self._write_restore_script()
         self._write_volume_info()
         self._write_start_here()
+        # Last: it hashes every file outside recovery/ (#1074).
+        _write_and_sync(self._output / ROOT_MANIFEST, root_manifest(self._output))
 
         # Build complete — remove the marker
         incomplete_marker.unlink(missing_ok=True)

@@ -588,6 +588,7 @@ The **meta disc** solves this by bundling *everything* needed for a restore onto
 | `source/` | The developer files: this `README.md`, `pyproject.toml` and the project documentation (`docs/`) |
 | `VOLUME_INFO.txt` | Plain-text note: this is the meta disc, when it was built, the LCSAS version |
 | `volume_info.json` | Machine-readable details of this disc |
+| `MANIFEST.sha256` | SHA-256 of every file outside `recovery/` (`recovery/MANIFEST.sha256` lists the files inside it): `sha256sum -c MANIFEST.sha256` at the disc root checks them |
 
 ### Building a Meta Disc
 
