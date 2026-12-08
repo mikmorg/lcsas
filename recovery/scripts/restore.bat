@@ -2277,7 +2277,7 @@ set "ANOTHER_PASS=1"
 REM The next set's default folder is <first set's folder>-<set>, as in
 REM restore.sh (#1008): the folder just restored into is the base, unless
 REM --restore-folder gave one; a third set keeps the first set's.
-if not defined FOLDER_BASE set "FOLDER_BASE=!TARGET!"
+if not defined FOLDER_BASE call :base_from_target
 set "PARTIAL="
 set "LCSAS_BACKUP_SET="
 set "SNAP=latest"
@@ -2286,6 +2286,41 @@ set "RESUME_TARGET="
 goto :choose_set
 
 REM ----- Subroutines --------------------------------------------------
+
+:base_from_target
+REM FOLDER_BASE = TARGET, the folder just restored into, less a
+REM "-<set>" at its end for the set just restored (#1047), as restore.sh
+REM finds its base.  A restore of a second set that stopped and was
+REM carried on ("Resume LCSAS restore.bat") went into <base>-<set>, and
+REM the run that carries it on does not know <base>: the third set's
+REM default was <base>-<set>-<third set>.  The !...! values are compared
+REM after cmd has read the line, so no quote or other sign in a folder
+REM or a set name can break it.  The length of "-<set>" is counted
+REM first, then one cut: a for /l variable inside !TARGET:~-N! is not
+REM substituted by wine, a %~1 is everywhere.  The count stops at the
+REM "#" put after it, as wine gives back the whole of a one-letter
+REM value for !V:~1! where cmd gives nothing.
+set "FOLDER_BASE=!TARGET!"
+set "BT_SUF=-!SET_NAME!"
+set "BT_S=!BT_SUF!#"
+set "BT_LEN=0"
+:bt_count
+if "!BT_S!"=="#" goto :bt_counted
+set "BT_S=!BT_S:~1!"
+set /a BT_LEN+=1
+if !BT_LEN! lss 400 goto :bt_count
+:bt_counted
+set "BT_S="
+call :bt_cut !BT_LEN!
+if not defined FOLDER_BASE set "FOLDER_BASE=!TARGET!"
+set "BT_SUF="
+set "BT_LEN="
+goto :eof
+
+:bt_cut
+REM %1 = the length of BT_SUF.
+if /i "!TARGET:~-%~1!"=="!BT_SUF!" set "FOLDER_BASE=!TARGET:~0,-%~1!"
+goto :eof
 
 :marker_read
 REM MR_ANY = the restore folder's marker, MARKER, names a backup set;

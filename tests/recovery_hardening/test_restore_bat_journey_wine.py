@@ -1910,3 +1910,58 @@ def test_the_same_label_twice_takes_the_newer_catalog(
     finally:
         for root in (meta, *copies.values()):
             _make_writable(root)
+
+
+def test_a_resumed_second_set_then_another_set_keeps_the_first_folder(
+    fresh: _Wine, tmp_path: Path,
+) -> None:
+    """#1047: a second set went into <first folder>-<set> by default,
+    stopped, and was carried on with "Resume LCSAS restore.bat".  The run
+    that carries it on knows only that folder, so it took it whole as the
+    base: the next set's default was <first folder>-<set>-<next set>.
+    The base is now the folder less the "-<set>" of the set restored, as
+    restore.sh finds it."""
+    wine = fresh
+    docs, photos = _docs(), _photos()
+    for s in (docs, photos):
+        _build_set(tmp_path, s)
+    meta = tmp_path / "meta"
+    _write_meta(meta, [docs, photos])
+    disc_b = tmp_path / "disc_b"
+    _write_disc(disc_b, LABEL_B, [docs, photos], [docs, photos],
+                _catalog(tmp_path / "cat.db", [docs, photos], None))
+    tools = _tools_folder(wine, _Archive(meta, {LABEL_B: disc_b},
+                                         [docs, photos]), "lcsas-resumed")
+    # What restore.bat's :save_resume writes when the second set stops.
+    (tools / "resume.cfg").write_bytes(
+        (f"# What carries on.  No password.\r\nbackup_set={photos.repo_id}\r\n"
+         f"restore_folder=C:\\docs-{photos.name_cmd}\r\nmeta=D:\\\r\n"
+         "letters= D\r\nsnapshot=latest\r\nolder=\r\n").encode())
+    # The stopped restore had written one file.
+    stopped = wine.drive_c / f"docs-{photos.name_cmd}"
+    stopped.mkdir()
+    (stopped / "notes.txt").write_bytes(photos.files["notes.txt"])
+    (stopped / ".lcsas-restore-marker").write_bytes(f"{photos.repo_id}\r\n".encode())
+    # and kept its pack cache.  (A missing one trips wine, not cmd: the
+    # free-space check's `dir /s` of it says "Volume in drive C", and
+    # wine's for cannot take an "in" in its list.)
+    (tools / "pack-cache" / "ab").mkdir(parents=True)
+    (tools / "pack-cache" / "ab" / "abcd.pack").write_bytes(b"cached")
+    _map_drive(wine.prefix, "d", disc_b)
+    run = _Run(wine, ["C:\\lcsas-resumed\\recovery\\scripts\\restore.bat", "--resume"],
+               {"TOOLS": "C:\\lcsas-resumed"})
+    try:
+        run.answer("Password: ", photos.password)
+        run.answer("Restore another backup set from these discs? [y/N]: ", "y")
+        menu = run.expect("Which one do you want to restore? [1]: ")
+        run.send(str(_menu_lines(menu).index(docs.name) + 1))
+        folder = run.expect("Restore to which folder?")
+        folder += run.expect("]: ")
+        run.send("q")
+    finally:
+        run.finish()
+    out = run.text
+    _assert_clean(out)
+    _assert_restored(wine.drive_c / f"docs-{photos.name_cmd}", photos, out)
+    assert f"[C:\\docs-{docs.name_cmd}]" in folder, folder
+    assert f"docs-{photos.name_cmd}-" not in folder, folder
