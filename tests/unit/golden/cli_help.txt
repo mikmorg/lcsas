@@ -728,7 +728,11 @@ options:
   --output OUTPUT, -o OUTPUT
                         Output directory for the meta disc.
   --project-root PROJECT_ROOT
-                        LCSAS project root (default: auto-detect).
+                        LCSAS source checkout to build from (default: the
+                        checkout of the running LCSAS code). It must be that
+                        checkout, or the disc would mix two source trees: run
+                        PYTHONPATH=DIR/src python3 -m lcsas meta build
+                        --project-root DIR.
   --allow-no-zstd       Build even if the native 'zstandard' package is
                         missing on this host. The bundled pure-Python zstd
                         decoder still enables tier-3 restore of compressed

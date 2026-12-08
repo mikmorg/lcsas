@@ -75,8 +75,12 @@ subcommand. `--output` / `-o` is required.
 - `python3` (its runtime is bundled too).
 - Optional: `dvdisaster` on PATH (auto-bundled if present, an
   `_OPTIONAL_TOOLS` member).
-- Optional `--project-root` if not auto-detecting from the installed
-  package.
+- Optional `--project-root DIR`, the source checkout to build from. It
+  must be the checkout the running `lcsas` comes from (the tier-3 reader,
+  the share combiner and the build SHA come from that code), or the build
+  stops (#1095): run `PYTHONPATH=DIR/src python3 -m lcsas … meta build
+  --project-root DIR`. Without it, the running `lcsas`'s own checkout is
+  used.
 - Optional `--config TOML` so survivability fields populate
   `START_HERE.txt`, `PASSWORD_INFO.txt`, and `CONFIG_SUMMARY.txt`.
 - Optional `--catalog` (or `config.db_path`) to seed the repository metadata.

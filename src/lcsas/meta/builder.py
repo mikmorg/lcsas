@@ -574,6 +574,9 @@ class MetaVolumeBuilder:
         # build bundles no repository metadata by design).
         self._metadata_results: list[RepoMetadataResult] = []
 
+        # #1095: only an explicit project root can name another tree than
+        # the running code's; the default is that code's own checkout.
+        self._project_root_given = project_root is not None
         if project_root is None:
             # meta/ → lcsas/ → src/ → (project root)
             self._project_root = Path(__file__).resolve().parents[3]
@@ -602,6 +605,7 @@ class MetaVolumeBuilder:
         # The disc's one restore driver comes from the recovery/ tree;
         # check for it before the slow tool bundling (#689).
         self._require_restore_driver(self._recovery_dir / "scripts" / "restore.sh")
+        self._require_running_source()
         self._output.mkdir(parents=True, exist_ok=True)
 
         # Mark incomplete until all steps succeed
@@ -1569,6 +1573,64 @@ class MetaVolumeBuilder:
             "--project-root <checkout>."
         )
 
+    def _require_running_source(self) -> None:
+        """Refuse a build whose running ``lcsas`` is not the project's.
+
+        Most of the disc comes from ``project_root`` (``lcsas/src``,
+        ``recovery/``), but the tier-3 reader (``python_reader.py``), the
+        share combiner and the bundled ``keyshare`` are made from the
+        ``lcsas`` package this process imported.  ``--project-root X``
+        with an ``lcsas`` installed from another commit put two source
+        trees on one disc (#1095), and the stamped build SHA named
+        neither for certain.  Without ``project_root`` the root is the
+        running code's own tree, so there is nothing to check.  Run the project's own code:
+        ``PYTHONPATH=X/src python3 -m lcsas meta build --project-root X``.
+        """
+        if not self._project_root_given:
+            return
+        import lcsas
+
+        running = Path(lcsas.__file__).resolve().parent
+        expected = (self._project_root / "src" / "lcsas").resolve()
+        if running == expected:
+            return
+        raise MetaBuildError(
+            f"the running LCSAS code is {running}, but --project-root is "
+            f"{self._project_root}: the disc would mix two source trees "
+            "(the tier-3 reader and the share combiner come from the "
+            "running code, the rest from the project root). Run the "
+            "project's own code: PYTHONPATH="
+            f"{self._project_root / 'src'} python3 -m lcsas meta build "
+            f"--project-root {self._project_root} ... (#1095)."
+        )
+
+    def _build_sha(self) -> str:
+        """The short git commit of ``project_root`` ("unknown" outside git).
+
+        Read from the project root, the tree most of the disc comes from
+        (#1095), with git's location variables cleared as
+        ``_git_tracked_files`` does.  A project root that is not the top
+        of its own checkout (a source tarball unpacked inside some other
+        repository) has no commit of its own: "unknown".
+        """
+        env = {k: v for k, v in os.environ.items()
+               if k not in _GIT_LOCATION_VARS}
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(self._project_root), "rev-parse",
+                 "--show-toplevel", "--short", "HEAD"],
+                capture_output=True, text=True, timeout=60, check=False,
+                env=env,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return "unknown"
+        lines = proc.stdout.split("\n")
+        if proc.returncode != 0 or len(lines) < 2 or not lines[1].strip():
+            return "unknown"
+        if Path(lines[0]).resolve() != self._project_root.resolve():
+            return "unknown"
+        return lines[1].strip()
+
     def _write_restore_script(self) -> None:
         """Install the meta disc's one restore driver as ``/restore.sh``.
 
@@ -1588,16 +1650,7 @@ class MetaVolumeBuilder:
         shutil.copy2(str(new_driver), str(script_path))
         os.chmod(str(script_path), 0o755)
         # Stamp build SHA + date into the restore script placeholders.
-        import subprocess as _sp
-        try:
-            _sha = _sp.check_output(
-                ["git", "rev-parse", "--short", "HEAD"],
-                cwd=str(Path(__file__).resolve().parent),
-                text=True,
-                stderr=_sp.DEVNULL,
-            ).strip()
-        except Exception:
-            _sha = "unknown"
+        _sha = self._build_sha()
         _build_date = date.today().isoformat()
         _content = script_path.read_text(encoding="utf-8")
         _content = _content.replace("@@BUILD_SHA@@", _sha).replace(

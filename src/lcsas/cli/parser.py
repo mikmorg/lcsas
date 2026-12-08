@@ -896,7 +896,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     meta_build.add_argument(
         "--project-root", type=Path, default=None,
-        help="LCSAS project root (default: auto-detect).",
+        help=(
+            "LCSAS source checkout to build from (default: the checkout "
+            "of the running LCSAS code). It must be that checkout, or the "
+            "disc would mix two source trees: run PYTHONPATH=DIR/src "
+            "python3 -m lcsas meta build --project-root DIR."
+        ),
     )
     meta_build.add_argument(
         "--allow-no-zstd", action="store_true",
