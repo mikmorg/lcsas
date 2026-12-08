@@ -228,7 +228,9 @@ the box names the disc it needs.  A wrong disc does no harm: the box
 just asks again.  Of the catalogs in reach, the one that has issued the
 highest disc number is used, whatever the files' dates.  A disc of
 another archive (one whose catalog knows none of this backup set) is
-not used and not copied; one line says so.
+not used and not copied; one line says so.  So is a disc of this
+archive burned before this backup set was added; its line calls it an
+older disc of this archive.
 
 The first time the restore reads from a data disc, it copies all of
 that disc's packs to this computer, so you put each disc in about

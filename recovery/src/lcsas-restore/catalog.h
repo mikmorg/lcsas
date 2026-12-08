@@ -95,6 +95,17 @@ int lcsas_catalog_find_pack(lcsas_catalog *c, const char *sha256_hex,
                             lcsas_catalog_pack *out);
 
 /*
+ * #1043: 1 when `c` and `ref` are catalogs of the same archive: one of
+ * the first 16 packs on a volume of `c` is in `ref` under the same
+ * backup set.  A pack id is the SHA-256 of the pack, and the row of a
+ * pack on a burned volume is never deleted, so an older disc's catalog
+ * shares its packs with every later catalog of its archive, and another
+ * archive's shares none.  0 otherwise, and when either cannot be read.
+ * Frozen surface only (packs, volume_packs).
+ */
+int lcsas_catalog_shares_packs(lcsas_catalog *c, lcsas_catalog *ref);
+
+/*
  * Given a pack_id, list volumes that contain it, newest first.  Writes up to
  * max_vols entries into `out`; returns the number written (>= 0), or -1
  * on query error (as for lcsas_catalog_find_pack).

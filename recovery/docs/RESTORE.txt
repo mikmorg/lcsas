@@ -1205,7 +1205,9 @@ disc: of the catalogs on the discs in reach, the restore uses the one
 that has issued the highest disc number, whatever the files' dates.  It
 never uses the catalog of a disc of another archive (a disc that knows
 none of this backup set), and does not copy such a disc; it says so in
-one line.  When the box says
+one line.  A disc of this archive burned before this backup set was
+added does not know the set either: it is not used or copied, and the
+line calls it an older disc of this archive.  When the box says
     (catalog has the pack, but lists no disc for it)
     It is on a disc newer than:
 the pack is on a disc burned after the one named: insert your newest
