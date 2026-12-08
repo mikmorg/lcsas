@@ -111,7 +111,8 @@ subcommand. `--output` / `-o` is required.
    6. `_bundle_keyshare_combiner` — copy the stdlib-only SLIP-0039
       `combine_shares.py` (+ wordlist) for the heir's share-combining
       pre-step when a password was split.
-   7. `_bundle_metadata` — if a catalog was provided, copy each
+   7. `_bundle_metadata` — remove the `metadata/` an earlier build left
+      in the output folder (#1075), then, if a catalog was provided, copy each
       repository's metadata (Rustic `config`, `keys`, `index`, and
       `snapshots`) into `metadata/<repo_id>/`. This stage *does not* copy
       `catalog.db` — see the policy section. A repository whose

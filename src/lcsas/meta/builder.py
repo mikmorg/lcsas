@@ -1281,8 +1281,19 @@ class MetaVolumeBuilder:
         Each folder that gets anything copied into it also gets its
         backup set marker, ``LCSAS_BACKUP_SET.txt`` (rc6 C1): the same file,
         from the same renderer, as on the data discs.
+
+        A ``metadata/`` an earlier build left in the output folder is
+        removed first, as the other bundling steps clear theirs (#1075):
+        the copies below skip what is already there, so a rebuild kept
+        the old key after a password change, missed new snapshots and
+        kept the folder of a set the catalog no longer has.
         """
         self._metadata_results = []
+        stale = self._output / "metadata"
+        if stale.is_dir() and not stale.is_symlink():
+            shutil.rmtree(stale)
+        elif stale.exists() or stale.is_symlink():
+            stale.unlink()
         if self._catalog_db_path is None:
             return
         src = Path(self._catalog_db_path)
