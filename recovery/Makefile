@@ -689,7 +689,8 @@ coverage-c-run:
 	        ../tests/recovery_hardening/test_tier1_fault_handling.py \
 	        ../tests/recovery_hardening/test_tier1_unreadable_snapshot.py \
 	        ../tests/recovery_hardening/test_tier1_password_file_rule.py \
-	        ../tests/recovery_hardening/test_tier1_resume_fat_mtime.py
+	        ../tests/recovery_hardening/test_tier1_resume_fat_mtime.py \
+	        ../tests/recovery_hardening/test_readers_target_errors.py
 	# (Step 3b, the LCSAS_STRESS_LOOKUPS run, is gone: that bench hook
 	# left main.c for tests/bench_index.c, #791.)
 	# Step 3d: exercise the lcsas-shares CLI (main.c) so coverage-c

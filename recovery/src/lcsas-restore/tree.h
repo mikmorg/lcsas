@@ -127,6 +127,20 @@ void lcsas_progress_finish(const lcsas_progress *p);
  */
 void lcsas_partial_name(const char *name, size_t len, char out[32]);
 
+/*
+ * #1059: the NOT RESTORED reason for an error `err` (an errno) the
+ * target file system gave for one item, or NULL when the error stops
+ * the walk.  ENAMETOOLONG, EINVAL and EILSEQ (a name a FAT32 or exFAT
+ * target cannot hold: ':' '?' '*' '"' '<' '>' '|', or too long) and
+ * EFBIG (a file over 4 GiB on FAT32) are about the item, so it is
+ * listed and the walk goes on (exit 4).  `writing`: the error came
+ * while the data was written (write, ftruncate), where EINVAL means a
+ * size the file system cannot hold.  ENOSPC and EDQUOT are not here:
+ * a full disk stops the walk (LCSAS_TREE_DISK_FULL).  Tier 3 gives the
+ * same reasons (restic_fallback.py, _target_error_reason).
+ */
+const char *lcsas_target_error_reason(int err, int writing);
+
 int lcsas_tree_restore(const char *repo_path,
                        const lcsas_master_key *mk,
                        const lcsas_blob_index *ix,

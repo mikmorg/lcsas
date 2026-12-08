@@ -625,6 +625,24 @@ def _partial_name(name: str) -> str:
     return f".lcsas-{digest[:16]}.partial"
 
 
+def _target_error_reason(err: int | None, *, writing: bool) -> str | None:
+    """#1059: the NOT RESTORED reason for an error *err* (an errno) the
+    target file system gave for one item, or ``None`` when it is not
+    about the item.  A name a FAT32 or exFAT target cannot hold (too
+    long; ``: ? * " < > |``) or a file too big for it (over 4 GiB on
+    FAT32) is listed, and the restore goes on.  *writing*: the error
+    came while the data was written, where EINVAL means a size the file
+    system cannot hold.  A full disk is not here: it stops the restore.
+    Tier 1: lcsas_target_error_reason (tree.c), the same words."""
+    if err == errno.ENAMETOOLONG:
+        return "the name is too long for the target file system"
+    if err == errno.EFBIG or (err == errno.EINVAL and writing):
+        return "the file is too big for the target file system"
+    if err in (errno.EINVAL, errno.EILSEQ):
+        return "the target file system cannot hold this name"
+    return None
+
+
 def _make_way(path: Path, want: str) -> str | None:
     """Issue #784: make room at *path* for the item the snapshot has
     there (*want* is ``"dir"``, ``"file"`` or ``"other"``: a link or a
@@ -1885,6 +1903,15 @@ class PurePythonRestorer:
                     raise _disk_full_abort(node_path, exc) from exc
                 if self._strict:
                     raise
+                why = (_target_error_reason(exc.errno, writing=False)
+                       if isinstance(exc, OSError) else None)
+                if why is not None:
+                    # #1059: a folder (or link) name the target cannot
+                    # hold; a folder's row ends in "/", as tier 1's.
+                    self._not_restored(
+                        f"{node_path}/" if node_type == "dir" else node_path,
+                        why)
+                    continue
                 self._record_failure(node_path, "", exc)
                 continue
 
@@ -1961,6 +1988,7 @@ class PurePythonRestorer:
             return
 
         bytes_written = 0
+        writing = False  # #1059: while the data is written
         try:
             # #784: never write through a link at the partial file's
             # path: remove whatever is there, and open without following
@@ -1975,6 +2003,7 @@ class PurePythonRestorer:
                 | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0),
                 0o600,
             )
+            writing = True
             with os.fdopen(fd, "wb") as f:
                 for blob_id in content_ids:
                     try:
@@ -1990,6 +2019,7 @@ class PurePythonRestorer:
                     # progress while it is written.
                     self._progress_done_bytes += len(chunk)
                     self._emit_progress()
+            writing = False
             self._apply_metadata(node, tmp_path)
             os.replace(tmp_path, path)
         except (_NodeFailed, RestoreAbortedError):
@@ -2007,6 +2037,12 @@ class PurePythonRestorer:
                 raise _disk_full_abort(path, exc) from exc
             if self._strict:
                 raise
+            why = (_target_error_reason(exc.errno, writing=writing)
+                   if isinstance(exc, OSError) else None)
+            if why is not None:
+                # #1059: a name or a size the target cannot hold.
+                self._not_restored(str(path), why)
+                raise _NodeFailed from exc
             self._record_failure(path, "", exc)
             raise _NodeFailed from exc
 

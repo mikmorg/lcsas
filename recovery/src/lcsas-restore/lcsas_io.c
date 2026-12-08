@@ -769,12 +769,14 @@ lcsas_replace_file(const char *from, const char *to, unsigned int mode)
      * removing it first would lose the older copy if the move then
      * failed.  MoveFileExW replaces it in one step. */
     BOOL ok;
+    DWORD err = 0;
     wchar_t *wf = lcsas_w_path(from);
     wchar_t *wt;
     if (!wf) return -1;
     wt = lcsas_w_path(to);
     if (!wt) { free(wf); return -1; }
     ok = MoveFileExW(wf, wt, MOVEFILE_REPLACE_EXISTING);
+    if (!ok) err = GetLastError();
     if (ok && !(mode & 0200)) {
         DWORD a = GetFileAttributesW(wt);
         if (a != INVALID_FILE_ATTRIBUTES) {
@@ -784,7 +786,13 @@ lcsas_replace_file(const char *from, const char *to, unsigned int mode)
     free(wf);
     free(wt);
     if (!ok) {
-        errno = EACCES;
+        /* #1059: the errors about the name or the disk keep their
+         * meaning (tree.c lists the first two, stops on the third). */
+        if (err == ERROR_FILENAME_EXCED_RANGE) errno = ENAMETOOLONG;
+        else if (err == ERROR_INVALID_NAME) errno = EINVAL;
+        else if (err == ERROR_DISK_FULL || err == ERROR_HANDLE_DISK_FULL)
+            errno = ENOSPC;
+        else errno = EACCES;
         return -1;
     }
     return 0;

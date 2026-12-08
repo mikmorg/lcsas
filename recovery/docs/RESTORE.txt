@@ -498,6 +498,13 @@ to do:
   * "name refused" or "link refused": the backup holds a name or a
     link this computer cannot use.  Try another computer (for example
     Linux instead of Windows), or restore with rustic (tier 2).
+  * "the name is too long for the target file system", "the target
+    file system cannot hold this name" or "the file is too big for the
+    target file system": the drive you restored onto cannot hold this
+    item (see TARGET FILESYSTEM LIMITATIONS below: FAT32 takes no file
+    over 4 GiB and no name with : ? * < > | or a double quote).
+    Restore into a folder on another drive, formatted NTFS, ext4 or
+    APFS.  Nothing is left at the item's path.
 
 The restore never writes through a link: a link left by an earlier
 restore where this backup has a file or a folder is replaced by the
@@ -521,6 +528,12 @@ This is by design, not a corruption indicator -- the alternative
 link string) would silently rewrite the restored data.
 To preserve symlinks and POSIX metadata, restore to an ext4 / xfs /
 btrfs / APFS / NTFS target instead.
+
+A file over 4 GiB (FAT32), a name longer than the file system takes,
+or a name it cannot hold (: ? * < > | or a double quote, on FAT32 and
+exFAT) is listed in RESTORE_FAILURES.txt with its reason; the restore
+goes on and ends with exit code 4 (see ITEMS NOT RESTORED above).  A
+full disk still stops the restore ("out of space").
 
 RETRY SAFETY (RE-RUNNING A FAILED RESTORE)
 

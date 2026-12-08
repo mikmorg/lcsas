@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import base64
 import dataclasses
+import errno
 import hashlib
 import io
 import json
@@ -47,6 +48,7 @@ from lcsas.restore.restic_fallback import (
     _parse_timestamp,
     _partial_name,
     _poly1305_mac,
+    _target_error_reason,
 )
 
 # ── Test Helpers ─────────────────────────────────────────────────
@@ -3532,3 +3534,49 @@ def test_a_name_of_255_bytes_is_restored(tmp_path: Path) -> None:
     assert (target / long_name).read_bytes() == b"hello"
     assert (target / "short.txt").read_bytes() == b"ok"
 
+
+
+# #1059: the reasons tier 1 gives (test_tree.c, test_1059_reasons).
+@pytest.mark.parametrize(("err", "writing", "want"), [
+    (errno.ENAMETOOLONG, False,
+     "the name is too long for the target file system"),
+    (errno.EFBIG, True, "the file is too big for the target file system"),
+    (errno.EINVAL, True, "the file is too big for the target file system"),
+    (errno.EINVAL, False, "the target file system cannot hold this name"),
+    (errno.EILSEQ, False, "the target file system cannot hold this name"),
+    (errno.ENOSPC, True, None),
+    (errno.EIO, False, None),
+    (None, False, None),
+])
+def test_target_error_reason_is_tier1s(
+        err: int | None, writing: bool, want: str | None) -> None:
+    assert _target_error_reason(err, writing=writing) == want
+
+
+@pytest.mark.parametrize("err", [errno.EINVAL, errno.EILSEQ])
+def test_a_name_the_target_cannot_hold_is_listed(
+        err: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1059: FAT32 refuses ':' with EINVAL, a name in another encoding
+    with EILSEQ.  The file is listed with a plain reason (not
+    "OSError: ..."), and the restore goes on."""
+    from tests.unit.tier3_repo_builder import build_repo
+
+    repo = build_repo(tmp_path, {"a:b.txt": b"x", "z.txt": b"z"})
+    target = tmp_path / "out"
+    real_replace = os.replace
+
+    def replace(src: object, dst: object) -> None:
+        if str(dst).endswith("a:b.txt"):
+            raise OSError(err, os.strerror(err), str(dst))
+        real_replace(src, dst)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "replace", replace)
+    r = PurePythonRestorer(repo, password=PASSWORD)
+    r.restore(target=target)
+    assert r.failures == 1
+    rows = (target / "RESTORE_FAILURES.txt").read_text().splitlines()
+    assert (f"{target}/a:b.txt\t"
+            "the target file system cannot hold this name\t") in rows
+    assert not (target / "a:b.txt").exists()
+    assert not any(p.name.endswith(".partial") for p in target.iterdir())
+    assert (target / "z.txt").read_bytes() == b"z"

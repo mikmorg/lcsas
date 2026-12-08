@@ -892,6 +892,18 @@ lcsas_partial_name(const char *name, size_t len, char out[32])
     memcpy(out + 23, ".partial", 9);
 }
 
+const char *
+lcsas_target_error_reason(int err, int writing)
+{
+    if (err == ENAMETOOLONG)
+        return "the name is too long for the target file system";
+    if (err == EFBIG || (err == EINVAL && writing))
+        return "the file is too big for the target file system";
+    if (err == EINVAL || err == EILSEQ)
+        return "the target file system cannot hold this name";
+    return NULL;
+}
+
 /* #1058: the partial file's path for `target_path` (dir "/" name) in
  * g_partial.  The walk joins every path with '/', and a name holds no
  * '/', so the last one ends the folder. */
@@ -911,7 +923,8 @@ partial_path(const char *target_path)
  * xattrs and times and is then moved onto `target_path` (#909): a file
  * an earlier restore left there is replaced only by a complete file,
  * and kept as it was when this one fails.  Returns 0; TREE_ITEM_LISTED
- * when the file's data could not be read (it is listed, nothing is left
+ * when the file's data could not be read, or the target file system
+ * cannot hold its name or its size (#1059: it is listed, nothing is left
  * at either path); LCSAS_TREE_DISK_FULL; or -1 (the walk stops). */
 static int
 restore_file_node(const char *repo_path,
@@ -1141,6 +1154,13 @@ restore_file_node(const char *repo_path,
             errno = saved_errno;
             return LCSAS_TREE_DISK_FULL;
         }
+        /* #1059: an error about this item (the partial file's path is
+         * too long, say) lists it; the walk goes on. */
+        why = lcsas_target_error_reason(saved_errno, 0);
+        if (why) {
+            nr_report_entry(rep, NR_FAILED, target_path, NULL, 0, why, 0);
+            return TREE_ITEM_LISTED;
+        }
         return -1;
     }
 
@@ -1220,6 +1240,13 @@ restore_file_node(const char *repo_path,
                         errno = saved_errno;
                         free(blob); rc = LCSAS_TREE_DISK_FULL; break;
                     }
+                    /* #1059: EFBIG (a file over 4 GiB on FAT32) lists
+                     * the file; the walk goes on. */
+                    why = lcsas_target_error_reason(saved_errno, 1);
+                    if (why) {
+                        strcpy(reason, why);
+                        free(blob); rc = TREE_ITEM_LISTED; break;
+                    }
                     free(blob); rc = -1; break;
                 }
             }
@@ -1288,6 +1315,16 @@ restore_file_node(const char *repo_path,
         if (lcsas_replace_file(partial, target_path, final_posix_mode) != 0) {
             int saved_errno = errno;
             (void)unlink(partial);
+            /* #1059: the partial file's name is plain hex (#1058), so a
+             * name the target file system cannot hold (too long, or
+             * holding ':' on FAT32) fails here, at its own name: list
+             * it and go on. */
+            why = lcsas_target_error_reason(saved_errno, 0);
+            if (why) {
+                nr_report_entry(rep, NR_FAILED, target_path, NULL, 0, why,
+                                0);
+                return TREE_ITEM_LISTED;
+            }
             errno = saved_errno;
             return -1;
         }
@@ -1682,7 +1719,16 @@ tree_restore_recurse(const char *repo_path,
                         rc = LCSAS_TREE_DISK_FULL;
                         goto out;
                     }
-                    /* Non-ENOSPC mkdir failures stay best-effort:
+                    /* #1059: a name the target file system cannot hold
+                     * (too long; ':' on FAT32): the folder is listed
+                     * once, as a folder, and nothing in it is tried. */
+                    why = lcsas_target_error_reason(saved_errno, 0);
+                    if (why) {
+                        nr_report_entry(rep, NR_FAILED, node_path, NULL, 0,
+                                        why, NR_FOLDER);
+                        continue;
+                    }
+                    /* Other mkdir failures stay best-effort:
                      * mkdir_p returns 0 on EEXIST so this is a real
                      * filesystem problem (perms, ENOENT path race,
                      * read-only mount).  Continue and let later

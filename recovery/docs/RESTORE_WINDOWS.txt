@@ -734,6 +734,14 @@ RESTORE FOLDER NOTES
     restore the backup set on Linux or macOS.  Names in any language
     or script (accents, Chinese, emoji) restore as they are.
 
+  * USB sticks and SD cards are often FAT32 or exFAT.  FAT32 holds no
+    file over 4 GiB.  A file too big for the drive, or a name it
+    cannot hold, is listed in RESTORE_FAILURES.txt ("the file is too
+    big for the target file system", "the name is too long for the
+    target file system", "the target file system cannot hold this
+    name") and the restore finishes everything else (exit code 4).
+    Restore to an NTFS drive (your C: drive is one) to get them.
+
   * Symlinks in the original archive are NOT restored on Windows.
     Creating Windows symlinks requires the SeCreateSymbolicLink
     privilege which we do not request.  The corresponding restored

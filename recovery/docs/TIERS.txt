@@ -391,6 +391,19 @@ or (tier 3) a file whose data could not be read.  Tier 1 then ends with
 "finished with errors" and exit code 4 (rc10, #872); tier 3 also with
 exit code 4 (rc10, #875; before rc10 it was 2).
 
+An item the target file system cannot hold is one of these errors
+(rc15, #1059, #1060), with the same reason in both tiers: "the name is
+too long for the target file system" (ENAMETOOLONG), "the target file
+system cannot hold this name" (EINVAL or EILSEQ: : ? * < > | or a
+double quote on FAT32 and exFAT) and "the file is too big for the
+target file system" (EFBIG, or EINVAL while the data is written: a
+file over 4 GiB on FAT32).  A folder is listed once and nothing in it
+is tried.  Before rc15 tier 1 stopped the walk with exit 1 and tier 3
+gave an "OSError" reason; and tier 1 did not check the ftruncate that sets the size of a
+file ending in a run of zeros, so on FAT32 such a file came back short
+with exit 0.  A full disk (ENOSPC, EDQUOT) still stops either tier
+with exit 74.
+
 Both tiers name each item in a line "NOT RESTORED: <path> (<reason>)",
 write the list to RESTORE_FAILURES.txt in the restore folder (one row
 per item: path, reason and blob id, separated by tabs), and end with

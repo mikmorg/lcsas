@@ -9,6 +9,8 @@ rustic is needed.
 - #1046: without a terminal, a pack that is not found is named once.
 - #1058: a file name of 242-255 bytes restores (the partial file's
   name fits), and the restore goes on after it.
+- #1059: a name too long for the target, or a file too big for it, is
+  listed with the same reason by both readers (exit 4).
 """
 
 from __future__ import annotations
@@ -137,3 +139,69 @@ def test_long_names_restore(reader: str, tmp_path: Path,
     assert (target / "short.txt").read_bytes() == b"ok"
     assert sorted(p.name for p in target.iterdir()) == sorted(
         [long254, long255, "short.txt"])
+
+
+# ── #1059 / #1060 ────────────────────────────────────────────────────
+
+TOO_LONG = "the name is too long for the target file system"
+TOO_BIG = "the file is too big for the target file system"
+
+
+def _restore(reader: str, repo: Path, target: Path, tmp_path: Path,
+             tmp_path_factory: pytest.TempPathFactory,
+             **kw: object) -> subprocess.CompletedProcess[str]:
+    if reader == "tier1":
+        return run_tier1(repo, target, tmp_path, **kw)
+    return run_tier3(_tier3(tmp_path_factory), repo, target, tmp_path, **kw)
+
+
+@pytest.mark.parametrize("reader", ["tier1", "tier3"])
+def test_names_too_long_are_listed(
+        reader: str, tmp_path: Path,
+        tmp_path_factory: pytest.TempPathFactory) -> None:
+    """#1059: a folder and a file whose names are 256 bytes are listed
+    with the same reason by both readers, exit 4; before, tier 1 stopped
+    at the file with exit 1 and tier 3 gave an "OSError: ..." reason."""
+    dname, fname = "d" * 256, "f" * 256
+    repo = build_repo(tmp_path, {dname: {"in.txt": b"in"},
+                                 fname: b"data", "z.txt": b"z"})
+    target = tmp_path / "out"
+    res = _restore(reader, repo, target, tmp_path, tmp_path_factory)
+    assert res.returncode == 4, res.stderr
+    assert rows(target) == sorted([(f"{dname}/", TOO_LONG),
+                                   (fname, TOO_LONG)]), res.stderr
+    assert (target / "z.txt").read_bytes() == b"z"
+    assert f"NOT RESTORED: {target}/{fname} ({TOO_LONG})" in res.stderr
+
+
+def _fsize_limit(limit: int) -> object:
+    def apply() -> None:
+        import resource
+        import signal
+
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+    return apply
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="RLIMIT_FSIZE is POSIX")
+@pytest.mark.parametrize("reader", ["tier1", "tier3"])
+@pytest.mark.parametrize("content", [
+    pytest.param(b"A" * 100_000, id="write"),
+])
+def test_file_too_big_is_listed(
+        reader: str, content: bytes, tmp_path: Path,
+        tmp_path_factory: pytest.TempPathFactory) -> None:
+    """#1059/#1060: a file larger than the target can hold (EFBIG, as
+    FAT32 past 4 GiB) is listed by both readers, nothing is left at its
+    path, and the restore goes on; before #1060 tier 1 left a short
+    sparse file and exited 0."""
+    repo = build_repo(tmp_path, {"big.bin": content, "z.txt": b"z"})
+    target = tmp_path / "out"
+    res = _restore(reader, repo, target, tmp_path, tmp_path_factory,
+                   preexec_fn=_fsize_limit(64 * 1024))
+    assert res.returncode == 4, res.stderr
+    assert rows(target) == [("big.bin", TOO_BIG)], res.stderr
+    assert not (target / "big.bin").exists()
+    assert (target / "z.txt").read_bytes() == b"z"
+    assert sorted(p.name for p in target.iterdir()) == [FAILURES, "z.txt"]

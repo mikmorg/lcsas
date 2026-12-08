@@ -37,6 +37,9 @@
  *   - #1058: the partial file is ".lcsas-<16 hex>.partial" (the same
  *     name as tier 3's), a name of 255 bytes restores, and a partial
  *     file left under the old "<name>.lcsas-partial" name is removed.
+ *   - #1059: a name too long for the file system (a folder, a file, the
+ *     partial file's path) and a file too big for it (EFBIG, made with
+ *     RLIMIT_FSIZE) are listed with a plain reason; the walk goes on.
  */
 #include "tree.h"
 #include "repo.h"
@@ -53,6 +56,8 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <utime.h>
+#include <signal.h>
+#include <sys/resource.h>   /* RLIMIT_FSIZE (#1059, #1060) */
 
 static int fails = 0;
 
@@ -137,17 +142,19 @@ static char *mktarget(void)
     return buf;
 }
 
-/* Each call returns a one-node tree: a dir with a 900-char name and a
+/* Each call returns a one-node tree: a dir with a 250-char name and a
  * subtree pointer.  The chain never terminates on its own; the depth
- * cap or the path-length guard must stop it. */
+ * cap or the path-length guard must stop it.  250, not more: a name
+ * the file system cannot hold is listed and its folder skipped (#1059),
+ * which would stop the chain before the guard. */
 static char *deep_chain_blob(int call, size_t *len_out)
 {
-    static char name[901];
+    static char name[251];
     char *blob = (char *)malloc(2048);
     (void)call;
     if (!blob) return NULL;  /* injected malloc failure: read fails */
-    memset(name, 'a', 900);
-    name[900] = '\0';
+    memset(name, 'a', 250);
+    name[250] = '\0';
     sprintf(blob,
             "{\"nodes\":[{\"name\":\"%s\",\"type\":\"dir\","
             "\"mode\":493,\"subtree\":\"" TREE_ID "\"}]}", name);
@@ -1138,10 +1145,10 @@ static void test_root_setuid_kept(void)
 
 static void test_path_too_long(void)
 {
-    /* 900-char dir names: after ~5 levels the joined path exceeds the
+    /* 250-char dir names: after ~16 levels the joined path exceeds the
      * 4096-byte node_path buffer.  With a generous depth cap the
-     * path-length guard must fire first (rc != 0) and no directory
-     * with a 900-'a' name may appear beyond the truncation point. */
+     * path-length guard must fire first: a failure (rc != 0), not a
+     * folder listed as not restored (#1059: LCSAS_TREE_INCOMPLETE). */
     char *target = mktarget();
     lcsas_master_key mk;
     lcsas_blob_index ix;
@@ -1155,9 +1162,9 @@ static void test_path_too_long(void)
 
     rc = lcsas_tree_restore("/repo", &mk, &ix, TREE_ID,
                             target, target, NULL, NULL);
-    if (rc == 0) {
+    if (rc == 0 || rc == LCSAS_TREE_INCOMPLETE) {
         fprintf(stderr,
-                "FAIL path_too_long: expected rc != 0, got 0\n");
+                "FAIL path_too_long: expected the path guard, got %d\n", rc);
         fails++;
     }
     rmrf(target);
@@ -1923,6 +1930,188 @@ static void test_1058_long_names(void)
     rmrf(target);
 }
 
+/* ── #1059 / #1060: errors the target file system gives one item ─── */
+
+#define TOO_LONG "the name is too long for the target file system"
+#define TOO_BIG  "the file is too big for the target file system"
+
+static void test_1059_reasons(void)
+{
+    /* EINVAL and EILSEQ (a name FAT32 or exFAT cannot hold) cannot be
+     * made on this test's file system: the reasons are pinned here. */
+    const char *r;
+    r = lcsas_target_error_reason(ENAMETOOLONG, 0);
+    if (!r || strcmp(r, TOO_LONG) != 0) {
+        fprintf(stderr, "FAIL 1059_reasons: ENAMETOOLONG\n"); fails++;
+    }
+    r = lcsas_target_error_reason(EFBIG, 1);
+    if (!r || strcmp(r, TOO_BIG) != 0) {
+        fprintf(stderr, "FAIL 1059_reasons: EFBIG\n"); fails++;
+    }
+    r = lcsas_target_error_reason(EINVAL, 1);
+    if (!r || strcmp(r, TOO_BIG) != 0) {
+        fprintf(stderr, "FAIL 1059_reasons: EINVAL writing\n"); fails++;
+    }
+    r = lcsas_target_error_reason(EINVAL, 0);
+    if (!r || strcmp(r, "the target file system cannot hold this name") != 0) {
+        fprintf(stderr, "FAIL 1059_reasons: EINVAL\n"); fails++;
+    }
+    r = lcsas_target_error_reason(EILSEQ, 0);
+    if (!r || strcmp(r, "the target file system cannot hold this name") != 0) {
+        fprintf(stderr, "FAIL 1059_reasons: EILSEQ\n"); fails++;
+    }
+    if (lcsas_target_error_reason(ENOSPC, 1)
+            || lcsas_target_error_reason(EDQUOT, 0)
+            || lcsas_target_error_reason(EIO, 1)) {
+        fprintf(stderr, "FAIL 1059_reasons: a full disk or EIO listed\n");
+        fails++;
+    }
+}
+
+static void test_1059_names_too_long(void)
+{
+    /* A folder and a file whose names are 256 bytes (one past what the
+     * file system holds) are listed, and z after them restores.  Before
+     * #1059 the file stopped the walk with -1 (exit 1). */
+    char *target = mktarget();
+    static char blob[2048];
+    char dname[257], fname[257], row[400];
+    memset(dname, 'd', 256);
+    dname[256] = '\0';
+    memset(fname, 'f', 256);
+    fname[256] = '\0';
+    sprintf(blob, "{\"nodes\":["
+            "{\"name\":\"%s\",\"type\":\"dir\",\"mode\":2147484141,"
+            "\"subtree\":\"" TREE_ID "\"},"
+            "{\"name\":\"%s\",\"type\":\"file\",\"mode\":420,\"size\":2,"
+            "\"content\":[\"" TREE_ID "\"]},", dname, fname);
+    strcat(blob, FILE_NODE("z", 2) "]}");
+    g_blobs[0] = blob;
+    g_blobs[1] = "F\n";
+    g_blobs[2] = "Z\n";
+    g_blobs[3] = NULL;
+    if (run_scripted(target) != LCSAS_TREE_INCOMPLETE) {
+        fprintf(stderr, "FAIL 1059_long: rc != LCSAS_TREE_INCOMPLETE\n");
+        fails++;
+    }
+    sprintf(row, "%s/", dname);
+    listed(target, row, TOO_LONG, "1059_long");
+    listed(target, fname, TOO_LONG, "1059_long");
+    file_is(target, "z", "Z\n", "1059_long");
+    no_partial(target, fname, "1059_long");
+    if (count_entries(target) != 2) {   /* z, RESTORE_FAILURES.txt */
+        fprintf(stderr, "FAIL 1059_long: something else was left\n");
+        fails++;
+    }
+    rmrf(target);
+}
+
+static void test_1059_partial_path_too_long(void)
+{
+    /* A folder so deep that "<folder>/f" fits in a path and the partial
+     * file's path does not: the create fails with ENAMETOOLONG, f is
+     * listed, and g after it is listed too (the walk went on). */
+    char *base = mktarget();
+    static char deep[4200];
+    char comp[256];
+    lcsas_master_key mk;
+    lcsas_blob_index ix;
+    int rc;
+    strcpy(deep, base);
+    memset(comp, 'p', 200);
+    comp[200] = '\0';
+    while (strlen(deep) + 201 < 4064) {
+        strcat(deep, "/");
+        strcat(deep, comp);
+        mkdir(deep, 0700);
+    }
+    strcat(deep, "/");
+    memset(comp, 'q', 4070 - strlen(deep));
+    comp[4070 - strlen(deep)] = '\0';
+    strcat(deep, comp);
+    if (mkdir(deep, 0700) != 0) {
+        fprintf(stderr, "FAIL 1059_deep: cannot make the deep folder\n");
+        fails++;
+        rmrf(base);
+        return;
+    }
+    g_blobs[0] = "{\"nodes\":[" FILE_NODE("f", 2) "," FILE_NODE("g", 2) "]}";
+    g_blobs[1] = "F\n";
+    g_blobs[2] = "G\n";
+    g_blobs[3] = NULL;
+    memset(&mk, 0, sizeof mk);
+    memset(&ix, 0, sizeof ix);
+    g_blob_fn = scripted_blob;
+    g_call = 0;
+    lcsas_tree_max_depth = 1000;
+    rc = lcsas_tree_restore("/repo", &mk, &ix, TREE_ID, deep, base, NULL,
+                            NULL);
+    if (rc != LCSAS_TREE_INCOMPLETE) {
+        fprintf(stderr, "FAIL 1059_deep: rc %d\n", rc);
+        fails++;
+    }
+    if (!failures_has(base, "/f\t" TOO_LONG "\t")
+            || !failures_has(base, "/g\t" TOO_LONG "\t")) {
+        fprintf(stderr, "FAIL 1059_deep: f and g not listed:\n%s\n", g_list);
+        fails++;
+    }
+    rmrf(base);
+}
+
+/* A file node "<name>" of size `size` (a number) and one blob. */
+#define SIZED_NODE(name, size) \
+    "{\"name\":\"" name "\",\"type\":\"file\",\"mode\":420,\"size\":" \
+    size ",\"content\":[\"" TREE_ID "\"]}"
+
+static struct rlimit g_fsize;
+
+/* Files over `limit` bytes cannot be written (EFBIG, as on FAT32 past
+ * 4 GiB); SIGXFSZ is ignored so the write fails instead. */
+static void fsize_limit(rlim_t limit)
+{
+    struct rlimit rl;
+    getrlimit(RLIMIT_FSIZE, &g_fsize);
+    rl = g_fsize;
+    rl.rlim_cur = limit;
+    signal(SIGXFSZ, SIG_IGN);
+    setrlimit(RLIMIT_FSIZE, &rl);
+}
+
+static void fsize_unlimit(void)
+{
+    setrlimit(RLIMIT_FSIZE, &g_fsize);
+    signal(SIGXFSZ, SIG_DFL);
+}
+
+static void test_1059_write_too_big(void)
+{
+    /* EFBIG while the data is written lists the file; nothing is left
+     * at its path and z after it restores. */
+    char *target = mktarget();
+    static char big[9001];
+    memset(big, 'A', 9000);
+    big[9000] = '\0';
+    g_blobs[0] = "{\"nodes\":[" SIZED_NODE("big", "9000") ","
+                 FILE_NODE("z", 2) "]}";
+    g_blobs[1] = big;
+    g_blobs[2] = "Z\n";
+    g_blobs[3] = NULL;
+    fsize_limit(8192);
+    if (run_scripted(target) != LCSAS_TREE_INCOMPLETE) {
+        fprintf(stderr, "FAIL 1059_efbig: rc != LCSAS_TREE_INCOMPLETE\n");
+        fails++;
+    }
+    fsize_unlimit();
+    listed(target, "big", TOO_BIG, "1059_efbig");
+    file_is(target, "z", "Z\n", "1059_efbig");
+    if (path_exists(target, "big")) {
+        fprintf(stderr, "FAIL 1059_efbig: part of big was left\n");
+        fails++;
+    }
+    no_partial(target, "big", "1059_efbig");
+    rmrf(target);
+}
+
 int main(void)
 {
     test_path_too_long();
@@ -1966,6 +2155,10 @@ int main(void)
     test_909_readonly_stale_partial();
     test_1058_partial_name();
     test_1058_long_names();
+    test_1059_reasons();
+    test_1059_names_too_long();
+    test_1059_partial_path_too_long();
+    test_1059_write_too_big();
     if (fails) {
         fprintf(stderr, "test_tree: %d FAIL\n", fails);
         return 1;
