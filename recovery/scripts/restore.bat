@@ -1551,8 +1551,14 @@ echo recovery\docs\RESTORE_WINDOWS.txt, "SHARE CARDS (SPLIT PASSWORDS)".
 :pw_prompt
 echo.
 REM Cleared first: `set /p` keeps the old value on an empty answer.
+REM #1062: read in code page 65001 (UTF-8), as :write_pw writes: typed
+REM at the console the letters arrive whole in any code page, but a
+REM password piped in arrives as bytes, which cmd decodes in the active
+REM code page.  One line, so cmd reads no line of this file in 65001.
 set "PW_TYPED="
-set /p "PW_TYPED=Password: "
+call :cp_save
+if defined CP_OLD (chcp 65001 >nul & set /p "PW_TYPED=Password: " & chcp !CP_OLD! >nul)
+if not defined CP_OLD set /p "PW_TYPED=Password: "
 REM `if not defined`, not `if "%PW_TYPED%"==""`: a '"' in the password
 REM broke that comparison's syntax (#482).
 if not defined PW_TYPED goto :pw_empty
@@ -2494,18 +2500,61 @@ REM writes no password (#482).  Those three go through `set /p`, which
 REM writes them as-is (without a newline).  Not `echo(`: Windows takes
 REM it, but wine writes a literal "(" and the wine tests drive this
 REM script.
+REM
+REM #1062: the file is written in UTF-8, the bytes the password was set
+REM with (tier 1 hashes the bytes of the file's first line).  cmd writes
+REM redirected text in the active code page, OEM 850 or 437, so a
+REM u-umlaut was written as 81, not C3 BC, and never accepted.  So the write runs
+REM in code page 65001, and the old one is set back on the same line:
+REM cmd reads no line of this file while 65001 is active (Windows 7 cmd
+REM stopped running a batch file in 65001).  No code page read (wine's
+REM chcp says 0): written as before.
 del /f /q "%PWFILE%" >nul 2>nul
 set "PW_PLAIN_ECHO=1"
 if /i "!PW_VALUE!"=="on" set "PW_PLAIN_ECHO="
 if /i "!PW_VALUE!"=="off" set "PW_PLAIN_ECHO="
 if "!PW_VALUE!"=="/?" set "PW_PLAIN_ECHO="
+call :cp_save
+if not defined CP_OLD goto :wp_as_is
+if defined PW_PLAIN_ECHO (chcp 65001 >nul & > "%PWFILE%" echo !PW_VALUE!& chcp !CP_OLD! >nul)
+if not defined PW_PLAIN_ECHO (chcp 65001 >nul & > "%PWFILE%" <nul set /p "=!PW_VALUE!"& chcp !CP_OLD! >nul)
+goto :wp_written
+:wp_as_is
 if defined PW_PLAIN_ECHO (
     > "%PWFILE%" echo !PW_VALUE!
 ) else (
     > "%PWFILE%" <nul set /p "=!PW_VALUE!"
 )
+:wp_written
 set "PW_PLAIN_ECHO="
 set "PW_VALUE="
+goto :eof
+
+:cp_save
+REM CP_OLD = the number of the active code page, from chcp's one line
+REM ("Active code page: 850." -- in any language: the digits after the
+REM colon), to set it back after a switch to 65001 (#1062).  Unset when
+REM there is no such number, when it is 0 (wine), or when it is 65001
+REM already: then nothing is switched.
+set "CP_LINE="
+for /f "delims=" %%A in ('chcp 2^>nul ^<nul') do set "CP_LINE=%%A"
+call :cp_parse
+set "CP_LINE="
+goto :eof
+
+:cp_parse
+REM CP_LINE (chcp's line) to CP_OLD; see :cp_save.  %CP_LINE%, not
+REM !CP_LINE!: wine's for /f does not expand !VAR! there.
+set "CP_OLD="
+if not defined CP_LINE goto :eof
+for /f "tokens=2 delims=:" %%A in ("%CP_LINE%") do set "CP_OLD=%%A"
+if not defined CP_OLD goto :eof
+set "CP_OLD=!CP_OLD: =!"
+set "CP_OLD=!CP_OLD:.=!"
+call :sp_digits CP_OLD
+if not defined CP_OLD goto :eof
+if "!CP_OLD!"=="0" set "CP_OLD="
+if "!CP_OLD!"=="65001" set "CP_OLD="
 goto :eof
 
 :claim_tools
