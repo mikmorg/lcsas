@@ -1504,10 +1504,14 @@ _restore_exit_handler() {
                 printf 'restored so far stay in the target folder, and the tools copied from\n' >&2
                 printf 'the disc stay in\n' >&2
             fi
+            # A tier killed by a signal (#1069, say_crashed): the
+            # resume runs the next tier when that one crashes again.
+            _eh_fb=""
+            if [ "${TIER_CRASHED:-0}" = 1 ]; then _eh_fb="LCSAS_TIER_FALLBACK=1 "; fi
             cat >&2 <<EOF
     $TOOLS
 To carry on later (the META disc is not needed), run:
-    sh $(sh_word "$TOOLS/resume.sh")
+    ${_eh_fb}sh $(sh_word "$TOOLS/resume.sh")
 It asks for the $_eh_asks again.  When everything is restored you may
 delete the tools folder $TOOLS (not your restored files).
 EOF
@@ -3809,6 +3813,12 @@ if [ -n "$TOOLS" ] && [ "$LIST_SNAPSHOTS" != 1 ]; then
         eval "_rs_set=\${$_rs_var+x}"
         [ -n "$_rs_set" ] || continue
         eval "_rs_val=\$$_rs_var"
+        if [ "$_rs_var" = LCSAS_TIER_FALLBACK ]; then
+            # The person's LCSAS_TIER_FALLBACK=1 in front of resume.sh wins
+            # (the advice after a crash, #1069).
+            _rs_env="$_rs_env$_rs_var=\${$_rs_var:-$(sh_quote "$_rs_val")}; export $_rs_var$NL"
+            continue
+        fi
         _rs_env="$_rs_env$_rs_var=$(sh_quote "$_rs_val"); export $_rs_var$NL"
     done
     if [ "$_rs_frozen" = 1 ]; then
@@ -3850,17 +3860,41 @@ fi
 # LCSAS_SHARES_DIR that do not rebuild a password end the same way: the
 # questions when a person is there, 77 in a script (#627 item 3).
 
+# signal_words RC: what exit code RC (128 and up) says of how the
+# program ended, in a few words.
+signal_words() {
+    case "$1" in
+        129) echo "the terminal was closed" ;;
+        130) echo "stopped with Ctrl-C" ;;
+        143) echo "stopped by a TERM signal" ;;
+        132) echo "it crashed: an instruction this processor does not have" ;;
+        134) echo "it crashed: it aborted" ;;
+        135) echo "it crashed: a bus error" ;;
+        136) echo "it crashed: an arithmetic error" ;;
+        137) echo "it was killed, perhaps for lack of memory" ;;
+        139) echo "it crashed: a memory fault" ;;
+        159) echo "it crashed: a system call this system does not have" ;;
+        *)   echo "it was stopped by signal $(( $1 - 128 ))" ;;
+    esac
+}
+
 # bin_preflight_ok PATH -- see "Issue #223" at the tier dispatch below:
 # 0 iff PATH is non-empty and a `--help` dry-run does not fail with an
-# exec-format error (rc 126/127) or an illegal instruction (rc 132: a
-# program for a newer processor, such as an ARMv7 one on ARMv6, #803).
+# exec-format error (rc 126/127) or a signal (rc 128 and up): an illegal
+# instruction (132: a program for a newer processor, such as an ARMv7
+# one on ARMv6, #803), a crash (139 segfault, 135 bus error, 134
+# abort), or a system call a newer kernel took away (159, #1069).  A
+# program that cannot even print its help would only crash the same way
+# on the restore, and with LCSAS_TIER_FALLBACK=0 that ended the run with
+# the next tier never tried.
 bin_preflight_ok() {
     [ -s "$1" ] || return 1
-    "$1" --help >/dev/null 2>&1 </dev/null
-    case $? in
-        126|127|132) return 1 ;;
+    _bp_rc=0
+    "$1" --help >/dev/null 2>&1 </dev/null || _bp_rc=$?
+    case "$_bp_rc" in
+        126|127) return 1 ;;
     esac
-    return 0
+    [ "$_bp_rc" -lt 128 ]
 }
 
 # The share card combiner for this computer (lcsas-shares).  Checked
@@ -3967,7 +4001,10 @@ rejects_password() {
 # rejects_password.  Tier 3 is not asked here: it exits 77 itself before
 # it writes anything, and the tier-3 dispatch then asks again.  Only
 # asked on a terminal, where the password can be asked for again; any
-# other answer is left for the restore itself to report.
+# other answer is left for the restore itself to report.  Tier 1 killed
+# by a signal (exit 128 and up, #1069) could not check it: that is said,
+# never taken for "accepted" in silence, and the next program that can
+# check it is asked.
 password_ok() {
     is_interactive || return 0
     if [ -x "$_RESTORE_BIN_PROBE" ] && bin_preflight_ok "$_RESTORE_BIN_PROBE"; then
@@ -3975,7 +4012,9 @@ password_ok() {
         _po_rc=0
         LCSAS_PACK_CACHE_DIR='' "$_RESTORE_BIN_PROBE" --repo "$REPO" \
             --password-file "$PWFILE" --list-snapshots >/dev/null 2>&1 || _po_rc=$?
-        return $(( _po_rc == 77 ))
+        if [ "$_po_rc" -lt 128 ]; then return $(( _po_rc == 77 )); fi
+        printf '[restore.sh] could not check the password: lcsas-restore stopped with\n' >&2
+        printf '             exit code %s (%s).\n' "$_po_rc" "$(signal_words "$_po_rc")" >&2
     fi
     [ -d "$REPO/data" ] || return 0
     if [ -x "$_RUSTIC_BIN_PROBE" ] && bin_preflight_ok "$_RUSTIC_BIN_PROBE"; then
@@ -4916,6 +4955,27 @@ tier_ended() {
     return 0
 }
 
+# say_crashed TIER PROGRAM: tier TIER's PROGRAM was killed by a
+# signal (TIER_RC is 128 or more, #1069), and with LCSAS_TIER_FALLBACK=0
+# the run ends here: the next tiers are tried only with
+# LCSAS_TIER_FALLBACK=1, so this names it, and the exit handler puts it
+# in front of the resume.sh command (TIER_CRASHED).  Not for Ctrl-C,
+# TERM or a closed terminal (130, 143, 129): those stopped it on purpose.
+say_crashed() {
+    case "$TIER_RC" in 129|130|143) return 0 ;; esac
+    [ "$TIER_RC" -ge 128 ] || return 0
+    TIER_CRASHED=1
+    printf '\n[tier %s] %s stopped with exit code %s (%s).\n' \
+           "$1" "$2" "$TIER_RC" "$(signal_words "$TIER_RC")" >&2
+    printf 'Running it again would only crash the same way.  The disc has other\n' >&2
+    printf 'restore programs, which are tried only with LCSAS_TIER_FALLBACK=1:\n' >&2
+    printf 'then the next one is tried when one fails.\n' >&2
+    if [ -z "${TOOLS:-}" ] || [ ! -f "$TOOLS/resume.sh" ]; then
+        printf 'Run the same command again with LCSAS_TIER_FALLBACK=1 in front, for example\n' >&2
+        printf '    LCSAS_TIER_FALLBACK=1 sh %s\n' "$(sh_word "$SCRIPT")" >&2
+    fi
+}
+
 # tier_exit: end the run after a failed last tier, with its exit code,
 # unless that code means something else here: 4 (not all restored) and
 # 2 (this script's usage error; a tier's 2 is its own usage error, owner
@@ -4996,6 +5056,7 @@ try_tier() {
         printf '[tier %s] exited %d, falling through to tier %s\n' \
                "$_tt_tier" "$TIER_RC" "$_tt_next" >&2
     else
+        if [ -n "$_tt_next" ]; then say_crashed "$_tt_tier" "$(basename "$1")"; fi
         tier_exit
     fi
 }

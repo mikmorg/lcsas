@@ -126,7 +126,9 @@ a size check plus a ``--help`` dry-run (see ``bin_preflight_ok`` in
 ``scripts/restore.sh``).  A zero-byte file or a wrong-arch binary
 fails pre-flight and is skipped with the diagnostic:
     [tier N] ... is present but failed pre-flight ... skipping
-The cascade then advances to the next available tier.  This guard
+The cascade then advances to the next available tier.  A binary
+killed by a signal on ``--help`` (exit 128 and up: a crash, #1069)
+fails the pre-flight too.  This guard
 exists because POSIX ``sh`` execs an empty file as a no-op script
 that exits 0 -- without the pre-flight, a bit-rotted tier-1 binary
 would silently claim success and the heir would get nothing.

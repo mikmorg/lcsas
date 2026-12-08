@@ -1925,6 +1925,16 @@ if not exist "%BIN%" goto :pw_ok
 echo [lcsas-restore] checking the password ...
 "%BIN%" --repo "%REPO%" --password-file "%PWFILE%" --list-snapshots >nul 2>nul <nul
 set "PW_RC=%ERRORLEVEL%"
+REM A program that crashed (#1069) ends with a Windows error code such as
+REM 0xC0000005, which cmd shows as a negative number (-1073741819): the
+REM password could not be checked.  That is said, never taken for
+REM "accepted" in silence; the restore then reports the crash itself.
+REM 0xC000013A (-1073741510) is Ctrl-C, not a crash.
+call :is_crash %PW_RC%
+if not defined IS_CRASH goto :pw_crash_said
+echo [lcsas-restore] could not check the password: lcsas-restore.exe stopped
+echo                 with code %PW_RC% ^(it crashed^).
+:pw_crash_said
 if not "%PW_RC%"=="77" goto :pw_ok
 del /f /q "%PWFILE%" >nul 2>nul
 set "PW_WRONG=1"
@@ -2061,6 +2071,12 @@ if exist "%BIN%" (
         if !NR_M! gtr 0 goto :restore_discs_missing
         goto :restore_partial
     )
+    REM A crash (#1069, :is_crash).  A set with its own data\ goes on to
+    REM tier 2 below.  A set read from the discs has no other program
+    REM here: carrying on would only crash the same way, so the stop text
+    REM says so and points to the Python reader on the disc.
+    call :is_crash !RC!
+    if defined IS_CRASH if not exist "%REPO%\data\" goto :tier1_crashed
     REM Any other exit.  Tier 2, rustic-static, reads packs only from
     REM the data\ folder of the backup set.  A set found under a
     REM metadata\ folder has none: its packs are on the data discs.
@@ -3578,6 +3594,36 @@ REM restored, and a new run skips every file that is already complete
 REM (#92).  The tools folder stays (#609).  Tier 1's own 2 is its usage
 REM error; restore.bat's 2 means restore.bat was called wrongly, so it
 REM ends with 1, as for any other failure (#887).
+:tier1_crashed
+REM lcsas-restore.exe crashed (#1069): code RC.  This script's own exit
+REM code is 1, a failure: a Windows error code means nothing past here.
+del /f /q "%PWFILE%" >nul 2>nul
+echo.
+echo ============================================================
+echo  The restore program lcsas-restore.exe crashed ^(code !RC!^).
+echo  Running it again would only crash the same way on this computer.
+echo.
+echo  The files restored so far are kept in:
+echo    !TARGET!
+echo.
+echo  The disc also carries a Python reader that restores the same
+echo  backup without this program: see "MANUAL PYTHON RESTORE" in
+echo    !RECOVERY!\docs\RESTORE_WINDOWS.txt
+echo  Or try the restore on another computer.
+echo ============================================================
+pause
+exit /b 1
+
+:is_crash
+REM %1 = an exit code.  IS_CRASH = 1 when it is a Windows error code
+REM (negative, 0xC0000005 and the like: the program crashed), but not
+REM 0xC000013A (-1073741510), the code of a program ended with Ctrl-C.
+set "IS_CRASH="
+if "%~1"=="" goto :eof
+if %~1 lss 0 set "IS_CRASH=1"
+if "%~1"=="-1073741510" set "IS_CRASH="
+goto :eof
+
 :tier1_stopped
 del /f /q "%PWFILE%" >nul 2>nul
 if "%RC%"=="2" set "RC=1"
