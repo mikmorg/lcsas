@@ -128,7 +128,10 @@ def read_catalog(src: Path) -> Iterator[sqlite3.Connection]:
     import sqlite3
     import tempfile
 
-    conn = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
+    from lcsas.db.disc_catalog import sqlite_file_uri
+
+    # Quoted: a '#' or '?' in the path opened another, empty file (#1093).
+    conn = sqlite3.connect(sqlite_file_uri(src, "mode=ro"), uri=True)
     try:
         conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
     except sqlite3.OperationalError:
