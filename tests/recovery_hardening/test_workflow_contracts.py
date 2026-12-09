@@ -9,6 +9,9 @@
    and the same job then runs ``scripts/ci_min_passed.py <path>
    --min-passed N`` with N >= 1.  The few steps that prove "it ran" some
    other way are declared in ALTERNATIVE_FLOORS, with the reason.
+   Each of those floor calls also carries ``--max-skipped N`` (#1099):
+   a floor drifts as the suite grows (540 under 1666 passing), a skip
+   ceiling does not.
 2. Skip reasons (#831).  pyproject's addopts carry ``-r`` with ``s``, so
    every log -- CI, ``make gate`` and the release gate, which calls
    pytest directly -- records why each test skipped.
@@ -283,6 +286,70 @@ def test_floor_check_catches_a_missing_floor(tmp_path: Path) -> None:
     assert _floor_problems(good, good.read_text(), targets) == []
 
 
+def _ceiling_problems(path: Path, text: str) -> list[str]:
+    """Floor calls in *text* with no resolvable ``--max-skipped N`` (#1099)."""
+    env = _env_ints(text)
+    problems: list[str] = []
+    calls = 0
+    for job in _jobs(path.name, text):
+        for step in job.steps:
+            for line in step.text.splitlines():
+                if "ci_min_passed.py" not in line:
+                    continue
+                calls += 1
+                m = re.search(r"--max-skipped\s+\"?\$?(\w+)\"?", line)
+                val = m.group(1) if m else None
+                if val is None or not (val.isdigit() or val in env):
+                    problems.append(
+                        f"{path.name} job {job.name!r}: {line.strip()!r} has no "
+                        "--max-skipped N on the same line"
+                    )
+    return problems
+
+
+def test_every_floor_has_a_skip_ceiling() -> None:
+    """#1099 (#366 again): floors were set once and the suite outgrew them
+    (hardening 540 vs 1666 passed, integration 45 vs 433), so most of a
+    suite could turn into skips with CI green.  A skip ceiling does not
+    drift with growth: every floor call carries one."""
+    calls = sum(
+        "ci_min_passed.py" in ln
+        for p in _workflows() for ln in _code_lines(p.read_text(encoding="utf-8"))
+    )
+    assert calls >= 15, f"found only {calls} ci_min_passed calls -- parser broken?"
+    problems = [
+        msg for p in _workflows()
+        for msg in _ceiling_problems(p, p.read_text(encoding="utf-8"))
+    ]
+    assert not problems, (
+        "These passed-test floors have no skip ceiling.  Add `--max-skipped N` "
+        "with N the skips (xfail included) of a known-good run of that step; "
+        "ci_min_passed prints it:\n  " + "\n  ".join(problems)
+    )
+
+
+def test_ceiling_check_catches_a_missing_ceiling(tmp_path: Path) -> None:
+    wf = tmp_path / "w.yml"
+    wf.write_text(
+        "on:\n  workflow_dispatch: {}\n\njobs:\n  j:\n"
+        "    runs-on: ubuntu-24.04\n    env:\n      CEIL: \"4\"\n    steps:\n"
+        "      - name: No ceiling\n"
+        "        run: python3 scripts/ci_min_passed.py /tmp/a.xml --min-passed 3\n"
+        "      - name: Unknown variable\n"
+        "        run: python3 scripts/ci_min_passed.py /tmp/b.xml --min-passed 3"
+        " --max-skipped \"$NOPE\"\n"
+        "      - name: Good\n"
+        "        run: python3 scripts/ci_min_passed.py /tmp/c.xml --min-passed 3"
+        " --max-skipped \"$CEIL\"\n"
+        "      - name: Good too\n"
+        "        run: python3 scripts/ci_min_passed.py /tmp/d.xml --min-passed 3"
+        " --max-skipped 0\n"
+    )
+    problems = _ceiling_problems(wf, wf.read_text())
+    assert len(problems) == 2 and "/tmp/a.xml" in problems[0] \
+        and "/tmp/b.xml" in problems[1], problems
+
+
 def test_pytest_addopts_record_skip_reasons() -> None:
     """#831: the gate logs (CI, `make gate`, the release gate, which runs
     pytest directly) must say why each test skipped."""
@@ -394,3 +461,4 @@ def test_tier3_workflows_start_on_restore_changes() -> None:
         f"src/lcsas/restore/ does not start them (#837).  Add {TIER3_GLOB!r} "
         "to their pull_request paths."
     )
+

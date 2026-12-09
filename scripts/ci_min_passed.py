@@ -11,8 +11,24 @@ fails the build if it drops below an explicit floor.
 
 passed = sum over <testsuite>(tests - failures - errors - skipped).
 
-Re-baseline the floor (the workflow's FLOOR env) from a known-good CI run
-minus a small margin; never raise it to chase a flake.
+Three checks, because a floor alone drifts (#1099, #366 again): the suite
+grew from ~550 to 1666 hardening tests under a floor of 540, so about
+1100 of them could have turned into skips with CI green.
+
+--min-passed N    fewer than N passed fails.  Catches a lost file or a
+                  collection that stopped; set ~2% below a good run.
+--max-skipped N   more than N skipped (xfail counts: junit files it as a
+                  skip) fails.  Growth adds passes, not skips, so this one
+                  does not drift: a test turning into a skip fails here
+                  however large the suite has become.  A PR that adds an
+                  opt-in test raises it, on purpose, in the same diff.
+--require ID      the test with pytest node id ID (path::[Class::]name)
+                  must be in the file and must have passed.  For the
+                  few tests a job exists to run.
+
+Every run prints the counts and the values a re-baseline would use, so a
+re-baseline is a copy from a good run's log (never raise a floor or lower
+a ceiling to chase a flake).
 """
 
 from __future__ import annotations
@@ -38,6 +54,47 @@ def count_passed(junit_path: Path) -> int:
     return total_passed
 
 
+def count_skipped(junit_path: Path) -> int:
+    """Return the number of skipped testcases (xfail included) across all suites."""
+    root = ET.parse(junit_path).getroot()
+    return sum(int(s.get("skipped", "0")) for s in root.iter("testsuite"))
+
+
+def junit_key(node_id: str) -> tuple[str, str]:
+    """(classname, name) pytest's junit writer gives the test *node_id*.
+
+    ``tests/a/test_b.py::TestC::test_d[x]`` -> ``("tests.a.test_b.TestC", "test_d[x]")``.
+    """
+    parts = node_id.split("::")
+    if len(parts) < 2 or not parts[0].endswith(".py"):
+        raise ValueError(f"not a pytest node id (path.py::[Class::]name): {node_id!r}")
+    module = parts[0][: -len(".py")].replace("/", ".")
+    return ".".join([module, *parts[1:-1]]), parts[-1]
+
+
+def outcomes(junit_path: Path) -> dict[tuple[str, str], str]:
+    """{(classname, name): 'passed' | 'failed' | 'error' | 'skipped'} of every testcase."""
+    root = ET.parse(junit_path).getroot()
+    found: dict[tuple[str, str], str] = {}
+    for case in root.iter("testcase"):
+        tags = {child.tag for child in case}
+        if "error" in tags:
+            outcome = "error"
+        elif "failure" in tags:
+            outcome = "failed"
+        elif "skipped" in tags:
+            outcome = "skipped"
+        else:
+            outcome = "passed"
+        found[(case.get("classname", ""), case.get("name", ""))] = outcome
+    return found
+
+
+def rebaseline(passed: int, skipped: int) -> str:
+    """The values a re-baseline from this run would set: floor ~2% below."""
+    return f"--min-passed {passed * 98 // 100} --max-skipped {skipped}"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("junit", type=Path, help="path to a pytest junit XML file")
@@ -47,6 +104,19 @@ def main(argv: list[str] | None = None) -> int:
         required=True,
         help="fail if passed test count is below this floor",
     )
+    parser.add_argument(
+        "--max-skipped",
+        type=int,
+        default=None,
+        help="fail if more than this many tests skipped (xfail included)",
+    )
+    parser.add_argument(
+        "--require",
+        action="append",
+        default=[],
+        metavar="NODE_ID",
+        help="fail unless this test (path.py::[Class::]name) passed; repeatable",
+    )
     args = parser.parse_args(argv)
 
     if not args.junit.is_file():
@@ -54,18 +124,43 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     passed = count_passed(args.junit)
+    skipped = count_skipped(args.junit)
+    print(f"ci_min_passed: passed={passed} skipped={skipped} "
+          f"(a re-baseline from this run: {rebaseline(passed, skipped)})")
+    failed = False
     if passed < args.min_passed:
+        failed = True
         print(
             f"ci_min_passed: FAIL — passed={passed} < floor={args.min_passed}. "
             f"Skip-rot: a test that used to run is now skipping/erroring, or a "
             f"dep/fixture broke.  Investigate before re-baselining the floor.",
             file=sys.stderr,
         )
+    if args.max_skipped is not None and skipped > args.max_skipped:
+        failed = True
+        print(
+            f"ci_min_passed: FAIL — skipped={skipped} > ceiling={args.max_skipped}. "
+            f"A test that used to run here now skips (see the -rs summary for "
+            f"why), or a new test skips in this job: then raise the ceiling in "
+            f"the same PR and say where it runs.",
+            file=sys.stderr,
+        )
+    if args.require:
+        seen = outcomes(args.junit)
+        for node_id in args.require:
+            got = seen.get(junit_key(node_id), "not in the junit file")
+            if got != "passed":
+                failed = True
+                print(f"ci_min_passed: FAIL — required test {node_id}: {got}",
+                      file=sys.stderr)
+    if failed:
         return 1
 
-    print(f"ci_min_passed: OK — passed={passed} >= floor={args.min_passed}")
+    print(f"ci_min_passed: OK — passed={passed} >= floor={args.min_passed}"
+          + ("" if args.max_skipped is None
+             else f", skipped={skipped} <= ceiling={args.max_skipped}")
+          + (f", {len(args.require)} required test(s) passed" if args.require else ""))
     return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

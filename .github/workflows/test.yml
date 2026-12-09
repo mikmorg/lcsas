@@ -130,11 +130,15 @@ jobs:
         run: make test-unit
 
       - name: Unit skip floor
-        # #831: every pytest run in CI has a passed floor.  2026-11-16
-        # master push (run 43798138583): 2904 passed / 1 skipped (the
-        # python3.10 compile, which now runs).  Floor = 2800; re-baseline
-        # down only from a known-good run, never up to chase a flake.
-        run: python3 scripts/ci_min_passed.py /tmp/unit.xml --min-passed 2800
+        # #831: every pytest run in CI has a passed floor.  #1099: the
+        # floor had drifted to half the suite, so it is now ~2% below a
+        # good run and paired with a skip ceiling, which growth cannot
+        # erode.  Master push 48104776901 (c48f7de5, 2026-12-08): 5460
+        # passed / 0 skipped.  Floor 5350 (2% below, rounded down);
+        # ceiling 2 (measured 0, plus 2 so one new opt-in test is not a
+        # red build).  ci_min_passed prints the values a re-baseline
+        # would use; copy them from a known-good run, never chase a flake.
+        run: python3 scripts/ci_min_passed.py /tmp/unit.xml --min-passed 5350 --max-skipped 2
 
       - name: The tier-3 reader compiles under Python 3.10 (not skipped)
         # make test-unit ran it above; this proves it RAN rather than
@@ -142,14 +146,14 @@ jobs:
         run: |
           pytest "tests/unit/test_write_standalone.py::TestStandaloneFloor::test_generated_script_compiles_under_python310" \
             -v --junitxml=/tmp/py310.xml
-          python3 scripts/ci_min_passed.py /tmp/py310.xml --min-passed 1
+          python3 scripts/ci_min_passed.py /tmp/py310.xml --min-passed 1 --max-skipped 0
 
       - name: Meta bundling completeness (six-target contract)
         run: |
           pytest tests/recovery_hardening/test_meta_bundling_completeness.py -v \
             --junitxml=/tmp/meta-bundling.xml
           # Run 43798138583: 32 passed / 1 skipped.
-          python3 scripts/ci_min_passed.py /tmp/meta-bundling.xml --min-passed 32
+          python3 scripts/ci_min_passed.py /tmp/meta-bundling.xml --min-passed 32 --max-skipped 1
 
       - name: Run integration tests
         env:
@@ -159,10 +163,21 @@ jobs:
       - name: Integration skip floor
         # #484: the integration tests self-skip when a tool is missing, so a
         # CI image that drops rustic/xorriso/dvdisaster would keep this job
-        # green with nothing run.  2026-10-19 master push (run 39340823233):
-        # 51 passed / 12 skipped.  Floor = 45; re-baseline down only from a
-        # known-good run, never up to chase a flake.
-        run: python3 scripts/ci_min_passed.py /tmp/integration.xml --min-passed 45
+        # green with nothing run.  #1099: the floor (45) had drifted to a
+        # tenth of the suite.  Master push 48104776901 (c48f7de5,
+        # 2026-12-08): 433 passed / 14 skipped (the LCSAS_ECC_REPAIR
+        # tests, ziglang, stock restic: they run in ecc-repair.yml or by
+        # hand).  Floor 424 (2% below); ceiling 16 (measured + 2).  The
+        # named tests are the restore paths this job exists to prove; each
+        # PASSED in that run.  Re-baseline from a known-good run's printed
+        # values, never to chase a flake.
+        run: |
+          python3 scripts/ci_min_passed.py /tmp/integration.xml --min-passed 424 --max-skipped 16 \
+            --require tests/integration/test_disc_only_restore.py::TestDiscOnlyRestore::test_restore_family_from_discs_only \
+            --require tests/integration/test_meta_volume_restore.py::TestMetaVolumeRestore::test_restored_files_match_originals \
+            --require tests/integration/test_pure_python_restore.py::TestPurePythonFallbackRestore::test_fallback_matches_rustic_restore \
+            --require tests/integration/test_owner_restore_commands.py::test_restore_exec_volume_dir_restores_byte_identical \
+            --require tests/integration/test_interactive_restore.py::TestInteractiveRestore::test_interactive_restore_completes
 
       - name: shellcheck ratchet (recovery/scripts/*.sh)
         run: |
@@ -203,17 +218,20 @@ jobs:
     runs-on: ubuntu-24.04
 
     env:
-      # Skip-rot floor: minimum passed-test count.  qemu-user-static + wine +
-      # stock restic (all installed below) let the aarch64/armv7/windows
-      # committed-binary tests and the standard-tools compat gate actually
-      # execute in CI, instead of skipping everywhere but the dev VM.
-      # Set at 540 when issue #366 re-baselined it (then ~550 passed).  The
-      # suite has grown since: 2026-10-19 on master, 667 passed / 25 skipped.
-      # 540 still never false-fails a PR while catching a chunk of tests
-      # silently rotting to skips (a broken fixture or an uninstalled dep
-      # turning assertions into skips).  Never raise it to chase a flake;
-      # re-baseline down only from a known-good run.
-      FLOOR: "540"
+      # Skip-rot floor and ceiling.  qemu-user-static + wine + stock restic
+      # (all installed below) let the aarch64/armv7/windows committed-binary
+      # tests and the standard-tools compat gate actually execute in CI,
+      # instead of skipping everywhere but the dev VM.
+      # #1099 (#366 again): the floor stayed 540 while the suite grew to
+      # 1666, so ~1100 tests could have turned into skips with CI green.
+      # Master push 48104776901 (c48f7de5, 2026-12-08): 1666 passed / 41
+      # skipped / 1 xfailed (junit counts the xfail as a skip: 42).
+      # FLOOR = 1632 (2% below: catches a lost file); MAX_SKIPPED = 44
+      # (42 + 2: a test turning into a skip fails however large the suite
+      # gets).  ci_min_passed prints the values a re-baseline would use:
+      # copy them from a known-good run, never to chase a flake.
+      FLOOR: "1632"
+      MAX_SKIPPED: "44"
 
     steps:
       - name: Checkout
@@ -292,7 +310,18 @@ jobs:
       - name: Skip-rot floor
         # Fails if fewer than FLOOR tests passed — catches a regression that
         # silently turns assertions into skips.  See env.FLOOR for re-baseline.
-        run: python3 scripts/ci_min_passed.py /tmp/hardening.xml --min-passed "$FLOOR"
+        # #1099: and fails on more than MAX_SKIPPED skips.
+        # The named tests are the restore paths the suite exists for
+        # (tiers 1, 2, 2b and 3, restore.sh, restore.bat under wine); each
+        # PASSED in run 48104776901.
+        run: |
+          python3 scripts/ci_min_passed.py /tmp/hardening.xml --min-passed "$FLOOR" --max-skipped "$MAX_SKIPPED" \
+            --require tests/recovery_hardening/test_tier1_unit.py::test_fixture_verbose_full_restore \
+            --require "tests/recovery_hardening/test_tier1_vs_tier2_differential.py::test_tier1_vs_tier2_byte_identical[small_file]" \
+            --require tests/recovery_hardening/test_restore_sh_tier1_missing_multidisc.py::test_tier1_missing_multidisc_falls_to_tier3_byte_identical \
+            --require tests/recovery_hardening/test_stock_restic_compat.py::test_stock_restic_restores_lcsas_repo_byte_identical \
+            --require tests/recovery_hardening/test_restore_sh_journey.py::test_another_set_restores_the_next_set_then_removes_the_tools \
+            --require tests/recovery_hardening/test_restore_bat_ecc_dispatch_wine.py::test_check_disc_repairs_damage_byte_identical
 
       - name: Shell coverage floor (restore.sh)
         # GATE-09: a real, enforced line-coverage floor for the heir's single

@@ -63,7 +63,7 @@ jobs:
           pytest tests/recovery_hardening/test_tier1_fault_inject.py -v \
             --junitxml=/tmp/fault-inject.xml
       - name: The sweep ran (not skipped)
-        run: python3 scripts/ci_min_passed.py /tmp/fault-inject.xml --min-passed 1
+        run: python3 scripts/ci_min_passed.py /tmp/fault-inject.xml --min-passed 1 --max-skipped 0
 
   diff-petabyte:
     runs-on: ubuntu-24.04
@@ -95,8 +95,9 @@ jobs:
             tests/recovery_hardening/test_tier1_petabyte_fixture.py
       - name: Every profile and the stress fixture ran (not skipped)
         # 9 differential profiles + 3 petabyte tests.  A profile marked
-        # xfail does not count as passed: lower this with the marker.
-        run: python3 scripts/ci_min_passed.py /tmp/diff-petabyte.xml --min-passed 12
+        # xfail does not count as passed and junit files it as a skip:
+        # lower the floor and raise the ceiling with the marker.
+        run: python3 scripts/ci_min_passed.py /tmp/diff-petabyte.xml --min-passed 12 --max-skipped 0
 
   tier3-qemu:
     runs-on: ubuntu-24.04
@@ -172,4 +173,4 @@ jobs:
           PYTEST_ADDOPTS: --junitxml=/tmp/tier3-qemu.xml
         run: make test-tier3-qemu
       - name: Both tests ran (not skipped)
-        run: python3 scripts/ci_min_passed.py /tmp/tier3-qemu.xml --min-passed 2
+        run: python3 scripts/ci_min_passed.py /tmp/tier3-qemu.xml --min-passed 2 --max-skipped 0

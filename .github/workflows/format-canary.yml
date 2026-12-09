@@ -96,4 +96,4 @@ jobs:
         # #831: the canary self-skips without rustic or the tier-1 binary,
         # and the job stayed green.  Weekly run 43877950099 (2026-11-16):
         # 2 passed (tier 1 and tier 3).  Both must pass.
-        run: python3 scripts/ci_min_passed.py /tmp/format-canary.xml --min-passed 2
+        run: python3 scripts/ci_min_passed.py /tmp/format-canary.xml --min-passed 2 --max-skipped 0
