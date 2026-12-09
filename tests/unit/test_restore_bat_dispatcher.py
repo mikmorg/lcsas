@@ -371,7 +371,7 @@ def test_restore_bat_target_cannot_end_in_a_backslash():
         'set "TARGET="',
         "if defined FOLDER_ARG goto :target_from_flag",
         "echo Type a folder, or ENTER for the one in brackets; Q then ENTER quits."]
-    after = code[ask:ask + 30]
+    after = code[ask:ask + 40]
     assert 'if defined TARGET set "TARGET=!TARGET:"=!"' in after
     assert 'set "TARGET=!TARGET:~0,-1!"' in after
     drive = after.index('if "!TARGET:~-1!"==":" (')
@@ -995,7 +995,11 @@ def test_restore_bat_folder_question_takes_q_and_a_whole_path():
     content = RESTORE_BAT.read_text()
     code = _code(content)
     ask = code.index('set /p "TARGET=Restore to which folder? [%DEFAULT_TARGET%]: "')
-    assert code[ask + 1] == 'if /i "!TARGET!"=="q" goto :target_quit'
+    # #1076: the "!" check comes first, before !TARGET! is used at all.
+    assert code[ask + 1:ask + 4] == [
+        "call :has_bang TARGET",
+        "if defined HAS_BANG goto :target_bang",
+        'if /i "!TARGET!"=="q" goto :target_quit']
     chosen = code.index(":target_chosen", ask)
     assert code[chosen - 7:chosen] == [
         'if "!TARGET:~1,1!"==":" goto :target_chosen',
