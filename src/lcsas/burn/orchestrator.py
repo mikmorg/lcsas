@@ -13,13 +13,18 @@ import logging
 import os
 import shutil
 import sqlite3
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
 from lcsas.binpack.algorithm import first_fit_decreasing
 from lcsas.burn.device_verify import read_device_sha256
+from lcsas.burn.iso_checks import (
+    check_pack_hashes,
+    hash_image_and_extents,
+    pack_extents_in_iso,
+)
 from lcsas.burn.operator import (
     ConsoleOperatorPrompt,
     NullOperatorPrompt,
@@ -72,6 +77,7 @@ from lcsas.exceptions import BurnError, StagingError
 from lcsas.iso.xorriso import (
     XORRISO_DEFAULT_PADDING_BYTES,
     MediaStatus,
+    SubprocessXorrisoRunner,
     XorrisoRunner,
 )
 from lcsas.packs.snapshot_coverage import LeftOutSnapshot, snapshot_coverage
@@ -884,7 +890,8 @@ class BurnOrchestrator:
 
         Checks the tree's size, masters it under the working name, pads a
         thin part-filled ISO up an RS03 rung (#732) and applies RS03 on ECC
-        media, checks the ISO's size, records its hash and
+        media, checks the ISO's size, checks that every pack inside it
+        still hashes to its ID (#1098), records its hash and
         length on the session volume, then gives it its final name.
         Returns ``(sha256, size)``.  The caller cleans up on failure.
         """
@@ -958,7 +965,14 @@ class BurnOrchestrator:
         # on record (an empty hash means staging never finished).
         # The length is what device read-back verification hashes
         # against once the ISO itself is cleaned up (BURN-04).
-        iso_sha256 = sha256_file(work_iso)
+        # #1098: the same read hashes every pack file inside the
+        # image, which must still hash to its pack ID.
+        pack_extents = self._iso_pack_extents(work_iso, vol_label, volume_id)
+        iso_sha256, pack_hashes = hash_image_and_extents(
+            work_iso, pack_extents or {},
+        )
+        if pack_extents is not None:
+            check_pack_hashes(vol_label, pack_hashes)
         update_session_volume_iso(
             self._conn,
             session_id=session_id,
@@ -969,6 +983,31 @@ class BurnOrchestrator:
         )
         os.replace(work_iso, iso_output)
         return iso_sha256, iso_size
+
+    def _iso_pack_extents(
+        self, iso: Path, vol_label: str, volume_id: int,
+    ) -> dict[str, Sequence[tuple[int, int]]] | None:
+        """Where each of the volume's packs lies inside its ISO (#1098).
+
+        Staged packs are hardlinks to the live mirror, so a pack can
+        change between ``stage_packs``' hash and xorriso's read; the
+        caller hashes these extents out of the finished image.  Every
+        pack linked to the volume must be in the image
+        (:class:`~lcsas.burn.iso_checks.IsoPackError` otherwise).  None
+        for an injected fake runner, which masters no real ISO (as
+        :meth:`_tool_version_preflight` checks only real runners).
+        """
+        if not isinstance(self._xorriso, SubprocessXorrisoRunner):
+            return None
+        pack_ids = [
+            str(r[0]) for r in self._conn.execute(
+                "SELECT p.sha256 FROM volume_packs vp JOIN packs p "
+                "USING (pack_id) WHERE vp.volume_id = ?", (volume_id,),
+            )
+        ]
+        return pack_extents_in_iso(
+            self._xorriso.file_extents(iso, "/data"), pack_ids, vol_label,
+        )
 
     def _pad_for_rs03(
         self, staging_root: Path, iso: Path, vol_label: str,
