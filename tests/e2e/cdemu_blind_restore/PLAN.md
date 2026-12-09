@@ -221,14 +221,15 @@ That is the entire step. The meta disc contains:
 
 - `restore.sh` (production) — the one restore driver (POSIX sh)
 - `tools/bin/{rustic,xorriso,python3}` — bundled binaries
-- `README_RESTORE.md` / `README_RESTORE.txt` — production docs
+- `recovery/docs/RESTORE.txt` — production docs (the heir walkthrough)
 - `START_HERE.txt` — production landing page
 - `lcsas/src/lcsas/` — full source
 
-If `README_RESTORE.md` is unclear, that's a **product** bug — file it
-against `src/lcsas/meta/assets/README_RESTORE.md` and update both the
-production text **and** the test, in that order. Do not patch the README
-on the test fixture.
+If `RESTORE.txt` or `START_HERE.txt` is unclear, that's a **product** bug
+— file it against `recovery/docs/RESTORE.txt` or the META START_HERE.txt
+text in `src/lcsas/meta/builder.py` and update both the production text
+**and** the test, in that order. Do not patch the docs on the test
+fixture.
 
 The single-drive flow that the agent will actually drive is built into
 the production wrapper:
@@ -607,7 +608,8 @@ the blind agent (think time + simulated swap sleeps), <5 s for verify.
    disc root; tier 1 asks for each disc.
 4. ✅ (retired in #689) `tools/restore_single_drive.py` is no longer on
    the meta disc.
-5. ✅ `README_RESTORE.md` leads with single-drive recipe — landed.
+5. ✅ (retired in #1041) the meta disc's top-level README is gone;
+   `recovery/docs/RESTORE.txt` carries the single-drive recipe.
 6. ☐ `setup.py`, `run.sh`, `verify.sh`, `teardown.sh`, `disc-loader.c`,
    `cdr-robotctl`, `merge_timeline.py`, `agent_prompt.txt` — to be
    written next (this is the test rig itself).
