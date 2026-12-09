@@ -11,8 +11,10 @@ for the first time, follow [getting-started.md](getting-started.md) first.
 - [A disc is damaged, destroyed or lost](#a-disc-is-damaged-destroyed-or-lost)
 - [Change a password](#change-a-password)
 - [Retire a repository](#retire-a-repository)
+- [Back up the master catalog](#back-up-the-master-catalog)
 - [The master catalog is lost](#the-master-catalog-is-lost)
 - [Consolidate old volumes](#consolidate-old-volumes)
+- [Re-burn the archive onto fresh discs](#re-burn-the-archive-onto-fresh-discs)
 - [Make a new META disc](#make-a-new-meta-disc)
 
 ## How to read this page
@@ -90,6 +92,7 @@ More detail, when you want it:
 ```bash
 lcsas location list
 lcsas location status Offsite_Safe
+lcsas location discs Offsite_Safe
 lcsas status --redundancy
 lcsas status --stale-copies
 lcsas session list
@@ -100,6 +103,9 @@ lcsas config check
 - `location list` shows, for each location, how many volumes it holds and
   whether it is `all current` or some packs `behind`.
 - `location status` shows what one location is missing.
+- `location discs` lists the discs kept at one location, with when each
+  was burned and last read back and its media batch: the list to check
+  against the shelf or the safe.
 - `status --redundancy` lists the packs that are on fewer than two discs.
 - `status --stale-copies` lists the discs that were not read back within
   the last year.
@@ -131,7 +137,9 @@ lcsas verify ARCHIVE_BD25_2026_0001 --disc --location Home_Shelf
 
 It reads the whole disc, compares it with the checksum recorded when the
 volume was staged, prints `PASS` or `FAIL` for each check, and records the
-date. To read every disc of one location in one sitting, run this instead:
+date. A disc burned before you recorded media batches gets its batch when
+you add `--media-batch "<lot>"` to this command and it passes. To read
+every disc of one location in one sitting, run this instead:
 
 ```bash
 lcsas verify --all --disc --location Home_Shelf
@@ -359,13 +367,12 @@ lcsas copy destroy ARCHIVE_BD25_2026_0001 Home_Shelf
 
 When the disc is the last disc of its volume still in service, `copy
 deprecate` and `copy destroy` first say so and ask you to type `yes`:
-neither can be undone, and the volume becomes a lost volume. (A script
-with no terminal adds `--yes`.)
+the volume becomes a lost volume. (A script with no terminal adds
+`--yes`.)
 
 A disc that you cannot find. It may be in a stranger's hands, and the
 command says what such a person could and could not read from it. It
-first asks you to type `yes`: a disc recorded as lost cannot be recorded
-as found later. (A script with no terminal adds `--yes`.)
+first asks you to type `yes`. (A script with no terminal adds `--yes`.)
 
 ```bash
 lcsas copy destroy --lost ARCHIVE_BD25_2026_0001 Home_Shelf
@@ -404,8 +411,30 @@ mirror is still there and prints the commands that burn them, or the
 If the retired repository's mirror is gone, its packs cannot be burned
 again; the discs of it that are left are the ones to restore it from.
 
-After any read error, read the other discs of that age back soon: discs
-from one box of blanks can fail together.
+**A disc found again, or recorded by mistake.** Put it back in service
+with its label and the location where it is now kept. It asks you to type
+`yes` first:
+
+```bash
+lcsas copy reinstate ARCHIVE_BD25_2026_0001 Home_Shelf
+```
+
+If it was the volume's last disc, the volume is no longer `LOST`, and the
+next `lcsas stage` no longer burns its packs again. Read the disc back
+before you rely on it, above all a disc that was lost and so out of your
+hands: `lcsas verify ARCHIVE_BD25_2026_0001 --disc --location Home_Shelf`.
+
+After any read error, discs from the same media batch may be failing too.
+If you recorded the batch with `--media-batch` when you burned them, list
+every disc from it, with its location:
+
+```bash
+lcsas status --media-batch "Verbatim 2309-17"
+```
+
+Without a recorded batch, read the other discs of that age back soon. The
+schedule then asks for all the data to be re-burned onto fresh discs: see
+[Re-burn the archive onto fresh discs](#re-burn-the-archive-onto-fresh-discs).
 
 ## Change a password
 
@@ -588,7 +617,28 @@ repository as `active`, but `lcsas scan` leaves it out without a word, and
 `lcsas stage` stops with `Unexpected error: repo 'photos': no
 password_file configured`.
 
+## Back up the master catalog
+
+Every data disc carries a copy of the catalog, but only as it was when
+that disc was made. To keep a newer copy, for example on a USB stick kept
+with your cards, run:
+
+```bash
+lcsas catalog backup /media/$USER/USBSTICK/catalog-backup.db
+```
+
+It is safe while cron runs `lcsas scan` or `lcsas stage`: it waits for a
+command that is writing the catalog, and copies it whole. It does not
+replace a file that is already there; add `--force` to replace an older
+backup. Do not copy `catalog.db` by hand while a command runs: the copy can
+miss the latest changes, which are kept in a second file beside it.
+
 ## The master catalog is lost
+
+If you have a backup made with `lcsas catalog backup`, copy it back to
+`~/lcsas/catalog.db` while no `lcsas` command runs, then record again
+whatever you did after the backup, as step 3 below says. Without one,
+rebuild the catalog from the discs as below.
 
 The master catalog is the file `~/lcsas/catalog.db`. If it is gone, any
 LCSAS command says `No catalog at ~/lcsas/catalog.db`. If it is damaged,
@@ -715,6 +765,50 @@ Their discs may be kept or destroyed. Record each one you destroy with `lcsas co
 To give up after `--execute` and before burning, run
 `lcsas session abort latest`: the old volumes go back to `VERIFIED`. It
 names the session and the volumes it deletes, and asks you to type `yes`.
+
+## Re-burn the archive onto fresh discs
+
+After any read error, the schedule says to re-burn all the data onto fresh
+discs at once (`DISC_CARE.txt` on every disc says the same). This is a
+consolidation of every volume: `--all` takes every `VERIFIED` volume, so
+no label has to be typed. Show the plan first:
+
+```bash
+lcsas consolidate --all --media-type BD25
+```
+
+Then stage it, burn it for every location, and only then mark the old
+volumes as no longer needed, as in
+[Consolidate old volumes](#consolidate-old-volumes):
+
+```bash
+lcsas consolidate --all --media-type BD25 --execute
+lcsas burn --session latest
+lcsas burn --session latest --location Offsite_Safe
+lcsas burn --session latest --location Bank_Box
+lcsas consolidate --deprecate --all
+lcsas stage --clean --session latest
+lcsas status
+```
+
+With `--deprecate`, `--all` takes every `CONSOLIDATING` volume: the old
+volumes the `--execute` step marked, not the new ones. It refuses, and
+changes nothing, while a pack of an old volume is on no new disc yet.
+
+What `--all` does not re-burn:
+
+- Packs pruned from the mirror. Consolidation stages from the mirror, so a
+  pack that only older snapshots need stays on the old discs alone. The plan
+  lists them under `Pruned left behind`. Keep those old discs if you want
+  those snapshots.
+- The volumes of a [retired repository](#retire-a-repository). A stage
+  never burns a retired repository again, so `--all` leaves out every
+  volume holding its packs, says which, and they keep their discs.
+
+The whole plan is staged at once. When the staging area cannot hold it,
+`--execute` stops before changing anything and says so. Then consolidate
+a few volumes at a time instead, naming their labels oldest first (`lcsas
+status` lists them), and burn each group before staging the next.
 
 ## Make a new META disc
 

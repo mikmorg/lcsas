@@ -19,7 +19,9 @@ in "two copies of every volume".
 _Avoid_: disk, volume copy
 
 **In-service disc**:
-A disc that is kept and relied on to hold its volume.
+A disc that is kept and relied on to hold its volume. Reinstating a disc
+puts a deprecated, destroyed or lost disc back in service: one found again,
+or one recorded by mistake.
 
 **Deprecated disc**:
 A disc taken out of service that still exists, because it is damaged or its

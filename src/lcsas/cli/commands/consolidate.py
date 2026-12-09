@@ -48,6 +48,16 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
     from lcsas.consolidate.merger import VolumeMerger
     from lcsas.db.volumes import get_volume_by_id
 
+    consolidate_all = getattr(args, "consolidate_all", False)
+    if consolidate_all and args.volume_ids:
+        logger.error("Give the labels of the volumes to consolidate, or "
+                     "--all, not both.")
+        return 1
+    if not consolidate_all and not args.volume_ids:
+        logger.error("Give the labels of the volumes to consolidate, or "
+                     "--all for every VERIFIED volume.")
+        return 1
+
     config = _load_config_opt(args)
     with _open_catalog(args, config) as conn:
         # #1009: the configured media type, as stage uses, not a fixed
@@ -64,7 +74,10 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
                          f"Valid types: {valid}")
             return 1
 
-        volume_ids = _resolve_volume_refs(conn, args.volume_ids)
+        if consolidate_all:
+            volume_ids = _all_volume_ids(conn, deprecate=args.deprecate)
+        else:
+            volume_ids = _resolve_volume_refs(conn, args.volume_ids)
         if volume_ids is None:
             return 1
         args.volume_ids = volume_ids
@@ -134,7 +147,9 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
             return 0
 
         # The owner and the heir know volumes by label, not catalog ID.
-        source_labels = " ".join(
+        # #1097: --all may be hundreds of volumes; the next steps say
+        # --all again (--deprecate --all takes the CONSOLIDATING ones).
+        source_labels = "--all" if consolidate_all else " ".join(
             get_volume_by_id(conn, vid).label for vid in args.volume_ids
         )
         if not args.execute:
@@ -224,6 +239,8 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
         # which never holds packs of VERIFIED volumes).  The sources stay
         # VERIFIED until staging succeeded, so a failed stage changes
         # nothing.
+        from lcsas.staging.builder import MissingPacksError
+
         pack_shas = [p.sha256 for p in plan.active_packs]
         try:
             session = orch.stage(
@@ -231,8 +248,18 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
                 for_location=location,
                 pack_sha256s=pack_shas,
             )
-        except (ValueError, OSError) as e:
+        except (ValueError, OSError, MissingPacksError) as e:
             logger.error("Staging failed: %s", e)
+            if isinstance(e, OSError) and "Insufficient disk space" in str(e):
+                # #1097: the stage's advice names 'stage --max-volumes',
+                # which consolidate does not take: it stages its whole plan.
+                logger.error(
+                    "'lcsas stage --max-volumes' does not apply here: "
+                    "consolidate stages every volume of its plan at once. "
+                    "Consolidate a few volumes at a time instead, giving "
+                    "their labels oldest first ('lcsas status' lists "
+                    "them), and burn each group before the next."
+                )
             logger.error("The source volumes were not changed.")
             return 1
 
@@ -260,3 +287,42 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
         )
 
     return 0
+
+
+def _all_volume_ids(conn: Any, *, deprecate: bool) -> list[int] | None:
+    """The volumes ``consolidate --all`` takes (#1097): every VERIFIED
+    volume, oldest first, to re-burn the whole archive onto fresh discs,
+    except those holding packs of a retired repository; with
+    ``--deprecate``, every CONSOLIDATING volume, the sources a
+    consolidation staged.  Logs and returns None when there is none."""
+    from lcsas.db.volumes import list_volumes
+
+    status = "CONSOLIDATING" if deprecate else "VERIFIED"
+    volumes = list_volumes(conn, status)
+    if not deprecate:
+        # A stage never burns a retired repository again (#1020), and its
+        # mirror may be gone: its volumes keep their discs.
+        retired = {int(r[0]) for r in conn.execute(
+            """SELECT DISTINCT vp.volume_id FROM volume_packs vp
+               JOIN packs p ON p.pack_id = vp.pack_id
+               JOIN repositories r ON r.repo_id = p.repo_id
+               WHERE r.status = 'retired'"""
+        )}
+        left_out = [v.label for v in volumes if v.volume_id in retired]
+        if left_out:
+            logger.info(
+                "Left out %d volume(s) that hold packs of a retired "
+                "repository, which a stage never burns again; their discs "
+                "stay in service: %s",
+                len(left_out), " ".join(left_out),
+            )
+        volumes = [v for v in volumes if v.volume_id not in retired]
+    ids = [v.volume_id for v in volumes]
+    if not ids:
+        logger.error(
+            "No volume is CONSOLIDATING: there is nothing to deprecate."
+            if deprecate else
+            "No volume is VERIFIED: there is nothing to consolidate."
+        )
+        return None
+    return ids

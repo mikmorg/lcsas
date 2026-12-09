@@ -247,6 +247,7 @@ def _mark_verified(
     conn: sqlite3.Connection,
     label: str,
     args: argparse.Namespace,
+    media_batch: str = "",
 ) -> int:
     """``lcsas verify <label> --mark-verified``: the owner states that a
     disc of the volume was checked elsewhere.
@@ -306,6 +307,18 @@ def _mark_verified(
         except UnknownLocationError as exc:
             logger.error(_unknown_location_msg(exc) + "  Nothing was recorded.")
             return 1
+    batch_at = location
+    if media_batch and active and location is None:
+        # #1097: which disc the batch is for.
+        if len(active) > 1:
+            held = ", ".join(sorted(c.location for c in active))
+            logger.error(
+                f"Volume {vol.label} has discs at {held}.  Give --location "
+                f"to say which disc --media-batch is for.  Nothing was "
+                f"recorded."
+            )
+            return 1
+        batch_at = active[0].location
     refusal = _first_disc_refusal(
         conn, vol, location if not active else None, args, check_hash=True,
     )
@@ -313,13 +326,22 @@ def _mark_verified(
         logger.error(f"{refusal}  Nothing was recorded.")
         return 1
 
+    if media_batch and active and batch_at is not None:
+        from lcsas.db.volume_copies import set_media_batch
+
+        # Committed with the VERIFY_PASS that verified_by_hand writes.
+        set_media_batch(conn, vol.volume_id, batch_at, media_batch)
     VolumeLifecycle(conn).verified_by_hand(
         vol.volume_id, location=location, record_disc=not active,
         detail=detail or "Manual verification (remote)",
+        media_batch=media_batch,
     )
     logger.info(f"Volume {vol.label}: status {vol.status} → VERIFIED")
     if not active and location:
         logger.info(f"Volume {vol.label}: disc recorded at {location}")
+    if media_batch and batch_at is not None:
+        logger.info(f"Volume {vol.label}: media batch {media_batch} recorded "
+                    f"on the disc at {batch_at}")
     return 0
 
 
@@ -347,6 +369,29 @@ def _location_filter_refusal(
     return None
 
 
+def _media_batch_arg(args: argparse.Namespace) -> str | None:
+    """``--media-batch`` as stored (#1097): "" when not given; None,
+    logged, when it is not a name or is given where no disc is checked
+    one at a time."""
+    from lcsas.db.volume_copies import clean_media_batch
+
+    given = getattr(args, "media_batch", None)
+    if given is None:
+        return ""
+    if getattr(args, "verify_all", False) or not (
+            args.disc or args.mark_verified):
+        logger.error(
+            "--media-batch records the batch of one disc: use it with "
+            "--disc or --mark-verified, for one volume (not with --all)."
+        )
+        return None
+    try:
+        return clean_media_batch(given)
+    except ValueError as exc:
+        logger.error("%s Nothing was recorded.", exc)
+        return None
+
+
 def cmd_verify(args: argparse.Namespace) -> int:
     """Verify a volume's ISO image or burned disc.
 
@@ -362,6 +407,9 @@ def cmd_verify(args: argparse.Namespace) -> int:
     config = _load_config_opt(args)
     db_path = _resolve_db_path(args, config)
     device = _resolve_device(args, config)
+    media_batch = _media_batch_arg(args)
+    if media_batch is None:
+        return 1
     with _open_catalog(args, db_path=db_path) as conn:
         # --- All volumes: verify --all ---
         if args.verify_all:
@@ -390,7 +438,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
         # --- Manual marking (remote verification workflow) ---
         if args.mark_verified:
-            return _mark_verified(conn, vol.label, args)
+            return _mark_verified(conn, vol.label, args, media_batch)
 
         if args.mark_failed:
             add_event(
@@ -424,6 +472,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
             from lcsas.db.volume_copies import (
                 add_volume_copy,
                 get_copies_for_volume,
+                set_media_batch,
                 touch_last_verified,
             )
             from lcsas.utils.timestamps import utc_now
@@ -511,12 +560,16 @@ def cmd_verify(args: argparse.Namespace) -> int:
                             "date is the date it was recorded"
                         ),
                         last_verified_at=utc_now(),
+                        media_serial=media_batch,
                         commit=False,
                     )
                     recorded_disc = True
                     logger.info(
                         f"  Recorded the disc of {vol.label} at {stamp_location}"
                     )
+                    if media_batch:
+                        logger.info(f"  Media batch {media_batch} recorded "
+                                    "on it")
                 # Stamp uncommitted: the add_event() below commits it
                 # atomically with the VERIFY_PASS event.
                 elif touch_last_verified(
@@ -525,6 +578,12 @@ def cmd_verify(args: argparse.Namespace) -> int:
                     logger.info(
                         f"  Stamped last_verified_at on the disc at {stamp_location}"
                     )
+                    if media_batch:
+                        # #1097: a disc recorded before gets its batch.
+                        set_media_batch(conn, vol.volume_id, stamp_location,
+                                        media_batch)
+                        logger.info(f"  Media batch {media_batch} recorded "
+                                    "on it")
                 else:
                     logger.warning(
                         f"  No ACTIVE disc of {vol.label} at {stamp_location} — "

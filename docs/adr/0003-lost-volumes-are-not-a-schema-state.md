@@ -132,6 +132,14 @@ attack (`docs/DISC_CONFIDENTIALITY.md`).
    consolidation never comes back by accident. Because the newest
    deprecating note decides, a lost volume that came back and was later
    consolidated is a deprecated volume, not a lost one.
+   `lcsas copy reinstate <label> <location>` (#1097) is the fourth way
+   a disc comes back: it puts a deprecated, destroyed or lost disc back
+   in service (a disc found again, or a mistyped `copy deprecate` /
+   `copy destroy`), writes the `NOTE` `disc at <location> put back in
+   service (it was <deprecated|destroyed|lost>)`, and sends the same
+   event with `verified=False`, so a lost volume comes back `BURNED`
+   until its disc is read back. A disc that was lost also loses its
+   `last_verified_at`: it was out of the owner's hands.
    A catalog from before #726 can hold a lost volume that got its disc
    recorded and stayed `DEPRECATED` with an `ACTIVE` disc. Reading that
    disc with `lcsas verify <label> --disc` revives it the same way:

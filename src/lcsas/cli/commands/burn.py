@@ -39,6 +39,9 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
         return 1
     if not _validate_config_or_exit(config):
         return 1
+    media_batch = _media_batch_arg(args)
+    if media_batch is None:
+        return 1
 
     with _open_catalog(args, config) as conn:
         orch = BurnOrchestrator(
@@ -104,13 +107,22 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
             logger.error("%s", _no_drive_message(device))
             return 1
 
-        receipts = orch.burn_session(
-            session_ref=session_id,
-            location=location,
-            device=device,
-            interactive=not getattr(args, "no_prompt", False),
-            reburn=getattr(args, "reburn", False),
-        )
+        from lcsas.utils.timestamps import utc_now
+
+        started = utc_now()
+        try:
+            receipts = orch.burn_session(
+                session_ref=session_id,
+                location=location,
+                device=device,
+                interactive=not getattr(args, "no_prompt", False),
+                reburn=getattr(args, "reburn", False),
+            )
+        finally:
+            # #1097: also after a stopped burn, for the discs it recorded.
+            if media_batch:
+                _record_media_batch(conn, session_id, location,
+                                    media_batch, started)
 
     if not receipts:
         # #814: every volume already has a verified disc there.
@@ -153,6 +165,55 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
         "lcsas stage --clean --session %s", sid,
     )
     return 0
+
+
+def _media_batch_arg(args: argparse.Namespace) -> str | None:
+    """``--media-batch`` as stored: "" when not given, None (logged)
+    when the name is not one (#1097)."""
+    from lcsas.db.volume_copies import clean_media_batch
+
+    given = getattr(args, "media_batch", None)
+    if given is None:
+        return ""
+    try:
+        return clean_media_batch(given)
+    except ValueError as exc:
+        logger.error("%s Nothing was burned.", exc)
+        return None
+
+
+def _record_media_batch(
+    conn: sqlite3.Connection,
+    session_id: str,
+    location: str,
+    media_batch: str,
+    started: str,
+) -> None:
+    """Record *media_batch* on every disc this burn run recorded at
+    *location* (#1097).  The burn itself records the disc; this stamps it
+    after, so a failure here never undoes a burn: it says how to record
+    the batch by hand instead."""
+    from lcsas.db.volume_copies import stamp_media_batch_since
+
+    try:
+        vids = [int(r[0]) for r in conn.execute(
+            "SELECT volume_id FROM session_volumes WHERE session_id = ?",
+            (session_id,),
+        )]
+        labels = stamp_media_batch_since(conn, vids, location, media_batch,
+                                         started)
+        conn.commit()
+    except Exception as exc:  # noqa: BLE001 - never mask the burn's own error
+        logger.warning(
+            "Could not record media batch %s on the discs just burned "
+            "(%s). Record it when you next read each disc: lcsas verify "
+            "LABEL --disc --location %s --media-batch %s",
+            media_batch, exc, location, media_batch,
+        )
+        return
+    if labels:
+        logger.info("Recorded media batch %s on %d disc(s) at %s: %s",
+                    media_batch, len(labels), location, " ".join(labels))
 
 
 def _burn_location(
