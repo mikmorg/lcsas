@@ -41,9 +41,12 @@ def _mock_xorriso(*, verify: bool = True, burn_error: Exception | None = None):
     """Mock every xorriso touchpoint cmd_burn_iso uses, and the #664 device
     read-back (it returns the ISO's hash: the disc matches)."""
     with contextlib.ExitStack() as stack:
+        # *verify* False: the disc cannot be read back (#1081: the
+        # read-back is the check; -check_media no longer runs).
         stack.enter_context(patch(
             "lcsas.burn.device_verify.read_device_sha256",
             return_value=hashlib.sha256(_ISO_BYTES).hexdigest(),
+            side_effect=None if verify else OSError("read error"),
         ))
         burn = stack.enter_context(patch(f"{_RUNNER}.burn_iso", side_effect=burn_error))
         stack.enter_context(patch(f"{_RUNNER}.verify_disc", return_value=verify))

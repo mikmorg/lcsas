@@ -18,12 +18,13 @@ The docs are bundled by the real builder (``_bundle_docs``,
 temporary meta disc tree, and every Markdown and text doc in it is read:
 
 * A Markdown link ``[text](target)`` must reach a file or folder on the
-  disc.  Two relocations are allowed: the builder puts the LCSAS source
-  tree ``src/`` at ``lcsas/src/``, so a link into ``src/`` counts when
-  the file is there; and it puts the developer files (``README.md``,
-  ``docs/``) under ``source/`` (#1008), so a doc there is read as if
-  ``source/`` were the repository root, where ``recovery/`` and
-  ``src/`` sit beside ``docs/`` (on the disc they are at the top).
+  disc.  In the developer docs under ``source/`` (#1008) it must reach
+  it as written, from the doc's folder: the builder rewrites their links
+  into ``recovery/`` and ``src/`` to where those trees are on the disc
+  (#1045; before that, 21 links into ``../recovery`` and the links into
+  ``../src`` led nowhere).  Elsewhere one relocation is allowed: the
+  builder puts the LCSAS source tree ``src/`` at ``lcsas/src/``, so a
+  link into ``src/`` counts when the file is there.
 * A path to a doc (``docs/...``, ``source/docs/...`` or
   ``recovery/docs/...`` ending in .md or .txt, with or without
   backticks) or to a folder the builder leaves off the disc may name a
@@ -169,6 +170,18 @@ def _on_disc_at(disc: Path, doc: Path, target: str) -> bool:
     return False
 
 
+def _resolves_as_written(disc: Path, doc: Path, target: str) -> bool:
+    """True when the relative link *target* in *doc* reaches a path on the
+    disc from the doc's own folder, as a Markdown viewer follows it."""
+    target = target.split("#", 1)[0]
+    if not target:
+        return True
+    found = os.path.normpath(doc.parent / target)
+    if os.path.relpath(found, disc).startswith(".."):
+        return False
+    return Path(found).exists()
+
+
 def test_the_tree_has_the_docs_under_test(disc: Path) -> None:
     names = {p.relative_to(disc).as_posix() for p in _docs(disc)}
     assert "source/docs/ESTATE_PLANNING.md" in names
@@ -192,6 +205,10 @@ def test_markdown_links_reach_the_disc(disc: Path) -> None:
             for target in _MD_LINK.findall(line):
                 if target.startswith(_EXTERNAL) or "://" in target:
                     continue
+                if rel.startswith(f"{SOURCE_DIR}/"):
+                    if not _resolves_as_written(disc, doc, target):
+                        broken.append(f"{rel}:{lineno}: {target}")
+                    continue
                 if not _on_disc(disc, doc, target):
                     broken.append(f"{rel}:{lineno}: {target}")
     assert not broken, (
@@ -199,6 +216,18 @@ def test_markdown_links_reach_the_disc(disc: Path) -> None:
         "link and name the file as plain text with 'in the source "
         "repository (not on this disc)':\n" + "\n".join(broken)
     )
+
+
+def test_links_into_recovery_and_src_are_rewritten(disc: Path) -> None:
+    """#1045: the links that led off the disc now reach the files."""
+    guide = (disc / "source" / "docs" / "RECOVERY_GUIDE.md").read_text(
+        encoding="utf-8")
+    assert "](../../recovery/docs/RESTORE.txt)" in guide
+    linux = (disc / "source" / "docs" / "workflows" / "restore-host-linux.md"
+             ).read_text(encoding="utf-8")
+    assert "](../../../lcsas/src/lcsas/restore/planner.py" in linux
+    readme = (disc / "source" / "README.md").read_text(encoding="utf-8")
+    assert "](../recovery/docs/RESTORE.txt)" in readme
 
 
 def test_off_disc_paths_say_so(disc: Path) -> None:
@@ -227,3 +256,28 @@ def test_off_disc_paths_say_so(disc: Path) -> None:
 def test_allowed_docs_exist(disc: Path) -> None:
     for rel in _ALLOWED:
         assert (disc / rel).is_file(), f"{rel} is allowed but not on the disc"
+
+
+@pytest.mark.parametrize(("doc", "before", "after"), [
+    ("README.md", "[R](recovery/docs/RESTORE.txt)",
+     "[R](../recovery/docs/RESTORE.txt)"),
+    ("docs/README.md", "[d](../recovery/docs/)", "[d](../../recovery/docs/)"),
+    ("docs/workflows/x.md", "[p](../../src/lcsas/cli/parser.py#L3)",
+     "[p](../../../lcsas/src/lcsas/cli/parser.py#L3)"),
+    # Links that stay under source/, leave the repository, or are not
+    # relative paths are left as they are.
+    ("docs/a.md", "[b](b.md#x)", "[b](b.md#x)"),
+    ("docs/a.md", "[r](../README.md)", "[r](../README.md)"),
+    ("docs/a.md", "[x](../../elsewhere/f.md)", "[x](../../elsewhere/f.md)"),
+    ("docs/a.md", "[h](#here)", "[h](#here)"),
+    ("docs/a.md", "[w](https://example.org/recovery/x)",
+     "[w](https://example.org/recovery/x)"),
+])
+def test_relink_disc_markdown(doc: str, before: str, after: str) -> None:
+    from pathlib import PurePosixPath
+
+    from lcsas.meta.builder import relink_disc_markdown
+
+    text = f"see {before} and\r\nmore\n"
+    assert relink_disc_markdown(text, PurePosixPath(doc)) == (
+        f"see {after} and\r\nmore\n")

@@ -31,8 +31,19 @@ class TestCmdMetaVerify:
         demands, so the manifest-hash assertions below can be exercised
         on an otherwise-complete tree (the contract check is orthogonal to
         the hash check and would otherwise flag ABSENT)."""
-        from lcsas.meta.required_contents import required_meta_paths
+        from lcsas.meta.required_contents import (
+            APPROVED_TARGETS,
+            required_meta_paths,
+            tier1_binary_paths,
+        )
+        from tests.unit.test_meta_root_manifest_1074 import minimal_header
 
+        # #1074: --strict reads the tier-1 binaries' headers.
+        headers = {
+            rel: minimal_header(target)
+            for target in APPROVED_TARGETS
+            for rel in tier1_binary_paths(target)
+        }
         for rel in required_meta_paths():
             path = out / rel
             if rel == "tools":
@@ -40,7 +51,7 @@ class TestCmdMetaVerify:
             else:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 if not path.exists():
-                    path.write_bytes(b"contract-stub\n")
+                    path.write_bytes(headers.get(rel, b"contract-stub\n"))
 
     def _make_meta(self, tmp_path, files: dict[str, bytes], *, complete=True):
         """Build a synthetic meta-volume tree with a matching MANIFEST.
@@ -71,6 +82,9 @@ class TestCmdMetaVerify:
             sha = hashlib.sha256(content).hexdigest()
             lines.append(f"{sha}  ./{rel}")
         (recovery / "MANIFEST.sha256").write_text("\n".join(lines) + "\n")
+        # #1074: the disc root's manifest, over the files outside recovery/.
+        from lcsas.meta.builder import ROOT_MANIFEST, root_manifest
+        (out / ROOT_MANIFEST).write_text(root_manifest(out))
         return out
 
     def test_dispatcher_parses(self):
@@ -164,12 +178,23 @@ class TestCmdMetaVerify:
         MANIFEST.sha256 by rule (a manifest cannot list itself), so every
         real build ships docs/MANIFEST.sha256 unlisted; counting it made
         `make meta-gate` fail on every build since #432."""
-        from lcsas.meta.required_contents import required_meta_paths
+        from lcsas.meta.required_contents import (
+            APPROVED_TARGETS,
+            required_meta_paths,
+            tier1_binary_paths,
+        )
+        from tests.unit.test_meta_root_manifest_1074 import minimal_header
 
         # List the contract stubs under recovery/ so the only unlisted
-        # file is the docs manifest.
+        # file is the docs manifest (the tier-1 ones with a header that
+        # --strict accepts, #1074).
+        headers = {
+            rel: minimal_header(target)
+            for target in APPROVED_TARGETS
+            for rel in tier1_binary_paths(target)
+        }
         listed = {
-            rel[len("recovery/"):]: b"contract-stub\n"
+            rel[len("recovery/"):]: headers.get(rel, b"contract-stub\n")
             for rel in required_meta_paths()
             if rel.startswith("recovery/")
         }

@@ -33,12 +33,27 @@
  *     the shared reason and the walk goes on (LCSAS_TREE_INCOMPLETE);
  *     nothing is left at its path, an older copy is kept, 'q' at the
  *     disc prompt still stops the walk, a hardlink never points at a
- *     file that failed, and a file is written as .lcsas-partial first.
+ *     file that failed, and a file is written as a partial file first.
+ *   - #1058: the partial file is ".lcsas-<16 hex>.partial" (the same
+ *     name as tier 3's), a name of 255 bytes restores, and a partial
+ *     file left under the old "<name>.lcsas-partial" name is removed.
+ *   - #1059: a name too long for the file system (a folder, a file, the
+ *     partial file's path) and a file too big for it (EFBIG, made with
+ *     RLIMIT_FSIZE) are listed with a plain reason; the walk goes on.
+ *   - #1060: the ftruncate that sets the size after a tail of zeros is
+ *     checked: a size the file system cannot hold lists the file.
+ *   - #1068: a name equal to an earlier one apart from case, on a file
+ *     system that treats them as one (made here with hard links), is
+ *     listed; where they stay apart, both are made, fresh and resumed.
+ *   - #1079: the FILETIME a Windows build sets, and lcsas_read_file
+ *     refuses a file larger than size_t holds (a seam stands in for
+ *     a 32-bit system).
  */
 #include "tree.h"
 #include "repo.h"
 #include "json_q.h"   /* lcsas_json_max_tok_bytes + lcsas_json_tok (#383) */
 #include "disc_locator.h"   /* reader_quit (#909) */
+#include "lcsas_io.h"   /* lcsas_read_file, FILETIME (#1079) */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -50,6 +65,8 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <utime.h>
+#include <signal.h>
+#include <sys/resource.h>   /* RLIMIT_FSIZE (#1059, #1060) */
 
 static int fails = 0;
 
@@ -134,17 +151,19 @@ static char *mktarget(void)
     return buf;
 }
 
-/* Each call returns a one-node tree: a dir with a 900-char name and a
+/* Each call returns a one-node tree: a dir with a 250-char name and a
  * subtree pointer.  The chain never terminates on its own; the depth
- * cap or the path-length guard must stop it. */
+ * cap or the path-length guard must stop it.  250, not more: a name
+ * the file system cannot hold is listed and its folder skipped (#1059),
+ * which would stop the chain before the guard. */
 static char *deep_chain_blob(int call, size_t *len_out)
 {
-    static char name[901];
+    static char name[251];
     char *blob = (char *)malloc(2048);
     (void)call;
     if (!blob) return NULL;  /* injected malloc failure: read fails */
-    memset(name, 'a', 900);
-    name[900] = '\0';
+    memset(name, 'a', 250);
+    name[250] = '\0';
     sprintf(blob,
             "{\"nodes\":[{\"name\":\"%s\",\"type\":\"dir\","
             "\"mode\":493,\"subtree\":\"" TREE_ID "\"}]}", name);
@@ -1135,10 +1154,10 @@ static void test_root_setuid_kept(void)
 
 static void test_path_too_long(void)
 {
-    /* 900-char dir names: after ~5 levels the joined path exceeds the
+    /* 250-char dir names: after ~16 levels the joined path exceeds the
      * 4096-byte node_path buffer.  With a generous depth cap the
-     * path-length guard must fire first (rc != 0) and no directory
-     * with a 900-'a' name may appear beyond the truncation point. */
+     * path-length guard must fire first: a failure (rc != 0), not a
+     * folder listed as not restored (#1059: LCSAS_TREE_INCOMPLETE). */
     char *target = mktarget();
     lcsas_master_key mk;
     lcsas_blob_index ix;
@@ -1152,9 +1171,9 @@ static void test_path_too_long(void)
 
     rc = lcsas_tree_restore("/repo", &mk, &ix, TREE_ID,
                             target, target, NULL, NULL);
-    if (rc == 0) {
+    if (rc == 0 || rc == LCSAS_TREE_INCOMPLETE) {
         fprintf(stderr,
-                "FAIL path_too_long: expected rc != 0, got 0\n");
+                "FAIL path_too_long: expected the path guard, got %d\n", rc);
         fails++;
     }
     rmrf(target);
@@ -1356,12 +1375,21 @@ static void listed(const char *target, const char *name, const char *reason,
     }
 }
 
+/* #1058: the partial file's name for `name`, in `out` (32 bytes). */
+static const char *partial_of(const char *name, char out[32])
+{
+    lcsas_partial_name(name, strlen(name), out);
+    return out;
+}
+
 static void no_partial(const char *target, const char *name, const char *tag)
 {
-    char p[512];
+    char p[512], pn[32];
     sprintf(p, "%s.lcsas-partial", name);
-    if (path_exists(target, p)) {
-        fprintf(stderr, "FAIL %s: %s left behind\n", tag, p);
+    if (path_exists(target, p)
+            || path_exists(target, partial_of(name, pn))) {
+        fprintf(stderr, "FAIL %s: a partial file of %s left behind\n",
+                tag, name);
         fails++;
     }
 }
@@ -1500,13 +1528,13 @@ static void test_909_partial_file(void)
     /* The new content replaces an older file only when complete, and a
      * link left at the partial file's path is never written through. */
     char *target = mktarget();
-    char p[512], outside[512], buf[64];
+    char p[512], outside[512], buf[64], pn[32];
     struct stat st;
     sprintf(outside, "%s.outside", target);
     write_file(outside, "outside\n", 0644);
     sprintf(p, "%s/b", target);
     write_file(p, "older\n", 0644);
-    sprintf(p, "%s/b.lcsas-partial", target);
+    sprintf(p, "%s/%s", target, partial_of("b", pn));
     if (symlink(outside, p) != 0) {
         fprintf(stderr, "FAIL 909_partial: symlink\n");
         fails++;
@@ -1534,7 +1562,7 @@ static void test_909_partial_file(void)
     }
     /* A folder at the partial file's path stops the walk; the folder
      * and the file already there are kept. */
-    sprintf(p, "%s/b.lcsas-partial", target);
+    sprintf(p, "%s/%s", target, partial_of("b", pn));
     mkdir(p, 0700);
     g_blobs[0] = "{\"nodes\":[" FILE_NODE("b", 9) "]}";   /* not a resume */
     if (run_scripted(target) != -1) {
@@ -1551,13 +1579,13 @@ static void test_909_resume_removes_stale_partial(void)
     /* A finished file is skipped, and the partial file a killed later
      * run left next to it is removed (tier 3 does the same). */
     char *target = mktarget();
-    char p[512];
+    char p[512], pn[32];
     struct utimbuf ub;
     sprintf(p, "%s/f", target);
     write_file(p, "abc", 0644);
     ub.actime = ub.modtime = (time_t)1577836800L;
     (void)utime(p, &ub);
-    sprintf(p, "%s/f.lcsas-partial", target);
+    sprintf(p, "%s/%s", target, partial_of("f", pn));
     write_file(p, "a", 0600);
     g_blobs[0] = "{\"nodes\":[{\"name\":\"f\",\"type\":\"file\","
                  "\"mode\":420,\"size\":3,"
@@ -1818,9 +1846,9 @@ static void test_909_readonly_stale_partial(void)
      * writable and reused (lcsas_create_file's retry), and the finished
      * file ends at its own mode with no partial file left. */
     char *target = mktarget();
-    char p[512];
+    char p[512], pn[32];
     struct stat st;
-    sprintf(p, "%s/f.lcsas-partial", target);
+    sprintf(p, "%s/%s", target, partial_of("f", pn));
     write_file(p, "xx", 0444);
     g_blobs[0] = "{\"nodes\":[{\"name\":\"f\",\"type\":\"file\","
                  "\"mode\":292,\"size\":5,\"content\":[]}]}";
@@ -1840,6 +1868,419 @@ static void test_909_readonly_stale_partial(void)
         fails++;
     }
     no_partial(target, "f", "909_ro_partial");
+    rmrf(target);
+}
+
+static void test_1058_partial_name(void)
+{
+    /* The same name tier 3 gives (test_restic_fallback.py pins the same
+     * vectors): a plain name and one with a byte that is not UTF-8. */
+    char pn[32];
+    lcsas_partial_name("b", 1, pn);
+    if (strcmp(pn, ".lcsas-3e23e8160039594a.partial") != 0) {
+        fprintf(stderr, "FAIL 1058_name: b -> %s\n", pn);
+        fails++;
+    }
+    lcsas_partial_name("caf\xe9", 4, pn);
+    if (strcmp(pn, ".lcsas-dafd66c0b98965e6.partial") != 0
+            || strlen(pn) != 31) {
+        fprintf(stderr, "FAIL 1058_name: caf\\xe9 -> %s\n", pn);
+        fails++;
+    }
+}
+
+static void test_1058_long_names(void)
+{
+    /* Names of 254 and 255 bytes restore (the old "<name>.lcsas-partial"
+     * passed NAME_MAX and stopped the walk), and so does z after them.
+     * An old-style partial file of z is removed; one that is a folder
+     * (y's) is left alone. */
+    char *target = mktarget();
+    static char blob[2048];
+    char n254[256], n255[256], p[1024];
+    struct stat st;
+    memset(n254, 'a', 250);
+    strcpy(n254 + 250, ".txt");
+    memset(n255, 'b', 251);
+    strcpy(n255 + 251, ".txt");
+    sprintf(blob, "{\"nodes\":["
+            "{\"name\":\"%s\",\"type\":\"file\",\"mode\":420,\"size\":2,"
+            "\"content\":[\"" TREE_ID "\"]},"
+            "{\"name\":\"%s\",\"type\":\"file\",\"mode\":420,\"size\":2,"
+            "\"content\":[\"" TREE_ID "\"]},", n254, n255);
+    strcat(blob, "{\"name\":\"y\",\"type\":\"file\",\"mode\":420,\"size\":2,"
+                 "\"content\":[\"" TREE_ID "\"]},"
+                 FILE_NODE("z", 2) "]}");
+    sprintf(p, "%s/z.lcsas-partial", target);
+    write_file(p, "old", 0600);
+    sprintf(p, "%s/y.lcsas-partial", target);
+    mkdir(p, 0700);
+    g_blobs[0] = blob;
+    g_blobs[1] = "A\n";
+    g_blobs[2] = "B\n";
+    g_blobs[3] = "Y\n";
+    g_blobs[4] = "Z\n";
+    g_blobs[5] = NULL;
+    if (run_scripted(target) != 0) {
+        fprintf(stderr, "FAIL 1058_long: rc != 0\n");
+        fails++;
+    }
+    file_is(target, n254, "A\n", "1058_long");
+    file_is(target, n255, "B\n", "1058_long");
+    file_is(target, "z", "Z\n", "1058_long");
+    no_partial(target, n255, "1058_long");
+    no_partial(target, "z", "1058_long");
+    sprintf(p, "%s/y.lcsas-partial", target);
+    if (stat(p, &st) != 0 || !S_ISDIR(st.st_mode)) {
+        fprintf(stderr, "FAIL 1058_long: a folder y.lcsas-partial was "
+                "removed\n");
+        fails++;
+    }
+    rmrf(target);
+}
+
+/* ── #1059 / #1060: errors the target file system gives one item ─── */
+
+#define TOO_LONG "the name is too long for the target file system"
+#define TOO_BIG  "the file is too big for the target file system"
+
+static void test_1059_reasons(void)
+{
+    /* EINVAL and EILSEQ (a name FAT32 or exFAT cannot hold) cannot be
+     * made on this test's file system: the reasons are pinned here. */
+    const char *r;
+    r = lcsas_target_error_reason(ENAMETOOLONG, 0);
+    if (!r || strcmp(r, TOO_LONG) != 0) {
+        fprintf(stderr, "FAIL 1059_reasons: ENAMETOOLONG\n"); fails++;
+    }
+    r = lcsas_target_error_reason(EFBIG, 1);
+    if (!r || strcmp(r, TOO_BIG) != 0) {
+        fprintf(stderr, "FAIL 1059_reasons: EFBIG\n"); fails++;
+    }
+    r = lcsas_target_error_reason(EINVAL, 1);
+    if (!r || strcmp(r, TOO_BIG) != 0) {
+        fprintf(stderr, "FAIL 1059_reasons: EINVAL writing\n"); fails++;
+    }
+    r = lcsas_target_error_reason(EINVAL, 0);
+    if (!r || strcmp(r, "the target file system cannot hold this name") != 0) {
+        fprintf(stderr, "FAIL 1059_reasons: EINVAL\n"); fails++;
+    }
+    r = lcsas_target_error_reason(EILSEQ, 0);
+    if (!r || strcmp(r, "the target file system cannot hold this name") != 0) {
+        fprintf(stderr, "FAIL 1059_reasons: EILSEQ\n"); fails++;
+    }
+    if (lcsas_target_error_reason(ENOSPC, 1)
+            || lcsas_target_error_reason(EDQUOT, 0)
+            || lcsas_target_error_reason(EIO, 1)) {
+        fprintf(stderr, "FAIL 1059_reasons: a full disk or EIO listed\n");
+        fails++;
+    }
+}
+
+static void test_1059_names_too_long(void)
+{
+    /* A folder and a file whose names are 256 bytes (one past what the
+     * file system holds) are listed, and z after them restores.  Before
+     * #1059 the file stopped the walk with -1 (exit 1). */
+    char *target = mktarget();
+    static char blob[2048];
+    char dname[257], fname[257], row[400];
+    memset(dname, 'd', 256);
+    dname[256] = '\0';
+    memset(fname, 'f', 256);
+    fname[256] = '\0';
+    sprintf(blob, "{\"nodes\":["
+            "{\"name\":\"%s\",\"type\":\"dir\",\"mode\":2147484141,"
+            "\"subtree\":\"" TREE_ID "\"},"
+            "{\"name\":\"%s\",\"type\":\"file\",\"mode\":420,\"size\":2,"
+            "\"content\":[\"" TREE_ID "\"]},", dname, fname);
+    strcat(blob, FILE_NODE("z", 2) "]}");
+    g_blobs[0] = blob;
+    g_blobs[1] = "F\n";
+    g_blobs[2] = "Z\n";
+    g_blobs[3] = NULL;
+    if (run_scripted(target) != LCSAS_TREE_INCOMPLETE) {
+        fprintf(stderr, "FAIL 1059_long: rc != LCSAS_TREE_INCOMPLETE\n");
+        fails++;
+    }
+    sprintf(row, "%s/", dname);
+    listed(target, row, TOO_LONG, "1059_long");
+    listed(target, fname, TOO_LONG, "1059_long");
+    file_is(target, "z", "Z\n", "1059_long");
+    no_partial(target, fname, "1059_long");
+    if (count_entries(target) != 2) {   /* z, RESTORE_FAILURES.txt */
+        fprintf(stderr, "FAIL 1059_long: something else was left\n");
+        fails++;
+    }
+    rmrf(target);
+}
+
+static void test_1059_partial_path_too_long(void)
+{
+    /* A folder so deep that "<folder>/f" fits in a path and the partial
+     * file's path does not: the create fails with ENAMETOOLONG, f is
+     * listed, and g after it is listed too (the walk went on). */
+    char *base = mktarget();
+    static char deep[4200];
+    char comp[256];
+    lcsas_master_key mk;
+    lcsas_blob_index ix;
+    int rc;
+    strcpy(deep, base);
+    memset(comp, 'p', 200);
+    comp[200] = '\0';
+    while (strlen(deep) + 201 < 4064) {
+        strcat(deep, "/");
+        strcat(deep, comp);
+        mkdir(deep, 0700);
+    }
+    strcat(deep, "/");
+    memset(comp, 'q', 4070 - strlen(deep));
+    comp[4070 - strlen(deep)] = '\0';
+    strcat(deep, comp);
+    if (mkdir(deep, 0700) != 0) {
+        fprintf(stderr, "FAIL 1059_deep: cannot make the deep folder\n");
+        fails++;
+        rmrf(base);
+        return;
+    }
+    g_blobs[0] = "{\"nodes\":[" FILE_NODE("f", 2) "," FILE_NODE("g", 2) "]}";
+    g_blobs[1] = "F\n";
+    g_blobs[2] = "G\n";
+    g_blobs[3] = NULL;
+    memset(&mk, 0, sizeof mk);
+    memset(&ix, 0, sizeof ix);
+    g_blob_fn = scripted_blob;
+    g_call = 0;
+    lcsas_tree_max_depth = 1000;
+    rc = lcsas_tree_restore("/repo", &mk, &ix, TREE_ID, deep, base, NULL,
+                            NULL);
+    if (rc != LCSAS_TREE_INCOMPLETE) {
+        fprintf(stderr, "FAIL 1059_deep: rc %d\n", rc);
+        fails++;
+    }
+    if (!failures_has(base, "/f\t" TOO_LONG "\t")
+            || !failures_has(base, "/g\t" TOO_LONG "\t")) {
+        fprintf(stderr, "FAIL 1059_deep: f and g not listed:\n%s\n", g_list);
+        fails++;
+    }
+    rmrf(base);
+}
+
+/* A file node "<name>" of size `size` (a number) and one blob. */
+#define SIZED_NODE(name, size) \
+    "{\"name\":\"" name "\",\"type\":\"file\",\"mode\":420,\"size\":" \
+    size ",\"content\":[\"" TREE_ID "\"]}"
+
+static struct rlimit g_fsize;
+
+/* Files over `limit` bytes cannot be written (EFBIG, as on FAT32 past
+ * 4 GiB); SIGXFSZ is ignored so the write fails instead. */
+static void fsize_limit(rlim_t limit)
+{
+    struct rlimit rl;
+    getrlimit(RLIMIT_FSIZE, &g_fsize);
+    rl = g_fsize;
+    rl.rlim_cur = limit;
+    signal(SIGXFSZ, SIG_IGN);
+    setrlimit(RLIMIT_FSIZE, &rl);
+}
+
+static void fsize_unlimit(void)
+{
+    setrlimit(RLIMIT_FSIZE, &g_fsize);
+    signal(SIGXFSZ, SIG_DFL);
+}
+
+static void test_1059_write_too_big(void)
+{
+    /* EFBIG while the data is written lists the file; nothing is left
+     * at its path and z after it restores. */
+    char *target = mktarget();
+    static char big[9001];
+    memset(big, 'A', 9000);
+    big[9000] = '\0';
+    g_blobs[0] = "{\"nodes\":[" SIZED_NODE("big", "9000") ","
+                 FILE_NODE("z", 2) "]}";
+    g_blobs[1] = big;
+    g_blobs[2] = "Z\n";
+    g_blobs[3] = NULL;
+    fsize_limit(8192);
+    if (run_scripted(target) != LCSAS_TREE_INCOMPLETE) {
+        fprintf(stderr, "FAIL 1059_efbig: rc != LCSAS_TREE_INCOMPLETE\n");
+        fails++;
+    }
+    fsize_unlimit();
+    listed(target, "big", TOO_BIG, "1059_efbig");
+    file_is(target, "z", "Z\n", "1059_efbig");
+    if (path_exists(target, "big")) {
+        fprintf(stderr, "FAIL 1059_efbig: part of big was left\n");
+        fails++;
+    }
+    no_partial(target, "big", "1059_efbig");
+    rmrf(target);
+}
+
+static void test_1060_truncate_too_big(void)
+{
+    /* The file's size is set by ftruncate after its data (a tail of
+     * zeros is a hole).  A size the target cannot hold used to leave a
+     * short file and a clean walk; now the file is listed. */
+    char *target = mktarget();
+    g_blobs[0] = "{\"nodes\":[" SIZED_NODE("sparse", "20000") ","
+                 FILE_NODE("z", 2) "]}";
+    g_blobs[1] = "A\n";
+    g_blobs[2] = "Z\n";
+    g_blobs[3] = NULL;
+    fsize_limit(8192);
+    if (run_scripted(target) != LCSAS_TREE_INCOMPLETE) {
+        fprintf(stderr, "FAIL 1060: rc != LCSAS_TREE_INCOMPLETE\n");
+        fails++;
+    }
+    fsize_unlimit();
+    listed(target, "sparse", TOO_BIG, "1060");
+    file_is(target, "z", "Z\n", "1060");
+    if (path_exists(target, "sparse")) {
+        fprintf(stderr, "FAIL 1060: a short sparse was left\n");
+        fails++;
+    }
+    no_partial(target, "sparse", "1060");
+    rmrf(target);
+}
+
+/* ── #1068: names that differ only in upper/lower case ──────────── */
+
+#define CLASH "same name as another item in this folder apart from " \
+    "upper/lower case; this computer treats them as one"
+
+/* An empty file node with the mtime the resume check wants. */
+#define EMPTY_NODE(name) \
+    "{\"name\":\"" name "\",\"type\":\"file\",\"mode\":420,\"size\":0," \
+    "\"mtime\":\"2020-01-01T00:00:00Z\",\"content\":[]}"
+
+static void test_1068_case_clash(void)
+{
+    /* A file system that ignores case is made here with hard links:
+     * README (finished, so the resume keeps it), and Readme and readme,
+     * more names of the same file.  To this reader they are README, as
+     * on Windows or macOS: the folder Readme and the file readme are
+     * listed, README is not touched, and the walk goes on. */
+    char *target = mktarget();
+    char a[512], b[512], c[512];
+    struct utimbuf ub;
+    struct stat st;
+    sprintf(a, "%s/README", target);
+    sprintf(b, "%s/readme", target);
+    sprintf(c, "%s/Readme", target);
+    write_file(a, "", 0644);
+    ub.actime = ub.modtime = (time_t)1577836800L;
+    (void)utime(a, &ub);
+    if (link(a, b) != 0 || link(a, c) != 0) {
+        fprintf(stderr, "FAIL 1068_clash: no hard links here\n");
+        fails++;
+        rmrf(target);
+        return;
+    }
+    g_blobs[0] = "{\"nodes\":[" EMPTY_NODE("README") ","
+                 "{\"name\":\"Readme\",\"type\":\"dir\",\"mode\":493,"
+                 "\"subtree\":\"" TREE_ID "\"},"
+                 FILE_NODE("readme", 2) "," FILE_NODE("z", 2) "]}";
+    g_blobs[1] = "Z\n";
+    g_blobs[2] = NULL;
+    if (run_scripted(target) != LCSAS_TREE_INCOMPLETE) {
+        fprintf(stderr, "FAIL 1068_clash: rc != LCSAS_TREE_INCOMPLETE\n");
+        fails++;
+    }
+    listed(target, "Readme/", CLASH, "1068_clash");
+    listed(target, "readme", CLASH, "1068_clash");
+    file_is(target, "z", "Z\n", "1068_clash");
+    if (stat(a, &st) != 0 || st.st_nlink != 3 || st.st_size != 0) {
+        fprintf(stderr, "FAIL 1068_clash: README was changed\n");
+        fails++;
+    }
+    no_partial(target, "readme", "1068_clash");
+    rmrf(target);
+}
+
+static void test_1068_case_kept_apart(void)
+{
+    /* This file system keeps README and readme apart: both are made,
+     * fresh and on a resume, and nothing is listed.  The folder has 40
+     * more names (the table and its name buffer grow). */
+    char *target = mktarget();
+    static char blob[16384];
+    char nm[160];
+    int i, k;
+    strcpy(blob, "{\"nodes\":[" EMPTY_NODE("README") "," EMPTY_NODE("readme"));
+    for (i = 0; i < 40; i++) {
+        sprintf(nm, ",{\"name\":\"n%03d", i);
+        strcat(blob, nm);
+        memset(nm, 'x', 120);
+        nm[120] = '\0';
+        strcat(blob, nm);
+        strcat(blob, "\",\"type\":\"file\",\"mode\":420,\"size\":0,"
+                     "\"content\":[]}");
+    }
+    strcat(blob, "]}");
+    g_blobs[0] = blob;
+    g_blobs[1] = NULL;
+    for (k = 0; k < 2; k++) {   /* fresh, then a resume over it */
+        if (run_scripted(target) != 0) {
+            fprintf(stderr, "FAIL 1068_apart: run %d rc != 0\n", k);
+            fails++;
+        }
+        if (!path_exists(target, "README") || !path_exists(target, "readme")
+                || count_entries(target) != 42) {
+            fprintf(stderr, "FAIL 1068_apart: run %d did not make all\n",
+                    k);
+            fails++;
+        }
+    }
+    rmrf(target);
+}
+
+/* ── #1079: Windows file times; lcsas_read_file's size limit ───── */
+
+static void test_1079_filetime(void)
+{
+    /* SetFileTime takes 100-ns steps since 1601 (Windows only; the
+     * conversion is checked here). */
+    if (lcsas_filetime_from_unix(0, 0) != 116444736000000000ULL
+            || lcsas_filetime_from_unix(1577836800LL, 123456789L)
+               != 132223104001234567ULL
+            || lcsas_filetime_from_unix(-11644473600LL, 99L) != 0ULL
+            || lcsas_filetime_from_unix(-11644473601LL, 0L) != 0ULL) {
+        fprintf(stderr, "FAIL 1079_filetime: wrong FILETIME\n");
+        fails++;
+    }
+}
+
+static void test_1079_read_file_too_big(void)
+{
+    /* A file of lcsas_read_file_max bytes or more is refused (EFBIG)
+     * instead of read short: on a 32-bit system the limit is 4 GiB. */
+    char *target = mktarget();
+    char p[512];
+    unsigned char *buf = NULL;
+    size_t len = 0;
+    unsigned long long saved = lcsas_read_file_max;
+    sprintf(p, "%s/f", target);
+    write_file(p, "0123456789A", 0644);   /* 11 bytes */
+    lcsas_read_file_max = 11;
+    errno = 0;
+    if (lcsas_read_file(p, &buf, &len) == 0 || errno != EFBIG) {
+        fprintf(stderr, "FAIL 1079_read_file: 11 bytes not refused\n");
+        fails++;
+        free(buf);
+        buf = NULL;
+    }
+    lcsas_read_file_max = 12;
+    if (lcsas_read_file(p, &buf, &len) != 0 || len != 11) {
+        fprintf(stderr, "FAIL 1079_read_file: 11 bytes refused at 12\n");
+        fails++;
+    }
+    free(buf);
+    lcsas_read_file_max = saved;
     rmrf(target);
 }
 
@@ -1884,6 +2325,17 @@ int main(void)
     test_909_quit_stops();
     test_909_hardlink_not_to_failed_file();
     test_909_readonly_stale_partial();
+    test_1058_partial_name();
+    test_1058_long_names();
+    test_1059_reasons();
+    test_1059_names_too_long();
+    test_1059_partial_path_too_long();
+    test_1059_write_too_big();
+    test_1060_truncate_too_big();
+    test_1068_case_clash();
+    test_1068_case_kept_apart();
+    test_1079_filetime();
+    test_1079_read_file_too_big();
     if (fails) {
         fprintf(stderr, "test_tree: %d FAIL\n", fails);
         return 1;

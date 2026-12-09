@@ -59,7 +59,7 @@
 # `RESULT: {json}` line (run folder, score, cost, turns) at the end, for
 # sweep scripts to read from the log (#830).
 #
-# Run folders (#840): $LCSAS_BLIND_TMPDIR, else $TMPDIR, else /tmp (sudo -E
+# Run folders (#840): $LCSAS_BLIND_TMPDIR, else $TMPDIR, else /tmp (sudo
 # drops TMPDIR, so set LCSAS_BLIND_TMPDIR to move them).  A passing run
 # removes its folder (LCSAS_BLIND_KEEP_RUN=1 keeps it); a failing one keeps
 # it, and run.sh prunes kept folders older than LCSAS_BLIND_KEEP_DAYS

@@ -250,7 +250,7 @@ def test_keyshare_combines_split_byte_exact(tmp_path: Path) -> None:
         "password", "split", "--repo", "alpha",
         "--threshold", "2", "--shares", "5",
         "--password-file", str(pw_file), "--out", str(out),
-    ]) == 0
+    ]) == 1  # #1087: no config, so not recorded
     cards = sorted(out.glob("alpha-share-*-card.txt"))
     assert len(cards) == 5
 

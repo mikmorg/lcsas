@@ -9,6 +9,10 @@ covers them) and the developer files (``README.md``, ``pyproject.toml``,
 ``combine_shares.py`` and ``lcsas/`` stay at the top: the restore
 scripts and tier 3 use those paths.
 
+``MANIFEST.sha256`` joined them in rc15 (#1074): the SHA-256 of every
+file outside ``recovery/``, the root ``restore.sh`` the heir runs among
+them, which no manifest covered before.
+
 A build with a config adds the two notes it is given (PASSWORD_INFO.txt,
 CONFIG_SUMMARY.txt), and a build with a catalog adds ``metadata/``.
 Nothing else may appear at the top without changing this test.
@@ -26,6 +30,7 @@ from lcsas.meta.builder import MetaVolumeBuilder
 #: its top level; a folder ends in "/" (as ``ls -1Ap`` prints it).
 META_TOP_LEVEL = frozenset({
     "START_HERE.txt",
+    "MANIFEST.sha256",
     "restore.sh",
     "restore.bat",
     "DISC_CARE.txt",
@@ -80,7 +85,7 @@ def test_the_top_level_is_the_owners_listing(
 ) -> None:
     out = _build(tmp_path, monkeypatch)
     assert top_level(out) == META_TOP_LEVEL
-    assert len(META_TOP_LEVEL) == 12
+    assert len(META_TOP_LEVEL) == 13
 
 
 def test_a_config_build_adds_only_its_two_notes(
@@ -95,10 +100,18 @@ def test_a_config_build_adds_only_its_two_notes(
 def test_the_developer_files_are_under_source(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from pathlib import PurePosixPath
+
+    from lcsas.meta.builder import relink_disc_markdown
+
     out = _build(tmp_path, monkeypatch)
     repo = Path(__file__).resolve().parents[2]
-    for name in ("README.md", "pyproject.toml"):
-        assert (out / "source" / name).read_bytes() == (repo / name).read_bytes()
+    assert (out / "source" / "pyproject.toml").read_bytes() == (
+        repo / "pyproject.toml").read_bytes()
+    # README.md's links into recovery/ are fixed for the disc (#1045).
+    with open(repo / "README.md", encoding="utf-8", newline="") as fh:
+        readme = relink_disc_markdown(fh.read(), PurePosixPath("README.md"))
+    assert (out / "source" / "README.md").read_bytes() == readme.encode()
     for name in ("DISC_CONFIDENTIALITY.md", "SHARE_FORMAT.md",
                  "TROUBLESHOOTING.md", "RESTIC_FORMAT_SPEC.md"):
         assert (out / "source" / "docs" / name).read_bytes() == (

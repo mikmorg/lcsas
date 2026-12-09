@@ -50,32 +50,54 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
         picked = _session_to_burn(conn, args)
         if picked is None:
             return 1
-        session_ref, staged_for = picked
-        # #1009: a session burn picks itself is burned for the location it
-        # was staged for, unless --location says otherwise; an explicit
-        # --session keeps the configured default, as before.
-        location = args.location or staged_for or config.default_location
+        session_ref, _ = picked
+        from lcsas.db.sessions import resolve_session_id
+        try:
+            session_id = resolve_session_id(conn, session_ref)
+        except ValueError as e:
+            logger.error("%s", e)
+            return 1
+        # #1090 (owner decision 2026-12-08): the discs of volumes that have
+        # none yet are recorded at the location the volumes were staged
+        # for, whether the session was named or picked (#1009).  Another
+        # --location is refused unless --allow-other-location confirms it,
+        # as 'catalog import-receipts' does (#669).  Volumes that already
+        # have a verified disc take more discs anywhere (the multi-copy
+        # cycle: burn --session latest --location Offsite_Safe).
+        location = _burn_location(conn, args, session_id,
+                                  config.default_location)
+        if location is None:
+            return 1
         # Issue #19: reject unknown --location names rather than silently
         # auto-creating a phantom row. Owners opt into creation with
         # --create-location (or by pre-registering via `location add`).
-        from lcsas.db.locations import UnknownLocationError, resolve_location
+        # #1086: the new name must be one `location add` accepts, and it
+        # is created by the burn itself, once its own checks have passed;
+        # never by --dry-run.
+        from lcsas.db.locations import (
+            UnknownLocationError,
+            check_new_location_name,
+            resolve_location,
+        )
+        from lcsas.exceptions import InputError
+        new_location = False
         try:
-            resolve_location(
-                conn, location,
-                create=getattr(args, "create_location", False),
-            )
+            resolve_location(conn, location)
         except UnknownLocationError as exc:
-            logger.error(str(exc))
-            return 1
+            if not getattr(args, "create_location", False):
+                logger.error(str(exc))
+                return 1
+            try:
+                check_new_location_name(location)
+            except InputError as bad:
+                logger.error("--location: %s. Nothing was burned.",
+                             str(bad).rstrip("."))
+                return 1
+            new_location = True
 
         if getattr(args, "dry_run", False):
-            from lcsas.db.sessions import resolve_session_id
-            try:
-                session_id = resolve_session_id(conn, session_ref)
-            except ValueError as e:
-                logger.error("%s", e)
-                return 1
-            return _burn_dry_run(conn, args, config, session_id, location)
+            return _burn_dry_run(conn, args, config, session_id, location,
+                                 new_location=new_location)
 
         device = _resolve_device(args, config)
         if not os.path.exists(device):
@@ -83,7 +105,7 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
             return 1
 
         receipts = orch.burn_session(
-            session_ref=session_ref,
+            session_ref=session_id,
             location=location,
             device=device,
             interactive=not getattr(args, "no_prompt", False),
@@ -109,9 +131,12 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
         logger.error(
             "%d volume(s) failed verification — session %s is PARTIAL. "
             "Inspect the disc/drive and re-run: "
-            "lcsas burn --session %s --location %s",
+            "lcsas burn --session %s --location %s%s",
             len(failed), failed[0].session_id,
             failed[0].session_id, location,
+            # #1090: the re-run needs the same confirmation.
+            " --allow-other-location"
+            if getattr(args, "allow_other_location", False) else "",
         )
         return 1
     # BURN-06: ISOs persist so the same session can be burned at more
@@ -128,6 +153,67 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
         "lcsas stage --clean --session %s", sid,
     )
     return 0
+
+
+def _burn_location(
+    conn: sqlite3.Connection,
+    args: argparse.Namespace,
+    session_id: str,
+    default_location: str,
+) -> str | None:
+    """The location ``burn`` records the discs of *session_id* at, or None
+    after saying why it refuses (#1090).
+
+    The volumes that have no disc yet were staged for a location: their
+    first disc is recorded there.  ``--location`` naming another one is
+    refused unless ``--allow-other-location``.  With none of them left
+    (every volume has a verified disc: a burn for one more location), or
+    none recording a location, it is ``--location`` or the configured
+    default, as before.
+    """
+    from lcsas.db.first_disc import needs_first_disc, staged_elsewhere
+    from lcsas.db.sessions import get_session_volumes
+    from lcsas.db.volumes import get_volume_by_id
+
+    first = [
+        vol for vol in (get_volume_by_id(conn, sv.volume_id)
+                        for sv in get_session_volumes(conn, session_id))
+        if needs_first_disc(vol) and vol.location
+    ]
+    staged_for = sorted({vol.location for vol in first})
+    if args.location is None:
+        if len(staged_for) > 1:
+            logger.error(
+                "The volumes of burn session %s that have no disc yet were "
+                "staged for different locations:", session_id,
+            )
+            for loc in staged_for:
+                logger.error("  %s: %s", loc, ", ".join(
+                    v.label for v in first if v.location == loc))
+            logger.error("Name the location with --location (a volume "
+                         "staged for another one then needs "
+                         "--allow-other-location). Nothing was burned.")
+            return None
+        return staged_for[0] if staged_for else default_location
+    location: str = args.location
+    elsewhere = [vol for vol in first if staged_elsewhere(vol, location)]
+    if elsewhere and not getattr(args, "allow_other_location", False):
+        places = ", ".join(sorted({v.location for v in elsewhere}))
+        logger.error(
+            "%s %s staged for %s, not %s: a volume's first disc is recorded "
+            "at the location it was staged for. Nothing was burned.",
+            ", ".join(v.label for v in elsewhere),
+            "was" if len(elsewhere) == 1 else "were", places, location,
+        )
+        if len(staged_for) == 1:
+            logger.error("To burn them for %s: lcsas burn --session %s",
+                         staged_for[0], session_id)
+        logger.error(
+            "If these discs really are to be kept at %s, run the same "
+            "command again with --allow-other-location.", location,
+        )
+        return None
+    return location
 
 
 def _session_to_burn(
@@ -189,6 +275,8 @@ def _burn_dry_run(
     config: LCSASConfig,
     session_id: str,
     location: str,
+    *,
+    new_location: bool = False,
 ) -> int:
     """``burn --dry-run``: what a real run would do (#814, #968, #1009).
 
@@ -209,6 +297,10 @@ def _burn_dry_run(
     device = _resolve_device(args, config)
     logger.info(f"[DRY RUN] Session {session_id}: {len(vols)} volume(s)")
     logger.info(f"  Location: {location} (the discs would be recorded there)")
+    if new_location:
+        # #1086: a dry run creates nothing.
+        logger.info(f"  {location} is not registered yet: the burn "
+                    f"(--create-location) would register it.")
     drive = "" if os.path.exists(device) else (
         "  (that path does not exist now: a burn would stop)")
     logger.info(f"  Device:   {device}{drive}")
@@ -428,18 +520,17 @@ def _burn_iso_readback(
 ) -> tuple[bool, str | None]:
     """burn-iso's check of the disc in *device* against the ISO (#664).
 
-    The same three steps as the direct burn path (``_verify_burned_disc``):
-    ``xorriso -check_media`` (readable), the PVD volume ID equals *label*
-    (FUP-01: the right disc), then exactly *iso_size_bytes* read back from
-    the device must have the ISO's SHA-256.  Returns ``(passed, hash read
-    back)``; the hash is None when the read-back did not run or failed.
+    The same steps as the direct burn path (``_verify_burned_disc``): the
+    PVD volume ID equals *label* (FUP-01: the right disc), then exactly
+    *iso_size_bytes* read back from the device must have the ISO's
+    SHA-256.  That read covers every byte of the image, so no separate
+    ``xorriso -check_media`` pass runs (#1081: it doubled the time and
+    its fixed timeout failed good BD50/BDXL discs).  Returns ``(passed,
+    hash read back)``; the hash is None when the read-back did not run or
+    failed.
     """
     from lcsas.burn.device_verify import read_device_sha256
 
-    if not runner.verify_disc(device=device):
-        logger.error(f"Disc in {device} failed the readability check "
-                     "(xorriso -check_media).")
-        return False, None
     disc_id = runner.read_disc_volume_id(device=device)
     if disc_id != label:
         logger.error(
@@ -480,7 +571,9 @@ def _receipt_out_path(target: str, label: str, location: str) -> Path:
     if path.is_dir() or target.endswith(seps) or (
         not path.exists() and not path.suffix
     ):
-        return path / f"{label}_{location}.json"
+        from lcsas.utils.labels import file_name_part
+
+        return path / f"{file_name_part(label)}_{file_name_part(location)}.json"
     return path
 
 

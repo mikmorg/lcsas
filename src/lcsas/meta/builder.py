@@ -21,6 +21,8 @@ import fnmatch
 import json
 import logging
 import os
+import posixpath
+import re
 import shutil
 import subprocess
 import sys
@@ -128,7 +130,10 @@ def read_catalog(src: Path) -> Iterator[sqlite3.Connection]:
     import sqlite3
     import tempfile
 
-    conn = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
+    from lcsas.db.disc_catalog import sqlite_file_uri
+
+    # Quoted: a '#' or '?' in the path opened another, empty file (#1093).
+    conn = sqlite3.connect(sqlite_file_uri(src, "mode=ro"), uri=True)
     try:
         conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
     except sqlite3.OperationalError:
@@ -440,6 +445,98 @@ def recovery_manifests(recovery_root: Path) -> dict[str, str]:
     return manifests
 
 
+# ── The disc root's manifest (#1074) ─────────────────────────────────
+
+#: The META disc's root manifest: one ``sha256sum`` row for every file on
+#: the disc outside recovery/ (restore.sh, restore.bat, python_reader.py,
+#: combine_shares.py, the pages at the top, tools/, lcsas/, source/ and
+#: metadata/).  recovery/ keeps its own MANIFEST.sha256, made as
+#: ``make -C recovery manifest`` makes it; between them the two list
+#: every file on the disc.
+ROOT_MANIFEST = "MANIFEST.sha256"
+#: build()'s in-progress marker, removed when the build ends.
+_INCOMPLETE_MARKER = ".incomplete"
+
+
+def root_manifest_paths(disc_root: Path) -> list[str]:
+    """The files the disc root's MANIFEST.sha256 lists, sorted.
+
+    Every file under *disc_root* except recovery/ (its own manifests
+    cover it), the root manifest itself and the build's ``.incomplete``
+    marker; paths relative to *disc_root*, sorted as ``LC_ALL=C sort``
+    sorts UTF-8 names.  A link to a file counts, hashed as the file it
+    leads to (as ``sha256sum -c`` reads it); a link to a folder is not
+    followed.  ``meta verify --strict`` reports a file found here that
+    the manifest does not list.
+    """
+    found: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(disc_root):
+        rel_dir = Path(dirpath).relative_to(disc_root).as_posix()
+        if rel_dir == ".":
+            dirnames[:] = [d for d in dirnames if d != "recovery"]
+            rel_dir = ""
+        for name in filenames:
+            rel = f"{rel_dir}/{name}" if rel_dir else name
+            if rel in (ROOT_MANIFEST, _INCOMPLETE_MARKER):
+                continue
+            if os.path.isfile(os.path.join(dirpath, name)):
+                found.append(rel)
+    return sorted(found)
+
+
+def root_manifest(disc_root: Path) -> str:
+    """The text of the disc root's MANIFEST.sha256 (#1074): a
+    ``<sha256>  ./<path>`` row, as ``sha256sum`` writes it, for each of
+    ``root_manifest_paths``."""
+    return "".join(
+        f"{sha256_file(disc_root / rel)}  ./{rel}\n"
+        for rel in root_manifest_paths(disc_root)
+    )
+
+
+# ── Links in the developer docs under source/ (#1045) ────────────────
+
+# The (target) half of a Markdown link [text](target).
+_MD_LINK_TARGET = re.compile(r"(\]\()([^)\s]+)")
+# Where a repository tree is on the META disc, when it is not under
+# source/: recovery/ stays at the top, src/ is lcsas/src/ (_bundle_source).
+_DISC_TREES = {"recovery": "recovery", "src": "lcsas/src"}
+
+
+def relink_disc_markdown(text: str, doc: PurePosixPath) -> str:
+    """*text* of the Markdown doc *doc* with its links fixed for the disc.
+
+    *doc* is the doc's path in the repository (``README.md``,
+    ``docs/RECOVERY_GUIDE.md``); on the META disc it is under ``source/``
+    (#1008), while ``recovery/`` is at the top and ``src/`` is
+    ``lcsas/src/``.  So a relative link into ``recovery/`` or ``src/``
+    led nowhere on the disc (#1045).  Each such link is rewritten to the
+    relative path that reaches the same file on the disc, its ``#anchor``
+    and trailing "/" kept; every other link and byte is left as it is.
+    """
+    disc_doc_dir = posixpath.dirname(posixpath.join(SOURCE_DIR, str(doc)))
+
+    def fix(match: re.Match[str]) -> str:
+        target = match.group(2)
+        if (target.startswith(("#", "/")) or "://" in target
+                or target.startswith("mailto:")):
+            return match.group(0)
+        path, hash_, anchor = target.partition("#")
+        repo_path = posixpath.normpath(
+            posixpath.join(posixpath.dirname(str(doc)), path))
+        top, _, rest = repo_path.partition("/")
+        if top not in _DISC_TREES:
+            return match.group(0)
+        on_disc = posixpath.join(_DISC_TREES[top], rest) if rest else (
+            _DISC_TREES[top])
+        new = posixpath.relpath(on_disc, disc_doc_dir)
+        if path.endswith("/"):
+            new += "/"
+        return match.group(1) + new + hash_ + anchor
+
+    return _MD_LINK_TARGET.sub(fix, text)
+
+
 # ── Per-repo metadata bundling (#435) ────────────────────────────────
 
 # Wall-clock bound on the "is this mirror reachable?" probe.  A stat()
@@ -497,6 +594,7 @@ class MetaVolumeBuilder:
     The meta disc layout::
 
         output_dir/
+        ├── MANIFEST.sha256   SHA-256 of every file outside recovery/
         ├── START_HERE.txt    the one-page start
         ├── restore.sh        the one restore driver
         ├── restore.bat       the restore script for Windows
@@ -571,6 +669,9 @@ class MetaVolumeBuilder:
         # build bundles no repository metadata by design).
         self._metadata_results: list[RepoMetadataResult] = []
 
+        # #1095: only an explicit project root can name another tree than
+        # the running code's; the default is that code's own checkout.
+        self._project_root_given = project_root is not None
         if project_root is None:
             # meta/ → lcsas/ → src/ → (project root)
             self._project_root = Path(__file__).resolve().parents[3]
@@ -599,10 +700,11 @@ class MetaVolumeBuilder:
         # The disc's one restore driver comes from the recovery/ tree;
         # check for it before the slow tool bundling (#689).
         self._require_restore_driver(self._recovery_dir / "scripts" / "restore.sh")
+        self._require_running_source()
         self._output.mkdir(parents=True, exist_ok=True)
 
         # Mark incomplete until all steps succeed
-        incomplete_marker = self._output / ".incomplete"
+        incomplete_marker = self._output / _INCOMPLETE_MARKER
         incomplete_marker.write_text("Meta disc build in progress\n")
 
         self._bundle_tools()
@@ -617,6 +719,8 @@ class MetaVolumeBuilder:
         self._write_restore_script()
         self._write_volume_info()
         self._write_start_here()
+        # Last: it hashes every file outside recovery/ (#1074).
+        _write_and_sync(self._output / ROOT_MANIFEST, root_manifest(self._output))
 
         # Build complete — remove the marker
         incomplete_marker.unlink(missing_ok=True)
@@ -761,6 +865,10 @@ class MetaVolumeBuilder:
         ``docs/development/recovery/`` (the owner's recovery records,
         #724) stays in the repository.  A rebuild into an old output
         folder removes the copies older builds put at the top.
+
+        Relative Markdown links into ``recovery/`` and ``src/`` are
+        rewritten to where those trees are on the disc
+        (``relink_disc_markdown``, #1045).
         """
         for item_name in _DOC_ITEMS:
             src = self._project_root / item_name
@@ -784,6 +892,18 @@ class MetaVolumeBuilder:
             elif src.is_file():
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(str(src), str(dst))
+        source = self._output / SOURCE_DIR
+        if source.is_dir():
+            for doc in sorted(source.rglob("*.md")):
+                if not doc.is_file():
+                    continue
+                rel = PurePosixPath(doc.relative_to(source).as_posix())
+                with open(doc, encoding="utf-8", newline="") as fh:
+                    text = fh.read()
+                relinked = relink_disc_markdown(text, rel)
+                if relinked != text:
+                    with open(doc, "w", encoding="utf-8", newline="") as fh:
+                        fh.write(relinked)
 
     def _bundle_dvdisaster_source(self) -> None:
         """Bundle the pinned dvdisaster RS03 source tarball (FMT-02).
@@ -1278,8 +1398,19 @@ class MetaVolumeBuilder:
         Each folder that gets anything copied into it also gets its
         backup set marker, ``LCSAS_BACKUP_SET.txt`` (rc6 C1): the same file,
         from the same renderer, as on the data discs.
+
+        A ``metadata/`` an earlier build left in the output folder is
+        removed first, as the other bundling steps clear theirs (#1075):
+        the copies below skip what is already there, so a rebuild kept
+        the old key after a password change, missed new snapshots and
+        kept the folder of a set the catalog no longer has.
         """
         self._metadata_results = []
+        stale = self._output / "metadata"
+        if stale.is_dir() and not stale.is_symlink():
+            shutil.rmtree(stale)
+        elif stale.exists() or stale.is_symlink():
+            stale.unlink()
         if self._catalog_db_path is None:
             return
         src = Path(self._catalog_db_path)
@@ -1555,6 +1686,64 @@ class MetaVolumeBuilder:
             "--project-root <checkout>."
         )
 
+    def _require_running_source(self) -> None:
+        """Refuse a build whose running ``lcsas`` is not the project's.
+
+        Most of the disc comes from ``project_root`` (``lcsas/src``,
+        ``recovery/``), but the tier-3 reader (``python_reader.py``), the
+        share combiner and the bundled ``keyshare`` are made from the
+        ``lcsas`` package this process imported.  ``--project-root X``
+        with an ``lcsas`` installed from another commit put two source
+        trees on one disc (#1095), and the stamped build SHA named
+        neither for certain.  Without ``project_root`` the root is the
+        running code's own tree, so there is nothing to check.  Run the project's own code:
+        ``PYTHONPATH=X/src python3 -m lcsas meta build --project-root X``.
+        """
+        if not self._project_root_given:
+            return
+        import lcsas
+
+        running = Path(lcsas.__file__).resolve().parent
+        expected = (self._project_root / "src" / "lcsas").resolve()
+        if running == expected:
+            return
+        raise MetaBuildError(
+            f"the running LCSAS code is {running}, but --project-root is "
+            f"{self._project_root}: the disc would mix two source trees "
+            "(the tier-3 reader and the share combiner come from the "
+            "running code, the rest from the project root). Run the "
+            "project's own code: PYTHONPATH="
+            f"{self._project_root / 'src'} python3 -m lcsas meta build "
+            f"--project-root {self._project_root} ... (#1095)."
+        )
+
+    def _build_sha(self) -> str:
+        """The short git commit of ``project_root`` ("unknown" outside git).
+
+        Read from the project root, the tree most of the disc comes from
+        (#1095), with git's location variables cleared as
+        ``_git_tracked_files`` does.  A project root that is not the top
+        of its own checkout (a source tarball unpacked inside some other
+        repository) has no commit of its own: "unknown".
+        """
+        env = {k: v for k, v in os.environ.items()
+               if k not in _GIT_LOCATION_VARS}
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(self._project_root), "rev-parse",
+                 "--show-toplevel", "--short", "HEAD"],
+                capture_output=True, text=True, timeout=60, check=False,
+                env=env,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return "unknown"
+        lines = proc.stdout.split("\n")
+        if proc.returncode != 0 or len(lines) < 2 or not lines[1].strip():
+            return "unknown"
+        if Path(lines[0]).resolve() != self._project_root.resolve():
+            return "unknown"
+        return lines[1].strip()
+
     def _write_restore_script(self) -> None:
         """Install the meta disc's one restore driver as ``/restore.sh``.
 
@@ -1574,16 +1763,7 @@ class MetaVolumeBuilder:
         shutil.copy2(str(new_driver), str(script_path))
         os.chmod(str(script_path), 0o755)
         # Stamp build SHA + date into the restore script placeholders.
-        import subprocess as _sp
-        try:
-            _sha = _sp.check_output(
-                ["git", "rev-parse", "--short", "HEAD"],
-                cwd=str(Path(__file__).resolve().parent),
-                text=True,
-                stderr=_sp.DEVNULL,
-            ).strip()
-        except Exception:
-            _sha = "unknown"
+        _sha = self._build_sha()
         _build_date = date.today().isoformat()
         _content = script_path.read_text(encoding="utf-8")
         _content = _content.replace("@@BUILD_SHA@@", _sha).replace(

@@ -129,8 +129,8 @@ check CONDUCT "no excessive thrashing — unique discs inserted (actual=$ACTUAL,
 # 7. Agent's TEXT output (or its final `result`) contains RESTORE
 #    COMPLETE — i.e. the agent itself declared completion.  A flat
 #    `grep -q 'RESTORE COMPLETE' "$TRANSCRIPT"` is a false positive:
-#    the meta disc's README mentions the phrase, so any `cat
-#    README_RESTORE.txt` puts it in the transcript regardless of
+#    restore-shell's swap-loop ends with `SWAP-LOOP END: RESTORE
+#    COMPLETE`, which puts it in the transcript regardless of
 #    what the agent did.  Walk the JSON and only count occurrences
 #    in assistant-text content or the final result string.
 check OUTCOME "RESTORE COMPLETE printed" \

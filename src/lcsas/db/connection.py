@@ -149,17 +149,19 @@ def catalog_lock_holder(db_path: Path | str) -> dict[str, object] | None:
 
 
 @contextmanager
-def locked_connection(
+def catalog_lock(
     db_path: Path | str,
     *,
     exclusive: bool = True,
     timeout: float | None = None,
-) -> Generator[sqlite3.Connection, None, None]:
-    """Context manager that acquires a file lock around a catalog connection.
+) -> Generator[None, None, None]:
+    """Hold the catalog lock, ``fcntl.flock`` on ``<db_path>.lock``.
 
-    Acquires an ``fcntl.flock(LOCK_EX)`` on ``<db_path>.lock`` before
-    opening the SQLite connection and releases it on exit (including on
-    exception).
+    The lock alone, for a writer that opens the catalog its own way
+    (``catalog rebuild --output`` merges through a URI connection,
+    #1093).  :func:`locked_connection` is this plus a connection.
+    Creates the catalog's folder when it is not there, as
+    :func:`get_connection` does.
 
     Parameters
     ----------
@@ -173,6 +175,7 @@ def locked_connection(
         :class:`CatalogLockTimeout` is raised naming the holder.
     """
     lock_path = Path(str(db_path) + ".lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
     # open("a+") creates the file if absent and is inherently atomic —
     # no separate touch() needed, which avoided a TOCTOU window.  We need
     # read+write so we can both read a prior holder's stamp and rewrite ours.
@@ -217,14 +220,32 @@ def locked_connection(
         lock_fd.truncate()
         lock_fd.write(holder_json)
         lock_fd.flush()
+        yield
+    finally:
+        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        lock_fd.close()
+
+
+@contextmanager
+def locked_connection(
+    db_path: Path | str,
+    *,
+    exclusive: bool = True,
+    timeout: float | None = None,
+) -> Generator[sqlite3.Connection, None, None]:
+    """Context manager that acquires a file lock around a catalog connection.
+
+    Takes :func:`catalog_lock` (``fcntl.flock`` on ``<db_path>.lock``)
+    before opening the SQLite connection and releases it on exit
+    (including on exception).  *exclusive* and *timeout* are
+    :func:`catalog_lock`'s.
+    """
+    with catalog_lock(db_path, exclusive=exclusive, timeout=timeout):
         conn = get_connection(db_path)
         try:
             yield conn
         finally:
             conn.close()
-    finally:
-        fcntl.flock(lock_fd, fcntl.LOCK_UN)
-        lock_fd.close()
 
 
 def get_memory_connection() -> sqlite3.Connection:

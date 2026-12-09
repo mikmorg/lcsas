@@ -132,15 +132,13 @@ class TestSnapshots:
 
 
 class TestRestore:
-    @patch("lcsas.rustic.wrapper.subprocess.run")
-    def test_restore_command(self, mock_run, runner):
-        mock_run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=0, stdout="", stderr=""
-        )
+    @patch("lcsas.rustic.wrapper.SubprocessRusticRunner._run_streaming")
+    def test_restore_command(self, mock_stream, runner):
+        # #1096: restore streams rustic's output (_run_streaming).
         target = Path("/restore/target")
         runner.restore("snap1", REPO, PW, target)
 
-        cmd = mock_run.call_args[0][0]
+        cmd = mock_stream.call_args[0][0]
         assert "restore" in cmd
         assert "snap1" in cmd
         assert str(target) in cmd

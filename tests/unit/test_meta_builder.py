@@ -2114,7 +2114,11 @@ def _make_recovery_source(root: Path) -> Path:
         f"{_sha256(data)}  ./{rel}\n" for rel, data in sorted(files.items())
     ))
     (rec / "bin" / "x86_64").mkdir(parents=True)
-    (rec / "bin" / "x86_64" / "lcsas-restore").write_bytes(b"\x7fELF restore")
+    from tests.unit.test_meta_root_manifest_1074 import minimal_header
+
+    # An x86-64 ELF header: a strict verify reads it (#1074).
+    (rec / "bin" / "x86_64" / "lcsas-restore").write_bytes(
+        minimal_header("x86_64-unknown-linux-musl") + b" restore")
     return rec
 
 
@@ -2125,8 +2129,19 @@ def _add_untracked(rec: Path) -> None:
     the bundled tree can pass; bin/ is bundled as it stands and its
     manifest rows are regenerated, so untracked files there are fine.
     """
-    from lcsas.meta.required_contents import required_meta_paths
+    from lcsas.meta.required_contents import (
+        APPROVED_TARGETS,
+        required_meta_paths,
+        tier1_binary_paths,
+    )
+    from tests.unit.test_meta_root_manifest_1074 import minimal_header
 
+    # #1074: a strict verify reads the tier-1 binaries' headers.
+    headers = {
+        rel: minimal_header(target)
+        for target in APPROVED_TARGETS
+        for rel in tier1_binary_paths(target)
+    }
     for rel in (*_JUNK, "notes.txt", "bin/x86_64/untracked-helper"):
         (rec / rel).parent.mkdir(parents=True, exist_ok=True)
         (rec / rel).write_bytes(b"untracked\n")
@@ -2134,7 +2149,7 @@ def _add_untracked(rec: Path) -> None:
         if rel.startswith("recovery/bin/"):
             stub = rec / rel[len("recovery/"):]
             stub.parent.mkdir(parents=True, exist_ok=True)
-            stub.write_bytes(b"contract-stub\n")
+            stub.write_bytes(headers.get(rel, b"contract-stub\n"))
 
 
 def _stub_root_contents(out: Path) -> None:
@@ -2189,6 +2204,9 @@ class TestRecoveryBundleTrackedOnly:
 
         assert b.unlisted_recovery_files() == []
         _stub_root_contents(out)
+        # #1074: the disc root's manifest, as build() writes it last.
+        from lcsas.meta.builder import ROOT_MANIFEST, root_manifest
+        (out / ROOT_MANIFEST).write_text(root_manifest(out))
         caplog.clear()
         assert main(["meta", "verify", str(out), "--strict"]) == 0, caplog.text
         assert "EXTRA" not in caplog.text

@@ -71,17 +71,14 @@ class TestRusticTimeouts:
         with pytest.raises(RuntimeError, match="timed out"):
             runner._run(["snapshots"], REPO, PW)
 
-    @patch("lcsas.rustic.wrapper.subprocess.run")
-    def test_restore_uses_long_timeout(self, mock_run):
-        """restore() passes a longer timeout (21600s) for large restores."""
-        mock_run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=0, stdout="", stderr=""
-        )
+    @patch("lcsas.rustic.wrapper.SubprocessRusticRunner._run_streaming")
+    def test_restore_has_no_timeout(self, mock_stream):
+        """#1096: restore() sets no timeout (a multi-TB restore was killed
+        at 6 h); tests/unit/test_rustic_restore_streaming.py runs it."""
         runner = SubprocessRusticRunner()
         runner.restore("snap1", REPO, PW, Path("/restore/target"))
 
-        kwargs = mock_run.call_args[1]
-        assert kwargs["timeout"] == 21600
+        assert mock_stream.call_args[1]["timeout"] is None
 
     @patch("lcsas.rustic.wrapper.subprocess.run")
     def test_snapshots_uses_default_timeout(self, mock_run):

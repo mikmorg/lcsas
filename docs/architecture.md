@@ -425,10 +425,13 @@ Each repository maintains its own encryption independently:
   checked against its pack ID in the catalog before the ISO is mastered; a
   corrupt mirror pack aborts the stage before anything is written to
   the catalog (`CorruptPacksError`)
-- Post-burn: media readability check (`xorriso -check_media`) plus a
-  full exact-length device read-back hash of the burned ISO (BURN-04,
-  implemented in `burn/orchestrator.py`); re-run on demand with
-  `lcsas verify <label> --disc`
+- Post-burn: the disc's volume ID, then a full exact-length device
+  read-back hash of the burned ISO (BURN-04, implemented in
+  `burn/orchestrator.py`), which reads every byte and so proves
+  readability too; `xorriso -check_media` runs only for an old volume
+  with no ISO hash on record (#1081). Burn and read timeouts scale with
+  the image size (2x BD speed, `optical_timeout` in `iso/xorriso.py`).
+  Re-run on demand with `lcsas verify <label> --disc`
 - On demand: `lcsas catalog validate <mounted-disc> --content` re-reads
   every pack file on a mounted disc and checks its SHA-256 against
   the pack ID in its filename

@@ -111,7 +111,7 @@ def test_interrupted_session_numbers_are_not_reused(
     assert inst.disc_user_version(kept[0]) >= planned_last + 2
 
     (session,) = inst.sessions()
-    assert inst.lcsas("session", "abort", session) == 0
+    assert inst.lcsas("session", "abort", "--yes", session) == 0
     assert inst.lcsas("stage") == 0
     new = inst.labels()
     assert all((label_seq(lb) or 0) > planned_last + 2 for lb in new), new

@@ -132,7 +132,7 @@ def test_rebuild_marks_and_lists_the_unread_volume(two_sessions, caplog):
 
 
 def _abort(env, *extra: str) -> int:
-    return main(["--config", str(env["cfg"]), "session", "abort", *extra])
+    return main(["--config", str(env["cfg"]), "session", "abort", "--yes", *extra])
 
 
 @pytest.mark.parametrize("how", ["session", "volume", "clean", "reconcile",
@@ -246,7 +246,7 @@ def test_multi_volume_session_with_its_later_disc_recorded(
         conn.close()
     cfg = _toml(tmp_path, config, db)
     caplog.clear()
-    assert main(["--config", str(cfg), "session", "abort", session_b]) == 1
+    assert main(["--config", str(cfg), "session", "abort", "--yes", session_b]) == 1
     assert first_b in caplog.text and "--never-burned" in caplog.text
     assert set(_labels(db)) >= {first_b, last_b}
 
@@ -273,12 +273,12 @@ def test_never_burned_never_overrides_the_737_refusal(
     cfg = _toml(tmp_path, config, db)
     before = _labels(db)
     caplog.clear()
-    assert main(["--config", str(cfg), "session", "abort", session_b,
+    assert main(["--config", str(cfg), "session", "abort", "--yes", session_b,
                  "--never-burned"]) == 1
     assert "BURNED, but no disc of it is recorded" in caplog.text
     assert _labels(db) == before
     caplog.clear()
-    assert main(["--config", str(cfg), "session", "abort", "--volume",
+    assert main(["--config", str(cfg), "session", "abort", "--yes", "--volume",
                  last_b, "--never-burned"]) == 1
     assert _labels(db) == before
 

@@ -869,7 +869,11 @@ The pipeline is interrupt-safe in three places:
 to resume against. To discard a never-burned session entirely (deleting its
 volumes and returning their packs to the unarchived pool), use
 `lcsas session abort [<id|latest>]` (`cmd_session_abort`); the aborted
-burn session is recorded as `CLEANED`. A session with no volume left
+burn session is recorded as `CLEANED`. It first names the session, its
+volumes and their status and asks for `yes` (#1096): a disc burned from
+one of its ISO images on another computer could no longer be recorded.
+Without a terminal it needs `--yes`, and `--yes` needs the session ID
+(not `latest`, which may be a session being burned). A session with no volume left
 that was never burned has nothing to abort: the command cleans it, as
 `stage --clean` would, and says "Cleaned session <id>" (#968).
 

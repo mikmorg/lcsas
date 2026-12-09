@@ -84,6 +84,10 @@ def _setup(tmp_path, monkeypatch, *, num_packs: int, pack_size: int):
     ensure_location(conn, "Home")
     ensure_location(conn, "Bank")
     result = orch.stage()
+    # Staged for Home, where these tests burn the first discs (#1090: a
+    # first disc is recorded at the location its volume was staged for).
+    conn.execute("UPDATE volumes SET location = 'Home'")
+    conn.commit()
     cfg = tmp_path / "lcsas.toml"
     cfg.write_text(
         f'[paths]\nmirror_base = "{config.mirror_base_path}"\n'
@@ -155,7 +159,7 @@ def _burning_notes(env) -> list[str]:
 def _assert_abort_and_reconcile_keep_it(env, caplog) -> None:
     """``session abort`` refuses, ``reconcile --fix`` keeps the volume."""
     caplog.clear()
-    assert main(["--config", env["cfg"], "session", "abort",
+    assert main(["--config", env["cfg"], "session", "abort", "--yes",
                  env["session_id"]]) == 1
     assert "BURNED, but no disc of it is recorded" in caplog.text
     for extra in ([], ["--include-waiting"]):

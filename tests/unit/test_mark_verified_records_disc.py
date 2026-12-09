@@ -73,9 +73,14 @@ def test_no_disc_and_no_location_is_refused(tmp_path, capsys, status):
 def test_with_location_the_disc_is_recorded(tmp_path, status):
     db = tmp_path / "c.db"
     _catalog(db, status)
+    # #1080: the location must be registered (a typo is not created), and
+    # the volume was staged for Home: --allow-other-location confirms it.
+    conn = get_connection(db)
+    ensure_location(conn, "Offsite_Safe")
+    conn.close()
 
     assert main(["--catalog", str(db), "verify", "VOL_MV", "--mark-verified",
-                 "--location", "Offsite_Safe",
+                 "--location", "Offsite_Safe", "--allow-other-location",
                  "--detail", "remote burn, receipt lost"]) == 0
 
     vol, copies, passes = _state(db)
@@ -129,3 +134,102 @@ def test_location_without_a_disc_there_is_refused(tmp_path, capsys):
     assert vol.status == "BURNED"
     assert [c.location for c in copies] == ["Home"]
     assert passes == []
+
+
+# ---------------------------------------------------------------------------
+# #1080: the checks 'catalog import-receipts' makes before a first disc
+# ---------------------------------------------------------------------------
+
+
+def _bare_catalog(db: Path, status: str = "STAGING") -> None:
+    """The issue's repro: a volume with no session, no ISO and no hash,
+    staged for Home; the locations Home and Offsite_Safe are registered."""
+    conn = get_connection(db)
+    try:
+        create_all(conn)
+        create_volume(conn, "VOL_MV", "u1", "BD25", 25_000_000_000,
+                      "Home", status)
+        ensure_location(conn, "Home")
+        ensure_location(conn, "Offsite_Safe")
+    finally:
+        conn.close()
+
+
+def _locations(db: Path) -> list[str]:
+    conn = get_connection(db)
+    try:
+        return [r[0] for r in conn.execute(
+            "SELECT name FROM locations ORDER BY name")]
+    finally:
+        conn.close()
+
+
+def _assert_unchanged(db: Path, status: str = "STAGING") -> None:
+    vol, copies, passes = _state(db)
+    assert vol.status == status
+    assert copies == [] and passes == []
+
+
+def test_a_mistyped_location_is_refused_not_created(tmp_path, capsys):
+    db = tmp_path / "c.db"
+    _bare_catalog(db)
+    assert main(["--catalog", str(db), "verify", "VOL_MV", "--mark-verified",
+                 "--location", "Ofsite_Safe", "--allow-unhashed",
+                 "--allow-other-location"]) == 1
+    out = capsys.readouterr().out
+    assert "Unknown location 'Ofsite_Safe'" in out
+    assert "Offsite_Safe" in out  # the close match
+    assert _locations(db) == ["Home", "Offsite_Safe"]
+    _assert_unchanged(db)
+
+
+def test_no_staged_iso_hash_needs_allow_unhashed(tmp_path, capsys):
+    db = tmp_path / "c.db"
+    _bare_catalog(db)
+    args = ["--catalog", str(db), "verify", "VOL_MV", "--mark-verified",
+            "--location", "Home"]
+    assert main(args) == 1
+    out = capsys.readouterr().out
+    assert "No ISO hash was recorded" in out and "--allow-unhashed" in out
+    _assert_unchanged(db)
+
+    assert main([*args, "--allow-unhashed"]) == 0
+    vol, (copy,), _ = _state(db)
+    assert vol.status == "VERIFIED" and copy.location == "Home"
+
+
+@pytest.mark.parametrize("status", ["STAGING", "BURNED"])
+def test_another_location_than_staged_for_needs_the_flag(
+    tmp_path, capsys, status,
+):
+    db = tmp_path / "c.db"
+    _catalog(db, status)
+    conn = get_connection(db)
+    ensure_location(conn, "Offsite_Safe")
+    conn.close()
+    args = ["--catalog", str(db), "verify", "VOL_MV", "--mark-verified",
+            "--location", "Offsite_Safe"]
+    assert main(args) == 1
+    out = capsys.readouterr().out
+    assert "was staged for location Home, not Offsite_Safe" in out
+    assert "--allow-other-location" in out
+    _assert_unchanged(db, status)
+
+
+def test_an_unfinished_stage_needs_allow_incomplete_staging(tmp_path, capsys):
+    db = tmp_path / "c.db"
+    _catalog(db, "STAGING")
+    conn = get_connection(db)
+    ensure_location(conn, "Home")
+    # The stage was killed before it recorded the ISO's hash (#665).
+    conn.execute("UPDATE session_volumes SET iso_sha256 = ''")
+    conn.commit()
+    conn.close()
+    args = ["--catalog", str(db), "verify", "VOL_MV", "--mark-verified",
+            "--location", "Home", "--allow-unhashed"]
+    assert main(args) == 1
+    out = capsys.readouterr().out
+    assert "did not finish" in out and "--allow-incomplete-staging" in out
+    _assert_unchanged(db)
+    assert main([*args, "--allow-incomplete-staging"]) == 0
+    assert _state(db)[0].status == "VERIFIED"
