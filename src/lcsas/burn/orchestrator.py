@@ -23,6 +23,8 @@ from lcsas.burn.device_verify import read_device_sha256
 from lcsas.burn.iso_checks import (
     check_pack_hashes,
     check_rs03_augmented,
+    fsync_dir,
+    fsync_file,
     hash_image_and_extents,
     pack_extents_in_iso,
 )
@@ -971,7 +973,12 @@ class BurnOrchestrator:
         # The length is what device read-back verification hashes
         # against once the ISO itself is cleaned up (BURN-04).
         # #1098: the same read hashes every pack file inside the
-        # image, which must still hash to its pack ID.
+        # image, which must still hash to its pack ID.  First the image
+        # and its name go to the disk, as session.json does: after a
+        # power cut a session must never look ready to burn with an ISO
+        # whose recorded hash its bytes do not have.
+        fsync_file(work_iso)
+        fsync_dir(work_iso.parent)
         pack_extents = self._iso_pack_extents(work_iso, vol_label, volume_id)
         iso_sha256, pack_hashes = hash_image_and_extents(
             work_iso, pack_extents or {},
@@ -987,6 +994,7 @@ class BurnOrchestrator:
             iso_size_bytes=iso_size,
         )
         os.replace(work_iso, iso_output)
+        fsync_dir(iso_output.parent)
         return iso_sha256, iso_size
 
     def _check_ecc_added(

@@ -6,6 +6,8 @@ ISO and giving it its final name:
 - :func:`check_rs03_augmented` checks that RS03 error correction was
   really added: the exact size dvdisaster gives the image, and its ECC
   header right after the ISO data.
+- :func:`fsync_file` and :func:`fsync_dir` put the finished image and
+  its name on the disk before its hash is recorded.
 - :func:`hash_image_and_extents` hashes the whole image (the hash that
   is recorded and that the burn's read-back must match) and, in the same
   read, each pack file inside it, so the packs can be checked against
@@ -17,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import queue
 import threading
 from collections.abc import Mapping, Sequence
@@ -31,6 +34,29 @@ _logger = logging.getLogger(__name__)
 # 1 MiB reads: few enough Python-level calls for a 100 GB image.
 _READ_BYTES = 1 << 20
 _PROGRESS_BYTES = 1 << 30
+
+
+def fsync_file(path: Path) -> None:
+    """Flush *path*'s data to the disk."""
+    fd = os.open(path, os.O_RDWR if os.name == "nt" else os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def fsync_dir(path: Path) -> None:
+    """Flush directory *path*, so the names in it survive a power cut.
+
+    A no-op on Windows, which cannot open a directory to flush it.
+    """
+    if os.name == "nt":
+        return
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 class IsoPackError(StagingError):
