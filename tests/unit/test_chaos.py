@@ -383,15 +383,20 @@ class TestMissingIndexEntries:
             restorer.restore(target=tmp_path / "out")
 
     def test_corrupted_index_file(self, tmp_path):
-        """An index file with garbled ciphertext should fail decryption."""
+        """An index file with garbled ciphertext fails decryption: strict
+        stops; a restore skips it (#1064, as tier 1) and lists what only
+        it indexed (here everything) as not restored."""
         repo, pw, pack_id = _build_repo(tmp_path)
         index_dir = repo / "index"
         for f in index_dir.iterdir():
             f.write_bytes(os.urandom(200))
 
-        restorer = PurePythonRestorer(repo, pw)
-        with pytest.raises((IntegrityError, Exception)):
+        restorer = PurePythonRestorer(repo, pw, strict=True)
+        with pytest.raises(IntegrityError, match="failed authentication"):
             restorer.restore(target=tmp_path / "out")
+        restorer = PurePythonRestorer(repo, pw, interactive=False)
+        restorer.restore(target=tmp_path / "out")
+        assert restorer.failures == 1
 
 
 # ═════════════════════════════════════════════════════════════════

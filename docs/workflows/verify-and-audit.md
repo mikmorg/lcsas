@@ -400,6 +400,8 @@ For whoever holds the archive after the owner. Every disc carries this schedule 
 - **Every 5-10 years:** verify every disc (read each one back in full). Keep any disc that reads back cleanly, however old it is.
 - **After ANY read error:** re-burn ALL the data onto fresh discs at once. Discs from the same media batch may be failing together.
 
+For the owner, re-burning all the data is `lcsas consolidate --all --execute`, then burning that session at every location and running `lcsas consolidate --deprecate --all` (docs/guides/occasional-tasks.md, "Re-burn the archive onto fresh discs"). `lcsas status --media-batch NAME` lists every disc from one media batch, with its location and status, when the batch was recorded with `--media-batch` on `lcsas burn`, `lcsas catalog import-receipts` or `lcsas verify --disc` / `--mark-verified` (#1097). DISC_CARE.txt does not name these commands: an heir may not have LCSAS installed.
+
 **Variant axes that apply:**
 - **Media type:** Both schedules apply to every media type. No disc is re-burned because of its age, whatever its media type; a disc still in service is re-burned only after a read error. LCSAS does not set a shorter schedule for BD-R LTH (organic dye) than for M-DISC; an owner who wants one can read those discs more often.
 - **Multi-repository:** The schedules are per disc, not per repository. Reading a disc back covers every repository with packs on it.

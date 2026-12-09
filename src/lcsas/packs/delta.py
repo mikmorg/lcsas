@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from pathlib import Path
 
 from lcsas.db.models import Pack
 from lcsas.db.packs import bulk_register, warn_size_mismatch
@@ -23,10 +24,14 @@ class DeltaAnalyzer:
         conn: sqlite3.Connection,
         scanner_result: dict[str, int],
         repo_id: str | None = None,
+        mirror_data_dir: Path | None = None,
     ) -> None:
         self._conn = conn
         self._scanner_result = scanner_result
         self._repo_id = repo_id
+        # #1092: where to read a pack whose size disagrees with the
+        # catalog; without it a mismatch is only reported.
+        self._mirror_data_dir = mirror_data_dir
 
     def register_new_packs(self) -> list[Pack]:
         """Register packs found on disk but not yet in the catalog.
@@ -65,10 +70,12 @@ class DeltaAnalyzer:
             existing_sizes.update((row["sha256"], row["size_bytes"]) for row in rows)
 
         # Known packs never reach bulk_register(), so check their sizes
-        # here: a re-scan is how mirror truncation is noticed (#524).
+        # here: a re-scan is how mirror truncation is noticed (#524), and
+        # how a size recorded from a half-written pack is corrected (#1092).
         for sha256, size_bytes, _repo in all_tuples:
             known = existing_sizes.get(sha256)
-            if known is not None and known != size_bytes:
+            if known is not None and known != size_bytes \
+                    and not self._correct_size(sha256, known, size_bytes):
                 warn_size_mismatch(sha256, known, size_bytes)
 
         new_tuples = [t for t in all_tuples if t[0] not in existing_sizes]
@@ -76,6 +83,62 @@ class DeltaAnalyzer:
             return []
 
         return bulk_register(self._conn, new_tuples)
+
+    def _correct_size(self, sha256: str, known: int, found: int) -> bool:
+        """#1092: record *found* as the pack's size when its file proves it.
+
+        The first size a scan records was kept for ever; a scan that
+        caught a pack half-written recorded too few bytes, and every
+        later stage failed on it.  When the file's content hashes to its
+        pack ID, the file is complete and its size is the size: the
+        catalog takes it.  Otherwise (truncated or damaged, #524) nothing
+        changes and the caller warns.
+
+        Only a pack on no volume yet is corrected: a pack linked to any
+        volume (staged or burned) keeps its recorded size, so a volume's
+        records and ``used_bytes`` never change under it; it is warned
+        about here instead.  Returns whether the mismatch was handled
+        (corrected, or reported here); False leaves it to the caller.
+        """
+        if self._mirror_data_dir is None:
+            return False
+        from lcsas.utils.hashing import sha256_file
+        from lcsas.utils.pack_layout import find_pack_file
+
+        src = find_pack_file(self._mirror_data_dir, sha256)
+        if src is None or src.is_symlink():
+            return False
+        try:
+            if src.stat().st_size != found or sha256_file(src) != sha256:
+                return False
+        except OSError:
+            return False
+        on_volume = self._conn.execute(
+            "SELECT 1 FROM volume_packs vp JOIN packs p "
+            "ON p.pack_id = vp.pack_id WHERE p.sha256 = ? LIMIT 1",
+            (sha256,),
+        ).fetchone()
+        if on_volume is not None:
+            _logger.warning(
+                "Pack %s is on a volume already, recorded as %d bytes; its "
+                "file in the mirror is %d bytes and matches its pack ID. "
+                "The recorded size is kept: the volume's records do not "
+                "change.",
+                sha256[:16], known, found,
+            )
+            return True
+        self._conn.execute(
+            "UPDATE packs SET size_bytes = ? WHERE sha256 = ?",
+            (found, sha256),
+        )
+        self._conn.commit()
+        _logger.warning(
+            "Pack %s: the catalog recorded %d bytes (a scan read it while "
+            "it was still being written); its content matches its pack ID "
+            "at %d bytes, so the catalog now records %d.",
+            sha256[:16], known, found, found,
+        )
+        return True
 
     def unprune_found(self) -> list[Pack]:
         """Clear ``is_pruned`` for pruned packs that are in the mirror again (#667).

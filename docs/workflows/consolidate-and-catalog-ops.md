@@ -84,8 +84,15 @@ packs will require, without touching any state.
   from the consolidation plan — `tests/unit/test_consolidate.py:46-62`).
 
 **Steps:**
-1. Parse `volume_ids` (positional, one or more) and `--media-type`
-   (default `MDISC100`) from the CLI (`build_parser()`).
+1. Parse `volume_ids` (positional labels or IDs) or `--all`, and
+   `--media-type` (default `MDISC100`) from the CLI (`build_parser()`).
+   Exactly one of labels and `--all` is given. `--all` (#1097) takes
+   every `VERIFIED` volume, oldest first, to re-burn the whole archive
+   onto fresh discs; it leaves out, and names, every volume holding a
+   pack of a retired repository, which a stage never burns again
+   (#1020). With `--deprecate`, `--all` takes every `CONSOLIDATING`
+   volume instead. The next-step lines then say `--all`, not every label
+   (`_all_volume_ids` in `src/lcsas/cli/commands/consolidate.py`).
 2. Open a locked catalog connection and ensure schema is current
    (`cmd_consolidate`).
 3. Resolve `--media-type` to a `MediaType`; reject unknown names
@@ -272,6 +279,10 @@ two-phase consolidation.
 **Prerequisites:**
 - `--deprecate` and `--execute` are mutually exclusive
   (`cmd_consolidate`).
+- `--deprecate --all` names every `CONSOLIDATING` volume: the sources
+  of every consolidation staged so far. The safety check below refuses
+  the whole command while any of them has a pack on no new disc yet
+  (#1097).
 - For each source volume, every active pack must already exist on at
   least one other `BURNED`/`VERIFIED` volume — otherwise the
   deprecation safety check raises `ValueError`
@@ -927,7 +938,7 @@ each event does from every start state is pinned by
 | `unverified_receipt_imported` | `catalog import-receipts`, `verify_passed=null` (`burn-iso --no-verify`) | `STAGING`/`BURNING → BURNED`; disc recorded |
 | `failing_receipt_imported`    | `catalog import-receipts`, `verify_passed=false`   | first disc: `BURNING →` the status before its burn (#483, #810); no disc recorded |
 | `last_disc_lost`              | `lcsas copy deprecate`/`destroy [--lost]` of the last in-service disc | `→ DEPRECATED` plus an `auto-deprecated:` note, outside the graph (ADR 0003) |
-| `disc_back_in_service`        | a disc of a lost volume recorded or read again     | `DEPRECATED → VERIFIED`/`BURNED`, outside the graph (#726, #752) |
+| `disc_back_in_service`        | a disc of a lost volume recorded or read again, or put back in service by `lcsas copy reinstate` (always `BURNED`: nothing read it, #1097) | `DEPRECATED → VERIFIED`/`BURNED`, outside the graph (#726, #752) |
 | `consolidation_started`       | `lcsas consolidate --execute`, just after staging succeeds | `VERIFIED → CONSOLIDATING`               |
 | `consolidation_finished`      | `lcsas consolidate --deprecate`                    | `VERIFIED`/`CONSOLIDATING → DEPRECATED`; any other status is refused with a one-line reason, and no volume of the command changes (#905) |
 | `consolidation_abandoned`     | `lcsas session abort` or `stage --clean --force` of the consolidation's burn session (#817) | `CONSOLIDATING → VERIFIED` |

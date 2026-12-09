@@ -57,4 +57,4 @@ jobs:
             tests/recovery_hardening/test_tier3_musl_loader_glibc_host.py \
             -v -rs -p no:cacheprovider --junitxml="$RUNNER_TEMP/musl.xml"
           # A skip here means the check did not run: fail instead.
-          python scripts/ci_min_passed.py "$RUNNER_TEMP/musl.xml" --min-passed 2
+          python scripts/ci_min_passed.py "$RUNNER_TEMP/musl.xml" --min-passed 2 --max-skipped 0

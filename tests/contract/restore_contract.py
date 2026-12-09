@@ -216,6 +216,12 @@ class Faults:
     #: Run with ``LCSAS_PACK_CACHE_DIR`` set (a folder in the run's own
     #: work folder).
     pack_cache: bool = False
+    #: Builder only (#1064): paths whose pack's index file (one index
+    #: file per pack) has one byte flipped, so its MAC fails.
+    damaged_index: tuple[str, ...] = ()
+    #: Builder only (#1064): an older snapshot of the same tree is added,
+    #: with one byte flipped, so its MAC fails.
+    damaged_old_snapshot: bool = False
 
 
 @dataclass(frozen=True)
@@ -769,6 +775,43 @@ CASES: list[Case] = [
         ),
     ),
     Case(
+        name="an index file fails its MAC",
+        repo="builder", pack_per_blob=True,
+        tree={"a": b"alpha\n", "z": b"zed\n"},
+        faults=Faults(damaged_index=("a",)),
+        # #1064: the file is named and skipped, as tier 1 always did; the
+        # blob only it knew is listed and the rest is restored.
+        expect=Outcome(
+            exit=ReaderExit.NOT_ALL_RESTORED,
+            restored={b"z": File(b"zed\n")},
+            failures=(("a", "blob not in index: "),),
+            summary=_NOT_ALL,
+            says=(r"WARNING: index file [0-9a-f]{64} failed authentication; "
+                  r"skipping",
+                  r"1 index file\(s\) failed authentication and were "
+                  r"skipped"),
+        ),
+        replaces="new (#1064)",
+    ),
+    Case(
+        name="an older snapshot file fails its MAC: latest is not taken",
+        repo="builder",
+        tree={"a": b"alpha\n"},
+        faults=Faults(damaged_old_snapshot=True),
+        # #1064, #662: the damaged one may be the newest.
+        expect=Outcome(
+            exit=ReaderExit.FAILED,
+            restored={},
+            says=(r"WARNING: snapshot file [0-9a-f]{64} failed "
+                  r"authentication; skipping",
+                  r'ERROR: not restoring "latest" without a choice\.  Run '
+                  r"again with --snapshot [0-9a-f]{8} to restore that "
+                  r"snapshot, or use another copy of the disc\."),
+            never_says=(r"Check the password",),
+        ),
+        replaces="new (#1064)",
+    ),
+    Case(
         name="pack there but unreadable",
         needs="user",              # root reads a mode-000 file
         before=_MISSING_PACK_BEFORE,
@@ -1049,7 +1092,8 @@ def build(case: Case, work: Path) -> Built:
         layout: dict[str, list[str]] = {}
         repo = tier3_repo_builder.build_repo(
             work, dict(case.tree), pack_per_blob=case.pack_per_blob,
-            layout=layout)
+            layout=layout, index_per_pack=bool(case.faults.damaged_index))
+        _damage_builder_metadata(case.faults, repo, layout)
         gone: list[str] = []
         for spec in case.faults.missing:
             path, _, nth = os.fsdecode(spec).partition("#")
@@ -1111,6 +1155,35 @@ def build(case: Case, work: Path) -> Built:
             damaged.append((pack, off + length // 2, how))
     return Built(repo, src, outside, snapshot_before, missing,
                  walk(src, follow_outside=outside), damaged)
+
+
+def _flip_middle_byte(path: Path) -> None:
+    data = bytearray(path.read_bytes())
+    data[len(data) // 2] ^= 0xFF
+    path.write_bytes(bytes(data))
+
+
+def _damage_builder_metadata(faults: Faults, repo: Path,
+                             layout: dict[str, list[str]]) -> None:
+    """#1064: the index and snapshot damage of *faults*, done once on
+    the built repository (every reader runs on a copy)."""
+    for path in faults.damaged_index:
+        for pack in layout[path]:
+            _flip_middle_byte(repo / "index" / layout[f"index-{pack}"][0])
+    if faults.damaged_old_snapshot:
+        from lcsas.restore.restic_fallback import PurePythonRestorer, quiet_log
+        from tests.unit.test_restic_fallback import _encrypt_with_master
+        from tests.unit.tier3_repo_builder import PASSWORD as BUILDER_PW
+
+        with quiet_log():
+            (snap,) = PurePythonRestorer(
+                repo, password=BUILDER_PW).list_snapshots()
+        raw = json.dumps({"time": "2025-06-01T09:00:00Z", "tree": snap.tree,
+                          "paths": ["/home/test"],
+                          "hostname": "testhost"}).encode()
+        old = repo / "snapshots" / hashlib.sha256(raw).hexdigest()
+        old.write_bytes(_encrypt_with_master(raw))
+        _flip_middle_byte(old)
 
 
 # ── Running a reader ────────────────────────────────────────────────

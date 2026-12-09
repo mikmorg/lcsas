@@ -19,6 +19,15 @@ Over each catalog this runs:
 
 No rustic, no xorriso: the repository is the disc's own metadata of the
 set (config, keys, index, snapshots), committed beside the catalogs.
+
+Each release's catalog is tied to its tag (#1103): ``<release>.json``
+names the final release tag vX.Y.Z it belongs to and the commit it was
+made at, and every final release tag in git has a catalog made at that
+tag's commit.  Before, the release list was this folder's contents, so a
+release with no catalog passed, and v1.0's was made from pre-rc12 code.
+A catalog for a release not tagged yet is provisional: once the tag
+exists it must be made again at the tag (make_catalogs.py's docstring).
+CI's recovery-hardening job fetches the tags for this.
 """
 from __future__ import annotations
 
@@ -27,6 +36,7 @@ import json
 import logging
 import os
 import platform
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -100,6 +110,84 @@ def test_every_release_has_its_catalogs() -> None:
     for release in _releases():
         kinds = {k for _, r, k in CATALOGS if r == release}
         assert kinds == set(KINDS), (release, sorted(kinds ^ set(KINDS)))
+
+
+#: A final release tag; release candidates (vX.Y.Z-rcN) make no catalog.
+RELEASE_TAG = re.compile(r"^v\d+\.\d+\.\d+$")
+
+
+def tag_problems(releases: dict[str, dict[str, object]],
+                 tags: dict[str, str]) -> list[str]:
+    """Why the catalogs are not tied to the release tags, or [].
+
+    *releases* maps a catalog's release name to its ``<release>.json``;
+    *tags* maps each final release tag in git to its commit.
+    """
+    problems: list[str] = []
+    made_for: dict[str, str] = {}
+    for name, info in sorted(releases.items()):
+        tag, made = info.get("tag"), info.get("made_at")
+        if not (isinstance(tag, str) and RELEASE_TAG.match(tag)
+                and (tag == name or tag.startswith(name + "."))):
+            problems.append(f"{name}.json: tag {tag!r} is not a final release tag of {name}")
+            continue
+        if not (isinstance(made, str) and re.fullmatch(r"[0-9a-f]{40}", made)):
+            problems.append(f"{name}.json: made_at {made!r} is not a commit id")
+            continue
+        made_for[tag] = name
+        if tag in tags and tags[tag] != made:
+            problems.append(
+                f"{name}.json was made at {made[:12]}, but {tag} is {tags[tag][:12]}: "
+                "make the catalogs again at the tag (make_catalogs.py)")
+    for tag in sorted(set(tags) - set(made_for)):
+        problems.append(f"release {tag} has no catalog: make it at the tag "
+                        "(make_catalogs.py --release)")
+    return problems
+
+
+def _git_tags() -> dict[str, str] | None:
+    """{tag: commit} of every v* tag, or None outside a git checkout."""
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(ROOT), "for-each-ref",
+             "--format=%(refname:short) %(objectname) %(*objectname)", "refs/tags/v*"],
+            check=True, capture_output=True, text=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    tags = {}
+    for line in out.splitlines():
+        name, obj, *peeled = line.split()
+        tags[name] = peeled[0] if peeled else obj  # an annotated tag's commit
+    return tags
+
+
+def test_every_release_tag_has_its_catalog_made_at_the_tag() -> None:
+    tags = _git_tags()
+    if os.environ.get("GITHUB_ACTIONS"):
+        assert tags, ("no v* tags in this checkout: the job must fetch them "
+                      "(actions/checkout fetches none)")
+    if tags is None:
+        pytest.skip("not a git checkout")
+    final = {t: c for t, c in tags.items() if RELEASE_TAG.match(t)}
+    problems = tag_problems(_releases(), final)
+    assert not problems, "\n".join(problems)
+
+
+def test_tag_problems_catches_each_drift() -> None:
+    good = "a" * 40
+    other = "b" * 40
+    ok = {"v1.0": {"tag": "v1.0.0", "made_at": good}}
+    assert tag_problems(ok, {"v1.0.0": good}) == []
+    # Not tagged yet: provisional, passes.
+    assert tag_problems(ok, {}) == []
+    # Tagged at another commit: made from other code.
+    assert "make the catalogs again" in tag_problems(ok, {"v1.0.0": other})[0]
+    # A release tag with no catalog.
+    assert "v1.1.0 has no catalog" in tag_problems(ok, {"v1.0.0": good, "v1.1.0": other})[0]
+    # A catalog not tied to a tag, or tied to a candidate or another release.
+    for bad in ({}, {"tag": "v1.0.0-rc12", "made_at": good},
+                {"tag": "v1.1.0", "made_at": good}, {"tag": "v1.0.0", "made_at": "c9e6"}):
+        assert tag_problems({"v1.0": bad}, {}), bad
 
 
 def _unpack(name: str, dst: Path) -> Path:

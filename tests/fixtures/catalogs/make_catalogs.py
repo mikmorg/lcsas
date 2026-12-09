@@ -4,6 +4,19 @@ release; never by a test.
     PYTHONPATH=src python3 -m tests.fixtures.catalogs.make_catalogs \\
         --release v1.0 [--work DIR]
 
+A release step (#1103): at each final release tag vX.Y.Z (release
+candidates have none), in a clean checkout of the tag
+
+    git worktree add /tmp/at-tag vX.Y.Z && cd /tmp/at-tag
+    PYTHONPATH=src python3 -m tests.fixtures.catalogs.make_catalogs \\
+        --release vX.Y --next vX.Y
+
+then copy this folder's new files to master and commit them.
+``--release`` refuses any other checkout, and writes the tag and its
+commit into ``<release>.json`` (``tag``, ``made_at``);
+test_catalogs_across_releases.py fails while a release tag has no
+catalog, or one not made at that tag's commit.
+
 Each release adds its own disc catalog and keeps the older ones, so the
 gate reads every release's disc catalog with the newest readers
 (``tests/recovery_hardening/test_catalogs_across_releases.py``).
@@ -159,8 +172,31 @@ def _backup(inst: ScratchInstall, name: str, filename: str) -> None:
              "HOME": str(inst.root / "tmp")})
 
 
+def made_at(release: str) -> tuple[str, str]:
+    """(tag, commit) of this checkout, which must be a clean checkout of
+    release *release*'s tag vX.Y.Z (#1103)."""
+    root = HERE.parents[2]
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-C", str(root), *args], check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    try:
+        tag = git("describe", "--exact-match", "--tags", "--match", "v*", "HEAD")
+    except subprocess.CalledProcessError:
+        raise SystemExit("make a release's catalog at its tag: check out vX.Y.Z "
+                         "first (see this file's docstring)") from None
+    if not (tag == release or tag.startswith(release + ".")) or "-" in tag:
+        raise SystemExit(f"HEAD is {tag}, not a final release tag of {release}")
+    if git("status", "--porcelain", "--untracked-files=no"):
+        raise SystemExit("the checkout has changes: make the catalog from the tag as it is")
+    return tag, git("rev-parse", "HEAD")
+
+
 def make_release(release: str, work: Path) -> None:
     from tests.integration.scratch_install import ScratchInstall
+
+    tag, commit = made_at(release)
 
     inst = ScratchInstall(work / "install", repos=("alpha", "beta"))
     _backup(inst, "alpha", "a1.bin")
@@ -192,6 +228,8 @@ def make_release(release: str, work: Path) -> None:
         "labels": sorted(trees),
         "repo_id": repo_id,
         "snapshots": [snap1, snap2],
+        "tag": tag,
+        "made_at": commit,
     }, indent=2) + "\n")
 
 

@@ -193,3 +193,64 @@ def test_a_node_without_a_usable_size_or_mtime_is_never_skipped(
     assert fb._already_restored(
         {"size": 6, "mtime": "2026-01-15T10:00:00Z"}, path
     )
+
+
+def test_times_are_set_where_utime_cannot_leave_a_link_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#1063: on Windows ``os.utime(..., follow_symlinks=False)`` raises
+    NotImplementedError before it touches the file.  The times of files
+    and folders are still set, so a second run keeps every file."""
+    real = os.utime
+
+    def windows_utime(path: Any, times: Any = None, *,
+                      follow_symlinks: bool = True) -> None:
+        if not follow_symlinks:
+            raise NotImplementedError(
+                "utime: follow_symlinks unavailable on this platform")
+        real(path, times)
+
+    repo = build_repo(tmp_path, _TREE)
+    target = tmp_path / "out"
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(os, "utime", windows_utime)
+        mp.setattr(os, "supports_follow_symlinks",
+                   set(os.supports_follow_symlinks) - {real})
+        _restore(repo, target, monkeypatch)
+        for path in (target / "a.txt", target / "d1" / "d2" / "c.txt"):
+            assert abs(path.stat().st_mtime - _MTIME) < 1
+        restorer, reads = _restore(repo, target, monkeypatch)
+    assert not reads
+    assert restorer._resumed == 4
+
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0,
+                    reason="root writes into a read-only folder")
+def test_a_rerun_fills_a_read_only_folder(tmp_path: Path) -> None:
+    """#1073: a file of a 0555 folder skipped by the first run (its disc
+    was not there) is restored by the rerun; the folder ends 0555."""
+    layout: dict[str, list[str]] = {}
+    repo = build_repo(tmp_path, {"ro": {"a": b"alpha\n", "b": b"bravo\n"}},
+                      pack_per_blob=True, layout=layout,
+                      dir_modes={"ro": 0o555})
+    (pack,) = layout["ro/b"]
+    pack_file = repo / "data" / pack[:2] / pack
+    away = tmp_path / "away"
+    pack_file.rename(away)
+    target = tmp_path / "out"
+    try:
+        first = fb.PurePythonRestorer(repo, password=PASSWORD,
+                                      interactive=False)
+        first.restore(target)
+        assert first.failures == 1
+        assert (target / "ro").stat().st_mode & 0o777 == 0o555
+        away.rename(pack_file)
+        second = fb.PurePythonRestorer(repo, password=PASSWORD,
+                                       interactive=False)
+        second.restore(target)
+        assert second.failures == 0
+        assert (target / "ro" / "b").read_bytes() == b"bravo\n"
+        assert (target / "ro").stat().st_mode & 0o777 == 0o555
+    finally:
+        if (target / "ro").exists():
+            (target / "ro").chmod(0o755)
