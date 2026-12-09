@@ -1941,6 +1941,9 @@ def test_a_resumed_second_set_then_another_set_keeps_the_first_folder(
          "letters= D\r\nsnapshot=latest\r\nolder=\r\n").encode())
     # The stopped restore had written one file.
     stopped = wine.drive_c / f"docs-{photos.name_cmd}"
+    # The prefix is shared by the module: an earlier test may have
+    # restored into this folder already.
+    shutil.rmtree(stopped, ignore_errors=True)
     stopped.mkdir()
     (stopped / "notes.txt").write_bytes(photos.files["notes.txt"])
     (stopped / ".lcsas-restore-marker").write_bytes(f"{photos.repo_id}\r\n".encode())
@@ -2034,7 +2037,11 @@ def test_an_exclamation_mark_in_the_profile_or_a_folder(
         b'set "LOCALAPPDATA=C:\\users\\Kim!\\AppData\\Local"\r\n'
         b'set "TEMP=C:\\users\\Kim!\\Temp"\r\n'
         b'set "TMP=C:\\users\\Kim!\\Temp"\r\n'
-        b"call D:\\recovery\\scripts\\restore.bat %*\r\n")
+        b"call D:\\recovery\\scripts\\restore.bat %*\r\n"
+        # Wine's cmd /c gives a batch's own exit code only for an
+        # explicit exit: without it the wine on the CI runner returned 1
+        # for the 2 restore.bat exits with.
+        b"exit /b %errorlevel%\r\n")
     # The free-space check is skipped: with no pack cache yet its `dir`
     # of that folder trips wine (see the resumed-set test above).  The
     # META disc stays writable: wine says "Access denied" aloud for the
