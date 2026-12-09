@@ -1170,6 +1170,11 @@ REM once: a folder that fails the checks below is asked for again.
 if defined FOLDER_ARG goto :target_from_flag
 echo Type a folder, or ENTER for the one in brackets; Q then ENTER quits.
 set /p "TARGET=Restore to which folder? [%DEFAULT_TARGET%]: "
+REM #1076: the "!" check comes first, before !TARGET! is used at all.
+REM cmd keeps a "!" in the value of !TARGET!, but the wine on the CI
+REM runner reads the value again and drops it.
+call :has_bang TARGET
+if defined HAS_BANG goto :target_bang
 if /i "!TARGET!"=="q" goto :target_quit
 goto :target_typed
 :target_from_flag
@@ -1186,6 +1191,7 @@ REM mark out of every %TARGET% below, so the marker, the folder made and
 REM tier 1 would use another folder than the one shown.  Asked again.
 call :has_bang TARGET
 if not defined HAS_BANG goto :target_no_bang
+:target_bang
 echo.
 echo  !TARGET! has an exclamation mark in its name.  cmd takes that
 echo  mark out of the folder names this script passes on, so the restore
@@ -2370,6 +2376,9 @@ set "HB_V="
 set "HB="
 if not defined %~1 goto :hb_done
 call set "HB_V=%%%~1%%"
+if not defined HB_V goto :hb_done
+REM Quotes out first: a typed "C:\my folder" must not break the if.
+set "HB_V=%HB_V:"=%"
 if not defined HB_V goto :hb_done
 if not "%HB_V:!=%"=="%HB_V%" set "HB=1"
 :hb_done
