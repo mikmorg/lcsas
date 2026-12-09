@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, NoReturn
 from lcsas import __version__
 from lcsas.cli.commands.burn import cmd_burn_iso, cmd_burn_session
 from lcsas.cli.commands.catalog import (
+    cmd_catalog_backup,
     cmd_catalog_import,
     cmd_catalog_rebuild,
     cmd_catalog_reconcile,
@@ -301,6 +302,12 @@ def build_parser() -> argparse.ArgumentParser:
     status_p.add_argument("--older-than-days", type=int, default=365,
                           help="Staleness threshold in days for --stale-copies "
                                "and the summary warning (default: 365).")
+    status_p.add_argument("--media-batch", type=str, default=None,
+                          metavar="NAME",
+                          help="List every disc from this media batch, "
+                               "with its location and status: after a "
+                               "read error, the discs that may fail "
+                               "next.")
     status_p.add_argument("--redundancy", action="store_true", default=False,
                           help="Blast-radius report: under-replicated packs "
                                "grouped by the volume holding them.")
@@ -359,6 +366,12 @@ def build_parser() -> argparse.ArgumentParser:
                              "they are skipped.")
     burn_p.add_argument("--dry-run", "-n", action="store_true", default=False,
                         help="Show burn plan without making changes.")
+    burn_p.add_argument("--media-batch", type=str, default=None,
+                        metavar="NAME",
+                        help="The media batch the blank discs come from "
+                             "(e.g. the lot number on the spindle), "
+                             "recorded on every disc this run records. "
+                             "`lcsas status --media-batch NAME` lists them.")
 
     # --- stage ---
     stage_p = subparsers.add_parser(
@@ -413,7 +426,9 @@ def build_parser() -> argparse.ArgumentParser:
     stage_p.add_argument("--session", type=str, default=None,
                          help="Session ID (for --clean).")
     stage_p.add_argument("--dry-run", "-n", action="store_true", default=False,
-                         help="Show staging plan without creating ISOs or catalog rows.")
+                         help="Show staging plan without creating ISOs or "
+                              "catalog rows. With --clean: show what would "
+                              "be deleted, and delete nothing.")
     stage_p.add_argument("--allow-split-drift", dest="allow_escrow_drift",
                          action="store_true", default=False,
                          help="Proceed even if lcsas.toml's split/K/N "
@@ -505,6 +520,12 @@ def build_parser() -> argparse.ArgumentParser:
                                       help="Show packs present/missing at a location.")
     loc_status_p.add_argument("name", help="Location name.")
 
+    loc_discs_p = loc_sub.add_parser(
+        "discs",
+        help="List the discs kept at a location, with their status, burn "
+             "date, last read-back and media batch.")
+    loc_discs_p.add_argument("name", help="Location name.")
+
     loc_rename_p = loc_sub.add_parser(
         "rename", help="Rename a location; its discs and history follow.")
     loc_rename_p.add_argument("old_name", help="Current location name.")
@@ -527,9 +548,11 @@ def build_parser() -> argparse.ArgumentParser:
     # --- copy ---
     copy_p = subparsers.add_parser(
         "copy",
-        help="Record the fate of a disc (deprecate/destroy).",
+        help="Record the fate of a disc (deprecate/destroy), or undo it "
+             "(reinstate).",
     )
-    copy_p.set_defaults(func=_usage("Usage: lcsas copy {deprecate,destroy}"))
+    copy_p.set_defaults(func=_usage(
+        "Usage: lcsas copy {deprecate,destroy,reinstate}"))
     copy_sub = copy_p.add_subparsers(dest="copy_command")
 
     copy_dep_p = copy_sub.add_parser(
@@ -561,14 +584,31 @@ def build_parser() -> argparse.ArgumentParser:
         "--lost", action="store_true", default=False,
         help="The disc is lost (whereabouts unknown), not destroyed by you. "
              "Its status is DESTROYED either way; the volume's events "
-             "record it as lost. Asks you to type 'yes' first: a disc "
-             "recorded as lost cannot be recorded as found later.",
+             "record it as lost. Asks you to type 'yes' first. A lost disc "
+             "found again is put back with 'lcsas copy reinstate'.",
     )
     copy_des_p.add_argument(
         "--yes", action="store_true", default=False,
         help="Record it without asking (for scripts). --lost always asks "
              "first, and so does a plain destroy of the volume's last disc "
              "in service; without a terminal those need --yes.",
+    )
+
+    copy_rein_p = copy_sub.add_parser(
+        "reinstate",
+        help="Put a deprecated, destroyed or lost disc back in service (a "
+             "disc found again, or recorded by mistake).",
+    )
+    copy_rein_p.set_defaults(func=cmd_copy)
+    copy_rein_p.add_argument("volume_label",
+                             help="Volume label (e.g. LCSAS_BD25_2026_0001).")
+    copy_rein_p.add_argument("location",
+                             help="Location where the disc is kept (e.g. "
+                                  "Home_Shelf).")
+    copy_rein_p.add_argument(
+        "--yes", action="store_true", default=False,
+        help="Put it back without asking (for scripts). Without a terminal, "
+             "reinstate needs --yes.",
     )
 
     # --- volume ---
@@ -596,7 +636,8 @@ def build_parser() -> argparse.ArgumentParser:
     # --- catalog ---
     cat_p = subparsers.add_parser("catalog", help="Catalog management.")
     cat_p.set_defaults(func=_usage(
-        "Usage: lcsas catalog {import-receipts|validate|reconcile|rebuild}"
+        "Usage: lcsas catalog "
+        "{import-receipts|validate|reconcile|rebuild|backup}"
     ))
     cat_sub = cat_p.add_subparsers(dest="catalog_command")
     cat_import_p = cat_sub.add_parser("import-receipts",
@@ -620,6 +661,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--allow-other-location", action="store_true", default=False,
         help="Accept a first disc at a location other than the one its "
              "volume was staged for.",
+    )
+    cat_import_p.add_argument(
+        "--media-batch", type=str, default=None, metavar="NAME",
+        help="The media batch the burned discs come from, recorded on "
+             "every disc these receipts record.",
     )
 
     cat_validate_p = cat_sub.add_parser(
@@ -688,6 +734,21 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         required=True,
         help="Path for the rebuilt master catalog (created or merged into).",
+    )
+
+    cat_backup_p = cat_sub.add_parser(
+        "backup",
+        help="Copy the master catalog to a file; safe while cron runs "
+             "scan or stage.",
+    )
+    cat_backup_p.set_defaults(func=cmd_catalog_backup)
+    cat_backup_p.add_argument(
+        "dest", type=Path,
+        help="The backup file to write (e.g. /media/usb/catalog-backup.db).",
+    )
+    cat_backup_p.add_argument(
+        "--force", action="store_true", default=False,
+        help="Replace the backup file if it exists.",
     )
 
     # --- restore ---
@@ -794,10 +855,16 @@ def build_parser() -> argparse.ArgumentParser:
     # --- consolidate ---
     cons_p = subparsers.add_parser("consolidate", help="Merge volumes into a larger one.")
     cons_p.set_defaults(func=cmd_consolidate)
-    cons_p.add_argument("volume_ids", nargs="+", metavar="VOLUME",
+    cons_p.add_argument("volume_ids", nargs="*", metavar="VOLUME",
                         type=_volume_ref,
                         help="Volume labels (or catalog volume IDs) to "
-                             "consolidate.")
+                             "consolidate. Not with --all.")
+    cons_p.add_argument("--all", dest="consolidate_all", action="store_true",
+                        default=False,
+                        help="Every VERIFIED volume: re-burn the whole "
+                             "archive onto fresh discs. With --deprecate: "
+                             "every CONSOLIDATING volume, the sources a "
+                             "consolidation staged.")
     cons_p.add_argument("--media-type", dest="target_media", type=str, default=None,
                         help="Media type for the consolidated volumes "
                              "(default: media_type in [defaults] of "
@@ -875,6 +942,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="With --mark-verified: make a volume VERIFIED although no ISO "
              "hash is on record to match its disc to the staged ISO. Check "
              "the disc first.",
+    )
+    verify_p.add_argument(
+        "--media-batch", type=str, default=None, metavar="NAME",
+        help="With --disc or --mark-verified: record the media batch of "
+             "that disc (also of a disc recorded before), when the check "
+             "passes.",
     )
 
     # --- session ---

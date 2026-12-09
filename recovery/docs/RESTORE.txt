@@ -368,7 +368,8 @@ design rationale.
 
 Before dispatching to a tier, restore.sh pre-flights each binary
 with a size check plus a `--help` dry-run.
-If a binary is zero-byte, wrong-arch, or otherwise unrunnable, you
+If a binary is zero-byte, wrong-arch, crashes on `--help`, or is
+otherwise unrunnable, you
 will see a line like:
     [tier N] /path/to/binary is present but failed pre-flight
     (zero-byte / wrong arch / corrupted binary); skipping

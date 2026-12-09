@@ -1,4 +1,4 @@
-"""``lcsas copy``: deprecate, destroy."""
+"""``lcsas copy``: deprecate, destroy, reinstate."""
 
 from __future__ import annotations
 
@@ -130,6 +130,8 @@ def cmd_copy(args: argparse.Namespace) -> int:
         if vol is None:
             logger.error(f"Volume '{args.volume_label}' not found.")
             return 1
+        if args.copy_command == "reinstate":
+            return _reinstate(conn, vol.volume_id, args)
         # Warn on the change to lost, not only on auto-deprecation: a lost
         # volume that regained a disc before #726 stayed DEPRECATED, so
         # losing that disc again demotes nothing but makes the volume lost
@@ -141,8 +143,8 @@ def cmd_copy(args: argparse.Namespace) -> int:
                 answer = _confirm_lost(conn, vol.volume_id,
                                        args.volume_label, args.location)
             else:
-                # #1096: no way back either, and the last disc in service
-                # makes the volume lost: ask, as --lost does.
+                # #1096: the last disc in service makes the volume lost:
+                # ask, as --lost does.
                 answer = _confirm_last_disc(
                     conn, vol.volume_id, args.volume_label, args.location,
                     deprecate=args.copy_command == "deprecate",
@@ -234,9 +236,9 @@ def _confirm_lost(
             f"new volume.")
     logger.warning(
         "This records the disc of %s at %s as lost (disc status "
-        "DESTROYED).%s There is no way back: a disc recorded as lost cannot "
-        "be recorded as found later, even if it turns up.",
-        label, location, last,
+        "DESTROYED).%s If it turns up later, 'lcsas copy reinstate %s %s' "
+        "puts it back in service.",
+        label, location, last, label, location,
     )
     return _ask("Type 'yes' to record it as lost, or anything else "
                 "to cancel: ")
@@ -282,11 +284,64 @@ def _confirm_last_disc(
     logger.warning(
         "This records the disc of %s at %s as %s. It is the last disc of %s "
         "in service, so %s becomes a lost volume and the next 'lcsas stage' "
-        "puts its packs on a new volume. There is no way back: no command "
-        "puts the disc back in service.",
-        label, location, recorded, label, label,
+        "puts its packs on a new volume. If this is a mistake, 'lcsas copy "
+        "reinstate %s %s' puts the disc back in service.",
+        label, location, recorded, label, label, label, location,
     )
     return _ask("Type 'yes' to record it, or anything else to cancel: ")
+
+
+def _reinstate(
+    conn: sqlite3.Connection, volume_id: int, args: argparse.Namespace,
+) -> int:
+    """``lcsas copy reinstate LABEL LOCATION``: put a deprecated,
+    destroyed or lost disc back in service (#1097): a disc found again,
+    or a mistyped ``copy deprecate``/``copy destroy``.
+
+    Asks first, unless ``--yes``: the catalog then relies on a disc it
+    had given up, and a lost volume stops being burned again.
+    """
+    from lcsas.db.queries import get_lost_volume_ids
+    from lcsas.db.volume_copies import (
+        disc_status_word,
+        get_copy_at_location,
+        reinstate_copy,
+    )
+
+    label, location = args.volume_label, args.location
+    disc = get_copy_at_location(conn, volume_id, location)
+    if (disc is not None and disc.status != "ACTIVE"
+            and not getattr(args, "yes", False)):
+        was = disc_status_word(conn, volume_id, location, disc.status)
+        lost_volume = ""
+        if volume_id in get_lost_volume_ids(conn):
+            lost_volume = (
+                f" {label} is then no longer a lost volume: the next "
+                f"'lcsas stage' does not burn its packs again, and it counts "
+                f"as BURNED until a disc of it is read back.")
+        out_of_hands = (" A lost disc was out of your hands: read it back "
+                        "before you rely on it." if was == "lost" else "")
+        logger.warning(
+            "This puts the disc of %s at %s back in service; it is recorded "
+            "as %s. Do it only if you have the disc there.%s%s",
+            label, location, was, lost_volume, out_of_hands,
+        )
+        answer = _ask("Type 'yes' to put it back in service, or anything "
+                      "else to cancel: ")
+        if answer is not None:
+            return answer
+    try:
+        was, revived = reinstate_copy(conn, volume_id, location)
+    except ValueError as exc:
+        logger.error("%s. Nothing was recorded.", exc)
+        return 1
+    logger.info(f"Recorded the disc of {label} at {location} as in service "
+                f"again (it was {was}).")
+    # A lost volume coming back is announced by disc_back_in_service.
+    del revived
+    logger.info(f"Read it back with: lcsas verify {label} --disc --location "
+                f"{location}")
+    return 0
 
 
 def _ask(prompt: str) -> int | None:

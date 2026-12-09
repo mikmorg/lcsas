@@ -145,7 +145,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
             total_scanned += len(packs_on_disk)
             repos_scanned += 1
 
-            analyzer = DeltaAnalyzer(conn, packs_on_disk, db_repo_id)
+            analyzer = DeltaAnalyzer(conn, packs_on_disk, db_repo_id,
+                                     mirror_path / "data")
             new_packs = analyzer.register_new_packs()
             # #667: a pack an earlier scan marked pruned but this scan found
             # is in the mirror: back to the active pool.  Like registration,

@@ -19,7 +19,8 @@ Crypto stack (all self-contained — no pip packages required):
     ========================  ================================
     Primitive                 Source
     ========================  ================================
-    scrypt (KDF)              ``hashlib.scrypt`` (stdlib ≥ 3.6)
+    scrypt (KDF)              ``hashlib.scrypt``, else the pure
+                              ``_scrypt_pure`` below (#1065)
     AES-256-CTR               ``lcsas.restore._aes_fast`` (native
                               OpenSSL if usable, else ``_aes_pure``)
     AES-128-ECB (Poly1305)    ``lcsas.restore._aes_pure``
@@ -50,12 +51,14 @@ import contextlib
 import errno
 import hashlib
 import json
+import ntpath
 import os
 import re
 import stat
+import struct
 import sys
 import time
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Generator, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -287,6 +290,11 @@ class IntegrityError(Exception):
     """MAC verification failed — data corrupted or wrong key."""
 
 
+class SnapshotChoiceError(ValueError):
+    """#1064: "latest" was not restored because a snapshot file could
+    not be read (the message is tier 1's)."""
+
+
 class KeyFileCorruptError(IntegrityError):
     """A key file could not be read or parsed (#481).
 
@@ -348,6 +356,28 @@ def password_from_file_bytes(data: bytes) -> bytes:
 def read_password_file(path: Path) -> bytes:
     """Read *path* and return its password (see password_from_file_bytes)."""
     return password_from_file_bytes(path.read_bytes())
+
+
+def _extended_path(path: str) -> str:
+    """#1077: the Windows extended-length form of *path* (``\\\\?\\``
+    and the full path, ``\\\\?\\UNC\\server\\share\\...`` for a share),
+    which Windows takes past 260 characters without LongPathsEnabled.
+    The full path is made first, as the prefix turns off Windows' own
+    path parsing ("/", "." and ".."); tier 1: lcsas_w_path."""
+    if path.startswith(("\\\\?\\", "\\\\.\\")):
+        return path
+    full = ntpath.abspath(path)
+    if full.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + full[2:]
+    return "\\\\?\\" + full
+
+
+def _io_path(target: Path) -> Path:
+    """#1077: the path the restore writes *target* through: its
+    extended-length form on Windows, else itself."""
+    if os.name == "nt":
+        return Path(_extended_path(str(target)))
+    return target
 
 
 def _disk_full_abort(path: Path, exc: OSError) -> RestoreAbortedError:
@@ -678,6 +708,21 @@ def _case_clash(path: Path, other: Path) -> bool:
     return (st.st_dev, st.st_ino) == (so.st_dev, so.st_ino)
 
 
+def _owner_rwx(folder: Path) -> None:
+    """#1073: give the owner read, write and search on *folder* (a
+    folder this restore made or an earlier one left, never a link) while
+    its items are restored: a rerun could not make a file in a read-only
+    folder.  The node's mode is applied after its items, as before.  As
+    tier 1 (#654, tree.c), and rustic.  Windows: a folder's read-only
+    flag does not stop files being made in it, so nothing is done."""
+    if os.name == "nt":
+        return
+    with contextlib.suppress(OSError):
+        st = os.lstat(folder)
+        if stat.S_ISDIR(st.st_mode) and st.st_mode & 0o700 != 0o700:
+            os.chmod(folder, stat.S_IMODE(st.st_mode) | 0o700)
+
+
 def _clear_read_only(path: Path) -> None:
     """#1068: Windows will not replace a read-only file (one an earlier
     restore made read-only): make the file at *path*, if any, writable
@@ -943,6 +988,206 @@ def _scrypt_maxmem(n: object, r: object, p: object) -> int:
     return min(max(128 * r * (n + p + 3), 2**25), 2**31 - 1)
 
 
+# ── scrypt without OpenSSL (#1065) ──────────────────────────────
+#
+# hashlib.scrypt (and hashlib.pbkdf2_hmac, from 3.12) come from
+# OpenSSL: a Python built from source without its headers has neither.
+# Tier 3 is the last resort for exactly such a Python, so RFC 7914 is
+# implemented here with hashlib.sha256 alone (always built in).  It is
+# slow (see _SCRYPT_PURE_NOTE) and is used only when hashlib.scrypt is
+# missing.  The cost limits above apply to it as well.
+
+_SCRYPT_PURE_NOTE = (
+    "This Python has no hashlib.scrypt (it was built without OpenSSL), "
+    "so the key is worked out in pure Python. This takes a few minutes "
+    "for each key file tried; the restore itself is not slowed."
+)
+_said_scrypt_pure = False
+
+
+def _hmac_sha256_pbkdf2_1(password: bytes, salt: bytes, dklen: int) -> bytes:
+    """PBKDF2-HMAC-SHA256 with one iteration (RFC 8018 section 5.2), as
+    scrypt uses it, with the HMAC made from ``hashlib.sha256`` alone."""
+    key = password if len(password) <= 64 else hashlib.sha256(password).digest()
+    key = key.ljust(64, b"\0")
+    inner = hashlib.sha256(bytes(c ^ 0x36 for c in key))
+    inner.update(salt)
+    outer = hashlib.sha256(bytes(c ^ 0x5C for c in key))
+    out = bytearray()
+    i = 1
+    while len(out) < dklen:
+        h = inner.copy()
+        h.update(i.to_bytes(4, "big"))
+        o = outer.copy()
+        o.update(h.digest())
+        out += o.digest()
+        i += 1
+    return bytes(out[:dklen])
+
+
+def _salsa20_8_xor(a: list[int], b: list[int], off: int) -> list[int]:
+    """Salsa20/8 core (RFC 7914 section 3) of the 16 words ``a`` XOR
+    ``b[off:off + 16]``, unrolled for speed."""
+    j0 = x0 = a[0] ^ b[off]
+    j1 = x1 = a[1] ^ b[off + 1]
+    j2 = x2 = a[2] ^ b[off + 2]
+    j3 = x3 = a[3] ^ b[off + 3]
+    j4 = x4 = a[4] ^ b[off + 4]
+    j5 = x5 = a[5] ^ b[off + 5]
+    j6 = x6 = a[6] ^ b[off + 6]
+    j7 = x7 = a[7] ^ b[off + 7]
+    j8 = x8 = a[8] ^ b[off + 8]
+    j9 = x9 = a[9] ^ b[off + 9]
+    j10 = x10 = a[10] ^ b[off + 10]
+    j11 = x11 = a[11] ^ b[off + 11]
+    j12 = x12 = a[12] ^ b[off + 12]
+    j13 = x13 = a[13] ^ b[off + 13]
+    j14 = x14 = a[14] ^ b[off + 14]
+    j15 = x15 = a[15] ^ b[off + 15]
+    for _ in range(4):
+        t = (x0 + x12) & 0xFFFFFFFF
+        x4 ^= ((t << 7) & 0xFFFFFFFF) | (t >> 25)
+        t = (x4 + x0) & 0xFFFFFFFF
+        x8 ^= ((t << 9) & 0xFFFFFFFF) | (t >> 23)
+        t = (x8 + x4) & 0xFFFFFFFF
+        x12 ^= ((t << 13) & 0xFFFFFFFF) | (t >> 19)
+        t = (x12 + x8) & 0xFFFFFFFF
+        x0 ^= ((t << 18) & 0xFFFFFFFF) | (t >> 14)
+        t = (x5 + x1) & 0xFFFFFFFF
+        x9 ^= ((t << 7) & 0xFFFFFFFF) | (t >> 25)
+        t = (x9 + x5) & 0xFFFFFFFF
+        x13 ^= ((t << 9) & 0xFFFFFFFF) | (t >> 23)
+        t = (x13 + x9) & 0xFFFFFFFF
+        x1 ^= ((t << 13) & 0xFFFFFFFF) | (t >> 19)
+        t = (x1 + x13) & 0xFFFFFFFF
+        x5 ^= ((t << 18) & 0xFFFFFFFF) | (t >> 14)
+        t = (x10 + x6) & 0xFFFFFFFF
+        x14 ^= ((t << 7) & 0xFFFFFFFF) | (t >> 25)
+        t = (x14 + x10) & 0xFFFFFFFF
+        x2 ^= ((t << 9) & 0xFFFFFFFF) | (t >> 23)
+        t = (x2 + x14) & 0xFFFFFFFF
+        x6 ^= ((t << 13) & 0xFFFFFFFF) | (t >> 19)
+        t = (x6 + x2) & 0xFFFFFFFF
+        x10 ^= ((t << 18) & 0xFFFFFFFF) | (t >> 14)
+        t = (x15 + x11) & 0xFFFFFFFF
+        x3 ^= ((t << 7) & 0xFFFFFFFF) | (t >> 25)
+        t = (x3 + x15) & 0xFFFFFFFF
+        x7 ^= ((t << 9) & 0xFFFFFFFF) | (t >> 23)
+        t = (x7 + x3) & 0xFFFFFFFF
+        x11 ^= ((t << 13) & 0xFFFFFFFF) | (t >> 19)
+        t = (x11 + x7) & 0xFFFFFFFF
+        x15 ^= ((t << 18) & 0xFFFFFFFF) | (t >> 14)
+        t = (x0 + x3) & 0xFFFFFFFF
+        x1 ^= ((t << 7) & 0xFFFFFFFF) | (t >> 25)
+        t = (x1 + x0) & 0xFFFFFFFF
+        x2 ^= ((t << 9) & 0xFFFFFFFF) | (t >> 23)
+        t = (x2 + x1) & 0xFFFFFFFF
+        x3 ^= ((t << 13) & 0xFFFFFFFF) | (t >> 19)
+        t = (x3 + x2) & 0xFFFFFFFF
+        x0 ^= ((t << 18) & 0xFFFFFFFF) | (t >> 14)
+        t = (x5 + x4) & 0xFFFFFFFF
+        x6 ^= ((t << 7) & 0xFFFFFFFF) | (t >> 25)
+        t = (x6 + x5) & 0xFFFFFFFF
+        x7 ^= ((t << 9) & 0xFFFFFFFF) | (t >> 23)
+        t = (x7 + x6) & 0xFFFFFFFF
+        x4 ^= ((t << 13) & 0xFFFFFFFF) | (t >> 19)
+        t = (x4 + x7) & 0xFFFFFFFF
+        x5 ^= ((t << 18) & 0xFFFFFFFF) | (t >> 14)
+        t = (x10 + x9) & 0xFFFFFFFF
+        x11 ^= ((t << 7) & 0xFFFFFFFF) | (t >> 25)
+        t = (x11 + x10) & 0xFFFFFFFF
+        x8 ^= ((t << 9) & 0xFFFFFFFF) | (t >> 23)
+        t = (x8 + x11) & 0xFFFFFFFF
+        x9 ^= ((t << 13) & 0xFFFFFFFF) | (t >> 19)
+        t = (x9 + x8) & 0xFFFFFFFF
+        x10 ^= ((t << 18) & 0xFFFFFFFF) | (t >> 14)
+        t = (x15 + x14) & 0xFFFFFFFF
+        x12 ^= ((t << 7) & 0xFFFFFFFF) | (t >> 25)
+        t = (x12 + x15) & 0xFFFFFFFF
+        x13 ^= ((t << 9) & 0xFFFFFFFF) | (t >> 23)
+        t = (x13 + x12) & 0xFFFFFFFF
+        x14 ^= ((t << 13) & 0xFFFFFFFF) | (t >> 19)
+        t = (x14 + x13) & 0xFFFFFFFF
+        x15 ^= ((t << 18) & 0xFFFFFFFF) | (t >> 14)
+    return [
+        (x0 + j0) & 0xFFFFFFFF,
+        (x1 + j1) & 0xFFFFFFFF,
+        (x2 + j2) & 0xFFFFFFFF,
+        (x3 + j3) & 0xFFFFFFFF,
+        (x4 + j4) & 0xFFFFFFFF,
+        (x5 + j5) & 0xFFFFFFFF,
+        (x6 + j6) & 0xFFFFFFFF,
+        (x7 + j7) & 0xFFFFFFFF,
+        (x8 + j8) & 0xFFFFFFFF,
+        (x9 + j9) & 0xFFFFFFFF,
+        (x10 + j10) & 0xFFFFFFFF,
+        (x11 + j11) & 0xFFFFFFFF,
+        (x12 + j12) & 0xFFFFFFFF,
+        (x13 + j13) & 0xFFFFFFFF,
+        (x14 + j14) & 0xFFFFFFFF,
+        (x15 + j15) & 0xFFFFFFFF,
+    ]
+
+
+def _scrypt_block_mix(b: list[int], r: int) -> list[int]:
+    """scryptBlockMix (RFC 7914 section 4) on 32*r words."""
+    x = b[-16:]
+    even: list[int] = []
+    odd: list[int] = []
+    for i in range(2 * r):
+        x = _salsa20_8_xor(x, b, 16 * i)
+        (odd if i & 1 else even).extend(x)
+    return even + odd
+
+
+def _scrypt_ro_mix(block: bytes, n: int, r: int) -> bytes:
+    """scryptROMix (RFC 7914 section 5) of one 128*r byte block.  V is
+    kept as packed bytes: 128*r bytes per entry, as OpenSSL needs."""
+    words = struct.Struct(f"<{32 * r}I")
+    x = list(words.unpack(block))
+    v: list[bytes] = []
+    for _ in range(n):
+        v.append(words.pack(*x))
+        x = _scrypt_block_mix(x, r)
+    last = 32 * r - 16
+    for _ in range(n):
+        # Integerify mod N: N is a power of two below 2**32, so the low
+        # word of the last 64-byte block is enough.
+        vj = words.unpack(v[x[last] & (n - 1)])
+        x = _scrypt_block_mix([c ^ d for c, d in zip(x, vj, strict=True)], r)
+    return words.pack(*x)
+
+
+def _scrypt_pure(
+    password: bytes, salt: bytes, n: int, r: int, p: int, dklen: int,
+) -> bytes:
+    """scrypt (RFC 7914 section 6) in pure Python."""
+    size = 128 * r
+    b = _hmac_sha256_pbkdf2_1(password, salt, size * p)
+    mixed = b"".join(
+        _scrypt_ro_mix(b[i * size:(i + 1) * size], n, r) for i in range(p)
+    )
+    return _hmac_sha256_pbkdf2_1(password, mixed, dklen)
+
+
+def _scrypt(
+    password: bytes, salt: bytes, n: int, r: int, p: int, maxmem: int,
+) -> bytes:
+    """The 64-byte scrypt key of a key file: ``hashlib.scrypt`` when this
+    Python has it, else the pure code, said once before it starts."""
+    fast = getattr(hashlib, "scrypt", None)
+    if fast is not None:
+        derived: bytes = fast(
+            password, salt=salt, n=n, r=r, p=p, dklen=64, maxmem=maxmem,
+        )
+        return derived
+    global _said_scrypt_pure
+    if not _said_scrypt_pure:
+        _said_scrypt_pure = True
+        _log(_SCRYPT_PURE_NOTE)
+    return _scrypt_pure(password, salt, n, r, p, 64)
+
+
 def _load_master_key(key_file: Path, password: bytes) -> MasterKey:
     """Parse a restic key file and derive the master key.
 
@@ -981,9 +1226,7 @@ def _load_master_key(key_file: Path, password: bytes) -> MasterKey:
         ) from None
 
     # Derive key-encryption key via scrypt
-    derived = hashlib.scrypt(
-        password, salt=salt, n=n, r=r, p=p, dklen=64, maxmem=maxmem,
-    )
+    derived = _scrypt(password, salt, n, r, p, maxmem)
 
     # Split derived key into AES encryption key + Poly1305 MAC keys
     kek_encrypt = derived[:32]
@@ -1065,9 +1308,13 @@ def try_keys(keys_dir: Path, password: bytes) -> MasterKey:
 
 # ── Repository Reader ───────────────────────────────────────────
 
-@dataclass
+@dataclass(slots=True)
 class BlobLocation:
-    """Where a blob lives inside a pack file."""
+    """Where a blob lives inside a pack file.
+
+    #1077: one per blob of the repository, so slotted (no per-object
+    dict): a million blobs fit in about a quarter of a gigabyte.
+    """
 
     pack_id: str
     offset: int
@@ -1230,6 +1477,14 @@ class PurePythonRestorer:
         self._tree_cache: dict[str, bytes] = {}
         self._tree_cache_bytes = 0
         self._snapshots: list[SnapshotMeta] | None = None
+        # #1064: skip a damaged index or snapshot file (see _ensure_loaded).
+        self._skip_damaged = False
+        # #1064: the snapshot files that could not be read.
+        self._unreadable_snapshots: list[str] = []
+        # #1064: the walk of the snapshot's tree began (see walk_started).
+        self._walk_started = False
+        # #1077: (the target as written to, as given), when they differ.
+        self._io_root: tuple[str, str] | None = None
 
         # #729: keep files an earlier run finished; count them.
         self._resume = resume
@@ -1305,6 +1560,8 @@ class PurePythonRestorer:
             ``self.failures`` after this returns, and a
             ``RESTORE_FAILURES.txt`` manifest is written under *target*.
         """
+        self._walk_started = False
+        self._io_root = None
         self._ensure_loaded()
         self._failures = []
         self._rows = []
@@ -1315,15 +1572,19 @@ class PurePythonRestorer:
             snap = self._find_snapshot(snapshot_id)
         else:
             snap = self._latest_snapshot()
+            if self._unreadable_snapshots:
+                self._choose_instead_of_latest(snap)
 
         # #952: which backup this is, by its date, as tier 1 says it
-        # (main.c).  (A snapshot file that cannot be read stops this
-        # reader before here, so the newest is always known.)  #1008:
-        # "on this disc", the one the backup set folder came from: the
-        # heir may have chosen an older disc.
+        # (main.c).  #1064: "the newest" only when every snapshot file
+        # could be read: one that could not may be newer.  #1008: "on
+        # this disc", the one the backup set folder came from: the heir
+        # may have chosen an older disc.
         date = backup_date(snap.time)
         newest = self._latest_snapshot()
-        if snap is newest:
+        if self._unreadable_snapshots:
+            _log(f"Restoring the backup of {date}.")
+        elif snap is newest:
             _log(f"Restoring the backup of {date}, the newest on this disc.")
         else:
             _log(f"Restoring the backup of {date}; the newest on this disc "
@@ -1355,12 +1616,21 @@ class PurePythonRestorer:
         self._progress_started = time.monotonic()
         self._progress_last_emit_time = self._progress_started
 
+        # #1077: on Windows the walk writes through the extended-length
+        # form of the target (\\?\C:\...), so a path past 260
+        # characters is restored without LongPathsEnabled, as tier 1
+        # does (posix_compat.h); paths are shown in the form given.
+        shown_target = target
+        target = _io_path(target)
+        self._io_root = (str(target), str(shown_target))
         target.mkdir(parents=True, exist_ok=True)
+        self._walk_started = True
         try:
             self._restore_tree(snap.tree, target)
-        except RestoreAbortedError:
-            # #658: the restore stops here; still list the items that
-            # were not restored before the stop.
+        except BaseException:
+            # #658, #1064: the restore stops here (a disc prompt quit, a
+            # full disk, or an error this reader did not expect); still
+            # list the items that were not restored before the stop.
             if self._rows:
                 self._write_failure_manifest(target)
             raise
@@ -1411,7 +1681,7 @@ class PurePythonRestorer:
             _log(f"ERROR: {len(self._failures)} item(s) were NOT restored.")
         self._write_failure_manifest(target, discs)
         if self._rows:
-            _log(f"See {target}/{_FAILURES_NAME} for the list.")
+            _log(f"See {shown_target}/{_FAILURES_NAME} for the list.")
         # #949, #1008: files, not rows (a folder is one row), and what the
         # others need (tier 1 prints the same lines at the end of an
         # incomplete restore).
@@ -1426,6 +1696,48 @@ class PurePythonRestorer:
             _log(f"The backup of {date} is restored.")
             _log("Restore complete.")
         return snap
+
+    def _choose_instead_of_latest(self, snap: SnapshotMeta) -> None:
+        """#1064, #662: a snapshot file could not be read, and it may be
+        the newest.  Restoring the newest that could be read without a
+        word would restore older data and still end well, so: stop, or
+        ask when someone is at the keyboard.  Tier 1's words (main.c).
+
+        Raises:
+            SnapshotChoiceError: not restoring "latest".
+        """
+        first = self._unreadable_snapshots[0]
+        _log(f"WARNING: {len(self._unreadable_snapshots)} snapshot file(s) "
+             f"could not be read (first: {first}).")
+        _log("         The newest snapshot may be one of them.")
+        _log(f"         The newest snapshot that could be read is "
+             f"{snap.snapshot_id[:8]} from {snap.time}.")
+        if not self._search.interactive:
+            raise SnapshotChoiceError(
+                'ERROR: not restoring "latest" without a choice.  Run again '
+                f"with --snapshot {snap.snapshot_id[:8]} to restore that "
+                "snapshot, or use another copy of the disc.")
+        answer = self._search.ask(
+            f"Restore snapshot {snap.snapshot_id[:8]} instead? [y/N] ")
+        if answer[:1] not in ("y", "Y"):
+            raise SnapshotChoiceError("Not restoring.")
+
+    @property
+    def unreadable_snapshots(self) -> list[str]:
+        """#1064: the names of the snapshot files that could not be read
+        (their warnings were said when they were loaded)."""
+        return list(self._unreadable_snapshots)
+
+    @property
+    def key_unlocked(self) -> bool:
+        """#1064: has a key file unlocked the repository?"""
+        return self._master_key is not None
+
+    @property
+    def walk_started(self) -> bool:
+        """#1064: did the last ``restore`` begin to write the snapshot's
+        files?  An error after this point stopped a restore part way."""
+        return self._walk_started
 
     @property
     def failures(self) -> int:
@@ -1489,7 +1801,7 @@ class PurePythonRestorer:
         except OSError as exc:
             # The manifest is best-effort: never let writing it mask the
             # fact that the bulk of the data did restore.
-            _log(f"Could not write {manifest}: {exc}")
+            _log(f"Could not write {self._shown(manifest)}: {exc}")
 
     def list_snapshots(self) -> list[SnapshotMeta]:
         """Return all snapshots sorted by time (oldest first)."""
@@ -1511,13 +1823,23 @@ class PurePythonRestorer:
     # ── Loading / Initialization ─────────────────────────────────
 
     def _ensure_loaded(self) -> None:
-        """Load key, index, and snapshots if not already done."""
+        """Load key, index, and snapshots if not already done.
+
+        #1064: loaded here (for a restore, a listing, a walk), a damaged
+        index or snapshot file is skipped and named unless ``strict``.
+        Called directly (the burn's format check), ``_load_index`` and
+        ``_load_snapshots`` raise on one, as before.
+        """
         if self._master_key is None:
             self._load_key()
-        if self._blob_index is None:
-            self._load_index()
-        if self._snapshots is None:
-            self._load_snapshots()
+        self._skip_damaged = not self._strict
+        try:
+            if self._blob_index is None:
+                self._load_index()
+            if self._snapshots is None:
+                self._load_snapshots()
+        finally:
+            self._skip_damaged = False
 
     def _load_key(self) -> None:
         """Decrypt the master key from the repository's key files."""
@@ -1554,64 +1876,113 @@ class PurePythonRestorer:
             f"{path.parent.name}/{path.name[:12]}",
         )
 
+    def _read_repo_doc(
+        self, path: Path, what: str, parse: Callable[[Any], _T],
+    ) -> _T | None:
+        """#1064: ``parse`` of the decrypted JSON of the *what* file
+        (``"index"`` or ``"snapshot"``) at *path*, or ``None`` after a
+        warning naming it, in tier 1's words (repo.c), when it cannot be
+        read: one damaged file is skipped, not the end of the restore.
+        A file whose MAC passes but will not parse is skipped too (tier
+        1 stops there and points to tier 2; this reader is the last
+        resort).  Outside ``_ensure_loaded`` or with ``strict``: raised,
+        as IntegrityError naming the file.
+        """
+        err: BaseException
+        try:
+            return parse(self._read_json_file(path))
+        except IntegrityError as exc:
+            why, err = "failed authentication", exc
+        except OSError as exc:
+            why, err = "could not be read", exc
+        except _PARSE_ERRORS as exc:
+            why, err = "is corrupt", exc
+        if not self._skip_damaged:
+            raise IntegrityError(
+                f"{what} file {path.name} {why}: {err}") from err
+        _log(f"WARNING: {what} file {path.name} {why}; skipping")
+        return None
+
     def _load_index(self) -> None:
-        """Read and decrypt all index files → build blob location map."""
+        """Read and decrypt all index files → build blob location map.
+
+        #1064: a damaged index file is skipped and named, as tier 1 does;
+        the blobs only it knew are then listed as not in the index."""
         index_dir = self.repo_path / "index"
         if not index_dir.is_dir():
             raise FileNotFoundError(f"Index directory not found: {index_dir}")
 
         self._blob_index = {}
         supersedes: set[str] = set()
+        index_data: list[tuple[str, list[tuple[str, BlobLocation]]]] = []
+        skipped = 0
 
-        # First pass: find superseded index files
-        index_files = sorted(index_dir.iterdir())
-        index_data: list[tuple[str, dict[str, Any]]] = []
-        for idx_file in index_files:
-            if not idx_file.is_file():
-                continue
-            idx_doc = self._read_json_file(idx_file)
-            index_data.append((idx_file.name, idx_doc))
-            for sup in idx_doc.get("supersedes", []):
-                supersedes.add(sup)
-
-        # Second pass: build blob index, skipping superseded
-        for idx_name, idx_doc in index_data:
-            if idx_name in supersedes:
-                continue
-            for pack_entry in idx_doc.get("packs", []):
+        def records(
+            doc: Any,
+        ) -> tuple[list[str], list[tuple[str, BlobLocation]]]:
+            # Read whole here, so a malformed file is skipped as a whole.
+            got: list[tuple[str, BlobLocation]] = []
+            for pack_entry in doc.get("packs", []):
                 pack_id = pack_entry["id"]
                 for blob in pack_entry.get("blobs", []):
-                    blob_id = blob["id"]
-                    self._blob_index[blob_id] = BlobLocation(
+                    got.append((blob["id"], BlobLocation(
                         pack_id=pack_id,
                         offset=blob["offset"],
                         length=blob["length"],
-                        blob_type=blob["type"],
+                        # One "data" and one "tree" string, not one each.
+                        blob_type=sys.intern(blob["type"]),
                         uncompressed_length=blob.get("uncompressed_length"),
-                    )
+                    )))
+            return list(doc.get("supersedes", [])), got
 
+        # #1077: one pass over the files, each parsed document dropped
+        # once its entries are read; the superseded files are dropped
+        # once every "supersedes" list is known.
+        for idx_file in sorted(index_dir.iterdir()):
+            if not idx_file.is_file():
+                continue
+            parsed = self._read_repo_doc(idx_file, "index", records)
+            if parsed is None:
+                skipped += 1
+                continue
+            supersedes.update(parsed[0])
+            index_data.append((idx_file.name, parsed[1]))
+
+        files = len(index_data)
+        for i, (idx_name, recs) in enumerate(index_data):
+            index_data[i] = (idx_name, [])  # #1077: freed as it is merged
+            if idx_name not in supersedes:
+                self._blob_index.update(recs)
+            del recs
+
+        if skipped:
+            _log(f"{skipped} index file(s) failed authentication and were "
+                 "skipped")
         _log(f"Loaded index: {len(self._blob_index)} blobs "
-             f"across {len(index_data)} index files.")
+             f"across {files} index files.")
 
     def _load_snapshots(self) -> None:
-        """Read and decrypt all snapshot files."""
+        """Read and decrypt all snapshot files.
+
+        #1064, #662: a snapshot file that cannot be read is skipped and
+        named, as tier 1 does, and remembered: "latest" is then not
+        taken without a choice (see ``restore``)."""
         snap_dir = self.repo_path / "snapshots"
         if not snap_dir.is_dir():
             raise FileNotFoundError(f"Snapshots directory not found: {snap_dir}")
 
-        self._snapshots = []
-        for snap_file in sorted(snap_dir.iterdir()):
-            if not snap_file.is_file():
-                continue
-            snap_doc = self._read_json_file(snap_file)
-            summary = snap_doc.get("summary")
-            if not isinstance(summary, dict):
-                summary = {}
-            self._snapshots.append(
-                SnapshotMeta(
-                    snapshot_id=snap_file.name,
+        def meta(name: str) -> Callable[[Any], SnapshotMeta]:
+            def parse(snap_doc: Any) -> SnapshotMeta:
+                summary = snap_doc.get("summary")
+                if not isinstance(summary, dict):
+                    summary = {}
+                tree = snap_doc["tree"]
+                if not isinstance(tree, str):
+                    raise TypeError("the snapshot's tree is not a string")
+                return SnapshotMeta(
+                    snapshot_id=name,
                     time=snap_doc.get("time", ""),
-                    tree=snap_doc["tree"],
+                    tree=tree,
                     paths=snap_doc.get("paths", []),
                     hostname=snap_doc.get("hostname", ""),
                     tags=snap_doc.get("tags", []),
@@ -1620,7 +1991,19 @@ class PurePythonRestorer:
                     total_bytes=_summary_count(summary,
                                                "total_bytes_processed"),
                 )
-            )
+            return parse
+
+        self._snapshots = []
+        self._unreadable_snapshots = []
+        for snap_file in sorted(snap_dir.iterdir()):
+            if not snap_file.is_file():
+                continue
+            snap = self._read_repo_doc(snap_file, "snapshot",
+                                       meta(snap_file.name))
+            if snap is None:
+                self._unreadable_snapshots.append(snap_file.name)
+                continue
+            self._snapshots.append(snap)
 
         # Sort by the instant, not the string (#663): two times with
         # different UTC offsets (the repeated hour when daylight saving
@@ -1785,13 +2168,53 @@ class PurePythonRestorer:
 
     # ── Tree Traversal & File Extraction ─────────────────────────
 
-    def _restore_tree(
+    def _restore_tree(self, tree_id: str, target_dir: Path) -> None:
+        """Restore the tree *tree_id* (a snapshot's root) to *target_dir*.
+
+        #1077: the walk keeps its own stack of folders, one entry per
+        level (see ``_walk_folder``), so no depth of folders is too deep
+        for it: Python's recursion limit (about 1000) stopped a deeper
+        tree with a RecursionError and lost the rest of the walk.  Tier 1
+        caps the depth to keep inside its C stack; this reader has no cap.
+        The order is the recursive walk's: a folder is finished (its
+        mode and times set) after everything in it, before its next
+        sibling.  An exception from a folder reaches its parent at the
+        point of descent, as a recursive call's would.
+        """
+        # Track hardlink targets across the whole traversal (one map for
+        # all directories) so cross-directory links restore as links, not
+        # copies.  Keyed by (device_id, inode): two equal inodes on
+        # different source devices must never be cross-linked.
+        hardlink_map: dict[tuple[int, int], Path] = {}
+        stack = [self._walk_folder(tree_id, target_dir, hardlink_map)]
+        thrown: BaseException | None = None
+        while stack:
+            try:
+                if thrown is not None:
+                    exc, thrown = thrown, None
+                    sub = stack[-1].throw(exc)
+                else:
+                    sub = next(stack[-1])
+            except StopIteration:
+                stack.pop()
+                continue
+            except BaseException as exc:
+                stack.pop()
+                if not stack:
+                    raise
+                thrown = exc
+                continue
+            stack.append(self._walk_folder(sub[0], sub[1], hardlink_map))
+
+    def _walk_folder(
         self,
         tree_id: str,
         target_dir: Path,
-        hardlink_map: dict[tuple[int, int], Path] | None = None,
-    ) -> None:
-        """Recursively restore a tree node to *target_dir*.
+        hardlink_map: dict[tuple[int, int], Path],
+    ) -> Generator[tuple[str, Path], None, None]:
+        """Restore the items of the folder *tree_id* to *target_dir*;
+        for each subfolder, yield its tree id and path, and go on once
+        ``_restore_tree`` has restored it (or throws its error here).
 
         Tolerant by default: a corrupt/missing tree blob records ONE
         failure for the whole subtree and returns (the parent traversal
@@ -1820,12 +2243,6 @@ class PurePythonRestorer:
             self._record_failure(target_dir, tree_id, exc, folder=True)
             return
 
-        # Track hardlink targets across the whole traversal (one map for
-        # all directories) so cross-directory links restore as links, not
-        # copies.  Keyed by (device, inode): two equal inodes on different
-        # source devices must never be cross-linked.
-        if hardlink_map is None:
-            hardlink_map = {}
         # #1068: the names made in this folder (or kept by a resume), by
         # their A-Z-lowered form.
         made: dict[str, list[str]] = {}
@@ -1891,9 +2308,9 @@ class PurePythonRestorer:
                 if node_type == "file":
                     inode = node.get("inode", 0)
                     links = node.get("links", 1)
-                    # device absent → 0, matching legacy inode-only behavior
-                    device = node.get("device_id", node.get("device", 0))
-                    hl_key = (device, inode)
+                    # #1077: "device_id" only (0 when absent), as tier 1
+                    # keys it; "device" is a device file's number.
+                    hl_key = (node.get("device_id", 0), inode)
 
                     # Hardlink dedup: if inode already restored, link it
                     if inode and links > 1 and hl_key in hardlink_map:
@@ -1911,7 +2328,7 @@ class PurePythonRestorer:
                             # Cross-device or permission issue — fall
                             # through to normal restore
                             _log(
-                                f"Hardlink {node_path} → {src} failed, "
+                                f"Hardlink {self._shown(node_path)} → {self._shown(src)} failed, "
                                 f"copying instead"
                             )
 
@@ -1926,10 +2343,12 @@ class PurePythonRestorer:
 
                 elif node_type == "dir":
                     node_path.mkdir(exist_ok=True)
+                    # #1073: a read-only folder an earlier run finished
+                    # (0555, as Go's module cache) is opened up while
+                    # it is filled; its own mode is set again below.
+                    _owner_rwx(node_path)
                     if "subtree" in node:
-                        self._restore_tree(
-                            node["subtree"], node_path, hardlink_map
-                        )
+                        yield node["subtree"], node_path
                     # Restore directory permissions after contents
                     self._apply_metadata(node, node_path)
                     made.setdefault(folded, []).append(safe_name)
@@ -1966,7 +2385,8 @@ class PurePythonRestorer:
             except (IntegrityError, KeyError, OSError) as exc:
                 if isinstance(exc, OSError) and exc.errno in _DISK_FULL_ERRNOS:
                     # #658: a full disk would fail every later file too.
-                    raise _disk_full_abort(node_path, exc) from exc
+                    raise _disk_full_abort(
+                        Path(self._shown(node_path)), exc) from exc
                 if self._strict:
                     raise
                 why = (_target_error_reason(exc.errno, writing=False)
@@ -2104,7 +2524,7 @@ class PurePythonRestorer:
             if isinstance(exc, OSError) and exc.errno in _DISK_FULL_ERRNOS:
                 # #658: stop the whole restore (removing the partial file
                 # above gave its space back).
-                raise _disk_full_abort(path, exc) from exc
+                raise _disk_full_abort(Path(self._shown(path)), exc) from exc
             if self._strict:
                 raise
             why = (_target_error_reason(exc.errno, writing=writing)
@@ -2154,11 +2574,19 @@ class PurePythonRestorer:
                 )
         if why is None:
             return os.fsdecode(raw)
-        where = f"{_visible(str(target_dir))}/{shown}"
+        where = f"{_visible(self._shown(target_dir))}/{shown}"
         if self._strict:
             raise IntegrityError(f"NOT RESTORED: {where} ({why})")
         self._not_restored(where, f"name refused: {why}")
         return None
+
+    def _shown(self, path: Path | str) -> str:
+        """#1077: *path* as the reader gave the target (without the
+        extended-length prefix the walk writes through on Windows)."""
+        text = str(path)
+        if self._io_root is not None and text.startswith(self._io_root[0]):
+            return self._io_root[1] + text[len(self._io_root[0]):]
+        return text
 
     def _not_restored(
         self, path: Path | str, reason: str, kind: str = _NR_FAILED
@@ -2166,13 +2594,13 @@ class PurePythonRestorer:
         """#783: one item not restored: a "NOT RESTORED" line (worded as
         tier 1's) and a row in RESTORE_FAILURES.txt.  Only *kind*
         ``_NR_FAILED`` counts as a failure."""
-        row = (str(path), "", reason)
+        row = (self._shown(path), "", reason)
         self._rows.append(row)
         if kind == _NR_FAILED:
             self._failures.append(row)
         else:
             self._skipped[kind] += 1
-        _log(f"NOT RESTORED: {_visible(str(path))} ({_visible(reason)})")
+        _log(f"NOT RESTORED: {_visible(row[0])} ({_visible(reason)})")
 
     def _record_failure(
         self, path: Path, blob_id: str, exc: BaseException,
@@ -2189,7 +2617,7 @@ class PurePythonRestorer:
         reason = getattr(exc, _REASON_ATTR, None)
         if not isinstance(reason, str):
             reason = f"{type(exc).__name__}: {exc}"
-        shown = f"{path}/" if folder else str(path)
+        shown = self._shown(path) + ("/" if folder else "")
         row = (shown, blob_id, reason)
         self._failures.append(row)
         self._rows.append(row)
@@ -2256,6 +2684,11 @@ class PurePythonRestorer:
         self._ensure_loaded()
         assert self._blob_index is not None
         assert self._snapshots is not None
+        if self._unreadable_snapshots:
+            # A snapshot left out of the walk would go unnoticed.
+            raise IntegrityError(
+                f"snapshot file {self._unreadable_snapshots[0]} could not be "
+                "read")
         held = held_packs if isinstance(held_packs, (set, frozenset)) else set(held_packs)
         empty: frozenset[str] = frozenset()
         memo: dict[str, frozenset[str]] = {}
@@ -2401,13 +2834,13 @@ class PurePythonRestorer:
             try:
                 os.chown(path, uid, gid, follow_symlinks=False)
             except (OSError, NotImplementedError) as exc:
-                _log(f"Could not set the owner of {path}: {exc}")
+                _log(f"Could not set the owner of {self._shown(path)}: {exc}")
 
         try:
             if "mode" in node and not is_link and not path.is_symlink():
                 os.chmod(path, _mode_from_go(int(node["mode"])))
         except (OSError, TypeError, ValueError) as exc:
-            _log(f"Could not set permissions on {path}: {exc}")
+            _log(f"Could not set permissions on {self._shown(path)}: {exc}")
 
         # Extended attributes (restic stores as list of {name, value})
         for xa in node.get("extended_attributes") or []:
@@ -2421,19 +2854,28 @@ class PurePythonRestorer:
                     )
             except (OSError, ValueError, AttributeError):
                 _log(
-                    f"Could not set xattr {xa.get('name')} on {path}"
+                    f"Could not set xattr {xa.get('name')} on {self._shown(path)}"
                 )
 
         try:
             mtime = node.get("mtime")
             atime = node.get("atime")
-            if mtime and (not is_link or os.utime in os.supports_follow_symlinks):
+            # #1063: only where os.utime can leave a link alone.  Windows
+            # cannot: follow_symlinks=False raises NotImplementedError
+            # there before the file is touched, so no time was set and a
+            # resume skipped nothing.  A file or a folder is no link, so
+            # it is set without the argument; a link only where it works.
+            no_follow = os.utime in os.supports_follow_symlinks
+            if mtime and (no_follow or not is_link):
                 # Parse ISO 8601 nanosecond timestamp → epoch float
                 mt = _parse_timestamp(mtime)
                 at = _parse_timestamp(atime) if atime else mt
-                os.utime(path, (at, mt), follow_symlinks=False)
+                if no_follow:
+                    os.utime(path, (at, mt), follow_symlinks=False)
+                else:
+                    os.utime(path, (at, mt))
         except (OSError, ValueError, NotImplementedError) as exc:
-            _log(f"Could not set timestamps on {path}: {exc}")
+            _log(f"Could not set timestamps on {self._shown(path)}: {exc}")
 
     # ── Diagnostic / Info ────────────────────────────────────────
 

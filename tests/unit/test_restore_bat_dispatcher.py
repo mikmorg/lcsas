@@ -371,7 +371,7 @@ def test_restore_bat_target_cannot_end_in_a_backslash():
         'set "TARGET="',
         "if defined FOLDER_ARG goto :target_from_flag",
         "echo Type a folder, or ENTER for the one in brackets; Q then ENTER quits."]
-    after = code[ask:ask + 30]
+    after = code[ask:ask + 40]
     assert 'if defined TARGET set "TARGET=!TARGET:"=!"' in after
     assert 'set "TARGET=!TARGET:~0,-1!"' in after
     drive = after.index('if "!TARGET:~-1!"==":" (')
@@ -641,8 +641,10 @@ def test_restore_bat_resume_cfg_never_holds_the_password():
     assert keys == ["backup_set", "restore_folder", "meta", "letters", "snapshot",
                     "older"], cfg
     code = _code(content)
-    assert code.index("if defined LCSAS_RELOCATED call :save_resume") < code.index(
-        'set /p "PW_TYPED=Password: "')
+    # #1062: the prompt runs in code page 65001 when one can be read.
+    asks = [i for i, ln in enumerate(code) if 'set /p "PW_TYPED=Password: "' in ln]
+    assert len(asks) == 2, asks
+    assert code.index("if defined LCSAS_RELOCATED call :save_resume") < min(asks)
 
 
 def _launcher_lines(content: str) -> list[str]:
@@ -770,7 +772,9 @@ def test_restore_bat_tries_the_password_before_tier1():
              if ln.startswith(head + '--restore-folder "%TARGET%" --snapshot %SNAP% ')]
     assert len(tier1) == 1, tier1
     assert code.index(check[0]) < tier1[0]
-    assert code.index('set "PW_TYPED="') < code.index('set /p "PW_TYPED=Password: "')
+    # #1062: two prompt lines (in code page 65001, or as is): both after.
+    asks = [i for i, ln in enumerate(code) if 'set /p "PW_TYPED=Password: "' in ln]
+    assert len(asks) == 2 and code.index('set "PW_TYPED="') < min(asks), asks
     assert 'if /i "!PW_TYPED!"=="q" goto :pw_gave_up' in code
     start = code.index(":pw_gave_up")
     gave_up = code[start:code.index("goto :wrong_password", start) + 1]
@@ -991,7 +995,11 @@ def test_restore_bat_folder_question_takes_q_and_a_whole_path():
     content = RESTORE_BAT.read_text()
     code = _code(content)
     ask = code.index('set /p "TARGET=Restore to which folder? [%DEFAULT_TARGET%]: "')
-    assert code[ask + 1] == 'if /i "!TARGET!"=="q" goto :target_quit'
+    # #1076: the "!" check comes first, before !TARGET! is used at all.
+    assert code[ask + 1:ask + 4] == [
+        "call :has_bang TARGET",
+        "if defined HAS_BANG goto :target_bang",
+        'if /i "!TARGET!"=="q" goto :target_quit']
     chosen = code.index(":target_chosen", ask)
     assert code[chosen - 7:chosen] == [
         'if "!TARGET:~1,1!"==":" goto :target_chosen',

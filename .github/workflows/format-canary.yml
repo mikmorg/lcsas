@@ -28,6 +28,11 @@ on:
   pull_request:
     paths:
       - "src/lcsas/restore/**"
+      # The canary builds tier 1 from source and restores with it, so a
+      # tier-1 C change starts it too (#1101).
+      - "recovery/src/**"
+      - "recovery/vendored/**"
+      - "recovery/Makefile"
       - "tests/recovery_hardening/test_format_canary.py"
       - ".github/workflows/format-canary.yml"
   workflow_dispatch: {}
@@ -96,4 +101,4 @@ jobs:
         # #831: the canary self-skips without rustic or the tier-1 binary,
         # and the job stayed green.  Weekly run 43877950099 (2026-11-16):
         # 2 passed (tier 1 and tier 3).  Both must pass.
-        run: python3 scripts/ci_min_passed.py /tmp/format-canary.xml --min-passed 2
+        run: python3 scripts/ci_min_passed.py /tmp/format-canary.xml --min-passed 2 --max-skipped 0

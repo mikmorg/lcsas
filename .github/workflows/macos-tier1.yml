@@ -91,4 +91,4 @@ jobs:
         # #831: the tests self-skip off macOS or without the committed
         # binaries, and the job stayed green.  Weekly run 43877950099
         # (2026-11-16): 4 passed on each leg.
-        run: python3 scripts/ci_min_passed.py "$RUNNER_TEMP/macos-tier1.xml" --min-passed 4
+        run: python3 scripts/ci_min_passed.py "$RUNNER_TEMP/macos-tier1.xml" --min-passed 4 --max-skipped 0

@@ -1,7 +1,7 @@
-"""Owner 2026-12-01 (#1032): two commands with no way back ask first.
+"""Owner 2026-12-01 (#1032): two commands that are hard to undo ask first.
 
 * ``lcsas copy destroy --lost`` shows what it records and asks for
-  "yes"; a disc recorded as lost cannot be recorded as found later.
+  "yes"; a lost disc found again is put back with copy reinstate (#1097).
   Without a terminal it refuses unless ``--yes`` is given.
 * ``lcsas repo remove --force`` gains ``--yes``: ``--force --yes`` deletes
   without asking (for scripts); without a terminal and without ``--yes``
@@ -64,8 +64,7 @@ def test_lost_on_a_terminal_yes_records_it(tmp_path, capsys, monkeypatch):
     assert ("This records the disc of LOST_ME at Home_Shelf as lost (disc "
             "status DESTROYED).") in out
     assert "It is the last disc of LOST_ME in service" in out
-    assert ("There is no way back: a disc recorded as lost cannot be "
-            "recorded as found later, even if it turns up.") in out
+    assert ("If it turns up later, 'lcsas copy reinstate ") in out
     assert "Recorded the disc of LOST_ME at Home_Shelf as lost" in out
     assert _disc_status(db, "LOST_ME", "Home_Shelf") == "DESTROYED"
 

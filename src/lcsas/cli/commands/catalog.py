@@ -241,6 +241,15 @@ def cmd_catalog_import(args: argparse.Namespace) -> int:
     allow_unhashed = bool(getattr(args, "allow_unhashed", False))
     allow_other_location = bool(getattr(args, "allow_other_location", False))
     allow_incomplete = bool(getattr(args, "allow_incomplete_staging", False))
+    media_batch = ""
+    if getattr(args, "media_batch", None) is not None:
+        from lcsas.db.volume_copies import clean_media_batch
+        try:
+            media_batch = clean_media_batch(args.media_batch)
+        except ValueError as exc:
+            logger.error("%s Nothing was imported.", exc)
+            return 1
+    batch_discs = 0
     absent = object()
 
     refused = 0
@@ -610,7 +619,9 @@ def cmd_catalog_import(args: argparse.Namespace) -> int:
                     # verified then.
                     verified_at=_receipt_verified_at(burn_date),
                     detail=event_detail,
+                    media_batch=media_batch,
                 )
+                batch_discs += bool(media_batch)
             else:
                 logger.warning(
                     f"Receipt '{receipt_file}': '{label}' was burned at "
@@ -622,7 +633,9 @@ def cmd_catalog_import(args: argparse.Namespace) -> int:
                     vol.volume_id, location=location, burn_date=burn_date,
                     iso_sha256=receipt_hash or None,
                     iso_size_bytes=receipt_size,
+                    media_batch=media_batch,
                 )
+                batch_discs += bool(media_batch)
 
             add_event(
                 conn, vol.volume_id, "BURN_RECEIPT_IMPORTED",
@@ -642,6 +655,9 @@ def cmd_catalog_import(args: argparse.Namespace) -> int:
         )
 
     logger.info(f"Imported {imported} receipt(s).")
+    if batch_discs:
+        logger.info(f"Recorded media batch {media_batch} on {batch_discs} "
+                    "disc(s).")
     if already:
         logger.info(f"Skipped {already} receipt(s) that were already imported.")
     if superseded:
@@ -1109,4 +1125,41 @@ def cmd_catalog_rebuild(args: argparse.Namespace) -> int:
         return 1
 
     logger.info("Catalog rebuild complete: %s", output_db)
+    return 0
+
+
+def cmd_catalog_backup(args: argparse.Namespace) -> int:
+    """``lcsas catalog backup DEST``: a consistent copy of the master
+    catalog, safe while cron runs other commands (#1097).
+
+    The copy is taken under the catalog lock, held shared, with SQLite's
+    online backup API (:func:`lcsas.db.backup.backup_catalog`).  The
+    catalog is not migrated: a backup only reads it.
+    """
+    from lcsas.cli.common import _open_existing_catalog, _resolve_lock_timeout
+    from lcsas.db.backup import CatalogBackupError, backup_catalog
+
+    config = _load_config_opt(args)
+    db_path = _resolve_db_path(args, config)
+    # A missing or mistyped catalog is refused here: opening it under the
+    # lock would create an empty one.
+    _open_existing_catalog(db_path).close()
+    try:
+        made = backup_catalog(
+            db_path, args.dest, force=args.force,
+            timeout=_resolve_lock_timeout(args),
+        )
+    except CatalogBackupError as exc:
+        logger.error(str(exc))
+        return 1
+    logger.info(
+        "Backed up the master catalog %s to %s (%d volume(s), %d disc "
+        "record(s), %.1f MB).",
+        db_path, made.dest, made.volumes, made.discs, made.size_bytes / 1e6,
+    )
+    logger.info(
+        "To use it, copy it back over the catalog while nothing else uses "
+        "the catalog. Anything recorded after this backup must then be "
+        "recorded again."
+    )
     return 0

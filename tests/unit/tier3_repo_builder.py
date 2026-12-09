@@ -66,6 +66,8 @@ def build_repo(
     tmp_path: Path, tree: Tree, *, name: str = "repo",
     pack_per_blob: bool = False,
     layout: dict[str, list[str]] | None = None,
+    index_per_pack: bool = False,
+    dir_modes: dict[str, int] | None = None,
 ) -> Path:
     """Write a repository holding one snapshot of *tree*; return its path.
 
@@ -75,7 +77,9 @@ def build_repo(
     *layout*, when given, is filled with where each item's own blobs
     went: its path ("/"-joined; "" is the root folder) -> the pack id of
     each of its blobs, in order (a file's content blobs, a folder's tree
-    blob).
+    blob).  With *index_per_pack* each pack gets an index file of its
+    own, named ``index-<pack id>`` in *layout*.  *dir_modes* gives a
+    folder (by its path) a mode other than 0o755.
     """
     repo = tmp_path / name
     repo.mkdir()
@@ -109,7 +113,8 @@ def build_repo(
         for nm, item in t.items():
             path = f"{at}/{nm}" if at else nm
             if isinstance(item, dict):
-                nodes.append({"name": nm, "type": "dir", "mode": 0o755,
+                nodes.append({"name": nm, "type": "dir",
+                              "mode": (dir_modes or {}).get(path, 0o755),
                               "subtree": add_tree(item, path)})
                 continue
             if isinstance(item, RawNode):
@@ -150,14 +155,21 @@ def build_repo(
         for path, ids in item_blobs.items():
             layout[path] = [pack_ids[seen[b]] for b in ids]
 
-    def write_doc(sub: str, doc: dict[str, object]) -> None:
+    def write_doc(sub: str, doc: dict[str, object]) -> str:
         raw = json.dumps(doc).encode()
         d = repo / sub
         d.mkdir(exist_ok=True)
-        (d / hashlib.sha256(raw).hexdigest()).write_bytes(
-            _encrypt_with_master(raw))
+        name = hashlib.sha256(raw).hexdigest()
+        (d / name).write_bytes(_encrypt_with_master(raw))
+        return name
 
-    write_doc("index", {"packs": index_packs})
+    if index_per_pack:
+        for entry in index_packs:
+            name = write_doc("index", {"packs": [entry]})
+            if layout is not None:
+                layout[f"index-{entry['id']}"] = [name]
+    else:
+        write_doc("index", {"packs": index_packs})
     write_doc("snapshots", {
         "time": "2026-01-15T10:30:00.000000000Z", "tree": root,
         "paths": ["/home/test"], "hostname": "testhost",

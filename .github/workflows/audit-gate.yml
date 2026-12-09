@@ -114,6 +114,10 @@ jobs:
           # Soft-skip LCSAS_SANITIZE and LCSAS_COVERAGE opt-in flags
           # are not needed here — audit-gate calls the targets directly.
           PYTHONDONTWRITEBYTECODE: "1"
+          # The C coverage floors (#1102) are re-baselined from this step's
+          # log: coverage_check.py prints a row per gated file.  There is no
+          # coverage.json artifact: the gate's sanitize step runs
+          # `make clean`, which deletes recovery/build/ first.
 
   # The required status check (#412): reports on EVERY pull request.  Passes
   # instantly when no gate-relevant path changed; otherwise mirrors the real

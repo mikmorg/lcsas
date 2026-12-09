@@ -1114,7 +1114,9 @@ if [ -n "$CHECK_DISC_IMG" ]; then
         cd_do_fix=1
     elif [ -t 0 ]; then
         printf 'Repair it now using the burned ECC parity? [y/N]: ' >&2
-        IFS= read -r cd_ans
+        # Ctrl-D (the end of the input) is "no" (#1079): an unguarded
+        # read ended the run under set -e with exit 1 and no word.
+        IFS= read -r cd_ans || cd_ans=""
         case "$cd_ans" in y|Y|yes|YES|Yes) cd_do_fix=1 ;; esac
     else
         printf '[check-disc] no terminal to confirm on; not repairing.\n' >&2
@@ -1226,14 +1228,44 @@ if [ -n "${LCSAS_SHARES_DIR:-}" ]; then LCSAS_SHARES_DIR="$(abs_path "$LCSAS_SHA
 
 # relocate_with_args MOUNT: relocate_to_ram, handing the copy the
 # arguments as this run read them, every path in them full.
+#
+# A RECOVERY_ROOT given on the command line (restore_auto.sh always
+# gives it; the docs show `restore.sh ... /mnt/recovery`) is not handed
+# on when it is the recovery folder being copied, or lies inside the
+# mount being left (#1061).  The copy then finds its own recovery folder
+# in the tools folder, as it does when the root was not given.  Handed
+# on, it pointed the copy back at the META disc: tier 1 ran from the
+# disc, keeping it busy, and resume.sh named the disc, so with the disc
+# out it failed ("not a recovery folder"), and answering S at the
+# newest-disc question blamed a healthy disc ("META disc lacks all
+# recovery binaries").  A mount of "/" (a read-only folder on the root
+# file system) holds every root: there only the tree being copied is
+# dropped.
 relocate_with_args() {
-    _rw_mount="$1"
+    _rw_orig="$1"
+    _rw_mount="${1%/}"
     set -- --snapshot "$SNAP"
     if [ "$LIST_SNAPSHOTS" = 1 ]; then set -- --list-snapshots "$@"; fi
     if [ -n "$TARGET" ]; then set -- --restore-folder "$TARGET" "$@"; fi
     if [ -n "${LCSAS_BACKUP_SET:-}" ]; then set -- --backup-set "$LCSAS_BACKUP_SET" "$@"; fi
-    if [ "$RECOVERY_GIVEN" = 1 ]; then set -- "$@" -- "$RECOVERY"; fi
-    relocate_to_ram "$_rw_mount" "$@"
+    if [ "$RECOVERY_GIVEN" = 1 ]; then
+        _rw_keep=1
+        _rw_real="$(cd "$RECOVERY" 2>/dev/null && pwd -P)" || _rw_real=""
+        _rw_auto=""
+        if [ -n "$AUTO_RECOVERY" ]; then
+            _rw_auto="$(cd "$AUTO_RECOVERY" 2>/dev/null && pwd -P)" || _rw_auto=""
+        fi
+        if [ -n "$_rw_real" ] && [ "$_rw_real" = "$_rw_auto" ]; then
+            _rw_keep=0
+        elif [ -n "$_rw_mount" ]; then
+            case "$RECOVERY" in
+                "$_rw_mount"|"$_rw_mount"/*) _rw_keep=0 ;;
+            esac
+        fi
+        if [ "$_rw_keep" = 1 ]; then set -- "$@" -- "$RECOVERY"; fi
+        unset _rw_keep _rw_real _rw_auto
+    fi
+    relocate_to_ram "$_rw_orig" "$@"
 }
 
 # ── The tools folder must be a new or empty folder, or our own ────
@@ -1472,10 +1504,14 @@ _restore_exit_handler() {
                 printf 'restored so far stay in the target folder, and the tools copied from\n' >&2
                 printf 'the disc stay in\n' >&2
             fi
+            # A tier killed by a signal (#1069, say_crashed): the
+            # resume runs the next tier when that one crashes again.
+            _eh_fb=""
+            if [ "${TIER_CRASHED:-0}" = 1 ]; then _eh_fb="LCSAS_TIER_FALLBACK=1 "; fi
             cat >&2 <<EOF
     $TOOLS
 To carry on later (the META disc is not needed), run:
-    sh $(sh_word "$TOOLS/resume.sh")
+    ${_eh_fb}sh $(sh_word "$TOOLS/resume.sh")
 It asks for the $_eh_asks again.  When everything is restored you may
 delete the tools folder $TOOLS (not your restored files).
 EOF
@@ -2262,6 +2298,17 @@ highest_disc_question() {
         _hd_lab="$_hd_now"
     done
 }
+# say_disc_taken LABEL (#1053): a data disc put into an empty drive at
+# the question for the newest (highest-numbered) one is taken: the disc
+# cannot know whether higher-numbered discs exist, nor can the script.
+# Said once, under its label, so a person who put in an older disc knows
+# what that means and how to start again.  (A disc already in was named
+# in the question, "If ... is the highest, press ENTER": not said then.)
+say_disc_taken() {
+    printf '  A backup set added after %s was made may be\n' "$1" >&2
+    printf '  missing: if you have a disc numbered higher than that one, quit\n' >&2
+    printf '  (Q then ENTER) and start again with that disc in.\n' >&2
+}
 _nd_asked=0
 if newest_disc_wanted; then
     _nd_asked=1
@@ -2322,6 +2369,7 @@ EOF
         if [ -n "$_nd_lab" ]; then
             printf 'Found the data disc labelled %s\n' "$_nd_lab" >&2
             printf '  (at %s).\n' "$TOP_DIR" >&2
+            say_disc_taken "$_nd_lab"
             break
         fi
         say_no_data_disc meta
@@ -3728,7 +3776,9 @@ if [ -d "$RESTORE_FOLDER" ] \
     } >&2
     if [ -t 0 ]; then
         printf 'Type YES to overwrite, anything else to stop: ' >&2
-        IFS= read -r ans
+        # Ctrl-D is "anything else" (#1079): it ended the run with exit 1
+        # and no word.
+        IFS= read -r ans || ans=""
         if [ "$ans" != "YES" ]; then
             printf 'Aborting; nothing was written.\n' >&2
             exit "$EXIT_USER_ABORT"
@@ -3775,6 +3825,12 @@ if [ -n "$TOOLS" ] && [ "$LIST_SNAPSHOTS" != 1 ]; then
         eval "_rs_set=\${$_rs_var+x}"
         [ -n "$_rs_set" ] || continue
         eval "_rs_val=\$$_rs_var"
+        if [ "$_rs_var" = LCSAS_TIER_FALLBACK ]; then
+            # The person's LCSAS_TIER_FALLBACK=1 in front of resume.sh wins
+            # (the advice after a crash, #1069).
+            _rs_env="$_rs_env$_rs_var=\${$_rs_var:-$(sh_quote "$_rs_val")}; export $_rs_var$NL"
+            continue
+        fi
         _rs_env="$_rs_env$_rs_var=$(sh_quote "$_rs_val"); export $_rs_var$NL"
     done
     if [ "$_rs_frozen" = 1 ]; then
@@ -3816,17 +3872,41 @@ fi
 # LCSAS_SHARES_DIR that do not rebuild a password end the same way: the
 # questions when a person is there, 77 in a script (#627 item 3).
 
+# signal_words RC: what exit code RC (128 and up) says of how the
+# program ended, in a few words.
+signal_words() {
+    case "$1" in
+        129) echo "the terminal was closed" ;;
+        130) echo "stopped with Ctrl-C" ;;
+        143) echo "stopped by a TERM signal" ;;
+        132) echo "it crashed: an instruction this processor does not have" ;;
+        134) echo "it crashed: it aborted" ;;
+        135) echo "it crashed: a bus error" ;;
+        136) echo "it crashed: an arithmetic error" ;;
+        137) echo "it was killed, perhaps for lack of memory" ;;
+        139) echo "it crashed: a memory fault" ;;
+        159) echo "it crashed: a system call this system does not have" ;;
+        *)   echo "it was stopped by signal $(( $1 - 128 ))" ;;
+    esac
+}
+
 # bin_preflight_ok PATH -- see "Issue #223" at the tier dispatch below:
 # 0 iff PATH is non-empty and a `--help` dry-run does not fail with an
-# exec-format error (rc 126/127) or an illegal instruction (rc 132: a
-# program for a newer processor, such as an ARMv7 one on ARMv6, #803).
+# exec-format error (rc 126/127) or a signal (rc 128 and up): an illegal
+# instruction (132: a program for a newer processor, such as an ARMv7
+# one on ARMv6, #803), a crash (139 segfault, 135 bus error, 134
+# abort), or a system call a newer kernel took away (159, #1069).  A
+# program that cannot even print its help would only crash the same way
+# on the restore, and with LCSAS_TIER_FALLBACK=0 that ended the run with
+# the next tier never tried.
 bin_preflight_ok() {
     [ -s "$1" ] || return 1
-    "$1" --help >/dev/null 2>&1 </dev/null
-    case $? in
-        126|127|132) return 1 ;;
+    _bp_rc=0
+    "$1" --help >/dev/null 2>&1 </dev/null || _bp_rc=$?
+    case "$_bp_rc" in
+        126|127) return 1 ;;
     esac
-    return 0
+    [ "$_bp_rc" -lt 128 ]
 }
 
 # The share card combiner for this computer (lcsas-shares).  Checked
@@ -3933,7 +4013,10 @@ rejects_password() {
 # rejects_password.  Tier 3 is not asked here: it exits 77 itself before
 # it writes anything, and the tier-3 dispatch then asks again.  Only
 # asked on a terminal, where the password can be asked for again; any
-# other answer is left for the restore itself to report.
+# other answer is left for the restore itself to report.  Tier 1 killed
+# by a signal (exit 128 and up, #1069) could not check it: that is said,
+# never taken for "accepted" in silence, and the next program that can
+# check it is asked.
 password_ok() {
     is_interactive || return 0
     if [ -x "$_RESTORE_BIN_PROBE" ] && bin_preflight_ok "$_RESTORE_BIN_PROBE"; then
@@ -3941,7 +4024,9 @@ password_ok() {
         _po_rc=0
         LCSAS_PACK_CACHE_DIR='' "$_RESTORE_BIN_PROBE" --repo "$REPO" \
             --password-file "$PWFILE" --list-snapshots >/dev/null 2>&1 || _po_rc=$?
-        return $(( _po_rc == 77 ))
+        if [ "$_po_rc" -lt 128 ]; then return $(( _po_rc == 77 )); fi
+        printf '[restore.sh] could not check the password: lcsas-restore stopped with\n' >&2
+        printf '             exit code %s (%s).\n' "$_po_rc" "$(signal_words "$_po_rc")" >&2
     fi
     [ -d "$REPO/data" ] || return 0
     if [ -x "$_RUSTIC_BIN_PROBE" ] && bin_preflight_ok "$_RUSTIC_BIN_PROBE"; then
@@ -4882,6 +4967,27 @@ tier_ended() {
     return 0
 }
 
+# say_crashed TIER PROGRAM: tier TIER's PROGRAM was killed by a
+# signal (TIER_RC is 128 or more, #1069), and with LCSAS_TIER_FALLBACK=0
+# the run ends here: the next tiers are tried only with
+# LCSAS_TIER_FALLBACK=1, so this names it, and the exit handler puts it
+# in front of the resume.sh command (TIER_CRASHED).  Not for Ctrl-C,
+# TERM or a closed terminal (130, 143, 129): those stopped it on purpose.
+say_crashed() {
+    case "$TIER_RC" in 129|130|143) return 0 ;; esac
+    [ "$TIER_RC" -ge 128 ] || return 0
+    TIER_CRASHED=1
+    printf '\n[tier %s] %s stopped with exit code %s (%s).\n' \
+           "$1" "$2" "$TIER_RC" "$(signal_words "$TIER_RC")" >&2
+    printf 'Running it again would only crash the same way.  The disc has other\n' >&2
+    printf 'restore programs, which are tried only with LCSAS_TIER_FALLBACK=1:\n' >&2
+    printf 'then the next one is tried when one fails.\n' >&2
+    if [ -z "${TOOLS:-}" ] || [ ! -f "$TOOLS/resume.sh" ]; then
+        printf 'Run the same command again with LCSAS_TIER_FALLBACK=1 in front, for example\n' >&2
+        printf '    LCSAS_TIER_FALLBACK=1 sh %s\n' "$(sh_word "$SCRIPT")" >&2
+    fi
+}
+
 # tier_exit: end the run after a failed last tier, with its exit code,
 # unless that code means something else here: 4 (not all restored) and
 # 2 (this script's usage error; a tier's 2 is its own usage error, owner
@@ -4962,6 +5068,7 @@ try_tier() {
         printf '[tier %s] exited %d, falling through to tier %s\n' \
                "$_tt_tier" "$TIER_RC" "$_tt_next" >&2
     else
+        if [ -n "$_tt_next" ]; then say_crashed "$_tt_tier" "$(basename "$1")"; fi
         tier_exit
     fi
 }

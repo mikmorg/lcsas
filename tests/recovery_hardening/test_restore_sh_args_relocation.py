@@ -37,8 +37,10 @@ from .test_restore_sh_tools_folder import (
     _env,
     _make_writable,
     _meta_disc,
+    _rmtree,
     _strip_write,
 )
+from .test_restore_sh_tools_folder import STUB as ONCE_STUB
 
 # The stub tier 1 of test_restore_sh_tools_folder, and it also checks
 # that the password file it is given can be read (a relative --password-file FILE
@@ -256,6 +258,75 @@ def test_a_relative_recovery_root_off_the_meta_disc(
     assert "copied recovery binaries to" in res.stderr, "the run must relocate"
     assert _arg(res.stdout, "--restore-folder") == f"{tmp_path}/out"
     assert (tmp_path / "out" / "restored.txt").exists()
+
+
+# ── #1061: an explicit recovery root stays behind with the disc ──────
+
+#: The tools folder's stub tier 1 (exit 75 once: q at the disc prompt),
+#: which also says where it runs from.
+WHERE_STUB = ONCE_STUB.replace("#!/bin/sh\n", '#!/bin/sh\necho "BIN: $0"\n', 1)
+
+
+@pytest.mark.parametrize("root", ["auto", "given", "given-relative", "given-after-dashes"])
+def test_an_explicit_recovery_root_on_the_meta_disc_is_not_handed_on(
+    tmp_path: Path, readonly: Callable[[Path], None], root: str,
+) -> None:
+    """#1061: RECOVERY_ROOT given on the command line, on the META disc
+    being left, is not handed to the copy in the tools folder.  Tier 1
+    runs from the tools folder, resume.sh names the tools folder's
+    recovery folder, and with the META disc gone resume.sh finishes the
+    restore.  Handed on, tier 1 ran from the disc, and resume.sh failed
+    once the disc was out ("it is not a recovery folder")."""
+    meta = tmp_path / "LCSAS_META"
+    recovery = _meta_disc(meta, script=True)
+    (recovery / "bin" / HOST_TARGET / "lcsas-restore").write_text(WHERE_STUB)
+    readonly(meta)
+    tools = tmp_path / "tools"
+    target = tmp_path / "restored"
+    once = tmp_path / "rc-once"
+    once.write_text("75")
+    args = ["--restore-folder", str(target)]
+    args += {"auto": [], "given": [str(recovery)],
+             "given-relative": ["LCSAS_META/recovery"],
+             "given-after-dashes": ["--", str(recovery)]}[root]
+    env = _private(tmp_path, LCSAS_MOUNT_DIRS=str(tmp_path / "mounts"),
+                   STUB_ONCE_RC_FILE=str(once))
+    first = _run_meta(meta, args, env, tmp_path)
+    assert first.returncode == 75, first.stdout + first.stderr
+    assert f"copied recovery binaries to {tools}" in first.stderr, first.stderr
+    assert f"BIN: {tools}/recovery/bin/{HOST_TARGET}/lcsas-restore" in first.stdout, \
+        first.stdout
+    resume = (tools / "resume.sh").read_text()
+    assert resume.rstrip().endswith(f"'{tools}/recovery'"), resume
+    assert str(meta) not in resume.split("exec sh", 1)[1], resume
+
+    _rmtree(meta)  # the reader takes the META disc out
+    second = subprocess.run(
+        ["sh", str(tools / "resume.sh")],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True,
+        env=_private(tmp_path), timeout=60,
+    )
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert (target / "restored.txt").read_text() == "restored\n"
+    assert f"BIN: {tools}/recovery/bin/{HOST_TARGET}/lcsas-restore" in second.stdout
+
+
+def test_a_recovery_root_off_the_meta_disc_is_still_handed_on(
+    tmp_path: Path, readonly: Callable[[Path], None],
+) -> None:
+    """#1061, the other side: a RECOVERY_ROOT that is not on the META disc
+    being left (a tree of its own) is still the one the copy uses."""
+    meta = _meta(tmp_path)
+    readonly(meta)
+    other = _meta_disc(tmp_path / "elsewhere")
+    (other / "bin" / HOST_TARGET / "lcsas-restore").write_text(
+        WHERE_STUB.replace("restored\\n", "restored from elsewhere\\n"))
+    res = _run_meta(meta, ["--restore-folder", str(tmp_path / "out"), str(other)],
+                    _private(tmp_path), _workdir(tmp_path))
+    assert res.returncode == 0, res.stderr
+    assert "copied recovery binaries to" in res.stderr, "the run must relocate"
+    assert f"BIN: {other}/bin/{HOST_TARGET}/lcsas-restore" in res.stdout, res.stdout
+    assert (tmp_path / "out" / "restored.txt").read_text() == "restored from elsewhere\n"
 
 
 # ── #807: --snapshot ID ──────────────────────────────────────────────

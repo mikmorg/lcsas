@@ -111,7 +111,8 @@ def _run_pipe(recovery: Path, target: Path, env: dict[str, str],
 
 
 def _run_pty(recovery: Path, target: Path, env: dict[str, str],
-             answer: str, *, redirect_stdin: bool = False) -> tuple[int, str]:
+             answer: str, *, redirect_stdin: bool = False,
+             argv: list[str] | None = None) -> tuple[int, str]:
     """Run with a controlling pty so ``[ -t 0 ]`` (or the ``/dev/tty``
     fallback) is satisfied.  Returns (exit_status, combined_output).
 
@@ -122,6 +123,9 @@ def _run_pty(recovery: Path, target: Path, env: dict[str, str],
     Mirrors ``conftest``'s rewrite so the TTY-only lines feed the gate's
     trace: when ``LCSAS_TRACE_VIA_BASH`` is set we invoke ``bash`` with
     ``LCSAS_SHELL_TRACE`` pointed at the shared trace file.
+
+    ``argv``: restore.sh's arguments, instead of ``--restore-folder
+    TARGET RECOVERY``.
     """
     import pty
 
@@ -132,6 +136,8 @@ def _run_pty(recovery: Path, target: Path, env: dict[str, str],
     ):
         interp = "bash"
         env["LCSAS_SHELL_TRACE"] = os.environ["LCSAS_SHELL_TRACE"]
+    args = argv if argv is not None else [
+        "--restore-folder", str(target), str(recovery)]
 
     import fcntl
     import termios
@@ -150,14 +156,14 @@ def _run_pty(recovery: Path, target: Path, env: dict[str, str],
             fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
 
         proc = subprocess.Popen(
-            [interp, str(RESTORE_SH), "--restore-folder", str(target), str(recovery)],
+            [interp, str(RESTORE_SH), *args],
             stdin=stdin_r, stdout=slave, stderr=slave, env=env,
             close_fds=True, preexec_fn=_make_ctty,
         )
         os.close(stdin_r)
     else:
         proc = subprocess.Popen(
-            [interp, str(RESTORE_SH), "--restore-folder", str(target), str(recovery)],
+            [interp, str(RESTORE_SH), *args],
             stdin=slave, stdout=slave, stderr=slave, env=env,
             close_fds=True,
         )
@@ -266,6 +272,50 @@ def test_nonempty_foreign_target_interactive_not_yes_aborts(
     assert "STUB-TIER1-RAN" not in out, "tier 1 ran despite abort"
     assert not (target / MARKER_NAME).exists(), "marker written despite abort"
     assert (target / "tax_return_2049.pdf").read_text() == "LIVE DATA"
+
+
+def test_nonempty_foreign_target_ctrl_d_aborts(tmp_path: Path) -> None:
+    """#1079: Ctrl-D at "Type YES" is "anything else": exit 65 with
+    "Aborting".  The unguarded read ended the run under set -e with exit
+    1 and no word."""
+    recovery = _make_recovery(tmp_path)
+    target = tmp_path / "myfiles"
+    target.mkdir()
+    (target / "tax_return_2049.pdf").write_text("LIVE DATA")
+
+    rc, out = _run_pty(recovery, target, _base_env(), "\x04")
+
+    assert rc == ScriptExit.USER_ABORT, (
+        f"expected exit {ScriptExit.USER_ABORT}; rc={rc}\n{out[:600]}")
+    assert "Aborting; nothing was written." in out, out[-600:]
+    assert "STUB-TIER1-RAN" not in out
+    assert (target / "tax_return_2049.pdf").read_text() == "LIVE DATA"
+
+
+def test_check_disc_repair_question_ctrl_d_leaves_it_unrepaired(
+    tmp_path: Path,
+) -> None:
+    """#1079: Ctrl-D at --check-disc's repair question is "no": "left
+    unrepaired at your request", exit 1, and lcsas-ecc fix never runs."""
+    recovery = _make_recovery(tmp_path)
+    ecc = recovery / "bin" / HOST_TARGET / "lcsas-ecc"
+    ecc.write_text(textwrap.dedent("""\
+        #!/bin/sh
+        echo "ECC-CALL: $1" >&2
+        [ "$1" = fix ] && exit 0
+        exit 1
+    """))
+    ecc.chmod(0o755)
+    image = tmp_path / "disc.iso"
+    image.write_bytes(b"\0" * 2048)
+
+    rc, out = _run_pty(recovery, tmp_path / "unused", _base_env(), "\x04",
+                       argv=["--check-disc", str(image), str(recovery)])
+
+    assert rc == 1, f"rc={rc}\n{out[-600:]}"
+    assert "Repair it now using the burned ECC parity?" in out
+    assert "left unrepaired at your request" in out, out[-600:]
+    assert "ECC-CALL: fix" not in out
 
 
 # ── BOOT-05 RAM-backed (tmpfs) target guard ───────────────────────────
