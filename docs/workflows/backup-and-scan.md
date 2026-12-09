@@ -373,7 +373,9 @@ mark them as pruned" step.
   - the mass-prune guard refused to record packs as pruned (no
     `--yes-prune`).
 
-  A closing line says which repositories and what to do: mount the mirror
+  A retired backup set never causes 75: its mirror may be gone for good
+  (stage exempts it the same way).  A closing line says which
+  repositories and what to do: mount the mirror
   (or fix its permissions) and scan again, or scan again with
   `--yes-prune` when rustic really pruned them.  A finding that exits 1
   (mirror damage, a refused config table, a failed snapshot listing) wins

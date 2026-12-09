@@ -158,8 +158,12 @@ def cmd_scan(args: argparse.Namespace) -> int:
             # only on a complete scan, and never en masse unconfirmed —
             # registration above is additive and always safe).
             prune_sync = not getattr(args, "no_prune_sync", False)
+            # A retired set's mirror may be gone for good (#1051 exempts
+            # it at stage too): its scan never asks to be run again.
+            retired = db_repo is not None and db_repo.status == "retired"
+            retry = repos_incomplete if not retired else []
             if scan_result.errors:
-                repos_incomplete.append(repo_name)
+                retry.append(repo_name)
                 logger.warning(
                     f"    Scan of {repo_name} was INCOMPLETE "
                     f"({len(scan_result.errors)} unreadable path(s))"
@@ -173,7 +177,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
                 # it: the mirror is not mounted, or the path is wrong.
                 # detect_pruned skips it (and says so); the exit code
                 # says so too (#1089).
-                repos_incomplete.append(repo_name)
+                retry.append(repo_name)
             if prune_sync and not scan_result.errors:
                 pruned = analyzer.detect_pruned()
                 if pruned:
@@ -197,7 +201,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
                     ))
                     if (len(pruned) > max(10, 0.2 * active_total)
                             and not getattr(args, "yes_prune", False)):
-                        repos_prune_refused.append(repo_name)
+                        if not retired:
+                            repos_prune_refused.append(repo_name)
                         logger.warning(
                             f"    Refusing to mark {len(pruned)}/{active_total} "
                             f"packs of {repo_name} pruned in one scan — this "

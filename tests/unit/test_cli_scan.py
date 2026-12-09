@@ -391,6 +391,31 @@ class TestPruneSyncGuards:
         assert len(list_packs(conn, include_pruned=False)) == 1
         conn.close()
 
+    def test_retired_set_with_its_mirror_gone_exits_0(self, tmp_path, capsys):
+        """#1089: a retired set's mirror may be gone for good (stage
+        exempts it too, #1051), so its scan must not exit 75 forever."""
+        from lcsas.db.repos import set_repo_status
+
+        db_path = tmp_path / "catalog.db"
+        mirror = _make_mirror(tmp_path, "family", ["aa" * 32])
+        config_path = _write_config(tmp_path, db_path, {"family": mirror})
+        main(["init", "--catalog-path", str(db_path)])
+        conn = get_connection(db_path)
+        create_all(conn)
+        register_repo(conn, "family", "family", str(mirror), "")
+        conn.close()
+        assert main(["--config", str(config_path), "--catalog", str(db_path),
+                     "scan", "--no-snapshots"]) == 0
+        conn = get_connection(db_path)
+        set_repo_status(conn, "family", "retired")
+        conn.commit()
+        conn.close()
+        shutil.rmtree(mirror / "data")
+        capsys.readouterr()
+        assert main(["--config", str(config_path), "--catalog", str(db_path),
+                     "scan", "--no-snapshots"]) == 0
+        assert "was incomplete" not in capsys.readouterr().out
+
     def test_damage_exit_1_wins_over_75(self, tmp_path, capsys, monkeypatch):
         """#1089: an exit-1 finding (here mirror damage, #947) is not
         hidden behind the "try again" 75."""
