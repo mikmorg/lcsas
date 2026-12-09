@@ -154,7 +154,11 @@ def test_burn_iso_streams_real_xorriso_output(
         with caplog.at_level(logging.INFO, logger="lcsas"):
             orch._xorriso.burn_iso(iso, f"stdio:{disc}", progress_interval=0)
     text = caplog.text
-    assert "MB written" in text, text
+    # xorriso's own lines reach the log as the burn runs.  No "MB
+    # written" check: a 1 MB image can finish before xorriso's first
+    # progress line (CI does); tests/unit/test_burn_iso_progress.py
+    # covers those lines.
+    assert "xorriso: Beginning to write data track." in text, text
     assert "completed successfully" in text, text
     data = iso.read_bytes()
     with open(disc, "rb") as f:
