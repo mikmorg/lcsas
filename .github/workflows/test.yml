@@ -125,8 +125,9 @@ jobs:
           grep -Eq '[1-9][0-9]* tests? collected' /tmp/contract_collect.log
 
       - name: Run unit tests
+        # --cov: the Python coverage floors below read this run (#1102).
         env:
-          PYTEST_ADDOPTS: --junitxml=/tmp/unit.xml
+          PYTEST_ADDOPTS: --junitxml=/tmp/unit.xml --cov=lcsas --cov-report=
         run: make test-unit
 
       - name: Unit skip floor
@@ -139,6 +140,12 @@ jobs:
         # red build).  ci_min_passed prints the values a re-baseline
         # would use; copy them from a known-good run, never chase a flake.
         run: python3 scripts/ci_min_passed.py /tmp/unit.xml --min-passed 5350 --max-skipped 2
+
+      - name: Python coverage floors (unit suite)
+        # #1102: no CI job measured Python coverage, so the tier-3 reader
+        # (src/lcsas/restore/) could lose its unit tests unnoticed.  The
+        # floors and their measurement are in the Makefile.
+        run: make coverage-floor
 
       - name: The tier-3 reader compiles under Python 3.10 (not skipped)
         # make test-unit ran it above; this proves it RAN rather than
