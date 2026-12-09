@@ -245,6 +245,9 @@ NOT_A_GATE_IN_DOCS: dict[str, str] = {
     # A cost acknowledgement the blind-restore make targets CHECK for; a
     # person sets it on purpose, nothing should set it for them.
     "LCSAS_BLIND_ACK_COST": "cost acknowledgement, set by a person",
+    # How many examples the property tests run (#1104); no test skips
+    # without it.
+    "LCSAS_HYPOTHESIS_EXAMPLES": "example count for a long run by hand, not a skip",
 }
 
 #: How a job runs a whole test directory.
