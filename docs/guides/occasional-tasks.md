@@ -13,6 +13,7 @@ for the first time, follow [getting-started.md](getting-started.md) first.
 - [Retire a repository](#retire-a-repository)
 - [The master catalog is lost](#the-master-catalog-is-lost)
 - [Consolidate old volumes](#consolidate-old-volumes)
+- [Re-burn the archive onto fresh discs](#re-burn-the-archive-onto-fresh-discs)
 - [Make a new META disc](#make-a-new-meta-disc)
 
 ## How to read this page
@@ -715,6 +716,50 @@ Their discs may be kept or destroyed. Record each one you destroy with `lcsas co
 To give up after `--execute` and before burning, run
 `lcsas session abort latest`: the old volumes go back to `VERIFIED`. It
 names the session and the volumes it deletes, and asks you to type `yes`.
+
+## Re-burn the archive onto fresh discs
+
+After any read error, the schedule says to re-burn all the data onto fresh
+discs at once (`DISC_CARE.txt` on every disc says the same). This is a
+consolidation of every volume: `--all` takes every `VERIFIED` volume, so
+no label has to be typed. Show the plan first:
+
+```bash
+lcsas consolidate --all --media-type BD25
+```
+
+Then stage it, burn it for every location, and only then mark the old
+volumes as no longer needed, as in
+[Consolidate old volumes](#consolidate-old-volumes):
+
+```bash
+lcsas consolidate --all --media-type BD25 --execute
+lcsas burn --session latest
+lcsas burn --session latest --location Offsite_Safe
+lcsas burn --session latest --location Bank_Box
+lcsas consolidate --deprecate --all
+lcsas stage --clean --session latest
+lcsas status
+```
+
+With `--deprecate`, `--all` takes every `CONSOLIDATING` volume: the old
+volumes the `--execute` step marked, not the new ones. It refuses, and
+changes nothing, while a pack of an old volume is on no new disc yet.
+
+What `--all` does not re-burn:
+
+- Packs pruned from the mirror. Consolidation stages from the mirror, so a
+  pack that only older snapshots need stays on the old discs alone. The plan
+  lists them under `Pruned left behind`. Keep those old discs if you want
+  those snapshots.
+- The volumes of a [retired repository](#retire-a-repository). A stage
+  never burns a retired repository again, so `--all` leaves out every
+  volume holding its packs, says which, and they keep their discs.
+
+The whole plan is staged at once. When the staging area cannot hold it,
+`--execute` stops before changing anything and says so. Then consolidate
+a few volumes at a time instead, naming their labels oldest first (`lcsas
+status` lists them), and burn each group before staging the next.
 
 ## Make a new META disc
 

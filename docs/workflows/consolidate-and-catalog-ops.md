@@ -84,8 +84,15 @@ packs will require, without touching any state.
   from the consolidation plan — `tests/unit/test_consolidate.py:46-62`).
 
 **Steps:**
-1. Parse `volume_ids` (positional, one or more) and `--media-type`
-   (default `MDISC100`) from the CLI (`build_parser()`).
+1. Parse `volume_ids` (positional labels or IDs) or `--all`, and
+   `--media-type` (default `MDISC100`) from the CLI (`build_parser()`).
+   Exactly one of labels and `--all` is given. `--all` (#1097) takes
+   every `VERIFIED` volume, oldest first, to re-burn the whole archive
+   onto fresh discs; it leaves out, and names, every volume holding a
+   pack of a retired repository, which a stage never burns again
+   (#1020). With `--deprecate`, `--all` takes every `CONSOLIDATING`
+   volume instead. The next-step lines then say `--all`, not every label
+   (`_all_volume_ids` in `src/lcsas/cli/commands/consolidate.py`).
 2. Open a locked catalog connection and ensure schema is current
    (`cmd_consolidate`).
 3. Resolve `--media-type` to a `MediaType`; reject unknown names
@@ -272,6 +279,10 @@ two-phase consolidation.
 **Prerequisites:**
 - `--deprecate` and `--execute` are mutually exclusive
   (`cmd_consolidate`).
+- `--deprecate --all` names every `CONSOLIDATING` volume: the sources
+  of every consolidation staged so far. The safety check below refuses
+  the whole command while any of them has a pack on no new disc yet
+  (#1097).
 - For each source volume, every active pack must already exist on at
   least one other `BURNED`/`VERIFIED` volume — otherwise the
   deprecation safety check raises `ValueError`

@@ -617,16 +617,20 @@ options:
   --skip-verify         No effect: the Python reader checks every blob it
                         reads.
 ===== lcsas consolidate --help =====
-usage: lcsas consolidate [-h] [--media-type TARGET_MEDIA] [--execute]
+usage: lcsas consolidate [-h] [--all] [--media-type TARGET_MEDIA] [--execute]
                          [--deprecate] [--location LOCATION]
                          [--allow-no-password-hint]
-                         VOLUME [VOLUME ...]
+                         [VOLUME ...]
 
 positional arguments:
   VOLUME                Volume labels (or catalog volume IDs) to consolidate.
+                        Not with --all.
 
 options:
   -h, --help            show this help message and exit
+  --all                 Every VERIFIED volume: re-burn the whole archive onto
+                        fresh discs. With --deprecate: every CONSOLIDATING
+                        volume, the sources a consolidation staged.
   --media-type TARGET_MEDIA
                         Media type for the consolidated volumes (default:
                         media_type in [defaults] of lcsas.toml; MDISC100 with

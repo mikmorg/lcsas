@@ -794,10 +794,16 @@ def build_parser() -> argparse.ArgumentParser:
     # --- consolidate ---
     cons_p = subparsers.add_parser("consolidate", help="Merge volumes into a larger one.")
     cons_p.set_defaults(func=cmd_consolidate)
-    cons_p.add_argument("volume_ids", nargs="+", metavar="VOLUME",
+    cons_p.add_argument("volume_ids", nargs="*", metavar="VOLUME",
                         type=_volume_ref,
                         help="Volume labels (or catalog volume IDs) to "
-                             "consolidate.")
+                             "consolidate. Not with --all.")
+    cons_p.add_argument("--all", dest="consolidate_all", action="store_true",
+                        default=False,
+                        help="Every VERIFIED volume: re-burn the whole "
+                             "archive onto fresh discs. With --deprecate: "
+                             "every CONSOLIDATING volume, the sources a "
+                             "consolidation staged.")
     cons_p.add_argument("--media-type", dest="target_media", type=str, default=None,
                         help="Media type for the consolidated volumes "
                              "(default: media_type in [defaults] of "
