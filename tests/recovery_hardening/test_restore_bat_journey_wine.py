@@ -2037,11 +2037,7 @@ def test_an_exclamation_mark_in_the_profile_or_a_folder(
         b'set "LOCALAPPDATA=C:\\users\\Kim!\\AppData\\Local"\r\n'
         b'set "TEMP=C:\\users\\Kim!\\Temp"\r\n'
         b'set "TMP=C:\\users\\Kim!\\Temp"\r\n'
-        b"call D:\\recovery\\scripts\\restore.bat %*\r\n"
-        # Wine's cmd /c gives a batch's own exit code only for an
-        # explicit exit: without it the wine on the CI runner returned 1
-        # for the 2 restore.bat exits with.
-        b"exit /b %errorlevel%\r\n")
+        b"call D:\\recovery\\scripts\\restore.bat %*\r\n")
     # The free-space check is skipped: with no pack cache yet its `dir`
     # of that folder trips wine (see the resumed-set test above).  The
     # META disc stays writable: wine says "Access denied" aloud for the
@@ -2052,7 +2048,11 @@ def test_an_exclamation_mark_in_the_profile_or_a_folder(
         _map_drive(wine.prefix, "d", meta)
         _map_drive(wine.prefix, "e", disc_b)
         # --- 1. --restore-folder with a "!" --------------------------------
-        rc, out = _quick(wine, "C:\\kim.bat --restore-folder C:\\bang!dir",
+        # restore.bat itself, not the wrapper: the argument check comes
+        # before the profile's, and the wine on the CI runner turns the
+        # 2 into a 1 through the wrapper's `call`.
+        rc, out = _quick(wine, "D:\\recovery\\scripts\\restore.bat "
+                               "--restore-folder C:\\bang!dir",
                          {**env, "LCSAS_NEWEST_DISC_PROMPT": "0"})
         assert rc == 2, f"rc={rc}\n{out}"
         assert "an argument holds an exclamation mark" in out, out
