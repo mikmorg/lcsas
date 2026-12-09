@@ -2362,14 +2362,14 @@ REM ----- Subroutines --------------------------------------------------
 
 :has_bang
 REM HAS_BANG = 1 when the variable named %1 holds a "!" (#1076).  Its
-REM value is read as `set` prints it, in a scope without delayed
-REM expansion, where the "!" is not taken out first.  Not `set %1 2^>nul`
-REM in the for: wine's set then reads "NAME 2" as the name.
+REM value is read with `call set`, in a scope without delayed expansion,
+REM where the "!" is not taken out first.  Not for /f over ('set %1'):
+REM the wine on the CI runner opens 'set as a file there.
 setlocal disabledelayedexpansion
 set "HB_V="
 set "HB="
 if not defined %~1 goto :hb_done
-for /f "tokens=1,* delims==" %%A in ('set %~1') do if /i "%%A"=="%~1" set "HB_V=%%B"
+call set "HB_V=%%%~1%%"
 if not defined HB_V goto :hb_done
 if not "%HB_V:!=%"=="%HB_V%" set "HB=1"
 :hb_done
