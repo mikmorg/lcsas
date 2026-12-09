@@ -382,9 +382,13 @@ def cmd_restore_from_disc(args: argparse.Namespace) -> int:
     code 2 before anything is restored (#1006): it would restore an
     older backup as the newest.
     """
+    # #1096: 'lcsas --catalog X restore from-disc' named the catalog with
+    # the top-level flag (dest db), which from-disc ignored.
+    catalog = args.catalog if args.catalog is not None else getattr(
+        args, "db", None)
     if args.snapshot == "latest" and args.volume_dir is not None:
         newer = _newer_disc_under(
-            args.disc, args.volume_dir, args.catalog, args.repo,
+            args.disc, args.volume_dir, catalog, args.repo,
         )
         if newer is not None:
             logger.error(
@@ -399,7 +403,7 @@ def cmd_restore_from_disc(args: argparse.Namespace) -> int:
         args.disc,
         args.restore_folder,
         args.password_file,
-        catalog=args.catalog,
+        catalog=catalog,
         repo=args.repo,
         snapshot=args.snapshot,
         cache_dir=args.cache_dir,
