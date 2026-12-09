@@ -719,7 +719,8 @@ RESTORE FOLDER NOTES
 
   * Long paths: Windows historically limited paths to 260 characters.
     lcsas-restore.exe (tier 1) restores longer paths itself (rc10,
-    #619): nothing needs to be turned on.  Some programs, Explorer
+    #619), and so does the Python reader (tier 3, rc15): nothing needs
+    to be turned on.  Some programs, Explorer
     among them, may not open a file whose path is that long; move
     the folder closer to the drive's root if one does not.  If tier 1
     cannot run and tier 2 (rustic-static.exe) restores instead, paths
