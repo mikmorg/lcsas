@@ -237,6 +237,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Fetch the release tags (the catalog fixtures are tied to them)
+        # #1103: test_catalogs_across_releases.py checks every final release
+        # tag has a disc catalog made at its commit, and fails in CI when it
+        # sees no tag.  actions/checkout fetches none; depth 1 fetches only
+        # the commit each tag names.
+        run: |
+          git fetch --no-tags --depth=1 origin '+refs/tags/v*:refs/tags/v*'
+          git tag -l 'v*' | wc -l
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
