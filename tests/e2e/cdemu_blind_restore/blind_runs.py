@@ -4,7 +4,7 @@
 usage:
   blind_runs.py base
       Print the folder that holds the run folders: $LCSAS_BLIND_TMPDIR,
-      else $TMPDIR, else /tmp.  sudo -E drops TMPDIR, so a run started
+      else $TMPDIR, else /tmp.  sudo drops TMPDIR, so a run started
       through run_variant.sh only sees LCSAS_BLIND_TMPDIR.
 
   blind_runs.py prune [--days N] [--keep PATH]

@@ -13,6 +13,7 @@ tooling smoke and is allowed to name commands.
 from __future__ import annotations
 
 import importlib.util
+import re
 from pathlib import Path
 
 import pytest
@@ -78,3 +79,37 @@ def test_docs_prompt_swaps_by_hand_for_the_named_disc() -> None:
     assert "next unused data disc" not in text
     assert "insert the disc its message names" in text
     assert "only the disc that prompt names" in text
+
+
+def _on_disc_doc_names() -> set[str]:
+    """The text files an heir reads off a disc: recovery/docs/*.txt (on
+    the META disc) and the pages the META builder writes at its top."""
+    names = {p.name for p in (REPO_ROOT / "recovery" / "docs").glob("*.txt")}
+    builder = (REPO_ROOT / "src" / "lcsas" / "meta" / "builder.py").read_text()
+    names |= set(re.findall(r'self\._output / "([A-Z_]+\.txt)"', builder))
+    return names
+
+
+def test_docs_prompt_names_docs_that_exist() -> None:
+    """#1048: every doc the prompt names in "Read the on-disc A / B / C
+    text" is one a disc carries, so a renamed or retired page shows up
+    here.  (Its "README" meant README_RESTORE, which #1041 removed; the
+    only README.txt left, recovery/docs/README.txt, is the C toolchain's
+    build notes, so the prompt now names RESTORE.)"""
+    text = " ".join(_DOCS_PROMPT.read_text(encoding="utf-8").split())
+    m = re.search(r"on-disc ((?:[A-Z_]+ / )*[A-Z_]+) text", text)
+    assert m is not None, "the prompt no longer names its on-disc docs"
+    named = m.group(1).split(" / ")
+    have = _on_disc_doc_names()
+    assert {"START_HERE.txt", "PASSWORD_INFO.txt", "RESTORE.txt"} <= have
+    missing = [n for n in named if f"{n}.txt" not in have]
+    assert not missing, f"the prompt names docs no disc carries: {missing}"
+
+
+def test_harness_names_no_retired_meta_doc() -> None:
+    """#1048: README_RESTORE.md/.txt left the META disc in #1041."""
+    files = [p for p in _E2E_DIR.rglob("*") if p.is_file()]
+    assert files
+    hits = [p.relative_to(REPO_ROOT).as_posix() for p in files
+            if b"README_RESTORE" in p.read_bytes()]
+    assert not hits, f"harness files still name README_RESTORE: {hits}"
