@@ -3,6 +3,9 @@
 :meth:`BurnOrchestrator._master_volume` runs these between mastering the
 ISO and giving it its final name:
 
+- :func:`check_rs03_augmented` checks that RS03 error correction was
+  really added: the exact size dvdisaster gives the image, and its ECC
+  header right after the ISO data.
 - :func:`hash_image_and_extents` hashes the whole image (the hash that
   is recorded and that the burn's read-back must match) and, in the same
   read, each pack file inside it, so the packs can be checked against
@@ -19,6 +22,7 @@ import threading
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from lcsas.ecc.dvdisaster import RS03_SECTOR_BYTES, smallest_fitting_medium_bytes
 from lcsas.exceptions import StagingError
 from lcsas.utils.pack_layout import pack_dest_path
 
@@ -97,6 +101,51 @@ def check_pack_hashes(label: str, hashes: Mapping[str, str]) -> None:
                 "the repository, then run 'lcsas stage' again."
             ),
         )
+
+
+# The first bytes of dvdisaster's RS03 ECC header (an augmented image
+# keeps it in the sector right after the ISO data).
+RS03_HEADER_MAGIC = b"*dvdisaster*RS03"
+
+
+class EccMissingError(StagingError):
+    """The ISO does not carry the RS03 error correction just added (#1098)."""
+
+
+def check_rs03_augmented(path: Path, data_bytes: int, label: str) -> None:
+    """Refuse an ISO that RS03 augmentation did not really augment.
+
+    *data_bytes* is the ISO's size just before ``augment_iso``.  An
+    augmented image is exactly :func:`smallest_fitting_medium_bytes` of
+    it (the padding is the parity) and has dvdisaster's ECC header in the
+    sector right after the data.  Both are read without reading the image:
+    a full ``dvdisaster -t`` costs about 3 minutes per CD-sized image on
+    the lab machine, so well over an hour for a BD25.
+    """
+    expected = smallest_fitting_medium_bytes(data_bytes)
+    size = path.stat().st_size
+    header = b""
+    if size == expected:
+        sectors = -(-data_bytes // RS03_SECTOR_BYTES)
+        with open(path, "rb") as f:
+            f.seek(sectors * RS03_SECTOR_BYTES)
+            header = f.read(len(RS03_HEADER_MAGIC))
+    if size == expected and header == RS03_HEADER_MAGIC:
+        return
+    problem = (
+        f"it is {size:,} bytes, not the {expected:,} RS03 makes of a "
+        f"{data_bytes:,}-byte image" if size != expected
+        else "it has no RS03 header after the ISO data"
+    )
+    raise EccMissingError(
+        f"Volume {label}: error correction was added to its ISO, but {problem}. "
+        f"The disc would have no protection against bit-rot. The volume "
+        f"was not staged.",
+        recovery_hint=(
+            "Check dvdisaster ('dvdisaster --version') and the free space "
+            "in the staging area, then run 'lcsas stage' again."
+        ),
+    )
 
 
 def hash_image_and_extents(

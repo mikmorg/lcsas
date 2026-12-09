@@ -7,7 +7,10 @@ through ``BurnOrchestrator.stage`` as ``lcsas stage`` runs it:
   to its ID, located with ``xorriso -exec report_lba``);
 - a pack overwritten in place after ``stage_packs`` checked it (the
   staged file is the mirror's inode) fails the stage, and nothing
-  burnable is left.
+  burnable is left;
+- on CD700 (TEST_TINY gets no ECC) real dvdisaster augments the ISO and
+  the RS03 check passes on it, and fails on the same image with its ECC
+  header zeroed or cut short.
 """
 from __future__ import annotations
 
@@ -15,8 +18,14 @@ from pathlib import Path
 
 import pytest
 
-from lcsas.burn.iso_checks import IsoPackError
+from lcsas.burn.iso_checks import (
+    EccMissingError,
+    IsoPackError,
+    check_rs03_augmented,
+)
 from lcsas.burn.orchestrator import BurnOrchestrator
+from lcsas.config.media import MediaType
+from lcsas.ecc.dvdisaster import smallest_fitting_medium_bytes
 from tests.integration.scratch_install import ScratchInstall
 
 pytestmark = [
@@ -91,3 +100,40 @@ def test_a_pack_changed_after_staging_fails_the_stage(
     assert inst.labels() == []
     assert not list(inst.staging.rglob("*.iso"))
     assert not list(inst.staging.rglob("*.unfinished"))
+
+
+@pytest.mark.requires_dvdisaster
+def test_a_cd700_stage_gets_rs03_and_the_check_sees_it(
+    inst: ScratchInstall,
+) -> None:
+    with inst.orchestrator() as orch:
+        dvd = orch._dvdisaster
+        real_augment = dvd.augment_iso
+        data_sizes: list[int] = []
+
+        def _augment(iso_path, *a, **kw):
+            data_sizes.append(Path(iso_path).stat().st_size)
+            return real_augment(iso_path, *a, **kw)
+
+        dvd.augment_iso = _augment  # type: ignore[method-assign]
+        seen = _spy_extents(orch)
+        result = orch.stage(media_type=MediaType.CD700)
+    [manifest] = result.manifests
+    [data] = data_sizes
+    iso = manifest.iso_path
+    assert iso is not None
+    # The real augmented image: the exact RS03 size, and the pack
+    # read-back ran on it after ECC.
+    assert manifest.iso_size_bytes == smallest_fitting_medium_bytes(data)
+    assert {Path(p).name for p in seen[0]} == _pack_ids(inst)
+    check_rs03_augmented(iso, data, manifest.volume_label)
+
+    with open(iso, "r+b") as f:  # the ECC header zeroed
+        f.seek(data)
+        f.write(b"\x00" * 16)
+    with pytest.raises(EccMissingError, match="no RS03 header"):
+        check_rs03_augmented(iso, data, manifest.volume_label)
+    with open(iso, "r+b") as f:  # cut short
+        f.truncate(data + 10 * 2048)
+    with pytest.raises(EccMissingError, match="bytes, not the"):
+        check_rs03_augmented(iso, data, manifest.volume_label)

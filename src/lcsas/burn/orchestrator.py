@@ -22,6 +22,7 @@ from lcsas.binpack.algorithm import first_fit_decreasing
 from lcsas.burn.device_verify import read_device_sha256
 from lcsas.burn.iso_checks import (
     check_pack_hashes,
+    check_rs03_augmented,
     hash_image_and_extents,
     pack_extents_in_iso,
 )
@@ -890,9 +891,10 @@ class BurnOrchestrator:
 
         Checks the tree's size, masters it under the working name, pads a
         thin part-filled ISO up an RS03 rung (#732) and applies RS03 on ECC
-        media, checks the ISO's size, checks that every pack inside it
-        still hashes to its ID (#1098), records its hash and
-        length on the session volume, then gives it its final name.
+        media (checking it is there, #1098), checks the ISO's size,
+        checks that every pack inside it still hashes to its ID (#1098),
+        records its hash and length on the session volume, then gives it
+        its final name.
         Returns ``(sha256, size)``.  The caller cleans up on failure.
         """
         # 6. Create ISO + ECC
@@ -942,9 +944,12 @@ class BurnOrchestrator:
             self._check_redundancy(
                 work_iso, vol_label, volume_id,
             )
+            # After any #732 padding: the image dvdisaster augments.
+            data_bytes = work_iso.stat().st_size
             self._dvdisaster.augment_iso(
                 work_iso, self._config.default_ecc_redundancy_pct,
             )
+            self._check_ecc_added(work_iso, data_bytes, vol_label)
 
         # 7. Validate ISO size against media capacity  [O4]
         if not work_iso.exists():
@@ -983,6 +988,20 @@ class BurnOrchestrator:
         )
         os.replace(work_iso, iso_output)
         return iso_sha256, iso_size
+
+    def _check_ecc_added(
+        self, iso: Path, data_bytes: int, vol_label: str,
+    ) -> None:
+        """Refuse an ISO the ECC runner did not really augment (#1098).
+
+        :func:`~lcsas.burn.iso_checks.check_rs03_augmented`: the exact
+        RS03 size and the ECC header after the data.  Real runners only:
+        an injected fake writes no RS03 data.
+        """
+        from lcsas.utils.subprocess import SubprocessRunnerBase
+
+        if isinstance(self._dvdisaster, SubprocessRunnerBase):
+            check_rs03_augmented(iso, data_bytes, vol_label)
 
     def _iso_pack_extents(
         self, iso: Path, vol_label: str, volume_id: int,
