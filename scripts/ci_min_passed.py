@@ -91,8 +91,10 @@ def outcomes(junit_path: Path) -> dict[tuple[str, str], str]:
 
 
 def rebaseline(passed: int, skipped: int) -> str:
-    """The values a re-baseline from this run would set: floor ~2% below."""
-    return f"--min-passed {passed * 98 // 100} --max-skipped {skipped}"
+    """The values a re-baseline from this run would set: floor ~2% below,
+    and never 0 while the run passed anything (a 1-test job keeps 1)."""
+    floor = max(1, passed * 98 // 100) if passed else 0
+    return f"--min-passed {floor} --max-skipped {skipped}"
 
 
 def main(argv: list[str] | None = None) -> int:

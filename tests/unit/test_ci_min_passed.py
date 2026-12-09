@@ -155,3 +155,10 @@ def test_output_names_the_rebaseline(tmp_path: Path,
     f = _write_junit(tmp_path / "j.xml", tests=1000, skipped=7)
     assert _cmp.main([str(f), "--min-passed", "900"]) == 0
     assert "--min-passed 973 --max-skipped 7" in capsys.readouterr().out
+
+
+def test_rebaseline_never_suggests_a_zero_floor_for_a_passing_job() -> None:
+    # 1 * 98 // 100 == 0: a floor that would accept a job running nothing.
+    assert _cmp.rebaseline(1, 0) == "--min-passed 1 --max-skipped 0"
+    assert _cmp.rebaseline(32, 1) == "--min-passed 31 --max-skipped 1"
+    assert _cmp.rebaseline(0, 3) == "--min-passed 0 --max-skipped 3"
