@@ -418,6 +418,12 @@ and press Enter: nothing is restored (exit code 77).  A password
 that is just the letter Q cannot be typed here: put it in a file
 and use LCSAS_PASSWORD_FILE (below).
 
+A password with an accented letter or any other letter outside A
+to Z is fine: the script passes it on in UTF-8, the way it was set.
+Type it on a keyboard that has that letter.  If it is still refused
+although you are sure it is right, use the PowerShell lines below:
+they write the password in UTF-8 too.
+
 THE PASSWORD IS VISIBLE WHILE YOU TYPE IT.  Plain CMD cannot hide
 it; the script says so before it asks.  Make sure nobody can see
 your screen.
@@ -444,7 +450,9 @@ Windows PowerShell 5.1 that comes with Windows; they do not need
 PowerShell 7.
 
 The script reads the password from the file LCSAS_PASSWORD_FILE names, byte
-for byte, and does not ask for it.  Any file that holds only the
+for byte, and does not ask for it.  A password with an accented
+letter must be saved in UTF-8 there (Notepad's "UTF-8", the
+default on Windows 10 and 11).  Any file that holds only the
 password will do, for example one on a USB stick:
 
     set LCSAS_PASSWORD_FILE=E:\password.txt
@@ -658,6 +666,12 @@ RESTORE FOLDER NOTES
     C:\Users\<you>\restored, not just "restored" (the script asks
     again).  Q then Enter at this question stops the script;
     nothing is restored (exit code 65).
+
+  * A folder with an exclamation mark (!) in its name cannot be
+    used: CMD takes the mark out of the names the script passes on.
+    The script says so and asks again.  If your Windows user name
+    has one, the default folder is C:\restored and the tools folder
+    C:\lcsas-tools instead.
 
   * While it runs, the restore also keeps a copy of the packs of
     each data disc it has read, in the tools folder

@@ -122,9 +122,17 @@ set "ARG_OLD_NEW="
 set "FOLDER_ARG="
 set "FOLDER_BASE="
 set "PWFILE_ARG="
+REM #1076: delayed expansion is on, so cmd takes a lone "!" out of every
+REM %1 and %VAR% this script expands: --restore-folder C:\Kim!\files
+REM would restore into C:\Kim\files.  An argument with a "!" is refused,
+REM found in a scope without delayed expansion, where %1 still has it.
+setlocal disabledelayedexpansion
+call :args_bang %*
+endlocal & set "ARGS_BANG=%ARGS_BANG%"
 call :parse_args %*
 REM Top level, not in a ( ) block: an exit /b inside one does not reach
 REM `cmd /c` on real Windows (see the exit 77 note at tier 1).
+if defined ARGS_BANG goto :arg_bang
 if defined ARG_OLD goto :arg_old
 if defined ARG_MISSING goto :arg_missing
 if defined ARG_BAD goto :arg_bad
@@ -134,6 +142,13 @@ if defined PWFILE_ARG if not exist "!LCSAS_PASSWORD_FILE!" goto :arg_pwfile_bad
 if not defined SNAP_BAD goto :snap_ok
 echo ERROR: --snapshot needs a snapshot id: the letters 0-9 and a-f,
 echo as the list of snapshots shows it, or the word latest.
+pause
+exit /b 2
+:arg_bang
+echo ERROR: an argument holds an exclamation mark.  cmd takes that mark
+echo out of the folder and file names this script passes on, so the
+echo restore would use another folder or file.  Use a folder or file
+echo whose name has no exclamation mark.
 pause
 exit /b 2
 :arg_old
@@ -213,10 +228,31 @@ REM %LOCALAPPDATA%\lcsas-tools: not %TEMP%, which Disk Cleanup and
 REM Storage Sense empty.  A run that does not relocate keeps its pack
 REM cache, its catalog copy and the metadata it merges in TOOLS\in-place
 REM (see "A run that does not relocate" below).
+REM
+REM #1076: a user name with a "!" puts one in USERPROFILE, LOCALAPPDATA
+REM and TEMP, and cmd takes it out of every %VAR% here (delayed
+REM expansion is on): the tools folder, the default folder and the
+REM password file would go somewhere else, or nowhere, and the script
+REM would stay on the disc.  Then the tools folder is
+REM %SystemDrive%\lcsas-tools, the default folder is on %SystemDrive%, no
+REM launcher goes on the Desktop, and TEMP is %SystemRoot%\Temp (a file
+REM made there is its maker's own).  LCSAS_TOOLS_DIR with a "!" is
+REM refused.
+set "PROFILE_BANG="
+call :has_bang USERPROFILE
+if defined HAS_BANG set "PROFILE_BANG=1"
+call :has_bang LOCALAPPDATA
+if defined HAS_BANG set "PROFILE_BANG=1"
+call :has_bang TEMP
+if defined HAS_BANG set "TEMP=%SystemRoot%\Temp"
+if defined HAS_BANG set "TMP=%SystemRoot%\Temp"
 if defined LCSAS_RELOCATED goto :tools_from_script
 if defined RESUME goto :tools_from_script
 set "TOOLS=%USERPROFILE%\AppData\Local\lcsas-tools"
 if defined LOCALAPPDATA set "TOOLS=%LOCALAPPDATA%\lcsas-tools"
+if defined PROFILE_BANG set "TOOLS=%SystemDrive%\lcsas-tools"
+call :has_bang LCSAS_TOOLS_DIR
+if defined HAS_BANG goto :tools_bang
 if defined LCSAS_TOOLS_DIR set "TOOLS=%LCSAS_TOOLS_DIR%"
 goto :tools_known
 :tools_from_script
@@ -606,6 +642,7 @@ if defined RESUME goto :newest_done
 REM A META disc: relocated from one, or (C2) no label in VOLUME_INFO.txt
 REM and recovery\scripts\restore.bat at the root.
 set "META_HERE="
+set "ND_FRESH="
 if defined LCSAS_RELOCATED set "META_HERE=1"
 if defined META_HERE goto :meta_known
 if not exist "%DISC_ROOT_S%recovery\scripts\restore.bat" goto :newest_done
@@ -634,6 +671,8 @@ set /p "ND_ANS=Newest data disc: "
 if /i "!ND_ANS!"=="q" goto :newest_quit
 if /i "!ND_ANS!"=="s" goto :newest_skip
 call :find_newest
+REM #1053: a disc put into an empty drive is taken: said below.
+if defined NEWEST_ROOT set "ND_FRESH=1"
 if defined NEWEST_ROOT goto :newest_found
 set /a ND_TRIES+=1
 if defined DATA_SEEN goto :newest_unlabelled
@@ -723,6 +762,16 @@ goto :newest_done
 if not defined NEWEST_ROOT goto :newest_done
 echo.
 echo [lcsas-restore] newest data disc: !NEWEST_LABEL! in drive !NEWEST_ROOT:~0,2!
+REM #1053: the disc cannot know whether higher-numbered discs exist,
+REM and the script cannot either.  A disc put into an empty drive at the
+REM question is said to be taken, as restore.sh does, so a person who
+REM put in an older disc knows what that means.  (A disc already in was
+REM named in the question, "If ... is the highest": not said then.)
+if not defined ND_FRESH goto :newest_said
+echo  A backup set added after !NEWEST_LABEL! was made may be
+echo  missing: if you have a disc numbered higher than that one, quit
+echo  ^(Q then ENTER^) and start again with that disc in.
+:newest_said
 set "OC_QUIT="
 call :merge_newest
 if defined OC_QUIT goto :newest_quit
@@ -1067,8 +1116,14 @@ call :say_retired "!REPO!" "!SET_ID!"
 REM ----- Ask for target directory -----------------------------------
 REM Another backup set goes into a folder of its own by default, so its
 REM files do not land among the last set's.
-set "DEFAULT_TARGET=%USERPROFILE%\Documents\restored"
-if defined ANOTHER_PASS set "DEFAULT_TARGET=%USERPROFILE%\Documents\restored-!SET_NAME!"
+REM #1076: with a "!" in USERPROFILE, on %SystemDrive% (see the tools
+REM folder above).  !DT_HOME!, not %USERPROFILE%: a "!" in that broke the
+REM line's !SET_NAME! too.
+set "DT_HOME=%USERPROFILE%\Documents"
+if defined PROFILE_BANG set "DT_HOME=%SystemDrive%"
+set "DEFAULT_TARGET=!DT_HOME!\restored"
+if defined ANOTHER_PASS set "DEFAULT_TARGET=!DT_HOME!\restored-!SET_NAME!"
+set "DT_HOME="
 if defined ANOTHER_PASS if defined FOLDER_BASE call :default_from_base
 echo.
 echo ============================================================
@@ -1115,6 +1170,11 @@ REM once: a folder that fails the checks below is asked for again.
 if defined FOLDER_ARG goto :target_from_flag
 echo Type a folder, or ENTER for the one in brackets; Q then ENTER quits.
 set /p "TARGET=Restore to which folder? [%DEFAULT_TARGET%]: "
+REM #1076: the "!" check comes first, before !TARGET! is used at all.
+REM cmd keeps a "!" in the value of !TARGET!, but the wine on the CI
+REM runner reads the value again and drops it.
+call :has_bang TARGET
+if defined HAS_BANG goto :target_bang
 if /i "!TARGET!"=="q" goto :target_quit
 goto :target_typed
 :target_from_flag
@@ -1126,6 +1186,19 @@ REM The programs get the folder as --restore-folder "<folder>", and a backslash
 REM right before the closing quote escapes it: the program then reads the
 REM rest of the line as part of the folder name (#615).
 if defined TARGET set "TARGET=!TARGET:"=!"
+REM #1076: a folder with a "!" in its name cannot be used: cmd takes the
+REM mark out of every %TARGET% below, so the marker, the folder made and
+REM tier 1 would use another folder than the one shown.  Asked again.
+call :has_bang TARGET
+if not defined HAS_BANG goto :target_no_bang
+:target_bang
+echo.
+echo  !TARGET! has an exclamation mark in its name.  cmd takes that
+echo  mark out of the folder names this script passes on, so the restore
+echo  would go into another folder.  Choose a folder whose name has none.
+echo.
+goto :ask_target
+:target_no_bang
 :strip_target
 if defined TARGET if "!TARGET:~-1!"=="\" (
     set "TARGET=!TARGET:~0,-1!"
@@ -1538,8 +1611,14 @@ echo recovery\docs\RESTORE_WINDOWS.txt, "SHARE CARDS (SPLIT PASSWORDS)".
 :pw_prompt
 echo.
 REM Cleared first: `set /p` keeps the old value on an empty answer.
+REM #1062: read in code page 65001 (UTF-8), as :write_pw writes: typed
+REM at the console the letters arrive whole in any code page, but a
+REM password piped in arrives as bytes, which cmd decodes in the active
+REM code page.  One line, so cmd reads no line of this file in 65001.
 set "PW_TYPED="
-set /p "PW_TYPED=Password: "
+call :cp_save
+if defined CP_OLD (chcp 65001 >nul & set /p "PW_TYPED=Password: " & chcp !CP_OLD! >nul)
+if not defined CP_OLD set /p "PW_TYPED=Password: "
 REM `if not defined`, not `if "%PW_TYPED%"==""`: a '"' in the password
 REM broke that comparison's syntax (#482).
 if not defined PW_TYPED goto :pw_empty
@@ -1925,6 +2004,16 @@ if not exist "%BIN%" goto :pw_ok
 echo [lcsas-restore] checking the password ...
 "%BIN%" --repo "%REPO%" --password-file "%PWFILE%" --list-snapshots >nul 2>nul <nul
 set "PW_RC=%ERRORLEVEL%"
+REM A program that crashed (#1069) ends with a Windows error code such as
+REM 0xC0000005, which cmd shows as a negative number (-1073741819): the
+REM password could not be checked.  That is said, never taken for
+REM "accepted" in silence; the restore then reports the crash itself.
+REM 0xC000013A (-1073741510) is Ctrl-C, not a crash.
+call :is_crash %PW_RC%
+if not defined IS_CRASH goto :pw_crash_said
+echo [lcsas-restore] could not check the password: lcsas-restore.exe stopped
+echo                 with code %PW_RC% ^(it crashed^).
+:pw_crash_said
 if not "%PW_RC%"=="77" goto :pw_ok
 del /f /q "%PWFILE%" >nul 2>nul
 set "PW_WRONG=1"
@@ -2061,6 +2150,12 @@ if exist "%BIN%" (
         if !NR_M! gtr 0 goto :restore_discs_missing
         goto :restore_partial
     )
+    REM A crash (#1069, :is_crash).  A set with its own data\ goes on to
+    REM tier 2 below.  A set read from the discs has no other program
+    REM here: carrying on would only crash the same way, so the stop text
+    REM says so and points to the Python reader on the disc.
+    call :is_crash !RC!
+    if defined IS_CRASH if not exist "%REPO%\data\" goto :tier1_crashed
     REM Any other exit.  Tier 2, rustic-static, reads packs only from
     REM the data\ folder of the backup set.  A set found under a
     REM metadata\ folder has none: its packs are on the data discs.
@@ -2261,7 +2356,7 @@ set "ANOTHER_PASS=1"
 REM The next set's default folder is <first set's folder>-<set>, as in
 REM restore.sh (#1008): the folder just restored into is the base, unless
 REM --restore-folder gave one; a third set keeps the first set's.
-if not defined FOLDER_BASE set "FOLDER_BASE=!TARGET!"
+if not defined FOLDER_BASE call :base_from_target
 set "PARTIAL="
 set "LCSAS_BACKUP_SET="
 set "SNAP=latest"
@@ -2270,6 +2365,71 @@ set "RESUME_TARGET="
 goto :choose_set
 
 REM ----- Subroutines --------------------------------------------------
+
+:has_bang
+REM HAS_BANG = 1 when the variable named %1 holds a "!" (#1076).  Its
+REM value is read with `call set`, in a scope without delayed expansion,
+REM where the "!" is not taken out first.  Not for /f over ('set %1'):
+REM the wine on the CI runner opens 'set as a file there.
+setlocal disabledelayedexpansion
+set "HB_V="
+set "HB="
+if not defined %~1 goto :hb_done
+call set "HB_V=%%%~1%%"
+if not defined HB_V goto :hb_done
+REM Quotes out first: a typed "C:\my folder" must not break the if.
+set "HB_V=%HB_V:"=%"
+if not defined HB_V goto :hb_done
+if not "%HB_V:!=%"=="%HB_V%" set "HB=1"
+:hb_done
+endlocal & set "HAS_BANG=%HB%"
+goto :eof
+
+:args_bang
+REM ARGS_BANG = 1 when an argument holds a "!" (#1076).  Called in a
+REM scope without delayed expansion, so %1 still has it.
+set "ARGS_BANG="
+:ab_next
+if "%~1"=="" goto :eof
+set "AB_V=%~1"
+if not "%AB_V:!=%"=="%AB_V%" set "ARGS_BANG=1"
+shift
+goto :ab_next
+
+:base_from_target
+REM FOLDER_BASE = TARGET, the folder just restored into, less a
+REM "-<set>" at its end for the set just restored (#1047), as restore.sh
+REM finds its base.  A restore of a second set that stopped and was
+REM carried on ("Resume LCSAS restore.bat") went into <base>-<set>, and
+REM the run that carries it on does not know <base>: the third set's
+REM default was <base>-<set>-<third set>.  The !...! values are compared
+REM after cmd has read the line, so no quote or other sign in a folder
+REM or a set name can break it.  The length of "-<set>" is counted
+REM first, then one cut: a for /l variable inside !TARGET:~-N! is not
+REM substituted by wine, a %~1 is everywhere.  The count stops at the
+REM "#" put after it, as wine gives back the whole of a one-letter
+REM value for !V:~1! where cmd gives nothing.
+set "FOLDER_BASE=!TARGET!"
+set "BT_SUF=-!SET_NAME!"
+set "BT_S=!BT_SUF!#"
+set "BT_LEN=0"
+:bt_count
+if "!BT_S!"=="#" goto :bt_counted
+set "BT_S=!BT_S:~1!"
+set /a BT_LEN+=1
+if !BT_LEN! lss 400 goto :bt_count
+:bt_counted
+set "BT_S="
+call :bt_cut !BT_LEN!
+if not defined FOLDER_BASE set "FOLDER_BASE=!TARGET!"
+set "BT_SUF="
+set "BT_LEN="
+goto :eof
+
+:bt_cut
+REM %1 = the length of BT_SUF.
+if /i "!TARGET:~-%~1!"=="!BT_SUF!" set "FOLDER_BASE=!TARGET:~0,-%~1!"
+goto :eof
 
 :marker_read
 REM MR_ANY = the restore folder's marker, MARKER, names a backup set;
@@ -2430,18 +2590,61 @@ REM writes no password (#482).  Those three go through `set /p`, which
 REM writes them as-is (without a newline).  Not `echo(`: Windows takes
 REM it, but wine writes a literal "(" and the wine tests drive this
 REM script.
+REM
+REM #1062: the file is written in UTF-8, the bytes the password was set
+REM with (tier 1 hashes the bytes of the file's first line).  cmd writes
+REM redirected text in the active code page, OEM 850 or 437, so a
+REM u-umlaut was written as 81, not C3 BC, and never accepted.  So the write runs
+REM in code page 65001, and the old one is set back on the same line:
+REM cmd reads no line of this file while 65001 is active (Windows 7 cmd
+REM stopped running a batch file in 65001).  No code page read (wine's
+REM chcp says 0): written as before.
 del /f /q "%PWFILE%" >nul 2>nul
 set "PW_PLAIN_ECHO=1"
 if /i "!PW_VALUE!"=="on" set "PW_PLAIN_ECHO="
 if /i "!PW_VALUE!"=="off" set "PW_PLAIN_ECHO="
 if "!PW_VALUE!"=="/?" set "PW_PLAIN_ECHO="
+call :cp_save
+if not defined CP_OLD goto :wp_as_is
+if defined PW_PLAIN_ECHO (chcp 65001 >nul & > "%PWFILE%" echo !PW_VALUE!& chcp !CP_OLD! >nul)
+if not defined PW_PLAIN_ECHO (chcp 65001 >nul & > "%PWFILE%" <nul set /p "=!PW_VALUE!"& chcp !CP_OLD! >nul)
+goto :wp_written
+:wp_as_is
 if defined PW_PLAIN_ECHO (
     > "%PWFILE%" echo !PW_VALUE!
 ) else (
     > "%PWFILE%" <nul set /p "=!PW_VALUE!"
 )
+:wp_written
 set "PW_PLAIN_ECHO="
 set "PW_VALUE="
+goto :eof
+
+:cp_save
+REM CP_OLD = the number of the active code page, from chcp's one line
+REM ("Active code page: 850." -- in any language: the digits after the
+REM colon), to set it back after a switch to 65001 (#1062).  Unset when
+REM there is no such number, when it is 0 (wine), or when it is 65001
+REM already: then nothing is switched.
+set "CP_LINE="
+for /f "delims=" %%A in ('chcp 2^>nul ^<nul') do set "CP_LINE=%%A"
+call :cp_parse
+set "CP_LINE="
+goto :eof
+
+:cp_parse
+REM CP_LINE (chcp's line) to CP_OLD; see :cp_save.  %CP_LINE%, not
+REM !CP_LINE!: wine's for /f does not expand !VAR! there.
+set "CP_OLD="
+if not defined CP_LINE goto :eof
+for /f "tokens=2 delims=:" %%A in ("%CP_LINE%") do set "CP_OLD=%%A"
+if not defined CP_OLD goto :eof
+set "CP_OLD=!CP_OLD: =!"
+set "CP_OLD=!CP_OLD:.=!"
+call :sp_digits CP_OLD
+if not defined CP_OLD goto :eof
+if "!CP_OLD!"=="0" set "CP_OLD="
+if "!CP_OLD!"=="65001" set "CP_OLD="
 goto :eof
 
 :claim_tools
@@ -3380,6 +3583,7 @@ REM The Desktop: where Explorer has it (OneDrive may have moved it),
 REM else %USERPROFILE%\Desktop.
 set "DESKTOP="
 for /f "tokens=1,2,*" %%A in ('reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders" /v Desktop 2^>nul ^<nul') do if /i "%%A"=="Desktop" set "DESKTOP=%%C"
+if defined PROFILE_BANG goto :eof
 if not defined DESKTOP set "DESKTOP=%USERPROFILE%\Desktop"
 if not exist "!DESKTOP!\" goto :eof
 copy /Y "%LAUNCHER%" "!DESKTOP!\Resume LCSAS restore.bat" >nul 2>nul
@@ -3393,6 +3597,14 @@ goto :eof
 
 REM Reached only via `goto` from the check of the tools folder at the
 REM start, before anything in it has changed.
+:tools_bang
+echo ERROR: LCSAS_TOOLS_DIR holds an exclamation mark.  cmd takes that
+echo mark out of the folder names this script uses, so the tools would
+echo go into another folder.  Set it to a folder whose name has none,
+echo or leave it unset.
+pause
+exit /b 1
+
 :tools_taken
 echo ERROR: the tools folder !TOOLS!
 echo is a folder that already holds other files, or a whole drive.  The
@@ -3578,6 +3790,36 @@ REM restored, and a new run skips every file that is already complete
 REM (#92).  The tools folder stays (#609).  Tier 1's own 2 is its usage
 REM error; restore.bat's 2 means restore.bat was called wrongly, so it
 REM ends with 1, as for any other failure (#887).
+:tier1_crashed
+REM lcsas-restore.exe crashed (#1069): code RC.  This script's own exit
+REM code is 1, a failure: a Windows error code means nothing past here.
+del /f /q "%PWFILE%" >nul 2>nul
+echo.
+echo ============================================================
+echo  The restore program lcsas-restore.exe crashed ^(code !RC!^).
+echo  Running it again would only crash the same way on this computer.
+echo.
+echo  The files restored so far are kept in:
+echo    !TARGET!
+echo.
+echo  The disc also carries a Python reader that restores the same
+echo  backup without this program: see "MANUAL PYTHON RESTORE" in
+echo    !RECOVERY!\docs\RESTORE_WINDOWS.txt
+echo  Or try the restore on another computer.
+echo ============================================================
+pause
+exit /b 1
+
+:is_crash
+REM %1 = an exit code.  IS_CRASH = 1 when it is a Windows error code
+REM (negative, 0xC0000005 and the like: the program crashed), but not
+REM 0xC000013A (-1073741510), the code of a program ended with Ctrl-C.
+set "IS_CRASH="
+if "%~1"=="" goto :eof
+if %~1 lss 0 set "IS_CRASH=1"
+if "%~1"=="-1073741510" set "IS_CRASH="
+goto :eof
+
 :tier1_stopped
 del /f /q "%PWFILE%" >nul 2>nul
 if "%RC%"=="2" set "RC=1"

@@ -664,6 +664,8 @@ def test_newest_of_the_discs_already_in_the_drives(fresh: _Wine, tmp_path: Path)
         assert out.count("Newest data disc: ") == 1, out
         assert f"newest data disc: {LABEL_B} in drive D:" in out, out
         assert "using catalog D:\\catalog.db" in out, out
+        # #1053: named in the question, so not said to be taken.
+        assert "was made may be" not in out, out
         assert "This archive contains more than one backup set" not in out, out
         assert f"Backup set:    {docs.name_cmd}" in out, out
         assert "using the password in LCSAS_PASSWORD" in out, out
@@ -1910,3 +1912,177 @@ def test_the_same_label_twice_takes_the_newer_catalog(
     finally:
         for root in (meta, *copies.values()):
             _make_writable(root)
+
+
+def test_a_resumed_second_set_then_another_set_keeps_the_first_folder(
+    fresh: _Wine, tmp_path: Path,
+) -> None:
+    """#1047: a second set went into <first folder>-<set> by default,
+    stopped, and was carried on with "Resume LCSAS restore.bat".  The run
+    that carries it on knows only that folder, so it took it whole as the
+    base: the next set's default was <first folder>-<set>-<next set>.
+    The base is now the folder less the "-<set>" of the set restored, as
+    restore.sh finds it."""
+    wine = fresh
+    docs, photos = _docs(), _photos()
+    for s in (docs, photos):
+        _build_set(tmp_path, s)
+    meta = tmp_path / "meta"
+    _write_meta(meta, [docs, photos])
+    disc_b = tmp_path / "disc_b"
+    _write_disc(disc_b, LABEL_B, [docs, photos], [docs, photos],
+                _catalog(tmp_path / "cat.db", [docs, photos], None))
+    tools = _tools_folder(wine, _Archive(meta, {LABEL_B: disc_b},
+                                         [docs, photos]), "lcsas-resumed")
+    # What restore.bat's :save_resume writes when the second set stops.
+    (tools / "resume.cfg").write_bytes(
+        (f"# What carries on.  No password.\r\nbackup_set={photos.repo_id}\r\n"
+         f"restore_folder=C:\\docs-{photos.name_cmd}\r\nmeta=D:\\\r\n"
+         "letters= D\r\nsnapshot=latest\r\nolder=\r\n").encode())
+    # The stopped restore had written one file.
+    stopped = wine.drive_c / f"docs-{photos.name_cmd}"
+    # The prefix is shared by the module: an earlier test may have
+    # restored into this folder already.
+    shutil.rmtree(stopped, ignore_errors=True)
+    stopped.mkdir()
+    (stopped / "notes.txt").write_bytes(photos.files["notes.txt"])
+    (stopped / ".lcsas-restore-marker").write_bytes(f"{photos.repo_id}\r\n".encode())
+    # and kept its pack cache.  (A missing one trips wine, not cmd: the
+    # free-space check's `dir /s` of it says "Volume in drive C", and
+    # wine's for cannot take an "in" in its list.)
+    (tools / "pack-cache" / "ab").mkdir(parents=True)
+    (tools / "pack-cache" / "ab" / "abcd.pack").write_bytes(b"cached")
+    _map_drive(wine.prefix, "d", disc_b)
+    run = _Run(wine, ["C:\\lcsas-resumed\\recovery\\scripts\\restore.bat", "--resume"],
+               {"TOOLS": "C:\\lcsas-resumed"})
+    try:
+        run.answer("Password: ", photos.password)
+        run.answer("Restore another backup set from these discs? [y/N]: ", "y")
+        menu = run.expect("Which one do you want to restore? [1]: ")
+        run.send(str(_menu_lines(menu).index(docs.name) + 1))
+        folder = run.expect("Restore to which folder?")
+        folder += run.expect("]: ")
+        run.send("q")
+    finally:
+        run.finish()
+    out = run.text
+    _assert_clean(out)
+    _assert_restored(wine.drive_c / f"docs-{photos.name_cmd}", photos, out)
+    assert f"[C:\\docs-{docs.name_cmd}]" in folder, folder
+    assert f"docs-{photos.name_cmd}-" not in folder, folder
+
+
+def test_a_disc_put_into_the_empty_drive_says_what_taking_it_means(
+        fresh: _Wine, tmp_path: Path) -> None:
+    """#1053: with no data disc in, the disc put in at "Newest data
+    disc:" is taken as the newest.  An older one leaves a set added later
+    out of the menu, and neither the disc nor the script can know that a
+    higher-numbered disc exists: the script says what taking it means,
+    and how to start again with a higher one (as restore.sh does)."""
+    wine = fresh
+    docs = _docs()
+    _build_set(tmp_path, docs)
+    meta = tmp_path / "meta"
+    _write_meta(meta, [docs])
+    disc_a = tmp_path / "disc_a"
+    _write_disc(disc_a, LABEL_A, [docs], [docs],
+                _catalog(tmp_path / "cat-a.db", [docs], None))
+    _tools_folder(wine, _Archive(meta, {LABEL_A: disc_a}, [docs]), "lcsas-empty")
+    _map_drive(wine.prefix, "d", meta)
+    run = _Run(wine, "C:\\lcsas-empty\\recovery\\scripts\\restore.bat",
+               {"LCSAS_RELOCATED": "D:\\"})
+    try:
+        run.expect("Newest data disc: ")
+        _map_drive(wine.prefix, "d", disc_a)  # the META disc out, disc A in
+        run.send("")
+        run.answer("Restore to which folder?", "q")
+    finally:
+        run.finish()
+    out = run.text
+    _assert_clean(out)
+    assert (f"newest data disc: {LABEL_A} in drive D:\r\n"
+            f" A backup set added after {LABEL_A} was made may be\r\n"
+            " missing: if you have a disc numbered higher than that one, quit\r\n"
+            " (Q then ENTER) and start again with that disc in.\r\n") in out, out
+
+
+def test_an_exclamation_mark_in_the_profile_or_a_folder(
+        fresh: _Wine, tmp_path: Path) -> None:
+    """#1076: delayed expansion is on in restore.bat, so cmd takes a lone
+    "!" out of every %VAR% it expands.  A user name with a "!" (Kim!)
+    sent the tools folder, the default folder and the password file
+    (TEMP) to folders that do not exist; a "!" in the typed folder or in
+    --restore-folder sent the restore into another folder than the one
+    shown.
+
+    1. --restore-folder with a "!": refused, exit 2, nothing asked.
+    2. USERPROFILE, LOCALAPPDATA and TEMP with a "!" (set in a wrapper,
+       as wine sets its own): the default folder is on C:, the tools
+       folder is C:\\lcsas-tools, the password file goes to a TEMP
+       without a "!" and is accepted; a typed folder with a "!" is
+       refused and asked again; the restore lands in the default."""
+    wine = fresh
+    docs = _docs()
+    _build_set(tmp_path, docs)
+    meta = tmp_path / "meta"
+    _write_meta(meta, [docs])
+    disc_b = tmp_path / "disc_b"
+    _write_disc(disc_b, LABEL_B, [docs], [docs],
+                _catalog(tmp_path / "cat.db", [docs], None))
+    # Wine sets USERPROFILE and the rest from the prefix, so a wrapper
+    # sets them; its delayed expansion is off, so the "!" stays.
+    (wine.drive_c / "kim.bat").write_bytes(
+        b"@echo off\r\n"
+        b'set "USERPROFILE=C:\\users\\Kim!"\r\n'
+        b'set "LOCALAPPDATA=C:\\users\\Kim!\\AppData\\Local"\r\n'
+        b'set "TEMP=C:\\users\\Kim!\\Temp"\r\n'
+        b'set "TMP=C:\\users\\Kim!\\Temp"\r\n'
+        b"call D:\\recovery\\scripts\\restore.bat %*\r\n")
+    # The free-space check is skipped: with no pack cache yet its `dir`
+    # of that folder trips wine (see the resumed-set test above).  The
+    # META disc stays writable: wine says "Access denied" aloud for the
+    # probe restore.bat writes to find out whether it runs from a disc.
+    env = {"LCSAS_NO_RELOCATE": "1", "LCSAS_PASSWORD": docs.password,
+           "LCSAS_ANOTHER_SET": "0", "LCSAS_SKIP_SPACE_CHECK": "1"}
+    try:
+        _map_drive(wine.prefix, "d", meta)
+        _map_drive(wine.prefix, "e", disc_b)
+        # --- 1. --restore-folder with a "!" --------------------------------
+        # restore.bat itself, not the wrapper: the argument check comes
+        # before the profile's, and the wine on the CI runner turns the
+        # 2 into a 1 through the wrapper's `call`.
+        rc, out = _quick(wine, "D:\\recovery\\scripts\\restore.bat "
+                               "--restore-folder C:\\bang!dir",
+                         {**env, "LCSAS_NEWEST_DISC_PROMPT": "0"})
+        assert rc == 2, f"rc={rc}\n{out}"
+        assert "an argument holds an exclamation mark" in out, out
+        assert "Restore to which folder?" not in out, out
+
+        # --- 2. the profile, then a typed folder, with a "!" ---------------
+        run = _Run(wine, "C:\\kim.bat", env)
+        try:
+            run.answer("Newest data disc: ", "")
+            first = run.expect("Restore to which folder?")
+            first += run.expect("]: ")
+            run.send("C:\\bang!dir")
+            refused = run.expect("Restore to which folder?")
+            run.expect("]: ")
+            run.send("")
+            run.expect("Restore complete")
+        finally:
+            rc = run.finish()
+        out = run.text
+        _assert_clean(out)
+        assert rc == 0, f"rc={rc}\n{out}"
+        assert "[C:\\restored]" in first, first
+        # The folder is named back as typed; cmd keeps its "!" in that
+        # echo, the wine on the CI runner (9.0) drops it.  What matters is
+        # the refusal, the question again, and no folder made.
+        assert re.search(r"C:\\bang!?dir has an exclamation mark in its name\.",
+                         refused), refused
+        assert not (wine.drive_c / "bangdir").exists()
+        assert not (wine.drive_c / "bang!dir").exists()
+        assert "(a copy in C:\\lcsas-tools\\in-place)" in out, out
+        _assert_restored(wine.drive_c / "restored", docs, out)
+    finally:
+        shutil.rmtree(wine.drive_c / "restored", ignore_errors=True)
