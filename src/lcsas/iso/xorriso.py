@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import collections
 import logging
 import os
 import re
@@ -139,6 +140,72 @@ def parse_report_lba(output: str) -> dict[str, list[tuple[int, int]]]:
         path: [(offset, size) for _, offset, size in sorted(extents)]
         for path, extents in found.items()
     }
+
+
+# "N of M MB written": xorriso's own UPDATE lines and cdrecord's
+# "Track 01: N of M MB written" pacifier.
+_BURN_PROGRESS = re.compile(r"(\d+)\s+of\s+(\d+)\s+MB written")
+# Lines of output kept for the error message of a failed run.
+_KEEP_LINES = 200
+
+
+def _run_streaming(
+    cmd: list[str],
+    *,
+    env: dict[str, str] | None,
+    timeout: float,
+    label: str,
+    progress_interval: float,
+) -> tuple[int, str]:
+    """Run *cmd*, logging its output while it runs (#1098).
+
+    stderr goes into stdout, read as text lines (a pacifier ending in
+    ``\r`` is a line too).  A progress line ("N of M MB written") is
+    logged at most every *progress_interval* seconds, the first at once;
+    any other line is logged as it comes.  Returns ``(exit status, the
+    last lines)``.  On a timeout the process is killed and
+    ``subprocess.TimeoutExpired`` raised; on any other exception
+    (Ctrl-C) it is killed too, as ``subprocess.run`` does.
+    """
+    proc = subprocess.Popen(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, errors="replace", env=env,
+    )
+    tail: collections.deque[str] = collections.deque(maxlen=_KEEP_LINES)
+    start = time.monotonic()
+    last_progress = [float("-inf")]
+
+    def _pump() -> None:
+        assert proc.stdout is not None
+        for raw in proc.stdout:
+            line = raw.strip()
+            if not line:
+                continue
+            tail.append(line)
+            m = _BURN_PROGRESS.search(line)
+            if m is None:
+                _logger.info("  xorriso: %s", line)
+                continue
+            now = time.monotonic()
+            if now - last_progress[0] < progress_interval:
+                continue
+            last_progress[0] = now
+            done, total = int(m.group(1)), int(m.group(2))
+            pct = done * 100 // total if total else 0
+            _logger.info("%s: %d of %d MB written (%d%%), %ds elapsed",
+                         label, done, total, pct, int(now - start))
+
+    reader = threading.Thread(target=_pump, daemon=True)
+    reader.start()
+    try:
+        returncode = proc.wait(timeout=timeout)
+    except BaseException:
+        proc.kill()
+        proc.wait()
+        reader.join(timeout=5)
+        raise
+    reader.join(timeout=5)
+    return returncode, "\n".join(tail)
 
 
 class XorrisoRunner(Protocol):
@@ -370,11 +437,18 @@ class SubprocessXorrisoRunner(SubprocessRunnerBase):
         iso_path: Path,
         device: str = "/dev/sr0",
         timeout: int | None = None,
+        progress_interval: int = 30,
     ) -> None:
         """Burn an ISO image to optical media using DAO mode.
 
         *timeout* defaults to :func:`optical_timeout` of the image's size,
         at least the four hours it used to be (#1081).
+
+        xorriso's output is shown as it comes (#1098), not captured
+        silently for the hours a burn takes: its "N of M MB written"
+        lines every *progress_interval* seconds, other lines as they come
+        (:func:`_run_streaming`).  On failure the last lines are the
+        error's ``stderr``.
         """
         if not iso_path.is_file():
             raise FileNotFoundError(f"ISO file not found: {iso_path}")
@@ -390,10 +464,14 @@ class SubprocessXorrisoRunner(SubprocessRunnerBase):
             str(iso_path),
         ]
         try:
-            subprocess.run(
-                cmd, capture_output=True, text=True, check=True,
-                env=self._env(), timeout=timeout,
+            returncode, tail = _run_streaming(
+                cmd, env=self._env(), timeout=timeout,
+                label=f"Burning {iso_path.name} to {device}",
+                progress_interval=progress_interval,
             )
+            if returncode != 0:
+                raise subprocess.CalledProcessError(
+                    returncode, cmd, output=tail, stderr=tail)
         except subprocess.TimeoutExpired as exc:
             self._handle_timeout("xorriso", f"burning to {device}", exc)
         except subprocess.CalledProcessError as exc:

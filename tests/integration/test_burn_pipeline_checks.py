@@ -10,10 +10,14 @@ through ``BurnOrchestrator.stage`` as ``lcsas stage`` runs it:
   burnable is left;
 - on CD700 (TEST_TINY gets no ECC) real dvdisaster augments the ISO and
   the RS03 check passes on it, and fails on the same image with its ECC
-  header zeroed or cut short.
+  header zeroed or cut short;
+- ``burn_iso`` streams real xorriso's output while it burns (to a
+  ``stdio:`` file target: no drive needed).
 """
 from __future__ import annotations
 
+import hashlib
+import logging
 from pathlib import Path
 
 import pytest
@@ -137,3 +141,22 @@ def test_a_cd700_stage_gets_rs03_and_the_check_sees_it(
         f.truncate(data + 10 * 2048)
     with pytest.raises(EccMissingError, match="bytes, not the"):
         check_rs03_augmented(iso, data, manifest.volume_label)
+
+
+def test_burn_iso_streams_real_xorriso_output(
+    inst: ScratchInstall, tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    with inst.orchestrator() as orch:
+        [manifest] = orch.stage().manifests
+        iso = manifest.iso_path
+        assert iso is not None
+        disc = tmp_path / "disc.img"
+        with caplog.at_level(logging.INFO, logger="lcsas"):
+            orch._xorriso.burn_iso(iso, f"stdio:{disc}", progress_interval=0)
+    text = caplog.text
+    assert "MB written" in text, text
+    assert "completed successfully" in text, text
+    data = iso.read_bytes()
+    with open(disc, "rb") as f:
+        burned = f.read(len(data))
+    assert hashlib.sha256(burned).digest() == hashlib.sha256(data).digest()
