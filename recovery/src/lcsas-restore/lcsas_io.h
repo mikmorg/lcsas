@@ -47,12 +47,15 @@ int lcsas_write_exact(int fd, const void *buf, size_t len);
 int lcsas_create_file(const char *path, unsigned int mode);
 
 /*
- * Issue #909 -- move the finished file `from` (a "<name>.lcsas-partial"
- * file) onto `to`, replacing a file an earlier restore left there in one
+ * Issue #909 -- move the finished file `from` (its partial file in the
+ * same folder, #1058) onto `to`, replacing a file an earlier restore left there in one
  * step, so the older copy is never lost if the move fails.  On Windows
  * the partial file is created writable (so a failed one can be
  * removed), and the file is made read-only here when `mode` has no
- * owner-write bit; POSIX ignores `mode` (the caller has set it).
+ * owner-write bit; POSIX ignores `mode` (the caller has set it).  On
+ * Windows a read-only file at `to` is replaced too (#1068), and the
+ * errors about the name (ENAMETOOLONG, EINVAL) and a full disk (ENOSPC)
+ * keep their errno (#1059); any other failure is EACCES.
  * Returns 0, or -1 with errno set.
  */
 int lcsas_replace_file(const char *from, const char *to, unsigned int mode);
@@ -98,5 +101,29 @@ int lcsas_mkdir_p(const char *path);
 int lcsas_parse_iso8601_utc(const char *s,
                             long long *out_sec,
                             long *out_nsec);
+
+/*
+ * Issue #1079 -- a POSIX time (seconds and nanoseconds since 1970) as a
+ * Windows FILETIME count: 100-nanosecond steps since 1601-01-01 UTC.  A
+ * time before 1601 gives 0.  Portable (and tested on any system).
+ */
+unsigned long long lcsas_filetime_from_unix(long long sec, long nsec);
+
+#ifdef _WIN32
+/*
+ * Issue #1079 -- set the last-write and last-access times of the open
+ * file `fd`, or (fd < 0) of the file or folder at `path`, with
+ * SetFileTime.  Returns 0, or -1.  Windows only: POSIX uses futimens.
+ */
+int lcsas_set_file_time(int fd, const char *path, long long sec, long nsec);
+#endif
+
+/*
+ * Issue #1079 -- the test seam for lcsas_read_file's size limit: a file
+ * of this many bytes or more is refused (EFBIG).  It is SIZE_MAX, so a
+ * file of 4 GiB or more is refused on a 32-bit system, where size_t
+ * cannot hold its size (it was read short).
+ */
+extern unsigned long long lcsas_read_file_max;
 
 #endif

@@ -50,7 +50,7 @@ airgapped machines, and split-machine "stage here, burn there" pipelines.
   disc catalog, with DVDisaster RS03 ECC already
   applied — see `src/lcsas/burn/orchestrator.py`).
 - `xorriso` ≥ 1.4.0 on the burner machine (used for burning, the blank
-  check, `-check_media` and the volume ID — `src/lcsas/iso/xorriso.py`).
+  check and the volume ID — `src/lcsas/iso/xorriso.py`).
   The read-back itself is a plain read of the device.
 - A target optical drive (`/dev/sr0` by default).
 - For receipt emission: a known **volume label** (defaults to the ISO's
@@ -82,16 +82,18 @@ airgapped machines, and split-machine "stage here, burn there" pipelines.
 6. Stream the ISO to the optical device with xorriso in `-as cdrecord
    -dao` mode (`cmd_burn_iso`, `src/lcsas/iso/xorriso.py`).
 7. Unless `--no-verify` is passed, check the disc against the ISO (#664,
-   `_burn_iso_readback`), with the same three steps as `lcsas burn`:
-   1. `xorriso -check_media`: the disc is readable.
-   2. The disc's PVD Volume ID equals the label: it is the right disc.
-   3. Read back exactly the ISO's length from the device, hash it with
+   `_burn_iso_readback`), with the same steps as `lcsas burn`:
+   1. The disc's PVD Volume ID equals the label: it is the right disc.
+   2. Read back exactly the ISO's length from the device, hash it with
       SHA-256 and compare it with the ISO's hash
       (`read_device_sha256` in `src/lcsas/burn/device_verify.py`). A
-      short read fails. A readable disc with the wrong bytes fails here,
+      short read fails. This reads every byte of the image, so it also
+      proves the disc readable; no separate `xorriso -check_media` pass
+      runs (#1081). A readable disc with the wrong bytes fails here,
       where `-check_media` alone would pass it.
 
-   `verify_passed` is true only if all three pass.
+   `verify_passed` is true only if both pass. The burn's timeout scales
+   with the ISO's size (2x BD speed, at least four hours).
 8. If `--emit-receipt` was given, write the receipt with
    `volume_label` (from `--label`, else the ISO's PVD volume ID),
    `session_id`, `location`, `device`, `burn_date` (UTC ISO 8601),
@@ -697,10 +699,9 @@ and how the code responds today.
 
 ### Partial burn that passes write but fails verify
 
-- **Symptom:** xorriso reports a successful write, but `verify_disc`
-  (`-check_media`) returns non-zero, the disc names another volume, or
-  the bytes read back from the disc do not have the ISO's SHA-256 (the
-  log names both hashes).
+- **Symptom:** xorriso reports a successful write, but the disc names
+  another volume, the read-back fails, or the bytes read back from the
+  disc do not have the ISO's SHA-256 (the log names both hashes).
 - **Behaviour:** `cmd_burn_iso` sets `verify_passed = False` and, when
   the disc was read back, records the hash read in `device_sha256`. The
   receipt is **still written** with `verify_passed: false`; the

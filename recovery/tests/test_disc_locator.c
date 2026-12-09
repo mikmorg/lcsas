@@ -1040,6 +1040,155 @@ test_catalog_of_another_archive(const char *tmpdir)
 }
 
 /*
+ * #1043: an older disc of this archive, burned before the backup set
+ * was added, does not know the set either.  It shares its packs (same
+ * id, same set) with the catalog in use, so it is called an older disc
+ * of this archive, not another archive's, in both lines (the catalog
+ * and the pack cache).  Another archive's catalog that has a pack id in
+ * common under another set is still another archive's.  With no
+ * catalog to compare with, the old words stay.  Returns the number of
+ * failures.
+ */
+static int
+test_older_disc_of_this_archive_1043(const char *tmpdir)
+{
+    static const char *const sql =
+        "PRAGMA user_version = %d;"
+        "CREATE TABLE schema_version (version INTEGER);"
+        "INSERT INTO schema_version VALUES (10);"
+        "CREATE TABLE packs (pack_id INTEGER PRIMARY KEY, sha256 TEXT,"
+        "  size_bytes INTEGER, repo_id TEXT);"
+        "INSERT INTO packs VALUES (1, '%s', 10, '%s');"
+        "%s"
+        "CREATE TABLE volumes (volume_id INTEGER PRIMARY KEY,"
+        "  label TEXT, status TEXT);"
+        "INSERT INTO volumes VALUES (1, 'D_1', 'VERIFIED');"
+        "CREATE TABLE volume_packs (volume_id INTEGER, pack_id INTEGER);"
+        "INSERT INTO volume_packs VALUES (1, 1);";
+    static const char *const old_sha =
+        "6666666666666666666666666666666666666666666666666666666666666666";
+    lcsas_disc_locator l;
+    const char *parents[1];
+    unsigned char miss[32];
+    char found[2048];
+    char parent[1024];
+    char cache[1024];
+    char p[1200];
+    char q[1200];
+    char cmd[4096];
+    char hex[65];
+    FILE *err;
+    int saved;
+    int bad = 0;
+    int i;
+
+    memset(miss, 0xE8, 32);
+    snprintf(parent, sizeof parent, "%s_older", tmpdir);
+    snprintf(cache, sizeof cache, "%s/lcsas_dl_older_%ld", roomy_base(),
+             (long)getpid());
+    /* new: knows set-new, and set-old's pack 6666 on its first disc.
+     * old: only set-old's pack 6666, and a data pack.  other: another
+     * archive's, with pack 6666 under another set. */
+    snprintf(p, sizeof p, "%s/new", parent);
+    mkdir_recursive(p);
+    snprintf(p, sizeof p, "%s/new/catalog.db", parent);
+    snprintf(cmd, sizeof cmd, sql, 3, old_sha, "set-old",
+             "INSERT INTO packs VALUES (2, '7777777777777777777777777777777"
+             "777777777777777777777777777777777', 10, 'set-new');");
+    if (make_catalog(p, cmd) != 0) bad++;
+    snprintf(q, sizeof q, "%s/old", parent);
+    mkdir_recursive(q);
+    if (write_real_pack(q, "an older disc's pack\n", hex) != 0) bad++;
+    snprintf(q, sizeof q, "%s/old/volume_info.json", parent);
+    write_pack(q, "{\"label\": \"OLD_0001\"}");
+    snprintf(q, sizeof q, "%s/old/catalog.db", parent);
+    snprintf(cmd, sizeof cmd, sql, 1, old_sha, "set-old", "");
+    if (make_catalog(q, cmd) != 0) bad++;
+    mkdir_recursive(cache);
+    parents[0] = parent;
+
+    for (i = 0; i < 2; i++) {
+        /* 0: the newest is the --catalog, so the older one has a catalog
+         * to be compared with.  1: none (the old one alone). */
+        if (i == 1) {
+            snprintf(cmd, sizeof cmd, "rm -rf %s/new %s/data", parent,
+                     cache);
+            (void)system(cmd);
+        }
+        err = capture_stderr_begin(&saved);
+        lcsas_disc_locator_init(&l, NULL, 0, NULL, 0);
+        lcsas_disc_locator_set_repo(&l, "set-new");
+        lcsas_disc_locator_set_mount_parents(&l, parents, 1);
+        lcsas_disc_locator_set_cache_dir(&l, cache);
+        if (i == 0) lcsas_disc_locator_consider_catalog(&l, p);
+        (void)lcsas_disc_locate_pack(&l, miss, found, sizeof found);
+        (void)lcsas_disc_locate_pack(&l, miss, found, sizeof found);
+        capture_stderr_end(saved);
+        if (i == 0 && (!l.owned_catalog_path
+                       || !strstr(l.owned_catalog_path, "/new/"))) {
+            fprintf(stderr, "FAIL 1043: took %s\n",
+                    l.owned_catalog_path ? l.owned_catalog_path : "none");
+            bad++;
+        }
+        snprintf(q, sizeof q, "%s/data/%c%c/%s", cache, hex[0], hex[1], hex);
+        if (access(q, F_OK) == 0) {
+            fprintf(stderr, "FAIL 1043 (%d): the older disc was copied "
+                    "into the cache\n", i);
+            bad++;
+        }
+        if (err) {
+            int older = count_lines_with(err, "is from an older disc of "
+                                              "this archive, from before "
+                                              "backup set set-new was added");
+            int drain = count_lines_with(err, "disc OLD_0001 is an older "
+                                              "disc of this archive");
+            int other = count_lines_with(err, "another archive");
+            if (i == 0 && (older != 1 || drain != 1 || other != 0)) {
+                fprintf(stderr, "FAIL 1043: want the older-disc lines, "
+                        "once each (%d %d %d)\n", older, drain, other);
+                bad++;
+            }
+            if (i == 1 && (older != 0 || drain != 0 || other != 2)) {
+                fprintf(stderr, "FAIL 1043: with nothing to compare, "
+                        "want the old lines (%d %d %d)\n", older, drain,
+                        other);
+                bad++;
+            }
+            fclose(err);
+        }
+        lcsas_disc_locator_free(&l);
+    }
+
+    /* Another archive's catalog with pack 6666 under another set. */
+    snprintf(p, sizeof p, "%s/new2", parent);
+    mkdir_recursive(p);
+    snprintf(p, sizeof p, "%s/new2/catalog.db", parent);
+    snprintf(cmd, sizeof cmd, sql, 3, old_sha, "set-new", "");
+    if (make_catalog(p, cmd) != 0) bad++;
+    snprintf(q, sizeof q, "%s/other.db", parent);
+    snprintf(cmd, sizeof cmd, sql, 1, old_sha, "set-theirs", "");
+    if (make_catalog(q, cmd) != 0) bad++;
+    lcsas_disc_locator_init(&l, NULL, 0, NULL, 0);
+    lcsas_disc_locator_set_repo(&l, "set-new");
+    err = capture_stderr_begin(&saved);
+    lcsas_disc_locator_consider_catalog(&l, p);
+    lcsas_disc_locator_consider_catalog(&l, q);
+    capture_stderr_end(saved);
+    if (!err || count_lines_with(err, "another archive's catalog") != 1
+            || count_lines_with(err, "older disc") != 0) {
+        fprintf(stderr, "FAIL 1043: a pack id in common under another "
+                "set made another archive's catalog an older disc\n");
+        bad++;
+    }
+    if (err) fclose(err);
+    lcsas_disc_locator_free(&l);
+
+    snprintf(cmd, sizeof cmd, "rm -rf %s %s", parent, cache);
+    (void)system(cmd);
+    return bad;
+}
+
+/*
  * #993: the --repo folder is not named by its set id.  A catalog that
  * does not know the set by that name is judged by the repository's own
  * packs (lcsas_disc_locator_set_index): one that records them all under
@@ -3601,6 +3750,7 @@ main(void)
     fails += test_catalog_adopts_set_993(tmpdir);
     fails += test_newer_than_hint(tmpdir);
     fails += test_box_texts_966(tmpdir);
+    fails += test_older_disc_of_this_archive_1043(tmpdir);
 
     /* Cleanup tmpdir. */
     {

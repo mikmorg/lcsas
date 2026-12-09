@@ -84,6 +84,7 @@ struct lcsas_disc_memo {
 #define CAT_PASSED   1     /* usable, but ranked below the one in use */
 #define CAT_BAD      2     /* empty, damaged, cut short or unqueryable */
 #define CAT_FOREIGN  3     /* it does not know the backup set */
+#define CAT_OLDER    4     /* nor does it, but it is this archive's (#1043) */
 
 /*
  * volume_info.json is a few hundred bytes plus ~70 per pack in its
@@ -579,6 +580,21 @@ evaluate_catalog(lcsas_disc_locator *l, const char *path, long long mtime)
     if (knows == 0)
         knows = adopt_set(l, cat, path);       /* #993 */
     if (knows == 0) {
+        /* #1043: an older disc of this archive, from before the set was
+         * added, does not know it either: it shares its packs with the
+         * catalog in use (or the one given), and another archive's
+         * shares none.  With neither to compare with, it is called
+         * another archive's, as before. */
+        lcsas_catalog *ref = l->owned_catalog ? l->owned_catalog
+                                              : l->catalog;
+        if (ref && lcsas_catalog_shares_packs(cat, ref) == 1) {
+            fprintf(stderr,
+                    "[lcsas-restore] the catalog %s is from an older disc "
+                    "of this archive, from before backup set %s was added, "
+                    "so it is not used.\n", path, l->repo_id);
+            rc = CAT_OLDER;
+            goto reject;
+        }
         fprintf(stderr,
                 "[lcsas-restore] the catalog %s does not know backup set "
                 "%s: it is another archive's catalog, so it is not used.\n",
@@ -1420,17 +1436,27 @@ drain_disc(lcsas_disc_locator *l, const char *root)
     if (memo_find(l->drain_skips, l->n_drain_skips, root, &id)) return;
 
     /* #950: a disc whose catalog does not know the backup set is
-     * another archive's: none of its packs belong in the cache.  A disc
-     * with no catalog, or one that cannot be read, is copied as ever. */
+     * another archive's: none of its packs belong in the cache.  #1043:
+     * nor do an older disc's of this archive, from before the set was
+     * added.  A disc with no catalog, or one that cannot be read, is
+     * copied as ever. */
     {
         char cat[4096 + sizeof "/catalog.db"];
+        int v;
         sprintf(cat, "%s/catalog.db", root);
-        if (consider_catalog(l, root, cat) == CAT_FOREIGN) {
+        v = consider_catalog(l, root, cat);
+        if (v == CAT_FOREIGN || v == CAT_OLDER) {
             disc_name(root, name, sizeof name);
-            fprintf(stderr,
-                    "[lcsas-restore] disc %s belongs to another archive "
-                    "(its catalog does not know backup set %s); not "
-                    "copying it to the cache.\n", name, l->repo_id);
+            if (v == CAT_OLDER)
+                fprintf(stderr,
+                        "[lcsas-restore] disc %s is an older disc of this "
+                        "archive (from before backup set %s was added); "
+                        "not copying it to the cache.\n", name, l->repo_id);
+            else
+                fprintf(stderr,
+                        "[lcsas-restore] disc %s belongs to another archive "
+                        "(its catalog does not know backup set %s); not "
+                        "copying it to the cache.\n", name, l->repo_id);
             memo_add(&l->drain_skips, &l->n_drain_skips, root, &id);
             return;
         }
@@ -1970,10 +1996,9 @@ lcsas_disc_locate_pack(lcsas_disc_locator *l,
         l->last_miss_skipped = 1;
         return -1;
     }
-    if (!l->interactive) {
-        fprintf(stderr, "pack not found: %s\n", hex);
-        return -1;
-    }
+    /* #1046: the caller (lcsas_repo_read_blob) says "pack not found";
+     * saying it here too printed it twice per item. */
+    if (!l->interactive) return -1;
 
     /* Before we block on the heir's input, make sure the process is not
      * holding the meta disc captive via its current working directory.

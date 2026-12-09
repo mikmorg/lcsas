@@ -780,7 +780,7 @@ class TestBurnSession:
         update_status(conn, volume_id, "VERIFIED", force=True)
 
         # Mock: burn succeeds, but verify fails
-        xorriso.verify_disc.return_value = False
+        orch._device_reader = _unreadable_disc  # #1081
         xorriso.burn_iso.return_value = None
 
         # Burn again to a different location (re-burn)
@@ -824,7 +824,7 @@ class TestBurnSession:
         assert before[0].iso_sha256  # stage recorded a real hash
 
         # Re-burn to the SAME location, verify fails.
-        xorriso.verify_disc.return_value = False
+        orch._device_reader = _unreadable_disc  # #1081
         xorriso.burn_iso.return_value = None
         receipts = orch.burn_session(session_ref=session_id,
                                      location="Home_Shelf", skip_burn=False)
@@ -859,7 +859,7 @@ class TestFailedVerifyParity:
         """The orchestrator whose next post-burn verify fails as *failure*."""
         xorriso = orch_env["xorriso"]
         if failure == "readback":
-            xorriso.verify_disc = MagicMock(return_value=False)
+            orch_env["orch"]._device_reader = _unreadable_disc  # #1081
         elif failure == "wrong_disc":
             xorriso.read_disc_volume_id = MagicMock(return_value="SOME_OTHER_DISC")
         else:  # hash_mismatch: readable, right label, wrong bytes
@@ -970,7 +970,7 @@ class TestReburnVerifyFailOnV5Catalog:
         update_status(conn, volume_id, "VERIFIED", force=True)
 
         # Re-burn whose post-burn verify fails.
-        xorriso.verify_disc.return_value = False
+        orch._device_reader = _unreadable_disc  # #1081
         xorriso.burn_iso.return_value = None
         receipts = orch.burn_session(
             session_ref=session_id,
@@ -1495,3 +1495,10 @@ class TestPerRepoKeySplit:
         with pytest.raises(EscrowDriftError) as ei:
             _stage_one(self._mixed_orch(orch_env, k=3, n=5))
         assert "[repos.family] or [defaults]" in str(ei.value)
+
+
+def _unreadable_disc(device: str, length_bytes: int) -> str:
+    """#1081: a disc that cannot be read back.  The post-burn check is the
+    SHA-256 read-back alone (it reads every byte), so a failed read-back
+    stands in for the -check_media failure these tests used to fake."""
+    raise OSError(f"read error on {device}")

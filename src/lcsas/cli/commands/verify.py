@@ -44,10 +44,12 @@ def _verify_disc_against_recorded_hash(
 
     Returns True when the disc's bytes match the ISO hash recorded at
     stage time, or when no hash was ever recorded (pre-Phase-13 volume:
-    readability is all the evidence available).  Returns False on
-    mismatch, on read errors, and when a hash is recorded but the ISO
-    byte length cannot be determined (-check_media alone is not enough
-    evidence for a volume that carries a hash).
+    readability is all the evidence available) and ``xorriso
+    -check_media`` reads the whole disc, timed for the volume's medium
+    (#1081).  Returns False on mismatch, on read errors, and when a hash
+    is recorded but the ISO byte length cannot be determined
+    (-check_media alone is not enough evidence for a volume that carries
+    a hash).
 
     Hash + length come from ``session_volumes`` (written at stage time),
     falling back to ``volume_copies`` — the disc rows survive receipt
@@ -86,6 +88,18 @@ def _verify_disc_against_recorded_hash(
             iso_size = copy_row["iso_size_bytes"]
 
     if expected is None:
+        from lcsas.iso.xorriso import SubprocessXorrisoRunner
+
+        (capacity,) = conn.execute(
+            "SELECT capacity_bytes FROM volumes WHERE volume_id = ?",
+            (volume_id,),
+        ).fetchone()
+        ok = SubprocessXorrisoRunner().verify_disc(
+            device=device, size_bytes=iso_size or capacity,
+        )
+        logger.info(f"  Disc verify (check_media): {'PASS' if ok else 'FAIL'}")
+        if not ok:
+            return False
         logger.warning(
             "  No recorded ISO SHA-256 for %s — device hash check skipped "
             "(pre-Phase-13 volume); check_media proved readability only.",
@@ -126,12 +140,16 @@ def _check_disc_for_volume(
 ) -> str:
     """FMA-03 disc check chain: identity gate → readability → device hash.
 
-    Returns ``"PASS"``, ``"FAIL"``, or ``"WRONG_DISC"``.  WRONG_DISC
-    means the disc in the drive is not (provably) this volume — that is
+    Returns ``"PASS"``, ``"FAIL"``, ``"UNREADABLE"``, ``"NO_DISC"`` or
+    ``"WRONG_DISC"``.  WRONG_DISC means the disc in the drive is
+    (provably) another one, and NO_DISC that no written disc was found
+    in the drive (none, a blank, or a drive xorriso cannot classify) —
     the owner's mistake, not evidence about the volume's burned disc, so
-    callers must record NOTHING for it.
+    callers must record NOTHING for them.  UNREADABLE (#1084): the drive
+    holds a written disc whose Volume ID cannot be read — the rotted
+    disc a check exists to find; callers record it as a failure.
     """
-    from lcsas.iso.xorriso import SubprocessXorrisoRunner
+    from lcsas.iso.xorriso import MediaStatus, SubprocessXorrisoRunner
 
     runner = SubprocessXorrisoRunner()
     disc_id = runner.read_disc_volume_id(device=device)
@@ -142,31 +160,93 @@ def _check_disc_for_volume(
                 f"expected '{label}'. Wrong disc? "
                 f"Nothing was recorded."
             )
-        else:
+            return "WRONG_DISC"
+        if runner.media_status(device=device) in (
+            MediaStatus.CLOSED, MediaStatus.APPENDABLE,
+        ):
             logger.error(
-                f"Could not read a Volume ID from the disc in "
-                f"{device} — cannot confirm it is "
-                f"'{label}'. Nothing was recorded."
+                f"The disc in {device} holds data, but its Volume ID "
+                f"cannot be read: it may be damaged.  Expected "
+                f"'{label}'.  Recorded as a failed check; clean the disc "
+                f"and try it again, or in another drive."
             )
-        return "WRONG_DISC"
-    ok = runner.verify_disc(device=device)
-    logger.info(f"  Disc verify (check_media): {'PASS' if ok else 'FAIL'}")
-    if not ok:
-        return "FAIL"
-    # BURN-04: -check_media proves only readability — any readable disc
-    # in the tray passes it.  Read back the recorded ISO byte length
-    # from the device and compare against the SHA-256 recorded at
-    # stage time.
+            return "UNREADABLE"
+        logger.error(
+            f"Could not read a Volume ID from the disc in "
+            f"{device} — cannot confirm it is "
+            f"'{label}'. Nothing was recorded."
+        )
+        return "NO_DISC"
+    # BURN-04: read back the recorded ISO byte length from the device and
+    # compare against the SHA-256 recorded at stage time.  That reads
+    # every byte of the image, so -check_media (readability only: any
+    # readable disc in the tray passes it) runs only when no hash is on
+    # record (#1081).
     if _verify_disc_against_recorded_hash(conn, volume_id, label, device):
         return "PASS"
     return "FAIL"
 
 
+def _first_disc_refusal(
+    conn: sqlite3.Connection,
+    vol: Any,
+    location: str | None,
+    args: argparse.Namespace,
+    *,
+    check_hash: bool,
+) -> str | None:
+    """Why this check may not give *vol* its first disc, or None (#1080).
+
+    The checks ``catalog import-receipts`` makes before it records a
+    volume's first disc (db/first_disc.py), with its flag names: the disc
+    belongs at the location the volume was staged for (#669,
+    ``--allow-other-location``; only checked when *location* records a
+    disc), the volume's stage finished (#665,
+    ``--allow-incomplete-staging``), and with *check_hash* an ISO hash is
+    on record to tie a disc to the staged ISO (#669, ``--allow-unhashed``).
+    A volume that already has a verified disc is not checked.
+    """
+    from lcsas.db.first_disc import (
+        iso_hash_known,
+        needs_first_disc,
+        stage_unfinished,
+        staged_elsewhere,
+    )
+
+    if not needs_first_disc(vol):
+        return None
+    if (location is not None and staged_elsewhere(vol, location)
+            and not getattr(args, "allow_other_location", False)):
+        return (
+            f"Volume {vol.label} was staged for location {vol.location}, "
+            f"not {location}: a volume's first disc is recorded at the "
+            f"location it was staged for.  If its disc really is kept at "
+            f"{location}, run again with --allow-other-location."
+        )
+    if (stage_unfinished(conn, vol)
+            and not getattr(args, "allow_incomplete_staging", False)):
+        return (
+            f"The staging of {vol.label} did not finish (no ISO hash was "
+            f"recorded), so its ISO may lack RS03 error correction.  Abort "
+            f"that burn session ('lcsas session abort <session>') and stage "
+            f"again.  If you have checked the disc and want it recorded "
+            f"anyway, run again with --allow-incomplete-staging."
+        )
+    if (check_hash and not iso_hash_known(conn, vol)
+            and not getattr(args, "allow_unhashed", False)):
+        return (
+            f"No ISO hash was recorded when {vol.label} was staged, so its "
+            f"disc cannot be matched to the ISO staged for it.  Check the "
+            f"disc against the staged ISO (sha256sum), then run again with "
+            f"--allow-unhashed."
+        )
+    return None
+
+
 def _mark_verified(
     conn: sqlite3.Connection,
     label: str,
-    location: str | None,
-    detail: str,
+    args: argparse.Namespace,
 ) -> int:
     """``lcsas verify <label> --mark-verified``: the owner states that a
     disc of the volume was checked elsewhere.
@@ -176,12 +256,18 @@ def _mark_verified(
     on nothing (#673).  The disc is then recorded there, with the staged
     ISO's hash, and the volume is closed, as an imported receipt does.
     ``last_verified_at`` stays NULL: nothing here read the disc.
+
+    The owner's word stands in for a receipt, so the receipt's checks
+    apply (#1080): the location must be a registered one (nothing is
+    created), and :func:`_first_disc_refusal` with the hash check.
     """
     from lcsas.db.lifecycle import VolumeLifecycle
     from lcsas.db.queries import get_lost_volume_ids, volume_display_status
     from lcsas.db.volume_copies import get_copies_for_volume
     from lcsas.db.volumes import get_volume_by_label
 
+    location: str | None = args.location
+    detail: str = args.detail
     vol = get_volume_by_label(conn, label)
     if vol is None:
         logger.error(f"Volume '{label}' not found.")
@@ -212,6 +298,20 @@ def _mark_verified(
             f"record another disc by importing its burn receipt."
         )
         return 1
+    if not active and location:
+        # #1080 (#669): a mistyped name must not become a new location.
+        from lcsas.db.locations import UnknownLocationError, resolve_location
+        try:
+            resolve_location(conn, location)
+        except UnknownLocationError as exc:
+            logger.error(_unknown_location_msg(exc) + "  Nothing was recorded.")
+            return 1
+    refusal = _first_disc_refusal(
+        conn, vol, location if not active else None, args, check_hash=True,
+    )
+    if refusal is not None:
+        logger.error(f"{refusal}  Nothing was recorded.")
+        return 1
 
     VolumeLifecycle(conn).verified_by_hand(
         vol.volume_id, location=location, record_disc=not active,
@@ -221,6 +321,30 @@ def _mark_verified(
     if not active and location:
         logger.info(f"Volume {vol.label}: disc recorded at {location}")
     return 0
+
+
+def _location_filter_refusal(
+    conn: sqlite3.Connection, location: str,
+) -> str | None:
+    """The error for a ``verify --all --location`` naming no registered
+    location, or None (#1088)."""
+    from lcsas.db.locations import (
+        UnknownLocationError,
+        list_locations,
+        resolve_location,
+    )
+
+    try:
+        resolve_location(conn, location)
+    except UnknownLocationError as exc:
+        hint = (f" (did you mean: {', '.join(exc.suggestions)}?)"
+                if exc.suggestions else "")
+        known = [loc.name for loc in list_locations(conn)]
+        listed = (f" Registered locations: {', '.join(known)}." if known
+                  else " No location is registered yet.")
+        return (f"--location: location '{location}' is not registered"
+                f"{hint}.{listed} Nothing was verified.")
+    return None
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
@@ -241,6 +365,15 @@ def cmd_verify(args: argparse.Namespace) -> int:
     with _open_catalog(args, db_path=db_path) as conn:
         # --- All volumes: verify --all ---
         if args.verify_all:
+            if args.location is not None:
+                # #1088: a mistyped --location matched no disc, so the
+                # batch verified nothing and exited 0 (a cron job passed
+                # forever).  As `stage --for-location` does, name the
+                # registered locations.
+                refusal = _location_filter_refusal(conn, args.location)
+                if refusal is not None:
+                    logger.error(refusal)
+                    return 1
             if args.disc:
                 return _verify_all_disc(conn, args, device)
             return _verify_all(conn, args, config)
@@ -257,7 +390,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
         # --- Manual marking (remote verification workflow) ---
         if args.mark_verified:
-            return _mark_verified(conn, vol.label, args.location, args.detail)
+            return _mark_verified(conn, vol.label, args)
 
         if args.mark_failed:
             add_event(
@@ -344,6 +477,18 @@ def cmd_verify(args: argparse.Namespace) -> int:
                         f"verified."
                     )
                     return 1
+            # #1080: a volume whose stage did not finish is not made
+            # VERIFIED by a disc check either (#665).  The location and the
+            # ISO hash are not checked here: this check reads the disc and
+            # its label, and in a catalog rebuilt from discs (#678) the
+            # newest burn session has no hash, and its disc may be the one
+            # burned for another location.
+            refusal = _first_disc_refusal(
+                conn, vol, None, args, check_hash=False,
+            )
+            if refusal is not None:
+                logger.error(f"{refusal}  Nothing was read.")
+                return 1
             logger.info(f"Verifying disc on {device} ...")
             # FMA-03: identity gate first.  If the disc in the drive is
             # not this volume (or carries no readable Volume ID), record
@@ -352,7 +497,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
             outcome = _check_disc_for_volume(
                 conn, vol.volume_id, vol.label, device,
             )
-            if outcome == "WRONG_DISC":
+            if outcome in ("WRONG_DISC", "NO_DISC"):
                 return 1
             passed = outcome == "PASS"
             if passed:
@@ -647,10 +792,18 @@ def _verify_all_disc(
             if promoted is not None:
                 logger.info(f"Volume {label}: promoted BURNED → VERIFIED")
             results.append((label, location, "PASS"))
-        elif outcome == "FAIL":
+        elif outcome in ("FAIL", "UNREADABLE"):
+            detail = "Batch disc verify"
+            if outcome == "UNREADABLE":
+                detail += ": the disc's Volume ID could not be read"
             add_event(conn, row["volume_id"], "VERIFY_FAIL",
-                      location=location, detail="Batch disc verify")
-            results.append((label, location, "FAIL"))
+                      location=location, detail=detail)
+            results.append((label, location, outcome))
+        elif outcome == "NO_DISC":
+            # #1084: nothing could be read, so nothing is recorded, but the
+            # disc the owner asked for was not verified: never a quiet
+            # SKIPPED that lets the batch exit 0.
+            results.append((label, location, "NOT READ"))
         else:
             # WRONG_DISC: nothing recorded; the disc stays unverified.
             results.append((label, location, "SKIPPED"))
@@ -660,11 +813,27 @@ def _verify_all_disc(
         logger.info(f"  {label:<25} {location:<15} {outcome}")
     n_pass = sum(1 for r in results if r[2] == "PASS")
     n_fail = sum(1 for r in results if r[2] == "FAIL")
+    n_unreadable = sum(1 for r in results if r[2] == "UNREADABLE")
+    n_not_read = sum(1 for r in results if r[2] == "NOT READ")
+    extra = "".join(
+        f", {n} {what}" for n, what in ((n_unreadable, "unreadable"),
+                                        (n_not_read, "not read")) if n
+    )
     logger.info(
         f"Verification complete: {n_pass} passed, {n_fail} failed, "
-        f"{len(results) - n_pass - n_fail} skipped"
+        f"{len(results) - n_pass - n_fail - n_unreadable - n_not_read} "
+        f"skipped{extra}"
     )
-    if n_fail > 0:
+    if n_unreadable:
+        logger.error(
+            f"{n_unreadable} disc(s) could not be read: see UNREADABLE above."
+        )
+    if n_not_read:
+        logger.error(
+            f"{n_not_read} disc(s) were not read: the drive held no written "
+            f"disc.  Run the check again for them."
+        )
+    if n_fail or n_unreadable or n_not_read:
         return 1
     if n_pass == 0:
         logger.warning("No discs were actually verified (all skipped).")

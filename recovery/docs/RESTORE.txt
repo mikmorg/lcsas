@@ -505,6 +505,20 @@ to do:
   * "name refused" or "link refused": the backup holds a name or a
     link this computer cannot use.  Try another computer (for example
     Linux instead of Windows), or restore with rustic (tier 2).
+  * "the name is too long for the target file system", "the target
+    file system cannot hold this name" or "the file is too big for the
+    target file system": the drive you restored onto cannot hold this
+    item (see TARGET FILESYSTEM LIMITATIONS below: FAT32 takes no file
+    over 4 GiB and no name with : ? * < > | or a double quote).
+    Restore into a folder on another drive, formatted NTFS, ext4 or
+    APFS.  Nothing is left at the item's path.
+  * "same name as another item in this folder apart from upper/lower
+    case; this computer treats them as one": the backup has, say, both
+    README and readme in one folder, and this computer (Windows; macOS
+    as it comes) keeps only one of them.  The first one is restored;
+    this one is not.  To get both, restore on Linux, or into a folder
+    on a drive that tells upper and lower case apart (see NAMES THAT
+    DIFFER ONLY IN CASE below).
 
 The restore never writes through a link: a link left by an earlier
 restore where this backup has a file or a folder is replaced by the
@@ -529,12 +543,34 @@ link string) would silently rewrite the restored data.
 To preserve symlinks and POSIX metadata, restore to an ext4 / xfs /
 btrfs / APFS / NTFS target instead.
 
+A file over 4 GiB (FAT32), a name longer than the file system takes,
+or a name it cannot hold (: ? * < > | or a double quote, on FAT32 and
+exFAT) is listed in RESTORE_FAILURES.txt with its reason; the restore
+goes on and ends with exit code 4 (see ITEMS NOT RESTORED above).  A
+full disk still stops the restore ("out of space").
+
+NAMES THAT DIFFER ONLY IN CASE
+
+Linux keeps README and readme apart: they are two files.  Windows
+(NTFS, FAT32, exFAT) and macOS (APFS and Mac OS Extended, as they
+come) treat them as one name.  When the backup has two names in one
+folder that differ only in upper and lower case (A to Z), the first
+one is restored and the second is listed in RESTORE_FAILURES.txt
+("same name as another item in this folder apart from upper/lower
+case; this computer treats them as one"); the restore goes on and
+ends with exit code 4.  Nothing is overwritten.  For two folders, the
+second folder and everything in it is listed as one row.  To get
+both, restore on Linux, or on macOS into a disk image formatted APFS
+(Case-sensitive).  Names that differ only in the case of an accented
+letter, or in how an accented letter is stored, are not caught: on
+macOS one of them is restored over the other, with no row.
+
 RETRY SAFETY (RE-RUNNING A FAILED RESTORE)
 
 A failed or interrupted restore is safe to re-run from the same
-target directory.  Tier 1 writes each file under a name ending
-.lcsas-partial and renames it only when the file is complete, so a
-file that fails (a disc that cannot be read, a full disk, q at the
+target directory.  Tier 1 writes each file under a hidden name in
+the same folder (.lcsas-<16 letters and digits>.partial) and renames
+it only when the file is complete, so a file that fails (a disc that cannot be read, a full disk, q at the
 disc prompt) leaves nothing at its name, and a copy an earlier
 restore left there is kept as it was.  On the next run, the
 idempotent-resume check sees that file missing (or with another size
@@ -547,7 +583,8 @@ first pass (size matches manifest) are skipped; files that failed
 are retried.  There is no need to delete the target folder first.
 
 The Python reader (tier 3) carries on the same way, with the same
-.lcsas-partial names.  On the next run it keeps every file that
+hidden names.  A file left under a name ending .lcsas-partial by an
+earlier release is removed.  On the next run it keeps every file that
 already has the size and time the backup gives it, and restores the
 rest.
 
@@ -1180,7 +1217,9 @@ disc: of the catalogs on the discs in reach, the restore uses the one
 that has issued the highest disc number, whatever the files' dates.  It
 never uses the catalog of a disc of another archive (a disc that knows
 none of this backup set), and does not copy such a disc; it says so in
-one line.  When the box says
+one line.  A disc of this archive burned before this backup set was
+added does not know the set either: it is not used or copied, and the
+line calls it an older disc of this archive.  When the box says
     (catalog has the pack, but lists no disc for it)
     It is on a disc newer than:
 the pack is on a disc burned after the one named: insert your newest

@@ -1110,7 +1110,7 @@ def test_fixture_broken_snapshot_lists_and_exits_4(tmp_path: Path) -> None:
     assert (f"{target}/missing_content.txt\tblob not in index: {'f' * 64}\t"
             in rows), rows
     assert not (target / "missing_content.txt").exists()
-    assert not (target / "missing_content.txt.lcsas-partial").exists()
+    assert not (target / ".lcsas-af3cdd992cb8e9cc.partial").exists()
 
 
 @pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0,

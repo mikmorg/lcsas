@@ -634,7 +634,7 @@ class TestBurnSession:
 
         # Mock physical burn to succeed but verification to fail
         xorriso.burn_iso = MagicMock()
-        xorriso.verify_disc = MagicMock(return_value=False)
+        orch._device_reader = _unreadable_disc  # #1081
 
         receipts = orch.burn_session(result.session_id, "Home_Shelf",
                                      skip_burn=False)
@@ -671,7 +671,7 @@ class TestVerifyFailNoActiveCopy:
         result = orch.stage()
 
         xorriso.burn_iso = MagicMock()
-        xorriso.verify_disc = MagicMock(return_value=False)
+        orch._device_reader = _unreadable_disc  # #1081
 
         receipts = orch.burn_session(result.session_id, "Home_Shelf",
                                      skip_burn=False)
@@ -715,6 +715,7 @@ class TestVerifyFailNoActiveCopy:
         # Retry at the same location — verification passes this time
         # (the fixture's device reader matches the all-zeros ISOs).
         xorriso.verify_disc = MagicMock(return_value=True)
+        orch._device_reader = _zeros_device_reader  # #1081
         receipts = orch.burn_session(result.session_id, "Home_Shelf",
                                      skip_burn=False)
 
@@ -1896,3 +1897,10 @@ class TestSessionManifestAndReceipts:
                 data = json.load(f)
             locations_seen.add(data["location"])
         assert locations_seen == {"Home_Shelf", "Offsite_Safe"}
+
+
+def _unreadable_disc(device: str, length_bytes: int) -> str:
+    """#1081: a disc that cannot be read back.  The post-burn check is the
+    SHA-256 read-back alone (it reads every byte), so a failed read-back
+    stands in for the -check_media failure these tests used to fake."""
+    raise OSError(f"read error on {device}")

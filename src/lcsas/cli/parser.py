@@ -324,11 +324,19 @@ def build_parser() -> argparse.ArgumentParser:
     burn_p.add_argument("--location", type=str, default=None,
                         help="Location where these discs are kept. Must "
                              "already be registered (use `lcsas location "
-                             "add` first or pass --create-location).")
+                             "add` first or pass --create-location). "
+                             "Default: the location the session's volumes "
+                             "were staged for.")
     burn_p.add_argument("--create-location", action="store_true", default=False,
                         help="Create the --location row if it does not "
                              "already exist (otherwise unknown names are "
                              "rejected to guard against typos).")
+    burn_p.add_argument("--allow-other-location", action="store_true",
+                        default=False,
+                        help="Record the first disc of a volume at "
+                             "--location even though the volume was staged "
+                             "for another location (without this such a "
+                             "burn is refused).")
     burn_p.add_argument("--device", type=str, default=None,
                         help="Optical device path (overrides config).")
     burn_p.add_argument("--no-prompt", action="store_true", default=False,
@@ -834,6 +842,24 @@ def build_parser() -> argparse.ArgumentParser:
                                "with --mark-verified on a volume with no disc "
                                "recorded); with --mark-verified, record its "
                                "disc at this location.")
+    verify_p.add_argument(
+        "--allow-other-location", action="store_true", default=False,
+        help="With --mark-verified or --disc --location: record a volume's "
+             "first disc at a location other than the one the volume was "
+             "staged for.",
+    )
+    verify_p.add_argument(
+        "--allow-incomplete-staging", action="store_true", default=False,
+        help="With --mark-verified or --disc: accept a volume whose staging "
+             "did not finish (no ISO hash recorded; its ISO may lack RS03 "
+             "error correction). Check the disc first (#665).",
+    )
+    verify_p.add_argument(
+        "--allow-unhashed", action="store_true", default=False,
+        help="With --mark-verified: make a volume VERIFIED although no ISO "
+             "hash is on record to match its disc to the staged ISO. Check "
+             "the disc first.",
+    )
 
     # --- session ---
     session_p = subparsers.add_parser("session", help="Manage burn sessions.")

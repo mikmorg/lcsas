@@ -23,6 +23,7 @@
 #include "json_q.h"
 #include "lcsas_io.h"
 #include "hex.h"
+#include "sha256.h"
 #include "disc_locator.h"
 #include "posix_compat.h"
 
@@ -514,20 +515,31 @@ node_posix_mode(const char *src, const lcsas_json_tok *toks, long idx,
     return mode_from_go_filemode(v);
 }
 
+/* The node's "mtime" as seconds and nanoseconds since 1970.  Returns 0,
+ * or -1 when it is absent or cannot be read.  Every system (#1079:
+ * Windows sets file times too). */
+static int
+decode_node_time(const char *src, const lcsas_json_tok *toks,
+                 long node_idx, long long *sec, long *nsec)
+{
+    long mt_i = lcsas_json_obj_get(src, toks, node_idx, "mtime");
+    char buf[64];
+
+    if (mt_i < 0 || toks[mt_i].type != LCSAS_JSON_STRING) return -1;
+    if (lcsas_json_decode_string(src, &toks[mt_i], buf, sizeof buf) < 0)
+        return -1;
+    return lcsas_parse_iso8601_utc(buf, sec, nsec) != 0 ? -1 : 0;
+}
+
 #ifndef _WIN32
 static int
 decode_node_mtime(const char *src, const lcsas_json_tok *toks,
                   long node_idx, struct timespec ts_out[2])
 {
-    long mt_i = lcsas_json_obj_get(src, toks, node_idx, "mtime");
-    char buf[64];
     long long sec = 0;
     long nsec = 0;
 
-    if (mt_i < 0 || toks[mt_i].type != LCSAS_JSON_STRING) return -1;
-    if (lcsas_json_decode_string(src, &toks[mt_i], buf, sizeof buf) < 0)
-        return -1;
-    if (lcsas_parse_iso8601_utc(buf, &sec, &nsec) != 0) return -1;
+    if (decode_node_time(src, toks, node_idx, &sec, &nsec) != 0) return -1;
 
     ts_out[0].tv_sec = (time_t)sec;
     ts_out[0].tv_nsec = nsec;
@@ -862,24 +874,68 @@ not_in_index_reason(const char *id, size_t len, char *reason)
 
 static const char *make_way(const char *path, int want);
 
-/* Issue #909 -- the name a file is written under until it is complete
- * (tier 3 uses the same one). */
-#define PARTIAL_SUFFIX ".lcsas-partial"
+/* Issue #1058 -- the name a file is written under until it is complete,
+ * in the folder of the file: ".lcsas-", the first 16 hex digits of the
+ * SHA-256 of the file's name (its bytes), ".partial".  31 bytes, so it
+ * fits wherever the name does; "<name>.lcsas-partial" (#909) did not
+ * for a name of 242 bytes or more, and the restore stopped there.
+ * Tier 3 uses the same name (restic_fallback.py, _partial_name). */
+#define PARTIAL_NAME_LEN 31
+/* The name earlier releases used, removed when found (#1058). */
+#define OLD_PARTIAL_SUFFIX ".lcsas-partial"
 
 /* Issue #909 -- the partial file's path (the caller keeps a file's path
  * under 4096 bytes) and a NOT RESTORED reason: one buffer each for the
  * whole walk, as g_link_target, not on the stack.  restore_file_node
  * may be inlined into the recursive walk, whose per-frame stack the
  * depth cap is sized for (T1C-04); each is used before any recursion. */
-static char g_partial[4096 + sizeof PARTIAL_SUFFIX];
+static char g_partial[4096 + PARTIAL_NAME_LEN + 1];
+static char g_old_partial[4096 + sizeof OLD_PARTIAL_SUFFIX];
 static char g_reason[96];
 
+void
+lcsas_partial_name(const char *name, size_t len, char out[32])
+{
+    unsigned char d[LCSAS_SHA256_DIGEST_SIZE];
+    lcsas_sha256(name, len, d);
+    memcpy(out, ".lcsas-", 7);
+    lcsas_hex_encode(d, 8, out + 7);
+    memcpy(out + 23, ".partial", 9);
+}
+
+const char *
+lcsas_target_error_reason(int err, int writing)
+{
+    if (err == ENAMETOOLONG)
+        return "the name is too long for the target file system";
+    if (err == EFBIG || (err == EINVAL && writing))
+        return "the file is too big for the target file system";
+    if (err == EINVAL || err == EILSEQ)
+        return "the target file system cannot hold this name";
+    return NULL;
+}
+
+/* #1058: the partial file's path for `target_path` (dir "/" name) in
+ * g_partial.  The walk joins every path with '/', and a name holds no
+ * '/', so the last one ends the folder. */
+static void
+partial_path(const char *target_path)
+{
+    const char *slash = strrchr(target_path, '/');
+    size_t dl = slash ? (size_t)(slash - target_path) + 1 : 0;
+    memcpy(g_partial, target_path, dl);
+    lcsas_partial_name(target_path + dl, strlen(target_path + dl),
+                       g_partial + dl);
+}
+
 /* Restore one file node to `target_path`.  The content is written to
- * "<target_path>.lcsas-partial", which gets the node's owner, mode,
+ * the partial file (".lcsas-<hash>.partial" beside it, #1058), which
+ * gets the node's owner, mode,
  * xattrs and times and is then moved onto `target_path` (#909): a file
  * an earlier restore left there is replaced only by a complete file,
  * and kept as it was when this one fails.  Returns 0; TREE_ITEM_LISTED
- * when the file's data could not be read (it is listed, nothing is left
+ * when the file's data could not be read, or the target file system
+ * cannot hold its name or its size (#1059: it is listed, nothing is left
  * at either path); LCSAS_TREE_DISK_FULL; or -1 (the walk stops). */
 static int
 restore_file_node(const char *repo_path,
@@ -910,7 +966,17 @@ restore_file_node(const char *repo_path,
     int hl_record = 0;
     long long hl_dev = 0, hl_ino = 0;
 
-    sprintf(partial, "%s" PARTIAL_SUFFIX, target_path);
+    partial_path(target_path);
+    /* #1058: a partial file an earlier release left under the old name
+     * (a file or a link, never a folder) is removed.  Its path may be too
+     * long for the file system: there is nothing there then. */
+    sprintf(g_old_partial, "%s" OLD_PARTIAL_SUFFIX, target_path);
+    {
+        int ok = lcsas_entry_kind(g_old_partial);
+        if (ok == LCSAS_ENTRY_FILE || ok == LCSAS_ENTRY_LINK) {
+            (void)unlink(g_old_partial);
+        }
+    }
 
     /* Issue #92 — idempotent resume: skip files that are already fully
      * restored.  We compare the on-disk file size against the "size"
@@ -943,7 +1009,6 @@ restore_file_node(const char *repo_path,
                         && S_ISREG(st.st_mode)
                         && (long long)st.st_size == expected_size) {
                     same = 1;
-#ifndef _WIN32
                     /* Issue #661 — size alone does not prove the file
                      * is this snapshot's file: a run of a DIFFERENT
                      * snapshot into the same folder would keep the old
@@ -953,17 +1018,20 @@ restore_file_node(const char *repo_path,
                      * #787 -- FAT keeps times in 2-second steps, so a
                      * file with an odd-second mtime comes back 1 s off
                      * on a FAT or exFAT stick; a tolerance of less than
-                     * 2 s lets a resume skip it.  Windows tier 1 does
-                     * not restore mtimes, so it stays size-only. */
+                     * 2 s lets a resume skip it.  Issue #1079 --
+                     * Windows sets the time too now (SetFileTime), so
+                     * it is no longer size-only there; a file an older
+                     * release restored on Windows has another time and
+                     * is restored again. */
                     {
-                        struct timespec nts[2];
-                        if (decode_node_mtime(src, toks, node_idx, nts) == 0) {
-                            long long d = (long long)st.st_mtime
-                                        - (long long)nts[1].tv_sec;
+                        long long msec = 0;
+                        long mnsec = 0;
+                        if (decode_node_time(src, toks, node_idx,
+                                             &msec, &mnsec) == 0) {
+                            long long d = (long long)st.st_mtime - msec;
                             if (d >= 2 || d <= -2) same = 0;
                         }
                     }
-#endif
                 }
                 if (same) {
                     int pk = lcsas_entry_kind(partial);
@@ -1099,6 +1167,13 @@ restore_file_node(const char *repo_path,
             errno = saved_errno;
             return LCSAS_TREE_DISK_FULL;
         }
+        /* #1059: an error about this item (the partial file's path is
+         * too long, say) lists it; the walk goes on. */
+        why = lcsas_target_error_reason(saved_errno, 0);
+        if (why) {
+            nr_report_entry(rep, NR_FAILED, target_path, NULL, 0, why, 0);
+            return TREE_ITEM_LISTED;
+        }
         return -1;
     }
 
@@ -1178,6 +1253,13 @@ restore_file_node(const char *repo_path,
                         errno = saved_errno;
                         free(blob); rc = LCSAS_TREE_DISK_FULL; break;
                     }
+                    /* #1059: EFBIG (a file over 4 GiB on FAT32) lists
+                     * the file; the walk goes on. */
+                    why = lcsas_target_error_reason(saved_errno, 1);
+                    if (why) {
+                        strcpy(reason, why);
+                        free(blob); rc = TREE_ITEM_LISTED; break;
+                    }
                     free(blob); rc = -1; break;
                 }
             }
@@ -1209,8 +1291,30 @@ restore_file_node(const char *repo_path,
             long long expected_size = 0;
             if (lcsas_json_decode_int(src, &toks[size_idx], &expected_size) == 0
                     && expected_size >= 0) {
-                int ftrc = ftruncate(fd, (off_t)expected_size);
-                (void)ftrc;
+                /* #1060: a size the target cannot hold (EFBIG past
+                 * 4 GiB on FAT32) used to restore a short file with
+                 * exit 0.  Check the call and the size it left: a full
+                 * disk stops the walk, anything else lists the file. */
+                struct stat fst;
+                errno = 0;
+                if (ftruncate(fd, (off_t)expected_size) != 0
+                        || fstat(fd, &fst) != 0
+                        || (long long)fst.st_size != expected_size) {
+                    int saved_errno = errno;
+                    if (saved_errno == ENOSPC || saved_errno == EDQUOT) {
+                        fprintf(stderr,
+                                "ERROR: target directory out of space "
+                                "(path=%s, errno=%d)\n",
+                                target_path, saved_errno);
+                        errno = saved_errno;
+                        rc = LCSAS_TREE_DISK_FULL;
+                    } else {
+                        why = lcsas_target_error_reason(saved_errno, 1);
+                        strcpy(reason, why ? why
+                               : "the file could not be written in full");
+                        rc = TREE_ITEM_LISTED;
+                    }
+                }
             }
         }
     }
@@ -1238,6 +1342,17 @@ restore_file_node(const char *repo_path,
             (void)futimens(fd, ts);
         }
     }
+#else
+    /* Issue #1079 -- the times, through the open file, after the last
+     * write; MoveFileExW keeps them.  Windows tier 1 set none before,
+     * so its resume compared sizes only. */
+    if (rc == 0) {
+        long long sec = 0;
+        long nsec = 0;
+        if (decode_node_time(src, toks, node_idx, &sec, &nsec) == 0) {
+            (void)lcsas_set_file_time(fd, NULL, sec, nsec);
+        }
+    }
 #endif
 
     /* Windows will not rename or remove an open file: close first. */
@@ -1246,6 +1361,16 @@ restore_file_node(const char *repo_path,
         if (lcsas_replace_file(partial, target_path, final_posix_mode) != 0) {
             int saved_errno = errno;
             (void)unlink(partial);
+            /* #1059: the partial file's name is plain hex (#1058), so a
+             * name the target file system cannot hold (too long, or
+             * holding ':' on FAT32) fails here, at its own name: list
+             * it and go on. */
+            why = lcsas_target_error_reason(saved_errno, 0);
+            if (why) {
+                nr_report_entry(rep, NR_FAILED, target_path, NULL, 0, why,
+                                0);
+                return TREE_ITEM_LISTED;
+            }
             errno = saved_errno;
             return -1;
         }
@@ -1422,6 +1547,139 @@ make_special(const char *type, const char *path, long long device)
 #endif
 }
 
+/* Issue #1068 -- names that differ only in upper/lower case.  Windows
+ * (NTFS) and macOS (APFS) treat README and readme as one name, so the
+ * second item restored over the first, or was "kept" as already
+ * restored, with no row and exit 0.  Each folder keeps the names made
+ * in it (or kept by a resume); before an item is made, an earlier name
+ * equal to its own apart from case (A-Z only, as tier 3) means a clash
+ * when the item's path is already there AND is that earlier item: on
+ * Windows any item there (st_ino is 0), elsewhere the same device and
+ * inode.  So a file system that keeps both names apart (Linux, or a
+ * resume there) restores both.  A clash is listed with this reason
+ * (tier 3: _CASE_CLASH) and the item is not made. */
+#define CASE_CLASH_REASON "same name as another item in this folder apart " \
+    "from upper/lower case; this computer treats them as one"
+
+typedef struct {
+    unsigned long hash;
+    size_t off, len;            /* in name_set.buf; len 0: empty slot */
+} name_slot;
+
+/* An open-addressing table of the folded hashes; the names themselves
+ * are kept NUL-separated in one buffer.  Out of memory, `off` stops the
+ * checks for the folder (the restore goes on as before #1068). */
+typedef struct {
+    name_slot *slot;
+    size_t cap, used;
+    char *buf;
+    size_t blen, bcap;
+    int off;
+} name_set;
+
+static unsigned char
+fold_ascii(unsigned char c)
+{
+    return (unsigned char)((c >= 'A' && c <= 'Z') ? c - 'A' + 'a' : c);
+}
+
+static unsigned long
+fold_hash(const char *s, size_t n)
+{
+    unsigned long h = 2166136261UL;    /* FNV-1a */
+    size_t i;
+    for (i = 0; i < n; i++) {
+        h ^= fold_ascii((unsigned char)s[i]);
+        h = (h * 16777619UL) & 0xffffffffUL;
+    }
+    return h;
+}
+
+static void
+name_set_put(name_slot *slot, size_t cap, const name_slot *e)
+{
+    size_t i = e->hash & (cap - 1);
+    while (slot[i].len) i = (i + 1) & (cap - 1);
+    slot[i] = *e;
+}
+
+static void
+name_set_add(name_set *s, const char *name, size_t n)
+{
+    name_slot e;
+    if (s->off) return;
+    if ((s->used + 1) * 2 > s->cap) {
+        size_t ncap = s->cap ? s->cap * 2 : 64, k;
+        name_slot *ns = (name_slot *)calloc(ncap, sizeof *ns);
+        if (!ns) { s->off = 1; return; }
+        for (k = 0; k < s->cap; k++) {
+            if (s->slot[k].len) name_set_put(ns, ncap, &s->slot[k]);
+        }
+        free(s->slot);
+        s->slot = ns;
+        s->cap = ncap;
+    }
+    if (s->blen + n + 1 > s->bcap) {
+        /* A name is under 1024 bytes (name_buf), so doubling is enough. */
+        size_t nb = s->bcap ? s->bcap * 2 : 4096;
+        char *b = (char *)realloc(s->buf, nb);
+        if (!b) { s->off = 1; return; }
+        s->buf = b;
+        s->bcap = nb;
+    }
+    memcpy(s->buf + s->blen, name, n);
+    s->buf[s->blen + n] = '\0';
+    e.hash = fold_hash(name, n);
+    e.off = s->blen;
+    e.len = n;
+    name_set_put(s->slot, s->cap, &e);
+    s->blen += n + 1;
+    s->used++;
+}
+
+/* An earlier name in `s` equal to `name` apart from case, but not the
+ * same bytes; NULL when there is none. */
+static const char *
+name_set_other(const name_set *s, const char *name, size_t n)
+{
+    unsigned long h;
+    size_t i;
+    if (s->off || s->cap == 0) return NULL;
+    h = fold_hash(name, n);
+    for (i = h & (s->cap - 1); s->slot[i].len; i = (i + 1) & (s->cap - 1)) {
+        const char *o = s->buf + s->slot[i].off;
+        size_t k;
+        if (s->slot[i].hash != h || s->slot[i].len != n) continue;
+        if (memcmp(o, name, n) == 0) continue;
+        for (k = 0; k < n; k++) {
+            if (fold_ascii((unsigned char)o[k])
+                    != fold_ascii((unsigned char)name[k])) break;
+        }
+        if (k == n) return o;
+    }
+    return NULL;
+}
+
+#ifndef _WIN32
+static char g_clash_path[4096 + 1024 + 2];
+#endif
+
+/* Is the item at `node_path` the earlier item `other` of folder `dir`? */
+static int
+case_clash(const char *dir, const char *node_path, const char *other)
+{
+#ifdef _WIN32
+    (void)dir; (void)other;
+    return lcsas_entry_kind(node_path) != LCSAS_ENTRY_NONE;
+#else
+    struct stat a, b;
+    if (lstat(node_path, &a) != 0) return 0;
+    sprintf(g_clash_path, "%s/%s", dir, other);
+    if (lstat(g_clash_path, &b) != 0) return 0;
+    return a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+#endif
+}
+
 static int
 tree_restore_recurse(const char *repo_path,
                      const lcsas_master_key *mk,
@@ -1446,7 +1704,9 @@ tree_restore_recurse(const char *repo_path,
     long t;
     int rc = -1;
     unsigned int dir_final_mode = 0755;  /* #654: applied after children */
+    name_set names;                       /* #1068 */
 
+    memset(&names, 0, sizeof names);
     /* T1C-04: fail loud before the C stack overflows.  A SIGSEGV here
      * is indistinguishable from "the recovery software is broken" to a
      * non-technical heir; a named error is recoverable. */
@@ -1577,6 +1837,19 @@ tree_restore_recurse(const char *repo_path,
             }
 
             special = special_label(type_buf);
+            {
+                /* Issue #1068: before anything is removed or kept at
+                 * this path (make_way, the resume check, a hardlink). */
+                const char *other = name_set_other(&names, name_buf,
+                                                   strlen(name_buf));
+                if (other && case_clash(target_dir, node_path, other)) {
+                    nr_report_entry(rep, NR_FAILED, node_path, NULL, 0,
+                                    CASE_CLASH_REASON,
+                                    strcmp(type_buf, "dir") == 0
+                                    ? NR_FOLDER : 0);
+                    continue;
+                }
+            }
             /* Issue #784: never write through what an earlier restore
              * left at this path (see make_way). */
             if (strcmp(type_buf, "file") == 0) {
@@ -1609,7 +1882,10 @@ tree_restore_recurse(const char *repo_path,
                                         hlmap, rep);
                 /* #909: its data could not be read; it is listed. */
                 if (frc == TREE_ITEM_LISTED) continue;
-                if (frc == 0) progress_item(progress, 0);
+                if (frc == 0) {
+                    progress_item(progress, 0);
+                    name_set_add(&names, name_buf, strlen(name_buf));
+                }
                 if (frc != 0) {
                     /* Issue #654 — name the system error when there is
                      * one, so "permission denied" or "read-only file
@@ -1640,7 +1916,16 @@ tree_restore_recurse(const char *repo_path,
                         rc = LCSAS_TREE_DISK_FULL;
                         goto out;
                     }
-                    /* Non-ENOSPC mkdir failures stay best-effort:
+                    /* #1059: a name the target file system cannot hold
+                     * (too long; ':' on FAT32): the folder is listed
+                     * once, as a folder, and nothing in it is tried. */
+                    why = lcsas_target_error_reason(saved_errno, 0);
+                    if (why) {
+                        nr_report_entry(rep, NR_FAILED, node_path, NULL, 0,
+                                        why, NR_FOLDER);
+                        continue;
+                    }
+                    /* Other mkdir failures stay best-effort:
                      * mkdir_p returns 0 on EEXIST so this is a real
                      * filesystem problem (perms, ENOENT path race,
                      * read-only mount).  Continue and let later
@@ -1687,7 +1972,18 @@ tree_restore_recurse(const char *repo_path,
                  * again). */
                 apply_path_meta((char *)blob, toks, ntoks, t, node_path,
                                 0, dir_final_mode);
+#else
+                {
+                    /* Issue #1079 -- the folder's time, last. */
+                    long long sec = 0;
+                    long nsec = 0;
+                    if (decode_node_time((char *)blob, toks, t,
+                                         &sec, &nsec) == 0) {
+                        (void)lcsas_set_file_time(-1, node_path, sec, nsec);
+                    }
+                }
 #endif
+                name_set_add(&names, name_buf, strlen(name_buf));
             } else if (strcmp(type_buf, "symlink") == 0) {
                 /* Issue #782: every link is restored with its stored
                  * target, as rustic does: absolute, relative, pointing
@@ -1738,6 +2034,7 @@ tree_restore_recurse(const char *repo_path,
                 }
                 else {
                     progress_item(progress, 0);
+                    name_set_add(&names, name_buf, strlen(name_buf));
 #ifndef _WIN32
                     /* Issues #188, #189, #190, #785 — the link's own
                      * owner (lchown), xattrs and times
@@ -1772,6 +2069,7 @@ tree_restore_recurse(const char *repo_path,
                 }
                 else {
                     progress_item(progress, 0);
+                    name_set_add(&names, name_buf, strlen(name_buf));
 #ifndef _WIN32
                     apply_path_meta((char *)blob, toks, ntoks, t, node_path,
                                     0, node_posix_mode((char *)blob, toks,
@@ -1787,6 +2085,8 @@ tree_restore_recurse(const char *repo_path,
 out:
     free(blob);
     free(toks);
+    free(names.slot);
+    free(names.buf);
     return rc;
 }
 

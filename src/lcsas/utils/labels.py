@@ -47,6 +47,18 @@ def sanitize_name(value: str, field: str = "name") -> str:
     return value
 
 
+def file_name_part(value: str) -> str:
+    """*value* made safe as part of one file name (#1086).
+
+    Receipt files are named after the volume label and the location.  A
+    name that :func:`sanitize_name` accepts is returned unchanged, so
+    receipt names stay what they always were; in a location recorded
+    before names were checked, each path separator, ``..`` or NUL becomes
+    ``-``.
+    """
+    return _UNSAFE_PATTERN.sub("-", value)
+
+
 _ISO9660_LABEL_MAX_LEN = 32
 
 

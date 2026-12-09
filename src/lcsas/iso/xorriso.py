@@ -84,6 +84,28 @@ def _translate_burn_error(stderr: str, device: str) -> None:
 XORRISO_DEFAULT_PADDING_BYTES = 300 * 1024
 
 
+#: The slowest drive the burn and read-back timeouts allow for: 2x BD,
+#: 9 MB/s (#1081).
+SLOWEST_DRIVE_BYTES_PER_S = 9_000_000
+
+#: A disc of unknown size is timed as the largest supported medium
+#: (BDXL / M-DISC 100 GB), never as a small one.
+_LARGEST_DISC_BYTES = 100_103_356_416
+
+
+def optical_timeout(size_bytes: int | None, floor: int) -> int:
+    """Seconds one whole-disc pass (a burn, or a full read) may take (#1081).
+
+    A fixed limit failed good discs: one hour of ``-check_media`` needs
+    about 6x BD speed for a BDXL disc, and a timeout there rolled a good,
+    closed disc back to "never burned".  Twice the time at 2x BD speed
+    (9 MB/s), plus 15 minutes for spin-up, lead-in and closing, and never
+    less than *floor*.  An unknown size is timed as the largest medium.
+    """
+    size = size_bytes if size_bytes and size_bytes > 0 else _LARGEST_DISC_BYTES
+    return max(floor, int(2 * size / SLOWEST_DRIVE_BYTES_PER_S) + 900)
+
+
 class XorrisoRunner(Protocol):
     """Abstract interface for ISO mastering and burning."""
 
@@ -269,11 +291,17 @@ class SubprocessXorrisoRunner(SubprocessRunnerBase):
         self,
         iso_path: Path,
         device: str = "/dev/sr0",
-        timeout: int = 14400,
+        timeout: int | None = None,
     ) -> None:
-        """Burn an ISO image to optical media using DAO mode."""
+        """Burn an ISO image to optical media using DAO mode.
+
+        *timeout* defaults to :func:`optical_timeout` of the image's size,
+        at least the four hours it used to be (#1081).
+        """
         if not iso_path.is_file():
             raise FileNotFoundError(f"ISO file not found: {iso_path}")
+        if timeout is None:
+            timeout = optical_timeout(iso_path.stat().st_size, 14400)
         cmd = [
             self._binary,
             "-as", "cdrecord",
@@ -303,9 +331,21 @@ class SubprocessXorrisoRunner(SubprocessRunnerBase):
     def verify_disc(
         self,
         device: str = "/dev/sr0",
-        timeout: int = 3600,
+        timeout: int | None = None,
+        size_bytes: int | None = None,
     ) -> bool:
-        """Verify a burned disc by reading back the ISO structure."""
+        """Check that every block of the disc in *device* reads
+        (``xorriso -check_media``).
+
+        Only a disc with no recorded ISO hash relies on this: where a hash
+        is on record, the SHA-256 read-back of every byte of the image
+        (``read_device_sha256``) proves readability and more, and the
+        callers skip this second full pass (#1081).  *timeout* defaults to
+        :func:`optical_timeout` of *size_bytes* (the largest medium when
+        unknown), at least an hour.
+        """
+        if timeout is None:
+            timeout = optical_timeout(size_bytes, 3600)
         cmd = [
             self._binary,
             "-indev", device,

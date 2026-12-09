@@ -60,8 +60,9 @@ def _config(tmp_path: Path) -> LCSASConfig:
 def _orchestrator(config: LCSASConfig, conn, *, disc_ok: bool = True,
                   label: str = "") -> BurnOrchestrator:
     """The xorriso fake masters a 1 KiB zero ISO; the 'drive' reads back
-    zeros, so the device hash matches.  *disc_ok* False fails the
-    -check_media step."""
+    zeros, so the device hash matches.  *disc_ok* False makes the disc
+    unreadable: its read-back fails (#1081: the read-back is the
+    post-burn check; -check_media no longer runs)."""
     xorriso = MagicMock()
 
     def _fake_create_iso(source_dir, output_iso, volume_label, **kwargs):
@@ -69,11 +70,10 @@ def _orchestrator(config: LCSASConfig, conn, *, disc_ok: bool = True,
         return Path(output_iso)
 
     xorriso.create_iso.side_effect = _fake_create_iso
-    xorriso.verify_disc.return_value = disc_ok
     xorriso.read_disc_volume_id.return_value = label
     return BurnOrchestrator(
         config, conn, xorriso, MagicMock(),
-        device_reader=lambda device, n: hashlib.sha256(b"\x00" * n).hexdigest(),
+        device_reader=_zeros if disc_ok else _unreadable_disc,
         prompt=NullOperatorPrompt(),
     )
 
@@ -249,3 +249,14 @@ def test_receipt_still_imports_on_rebuilt_catalog(env, caplog, tmp_path):
     assert tuple(row) == (
         "ACTIVE", json.loads(receipt.read_text())["burn_date"], "VERIFIED",
     )
+
+
+def _zeros(device: str, n: int) -> str:
+    return hashlib.sha256(b"\x00" * n).hexdigest()
+
+
+def _unreadable_disc(device: str, length_bytes: int) -> str:
+    """#1081: a disc that cannot be read back.  The post-burn check is the
+    SHA-256 read-back alone (it reads every byte), so a failed read-back
+    stands in for the -check_media failure these tests used to fake."""
+    raise OSError(f"read error on {device}")

@@ -59,13 +59,16 @@ class Vol:
 
 def write_catalog(path: Path, packs: Sequence[str], vols: Sequence[Vol],
                   *, knows_pack: bool = True, repo_id: str = "repo-1",
-                  mark: int = 0) -> None:
+                  mark: int = 0,
+                  extra: Sequence[tuple[str, str]] = ()) -> None:
     """A schema-v10 catalog with *vols* (volume_id 1, 2, ... in order)
     each holding every pack in *packs* (but a ``holds=False`` one).  With ``knows_pack=False`` the
     catalog has the volumes but no record of those packs (they hold an
     unrelated one instead).  The packs belong to backup set *repo_id*
     (a reader takes it from its ``--repo`` folder's name, #950), and
-    *mark* is the label mark (``PRAGMA user_version``)."""
+    *mark* is the label mark (``PRAGMA user_version``).  *extra* packs,
+    as (id, backup set), are held by the same volumes (#1043: a pack of
+    another set that an older disc's catalog has too)."""
     from lcsas.db import schema
     from lcsas.db.queries import AUTO_DEPRECATED_NOTE_PREFIX, get_lost_volume_ids
 
@@ -79,8 +82,8 @@ def write_catalog(path: Path, packs: Sequence[str], vols: Sequence[Vol],
         held = list(packs) if knows_pack else ["0f" * 32]
         pack_ids = [
             conn.execute("INSERT INTO packs (sha256, size_bytes, repo_id) "
-                         "VALUES (?, 4096, ?)", (sha, repo_id)).lastrowid
-            for sha in held
+                         "VALUES (?, 4096, ?)", (sha, set_id)).lastrowid
+            for sha, set_id in [*extra, *((sha, repo_id) for sha in held)]
         ]
         conn.execute(f"PRAGMA user_version = {int(mark)}")
         for n, vol in enumerate(vols, start=1):

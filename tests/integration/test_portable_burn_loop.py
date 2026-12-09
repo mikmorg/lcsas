@@ -82,6 +82,10 @@ def _drive(*, disc_id: str, disc: Path, verify: bool = True) -> Iterator:
     first ``length`` bytes, as a real drive would hand them back.
     """
     def read_back(device: str, length: int) -> str:
+        if not verify:
+            # #1081: an unreadable disc fails its read-back, which is the
+            # whole check now (-check_media no longer runs).
+            raise OSError(f"read error on {device}")
         return hashlib.sha256(disc.read_bytes()[:length]).hexdigest()
 
     with contextlib.ExitStack() as stack:
