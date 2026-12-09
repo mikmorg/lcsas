@@ -126,12 +126,16 @@ def _check_disc_for_volume(
 ) -> str:
     """FMA-03 disc check chain: identity gate → readability → device hash.
 
-    Returns ``"PASS"``, ``"FAIL"``, or ``"WRONG_DISC"``.  WRONG_DISC
-    means the disc in the drive is not (provably) this volume — that is
+    Returns ``"PASS"``, ``"FAIL"``, ``"UNREADABLE"``, ``"NO_DISC"`` or
+    ``"WRONG_DISC"``.  WRONG_DISC means the disc in the drive is
+    (provably) another one, and NO_DISC that no written disc was found
+    in the drive (none, a blank, or a drive xorriso cannot classify) —
     the owner's mistake, not evidence about the volume's burned disc, so
-    callers must record NOTHING for it.
+    callers must record NOTHING for them.  UNREADABLE (#1084): the drive
+    holds a written disc whose Volume ID cannot be read — the rotted
+    disc a check exists to find; callers record it as a failure.
     """
-    from lcsas.iso.xorriso import SubprocessXorrisoRunner
+    from lcsas.iso.xorriso import MediaStatus, SubprocessXorrisoRunner
 
     runner = SubprocessXorrisoRunner()
     disc_id = runner.read_disc_volume_id(device=device)
@@ -142,13 +146,23 @@ def _check_disc_for_volume(
                 f"expected '{label}'. Wrong disc? "
                 f"Nothing was recorded."
             )
-        else:
+            return "WRONG_DISC"
+        if runner.media_status(device=device) in (
+            MediaStatus.CLOSED, MediaStatus.APPENDABLE,
+        ):
             logger.error(
-                f"Could not read a Volume ID from the disc in "
-                f"{device} — cannot confirm it is "
-                f"'{label}'. Nothing was recorded."
+                f"The disc in {device} holds data, but its Volume ID "
+                f"cannot be read: it may be damaged.  Expected "
+                f"'{label}'.  Recorded as a failed check; clean the disc "
+                f"and try it again, or in another drive."
             )
-        return "WRONG_DISC"
+            return "UNREADABLE"
+        logger.error(
+            f"Could not read a Volume ID from the disc in "
+            f"{device} — cannot confirm it is "
+            f"'{label}'. Nothing was recorded."
+        )
+        return "NO_DISC"
     ok = runner.verify_disc(device=device)
     logger.info(f"  Disc verify (check_media): {'PASS' if ok else 'FAIL'}")
     if not ok:
@@ -472,7 +486,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
             outcome = _check_disc_for_volume(
                 conn, vol.volume_id, vol.label, device,
             )
-            if outcome == "WRONG_DISC":
+            if outcome in ("WRONG_DISC", "NO_DISC"):
                 return 1
             passed = outcome == "PASS"
             if passed:
@@ -767,10 +781,18 @@ def _verify_all_disc(
             if promoted is not None:
                 logger.info(f"Volume {label}: promoted BURNED → VERIFIED")
             results.append((label, location, "PASS"))
-        elif outcome == "FAIL":
+        elif outcome in ("FAIL", "UNREADABLE"):
+            detail = "Batch disc verify"
+            if outcome == "UNREADABLE":
+                detail += ": the disc's Volume ID could not be read"
             add_event(conn, row["volume_id"], "VERIFY_FAIL",
-                      location=location, detail="Batch disc verify")
-            results.append((label, location, "FAIL"))
+                      location=location, detail=detail)
+            results.append((label, location, outcome))
+        elif outcome == "NO_DISC":
+            # #1084: nothing could be read, so nothing is recorded, but the
+            # disc the owner asked for was not verified: never a quiet
+            # SKIPPED that lets the batch exit 0.
+            results.append((label, location, "NOT READ"))
         else:
             # WRONG_DISC: nothing recorded; the disc stays unverified.
             results.append((label, location, "SKIPPED"))
@@ -780,11 +802,27 @@ def _verify_all_disc(
         logger.info(f"  {label:<25} {location:<15} {outcome}")
     n_pass = sum(1 for r in results if r[2] == "PASS")
     n_fail = sum(1 for r in results if r[2] == "FAIL")
+    n_unreadable = sum(1 for r in results if r[2] == "UNREADABLE")
+    n_not_read = sum(1 for r in results if r[2] == "NOT READ")
+    extra = "".join(
+        f", {n} {what}" for n, what in ((n_unreadable, "unreadable"),
+                                        (n_not_read, "not read")) if n
+    )
     logger.info(
         f"Verification complete: {n_pass} passed, {n_fail} failed, "
-        f"{len(results) - n_pass - n_fail} skipped"
+        f"{len(results) - n_pass - n_fail - n_unreadable - n_not_read} "
+        f"skipped{extra}"
     )
-    if n_fail > 0:
+    if n_unreadable:
+        logger.error(
+            f"{n_unreadable} disc(s) could not be read: see UNREADABLE above."
+        )
+    if n_not_read:
+        logger.error(
+            f"{n_not_read} disc(s) were not read: the drive held no written "
+            f"disc.  Run the check again for them."
+        )
+    if n_fail or n_unreadable or n_not_read:
         return 1
     if n_pass == 0:
         logger.warning("No discs were actually verified (all skipped).")

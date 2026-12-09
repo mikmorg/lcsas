@@ -584,8 +584,14 @@ class TestVerifyDiscIdentityAndEvidence:
             db, "VOL_A", iso_sha256="a" * 64, iso_size_bytes=100,
         )
 
+        from lcsas.iso.xorriso import MediaStatus
+
+        # #1084: no disc in the drive (an unreadable written disc is a
+        # recorded failure, test_verify_disc_unreadable_disc_records_...).
         with patch("lcsas.iso.xorriso.SubprocessXorrisoRunner."
-                   "read_disc_volume_id", return_value=""):
+                   "read_disc_volume_id", return_value=""), \
+             patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.media_status",
+                   return_value=MediaStatus.NO_MEDIA):
             result = main(["--catalog", str(db), "verify", "VOL_A", "--disc",
                            "--device", "/dev/null"])
 
@@ -975,8 +981,12 @@ def test_verify_disc_refuses_a_volume_whose_stage_did_not_finish(
     conn.close()
 
     # With the flag the disc is read (here: no Volume ID, nothing recorded).
+    from lcsas.iso.xorriso import MediaStatus
+
     with patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.read_disc_volume_id",
-               return_value="") as m:
+               return_value="") as m, \
+         patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.media_status",
+               return_value=MediaStatus.NO_MEDIA):
         assert main([*args, "--allow-incomplete-staging"]) == 1
     m.assert_called_once()
 
@@ -1013,3 +1023,90 @@ def test_verify_all_with_an_unknown_location_is_an_error(
                *(["--disc"] if disc else []), "--location", "Offsite"])
     assert rc == 0
     assert "to verify." in caplog.text
+
+
+def _batch_with_one_blank_id(tmp_path, media_status):
+    """`verify --all --disc` over VOL_A (passes) and VOL_B (no Volume ID
+    can be read; the drive reports *media_status*)."""
+    from lcsas.iso.xorriso import MediaStatus
+
+    disc_bytes = b"batch-1084" * 64
+    device = tmp_path / "fake_device"
+    device.write_bytes(disc_bytes)
+    db = tmp_path / "test.db"
+    ids = _fma05_catalog(db, {"VOL_A": ("Vault", disc_bytes),
+                              "VOL_B": ("Vault", disc_bytes)})
+    with (
+        patch("lcsas.iso.xorriso.SubprocessXorrisoRunner."
+              "read_disc_volume_id", side_effect=["VOL_A", ""]),
+        patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.media_status",
+              return_value=getattr(MediaStatus, media_status)),
+        patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.verify_disc",
+              return_value=True),
+        patch("builtins.input", side_effect=["", ""]),
+    ):
+        rc = main(["--catalog", str(db), "verify", "--all", "--disc",
+                   "--device", str(device)])
+    return rc, db, ids
+
+
+def _events(db, volume_id, kind):
+    from lcsas.db.volume_events import get_events_for_volume
+
+    conn = get_connection(db)
+    try:
+        return get_events_for_volume(conn, volume_id, kind)
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("media_status", ["CLOSED", "APPENDABLE"])
+def test_verify_all_disc_unreadable_disc_fails_the_batch(
+    tmp_path, caplog, media_status,
+):
+    """#1084: a written disc whose Volume ID cannot be read (the rotted
+    disc the yearly batch exists to find) was reported SKIPPED, and the
+    batch exited 0 because another disc passed.  It is UNREADABLE now:
+    counted, VERIFY_FAIL recorded, exit 1."""
+    rc, db, ids = _batch_with_one_blank_id(tmp_path, media_status)
+    assert rc == 1
+    text = caplog.text
+    assert "VOL_B" in text and "UNREADABLE" in text
+    assert "1 passed, 0 failed, 0 skipped, 1 unreadable" in text
+    (fail,) = _events(db, ids["VOL_B"], "VERIFY_FAIL")
+    assert "Volume ID could not be read" in fail.detail
+    assert _events(db, ids["VOL_A"], "VERIFY_PASS")
+
+
+@pytest.mark.parametrize("media_status", ["NO_MEDIA", "BLANK", "UNKNOWN"])
+def test_verify_all_disc_no_written_disc_records_nothing_but_fails(
+    tmp_path, caplog, media_status,
+):
+    """#1084, FMA-03: with no written disc in the drive (Enter pressed too
+    early, a blank) nothing is recorded, but the disc was not verified:
+    NOT READ, exit 1."""
+    rc, db, ids = _batch_with_one_blank_id(tmp_path, media_status)
+    assert rc == 1
+    assert "1 passed, 0 failed, 0 skipped, 1 not read" in caplog.text
+    assert not _events(db, ids["VOL_B"], "VERIFY_FAIL")
+    assert not _events(db, ids["VOL_B"], "VERIFY_PASS")
+
+
+def test_verify_disc_unreadable_disc_records_a_failure(tmp_path, caplog):
+    """#1084, single volume: the same unreadable disc is a recorded
+    failure (a missing disc still records nothing, see
+    test_verify_disc_unreadable_volume_id_records_nothing)."""
+    from lcsas.iso.xorriso import MediaStatus
+
+    db = tmp_path / "test.db"
+    ids = _fma05_catalog(db, {"VOL_A": ("Vault", b"x" * 64)})
+    with (
+        patch("lcsas.iso.xorriso.SubprocessXorrisoRunner."
+              "read_disc_volume_id", return_value=""),
+        patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.media_status",
+              return_value=MediaStatus.CLOSED),
+    ):
+        assert main(["--catalog", str(db), "verify", "VOL_A", "--disc",
+                     "--device", "/dev/null"]) == 1
+    assert "its Volume ID cannot be read" in caplog.text
+    assert _events(db, ids["VOL_A"], "VERIFY_FAIL")
