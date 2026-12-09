@@ -92,7 +92,13 @@ class DeltaAnalyzer:
         later stage failed on it.  When the file's content hashes to its
         pack ID, the file is complete and its size is the size: the
         catalog takes it.  Otherwise (truncated or damaged, #524) nothing
-        changes and the caller warns.  Returns whether it was corrected.
+        changes and the caller warns.
+
+        Only a pack on no volume yet is corrected: a pack linked to any
+        volume (staged or burned) keeps its recorded size, so a volume's
+        records and ``used_bytes`` never change under it; it is warned
+        about here instead.  Returns whether the mismatch was handled
+        (corrected, or reported here); False leaves it to the caller.
         """
         if self._mirror_data_dir is None:
             return False
@@ -107,6 +113,20 @@ class DeltaAnalyzer:
                 return False
         except OSError:
             return False
+        on_volume = self._conn.execute(
+            "SELECT 1 FROM volume_packs vp JOIN packs p "
+            "ON p.pack_id = vp.pack_id WHERE p.sha256 = ? LIMIT 1",
+            (sha256,),
+        ).fetchone()
+        if on_volume is not None:
+            _logger.warning(
+                "Pack %s is on a volume already, recorded as %d bytes; its "
+                "file in the mirror is %d bytes and matches its pack ID. "
+                "The recorded size is kept: the volume's records do not "
+                "change.",
+                sha256[:16], known, found,
+            )
+            return True
         self._conn.execute(
             "UPDATE packs SET size_bytes = ? WHERE sha256 = ?",
             (found, sha256),

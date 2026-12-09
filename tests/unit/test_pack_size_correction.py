@@ -120,3 +120,39 @@ def test_staged_check_names_a_size_mismatch(tmp_path) -> None:
     assert f"{sha[:12]}: the staged file is 64 bytes" in msg
     assert "the catalog records 32" in msg
     assert "lcsas scan" in msg
+
+
+@pytest.mark.parametrize("status", ["STAGING", "VERIFIED"])
+def test_a_pack_on_a_volume_keeps_its_recorded_size(
+    tmp_path, caplog, status,
+) -> None:
+    """A pack already on a volume (staged, or on a disc) is never
+    corrected: the volume's records and used_bytes stay as they are; the
+    mismatch is warned about instead."""
+    cfg, db = _setup(tmp_path)
+    with patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.create_iso",
+               _fake_create_iso):
+        assert main(["--config", str(cfg), "stage"]) == 0, caplog.text
+    sha = sorted(_sizes(db))[0]
+    conn = get_connection(db)
+    try:
+        conn.execute("UPDATE volumes SET status = ?", (status,))
+        conn.commit()
+        (used_before,) = conn.execute(
+            "SELECT used_bytes FROM volumes").fetchone()
+    finally:
+        conn.close()
+    _record_size(db, sha, 32)
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="lcsas"):
+        assert main(["--config", str(cfg), "scan", "--no-snapshots"]) == 0
+    assert _sizes(db)[sha] == 32
+    assert (f"Pack {sha[:16]} is on a volume already, recorded as 32 "
+            f"bytes") in caplog.text
+    assert "The recorded size is kept" in caplog.text
+    conn = get_connection(db)
+    try:
+        assert conn.execute(
+            "SELECT used_bytes FROM volumes").fetchone()[0] == used_before
+    finally:
+        conn.close()
