@@ -62,9 +62,9 @@ class PackStagingFailedError(MissingPacksError, StagingError):
                 "when the link is refused (another file system, or a "
                 "pack owned by another user under the kernel's "
                 "protected_hardlinks); the copy was refused too. The user "
-                "running lcsas must be able to read the mirror's pack "
+                "running LCSAS must be able to read the mirror's pack "
                 "files and write the staging area: fix the permissions, "
-                "or run lcsas as the user that owns the mirror."
+                "or run LCSAS as the user that owns the mirror."
             )
         else:
             fix = ("A pack is hardlinked into the staging area, or copied "
