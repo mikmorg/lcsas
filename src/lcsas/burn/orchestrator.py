@@ -2386,6 +2386,10 @@ class BurnOrchestrator:
             # decides; its Burn record carries that to the outcome.
             lifecycle = VolumeLifecycle(self._conn)
             burn = lifecycle.burn_started(sv.volume_id)
+            # #1115: once the burn's outcome is committed, a later failure
+            # must leave the volume as recorded; *step* names what failed.
+            recorded = False
+            step = "burning"
 
             try:
                 # Burn
@@ -2450,8 +2454,10 @@ class BurnOrchestrator:
                         location, vol.label, session_id, location,
                     )
                 self._conn.commit()
+                recorded = True
 
                 # Build the burn receipt
+                step = "building its burn receipt"
                 from lcsas.db.volume_packs import get_pack_ids_for_volume
                 pack_ids = get_pack_ids_for_volume(self._conn, sv.volume_id)
 
@@ -2475,9 +2481,24 @@ class BurnOrchestrator:
                 # sweep — a mid-session crash then still leaves a burn receipt
                 # for every disc actually burned.  The end-of-session writes below
                 # are idempotent re-writes of the same files.
+                step = "writing its burn receipt"
                 self._write_durable_receipts([receipt], location)
 
             except BaseException as original_exc:
+                if recorded:
+                    # #1115: the disc (or its failed verification) is in
+                    # the catalog; VERIFIED -> STAGING here would be
+                    # refused and bury the real error.
+                    stopped = self._stopped_after_record(
+                        session_id=session_id, label=vol.label,
+                        location=location, device=device, iso_path=iso_path,
+                        verified=verify_passed, step=step, exc=original_exc,
+                        more_to_burn=idx < total, receipts=receipts,
+                    )
+                    if isinstance(original_exc, Exception):
+                        raise stopped from original_exc
+                    _logger.error("%s", stopped)
+                    raise
                 # BaseException: Ctrl-C during a burn must also return the
                 # volume to STAGING, or the next run finds it BURNING (#668).
                 # Only a volume this run moved to BURNING goes back; a
@@ -2532,16 +2553,88 @@ class BurnOrchestrator:
         # survives both clean_session and the loss of the master catalog.
         # [BURN-08]
         session_vols_info = get_session_volumes(self._conn, session_id)
-        if session_vols_info:
-            from lcsas.db.sessions import recorded_path
+        try:
+            if session_vols_info:
+                from lcsas.db.sessions import recorded_path
 
-            # A blank ISO path (#958): no staging tree here to copy into.
-            first_iso = recorded_path(session_vols_info[0].iso_path)
-            if first_iso is not None:
-                self._write_receipts(receipts, first_iso.parent, location)
-        self._write_durable_receipts(receipts, location)
+                # A blank ISO path (#958): no staging tree here to copy into.
+                first_iso = recorded_path(session_vols_info[0].iso_path)
+                if first_iso is not None:
+                    self._write_receipts(receipts, first_iso.parent, location)
+            self._write_durable_receipts(receipts, location)
+        except Exception as exc:
+            # #1115: every disc of this run is already recorded, and its
+            # receipt beside the catalog was written disc by disc above.
+            raise BurnError(
+                f"Every disc of this burn is recorded in the catalog and "
+                f"its burn receipt was written beside the catalog; then "
+                f"writing the burn receipts again at the end failed: {exc}",
+                recovery_hint="Nothing needs burning again. Fix the cause "
+                              "(free space?) if you want the copies in the "
+                              "staging folder.",
+            ) from exc
 
         return receipts
+
+    def _stopped_after_record(
+        self,
+        *,
+        session_id: str,
+        label: str,
+        location: str,
+        device: str,
+        iso_path: Path,
+        verified: bool,
+        step: str,
+        exc: BaseException,
+        more_to_burn: bool,
+        receipts: list[BurnReceipt],
+    ) -> BurnError:
+        """A burn stopped after its outcome was committed (#1115).
+
+        The volume stays as recorded (VERIFIED with its disc, or as a
+        failed verification left it): no cleanup.  The session's status
+        is set as the end of :meth:`burn_session` would for the discs
+        burned so far: PARTIAL if one failed verification or volumes are
+        left to burn, else COMPLETE (a re-run that finds nothing to burn
+        does not set it).  Returns the error to raise: what is recorded,
+        which step failed and with what, and what to run.
+        """
+        failed = not verified or any(not r.verify_passed for r in receipts)
+        status = "PARTIAL" if failed or more_to_burn else "COMPLETE"
+        try:
+            self._conn.rollback()
+            update_session_status(self._conn, session_id, status)
+        except Exception as status_exc:  # the catalog may be what failed
+            _logger.warning("Could not set burn session %s to %s: %s",
+                            session_id, status, status_exc)
+        reason = str(exc) or exc.__class__.__name__
+        if verified:
+            done = (f"The disc of {label} was burned and verified, and is "
+                    f"recorded at {location} in the catalog")
+            receipt_dir = self._config.db_path.parent / "receipts"
+            hints = [
+                "This disc does not need burning again.",
+                f"Its burn receipt (the copy of this record that survives "
+                f"losing the catalog) may be missing. Fix the cause, put "
+                f"the disc back in the drive and write it: lcsas burn-iso "
+                f"{iso_path} --verify-only --device {device} --emit-receipt "
+                f"{receipt_dir}{os.sep} --location {location} --session "
+                f"{session_id}",
+            ]
+        else:
+            done = (f"The disc of {label} failed verification; as "
+                    f"recorded, no disc of it is at {location}")
+            hints = []
+        if more_to_burn:
+            hints.append(
+                f"Then burn the rest of the session: lcsas burn --session "
+                f"{session_id} --location {location} (a volume that already "
+                f"has a disc there is skipped).")
+        return BurnError(
+            f"{done}. Then {step} failed: {reason}",
+            recovery_hint=" ".join(hints),
+        )
 
     def _burn_preflight(
         self, session_id: str, session_vols: list[SessionVolume],
