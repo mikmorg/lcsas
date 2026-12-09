@@ -83,8 +83,13 @@ jobs:
         run: |
           sh .github/scripts/apt-prepare.sh
           sudo apt-get update -qq
+          # g++-multilib: the i386 libc and gcc's i386 ASan/UBSan runtimes
+          # for the 32-bit rs03 corpus run (fuzz-rs03-32-smoke, #1070).
+          # Ubuntu's clang has no i386 libFuzzer or ASan runtime, so that
+          # run is gcc -m32 with a replay main instead of libFuzzer.
           sudo apt-get install -y --no-install-recommends \
             clang \
+            g++-multilib \
             gcovr \
             python3-pip
           # Install the lcsas package (editable) + dev deps. coverage-c Step 3

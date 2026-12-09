@@ -159,6 +159,7 @@ static unsigned char *build_image_ex(rs03_layout *L, size_t *len_out,
     put_u32le(hdr + 76, NDATA);          /* dataBytes  */
     put_u32le(hdr + 80, NROOTS);         /* eccBytes   */
     put_u32le(hdr + 120, spl);           /* sectorsPerLayer */
+    rs03_header_seal(hdr);               /* self-CRC, as dvdisaster */
 
     rs03_io_mem(&io, &mem, img, len);
     if (rs03_parse(&io, L) != 0) {
@@ -581,11 +582,14 @@ static void test_parse_reject(void)
     put_u32le(buf + 76, 0x7fffffffUL);   /* ndata  = INT_MAX         */
     put_u32le(buf + 80, 0x7fffffffUL);   /* nroots = INT_MAX         */
     put_u32le(buf + 120, 1);             /* sectorsPerLayer          */
+    rs03_header_seal(buf);   /* a good self-CRC: the geometry must reject */
+    CHECK(rs03_header_valid(buf), "the #402 header carries a good CRC");
     CHECK(parse_buf(buf, sizeof(buf), &L) != 0,
           "parse rejects huge ndata/nroots without summing them (#402)");
 
     /* The asymmetric shape too: INT_MAX + 1 wraps to INT_MIN. */
     put_u32le(buf + 80, 1);              /* nroots = 1               */
+    rs03_header_seal(buf);
     CHECK(parse_buf(buf, sizeof(buf), &L) != 0,
           "parse rejects INT_MAX ndata with tiny nroots (#402)");
 }
@@ -605,23 +609,38 @@ static void test_parse_spl_bound(void)
     /* 255 * 16843010 wraps to 254 in a 32-bit unsigned long: the
      * corrupt header behind the heap overwrite on Windows/armv7. */
     put_u32le(buf + 120, 16843010UL);
+    rs03_header_seal(buf);   /* good CRCs: the bound itself must reject */
     CHECK(parse_buf(buf, sizeof(buf), &L) != 0,
           "parse rejects spl whose 255x wraps 32 bits (#1070)");
     put_u32le(buf + 120, RS03_MAX_SPL + 1);
+    rs03_header_seal(buf);
     CHECK(parse_buf(buf, sizeof(buf), &L) != 0,
           "parse rejects spl past the largest medium (#1070)");
     put_u32le(buf + 120, RS03_MAX_SPL);
+    rs03_header_seal(buf);
     CHECK(parse_buf(buf, sizeof(buf), &L) == 0
-          && L.total_sectors == 255UL * RS03_MAX_SPL,
+          && L.total_sectors == 255UL * RS03_MAX_SPL
+          && L.source == RS03_SRC_HEADER,
           "parse accepts the quad-layer BDXL spl");
     /* A set high word of a 64-bit field is corruption. */
     put_u32le(buf + 124, 1);
+    rs03_header_seal(buf);
     CHECK(parse_buf(buf, sizeof(buf), &L) != 0,
           "parse rejects a set high word of sectorsPerLayer");
     put_u32le(buf + 124, 0);
     put_u32le(buf + 72, 1);
+    rs03_header_seal(buf);
     CHECK(parse_buf(buf, sizeof(buf), &L) != 0,
           "parse rejects a set high word of sectors");
+    /* A header whose geometry is fine but whose self-CRC fails is not
+     * taken as it stands (#1070); this blank image confirms nothing. */
+    put_u32le(buf + 72, 0);
+    rs03_header_seal(buf);
+    CHECK(parse_buf(buf, sizeof(buf), &L) == 0, "sealed header parses");
+    buf[84] ^= 1;
+    CHECK(!rs03_header_valid(buf), "a flipped byte fails the header CRC");
+    CHECK(parse_buf(buf, sizeof(buf), &L) != 0,
+          "a header failing its CRC is not trusted as it stands (#1070)");
 }
 
 /* The header right after the ISO volume (PVD volume size) is found
@@ -645,6 +664,7 @@ static void test_parse_pvd(void)
     put_u32le(h + 76, 85);
     put_u32le(h + 80, 170);
     put_u32le(h + 120, 1);
+    rs03_header_seal(h);
     /* The real one at the PVD's volume size. */
     h = img + hdr * RS03_SECTOR_SIZE;
     memcpy(h, RS03_COOKIE, RS03_COOKIE_LEN);
@@ -653,6 +673,7 @@ static void test_parse_pvd(void)
     put_u32le(h + 76, 85);
     put_u32le(h + 80, 170);
     put_u32le(h + 120, 2);
+    rs03_header_seal(h);
     CHECK(parse_buf(img, len, &L) == 0 && L.data_sectors == hdr
           && L.sectors_per_layer == 2,
           "parse takes the header after the ISO volume");
@@ -662,9 +683,227 @@ static void test_parse_pvd(void)
           "parse scan takes the first consistent header");
     /* A cookie whose sectors field is not its own position is skipped. */
     put_u32le(img + 20 * RS03_SECTOR_SIZE + 68, 21);
+    rs03_header_seal(img + 20 * RS03_SECTOR_SIZE);
     CHECK(parse_buf(img, len, &L) == 0 && L.data_sectors == hdr,
           "parse scan skips a header that is not at its own position");
     free(img);
+}
+
+/* ---- #1070: a header that fails its self-CRC ------------------------ */
+
+/*
+ * Damage the ECC header of a fresh image (the byte at `off`, or the
+ * whole sector when off < 0), then check parse rebuilds the geometry
+ * from `want_source` (or refuses, want_source < 0), verify flags the
+ * header sector alone, and fix restores it byte-identically.
+ */
+static void header_case(const char *name, int crcblocks, int off,
+                        int want_source)
+{
+    rs03_layout L, P;
+    size_t len;
+    unsigned char *orig = image_copy(&L, &len, crcblocks);
+    unsigned char *img, *bad, *h;
+    rs03_io io;
+    rs03_mem mem;
+    int rc;
+    char msg[160];
+
+    if (!orig) { fails++; return; }
+    img = (unsigned char *) malloc(len);
+    bad = (unsigned char *) malloc(RS03_BITMAP_BYTES(L.total_sectors));
+    if (!img || !bad) { free(img); free(bad); free(orig); fails++; return; }
+    memcpy(img, orig, len);
+    h = img + (size_t) L.data_sectors * RS03_SECTOR_SIZE;
+    CHECK(rs03_header_valid(h), "the fixture header passes its CRC");
+    if (off < 0) {
+        memset(h, 0, RS03_SECTOR_SIZE);
+    } else {
+        h[off] ^= 0x10;
+    }
+    CHECK(!rs03_header_valid(h), "the damaged header fails its CRC");
+
+    memset(&P, 0, sizeof(P));
+    rs03_io_mem(&io, &mem, img, len);
+    rc = rs03_parse(&io, &P);
+    if (want_source < 0) {
+        sprintf(msg, "%s: parse refuses", name);
+        CHECK(rc == -1, msg);
+    } else {
+        sprintf(msg, "%s: parse rebuilds the geometry", name);
+        CHECK(rc == 0 && P.source == want_source && P.ndata == L.ndata
+              && P.sectors_per_layer == L.sectors_per_layer
+              && P.data_sectors == L.data_sectors
+              && P.total_sectors == L.total_sectors, msg);
+        sprintf(msg, "%s: verify flags the header sector alone", name);
+        CHECK(mem_verify(img, len, &P, bad) == 1
+              && rs03_bit(bad, L.data_sectors), msg);
+        sprintf(msg, "%s: fix restores the header", name);
+        CHECK(mem_fix(img, len, &P, bad) == 0
+              && memcmp(img, orig, len) == 0, msg);
+        sprintf(msg, "%s: the restored header is taken as it stands", name);
+        CHECK(rs03_parse(&io, &P) == 0 && P.source == RS03_SRC_HEADER, msg);
+    }
+    free(bad);
+    free(img);
+    free(orig);
+}
+
+static void test_header_crc(void)
+{
+    /* The sectors field: the old parser said "no RS03 header". */
+    header_case("sectors field, CrcBlocks", 1, 68, RS03_SRC_CRCBLOCK);
+    /* The whole sector unreadable (zeros). */
+    header_case("zeroed header, CrcBlocks", 1, -1, RS03_SRC_CRCBLOCK);
+    /* sectorsPerLayer: a wrong geometry is never trusted. */
+    header_case("spl field, CrcBlocks", 1, 120, RS03_SRC_CRCBLOCK);
+    /* A byte that is not geometry: the fields are confirmed by the
+     * CrcBlocks, or -- with none, as before #1066 -- by the parity. */
+    header_case("creator byte, CrcBlocks", 1, 84, RS03_SRC_CRCBLOCK);
+    header_case("creator byte, no CrcBlocks", 0, 84, RS03_SRC_PARITY);
+    /* No CrcBlocks and the geometry itself damaged: nothing to rebuild
+     * it from, so no geometry rather than a wrong one. */
+    header_case("spl field, no CrcBlocks", 0, 120, -1);
+    header_case("ndata field, no CrcBlocks", 0, 76, -1);
+    header_case("zeroed header, no CrcBlocks", 0, -1, -1);
+}
+
+/* The CrcBlock fallback's own checks. */
+static void test_crcblock_fallback(void)
+{
+    rs03_layout L, P;
+    size_t len;
+    unsigned char *img, *crc0;
+    rs03_io io;
+    rs03_mem mem;
+
+    /* A lone valid CrcBlock is confirmed by the parity at an undamaged
+     * position.  With spl 3 and the header (position 1) zeroed, that
+     * is position 0: its codeword holds CRC sector 0, its CRC slots live
+     * in CRC sector 2.  So CRC sector 1 is zeroed and CRC sector 2 keeps
+     * its slots but loses its CrcBlock (a byte of its self-CRC). */
+    img = image_copy(&L, &len, 1);
+    if (!img) { fails++; return; }
+    zero_sector(img, L.data_sectors);
+    zero_sector(img, L.first_crc_pos + 1);
+    img[(size_t) (L.first_crc_pos + 2) * RS03_SECTOR_SIZE + 1120] ^= 0x01;
+    rs03_io_mem(&io, &mem, img, len);
+    CHECK(rs03_parse(&io, &P) == 0 && P.source == RS03_SRC_CRCBLOCK
+          && P.ndata == L.ndata && P.sectors_per_layer == L.sectors_per_layer,
+          "a lone CrcBlock is confirmed by the parity");
+    free(img);
+
+    /* A valid CrcBlock that is not inside the CRC layer it describes
+     * (here copied into a data sector of an image with no other) is
+     * not taken. */
+    img = image_copy(&L, &len, 1);
+    if (!img) { fails++; return; }
+    crc0 = img + (size_t) L.first_crc_pos * RS03_SECTOR_SIZE;
+    memcpy(img + (size_t) 10 * RS03_SECTOR_SIZE, crc0, RS03_SECTOR_SIZE);
+    zero_sector(img, L.data_sectors);
+    zero_sector(img, L.first_crc_pos);
+    zero_sector(img, L.first_crc_pos + 1);
+    zero_sector(img, L.first_crc_pos + 2);
+    rs03_io_mem(&io, &mem, img, len);
+    CHECK(rs03_parse(&io, &P) == -1,
+          "a CrcBlock outside its own CRC layer is not taken");
+    free(img);
+
+    /* A CrcBlock whose geometry is impossible is not taken. */
+    img = image_copy(&L, &len, 1);
+    if (!img) { fails++; return; }
+    zero_sector(img, L.data_sectors);
+    crc0 = img + (size_t) L.first_crc_pos * RS03_SECTOR_SIZE;
+    put_u32le(crc0 + 1112 + 4, 1);       /* sectorsPerLayer high word */
+    rs03_crcblock_seal(crc0);
+    CHECK(rs03_crcblock_valid(crc0), "resealed CrcBlock is valid");
+    rs03_io_mem(&io, &mem, img, len);
+    CHECK(rs03_parse(&io, &P) == 0 && P.source == RS03_SRC_CRCBLOCK
+          && P.sectors_per_layer == L.sectors_per_layer,
+          "a CrcBlock with a set high word is skipped for the next one");
+    free(img);
+
+    /* A damaged header whose fields are wrong is refused by the parity,
+     * not trusted: ndata 86 instead of 85, no CrcBlocks. */
+    img = image_copy(&L, &len, 0);
+    if (!img) { fails++; return; }
+    put_u32le(img + (size_t) L.data_sectors * RS03_SECTOR_SIZE + 76, 86);
+    put_u32le(img + (size_t) L.data_sectors * RS03_SECTOR_SIZE + 80, 169);
+    rs03_io_mem(&io, &mem, img, len);
+    CHECK(rs03_parse(&io, &P) == -1,
+          "a damaged header with a wrong geometry is refused (#1070)");
+
+    /* ... and a damaged header whose fields are right is not confirmed
+     * once the image is cut short of the parity. */
+    put_u32le(img + (size_t) L.data_sectors * RS03_SECTOR_SIZE + 76, 85);
+    put_u32le(img + (size_t) L.data_sectors * RS03_SECTOR_SIZE + 80, 170);
+    img[(size_t) L.data_sectors * RS03_SECTOR_SIZE + 84] ^= 1;
+    rs03_io_mem(&io, &mem, img, (size_t) L.first_ecc_pos * RS03_SECTOR_SIZE);
+    CHECK(rs03_parse(&io, &P) == -1,
+          "the parity cannot confirm a geometry whose parity is missing");
+    free(img);
+}
+
+/*
+ * The scan's own cross-check.  confirm_geometry probes 8 CRC sectors and
+ * 8 parity positions; when every probe is damaged, a CrcBlock elsewhere
+ * in the CRC layer is left unconfirmed -- and the next CrcBlock the scan
+ * meets that records the same geometry confirms it.  The image: spl 16
+ * (probes at the even positions), no header, no parity (cut short at
+ * the parity, so the parity confirms nothing), CrcBlocks only at the
+ * unprobed positions 1 and (when `two`) 3, recording data_sectors ds1
+ * and ds2.
+ */
+static int cross_check_parse(unsigned long ds1, unsigned long ds2,
+                             int two, rs03_layout *P)
+{
+    rs03_layout L;
+    size_t len;
+    unsigned char *img;
+    rs03_io io;
+    rs03_mem mem;
+    int rc;
+
+    memset(&L, 0, sizeof(L));
+    L.ndata = NDATA;
+    L.nroots = NROOTS;
+    L.sectors_per_layer = 16;
+    L.total_sectors = 255UL * 16;
+    L.first_crc_pos = (unsigned long) (NDATA - 1) * 16;
+    L.first_ecc_pos = L.first_crc_pos + 16;
+    len = (size_t) L.first_ecc_pos * RS03_SECTOR_SIZE;
+    img = (unsigned char *) calloc(len, 1);
+    if (!img) {
+        return -3;
+    }
+    L.data_sectors = L.ecc_header_pos = ds1;
+    rs03_crcblock_write(img + (size_t) (L.first_crc_pos + 1)
+                              * RS03_SECTOR_SIZE, &L, 2048);
+    if (two) {
+        L.data_sectors = L.ecc_header_pos = ds2;
+        rs03_crcblock_write(img + (size_t) (L.first_crc_pos + 3)
+                                  * RS03_SECTOR_SIZE, &L, 2048);
+    }
+    rs03_io_mem(&io, &mem, img, len);
+    memset(P, 0, sizeof(*P));
+    rc = rs03_parse(&io, P);
+    free(img);
+    return rc;
+}
+
+static void test_crcblock_cross_check(void)
+{
+    rs03_layout P;
+
+    CHECK(cross_check_parse(1000, 1000, 1, &P) == 0
+          && P.source == RS03_SRC_CRCBLOCK && P.data_sectors == 1000
+          && P.ndata == NDATA && P.sectors_per_layer == 16
+          && P.first_crc_pos == (unsigned long) (NDATA - 1) * 16,
+          "two unprobed CrcBlocks that agree confirm each other");
+    CHECK(cross_check_parse(1000, 0, 0, &P) == -1,
+          "a lone CrcBlock no probe confirms is not taken");
+    CHECK(cross_check_parse(1000, 1001, 1, &P) == -1,
+          "two CrcBlocks that disagree confirm nothing");
 }
 
 /* ---- rs03_calc_layout: medium selection for the augment encoder ----- */
@@ -701,6 +940,9 @@ int main(void)
     test_parse_reject();
     test_parse_spl_bound();
     test_parse_pvd();
+    test_header_crc();
+    test_crcblock_fallback();
+    test_crcblock_cross_check();
 
     free(built[0]);
     free(built[1]);

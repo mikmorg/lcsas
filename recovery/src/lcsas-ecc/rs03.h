@@ -36,6 +36,7 @@ typedef char rs03_off_must_be_64_bit[sizeof(rs03_off) >= 8 ? 1 : -1];
 #define RS03_SECTOR_SIZE 2048
 #define RS03_COOKIE      "*dvdisaster*"   /* 12 bytes, NOT NUL-terminated */
 #define RS03_COOKIE_LEN  12
+#define RS03_HEADER_BYTES 4096            /* the EccHeader spans 2 sectors */
 
 /*
  * The largest sectors_per_layer any medium on dvdisaster's ladder gives
@@ -65,7 +66,23 @@ typedef struct {
     unsigned long ecc_header_pos;   /* = data_sectors */
     unsigned long first_crc_pos;    /* (ndata-1) * sectors_per_layer */
     unsigned long first_ecc_pos;    /* first_crc_pos + sectors_per_layer */
+
+    /* Where rs03_parse got the geometry (RS03_SRC_*). */
+    int           source;
 } rs03_layout;
+
+/*
+ * rs03_layout.source.  The ECC header carries a self-CRC; a header that
+ * fails it is never trusted as it stands (#1070).  RS03 keeps no second
+ * copy of the header: the redundant copies of the geometry are the
+ * CrcBlocks at the end of every CRC sector, which is where dvdisaster
+ * itself rebuilds a damaged header from (rs03-recognize.c).
+ */
+#define RS03_SRC_HEADER   0   /* the header, its self-CRC good */
+#define RS03_SRC_CRCBLOCK 1   /* header damaged; rebuilt from the CrcBlocks */
+#define RS03_SRC_PARITY   2   /* header damaged, its geometry fields
+                               * confirmed by the Reed-Solomon parity
+                               * (an image with no CrcBlocks) */
 
 /*
  * Sector I/O.  `nsec` is the number of whole sectors the image holds; a
@@ -111,13 +128,30 @@ unsigned long rs03_sector_index(const rs03_layout *L,
                                 int layer, unsigned long pos);
 
 /*
- * Locate the ECC header and fill *out.  Looks first right after the
+ * Locate the RS03 geometry and fill *out.  Looks first right after the
  * ISO volume (the volume size in the primary volume descriptor, where
- * dvdisaster puts it), then scans every sector for the cookie.  Returns
- * 0 on success, -1 if no valid RS03 header is found or its geometry is
- * inconsistent, -2 on an I/O error.
+ * dvdisaster puts the header), then scans every sector.  A header is
+ * taken as it stands only when its self-CRC is good (out->source
+ * RS03_SRC_HEADER).  Otherwise the geometry comes from a CrcBlock whose
+ * own sector lies in the CRC layer it describes, confirmed by a second
+ * CrcBlock or by the parity (RS03_SRC_CRCBLOCK), or from the damaged
+ * header's fields once the parity confirms them (RS03_SRC_PARITY, for
+ * images that carry no CrcBlocks).  The damaged header sector then
+ * fails its own data CRC, so verify flags it and fix rewrites it.
+ * Returns 0 on success, -1 if no RS03 geometry can be established, -2
+ * on an I/O error or when out of memory.
  */
 int rs03_parse(rs03_io *io, rs03_layout *out);
+
+/*
+ * The 4096-byte EccHeader at `hdr`: rs03_header_valid returns 1 if it
+ * carries the cookie, the "RS03" method and a good self-CRC (Crc32 over
+ * the 4096 bytes with dvdisaster's placeholder in the selfCRC field,
+ * rs03-recognize.c valid_header).  rs03_header_seal computes and
+ * stores that self-CRC over the bytes already there.
+ */
+int  rs03_header_valid(const unsigned char *hdr);
+void rs03_header_seal(unsigned char *hdr);
 
 /*
  * dvdisaster-compatible CRC-32 (src/crc32.c Crc32): reflected CRC-32 with
@@ -139,6 +173,8 @@ unsigned long rs03_crc32(const unsigned char *data, size_t len);
 int  rs03_crcblock_valid(const unsigned char *sec);
 void rs03_crcblock_write(unsigned char *sec, const rs03_layout *L,
                          unsigned int in_last);
+/* Recompute the self-CRC of the CrcBlock already in `sec`. */
+void rs03_crcblock_seal(unsigned char *sec);
 
 /*
  * Verify the image.  `bad` must hold RS03_BITMAP_BYTES(total_sectors)

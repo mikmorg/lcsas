@@ -256,6 +256,16 @@ static FILE *open_parsed(const char *path, rs03_io *io, rs03_layout *L,
         *rc = 2;
         return NULL;
     }
+    if (L->source != RS03_SRC_HEADER) {
+        /* #1070: the header failed its self-CRC.  Its sector then fails
+         * its data CRC too, so verify counts it and fix rewrites it. */
+        fprintf(stderr,
+                "lcsas-ecc: the RS03 header in %s is damaged; using the "
+                "layout %s\n", path,
+                L->source == RS03_SRC_CRCBLOCK
+                    ? "recorded in its CRC blocks"
+                    : "its parity confirms");
+    }
     return f;
 }
 

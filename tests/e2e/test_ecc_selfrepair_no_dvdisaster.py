@@ -322,3 +322,77 @@ def test_fix_uncorrectable_writes_nothing(
     assert "NOT writing a partial repair" in r.stderr
     assert img.read_bytes() == damaged
     assert not Path(str(img) + ".part").exists()
+
+
+# ---- #1070: an ECC header that fails its own CRC --------------------------
+#
+# The fixture's ECC header is the two sectors at 250 (= its data_sectors).
+HEADER = FIRST_CRC - 2
+
+
+@pytest.mark.parametrize(
+    ("legacy", "offset", "source"),
+    [
+        (False, 68, "recorded in its CRC blocks"),   # the sectors field
+        (False, None, "recorded in its CRC blocks"),  # the whole sector
+        (True, 84, "its parity confirms"),           # not geometry, no blocks
+    ],
+    ids=["sectors-field", "zeroed", "legacy-creator-byte"],
+)
+def test_damaged_header_rebuilt_and_repaired(
+    ecc_tools: tuple[Path, Path], images: dict[bool, bytes], tmp_path: Path,
+    legacy: bool, offset: int | None, source: str,
+) -> None:
+    """A header that fails its self-CRC is not trusted as it stands: the
+    layout comes from the CrcBlocks (or, with none, from its own fields
+    once the parity confirms them), verify counts the header sector, and
+    fix rewrites it.  Before #1070 a damaged sectors field gave "no RS03
+    ECC header" (exit 2) and a damaged geometry field a wrong layout."""
+    _, ecc = ecc_tools
+    img = tmp_path / "disc.img"
+    original = images[legacy]
+    data = bytearray(original)
+    assert data[HEADER * SECTOR:HEADER * SECTOR + 16] == b"*dvdisaster*RS03"
+    if offset is None:
+        data[HEADER * SECTOR:(HEADER + 1) * SECTOR] = bytes(SECTOR)
+    else:
+        data[HEADER * SECTOR + offset] ^= 0x10
+    img.write_bytes(bytes(data))
+
+    r = subprocess.run([str(ecc), "info", str(img)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "header in" in r.stderr and source in r.stderr, r.stderr
+    assert "sectors per layer : 3" in r.stdout, r.stdout
+
+    r = subprocess.run([str(ecc), "verify", str(img)],
+                       capture_output=True, text=True)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "-- 1 damaged data sector(s)" in r.stdout, r.stdout
+
+    r = subprocess.run([str(ecc), "fix", str(img)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert img.read_bytes() == original, "repair was not byte-identical"
+
+    # The rewritten header holds up on its own again.
+    r = subprocess.run([str(ecc), "info", str(img)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0 and "damaged" not in r.stderr, r.stderr
+
+
+def test_damaged_geometry_without_crcblocks_is_refused(
+    ecc_tools: tuple[Path, Path], images: dict[bool, bytes], tmp_path: Path,
+) -> None:
+    """No CrcBlocks and a damaged geometry field: there is nothing to
+    rebuild the layout from, so "no RS03 header" (exit 2) and the image
+    untouched -- never a repair under a wrong layout."""
+    _, ecc = ecc_tools
+    img = tmp_path / "disc.img"
+    data = bytearray(images[True])
+    data[HEADER * SECTOR + 120] ^= 0x10            # sectorsPerLayer
+    img.write_bytes(bytes(data))
+    r = subprocess.run([str(ecc), "fix", str(img)],
+                       capture_output=True, text=True)
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert img.read_bytes() == bytes(data)

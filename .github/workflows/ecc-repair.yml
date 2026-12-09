@@ -105,7 +105,7 @@ jobs:
         # tests self-skip and the job stayed green.  Weekly run
         # 43877950099 (2026-11-16): 4 passed; the CRC-layer damage case
         # (#1066) made it 5.  All five must pass.
-        run: python3 scripts/ci_min_passed.py /tmp/ecc-repair.xml --min-passed 5
+        run: python3 scripts/ci_min_passed.py /tmp/ecc-repair.xml --min-passed 7
       - name: lcsas-ecc on an image past 4 GiB, 32-bit builds included
         # #1067: native, armv7 (qemu) and Windows (wine) each verify and
         # repair a sparse 4.7 GB image whose header, CRC layer and damage
