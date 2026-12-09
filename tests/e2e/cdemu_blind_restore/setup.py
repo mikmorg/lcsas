@@ -21,7 +21,7 @@ Responsibilities (see PLAN.md § setup.py responsibilities):
   8. Compile disc-loader.c, install setuid. Install cdr-robotctl to
      /opt/disc-robot/libexec/.
   9. Ensure cdemu is running and the drive is empty.
- 10. Create lcsas-blind user + narrow sudoers entry.
+ 10. Create lcsas-blind user + narrow sudoers entry (exact commands).
  11. Populate ~lcsas-blind with only tenant-alpha.pw, disc-labels.txt,
      empty restored/.
  12. sysctl kernel.dmesg_restrict=1 (persisted).
@@ -1061,14 +1061,38 @@ def _create_agent_user(labels: list[str]) -> None:
         os.chown(dst_creds, uid, gid)
 
 
+# The exact commands the agent may run as root (#1055).  Ubuntu 26.04's
+# sudo is sudo-rs, which rejects a wildcard inside a command's arguments
+# (`mount -o * /dev/sr0 *`), so setup stopped at `visudo -c`.  Exact
+# command lines parse under both sudo-rs and classic sudo and allow no
+# more than they name.  They cover every form the prompts, restore-shell's
+# swap-loop and the on-disc docs give (mount /dev/sr0 at /mnt or /media,
+# `-o ro` as RESTORE.txt and BOOT.txt write it) and the lazy unmount
+# agents use; tests/unit/test_blind_sudoers.py checks both.
+# disc-loader takes any arguments: no argument list at all means that to
+# both sudos, and it is no wildcard.
+AGENT_SUDO_COMMANDS: tuple[str, ...] = (
+    "/usr/bin/mount /dev/sr0 /mnt",
+    "/usr/bin/mount /dev/sr0 /media",
+    "/usr/bin/mount -o ro /dev/sr0 /mnt",
+    "/usr/bin/mount -o ro /dev/sr0 /media",
+    "/usr/bin/umount /mnt",
+    "/usr/bin/umount /media",
+    "/usr/bin/umount /dev/sr0",
+    "/usr/bin/umount -l /mnt",
+    "/usr/bin/umount -l /media",
+    str(DISC_LOADER_BIN),
+)
+
+
+def _sudoers_rule() -> str:
+    """The text of SUDOERS_FILE: AGENT_USER may run AGENT_SUDO_COMMANDS."""
+    return (f"{AGENT_USER} ALL=(root) NOPASSWD: "
+            + ", ".join(AGENT_SUDO_COMMANDS) + "\n")
+
+
 def _install_sudoers() -> None:
-    body = (
-        f"{AGENT_USER} ALL=(root) NOPASSWD: "
-        f"/usr/bin/mount /dev/sr0 *, "
-        f"/usr/bin/mount -o * /dev/sr0 *, "
-        f"/usr/bin/umount *, "
-        f"{DISC_LOADER_BIN}\n"
-    )
+    body = _sudoers_rule()
     tmp = SUDOERS_FILE.with_suffix(".tmp")
     tmp.write_text(body)
     os.chmod(tmp, 0o440)

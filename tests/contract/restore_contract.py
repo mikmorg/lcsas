@@ -150,6 +150,10 @@ class DiscCat:
     knows_pack: bool = True
     #: Another archive's disc: its packs belong to another backup set.
     foreign: bool = False
+    #: An older disc of this archive, from before the backup set was
+    #: added (#1043): its catalog records only a pack of another set,
+    #: which the other discs' catalogs (not foreign ones) record too.
+    older: bool = False
     #: Cut the file to this many bytes.
     cut_to: int | None = None
     #: Also a data disc (#993): a ``volume_info.json`` with its label,
@@ -334,6 +338,9 @@ _OTHER = "LCSAS_TEST_TINY_2026_0009"
 #: does not use because it is another archive's.
 _SET_ID = "5e7a11d0"
 _FOREIGN = r"another archive's catalog"
+#: #1043: a pack of another backup set that an older disc's catalog and
+#: the later ones record.
+_OLDER_PACK = "0e" * 32
 
 
 def _catalog_choice(name: str, discs: tuple[DiscCat, ...], passed: str,
@@ -408,6 +415,18 @@ CASES: list[Case] = [
         },
         expect=Outcome(exit=ReaderExit.OK, summary=_DONE),
         replaces="new (tier 1 alone: test_tier1_vs_tier2_differential.py)",
+    ),
+    Case(
+        # #1058: the partial file "<name>.lcsas-partial" passed the
+        # 255-byte name limit, and tier 1 stopped the whole restore.
+        name="names of 254 and 255 bytes",
+        tree={
+            b"a" * 250 + b".txt": File(b"long\n"),
+            b"b" * 251 + b".txt": File(b"longest\n"),
+            b"short.txt": File(b"short\n"),
+        },
+        expect=Outcome(exit=ReaderExit.OK, summary=_DONE),
+        replaces="new (#1058)",
     ),
     Case(
         name="escaped names",
@@ -572,7 +591,7 @@ CASES: list[Case] = [
         tree={b"big.bin": File(random.Random(886).randbytes(4 << 20))},
         faults=Faults(target_full=True),
         # #909: neither reader leaves the part-written file (or its
-        # .lcsas-partial) behind: removing it gives the space back.
+        # partial file) behind: removing it gives the space back.
         expect=Outcome(exit=ReaderExit.DISK_FULL, restored={},
                        summary=r"is full"),
         replaces="new (tier 1 alone: test_tier1_target_full.py)",
@@ -817,6 +836,26 @@ CASES: list[Case] = [
          DiscCat(_T2, (Vol(_T1, holds=False), Vol(_T2, holds=False)),
                  mark=2, age=100)),
         _OTHER, newer_than(_T2)),
+    # #1043: an older disc of this archive, from before the backup set
+    # was added, does not know the set.  It is named as an older disc of
+    # this archive, not as another archive's.
+    Case(
+        name="catalog choice: an older disc of this archive is not called "
+             "another archive's",
+        before=_MISSING_PACK_BEFORE,
+        tree=_MISSING_PACK_TREE,
+        faults=Faults(missing=(b"b",), answers=b"q\n",
+                      discs=(DiscCat(_T1, (Vol(_T1),), mark=1, age=100,
+                                     older=True),
+                             DiscCat(_T2, (Vol(_T1), Vol(_T2)), mark=2)),
+                      catalog_from=_T2),
+        expect=Outcome(exit=ReaderExit.READER_QUIT, restored=ANY,
+                       discs=(_T2, _T1),
+                       says=(r"is from an older disc of this archive, from "
+                             r"before backup set \S+ was added",),
+                       never_says=(_FOREIGN,)),
+        replaces="new (#1043)",
+    ),
     # #993: the --repo folder is not named by its backup set id (a
     # folder the heir named).  The catalogs know this repository's own
     # packs, so they are used: the prompt names the disc, and a data
@@ -1173,6 +1212,7 @@ def _write_disc_catalogs(discs: tuple[DiscCat, ...], packs: list[str],
     whose file times are ``age`` seconds apart (#950).  A data disc also
     holds a copy of the first pack of *repo* not in *packs* (#993)."""
     newest = 1_700_000_000
+    shared = [(_OLDER_PACK, "older-set")] if any(d.older for d in discs) else []
     for disc in discs:
         folder = mounts / disc.name
         folder.mkdir(parents=True)
@@ -1184,9 +1224,11 @@ def _write_disc_catalogs(discs: tuple[DiscCat, ...], packs: list[str],
             (folder / "volume_info.json").write_text(
                 json.dumps({"label": disc.name}))
         path = folder / "catalog.db"
-        write_catalog(path, packs, disc.vols, knows_pack=disc.knows_pack,
+        write_catalog(path, [] if disc.older else packs, disc.vols,
+                      knows_pack=disc.knows_pack,
                       repo_id="another-archive" if disc.foreign else repo_id,
-                      mark=disc.mark)
+                      mark=disc.mark,
+                      extra=[] if disc.foreign else shared)
         if disc.cut_to is not None:
             assert path.stat().st_size > disc.cut_to, "the cut is a cut"
             os.truncate(path, disc.cut_to)

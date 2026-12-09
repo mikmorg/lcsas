@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import base64
 import dataclasses
+import errno
 import hashlib
 import io
 import json
@@ -40,12 +41,16 @@ from lcsas.restore.restic_fallback import (
     MasterKey,
     PurePythonRestorer,
     RestoreAbortedError,
+    _ascii_lower,
     _clamp_r,
+    _clear_read_only,
     _constant_time_eq,
     _decrypt_authenticated,
     _NodeFailed,
     _parse_timestamp,
+    _partial_name,
     _poly1305_mac,
+    _target_error_reason,
 )
 
 # ── Test Helpers ─────────────────────────────────────────────────
@@ -3159,7 +3164,7 @@ class TestTolerantTraversal:
 
     def test_partial_file_not_left_behind(self, tmp_path, password_file):
         # A 2-chunk file whose SECOND chunk is corrupt: the first chunk
-        # is written to the .lcsas-partial sibling, the second read
+        # is written to the partial file (#1058), the second read
         # fails, and nothing must remain at the final path or as litter.
         good = {"a.txt": b"alpha\n"}
         chunked = {"big.txt": [b"first-chunk-data!!", b"second-chunk-data"]}
@@ -3181,7 +3186,9 @@ class TestTolerantTraversal:
         assert (target / "a.txt").read_bytes() == good["a.txt"]
         # No final file and no partial litter for the failed chunked file.
         assert not (target / "big.txt").exists()
-        assert not (target / "big.txt.lcsas-partial").exists()
+        assert not (target / ".lcsas-ffa9d0dd71bf7bd7.partial").exists()
+        assert sorted(p.name for p in target.iterdir()) == [
+            "RESTORE_FAILURES.txt", "a.txt"]
         assert r.failures == 1
 
     def test_strict_mode_still_raises(self, tmp_path, password_file):
@@ -3482,7 +3489,8 @@ class TestTolerantRestoreFailureRecording:
         assert len(r._failures) == 1
         # Partial scratch file cleaned up; final path never created.
         assert not out.exists()
-        assert not out.with_name(out.name + ".lcsas-partial").exists()
+        assert not out.with_name(_partial_name(out.name)).exists()
+        assert list(out.parent.iterdir()) == []
 
 
 # #952: the backup's date as the heir reads it.  The same cases as
@@ -3501,3 +3509,151 @@ def test_backup_date(when: str, want: str) -> None:
     from lcsas.restore.restic_fallback import backup_date
 
     assert backup_date(when) == want
+
+
+# #1058: the partial file's name, the same as tier 1's (test_tree.c,
+# test_1058_partial_name, pins the same vectors).
+@pytest.mark.parametrize(("name", "want"), [
+    ("b", ".lcsas-3e23e8160039594a.partial"),
+    (os.fsdecode(b"caf\xe9"), ".lcsas-dafd66c0b98965e6.partial"),
+])
+def test_partial_name_is_tier1s(name: str, want: str) -> None:
+    assert _partial_name(name) == want
+    assert len(want) == 31
+
+
+def test_a_name_of_255_bytes_is_restored(tmp_path: Path) -> None:
+    """#1058: "<name>.lcsas-partial" passed NAME_MAX for a name of 242
+    bytes or more, so the file could never be restored."""
+    from tests.unit.tier3_repo_builder import build_repo
+
+    long_name = "a" * 251 + ".txt"
+    repo = build_repo(tmp_path, {long_name: b"hello", "short.txt": b"ok"})
+    target = tmp_path / "out"
+    r = PurePythonRestorer(repo, password=PASSWORD)
+    r.restore(target=target)
+    assert r.failures == 0
+    assert (target / long_name).read_bytes() == b"hello"
+    assert (target / "short.txt").read_bytes() == b"ok"
+
+
+
+# #1059: the reasons tier 1 gives (test_tree.c, test_1059_reasons).
+@pytest.mark.parametrize(("err", "writing", "want"), [
+    (errno.ENAMETOOLONG, False,
+     "the name is too long for the target file system"),
+    (errno.EFBIG, True, "the file is too big for the target file system"),
+    (errno.EINVAL, True, "the file is too big for the target file system"),
+    (errno.EINVAL, False, "the target file system cannot hold this name"),
+    (errno.EILSEQ, False, "the target file system cannot hold this name"),
+    (errno.ENOSPC, True, None),
+    (errno.EIO, False, None),
+    (None, False, None),
+])
+def test_target_error_reason_is_tier1s(
+        err: int | None, writing: bool, want: str | None) -> None:
+    assert _target_error_reason(err, writing=writing) == want
+
+
+@pytest.mark.parametrize("err", [errno.EINVAL, errno.EILSEQ])
+def test_a_name_the_target_cannot_hold_is_listed(
+        err: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1059: FAT32 refuses ':' with EINVAL, a name in another encoding
+    with EILSEQ.  The file is listed with a plain reason (not
+    "OSError: ..."), and the restore goes on."""
+    from tests.unit.tier3_repo_builder import build_repo
+
+    repo = build_repo(tmp_path, {"a:b.txt": b"x", "z.txt": b"z"})
+    target = tmp_path / "out"
+    real_replace = os.replace
+
+    def replace(src: object, dst: object) -> None:
+        if str(dst).endswith("a:b.txt"):
+            raise OSError(err, os.strerror(err), str(dst))
+        real_replace(src, dst)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "replace", replace)
+    r = PurePythonRestorer(repo, password=PASSWORD)
+    r.restore(target=target)
+    assert r.failures == 1
+    rows = (target / "RESTORE_FAILURES.txt").read_text().splitlines()
+    assert (f"{target}/a:b.txt\t"
+            "the target file system cannot hold this name\t") in rows
+    assert not (target / "a:b.txt").exists()
+    assert not any(p.name.endswith(".partial") for p in target.iterdir())
+    assert (target / "z.txt").read_bytes() == b"z"
+
+
+# ── #1068: names that differ only in upper/lower case ──────────────
+
+_CLASH = ("same name as another item in this folder apart from "
+          "upper/lower case; this computer treats them as one")
+
+
+def test_ascii_lower_folds_a_to_z_only() -> None:
+    """Tier 1 folds bytes A-Z; str.casefold would also fold "\u00c9"
+    and "\u00df", so the readers would disagree."""
+    assert _ascii_lower("ReadMe.TXT") == "readme.txt"
+    assert _ascii_lower("\u00c9T\u00c9") == "\u00c9t\u00c9"
+    assert _ascii_lower("STRASSE\u00df") == "strasse\u00df"
+
+
+def _ignore_case_target(target: Path, *more: str) -> None:
+    """A folder that treats README and *more* as one name, as Windows
+    and macOS do: hard links to one finished README (empty, with the
+    builder's mtime, so a resume keeps it)."""
+    target.mkdir()
+    readme = target / "README"
+    readme.write_bytes(b"")
+    t = 1768471200  # 2026-01-15T10:00:00Z, tier3_repo_builder's mtime
+    os.utime(readme, (t, t))
+    for name in more:
+        os.link(readme, target / name)
+
+
+def test_a_case_clash_is_listed(tmp_path: Path) -> None:
+    """#1068: README then readme on a file system that ignores case: the
+    second was written over the first (or kept as "already restored")
+    with no row and exit 0.  Now it is listed, README is untouched, and
+    a folder Readme is listed as a folder."""
+    from tests.unit.tier3_repo_builder import build_repo
+
+    repo = build_repo(tmp_path, {"README": b"", "Readme": {"in": b"x"},
+                                 "readme": b"other", "z.txt": b"z"})
+    target = tmp_path / "out"
+    _ignore_case_target(target, "readme", "Readme")
+    r = PurePythonRestorer(repo, password=PASSWORD)
+    r.restore(target=target)
+    assert r.failures == 2
+    rows = (target / "RESTORE_FAILURES.txt").read_text().splitlines()
+    assert f"{target}/Readme/\t{_CLASH}\t" in rows
+    assert f"{target}/readme\t{_CLASH}\t" in rows
+    assert (target / "README").stat().st_nlink == 3
+    assert (target / "README").read_bytes() == b""
+    assert (target / "z.txt").read_bytes() == b"z"
+
+
+def test_names_kept_apart_both_restore(tmp_path: Path) -> None:
+    """#1068: where the file system keeps README and readme apart (here,
+    and on a resume here), both are restored and nothing is listed."""
+    from tests.unit.tier3_repo_builder import build_repo
+
+    repo = build_repo(tmp_path, {"README": b"A", "readme": b"b"})
+    target = tmp_path / "out"
+    for _ in range(2):
+        r = PurePythonRestorer(repo, password=PASSWORD)
+        r.restore(target=target)
+        assert r.failures == 0
+        assert (target / "README").read_bytes() == b"A"
+        assert (target / "readme").read_bytes() == b"b"
+
+
+def test_clear_read_only(tmp_path: Path) -> None:
+    """#1068: on Windows a read-only file is made writable before a new
+    copy replaces it (os.replace fails on it there)."""
+    f = tmp_path / "f"
+    f.write_bytes(b"x")
+    f.chmod(0o444)
+    _clear_read_only(f)
+    assert f.stat().st_mode & stat.S_IWRITE
+    _clear_read_only(tmp_path / "missing")  # nothing there: no error

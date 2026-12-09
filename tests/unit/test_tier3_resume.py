@@ -3,7 +3,7 @@
 A file already at its path with the node's size and mtime is kept and
 none of its data is read, as tier 1 and rustic do.  The mtime may be up
 to 2 seconds off: FAT stores times in 2-second steps (#787).  A file
-that an interrupted run left only as ``.lcsas-partial``, or one with
+that an interrupted run left only as its partial file, or one with
 another size or mtime, is restored again.  ``resume=False``
 (``--no-resume``) restores everything again.
 """
@@ -93,7 +93,7 @@ def test_an_interrupted_file_is_restored_again(
     """The run stopped in this file: only its partial file is there."""
     repo, target = restored
     final = target / "d1" / "b.txt"
-    partial = final.with_name("b.txt.lcsas-partial")
+    partial = final.with_name(".lcsas-ffa0da5d885fba09.partial")
     final.unlink()
     partial.write_bytes(b"bra")
     _restorer, reads = _restore(repo, target, monkeypatch)
@@ -153,11 +153,15 @@ def test_a_stale_partial_beside_a_finished_file_is_removed(
     restored: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     repo, target = restored
-    partial = target / "a.txt.lcsas-partial"
+    partial = target / ".lcsas-18b7cb099a9ea3f5.partial"
     partial.write_bytes(b"left by a stopped run")
+    # #1058: and one an earlier release left under the old name.
+    old = target / "a.txt.lcsas-partial"
+    old.write_bytes(b"left by an older release")
     _restorer, reads = _restore(repo, target, monkeypatch)
     assert not reads
     assert not partial.exists()
+    assert not old.exists()
 
 
 def test_no_resume_restores_everything_again(

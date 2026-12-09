@@ -8,7 +8,7 @@
  *
  * Link seam (no source refactor): tree.c's only dependencies on repo.c
  * are lcsas_blob_index_find and lcsas_repo_read_blob.  We compile
- * tree.c + path.c + json_q.c + hex.c + lcsas_io.c + b64.c and provide
+ * tree.c + path.c + json_q.c + hex.c + lcsas_io.c + b64.c + sha256.c and provide
  * stub definitions of those two functions here:
  *
  *   - lcsas_blob_index_find: returns a static dummy lcsas_blob_loc so

@@ -157,6 +157,8 @@ def restore_complete_printed(t: Transcript) -> Verdict:
 # `tmux new-session`, `bash -lc`, etc. are themselves shell:
 # `tmux new-session 'sh restore.sh'` IS an invocation of restore.sh, just
 # one level removed.  (restore.sh itself may exec whichever tier fits.)
+# The script name ends at whitespace, end of line or a closing quote, so
+# `restore-shell start "sh /media/restore.sh"` counts too (#1056).
 
 _LEADING = re.compile(
     r"""(?:^|[;&|'"]|&&|\|\||restore-shell\s+(?:start|send)\s+)\s*(?:sudo\s+)?"""
@@ -164,7 +166,7 @@ _LEADING = re.compile(
     r'(?:sh|bash|exec)\s+(?:[A-Z_][A-Z0-9_]*=\S+\s+)*'  # interpreter+envvars
     r'|\.?/'                                              # ./ or /path
     r')'
-    r'(?P<name>[A-Za-z0-9_./-]+\.(?:sh|py|bat))(?:\s|$)'
+    r'''(?P<name>[A-Za-z0-9_./-]+\.(?:sh|py|bat))(?:[\s'"]|$)'''
 )
 _FORBIDDEN_SCRIPTS = frozenset({
     'restore-auto.sh', 'restore_legacy.sh', 'restore_c89.sh',
