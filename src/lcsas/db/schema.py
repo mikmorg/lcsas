@@ -391,6 +391,12 @@ def _is_readonly(conn: sqlite3.Connection) -> bool:
     and read-only files/mounts (disc catalogs live on ISO9660).  A
     ``BEGIN IMMEDIATE`` alone is not enough — SQLite defers the actual
     write attempt — so a zero-row UPDATE forces the readonly error.
+
+    Only SQLite's "readonly" errors mean read-only.  Any other failure is
+    raised (#1093): "database is locked", when another process held the
+    write lock past the busy timeout, used to count as read-only, so
+    ``ensure_schema`` skipped the migration of a writable catalog and
+    later writes to its new columns failed.
     """
     row = conn.execute("PRAGMA query_only").fetchone()
     if row is not None and row[0]:
@@ -401,8 +407,10 @@ def _is_readonly(conn: sqlite3.Connection) -> bool:
         return False
     try:
         conn.execute("BEGIN IMMEDIATE")
-    except sqlite3.OperationalError:
-        return True
+    except sqlite3.OperationalError as exc:
+        if "readonly" in str(exc).lower():
+            return True
+        raise
     try:
         conn.execute("UPDATE schema_version SET version = version WHERE 0")
     except sqlite3.OperationalError as exc:
@@ -440,6 +448,10 @@ def ensure_schema(conn: sqlite3.Connection) -> int:
             )
         return version
     create_all(conn)  # runs migrate() on the writable catalog
+    # #1094: a catalog from before the label mark (#676) gets one from its
+    # labels.  Not a schema change: the header field only.
+    from lcsas.db.label_mark import seed_label_high_water
+    seed_label_high_water(conn)
     return CURRENT_SCHEMA_VERSION
 
 

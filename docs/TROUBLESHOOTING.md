@@ -237,6 +237,9 @@ proceed automatically when the holder finishes.
 - For scripts that must not block forever, pass `--lock-timeout <seconds>`
   (or set `LCSAS_LOCK_TIMEOUT`).  On expiry the command exits with code
   **75** (`EX_TEMPFAIL`) so the caller can retry later, instead of hanging.
+  (`lcsas scan` also exits 75 when part of a mirror could not be read, or
+  when it refused to record a mass prune: see "`lcsas scan` exits 75"
+  below.)
 
 The lock lives in `<catalog>.lock`.  **Never delete it manually.**  The
 kernel releases the underlying `flock` automatically the instant the
@@ -245,6 +248,26 @@ inert and removing it does not unstick anything — it only discards the
 holder-identity stamp the next waiter would have read.
 
 ---
+
+## `lcsas scan` exits 75
+
+Exit code 75 (`EX_TEMPFAIL`) means "try again", not "broken" (#1089).
+The last lines of the scan say which of two things happened:
+
+- `The scan of <set> was incomplete`: part of the mirror could not be
+  read (a permission error, or a mirror that is not mounted and shows no
+  pack at all).  Packs under the unreadable path were not registered,
+  and none was recorded as pruned.  Mount the mirror (or fix its
+  permissions) and run `lcsas scan` again.
+- `Packs of <set> are gone from the mirror and were NOT recorded as
+  pruned`: more packs vanished than one scan may record as pruned
+  (more than 10, and more than 20% of the set's packs).  That is usually
+  a half-mounted mirror: mount it and scan again.  If you really ran
+  `rustic prune` and it removed that many, confirm with
+  `lcsas scan --yes-prune`.
+
+A cron job that runs `lcsas scan` after each backup can treat 75 as
+"retry later" and 1 as "look at this now".
 
 ## `Mirror of '<set>' is damaged: N pack file(s) are missing but its index still needs ...`
 

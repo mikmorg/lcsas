@@ -110,12 +110,14 @@ def test_no_disc_there_is_said_before_anything_is_asked(
 
 
 def test_plain_destroy_and_deprecate_do_not_ask(tmp_path, capsys, monkeypatch):
+    """While another disc of the volume stays in service.  The last disc
+    in service asks first (#1096), so that one passes --yes."""
     db = tmp_path / "c.db"
     _cli_catalog(db, discs=("Home_Shelf", "Offsite_Safe"))
     monkeypatch.setattr("builtins.input", _never_asked)
     assert main(["--catalog", str(db), "copy", "deprecate", "LOST_ME",
                  "Offsite_Safe"]) == 0
-    assert main(["--catalog", str(db), "copy", "destroy", "LOST_ME",
+    assert main(["--catalog", str(db), "copy", "destroy", "--yes", "LOST_ME",
                  "Home_Shelf"]) == 0
 
 

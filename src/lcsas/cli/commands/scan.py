@@ -15,11 +15,17 @@ from lcsas.log import get_logger
 
 logger = get_logger()
 
+#: #1089 (owner 2026-12-08): a scan that could not see the whole mirror,
+#: or that refused to record a mass prune, exits 75 (EX_TEMPFAIL, "try
+#: again"), as a catalog lock wait that timed out does.
+EXIT_SCAN_RETRY = 75
+
 
 def cmd_scan(args: argparse.Namespace) -> int:
     """Scan mirrors for new packs and register them in the catalog."""
     import json as _json
 
+    from lcsas.db.packs import list_packs
     from lcsas.db.queries import get_archive_status_summary
     from lcsas.db.repos import (
         join_config_tables,
@@ -45,6 +51,11 @@ def cmd_scan(args: argparse.Namespace) -> int:
         repos_unregistered: list[str] = []
         snapshot_failures: list[str] = []
         repos_damaged: list[str] = []
+        # #1089: a scan that could not see the whole mirror, or a prune
+        # sync it refused, exits 75 ("try again"): the cron job after a
+        # backup is what should notice a half-mounted mirror.
+        repos_incomplete: list[str] = []
+        repos_prune_refused: list[str] = []
 
         # An unknown --repo name is a typo, not a skip: scanning the rest and
         # exiting 0 hid it (#516).
@@ -146,52 +157,67 @@ def cmd_scan(args: argparse.Namespace) -> int:
             # Prune sync: detect packs removed by rustic prune (BURN-09:
             # only on a complete scan, and never en masse unconfirmed —
             # registration above is additive and always safe).
-            if not getattr(args, "no_prune_sync", False):
-                if scan_result.errors:
-                    logger.warning(
-                        f"    Scan of {repo_name} was INCOMPLETE "
-                        f"({len(scan_result.errors)} unreadable path(s)) — "
-                        f"prune-sync skipped for this repository. "
-                        f"Fix permissions/mount and re-scan."
-                    )
-                else:
-                    pruned = analyzer.detect_pruned()
-                    if pruned:
-                        # #947: a pack the index still lists is damage.
-                        live = _live_packs(repo_name, repo_cfg)
-                        pruned, damaged = DeltaAnalyzer.split_gone(
-                            pruned, live)
-                        if damaged:
-                            from lcsas.packs.mirror_damage import (
-                                damage_message,
-                                discs_holding,
-                            )
-                            logger.error("%s", damage_message(
-                                repo_name, discs_holding(
-                                    conn, [p.sha256 for p in damaged])))
-                            repos_damaged.append(repo_name)
-                    if pruned:
-                        from lcsas.db.packs import bulk_mark_pruned, list_packs
-                        active_total = len(list_packs(
-                            conn, repo_id=db_repo_id, include_pruned=False,
-                        ))
-                        if (len(pruned) > max(10, 0.2 * active_total)
-                                and not getattr(args, "yes_prune", False)):
-                            logger.warning(
-                                f"    Refusing to mark {len(pruned)}/{active_total} "
-                                f"packs of {repo_name} pruned in one scan — this "
-                                f"usually means the mirror is partially "
-                                f"unavailable. Re-run with --yes-prune to confirm "
-                                f"rustic really pruned them."
-                            )
-                        else:
-                            pruned_ids = [p.pack_id for p in pruned]
-                            pruned_bytes = sum(p.size_bytes for p in pruned)
-                            marked = bulk_mark_pruned(conn, pruned_ids)
-                            logger.info(
-                                f"    Pruned packs:   {marked} "
-                                f"({pruned_bytes:,} bytes)"
-                            )
+            prune_sync = not getattr(args, "no_prune_sync", False)
+            # A retired set's mirror may be gone for good (#1051 exempts
+            # it at stage too): its scan never asks to be run again.
+            retired = db_repo is not None and db_repo.status == "retired"
+            retry = repos_incomplete if not retired else []
+            if scan_result.errors:
+                retry.append(repo_name)
+                logger.warning(
+                    f"    Scan of {repo_name} was INCOMPLETE "
+                    f"({len(scan_result.errors)} unreadable path(s))"
+                    + (" — prune-sync skipped for this repository"
+                       if prune_sync else "")
+                    + ". Fix permissions/mount and re-scan."
+                )
+            elif not packs_on_disk and list_packs(
+                    conn, repo_id=db_repo_id, include_pruned=False):
+                # Nothing in the mirror, while the catalog knows packs of
+                # it: the mirror is not mounted, or the path is wrong.
+                # detect_pruned skips it (and says so); the exit code
+                # says so too (#1089).
+                retry.append(repo_name)
+            if prune_sync and not scan_result.errors:
+                pruned = analyzer.detect_pruned()
+                if pruned:
+                    # #947: a pack the index still lists is damage.
+                    live = _live_packs(repo_name, repo_cfg)
+                    pruned, damaged = DeltaAnalyzer.split_gone(
+                        pruned, live)
+                    if damaged:
+                        from lcsas.packs.mirror_damage import (
+                            damage_message,
+                            discs_holding,
+                        )
+                        logger.error("%s", damage_message(
+                            repo_name, discs_holding(
+                                conn, [p.sha256 for p in damaged])))
+                        repos_damaged.append(repo_name)
+                if pruned:
+                    from lcsas.db.packs import bulk_mark_pruned
+                    active_total = len(list_packs(
+                        conn, repo_id=db_repo_id, include_pruned=False,
+                    ))
+                    if (len(pruned) > max(10, 0.2 * active_total)
+                            and not getattr(args, "yes_prune", False)):
+                        if not retired:
+                            repos_prune_refused.append(repo_name)
+                        logger.warning(
+                            f"    Refusing to mark {len(pruned)}/{active_total} "
+                            f"packs of {repo_name} pruned in one scan — this "
+                            f"usually means the mirror is partially "
+                            f"unavailable. Re-run with --yes-prune to confirm "
+                            f"rustic really pruned them."
+                        )
+                    else:
+                        pruned_ids = [p.pack_id for p in pruned]
+                        pruned_bytes = sum(p.size_bytes for p in pruned)
+                        marked = bulk_mark_pruned(conn, pruned_ids)
+                        logger.info(
+                            f"    Pruned packs:   {marked} "
+                            f"({pruned_bytes:,} bytes)"
+                        )
 
             # Counted after un-prune and prune-sync, so the number is the
             # one `lcsas stage` will see (#696 item 9).
@@ -354,6 +380,24 @@ def cmd_scan(args: argparse.Namespace) -> int:
         return 1
     if snapshot_failures:
         return 1
+    if repos_incomplete or repos_prune_refused:
+        # #1089 (owner 2026-12-08): exit 75, EX_TEMPFAIL, and no "Next:
+        # stage" line: what is staged now may lack what the mirror holds.
+        if repos_incomplete:
+            logger.error(
+                "The scan of %s was incomplete: part of the mirror could "
+                "not be read (see above). Mount the mirror (or fix its "
+                "permissions) and scan again.", ", ".join(repos_incomplete),
+            )
+        if repos_prune_refused:
+            logger.error(
+                "Packs of %s are gone from the mirror and were NOT recorded "
+                "as pruned (see above). If the mirror is only partly "
+                "mounted, mount it and scan again; if rustic really pruned "
+                "them, scan again with --yes-prune.",
+                ", ".join(repos_prune_refused),
+            )
+        return EXIT_SCAN_RETRY
     if to_stage:
         # #1009: the next step.
         logger.info(
@@ -377,7 +421,7 @@ def _live_packs(repo_name: str, repo_cfg: Any) -> set[str] | None:
         logger.warning(
             f"    {repo_name}: no password_file, so packs gone from the "
             "mirror could not be checked against its index (damage or "
-            "prune); they are recorded as pruned."
+            "prune); they count as pruned."
         )
         return None
     try:
@@ -386,6 +430,6 @@ def _live_packs(repo_name: str, repo_cfg: Any) -> set[str] | None:
         logger.warning(
             f"    {repo_name}: could not read the mirror's index ({exc}), so "
             "packs gone from the mirror could not be checked for damage; "
-            "they are recorded as pruned."
+            "they count as pruned."
         )
         return None

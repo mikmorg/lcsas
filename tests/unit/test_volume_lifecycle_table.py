@@ -764,25 +764,25 @@ EVENTS: dict[str, Event] = {
                           "--media-type", "TEST_TINY", "--deprecate")),
     "consolidation abandoned (its session aborted)": Event(
         "lcsas session abort <consolidation session>",
-        lambda env: _main("--config", env.cfg, "session", "abort",
+        lambda env: _main("--config", env.cfg, "session", "abort", "--yes",
                           env.other_session),
         prepare=_stage_consolidation),
     # --- deleting -----------------------------------------------------
     "session abort": Event(
         "lcsas session abort S",
-        lambda env: _main("--config", env.cfg, "session", "abort",
+        lambda env: _main("--config", env.cfg, "session", "abort", "--yes",
                           env.session_id)),
     "session abort --never-burned": Event(
         "lcsas session abort S --never-burned",
-        lambda env: _main("--config", env.cfg, "session", "abort",
+        lambda env: _main("--config", env.cfg, "session", "abort", "--yes",
                           env.session_id, "--never-burned")),
     "session abort --volume": Event(
         "lcsas session abort --volume L",
-        lambda env: _main("--config", env.cfg, "session", "abort",
+        lambda env: _main("--config", env.cfg, "session", "abort", "--yes",
                           "--volume", env.label)),
     "session abort --volume --never-burned": Event(
         "lcsas session abort --volume L --never-burned",
-        lambda env: _main("--config", env.cfg, "session", "abort",
+        lambda env: _main("--config", env.cfg, "session", "abort", "--yes",
                           "--volume", env.label, "--never-burned")),
     "stage --clean": Event(
         "lcsas stage --clean --session S",

@@ -274,7 +274,7 @@ def test_rebuilt_master_with_blank_paths(
     caplog.clear()
     with caplog.at_level(logging.INFO):
         assert inst.lcsas("stage", "--clean", "--session", s1) == 0
-        assert inst.lcsas("session", "abort", s2) == 0
+        assert inst.lcsas("session", "abort", "--yes", s2) == 0
     ok()
     assert {str(r[0]) for r in inst.query(
         "SELECT session_id FROM burn_sessions WHERE status = 'CLEANED'"

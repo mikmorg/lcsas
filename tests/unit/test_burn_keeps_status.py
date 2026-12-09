@@ -159,7 +159,7 @@ def _burning_notes(env) -> list[str]:
 def _assert_abort_and_reconcile_keep_it(env, caplog) -> None:
     """``session abort`` refuses, ``reconcile --fix`` keeps the volume."""
     caplog.clear()
-    assert main(["--config", env["cfg"], "session", "abort",
+    assert main(["--config", env["cfg"], "session", "abort", "--yes",
                  env["session_id"]]) == 1
     assert "BURNED, but no disc of it is recorded" in caplog.text
     for extra in ([], ["--include-waiting"]):

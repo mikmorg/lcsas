@@ -249,6 +249,14 @@ def build_parser() -> argparse.ArgumentParser:
     scan_p = subparsers.add_parser(
         "scan",
         help="Scan mirrors for new packs and register them in the catalog.",
+        epilog=(
+            "Exit codes: 0 done; 1 a problem to fix (mirror damage, a "
+            "failed snapshot listing, an unknown --repo); 75 try again: "
+            "part of a mirror could not be read (not mounted?), or packs "
+            "gone from a mirror were not recorded as pruned because there "
+            "were too many (mount the mirror and scan again, or confirm a "
+            "real prune with --yes-prune)."
+        ),
     )
     scan_p.set_defaults(func=cmd_scan)
     scan_p.add_argument(
@@ -533,6 +541,12 @@ def build_parser() -> argparse.ArgumentParser:
                             help="Volume label (e.g. LCSAS_BD25_2026_0001).")
     copy_dep_p.add_argument("location",
                             help="Location holding the disc (e.g. Home_Shelf).")
+    copy_dep_p.add_argument(
+        "--yes", action="store_true", default=False,
+        help="Record it without asking (for scripts). Asks first when the "
+             "disc is the volume's last disc in service; without a "
+             "terminal that needs --yes.",
+    )
 
     copy_des_p = copy_sub.add_parser(
         "destroy",
@@ -552,8 +566,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     copy_des_p.add_argument(
         "--yes", action="store_true", default=False,
-        help="With --lost: record it without asking (for scripts). "
-             "Without a terminal, --lost needs --yes.",
+        help="Record it without asking (for scripts). --lost always asks "
+             "first, and so does a plain destroy of the volume's last disc "
+             "in service; without a terminal those need --yes.",
     )
 
     # --- volume ---
@@ -763,7 +778,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     fromdisc_p.add_argument(
         "--catalog", type=Path, default=None,
-        help="Explicit path to catalog.db (default: <disc>/catalog.db).",
+        help="Explicit path to catalog.db (default: <disc>/catalog.db). "
+             "'lcsas --catalog X restore from-disc' means the same.",
     )
     fromdisc_p.add_argument(
         "--cache-dir", type=Path, default=None,
@@ -884,6 +900,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Session ID or 'latest' (default).",
     )
     sess_abort_p.add_argument(
+        "--yes", action="store_true", default=False,
+        help="Abort without asking (for scripts); then name the session by "
+             "its ID, not 'latest'. Without a terminal, abort needs --yes.",
+    )
+    sess_abort_p.add_argument(
         "--volume", type=str, default=None,
         help="Abort a single stranded STAGING volume by label instead of "
              "a whole session (for volumes with no session).",
@@ -922,7 +943,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     meta_build.add_argument(
         "--project-root", type=Path, default=None,
-        help="LCSAS project root (default: auto-detect).",
+        help=(
+            "LCSAS source checkout to build from (default: the checkout "
+            "of the running LCSAS code). It must be that checkout, or the "
+            "disc would mix two source trees: run PYTHONPATH=DIR/src "
+            "python3 -m lcsas meta build --project-root DIR."
+        ),
     )
     meta_build.add_argument(
         "--allow-no-zstd", action="store_true",
@@ -975,6 +1001,9 @@ def build_parser() -> argparse.ArgumentParser:
             "and confirms each one's SHA-256 matches.  Reports missing "
             "files, mismatched hashes, and (when --strict) any files "
             "present under recovery/ that aren't listed in the manifest. "
+            "--strict also checks MANIFEST.sha256 at the disc root, which "
+            "lists every file outside recovery/, and that each tier-1 "
+            "binary is built for its target's machine. "
             "Exits 0 when the meta disc is intact, 1 on any issue."
         ),
     )
@@ -985,7 +1014,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     meta_verify.add_argument(
         "--strict", action="store_true",
-        help="Also flag files present under recovery/ but absent from the manifest.",
+        help=(
+            "Also flag files absent from their manifest, check the disc "
+            "root's MANIFEST.sha256 and the tier-1 binaries' machine, and "
+            "compare the upstream files with their pinned archives."
+        ),
     )
 
     # ── recovery ────────────────────────────────────────────────
@@ -1020,8 +1053,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Override C compiler (default: cc for host, "
              "<arch>-linux-musl-gcc for cross).",
     )
+    # #1096: SUPPRESS, so the sub-flag does not overwrite the top-level
+    # `lcsas -v recovery build` with False when it is not given here.
     rb.add_argument(
-        "--verbose", "-v", action="store_true",
+        "--verbose", "-v", action="store_true", default=argparse.SUPPRESS,
         help="Show full build output.",
     )
 
@@ -1029,7 +1064,7 @@ def build_parser() -> argparse.ArgumentParser:
         "test", help="Run the recovery toolchain unit-test suite.",
     )
     rt.add_argument(
-        "--verbose", "-v", action="store_true",
+        "--verbose", "-v", action="store_true", default=argparse.SUPPRESS,
         help="Show full test output.",
     )
 

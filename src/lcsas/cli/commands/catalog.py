@@ -14,6 +14,7 @@ from lcsas.cli.common import (
     _open_catalog,
     _reburn_hint,
     _resolve_db_path,
+    _resolve_lock_timeout,
 )
 from lcsas.log import get_logger
 
@@ -919,8 +920,10 @@ def cmd_catalog_reconcile(args: argparse.Namespace) -> int:
                 )
                 return 1
             if not confirmed:
+                # #1096: a cancel is the owner's choice, not a failure:
+                # exit 0, as every other cancel does.
                 logger.info("Reconcile canceled — no changes made.")
-                return 1
+                return 0
 
         ghost_ids = [v.volume_id for v in ghosts]
         placeholders = ",".join("?" for _ in ghost_ids)
@@ -1005,7 +1008,10 @@ def cmd_catalog_rebuild(args: argparse.Namespace) -> int:
     logger.info(
         "Rebuilding catalog from %d disc(s) → %s", len(disc_dirs), output_db
     )
-    result = rebuild_catalog(disc_dirs, output_db)
+    # #1093: the output may be the live master catalog: the merge holds
+    # its catalog lock, waiting up to --lock-timeout like other writers.
+    result = rebuild_catalog(
+        disc_dirs, output_db, lock_timeout=_resolve_lock_timeout(args))
 
     logger.info("Discs processed  : %d", result.discs_processed)
     if result.discs_skipped:

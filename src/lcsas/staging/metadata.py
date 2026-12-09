@@ -1106,7 +1106,11 @@ class HolographicInjector:
             if not is_sqlite:
                 copy_file(source, dst)
                 return
-            src = sqlite3.connect(f"file:{source}?mode=ro", uri=True)
+            from lcsas.db.disc_catalog import sqlite_file_uri
+
+            # Quoted: a '#' or '?' in the path opened another, empty
+            # file (#1093).
+            src = sqlite3.connect(sqlite_file_uri(source, "mode=ro"), uri=True)
             try:
                 _backup_to(src, dst)
             finally:

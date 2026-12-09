@@ -137,6 +137,12 @@ options:
   --no-prune-sync    Don't mark packs as pruned when absent from mirror.
   --yes-prune        Confirm a mass-prune: allow one scan to mark more than
                      max(10, 20% of a repository's active packs) as pruned.
+
+Exit codes: 0 done; 1 a problem to fix (mirror damage, a failed snapshot
+listing, an unknown --repo); 75 try again: part of a mirror could not be read
+(not mounted?), or packs gone from a mirror were not recorded as pruned
+because there were too many (mount the mirror and scan again, or confirm a
+real prune with --yes-prune).
 ===== lcsas pack --help =====
 usage: lcsas pack [-h] {unprune} ...
 
@@ -391,7 +397,7 @@ positional arguments:
 options:
   -h, --help           show this help message and exit
 ===== lcsas copy deprecate --help =====
-usage: lcsas copy deprecate [-h] volume_label location
+usage: lcsas copy deprecate [-h] [--yes] volume_label location
 
 positional arguments:
   volume_label  Volume label (e.g. LCSAS_BD25_2026_0001).
@@ -399,6 +405,9 @@ positional arguments:
 
 options:
   -h, --help    show this help message and exit
+  --yes         Record it without asking (for scripts). Asks first when the
+                disc is the volume's last disc in service; without a terminal
+                that needs --yes.
 ===== lcsas copy destroy --help =====
 usage: lcsas copy destroy [-h] [--lost] [--yes] volume_label location
 
@@ -412,8 +421,9 @@ options:
                 Its status is DESTROYED either way; the volume's events record
                 it as lost. Asks you to type 'yes' first: a disc recorded as
                 lost cannot be recorded as found later.
-  --yes         With --lost: record it without asking (for scripts). Without a
-                terminal, --lost needs --yes.
+  --yes         Record it without asking (for scripts). --lost always asks
+                first, and so does a plain destroy of the volume's last disc
+                in service; without a terminal those need --yes.
 ===== lcsas volume --help =====
 usage: lcsas volume [-h] {impact} ...
 
@@ -598,7 +608,8 @@ options:
                         Directory of further discs, one per sub-directory
                         (mounted or extracted); no disc prompts.
   --catalog CATALOG     Explicit path to catalog.db (default:
-                        <disc>/catalog.db).
+                        <disc>/catalog.db). 'lcsas --catalog X restore from-
+                        disc' means the same.
   --cache-dir CACHE_DIR
                         Pack cache directory: each disc's packs are copied
                         here the first time the disc is read, so each disc is
@@ -700,13 +711,17 @@ options:
   --status STATUS  Filter by status (STAGED, PARTIAL, COMPLETE, CLEANED). An
                    aborted burn session is recorded as CLEANED.
 ===== lcsas session abort --help =====
-usage: lcsas session abort [-h] [--volume VOLUME] [--never-burned] [ref]
+usage: lcsas session abort [-h] [--yes] [--volume VOLUME] [--never-burned]
+                           [ref]
 
 positional arguments:
   ref              Session ID or 'latest' (default).
 
 options:
   -h, --help       show this help message and exit
+  --yes            Abort without asking (for scripts); then name the session
+                   by its ID, not 'latest'. Without a terminal, abort needs
+                   --yes.
   --volume VOLUME  Abort a single stranded STAGING volume by label instead of
                    a whole session (for volumes with no session).
   --never-burned   Confirm that no disc was ever burned of the volumes a
@@ -748,7 +763,11 @@ options:
   --output OUTPUT, -o OUTPUT
                         Output directory for the meta disc.
   --project-root PROJECT_ROOT
-                        LCSAS project root (default: auto-detect).
+                        LCSAS source checkout to build from (default: the
+                        checkout of the running LCSAS code). It must be that
+                        checkout, or the disc would mix two source trees: run
+                        PYTHONPATH=DIR/src python3 -m lcsas meta build
+                        --project-root DIR.
   --allow-no-zstd       Build even if the native 'zstandard' package is
                         missing on this host. The bundled pure-Python zstd
                         decoder still enables tier-3 restore of compressed
@@ -783,15 +802,18 @@ usage: lcsas meta verify [-h] [--strict] output
 Reads every file listed in <output>/recovery/MANIFEST.sha256 and confirms each
 one's SHA-256 matches. Reports missing files, mismatched hashes, and (when
 --strict) any files present under recovery/ that aren't listed in the
-manifest. Exits 0 when the meta disc is intact, 1 on any issue.
+manifest. --strict also checks MANIFEST.sha256 at the disc root, which lists
+every file outside recovery/, and that each tier-1 binary is built for its
+target's machine. Exits 0 when the meta disc is intact, 1 on any issue.
 
 positional arguments:
   output      The meta disc directory built by `lcsas meta build`.
 
 options:
   -h, --help  show this help message and exit
-  --strict    Also flag files present under recovery/ but absent from the
-              manifest.
+  --strict    Also flag files absent from their manifest, check the disc
+              root's MANIFEST.sha256 and the tier-1 binaries' machine, and
+              compare the upstream files with their pinned archives.
 ===== lcsas recovery --help =====
 usage: lcsas recovery [-h] {build,test,manifest,verify} ...
 

@@ -588,6 +588,7 @@ The **meta disc** solves this by bundling *everything* needed for a restore onto
 | `source/` | The developer files: this `README.md`, `pyproject.toml` and the project documentation (`docs/`) |
 | `VOLUME_INFO.txt` | Plain-text note: this is the meta disc, when it was built, the LCSAS version |
 | `volume_info.json` | Machine-readable details of this disc |
+| `MANIFEST.sha256` | SHA-256 of every file outside `recovery/` (`recovery/MANIFEST.sha256` lists the files inside it): `sha256sum -c MANIFEST.sha256` at the disc root checks them |
 
 ### Building a Meta Disc
 
@@ -595,8 +596,9 @@ The **meta disc** solves this by bundling *everything* needed for a restore onto
 # Build the meta disc contents into a directory in the staging area
 lcsas meta build --output /mnt/staging/meta
 
-# Optionally specify the project root (auto-detected by default)
-lcsas meta build --output /mnt/staging/meta --project-root /opt/lcsas
+# Or build from another source checkout (/opt/lcsas here): run that
+# checkout's own code, so the whole disc comes from one source tree
+PYTHONPATH=/opt/lcsas/src python3 -m lcsas meta build --output /mnt/staging/meta --project-root /opt/lcsas
 ```
 
 The output directory can then be mastered to an ISO image and burned alongside your data volumes, with one meta disc kept at each location. The commands that master and burn it are in step 12 of [docs/guides/getting-started.md](docs/guides/getting-started.md).

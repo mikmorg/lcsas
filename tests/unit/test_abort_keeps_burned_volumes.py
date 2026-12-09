@@ -156,7 +156,7 @@ def _assert_untouched(env) -> None:
 
 def test_session_abort_refuses_rebuilt_burned_volumes(rebuilt, caplog):
     caplog.clear()
-    rc = main(["--config", str(rebuilt["cfg"]), "session", "abort",
+    rc = main(["--config", str(rebuilt["cfg"]), "session", "abort", "--yes",
                rebuilt["session_id"]])
     assert rc == 1
     for label in rebuilt["labels"]:

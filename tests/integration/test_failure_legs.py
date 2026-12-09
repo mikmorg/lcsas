@@ -138,7 +138,7 @@ def test_stage_killed_hard_then_aborted_then_staged_again(
     assert rc != 0, out
     assert f"lcsas session abort {killed}" in out, out
 
-    rc, out = _run(inst, caplog, "session", "abort", killed)
+    rc, out = _run(inst, caplog, "session", "abort", "--yes", killed)
     assert rc == 0, out
     assert inst.labels() == []
     rc, out = _run(inst, caplog, "stage")
@@ -195,7 +195,8 @@ def test_destroyed_discs_with_two_locations(
     (offsite,) = [lb for lb in inst.labels() if lb != label]
     assert _in_service(inst)[offsite] == _in_service(inst)[label]
 
-    rc, out = _run(inst, caplog, "copy", "destroy", label, "Home_Shelf")
+    rc, out = _run(inst, caplog, "copy", "destroy", "--yes", label,
+                    "Home_Shelf")
     assert rc == 0, out
     ((status,),) = inst.query("SELECT status FROM volumes WHERE label = ?",
                               label)
@@ -219,7 +220,8 @@ def test_lost_disc_with_one_location_is_staged_again(
     inst.mark_burned(first)
     (label,) = inst.labels()
 
-    rc, out = _run(inst, caplog, "copy", "destroy", label, "Home_Shelf")
+    rc, out = _run(inst, caplog, "copy", "destroy", "--yes", label,
+                    "Home_Shelf")
     assert rc == 0, out
     assert label not in _in_service(inst), "its only disc gone: lost"
     rc, out = _run(inst, caplog, "stage")

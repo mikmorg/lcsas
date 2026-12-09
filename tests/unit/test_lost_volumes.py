@@ -354,7 +354,7 @@ class TestCopyCommandWarnings:
     ):
         db = tmp_path / "test.db"
         _cli_catalog(db)
-        assert main(["--catalog", str(db), "copy", "destroy",
+        assert main(["--catalog", str(db), "copy", "destroy", "--yes",
                      "LOST_ME", "Home_Shelf"]) == 0
         out = _out(capsys)
         assert "as DESTROYED." in out
@@ -389,7 +389,7 @@ class TestCopyCommandWarnings:
             bulk_link_packs(conn, b.volume_id, [p.pack_id])
         finally:
             conn.close()
-        assert main(["--catalog", str(db), "copy", "deprecate", "A", "Home_Shelf"]) == 0
+        assert main(["--catalog", str(db), "copy", "deprecate", "--yes", "A", "Home_Shelf"]) == 0
         out = _out(capsys)
         assert "A is now a lost volume" in out
         assert "nothing needs burning again" in out
@@ -575,7 +575,7 @@ class TestRegainedThenLostAgain:
             assert vols["LOST_ME"] not in get_lost_volume_ids(conn)
         finally:
             conn.close()
-        assert main(["--catalog", str(db), "copy", "destroy",
+        assert main(["--catalog", str(db), "copy", "destroy", "--yes",
                      "LOST_ME", "Offsite_Safe"]) == 0
         out = _out(capsys)
         assert "LOST_ME is now a lost volume" in out

@@ -112,12 +112,18 @@ def next_seq_num(existing_labels: list[str], prefix: str = "LCSAS") -> int:
     """Determine the next sequence number based on existing volume labels.
 
     Parses labels matching the format PREFIX_*_YYYY_SEQ and returns max + 1.
-    Returns 1 if no matching labels exist.
+    Returns 1 if no matching labels exist.  A prefix may itself hold
+    ``_`` (``MY_ARCH``, #1094), so the prefix is matched as a whole.
+
+    The catalog numbers labels across every prefix instead
+    (:func:`lcsas.db.label_mark.next_label_seq`).
     """
     max_seq = 0
     for label in existing_labels:
-        parts = label.split("_")
-        if len(parts) >= 4 and parts[0] == prefix:
+        if not label.startswith(prefix + "_"):
+            continue
+        parts = label[len(prefix) + 1:].split("_")
+        if len(parts) >= 3:
             try:
                 seq = int(parts[-1])
                 max_seq = max(max_seq, seq)
