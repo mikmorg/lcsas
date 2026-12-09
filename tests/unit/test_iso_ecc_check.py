@@ -98,8 +98,6 @@ class _Dvdisaster(SubprocessDVDisasterRunner):
 
 @pytest.fixture
 def cd700(tmp_path, monkeypatch):
-    monkeypatch.setattr("lcsas.utils.subprocess.check_binary_version",
-                        lambda *_a, **_kw: None)
     # CD700 budgets a 737 MB image; the fake ISO is 2 KB.
     monkeypatch.setattr("lcsas.burn.orchestrator.shutil.disk_usage",
                         lambda _p: _Usage(10**13, 0, 10**13))

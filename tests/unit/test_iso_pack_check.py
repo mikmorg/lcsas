@@ -150,9 +150,6 @@ class _ImageXorriso(SubprocessXorrisoRunner):
 
 @pytest.fixture
 def staged(tmp_path, monkeypatch):
-    # The real runner class makes stage() check the binary's version.
-    monkeypatch.setattr("lcsas.utils.subprocess.check_binary_version",
-                        lambda *_a, **_kw: None)
     config = _make_config(tmp_path, num_repos=1)
     conn = get_memory_connection()
     create_all(conn)
