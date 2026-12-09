@@ -14,7 +14,8 @@ The inputs:
   them, in 4-letter prefixes, wrapped over lines, the old one-line card;
   a wrong word is reported by its number on the card.
 - #967 item 2: ``LCSAS_SHARE_PASSPHRASE`` set, ``--passphrase X``, the
-  retired ``LCSAS_KEYSHARE_PASSPHRASE``, a UTF-16 card file (what
+  retired ``LCSAS_KEYSHARE_PASSPHRASE`` (refused in the same words,
+  #1079), a UTF-16 card file (what
   Windows PowerShell ``>`` writes), and a file that is not text at all.
 - CRLF, tabs, a UTF-8 BOM, standard input.
 
@@ -307,14 +308,26 @@ def test_passphrase_option_is_unknown(c_bin: Path, mnemonics: list[str],
         assert "unknown option '--passphrase'" in r.err, r
 
 
+#: What both combiners say when the retired variable is set (#1079).
+#: Not "renamed: use LCSAS_SHARE_PASSPHRASE": neither reads that name
+#: either, because the cards have no passphrase (#967).
+RETIRED_PASSPHRASE_MSG = (
+    "LCSAS_KEYSHARE_PASSPHRASE is set, but share cards have no passphrase: "
+    "unset LCSAS_KEYSHARE_PASSPHRASE and run again\n"
+)
+
+
 def test_retired_passphrase_variable_is_refused(c_bin: Path, mnemonics: list[str],
                                                 tmp_path: Path) -> None:
+    """#1079: both say the cards have no passphrase and the variable
+    should be unset, in the same words, and point at no other name."""
     a = _write(tmp_path / "a.txt", mnemonics[0] + "\n")
     b = _write(tmp_path / "b.txt", mnemonics[1] + "\n")
-    for r in both(c_bin, [a, b], env={"LCSAS_KEYSHARE_PASSPHRASE": "x"}):
+    c, py = both(c_bin, [a, b], env={"LCSAS_KEYSHARE_PASSPHRASE": "x"})
+    for r, prog in ((c, "lcsas-shares"), (py, "combine_shares.py")):
         assert r.rc == 2 and r.out == b"", r
-        assert ("LCSAS_KEYSHARE_PASSPHRASE was renamed: use "
-                "LCSAS_SHARE_PASSPHRASE") in r.err, r
+        assert r.err == f"{prog}: {RETIRED_PASSPHRASE_MSG}", r
+        assert "LCSAS_SHARE_PASSPHRASE" not in r.err, r
 
 
 def test_utf16_card_file(c_bin: Path, mnemonics: list[str], tmp_path: Path) -> None:

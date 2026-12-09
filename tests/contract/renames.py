@@ -4,6 +4,9 @@ ADR 0005 (docs/adr/0005-interface-names-follow-the-glossary.md): every
 name a person types or reads follows CONTEXT.md.  The old names were
 renamed outright, with no aliases.  An old flag or environment variable
 fails with a one-line "renamed: use NEW" message and exit 2 (usage).
+One exception: LCSAS_KEYSHARE_PASSPHRASE, whose new name is not read
+either (#967), fails with exit 2 and a line saying the cards have no
+passphrase and to unset it (#1079).
 
 This table is the contract for the #934 work and the source of the
 retired-name check of #933: a retired name must not appear in
@@ -63,7 +66,8 @@ RENAMES: tuple[Rename, ...] = (
     Rename("LCSAS_KEYSHARE_PASSPHRASE", "LCSAS_SHARE_PASSPHRASE", "env",
            "lcsas-shares, combine_shares.py",
            "#967: the cards have no passphrase, so the new name is not read "
-           "either; the old one is still refused"),
+           "either; the old one is still refused, with a message that says "
+           "so and to unset it rather than \"renamed\" (#1079)"),
     Rename("RECOVER.txt", "RESTORE.txt", "file", "the meta disc"),
     Rename("RECOVER_WINDOWS.txt", "RESTORE_WINDOWS.txt", "file", "the meta disc"),
     Rename("lcsas-keyshare", "lcsas-shares", "program",
