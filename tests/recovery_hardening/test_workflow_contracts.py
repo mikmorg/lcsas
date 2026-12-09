@@ -21,6 +21,10 @@
    again by a branch push.  test.yml keeps both triggers.
 4. Tier-3 path filters (#837).  Each PR-filtered workflow that exercises
    the tier-3 reader starts on a change under ``src/lcsas/restore/``.
+5. Tier-1 and disc-writer path filters (#1101).  A PR-filtered workflow
+   that builds tier 1 from source starts on a change to that source, and
+   the heir-journey workflows start on a change to any lcsas package
+   tests/e2e/fixture_lib.py builds their discs with.
 
 Text-level, YAML-free parsing on purpose (pattern of
 test_ci_gate_inventory.py): the suite is stdlib-only.
@@ -28,6 +32,8 @@ test_ci_gate_inventory.py): the suite is stdlib-only.
 
 from __future__ import annotations
 
+import ast
+import fnmatch
 import re
 import tomllib
 from dataclasses import dataclass
@@ -462,3 +468,91 @@ def test_tier3_workflows_start_on_restore_changes() -> None:
         "to their pull_request paths."
     )
 
+
+# --------------------------------------------------------------------- #
+# Tier-1 and disc-writer path filters (#1101)
+# --------------------------------------------------------------------- #
+
+TIER1_SOURCE_GLOBS = ("recovery/src/**", "recovery/vendored/**")
+# `make -C recovery` with no target, `all` or `test`: builds lcsas-restore.
+_BUILDS_TIER1 = re.compile(r"\bmake\s+-C\s+recovery((\s+(all|test))*)\s*$")
+E2E_JOURNEYS = ("windows-e2e.yml", "macos-e2e.yml")
+FIXTURE_LIB = REPO_ROOT / "tests" / "e2e" / "fixture_lib.py"
+
+
+def _pr_paths(path: Path) -> list[str] | None:
+    on = _on_block(path.read_text(encoding="utf-8"))
+    return _list_under(on.get("pull_request", []), "paths")
+
+
+def _covered(paths: list[str], probe: str) -> bool:
+    return any(fnmatch.fnmatch(probe, g) for g in paths)
+
+
+def test_tier1_builders_start_on_tier1_source_changes() -> None:
+    """#1101: opt-in-gates and format-canary build tier 1 from source but
+    started only on src/lcsas/restore/**, so a tier-1 C PR got neither the
+    full differential nor the canary until Monday."""
+    builders: list[str] = []
+    missing: list[str] = []
+    for p in _workflows():
+        paths = _pr_paths(p)
+        if paths is None:
+            continue  # unfiltered, or no pull_request trigger
+        if not any(_BUILDS_TIER1.search(ln) for ln in _code_lines(p.read_text(encoding="utf-8"))):
+            continue
+        builders.append(p.name)
+        missing += [f"{p.name}: {g}" for g in TIER1_SOURCE_GLOBS if g not in paths]
+    assert {"opt-in-gates.yml", "format-canary.yml"} <= set(builders), (
+        f"tier-1 builders found: {builders} -- detector broken?"
+    )
+    assert not missing, (
+        "These PR-filtered workflows build tier 1 from source, but a change "
+        f"to it does not start them: {missing}"
+    )
+
+
+def _fixture_packages() -> set[str]:
+    """The lcsas packages (or top modules) fixture_lib.py imports."""
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(FIXTURE_LIB.read_text(encoding="utf-8"))):
+        names: list[str] = []
+        if isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            names = [node.module]
+        elif isinstance(node, ast.Import):
+            names = [a.name for a in node.names]
+        for name in names:
+            parts = name.split(".")
+            if parts[0] == "lcsas" and len(parts) > 1:
+                found.add(parts[1])
+    return found
+
+
+def test_e2e_journeys_start_on_the_code_that_writes_their_discs() -> None:
+    """#1101: fixture_lib.py builds the journeys' discs with burn, iso,
+    db, packs, config, keyshare...; a change to xorriso mastering reached
+    the Windows and macOS journeys only on Monday."""
+    pkgs = _fixture_packages()
+    assert {"burn", "iso", "db", "staging"} <= pkgs, f"parsed imports {pkgs}"
+    missing: list[str] = []
+    for name in E2E_JOURNEYS:
+        paths = _pr_paths(WORKFLOWS_DIR / name)
+        assert paths is not None, f"{name}: no pull_request paths filter"
+        for pkg in sorted(pkgs):
+            src = REPO_ROOT / "src" / "lcsas"
+            probe = (f"src/lcsas/{pkg}/__init__.py" if (src / pkg).is_dir()
+                     else f"src/lcsas/{pkg}.py")
+            if not _covered(paths, probe):
+                missing.append(f"{name}: src/lcsas/{pkg}")
+    assert not missing, (
+        "tests/e2e/fixture_lib.py builds the journey discs with these, but a "
+        f"change to them does not start the journey: {missing}.  Add "
+        "`src/lcsas/<pkg>/**` to the pull_request paths."
+    )
+
+
+def test_e2e_filter_check_sees_a_hole(tmp_path: Path) -> None:
+    """The matcher itself: a file entry does not cover its whole package."""
+    assert _covered(["src/lcsas/staging/**"], "src/lcsas/staging/__init__.py")
+    assert not _covered(["src/lcsas/staging/metadata.py"], "src/lcsas/staging/__init__.py")
+    assert not _covered(["src/lcsas/restore/**"], "src/lcsas/iso/__init__.py")

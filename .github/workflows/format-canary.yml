@@ -28,6 +28,11 @@ on:
   pull_request:
     paths:
       - "src/lcsas/restore/**"
+      # The canary builds tier 1 from source and restores with it, so a
+      # tier-1 C change starts it too (#1101).
+      - "recovery/src/**"
+      - "recovery/vendored/**"
+      - "recovery/Makefile"
       - "tests/recovery_hardening/test_format_canary.py"
       - ".github/workflows/format-canary.yml"
   workflow_dispatch: {}
