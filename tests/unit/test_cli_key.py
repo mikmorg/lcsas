@@ -168,7 +168,7 @@ class TestSplitCombineRoundTrip:
             "password", "split", "--repo", "alpha",
             "--threshold", "2", "--shares", "5",
             "--password-file", str(pw_file), "--out", str(out),
-        ]) == 0
+        ]) == 1  # #1087: no config, so not recorded
 
         mfiles = _share_mnemonic_files(out)
         assert len(mfiles) == 5
@@ -235,7 +235,7 @@ class TestSplitCombineRoundTrip:
         assert main([
             "password", "split", "--repo", "alpha",
             "--password-file", str(pw_file),
-        ]) == 0
+        ]) == 1  # #1087: no config, so not recorded
         assert (tmp_path / "shares-alpha").is_dir()
         assert len(_share_mnemonic_files(tmp_path / "shares-alpha")) == 5
 
@@ -249,7 +249,7 @@ class TestSplitCombineRoundTrip:
             "password", "split", "--repo", "alpha",
             "--threshold", "2", "--shares", "5",
             "--password-file", str(pw_file), "--out", str(out),
-        ]) == 0
+        ]) == 1  # #1087: no config, so not recorded
         capsys.readouterr()
 
         cards = _share_card_files(out)
@@ -271,7 +271,7 @@ class TestSplitCombineRoundTrip:
         assert main([
             "password", "split", "--repo", "alpha",
             "--password-file", str(pw_file), "--out", str(out),
-        ]) == 0
+        ]) == 1  # #1087: no config, so not recorded
         capsys.readouterr()
 
         cards = _share_card_files(out)
@@ -290,7 +290,7 @@ class TestSplitCombineRoundTrip:
         assert main([
             "password", "split", "--repo", "alpha",
             "--password-file", str(pw_file), "--out", str(out),
-        ]) == 0
+        ]) == 1  # #1087: no config, so not recorded
         cards = _share_card_files(out)
         trunc = tmp_path / "trunc-card.txt"
         # Keep only the header (drop the share-words line) -> 0 share words.
@@ -317,7 +317,7 @@ class TestSplitCombineRoundTrip:
         assert main([
             "password", "split", "--repo", "alpha",
             "--password-file", str(pw_file), "--out", str(out),
-        ]) == 0
+        ]) == 1  # #1087: no config, so not recorded
         capsys.readouterr()
 
         typed = []
@@ -359,7 +359,7 @@ class TestSplitCombineRoundTrip:
         assert main([
             "password", "split", "--repo", "alpha",
             "--password-file", str(pw_file), "--out", str(out),
-        ]) == 0
+        ]) == 1  # #1087: no config, so not recorded
         capsys.readouterr()
         mfiles = _share_mnemonic_files(out)
         words = mfiles[0].read_text().split()
@@ -406,7 +406,7 @@ class TestWeakPasswordWarning:
                 "--no-verify-repo",
                 "--password-file", str(pw_file), "--out", str(out),
             ])
-        assert rc == 0  # warning, not a block
+        assert rc == 1  # warning, not a block; 1: no config, not recorded (#1087)
         msgs = "\n".join(r.getMessage() for r in caplog.records)
         assert "Weak password" in msgs
         assert "DISC_CONFIDENTIALITY.md" in msgs
@@ -428,7 +428,7 @@ class TestWeakPasswordWarning:
                 "--no-verify-repo",
                 "--password-file", str(pw_file), "--out", str(out),
             ])
-        assert rc == 0
+        assert rc == 1  # #1087: no config, so not recorded
         msgs = "\n".join(r.getMessage() for r in caplog.records)
         assert "Weak password" not in msgs
 
@@ -507,15 +507,103 @@ class TestSplitRecordsState:
     def test_no_config_warns_not_recorded(self, tmp_path: Path, capsys) -> None:
         pw_file = _write_pw_file(tmp_path / "pw")
         out = tmp_path / "shares"
+        # #1087: a split that is not recorded does not exit 0.
         assert main([
             "password", "split", "--repo", "alpha",
             "--password-file", str(pw_file), "--out", str(out),
-        ]) == 0
-        # Reminder still printed; plus a loud "not recorded" warning (the
+        ]) == 1
+        # Reminder still printed; plus a loud "not recorded" error (the
         # CLI logger writes to stdout, see lcsas.log._StdoutHandler).
         captured = capsys.readouterr()
         assert "NEXT STEP" in captured.out
         assert "was NOT recorded" in captured.out
+        # The cards stay valid: never "split again", which would make
+        # cards that cannot combine with these (#1087).
+        assert len(_share_mnemonic_files(out)) == 5
+        assert "Re-run with --config" not in captured.out
+        assert "Do NOT run 'password split' again" in captured.out
+        assert (
+            "password split --repo alpha --record-existing --share-file "
+            f"{out / 'alpha-share-1-card.txt'}"
+        ) in captured.out
+        assert captured.out.rstrip().endswith("alpha-share-1-card.txt")
+
+    def test_catalog_write_failure_advice_records_the_same_split(
+        self, tmp_path: Path, capsys, monkeypatch,
+    ) -> None:
+        """#1087: when the catalog write fails after the cards are written,
+        the split exits 1 and names the command that records THIS split
+        from one card; running that command records it (same split ID),
+        and makes no new shares."""
+        import shlex
+
+        import lcsas.cli.commands.key as key_mod
+        from lcsas.config.settings import load_config
+        from lcsas.db.connection import locked_connection
+        from lcsas.db.key_escrow import get_split_for_repo
+        from lcsas.db.repos import resolve_repo
+        from lcsas.keyshare import extract_mnemonic, share_identifier
+
+        cfg = _config_file(tmp_path, split="true", split_threshold=2,
+                           split_shares=3)
+        out = tmp_path / "shares"
+        real_record = key_mod._record_split_by_name
+
+        def _disk_full(*a: object, **k: object) -> str:
+            raise OSError("database or disk is full")
+
+        monkeypatch.setattr(key_mod, "_record_split_by_name", _disk_full)
+        assert main([
+            "--config", str(cfg),
+            "password", "split", "--repo", "alpha", "--out", str(out),
+        ]) == 1
+        text = capsys.readouterr().out
+        assert "The split was NOT recorded in the catalog: database or disk is full." in text
+        assert "re-run 'lcsas --config ... password split --repo" not in text
+        assert "Do NOT run 'password split' again" in text
+        assert "First set split = true" not in text  # the config has it
+        advised = text.rstrip().split("(this makes no new shares): ")[-1]
+        assert advised.startswith(f"lcsas --config {cfg} password split")
+
+        monkeypatch.setattr(key_mod, "_record_split_by_name", real_record)
+        cards = sorted(out.glob("alpha-share-*-card.txt"))
+        mtimes = [c.stat().st_mtime_ns for c in cards]
+        assert main(shlex.split(advised)[1:]) == 0
+        assert [c.stat().st_mtime_ns for c in cards] == mtimes  # no new shares
+
+        card_id = share_identifier(extract_mnemonic(
+            (out / "alpha-share-1-card.txt").read_text(encoding="utf-8")))
+        config = load_config(cfg)
+        with locked_connection(config.db_path) as conn:
+            repo = resolve_repo(conn, "alpha", None)
+            assert repo is not None
+            rec = get_split_for_repo(conn, repo.repo_id)
+        assert rec is not None
+        assert (rec.threshold, rec.shares, rec.slip39_id) == (2, 3, card_id)
+
+    def test_catalog_write_failure_without_split_config_says_set_it_first(
+        self, tmp_path: Path, capsys, monkeypatch,
+    ) -> None:
+        """#1087: --record-existing checks the cards against lcsas.toml, so
+        the advice says to set split = true (with K/N) first when the
+        config does not say it yet."""
+        import lcsas.cli.commands.key as key_mod
+
+        cfg = _config_file(tmp_path)
+        out = tmp_path / "shares"
+
+        def _fail(*a: object, **k: object) -> str:
+            raise OSError("locked")
+
+        monkeypatch.setattr(key_mod, "_record_split_by_name", _fail)
+        assert main([
+            "--config", str(cfg),
+            "password", "split", "--repo", "alpha", "-k", "2", "-n", "3",
+            "--out", str(out),
+        ]) == 1
+        text = capsys.readouterr().out
+        assert ("First set split = true, split_threshold = 2 and "
+                "split_shares = 3 under [repos.alpha]") in text
 
     def test_config_password_file_used(self, tmp_path: Path) -> None:
         cfg = _config_file(tmp_path)
@@ -1300,7 +1388,7 @@ class TestSplitVerifiesAtWrite:
             "--password-file", str(_write_pw_file(tmp_path / "pw")),
             "--out", str(out),
         ])
-        assert rc == 0
+        assert rc == 1  # #1087: no config, so not recorded
         assert "NOT verified against any repository" in caplog.text
 
 

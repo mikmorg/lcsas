@@ -142,7 +142,7 @@ class TestCombinerInProcess:
             "password", "split", "--repo", "alpha",
             "--threshold", "2", "--shares", "5",
             "--password-file", str(pw_file), "--out", str(out),
-        ]) == 0
+        ]) == 1  # #1087: no config, so not recorded
         capsysbinary.readouterr()
 
         cards = sorted(out.glob("alpha-share-*-card.txt"))
@@ -163,7 +163,7 @@ class TestCombinerInProcess:
         assert cli_main([
             "password", "split", "--repo", "alpha",
             "--password-file", str(pw_file), "--out", str(out),
-        ]) == 0
+        ]) == 1  # #1087: no config, so not recorded
         capsysbinary.readouterr()
 
         cards = sorted(out.glob("alpha-share-*-card.txt"))
@@ -184,7 +184,7 @@ class TestCombinerInProcess:
         assert cli_main([
             "password", "split", "--repo", "alpha",
             "--password-file", str(pw_file), "--out", str(out),
-        ]) == 0
+        ]) == 1  # #1087: no config, so not recorded
         capsys.readouterr()
 
         cards = sorted(out.glob("alpha-share-*-card.txt"))
