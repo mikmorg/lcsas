@@ -165,7 +165,7 @@ def test_remove_of_a_never_burned_repository_leaves_no_orphans(
     # The warning's advice works: abort, stage again, and the new disc
     # carries alpha only.
     (session,) = inst.sessions()
-    assert inst.lcsas("session", "abort", session) == 0
+    assert inst.lcsas("session", "abort", "--yes", session) == 0
     assert label not in inst.labels()
     assert inst.lcsas("stage") == 0
     (new_label,) = inst.labels()

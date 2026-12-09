@@ -949,8 +949,12 @@ def cmd_key_split(args: argparse.Namespace) -> int:
     # The catalog row is what the burn pipeline reconciles against and what
     # disc share-instructions are derived from.  It is keyed by the
     # repository's catalog repo_id, not its name (#571).  Without --config
-    # there is no catalog to write to, so drift-checking is unavailable —
-    # warn loudly.
+    # there is no catalog to write to.
+    # #1087: when the split cannot be recorded, the cards are still good
+    # and may already be handed out.  Splitting again would make cards
+    # that cannot be combined with these, so the advice is to record THIS
+    # split from one of its cards, and the exit code is not 0.
+    not_recorded: str | None = None
     if config is not None:
         try:
             with _open_catalog(args, config) as conn:
@@ -958,12 +962,9 @@ def cmd_key_split(args: argparse.Namespace) -> int:
                     conn, args.repo, threshold, shares, split_id,
                     _config_mirror(config, args.repo), key_file,
                 )
-        except Exception as e:  # noqa: BLE001 - cards are written; don't fail the split
-            logger.warning(
-                "Split succeeded but recording it in the catalog failed: %s. "
-                "Once the catalog is reachable, re-run 'lcsas --config ... "
-                "password split --repo %s' so burn drift-checking works.",
-                e, args.repo,
+        except Exception as e:  # noqa: BLE001 - cards are written; say how to record them
+            not_recorded = (
+                f"The split was NOT recorded in the catalog: {e}."
             )
         else:
             from lcsas.utils.timestamps import utc_now
@@ -977,10 +978,10 @@ def cmd_key_split(args: argparse.Namespace) -> int:
                 "password change cannot be told from this split",
             )
     else:
-        logger.warning(
-            "No --config given: the split was NOT recorded in any catalog, so "
-            "burn-time split drift checking is unavailable. Re-run with "
-            "--config once the catalog is reachable.",
+        not_recorded = (
+            "No config was given or found: the split was NOT recorded in "
+            "any catalog, and 'lcsas stage' refuses a split password until "
+            "it is."
         )
 
     print(
@@ -1006,7 +1007,59 @@ def cmd_key_split(args: argparse.Namespace) -> int:
     # Last, so it is the last line on a terminal too.
     print(estate_card_reminder(
         args, f"so it shows set {args.repo}'s share cards"))
+    if not_recorded is not None:
+        # #1087: last, after NEXT STEP, so it is what the owner reads.
+        logger.error("%s", _split_not_recorded_message(
+            args, config, not_recorded, threshold, shares,
+            out_dir / f"{args.repo}-share-1-card.txt",
+        ))
+        return 1
     return 0
+
+
+def _split_not_recorded_message(
+    args: argparse.Namespace,
+    config: LCSASConfig | None,
+    why: str,
+    threshold: int,
+    shares: int,
+    card: Path,
+) -> str:
+    """What to do when ``password split`` wrote cards it could not record
+    (#1087): keep the cards, do not split again, record this split from
+    one card with ``--record-existing`` (which makes no new shares)."""
+    import shlex
+
+    name = args.repo
+    if config is not None and getattr(args, "config_source", None) == "--config":
+        globals_ = f" --config {shlex.quote(str(args.config))}"
+    elif config is not None:
+        globals_ = ""
+    else:
+        globals_ = " --config <your lcsas.toml>"
+    if getattr(args, "db", None):
+        globals_ += f" --catalog {shlex.quote(str(args.db))}"
+    split, cfg_k, cfg_n = (config.repo_split(name) if config is not None
+                           else (False, 0, 0))
+    record = (
+        f"lcsas{globals_} password split --repo {shlex.quote(name)} "
+        f"--record-existing --share-file {shlex.quote(str(card))}"
+    )
+    if split and (cfg_k, cfg_n) == (threshold, shares):
+        steps = ("Record this split from one of its cards (this makes no "
+                 f"new shares): {record}")
+    else:
+        steps = (f"First set split = true, split_threshold = {threshold} "
+                 f"and split_shares = {shares} under [repos.{name}] in "
+                 "lcsas.toml (the NEXT STEP above): recording checks the "
+                 "cards against them. Then record this split from one of "
+                 f"its cards (this makes no new shares): {record}")
+    return (
+        f"{why} The {shares} cards in {card.parent} are good: keep them, "
+        "and hand them out as planned. Do NOT run 'password split' again: "
+        "a new split makes new cards that cannot be combined with these. "
+        f"{steps}"
+    )
 
 
 def cmd_key_unsplit(args: argparse.Namespace) -> int:

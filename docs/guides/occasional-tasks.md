@@ -286,7 +286,8 @@ lcsas burn --session latest --location Offsite_Safe
 lcsas stage --clean --session latest
 ```
 
-The estate card lists the repositories, so make it again:
+The estate card lists the repositories, so make it again. (Until you do,
+`lcsas status` ends by saying the printed estate card is out of date.)
 
 ```bash
 lcsas estate card --output ~/lcsas/cards/estate-card.txt
@@ -355,6 +356,11 @@ A disc that you destroyed yourself:
 ```bash
 lcsas copy destroy ARCHIVE_BD25_2026_0001 Home_Shelf
 ```
+
+When the disc is the last disc of its volume still in service, `copy
+deprecate` and `copy destroy` first say so and ask you to type `yes`:
+neither can be undone, and the volume becomes a lost volume. (A script
+with no terminal adds `--yes`.)
 
 A disc that you cannot find. It may be in a stranger's hands, and the
 command says what such a person could and could not read from it. It
@@ -707,7 +713,8 @@ Their discs may be kept or destroyed. Record each one you destroy with `lcsas co
 [A disc is damaged, destroyed or lost](#a-disc-is-damaged-destroyed-or-lost).
 
 To give up after `--execute` and before burning, run
-`lcsas session abort latest`: the old volumes go back to `VERIFIED`.
+`lcsas session abort latest`: the old volumes go back to `VERIFIED`. It
+names the session and the volumes it deletes, and asks you to type `yes`.
 
 ## Make a new META disc
 

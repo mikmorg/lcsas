@@ -204,7 +204,7 @@ class TestCmdSessionAbort:
         session_dir, iso_path = self._seed_unburned_session(tmp_path, db)
         capsys.readouterr()  # clear init output
 
-        result = main(["--config", cfg, "session", "abort", "sess-abort-001"])
+        result = main(["--config", cfg, "session", "abort", "--yes", "sess-abort-001"])
         assert result == 0
         out = capsys.readouterr().out
         assert "Aborted session sess-abort-001" in out

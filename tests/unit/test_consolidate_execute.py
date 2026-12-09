@@ -193,12 +193,15 @@ def test_unknown_location_is_refused_before_the_prompt(archive, caplog):
     assert "Unknown location 'Valut'" in caplog.text
 
 
-def test_session_abort_returns_the_sources_to_verified(archive, caplog):
+def test_session_abort_returns_the_sources_to_verified(archive, caplog,
+                                                       monkeypatch):
     cfg, db = archive
     rc, _prompt = _consolidate(cfg)
     assert rc == 0, caplog.text
 
     caplog.clear()
+    # 'latest' asks first (#1096): answer it.
+    monkeypatch.setattr("builtins.input", lambda _p="": "yes")
     assert main(["--config", cfg, "session", "abort", "latest"]) == 0, caplog.text
     assert "OLD_0, OLD_1" in caplog.text
 

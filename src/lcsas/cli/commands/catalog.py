@@ -920,8 +920,10 @@ def cmd_catalog_reconcile(args: argparse.Namespace) -> int:
                 )
                 return 1
             if not confirmed:
+                # #1096: a cancel is the owner's choice, not a failure:
+                # exit 0, as every other cancel does.
                 logger.info("Reconcile canceled — no changes made.")
-                return 1
+                return 0
 
         ghost_ids = [v.volume_id for v in ghosts]
         placeholders = ",".join("?" for _ in ghost_ids)

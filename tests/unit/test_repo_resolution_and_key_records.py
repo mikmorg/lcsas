@@ -173,7 +173,7 @@ def test_second_split_into_a_folder_with_old_cards_is_refused(tmp_path, capsys):
     out = tmp_path / "cards"
     base = ["password", "split", "--repo", "alpha", "--password-file", str(pw),
             "--no-verify-repo", "--out", str(out), "-k", "3"]
-    assert main([*base, "-n", "5"]) == 0
+    assert main([*base, "-n", "5"]) == 1  # #1087: no config, so not recorded
     before = sorted(p.name for p in out.iterdir())
     capsys.readouterr()
 
@@ -191,7 +191,8 @@ def test_other_repositorys_cards_do_not_block_a_split(tmp_path):
     out.mkdir()
     (out / "beta-share-1.txt").write_text("x\n")
     assert main(["password", "split", "--repo", "alpha", "--password-file", str(pw),
-                 "--no-verify-repo", "--out", str(out), "-k", "2", "-n", "3"]) == 0
+                 "--no-verify-repo", "--out", str(out), "-k", "2", "-n", "3"]) == 1
+    # (#1087: exit 1 because with no config the split is not recorded.)
 
 
 # --------------------------------------------------------------------------

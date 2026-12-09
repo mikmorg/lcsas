@@ -554,7 +554,8 @@ def test_catalog_reconcile_confirmation_mentions_receipts(tmp_path, capsys,
         return "no"
 
     monkeypatch.setattr("builtins.input", fake_input)
-    assert main(["--catalog", str(db), "catalog", "reconcile", "--fix"]) == 1
+    # #1096: a cancel exits 0, as every other cancel does.
+    assert main(["--catalog", str(db), "catalog", "reconcile", "--fix"]) == 0
     assert len(prompts) == 1
     assert "receipt" in prompts[0] and "can no longer be imported" in prompts[0]
 

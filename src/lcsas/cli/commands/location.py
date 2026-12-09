@@ -36,11 +36,14 @@ def cmd_location(args: argparse.Namespace) -> int:
     from lcsas.utils.labels import sanitize_name
 
     config = _load_config_opt(args)
-    if config is None:
+    # #1096: list and status only read.  They run with --catalog and no
+    # config, and take neither the catalog lock nor a migration.
+    reads = args.location_command in ("list", "status")
+    if config is None and not (reads and getattr(args, "db", None)):
         _log_no_config("location")
         return 1
 
-    with _open_catalog(args, config) as conn:
+    with _open_catalog(args, config, mode="read" if reads else "write") as conn:
         if args.location_command == "list":
             from lcsas.db.locations import list_locations
             from lcsas.db.queries import get_location_summary
@@ -129,6 +132,7 @@ def cmd_location(args: argparse.Namespace) -> int:
             # #968: the config names locations too, and the catalog cannot
             # change it: say which lines to change.
             stale = []
+            assert config is not None  # only list and status run without
             if config.default_location == args.old_name:
                 stale.append(f'[defaults] location = "{new_name}"')
             for cname, coll in sorted(config.collections.items()):

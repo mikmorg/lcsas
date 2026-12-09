@@ -19,6 +19,7 @@ from lcsas.cli.common import (
     _reburn_hint,
     _resolve_db_path,
     _size_text,
+    estate_card_reminder,
 )
 from lcsas.constants import SESSION_CLEANED
 from lcsas.log import get_logger, log_to_stderr
@@ -482,6 +483,12 @@ def _cmd_status(args: argparse.Namespace) -> int:
 
         stale_count = len(find_stale_copies(conn, args.older_than_days))
         summary = get_archive_status_summary(conn)
+        # #1044: the printed estate card, checked against what it would
+        # print now (needs the config: the card is half config).
+        card_line: str | None = None
+        if config is not None:
+            from lcsas.cli.commands.estate import estate_card_out_of_date
+            card_line = estate_card_out_of_date(conn, config, db_path)
         volumes = list_volumes(conn)
         # #643: show where each volume's discs are (its ACTIVE disc
         # records), not volumes.location, which is only the location it
@@ -831,4 +838,10 @@ def _cmd_status(args: argparse.Namespace) -> int:
             "run 'lcsas stage': it registers the new pack files in the "
             "mirrors first."
         )
+    if card_line is not None:
+        # #1032 Q7/Q11: the reminder 'repo add', 'password split' and
+        # 'repo retire' print, again here for an owner who did not print
+        # the card then.  Last, as there.
+        logger.warning("%s", card_line)
+        logger.info("%s", estate_card_reminder(args, "so it matches the archive"))
     return 0

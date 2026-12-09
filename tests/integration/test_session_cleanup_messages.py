@@ -60,7 +60,7 @@ def test_abort_of_a_burned_session_says_cleaned(
     (session,) = inst.sessions()
     inst.mark_burned(session)
 
-    rc, out = _run(inst, caplog, "session", "abort", session)
+    rc, out = _run(inst, caplog, "session", "abort", "--yes", session)
     assert rc == 0, out
     assert "deleted 0 volume(s)" not in out, out
     assert f"Cleaned session {session}" in out, out

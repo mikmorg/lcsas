@@ -48,7 +48,7 @@ class TestCmdCopy:
         db = tmp_path / "test.db"
         vol_id = _setup_copy_db(db)
 
-        result = main(["--catalog", str(db), "copy", "destroy",
+        result = main(["--catalog", str(db), "copy", "destroy", "--yes",
                        "VOL_GONE", "Home_Shelf"])
         assert result == 0
         out = capsys.readouterr().out
@@ -74,7 +74,7 @@ class TestCmdCopy:
         db = tmp_path / "test.db"
         vol_id = _setup_copy_db(db)
 
-        result = main(["--catalog", str(db), "copy", "deprecate",
+        result = main(["--catalog", str(db), "copy", "deprecate", "--yes",
                        "VOL_GONE", "Home_Shelf"])
         assert result == 0
         out = capsys.readouterr().out

@@ -136,9 +136,17 @@ def cmd_copy(args: argparse.Namespace) -> int:
         # once more.  Since #726 a regained disc puts the volume back in
         # service, and losing it again demotes it.
         was_lost = vol.volume_id in get_lost_volume_ids(conn)
-        if lost and not getattr(args, "yes", False):
-            answer = _confirm_lost(conn, vol.volume_id, args.volume_label,
-                                   args.location)
+        if not getattr(args, "yes", False):
+            if lost:
+                answer = _confirm_lost(conn, vol.volume_id,
+                                       args.volume_label, args.location)
+            else:
+                # #1096: no way back either, and the last disc in service
+                # makes the volume lost: ask, as --lost does.
+                answer = _confirm_last_disc(
+                    conn, vol.volume_id, args.volume_label, args.location,
+                    deprecate=args.copy_command == "deprecate",
+                )
             if answer is not None:
                 return answer
         try:
@@ -230,9 +238,62 @@ def _confirm_lost(
         "be recorded as found later, even if it turns up.",
         label, location, last,
     )
+    return _ask("Type 'yes' to record it as lost, or anything else "
+                "to cancel: ")
+
+
+def _confirm_last_disc(
+    conn: sqlite3.Connection, volume_id: int, label: str, location: str,
+    *, deprecate: bool,
+) -> int | None:
+    """Ask before ``copy destroy``/``copy deprecate`` takes a volume's
+    last disc in service out of service (#1096).
+
+    Neither can be undone, and the volume then becomes a lost volume.
+    With another disc in service, or for a volume consolidation already
+    superseded, nothing is asked.  Returns None to go
+    on, or the exit code, as :func:`_confirm_lost` does.
+    """
+    row = conn.execute(
+        "SELECT status FROM volume_copies WHERE volume_id = ? "
+        "AND location = ?",
+        (volume_id, location),
+    ).fetchone()
+    if row is None or str(row[0]) != "ACTIVE":
+        return None  # deprecate_copy/destroy_copy say what is wrong
+    others = int(conn.execute(
+        "SELECT COUNT(*) FROM volume_copies WHERE volume_id = ? "
+        "AND location != ? AND status = 'ACTIVE'",
+        (volume_id, location),
+    ).fetchone()[0])
+    if others:
+        return None
+    # Only a volume that would become a lost volume: not one already
+    # superseded by consolidation (ADR 0003), whose discs may go quietly.
+    from lcsas.db.queries import DURABLE_VOLUME_STATUSES, deprecated_by_loss
+
+    status = conn.execute(
+        "SELECT status FROM volumes WHERE volume_id = ?", (volume_id,),
+    ).fetchone()
+    if (status is None or (str(status[0]) not in DURABLE_VOLUME_STATUSES
+                           and not deprecated_by_loss(conn, volume_id))):
+        return None
+    recorded = "DEPRECATED (out of service)" if deprecate else "DESTROYED"
+    logger.warning(
+        "This records the disc of %s at %s as %s. It is the last disc of %s "
+        "in service, so %s becomes a lost volume and the next 'lcsas stage' "
+        "puts its packs on a new volume. There is no way back: no command "
+        "puts the disc back in service.",
+        label, location, recorded, label, label,
+    )
+    return _ask("Type 'yes' to record it, or anything else to cancel: ")
+
+
+def _ask(prompt: str) -> int | None:
+    """Ask *prompt*: None to go on, 0 when the owner cancels, 1 when
+    there is no terminal to ask on (``--yes`` confirms without one)."""
     try:
-        if not _confirm("Type 'yes' to record it as lost, or anything else "
-                        "to cancel: "):
+        if not _confirm(prompt):
             logger.info("Canceled: nothing was recorded.")
             return 0
     except (EOFError, OSError):

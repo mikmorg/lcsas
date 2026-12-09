@@ -279,13 +279,16 @@ class TestPruneSyncGuards:
             return real_scandir(path)
 
         monkeypatch.setattr(scanner_mod.os, "scandir", fake_scandir)
+        # #1089 (owner 2026-12-08): an incomplete scan exits 75.
         assert main(["--config", str(config_path), "--catalog", str(db_path),
-                     "scan", "--no-snapshots"]) == 0
+                     "scan", "--no-snapshots"]) == 75
         monkeypatch.undo()
 
         out = capsys.readouterr().out
         assert "INCOMPLETE" in out
         assert "prune-sync skipped" in out
+        assert "The scan of family was incomplete" in out
+        assert "Next: stage" not in out
 
         conn = get_connection(db_path)
         active = list_packs(conn, include_pruned=False)
@@ -308,12 +311,15 @@ class TestPruneSyncGuards:
             register_pack(conn, sha256=sha, size_bytes=1024, repo_id="family")
         conn.close()
 
-        # Without --yes-prune: refused, nothing pruned.
+        # Without --yes-prune: refused, nothing pruned, and (#1089, owner
+        # 2026-12-08) exit 75 with no "Next: stage" line.
         assert main(["--config", str(config_path), "--catalog", str(db_path),
-                     "scan", "--no-snapshots"]) == 0
+                     "scan", "--no-snapshots"]) == 75
         out = capsys.readouterr().out
         assert "Refusing to mark 99/100" in out
         assert "--yes-prune" in out
+        assert "were NOT recorded as pruned" in out
+        assert "Next: stage" not in out
 
         conn = get_connection(db_path)
         assert len(list_packs(conn, include_pruned=False)) == 100
@@ -329,6 +335,120 @@ class TestPruneSyncGuards:
         active = list_packs(conn, include_pruned=False)
         conn.close()
         assert [p.sha256 for p in active] == [shas[0]]
+
+    def test_unreadable_path_exits_75_under_no_prune_sync_too(
+        self, tmp_path, capsys, monkeypatch,
+    ):
+        """#1089: the packs under an unreadable path are not registered,
+        so the scan is incomplete whether or not prune sync runs."""
+        db_path = tmp_path / "catalog.db"
+        mirror = _make_mirror(tmp_path, "family", ["aa" * 32, "bb" * 32])
+        config_path = _write_config(tmp_path, db_path, {"family": mirror})
+        main(["init", "--catalog-path", str(db_path)])
+        conn = get_connection(db_path)
+        create_all(conn)
+        register_repo(conn, "family", "family", str(mirror), "")
+        conn.close()
+
+        import lcsas.packs.scanner as scanner_mod
+        real_scandir = os.scandir
+
+        def fake_scandir(path):
+            if str(path).endswith(f"{os.sep}bb"):
+                raise PermissionError("Permission denied")
+            return real_scandir(path)
+
+        monkeypatch.setattr(scanner_mod.os, "scandir", fake_scandir)
+        assert main(["--config", str(config_path), "--catalog", str(db_path),
+                     "scan", "--no-snapshots", "--no-prune-sync"]) == 75
+        out = capsys.readouterr().out
+        assert "INCOMPLETE" in out
+        assert "prune-sync skipped" not in out
+        assert "Next: stage" not in out
+
+    def test_unmounted_mirror_exits_75(self, tmp_path, capsys):
+        """#1089: a mirror that shows no pack while the catalog knows
+        packs of it is not mounted (or the path is wrong): exit 75."""
+        db_path = tmp_path / "catalog.db"
+        mirror = _make_mirror(tmp_path, "family", ["aa" * 32])
+        config_path = _write_config(tmp_path, db_path, {"family": mirror})
+        main(["init", "--catalog-path", str(db_path)])
+        conn = get_connection(db_path)
+        create_all(conn)
+        register_repo(conn, "family", "family", str(mirror), "")
+        conn.close()
+        assert main(["--config", str(config_path), "--catalog", str(db_path),
+                     "scan", "--no-snapshots"]) == 0
+        capsys.readouterr()
+
+        shutil.rmtree(mirror / "data")  # what an unmounted share looks like
+        assert main(["--config", str(config_path), "--catalog", str(db_path),
+                     "scan", "--no-snapshots"]) == 75
+        out = capsys.readouterr().out
+        assert "The scan of family was incomplete" in out
+        assert "Next: stage" not in out
+        conn = get_connection(db_path)
+        assert len(list_packs(conn, include_pruned=False)) == 1
+        conn.close()
+
+    def test_retired_set_with_its_mirror_gone_exits_0(self, tmp_path, capsys):
+        """#1089: a retired set's mirror may be gone for good (stage
+        exempts it too, #1051), so its scan must not exit 75 forever."""
+        from lcsas.db.repos import set_repo_status
+
+        db_path = tmp_path / "catalog.db"
+        mirror = _make_mirror(tmp_path, "family", ["aa" * 32])
+        config_path = _write_config(tmp_path, db_path, {"family": mirror})
+        main(["init", "--catalog-path", str(db_path)])
+        conn = get_connection(db_path)
+        create_all(conn)
+        register_repo(conn, "family", "family", str(mirror), "")
+        conn.close()
+        assert main(["--config", str(config_path), "--catalog", str(db_path),
+                     "scan", "--no-snapshots"]) == 0
+        conn = get_connection(db_path)
+        set_repo_status(conn, "family", "retired")
+        conn.commit()
+        conn.close()
+        shutil.rmtree(mirror / "data")
+        capsys.readouterr()
+        assert main(["--config", str(config_path), "--catalog", str(db_path),
+                     "scan", "--no-snapshots"]) == 0
+        assert "was incomplete" not in capsys.readouterr().out
+
+    def test_damage_exit_1_wins_over_75(self, tmp_path, capsys, monkeypatch):
+        """#1089: an exit-1 finding (here mirror damage, #947) is not
+        hidden behind the "try again" 75."""
+        db_path = tmp_path / "catalog.db"
+        shas = [f"{i:064x}" for i in range(100)]
+        mirror = _make_mirror(tmp_path, "family", [shas[0]])
+        config_path = _write_config(tmp_path, db_path, {"family": mirror})
+        main(["init", "--catalog-path", str(db_path)])
+        conn = get_connection(db_path)
+        create_all(conn)
+        register_repo(conn, "family", "family", str(mirror), "")
+        for sha in shas:
+            register_pack(conn, sha256=sha, size_bytes=1024, repo_id="family")
+        conn.close()
+
+        # A refused mass prune plus mirror damage (an exit-1 finding,
+        # #947) in one scan: one pack the index still lists.
+        monkeypatch.setattr(
+            "lcsas.packs.delta.DeltaAnalyzer.split_gone",
+            staticmethod(lambda gone, live: (gone[:-1], gone[-1:])),
+        )
+        monkeypatch.setattr(
+            "lcsas.packs.mirror_damage.damage_message",
+            lambda repo, discs: f"Mirror of '{repo}' is damaged (test)",
+        )
+        monkeypatch.setattr(
+            "lcsas.packs.mirror_damage.discs_holding", lambda conn, shas: {},
+        )
+        assert main(["--config", str(config_path), "--catalog", str(db_path),
+                     "scan", "--no-snapshots"]) == 1
+        out = capsys.readouterr().out
+        assert "Refusing to mark" in out
+        assert "is damaged" in out
 
     def test_small_prune_still_automatic(self, tmp_path, capsys):
         """BURN-09: a small prune (≤ threshold) needs no confirmation."""

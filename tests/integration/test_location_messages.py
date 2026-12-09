@@ -181,10 +181,10 @@ def test_copy_destroy_of_one_disc_prints_the_restage_step(
     inst.mark_burned(session, "Offsite")
     (label,) = inst.labels()
     for argv in (("copy", "destroy", label, "Offsite"),
-                 ("copy", "deprecate", label, "Home_Shelf")):
+                 ("copy", "deprecate", "--yes", label, "Home_Shelf")):
         rc, out = _run(inst, caplog, *argv)
         assert rc == 0, out
-        where = argv[3]
+        where = argv[-1]
         assert f"lcsas stage --for-location {where}" in out, (argv, out)
 
 

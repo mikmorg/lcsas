@@ -448,6 +448,10 @@ def ensure_schema(conn: sqlite3.Connection) -> int:
             )
         return version
     create_all(conn)  # runs migrate() on the writable catalog
+    # #1094: a catalog from before the label mark (#676) gets one from its
+    # labels.  Not a schema change: the header field only.
+    from lcsas.db.label_mark import seed_label_high_water
+    seed_label_high_water(conn)
     return CURRENT_SCHEMA_VERSION
 
 

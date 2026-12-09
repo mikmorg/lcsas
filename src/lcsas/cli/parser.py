@@ -249,6 +249,14 @@ def build_parser() -> argparse.ArgumentParser:
     scan_p = subparsers.add_parser(
         "scan",
         help="Scan mirrors for new packs and register them in the catalog.",
+        epilog=(
+            "Exit codes: 0 done; 1 a problem to fix (mirror damage, a "
+            "failed snapshot listing, an unknown --repo); 75 try again: "
+            "part of a mirror could not be read (not mounted?), or packs "
+            "gone from a mirror were not recorded as pruned because there "
+            "were too many (mount the mirror and scan again, or confirm a "
+            "real prune with --yes-prune)."
+        ),
     )
     scan_p.set_defaults(func=cmd_scan)
     scan_p.add_argument(
@@ -533,6 +541,12 @@ def build_parser() -> argparse.ArgumentParser:
                             help="Volume label (e.g. LCSAS_BD25_2026_0001).")
     copy_dep_p.add_argument("location",
                             help="Location holding the disc (e.g. Home_Shelf).")
+    copy_dep_p.add_argument(
+        "--yes", action="store_true", default=False,
+        help="Record it without asking (for scripts). Asks first when the "
+             "disc is the volume's last disc in service; without a "
+             "terminal that needs --yes.",
+    )
 
     copy_des_p = copy_sub.add_parser(
         "destroy",
@@ -552,8 +566,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     copy_des_p.add_argument(
         "--yes", action="store_true", default=False,
-        help="With --lost: record it without asking (for scripts). "
-             "Without a terminal, --lost needs --yes.",
+        help="Record it without asking (for scripts). --lost always asks "
+             "first, and so does a plain destroy of the volume's last disc "
+             "in service; without a terminal those need --yes.",
     )
 
     # --- volume ---
@@ -763,7 +778,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     fromdisc_p.add_argument(
         "--catalog", type=Path, default=None,
-        help="Explicit path to catalog.db (default: <disc>/catalog.db).",
+        help="Explicit path to catalog.db (default: <disc>/catalog.db). "
+             "'lcsas --catalog X restore from-disc' means the same.",
     )
     fromdisc_p.add_argument(
         "--cache-dir", type=Path, default=None,
@@ -882,6 +898,11 @@ def build_parser() -> argparse.ArgumentParser:
     sess_abort_p.add_argument(
         "ref", nargs="?", default="latest",
         help="Session ID or 'latest' (default).",
+    )
+    sess_abort_p.add_argument(
+        "--yes", action="store_true", default=False,
+        help="Abort without asking (for scripts); then name the session by "
+             "its ID, not 'latest'. Without a terminal, abort needs --yes.",
     )
     sess_abort_p.add_argument(
         "--volume", type=str, default=None,
@@ -1032,8 +1053,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Override C compiler (default: cc for host, "
              "<arch>-linux-musl-gcc for cross).",
     )
+    # #1096: SUPPRESS, so the sub-flag does not overwrite the top-level
+    # `lcsas -v recovery build` with False when it is not given here.
     rb.add_argument(
-        "--verbose", "-v", action="store_true",
+        "--verbose", "-v", action="store_true", default=argparse.SUPPRESS,
         help="Show full build output.",
     )
 
@@ -1041,7 +1064,7 @@ def build_parser() -> argparse.ArgumentParser:
         "test", help="Run the recovery toolchain unit-test suite.",
     )
     rt.add_argument(
-        "--verbose", "-v", action="store_true",
+        "--verbose", "-v", action="store_true", default=argparse.SUPPRESS,
         help="Show full test output.",
     )
 
