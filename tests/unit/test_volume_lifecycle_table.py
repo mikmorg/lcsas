@@ -754,6 +754,11 @@ EVENTS: dict[str, Event] = {
         "lcsas copy destroy L Home --lost",
         lambda env: _main("--catalog", str(env.db), "copy", "destroy",
                           env.label, "Home", "--lost", "--yes")),
+    # #1097: the reverse of the three above.
+    "the disc at Home is put back in service": Event(
+        "lcsas copy reinstate L Home --yes",
+        lambda env: _main("--catalog", str(env.db), "copy", "reinstate",
+                          env.label, "Home", "--yes")),
     # --- consolidation and deprecation --------------------------------
     "consolidation starts": Event(
         "lcsas consolidate L --media-type TEST_TINY --execute",
@@ -1820,6 +1825,64 @@ TABLE: dict[str, list[dict[str, str]]] = {
           rc="1",
           says="No disc of <L> recorded at 'Home'"),
     ],
+    "the disc at Home is put back in service": [
+        R("STAGING", "STAGING",
+          rc="1",
+          says="No disc of <L> recorded at 'Home'. Nothing was recorded.",
+          deleted_by="reconcile-waiting abort-volume abort"),
+        R("STAGING, rebuilt", "STAGING",
+          rc="1",
+          says="No disc of <L> recorded at 'Home'. Nothing was recorded."),
+        R("STAGING, burn evidence", "STAGING",
+          rc="1",
+          says="No disc of <L> recorded at 'Home'. Nothing was recorded."),
+        R("STAGING + disc", "STAGING", "Home ACTIVE",
+          rc="1",
+          says="The disc of <L> at 'Home' is already in service. Nothing was recorded."),
+        R("BURNING", "BURNING",
+          rc="1",
+          says="No disc of <L> recorded at 'Home'. Nothing was recorded.",
+          deleted_by="reconcile-waiting abort-volume abort"),
+        R("BURNING, was BURNED", "BURNING",
+          rc="1",
+          says="No disc of <L> recorded at 'Home'. Nothing was recorded."),
+        R("BURNING + disc", "BURNING", "Home ACTIVE",
+          rc="1",
+          says="The disc of <L> at 'Home' is already in service. Nothing was recorded."),
+        R("BURNED, rebuilt", "BURNED",
+          rc="1",
+          says="No disc of <L> recorded at 'Home'. Nothing was recorded."),
+        R("BURNED + disc", "BURNED", "Home ACTIVE",
+          rc="1",
+          says="The disc of <L> at 'Home' is already in service. Nothing was recorded."),
+        R("VERIFIED + disc", "VERIFIED", "Home ACTIVE",
+          rc="1",
+          says="The disc of <L> at 'Home' is already in service. Nothing was recorded."),
+        R("VERIFIED", "VERIFIED",
+          rc="1",
+          says="No disc of <L> recorded at 'Home'. Nothing was recorded."),
+        R("CONSOLIDATING + disc", "CONSOLIDATING", "Home ACTIVE",
+          rc="1",
+          says="The disc of <L> at 'Home' is already in service. Nothing was recorded."),
+        R("CONSOLIDATING", "CONSOLIDATING",
+          rc="1",
+          says="No disc of <L> recorded at 'Home'. Nothing was recorded."),
+        R("DEPRECATED + disc", "DEPRECATED", "Home ACTIVE",
+          rc="1",
+          says="The disc of <L> at 'Home' is already in service. Nothing was recorded."),
+        R("DEPRECATED", "DEPRECATED",
+          rc="1",
+          says="No disc of <L> recorded at 'Home'. Nothing was recorded."),
+        R("DEPRECATED, lost", "BURNED", "Home ACTIVE",
+          events=("NOTE disc at Home put back in service (it was destroyed), NOTE DEPRECATED → "
+                  "BURNED")),
+        R("DESTROYED + disc", "DESTROYED", "Home ACTIVE",
+          rc="1",
+          says="The disc of <L> at 'Home' is already in service. Nothing was recorded."),
+        R("DESTROYED", "DESTROYED",
+          rc="1",
+          says="No disc of <L> recorded at 'Home'. Nothing was recorded."),
+    ],
     "consolidation starts": [
         R("STAGING", "STAGING",
           rc="1",
@@ -2634,9 +2697,10 @@ def test_status_write_sites_are_the_ones_the_table_was_written_for():
     calls (events that shared a sequence share one call) and 9 status
     writes (#892).  #906 removed the ISO check's event (2 calls, 1
     ``_update_status``), #907 the dead ``abort_consolidation`` (1 call).
+    #1097 added ``copy reinstate``'s ``disc_back_in_service`` (1 call).
     A new one needs rows that reach it."""
     counts = Counter(site.kind for site in status_write_sites())
-    assert counts == {"lifecycle event": 25, "_update_status": 17,
+    assert counts == {"lifecycle event": 26, "_update_status": 17,
                       "_delete_volume": 2, "status write": 9}
 
 

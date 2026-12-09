@@ -414,6 +414,10 @@ _CLI_BLOCK = textwrap.dedent("""\
                     f"{snap.snapshot_id[:12]}  {snap.time}  "
                     f"{snap.hostname}  {', '.join(snap.paths)}"
                 )
+            if restorer.unreadable_snapshots:
+                # #1064: tier 1's line.
+                print(f"({len(restorer.unreadable_snapshots)} snapshot "
+                      "file(s) could not be read; see the warnings above)")
             return
 
         target = Path(args.restore_folder)
@@ -448,13 +452,37 @@ _CLI_BLOCK = textwrap.dedent("""\
                 sys.exit(1)
             print(f"[lcsas-restore] wrong password: {exc}", file=sys.stderr)
             sys.exit(EXIT_WRONG_PASSWORD)
+        except SnapshotChoiceError as exc:
+            # #1064: "latest" not taken while a snapshot file could not
+            # be read (tier 1's words, exit 1).
+            print(exc, file=sys.stderr)
+            sys.exit(1)
         except Exception as exc:
-            print(
-                f"[lcsas-restore] restore could not start: {exc}\\n"
-                "  Check the password, --repo path, and that the repository "
-                "metadata is present.",
-                file=sys.stderr,
-            )
+            # #1064: say what stopped it, and whether anything was
+            # restored; the password is named only while no key file
+            # had unlocked the repository.
+            what = f"{type(exc).__name__}: {exc}"
+            if restorer.walk_started:
+                print(
+                    f"[lcsas-restore] the restore stopped: {what}\\n"
+                    "  The files restored before it are in place; the same "
+                    "command run again carries on where it stopped.",
+                    file=sys.stderr,
+                )
+            elif restorer.key_unlocked:
+                print(
+                    f"[lcsas-restore] restore could not start: {what}\\n"
+                    "  Check the --repo path, and that the repository "
+                    "metadata is present.",
+                    file=sys.stderr,
+                )
+            else:
+                print(
+                    f"[lcsas-restore] restore could not start: {what}\\n"
+                    "  Check the password, --repo path, and that the "
+                    "repository metadata is present.",
+                    file=sys.stderr,
+                )
             sys.exit(1)
 
         # Exit 4 (EXIT_NOT_ALL_RESTORED, as tier 1, #875) only for

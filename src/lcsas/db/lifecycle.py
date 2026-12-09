@@ -526,6 +526,7 @@ class VolumeLifecycle:
         location: str | None,
         record_disc: bool,
         detail: str,
+        media_batch: str = "",
     ) -> Volume:
         """The owner says a disc of the volume passed a check done
         elsewhere (``verify --mark-verified``): STAGING or BURNED becomes
@@ -549,6 +550,7 @@ class VolumeLifecycle:
                 notes="Recorded by verify --mark-verified",
                 iso_sha256=staged[0] if staged else None,
                 iso_size_bytes=staged[1] if staged else None,
+                media_serial=media_batch,
                 commit=False,
             )
         if vol.closed_at is None:
@@ -598,6 +600,7 @@ class VolumeLifecycle:
         iso_size_bytes: int | None,
         verified_at: str | None,
         detail: str,
+        media_batch: str = "",
     ) -> Volume:
         """A receipt says a disc of the volume was burned and read back at
         *location*.  Its first disc makes the volume VERIFIED and closed.
@@ -624,6 +627,7 @@ class VolumeLifecycle:
             iso_sha256=iso_sha256,
             iso_size_bytes=iso_size_bytes,
             last_verified_at=verified_at,
+            media_serial=media_batch,
             commit=False,
         )
         return get_volume_by_id(self._conn, volume_id)
@@ -636,6 +640,7 @@ class VolumeLifecycle:
         burn_date: str,
         iso_sha256: str | None,
         iso_size_bytes: int | None,
+        media_batch: str = "",
     ) -> Volume:
         """A receipt says a disc was burned at *location* without a
         read-back (``burn-iso --no-verify``): a STAGING or BURNING volume
@@ -656,6 +661,7 @@ class VolumeLifecycle:
             iso_sha256=iso_sha256,
             iso_size_bytes=iso_size_bytes,
             last_verified_at=None,
+            media_serial=media_batch,
             commit=False,
         )
         return get_volume_by_id(self._conn, volume_id)

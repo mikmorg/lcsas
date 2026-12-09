@@ -442,6 +442,14 @@ only the location tells them apart. These discs are recorded at
 `Home_Shelf`. If a disc fails the comparison, LCSAS says so and records no
 disc: run the same command again with a new blank.
 
+Blank discs from one manufacturing lot can age and fail together. To be
+able to find them later, give the lot printed on the spindle or box to
+`--media-batch`, and every disc this burn records carries it:
+
+```bash
+lcsas burn --session latest --media-batch "Verbatim 2309-17"
+```
+
 **Burn the discs for the second location.** The ISO images are still in the
 staging area, so the same burn session is burned again:
 

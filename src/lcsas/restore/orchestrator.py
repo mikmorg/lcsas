@@ -1076,6 +1076,7 @@ def _restore_with_python_reader(
         NoKeyUnlockedError,
         PurePythonRestorer,
         RestoreAbortedError,
+        SnapshotChoiceError,
         allow_openssl_command,
     )
 
@@ -1098,6 +1099,7 @@ def _restore_with_python_reader(
         "Restoring with the Python reader; looking for packs in: %s",
         ", ".join(str(p) for p in search_paths),
     )
+    restorer: PurePythonRestorer | None = None
     try:
         restorer = PurePythonRestorer(
             repo_path=repo_meta,
@@ -1130,10 +1132,24 @@ def _restore_with_python_reader(
             return 1
         logger.error("Python reader restore failed: wrong password: %s", exc)
         return EXIT_WRONG_PASSWORD
+    except SnapshotChoiceError as exc:
+        # #1064: "latest" not taken while a snapshot file could not be
+        # read; the message says what to run.
+        logger.error("%s", exc)
+        return 1
     except Exception as exc:
         # Setup-level failure (a snapshot that is not there, a damaged
-        # index): fail fast.  Not a password verdict.
-        logger.error("Python reader restore failed: %s", exc)
+        # repository): fail fast.  Not a password verdict.  #1064: an
+        # error once files were being written stopped the restore part
+        # way: say so, with the kind of error.
+        if restorer is not None and restorer.walk_started:
+            logger.error(
+                "Python reader: the restore stopped: %s: %s. The files "
+                "restored before it are in place; run the same command "
+                "again to carry on.", type(exc).__name__, exc)
+        else:
+            logger.error("Python reader restore failed: %s: %s",
+                         type(exc).__name__, exc)
         return 1
     if restorer.failures:
         # Tolerant traversal could not restore one or more items;

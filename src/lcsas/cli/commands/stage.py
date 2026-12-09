@@ -246,6 +246,7 @@ def cmd_stage(args: argparse.Namespace) -> int:
             ),
         )
 
+        dry_run = getattr(args, "dry_run", False)
         if args.clean:
             from lcsas.db.sessions import resolve_session_id
 
@@ -253,12 +254,23 @@ def cmd_stage(args: argparse.Namespace) -> int:
             try:
                 # #968: name the session cleaned, not "latest".
                 session_id = resolve_session_id(conn, session_ref)
-                orch.clean_session(session_id, force=args.force)
+                # #1085: --dry-run shows what would be deleted.
+                orch.clean_session(session_id, force=args.force,
+                                   dry_run=dry_run)
             except ValueError as e:
                 logger.error("%s", e)
                 return 1
-            logger.info(f"Cleaned session: {session_id}")
+            if not dry_run:
+                logger.info(f"Cleaned session: {session_id}")
             return 0
+        # #1085: these only mean something with --clean.
+        for flag, given in (("--session", args.session is not None),
+                            ("--force", args.force)):
+            if given:
+                logger.warning(
+                    "%s is ignored without --clean (it names or aborts "
+                    "the session that --clean removes).", flag,
+                )
 
         # #960: no disc without a password hint, unless the owner says so.
         from lcsas.config.settings import password_hint_problem

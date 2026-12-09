@@ -62,7 +62,7 @@ def test_last_disc_without_terminal_is_refused(tmp_path, capsys, monkeypatch,
     out = _out(capsys)
     assert "It is the last disc of LOST_ME in service" in out
     assert "becomes a lost volume" in out
-    assert "There is no way back" in out
+    assert "If this is a mistake, 'lcsas copy reinstate LOST_ME Home_Shelf'" in out
     assert "add --yes" in out
     assert _disc_status(db, "LOST_ME", "Home_Shelf") == "ACTIVE"
 
@@ -110,7 +110,8 @@ def test_lost_still_asks_with_its_own_words(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr("builtins.input", _no_terminal)
     assert main(["--catalog", str(db), "copy", "destroy", "--lost", "LOST_ME",
                  "Offsite_Safe"]) == 1
-    assert "cannot be recorded as found later" in _out(capsys)
+    assert ("If it turns up later, 'lcsas copy reinstate LOST_ME "
+            "Offsite_Safe' puts it back in service") in _out(capsys)
 
 
 # -- session abort ------------------------------------------------------------

@@ -86,3 +86,79 @@ def test_min_passed_required(tmp_path: Path) -> None:
     f = _write_junit(tmp_path / "j.xml", tests=5)
     with pytest.raises(SystemExit):
         _cmp.main([str(f)])
+
+
+# --- #1099: a skip ceiling and required tests, so the floor cannot drift --
+
+
+def _write_cases(path: Path) -> Path:
+    """A junit file as pytest writes it: 2 passed, 1 skipped, 1 xfail, 1 failed."""
+    path.write_text(
+        '<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests">'
+        '<testsuite name="pytest" errors="0" failures="1" skipped="2" tests="5">'
+        '<testcase classname="tests.integration.test_ecc_repair" name="test_a"/>'
+        '<testcase classname="tests.unit.test_x.TestY" name="test_b[p-1]"/>'
+        '<testcase classname="tests.integration.test_ecc_repair" name="test_c">'
+        '<skipped type="pytest.skip" message="no runnable lcsas-ecc"/></testcase>'
+        '<testcase classname="tests.unit.test_x" name="test_d">'
+        '<skipped type="pytest.xfail" message="known"/></testcase>'
+        '<testcase classname="tests.unit.test_x" name="test_e">'
+        '<failure message="boom"/></testcase>'
+        "</testsuite></testsuites>"
+    )
+    return path
+
+
+def test_count_skipped_includes_xfail(tmp_path: Path) -> None:
+    assert _cmp.count_skipped(_write_cases(tmp_path / "j.xml")) == 2
+
+
+def test_skip_ceiling_fails_above_and_passes_at(tmp_path: Path) -> None:
+    f = _write_junit(tmp_path / "j.xml", tests=100, skipped=5)
+    assert _cmp.main([str(f), "--min-passed", "90", "--max-skipped", "4"]) == 1
+    assert _cmp.main([str(f), "--min-passed", "90", "--max-skipped", "5"]) == 0
+
+
+def test_skip_ceiling_catches_rot_a_drifted_floor_misses(tmp_path: Path) -> None:
+    """#1099: 1100 of 1666 tests turning into skips passed a floor of 540."""
+    f = _write_junit(tmp_path / "j.xml", tests=1708, skipped=1142)
+    assert _cmp.main([str(f), "--min-passed", "540"]) == 0  # the old gate
+    assert _cmp.main([str(f), "--min-passed", "540", "--max-skipped", "45"]) == 1
+
+
+def test_junit_key_maps_node_ids() -> None:
+    assert _cmp.junit_key("tests/integration/test_ecc_repair.py::test_a") == (
+        "tests.integration.test_ecc_repair", "test_a")
+    assert _cmp.junit_key("tests/unit/test_x.py::TestY::test_b[p-1]") == (
+        "tests.unit.test_x.TestY", "test_b[p-1]")
+    with pytest.raises(ValueError):
+        _cmp.junit_key("test_a")
+
+
+def test_require_passes_only_for_a_passed_test(tmp_path: Path) -> None:
+    f = _write_cases(tmp_path / "j.xml")
+    base = [str(f), "--min-passed", "1"]
+    assert _cmp.main([*base, "--require",
+                      "tests/integration/test_ecc_repair.py::test_a"]) == 0
+    assert _cmp.main([*base, "--require",
+                      "tests/unit/test_x.py::TestY::test_b[p-1]"]) == 0
+    # Skipped, xfailed, failed, or not there at all: each fails the job.
+    for node in ("tests/integration/test_ecc_repair.py::test_c",
+                 "tests/unit/test_x.py::test_d",
+                 "tests/unit/test_x.py::test_e",
+                 "tests/unit/test_x.py::test_gone"):
+        assert _cmp.main([*base, "--require", node]) == 1, node
+
+
+def test_output_names_the_rebaseline(tmp_path: Path,
+                                     capsys: pytest.CaptureFixture[str]) -> None:
+    f = _write_junit(tmp_path / "j.xml", tests=1000, skipped=7)
+    assert _cmp.main([str(f), "--min-passed", "900"]) == 0
+    assert "--min-passed 973 --max-skipped 7" in capsys.readouterr().out
+
+
+def test_rebaseline_never_suggests_a_zero_floor_for_a_passing_job() -> None:
+    # 1 * 98 // 100 == 0: a floor that would accept a job running nothing.
+    assert _cmp.rebaseline(1, 0) == "--min-passed 1 --max-skipped 0"
+    assert _cmp.rebaseline(32, 1) == "--min-passed 31 --max-skipped 1"
+    assert _cmp.rebaseline(0, 3) == "--min-passed 0 --max-skipped 3"

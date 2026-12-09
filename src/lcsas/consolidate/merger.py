@@ -33,6 +33,23 @@ def release_consolidation_sources(
     Called when that burn session is aborted, so its sources do not stay
     CONSOLIDATING with nothing left to finish.  Returns their labels.
     """
+    rows = consolidation_sources(conn, session_id)
+    lifecycle = VolumeLifecycle(conn)
+    for volume_id, _label in rows:
+        lifecycle.consolidation_abandoned(volume_id)
+    conn.commit()
+    return [label for _vid, label in rows]
+
+
+def consolidation_sources(
+    conn: sqlite3.Connection,
+    session_id: str,
+) -> list[tuple[int, str]]:
+    """The CONSOLIDATING sources of *session_id*, as (volume_id, label).
+
+    Read only: what :func:`release_consolidation_sources` would release
+    (``stage --clean --force --dry-run`` names them, #1085).
+    """
     rows = conn.execute(
         """SELECT DISTINCT v.volume_id, v.label FROM volumes v
            JOIN volume_events e ON e.volume_id = v.volume_id
@@ -42,11 +59,7 @@ def release_consolidation_sources(
            ORDER BY v.label""",
         (consolidation_note(session_id),),
     ).fetchall()
-    lifecycle = VolumeLifecycle(conn)
-    for row in rows:
-        lifecycle.consolidation_abandoned(row[0])
-    conn.commit()
-    return [row[1] for row in rows]
+    return [(int(r[0]), str(r[1])) for r in rows]
 
 
 @dataclass

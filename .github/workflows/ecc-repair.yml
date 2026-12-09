@@ -89,7 +89,7 @@ jobs:
           LCSAS_ECC_REPAIR=1 pytest tests/integration/test_rs03_doc_conformance.py \
             -v -rfEsX -m integration --junitxml=/tmp/rs03-doc.xml
       - name: The doc-conformance test ran (not skipped)
-        run: python3 scripts/ci_min_passed.py /tmp/rs03-doc.xml --min-passed 1
+        run: python3 scripts/ci_min_passed.py /tmp/rs03-doc.xml --min-passed 1 --max-skipped 0
       - name: RS03 repair proof + dvdisaster cross-conformance
         # Repair proof: below-threshold damage repairs byte-identical, above
         # fails loud. Cross-conformance (FMT-01, #321 closed): lcsas-ecc reads
@@ -102,10 +102,16 @@ jobs:
             -v -rfEsX -m integration --junitxml=/tmp/ecc-repair.xml
       - name: Every repair test ran (not skipped)
         # #831: without dvdisaster, xorriso or lcsas-ecc on the runner the
-        # tests self-skip and the job stayed green.  Weekly run
-        # 43877950099 (2026-11-16): 4 passed; the CRC-layer damage case
-        # (#1066) made it 5.  All five must pass.
-        run: python3 scripts/ci_min_passed.py /tmp/ecc-repair.xml --min-passed 5
+        # tests self-skip and the job stayed green.  #1099: the floor sat
+        # at 5 with 7 tests, so both C-decoder cross-conformance tests
+        # (the only proof our RS03 codec and dvdisaster read each other's
+        # parity) could skip on "no runnable lcsas-ecc" unnoticed.  PR run
+        # 48088355434 (2026-12-08, rc15/ecc): 7 passed, 0 skipped.  Every
+        # test must pass, none may skip, and the pair is named.
+        run: |
+          python3 scripts/ci_min_passed.py /tmp/ecc-repair.xml --min-passed 7 --max-skipped 0 \
+            --require tests/integration/test_ecc_repair.py::test_lcsas_ecc_repairs_dvdisaster_augmented_image \
+            --require tests/integration/test_ecc_repair.py::test_dvdisaster_repairs_lcsas_ecc_augmented_image
       - name: lcsas-ecc on an image past 4 GiB, 32-bit builds included
         # #1067: native, armv7 (qemu) and Windows (wine) each verify and
         # repair a sparse 4.7 GB image whose header, CRC layer and damage
@@ -114,4 +120,4 @@ jobs:
           LCSAS_ECC_REPAIR=1 pytest tests/integration/test_ecc_large_image.py \
             -v -rfEsX -m integration --junitxml=/tmp/ecc-large.xml
       - name: Every large-image case ran (not skipped)
-        run: python3 scripts/ci_min_passed.py /tmp/ecc-large.xml --min-passed 3
+        run: python3 scripts/ci_min_passed.py /tmp/ecc-large.xml --min-passed 3 --max-skipped 0

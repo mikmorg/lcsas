@@ -462,7 +462,11 @@ def test_check_share_bad_checksum() -> None:
     """A share whose checksum fails is reported by its word count (#1008)."""
     mnemonics = split_secret(_MS, threshold=2, count=3)
     words = mnemonics[0].split()
-    words[-1], words[-2] = words[-2], words[-1]  # disturb the RS1024 checksum
+    # Disturb the RS1024 checksum: swap the last word with the nearest
+    # different one (two changed words are always detected).  Swapping
+    # the last two failed when the random share ended in a repeated word.
+    i = next(i for i in range(len(words) - 2, -1, -1) if words[i] != words[-1])
+    words[-1], words[i] = words[i], words[-1]
     assert check_share(" ".join(words)) == _WRONG_OR_MISSING.format(20)
 
 

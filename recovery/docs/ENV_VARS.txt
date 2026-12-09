@@ -514,7 +514,12 @@ LCSAS_TIER_FALLBACK
             exit code; a tier-1 crash is not followed by another tier.
             (It runs tier 1 rather than exec()ing it, so its exit
             handler can still delete the temporary password file,
-            #363.)
+            #363.)  When a tier was killed by a crash signal (exit
+            132-139, 159: running it again would crash again, #1069),
+            the stop text says so and names this switch, and the
+            carry-on command it prints is
+            LCSAS_TIER_FALLBACK=1 sh <tools folder>/resume.sh
+            (resume.sh takes the switch from in front of it).
             1 → run each non-last tier as a subprocess; fall through to
             the next tier (tier 2, then tier 3) on non-zero exit.
             Never after tier-1 exit 77 (wrong password) or 75 (q at
@@ -524,7 +529,10 @@ LCSAS_TIER_FALLBACK
             folder holds its own data\ (rustic-static cannot ask for
             discs), and never after exit 75 or 77.  A set read from
             the discs stops after tier 1 and keeps the tools folder.
-            When lcsas-restore.exe is missing (say, quarantined by
+            When lcsas-restore.exe crashed (a Windows error code such
+            as -1073741819, #1069), such a set stops with exit 1 and a
+            box that points to MANUAL PYTHON RESTORE in
+            RESTORE_WINDOWS.txt.  When lcsas-restore.exe is missing (say, quarantined by
             antivirus), a set read from the discs stops at once, before
             the folder and the password, with exit 64 and a message
             that names the program and points to RESTORE_WINDOWS.txt

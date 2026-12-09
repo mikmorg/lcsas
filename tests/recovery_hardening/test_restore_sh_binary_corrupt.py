@@ -188,3 +188,127 @@ def test_zero_byte_tier2_skipped(tmp_path: Path) -> None:
     assert "pre-flight" in res.stderr, (
         f"missing tier-2 pre-flight diagnostic; stderr:\n{res.stderr}"
     )
+
+
+# ── #1069: a tier killed by a signal ────────────────────────────────
+
+
+def _install_crashing_binary(recovery: Path, name: str, when: str) -> Path:
+    """A binary that kills itself with SIGSEGV (exit 139 to its caller):
+    on ``--help`` (when="help"), on the password check (``--list-*``,
+    when="check", answering ``--help``), or only on the restore
+    (when="restore")."""
+    bin_dir = recovery / "bin" / HOST_TARGET
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    stub = bin_dir / name
+    crash = f'echo "CRASHED_{name}" >&2; kill -SEGV $$'
+    lines = ["#!/bin/sh"]
+    if when == "help":
+        lines.append(f'[ "${{1:-}}" = --help ] && {{ {crash}; }}')
+    else:
+        lines.append('[ "${1:-}" = --help ] && exit 0')
+    if when == "check":
+        lines.append(f'for a in "$@"; do case "$a" in --list-*) {crash} ;; esac; done')
+    else:
+        lines.append('for a in "$@"; do case "$a" in --list-*) exit 0 ;; esac; done')
+    lines.append(crash)
+    stub.write_text("\n".join(lines) + "\n")
+    stub.chmod(0o755)
+    return stub
+
+
+def test_tier1_crashing_on_help_fails_the_preflight(tmp_path: Path) -> None:
+    """#1069: a tier 1 killed by a signal on ``--help`` (139) counted as
+    "it loads"; it then crashed on the restore and, with the default
+    LCSAS_TIER_FALLBACK=0, the run ended with tier 2 never tried.  Any
+    code of 128 and up from ``--help`` now fails the pre-flight."""
+    recovery = tmp_path / "recovery"
+    recovery.mkdir()
+    _make_repo(recovery)
+    _install_crashing_binary(recovery, "lcsas-restore", "help")
+    _install_succeeding_binary(recovery, "rustic-static")
+    res = _run(recovery, tmp_path / "out", {"LCSAS_TIER_FALLBACK": "0"})
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "failed pre-flight" in res.stderr, res.stderr
+    assert "SUCCESS_rustic-static" in res.stdout, res.stdout
+
+
+def test_tier1_crash_on_the_restore_names_the_fallback(tmp_path: Path) -> None:
+    """#1069: tier 1 loads, then is killed by a signal on the restore.
+    The run ends (fallback off) with the crash named, and the way on:
+    LCSAS_TIER_FALLBACK=1 in front of resume.sh.  That command, run,
+    falls through to the next tier."""
+    recovery = tmp_path / "recovery"
+    recovery.mkdir()
+    _make_repo(recovery)
+    _install_crashing_binary(recovery, "lcsas-restore", "restore")
+    _install_succeeding_binary(recovery, "rustic-static")
+    tools = tmp_path / "tools"
+    env = {"LCSAS_TIER_FALLBACK": "0", "LCSAS_TOOLS_DIR": str(tools),
+           "LCSAS_SKIP_SPACE_CHECK": "1"}
+    res = _run(recovery, tmp_path / "out", env)
+    assert res.returncode == 139, res.stdout + res.stderr
+    assert ("[tier 1] lcsas-restore stopped with exit code 139 "
+            "(it crashed: a memory fault).") in res.stderr, res.stderr
+    assert "tried only with LCSAS_TIER_FALLBACK=1" in res.stderr
+    resume = tools / "resume.sh"
+    assert f"    LCSAS_TIER_FALLBACK=1 sh {resume}\n" in res.stderr, res.stderr
+    assert "SUCCESS_rustic-static" not in res.stdout
+
+    again = subprocess.run(
+        ["sh", "-c", f"LCSAS_TIER_FALLBACK=1 sh '{resume}'"],
+        input="stub-password\n", capture_output=True, text=True, timeout=15,
+        env={**os.environ, "LCSAS_MOUNT_DIRS": "", "LCSAS_ALLOW_NO_PACK_SEARCH": "1",
+             "LCSAS_SKIP_SPACE_CHECK": "1"},
+    )
+    # The prefix wins over the LCSAS_TIER_FALLBACK=0 that resume.sh was
+    # written with: tier 1 crashes again and the next tier is tried.  (The
+    # tools-folder copy holds no data/ folder, so rustic then steps aside;
+    # what matters here is that the fallback happened.)
+    assert "[tier 1] exited 139, falling through to tier 2" in again.stderr, \
+        again.stdout + again.stderr
+
+
+def test_ctrl_c_in_tier1_is_not_called_a_crash(tmp_path: Path) -> None:
+    """#1069: 130 (Ctrl-C), 143 and 129 stopped the program on purpose:
+    no crash text, no LCSAS_TIER_FALLBACK advice."""
+    recovery = tmp_path / "recovery"
+    recovery.mkdir()
+    _make_repo(recovery)
+    bin_dir = recovery / "bin" / HOST_TARGET
+    bin_dir.mkdir(parents=True)
+    stub = bin_dir / "lcsas-restore"
+    stub.write_text('#!/bin/sh\n[ "${1:-}" = --help ] && exit 0\nexit 130\n')
+    stub.chmod(0o755)
+    res = _run(recovery, tmp_path / "out", {"LCSAS_TIER_FALLBACK": "0",
+                                             "LCSAS_SKIP_SPACE_CHECK": "1"})
+    assert res.returncode == 130, res.stdout + res.stderr
+    assert "crashed" not in res.stderr and "LCSAS_TIER_FALLBACK=1" not in res.stderr
+
+
+def test_a_crash_at_the_password_check_is_not_taken_for_accepted(tmp_path: Path) -> None:
+    """#1069: password_ok took a tier 1 killed by a signal at the password
+    check (exit 139) for "accepted", in silence.  It now says the password
+    could not be checked, and asks the next program that can (rustic)."""
+    recovery = tmp_path / "recovery"
+    recovery.mkdir()
+    _make_repo(recovery)
+    _install_crashing_binary(recovery, "lcsas-restore", "check")
+    rustic = recovery / "bin" / HOST_TARGET / "rustic-static"
+    rustic.write_text(textwrap.dedent("""\
+        #!/bin/sh
+        for a in "$@"; do
+            if [ "$a" = snapshots ]; then : > "$0.asked"; exit 0; fi
+        done
+        exit 0
+    """))
+    rustic.chmod(0o755)
+    res = _run(recovery, tmp_path / "out",
+               {"LCSAS_TIER_FALLBACK": "0", "LCSAS_INTERACTIVE": "on",
+                "LCSAS_PASSWORD": "stub-password", "LCSAS_SKIP_SPACE_CHECK": "1",
+                "LCSAS_NEWEST_DISC_PROMPT": "0"})
+    assert ("could not check the password: lcsas-restore stopped with\n"
+            "             exit code 139 (it crashed: a memory fault).") in res.stderr, \
+        res.stderr
+    assert rustic.with_name("rustic-static.asked").exists(), res.stderr
+    assert "was not accepted" not in res.stderr

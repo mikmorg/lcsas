@@ -904,6 +904,47 @@ def test_the_question_with_only_the_meta_disc_in_is_not_asked_again(
     assert "The disc in the drive is" not in s.text, s.text
 
 
+def _disc_taken(label: str) -> str:
+    """#1053: said under a disc put into an empty drive."""
+    return (f"  A backup set added after {label} was made may be\n"
+            "  missing: if you have a disc numbered higher than that one, quit\n"
+            "  (Q then ENTER) and start again with that disc in.\n")
+
+
+def test_a_disc_put_into_the_empty_drive_says_what_taking_it_means(
+        tmp_path: Path) -> None:
+    """#1053: with no data disc in, the disc put in is taken as the
+    newest, without a word: an older one left a set added later out of
+    the menu.  Neither the disc nor the script can know that a higher-
+    numbered disc exists, so the script says what taking it means, and
+    how to start again with a higher one."""
+    meta, recovery = _single_drive(tmp_path)
+    discs = _shelf_discs(tmp_path, "0002")
+    env = _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_RELOCATED=str(meta),
+               LCSAS_PASSWORD=GOOD_PW, LCSAS_BACKUP_SET=DOCS_ID)
+    s = _Session([str(RESTORE_SH), "--restore-folder", str(tmp_path / "out"),
+                  str(recovery)], env)
+    s.expect("ENTER, S or Q: ")
+    (meta / "recovery" / "scripts" / "restore.sh").unlink()   # ejected
+    _put_in(tmp_path, discs["0002"])
+    s.send("\n")
+    s.expect(f"Found the data disc labelled {TINY}0002\n")
+    s.expect(_disc_taken(TINY + "0002"))
+    assert s.finish() == 0, s.text
+
+
+def test_a_higher_disc_swapped_for_the_one_named_is_taken_without_it(
+        tmp_path: Path) -> None:
+    """#1053: a disc that was in was named in the question ("If ... is
+    the highest"): the person chose; nothing more is said."""
+    s, discs = _asking(tmp_path, "0002")
+    _put_in(tmp_path, discs["0003"])
+    s.send("\n")
+    s.expect(f"Found the data disc labelled {TINY}0003\n")
+    assert s.finish() == 0, s.text
+    assert "was made may be" not in s.text, s.text
+
+
 @pytest.mark.parametrize(("answer", "rc", "said"), [
     ("s\n", 0, "Skipped: using the copies on the META disc."),
     ("q\n", 65, "Stopped at your request."),

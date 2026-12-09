@@ -13,6 +13,7 @@ import logging
 import os
 import shutil
 import sqlite3
+import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -232,7 +233,28 @@ class UncheckedSnapshotsError(StagingError):
     on no disc (#657) or refuse a waiting session's gap (#946).  Every
     disc carries every repository's snapshot files, so this holds for a
     repository with nothing new to stage as well.
+
+    #1082: the same holds when the password file is there but the check
+    itself fails (an index, tree or snapshot that cannot be read): see
+    :func:`_check_failed_message`.
     """
+
+
+def _check_failed_message(repo_name: str, exc: BaseException) -> str:
+    """#1082: the refusal when the snapshot check of a repository raises."""
+    return (
+        f"Repository '{repo_name}': stage could not check which of its "
+        f"snapshots have all their packs on discs "
+        f"({type(exc).__name__}: {exc}). Every snapshot file would go on "
+        f"these discs, including any whose packs are on no disc, and a "
+        f"staged session waiting to be burned could leave its newest "
+        f"snapshots off the new discs unnoticed. If a backup of this "
+        f"repository (or the copy to its mirror) is still running, let it "
+        f"finish, then stage again. Otherwise check the repository with "
+        f"'rustic check' and make its mirror whole. To stage anyway, set "
+        f"allow_unverified_repo_format = true in [defaults] of lcsas.toml "
+        f"(NOT recommended)."
+    )
 
 
 def _unchecked_message(
@@ -308,6 +330,25 @@ def _unreadable_mirror_message(
 def _device_of(path: Path) -> int:
     """The file system *path* is on (``st_dev``); raises OSError (#965)."""
     return os.stat(path).st_dev
+
+
+def _can_link(src: Path, folder: Path) -> bool:
+    """#1091: whether *src* can be hardlinked into *folder*.
+
+    Links it into a new temporary folder there and removes both.  Raises
+    OSError when that folder cannot be made.
+    """
+    tmp = Path(tempfile.mkdtemp(prefix=".lcsas-linktest-", dir=folder))
+    try:
+        try:
+            os.link(src, tmp / "pack")
+        except OSError:
+            return False
+        os.unlink(tmp / "pack")
+        return True
+    finally:
+        with contextlib.suppress(OSError):
+            os.rmdir(tmp)
 
 
 def _size_text(n: int) -> str:
@@ -522,6 +563,8 @@ class StageResult:
         default_factory=dict)
     # #657: repositories whose snapshots could not be checked (no
     # password_file, or the walk failed); every snapshot was copied.
+    # Only with allow_unverified_repo_format, or a retired repository:
+    # otherwise stage refuses (#994, #1082).
     snapshots_unchecked: dict[str, str] = field(default_factory=dict)
     # #701: the last planned volume, left out because it filled less of
     # its pack space than the minimum fill.  When it was the only
@@ -1561,8 +1604,9 @@ class BurnOrchestrator:
                 _size_text(required), f"{required:,}", free,
                 self._config.staging_path,
                 " The packs count in full: they are copied, not hardlinked, "
-                "because the staging area is not on the file system of "
-                "every mirror." if copied else "",
+                "because a test link from a mirror into the staging area "
+                "failed (another file system, another mount of it, or a "
+                "link the system refuses)." if copied else "",
             )
             return StageResult(
                 session_id="dry-run", media_type=mt,
@@ -1764,18 +1808,33 @@ class BurnOrchestrator:
     ) -> bool:
         """Whether staging copies the packs rather than hardlinking (#965).
 
-        The staged tree hardlinks each pack when the staging area and
-        the pack's mirror are on one file system; then the packs take no
-        new space.  True when any mirror of the plan is elsewhere, or
-        when that cannot be told (a stat fails): count them.
+        The staged tree hardlinks each pack when it can; then the packs
+        take no new space.  True when any mirror of the plan is on
+        another file system, or when a test link of one of its packs
+        into the staging area is refused (#1091: two mounts of one file
+        system, a bind mount or a Docker volume, share ``st_dev`` but
+        refuse a link with EXDEV; ``fs.protected_hardlinks`` refuses a
+        pack another user owns with EPERM), or when that cannot be told
+        (a stat fails, no pack file): count them.  The test link goes in
+        a temporary folder that is removed at once, so a dry run leaves
+        nothing behind.
         """
+        from lcsas.utils.pack_layout import find_pack_file
+
         mirrors = self._get_mirror_paths()
-        repo_ids = {p.repo_id for packs, _b in volume_plans for p in packs}
+        first: dict[str, Pack] = {}
+        for packs, _b in volume_plans:
+            for p in packs:
+                first.setdefault(p.repo_id, p)
         try:
-            staging = _device_of(_nearest_existing(self._config.staging_path))
-            for repo_id in repo_ids:
+            where = _nearest_existing(self._config.staging_path)
+            staging = _device_of(where)
+            for repo_id, pack in sorted(first.items()):
                 mirror = mirrors.get(repo_id)
                 if mirror is None or _device_of(mirror / "data") != staging:
+                    return True
+                src = find_pack_file(mirror / "data", pack.sha256)
+                if src is None or not _can_link(src, where):
                     return True
         except OSError:
             return True
@@ -2074,11 +2133,11 @@ class BurnOrchestrator:
         with the reason)``.  A snapshot is left out when *session_packs*
         do not hold all its needed packs; :meth:`_stage_volumes` decides
         per volume (#813).  A repository that cannot be checked (no
-        password_file, or the walk fails) is not filtered — every
-        snapshot is copied — and is reported as unchecked; with no
-        password_file that is refused (#994, :class:`UncheckedSnapshotsError`)
-        unless ``allow_unverified_repo_format`` is set or the repository
-        is retired.
+        password_file, or the walk fails) would not be filtered — every
+        snapshot copied — so it is refused (#994 no password_file, #1082
+        the walk raised; :class:`UncheckedSnapshotsError`) unless
+        ``allow_unverified_repo_format`` is set or the repository is
+        retired; then it is copied unfiltered and reported as unchecked.
         """
         from lcsas.db.queries import get_archived_pack_ids
         from lcsas.db.repos import REPO_STATUS_RETIRED, get_repo
@@ -2111,7 +2170,16 @@ class BurnOrchestrator:
             try:
                 cov = snapshot_coverage(mirror, password_file, held)
             except (IntegrityError, OSError, ValueError, KeyError) as exc:
-                unchecked[repo.name] = f"snapshot check failed: {exc}"
+                # #1082: fail closed, as #994 does for a missing
+                # password_file: an unfiltered repository puts every
+                # snapshot file on the discs (#657) and skips the #946
+                # gap check.  Same override, same retired exemption.
+                if (not self._config.allow_unverified_repo_format
+                        and repo.status != REPO_STATUS_RETIRED):
+                    raise UncheckedSnapshotsError(
+                        _check_failed_message(repo.name, exc)) from exc
+                unchecked[repo.name] = (
+                    f"snapshot check failed: {type(exc).__name__}: {exc}")
                 _logger.warning(
                     "repo '%s': could not check which snapshots are fully "
                     "on discs (%s); every snapshot file is copied.",
@@ -2858,6 +2926,7 @@ class BurnOrchestrator:
         *,
         force: bool = False,
         never_burned: bool = False,
+        dry_run: bool = False,
     ) -> list[str]:
         """Remove staged ISOs and staging directories for a burn session.
 
@@ -2890,6 +2959,11 @@ class BurnOrchestrator:
         fine: they are duplicates of the durable files under
         ``<db dir>/receipts/`` (:meth:`_write_durable_receipts`), which
         this method never touches.  [BURN-08]
+
+        With *dry_run* (#1085) every refusal above is still checked and
+        raised, then what a real clean would delete is logged and nothing
+        is changed (no catalog row, no file).  Returns the consolidation
+        sources that *force* would return to VERIFIED.
         """
         session_id = resolve_session_id(self._conn, session_ref)
         session_vols = get_session_volumes(self._conn, session_id)
@@ -2925,6 +2999,9 @@ class BurnOrchestrator:
                 f"the packs to the unarchived pool. "
                 f"Use --force to clean AND abort in one step."
             )
+
+        if dry_run:
+            return self._clean_preview(session_id, strandable, force=force)
 
         lifecycle = VolumeLifecycle(self._conn)
         for vid, label in strandable:
@@ -2975,6 +3052,49 @@ class BurnOrchestrator:
                 "Returned %d consolidation source volume(s) to VERIFIED: %s",
                 len(released), ", ".join(released),
             )
+        return released
+
+    def _clean_preview(
+        self,
+        session_id: str,
+        strandable: list[tuple[int, str]],
+        *,
+        force: bool,
+    ) -> list[str]:
+        """Log what :meth:`clean_session` would delete; change nothing
+        (#1085).  Returns the consolidation sources *force* would return
+        to VERIFIED."""
+        from lcsas.consolidate.merger import consolidation_sources
+        from lcsas.db.sessions import get_session, recorded_path
+
+        for vid, label in strandable:
+            reclaim = self._reclaim_summary([vid])
+            _logger.info(
+                "[DRY RUN] Would delete volume %s (no verified disc); %d "
+                "pack(s) would return to the unarchived pool.",
+                label, reclaim.packs_reclaimed,
+            )
+        for sv in get_session_volumes(self._conn, session_id):
+            iso_path = recorded_path(sv.iso_path)
+            if iso_path is not None and iso_path.is_file():
+                _logger.info("[DRY RUN] Would delete %s", iso_path)
+        staging_dir = recorded_path(
+            get_session(self._conn, session_id).staging_dir)
+        if staging_dir is not None and staging_dir.exists():
+            _logger.info("[DRY RUN] Would remove the staging folder %s",
+                         staging_dir)
+        released = ([label for _vid, label in
+                     consolidation_sources(self._conn, session_id)]
+                    if force else [])
+        if released:
+            _logger.info(
+                "[DRY RUN] Would return %d consolidation source volume(s) "
+                "to VERIFIED: %s", len(released), ", ".join(released),
+            )
+        _logger.info(
+            "[DRY RUN] Would mark session %s cleaned. Nothing was deleted.",
+            session_id,
+        )
         return released
 
     def abort_session(

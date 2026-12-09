@@ -113,6 +113,9 @@ class ScriptCase:
     #: so it goes red if wine starts to).
     wine_gap: str = ""
     reader_exit: int = 0
+    #: restore.bat's stub exits with this instead, when set: a crash is
+    #: a signal there (128 + n) and a Windows error code here (#1069).
+    bat_reader_exit: int | None = None
     #: Lines the stub prints on stderr.
     reader_says: tuple[str, ...] = ()
     #: Rows the stub writes to RESTORE_FAILURES.txt: (path, reason).
@@ -171,6 +174,10 @@ _BAT_CARRY_ON = r"To carry on|run the same restore again"
 _ANOTHER = "Restore another backup set"
 
 
+#: 0xC0000005 (access violation) as cmd's ERRORLEVEL shows it.
+_WIN_CRASH = -1073741819
+
+
 def _stopped(rc: int, *, sh: bool) -> str:
     return (_SH_STOPPED if sh else _BAT_STOPPED).format(rc=rc)
 
@@ -208,6 +215,46 @@ SCRIPT_CASES: tuple[ScriptCase, ...] = (
                           not_says=rf"could not be restored|{NEXT_TIER_RAN}|tier 2",
                           resume_advice=True, tools_kept=True,
                           another_set=False),
+    ),
+    # #1069: tier 1 killed by a signal (139, SIGSEGV) / a Windows crash
+    # code (0xC0000005).  Running it again only crashes again: restore.sh
+    # names LCSAS_TIER_FALLBACK=1 in the way on; restore.bat (no such
+    # switch) falls to tier 2 when the set has data\, else stops and
+    # points to the Python reader.
+    ScriptCase(
+        name="tier 1 crashed, set read from the discs",
+        tier="1", reader_exit=139, bat_reader_exit=_WIN_CRASH, next_tier=True,
+        sh=ScriptOutcome(exit=139,
+                         says=r"lcsas-restore stopped with exit code 139 \(it crashed: "
+                              r"a memory fault\)\.(.|\n)*LCSAS_TIER_FALLBACK=1 sh \S*resume\.sh",
+                         not_says=NEXT_TIER_RAN,
+                         resume_advice=True, tools_kept=True,
+                         another_set=False, log="failed-139"),
+        bat=ScriptOutcome(exit=ScriptExit.FAILED,
+                          says=rf"lcsas-restore\.exe crashed \(code {_WIN_CRASH}\)"
+                               r"(.|\n)*MANUAL PYTHON RESTORE",
+                          not_says=rf"{NEXT_TIER_RAN}|To carry on",
+                          another_set=False),
+    ),
+    ScriptCase(
+        name="tier 1 crashed, set with its data folder, no fallback",
+        tier="1", reader_exit=139, bat_reader_exit=_WIN_CRASH, next_tier=True,
+        data=True,
+        sh=ScriptOutcome(exit=139,
+                         says=r"tried only with LCSAS_TIER_FALLBACK=1",
+                         not_says=NEXT_TIER_RAN,
+                         resume_advice=True, tools_kept=True,
+                         another_set=False, log="failed-139"),
+        bat=ScriptOutcome(exit=ScriptExit.OK, says=NEXT_TIER_RAN,
+                          not_says=r"crashed"),
+    ),
+    ScriptCase(
+        name="tier 1 crashed, set with its data folder, fallback on",
+        tier="1", reader_exit=139, next_tier=True, data=True, fallback=True,
+        sh=ScriptOutcome(exit=ScriptExit.OK, says=NEXT_TIER_RAN,
+                         not_says=r"would only crash"),
+        bat=None,
+        bat_why="restore.bat has no LCSAS_TIER_FALLBACK: the row above is its case",
     ),
     ScriptCase(
         # A reader's own 2 is its usage error; the scripts' 2 means the
@@ -779,7 +826,8 @@ def _bat_fixture(case: ScriptCase, meta: Path, stub: Path) -> None:
         if case.data:
             (repo / "data").mkdir()
     if case.tier == "1":
-        _bat_place(stub, bindir / "lcsas-restore.exe", case.reader_exit,
+        rc = case.reader_exit if case.bat_reader_exit is None else case.bat_reader_exit
+        _bat_place(stub, bindir / "lcsas-restore.exe", rc,
                    case.reader_says, case.failures)
     elif case.tier == "2":
         _bat_place(stub, bindir / "rustic-static.exe", case.reader_exit,
