@@ -457,6 +457,40 @@ ROOT_MANIFEST = "MANIFEST.sha256"
 #: build()'s in-progress marker, removed when the build ends.
 _INCOMPLETE_MARKER = ".incomplete"
 
+#: Every name a META build writes at the top of its output folder, or
+#: an older build wrote there (#1113).  build() removes each one before
+#: it writes anything, so a rebuild into an old output folder keeps no
+#: file the new build would not write: not the old tools/lib/pythonX.Y
+#: and keyshare (ToolBundler skips what is there), nor PASSWORD_INFO.txt
+#: and CONFIG_SUMMARY.txt from a build that had a config, nor a
+#: recovery/ when this build bundles none.  The root MANIFEST.sha256
+#: (#1074) hashes every file outside recovery/, so a stale file would be
+#: vouched for.  A name not in this set is not the builder's to remove:
+#: build() refuses to start instead (see _clear_previous_build).
+GENERATED_TOP_LEVEL = frozenset({
+    ROOT_MANIFEST,
+    _INCOMPLETE_MARKER,
+    "START_HERE.txt",
+    "PASSWORD_INFO.txt",
+    "CONFIG_SUMMARY.txt",
+    "DISC_CARE.txt",
+    "VOLUME_INFO.txt",
+    "volume_info.json",
+    "restore.sh",
+    "restore.bat",
+    "combine_shares.py",
+    "python_reader.py",
+    "lcsas",
+    "recovery",
+    "tools",
+    "metadata",
+    SOURCE_DIR,
+    # What older builds put at the top: the retired drivers and pages
+    # (#689, #1008) and the developer files #1008 moved into source/.
+    *(rel for rel in _RETIRED_META_FILES if "/" not in rel),
+    *_DOC_ITEMS,
+})
+
 
 def root_manifest_paths(disc_root: Path) -> list[str]:
     """The files the disc root's MANIFEST.sha256 lists, sorted.
@@ -702,6 +736,9 @@ class MetaVolumeBuilder:
         self._require_restore_driver(self._recovery_dir / "scripts" / "restore.sh")
         self._require_running_source()
         self._output.mkdir(parents=True, exist_ok=True)
+        # After the checks above, so a refused build leaves an earlier
+        # build as it was (#1113).
+        self._clear_previous_build()
 
         # Mark incomplete until all steps succeed
         incomplete_marker = self._output / _INCOMPLETE_MARKER
@@ -726,6 +763,42 @@ class MetaVolumeBuilder:
         incomplete_marker.unlink(missing_ok=True)
 
         return self._output
+
+    def _clear_previous_build(self) -> None:
+        """Remove what an earlier build left in the output folder (#1113).
+
+        Each step below writes its own files, and several skip what is
+        already there, so a rebuild into an old output folder kept files
+        the new build does not write (the old Python standard library
+        and keyshare package under tools/lib/, the config pages of a
+        build that had a config), and the root MANIFEST.sha256 then
+        vouched for them.  Every name in ``GENERATED_TOP_LEVEL`` is
+        removed first, as ``_bundle_metadata`` removes metadata/ (#1075),
+        so the rebuilt folder holds what a build into an empty one does.
+
+        A name outside that set was not written by a META build.  It is
+        not removed: the build stops with a MetaBuildError naming it,
+        before anything is removed, because the root manifest would
+        otherwise list it as part of the disc.
+        """
+        foreign = sorted(
+            entry.name for entry in self._output.iterdir()
+            if entry.name not in GENERATED_TOP_LEVEL
+        )
+        if foreign:
+            raise MetaBuildError(
+                f"the output folder {self._output} holds "
+                f"{', '.join(foreign)}, which a META build does not write. "
+                "The disc's MANIFEST.sha256 would list it as part of the "
+                "disc. Build into an empty folder (or a folder an earlier "
+                "META build made), or move it out first."
+            )
+        for name in sorted(GENERATED_TOP_LEVEL):
+            old = self._output / name
+            if old.is_dir() and not old.is_symlink():
+                shutil.rmtree(old)
+            elif old.exists() or old.is_symlink():
+                old.unlink()
 
     def missing_required_contents(self) -> list[str]:
         """Return required-contents paths absent from the built output.
