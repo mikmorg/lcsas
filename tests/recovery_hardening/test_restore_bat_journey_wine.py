@@ -2075,7 +2075,11 @@ def test_an_exclamation_mark_in_the_profile_or_a_folder(
         _assert_clean(out)
         assert rc == 0, f"rc={rc}\n{out}"
         assert "[C:\\restored]" in first, first
-        assert "C:\\bang!dir has an exclamation mark in its name." in refused, refused
+        # The folder is named back as typed; cmd keeps its "!" in that
+        # echo, the wine on the CI runner (9.0) drops it.  What matters is
+        # the refusal, the question again, and no folder made.
+        assert re.search(r"C:\\bang!?dir has an exclamation mark in its name\.",
+                         refused), refused
         assert not (wine.drive_c / "bangdir").exists()
         assert not (wine.drive_c / "bang!dir").exists()
         assert "(a copy in C:\\lcsas-tools\\in-place)" in out, out
