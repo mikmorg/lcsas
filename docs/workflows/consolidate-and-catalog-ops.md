@@ -938,7 +938,7 @@ each event does from every start state is pinned by
 | `unverified_receipt_imported` | `catalog import-receipts`, `verify_passed=null` (`burn-iso --no-verify`) | `STAGING`/`BURNING → BURNED`; disc recorded |
 | `failing_receipt_imported`    | `catalog import-receipts`, `verify_passed=false`   | first disc: `BURNING →` the status before its burn (#483, #810); no disc recorded |
 | `last_disc_lost`              | `lcsas copy deprecate`/`destroy [--lost]` of the last in-service disc | `→ DEPRECATED` plus an `auto-deprecated:` note, outside the graph (ADR 0003) |
-| `disc_back_in_service`        | a disc of a lost volume recorded or read again     | `DEPRECATED → VERIFIED`/`BURNED`, outside the graph (#726, #752) |
+| `disc_back_in_service`        | a disc of a lost volume recorded or read again, or put back in service by `lcsas copy reinstate` (always `BURNED`: nothing read it, #1097) | `DEPRECATED → VERIFIED`/`BURNED`, outside the graph (#726, #752) |
 | `consolidation_started`       | `lcsas consolidate --execute`, just after staging succeeds | `VERIFIED → CONSOLIDATING`               |
 | `consolidation_finished`      | `lcsas consolidate --deprecate`                    | `VERIFIED`/`CONSOLIDATING → DEPRECATED`; any other status is refused with a one-line reason, and no volume of the command changes (#905) |
 | `consolidation_abandoned`     | `lcsas session abort` or `stage --clean --force` of the consolidation's burn session (#817) | `CONSOLIDATING → VERIFIED` |

@@ -540,9 +540,11 @@ def build_parser() -> argparse.ArgumentParser:
     # --- copy ---
     copy_p = subparsers.add_parser(
         "copy",
-        help="Record the fate of a disc (deprecate/destroy).",
+        help="Record the fate of a disc (deprecate/destroy), or undo it "
+             "(reinstate).",
     )
-    copy_p.set_defaults(func=_usage("Usage: lcsas copy {deprecate,destroy}"))
+    copy_p.set_defaults(func=_usage(
+        "Usage: lcsas copy {deprecate,destroy,reinstate}"))
     copy_sub = copy_p.add_subparsers(dest="copy_command")
 
     copy_dep_p = copy_sub.add_parser(
@@ -574,14 +576,31 @@ def build_parser() -> argparse.ArgumentParser:
         "--lost", action="store_true", default=False,
         help="The disc is lost (whereabouts unknown), not destroyed by you. "
              "Its status is DESTROYED either way; the volume's events "
-             "record it as lost. Asks you to type 'yes' first: a disc "
-             "recorded as lost cannot be recorded as found later.",
+             "record it as lost. Asks you to type 'yes' first. A lost disc "
+             "found again is put back with 'lcsas copy reinstate'.",
     )
     copy_des_p.add_argument(
         "--yes", action="store_true", default=False,
         help="Record it without asking (for scripts). --lost always asks "
              "first, and so does a plain destroy of the volume's last disc "
              "in service; without a terminal those need --yes.",
+    )
+
+    copy_rein_p = copy_sub.add_parser(
+        "reinstate",
+        help="Put a deprecated, destroyed or lost disc back in service (a "
+             "disc found again, or recorded by mistake).",
+    )
+    copy_rein_p.set_defaults(func=cmd_copy)
+    copy_rein_p.add_argument("volume_label",
+                             help="Volume label (e.g. LCSAS_BD25_2026_0001).")
+    copy_rein_p.add_argument("location",
+                             help="Location where the disc is kept (e.g. "
+                                  "Home_Shelf).")
+    copy_rein_p.add_argument(
+        "--yes", action="store_true", default=False,
+        help="Put it back without asking (for scripts). Without a terminal, "
+             "reinstate needs --yes.",
     )
 
     # --- volume ---

@@ -56,6 +56,7 @@ _COMMANDS: dict[str, list[str]] = {
                       "LCSAS_X_001"],
     "copy deprecate": ["copy", "deprecate", "LCSAS_X_001", "Shelf"],
     "copy destroy": ["copy", "destroy", "LCSAS_X_001", "Shelf"],
+    "copy reinstate": ["copy", "reinstate", "LCSAS_X_001", "Shelf"],
     "volume impact": ["volume", "impact", "LCSAS_X_001"],
     "catalog import-receipts": ["catalog", "import-receipts", "missing.json"],
     "catalog validate": ["catalog", "validate", "missing-disc"],

@@ -22,7 +22,7 @@ disc is in hand.
 2. [`lcsas location list`](#lcsas-location-list)
 3. [`lcsas location status`](#lcsas-location-status)
 4. [`lcsas location move`](#lcsas-location-move)
-5. [`lcsas copy deprecate` / `lcsas copy destroy`](#lcsas-copy-deprecate--lcsas-copy-destroy)
+5. [`lcsas copy deprecate` / `lcsas copy destroy`](#lcsas-copy-deprecate--lcsas-copy-destroy) (and `lcsas copy reinstate`)
 6. [Multi-copy sync via `--for-location`](#multi-copy-sync-via---for-location)
 7. [How `volume_copies` and `locations` interact](#how-volume_copies-and-locations-interact)
 8. [Gaps & multi-copy edge cases](#gaps--multi-copy-edge-cases)
@@ -335,10 +335,26 @@ guard stop counting it, and its packs re-enter the next `lcsas stage`.
   a lost volume.
 - Multi-repository — operates on a volume label, independent of repository.
 
+**Undo: `lcsas copy reinstate <volume_label> <location> [--yes]`**
+(#1097). A disc found again, or a mistyped `deprecate`/`destroy`, is put
+back in service. It asks first unless `--yes` (without a terminal it needs
+`--yes`), then `reinstate_copy` (`src/lcsas/db/volume_copies.py`) sets the
+row `ACTIVE` and writes the `NOTE` `disc at <location> put back in service
+(it was deprecated|destroyed|lost)`. The note does not start with `disc at
+<location> recorded as`, so `get_disc_retired_at` and the receipt guard
+(#666) do not read it as a fate. A lost volume comes back in service
+through the lifecycle event `disc_back_in_service` (ADR 0003 §6), as
+`BURNED`, not `VERIFIED`: nothing read the disc. A disc that was lost
+also loses its `last_verified_at`, so `status --stale-copies` lists it
+first until it is read back. A volume deprecated by consolidation stays
+`DEPRECATED`. A disc in service, or none recorded there, is refused.
+Tests: `tests/unit/test_reinstate_disc.py`; the #891 table row "the disc
+at Home is put back in service".
+
 **Source refs:**
-- `build_parser()` (`copy` subparser), `cmd_copy`,
+- `build_parser()` (`copy` subparser), `cmd_copy`, `_reinstate`,
   `_print_lost_volume_packs` (`src/lcsas/cli/commands/copy.py` and `src/lcsas/cli/parser.py`)
-- `src/lcsas/db/volume_copies.py` (`deprecate_copy`, `destroy_copy`)
+- `src/lcsas/db/volume_copies.py` (`deprecate_copy`, `destroy_copy`, `reinstate_copy`)
 
 ---
 

@@ -363,13 +363,12 @@ lcsas copy destroy ARCHIVE_BD25_2026_0001 Home_Shelf
 
 When the disc is the last disc of its volume still in service, `copy
 deprecate` and `copy destroy` first say so and ask you to type `yes`:
-neither can be undone, and the volume becomes a lost volume. (A script
-with no terminal adds `--yes`.)
+the volume becomes a lost volume. (A script with no terminal adds
+`--yes`.)
 
 A disc that you cannot find. It may be in a stranger's hands, and the
 command says what such a person could and could not read from it. It
-first asks you to type `yes`: a disc recorded as lost cannot be recorded
-as found later. (A script with no terminal adds `--yes`.)
+first asks you to type `yes`. (A script with no terminal adds `--yes`.)
 
 ```bash
 lcsas copy destroy --lost ARCHIVE_BD25_2026_0001 Home_Shelf
@@ -407,6 +406,19 @@ mirror is still there and prints the commands that burn them, or the
 
 If the retired repository's mirror is gone, its packs cannot be burned
 again; the discs of it that are left are the ones to restore it from.
+
+**A disc found again, or recorded by mistake.** Put it back in service
+with its label and the location where it is now kept. It asks you to type
+`yes` first:
+
+```bash
+lcsas copy reinstate ARCHIVE_BD25_2026_0001 Home_Shelf
+```
+
+If it was the volume's last disc, the volume is no longer `LOST`, and the
+next `lcsas stage` no longer burns its packs again. Read the disc back
+before you rely on it, above all a disc that was lost and so out of your
+hands: `lcsas verify ARCHIVE_BD25_2026_0001 --disc --location Home_Shelf`.
 
 After any read error, discs from the same media batch may be failing too.
 If you recorded the batch with `--media-batch` when you burned them, list

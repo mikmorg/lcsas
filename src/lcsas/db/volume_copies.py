@@ -596,3 +596,67 @@ def disc_status_word(
         if detail.startswith(prefix):
             return "lost" if detail[len(prefix):].startswith("lost") else "destroyed"
     return "destroyed"
+
+
+def reinstate_copy(
+    conn: sqlite3.Connection,
+    volume_id: int,
+    location: str,
+) -> tuple[str, bool]:
+    """Put a deprecated, destroyed or lost disc back in service (#1097):
+    a disc found again, or a mistyped ``copy deprecate``/``copy destroy``.
+
+    The reverse of :func:`deprecate_copy` and :func:`destroy_copy`.  The
+    disc is ACTIVE again and a NOTE says what it was; the NOTE does not
+    start with the fate prefix, so :func:`get_disc_retired_at` and the
+    receipt guard (#666) do not read it as a fate.  A lost volume that
+    gets its disc back is back in service through the same lifecycle
+    event a disc recorded again sends
+    (:meth:`~lcsas.db.lifecycle.VolumeLifecycle.disc_back_in_service`,
+    ADR 0003 §6), as BURNED, not VERIFIED: nothing read the disc.  A disc
+    that was lost was out of the owner's hands, so its
+    ``last_verified_at`` is cleared, and ``status --stale-copies`` lists
+    it first until it is read back.  A volume deprecated by consolidation
+    stays DEPRECATED.
+
+    Returns the disc's status word before (see :func:`disc_status_word`)
+    and whether the volume came back in service.  Raises ValueError when
+    no disc of the volume is recorded at *location* or it is already in
+    service.  Commits.
+    """
+    copy = get_copy_at_location(conn, volume_id, location)
+    if copy is None:
+        raise ValueError(
+            f"No disc of {_volume_name(conn, volume_id)} recorded at "
+            f"'{location}'"
+        )
+    if copy.status == "ACTIVE":
+        raise ValueError(
+            f"The disc of {_volume_name(conn, volume_id)} at '{location}' "
+            f"is already in service"
+        )
+    was = disc_status_word(conn, volume_id, location, copy.status)
+    if was == "lost":
+        conn.execute(
+            "UPDATE volume_copies SET status = 'ACTIVE', last_verified_at = NULL "
+            "WHERE volume_id = ? AND location = ?",
+            (volume_id, location),
+        )
+    else:
+        conn.execute(
+            "UPDATE volume_copies SET status = 'ACTIVE' "
+            "WHERE volume_id = ? AND location = ?",
+            (volume_id, location),
+        )
+    from lcsas.db.volume_events import add_event
+    add_event(
+        conn, volume_id, "NOTE",
+        location=location,
+        detail=f"disc at {location} put back in service (it was {was})",
+        commit=False,
+    )
+    revived = VolumeLifecycle(conn).disc_back_in_service(
+        volume_id, location=location, verified=False,
+    ) is not None
+    conn.commit()
+    return was, revived

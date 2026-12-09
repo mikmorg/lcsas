@@ -22,7 +22,8 @@ positional arguments:
                         required).
     staging             Manage the staging area.
     location            Manage the locations where discs are kept.
-    copy                Record the fate of a disc (deprecate/destroy).
+    copy                Record the fate of a disc (deprecate/destroy), or undo
+                        it (reinstate).
     volume              Per-volume catalog queries.
     catalog             Catalog management.
     restore             Plan or execute a restore.
@@ -394,16 +395,18 @@ options:
   --from FROM_LOCATION  Source location.
   --to TO_LOCATION      Destination location.
 ===== lcsas copy --help =====
-usage: lcsas copy [-h] {deprecate,destroy} ...
+usage: lcsas copy [-h] {deprecate,destroy,reinstate} ...
 
 positional arguments:
-  {deprecate,destroy}
-    deprecate          Record a disc as deprecated (e.g. damaged, or its
-                       volume deprecated).
-    destroy            Record a disc as destroyed, or with --lost as lost.
+  {deprecate,destroy,reinstate}
+    deprecate           Record a disc as deprecated (e.g. damaged, or its
+                        volume deprecated).
+    destroy             Record a disc as destroyed, or with --lost as lost.
+    reinstate           Put a deprecated, destroyed or lost disc back in
+                        service (a disc found again, or recorded by mistake).
 
 options:
-  -h, --help           show this help message and exit
+  -h, --help            show this help message and exit
 ===== lcsas copy deprecate --help =====
 usage: lcsas copy deprecate [-h] [--yes] volume_label location
 
@@ -427,11 +430,22 @@ options:
   -h, --help    show this help message and exit
   --lost        The disc is lost (whereabouts unknown), not destroyed by you.
                 Its status is DESTROYED either way; the volume's events record
-                it as lost. Asks you to type 'yes' first: a disc recorded as
-                lost cannot be recorded as found later.
+                it as lost. Asks you to type 'yes' first. A lost disc found
+                again is put back with 'lcsas copy reinstate'.
   --yes         Record it without asking (for scripts). --lost always asks
                 first, and so does a plain destroy of the volume's last disc
                 in service; without a terminal those need --yes.
+===== lcsas copy reinstate --help =====
+usage: lcsas copy reinstate [-h] [--yes] volume_label location
+
+positional arguments:
+  volume_label  Volume label (e.g. LCSAS_BD25_2026_0001).
+  location      Location where the disc is kept (e.g. Home_Shelf).
+
+options:
+  -h, --help    show this help message and exit
+  --yes         Put it back without asking (for scripts). Without a terminal,
+                reinstate needs --yes.
 ===== lcsas volume --help =====
 usage: lcsas volume [-h] {impact} ...
 
