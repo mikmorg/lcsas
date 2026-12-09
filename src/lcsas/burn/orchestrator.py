@@ -2724,6 +2724,7 @@ class BurnOrchestrator:
         *,
         force: bool = False,
         never_burned: bool = False,
+        dry_run: bool = False,
     ) -> list[str]:
         """Remove staged ISOs and staging directories for a burn session.
 
@@ -2756,6 +2757,11 @@ class BurnOrchestrator:
         fine: they are duplicates of the durable files under
         ``<db dir>/receipts/`` (:meth:`_write_durable_receipts`), which
         this method never touches.  [BURN-08]
+
+        With *dry_run* (#1085) every refusal above is still checked and
+        raised, then what a real clean would delete is logged and nothing
+        is changed (no catalog row, no file).  Returns the consolidation
+        sources that *force* would return to VERIFIED.
         """
         session_id = resolve_session_id(self._conn, session_ref)
         session_vols = get_session_volumes(self._conn, session_id)
@@ -2791,6 +2797,9 @@ class BurnOrchestrator:
                 f"the packs to the unarchived pool. "
                 f"Use --force to clean AND abort in one step."
             )
+
+        if dry_run:
+            return self._clean_preview(session_id, strandable, force=force)
 
         lifecycle = VolumeLifecycle(self._conn)
         for vid, label in strandable:
@@ -2841,6 +2850,49 @@ class BurnOrchestrator:
                 "Returned %d consolidation source volume(s) to VERIFIED: %s",
                 len(released), ", ".join(released),
             )
+        return released
+
+    def _clean_preview(
+        self,
+        session_id: str,
+        strandable: list[tuple[int, str]],
+        *,
+        force: bool,
+    ) -> list[str]:
+        """Log what :meth:`clean_session` would delete; change nothing
+        (#1085).  Returns the consolidation sources *force* would return
+        to VERIFIED."""
+        from lcsas.consolidate.merger import consolidation_sources
+        from lcsas.db.sessions import get_session, recorded_path
+
+        for vid, label in strandable:
+            reclaim = self._reclaim_summary([vid])
+            _logger.info(
+                "[DRY RUN] Would delete volume %s (no verified disc); %d "
+                "pack(s) would return to the unarchived pool.",
+                label, reclaim.packs_reclaimed,
+            )
+        for sv in get_session_volumes(self._conn, session_id):
+            iso_path = recorded_path(sv.iso_path)
+            if iso_path is not None and iso_path.is_file():
+                _logger.info("[DRY RUN] Would delete %s", iso_path)
+        staging_dir = recorded_path(
+            get_session(self._conn, session_id).staging_dir)
+        if staging_dir is not None and staging_dir.exists():
+            _logger.info("[DRY RUN] Would remove the staging folder %s",
+                         staging_dir)
+        released = ([label for _vid, label in
+                     consolidation_sources(self._conn, session_id)]
+                    if force else [])
+        if released:
+            _logger.info(
+                "[DRY RUN] Would return %d consolidation source volume(s) "
+                "to VERIFIED: %s", len(released), ", ".join(released),
+            )
+        _logger.info(
+            "[DRY RUN] Would mark session %s cleaned. Nothing was deleted.",
+            session_id,
+        )
         return released
 
     def abort_session(
