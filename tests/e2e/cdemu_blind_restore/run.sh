@@ -13,7 +13,7 @@ mkdir -p "$RUN_DIR"
 # Prevent overlapping runs — only one blind-restore at a time.  The lock
 # is a read-only fd on this directory, not a file in /tmp: run.sh runs as
 # the invoking user (make blind-restore) and as root (run_variant.sh,
-# under sudo -E), and with fs.protected_regular=2 neither can reopen a
+# under sudo), and with fs.protected_regular=2 neither can reopen a
 # /tmp file the other created (#559).  flock(2) works on a directory fd,
 # needs no write access and leaves nothing behind.  Only this shell holds
 # it: the agent is started with fd 9 closed, so the lock goes when run.sh

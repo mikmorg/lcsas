@@ -158,6 +158,17 @@ blind-restore-x5:
 blind-restore-teardown:
 	sudo tests/e2e/cdemu_blind_restore/teardown.sh
 
+# How the variant targets start run_variant.sh as root (#1055).  sudo-rs
+# (Ubuntu 26.04's sudo) ignores `sudo -E` and always resets the
+# environment, so the variables a run reads go along by name through
+# `sudo env`, which sudo-rs and classic sudo both honour.  A variable goes
+# only if it is set: set-but-empty LCSAS_VARIANT_XFAIL means "no XFAILs".
+# TMPDIR stays behind, as it did under `sudo -E`: set LCSAS_BLIND_TMPDIR
+# to move the run folders.
+BLIND_ENV_VARS := LCSAS_BLIND_TMPDIR LCSAS_BLIND_KEEP_RUN LCSAS_BLIND_KEEP_DAYS \
+	LCSAS_VARIANT_XFAIL BLIND_MODEL MAX_TURNS CDEMU_USER
+BLIND_SUDO = sudo env $(foreach v,$(BLIND_ENV_VARS),$(if $(filter environment command,$(origin $(v))),'$(v)=$(subst ','\'',$(value $(v)))'))
+
 # Adversarial blind-restore variants (issue #214).  Loops the blind
 # test through fixtures that force each recovery-cascade fallback
 # path or stress an unusual repository topology.  Currently shipping 5
@@ -196,7 +207,7 @@ blind-restore-variants:
 	fi
 	@for v in tier1-missing tier1-tier2-missing single-tenant 5-tenant no-catalog; do \
 		echo "=== variant: $$v ==="; \
-		sudo -E bash tests/e2e/cdemu_blind_restore/run_variant.sh $$v \
+		$(BLIND_SUDO) bash tests/e2e/cdemu_blind_restore/run_variant.sh $$v \
 		    || { echo "FAIL: variant $$v" >&2; exit 1; }; \
 		$(MAKE) blind-restore-teardown; \
 	done
@@ -216,7 +227,7 @@ blind-restore-single-key:
 		echo "       Re-invoke with LCSAS_BLIND_ACK_COST=1 to proceed." >&2; \
 		exit 1; \
 	fi
-	sudo -E bash tests/e2e/cdemu_blind_restore/run_variant.sh single-key \
+	$(BLIND_SUDO) bash tests/e2e/cdemu_blind_restore/run_variant.sh single-key \
 	    || { echo "FAIL: variant single-key" >&2; $(MAKE) blind-restore-teardown; exit 1; }
 	$(MAKE) blind-restore-teardown
 
@@ -226,7 +237,7 @@ blind-restore-split-2of5:
 		echo "       Re-invoke with LCSAS_BLIND_ACK_COST=1 to proceed." >&2; \
 		exit 1; \
 	fi
-	sudo -E bash tests/e2e/cdemu_blind_restore/run_variant.sh split-key-2of5 \
+	$(BLIND_SUDO) bash tests/e2e/cdemu_blind_restore/run_variant.sh split-key-2of5 \
 	    || { echo "FAIL: variant split-key-2of5" >&2; $(MAKE) blind-restore-teardown; exit 1; }
 	$(MAKE) blind-restore-teardown
 
@@ -245,7 +256,7 @@ blind-restore-split-docs:
 		echo "       Re-invoke with LCSAS_BLIND_ACK_COST=1 to proceed." >&2; \
 		exit 1; \
 	fi
-	sudo -E bash tests/e2e/cdemu_blind_restore/run_variant.sh split-key-docs \
+	$(BLIND_SUDO) bash tests/e2e/cdemu_blind_restore/run_variant.sh split-key-docs \
 	    || { echo "FAIL: variant split-key-docs" >&2; $(MAKE) blind-restore-teardown; exit 1; }
 	$(MAKE) blind-restore-teardown
 
@@ -259,7 +270,7 @@ blind-restore-mixed-split:
 		echo "       Re-invoke with LCSAS_BLIND_ACK_COST=1 to proceed." >&2; \
 		exit 1; \
 	fi
-	sudo -E bash tests/e2e/cdemu_blind_restore/run_variant.sh mixed-split \
+	$(BLIND_SUDO) bash tests/e2e/cdemu_blind_restore/run_variant.sh mixed-split \
 	    || { echo "FAIL: variant mixed-split" >&2; $(MAKE) blind-restore-teardown; exit 1; }
 	$(MAKE) blind-restore-teardown
 

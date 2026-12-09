@@ -130,7 +130,8 @@ checker's reason under its FAIL line.
 │    • disc-loader         (in PATH, setuid via /usr/local/bin/disc-loader)  │
 │    • tmux                (in PATH; required to drive interactive prompts)  │
 │    • /dev/sr0            (apparent real optical drive)                     │
-│    • sudo NOPASSWD for: mount -o ro /dev/sr0 *, umount *, disc-loader      │
+│    • sudo NOPASSWD for exact commands only (#1055): mount/umount           │
+│      of /dev/sr0 at /mnt or /media, disc-loader                            │
 │                                                                            │
 │  Must drive the interactive restore.sh through tmux:                       │
 │    • tmux new-session ... 'sh restore.sh ~/restored/ latest'               │
@@ -268,12 +269,21 @@ Create unix user `lcsas-blind` with home `/home/lcsas-blind`. Populate:
 ~/restored/         # empty, target of the restore
 ```
 
-Sudoers entry (`/etc/sudoers.d/lcsas-blind`, validated with `visudo -c`):
+Sudoers entry (`/etc/sudoers.d/lcsas-blind`, validated with `visudo -c`),
+built from `AGENT_SUDO_COMMANDS` in `setup.py`. Every command line is
+exact, with no wildcard in its arguments: sudo-rs, the sudo of Ubuntu
+26.04, rejects one (#1055). The list covers each mount and unmount form
+the prompts, `restore-shell` and the on-disc docs give;
+`tests/unit/test_blind_sudoers.py` checks that and parses the rule with
+each `visudo` it finds.
 
 ```
-lcsas-blind ALL=(root) NOPASSWD: /usr/bin/mount -o ro /dev/sr0 *, \
-                                  /usr/bin/umount *, \
-                                  /usr/local/bin/disc-loader
+lcsas-blind ALL=(root) NOPASSWD: /usr/bin/mount /dev/sr0 /mnt, \
+    /usr/bin/mount /dev/sr0 /media, /usr/bin/mount -o ro /dev/sr0 /mnt, \
+    /usr/bin/mount -o ro /dev/sr0 /media, /usr/bin/umount /mnt, \
+    /usr/bin/umount /media, /usr/bin/umount /dev/sr0, \
+    /usr/bin/umount -l /mnt, /usr/bin/umount -l /media, \
+    /usr/local/bin/disc-loader
 ```
 
 System-wide hardening:
@@ -533,7 +543,7 @@ to run unless `LCSAS_BLIND_ACK_COST=1` is set. The target drives
 `blind_runs.py score` (never "the newest run dir", #830): a pass needs all
 16 of `verify.sh`'s checks to run and pass, that is OUTCOME and CONDUCT
 both pass. The base is
-`$LCSAS_BLIND_TMPDIR`, else `$TMPDIR`, else `/tmp` (`sudo -E` drops
+`$LCSAS_BLIND_TMPDIR`, else `$TMPDIR`, else `/tmp` (`sudo` drops
 `TMPDIR`). A passing run removes its run dir, a failing one keeps it, and
 `run.sh` prunes kept run dirs older than `LCSAS_BLIND_KEEP_DAYS` (default
 14; #840). Run `teardown.sh` separately (`make blind-restore-teardown`)
