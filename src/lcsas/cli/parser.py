@@ -249,6 +249,14 @@ def build_parser() -> argparse.ArgumentParser:
     scan_p = subparsers.add_parser(
         "scan",
         help="Scan mirrors for new packs and register them in the catalog.",
+        epilog=(
+            "Exit codes: 0 done; 1 a problem to fix (mirror damage, a "
+            "failed snapshot listing, an unknown --repo); 75 try again: "
+            "part of a mirror could not be read (not mounted?), or packs "
+            "gone from a mirror were not recorded as pruned because there "
+            "were too many (mount the mirror and scan again, or confirm a "
+            "real prune with --yes-prune)."
+        ),
     )
     scan_p.set_defaults(func=cmd_scan)
     scan_p.add_argument(

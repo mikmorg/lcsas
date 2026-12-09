@@ -137,6 +137,12 @@ options:
   --no-prune-sync    Don't mark packs as pruned when absent from mirror.
   --yes-prune        Confirm a mass-prune: allow one scan to mark more than
                      max(10, 20% of a repository's active packs) as pruned.
+
+Exit codes: 0 done; 1 a problem to fix (mirror damage, a failed snapshot
+listing, an unknown --repo); 75 try again: part of a mirror could not be read
+(not mounted?), or packs gone from a mirror were not recorded as pruned
+because there were too many (mount the mirror and scan again, or confirm a
+real prune with --yes-prune).
 ===== lcsas pack --help =====
 usage: lcsas pack [-h] {unprune} ...
 

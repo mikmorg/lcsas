@@ -364,6 +364,20 @@ mark them as pruned" step.
   an over-threshold prune set is skipped with a warning rather than flipping
   live packs to `is_pruned = 1`. `--yes-prune` overrides only the
   over-threshold guard, not the incomplete-scan guard.
+- **Exit code 75** (`EX_TEMPFAIL`, "try again"; owner decision on #1089):
+  the scan exits 75, and prints no `Next: stage` line, when
+  - a mirror path could not be read (`scan_result.errors` non-empty), with
+    or without `--no-prune-sync` (packs under that path were not
+    registered either), or a mirror shows no pack at all while the
+    catalog has active packs of it (not mounted, or a wrong path); or
+  - the mass-prune guard refused to record packs as pruned (no
+    `--yes-prune`).
+
+  A closing line says which repositories and what to do: mount the mirror
+  (or fix its permissions) and scan again, or scan again with
+  `--yes-prune` when rustic really pruned them.  A finding that exits 1
+  (mirror damage, a refused config table, a failed snapshot listing) wins
+  over 75.  Pinned by `tests/unit/test_cli_scan.py::TestPruneSyncGuards`.
 - Note that `DeltaAnalyzer.detect_pruned` additionally bails out with a
   warning if the scanner result is *empty* (totally unreachable mirror),
   treating it as "cannot detect pruned packs" rather than "every pack is
