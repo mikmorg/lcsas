@@ -2332,11 +2332,12 @@ class BurnOrchestrator:
                 burn_date = utc_now()
 
                 # Post-burn verification  [S1][BURN-04][FMA-03]
-                # Step 1: -check_media readability smoke test.
-                # Step 2: PVD Volume ID must match the volume label
+                # Step 1: PVD Volume ID must match the volume label
                 # (wrong-disc guard).
-                # Step 3: exact-length device read-back hashed against
-                # the ISO SHA-256 recorded at stage time — a readable
+                # Step 2: exact-length device read-back hashed against
+                # the ISO SHA-256 recorded at stage time (it reads every
+                # byte, so -check_media runs only with no hash, #1081)
+                # — a readable
                 # disc that doesn't carry the mastered image (wrong
                 # disc, silent mis-burn, truncation) must never reach
                 # VERIFIED.
@@ -2586,16 +2587,18 @@ class BurnOrchestrator:
         iso_path: Path,
         event_date: str | None = None,
     ) -> bool:
-        """Three-step post-burn verification of the disc in *device*
-        (BURN-04 + FMA-03).
+        """Post-burn verification of the disc in *device* (BURN-04 +
+        FMA-03).
 
-        Step 1 — ``xorriso -check_media``: readability smoke test.
-        Step 2 — PVD Volume ID must equal the volume label (wrong-disc
+        Step 1 — PVD Volume ID must equal the volume label (wrong-disc
         guard).
-        Step 3 — read back exactly the recorded ISO byte length from the
+        Step 2 — read back exactly the recorded ISO byte length from the
         device and compare its SHA-256 to the hash recorded at stage
-        time.  ``-check_media`` alone never grants a pass when a hash is
-        on record: any readable disc sitting in the tray would pass it.
+        time.  That reads every byte of the image, so it proves
+        readability too; ``xorriso -check_media`` runs only for a volume
+        with no hash on record and no ISO to hash (#1081).
+        ``-check_media`` alone never grants a pass when a hash is on
+        record: any readable disc sitting in the tray would pass it.
 
         Records VERIFY_PASS/VERIFY_FAIL events with ``commit=False``
         (the caller owns the transaction), dated *event_date* when given:
@@ -2610,9 +2613,6 @@ class BurnOrchestrator:
                 commit=False,
             )
             return False
-
-        if not self._xorriso.verify_disc(device):
-            return fail("Post-burn read-back failed")
 
         # Disc identity: the PVD Volume ID was written from the volume
         # label at mastering time, so a mismatch means the disc in the
@@ -2638,7 +2638,12 @@ class BurnOrchestrator:
             else:
                 # Genuine pre-Phase-13 row (no hash ever recorded) AND the
                 # ISO is gone: readability is all the evidence available —
-                # preserve old semantics.
+                # preserve old semantics.  Only here does -check_media
+                # run: the hash read-back below reads every byte of the
+                # image, so a second full pass would only add hours and a
+                # timeout that rolled back a good disc (#1081).
+                if not self._xorriso.verify_disc(device):
+                    return fail("Post-burn read-back failed")
                 add_event(
                     self._conn, sv.volume_id, "VERIFY_PASS",
                     location=location,

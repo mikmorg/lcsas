@@ -520,18 +520,17 @@ def _burn_iso_readback(
 ) -> tuple[bool, str | None]:
     """burn-iso's check of the disc in *device* against the ISO (#664).
 
-    The same three steps as the direct burn path (``_verify_burned_disc``):
-    ``xorriso -check_media`` (readable), the PVD volume ID equals *label*
-    (FUP-01: the right disc), then exactly *iso_size_bytes* read back from
-    the device must have the ISO's SHA-256.  Returns ``(passed, hash read
-    back)``; the hash is None when the read-back did not run or failed.
+    The same steps as the direct burn path (``_verify_burned_disc``): the
+    PVD volume ID equals *label* (FUP-01: the right disc), then exactly
+    *iso_size_bytes* read back from the device must have the ISO's
+    SHA-256.  That read covers every byte of the image, so no separate
+    ``xorriso -check_media`` pass runs (#1081: it doubled the time and
+    its fixed timeout failed good BD50/BDXL discs).  Returns ``(passed,
+    hash read back)``; the hash is None when the read-back did not run or
+    failed.
     """
     from lcsas.burn.device_verify import read_device_sha256
 
-    if not runner.verify_disc(device=device):
-        logger.error(f"Disc in {device} failed the readability check "
-                     "(xorriso -check_media).")
-        return False, None
     disc_id = runner.read_disc_volume_id(device=device)
     if disc_id != label:
         logger.error(

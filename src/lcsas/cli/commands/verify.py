@@ -44,10 +44,12 @@ def _verify_disc_against_recorded_hash(
 
     Returns True when the disc's bytes match the ISO hash recorded at
     stage time, or when no hash was ever recorded (pre-Phase-13 volume:
-    readability is all the evidence available).  Returns False on
-    mismatch, on read errors, and when a hash is recorded but the ISO
-    byte length cannot be determined (-check_media alone is not enough
-    evidence for a volume that carries a hash).
+    readability is all the evidence available) and ``xorriso
+    -check_media`` reads the whole disc, timed for the volume's medium
+    (#1081).  Returns False on mismatch, on read errors, and when a hash
+    is recorded but the ISO byte length cannot be determined
+    (-check_media alone is not enough evidence for a volume that carries
+    a hash).
 
     Hash + length come from ``session_volumes`` (written at stage time),
     falling back to ``volume_copies`` — the disc rows survive receipt
@@ -86,6 +88,18 @@ def _verify_disc_against_recorded_hash(
             iso_size = copy_row["iso_size_bytes"]
 
     if expected is None:
+        from lcsas.iso.xorriso import SubprocessXorrisoRunner
+
+        (capacity,) = conn.execute(
+            "SELECT capacity_bytes FROM volumes WHERE volume_id = ?",
+            (volume_id,),
+        ).fetchone()
+        ok = SubprocessXorrisoRunner().verify_disc(
+            device=device, size_bytes=iso_size or capacity,
+        )
+        logger.info(f"  Disc verify (check_media): {'PASS' if ok else 'FAIL'}")
+        if not ok:
+            return False
         logger.warning(
             "  No recorded ISO SHA-256 for %s — device hash check skipped "
             "(pre-Phase-13 volume); check_media proved readability only.",
@@ -163,14 +177,11 @@ def _check_disc_for_volume(
             f"'{label}'. Nothing was recorded."
         )
         return "NO_DISC"
-    ok = runner.verify_disc(device=device)
-    logger.info(f"  Disc verify (check_media): {'PASS' if ok else 'FAIL'}")
-    if not ok:
-        return "FAIL"
-    # BURN-04: -check_media proves only readability — any readable disc
-    # in the tray passes it.  Read back the recorded ISO byte length
-    # from the device and compare against the SHA-256 recorded at
-    # stage time.
+    # BURN-04: read back the recorded ISO byte length from the device and
+    # compare against the SHA-256 recorded at stage time.  That reads
+    # every byte of the image, so -check_media (readability only: any
+    # readable disc in the tray passes it) runs only when no hash is on
+    # record (#1081).
     if _verify_disc_against_recorded_hash(conn, volume_id, label, device):
         return "PASS"
     return "FAIL"

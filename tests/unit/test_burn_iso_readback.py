@@ -128,13 +128,19 @@ class TestBurnIsoReadBack:
         device.write_bytes(iso.read_bytes())
         out = tmp_path / "receipts"
 
-        with _drive(check_media=False), patch(
+        # #1081: no -check_media pass; the read-back is what finds an
+        # unreadable disc, and the receipt records no read-back hash.
+        with _drive() as mocks, patch(
             "lcsas.burn.device_verify.read_device_sha256",
+            side_effect=OSError("read error at offset 0"),
         ) as reader:
             assert _run(iso, device, out) == 1
 
-        reader.assert_not_called()
-        assert _receipt(out)["verify_passed"] is False
+        reader.assert_called_once()
+        mocks["verify_disc"].assert_not_called()
+        receipt = _receipt(out)
+        assert receipt["verify_passed"] is False
+        assert receipt["device_sha256"] is None
 
     def test_wrong_disc_is_not_read_back(self, tmp_path, iso):
         device = tmp_path / "drive.img"
