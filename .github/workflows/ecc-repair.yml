@@ -27,6 +27,9 @@ on:
       - "src/lcsas/iso/**"
       - "src/lcsas/burn/**"
       - "tests/integration/test_ecc_repair.py"
+      # The >4 GiB image on the 32-bit builds (#1067) and its generator.
+      - "tests/integration/test_ecc_large_image.py"
+      - "recovery/tests/ecc_make_fixture.c"
       # The RS03 doc-conformance test runs here too (#831): the spec it
       # checks, and the test itself.
       - "tests/integration/test_rs03_doc_conformance.py"
@@ -56,11 +59,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install xorriso and dvdisaster
+      - name: Install xorriso, dvdisaster, qemu and wine
+        # qemu-user-static and wine run the committed armv7 and Windows
+        # lcsas-ecc on a >4 GiB image (test_ecc_large_image.py, #1067).
         run: |
           sh .github/scripts/apt-prepare.sh
           sudo apt-get update
-          sudo apt-get install -y xorriso dvdisaster
+          sudo apt-get install -y xorriso dvdisaster qemu-user-static wine
           xorriso -version
           dvdisaster --version
       - name: Build in-house lcsas-ecc (so the cross-conformance test runs)
@@ -98,5 +103,15 @@ jobs:
       - name: Every repair test ran (not skipped)
         # #831: without dvdisaster, xorriso or lcsas-ecc on the runner the
         # tests self-skip and the job stayed green.  Weekly run
-        # 43877950099 (2026-11-16): 4 passed.  All four must pass.
-        run: python3 scripts/ci_min_passed.py /tmp/ecc-repair.xml --min-passed 4
+        # 43877950099 (2026-11-16): 4 passed; the CRC-layer damage case
+        # (#1066) made it 5.  All five must pass.
+        run: python3 scripts/ci_min_passed.py /tmp/ecc-repair.xml --min-passed 5
+      - name: lcsas-ecc on an image past 4 GiB, 32-bit builds included
+        # #1067: native, armv7 (qemu) and Windows (wine) each verify and
+        # repair a sparse 4.7 GB image whose header, CRC layer and damage
+        # lie past 4 GiB.  Each fix writes a 4.7 GB repaired copy.
+        run: |
+          LCSAS_ECC_REPAIR=1 pytest tests/integration/test_ecc_large_image.py \
+            -v -rfEsX -m integration --junitxml=/tmp/ecc-large.xml
+      - name: Every large-image case ran (not skipped)
+        run: python3 scripts/ci_min_passed.py /tmp/ecc-large.xml --min-passed 3

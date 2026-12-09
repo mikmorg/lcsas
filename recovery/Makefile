@@ -89,7 +89,7 @@ TEST_BINS = \
 # Binary extension is overridden by the Windows cross-build target.
 BIN_EXT ?=
 
-all: $(BUILD)/lcsas-restore$(BIN_EXT) $(BUILD)/lcsas-iso9660$(BIN_EXT) $(BUILD)/lcsas-shares$(BIN_EXT) $(BUILD)/lcsas-ecc$(BIN_EXT)
+all: $(BUILD)/lcsas-restore$(BIN_EXT) $(BUILD)/lcsas-shares$(BIN_EXT) $(BUILD)/lcsas-ecc$(BIN_EXT)
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -99,15 +99,6 @@ $(BUILD):
 # (windows target) the resulting binaries are *.exe.
 $(BUILD)/lcsas-restore$(BIN_EXT): $(BUILD) $(OBJ) $(BUILD)/main.o
 	$(CC) $(CFLAGS) $(LDFLAGS) $(OBJ) $(BUILD)/main.o -o $@
-
-$(BUILD)/lcsas-iso9660$(BIN_EXT): $(BUILD) $(BUILD)/iso9660.o $(BUILD)/iso9660_main.o
-	$(CC) $(CFLAGS) $(LDFLAGS) $(BUILD)/iso9660.o $(BUILD)/iso9660_main.o -o $@
-
-$(BUILD)/iso9660.o: src/lcsas-iso9660/iso9660.c src/lcsas-iso9660/iso9660.h $(BUILD)
-	$(CC) $(CFLAGS) -c src/lcsas-iso9660/iso9660.c -o $@
-
-$(BUILD)/iso9660_main.o: src/lcsas-iso9660/main.c src/lcsas-iso9660/iso9660.h $(BUILD)
-	$(CC) $(CFLAGS) -c src/lcsas-iso9660/main.c -o $@
 
 $(BUILD)/main.o: $(SRCDIR)/main.c $(SRCDIR)/repo.h $(SRCDIR)/tree.h $(BUILD)
 	$(CC) $(CFLAGS) -c $(SRCDIR)/main.c -o $@
@@ -373,7 +364,6 @@ bin/x86_64/lcsas-restore:
 	$(MAKE) BUILD=build/x86_64 CC=$${CC_X86_64:-cc}
 	mkdir -p bin/x86_64
 	cp build/x86_64/lcsas-restore bin/x86_64/
-	cp build/x86_64/lcsas-iso9660 bin/x86_64/
 
 bin/aarch64/lcsas-restore:
 	$(MAKE) clean
@@ -382,14 +372,12 @@ bin/aarch64/lcsas-restore:
 	        LDFLAGS="-static -Wl,--strip-debug"
 	mkdir -p bin/aarch64
 	cp build/aarch64/lcsas-restore bin/aarch64/
-	cp build/aarch64/lcsas-iso9660 bin/aarch64/
 
 # Source deps so a tier-1 source edit forces a cross rebuild (see
-# ecc-arches).  The all-arches / windows / macos recipes build restore +
-# iso9660 into each per-arch tree, so both tools' sources (plus the
-# vendored sqlite/zstd they link) gate these bin targets.
+# ecc-arches).  The all-arches / windows / macos recipes build the reader
+# into each per-arch tree, so its sources (plus the vendored sqlite/zstd
+# it links) gate these bin targets.
 ARCH_SRCS := $(wildcard $(SRCDIR)/*.c $(SRCDIR)/*.h) \
-             $(wildcard src/lcsas-iso9660/*.c src/lcsas-iso9660/*.h) \
              $(wildcard $(VENDOR)/sqlite/*.c $(VENDOR)/sqlite/*.h) \
              $(wildcard $(VENDOR)/zstd/*.c $(VENDOR)/zstd/*.h)
 bin/x86_64/lcsas-restore bin/aarch64/lcsas-restore bin/x86_64-windows/lcsas-restore.exe bin/x86_64-macos/lcsas-restore bin/aarch64-macos/lcsas-restore: $(ARCH_SRCS)
@@ -445,8 +433,6 @@ windows: bin/x86_64-windows/lcsas-restore.exe
 #   * macOS does NOT support fully static binaries (no -static); the
 #     binary dynamically links against /usr/lib/libSystem.dylib which
 #     is guaranteed present on every Mac.
-#   * lcsas-iso9660 (ISO mastering helper) is not produced for macOS —
-#     it is redundant on Darwin (the kernel handles ISO mounts natively).
 #   * Notarization / codesigning is the owner's responsibility if
 #     they want Gatekeeper to bless the binary.  Unsigned binaries
 #     still run if the heir opens them once via Finder + "Open
@@ -568,7 +554,6 @@ zig-aarch64:
 	        BUILD=build/aarch64-zig
 	mkdir -p bin/aarch64
 	cp build/aarch64-zig/lcsas-restore bin/aarch64/
-	cp build/aarch64-zig/lcsas-iso9660 bin/aarch64/
 
 # ── Reproducible-build verification ───────────────────────────────
 #

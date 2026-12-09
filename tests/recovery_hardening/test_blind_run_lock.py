@@ -1,7 +1,7 @@
 """The blind harness's run lock works across users and leaves no file (#559).
 
 ``run.sh`` runs as the invoking user (``make blind-restore``) and as root
-(``run_variant.sh`` runs it under ``sudo -E``).  It used to lock
+(``run_variant.sh`` runs it under ``sudo``).  It used to lock
 ``/tmp/lcsas-blind-restore.lock`` through ``exec 9>``.  With
 ``fs.protected_regular=2`` (the Ubuntu default) an ``O_CREAT`` open of a
 file in sticky, world-writable ``/tmp`` fails when another user owns it,

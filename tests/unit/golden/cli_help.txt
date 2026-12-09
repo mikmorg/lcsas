@@ -175,36 +175,42 @@ options:
                         docs/workflows/collections.md.
 ===== lcsas burn --help =====
 usage: lcsas burn [-h] [--media MEDIA] [--repo [REPO ...]] [--session SESSION]
-                  [--location LOCATION] [--create-location] [--device DEVICE]
-                  [--no-prompt] [--reburn] [--dry-run]
+                  [--location LOCATION] [--create-location]
+                  [--allow-other-location] [--device DEVICE] [--no-prompt]
+                  [--reburn] [--dry-run]
 
 options:
-  -h, --help           show this help message and exit
-  --media MEDIA        Accepted but ignored: a burn session keeps the media
-                       type it was staged with (set it with `lcsas stage
-                       --media`).
-  --repo [REPO ...]    Accepted but ignored: a burn session burns every volume
-                       it was staged with (choose repositories with `lcsas
-                       stage --repo`).
-  --session SESSION    The burn session to burn (its ID or 'latest'). Default:
-                       the one session waiting to be burned; with none or
-                       several waiting, burn lists them. `lcsas stage` makes a
-                       session.
-  --location LOCATION  Location where these discs are kept. Must already be
-                       registered (use `lcsas location add` first or pass
-                       --create-location).
-  --create-location    Create the --location row if it does not already exist
-                       (otherwise unknown names are rejected to guard against
-                       typos).
-  --device DEVICE      Optical device path (overrides config).
-  --no-prompt          Do not pause between discs for the owner (for
-                       scripted/cdemu runs). Without this, a multi-disc burn
-                       pauses before each disc to load a blank and after each
-                       to write the label.
-  --reburn             Also burn the volumes that already have a verified disc
-                       at --location (the new disc replaces that disc's
-                       record). Without this, they are skipped.
-  --dry-run, -n        Show burn plan without making changes.
+  -h, --help            show this help message and exit
+  --media MEDIA         Accepted but ignored: a burn session keeps the media
+                        type it was staged with (set it with `lcsas stage
+                        --media`).
+  --repo [REPO ...]     Accepted but ignored: a burn session burns every
+                        volume it was staged with (choose repositories with
+                        `lcsas stage --repo`).
+  --session SESSION     The burn session to burn (its ID or 'latest').
+                        Default: the one session waiting to be burned; with
+                        none or several waiting, burn lists them. `lcsas
+                        stage` makes a session.
+  --location LOCATION   Location where these discs are kept. Must already be
+                        registered (use `lcsas location add` first or pass
+                        --create-location). Default: the location the
+                        session's volumes were staged for.
+  --create-location     Create the --location row if it does not already exist
+                        (otherwise unknown names are rejected to guard against
+                        typos).
+  --allow-other-location
+                        Record the first disc of a volume at --location even
+                        though the volume was staged for another location
+                        (without this such a burn is refused).
+  --device DEVICE       Optical device path (overrides config).
+  --no-prompt           Do not pause between discs for the owner (for
+                        scripted/cdemu runs). Without this, a multi-disc burn
+                        pauses before each disc to load a blank and after each
+                        to write the label.
+  --reburn              Also burn the volumes that already have a verified
+                        disc at --location (the new disc replaces that disc's
+                        record). Without this, they are skipped.
+  --dry-run, -n         Show burn plan without making changes.
 ===== lcsas stage --help =====
 usage: lcsas stage [-h] [--media MEDIA] [--for-location FOR_LOCATION]
                    [--repo [REPO ...]] [--collection NAME] [--min-fill PCT]
@@ -629,37 +635,51 @@ options:
 ===== lcsas verify --help =====
 usage: lcsas verify [-h] [--iso ISO] [--disc] [--device DEVICE]
                     [--mark-verified] [--mark-failed] [--detail DETAIL]
-                    [--all] [--location LOCATION]
+                    [--all] [--location LOCATION] [--allow-other-location]
+                    [--allow-incomplete-staging] [--allow-unhashed]
                     [volume_label]
 
 positional arguments:
-  volume_label         Label of the volume to verify (omit with --all).
+  volume_label          Label of the volume to verify (omit with --all).
 
 options:
-  -h, --help           show this help message and exit
-  --iso ISO            Path to the ISO file (auto-detected from session if
-                       omitted).
-  --disc               Verify a burned disc instead of an ISO file. Only a
-                       disc check makes a BURNED volume VERIFIED; an ISO check
-                       changes no status. Needs --location when the volume has
-                       no disc recorded.
-  --device DEVICE      Optical drive device (overrides config; default
-                       /dev/sr0 when neither is set).
-  --mark-verified      Manually mark the volume as verified (remote workflow).
-                       Needs --location when the volume has no disc recorded.
-  --mark-failed        Record a verification failure without checking media.
-  --detail DETAIL      Detail text for --mark-verified/--mark-failed event.
-  --all                Verify all BURNED/VERIFIED volumes in one run. Combine
-                       with --disc to re-verify each disc one at a time,
-                       stamping last_verified_at.
-  --location LOCATION  Filter --all to discs/volumes at this location; with
-                       single-volume --disc, stamp the disc at this location
-                       (defaults to the volume's only ACTIVE disc when
-                       unambiguous); with --disc, record the disc there when
-                       none of the volume is recorded at it (required with
-                       --disc and with --mark-verified on a volume with no
-                       disc recorded); with --mark-verified, record its disc
-                       at this location.
+  -h, --help            show this help message and exit
+  --iso ISO             Path to the ISO file (auto-detected from session if
+                        omitted).
+  --disc                Verify a burned disc instead of an ISO file. Only a
+                        disc check makes a BURNED volume VERIFIED; an ISO
+                        check changes no status. Needs --location when the
+                        volume has no disc recorded.
+  --device DEVICE       Optical drive device (overrides config; default
+                        /dev/sr0 when neither is set).
+  --mark-verified       Manually mark the volume as verified (remote
+                        workflow). Needs --location when the volume has no
+                        disc recorded.
+  --mark-failed         Record a verification failure without checking media.
+  --detail DETAIL       Detail text for --mark-verified/--mark-failed event.
+  --all                 Verify all BURNED/VERIFIED volumes in one run. Combine
+                        with --disc to re-verify each disc one at a time,
+                        stamping last_verified_at.
+  --location LOCATION   Filter --all to discs/volumes at this location; with
+                        single-volume --disc, stamp the disc at this location
+                        (defaults to the volume's only ACTIVE disc when
+                        unambiguous); with --disc, record the disc there when
+                        none of the volume is recorded at it (required with
+                        --disc and with --mark-verified on a volume with no
+                        disc recorded); with --mark-verified, record its disc
+                        at this location.
+  --allow-other-location
+                        With --mark-verified or --disc --location: record a
+                        volume's first disc at a location other than the one
+                        the volume was staged for.
+  --allow-incomplete-staging
+                        With --mark-verified or --disc: accept a volume whose
+                        staging did not finish (no ISO hash recorded; its ISO
+                        may lack RS03 error correction). Check the disc first
+                        (#665).
+  --allow-unhashed      With --mark-verified: make a volume VERIFIED although
+                        no ISO hash is on record to match its disc to the
+                        staged ISO. Check the disc first.
 ===== lcsas session --help =====
 usage: lcsas session [-h] {list,abort} ...
 

@@ -425,10 +425,13 @@ Each repository maintains its own encryption independently:
   checked against its pack ID in the catalog before the ISO is mastered; a
   corrupt mirror pack aborts the stage before anything is written to
   the catalog (`CorruptPacksError`)
-- Post-burn: media readability check (`xorriso -check_media`) plus a
-  full exact-length device read-back hash of the burned ISO (BURN-04,
-  implemented in `burn/orchestrator.py`); re-run on demand with
-  `lcsas verify <label> --disc`
+- Post-burn: the disc's volume ID, then a full exact-length device
+  read-back hash of the burned ISO (BURN-04, implemented in
+  `burn/orchestrator.py`), which reads every byte and so proves
+  readability too; `xorriso -check_media` runs only for an old volume
+  with no ISO hash on record (#1081). Burn and read timeouts scale with
+  the image size (2x BD speed, `optical_timeout` in `iso/xorriso.py`).
+  Re-run on demand with `lcsas verify <label> --disc`
 - On demand: `lcsas catalog validate <mounted-disc> --content` re-reads
   every pack file on a mounted disc and checks its SHA-256 against
   the pack ID in its filename
@@ -586,7 +589,7 @@ lcsas/
 > implements the SLIP-0039 K-of-N password split whose ledger is the
 > `key_escrow` table (see §3). The in-tree C89 recovery tools live
 > separately under the repo-root `recovery/src/` tree (`lcsas-restore`,
-> `lcsas-ecc`, `lcsas-shares`, `lcsas-iso9660`).
+> `lcsas-ecc`, `lcsas-shares`).
 
 ### Key Design Patterns
 
@@ -663,8 +666,8 @@ silently restored.
 
 The companion in-house C89 tools complete the bare-metal toolchain:
 `lcsas-ecc` (FMT-01 — our own RS03 read/repair, no dvdisaster binary
-required), `lcsas-shares` (SLIP-0039 share recombination), plus
-`lcsas-iso9660`. All live under `recovery/src/`.
+required) and `lcsas-shares` (SLIP-0039 share recombination). Both live
+under `recovery/src/`.
 
 > **Platform note:** tier-1 `lcsas-restore` is cross-built for all six
 > approved targets (Linux x86_64/aarch64/armv7 musl, Windows x86_64-gnu,

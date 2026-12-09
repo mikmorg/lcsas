@@ -1236,6 +1236,10 @@ If the disc itself is unreadable (cracks, scratches, drive errors):
 
      If damage exceeds the parity, lcsas-ecc reports it and refuses a
      partial repair rather than returning a silently-broken image.
+     The repair writes the repaired image next to the old one (as
+     disc.iso.part) and only then replaces it, so it needs free space
+     for one more copy of the image.  If the space runs out, the
+     repair stops and leaves disc.iso exactly as it was.
 
   3. Then mount the repaired .iso via Windows' built-in mount
      (right-click -> Mount) and re-run restore.bat against the

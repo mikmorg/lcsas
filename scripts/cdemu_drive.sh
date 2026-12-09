@@ -101,7 +101,9 @@ need_user() {
 cmd_setup() {
   if [[ $EUID -ne 0 ]]; then
     info "re-execing under sudo for package + udev install"
-    exec sudo -E bash "$0" setup
+    # No -E (#1055): sudo-rs ignores it.  setup reads only SUDO_USER,
+    # which sudo-rs and classic sudo both set.
+    exec sudo bash "$0" setup
   fi
 
   info "installing cdemu-daemon, cdemu-client, vhba-dkms, xorriso"

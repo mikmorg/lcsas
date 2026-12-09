@@ -82,7 +82,9 @@ PHASE STATUS
     - zstd 1.5.6 vendored; restic v2 (compressed) repositories restore
       round-trip.
     - SQLite 3.46.0 vendored; disc catalog query module (catalog.c).
-    - lcsas-iso9660 mini-reader (no kernel mount-loop needed).
+    - lcsas-iso9660 mini-reader.  (Removed in v1.0.0, #1078: it read
+      neither Rock Ridge nor Joliet names, so it could not open the
+      packs on an LCSAS disc, and no script used it.)
     - lcsas-init C89 init for the live-boot initramfs.  (Never used:
       no userland or kernel was ever built.  The init source was
       deleted with the live-boot stack -- see the Phase 3 note.)

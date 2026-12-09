@@ -795,6 +795,11 @@ If the disc returns I/O errors:
      repair rather than handing back a silently-broken image.  Treat
      ANY read error as a signal to re-burn -- do not wait.
 
+     The repair writes the repaired image next to the old one (as
+     disc.iso.part) and only then replaces it, so it needs free space
+     for one more copy of the image.  If the space runs out, the
+     repair stops and leaves disc.iso exactly as it was.
+
   3. After ECC repair, mount the repaired image and continue with the
      normal cascade above.  (Tier 1 also re-checks every blob it reads
      with a Poly1305 MAC + SHA-256 hash and rejects corrupt data, so a

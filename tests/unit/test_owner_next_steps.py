@@ -135,11 +135,17 @@ def test_the_picked_session_burns_for_its_staged_location(two, caplog):
     assert "  Location: Bank (the discs would be recorded there)" in text
     assert f"To burn: lcsas burn --session {sid} --location Bank" in text
 
-    # --location still wins.
+    # #1090: another --location is refused, and wins only with
+    # --allow-other-location.
     caplog.clear()
     with caplog.at_level(logging.INFO):
         assert main(["--config", two["cfg"], "burn", "--location", "Home",
-                     "--dry-run"]) == 0
+                     "--dry-run"]) == 1
+    assert "were staged for Bank, not Home" in _messages(caplog)
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        assert main(["--config", two["cfg"], "burn", "--location", "Home",
+                     "--dry-run", "--allow-other-location"]) == 0
     text = _messages(caplog)
     assert "; for location Home)." in text
     assert "  Location: Home (the discs would be recorded there)" in text

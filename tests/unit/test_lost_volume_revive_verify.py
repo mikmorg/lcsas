@@ -44,9 +44,12 @@ def _verify_disc(db, label: str, *extra: str, ok: bool = True) -> int:
               "read_disc_volume_id", return_value=label),
         patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.verify_disc",
               return_value=ok),
+        # #1081: a failing disc fails its read-back (the hash check reads
+        # every byte; -check_media runs only with no hash on record).
         patch("lcsas.burn.device_verify.read_device_sha256",
-              side_effect=lambda device, n:
-              hashlib.sha256(b"\x00" * n).hexdigest()),
+              side_effect=(lambda device, n:
+                           hashlib.sha256(b"\x00" * n).hexdigest())
+              if ok else OSError("read error")),
     ):
         return main(["--catalog", str(db), "verify", label, "--disc",
                      "--device", "/dev/null", *extra])
