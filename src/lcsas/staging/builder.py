@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
 import re
 from pathlib import Path
 
 from lcsas.db.models import Pack
+from lcsas.exceptions import StagingError
 from lcsas.utils.fs import ensure_dir, hardlink_or_copy, safe_remove_tree
 from lcsas.utils.hashing import sha256_file
 from lcsas.utils.pack_layout import find_pack_file, pack_dest_path
@@ -27,6 +29,56 @@ class MissingPacksError(Exception):
             + ("..." if len(missing) > 5 else "")
         )
         self.missing = missing
+
+
+class PackStagingFailedError(MissingPacksError, StagingError):
+    """Packs that are in the mirror but could not be put into the staging
+    area (#1091): the link and the copy fallback both failed.
+
+    Not "not found in mirror": that sent the owner hunting for packs that
+    are there.  Names the cause (no space, no permission) and what to do.
+    A :class:`MissingPacksError` so existing handlers keep working, and a
+    :class:`~lcsas.exceptions.StagingError` so ``main()`` reports it as a
+    refusal, not an unexpected error.
+    """
+
+    def __init__(self, failed: list[tuple[str, OSError]]) -> None:
+        first_short, first_exc = failed[0]
+        codes = {exc.errno for _short, exc in failed}
+        if codes & {errno.ENOSPC, errno.EDQUOT}:
+            fix = (
+                "The staging area is full. A pack is copied, taking its "
+                "full size, when the staging area and the mirror are not "
+                "on one file system (another mount of the same disk, "
+                "such as a bind mount or a Docker volume, counts as "
+                "another); on one file system it is hardlinked and takes "
+                "no space. Put the staging area (paths.staging) on the "
+                "mirror's file system, stage a few volumes at a time with "
+                "'lcsas stage --max-volumes N', or free space."
+            )
+        elif codes & {errno.EACCES, errno.EPERM}:
+            fix = (
+                "A pack is hardlinked into the staging area, or copied "
+                "when the link is refused (another file system, or a "
+                "pack owned by another user under the kernel's "
+                "protected_hardlinks); the copy was refused too. The user "
+                "running lcsas must be able to read the mirror's pack "
+                "files and write the staging area: fix the permissions, "
+                "or run lcsas as the user that owns the mirror."
+            )
+        else:
+            fix = ("A pack is hardlinked into the staging area, or copied "
+                   "when the link is refused; both failed. Fix the cause "
+                   "above.")
+        Exception.__init__(
+            self,
+            f"{len(failed)} pack(s) could not be put into the staging area "
+            f"(first: {first_short}: {first_exc.strerror or first_exc}). "
+            f"They are in the mirror. {fix} Then run 'lcsas stage' again.",
+        )
+        self.recovery_hint = ""
+        self.missing = [short for short, _exc in failed]
+        self.failed = failed
 
 
 class CorruptPacksError(Exception):
@@ -163,6 +215,7 @@ class StagingBuilder:
         ensure_dir(self._data_dir)
 
         missing: list[str] = []
+        failed: list[tuple[str, OSError]] = []  # in the mirror, not staged
         corrupt: list[tuple[str, str]] = []  # (expected, actual)
         staged = 0
         total = len(packs)
@@ -230,7 +283,7 @@ class StagingBuilder:
                     "Failed to stage pack %s (%s -> %s): %s",
                     short, src, dst, exc,
                 )
-                missing.append(short)
+                failed.append((short, exc))
                 continue
 
             # Check content: dst is a hardlink to the mirror inode, so this
@@ -260,6 +313,8 @@ class StagingBuilder:
             raise CorruptPacksError(corrupt)
         if missing:
             raise MissingPacksError(missing)
+        if failed:
+            raise PackStagingFailedError(failed)
 
         return staged
 

@@ -13,6 +13,7 @@ import logging
 import os
 import shutil
 import sqlite3
+import tempfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -319,6 +320,25 @@ def _unreadable_mirror_message(
 def _device_of(path: Path) -> int:
     """The file system *path* is on (``st_dev``); raises OSError (#965)."""
     return os.stat(path).st_dev
+
+
+def _can_link(src: Path, folder: Path) -> bool:
+    """#1091: whether *src* can be hardlinked into *folder*.
+
+    Links it into a new temporary folder there and removes both.  Raises
+    OSError when that folder cannot be made.
+    """
+    tmp = Path(tempfile.mkdtemp(prefix=".lcsas-linktest-", dir=folder))
+    try:
+        try:
+            os.link(src, tmp / "pack")
+        except OSError:
+            return False
+        os.unlink(tmp / "pack")
+        return True
+    finally:
+        with contextlib.suppress(OSError):
+            os.rmdir(tmp)
 
 
 def _size_text(n: int) -> str:
@@ -1517,8 +1537,9 @@ class BurnOrchestrator:
                 _size_text(required), f"{required:,}", free,
                 self._config.staging_path,
                 " The packs count in full: they are copied, not hardlinked, "
-                "because the staging area is not on the file system of "
-                "every mirror." if copied else "",
+                "because a test link from a mirror into the staging area "
+                "failed (another file system, another mount of it, or a "
+                "link the system refuses)." if copied else "",
             )
             return StageResult(
                 session_id="dry-run", media_type=mt,
@@ -1720,18 +1741,33 @@ class BurnOrchestrator:
     ) -> bool:
         """Whether staging copies the packs rather than hardlinking (#965).
 
-        The staged tree hardlinks each pack when the staging area and
-        the pack's mirror are on one file system; then the packs take no
-        new space.  True when any mirror of the plan is elsewhere, or
-        when that cannot be told (a stat fails): count them.
+        The staged tree hardlinks each pack when it can; then the packs
+        take no new space.  True when any mirror of the plan is on
+        another file system, or when a test link of one of its packs
+        into the staging area is refused (#1091: two mounts of one file
+        system, a bind mount or a Docker volume, share ``st_dev`` but
+        refuse a link with EXDEV; ``fs.protected_hardlinks`` refuses a
+        pack another user owns with EPERM), or when that cannot be told
+        (a stat fails, no pack file): count them.  The test link goes in
+        a temporary folder that is removed at once, so a dry run leaves
+        nothing behind.
         """
+        from lcsas.utils.pack_layout import find_pack_file
+
         mirrors = self._get_mirror_paths()
-        repo_ids = {p.repo_id for packs, _b in volume_plans for p in packs}
+        first: dict[str, Pack] = {}
+        for packs, _b in volume_plans:
+            for p in packs:
+                first.setdefault(p.repo_id, p)
         try:
-            staging = _device_of(_nearest_existing(self._config.staging_path))
-            for repo_id in repo_ids:
+            where = _nearest_existing(self._config.staging_path)
+            staging = _device_of(where)
+            for repo_id, pack in sorted(first.items()):
                 mirror = mirrors.get(repo_id)
                 if mirror is None or _device_of(mirror / "data") != staging:
+                    return True
+                src = find_pack_file(mirror / "data", pack.sha256)
+                if src is None or not _can_link(src, where):
                     return True
         except OSError:
             return True
