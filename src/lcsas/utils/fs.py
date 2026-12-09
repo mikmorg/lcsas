@@ -8,6 +8,7 @@ import logging
 import os
 import shutil
 import signal
+import stat
 import time
 from pathlib import Path
 
@@ -95,7 +96,13 @@ def copy_tree(src: Path, dst: Path) -> None:
 
 
 def _make_writable(path: Path) -> None:
-    """Recursively ensure all files and dirs under path are writable."""
+    """Recursively ensure all files and dirs under path are writable.
+
+    A file with more than one link is left alone (#1092): a staged pack
+    is a hardlink to the mirror's file, one inode, so a chmod here would
+    make the mirror's read-only pack writable.  Removing a file needs
+    write permission on its folder, not on the file, so it still goes.
+    """
     for dirpath, _dirnames, filenames in os.walk(path):
         dp = Path(dirpath)
         with contextlib.suppress(OSError):
@@ -103,8 +110,9 @@ def _make_writable(path: Path) -> None:
         for fname in filenames:
             fp = dp / fname
             with contextlib.suppress(OSError):
-                if not fp.is_symlink():
-                    fp.chmod(fp.stat().st_mode | 0o600)
+                st = fp.lstat()
+                if stat.S_ISREG(st.st_mode) and st.st_nlink == 1:
+                    fp.chmod(st.st_mode | 0o600)
 
 
 def copy_file(src: Path, dst: Path) -> None:

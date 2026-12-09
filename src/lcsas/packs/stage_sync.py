@@ -72,13 +72,16 @@ def sync_unscanned_packs(
         scan = scan_mirror_packs(mirror)
         if scan.errors:
             result.incomplete[repo.name] = list(scan.errors)
-        analyzer = DeltaAnalyzer(conn, scan.packs, repo.repo_id)
+        analyzer = DeltaAnalyzer(conn, scan.packs, repo.repo_id,
+                                 mirror / "data")
         known = _known_shas(conn, list(scan.packs))
         new = [sha for sha in scan.packs if sha not in known]
         if new:
             result.unscanned[repo.name] = len(new)
-            if not dry_run:
-                analyzer.register_new_packs()
+        if not dry_run:
+            # Also corrects a known pack's size that its file proves
+            # wrong (#1092), before stage plans its volumes.
+            analyzer.register_new_packs()
         if scan.packs and not scan.errors:
             gone = analyzer.detect_pruned()
             if gone:

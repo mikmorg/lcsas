@@ -81,6 +81,25 @@ class PackStagingFailedError(MissingPacksError, StagingError):
         self.failed = failed
 
 
+class StagedSizeMismatchError(MissingPacksError, StagingError):
+    """A staged pack's content matches its ID but its size is not the
+    one the catalog records (#1092): a scan caught the pack while it was
+    still being written.  ``lcsas scan`` corrects the recorded size."""
+
+    def __init__(self, details: list[str]) -> None:
+        Exception.__init__(
+            self,
+            f"{len(details)} pack(s) have a size the catalog recorded "
+            f"wrong ({'; '.join(details[:5])}"
+            + ("; ..." if len(details) > 5 else "")
+            + "). Their content matches their pack ID, so the files are "
+            "complete. Run 'lcsas scan' (it records their real size), "
+            "then 'lcsas stage' again.",
+        )
+        self.recovery_hint = ""
+        self.missing = [d.split(":", 1)[0] for d in details]
+
+
 class CorruptPacksError(Exception):
     """Raised when a staged pack's bytes do not hash to its pack ID (its filename).
 
@@ -346,10 +365,20 @@ class StagingBuilder:
             expected_count, expected_bytes,
         )
         bad: list[str] = []
+        wrong_size: list[str] = []
         for p in packs:
             dst = pack_dest_path(self._data_dir, p.sha256)
-            if not dst.is_file() or dst.stat().st_size != p.size_bytes:
+            if not dst.is_file():
                 bad.append(p.sha256[:12])
+            elif dst.stat().st_size != p.size_bytes:
+                # #1092: the content matched its ID (stage_packs hashed
+                # it), so the catalog's size is what is wrong.
+                wrong_size.append(
+                    f"{p.sha256[:12]}: the staged file is "
+                    f"{dst.stat().st_size} bytes, the catalog records "
+                    f"{p.size_bytes}")
+        if wrong_size:
+            raise StagedSizeMismatchError(wrong_size)
         raise MissingPacksError(
             bad or [f"unexpected extra pack file(s) under {self._data_dir}"]
         )
