@@ -33,6 +33,15 @@ from lcsas.ecc.dvdisaster import (
 )
 from tests.unit.test_session_pipeline import _make_config, _seed_packs
 
+# tests/unit/conftest.py stubs the check for other unit tests; these put
+# the real one back.
+_REAL_CHECK = BurnOrchestrator._check_ecc_added
+
+
+@pytest.fixture(autouse=True)
+def _real_check(monkeypatch):
+    monkeypatch.setattr(BurnOrchestrator, "_check_ecc_added", _REAL_CHECK)
+
 _DATA = 380_928  # a real small ISO (186 sectors)
 _CD_RS03 = 735_836_160  # what dvdisaster 0.79.10 made of it
 

@@ -36,6 +36,15 @@ from lcsas.db.volumes import list_volumes
 from lcsas.iso.xorriso import SubprocessXorrisoRunner, parse_report_lba
 from tests.unit.test_session_pipeline import _make_config, _seed_packs
 
+# tests/unit/conftest.py stubs the check for other unit tests; these put
+# the real one back.
+_REAL_CHECK = BurnOrchestrator._iso_pack_extents
+
+
+@pytest.fixture(autouse=True)
+def _real_check(monkeypatch):
+    monkeypatch.setattr(BurnOrchestrator, "_iso_pack_extents", _REAL_CHECK)
+
 # Real xorriso 1.5.6 output of -find /data -type f -exec report_lba --.
 _REPORT = """\
 Report layout: xt , Startlba ,   Blocks , Filesize , ISO image path

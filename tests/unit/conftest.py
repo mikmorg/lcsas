@@ -33,3 +33,24 @@ def _no_tool_version_check(monkeypatch):
         BurnOrchestrator, "_tool_version_preflight",
         lambda self, *, apply_ecc: None,
     )
+
+
+@pytest.fixture(autouse=True)
+def _no_real_iso_checks(monkeypatch):
+    """Unit tests master no real ISO (#1098).
+
+    ``_master_volume`` reads the packs back out of the ISO with xorriso
+    and checks the RS03 data dvdisaster added, for the real runner
+    classes only.  Several unit tests stage with a real runner whose
+    ``create_iso`` / ``augment_iso`` is patched to write a stand-in, so
+    both checks are stubbed here; ``test_iso_pack_check.py`` and
+    ``test_iso_ecc_check.py`` put the real ones back, and
+    ``tests/integration/test_burn_pipeline_checks.py`` runs them with the
+    real tools.
+    """
+    from lcsas.burn.orchestrator import BurnOrchestrator
+
+    monkeypatch.setattr(BurnOrchestrator, "_iso_pack_extents",
+                        lambda self, iso, vol_label, volume_id: None)
+    monkeypatch.setattr(BurnOrchestrator, "_check_ecc_added",
+                        lambda self, iso, data_bytes, vol_label: None)
