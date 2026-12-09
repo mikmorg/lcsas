@@ -11,6 +11,7 @@ for the first time, follow [getting-started.md](getting-started.md) first.
 - [A disc is damaged, destroyed or lost](#a-disc-is-damaged-destroyed-or-lost)
 - [Change a password](#change-a-password)
 - [Retire a repository](#retire-a-repository)
+- [Back up the master catalog](#back-up-the-master-catalog)
 - [The master catalog is lost](#the-master-catalog-is-lost)
 - [Consolidate old volumes](#consolidate-old-volumes)
 - [Re-burn the archive onto fresh discs](#re-burn-the-archive-onto-fresh-discs)
@@ -589,7 +590,28 @@ repository as `active`, but `lcsas scan` leaves it out without a word, and
 `lcsas stage` stops with `Unexpected error: repo 'photos': no
 password_file configured`.
 
+## Back up the master catalog
+
+Every data disc carries a copy of the catalog, but only as it was when
+that disc was made. To keep a newer copy, for example on a USB stick kept
+with your cards, run:
+
+```bash
+lcsas catalog backup /media/$USER/USBSTICK/catalog-backup.db
+```
+
+It is safe while cron runs `lcsas scan` or `lcsas stage`: it waits for a
+command that is writing the catalog, and copies it whole. It does not
+replace a file that is already there; add `--force` to replace an older
+backup. Do not copy `catalog.db` by hand while a command runs: the copy can
+miss the latest changes, which are kept in a second file beside it.
+
 ## The master catalog is lost
+
+If you have a backup made with `lcsas catalog backup`, copy it back to
+`~/lcsas/catalog.db` while no `lcsas` command runs, then record again
+whatever you did after the backup, as step 3 below says. Without one,
+rebuild the catalog from the discs as below.
 
 The master catalog is the file `~/lcsas/catalog.db`. If it is gone, any
 LCSAS command says `No catalog at ~/lcsas/catalog.db`. If it is damaged,

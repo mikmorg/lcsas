@@ -446,10 +446,11 @@ options:
                 mirror, the rustic binary, and --config with the repository's
                 password_file).
 ===== lcsas catalog --help =====
-usage: lcsas catalog [-h] {import-receipts,validate,reconcile,rebuild} ...
+usage: lcsas catalog [-h]
+                     {import-receipts,validate,reconcile,rebuild,backup} ...
 
 positional arguments:
-  {import-receipts,validate,reconcile,rebuild}
+  {import-receipts,validate,reconcile,rebuild,backup}
     import-receipts     Import burn receipts from remote burns.
     validate            Cross-check a mounted disc's data files against its
                         disc catalog.
@@ -457,6 +458,8 @@ positional arguments:
                         disagreements: ghost volumes that were never burned,
                         and durable volumes with no ACTIVE disc recorded.
     rebuild             Rebuild the master catalog by merging disc catalogs.
+    backup              Copy the master catalog to a file; safe while cron
+                        runs scan or stage.
 
 options:
   -h, --help            show this help message and exit
@@ -525,6 +528,15 @@ options:
   -h, --help       show this help message and exit
   --output OUTPUT  Path for the rebuilt master catalog (created or merged
                    into).
+===== lcsas catalog backup --help =====
+usage: lcsas catalog backup [-h] [--force] dest
+
+positional arguments:
+  dest        The backup file to write (e.g. /media/usb/catalog-backup.db).
+
+options:
+  -h, --help  show this help message and exit
+  --force     Replace the backup file if it exists.
 ===== lcsas restore --help =====
 usage: lcsas restore [-h] {plan,exec,from-disc} ...
 

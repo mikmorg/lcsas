@@ -62,6 +62,7 @@ _COMMANDS: dict[str, list[str]] = {
     "catalog reconcile": ["catalog", "reconcile"],
     "catalog rebuild": ["catalog", "rebuild", "--output", "OUT/rebuilt.db",
                         "missing-disc"],
+    "catalog backup": ["catalog", "backup", "OUT/backup.db"],
     "restore plan": ["restore", "plan", "--repo", "alpha", "latest"],
     "restore exec": ["restore", "exec", "--repo", "alpha", "--password-file",
                      "missing.key", "latest", "OUT/restored"],

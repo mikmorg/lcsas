@@ -1110,3 +1110,40 @@ def cmd_catalog_rebuild(args: argparse.Namespace) -> int:
 
     logger.info("Catalog rebuild complete: %s", output_db)
     return 0
+
+
+def cmd_catalog_backup(args: argparse.Namespace) -> int:
+    """``lcsas catalog backup DEST``: a consistent copy of the master
+    catalog, safe while cron runs other commands (#1097).
+
+    The copy is taken under the catalog lock, held shared, with SQLite's
+    online backup API (:func:`lcsas.db.backup.backup_catalog`).  The
+    catalog is not migrated: a backup only reads it.
+    """
+    from lcsas.cli.common import _open_existing_catalog, _resolve_lock_timeout
+    from lcsas.db.backup import CatalogBackupError, backup_catalog
+
+    config = _load_config_opt(args)
+    db_path = _resolve_db_path(args, config)
+    # A missing or mistyped catalog is refused here: opening it under the
+    # lock would create an empty one.
+    _open_existing_catalog(db_path).close()
+    try:
+        made = backup_catalog(
+            db_path, args.dest, force=args.force,
+            timeout=_resolve_lock_timeout(args),
+        )
+    except CatalogBackupError as exc:
+        logger.error(str(exc))
+        return 1
+    logger.info(
+        "Backed up the master catalog %s to %s (%d volume(s), %d disc "
+        "record(s), %.1f MB).",
+        db_path, made.dest, made.volumes, made.discs, made.size_bytes / 1e6,
+    )
+    logger.info(
+        "To use it, copy it back over the catalog while nothing else uses "
+        "the catalog. Anything recorded after this backup must then be "
+        "recorded again."
+    )
+    return 0

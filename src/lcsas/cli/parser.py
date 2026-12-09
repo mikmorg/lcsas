@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, NoReturn
 from lcsas import __version__
 from lcsas.cli.commands.burn import cmd_burn_iso, cmd_burn_session
 from lcsas.cli.commands.catalog import (
+    cmd_catalog_backup,
     cmd_catalog_import,
     cmd_catalog_rebuild,
     cmd_catalog_reconcile,
@@ -596,7 +597,8 @@ def build_parser() -> argparse.ArgumentParser:
     # --- catalog ---
     cat_p = subparsers.add_parser("catalog", help="Catalog management.")
     cat_p.set_defaults(func=_usage(
-        "Usage: lcsas catalog {import-receipts|validate|reconcile|rebuild}"
+        "Usage: lcsas catalog "
+        "{import-receipts|validate|reconcile|rebuild|backup}"
     ))
     cat_sub = cat_p.add_subparsers(dest="catalog_command")
     cat_import_p = cat_sub.add_parser("import-receipts",
@@ -688,6 +690,21 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         required=True,
         help="Path for the rebuilt master catalog (created or merged into).",
+    )
+
+    cat_backup_p = cat_sub.add_parser(
+        "backup",
+        help="Copy the master catalog to a file; safe while cron runs "
+             "scan or stage.",
+    )
+    cat_backup_p.set_defaults(func=cmd_catalog_backup)
+    cat_backup_p.add_argument(
+        "dest", type=Path,
+        help="The backup file to write (e.g. /media/usb/catalog-backup.db).",
+    )
+    cat_backup_p.add_argument(
+        "--force", action="store_true", default=False,
+        help="Replace the backup file if it exists.",
     )
 
     # --- restore ---
