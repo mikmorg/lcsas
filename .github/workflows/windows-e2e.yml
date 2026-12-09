@@ -26,9 +26,21 @@ on:
       - "src/lcsas/meta/**"
       # The tier-3 reader the meta disc carries (#837).
       - "src/lcsas/restore/**"
-      - "src/lcsas/staging/metadata.py"
-      # The set markers on the discs, and name_cmd (#606, #617).
-      - "src/lcsas/staging/repo_marker.py"
+      # The code tests/e2e/fixture_lib.py builds the discs with (#1101):
+      # each lcsas package it imports.  A change to xorriso mastering
+      # (Joliet, Rock Ridge), the catalog or the set markers decides what
+      # the heir's machine can read, so it runs the journey on its PR.
+      # test_workflow_contracts.py checks this list against the imports.
+      - "src/lcsas/burn/**"
+      - "src/lcsas/cli/**"
+      - "src/lcsas/config/**"
+      - "src/lcsas/db/**"
+      - "src/lcsas/iso/**"
+      - "src/lcsas/keyshare/**"
+      - "src/lcsas/packs/**"
+      # The disc catalog and repository metadata, and the set markers and
+      # name_cmd (#606, #617).
+      - "src/lcsas/staging/**"
       # The hidden-password leg runs the PowerShell lines of this doc
       # (#608), so a change to them must run it.
       - "recovery/docs/RESTORE_WINDOWS.txt"
