@@ -21,7 +21,8 @@ def cmd_session_list(args: argparse.Namespace) -> int:
     from lcsas.db.sessions import get_session_volumes, list_sessions
 
     config = _load_config_opt(args)
-    if config is None:
+    # #1096: with --catalog the list needs no config.
+    if config is None and not getattr(args, "db", None):
         _log_no_config("session list")
         return 1
     with _open_catalog(args, config, mode="unlocked") as conn:
