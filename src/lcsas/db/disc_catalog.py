@@ -35,12 +35,24 @@ class DiscCatalogError(CatalogError):
     """A disc catalog cannot be opened or is not one this LCSAS reads."""
 
 
+def sqlite_file_uri(path: Path | str, query: str = "") -> str:
+    """The SQLite ``file:`` URI of *path*, with *query* (e.g. ``mode=ro``).
+
+    The path is percent-encoded: a folder name may hold '?', '#', '%' or
+    spaces, and an unquoted '?' or '#' ends the file name, so SQLite
+    opened some other (new, empty) file and the reader saw "no such
+    table" (#963, #1093).  Every ``file:`` URI LCSAS opens is made here.
+    """
+    uri = "file:" + urllib.parse.quote(str(path))
+    return f"{uri}?{query}" if query else uri
+
+
 def disc_catalog_uri(path: Path) -> str:
     """The read-only, immutable SQLite URI of the disc catalog at *path*.
 
     Percent-encoded: mount paths may hold '?', '#' or spaces.
     """
-    return "file:" + urllib.parse.quote(str(path)) + "?mode=ro&immutable=1"
+    return sqlite_file_uri(path, "mode=ro&immutable=1")
 
 
 def _schema_version(conn: sqlite3.Connection) -> int | None:

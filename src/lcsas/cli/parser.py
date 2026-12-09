@@ -922,7 +922,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     meta_build.add_argument(
         "--project-root", type=Path, default=None,
-        help="LCSAS project root (default: auto-detect).",
+        help=(
+            "LCSAS source checkout to build from (default: the checkout "
+            "of the running LCSAS code). It must be that checkout, or the "
+            "disc would mix two source trees: run PYTHONPATH=DIR/src "
+            "python3 -m lcsas meta build --project-root DIR."
+        ),
     )
     meta_build.add_argument(
         "--allow-no-zstd", action="store_true",
@@ -975,6 +980,9 @@ def build_parser() -> argparse.ArgumentParser:
             "and confirms each one's SHA-256 matches.  Reports missing "
             "files, mismatched hashes, and (when --strict) any files "
             "present under recovery/ that aren't listed in the manifest. "
+            "--strict also checks MANIFEST.sha256 at the disc root, which "
+            "lists every file outside recovery/, and that each tier-1 "
+            "binary is built for its target's machine. "
             "Exits 0 when the meta disc is intact, 1 on any issue."
         ),
     )
@@ -985,7 +993,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     meta_verify.add_argument(
         "--strict", action="store_true",
-        help="Also flag files present under recovery/ but absent from the manifest.",
+        help=(
+            "Also flag files absent from their manifest, check the disc "
+            "root's MANIFEST.sha256 and the tier-1 binaries' machine, and "
+            "compare the upstream files with their pinned archives."
+        ),
     )
 
     # ── recovery ────────────────────────────────────────────────

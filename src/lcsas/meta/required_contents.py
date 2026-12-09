@@ -57,18 +57,23 @@ APPROVED_TARGETS: tuple[str, ...] = (
 _WINDOWS_TARGETS = frozenset({"x86_64-pc-windows-gnu"})
 
 # Root-level artifacts every complete meta disc must carry.  These live
-# outside recovery/ (so the recovery/ manifest never covers them) but are
-# load-bearing for the restore flow an heir actually uses.
+# outside recovery/ (so the recovery/ manifest never covers them; the
+# disc root's MANIFEST.sha256 does, #1074) but are load-bearing for the
+# restore flow an heir actually uses.
+#
+# The root restore.sh is the driver the heir runs.  The build copies it
+# from recovery/scripts/restore.sh and leaves a two-line redirect in its
+# place, so the recovery/ copy proves nothing about the root one: a lost
+# or truncated root restore.sh passed this check until #1074 listed it.
 #
 # Deliberately NOT required: recovery/scripts/restore_auto.sh (automation
 # only; no heir restore depends on it, so a disc without it is not
-# incomplete), nor VOLUME_INFO.txt, which only describes the disc.  The
-# root restore.sh is copied from recovery/scripts/restore.sh, and the
-# build fails without that (#689).
+# incomplete), nor VOLUME_INFO.txt, which only describes the disc.
 _ROOT_ARTIFACTS: tuple[str, ...] = (
     "python_reader.py",
     "combine_shares.py",
     "START_HERE.txt",
+    "restore.sh",
     "recovery/scripts/restore.sh",
     "restore.bat",
     "tools",
@@ -89,6 +94,18 @@ def _ecc_name(target: str) -> str:
     # (restore.sh --check-disc → lcsas-ecc) works off the meta disc with
     # no externally-installed dvdisaster.  Required, not optional.
     return "lcsas-ecc.exe" if target in _WINDOWS_TARGETS else "lcsas-ecc"
+
+
+def tier1_binary_paths(target: str) -> list[str]:
+    """The tier-1 binaries of one target, relative to the disc root:
+    ``lcsas-restore``, ``lcsas-ecc`` and ``lcsas-shares`` (``.exe`` on
+    Windows) under ``recovery/bin/<target>/``.  ``meta verify --strict``
+    checks each one's format and machine (#1074)."""
+    return [
+        f"recovery/bin/{target}/{name}"
+        for name in (_tier1_exe(target), _ecc_name(target),
+                     _keyshare_name(target))
+    ]
 
 
 def python_tree_marker(target: str) -> str:

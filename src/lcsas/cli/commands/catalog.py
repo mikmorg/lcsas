@@ -14,6 +14,7 @@ from lcsas.cli.common import (
     _open_catalog,
     _reburn_hint,
     _resolve_db_path,
+    _resolve_lock_timeout,
 )
 from lcsas.log import get_logger
 
@@ -1005,7 +1006,10 @@ def cmd_catalog_rebuild(args: argparse.Namespace) -> int:
     logger.info(
         "Rebuilding catalog from %d disc(s) → %s", len(disc_dirs), output_db
     )
-    result = rebuild_catalog(disc_dirs, output_db)
+    # #1093: the output may be the live master catalog: the merge holds
+    # its catalog lock, waiting up to --lock-timeout like other writers.
+    result = rebuild_catalog(
+        disc_dirs, output_db, lock_timeout=_resolve_lock_timeout(args))
 
     logger.info("Discs processed  : %d", result.discs_processed)
     if result.discs_skipped:
