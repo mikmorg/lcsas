@@ -135,11 +135,24 @@ jobs:
         # floor had drifted to half the suite, so it is now ~2% below a
         # good run and paired with a skip ceiling, which growth cannot
         # erode.  Master push 48104776901 (c48f7de5, 2026-12-08): 5460
-        # passed / 0 skipped.  Floor 5350 (2% below, rounded down);
-        # ceiling 2 (measured 0, plus 2 so one new opt-in test is not a
-        # red build).  ci_min_passed prints the values a re-baseline
-        # would use; copy them from a known-good run, never chase a flake.
-        run: python3 scripts/ci_min_passed.py /tmp/unit.xml --min-passed 5350 --max-skipped 2
+        # passed / 0 skipped.  Floor 5350 (2% below, rounded down).
+        # Ceiling 5: 3 known skips, plus 2 so one new opt-in test is not
+        # a red build.  The known skips: the two visudo parses of the
+        # blind sudoers rule (#1055; sudo-rs and visudo.ws are on the
+        # 26.04 lab VM, not on this runner), and the lifecycle reach check,
+        # which skips under --cov and runs in the next step instead.
+        # ci_min_passed prints the values a re-baseline would use; copy
+        # them from a known-good run, never chase a flake.
+        run: python3 scripts/ci_min_passed.py /tmp/unit.xml --min-passed 5350 --max-skipped 5
+
+      - name: Lifecycle reach check (without --cov)
+        # test_every_status_write_is_reached_by_a_row traces the status
+        # writes itself, so it skips when coverage's tracer is on (#1102).
+        # Here it runs on its own.  Measured: 585 passed / 0 skipped.
+        run: |
+          pytest tests/unit/test_volume_lifecycle_table.py -q \
+            --junitxml=/tmp/lifecycle.xml
+          python3 scripts/ci_min_passed.py /tmp/lifecycle.xml --min-passed 580 --max-skipped 0
 
       - name: Python coverage floors (unit suite)
         # #1102: no CI job measured Python coverage, so the tier-3 reader
