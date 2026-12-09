@@ -8,6 +8,7 @@ import logging
 import os
 import shutil
 import signal
+import stat
 import time
 from pathlib import Path
 
@@ -26,26 +27,34 @@ def ensure_dir(path: Path) -> Path:
     return path
 
 
-def hardlink_or_copy(src: Path, dst: Path) -> None:
-    """Create a hardlink from src to dst. Falls back to copy only on EXDEV.
+#: link(2) errors after which a copy is the right answer (#1091):
+#: EXDEV, another file system or another mount of the same one (a bind
+#: mount or a Docker volume, same ``st_dev``); EPERM, the kernel's
+#: ``fs.protected_hardlinks`` refusing a file another user owns; EMLINK,
+#: the file has too many links already.
+LINK_FALLBACK_ERRNOS = frozenset({errno.EXDEV, errno.EPERM, errno.EMLINK})
 
-    Creates parent directories of dst if needed.  Only cross-device link
-    errors (EXDEV) trigger the copy fallback; all other OSErrors are
-    re-raised so callers are not silently surprised by doubled disk usage
-    or permission failures.
+
+def hardlink_or_copy(src: Path, dst: Path) -> None:
+    """Create a hardlink from src to dst, or copy when a link is refused.
+
+    Creates parent directories of dst if needed.  The copy fallback runs
+    on :data:`LINK_FALLBACK_ERRNOS` only; any other OSError (no space,
+    no permission to write dst's folder) is re-raised, as is an error of
+    the copy itself.
     """
     ensure_dir(dst.parent)
     try:
         os.link(src, dst)
     except OSError as exc:
-        if exc.errno != errno.EXDEV:
+        if exc.errno not in LINK_FALLBACK_ERRNOS:
             _logger.warning(
                 "hardlink %s -> %s failed (errno %d: %s); will NOT fall back to copy",
                 src, dst, exc.errno, exc.strerror,
             )
             raise
-        # Cross-device link — fall back to copy (expected and safe)
-        _logger.debug("hardlink cross-device, copying %s -> %s", src, dst)
+        _logger.debug("hardlink refused (%s), copying %s -> %s",
+                      exc.strerror, src, dst)
         shutil.copy2(str(src), str(dst))
 
 
@@ -87,7 +96,13 @@ def copy_tree(src: Path, dst: Path) -> None:
 
 
 def _make_writable(path: Path) -> None:
-    """Recursively ensure all files and dirs under path are writable."""
+    """Recursively ensure all files and dirs under path are writable.
+
+    A file with more than one link is left alone (#1092): a staged pack
+    is a hardlink to the mirror's file, one inode, so a chmod here would
+    make the mirror's read-only pack writable.  Removing a file needs
+    write permission on its folder, not on the file, so it still goes.
+    """
     for dirpath, _dirnames, filenames in os.walk(path):
         dp = Path(dirpath)
         with contextlib.suppress(OSError):
@@ -95,8 +110,9 @@ def _make_writable(path: Path) -> None:
         for fname in filenames:
             fp = dp / fname
             with contextlib.suppress(OSError):
-                if not fp.is_symlink():
-                    fp.chmod(fp.stat().st_mode | 0o600)
+                st = fp.lstat()
+                if stat.S_ISREG(st.st_mode) and st.st_nlink == 1:
+                    fp.chmod(st.st_mode | 0o600)
 
 
 def copy_file(src: Path, dst: Path) -> None:

@@ -251,7 +251,8 @@ options:
                         unarchived pool. A burned volume is never deleted.
   --session SESSION     Session ID (for --clean).
   --dry-run, -n         Show staging plan without creating ISOs or catalog
-                        rows.
+                        rows. With --clean: show what would be deleted, and
+                        delete nothing.
   --allow-split-drift   Proceed even if lcsas.toml's split/K/N disagrees with
                         the recorded split. Logged as a volume event. For
                         multi-config edge cases only — discs may print share

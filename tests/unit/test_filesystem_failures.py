@@ -43,7 +43,11 @@ class TestStagingBuilderFilesystemFailures:
         )
 
     def test_permission_denied_on_link_adds_to_missing(self, tmp_path):
-        """EPERM from os.link causes the pack to be added to missing list."""
+        """EACCES from os.link (no copy fallback) lists the pack as missing.
+
+        #1091: EPERM now falls back to a copy (fs.protected_hardlinks), so
+        this uses EACCES; the error is PackStagingFailedError, a
+        MissingPacksError."""
         sha = "a" * 64
         data_dir = self._make_pack(tmp_path, sha)
         pack = self._make_db_pack(sha)
@@ -52,7 +56,7 @@ class TestStagingBuilderFilesystemFailures:
         builder = StagingBuilder(staging_root)
         builder.initialize()
 
-        perm_err = OSError(errno.EPERM, "Operation not permitted")
+        perm_err = OSError(errno.EACCES, "Permission denied")
         with (
             patch("lcsas.utils.fs.os.link", side_effect=perm_err),
             pytest.raises(MissingPacksError) as exc_info,

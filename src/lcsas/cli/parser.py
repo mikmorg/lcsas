@@ -413,7 +413,9 @@ def build_parser() -> argparse.ArgumentParser:
     stage_p.add_argument("--session", type=str, default=None,
                          help="Session ID (for --clean).")
     stage_p.add_argument("--dry-run", "-n", action="store_true", default=False,
-                         help="Show staging plan without creating ISOs or catalog rows.")
+                         help="Show staging plan without creating ISOs or "
+                              "catalog rows. With --clean: show what would "
+                              "be deleted, and delete nothing.")
     stage_p.add_argument("--allow-split-drift", dest="allow_escrow_drift",
                          action="store_true", default=False,
                          help="Proceed even if lcsas.toml's split/K/N "

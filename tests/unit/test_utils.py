@@ -198,7 +198,10 @@ class TestHardlinkOrCopyCrossDevice:
         assert dst.read_text() == "hello cross-device"
 
     def test_non_exdev_oserror_is_reraised(self, tmp_path):
-        """When os.link raises a non-EXDEV OSError, it is re-raised (not silently copied)."""
+        """When os.link raises an error a copy would not fix, it is re-raised.
+
+        EACCES (dst's folder not writable): #1091 made EPERM, like EXDEV
+        and EMLINK, fall back to a copy (fs.protected_hardlinks)."""
         import errno as _errno
 
         import pytest
@@ -207,11 +210,12 @@ class TestHardlinkOrCopyCrossDevice:
         dst = tmp_path / "dst.txt"
         src.write_text("content")
 
-        perm_err = OSError(_errno.EPERM, "Operation not permitted")
+        perm_err = OSError(_errno.EACCES, "Permission denied")
         with patch("lcsas.utils.fs.os.link", side_effect=perm_err), \
              pytest.raises(OSError) as exc_info:
             hardlink_or_copy(src, dst)
-        assert exc_info.value.errno == _errno.EPERM
+        assert exc_info.value.errno == _errno.EACCES
+        assert not dst.exists()
 
     def test_creates_parent_dirs(self, tmp_path):
         """Creates parent directories for destination."""
