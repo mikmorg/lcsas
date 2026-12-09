@@ -302,6 +302,12 @@ def build_parser() -> argparse.ArgumentParser:
     status_p.add_argument("--older-than-days", type=int, default=365,
                           help="Staleness threshold in days for --stale-copies "
                                "and the summary warning (default: 365).")
+    status_p.add_argument("--media-batch", type=str, default=None,
+                          metavar="NAME",
+                          help="List every disc from this media batch, "
+                               "with its location and status: after a "
+                               "read error, the discs that may fail "
+                               "next.")
     status_p.add_argument("--redundancy", action="store_true", default=False,
                           help="Blast-radius report: under-replicated packs "
                                "grouped by the volume holding them.")
@@ -360,6 +366,12 @@ def build_parser() -> argparse.ArgumentParser:
                              "they are skipped.")
     burn_p.add_argument("--dry-run", "-n", action="store_true", default=False,
                         help="Show burn plan without making changes.")
+    burn_p.add_argument("--media-batch", type=str, default=None,
+                        metavar="NAME",
+                        help="The media batch the blank discs come from "
+                             "(e.g. the lot number on the spindle), "
+                             "recorded on every disc this run records. "
+                             "`lcsas status --media-batch NAME` lists them.")
 
     # --- stage ---
     stage_p = subparsers.add_parser(
@@ -622,6 +634,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--allow-other-location", action="store_true", default=False,
         help="Accept a first disc at a location other than the one its "
              "volume was staged for.",
+    )
+    cat_import_p.add_argument(
+        "--media-batch", type=str, default=None, metavar="NAME",
+        help="The media batch the burned discs come from, recorded on "
+             "every disc these receipts record.",
     )
 
     cat_validate_p = cat_sub.add_parser(
@@ -898,6 +915,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="With --mark-verified: make a volume VERIFIED although no ISO "
              "hash is on record to match its disc to the staged ISO. Check "
              "the disc first.",
+    )
+    verify_p.add_argument(
+        "--media-batch", type=str, default=None, metavar="NAME",
+        help="With --disc or --mark-verified: record the media batch of "
+             "that disc (also of a disc recorded before), when the check "
+             "passes.",
     )
 
     # --- session ---

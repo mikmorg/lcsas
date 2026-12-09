@@ -162,7 +162,8 @@ options:
   -h, --help  show this help message and exit
 ===== lcsas status --help =====
 usage: lcsas status [-h] [--stale-copies] [--older-than-days OLDER_THAN_DAYS]
-                    [--redundancy] [--min-copies MIN_COPIES] [--json]
+                    [--media-batch NAME] [--redundancy]
+                    [--min-copies MIN_COPIES] [--json]
 
 options:
   -h, --help            show this help message and exit
@@ -171,6 +172,9 @@ options:
   --older-than-days OLDER_THAN_DAYS
                         Staleness threshold in days for --stale-copies and the
                         summary warning (default: 365).
+  --media-batch NAME    List every disc from this media batch, with its
+                        location and status: after a read error, the discs
+                        that may fail next.
   --redundancy          Blast-radius report: under-replicated packs grouped by
                         the volume holding them.
   --min-copies MIN_COPIES
@@ -183,7 +187,7 @@ options:
 usage: lcsas burn [-h] [--media MEDIA] [--repo [REPO ...]] [--session SESSION]
                   [--location LOCATION] [--create-location]
                   [--allow-other-location] [--device DEVICE] [--no-prompt]
-                  [--reburn] [--dry-run]
+                  [--reburn] [--dry-run] [--media-batch NAME]
 
 options:
   -h, --help            show this help message and exit
@@ -217,6 +221,10 @@ options:
                         disc at --location (the new disc replaces that disc's
                         record). Without this, they are skipped.
   --dry-run, -n         Show burn plan without making changes.
+  --media-batch NAME    The media batch the blank discs come from (e.g. the
+                        lot number on the spindle), recorded on every disc
+                        this run records. `lcsas status --media-batch NAME`
+                        lists them.
 ===== lcsas stage --help =====
 usage: lcsas stage [-h] [--media MEDIA] [--for-location FOR_LOCATION]
                    [--repo [REPO ...]] [--collection NAME] [--min-fill PCT]
@@ -467,6 +475,7 @@ options:
 usage: lcsas catalog import-receipts [-h] [--allow-unhashed]
                                      [--allow-incomplete-staging]
                                      [--allow-other-location]
+                                     [--media-batch NAME]
                                      receipt_files [receipt_files ...]
 
 positional arguments:
@@ -485,6 +494,8 @@ options:
   --allow-other-location
                         Accept a first disc at a location other than the one
                         its volume was staged for.
+  --media-batch NAME    The media batch the burned discs come from, recorded
+                        on every disc these receipts record.
 ===== lcsas catalog validate --help =====
 usage: lcsas catalog validate [-h] [--content] disc
 
@@ -664,6 +675,7 @@ usage: lcsas verify [-h] [--iso ISO] [--disc] [--device DEVICE]
                     [--mark-verified] [--mark-failed] [--detail DETAIL]
                     [--all] [--location LOCATION] [--allow-other-location]
                     [--allow-incomplete-staging] [--allow-unhashed]
+                    [--media-batch NAME]
                     [volume_label]
 
 positional arguments:
@@ -707,6 +719,9 @@ options:
   --allow-unhashed      With --mark-verified: make a volume VERIFIED although
                         no ISO hash is on record to match its disc to the
                         staged ISO. Check the disc first.
+  --media-batch NAME    With --disc or --mark-verified: record the media batch
+                        of that disc (also of a disc recorded before), when
+                        the check passes.
 ===== lcsas session --help =====
 usage: lcsas session [-h] {list,abort} ...
 

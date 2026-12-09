@@ -480,3 +480,119 @@ def destroy_copy(
     ) is not None
     conn.commit()
     return demoted
+
+
+# ---------------------------------------------------------------------
+# Media batches (#1097)
+# ---------------------------------------------------------------------
+#
+# A media batch is blank discs from one manufacturing lot, which may age
+# and fail together (CONTEXT.md).  It is kept in volume_copies.media_serial
+# (schema v4), as free text the owner chooses: the lot number printed on
+# the spindle, or any name for one box of blanks.
+
+
+def clean_media_batch(text: str) -> str:
+    """The media batch name *text* as stored: stripped of surrounding
+    blanks.  Raises ValueError for an empty name or one with a control
+    character (a newline would break every listing)."""
+    name = text.strip()
+    if not name:
+        raise ValueError("--media-batch: give the batch a name, for "
+                         "example the lot number on the spindle.")
+    if any(ord(c) < 32 or ord(c) == 127 for c in name):
+        raise ValueError("--media-batch: the name may not contain a "
+                         "control character such as a newline or tab.")
+    return name
+
+
+def set_media_batch(
+    conn: sqlite3.Connection,
+    volume_id: int,
+    location: str,
+    media_batch: str,
+) -> bool:
+    """Record the media batch of the disc of a volume at *location*,
+    whatever its status.  Returns False when no disc of the volume is
+    recorded there.  Shares the caller's transaction; no commit."""
+    result = conn.execute(
+        "UPDATE volume_copies SET media_serial = ? "
+        "WHERE volume_id = ? AND location = ?",
+        (media_batch, volume_id, location),
+    )
+    return result.rowcount > 0
+
+
+def stamp_media_batch_since(
+    conn: sqlite3.Connection,
+    volume_ids: list[int],
+    location: str,
+    media_batch: str,
+    since: str,
+) -> list[str]:
+    """Record *media_batch* on the in-service discs of *volume_ids* at
+    *location* that were recorded (burned) at or after *since*: the discs
+    one ``lcsas burn`` run made.  A disc the run skipped keeps its older
+    burn date and is left alone.  Returns their labels.  No commit."""
+    labels: list[str] = []
+    for vid in volume_ids:
+        row = conn.execute(
+            """SELECT v.label FROM volume_copies vc
+               JOIN volumes v USING (volume_id)
+               WHERE vc.volume_id = ? AND vc.location = ?
+                 AND vc.status = 'ACTIVE'
+                 AND julianday(vc.burn_date) >= julianday(?)""",
+            (vid, location, since),
+        ).fetchone()
+        if row is not None and set_media_batch(conn, vid, location, media_batch):
+            labels.append(str(row["label"]))
+    return labels
+
+
+def discs_from_media_batch(
+    conn: sqlite3.Connection, media_batch: str,
+) -> list[tuple[str, VolumeCopy]]:
+    """Every disc recorded from *media_batch*, any status, as
+    ``(label, disc)`` by label then location."""
+    rows = conn.execute(
+        """SELECT v.label AS vlabel, vc.* FROM volume_copies vc
+           JOIN volumes v USING (volume_id)
+           WHERE vc.media_serial = ?
+           ORDER BY v.label, vc.location""",
+        (media_batch,),
+    ).fetchall()
+    return [(str(r["vlabel"]), _row_to_copy(r)) for r in rows]
+
+
+def media_batches(conn: sqlite3.Connection) -> list[tuple[str, int]]:
+    """Every media batch recorded on some disc, with its disc count."""
+    return [
+        (str(r[0]), int(r[1])) for r in conn.execute(
+            "SELECT media_serial, COUNT(*) FROM volume_copies "
+            "WHERE media_serial != '' GROUP BY media_serial "
+            "ORDER BY media_serial")
+    ]
+
+
+def disc_status_word(
+    conn: sqlite3.Connection, volume_id: int, location: str, status: str,
+) -> str:
+    """A disc's status as the owner's words say it (CONTEXT.md): "in
+    service", "deprecated", "destroyed" or "lost".  A lost and a destroyed
+    disc share the DESTROYED status; the newest fate note tells them apart
+    (Q38, ADR 0003)."""
+    if status == "ACTIVE":
+        return "in service"
+    if status == "DEPRECATED":
+        return "deprecated"
+    prefix = _disc_fate_prefix(location)
+    for row in conn.execute(
+        """SELECT detail FROM volume_events
+           WHERE volume_id = ? AND event_type = 'NOTE' AND location = ?
+           ORDER BY julianday(event_date) DESC, event_id DESC""",
+        (volume_id, location),
+    ):
+        detail = str(row["detail"])
+        if detail.startswith(prefix):
+            return "lost" if detail[len(prefix):].startswith("lost") else "destroyed"
+    return "destroyed"

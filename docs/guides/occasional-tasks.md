@@ -133,7 +133,9 @@ lcsas verify ARCHIVE_BD25_2026_0001 --disc --location Home_Shelf
 
 It reads the whole disc, compares it with the checksum recorded when the
 volume was staged, prints `PASS` or `FAIL` for each check, and records the
-date. To read every disc of one location in one sitting, run this instead:
+date. A disc burned before you recorded media batches gets its batch when
+you add `--media-batch "<lot>"` to this command and it passes. To read
+every disc of one location in one sitting, run this instead:
 
 ```bash
 lcsas verify --all --disc --location Home_Shelf
@@ -406,8 +408,17 @@ mirror is still there and prints the commands that burn them, or the
 If the retired repository's mirror is gone, its packs cannot be burned
 again; the discs of it that are left are the ones to restore it from.
 
-After any read error, read the other discs of that age back soon: discs
-from one box of blanks can fail together.
+After any read error, discs from the same media batch may be failing too.
+If you recorded the batch with `--media-batch` when you burned them, list
+every disc from it, with its location:
+
+```bash
+lcsas status --media-batch "Verbatim 2309-17"
+```
+
+Without a recorded batch, read the other discs of that age back soon. The
+schedule then asks for all the data to be re-burned onto fresh discs: see
+[Re-burn the archive onto fresh discs](#re-burn-the-archive-onto-fresh-discs).
 
 ## Change a password
 

@@ -610,12 +610,17 @@ operating LCSAS in a multi-location production setup:
    section. `location move` never takes a disc out of service, so only
    `lcsas copy` can make a volume a lost volume.
 
-10. **`media_serial` is captured in `volume_copies` but not surfaced.**
+10. **`media_serial` holds the disc's media batch (#1097).**
     The schema reserves `media_serial` and `last_verified_at` columns
     (the `volume_copies` DDL in `src/lcsas/db/schema.py`).
-    `last_verified_at` *is* now written at burn time — the
+    `last_verified_at` is written at burn time — the
     `add_volume_copy()` call in `BurnOrchestrator.burn_session()`
     passes the post-burn verification timestamp — and surfaced via
-    `lcsas status --stale-copies`. `media_serial`, however, is only
-    written when callers pass it (currently no caller does), and
-    `lcsas location list` / `location status` never read it.
+    `lcsas status --stale-copies`. `media_serial` is the media batch
+    (CONTEXT.md) the owner gives with `--media-batch NAME` to `lcsas
+    burn` (stamped on the discs the run recorded, after the burn, by
+    `stamp_media_batch_since`), `lcsas catalog import-receipts` and
+    `lcsas verify --disc` / `--mark-verified` (`set_media_batch`, which
+    also gives a disc recorded earlier its batch). A record that gives
+    no batch never blanks one (FMA-04). `lcsas status --media-batch
+    NAME` lists the discs of one batch (`discs_from_media_batch`).

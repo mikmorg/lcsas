@@ -67,6 +67,54 @@ def _print_stale_copies(conn: sqlite3.Connection, older_than_days: int) -> int:
     return 0
 
 
+def _print_media_batch(conn: sqlite3.Connection, media_batch: str) -> int:
+    """List every disc from one media batch (#1097): after a read error,
+    the discs that may be failing too ("Discs from the same media batch
+    may be failing together", DISC_CARE.txt)."""
+    from lcsas.db.volume_copies import (
+        clean_media_batch,
+        disc_status_word,
+        discs_from_media_batch,
+        media_batches,
+    )
+
+    try:
+        name = clean_media_batch(media_batch)
+    except ValueError as exc:
+        logger.error("%s", exc)
+        return 1
+    discs = discs_from_media_batch(conn, name)
+    if not discs:
+        known = media_batches(conn)
+        logger.error(f"No disc is recorded from media batch '{name}'.")
+        if known:
+            logger.info("Media batches recorded: " + ", ".join(
+                f"{b} ({n} disc(s))" for b, n in known))
+        else:
+            logger.info(
+                "No disc has a media batch recorded yet. Record one with "
+                "--media-batch on lcsas burn, catalog import-receipts or "
+                "verify --disc.")
+        return 1
+    in_service = [d for _lbl, d in discs if d.status == "ACTIVE"]
+    logger.info(
+        f"{len(discs)} disc(s) from media batch {name}, "
+        f"{len(in_service)} in service:"
+    )
+    for label, d in discs:
+        word = disc_status_word(conn, d.volume_id, d.location, d.status)
+        verified = (d.last_verified_at or "never")[:10]
+        logger.info(f"  {label:<25} {d.location:<15} {word:<11} "
+                    f"last verified {verified}")
+    if in_service:
+        logger.info(
+            "Read each disc in service back with: lcsas verify LABEL "
+            "--disc --location LOCATION. After a read error, re-burn the "
+            "data onto fresh discs: lcsas consolidate --all (see "
+            "docs/guides/occasional-tasks.md).")
+    return 0
+
+
 def _print_redundancy_report(conn: sqlite3.Connection, min_copies: int) -> int:
     """Blast-radius view: under-replicated packs grouped by volume (FMA-08).
 
@@ -427,10 +475,10 @@ def cmd_status(args: argparse.Namespace) -> int:
     """Show archive status summary (``--json``: one JSON document, #701)."""
     if not getattr(args, "json", False):
         return _cmd_status(args)
-    if args.stale_copies or args.redundancy:
+    if args.stale_copies or args.redundancy or getattr(args, "media_batch", None):
         logger.error(
             "--json gives the summary only; it cannot be combined with "
-            "--stale-copies or --redundancy."
+            "--stale-copies, --redundancy or --media-batch."
         )
         return 1
     with log_to_stderr():
@@ -478,6 +526,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
     with _open_catalog(args, mode="read", db_path=db_path) as conn:
         if args.stale_copies:
             return _print_stale_copies(conn, args.older_than_days)
+        if getattr(args, "media_batch", None) is not None:
+            return _print_media_batch(conn, args.media_batch)
         if args.redundancy:
             return _print_redundancy_report(conn, args.min_copies)
 
