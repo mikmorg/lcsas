@@ -23,6 +23,7 @@ import shutil
 import stat
 import sys
 import tempfile
+import urllib.parse
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
@@ -350,9 +351,16 @@ class _DiscFs:
         # (critically) leaves a kernel reference on the mount point that
         # makes `umount /media` fail with EBUSY, preventing disc swaps.
         # Issue #284 root cause 2.
+        #
+        # The path is percent-encoded (#1113), as lcsas.db's
+        # sqlite_file_uri() does it (#1093): an unquoted '?' or '#' in a
+        # folder name ends the file name, and SQLite opened some other
+        # (new, empty) file.  Inline, not imported: this module ships in
+        # the stdlib-only tier-3 reader.
         if sqlite3 is None:
             raise OSError(errno.ENOSYS, "this Python has no sqlite3 module")
-        return sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
+        uri = "file:" + urllib.parse.quote(str(path)) + "?mode=ro&immutable=1"
+        return sqlite3.connect(uri, uri=True)
 
     def _copy(
         self, src: Path, dst: Path, pack_id: str, tick: Callable[[int], None],
