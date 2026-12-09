@@ -280,6 +280,32 @@ lcsas_catalog_find_pack(lcsas_catalog *c, const char *sha256_hex,
     return rc == SQLITE_DONE ? 1 : -1;
 }
 
+/* #1043: see catalog.h. */
+int
+lcsas_catalog_shares_packs(lcsas_catalog *c, lcsas_catalog *ref)
+{
+    sqlite3_stmt *st = NULL;
+    lcsas_catalog_pack p;
+    char sha[sizeof p.sha256_hex];
+    char set[sizeof p.repo_id];
+    int found = 0;
+    int rc;
+
+    rc = sqlite3_prepare_v2(c->db,
+            "SELECT sha256, repo_id FROM packs WHERE pack_id IN "
+            "(SELECT pack_id FROM volume_packs) ORDER BY pack_id LIMIT 16",
+            -1, &st, NULL);
+    if (rc != SQLITE_OK) { sqlite3_finalize(st); return 0; }
+    while (!found && sqlite3_step(st) == SQLITE_ROW) {
+        copy_text_col(st, 0, sha, sizeof sha);
+        copy_text_col(st, 1, set, sizeof set);
+        found = set[0] && lcsas_catalog_find_pack(ref, sha, &p) == 0
+                && strcmp(p.repo_id, set) == 0;
+    }
+    sqlite3_finalize(st);
+    return found;
+}
+
 int
 lcsas_catalog_volumes_for_pack(lcsas_catalog *c, long long pack_id,
                                lcsas_catalog_volume *out,

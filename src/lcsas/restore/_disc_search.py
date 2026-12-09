@@ -1014,10 +1014,17 @@ class DiscSearch:
             ).fetchone() is None and not self._adopt_set(conn, shown):
                 if shown not in self._foreign_named:
                     self._foreign_named.add(shown)
-                    self._log(
-                        f"The catalog {shown} does not know backup set "
-                        f"{self._repo_id}: it is another archive's catalog, "
-                        "so it is not used.")
+                    if self._older_disc(conn, path):
+                        # #1043: tier 1's words (disc_locator.c).
+                        self._log(
+                            f"The catalog {shown} is from an older disc of "
+                            "this archive, from before backup set "
+                            f"{self._repo_id} was added, so it is not used.")
+                    else:
+                        self._log(
+                            f"The catalog {shown} does not know backup set "
+                            f"{self._repo_id}: it is another archive's "
+                            "catalog, so it is not used.")
                 return None
             # Three-table join: volume_packs.pack_id is the INT FK, not
             # the sha256 hex we have in hand -- so we go through
@@ -1054,6 +1061,50 @@ class DiscSearch:
             # Leaving the connection open keeps a fd on the iso9660 mount
             # and prevents `umount /media` during disc swaps.
             conn.close()
+
+    def _older_disc(self, conn: sqlite3.Connection, path: Path) -> bool:
+        """#1043: is the catalog on *conn* (at *path*), which does not
+        know the backup set, an older disc's of this archive, from before
+        the set was added?  It is when one of its first 16 packs on a
+        volume is in a catalog seen in this run that knows the set, under
+        the same set: a pack id is the SHA-256 of the pack and the row of
+        a burned pack is never deleted, so another archive's catalog
+        shares none.  With no such catalog to compare with: False, as
+        before (tier 1: lcsas_catalog_shares_packs)."""
+        try:
+            ours = {
+                (sha, set_id) for sha, set_id in conn.execute(
+                    "SELECT sha256, repo_id FROM packs WHERE pack_id IN "
+                    "(SELECT pack_id FROM volume_packs) ORDER BY pack_id "
+                    "LIMIT 16")
+                if isinstance(set_id, str) and set_id
+            }
+        except sqlite3.Error:
+            return False
+        refs = [self.catalog_path, *self._catalog_copies.values()]
+        for ref in refs:
+            if not ours or ref is None or ref == path:
+                continue
+            other = self._fs.open_catalog(ref)
+            if other is None:
+                continue
+            try:
+                if other.execute(
+                    "SELECT 1 FROM packs WHERE repo_id = ? LIMIT 1",
+                    (self._repo_id,),
+                ).fetchone() is None:
+                    continue
+                for sha, set_id in ours:
+                    row = other.execute(
+                        "SELECT repo_id FROM packs WHERE sha256 = ?",
+                        (sha,)).fetchone()
+                    if row is not None and row[0] == set_id:
+                        return True
+            except sqlite3.Error:
+                continue
+            finally:
+                other.close()
+        return False
 
     def _adopt_set(self, conn: sqlite3.Connection, shown: str) -> bool:
         """#993: the catalog on *conn* (from *shown*) does not know the

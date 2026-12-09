@@ -52,9 +52,11 @@ def staged(tmp_path):
         register_repo(conn, name, name.title(),
                       str(config.repositories[name].mirror_path))
 
-    # 3 packs @ 450 KB: two fit a 2 MB TEST_TINY volume beside its disc
-    # metadata (#811), three do not → exactly 2 volumes.
-    _seed_packs(conn, config, num_packs=3, pack_size=450_000)
+    # 3 packs @ 370 KB: two fit a 2 MB TEST_TINY volume beside its disc
+    # metadata (#811), three do not → exactly 2 volumes.  The window was
+    # about 290–445 KB when measured (rc15): mid-window, so the disc
+    # metadata (python_reader.py, the docs) can grow or shrink a little.
+    _seed_packs(conn, config, num_packs=3, pack_size=370_000)
 
     xorriso = MagicMock()
 

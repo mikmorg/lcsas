@@ -228,7 +228,9 @@ the box names the disc it needs.  A wrong disc does no harm: the box
 just asks again.  Of the catalogs in reach, the one that has issued the
 highest disc number is used, whatever the files' dates.  A disc of
 another archive (one whose catalog knows none of this backup set) is
-not used and not copied; one line says so.
+not used and not copied; one line says so.  So is a disc of this
+archive burned before this backup set was added; its line calls it an
+older disc of this archive.
 
 The first time the restore reads from a data disc, it copies all of
 that disc's packs to this computer, so you put each disc in about
@@ -734,6 +736,14 @@ RESTORE FOLDER NOTES
     restore the backup set on Linux or macOS.  Names in any language
     or script (accents, Chinese, emoji) restore as they are.
 
+  * USB sticks and SD cards are often FAT32 or exFAT.  FAT32 holds no
+    file over 4 GiB.  A file too big for the drive, or a name it
+    cannot hold, is listed in RESTORE_FAILURES.txt ("the file is too
+    big for the target file system", "the name is too long for the
+    target file system", "the target file system cannot hold this
+    name") and the restore finishes everything else (exit code 4).
+    Restore to an NTFS drive (your C: drive is one) to get them.
+
   * Symlinks in the original archive are NOT restored on Windows.
     Creating Windows symlinks requires the SeCreateSymbolicLink
     privilege which we do not request.  The corresponding restored
@@ -743,10 +753,21 @@ RESTORE FOLDER NOTES
     Pipes, sockets and devices from Linux or macOS are not restored
     on Windows either, and are listed the same way.
 
-  * Filename case: Windows is case-insensitive.  If the original
-    archive contained two files differing only by case (foo.txt and
-    FOO.TXT), only one will survive the restore.  This is rare in
-    practice on archives created from Linux/macOS users' home dirs.
+  * Names that differ only in case: Windows treats foo.txt and
+    FOO.TXT as one name.  If the backup has both in one folder (made
+    on Linux), the first is restored and the second is listed in
+    RESTORE_FAILURES.txt ("same name as another item in this folder
+    apart from upper/lower case; this computer treats them as one");
+    nothing is overwritten, and the restore finishes everything else
+    (exit code 4).  To get both, restore the backup set on Linux.
+    Only the letters A to Z are compared: two names that differ only
+    in the case of an accented letter are not caught, and one may be
+    restored over the other with no row.
+
+  * File dates: restored files and folders get the "Date modified"
+    they had in the backup.  lcsas-restore.exe before rc15 left the
+    date of the restore on them; a resume over a folder an older
+    release restored writes those files once more.
 
 ────────────────────────────────────────────────────────────────────
 WHAT IF restore.bat DOES NOT RUN?

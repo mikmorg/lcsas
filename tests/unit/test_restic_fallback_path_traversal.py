@@ -234,7 +234,7 @@ class TestNoWriteThroughLinks:
         (target / "d").symlink_to(outside_dir)
         os.mkfifo(target / "q")
         # The partial file's name, too, must not be followed.
-        (target / "x.lcsas-partial").symlink_to(outside_file)
+        (target / ".lcsas-2d711642b726b044.partial").symlink_to(outside_file)
 
         restorer = PurePythonRestorer(repo, password=PASSWORD)
         restorer.restore(target=target)
