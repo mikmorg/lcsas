@@ -76,8 +76,10 @@ coverage:
 # PY_COV_RESTORE_FLOOR is the tier-3 reader (src/lcsas/restore/), the
 # one Python restore path an heir may run.  Set each a little below a
 # CI run's figure; never raise one to chase a single run.
-PY_COV_FLOOR ?= 50
-PY_COV_RESTORE_FLOOR ?= 50
+# Measured: test run 48257571588 (af1339cb, Python 3.11): lcsas 91%,
+# lcsas/restore 93% (3144 of 3383 statements).
+PY_COV_FLOOR ?= 89
+PY_COV_RESTORE_FLOOR ?= 91
 coverage-floor:
 	python3 -m coverage report --format=total --fail-under=$(PY_COV_FLOOR)
 	python3 -m coverage report --include='*/lcsas/restore/*' \
