@@ -11,6 +11,7 @@ lookup the blind fixture makes after registering goes by the name.
 
 from __future__ import annotations
 
+import fnmatch
 import importlib.util
 import sqlite3
 import sys
@@ -231,7 +232,12 @@ def test_e2e_workflows_run_when_the_set_marker_changes(workflow: str) -> None:
     must run the journeys, not wait for the weekly run."""
     paths = _pr_paths(workflow)
     assert "tests/e2e/fixture_lib.py" in paths  # the parser found the list
-    assert "src/lcsas/staging/repo_marker.py" in paths
+    # Matched, not listed by name: since #1101 the filter names whole
+    # packages (src/lcsas/staging/**).  GitHub's ** crosses folders, as
+    # fnmatch's * does.
+    marker = "src/lcsas/staging/repo_marker.py"
+    assert any(fnmatch.fnmatchcase(marker, p) for p in paths), paths
+    assert not any(fnmatch.fnmatchcase("src/lcsas/nothing.py", p) for p in paths)
 
 
 # ---------------------------------------------------------------------------
