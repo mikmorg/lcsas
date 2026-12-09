@@ -92,6 +92,7 @@ More detail, when you want it:
 ```bash
 lcsas location list
 lcsas location status Offsite_Safe
+lcsas location discs Offsite_Safe
 lcsas status --redundancy
 lcsas status --stale-copies
 lcsas session list
@@ -102,6 +103,9 @@ lcsas config check
 - `location list` shows, for each location, how many volumes it holds and
   whether it is `all current` or some packs `behind`.
 - `location status` shows what one location is missing.
+- `location discs` lists the discs kept at one location, with when each
+  was burned and last read back and its media batch: the list to check
+  against the shelf or the safe.
 - `status --redundancy` lists the packs that are on fewer than two discs.
 - `status --stale-copies` lists the discs that were not read back within
   the last year.

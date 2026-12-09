@@ -36,9 +36,9 @@ def cmd_location(args: argparse.Namespace) -> int:
     from lcsas.utils.labels import sanitize_name
 
     config = _load_config_opt(args)
-    # #1096: list and status only read.  They run with --catalog and no
-    # config, and take neither the catalog lock nor a migration.
-    reads = args.location_command in ("list", "status")
+    # #1096: list, status and discs only read.  They run with --catalog
+    # and no config, and take neither the catalog lock nor a migration.
+    reads = args.location_command in ("list", "status", "discs")
     if config is None and not (reads and getattr(args, "db", None)):
         _log_no_config("location")
         return 1
@@ -117,6 +117,9 @@ def cmd_location(args: argparse.Namespace) -> int:
                     logger.info(f"    {repo}: {len(packs)} packs ({total_size / 1e9:.1f} GB)")
             _log_packs_on_no_disc(conn, "  ")
 
+        elif args.location_command == "discs":
+            return _log_discs_at(conn, args.name)
+
         elif args.location_command == "rename":
             from lcsas.db.locations import rename_location
             new_name = sanitize_name(args.new_name, "location name")
@@ -176,7 +179,8 @@ def cmd_location(args: argparse.Namespace) -> int:
 
         else:
             logger.error(
-                "Usage: lcsas location {list|add|status|rename|remove|move}"
+                "Usage: lcsas location "
+                "{list|add|status|discs|rename|remove|move}"
             )
             return 1
     return 0
@@ -198,3 +202,40 @@ def _log_retired_absent(conn: Any) -> None:
                 "at %s. A stage never burns a retired repository again.",
                 rs.name, loc, there,
             )
+
+
+def _log_discs_at(conn: Any, name: str) -> int:
+    """``lcsas location discs NAME`` (#1097): the discs kept at one
+    location, in service or deprecated (a deprecated disc is still
+    there), with when each was burned and last read back and its media
+    batch.  Destroyed and lost discs are no longer there: only counted."""
+    from lcsas.db.locations import get_location
+    from lcsas.db.volume_copies import disc_status_word, discs_at_location
+
+    try:
+        get_location(conn, name)
+    except ValueError as exc:
+        logger.error(f"{exc}. See `lcsas location list`.")
+        return 1
+    discs = discs_at_location(conn, name)
+    kept = [(lbl, d) for lbl, d in discs if d.status in ("ACTIVE", "DEPRECATED")]
+    gone = len(discs) - len(kept)
+    if not kept:
+        logger.info(f"No disc is kept at {name}.")
+    else:
+        in_service = sum(1 for _lbl, d in kept if d.status == "ACTIVE")
+        logger.info(f"Discs kept at {name}: {in_service} in service, "
+                    f"{len(kept) - in_service} deprecated")
+        logger.info(f"  {'LABEL':<25} {'STATUS':<11} {'BURNED':<10}  "
+                    f"{'LAST READ':<10}  MEDIA BATCH")
+        for label, d in kept:
+            word = disc_status_word(conn, d.volume_id, name, d.status)
+            logger.info(
+                f"  {label:<25} {word:<11} {(d.burn_date or '')[:10]:<10}  "
+                f"{(d.last_verified_at or 'never')[:10]:<10}  "
+                f"{d.media_serial or '-'}"
+            )
+    if gone:
+        logger.info(f"  {gone} more disc record(s) at {name} are destroyed "
+                    "or lost, so not kept there.")
+    return 0

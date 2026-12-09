@@ -518,6 +518,12 @@ def build_parser() -> argparse.ArgumentParser:
                                       help="Show packs present/missing at a location.")
     loc_status_p.add_argument("name", help="Location name.")
 
+    loc_discs_p = loc_sub.add_parser(
+        "discs",
+        help="List the discs kept at a location, with their status, burn "
+             "date, last read-back and media batch.")
+    loc_discs_p.add_argument("name", help="Location name.")
+
     loc_rename_p = loc_sub.add_parser(
         "rename", help="Rename a location; its discs and history follow.")
     loc_rename_p.add_argument("old_name", help="Current location name.")

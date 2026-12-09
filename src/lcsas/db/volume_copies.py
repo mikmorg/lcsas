@@ -660,3 +660,18 @@ def reinstate_copy(
     ) is not None
     conn.commit()
     return was, revived
+
+
+def discs_at_location(
+    conn: sqlite3.Connection, location: str,
+) -> list[tuple[str, VolumeCopy]]:
+    """Every disc recorded at *location*, any status, as ``(label,
+    disc)`` by label (``lcsas location discs``, #1097)."""
+    rows = conn.execute(
+        """SELECT v.label AS vlabel, vc.* FROM volume_copies vc
+           JOIN volumes v USING (volume_id)
+           WHERE vc.location = ?
+           ORDER BY v.label""",
+        (location,),
+    ).fetchall()
+    return [(str(r["vlabel"]), _row_to_copy(r)) for r in rows]

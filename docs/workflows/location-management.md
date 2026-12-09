@@ -20,7 +20,7 @@ disc is in hand.
 
 1. [`lcsas location add`](#lcsas-location-add)
 2. [`lcsas location list`](#lcsas-location-list)
-3. [`lcsas location status`](#lcsas-location-status)
+3. [`lcsas location status`](#lcsas-location-status) (and `lcsas location discs`)
 4. [`lcsas location move`](#lcsas-location-move)
 5. [`lcsas copy deprecate` / `lcsas copy destroy`](#lcsas-copy-deprecate--lcsas-copy-destroy) (and `lcsas copy reinstate`)
 6. [Multi-copy sync via `--for-location`](#multi-copy-sync-via---for-location)
@@ -196,6 +196,27 @@ Location: Offsite_Safe
   of `cmd_location()` in `src/lcsas/cli/commands/location.py` and `src/lcsas/cli/parser.py`
 - `get_packs_at_location()` and `get_packs_missing_at_location()` in
   `src/lcsas/db/queries.py`
+
+---
+
+## `lcsas location discs`
+
+**Purpose:** List the discs kept at one location (#1097): `location
+status` gives pack counts only. Each disc in service or deprecated (a
+deprecated disc is still physically there) is listed with its label, its
+status word (`in service`, `deprecated`), its burn date, the date it was
+last read back (`never` when no read-back is recorded) and its media batch
+(`-` when none is recorded). Destroyed and lost disc records are no longer
+there: they are counted on one line, not listed.
+
+**Prerequisites:** a readable catalog (`--catalog` alone suffices; like
+`list` and `status` it is a read: no config, no catalog lock, no
+migration, #1096). An unknown location is refused and exits 1.
+
+**Source refs:** `_log_discs_at` (`src/lcsas/cli/commands/location.py`),
+`discs_at_location` and `disc_status_word`
+(`src/lcsas/db/volume_copies.py`); tests:
+`tests/unit/test_location_discs.py`.
 
 ---
 

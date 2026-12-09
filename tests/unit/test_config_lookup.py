@@ -50,6 +50,7 @@ _COMMANDS: dict[str, list[str]] = {
     "location list": ["location", "list"],
     "location add": ["location", "add", "Shelf"],
     "location status": ["location", "status", "Shelf"],
+    "location discs": ["location", "discs", "Shelf"],
     "location rename": ["location", "rename", "Shelf", "Box"],
     "location remove": ["location", "remove", "Shelf"],
     "location move": ["location", "move", "--from", "Shelf", "--to", "Box",

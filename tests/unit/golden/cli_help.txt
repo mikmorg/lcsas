@@ -329,13 +329,15 @@ options:
   -h, --help  show this help message and exit
   --force     Skip confirmation prompt.
 ===== lcsas location --help =====
-usage: lcsas location [-h] {list,add,status,rename,remove,move} ...
+usage: lcsas location [-h] {list,add,status,discs,rename,remove,move} ...
 
 positional arguments:
-  {list,add,status,rename,remove,move}
+  {list,add,status,discs,rename,remove,move}
     list                List all locations and their status.
     add                 Register a new location.
     status              Show packs present/missing at a location.
+    discs               List the discs kept at a location, with their status,
+                        burn date, last read-back and media batch.
     rename              Rename a location; its discs and history follow.
     remove              Remove a location that no disc record or history
                         names.
@@ -360,6 +362,14 @@ options:
                         Optional description.
 ===== lcsas location status --help =====
 usage: lcsas location status [-h] name
+
+positional arguments:
+  name        Location name.
+
+options:
+  -h, --help  show this help message and exit
+===== lcsas location discs --help =====
+usage: lcsas location discs [-h] name
 
 positional arguments:
   name        Location name.
