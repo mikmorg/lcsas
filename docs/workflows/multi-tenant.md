@@ -63,7 +63,12 @@ log line `Registered repository '<name>' (id: <uuid>)`, and last the line
 `Next: print the estate card again (lcsas estate card --output
 estate-card.txt) so it names set <name>.` (`password split` and
 `repo retire` end with the same reminder, each with its own last
-words). Subsequent
+words). `lcsas status` repeats the reminder, with `so it matches the
+archive.`, until `lcsas estate card` is run again (#1044): `estate card`
+writes the date and a hash of the card (without its date and disc
+count) to `<catalog>.estate-card` beside the catalog, and `status`
+compares it with the card it would print now. No record and at least
+one burned disc also reminds. Subsequent
 `lcsas scan --repo <name>` can associate packs with this repository.
 
 **One repository is registered once.** The catalog ID minted here is the

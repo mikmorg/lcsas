@@ -286,7 +286,8 @@ lcsas burn --session latest --location Offsite_Safe
 lcsas stage --clean --session latest
 ```
 
-The estate card lists the repositories, so make it again:
+The estate card lists the repositories, so make it again. (Until you do,
+`lcsas status` ends by saying the printed estate card is out of date.)
 
 ```bash
 lcsas estate card --output ~/lcsas/cards/estate-card.txt
