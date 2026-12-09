@@ -252,8 +252,10 @@ jobs:
       # (42 + 2: a test turning into a skip fails however large the suite
       # gets).  ci_min_passed prints the values a re-baseline would use:
       # copy them from a known-good run, never to chase a flake.
+      # #1104: +10, test_target_filesystems.py (LCSAS_TARGET_FS), which
+      # target-fs.yml runs.
       FLOOR: "1632"
-      MAX_SKIPPED: "44"
+      MAX_SKIPPED: "54"
 
     steps:
       - name: Checkout

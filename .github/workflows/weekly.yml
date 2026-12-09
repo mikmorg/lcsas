@@ -21,6 +21,8 @@ name: weekly
 #                                         (BOOT-04)
 #   opt-in-gates     opt-in-gates.yml     the LCSAS_* opt-in hardening gates
 #                                         (#694)
+#   target-fs        target-fs.yml        both readers restore onto real
+#                                         FAT32 and exFAT targets (#1104)
 #
 # The canary jobs have no `needs:` between them, so one red canary never
 # stops another.  Only the watchdog waits for all of them.
@@ -87,6 +89,9 @@ jobs:
   opt-in-gates:
     uses: ./.github/workflows/opt-in-gates.yml
 
+  target-fs:
+    uses: ./.github/workflows/target-fs.yml
+
   canary-watchdog:
     # The one scheduled-canary watchdog (#420, #693).  Scheduled-run
     # failures only email the workflow author: canaries rotted for weeks
@@ -111,6 +116,7 @@ jobs:
       - format-canary
       - live-usb-smoke
       - opt-in-gates
+      - target-fs
     # Runs after every scheduled run, red or green, and decides from the
     # run's own job list (#1083): a cancelled matrix leg inside a reusable
     # workflow (macos-e2e's arm64 restore leg, "not acquired by Runner")
@@ -217,6 +223,12 @@ jobs:
                 title="opt-in-gates: weekly LCSAS_* hardening gates went red"
                 detail=$(cat <<'EOF'
           One of the opt-in recovery-hardening gates (malloc fault injection, tier-1 vs tier-2 differential, petabyte stress fixture, tier-3 zstd under aarch64 qemu) failed, or ran fewer tests than its floor.  The job name in the run says which.
+          EOF
+                ) ;;
+              target-fs)
+                title="target-fs: a restore onto FAT32 or exFAT went red"
+                detail=$(cat <<'EOF'
+          A restore by tier 1 or tier 3 onto a real FAT32 or exFAT target (a USB disk as an heir formats it) no longer does what RESTORE.txt promises: a name or a file the target cannot hold is listed with its reason, a case clash keeps the first item, and nothing is lost silently.
           EOF
                 ) ;;
               *)
