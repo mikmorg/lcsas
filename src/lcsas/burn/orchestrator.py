@@ -222,7 +222,28 @@ class UncheckedSnapshotsError(StagingError):
     on no disc (#657) or refuse a waiting session's gap (#946).  Every
     disc carries every repository's snapshot files, so this holds for a
     repository with nothing new to stage as well.
+
+    #1082: the same holds when the password file is there but the check
+    itself fails (an index, tree or snapshot that cannot be read): see
+    :func:`_check_failed_message`.
     """
+
+
+def _check_failed_message(repo_name: str, exc: BaseException) -> str:
+    """#1082: the refusal when the snapshot check of a repository raises."""
+    return (
+        f"Repository '{repo_name}': stage could not check which of its "
+        f"snapshots have all their packs on discs "
+        f"({type(exc).__name__}: {exc}). Every snapshot file would go on "
+        f"these discs, including any whose packs are on no disc, and a "
+        f"staged session waiting to be burned could leave its newest "
+        f"snapshots off the new discs unnoticed. If a backup of this "
+        f"repository (or the copy to its mirror) is still running, let it "
+        f"finish, then stage again. Otherwise check the repository with "
+        f"'rustic check' and make its mirror whole. To stage anyway, set "
+        f"allow_unverified_repo_format = true in [defaults] of lcsas.toml "
+        f"(NOT recommended)."
+    )
 
 
 def _unchecked_message(
@@ -512,6 +533,8 @@ class StageResult:
         default_factory=dict)
     # #657: repositories whose snapshots could not be checked (no
     # password_file, or the walk failed); every snapshot was copied.
+    # Only with allow_unverified_repo_format, or a retired repository:
+    # otherwise stage refuses (#994, #1082).
     snapshots_unchecked: dict[str, str] = field(default_factory=dict)
     # #701: the last planned volume, left out because it filled less of
     # its pack space than the minimum fill.  When it was the only
@@ -2007,11 +2030,11 @@ class BurnOrchestrator:
         with the reason)``.  A snapshot is left out when *session_packs*
         do not hold all its needed packs; :meth:`_stage_volumes` decides
         per volume (#813).  A repository that cannot be checked (no
-        password_file, or the walk fails) is not filtered — every
-        snapshot is copied — and is reported as unchecked; with no
-        password_file that is refused (#994, :class:`UncheckedSnapshotsError`)
-        unless ``allow_unverified_repo_format`` is set or the repository
-        is retired.
+        password_file, or the walk fails) would not be filtered — every
+        snapshot copied — so it is refused (#994 no password_file, #1082
+        the walk raised; :class:`UncheckedSnapshotsError`) unless
+        ``allow_unverified_repo_format`` is set or the repository is
+        retired; then it is copied unfiltered and reported as unchecked.
         """
         from lcsas.db.queries import get_archived_pack_ids
         from lcsas.db.repos import REPO_STATUS_RETIRED, get_repo
@@ -2044,7 +2067,16 @@ class BurnOrchestrator:
             try:
                 cov = snapshot_coverage(mirror, password_file, held)
             except (IntegrityError, OSError, ValueError, KeyError) as exc:
-                unchecked[repo.name] = f"snapshot check failed: {exc}"
+                # #1082: fail closed, as #994 does for a missing
+                # password_file: an unfiltered repository puts every
+                # snapshot file on the discs (#657) and skips the #946
+                # gap check.  Same override, same retired exemption.
+                if (not self._config.allow_unverified_repo_format
+                        and repo.status != REPO_STATUS_RETIRED):
+                    raise UncheckedSnapshotsError(
+                        _check_failed_message(repo.name, exc)) from exc
+                unchecked[repo.name] = (
+                    f"snapshot check failed: {type(exc).__name__}: {exc}")
                 _logger.warning(
                     "repo '%s': could not check which snapshots are fully "
                     "on discs (%s); every snapshot file is copied.",
