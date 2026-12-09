@@ -424,7 +424,7 @@ path.
 ### 5.1 Verify (non-destructive)
 
 ```
-lcsas-ecc verify <image>          # dvdisaster equivalent: dvdisaster -i image.iso -t
+lcsas-ecc verify <image> [--map M]   # dvdisaster equivalent: dvdisaster -i image.iso -t
 ```
 
 Reads all sectors, computes CRC-32, compares against stored CRCs.
@@ -447,7 +447,7 @@ since 2 is their usage error (#887).
 ### 5.2 Repair
 
 ```
-lcsas-ecc fix <image> [--out F]   # dvdisaster equivalent: dvdisaster -i image.iso -f
+lcsas-ecc fix <image> [--map M] [--out F]   # dvdisaster equivalent: dvdisaster -i image.iso -f
 ```
 
 Reads all sectors (including damaged ones), applies Reed-Solomon
@@ -461,6 +461,24 @@ the image; if writing fails, the original image is left as it was
 (exit 3).  `lcsas-ecc` streams the image a few codeword positions at a
 time with 64-bit file offsets, so it handles images of any medium on
 every target, 32-bit ones included.
+
+**Read-error map (`--map M`, #1067).**  An image made with GNU
+ddrescue comes with a mapfile listing the byte ranges the drive could
+not read.  Given it, `verify` and `fix` treat every sector overlapping
+a block that is not finished (`?` non-tried, `*` non-trimmed, `/`
+non-scraped, `-` bad sector) as an erasure: a known position costs one
+parity root, where an unknown error costs two.  The gain is in the
+sectors nothing else checks — parity sectors, and data sectors whose
+CRC sector is damaged; a data sector the CRC layer verifies, or a CRC
+sector whose CrcBlock passes, is good whatever the map says (so a
+stale map costs nothing).  The mapfile is parsed strictly to the
+format in ddrescue's manual ("Mapfile structure"): comments, the
+status line (the pass is optional, as before ddrescue 1.21), then
+blocks that start at 0 and are contiguous, numbers as C integer
+constants.  A file that does not parse is refused with the line and the
+reason (exit 3), never partly used.  The restore scripts do not pass a
+map; it is an advanced step for someone who imaged the disc with
+ddrescue (`recovery/docs/RESTORE.txt`).
 
 ### 5.3 Augment (create ECC)
 

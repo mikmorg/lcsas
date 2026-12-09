@@ -22,6 +22,7 @@
 #define LCSAS_ECC_RS03_H
 
 #include <stddef.h>
+#include <stdio.h>
 
 #ifdef _WIN32
 typedef long long rs03_off;      /* _fseeki64 takes an __int64 */
@@ -195,6 +196,43 @@ void rs03_crcblock_seal(unsigned char *sec);
  * out of memory.
  */
 long rs03_verify(rs03_io *io, const rs03_layout *L, unsigned char *bad);
+
+/*
+ * rs03_verify with a read-error map (#1067): `map` (RS03_BITMAP_BYTES(
+ * total_sectors), or NULL for none) has bit s set for each sector the
+ * drive could not read.  Such a sector is an erasure -- one root to
+ * rebuild where an unknown error costs two -- unless a check of its own
+ * vouches for it: a data sector whose CRC matches a trusted CRC sector,
+ * or a CRC sector whose CrcBlock passes, is good whatever the map says.
+ * The gain is in the sectors nothing else checks: the parity sectors,
+ * and the data a damaged CRC sector vouched for.
+ */
+long rs03_verify_map(rs03_io *io, const rs03_layout *L,
+                     const unsigned char *map, unsigned char *bad);
+
+/*
+ * Read a GNU ddrescue mapfile (#1067) from `f` into `map` (bit s set
+ * for sector s of `total_sectors`; cleared first).  Every sector that
+ * overlaps a block not marked finished ('+') -- non-tried '?',
+ * non-trimmed '*', non-scraped '/', bad-sector '-' -- is unreadable.
+ * Blocks past the medium are ignored.
+ *
+ * The format is parsed strictly (ddrescue manual, "Mapfile
+ * structure"): '#' at the start of a line or after whitespace starts a
+ * comment; the first other line is the status line (position, status
+ * among ?*%/-FG+, and the pass, a positive decimal integer, which
+ * ddrescue before 1.21 did not write); every later line is a block
+ * (position, size, status).  Numbers are C integer constants (decimal,
+ * 0x hex, 0 octal) within a 63-bit file offset.  Blocks must start at 0
+ * and be contiguous.  Anything else is refused, never partly used.
+ *
+ * Returns the number of unreadable sectors within the medium (>= 0),
+ * -1 for a malformed map (a reason, with the line number, in `err`),
+ * -2 when `f` cannot be read.
+ */
+#define RS03_MAP_ERR_MAX 160
+long rs03_map_read(FILE *f, unsigned long total_sectors, unsigned char *map,
+                   char err[RS03_MAP_ERR_MAX]);
 
 /*
  * Compute the RS03 augmented-image layout for a plain data image of

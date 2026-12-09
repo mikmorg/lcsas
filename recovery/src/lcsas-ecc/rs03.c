@@ -1044,8 +1044,27 @@ static int parity_confirms(rs03_io *io, const rs03_layout *L,
  * there a CRC sector is suspect when its CRCs mismatch most of the data
  * sectors they cover, since a damaged data sector hits one slot and a
  * damaged CRC sector all of them.
+ *
+ * A read-error map (#1067) adds what the drive knows: a sector it could
+ * not read is an erasure where no check of its own says otherwise --
+ * every parity sector, a CRC sector in an image with no CrcBlocks, and a
+ * data sector whose CRC sector is damaged.  A data sector the CRC layer
+ * verifies is good whatever the map says (its zero fill may even be the
+ * right content).
  */
 long rs03_verify(rs03_io *io, const rs03_layout *L, unsigned char *bad)
+{
+    return rs03_verify_map(io, L, NULL, bad);
+}
+
+/* Bit s of the read-error map, 0 without one. */
+static int unreadable(const unsigned char *map, unsigned long s)
+{
+    return map != NULL && rs03_bit(map, s);
+}
+
+long rs03_verify_map(rs03_io *io, const rs03_layout *L,
+                     const unsigned char *map, unsigned char *bad)
 {
     rs03_chunk c;
     unsigned long spl = L->sectors_per_layer;
@@ -1117,6 +1136,12 @@ long rs03_verify(rs03_io *io, const rs03_layout *L, unsigned char *bad)
          pos < L->total_sectors; pos++) {
         rs03_set_bit(bad, pos, 1);
     }
+    /* So is one the drive could not read: nothing else checks parity. */
+    for (pos = L->first_ecc_pos; map && pos < L->total_sectors; pos++) {
+        if (rs03_bit(map, pos)) {
+            rs03_set_bit(bad, pos, 1);
+        }
+    }
 
     /* Which CRC sectors are damaged.  A missing one always is. */
     for (pos = 0; pos < spl; pos++) {
@@ -1135,7 +1160,8 @@ long rs03_verify(rs03_io *io, const rs03_layout *L, unsigned char *bad)
                     mism += rs03_bit(bad, sec);
                 }
             }
-            s = present > 0 && 2 * mism > present;
+            s = (present > 0 && 2 * mism > present)
+                || unreadable(map, L->first_crc_pos + pos);
         }
         rs03_set_bit(suspect, pos, s);
         rs03_set_bit(bad, L->first_crc_pos + pos, s);
@@ -1168,9 +1194,13 @@ long rs03_verify(rs03_io *io, const rs03_layout *L, unsigned char *bad)
             for (layer = 0; layer < GF_FIELDMAX; layer++) {
                 unsigned long sec = rs03_sector_index(L, layer, pos);
                 erased[layer] = (unsigned char) (sec >= io->nsec
-                    || (layer == ndl && rs03_bit(suspect, pos)));
+                    || (layer == ndl ? rs03_bit(suspect, pos)
+                                     : unreadable(map, sec)));
                 trusted[layer] = (unsigned char) (layer == ndl
                     && nblocks > 0 && rs03_bit(crc_ok, pos));
+                if (erased[layer]) {
+                    rs03_set_bit(bad, sec, 1);
+                }
             }
             if (syndrome_check(&c, i, erased, trusted, changed) != 0) {
                 continue;
@@ -1191,6 +1221,204 @@ done:
     free(crc_ok);
     free(suspect);
     return result;
+}
+
+/* ---- read-error map (GNU ddrescue mapfile, #1067) ------------------- */
+
+#define MAP_LINE_MAX 1024          /* ddrescue writes lines under 80 */
+
+static int map_space(int ch)
+{
+    return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n'
+        || ch == '\v' || ch == '\f';
+}
+
+/*
+ * One line of `f` into `line` (NUL-terminated, newline dropped).
+ * Returns 1 for a line, 0 at the end of the file, -1 for a line longer
+ * than MAP_LINE_MAX or holding a NUL byte (not a text mapfile), -2 on
+ * a read error.
+ */
+static int map_getline(FILE *f, char *line)
+{
+    size_t n = 0;
+    int ch;
+    while ((ch = getc(f)) != EOF && ch != '\n') {
+        if (ch == '\0' || n == MAP_LINE_MAX) {
+            return -1;
+        }
+        line[n++] = (char) ch;
+    }
+    line[n] = '\0';
+    if (ch == EOF && ferror(f)) {
+        return -2;
+    }
+    return ch == EOF && n == 0 ? 0 : 1;
+}
+
+/*
+ * Split `line` in place into whitespace-separated tokens.  A '#' at the
+ * start of the line or after whitespace starts a comment that runs to
+ * the end of the line; a '#' inside a token is part of it (and makes it
+ * invalid).  Returns the number of tokens, at most 4 (4 = too many).
+ */
+static int map_tokens(char *line, char **tok)
+{
+    int n = 0;
+    char *p = line;
+    for (;;) {
+        while (map_space((unsigned char) *p)) {
+            p++;
+        }
+        if (*p == '\0' || *p == '#' || n == 4) {
+            return n;
+        }
+        tok[n++] = p;
+        while (*p != '\0' && !map_space((unsigned char) *p)) {
+            p++;
+        }
+        if (*p != '\0') {
+            *p++ = '\0';
+        }
+    }
+}
+
+/* The largest file offset: 2^63 - 1, written without overflow. */
+#define MAP_OFF_MAX ((((rs03_off) 1 << 62) - 1) * 2 + 1)
+
+/*
+ * A non-negative C integer constant, the whole token: decimal, 0x/0X
+ * hexadecimal or 0-prefixed octal (no sign, no suffix).  0 ok, -1 not a
+ * number, -2 too large for a file offset.
+ */
+static int map_number(const char *t, rs03_off *out)
+{
+    const char *digits = "0123456789abcdef";
+    rs03_off v = 0;
+    int base = 10, d;
+    const char *p = t, *q;
+
+    if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) {
+        base = 16;
+        p += 2;
+    } else if (p[0] == '0' && p[1] != '\0') {
+        base = 8;
+        p += 1;
+    }
+    if (*p == '\0') {
+        return -1;
+    }
+    for (; *p != '\0'; p++) {
+        int ch = *p >= 'A' && *p <= 'F' ? *p - 'A' + 'a' : *p;
+        q = strchr(digits, ch);
+        if (ch == '\0' || q == NULL || (d = (int) (q - digits)) >= base) {
+            return -1;
+        }
+        if (v > (MAP_OFF_MAX - d) / base) {
+            return -2;
+        }
+        v = v * base + d;
+    }
+    *out = v;
+    return 0;
+}
+
+/* The pass of the status line: a positive decimal integer. */
+static int map_pass(const char *t)
+{
+    rs03_off v;
+    return t[0] >= '1' && t[0] <= '9' && map_number(t, &v) == 0;
+}
+
+static long map_error(char *err, unsigned long line, const char *why)
+{
+    if (line > 0) {
+        sprintf(err, "line %lu: %s", line, why);
+    } else {
+        sprintf(err, "%s", why);
+    }
+    return -1;
+}
+
+long rs03_map_read(FILE *f, unsigned long total_sectors, unsigned char *map,
+                   char err[RS03_MAP_ERR_MAX])
+{
+    char line[MAP_LINE_MAX + 1];
+    char *tok[4];
+    unsigned long lineno = 0, s, last;
+    rs03_off pos, size, end = 0;
+    long marked = 0;
+    int rc, ntok, have_status = 0, nblocks = 0;
+
+    memset(map, 0, RS03_BITMAP_BYTES(total_sectors));
+    while ((rc = map_getline(f, line)) == 1) {
+        lineno++;
+        ntok = map_tokens(line, tok);
+        if (ntok == 0) {
+            continue;
+        }
+        if (!have_status) {
+            if (ntok < 2 || ntok > 3 || map_number(tok[0], &pos) != 0
+                || strlen(tok[1]) != 1 || strchr("?*%/-FG+", tok[1][0]) == NULL
+                || (ntok == 3 && !map_pass(tok[2]))) {
+                return map_error(err, lineno, "not a ddrescue status line "
+                                 "(position, status, pass)");
+            }
+            have_status = 1;
+            continue;
+        }
+        if (ntok != 3) {
+            return map_error(err, lineno, "a block line needs a position, "
+                             "a size and a status");
+        }
+        if (map_number(tok[0], &pos) != 0 || map_number(tok[1], &size) != 0) {
+            return map_error(err, lineno, "a position or size is not a "
+                             "number, or is too large");
+        }
+        if (strlen(tok[2]) != 1 || strchr("?*/-+", tok[2][0]) == NULL) {
+            return map_error(err, lineno, "unknown block status");
+        }
+        if (pos != end) {
+            return map_error(err, lineno, nblocks == 0
+                             ? "the first block does not start at 0"
+                             : "the block does not start where the one "
+                               "before it ended");
+        }
+        if (size > MAP_OFF_MAX - pos) {
+            return map_error(err, lineno, "the block ends past the largest "
+                             "file offset");
+        }
+        end = pos + size;
+        nblocks++;
+        if (tok[2][0] == '+' || size == 0
+            || pos / RS03_SECTOR_SIZE >= (rs03_off) total_sectors) {
+            continue;
+        }
+        s = (unsigned long) (pos / RS03_SECTOR_SIZE);
+        last = (end - 1) / RS03_SECTOR_SIZE >= (rs03_off) total_sectors
+             ? total_sectors - 1
+             : (unsigned long) ((end - 1) / RS03_SECTOR_SIZE);
+        for (; s <= last; s++) {
+            if (!rs03_bit(map, s)) {
+                rs03_set_bit(map, s, 1);
+                marked++;
+            }
+        }
+    }
+    if (rc == -1) {
+        return map_error(err, lineno + 1, "too long, or not text");
+    }
+    if (rc == -2) {
+        map_error(err, 0, "cannot read the map");
+        return -2;
+    }
+    if (!have_status) {
+        return map_error(err, 0, "no status line: not a ddrescue mapfile");
+    }
+    if (nblocks == 0) {
+        return map_error(err, 0, "no blocks: not a ddrescue mapfile");
+    }
+    return marked;
 }
 
 /* ---- repair --------------------------------------------------------- */

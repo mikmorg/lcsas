@@ -3,10 +3,16 @@
  *
  * Usage:
  *   lcsas-ecc info    <image>            print RS03 geometry
- *   lcsas-ecc verify  <image>            scan CRC layer, report damage
- *   lcsas-ecc fix     <image> [--out F]  erasure-repair (in place or to F)
+ *   lcsas-ecc verify  <image> [--map M]  scan CRC layer, report damage
+ *   lcsas-ecc fix     <image> [--map M] [--out F]
+ *                                        erasure-repair (in place or to F)
  *   lcsas-ecc augment <image> [--out F]  write RS03-augmented full-medium
  *                                        image (encode; in place or to F)
+ *
+ * --map M is the mapfile GNU ddrescue wrote while imaging the disc
+ * (#1067): the sectors it could not read become erasures, which cost one
+ * parity root each where an unknown error costs two.  Advanced and
+ * optional; the restore scripts do not use it.
  *
  * Exit codes:
  *   0  success (verify: no damage; fix: fully repaired)
@@ -232,6 +238,42 @@ static void print_info(const rs03_layout *L)
            100.0 * (double) L->nroots / (double) L->ndata);
 }
 
+/*
+ * Read the ddrescue mapfile `path` into a bitmap of the medium's
+ * `total` sectors.  Returns it (caller frees), or NULL with a message
+ * (exit 3: a map that is not exactly a ddrescue mapfile is refused, not
+ * partly used).
+ */
+static unsigned char *read_map(const char *path, unsigned long total)
+{
+    char err[RS03_MAP_ERR_MAX];
+    unsigned char *map;
+    long n;
+    FILE *f = fopen(path, "rb");
+
+    if (!f) {
+        fprintf(stderr, "lcsas-ecc: cannot open the map %s\n", path);
+        return NULL;
+    }
+    map = (unsigned char *) malloc(RS03_BITMAP_BYTES(total));
+    if (!map) {
+        fprintf(stderr, "lcsas-ecc: out of memory\n");
+        fclose(f);
+        return NULL;
+    }
+    n = rs03_map_read(f, total, map, err);
+    fclose(f);
+    if (n < 0) {
+        fprintf(stderr, "lcsas-ecc: %s is not a ddrescue mapfile we can "
+                "use: %s\n", path, err);
+        free(map);
+        return NULL;
+    }
+    fprintf(stderr, "lcsas-ecc: map %s: %ld unreadable sector(s), "
+            "treated as erasures\n", path, n);
+    return map;
+}
+
 /* Open + parse.  Returns the open FILE, or NULL with *rc set (2/3). */
 static FILE *open_parsed(const char *path, rs03_io *io, rs03_layout *L,
                          int *rc)
@@ -283,11 +325,11 @@ static int cmd_info(const char *path)
     return 0;
 }
 
-static int cmd_verify(const char *path)
+static int cmd_verify(const char *path, const char *mapfile)
 {
     rs03_io io;
     rs03_layout L;
-    unsigned char *bad;
+    unsigned char *bad, *map = NULL;
     long ndamaged;
     int rc = 0;
     FILE *f = open_parsed(path, &io, &L, &rc);
@@ -295,14 +337,20 @@ static int cmd_verify(const char *path)
     if (!f) {
         return rc;
     }
-    bad = (unsigned char *) malloc(RS03_BITMAP_BYTES(L.total_sectors));
-    if (!bad) {
-        fprintf(stderr, "lcsas-ecc: out of memory\n");
+    if (mapfile && !(map = read_map(mapfile, L.total_sectors))) {
         fclose(f);
         return 3;
     }
-    ndamaged = rs03_verify(&io, &L, bad);
+    bad = (unsigned char *) malloc(RS03_BITMAP_BYTES(L.total_sectors));
+    if (!bad) {
+        fprintf(stderr, "lcsas-ecc: out of memory\n");
+        free(map);
+        fclose(f);
+        return 3;
+    }
+    ndamaged = rs03_verify_map(&io, &L, map, bad);
     free(bad);
+    free(map);
     fclose(f);
     if (ndamaged == -2) {
         fprintf(stderr, "lcsas-ecc: out of memory\n");
@@ -355,11 +403,11 @@ static int copy_image(rs03_io *src, FILE *dst, unsigned long total)
     return 0;
 }
 
-static int cmd_fix(const char *path, const char *out)
+static int cmd_fix(const char *path, const char *out, const char *mapfile)
 {
     rs03_io io, pio;
     rs03_layout L;
-    unsigned char *bad;
+    unsigned char *bad, *map = NULL;
     long ndamaged, uncorrectable, recheck;
     const char *target = out ? out : path;
     char *part;
@@ -370,16 +418,24 @@ static int cmd_fix(const char *path, const char *out)
     if (!f) {
         return rc;
     }
+    if (mapfile && !(map = read_map(mapfile, L.total_sectors))) {
+        fclose(f);
+        return 3;
+    }
     bad = (unsigned char *) malloc(RS03_BITMAP_BYTES(L.total_sectors));
     part = part_name(target);
     if (!bad || !part) {
         fprintf(stderr, "lcsas-ecc: out of memory\n");
         free(bad);
         free(part);
+        free(map);
         fclose(f);
         return 3;
     }
-    ndamaged = rs03_verify(&io, &L, bad);
+    /* The map's erasures count here; the repaired copy is checked
+     * below without it -- its sectors are all readable now. */
+    ndamaged = rs03_verify_map(&io, &L, map, bad);
+    free(map);
     if (ndamaged < 0) {
         if (ndamaged == -2) {
             fprintf(stderr, "lcsas-ecc: out of memory\n");
@@ -569,38 +625,63 @@ static int cmd_augment(const char *path, const char *out)
     return 0;
 }
 
+static int usage(void)
+{
+    fprintf(stderr,
+        "usage: lcsas-ecc info    <image>\n"
+        "       lcsas-ecc verify  <image> [--map MAPFILE]\n"
+        "       lcsas-ecc fix     <image> [--map MAPFILE] [--out FILE]\n"
+        "       lcsas-ecc augment <image> [--out FILE]\n"
+        "  --out FILE     write the result to FILE; <image> is left as it is\n"
+        "  --map MAPFILE  the mapfile GNU ddrescue wrote while imaging the\n"
+        "                 disc: the sectors it could not read are treated\n"
+        "                 as erasures, so more of them can be repaired\n");
+    return 3;
+}
+
 int main(int argc, char **argv)
 {
+    const char *out = NULL, *map = NULL;
+    int i, info, verify, fix, augment;
+
     gf_init();
 
     if (argc < 3) {
-        fprintf(stderr,
-            "usage: lcsas-ecc info|verify|fix|augment <image> "
-            "[--out FILE]\n");
-        return 3;
+        return usage();
+    }
+    info = strcmp(argv[1], "info") == 0;
+    verify = strcmp(argv[1], "verify") == 0;
+    fix = strcmp(argv[1], "fix") == 0;
+    augment = strcmp(argv[1], "augment") == 0;
+    if (!info && !verify && !fix && !augment) {
+        fprintf(stderr, "lcsas-ecc: unknown command '%s'\n", argv[1]);
+        return usage();
+    }
+    /* Options after the image, in any order, each at most once.  An
+     * option the command does not take, or anything else, is refused
+     * rather than ignored. */
+    for (i = 3; i < argc; i++) {
+        if (strcmp(argv[i], "--out") == 0 && (fix || augment) && !out
+            && i + 1 < argc) {
+            out = argv[++i];
+        } else if (strcmp(argv[i], "--map") == 0 && (verify || fix) && !map
+                   && i + 1 < argc) {
+            map = argv[++i];
+        } else {
+            fprintf(stderr, "lcsas-ecc: %s: unexpected '%s'\n",
+                    argv[1], argv[i]);
+            return usage();
+        }
     }
 
-    if (strcmp(argv[1], "info") == 0) {
+    if (info) {
         return cmd_info(argv[2]);
     }
-    if (strcmp(argv[1], "verify") == 0) {
-        return cmd_verify(argv[2]);
+    if (verify) {
+        return cmd_verify(argv[2], map);
     }
-    if (strcmp(argv[1], "fix") == 0) {
-        const char *out = NULL;
-        if (argc >= 5 && strcmp(argv[3], "--out") == 0) {
-            out = argv[4];
-        }
-        return cmd_fix(argv[2], out);
+    if (fix) {
+        return cmd_fix(argv[2], out, map);
     }
-    if (strcmp(argv[1], "augment") == 0) {
-        const char *out = NULL;
-        if (argc >= 5 && strcmp(argv[3], "--out") == 0) {
-            out = argv[4];
-        }
-        return cmd_augment(argv[2], out);
-    }
-
-    fprintf(stderr, "lcsas-ecc: unknown command '%s'\n", argv[1]);
-    return 3;
+    return cmd_augment(argv[2], out);
 }

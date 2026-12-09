@@ -774,9 +774,11 @@ If the disc returns I/O errors:
      If you happen to have GNU ddrescue installed it does a better job
      on a badly-scratched disc (multiple passes, logged progress):
 
-         ddrescue /dev/sr0 /tmp/disc.iso /tmp/disc.log
+         ddrescue -b 2048 /dev/sr0 /tmp/disc.iso /tmp/disc.map
 
      ddrescue is NOT required and is NOT bundled -- dd is enough.
+     Keep /tmp/disc.map: it is ddrescue's list of the sectors it could
+     not read, and step 2 can use it.
 
   2. Repair the image with the BUNDLED in-house ECC tool.  Every disc
      is augmented with DVDisaster RS03 parity (~15% of capacity), and
@@ -793,6 +795,19 @@ If the disc returns I/O errors:
       -- where <arch> is your machine's target dir under recovery/bin/.
       lcsas-ecc verify exits 2 for an image with no ECC data;
       restore.sh --check-disc exits 5 for it, see EXIT CODES.)
+
+     ADVANCED, only if you made the image with ddrescue: give
+     lcsas-ecc ddrescue's map as well, by calling the tool directly:
+
+         /mnt/recovery/bin/<arch>/lcsas-ecc fix /tmp/disc.iso \
+             --map /tmp/disc.map
+
+     The map tells lcsas-ecc which sectors could not be read, so they
+     count as known losses rather than unknown errors; known losses
+     cost half as much parity, so a disc too damaged to repair without
+     the map may repair with it.  (restore.sh --check-disc does not
+     take a map.)  lcsas-ecc refuses a file that is not exactly a
+     ddrescue map, and says why; the image is not touched.
 
      With the default 15% redundancy, roughly 13-15% of unreadable
      sectors can be repaired.  Higher configured redundancy raises
