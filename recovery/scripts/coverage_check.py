@@ -27,9 +27,9 @@ from pathlib import Path
 #: The per-file lcsas-ecc floor (#1102).  Measured 2026-12-09 at c48f7de5
 #: from tests/test_ecc.c alone (no fault-inject sweep, so a lower bound
 #: of what coverage-c gets): rs03.c 77.96% of 617 lines, gf256.c 77.08%
-#: of 48.  Re-baseline from the "src/lcsas-ecc" rows the audit-gate log
-#: prints (or its coverage-json artifact), a little below; never raise
-#: it to chase one run.
+#: of 48.  CI confirmed it (audit-gate run 48247769483, 7642b74b): rs03.c
+#: 79.1%, gf256.c 77.1%.  Re-baseline from the "src/lcsas-ecc" rows the
+#: audit-gate log prints, a little below; never raise it to chase one run.
 ECC_THRESHOLD = 75.0
 
 #: (directory in the report, files in it that are reported but not gated)

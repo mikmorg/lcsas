@@ -109,20 +109,10 @@ jobs:
           # Soft-skip LCSAS_SANITIZE and LCSAS_COVERAGE opt-in flags
           # are not needed here — audit-gate calls the targets directly.
           PYTHONDONTWRITEBYTECODE: "1"
-
-      - name: Keep the C coverage report (the floors are set from it)
-        # #1102: the log prints per-file rows only for the gated files;
-        # coverage.json has every file, so a floor can be re-baselined
-        # from a real CI run (gh run download <id> -n coverage-c).
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: coverage-c
-          path: |
-            recovery/build/coverage.json
-            recovery/build/coverage.txt
-          if-no-files-found: warn
-          retention-days: 30
+          # The C coverage floors (#1102) are re-baselined from this step's
+          # log: coverage_check.py prints a row per gated file.  There is no
+          # coverage.json artifact: the gate's sanitize step runs
+          # `make clean`, which deletes recovery/build/ first.
 
   # The required status check (#412): reports on EVERY pull request.  Passes
   # instantly when no gate-relevant path changed; otherwise mirrors the real
