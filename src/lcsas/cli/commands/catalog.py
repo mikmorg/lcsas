@@ -146,6 +146,7 @@ def _after_receipts_imported(
 
     from lcsas.constants import SESSION_CLEANED
     from lcsas.db.sessions import get_session, update_session_status
+    from lcsas.utils.labels import file_name_part
 
     failed_in: dict[str, bool] = {}
     for volume_id, source, receipt, failed in recorded:
@@ -157,7 +158,8 @@ def _after_receipts_imported(
         label = str(receipt["volume_label"])
         location = str(receipt["location"])
         target = receipts_dir / (
-            f"{session_id.replace(':', '-')}_{label}_{location}.json"
+            f"{session_id.replace(':', '-')}_{label}_"
+            f"{file_name_part(location)}.json"
         )
         if target.exists() and target.resolve() == source.resolve():
             continue
@@ -212,13 +214,18 @@ def cmd_catalog_import(args: argparse.Namespace) -> int:
     an old receipt never brings back a disc recorded lost or destroyed
     (#666).
     """
+    from lcsas.db.first_disc import (
+        needs_first_disc,
+        stage_unfinished,
+        staged_elsewhere,
+    )
     from lcsas.db.lifecycle import VolumeLifecycle
     from lcsas.db.locations import (
         UnknownLocationError,
         list_locations,
         resolve_location,
     )
-    from lcsas.db.sessions import get_staged_iso, staging_incomplete
+    from lcsas.db.sessions import get_staged_iso
     from lcsas.db.volume_copies import (
         get_copy_at_location,
         get_disc_retired_at,
@@ -360,15 +367,13 @@ def cmd_catalog_import(args: argparse.Namespace) -> int:
                 continue
 
             # #670: STAGING, BURNING and BURNED all have no verified disc yet.
-            first_disc = vol.status in ("STAGING", "BURNING", "BURNED")
+            first_disc = needs_first_disc(vol)
 
             # #669: the first disc belongs where the volume was staged for.
             # A VERIFIED volume taking a disc elsewhere is the multi-copy
             # path and is not checked.  Older volumes may have no location.
-            if (
-                first_disc and vol.location and vol.location != location
-                and not allow_other_location
-            ):
+            # The same checks guard burn and verify (db/first_disc.py).
+            if staged_elsewhere(vol, location) and not allow_other_location:
                 logger.error(
                     f"Receipt '{receipt_file}': '{label}' was staged for "
                     f"location {vol.location}, but the receipt says "
@@ -382,10 +387,7 @@ def cmd_catalog_import(args: argparse.Namespace) -> int:
             # recorded, so mastering or ECC was cut short) may have been
             # burned from an ISO without RS03 data.  Never record such a
             # disc as good on the receipt's word alone.
-            if (
-                first_disc and staging_incomplete(conn, vol.volume_id)
-                and not allow_incomplete
-            ):
+            if stage_unfinished(conn, vol) and not allow_incomplete:
                 logger.error(
                     f"Receipt '{receipt_file}': the staging of '{label}' did "
                     "not finish (no ISO hash was recorded), so its ISO may "
