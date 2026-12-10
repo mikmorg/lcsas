@@ -780,3 +780,79 @@ class TestRestorerReadsAnotherCopy1072:
                          (target / "RESTORE_FAILURES.txt").read_text())
         assert said.count("is damaged; looking for another copy.") == 2
         assert "read from another copy" not in said
+
+
+# ── #1134: a copy that cannot be opened or read ───────────────────
+
+
+class _ShutFs(ds._DiscFs):
+    """Reading a path in ``shut`` fails with EIO (a disc that needs
+    reseating), until it is taken out of the set."""
+
+    def __init__(self, shut: set[Path]) -> None:
+        super().__init__()
+        self.shut = shut
+
+    def _read_range(self, path: Path, offset: int, length: int) -> bytes:
+        if path in self.shut:
+            raise OSError(errno.EIO, "Input/output error", str(path))
+        return super()._read_range(path, offset, length)
+
+
+class TestUnreadableCopy1134:
+    def test_the_prompt_offers_its_disc_again(self, tmp_path: Path) -> None:
+        # A damaged copy on A, then one on B that cannot be read: B is
+        # asked for again (reseating may help), never A (tier 1 too).
+        _copy_1072(tmp_path / "A", _BAD_1072, "DISC_A_0001")
+        shut = _copy_1072(tmp_path / "B", _GOOD_1072, "DISC_B_0002")
+        cat = tmp_path / "catalog.db"
+        write_catalog(cat, [_PACK_1072],
+                      (Vol("DISC_A_0001"), Vol("DISC_B_0002")))
+        search, out = _search(tmp_path, [tmp_path / "A", tmp_path / "B"],
+                              interactive=True, catalog_path=cat,
+                              prompt_in=lambda: "q\n", fs=_ShutFs({shut}))
+        with pytest.raises(RestoreAbortedError):
+            _read_1072(search)
+        assert named_discs("".join(out)) == ("DISC_B_0002",)
+
+    def test_enter_reads_it_again(self, tmp_path: Path) -> None:
+        # The copy could not be read; the reader reseats the disc and
+        # presses ENTER: it is read again, and serves.
+        shut = _copy_1072(tmp_path / "B", _GOOD_1072, "DISC_B_0002")
+        cat = tmp_path / "catalog.db"
+        write_catalog(cat, [_PACK_1072], (Vol("DISC_B_0002"),))
+        fs = _ShutFs({shut})
+        answers = iter(["\n", "q\n"])
+
+        def reseat() -> str:
+            fs.shut.clear()
+            return next(answers)
+
+        search, out = _search(tmp_path, [tmp_path / "B"], interactive=True,
+                              catalog_path=cat, prompt_in=reseat, fs=fs)
+        assert _read_1072(search) == _GOOD_1072[:8]
+        said = "".join(out)
+        assert named_discs(said) == ("DISC_B_0002",)
+        assert "[lcsas-restore] found the disc; continuing." in said
+
+    def test_no_catalog_line_without_a_box(self, tmp_path: Path) -> None:
+        # Damaged in the only disc its (auto-discovered) catalog lists:
+        # no box, so the catalog is not named either.
+        disc = tmp_path / "A"
+        _copy_1072(disc, _BAD_1072, "DISC_A_0001")
+        write_catalog(disc / "catalog.db", [_PACK_1072],
+                      (Vol("DISC_A_0001"),))
+        search, out = _search(tmp_path, [disc], interactive=True,
+                              prompt_in=lambda: "q\n")
+        with pytest.raises(_DamagedError):
+            _read_1072(search)
+        said = "".join(out)
+        assert "is required for the next file" not in said
+        assert "auto-discovered catalog" not in said
+        # A box names it, once.
+        with pytest.raises(RestoreAbortedError):
+            search.read_pack_range("20" * 32, 0, 8)
+        said = "".join(out)
+        assert said.count(
+            f"[lcsas-restore] auto-discovered catalog at {disc}/catalog.db"
+        ) == 1

@@ -45,6 +45,8 @@
  *   - #1068: a name equal to an earlier one apart from case, on a file
  *     system that treats them as one (made here with hard links), is
  *     listed; where they stay apart, both are made, fresh and resumed.
+ *   - #1129: likewise for names apart only in trailing dots and
+ *     spaces, which FAT32 and exFAT drop.
  *   - #1079: the FILETIME a Windows build sets, and lcsas_read_file
  *     refuses a file larger than size_t holds (a seam stands in for
  *     a 32-bit system).
@@ -2239,6 +2241,83 @@ static void test_1068_case_kept_apart(void)
     rmrf(target);
 }
 
+/* ── #1129: names apart only in trailing dots and spaces ─────────── */
+
+static void test_1129_tail_clash(void)
+{
+    /* FAT32 and exFAT drop a trailing dot or space: "dot." opens "dot".
+     * Made here with hard links, as for #1068: dot (finished, so the
+     * resume keeps it), and "dot ", "dot." and "DOT ." more names of
+     * it.  The folder "dot ", the file "dot." and "DOT ." (case and
+     * tail) are listed; dot is not touched. */
+    char *target = mktarget();
+    char a[512], b[512], c[512], d[512];
+    struct utimbuf ub;
+    struct stat st;
+    sprintf(a, "%s/dot", target);
+    sprintf(b, "%s/dot ", target);
+    sprintf(c, "%s/dot.", target);
+    sprintf(d, "%s/DOT .", target);
+    write_file(a, "", 0644);
+    ub.actime = ub.modtime = (time_t)1577836800L;
+    (void)utime(a, &ub);
+    if (link(a, b) != 0 || link(a, c) != 0 || link(a, d) != 0) {
+        fprintf(stderr, "FAIL 1129_clash: no hard links here\n");
+        fails++;
+        rmrf(target);
+        return;
+    }
+    g_blobs[0] = "{\"nodes\":[" EMPTY_NODE("dot") ","
+                 "{\"name\":\"dot \",\"type\":\"dir\",\"mode\":493,"
+                 "\"subtree\":\"" TREE_ID "\"},"
+                 FILE_NODE("dot.", 2) "," FILE_NODE("DOT .", 2) ","
+                 FILE_NODE("z", 2) "]}";
+    g_blobs[1] = "Z\n";
+    g_blobs[2] = NULL;
+    if (run_scripted(target) != LCSAS_TREE_INCOMPLETE) {
+        fprintf(stderr, "FAIL 1129_clash: rc != LCSAS_TREE_INCOMPLETE\n");
+        fails++;
+    }
+    listed(target, "dot /", CLASH, "1129_clash");
+    listed(target, "dot.", CLASH, "1129_clash");
+    listed(target, "DOT .", CLASH, "1129_clash");
+    file_is(target, "z", "Z\n", "1129_clash");
+    if (stat(a, &st) != 0 || st.st_nlink != 4 || st.st_size != 0) {
+        fprintf(stderr, "FAIL 1129_clash: dot was changed\n");
+        fails++;
+    }
+    no_partial(target, "dot.", "1129_clash");
+    rmrf(target);
+}
+
+static void test_1129_tails_kept_apart(void)
+{
+    /* This file system keeps "dot", "dot." and "dot. " apart, and
+     * "..." and ". .": all are made, fresh and on a resume, and
+     * nothing is listed. */
+    char *target = mktarget();
+    int k;
+    g_blobs[0] = "{\"nodes\":[" EMPTY_NODE(". .") "," EMPTY_NODE("...") ","
+                 EMPTY_NODE("dot") "," EMPTY_NODE("dot.") ","
+                 EMPTY_NODE("dot. ") "]}";
+    g_blobs[1] = NULL;
+    for (k = 0; k < 2; k++) {   /* fresh, then a resume over it */
+        if (run_scripted(target) != 0) {
+            fprintf(stderr, "FAIL 1129_apart: run %d rc != 0\n", k);
+            fails++;
+        }
+        if (!path_exists(target, "dot") || !path_exists(target, "dot.")
+                || !path_exists(target, "dot. ")
+                || !path_exists(target, "...")
+                || !path_exists(target, ". .")
+                || count_entries(target) != 5) {
+            fprintf(stderr, "FAIL 1129_apart: run %d did not make all\n", k);
+            fails++;
+        }
+    }
+    rmrf(target);
+}
+
 /* ── #1079: Windows file times; lcsas_read_file's size limit ───── */
 
 static void test_1079_filetime(void)
@@ -2334,6 +2413,8 @@ int main(void)
     test_1060_truncate_too_big();
     test_1068_case_clash();
     test_1068_case_kept_apart();
+    test_1129_tail_clash();
+    test_1129_tails_kept_apart();
     test_1079_filetime();
     test_1079_read_file_too_big();
     if (fails) {

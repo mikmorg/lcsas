@@ -848,14 +848,16 @@ read_fail_reason(int code, const unsigned char pack_id[LCSAS_BLOB_ID_LEN],
     return 0;
 }
 
-/* #1008: 1 when `reason` is a pack not found because the reader
- * answered 's' for its disc: listed in RESTORE_FAILURES.txt and counted
- * at the end, with no NOT RESTORED line. */
+/* #1008: 1 when `reason` is a pack not found (#1134: or unreadable)
+ * because the reader answered 's' for its disc: listed in
+ * RESTORE_FAILURES.txt and counted at the end, with no NOT RESTORED
+ * line. */
 static int
 skip_caused(const struct lcsas_disc_locator *locator, const char *reason)
 {
     return locator && locator->last_miss_skipped
-        && strncmp(reason, "pack not found", 14) == 0;
+        && (strncmp(reason, "pack not found", 14) == 0
+            || strncmp(reason, "pack unreadable", 15) == 0);
 }
 
 /* Issue #909 -- "blob not in index: <id>", the id as stored (at most
@@ -1557,7 +1559,9 @@ make_special(const char *type, const char *path, long long device)
  * Windows any item there (st_ino is 0), elsewhere the same device and
  * inode.  So a file system that keeps both names apart (Linux, or a
  * resume there) restores both.  A clash is listed with this reason
- * (tier 3: _CASE_CLASH) and the item is not made. */
+ * (tier 3: _CASE_CLASH) and the item is not made.  #1129: names are
+ * compared without their trailing dots and spaces too, which FAT32
+ * and exFAT drop ("dot." opens "dot"); the inode check decides. */
 #define CASE_CLASH_REASON "same name as another item in this folder apart " \
     "from upper/lower case; this computer treats them as one"
 
@@ -1581,6 +1585,15 @@ static unsigned char
 fold_ascii(unsigned char c)
 {
     return (unsigned char)((c >= 'A' && c <= 'Z') ? c - 'A' + 'a' : c);
+}
+
+/* #1129: the length of `s` (`n` bytes) less its trailing dots and
+ * spaces (tier 3: str.rstrip(". ")). */
+static size_t
+fold_len(const char *s, size_t n)
+{
+    while (n > 0 && (s[n - 1] == '.' || s[n - 1] == ' ')) n--;
+    return n;
 }
 
 static unsigned long
@@ -1629,7 +1642,7 @@ name_set_add(name_set *s, const char *name, size_t n)
     }
     memcpy(s->buf + s->blen, name, n);
     s->buf[s->blen + n] = '\0';
-    e.hash = fold_hash(name, n);
+    e.hash = fold_hash(name, fold_len(name, n));
     e.off = s->blen;
     e.len = n;
     name_set_put(s->slot, s->cap, &e);
@@ -1637,25 +1650,26 @@ name_set_add(name_set *s, const char *name, size_t n)
     s->used++;
 }
 
-/* An earlier name in `s` equal to `name` apart from case, but not the
- * same bytes; NULL when there is none. */
+/* An earlier name in `s` equal to `name` apart from case and trailing
+ * dots and spaces, but not the same bytes; NULL when there is none. */
 static const char *
 name_set_other(const name_set *s, const char *name, size_t n)
 {
     unsigned long h;
-    size_t i;
+    size_t i, fn = fold_len(name, n);
     if (s->off || s->cap == 0) return NULL;
-    h = fold_hash(name, n);
+    h = fold_hash(name, fn);
     for (i = h & (s->cap - 1); s->slot[i].len; i = (i + 1) & (s->cap - 1)) {
         const char *o = s->buf + s->slot[i].off;
         size_t k;
-        if (s->slot[i].hash != h || s->slot[i].len != n) continue;
-        if (memcmp(o, name, n) == 0) continue;
-        for (k = 0; k < n; k++) {
+        if (s->slot[i].hash != h) continue;
+        if (s->slot[i].len == n && memcmp(o, name, n) == 0) continue;
+        if (fold_len(o, s->slot[i].len) != fn) continue;
+        for (k = 0; k < fn; k++) {
             if (fold_ascii((unsigned char)o[k])
                     != fold_ascii((unsigned char)name[k])) break;
         }
-        if (k == n) return o;
+        if (k == fn) return o;
     }
     return NULL;
 }

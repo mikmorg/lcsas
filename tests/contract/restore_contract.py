@@ -223,12 +223,13 @@ class Faults:
     #: Builder only (#1064): an older snapshot of the same tree is added,
     #: with one byte flipped, so its MAC fails.
     damaged_old_snapshot: bool = False
-    #: #1072: other copies of the packs of ``corrupted``, each on a data
-    #: disc in the mount folder: (its folder and label, True when its
-    #: copy has the same byte flipped too).  The repository's own copy
-    #: is the corrupted one, and is found first.  A ``catalog`` then
-    #: puts those packs on its volumes.
-    copies: tuple[tuple[str, bool], ...] = ()
+    #: #1072: other copies of the packs of ``corrupted`` (#1134: and
+    #: ``unreadable``), each on a data disc in the mount folder: (its
+    #: folder and label, "good", "damaged" (the same byte flipped too)
+    #: or "unreadable" (mode 000)).  The repository's own copy is found
+    #: first.  A ``catalog`` then puts those packs on its volumes.
+    copies: tuple[tuple[str, Literal["good", "damaged", "unreadable"]],
+                  ...] = ()
 
 
 @dataclass(frozen=True)
@@ -789,7 +790,7 @@ CASES: list[Case] = [
         name="blob fails its MAC: read from another copy",
         before=_MISSING_PACK_BEFORE,
         tree=_MISSING_PACK_TREE,
-        faults=Faults(corrupted=(b"b",), copies=((_T1, False),)),
+        faults=Faults(corrupted=(b"b",), copies=((_T1, "good"),)),
         expect=Outcome(
             exit=ReaderExit.OK,
             summary=_DONE,
@@ -804,7 +805,7 @@ CASES: list[Case] = [
         name="blob fails its MAC in every copy",
         before=_MISSING_PACK_BEFORE,
         tree=_MISSING_PACK_TREE,
-        faults=Faults(corrupted=(b"b",), copies=((_T1, True),)),
+        faults=Faults(corrupted=(b"b",), copies=((_T1, "damaged"),)),
         expect=Outcome(
             exit=ReaderExit.NOT_ALL_RESTORED,
             failures=(("b", _PACK_DAMAGED),),
@@ -819,7 +820,7 @@ CASES: list[Case] = [
         name="blob fails its MAC: the prompt names the other disc",
         before=_MISSING_PACK_BEFORE,
         tree=_MISSING_PACK_TREE,
-        faults=Faults(corrupted=(b"b",), copies=((_T1, True),),
+        faults=Faults(corrupted=(b"b",), copies=((_T1, "damaged"),),
                       catalog=(Vol(_T1), Vol(_T2)), answers=b"q\n"),
         # Not the disc in the drive, whose copy failed too.
         expect=Outcome(exit=ReaderExit.READER_QUIT, restored=ANY,
@@ -830,7 +831,7 @@ CASES: list[Case] = [
         name="blob fails its MAC: 's' for the other disc",
         before=_MISSING_PACK_BEFORE,
         tree=_MISSING_PACK_TREE,
-        faults=Faults(corrupted=(b"b",), copies=((_T1, True),),
+        faults=Faults(corrupted=(b"b",), copies=((_T1, "damaged"),),
                       catalog=(Vol(_T1), Vol(_T2)), answers=b"s\n"),
         expect=Outcome(
             exit=ReaderExit.NOT_ALL_RESTORED,
@@ -846,7 +847,7 @@ CASES: list[Case] = [
         name="blob fails its MAC: no other disc to ask for",
         before=_MISSING_PACK_BEFORE,
         tree=_MISSING_PACK_TREE,
-        faults=Faults(corrupted=(b"b",), copies=((_T1, True),),
+        faults=Faults(corrupted=(b"b",), copies=((_T1, "damaged"),),
                       catalog=(Vol(_T1),), answers=b"q\n"),
         # The catalog names only the disc whose copy failed: no prompt.
         expect=Outcome(
@@ -856,6 +857,60 @@ CASES: list[Case] = [
             discs=NO_PROMPT,
         ),
         replaces="new (#1072)",
+    ),
+    # #1134: a copy that cannot be opened is set aside and another is
+    # read, the first copy found too (tier 1 stopped there).  At the
+    # disc prompt its disc is asked for again: reseating it may help.
+    Case(
+        name="first copy cannot be opened: read from another copy",
+        needs="user",              # root reads a mode-000 file
+        before=_MISSING_PACK_BEFORE,
+        tree=_MISSING_PACK_TREE,
+        faults=Faults(unreadable=(b"b",), copies=((_T1, "good"),)),
+        expect=Outcome(exit=ReaderExit.OK, summary=_DONE,
+                       never_says=(r"read from another copy",
+                                   r"pack not found")),
+        replaces="new (#1134)",
+    ),
+    Case(
+        name="a copy that cannot be opened: the prompt names its disc",
+        needs="user",
+        before=_MISSING_PACK_BEFORE,
+        tree=_MISSING_PACK_TREE,
+        faults=Faults(unreadable=(b"b",), copies=((_T1, "unreadable"),),
+                      catalog=(Vol(_T1),), answers=b"q\n"),
+        expect=Outcome(exit=ReaderExit.READER_QUIT, restored=ANY,
+                       discs=(_T1,)),
+        replaces="new (#1134)",
+    ),
+    Case(
+        name="a damaged copy, then one that cannot be opened: the prompt",
+        needs="user",
+        before=_MISSING_PACK_BEFORE,
+        tree=_MISSING_PACK_TREE,
+        faults=Faults(corrupted=(b"b",),
+                      copies=((_T1, "damaged"), (_T2, "unreadable")),
+                      catalog=(Vol(_T1), Vol(_T2)), answers=b"q\n"),
+        # Its disc, not the one whose copy failed authentication.
+        expect=Outcome(exit=ReaderExit.READER_QUIT, restored=ANY,
+                       discs=(_T2,)),
+        replaces="new (#1134)",
+    ),
+    Case(
+        name="a copy that cannot be opened: 's' for its disc",
+        needs="user",
+        before=_MISSING_PACK_BEFORE,
+        tree=_MISSING_PACK_TREE,
+        faults=Faults(unreadable=(b"b",), catalog=(Vol(_T1),),
+                      answers=b"s\n"),
+        expect=Outcome(
+            exit=ReaderExit.NOT_ALL_RESTORED,
+            failures=(("b", _PACK_UNREADABLE),),
+            discs=(_T1,),
+            says=(rf"skipping disc {_T1}; the files that need it are "
+                  r"listed at the end\.",),
+        ),
+        replaces="new (#1134)",
     ),
     Case(
         name="an index file fails its MAC",
@@ -1391,23 +1446,26 @@ def _write_disc_catalogs(discs: tuple[DiscCat, ...], packs: list[str],
         os.utime(path, (newest - disc.age, newest - disc.age))
 
 
-def _write_other_copies(copies: tuple[tuple[str, bool], ...],
+def _write_other_copies(copies: tuple[tuple[str, str], ...],
                         damaged: list[tuple[str, int, str]], repo: Path,
                         mounts: Path) -> None:
     """#1072: each disc of *copies* as a folder in *mounts* with its
-    ``volume_info.json`` and a copy of each corrupted pack of *repo*
-    (taken before the damage), with the byte flipped when it says so."""
-    for name, bad in copies:
+    ``volume_info.json`` and a copy of each corrupted (#1134: or
+    unreadable) pack of *repo* (taken before the damage), with the byte
+    flipped or mode 000 when it says so."""
+    for name, state in copies:
         folder = mounts / name
         for pack, at, how in damaged:
-            if how != "corrupted":
+            if how not in ("corrupted", "unreadable"):
                 continue
             dest = folder / "data" / pack[:2] / pack
             dest.parent.mkdir(parents=True, exist_ok=True)
             data = bytearray((repo / "data" / pack[:2] / pack).read_bytes())
-            if bad:
+            if state == "damaged":
                 data[at] ^= 0xFF
             dest.write_bytes(bytes(data))
+            if state == "unreadable":
+                os.chmod(dest, 0)
         (folder / "volume_info.json").write_text(json.dumps({"label": name}))
 
 
@@ -1450,9 +1508,11 @@ def run_reader(reader: str, case: Case, built: Built, work: Path) -> Outcome:
     # unless the case names the folder otherwise.
     set_id = case.faults.set_id or repo.name
     if case.faults.catalog is not None:
-        # #1072: with other copies, the catalog holds the damaged packs.
+        # #1072: with other copies, the catalog holds the damaged packs;
+        # #1134: and always the unreadable ones.
         on_discs = [pack for pack, _at, how in built.damaged_packs
-                    if case.faults.copies and how == "corrupted"]
+                    if how == "unreadable"
+                    or (case.faults.copies and how == "corrupted")]
         write_catalog(work / "catalog.db", built.missing_packs + on_discs,
                       case.faults.catalog,
                       knows_pack=case.faults.catalog_knows_pack,

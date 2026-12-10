@@ -322,7 +322,12 @@ damaged; looking for another copy." and, when another copy serves,
 "read from another copy at <path>.".  The copy is set aside for one
 blob only: damage spoils some blobs of a pack, and the same copy may
 serve the next.  When no copy serves, the row is "pack damaged" as
-before.
+before.  A copy that cannot be opened or read is passed over too, the
+first one found included (#1134: tier 1 stopped there), and the row is
+"pack unreadable" when no copy serves and none was damaged.  Its disc
+is still asked for, since reseating may cure a read error, and ENTER
+at the prompt reads it again; a disc whose copy failed authentication
+is never asked for again for that blob.
 
   * Files are written to a partial file in the same folder and only
     renamed onto the final path after the last blob -- so a truncated
@@ -434,10 +439,13 @@ item is listed ("same name as another item in this folder apart from
 upper/lower case; this computer treats them as one"; a folder once,
 with its contents) and the restore ends with exit 4.  Both tiers fold
 A-Z only: names that differ in the case of another letter, or in
-Unicode normalisation (macOS), are not caught.  On Windows both tiers
-also clear the read-only attribute of a file before a new copy
-replaces it (MoveFileExW and os.replace refused, and tier 1 stopped on
-every rerun).
+Unicode normalisation (macOS), are not caught.  #1129: names are also
+compared without their trailing dots and spaces, which FAT32 and exFAT
+drop on Linux ("dot." opened "dot" and replaced its bytes, with no
+row); the same inode check decides, and the row is the same.  On
+Windows both tiers also clear the read-only attribute of a file before
+a new copy replaces it (MoveFileExW and os.replace refused, and tier 1
+stopped on every rerun).
 
 Both tiers name each item in a line "NOT RESTORED: <path> (<reason>)",
 write the list to RESTORE_FAILURES.txt in the restore folder (one row
