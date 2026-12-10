@@ -112,7 +112,7 @@ def _validate(inst: ScratchInstall, disc: Path,
     return rc, caplog.text
 
 
-def _make_newer(catalog: Path, *, version: int = 11,
+def _make_newer(catalog: Path, *, version: int = 12,
                 widen: tuple[str, str, str] | None = None) -> None:
     """Make *catalog* look written by a later LCSAS (schema *version*).
 
@@ -226,7 +226,7 @@ def test_rebuild_refuses_a_newer_disc_with_an_unknown_status(
              and "newer LCSAS" in ln]
     assert lines, log
     line = lines[-1]
-    assert "schema v11" in line
+    assert "schema v12" in line
     assert "LOST" in line and "volumes" in line
     assert "damaged" not in line
 
@@ -252,7 +252,7 @@ def test_rebuild_refuses_a_newer_disc_with_an_unknown_event_type(
              and "newer LCSAS" in ln]
     assert lines, log
     line = lines[-1]
-    assert "schema v11" in line and "FUTURE_EVENT" in line
+    assert "schema v12" in line and "FUTURE_EVENT" in line
     assert "damaged" not in log
 
 

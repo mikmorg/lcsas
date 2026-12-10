@@ -46,6 +46,7 @@ _STATUS_RANK = {
 _KNOWN_VALUES: tuple[tuple[str, str, frozenset[str]], ...] = (
     ("volumes", "status", frozenset(_STATUS_RANK)),
     ("volume_copies", "status", frozenset({"ACTIVE", "DEPRECATED", "DESTROYED"})),
+    ("meta_discs", "status", frozenset({"ACTIVE", "DEPRECATED", "DESTROYED"})),
     ("burn_sessions", "status",
      frozenset({"STAGED", "PARTIAL", "COMPLETE", "CLEANED"})),
     ("volume_events", "event_type", VALID_EVENT_TYPES),
@@ -70,6 +71,7 @@ _FRESHNESS_COLUMNS = (
     ("volumes", "verified_at"),
     ("volume_copies", "burn_date"),
     ("volume_copies", "last_verified_at"),
+    ("meta_discs", "burn_date"),
     ("volume_events", "event_date"),
     ("burn_sessions", "created_at"),
     ("key_escrow", "split_at"),
@@ -450,36 +452,13 @@ def _merge_one_disc(
         )
         counts["volume_packs"] = cur.rowcount
 
-        # 7. volume_copies — keyed on (volume_id, location).
+        # 7. volume_copies — one row per disc (schema v11, #969).
         #    iso_size_bytes arrived in schema v8 (FMA-03); disc catalogs
         #    burned before that lack the column, so select it only when
         #    the source actually has it (disc catalogs are frozen
         #    forever — they can never be migrated in place).
-        src_copy_cols = {
-            r[1] for r in target.execute(
-                f"PRAGMA {alias}.table_info(volume_copies)"
-            ).fetchall()
-        }
-        size_expr = (
-            "svc.iso_size_bytes" if "iso_size_bytes" in src_copy_cols
-            else "NULL"
-        )
-        cur = target.execute(
-            f"""
-            INSERT INTO volume_copies
-                (volume_id, location, status, burn_date, notes, iso_sha256,
-                 iso_size_bytes, last_verified_at, media_serial)
-            SELECT v.volume_id, svc.location, svc.status, svc.burn_date,
-                   svc.notes, svc.iso_sha256, {size_expr},
-                   svc.last_verified_at, svc.media_serial
-            FROM {alias}.volume_copies svc
-            JOIN {alias}.volumes sv ON sv.volume_id = svc.volume_id
-            JOIN volumes v ON v.uuid = sv.uuid
-            WHERE true
-            ON CONFLICT (volume_id, location) DO NOTHING
-            """
-        )
-        counts["volume_copies"] = cur.rowcount
+        counts["volume_copies"] = _merge_discs(target, alias)
+        counts["meta_discs"] = _merge_meta_discs(target, alias)
 
         # 8. Provenance/audit tables (FMA-10).  These arrived after the
         #    earliest disc catalogs, so a disc burned before them
@@ -519,6 +498,8 @@ def _merge_one_disc(
             counts["volume_events"] = cur.rowcount
         else:
             counts["volume_events"] = 0
+        # #969: the lost discs among those merged from a v10 catalog.
+        _set_lost_from_notes(target)
 
         # 8b. burn_sessions — keyed on session_id (a global UUID-ish text
         #     key, identical across catalogs).
@@ -634,6 +615,119 @@ def _merge_one_disc(
             _logger.error("Could not detach %s: %s", source_db, exc)
 
     return counts
+
+
+def _insert_keeping_ids(
+    target: sqlite3.Connection,
+    table: str,
+    columns: str,
+    select_rest: str,
+    from_where: str,
+    src_id: str,
+) -> int:
+    """``INSERT INTO table (id, columns) SELECT ... from_where`` in two
+    passes: first the rows whose id (*src_id*) no row of *table* has,
+    keeping it, then the rest with a new id.  One pass could give a row
+    a new id that a later row of the same statement keeps.  *from_where*
+    must leave out the rows already merged (its NOT EXISTS), so the
+    second pass sees only the rows the first left.  Returns the rows
+    added."""
+    added = 0
+    for id_expr, extra in (
+        (src_id, f" AND NOT EXISTS (SELECT 1 FROM {table} t2 "
+                 f"WHERE t2.id = {src_id})"),
+        ("NULL", ""),
+    ):
+        cur = target.execute(
+            f"INSERT INTO {table} (id, {columns}) "
+            f"SELECT {id_expr}, {select_rest} {from_where}{extra} "
+            f"ORDER BY {src_id}"
+        )
+        added += max(cur.rowcount, 0)
+    return added
+
+
+def _merge_discs(target: sqlite3.Connection, alias: str) -> int:
+    """Merge the disc records of the attached disc catalog *alias*.
+
+    A disc is carried by every disc catalog staged after it was recorded,
+    so it is merged once: by its ``uuid`` when the source has one
+    (schema v11; its row in a newer catalog was merged first, discs
+    being merged newest first, and holds its newest status and place).
+    A source older than v11 has no ``uuid`` and one disc per (volume,
+    location): its disc is merged only when no disc of that volume is
+    at that location yet, as before v11.  Such a row's ``lost`` comes
+    from its fate NOTE once the events are merged
+    (:func:`_set_lost_from_notes`).  A disc keeps its disc number when
+    no other disc has it.  Returns the number of discs added.
+    """
+    cols = {
+        str(r[1]) for r in target.execute(
+            f"PRAGMA {alias}.table_info(volume_copies)"
+        ).fetchall()
+    }
+    if not cols:
+        return 0
+    size_expr = "svc.iso_size_bytes" if "iso_size_bytes" in cols else "NULL"
+    common = ("volume_id, location, status, burn_date, notes, iso_sha256, "
+              "iso_size_bytes, last_verified_at, media_serial")
+    select_common = (f"v.volume_id, svc.location, svc.status, "
+                     f"svc.burn_date, svc.notes, svc.iso_sha256, "
+                     f"{size_expr}, svc.last_verified_at, svc.media_serial")
+    joins = (f"FROM {alias}.volume_copies svc "
+             f"JOIN {alias}.volumes sv ON sv.volume_id = svc.volume_id "
+             f"JOIN volumes v ON v.uuid = sv.uuid ")
+    if "uuid" in cols:
+        lost_expr = "svc.lost" if "lost" in cols else "0"
+        return _insert_keeping_ids(
+            target, "volume_copies", f"{common}, uuid, lost",
+            f"{select_common}, svc.uuid, {lost_expr}",
+            joins + "WHERE NOT EXISTS (SELECT 1 FROM volume_copies t "
+                    "WHERE t.uuid = svc.uuid)",
+            "svc.id",
+        )
+    return _insert_keeping_ids(
+        target, "volume_copies", f"{common}, lost",
+        f"{select_common}, "
+        "CASE WHEN svc.status = 'DESTROYED' THEN -1 ELSE 0 END",
+        joins + "WHERE NOT EXISTS (SELECT 1 FROM volume_copies t "
+                "WHERE t.volume_id = v.volume_id "
+                "AND t.location = svc.location)",
+        "svc.id",
+    )
+
+
+def _set_lost_from_notes(target: sqlite3.Connection) -> None:
+    """Settle ``lost`` on the destroyed discs merged from catalogs older
+    than v11 (marked -1 by :func:`_merge_discs`): lost when the newest
+    fate NOTE at the disc's location says so, as the v10 -> v11 step of
+    ``migrate()`` reads it."""
+    from lcsas.db.schema import _V10_LOST_FATE_SQL
+
+    target.execute(
+        _V10_LOST_FATE_SQL.replace("WHERE status = 'DESTROYED'",
+                                   "WHERE status = 'DESTROYED' AND lost = -1")
+    )
+    target.execute("UPDATE volume_copies SET lost = 0 WHERE lost = -1")
+
+
+def _merge_meta_discs(target: sqlite3.Connection, alias: str) -> int:
+    """Merge the meta discs a disc catalog records (schema v11, #1009),
+    once each, by ``uuid``.  Returns the number added."""
+    if target.execute(
+        f"SELECT 1 FROM {alias}.sqlite_master WHERE type = 'table' "
+        "AND name = 'meta_discs'"
+    ).fetchone() is None:
+        return 0
+    return _insert_keeping_ids(
+        target, "meta_discs",
+        "location, status, burn_date, lcsas_version, notes, uuid, lost",
+        "sm.location, sm.status, sm.burn_date, sm.lcsas_version, sm.notes, "
+        "sm.uuid, sm.lost",
+        f"FROM {alias}.meta_discs sm WHERE NOT EXISTS "
+        "(SELECT 1 FROM meta_discs t WHERE t.uuid = sm.uuid)",
+        "sm.id",
+    )
 
 
 def _own_volume_uuid(disc_path: Path) -> str | None:

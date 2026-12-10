@@ -21,7 +21,7 @@ disc is in hand.
 1. [`lcsas location add`](#lcsas-location-add)
 2. [`lcsas location list`](#lcsas-location-list)
 3. [`lcsas location status`](#lcsas-location-status) (and `lcsas location discs`)
-4. [`lcsas location move`](#lcsas-location-move)
+4. [`lcsas location move`](#lcsas-location-move) (and `lcsas location merge`)
 5. [`lcsas disc deprecate` / `lcsas disc destroy`](#lcsas-copy-deprecate--lcsas-copy-destroy) (and `lcsas disc reinstate`)
 6. [Multi-copy sync via `--for-location`](#multi-copy-sync-via---for-location)
 7. [How `volume_copies` and `locations` interact](#how-volume_copies-and-locations-interact)
@@ -204,9 +204,12 @@ Location: Offsite_Safe
 **Purpose:** List the discs kept at one location (#1097): `location
 status` gives pack counts only. Each disc in service or deprecated (a
 deprecated disc is still physically there) is listed with its label, its
-status word (`in service`, `deprecated`), its burn date, the date it was
-last read back (`never` when no read-back is recorded) and its media batch
-(`-` when none is recorded). Destroyed and lost disc records are no longer
+status word (`in service`, `deprecated`), its disc number, its burn
+date, the date it was last read back (`never` when no read-back is
+recorded) and its media batch (`-` when none is recorded). Two discs of one
+volume at the location are two lines, told apart by the disc number
+(schema v11, #969). META discs recorded there (`lcsas meta record`) are
+listed after the data discs. Destroyed and lost disc records are no longer
 there: they are counted on one line, not listed.
 
 **Prerequisites:** a readable catalog (`--catalog` alone suffices; like
@@ -232,9 +235,13 @@ registered locations (e.g. quarterly rotation from `Home_Safe` to
   `src/lcsas/db/schema.py`).
 - An `ACTIVE` `volume_copies` row must exist for
   `(volume_id, from_location)`.
-- The destination must **not** already have a disc of this volume —
-  the UNIQUE constraint `(volume_id, location)` blocks duplicates
-  (`volume_copies` DDL in `src/lcsas/db/schema.py`).
+- When more than one in-service disc of the volume is at the source,
+  `--disc-number N` names the one moved (`lcsas location discs <from>`
+  shows the numbers); without it the command is refused and moves
+  nothing. The destination may already hold discs of this volume: since
+  schema v11 (#969) each disc is its own row, so it simply joins them.
+- `location move LCSAS_META --from A --to B` moves a META disc record
+  (`lcsas meta record`), with `--disc-number` when several are at A.
 
 **Steps:**
 1. Parser registers `location move <volume_label> --from <a> --to <b>`
@@ -244,20 +251,19 @@ registered locations (e.g. quarterly rotation from `Home_Safe` to
 3. `get_volume_by_label(conn, args.volume_label)` resolves the label to
    a `Volume` row; missing labels log an error and return 1
    (the `"move"` branch of `cmd_location()`).
-4. `move_volume_copy(conn, volume_id, from_location, to_location)`
+4. `move_volume_copy(conn, volume_id, from_location, to_location,
+   disc_number=...)` picks the one in-service disc (`select_disc`) and
    issues an `UPDATE volume_copies SET location = ?, notes = … WHERE
-   volume_id = ? AND location = ? AND status = 'ACTIVE'`
-   (`src/lcsas/db/volume_copies.py`).
+   id = ?` (`src/lcsas/db/volume_copies.py`).
 5. The append-only audit string `Moved from <a> on <ts>\n` is
    concatenated into `notes` for trace-ability, and a `LOCATION_MOVE`
    row (from/to serialised into `detail`) is inserted into
    `volume_events` in the same transaction (issue #16,
    `move_volume_copy()`).
-6. A `sqlite3.IntegrityError` (duplicate destination) is translated
-   into a `ValueError` with a readable message
-   (`move_volume_copy()`).
-7. A zero-row update (no `ACTIVE` disc at `from_location`) also raises
-   `ValueError` (`move_volume_copy()`).
+6. No in-service disc at `from_location`, or several and no
+   `--disc-number`, raises `ValueError` (`DiscChoiceError`) naming the
+   disc numbers (`select_disc()`).
+7. The `LOCATION_MOVE` detail carries the `disc_number`.
 8. On success, the handler logs `Moved <label>: <a> → <b>`
    (the `"move"` branch of `cmd_location()`).
 
@@ -268,6 +274,18 @@ created; the disc retains its `burn_date`, `iso_sha256`, and
 `media_serial`. `volumes.location` is not changed: it is the location
 the volume was staged for, not where its discs are (see
 [How `volume_copies` and `locations` interact](#how-volume_copies-and-locations-interact)).
+
+**Merging two locations: `lcsas location merge FROM INTO [--yes]`**
+(#1009). Every disc, META disc and event recorded at `FROM` is moved to
+`INTO`, which may already hold discs of the same volumes (each disc keeps
+its own row and number), and `FROM` is removed. It asks first unless
+`--yes` (without a terminal it needs `--yes`), naming the volumes with
+discs at both. Each in-service disc moved gets a note and a
+`LOCATION_MOVE` event (`"merged": true`); notes written before the merge
+still name `FROM`. Config files naming `FROM` are listed so the owner can
+edit them (`merge_location()` in `src/lcsas/db/locations.py`, `_merge` in
+`src/lcsas/cli/commands/location.py`; tests:
+`tests/unit/test_location_merge.py`).
 
 **Variant axes that apply:**
 - Multi-copy — the entire workflow is multi-copy-specific.
@@ -284,9 +302,8 @@ the volume was staged for, not where its discs are (see
 **Source refs:**
 - the `location` subparser in `build_parser()` and the `"move"` branch of
   `cmd_location()` in `src/lcsas/cli/commands/location.py` and `src/lcsas/cli/parser.py`
-- `move_volume_copy()` in `src/lcsas/db/volume_copies.py`
-- the `UNIQUE(volume_id, location)` constraint in the `volume_copies`
-  DDL, `src/lcsas/db/schema.py`
+- `move_volume_copy()` and `select_disc()` in
+  `src/lcsas/db/volume_copies.py`
 
 ---
 
@@ -298,7 +315,11 @@ service but still present (a deprecated disc); `destroy` marks it as gone.
 `destroy --lost` marks a disc whose whereabouts are unknown (a lost disc):
 it is recorded with the same `DESTROYED` disc status, and the volume's
 events say "lost". All three mutate one `volume_copies` row (by
-`(volume_label, location)`), leaving discs at other locations untouched.
+`(volume_label, location)`, plus `--disc-number N` when several discs of
+the volume are there), leaving every other disc untouched. `destroy
+--lost` asks first unless `--yes`, and says how to put the disc back in
+service if it turns up. With the label `LCSAS_META` the three record a
+META disc's fate (`meta_discs`).
 
 **Prerequisites:**
 - `--config` with a writable catalog.
@@ -318,8 +339,9 @@ events say "lost". All three mutate one `volume_copies` row (by
    `DEPRECATED` / `DESTROYED` and write one `NOTE` event for the disc:
    `disc at <location> recorded as deprecated (out of service)`,
    `... recorded as destroyed` or `... recorded as lost (whereabouts
-   unknown)`. That note is the only place a lost disc differs from a
-   destroyed one (Q38; no schema change). A `ValueError` (no matching
+   unknown)`. The disc status stays `DESTROYED` for a lost disc (Q38);
+   since schema v11 the row's `lost` column says it too (the v10 → v11
+   migration sets it from that note). A `ValueError` (no matching
    disc — no `ACTIVE` disc for `deprecate`, no disc row at all for
    `destroy`) is logged and returns 1.
 4. **Lost disc:** with `--lost`, `cmd_copy` warns that the disc may be in
@@ -356,9 +378,11 @@ guard stop counting it, and its packs re-enter the next `lcsas stage`.
   a lost volume.
 - Multi-repository — operates on a volume label, independent of repository.
 
-**Undo: `lcsas disc reinstate <volume_label> <location> [--yes]`**
-(#1097). A disc found again, or a mistyped `deprecate`/`destroy`, is put
-back in service. It asks first unless `--yes` (without a terminal it needs
+**Undo: `lcsas disc reinstate <volume_label> <location>
+[--disc-number N] [--yes]`** (#1097). A disc found again, or a mistyped
+`deprecate`/`destroy`, is put back in service: the same row, the same
+disc number, with `lost` cleared; its history stays in the volume's
+events. It asks first unless `--yes` (without a terminal it needs
 `--yes`), then `reinstate_copy` (`src/lcsas/db/volume_copies.py`) sets the
 row `ACTIVE` and writes the `NOTE` `disc at <location> put back in service
 (it was deprecated|destroyed|lost)`. The note does not start with `disc at
@@ -488,7 +512,7 @@ discs already at the target.
 
 The two tables form a small star schema around the physical world
 (see [`docs/architecture.md`](../architecture.md) for the full catalog
-schema, version 9):
+schema):
 
 ```
 locations                volume_copies                  volumes
@@ -499,7 +523,7 @@ name (PK)  ◀─────FK──── location                       volum
                           burn_date
                           iso_sha256
                           media_serial
-                          UNIQUE (volume_id, location)
+                          uuid, lost      (schema v11)
 ```
 
 Key behaviours derived from the schema (the `locations` and
@@ -520,13 +544,16 @@ Key behaviours derived from the schema (the `locations` and
   `volumes.location` only for volumes not burned yet (STAGING/BURNING:
   "staged for" in `lcsas status`, and the `--for-location` delta); to
   find a disc, read `volume_copies` (#958, `recovery/docs/FORMAT.txt`).
-- `volume_copies` has a `UNIQUE(volume_id, location)` constraint and the
-  CRUD layer leans into it: `add_volume_copy` uses
-  `INSERT … ON CONFLICT(volume_id, location) DO UPDATE SET burn_date=…,
-  status='ACTIVE', iso_sha256=…, media_serial=…`
-  (`add_volume_copy()` in `src/lcsas/db/volume_copies.py`). Re-burning
-  the same volume to the same location is therefore idempotent and
-  resurrects a deprecated disc's row.
+- Each `volume_copies` row is one disc, with its own number (`id`)
+  and `uuid` (schema v11, #969). Until v10 the table was
+  `UNIQUE(volume_id, location)`, and a new disc at a location overwrote
+  the row of the disc there, even a destroyed or lost one. Now
+  `add_volume_copy` always inserts a row; when exactly one in-service
+  disc of the volume is at that location, it is the disc replaced:
+  marked deprecated, with the note `disc at <location> recorded as
+  deprecated (replaced by disc number N, burned <date>)`. A destroyed or
+  lost disc's row is never touched (`add_volume_copy()` in
+  `src/lcsas/db/volume_copies.py`).
 - Volumes can transition through their own lifecycle
   (`STAGING → BURNING → BURNED → VERIFIED → DEPRECATED`)
   independently of their discs' statuses, with one exception: when a
@@ -593,12 +620,12 @@ operating LCSAS in a multi-location production setup:
    straight to queries (`src/lcsas/cli/commands/location.py`); an unknown location
    yields `0 archived / 0 missing` rather than an error.
 
-4. **`location move` cannot swap two discs at once.**
-   The UNIQUE `(volume_id, location)` constraint means moving disc A
-   from `Home` to `Vault` while moving disc B (same volume) from `Vault`
-   to `Home` requires a two-step "park at intermediate location" dance.
-   This is by design — there is only one logical "current location"
-   per disc — but the owner should be aware.
+4. **`location move` swaps need `--disc-number` (fixed in schema
+   v11, #969).** Until v10 the UNIQUE `(volume_id, location)` constraint
+   meant swapping disc A (`Home` → `Vault`) and disc B of the same volume
+   (`Vault` → `Home`) needed a third location to park one in. Now each
+   disc is its own row: after the first move two discs are at `Vault`,
+   and the second move names B with `--disc-number`.
 
 5. **`location move` operates on `ACTIVE` discs only.**
    A `DEPRECATED` or `DESTROYED` disc at the source location is invisible

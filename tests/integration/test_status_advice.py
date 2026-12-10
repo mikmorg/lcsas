@@ -175,13 +175,13 @@ def test_read_only_commands_say_the_master_is_newer(
 ) -> None:
     inst = _scanned(tmp_path / "x")
     conn = sqlite3.connect(inst.db)
-    conn.execute("INSERT INTO schema_version (version) VALUES (11)")
+    conn.execute("INSERT INTO schema_version (version) VALUES (12)")
     conn.commit()
     conn.close()
     for argv in (("status",), ("repo", "list"), ("session", "list")):
         rc, out = _run(inst, caplog, *argv)
         assert rc == 0, (argv, out)
-        notes = [line for line in out.splitlines() if "v11" in line]
+        notes = [line for line in out.splitlines() if "v12" in line]
         assert len(notes) == 1, (argv, out)
         assert "newer" in notes[0]
 

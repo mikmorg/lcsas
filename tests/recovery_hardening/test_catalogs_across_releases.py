@@ -2,7 +2,7 @@
 
 ``tests/fixtures/catalogs/`` holds the disc catalog each release made
 (``<release>.db.gz``, from a real scratch install) and synthetic
-next-version ones made from it (``<release>-<change>.db.gz``): what a v11
+next-version ones made from it (``<release>-<change>.db.gz``): what a next version
 may do and every older reader must live with.  See ``make_catalogs.py``
 there; at each release, add that release's catalog.
 
@@ -58,7 +58,7 @@ FIXTURES = ROOT / "tests" / "fixtures" / "catalogs"
 COMMITTED_TIER1 = ROOT / "recovery" / "bin" / "x86_64" / "lcsas-restore"
 
 #: Rebuild's words for a disc it refuses because the catalog is newer.
-NEWER = "written by a newer LCSAS (schema v11)"
+NEWER = "written by a newer LCSAS (schema v12)"
 
 
 @dataclass(frozen=True)
@@ -74,13 +74,13 @@ class Expect:
 KINDS: dict[str, Expect] = {
     "": Expect(10),
     "migrated": Expect(10),
-    "next-row": Expect(11),
-    "next-columns": Expect(11),
-    "next-table-index": Expect(11),
-    "next-media-type": Expect(11),
-    "next-volume-status": Expect(11, "volumes.status holds 'SHELVED'"),
-    "next-disc-status": Expect(11, "volume_copies.status holds 'LENT'"),
-    "next-event-type": Expect(11, "volume_events.event_type holds 'RELABELLED'"),
+    "next-row": Expect(12),
+    "next-columns": Expect(12),
+    "next-table-index": Expect(12),
+    "next-media-type": Expect(12),
+    "next-volume-status": Expect(12, "volumes.status holds 'SHELVED'"),
+    "next-disc-status": Expect(12, "volume_copies.status holds 'LENT'"),
+    "next-event-type": Expect(12, "volume_events.event_type holds 'RELABELLED'"),
 }
 
 
@@ -292,7 +292,7 @@ def test_catalog_rebuild_reads_the_disc(
     if want.refused_for is None:
         assert rc == 0, caplog.text
         assert _labels(out) == info["labels"], caplog.text
-        if want.version > 10:
+        if want.version > 11:
             assert "written by a newer LCSAS" in caplog.text, caplog.text
     else:
         assert rc != 0, caplog.text
@@ -302,3 +302,78 @@ def test_catalog_rebuild_reads_the_disc(
         assert f"disc {label}" in refusal[0], refusal
         assert want.refused_for in refusal[0], refusal
         assert not out.exists() or _labels(out) == [], caplog.text
+
+
+def _migrated(name: str, dst: Path) -> Path:
+    """The release's catalog as this LCSAS migrates it on first write
+    (schema v11, #969), then given a second disc of its first volume at
+    that volume's location and a META disc: what a disc staged after the
+    owner upgraded carries."""
+    from lcsas.db.connection import get_connection
+    from lcsas.db.meta_discs import record_meta_disc
+    from lcsas.db.schema import ensure_schema
+    from lcsas.db.volume_copies import add_volume_copy
+
+    _unpack(name, dst)
+    conn = get_connection(dst)
+    try:
+        assert ensure_schema(conn) == 11
+        vid, loc = conn.execute(
+            "SELECT volume_id, location FROM volume_copies ORDER BY id"
+        ).fetchone()
+        add_volume_copy(conn, vid, loc,
+                        burn_date="2026-12-01T00:00:00+00:00")
+        record_meta_disc(conn, loc)
+        conn.commit()
+        assert conn.execute(
+            "SELECT COUNT(*) FROM volume_copies WHERE volume_id = ? "
+            "AND location = ?", (vid, loc)).fetchone()[0] == 2
+    finally:
+        conn.close()
+    return dst
+
+
+RELEASE_CATALOGS = [(n, r) for n, r, k in CATALOGS if k == ""]
+
+
+@pytest.mark.parametrize(("name", "release"), RELEASE_CATALOGS)
+@pytest.mark.parametrize("reader", ["tier1", "tier3"])
+def test_readers_name_the_disc_after_migration(
+    tmp_path: Path, reader: str, name: str, release: str,
+) -> None:
+    """Both readers read a release's catalog migrated to v11, with two
+    discs of one volume at one location and a META disc recorded."""
+    info = _releases()[release]
+    catalog = _migrated(name, tmp_path / "catalog.db")
+    res = _run_reader(reader, catalog, info, tmp_path / "w")
+    output = res.stdout + res.stderr
+    assert named_discs(output) == _first_disc(info), output
+    if reader == "tier1":
+        assert "[catalog] schema v11\n" in res.stderr, res.stderr
+
+
+@pytest.mark.parametrize(("name", "release"), RELEASE_CATALOGS)
+def test_catalog_rebuild_reads_the_migrated_disc(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, name: str,
+    release: str,
+) -> None:
+    from lcsas.cli.main import main
+
+    info = _releases()[release]
+    disc = tmp_path / "disc"
+    disc.mkdir()
+    _migrated(name, disc / "catalog.db")
+    (disc / "volume_info.json").write_text(json.dumps(info["disc"]))
+    out = tmp_path / "rebuilt.db"
+    with caplog.at_level(logging.INFO):
+        assert main(["catalog", "rebuild", "--output", str(out),
+                     str(disc)]) == 0, caplog.text
+    assert _labels(out) == info["labels"], caplog.text
+    conn = sqlite3.connect(out)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM volume_copies").fetchone(
+        )[0] == 2
+        assert conn.execute("SELECT COUNT(*) FROM meta_discs").fetchone(
+        )[0] == 1
+    finally:
+        conn.close()

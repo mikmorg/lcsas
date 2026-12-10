@@ -31,17 +31,20 @@ set with every pack missing, and ``<release>.json``: the labels, the
 backup set and the snapshots.
 
 ``--next`` makes the synthetic next-version catalogs from a release's
-one: what a v11 may do and every older reader must live with.  Each is
-the release catalog with a row 11 appended to ``schema_version`` and
-one change; a CHECK is widened the way a real migration would
-(the table's DDL changed, the rows kept).
+one: what a next version may do and every older reader must live
+with.  Each is the release catalog with a row 12 appended to
+``schema_version`` and one change; a CHECK is widened the way a real
+migration would (the table's DDL changed, the rows kept).
 
 The catalogs are gzipped, with no file time: a disc catalog is mostly
 empty pages.  ``--next`` remakes the same bytes from the same release
 catalog; ``--release`` makes a new install each time (new ids, packs
 and times), so a release's catalog is made once, at its tag, and kept.
-When a v11 is real, the row 11 here (``NEXT_ROW``) and the version the
-test expects of the next-version catalogs become 12.
+The next version is the one after this LCSAS's schema (v11 since #969):
+when a v12 is real, the row 12 here (``NEXT_ROW``) and the version the
+test expects of the next-version catalogs become 13.  The v1.0 catalog
+is v10, made before schema v11; a v11 catalog is tested by migrating
+it (test_catalogs_across_releases.py).
 """
 from __future__ import annotations
 
@@ -62,11 +65,11 @@ if TYPE_CHECKING:
 HERE = Path(__file__).resolve().parent
 
 #: name -> (what it is, SQL run on a copy of the release catalog).  Each
-#: also gets the row 11 (``NEXT_ROW``) but the ``migrated`` one.
+#: also gets the row 12 (``NEXT_ROW``) but the ``migrated`` one.
 #: Every time a next-version change writes is given, so ``--next`` remakes
 #: the same bytes from the same release catalog.
 NEXT_ROW = ("INSERT INTO schema_version (version, applied_at) "
-            "VALUES (11, '2030-01-01 00:00:00');")
+            "VALUES (12, '2030-01-01 00:00:00');")
 NEXT: dict[str, tuple[str, str]] = {
     "migrated": (
         "this release's catalog as a master migrated from v5 leaves it: "
@@ -77,19 +80,19 @@ NEXT: dict[str, tuple[str, str]] = {
         "(7, '2026-05-01 00:00:00'), (8, '2026-06-01 00:00:00'), "
         "(9, '2026-07-01 00:00:00'), (10, '2026-08-01 00:00:00');",
     ),
-    "next-row": ("a row 11 appended, nothing else", ""),
+    "next-row": ("a row 12 appended, nothing else", ""),
     "next-columns": (
         "extra nullable columns on volumes and packs, with values",
         "ALTER TABLE volumes ADD COLUMN future_note TEXT;"
         "ALTER TABLE packs ADD COLUMN future_tier INTEGER;"
-        "UPDATE volumes SET future_note = 'from v11';"
+        "UPDATE volumes SET future_note = 'from v12';"
         "UPDATE packs SET future_tier = 3;",
     ),
     "next-table-index": (
         "an extra table, with a row, and extra indexes",
         "CREATE TABLE future_things (thing_id INTEGER PRIMARY KEY, "
         "volume_id INTEGER REFERENCES volumes (volume_id), what TEXT);"
-        "INSERT INTO future_things (volume_id, what) VALUES (1, 'v11');"
+        "INSERT INTO future_things (volume_id, what) VALUES (1, 'v12');"
         "CREATE INDEX idx_future_things_volume ON future_things (volume_id);"
         "CREATE INDEX idx_packs_size ON packs (size_bytes);",
     ),
@@ -112,7 +115,7 @@ NEXT: dict[str, tuple[str, str]] = {
         "@widen volume_events|'NOTE'|'NOTE', 'RELABELLED'\n"
         "INSERT INTO volume_events (volume_id, event_type, event_date, "
         "detail) VALUES (1, 'RELABELLED', '2030-01-01T00:00:00.000+00:00', "
-        "'from v11');",
+        "'from v12');",
     ),
 }
 

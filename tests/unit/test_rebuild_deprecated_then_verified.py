@@ -5,9 +5,10 @@ A lost volume (DEPRECATED, its disc at Home recorded DESTROYED) that was
 burned again (VERIFIED, a new ACTIVE disc at Home) appears in two kinds
 of disc catalog: ones burned while it was lost and ones burned after the
 re-burn.  The rebuild must take the newer view whatever order the discs
-are fed in: status VERIFIED, the ACTIVE disc record, and no warning about
-an older catalog.  The reverse (older VERIFIED, newer DEPRECATED) keeps
-DEPRECATED and the retired disc record.
+are fed in: status VERIFIED, the ACTIVE disc record (beside the destroyed
+one, schema v11), and no warning about an older catalog.  The reverse
+(older VERIFIED, newer DEPRECATED, the same disc) keeps DEPRECATED and the
+retired disc record.
 """
 
 from __future__ import annotations
@@ -51,10 +52,13 @@ def _disc(base: Path, name: str, *, status: str, copy_status: str,
         (LABEL, UUID, status, CREATED, FIRST_BURN, FIRST_BURN),
     )
     vid = conn.execute("SELECT volume_id FROM volumes").fetchone()[0]
+    # Schema v11 (#969): a disc is the same disc in every catalog by its
+    # uuid; here one disc per burn date.
     conn.execute(
         "INSERT INTO volume_copies (volume_id, location, status, burn_date, "
-        "iso_sha256, last_verified_at) VALUES (?, 'Home', ?, ?, ?, ?)",
-        (vid, copy_status, burn_date, "c" * 64, burn_date),
+        "iso_sha256, last_verified_at, uuid) VALUES (?, 'Home', ?, ?, ?, ?, ?)",
+        (vid, copy_status, burn_date, "c" * 64, burn_date,
+         f"disc-{burn_date}"),
     )
     conn.execute(
         "INSERT INTO volume_events (volume_id, event_type, event_date, "
@@ -109,9 +113,11 @@ def test_older_deprecated_newer_verified(lost_then_reburned, tmp_path, order):
     assert result.ok, result.errors
     status, copies = _rebuilt(out)
     assert status == "VERIFIED"
-    # The newer disc record: the re-burned ACTIVE disc, not the
-    # destroyed one.
-    assert copies == [("Home", "ACTIVE", REBURN)]
+    # The re-burned ACTIVE disc, and the destroyed one beside it: since
+    # schema v11 (#969) a new disc never overwrites the record of the
+    # one before it.
+    assert sorted(copies) == [("Home", "ACTIVE", REBURN),
+                              ("Home", "DESTROYED", FIRST_BURN)]
     # A stale DEPRECATED is less alive: nothing to warn about.
     assert not [w for w in result.warnings if LABEL in w]
 

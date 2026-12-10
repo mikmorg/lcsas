@@ -245,7 +245,8 @@ output of plain `lcsas status` is unchanged.
   "single_disc_packs": 0,
   "stale_discs": {"count": 0, "older_than_days": 365},
   "stage_running": null,
-  "password_changed": []
+  "password_changed": [],
+  "meta_discs": [{"burn_date": "2026-11-12T09:30:00+00:00", "disc_number": 1, "location": "Home_Shelf", "lcsas_version": "1.0.0"}]
 }
 ```
 
@@ -284,6 +285,10 @@ output of plain `lcsas status` is unchanged.
   until the next `stage` that stages a volume (not split) or the next
   `password split` (split). An empty list does not say that a disc opens
   with today's password.
+- `meta_discs` lists the META discs in service that `lcsas meta record`
+  recorded (schema v11, #1009), each with its `disc_number`, `location`,
+  `burn_date` and the `lcsas_version` that recorded it. It is null on a
+  catalog older than v11 (one `status` reads without migrating).
 - `format` is 1. It changes only when a field changes meaning or is
   removed. New fields can appear without a change.
 

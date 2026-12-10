@@ -1273,6 +1273,7 @@ def test_known_values_are_the_schema_checks() -> None:
         "volume_copies": schema.SQL_CREATE_VOLUME_COPIES,
         "burn_sessions": schema.SQL_CREATE_BURN_SESSIONS,
         "volume_events": schema.SQL_CREATE_VOLUME_EVENTS,
+        "meta_discs": schema.SQL_CREATE_META_DISCS,
     }
     seen = set()
     for table, column, known in rebuild._KNOWN_VALUES:

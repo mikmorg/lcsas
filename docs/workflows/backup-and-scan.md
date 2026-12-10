@@ -557,6 +557,6 @@ This is the `.packs` field of the `MirrorScanResult` returned by
 `docs/workflows/` for sibling docs covering bin-packing, staging, ISO
 mastering, ECC, burning, restore, consolidation, and META disc
 workflows. For the system-level picture (storage stages, disc catalog,
-schema v10), see [`docs/architecture.md`](../architecture.md); for the Rustic
+schema v11), see [`docs/architecture.md`](../architecture.md); for the Rustic
 on-disk pack format the scanner walks, see
 [`docs/RESTIC_FORMAT_SPEC.md`](../RESTIC_FORMAT_SPEC.md).*

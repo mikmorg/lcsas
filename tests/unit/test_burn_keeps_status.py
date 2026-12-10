@@ -342,7 +342,10 @@ def test_nothing_to_burn_when_every_volume_has_a_verified_disc(two, caplog):
     assert get_session(two["conn"], two["session_id"]).status == "COMPLETE"
 
 
-def test_reburn_burns_them_again_and_keeps_one_record_per_location(two):
+def test_reburn_burns_them_again_and_keeps_one_in_service_per_location(two):
+    """Since schema v11 (#969) the new disc is a new row, and the disc it
+    replaces at that location keeps its own, deprecated: one disc in
+    service per location, as before."""
     _burn(two)
     before = {
         m.volume_id: get_copies_for_volume(two["conn"], m.volume_id)[0]
@@ -356,8 +359,12 @@ def test_reburn_burns_them_again_and_keeps_one_record_per_location(two):
     assert two["xorriso"].burn_iso.call_count == 2
     for m in two["manifests"]:
         [copy] = get_copies_for_volume(two["conn"], m.volume_id)
-        assert copy.id == before[m.volume_id].id
+        assert copy.id != before[m.volume_id].id
         assert copy.burn_date != before[m.volume_id].burn_date
+        old = [c for c in get_copies_for_volume(two["conn"], m.volume_id,
+                                                active_only=False)
+               if c.id == before[m.volume_id].id]
+        assert [c.status for c in old] == ["DEPRECATED"]
 
 
 def test_another_location_burns_every_volume(two):

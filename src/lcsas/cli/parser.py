@@ -32,7 +32,7 @@ from lcsas.cli.commands.key import (
     cmd_key_verify,
 )
 from lcsas.cli.commands.location import cmd_location
-from lcsas.cli.commands.meta import cmd_meta_build, cmd_meta_verify
+from lcsas.cli.commands.meta import cmd_meta_build, cmd_meta_record, cmd_meta_verify
 from lcsas.cli.commands.pack import cmd_pack_unprune
 from lcsas.cli.commands.recovery import cmd_recovery
 from lcsas.cli.commands.repo import (
@@ -145,6 +145,16 @@ def _usage(line: str) -> Callable[[argparse.Namespace], int]:
         logger.error(line)
         return 1
     return handler
+
+
+def _add_disc_number(p: argparse.ArgumentParser, what: str) -> None:
+    """``--disc-number N`` (CONTEXT.md, "Disc number", #969)."""
+    p.add_argument(
+        "--disc-number", type=int, default=None, metavar="N",
+        help=f"Which disc, when the volume has several discs {what} at "
+             f"that location ('lcsas location discs LOCATION' lists them "
+             f"with their disc numbers).",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -565,11 +575,28 @@ def build_parser() -> argparse.ArgumentParser:
     loc_move_p = loc_sub.add_parser("move",
                                     help="Record a disc moving between locations.")
     loc_move_p.add_argument("volume_label",
-                            help="Volume label (e.g. LCSAS_BD25_2026_0001).")
+                            help="Volume label (e.g. LCSAS_BD25_2026_0001), or "
+                            "LCSAS_META for a META disc.")
     loc_move_p.add_argument("--from", dest="from_location", required=True,
                             help="Source location.")
     loc_move_p.add_argument("--to", dest="to_location", required=True,
                             help="Destination location.")
+    _add_disc_number(loc_move_p, "in service")
+
+    loc_merge_p = loc_sub.add_parser(
+        "merge",
+        help="Merge one location into another that already exists: every "
+             "disc and its history moves there, and the first location "
+             "goes.")
+    loc_merge_p.add_argument("from_name", metavar="FROM",
+                             help="The location that goes.")
+    loc_merge_p.add_argument("into_name", metavar="INTO",
+                             help="The location that stays and keeps the "
+                                  "discs.")
+    loc_merge_p.add_argument(
+        "--yes", action="store_true", default=False,
+        help="Merge without asking (for scripts). Without a terminal, "
+             "merge needs --yes.")
 
     # --- disc ---
     copy_p = subparsers.add_parser(
@@ -587,9 +614,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     copy_dep_p.set_defaults(func=cmd_copy)
     copy_dep_p.add_argument("volume_label",
-                            help="Volume label (e.g. LCSAS_BD25_2026_0001).")
+                            help="Volume label (e.g. LCSAS_BD25_2026_0001), or "
+                            "LCSAS_META for a META disc.")
     copy_dep_p.add_argument("location",
                             help="Location holding the disc (e.g. Home_Shelf).")
+    _add_disc_number(copy_dep_p, "in service")
     copy_dep_p.add_argument(
         "--yes", action="store_true", default=False,
         help="Record it without asking (for scripts). Asks first when the "
@@ -603,9 +632,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     copy_des_p.set_defaults(func=cmd_copy)
     copy_des_p.add_argument("volume_label",
-                            help="Volume label (e.g. LCSAS_BD25_2026_0001).")
+                            help="Volume label (e.g. LCSAS_BD25_2026_0001), or "
+                            "LCSAS_META for a META disc.")
     copy_des_p.add_argument("location",
                             help="Location that held the disc (e.g. Home_Shelf).")
+    _add_disc_number(copy_des_p, "that could be meant")
     copy_des_p.add_argument(
         "--lost", action="store_true", default=False,
         help="The disc is lost (whereabouts unknown), not destroyed by you. "
@@ -627,10 +658,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     copy_rein_p.set_defaults(func=cmd_copy)
     copy_rein_p.add_argument("volume_label",
-                             help="Volume label (e.g. LCSAS_BD25_2026_0001).")
+                             help="Volume label (e.g. LCSAS_BD25_2026_0001), or "
+                             "LCSAS_META for a META disc.")
     copy_rein_p.add_argument("location",
                              help="Location where the disc is kept (e.g. "
                                   "Home_Shelf).")
+    _add_disc_number(copy_rein_p, "out of service")
     copy_rein_p.add_argument(
         "--yes", action="store_true", default=False,
         help="Put it back without asking (for scripts). Without a terminal, "
@@ -992,6 +1025,7 @@ def build_parser() -> argparse.ArgumentParser:
              "that disc (also of a disc recorded before), when the check "
              "passes.",
     )
+    _add_disc_number(verify_p, "in service (with --disc)")
 
     # --- session ---
     session_p = subparsers.add_parser("session", help="Manage burn sessions.")
@@ -1048,7 +1082,7 @@ def build_parser() -> argparse.ArgumentParser:
         "meta",
         help="Build a self-contained meta disc (recovery tools + source).",
     )
-    meta_p.set_defaults(func=_usage("Usage: lcsas meta {build,verify}"))
+    meta_p.set_defaults(func=_usage("Usage: lcsas meta {build,verify,record}"))
     meta_sub = meta_p.add_subparsers(dest="meta_command")
 
     meta_build = meta_sub.add_parser(
@@ -1138,6 +1172,29 @@ def build_parser() -> argparse.ArgumentParser:
             "root's MANIFEST.sha256 and the tier-1 binaries' machine, and "
             "compare the upstream files with their pinned archives."
         ),
+    )
+
+    meta_record = meta_sub.add_parser(
+        "record",
+        help="Record a meta disc you burned and where it is kept, so "
+             "'lcsas status' counts it.",
+        description=(
+            "Record one burned meta disc (LCSAS_META) and the location "
+            "where it is kept. Run it once for each meta disc, after "
+            "'lcsas burn-iso' burned it. 'lcsas status' and 'lcsas "
+            "location discs' then show it; 'lcsas disc deprecate|destroy|"
+            "reinstate LCSAS_META LOCATION' and 'lcsas location move "
+            "LCSAS_META' record what becomes of it."
+        ),
+    )
+    meta_record.set_defaults(func=cmd_meta_record)
+    meta_record.add_argument(
+        "--location", required=True,
+        help="Registered location where the meta disc is kept.",
+    )
+    meta_record.add_argument(
+        "--burn-date", default=None, metavar="DATE",
+        help="When it was burned (YYYY-MM-DD, or a full time); default now.",
     )
 
     # ── recovery ────────────────────────────────────────────────

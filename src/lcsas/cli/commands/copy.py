@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from lcsas.config.settings import LCSASConfig
-    from lcsas.db.models import Pack
+    from lcsas.db.models import Pack, VolumeCopy
 
 logger = get_logger()
 
@@ -116,22 +116,44 @@ def cmd_copy(args: argparse.Namespace) -> int:
     ADR 0003), so the redundancy report and the deprecation guard stop
     counting it, and its packs re-enter the next ``lcsas stage``.  The
     owner is told which packs that is, and which are gone for good.
+
+    A disc is named by its volume's label and its location, and by its
+    disc number (``--disc-number``) when the volume has several discs
+    there that the command could mean (schema v11, #969).  The label
+    ``LCSAS_META`` names a meta disc (#1009).
     """
+    from lcsas.db.meta_discs import META_LABEL
     from lcsas.db.queries import get_lost_volume_ids
-    from lcsas.db.volume_copies import deprecate_copy, destroy_copy
+    from lcsas.db.volume_copies import (
+        DiscChoiceError,
+        deprecate_copy,
+        destroy_copy,
+        disc_to_deprecate,
+        disc_to_destroy,
+    )
     from lcsas.db.volumes import get_volume_by_label
 
     config = _load_config_opt(args)
     db_path = _resolve_db_path(args, config)
     lost = args.copy_command == "destroy" and getattr(args, "lost", False)
+    number = getattr(args, "disc_number", None)
 
     with _open_catalog(args, db_path=db_path) as conn:
+        if args.volume_label == META_LABEL:
+            return _meta_disc_fate(conn, args, lost=lost)
         vol = get_volume_by_label(conn, args.volume_label)
         if vol is None:
             logger.error(f"Volume '{args.volume_label}' not found.")
             return 1
         if args.copy_command == "reinstate":
             return _reinstate(conn, vol.volume_id, args)
+        pick = (disc_to_deprecate if args.copy_command == "deprecate"
+                else disc_to_destroy)
+        try:
+            disc = pick(conn, vol.volume_id, args.location, number)
+        except DiscChoiceError as exc:
+            logger.error(f"{str(exc).rstrip('.')}. Nothing was recorded.")
+            return 1
         # Warn on the change to lost, not only on auto-deprecation: a lost
         # volume that regained a disc before #726 stayed DEPRECATED, so
         # losing that disc again demotes nothing but makes the volume lost
@@ -140,40 +162,46 @@ def cmd_copy(args: argparse.Namespace) -> int:
         was_lost = vol.volume_id in get_lost_volume_ids(conn)
         if not getattr(args, "yes", False):
             if lost:
-                answer = _confirm_lost(conn, vol.volume_id,
-                                       args.volume_label, args.location)
+                answer = _confirm_lost(conn, disc, args.volume_label)
             else:
                 # #1096: the last disc in service makes the volume lost:
                 # ask, as --lost does.
                 answer = _confirm_last_disc(
-                    conn, vol.volume_id, args.volume_label, args.location,
+                    conn, disc, args.volume_label,
                     deprecate=args.copy_command == "deprecate",
                 )
             if answer is not None:
                 return answer
         try:
             if args.copy_command == "deprecate":
-                demoted = deprecate_copy(conn, vol.volume_id, args.location)
+                demoted = deprecate_copy(conn, vol.volume_id, args.location,
+                                         disc_number=disc.id)
                 recorded = "DEPRECATED (out of service)"
             else:
                 demoted = destroy_copy(
                     conn, vol.volume_id, args.location, lost=lost,
+                    disc_number=disc.id,
                 )
                 recorded = "lost (disc status DESTROYED)" if lost else "DESTROYED"
         except ValueError as exc:
             logger.error(str(exc))
             return 1
+        # The disc number only when another disc of the volume is there.
+        which = (f" (disc number {disc.number})"
+                 if _disc_flag(conn, vol.volume_id, args.location, disc.id)
+                 else "")
         logger.info(
-            f"Recorded the disc of {args.volume_label} at {args.location} "
-            f"as {recorded}."
+            f"Recorded the disc of {args.volume_label} at {args.location}"
+            f"{which} as {recorded}."
         )
         if lost:
-            logger.warning(
-                "A lost disc may be in a stranger's hands. Like every data "
-                "disc, it carries the disc catalog in plain text and every "
-                "repository's locked key files, so whoever has it can try "
-                "to guess your passwords offline. Only a strong password "
-                "protects the data on it. See docs/DISC_CONFIDENTIALITY.md."
+            logger.warning(_LOST_DISC_WARNING)
+        if lost and getattr(args, "yes", False):
+            # The question says this; with --yes nothing was asked.
+            flag = _disc_flag(conn, vol.volume_id, args.location, disc.id)
+            logger.info(
+                f"If it turns up, put it back in service with: lcsas disc "
+                f"reinstate {args.volume_label} {args.location}{flag}"
             )
         now_lost = vol.volume_id in get_lost_volume_ids(conn)
         if demoted or (now_lost and not was_lost):
@@ -209,67 +237,76 @@ def cmd_copy(args: argparse.Namespace) -> int:
     return 0
 
 
+_LOST_DISC_WARNING = (
+    "A lost disc may be in a stranger's hands. Like every data "
+    "disc, it carries the disc catalog in plain text and every "
+    "repository's locked key files, so whoever has it can try "
+    "to guess your passwords offline. Only a strong password "
+    "protects the data on it. See docs/DISC_CONFIDENTIALITY.md."
+)
+
+
+def _disc_flag(conn: sqlite3.Connection, volume_id: int, location: str,
+               disc_number: int) -> str:
+    """`` --disc-number N`` when the volume has another disc recorded at
+    *location*, so that a command printed for the owner names this one."""
+    from lcsas.db.volume_copies import discs_of_volume_at
+
+    if len(discs_of_volume_at(conn, volume_id, location)) > 1:
+        return f" --disc-number {disc_number}"
+    return ""
+
+
+def _other_discs_in_service(conn: sqlite3.Connection, disc: VolumeCopy) -> int:
+    """How many other discs of *disc*'s volume are in service, anywhere."""
+    return int(conn.execute(
+        "SELECT COUNT(*) FROM volume_copies WHERE volume_id = ? "
+        "AND id != ? AND status = 'ACTIVE'",
+        (disc.volume_id, disc.id),
+    ).fetchone()[0])
+
+
 def _confirm_lost(
-    conn: sqlite3.Connection, volume_id: int, label: str, location: str,
+    conn: sqlite3.Connection, disc: VolumeCopy, label: str,
 ) -> int | None:
     """Ask before recording a disc as lost (owner 2026-12-01, #1032).
 
     Returns None to go on, or the exit code: 0 when the owner cancels,
     1 when there is no terminal to ask on (``--yes`` confirms without
-    one).  A location with no disc of the volume is left to
-    ``destroy_copy``, which says so, before anything is asked.
+    one).
     """
-    row = conn.execute(
-        "SELECT 1 FROM volume_copies WHERE volume_id = ? AND location = ?",
-        (volume_id, location),
-    ).fetchone()
-    if row is None:
-        return None
-    others = int(conn.execute(
-        "SELECT COUNT(*) FROM volume_copies WHERE volume_id = ? "
-        "AND location != ? AND status = 'ACTIVE'",
-        (volume_id, location),
-    ).fetchone()[0])
-    last = ("" if others else
+    location = disc.location
+    last = ("" if (disc.status != "ACTIVE"
+                   or _other_discs_in_service(conn, disc)) else
             f" It is the last disc of {label} in service, so {label} becomes "
             f"a lost volume and the next 'lcsas stage' puts its packs on a "
             f"new volume.")
+    flag = _disc_flag(conn, disc.volume_id, location, disc.id)
     logger.warning(
         "This records the disc of %s at %s as lost (disc status "
-        "DESTROYED).%s If it turns up later, 'lcsas disc reinstate %s %s' "
+        "DESTROYED).%s If it turns up later, 'lcsas disc reinstate %s %s%s' "
         "puts it back in service.",
-        label, location, last, label, location,
+        label, location, last, label, location, flag,
     )
     return _ask("Type 'yes' to record it as lost, or anything else "
                 "to cancel: ")
 
 
 def _confirm_last_disc(
-    conn: sqlite3.Connection, volume_id: int, label: str, location: str,
+    conn: sqlite3.Connection, disc: VolumeCopy, label: str,
     *, deprecate: bool,
 ) -> int | None:
     """Ask before ``disc destroy``/``disc deprecate`` takes a volume's
     last disc in service out of service (#1096).
 
-    Neither can be undone, and the volume then becomes a lost volume.
-    With another disc in service, or for a volume consolidation already
-    superseded, nothing is asked.  Returns None to go
-    on, or the exit code, as :func:`_confirm_lost` does.
+    The volume then becomes a lost volume.  With another disc in
+    service, or for a volume consolidation already superseded, nothing
+    is asked.  Returns None to go on, or the exit code, as
+    :func:`_confirm_lost` does.
     """
-    row = conn.execute(
-        "SELECT status FROM volume_copies WHERE volume_id = ? "
-        "AND location = ?",
-        (volume_id, location),
-    ).fetchone()
-    if row is None or str(row[0]) != "ACTIVE":
-        return None  # deprecate_copy/destroy_copy say what is wrong
-    others = int(conn.execute(
-        "SELECT COUNT(*) FROM volume_copies WHERE volume_id = ? "
-        "AND location != ? AND status = 'ACTIVE'",
-        (volume_id, location),
-    ).fetchone()[0])
-    if others:
-        return None
+    if disc.status != "ACTIVE" or _other_discs_in_service(conn, disc):
+        return None  # not the last disc in service
+    volume_id, location = disc.volume_id, disc.location
     # Only a volume that would become a lost volume: not one already
     # superseded by consolidation (ADR 0003), whose discs may go quietly.
     from lcsas.db.queries import DURABLE_VOLUME_STATUSES, deprecated_by_loss
@@ -281,12 +318,13 @@ def _confirm_last_disc(
                            and not deprecated_by_loss(conn, volume_id))):
         return None
     recorded = "DEPRECATED (out of service)" if deprecate else "DESTROYED"
+    flag = _disc_flag(conn, volume_id, location, disc.id)
     logger.warning(
         "This records the disc of %s at %s as %s. It is the last disc of %s "
         "in service, so %s becomes a lost volume and the next 'lcsas stage' "
         "puts its packs on a new volume. If this is a mistake, 'lcsas disc "
-        "reinstate %s %s' puts the disc back in service.",
-        label, location, recorded, label, label, label, location,
+        "reinstate %s %s%s' puts the disc back in service.",
+        label, location, recorded, label, label, label, location, flag,
     )
     return _ask("Type 'yes' to record it, or anything else to cancel: ")
 
@@ -294,25 +332,32 @@ def _confirm_last_disc(
 def _reinstate(
     conn: sqlite3.Connection, volume_id: int, args: argparse.Namespace,
 ) -> int:
-    """``lcsas disc reinstate LABEL LOCATION``: put a deprecated,
-    destroyed or lost disc back in service (#1097): a disc found again,
-    or a mistyped ``disc deprecate``/``disc destroy``.
+    """``lcsas disc reinstate LABEL LOCATION [--disc-number N]``: put a
+    deprecated, destroyed or lost disc back in service (#1097): a disc
+    found again, or a mistyped ``disc deprecate``/``disc destroy``.  The
+    disc keeps its row and disc number; the volume's events say what it
+    was (#1009).
 
     Asks first, unless ``--yes``: the catalog then relies on a disc it
     had given up, and a lost volume stops being burned again.
     """
     from lcsas.db.queries import get_lost_volume_ids
     from lcsas.db.volume_copies import (
+        DiscChoiceError,
         disc_status_word,
-        get_copy_at_location,
+        disc_to_reinstate,
         reinstate_copy,
     )
 
     label, location = args.volume_label, args.location
-    disc = get_copy_at_location(conn, volume_id, location)
-    if (disc is not None and disc.status != "ACTIVE"
-            and not getattr(args, "yes", False)):
-        was = disc_status_word(conn, volume_id, location, disc.status)
+    try:
+        disc = disc_to_reinstate(conn, volume_id, location,
+                                 getattr(args, "disc_number", None))
+    except DiscChoiceError as exc:
+        logger.error("%s. Nothing was recorded.", str(exc).rstrip("."))
+        return 1
+    if not getattr(args, "yes", False):
+        was = disc_status_word(conn, disc)
         lost_volume = ""
         if volume_id in get_lost_volume_ids(conn):
             lost_volume = (
@@ -331,16 +376,79 @@ def _reinstate(
         if answer is not None:
             return answer
     try:
-        was, revived = reinstate_copy(conn, volume_id, location)
+        was, revived = reinstate_copy(conn, volume_id, location,
+                                      disc_number=disc.id)
     except ValueError as exc:
-        logger.error("%s. Nothing was recorded.", exc)
+        logger.error("%s. Nothing was recorded.", str(exc).rstrip("."))
         return 1
     logger.info(f"Recorded the disc of {label} at {location} as in service "
                 f"again (it was {was}).")
     # A lost volume coming back is announced by disc_back_in_service.
     del revived
+    flag = _disc_flag(conn, volume_id, location, disc.id)
     logger.info(f"Read it back with: lcsas verify {label} --disc --location "
-                f"{location}")
+                f"{location}{flag}")
+    return 0
+
+
+def _meta_disc_fate(
+    conn: sqlite3.Connection, args: argparse.Namespace, *, lost: bool,
+) -> int:
+    """``lcsas disc deprecate|destroy|reinstate LCSAS_META LOCATION``: the
+    fate of a meta disc (#1009), recorded as a data disc's is.  A meta
+    disc holds no packs, so no volume becomes lost; it is asked about
+    only with ``--lost`` or ``reinstate``, as a data disc is."""
+    from lcsas.db.meta_discs import (
+        META_LABEL,
+        meta_disc_status_word,
+        select_meta_disc,
+        set_meta_disc_status,
+    )
+    from lcsas.db.volume_copies import DiscChoiceError
+
+    location = args.location
+    where = f"No meta disc recorded at '{location}'"
+    prefer: tuple[tuple[str, ...], ...]
+    if args.copy_command == "deprecate":
+        prefer, status = (("ACTIVE",),), "DEPRECATED"
+        where = f"No meta disc in service at '{location}'"
+    elif args.copy_command == "destroy":
+        prefer, status = (("ACTIVE",), ("DEPRECATED",), ("DESTROYED",)), "DESTROYED"
+    else:
+        prefer, status = (("DEPRECATED", "DESTROYED"),), "ACTIVE"
+    try:
+        disc = select_meta_disc(conn, location,
+                                getattr(args, "disc_number", None),
+                                prefer=prefer, none_message=where)
+    except DiscChoiceError as exc:
+        logger.error(f"{str(exc).rstrip('.')}. Nothing was recorded.")
+        return 1
+    if (lost or status == "ACTIVE") and not getattr(args, "yes", False):
+        logger.warning(
+            "This records the meta disc at %s (disc number %d, %s) as %s.",
+            location, disc.id, meta_disc_status_word(disc),
+            "in service" if status == "ACTIVE" else "lost",
+        )
+        answer = _ask("Type 'yes' to record it, or anything else to "
+                      "cancel: ")
+        if answer is not None:
+            return answer
+    set_meta_disc_status(conn, disc, status, lost=lost)
+    word = ("in service again" if status == "ACTIVE"
+            else "lost" if lost else status.lower())
+    logger.info(f"Recorded the {META_LABEL} disc at {location} (disc number "
+                f"{disc.id}) as {word}.")
+    if lost:
+        logger.warning(
+            "A lost meta disc may be in a stranger's hands. It carries no "
+            "backed-up data and no password, but it does carry every "
+            "repository's locked key files, so only a strong password "
+            "protects your discs. See docs/DISC_CONFIDENTIALITY.md."
+        )
+        logger.info(
+            f"If it turns up, put it back in service with: lcsas disc "
+            f"reinstate {META_LABEL} {location} --disc-number {disc.id}"
+        )
     return 0
 
 

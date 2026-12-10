@@ -499,10 +499,10 @@ at the requested location is burned + verified + recorded as a disc there.
 A volume that already has one is skipped unless `--reburn` (#814). Re-burns
 (a volume already `VERIFIED`, here at another location or with `--reburn`)
 skip the status transitions and record the disc at this location: a new
-`volume_copies` row at a new location, or, at a location that already has
-one, the same row updated with the new disc's burn date and verification
-(one row per volume and location) (`BurnOrchestrator.burn_session`,
-`add_volume_copy`). Verify failures on re-burns emit `VERIFY_FAIL_REBURN`
+`volume_copies` row, its own disc number (schema v11, #969). At a location
+that already has one in-service disc of the volume, that disc is the one
+replaced and is marked deprecated; a destroyed or lost disc's row is kept
+as it was (`BurnOrchestrator.burn_session`, `add_volume_copy`). Verify failures on re-burns emit `VERIFY_FAIL_REBURN`
 events without rolling the volume backward (`BurnOrchestrator.burn_session`).
 
 **Variant axes that apply:**

@@ -82,11 +82,11 @@ The on-disc restic/rustic pack format LCSAS reads and restores is specified in
 
 ### SQLite Catalog Schema
 
-The catalog is at **schema version 10** (`CURRENT_SCHEMA_VERSION` in
-`src/lcsas/db/schema.py`) and defines **12 tables**: `schema_version`,
+The catalog is at **schema version 11** (`CURRENT_SCHEMA_VERSION` in
+`src/lcsas/db/schema.py`) and defines **13 tables**: `schema_version`,
 `volumes`, `repositories`, `packs`, `volume_packs`, `snapshots`,
 `locations`, `volume_copies`, `burn_sessions`, `session_volumes`,
-`volume_events`, and `key_escrow`.
+`volume_events`, `key_escrow` and `meta_discs`.
 
 ```sql
 -- Tracks schema migrations
@@ -151,9 +151,10 @@ locations (
     description  TEXT
 )
 
--- Discs: each burned disc of a volume, at most one per location
+-- Discs: each burned disc of a volume, one row per disc (v11; until
+-- v10 at most one per volume and location)
 volume_copies (
-    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,  -- the disc number
     volume_id    INTEGER REFERENCES volumes,
     location     TEXT REFERENCES locations,
     status       TEXT,               -- ACTIVE | DEPRECATED | DESTROYED
@@ -162,7 +163,20 @@ volume_copies (
     iso_sha256   TEXT,
     last_verified_at DATETIME,
     media_serial TEXT,
-    UNIQUE(volume_id, location)
+    uuid         TEXT UNIQUE,        -- the same disc in every catalog
+    lost         INTEGER             -- 1: DESTROYED, whereabouts unknown
+)
+
+-- META discs (v11): recorded by `lcsas meta record`; not volumes
+meta_discs (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    location     TEXT REFERENCES locations,
+    status       TEXT,               -- ACTIVE | DEPRECATED | DESTROYED
+    burn_date    TEXT,
+    lcsas_version TEXT,
+    notes        TEXT,
+    uuid         TEXT UNIQUE,
+    lost         INTEGER
 )
 
 -- Burn sessions
@@ -489,8 +503,10 @@ is in [docs/DISC_CONFIDENTIALITY.md](DISC_CONFIDENTIALITY.md).
 
 A volume can be burned onto several discs, each kept at a different
 location. The `locations` table names the places where discs are kept, and
-`volume_copies` tracks each disc (one per location) with its own status,
-verification timestamp, and ISO image checksum.
+`volume_copies` tracks each disc with its own number, status,
+verification timestamp, and ISO image checksum. Since schema v11 (#969) a
+volume may have several discs at one location, and a destroyed or lost
+disc keeps its row; `meta_discs` records the META discs the same way.
 
 ```
 lcsas location add "Safe_Deposit_Box" --description "Bank vault, Box 42"
@@ -563,7 +579,7 @@ packages plus 5 top-level modules**:
 ```
 lcsas/
 ├── config/          # MediaType enum, TOML settings, repo definitions
-├── db/              # SQLite: schema (v10), connection, models, CRUD, queries
+├── db/              # SQLite: schema (v11), connection, models, CRUD, queries
 ├── utils/           # Hashing, filesystem ops, two-level hex layout, label generation
 ├── binpack/         # First-fit-decreasing volume packing
 ├── packs/           # Mirror scanner, pack-to-snapshot delta analysis

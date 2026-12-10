@@ -95,6 +95,30 @@ class VolumeCopy:
     # verification survives receipt import / catalog rebuild (FMA-03).
     # None on rows written before schema v8.
     iso_size_bytes: int | None = None
+    # Schema v11 (#969): the disc's name across catalogs, and whether a
+    # DESTROYED disc is lost rather than destroyed.  "" / False when read
+    # from an older catalog (lost is then told by the fate NOTE).
+    uuid: str = ""
+    lost: bool = False
+
+    @property
+    def number(self) -> int:
+        """The disc number the owner sees and types (``--disc-number``):
+        the catalog row's id, unique in the archive (CONTEXT.md)."""
+        return self.id
+
+
+@dataclass(frozen=True)
+class MetaDisc:
+    """One burned meta disc and where it is kept (schema v11, #1009)."""
+
+    id: int
+    location: str
+    status: str
+    burn_date: str
+    lcsas_version: str
+    notes: str
+    lost: bool = False
 
 
 @dataclass(frozen=True)

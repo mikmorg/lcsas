@@ -530,8 +530,16 @@ lcsas burn-iso ~/lcsas/meta.iso
 ```
 
 It burns the disc and reads it back. Write `LCSAS_META` and the date on
-each disc, and keep one with the discs at each location. Then the folder
-and the ISO image can go:
+each disc, and keep one with the discs at each location. Record each one
+in the catalog with the location it goes to, so `lcsas status` can tell
+you where your META discs are:
+
+```bash
+lcsas meta record --location Home_Shelf
+lcsas meta record --location Offsite_Safe
+```
+
+Then the folder and the ISO image can go:
 
 ```bash
 rm -rf ~/lcsas/meta ~/lcsas/meta.iso

@@ -341,10 +341,11 @@ options:
   -h, --help  show this help message and exit
   --force     Skip confirmation prompt.
 ===== lcsas location --help =====
-usage: lcsas location [-h] {list,add,status,discs,rename,remove,move} ...
+usage: lcsas location [-h]
+                      {list,add,status,discs,rename,remove,move,merge} ...
 
 positional arguments:
-  {list,add,status,discs,rename,remove,move}
+  {list,add,status,discs,rename,remove,move,merge}
     list                List all locations and their status.
     add                 Register a new location.
     status              Show packs present/missing at a location.
@@ -354,6 +355,9 @@ positional arguments:
     remove              Remove a location that no disc record or history
                         names.
     move                Record a disc moving between locations.
+    merge               Merge one location into another that already exists:
+                        every disc and its history moves there, and the first
+                        location goes.
 
 options:
   -h, --help            show this help message and exit
@@ -407,15 +411,31 @@ options:
   -h, --help  show this help message and exit
 ===== lcsas location move --help =====
 usage: lcsas location move [-h] --from FROM_LOCATION --to TO_LOCATION
+                           [--disc-number N]
                            volume_label
 
 positional arguments:
-  volume_label          Volume label (e.g. LCSAS_BD25_2026_0001).
+  volume_label          Volume label (e.g. LCSAS_BD25_2026_0001), or
+                        LCSAS_META for a META disc.
 
 options:
   -h, --help            show this help message and exit
   --from FROM_LOCATION  Source location.
   --to TO_LOCATION      Destination location.
+  --disc-number N       Which disc, when the volume has several discs in
+                        service at that location ('lcsas location discs
+                        LOCATION' lists them with their disc numbers).
+===== lcsas location merge --help =====
+usage: lcsas location merge [-h] [--yes] FROM INTO
+
+positional arguments:
+  FROM        The location that goes.
+  INTO        The location that stays and keeps the discs.
+
+options:
+  -h, --help  show this help message and exit
+  --yes       Merge without asking (for scripts). Without a terminal, merge
+              needs --yes.
 ===== lcsas disc --help =====
 usage: lcsas disc [-h] {deprecate,destroy,reinstate} ...
 
@@ -430,44 +450,60 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
 ===== lcsas disc deprecate --help =====
-usage: lcsas disc deprecate [-h] [--yes] volume_label location
+usage: lcsas disc deprecate [-h] [--disc-number N] [--yes]
+                            volume_label location
 
 positional arguments:
-  volume_label  Volume label (e.g. LCSAS_BD25_2026_0001).
-  location      Location holding the disc (e.g. Home_Shelf).
+  volume_label     Volume label (e.g. LCSAS_BD25_2026_0001), or LCSAS_META for
+                   a META disc.
+  location         Location holding the disc (e.g. Home_Shelf).
 
 options:
-  -h, --help    show this help message and exit
-  --yes         Record it without asking (for scripts). Asks first when the
-                disc is the volume's last disc in service; without a terminal
-                that needs --yes.
+  -h, --help       show this help message and exit
+  --disc-number N  Which disc, when the volume has several discs in service at
+                   that location ('lcsas location discs LOCATION' lists them
+                   with their disc numbers).
+  --yes            Record it without asking (for scripts). Asks first when the
+                   disc is the volume's last disc in service; without a
+                   terminal that needs --yes.
 ===== lcsas disc destroy --help =====
-usage: lcsas disc destroy [-h] [--lost] [--yes] volume_label location
+usage: lcsas disc destroy [-h] [--disc-number N] [--lost] [--yes]
+                          volume_label location
 
 positional arguments:
-  volume_label  Volume label (e.g. LCSAS_BD25_2026_0001).
-  location      Location that held the disc (e.g. Home_Shelf).
+  volume_label     Volume label (e.g. LCSAS_BD25_2026_0001), or LCSAS_META for
+                   a META disc.
+  location         Location that held the disc (e.g. Home_Shelf).
 
 options:
-  -h, --help    show this help message and exit
-  --lost        The disc is lost (whereabouts unknown), not destroyed by you.
-                Its status is DESTROYED either way; the volume's events record
-                it as lost. Asks you to type 'yes' first. A lost disc found
-                again is put back with 'lcsas disc reinstate'.
-  --yes         Record it without asking (for scripts). --lost always asks
-                first, and so does a plain destroy of the volume's last disc
-                in service; without a terminal those need --yes.
+  -h, --help       show this help message and exit
+  --disc-number N  Which disc, when the volume has several discs that could be
+                   meant at that location ('lcsas location discs LOCATION'
+                   lists them with their disc numbers).
+  --lost           The disc is lost (whereabouts unknown), not destroyed by
+                   you. Its status is DESTROYED either way; the volume's
+                   events record it as lost. Asks you to type 'yes' first. A
+                   lost disc found again is put back with 'lcsas disc
+                   reinstate'.
+  --yes            Record it without asking (for scripts). --lost always asks
+                   first, and so does a plain destroy of the volume's last
+                   disc in service; without a terminal those need --yes.
 ===== lcsas disc reinstate --help =====
-usage: lcsas disc reinstate [-h] [--yes] volume_label location
+usage: lcsas disc reinstate [-h] [--disc-number N] [--yes]
+                            volume_label location
 
 positional arguments:
-  volume_label  Volume label (e.g. LCSAS_BD25_2026_0001).
-  location      Location where the disc is kept (e.g. Home_Shelf).
+  volume_label     Volume label (e.g. LCSAS_BD25_2026_0001), or LCSAS_META for
+                   a META disc.
+  location         Location where the disc is kept (e.g. Home_Shelf).
 
 options:
-  -h, --help    show this help message and exit
-  --yes         Put it back without asking (for scripts). Without a terminal,
-                reinstate needs --yes.
+  -h, --help       show this help message and exit
+  --disc-number N  Which disc, when the volume has several discs out of
+                   service at that location ('lcsas location discs LOCATION'
+                   lists them with their disc numbers).
+  --yes            Put it back without asking (for scripts). Without a
+                   terminal, reinstate needs --yes.
 ===== lcsas volume --help =====
 usage: lcsas volume [-h] {impact} ...
 
@@ -712,7 +748,7 @@ usage: lcsas verify [-h] [--iso [PATH] | --disc] [--device DEVICE]
                     [--mark-verified] [--mark-failed] [--detail DETAIL]
                     [--all] [--location LOCATION] [--allow-other-location]
                     [--allow-incomplete-staging] [--allow-unhashed]
-                    [--media-batch NAME]
+                    [--media-batch NAME] [--disc-number N]
                     [volume_label]
 
 Read a volume's disc in the drive back and match it against the volume's ISO
@@ -766,6 +802,10 @@ options:
   --media-batch NAME    With --disc or --mark-verified: record the media batch
                         of that disc (also of a disc recorded before), when
                         the check passes.
+  --disc-number N       Which disc, when the volume has several discs in
+                        service (with --disc) at that location ('lcsas
+                        location discs LOCATION' lists them with their disc
+                        numbers).
 ===== lcsas session --help =====
 usage: lcsas session [-h] {list,abort} ...
 
@@ -821,16 +861,19 @@ usage: lcsas config check [-h]
 options:
   -h, --help  show this help message and exit
 ===== lcsas meta --help =====
-usage: lcsas meta [-h] {build,verify} ...
+usage: lcsas meta [-h] {build,verify,record} ...
 
 positional arguments:
-  {build,verify}
-    build         Build a meta disc directory with all the recovery tools.
-    verify        Audit a built meta disc against its
-                  recovery/MANIFEST.sha256.
+  {build,verify,record}
+    build               Build a meta disc directory with all the recovery
+                        tools.
+    verify              Audit a built meta disc against its
+                        recovery/MANIFEST.sha256.
+    record              Record a meta disc you burned and where it is kept, so
+                        'lcsas status' counts it.
 
 options:
-  -h, --help      show this help message and exit
+  -h, --help            show this help message and exit
 ===== lcsas meta build --help =====
 usage: lcsas meta build [-h] --output OUTPUT [--project-root PROJECT_ROOT]
                         [--allow-no-zstd] [--allow-no-dvdisaster-source]
@@ -892,6 +935,20 @@ options:
   --strict    Also flag files absent from their manifest, check the disc
               root's MANIFEST.sha256 and the tier-1 binaries' machine, and
               compare the upstream files with their pinned archives.
+===== lcsas meta record --help =====
+usage: lcsas meta record [-h] --location LOCATION [--burn-date DATE]
+
+Record one burned meta disc (LCSAS_META) and the location where it is kept.
+Run it once for each meta disc, after 'lcsas burn-iso' burned it. 'lcsas
+status' and 'lcsas location discs' then show it; 'lcsas disc
+deprecate|destroy|reinstate LCSAS_META LOCATION' and 'lcsas location move
+LCSAS_META' record what becomes of it.
+
+options:
+  -h, --help           show this help message and exit
+  --location LOCATION  Registered location where the meta disc is kept.
+  --burn-date DATE     When it was burned (YYYY-MM-DD, or a full time);
+                       default now.
 ===== lcsas recovery --help =====
 usage: lcsas recovery [-h] {build,test,manifest,verify} ...
 

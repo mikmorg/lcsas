@@ -6,6 +6,7 @@ import argparse
 import json
 import sqlite3
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from lcsas.cli.common import (
     _confirm,
@@ -17,6 +18,9 @@ from lcsas.cli.common import (
     _resolve_lock_timeout,
 )
 from lcsas.log import get_logger
+
+if TYPE_CHECKING:
+    from lcsas.db.models import VolumeCopy
 
 logger = get_logger()
 
@@ -73,7 +77,6 @@ def _receipt_already_imported(
     burn at the location replaced the record.  An import dates its own
     events with the import time, so only the burn matches them.
     """
-    from lcsas.db.volume_copies import get_copy_at_location
     from lcsas.db.volume_events import get_events_for_volume
     from lcsas.utils.timestamps import same_instant
 
@@ -101,12 +104,29 @@ def _receipt_already_imported(
             and (detail.get("iso_sha256") or "") == receipt_hash
         ):
             return True
-    copy = get_copy_at_location(conn, volume_id, location)
-    return (
-        copy is not None
-        and same_instant(copy.burn_date, burn_date)
-        and (copy.iso_sha256 or "") == receipt_hash
-    )
+    return _receipt_disc(conn, volume_id, location, burn_date,
+                         receipt_hash) is not None
+
+
+def _receipt_disc(
+    conn: sqlite3.Connection,
+    volume_id: int,
+    location: str,
+    burn_date: str,
+    receipt_hash: str,
+) -> VolumeCopy | None:
+    """The disc a receipt describes: one of the volume's discs at
+    *location* with the receipt's burn date and ISO hash, or None.
+    Since schema v11 several discs of a volume may be recorded there
+    (#969), deprecated, destroyed or lost ones among them."""
+    from lcsas.db.volume_copies import discs_of_volume_at
+    from lcsas.utils.timestamps import same_instant
+
+    for copy in discs_of_volume_at(conn, volume_id, location):
+        if (same_instant(copy.burn_date, burn_date)
+                and (copy.iso_sha256 or "") == receipt_hash):
+            return copy
+    return None
 
 
 def _receipt_session(
@@ -352,7 +372,9 @@ def cmd_catalog_import(args: argparse.Namespace) -> int:
             if _receipt_already_imported(
                 conn, vol.volume_id, location, burn_date, receipt_hash,
             ):
-                copy = get_copy_at_location(conn, vol.volume_id, location)
+                copy = (_receipt_disc(conn, vol.volume_id, location,
+                                      burn_date, receipt_hash)
+                        or get_copy_at_location(conn, vol.volume_id, location))
                 if copy is not None and copy.status != "ACTIVE":
                     logger.warning(
                         f"Receipt '{receipt_file}': already imported.  The "
@@ -576,9 +598,9 @@ def cmd_catalog_import(args: argparse.Namespace) -> int:
                             "iso_sha256 = CASE WHEN COALESCE(iso_sha256, '') "
                             "= '' THEN ? ELSE iso_sha256 END, "
                             "iso_size_bytes = COALESCE(iso_size_bytes, ?) "
-                            "WHERE volume_id = ? AND location = ?",
+                            "WHERE id = ?",
                             (receipt_hash or None, receipt_size,
-                             vol.volume_id, location),
+                             old_copy.id),
                         )
                         filled = (" Its ISO hash and size were added to the "
                                   "disc record, which lacked them.")

@@ -18,6 +18,13 @@ One physical burned instance of a volume. "Copy" appears only as a count, as
 in "two copies of every volume".
 _Avoid_: disk, volume copy
 
+**Disc number**:
+The catalog's own number for one disc, given when the disc is recorded and
+never reused or changed. Two discs of one volume at one location are told
+apart by it; a disc keeps its number when it is lost, found again or moved.
+It is not written on the disc, and it is not a label.
+_Avoid_: copy number, copy id
+
 **In-service disc**:
 A disc that is kept and relied on to hold its volume. Reinstating a disc
 puts a deprecated, destroyed or lost disc back in service: one found again,
@@ -60,7 +67,9 @@ A disc of a volume: any disc that is not a meta disc. Heir-facing text says
 The disc that carries the recovery tools, instructions and source code needed
 to read the archive on a computer with nothing installed. It is not a volume
 and holds no catalog. Every generation of meta disc can read every disc; an
-heir uses the newest one.
+heir uses the newest one. The catalog still records each meta disc (when it
+was burned, by which LCSAS, and where it is kept), the way it records each
+data disc, so the owner can see where the meta discs are.
 _Avoid_: meta-volume, rescue disc, recovery disc, recovery medium
 
 **Deprecated volume**:
