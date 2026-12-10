@@ -310,7 +310,7 @@ Choose **A** or **B** for the password.
 ### A. One password card
 
 ```bash
-lcsas password card --repo family --out ~/lcsas/cards/family-password-card.txt
+lcsas password card --repo family --output ~/lcsas/cards/family-password-card.txt
 ```
 
 Print the file. Write the password from step 3 into the box by hand, and
@@ -337,7 +337,7 @@ other numbers add `--threshold K --shares N` to the command, and put the
 same numbers in `split_threshold` and `split_shares` in the config.)
 
 ```bash
-lcsas password split --repo family --out ~/lcsas/cards/family-shares
+lcsas password split --repo family --output ~/lcsas/cards/family-shares
 sed -i 's/^# split/split/' ~/.config/lcsas/lcsas.toml
 lcsas config check
 ```
@@ -462,14 +462,14 @@ read each disc once. To read a disc again later, for example in another
 drive before it leaves the house, put it in and run:
 
 ```bash
-lcsas verify ARCHIVE_BD25_2026_0001 --disc --location Offsite_Safe
+lcsas verify ARCHIVE_BD25_2026_0001 --location Offsite_Safe
 ```
 
 Use the label and the location written on the disc. It reads the whole
 disc straight from the drive (the disc need not be mounted), compares it
 with the checksum that was recorded when the volume was staged, prints
 `PASS` or `FAIL` for each check, and records the date. It works at any
-time, also after the staging area is cleared. Without `--disc`, `lcsas
+time, also after the staging area is cleared. With `--iso`, `lcsas
 verify` checks only the ISO image in the staging area and reads no disc.
 
 **Clear the staging area**, once every location has its discs:

@@ -167,7 +167,7 @@ class TestSplitCombineRoundTrip:
         assert main([
             "password", "split", "--repo", "alpha",
             "--threshold", "2", "--shares", "5",
-            "--password-file", str(pw_file), "--out", str(out),
+            "--password-file", str(pw_file), "--output", str(out),
         ]) == 1  # #1087: no config, so not recorded
 
         mfiles = _share_mnemonic_files(out)
@@ -180,7 +180,7 @@ class TestSplitCombineRoundTrip:
             "password", "combine",
             "--share-file", str(mfiles[0]),
             "--share-file", str(mfiles[3]),
-            "--out", str(recovered),
+            "--output", str(recovered),
         ]) == 0
         assert recovered.read_bytes() == PASSWORD
 
@@ -189,7 +189,7 @@ class TestSplitCombineRoundTrip:
         out = tmp_path / "shares"
         main([
             "password", "split", "--repo", "alpha",
-            "--password-file", str(pw_file), "--out", str(out),
+            "--password-file", str(pw_file), "--output", str(out),
         ])
         capsys.readouterr()
         mfiles = _share_mnemonic_files(out)
@@ -207,7 +207,7 @@ class TestSplitCombineRoundTrip:
         out = tmp_path / "shares"
         main([
             "password", "split", "--repo", "alpha",
-            "--password-file", str(pw_file), "--out", str(out),
+            "--password-file", str(pw_file), "--output", str(out),
         ])
         for p in out.glob("alpha-share-*"):
             assert (os.stat(p).st_mode & 0o777) == 0o600
@@ -217,7 +217,7 @@ class TestSplitCombineRoundTrip:
         out = tmp_path / "shares"
         main([
             "password", "split", "--repo", "alpha",
-            "--password-file", str(pw_file), "--out", str(out),
+            "--password-file", str(pw_file), "--output", str(out),
         ])
         mfiles = _share_mnemonic_files(out)
         recovered = tmp_path / "recovered"
@@ -225,7 +225,7 @@ class TestSplitCombineRoundTrip:
             "password", "combine",
             "--share-file", str(mfiles[0]),
             "--share-file", str(mfiles[1]),
-            "--out", str(recovered),
+            "--output", str(recovered),
         ])
         assert (os.stat(recovered).st_mode & 0o777) == 0o600
 
@@ -248,7 +248,7 @@ class TestSplitCombineRoundTrip:
         assert main([
             "password", "split", "--repo", "alpha",
             "--threshold", "2", "--shares", "5",
-            "--password-file", str(pw_file), "--out", str(out),
+            "--password-file", str(pw_file), "--output", str(out),
         ]) == 1  # #1087: no config, so not recorded
         capsys.readouterr()
 
@@ -270,7 +270,7 @@ class TestSplitCombineRoundTrip:
         out = tmp_path / "shares"
         assert main([
             "password", "split", "--repo", "alpha",
-            "--password-file", str(pw_file), "--out", str(out),
+            "--password-file", str(pw_file), "--output", str(out),
         ]) == 1  # #1087: no config, so not recorded
         capsys.readouterr()
 
@@ -289,7 +289,7 @@ class TestSplitCombineRoundTrip:
         out = tmp_path / "shares"
         assert main([
             "password", "split", "--repo", "alpha",
-            "--password-file", str(pw_file), "--out", str(out),
+            "--password-file", str(pw_file), "--output", str(out),
         ]) == 1  # #1087: no config, so not recorded
         cards = _share_card_files(out)
         trunc = tmp_path / "trunc-card.txt"
@@ -316,7 +316,7 @@ class TestSplitCombineRoundTrip:
         out = tmp_path / "shares"
         assert main([
             "password", "split", "--repo", "alpha",
-            "--password-file", str(pw_file), "--out", str(out),
+            "--password-file", str(pw_file), "--output", str(out),
         ]) == 1  # #1087: no config, so not recorded
         capsys.readouterr()
 
@@ -358,7 +358,7 @@ class TestSplitCombineRoundTrip:
         out = tmp_path / "shares"
         assert main([
             "password", "split", "--repo", "alpha",
-            "--password-file", str(pw_file), "--out", str(out),
+            "--password-file", str(pw_file), "--output", str(out),
         ]) == 1  # #1087: no config, so not recorded
         capsys.readouterr()
         mfiles = _share_mnemonic_files(out)
@@ -376,7 +376,7 @@ class TestSplitCombineRoundTrip:
         main([
             "password", "split", "--repo", "alpha",
             "--threshold", "2", "--shares", "5",
-            "--password-file", str(pw_file), "--out", str(out),
+            "--password-file", str(pw_file), "--output", str(out),
         ])
         card = (out / "alpha-share-1-card.txt").read_text()
         assert "LCSAS SHARE CARD" in card
@@ -404,7 +404,7 @@ class TestWeakPasswordWarning:
             rc = main([
                 "password", "split", "--repo", "alpha",
                 "--no-verify-repo",
-                "--password-file", str(pw_file), "--out", str(out),
+                "--password-file", str(pw_file), "--output", str(out),
             ])
         assert rc == 1  # warning, not a block; 1: no config, not recorded (#1087)
         msgs = "\n".join(r.getMessage() for r in caplog.records)
@@ -426,7 +426,7 @@ class TestWeakPasswordWarning:
             rc = main([
                 "password", "split", "--repo", "alpha",
                 "--no-verify-repo",
-                "--password-file", str(pw_file), "--out", str(out),
+                "--password-file", str(pw_file), "--output", str(out),
             ])
         assert rc == 1  # #1087: no config, so not recorded
         msgs = "\n".join(r.getMessage() for r in caplog.records)
@@ -443,7 +443,7 @@ class TestConfigDefaults:
         out = tmp_path / "shares"
         assert main([
             "--config", str(cfg),
-            "password", "split", "--repo", "alpha", "--out", str(out),
+            "password", "split", "--repo", "alpha", "--output", str(out),
         ]) == 0
         assert len(_share_mnemonic_files(out)) == 5  # default N=5
 
@@ -452,7 +452,7 @@ class TestConfigDefaults:
         out = tmp_path / "shares"
         assert main([
             "--config", str(cfg),
-            "password", "split", "--repo", "alpha", "--out", str(out),
+            "password", "split", "--repo", "alpha", "--output", str(out),
         ]) == 0
         mfiles = _share_mnemonic_files(out)
         assert len(mfiles) == 4  # overridden N=4
@@ -476,7 +476,7 @@ class TestSplitRecordsState:
         out = tmp_path / "shares"
         assert main([
             "--config", str(cfg),
-            "password", "split", "--repo", "alpha", "--out", str(out),
+            "password", "split", "--repo", "alpha", "--output", str(out),
         ]) == 0
 
         # The catalog records the 3/4 split under the repository's catalog
@@ -510,7 +510,7 @@ class TestSplitRecordsState:
         # #1087: a split that is not recorded does not exit 0.
         assert main([
             "password", "split", "--repo", "alpha",
-            "--password-file", str(pw_file), "--out", str(out),
+            "--password-file", str(pw_file), "--output", str(out),
         ]) == 1
         # Reminder still printed; plus a loud "not recorded" error (the
         # CLI logger writes to stdout, see lcsas.log._StdoutHandler).
@@ -555,7 +555,7 @@ class TestSplitRecordsState:
         monkeypatch.setattr(key_mod, "_record_split_by_name", _disk_full)
         assert main([
             "--config", str(cfg),
-            "password", "split", "--repo", "alpha", "--out", str(out),
+            "password", "split", "--repo", "alpha", "--output", str(out),
         ]) == 1
         text = capsys.readouterr().out
         assert "The split was NOT recorded in the catalog: database or disk is full." in text
@@ -599,7 +599,7 @@ class TestSplitRecordsState:
         assert main([
             "--config", str(cfg),
             "password", "split", "--repo", "alpha", "-k", "2", "-n", "3",
-            "--out", str(out),
+            "--output", str(out),
         ]) == 1
         text = capsys.readouterr().out
         assert ("First set split = true, split_threshold = 2 and "
@@ -610,7 +610,7 @@ class TestSplitRecordsState:
         out = tmp_path / "shares"
         assert main([
             "--config", str(cfg),
-            "password", "split", "--repo", "alpha", "--out", str(out),
+            "password", "split", "--repo", "alpha", "--output", str(out),
         ]) == 0
         mfiles = _share_mnemonic_files(out)
         recovered = tmp_path / "recovered"
@@ -618,7 +618,7 @@ class TestSplitRecordsState:
             "password", "combine",
             "--share-file", str(mfiles[0]),
             "--share-file", str(mfiles[1]),
-            "--out", str(recovered),
+            "--output", str(recovered),
         ])
         assert recovered.read_bytes() == PASSWORD
 
@@ -647,7 +647,7 @@ class TestSplitRecordedUnderRepoId:
         ]) == 0
         assert main([
             "--config", str(cfg),
-            "password", "split", "--repo", "alpha", "--out", str(tmp_path / "shares"),
+            "password", "split", "--repo", "alpha", "--output", str(tmp_path / "shares"),
         ]) == 0
         return cfg
 
@@ -764,7 +764,7 @@ class TestSplitRecordedUnderRepoId:
         out = tmp_path / "shares"
         assert main([
             "--config", str(cfg),
-            "password", "split", "--repo", "alpha", "--out", str(out),
+            "password", "split", "--repo", "alpha", "--output", str(out),
         ]) == 1
         msg = capsys.readouterr().out
         db = (tmp_path / "catalog.db").resolve()
@@ -784,7 +784,7 @@ class TestSplitRecordedUnderRepoId:
         out = tmp_path / "shares"
         assert main([
             "--config", str(cfg),
-            "password", "split", "--repo", "alpha", "--out", str(out),
+            "password", "split", "--repo", "alpha", "--output", str(out),
         ]) == 1
         msg = capsys.readouterr().out
         db = (tmp_path / "catalog.db").resolve()
@@ -808,7 +808,7 @@ class TestSplitRecordedUnderRepoId:
         out = tmp_path / "shares"
         assert main([
             "--config", str(cfg),
-            "password", "split", "--repo", "alpha", "--out", str(out),
+            "password", "split", "--repo", "alpha", "--output", str(out),
         ]) == 1
         msg = capsys.readouterr().out
         assert "More than one repository in the catalog is named 'alpha'" in msg
@@ -826,7 +826,7 @@ class TestSplitRecordedUnderRepoId:
         out = tmp_path / "shares"
         assert main([
             "--config", str(cfg),
-            "password", "split", "--repo", "alpha", "--out", str(out),
+            "password", "split", "--repo", "alpha", "--output", str(out),
         ]) == 1
         msg = capsys.readouterr().out
         assert "Could not open the catalog at" in msg
@@ -854,7 +854,7 @@ class TestSplitRecordedUnderRepoId:
         out = tmp_path / "shares"
         assert main([
             "--config", str(cfg),
-            "password", "split", "--repo", "alpha", "--out", str(out),
+            "password", "split", "--repo", "alpha", "--output", str(out),
         ]) == 1
         msg = capsys.readouterr().out
         assert f"Could not open the catalog at {db}: {damage}" in msg
@@ -874,7 +874,7 @@ class TestSplitRecordedUnderRepoId:
             record_split(conn, "alpha", 2, 5, 1)  # as builds before #571 did
         assert main([
             "--config", str(cfg),
-            "password", "split", "--repo", "alpha", "--out", str(tmp_path / "s"),
+            "password", "split", "--repo", "alpha", "--output", str(tmp_path / "s"),
         ]) == 0
         with locked_connection(db) as conn:
             (repo_id,) = [
@@ -936,7 +936,7 @@ class TestSplitErrors:
         assert main([
             "password", "split", "--repo", "alpha",
             "--threshold", "5", "--shares", "2",
-            "--password-file", str(pw_file), "--out", str(tmp_path / "s"),
+            "--password-file", str(pw_file), "--output", str(tmp_path / "s"),
         ]) == 1
         assert "Could not split password" in capsys.readouterr().out
 
@@ -945,7 +945,7 @@ class TestSplitErrors:
         pw_file.write_bytes(b"\x01" * (0xFFFF + 5))  # no trailing \n to strip
         assert main([
             "password", "split", "--repo", "alpha",
-            "--password-file", str(pw_file), "--out", str(tmp_path / "s"),
+            "--password-file", str(pw_file), "--output", str(tmp_path / "s"),
         ]) == 1
         assert "Could not split password" in capsys.readouterr().out
 
@@ -975,7 +975,7 @@ class TestCombineErrors:
         main([
             "password", "split", "--repo", "alpha",
             "--threshold", "2", "--shares", "5",
-            "--password-file", str(pw_file), "--out", str(out),
+            "--password-file", str(pw_file), "--output", str(out),
         ])
         return _share_mnemonic_files(out)
 
@@ -1020,7 +1020,7 @@ class TestCombineErrors:
         main([
             "password", "split", "--repo", "beta",
             "--threshold", "2", "--shares", "5",
-            "--password-file", str(pw2), "--out", str(out2),
+            "--password-file", str(pw2), "--output", str(out2),
         ])
         foreign = _share_mnemonic_files(out2, "beta")
         capsys.readouterr()  # drop the splits' output
@@ -1051,7 +1051,7 @@ class TestCombineErrors:
     def test_stdout_holds_only_the_password_subprocess(self, tmp_path: Path) -> None:
         """A real `lcsas password combine` process, stdout and stderr captured
         apart: on failure stdout is empty and the error is on stderr; with
-        --out stdout is empty; otherwise stdout is exactly the password."""
+        --output stdout is empty; otherwise stdout is exactly the password."""
         import subprocess
         import sys
 
@@ -1093,7 +1093,7 @@ class TestCombineErrors:
         out = tmp_path / "pw-out"
         proc = run(
             "--share-file", str(mfiles[0]), "--share-file", str(mfiles[2]),
-            "--out", str(out),
+            "--output", str(out),
         )
         assert proc.returncode == 0, proc.stderr
         assert proc.stdout == b""
@@ -1271,7 +1271,7 @@ class TestSplitVerifiesAtWrite:
             "password", "split", "--repo", "alpha", "--no-verify-repo",
             "--threshold", "2", "--shares", "5",
             "--password-file", str(_write_pw_file(tmp_path / "pw")),
-            "--out", str(out),
+            "--output", str(out),
         ])
         assert rc == 1
         captured = capsys.readouterr()
@@ -1287,7 +1287,7 @@ class TestSplitVerifiesAtWrite:
         rc = main([
             "--config", str(cfg),
             "password", "split", "--repo", "alpha",
-            "--out", str(out),
+            "--output", str(out),
         ])
         assert rc == 1
         err = capsys.readouterr().out
@@ -1304,7 +1304,7 @@ class TestSplitVerifiesAtWrite:
         rc = main([
             "--config", str(cfg),
             "password", "split", "--repo", "alpha",
-            "--no-verify-repo", "--out", str(out),
+            "--no-verify-repo", "--output", str(out),
         ])
         assert rc == 0
         assert "Wrote" in capsys.readouterr().out
@@ -1318,7 +1318,7 @@ class TestSplitVerifiesAtWrite:
         rc = main([
             "--config", str(cfg),
             "password", "split", "--repo", "alpha",
-            "--out", str(out),
+            "--output", str(out),
         ])
         assert rc == 1
         err = capsys.readouterr().out
@@ -1340,7 +1340,7 @@ class TestSplitVerifiesAtWrite:
         rc = main([
             "--config", str(cfg),
             "password", "split", "--repo", "alpha",
-            "--out", str(out),
+            "--output", str(out),
         ])
         assert rc == 1
         err = capsys.readouterr().out
@@ -1358,7 +1358,7 @@ class TestSplitVerifiesAtWrite:
         rc = main([
             "--config", str(cfg),
             "password", "split", "--repo", "alpha",
-            "--out", str(out),
+            "--output", str(out),
         ])
         assert rc == 0
         assert "Wrote" in capsys.readouterr().out
@@ -1371,7 +1371,7 @@ class TestSplitVerifiesAtWrite:
         rc = main([
             "--config", str(cfg),
             "password", "split", "--repo", "alpha",
-            "--out", str(tmp_path / "shares"),
+            "--output", str(tmp_path / "shares"),
         ])
         assert rc == 1
         err = capsys.readouterr().out
@@ -1386,7 +1386,7 @@ class TestSplitVerifiesAtWrite:
         rc = main([
             "password", "split", "--repo", "alpha",
             "--password-file", str(_write_pw_file(tmp_path / "pw")),
-            "--out", str(out),
+            "--output", str(out),
         ])
         assert rc == 1  # #1087: no config, so not recorded
         assert "NOT verified against any repository" in caplog.text
@@ -1402,7 +1402,7 @@ class TestCardStamps:
                 "--threshold", "2", "--shares", "5",
                 "--password-file", str(_write_pw_file(tmp_path / "pw",
                                                       trailing_nl=False)),
-                "--out", str(out),
+                "--output", str(out),
             ])
             return _share_card_files(out)
 
@@ -1430,7 +1430,7 @@ class TestCardStamps:
         main([
             "password", "split", "--repo", "alpha", "--no-verify-repo",
             "--password-file", str(_write_pw_file(tmp_path / "pw")),
-            "--out", str(out),
+            "--output", str(out),
         ])
         capsys.readouterr()
         cards = _share_card_files(out)
@@ -1450,7 +1450,7 @@ class TestKeyVerify:
         main([
             "--config", str(cfg),
             "password", "split", "--repo", "alpha",
-            "--out", str(out),
+            "--output", str(out),
         ])
         capsys.readouterr()
         cards = _share_card_files(out)
@@ -1469,7 +1469,7 @@ class TestKeyVerify:
         main([
             "--config", str(cfg),
             "password", "split", "--repo", "alpha",
-            "--out", str(out),
+            "--output", str(out),
         ])
         capsys.readouterr()
         typed = []
@@ -1511,7 +1511,7 @@ class TestKeyVerify:
         main([
             "--config", str(cfg),
             "password", "split", "--repo", "alpha",
-            "--out", str(out),
+            "--output", str(out),
         ])
         capsys.readouterr()
         cards = _share_card_files(out)
@@ -1537,7 +1537,7 @@ class TestKeyVerify:
         main([
             "--config", str(cfg),
             "password", "split", "--repo", "alpha",
-            "--out", str(out),
+            "--output", str(out),
         ])
         capsys.readouterr()
         cards = _share_card_files(out)
@@ -1569,7 +1569,7 @@ class TestKeyVerify:
         main([
             "--config", str(cfg),
             "password", "split", "--repo", "alpha",
-            "--out", str(out),
+            "--output", str(out),
         ])
         capsys.readouterr()
         cards = _share_card_files(out)
@@ -1654,7 +1654,7 @@ class TestKeyCard:
         out_file = tmp_path / "card.txt"
         rc = main([
             "--config", str(cfg),
-            "password", "card", "--repo", "alpha", "--out", str(out_file),
+            "password", "card", "--repo", "alpha", "--output", str(out_file),
         ])
         assert rc == 0
         assert out_file.exists()
@@ -1734,7 +1734,7 @@ class TestPerRepoDefaults:
         out = tmp_path / "shares"
         assert main([
             "--config", str(cfg),
-            "password", "split", "--repo", "alpha", "--out", str(out),
+            "password", "split", "--repo", "alpha", "--output", str(out),
         ]) == 0
         assert len(_share_mnemonic_files(out)) == 4
         captured = capsys.readouterr()

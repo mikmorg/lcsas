@@ -24,7 +24,7 @@ media_type = "TEST_TINY"
 metadata_reserve_mb = 0
 """)
     # Initialize the catalog DB so list_sessions has tables to query.
-    main(["init", "--catalog-path", str(db)])
+    main(["init", "--catalog", str(db)])
     return str(cfg), str(db)
 
 

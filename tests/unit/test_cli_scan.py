@@ -100,7 +100,7 @@ class TestCmdScan:
         config_path = _write_config(tmp_path, db_path, {"family": mirror})
 
         # Init DB + register repo
-        main(["init", "--catalog-path", str(db_path)])
+        main(["init", "--catalog", str(db_path)])
         conn = get_connection(db_path)
         create_all(conn)
         register_repo(conn, "family", "family", str(mirror), "")
@@ -128,7 +128,7 @@ class TestCmdScan:
         mirror = _make_mirror(tmp_path, "work", hashes)
         config_path = _write_config(tmp_path, db_path, {"work": mirror})
 
-        main(["init", "--catalog-path", str(db_path)])
+        main(["init", "--catalog", str(db_path)])
         conn = get_connection(db_path)
         create_all(conn)
         register_repo(conn, "work", "work", str(mirror), "")
@@ -153,7 +153,7 @@ class TestCmdScan:
             tmp_path, db_path, {"alpha": mirror_a, "beta": mirror_b}
         )
 
-        main(["init", "--catalog-path", str(db_path)])
+        main(["init", "--catalog", str(db_path)])
         conn = get_connection(db_path)
         create_all(conn)
         register_repo(conn, "alpha", "alpha", str(mirror_a), "")
@@ -187,7 +187,7 @@ class TestCmdScan:
         config_path = _write_config(
             tmp_path, db_path, {"alpha": mirror_a, "beta": mirror_b}
         )
-        main(["init", "--catalog-path", str(db_path)])
+        main(["init", "--catalog", str(db_path)])
         conn = get_connection(db_path)
         create_all(conn)
         register_repo(conn, "alpha", "alpha", str(mirror_a), "")
@@ -211,7 +211,7 @@ class TestCmdScan:
         (mirror / "snapshots").mkdir()
         config_path = _write_config(tmp_path, db_path, {"empty": mirror})
 
-        main(["init", "--catalog-path", str(db_path)])
+        main(["init", "--catalog", str(db_path)])
         conn = get_connection(db_path)
         create_all(conn)
         register_repo(conn, "empty", "empty", str(mirror), "")
@@ -229,7 +229,7 @@ class TestCmdScan:
         mirror = _make_mirror(tmp_path, "repo1", ["ff" * 32])
         config_path = _write_config(tmp_path, db_path, {"repo1": mirror})
 
-        main(["init", "--catalog-path", str(db_path)])
+        main(["init", "--catalog", str(db_path)])
         conn = get_connection(db_path)
         create_all(conn)
         register_repo(conn, "repo1", "repo1", str(mirror), "")
@@ -258,7 +258,7 @@ class TestPruneSyncGuards:
         mirror = _make_mirror(tmp_path, "family", hashes)
         config_path = _write_config(tmp_path, db_path, {"family": mirror})
 
-        main(["init", "--catalog-path", str(db_path)])
+        main(["init", "--catalog", str(db_path)])
         conn = get_connection(db_path)
         create_all(conn)
         register_repo(conn, "family", "family", str(mirror), "")
@@ -303,7 +303,7 @@ class TestPruneSyncGuards:
         mirror = _make_mirror(tmp_path, "family", [shas[0]])
         config_path = _write_config(tmp_path, db_path, {"family": mirror})
 
-        main(["init", "--catalog-path", str(db_path)])
+        main(["init", "--catalog", str(db_path)])
         conn = get_connection(db_path)
         create_all(conn)
         register_repo(conn, "family", "family", str(mirror), "")
@@ -344,7 +344,7 @@ class TestPruneSyncGuards:
         db_path = tmp_path / "catalog.db"
         mirror = _make_mirror(tmp_path, "family", ["aa" * 32, "bb" * 32])
         config_path = _write_config(tmp_path, db_path, {"family": mirror})
-        main(["init", "--catalog-path", str(db_path)])
+        main(["init", "--catalog", str(db_path)])
         conn = get_connection(db_path)
         create_all(conn)
         register_repo(conn, "family", "family", str(mirror), "")
@@ -372,7 +372,7 @@ class TestPruneSyncGuards:
         db_path = tmp_path / "catalog.db"
         mirror = _make_mirror(tmp_path, "family", ["aa" * 32])
         config_path = _write_config(tmp_path, db_path, {"family": mirror})
-        main(["init", "--catalog-path", str(db_path)])
+        main(["init", "--catalog", str(db_path)])
         conn = get_connection(db_path)
         create_all(conn)
         register_repo(conn, "family", "family", str(mirror), "")
@@ -399,7 +399,7 @@ class TestPruneSyncGuards:
         db_path = tmp_path / "catalog.db"
         mirror = _make_mirror(tmp_path, "family", ["aa" * 32])
         config_path = _write_config(tmp_path, db_path, {"family": mirror})
-        main(["init", "--catalog-path", str(db_path)])
+        main(["init", "--catalog", str(db_path)])
         conn = get_connection(db_path)
         create_all(conn)
         register_repo(conn, "family", "family", str(mirror), "")
@@ -423,7 +423,7 @@ class TestPruneSyncGuards:
         shas = [f"{i:064x}" for i in range(100)]
         mirror = _make_mirror(tmp_path, "family", [shas[0]])
         config_path = _write_config(tmp_path, db_path, {"family": mirror})
-        main(["init", "--catalog-path", str(db_path)])
+        main(["init", "--catalog", str(db_path)])
         conn = get_connection(db_path)
         create_all(conn)
         register_repo(conn, "family", "family", str(mirror), "")
@@ -458,7 +458,7 @@ class TestPruneSyncGuards:
         mirror = _make_mirror(tmp_path, "family", shas[:98])
         config_path = _write_config(tmp_path, db_path, {"family": mirror})
 
-        main(["init", "--catalog-path", str(db_path)])
+        main(["init", "--catalog", str(db_path)])
         conn = get_connection(db_path)
         create_all(conn)
         register_repo(conn, "family", "family", str(mirror), "")
@@ -482,7 +482,7 @@ class TestPackUnprune:
 
     def _db_with_pruned_packs(self, tmp_path, shas: list[str]):
         db_path = tmp_path / "catalog.db"
-        main(["init", "--catalog-path", str(db_path)])
+        main(["init", "--catalog", str(db_path)])
         conn = get_connection(db_path)
         create_all(conn)
         # #968: unprune checks the pack file is in the mirror.
@@ -677,7 +677,7 @@ class _Env:
             tmp_path, self.db_path, {"family": self.mirror},
             {"family": self.password_file} if self.password_file else None,
         )
-        main(["init", "--catalog-path", str(self.db_path)])
+        main(["init", "--catalog", str(self.db_path)])
         conn = get_connection(self.db_path)
         create_all(conn)
         register_repo(conn, "family", "family", str(self.mirror), "")

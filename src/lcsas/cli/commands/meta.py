@@ -142,7 +142,7 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
             )
             if getattr(args, "allow_missing_metadata", False):
                 logger.warning(
-                    "ACKNOWLEDGED: %d repo(s) bundled onto this meta disc "
+                    "ACKNOWLEDGED: %d repository(ies) bundled onto this meta disc "
                     "have NO keys/ in their metadata — building anyway "
                     "because --allow-missing-metadata was given. This disc "
                     "CANNOT decrypt: %s",
@@ -155,7 +155,7 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
             else:
                 logger.error(
                     "Meta disc is missing metadata/<repo>/keys for %d "
-                    "repo(s) — this meta disc could not decrypt them: %s",
+                    "repository(ies) — this meta disc could not decrypt them: %s",
                     len(keys_missing), ", ".join(repo_ids),
                 )
                 logger.error(
@@ -202,13 +202,13 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
         bundled = [r for r in results if r.bundled]
         skipped = [r for r in results if not r.bundled]
         logger.info(
-            "Repository metadata bundled for %d of %d catalogued repo(s): %s",
+            "Repository metadata bundled for %d of %d catalogued repository(ies): %s",
             len(bundled), len(results),
             ", ".join(r.repo_id for r in bundled) or "(none)",
         )
         if skipped:
             logger.warning(
-                "%d repo(s) have NO keys on this meta disc: %s — their "
+                "%d repository(ies) have NO keys on this meta disc: %s — their "
                 "packs cannot be decrypted from this disc alone. Mount the "
                 "mirror(s) and rebuild if that is not what you want.",
                 len(skipped), ", ".join(r.repo_id for r in skipped),
@@ -238,7 +238,7 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
         if gaps:
             if getattr(args, "allow_missing_metadata", False):
                 logger.warning(
-                    "ACKNOWLEDGED: %d repo(s) with packs on discs have NO "
+                    "ACKNOWLEDGED: %d repository(ies) with packs on discs have NO "
                     "keys on this meta disc — building anyway because "
                     "--allow-missing-metadata was given. This disc CANNOT "
                     "decrypt: %s",
@@ -254,7 +254,7 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
                 )
             else:
                 logger.error(
-                    "Meta disc carries NO Rustic keys for %d repo(s) whose "
+                    "Meta disc carries NO Rustic keys for %d repository(ies) whose "
                     "packs are on discs that still exist — this meta disc "
                     "could not decrypt them:", len(gaps),
                 )

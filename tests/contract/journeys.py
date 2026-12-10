@@ -926,7 +926,7 @@ def _build_late(spec: SessionsSpec, late: str, workdir: Path) -> Archive:
     assert said["repo add"].rc == 0, said["repo add"]
     cards_dir = workdir / "cards"
     said["password split"] = _owner_says(inst, "password", "split", "--repo", late,
-                                         "--out", str(cards_dir))
+                                         "--output", str(cards_dir))
     assert said["password split"].rc == 0, said["password split"]
     for i in range(1, _LATE_FILES + 1):
         (inst.data(late) / f"f{i}.bin").write_bytes(os.urandom(_LATE_FILE_BYTES))

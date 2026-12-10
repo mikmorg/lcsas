@@ -1230,7 +1230,7 @@ def build_parser() -> argparse.ArgumentParser:
              "configured password_file.",
     )
     key_split.add_argument(
-        "--output", "-o", dest="out", type=Path, default=None,
+        "--output", "-o", dest="out", type=Path, default=None, metavar="DIR",
         help="Output directory for share files (default: ./shares-<repository>/).",
     )
     key_split.add_argument(
@@ -1289,7 +1289,7 @@ def build_parser() -> argparse.ArgumentParser:
              "as a card's rows of words.",
     )
     key_combine.add_argument(
-        "--output", "-o", dest="out", type=Path, default=None,
+        "--output", "-o", dest="out", type=Path, default=None, metavar="FILE",
         help="Write the reconstructed password here (default: stdout).",
     )
 
@@ -1327,7 +1327,7 @@ def build_parser() -> argparse.ArgumentParser:
              "password_file name and creation context).",
     )
     key_card.add_argument(
-        "--output", "-o", dest="out", type=Path, default=None,
+        "--output", "-o", dest="out", type=Path, default=None, metavar="FILE",
         help="Write the card here (default: stdout). The password is never "
              "written — the owner fills the PASSWORD box by hand.",
     )
@@ -1365,6 +1365,7 @@ def build_parser() -> argparse.ArgumentParser:
     estate_card.set_defaults(func=cmd_estate_card)
     estate_card.add_argument(
         "--output", "-o", dest="output", type=Path, default=None,
+        metavar="FILE",
         help="Write the card here (default: stdout).",
     )
     estate_card.add_argument(

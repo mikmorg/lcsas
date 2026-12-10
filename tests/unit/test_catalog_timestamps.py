@@ -212,14 +212,14 @@ def test_stale_cutoff_across_forms(conn):
 
 
 def test_status_stale_copies_reads_old_form(tmp_path, capsys):
-    """`status --stale-copies` and `volume impact` print the age of a disc
+    """`status --stale-discs` and `volume impact` print the age of a disc
     verified in the old (no offset) form instead of failing on it."""
     db = tmp_path / "c.db"
     c = get_connection(db)
     create_all(c)
     _raw_copy(c, "V_OLD", "Home", "2020-01-01 10:00:00")
     c.close()
-    assert main(["--catalog", str(db), "status", "--stale-copies"]) == 0
+    assert main(["--catalog", str(db), "status", "--stale-discs"]) == 0
     out = capsys.readouterr().out
     assert "V_OLD" in out and "(2020-01-01)" in out
     assert main(["--catalog", str(db), "volume", "impact", "V_OLD"]) == 0

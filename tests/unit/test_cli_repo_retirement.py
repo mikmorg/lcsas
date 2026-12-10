@@ -27,7 +27,7 @@ def _init_with_repo(tmp_path: Path, name: str = "family") -> tuple[Path, str]:
     db = tmp_path / "catalog.db"
     mirror = tmp_path / name
     mirror.mkdir(exist_ok=True)
-    assert main(["init", "--catalog-path", str(db)]) == 0
+    assert main(["init", "--catalog", str(db)]) == 0
     assert main(["--catalog", str(db), "repo", "add", "--force", name, str(mirror)]) == 0
     conn = get_connection(db)
     try:

@@ -333,7 +333,7 @@ def test_rebuild_says_as_of_when_and_what_to_record_again(
     assert m, log
     assert m.group(2) == archive.labels[-1]
     assert "cannot know what happened after" in text
-    for cmd in ("copy destroy", "location move", "verify"):
+    for cmd in ("disc destroy", "location move", "verify"):
         assert cmd in text
 
 
@@ -431,7 +431,7 @@ def test_split_recorded_again_from_a_card_after_a_rebuild(
 
         cards = tmp_path / "cards"
         assert inst.lcsas("password", "split", "--repo", "alpha",
-                          "-k", "2", "-n", "3", "--out", str(cards)) == 0
+                          "-k", "2", "-n", "3", "--output", str(cards)) == 0
         card = cards / "alpha-share-1-card.txt"
         split_id = _card_split_id(card)
         config_text = inst.config.read_text()

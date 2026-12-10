@@ -326,8 +326,8 @@ two-phase consolidation.
   `db.volume_copies.deprecate_copy` / `destroy_copy`
   (`src/lcsas/db/volume_copies.py`) — see the *Multi-copy*
   axis below.  The CLI surface for this is
-  `lcsas copy deprecate <volume_label> <location>` /
-  `lcsas copy destroy <volume_label> <location>`.
+  `lcsas disc deprecate <volume_label> <location>` /
+  `lcsas disc destroy <volume_label> <location>`.
 - The volume stays a deprecated volume, shown as `DEPRECATED`, even after
   those calls take its last disc out of service: its `"Status changed:
   … → DEPRECATED"` note marks it as superseded, not lost.  Only a volume
@@ -349,8 +349,8 @@ two-phase consolidation.
 - **Multi-copy** — *critical*: `consolidation_finished` changes only the
   `volumes.status` row, not `volume_copies`.  In an N-location
   archive, each disc needs its own
-  `lcsas copy deprecate <volume_label> <location>` /
-  `lcsas copy destroy <volume_label> <location>` call (which call
+  `lcsas disc deprecate <volume_label> <location>` /
+  `lcsas disc destroy <volume_label> <location>` call (which call
   `deprecate_copy` / `destroy_copy` in
   `src/lcsas/db/volume_copies.py`).  `consolidate --deprecate` does
   **not** propagate the lifecycle to `volume_copies` automatically.
@@ -366,7 +366,7 @@ two-phase consolidation.
   happens to `volume_copies` rows when a `DEPRECATED` volume still
   has `ACTIVE` discs at other locations.  `consolidate --deprecate` does
   not call `deprecate_copy`/`destroy_copy` itself; the owner drives
-  those via `lcsas copy deprecate`/`destroy`.
+  those via `lcsas disc deprecate`/`destroy`.
 
 **Source refs:**
 - `cmd_consolidate` (`--deprecate` branch) in `src/lcsas/cli/commands/consolidate.py`
@@ -716,7 +716,7 @@ rebuilds the master.
    paragraph gives the date of the newest disc read (the newest row
    of its catalog) and its label: "This catalog is as of …".  Discs
    destroyed, lost, moved, or burned later for another location after
-   that date are not in it.  Record them again (`lcsas copy destroy`,
+   that date are not in it.  Record them again (`lcsas disc destroy`,
    with `--lost` for a lost disc; `lcsas location move`; `lcsas verify
    <label> --disc --location <where>`).  Until then `lcsas location
    list` can show a location behind by discs it already holds.
@@ -850,7 +850,7 @@ service or destroying them.
    volume was pruned from the mirror, "Blast radius: no live pack".
    Pruned packs that no other volume in service holds are counted apart
    with a warning (#968): no snapshot in the mirror needs them, but an
-   older one kept only in older disc catalogs may, and `copy destroy` of
+   older one kept only in older disc catalogs may, and `disc destroy` of
    the last disc calls losing them `DATA LOSS`.
    Otherwise warn with the total pack count / GB, broken down per
    repository (`cmd_volume_impact`).
@@ -937,8 +937,8 @@ each event does from every start state is pinned by
 | `passing_receipt_imported`    | `catalog import-receipts`, `verify_passed=true` (#669, #670) | first disc: `STAGING`/`BURNING`/`BURNED → VERIFIED`; disc recorded |
 | `unverified_receipt_imported` | `catalog import-receipts`, `verify_passed=null` (`burn-iso --no-verify`) | `STAGING`/`BURNING → BURNED`; disc recorded |
 | `failing_receipt_imported`    | `catalog import-receipts`, `verify_passed=false`   | first disc: `BURNING →` the status before its burn (#483, #810); no disc recorded |
-| `last_disc_lost`              | `lcsas copy deprecate`/`destroy [--lost]` of the last in-service disc | `→ DEPRECATED` plus an `auto-deprecated:` note, outside the graph (ADR 0003) |
-| `disc_back_in_service`        | a disc of a lost volume recorded or read again, or put back in service by `lcsas copy reinstate` (always `BURNED`: nothing read it, #1097) | `DEPRECATED → VERIFIED`/`BURNED`, outside the graph (#726, #752) |
+| `last_disc_lost`              | `lcsas disc deprecate`/`destroy [--lost]` of the last in-service disc | `→ DEPRECATED` plus an `auto-deprecated:` note, outside the graph (ADR 0003) |
+| `disc_back_in_service`        | a disc of a lost volume recorded or read again, or put back in service by `lcsas disc reinstate` (always `BURNED`: nothing read it, #1097) | `DEPRECATED → VERIFIED`/`BURNED`, outside the graph (#726, #752) |
 | `consolidation_started`       | `lcsas consolidate --execute`, just after staging succeeds | `VERIFIED → CONSOLIDATING`               |
 | `consolidation_finished`      | `lcsas consolidate --deprecate`                    | `VERIFIED`/`CONSOLIDATING → DEPRECATED`; any other status is refused with a one-line reason, and no volume of the command changes (#905) |
 | `consolidation_abandoned`     | `lcsas session abort` or `stage --clean --force` of the consolidation's burn session (#817) | `CONSOLIDATING → VERIFIED` |
@@ -946,7 +946,7 @@ each event does from every start state is pinned by
 | `disc_catalog_status_adopted` | `lcsas catalog rebuild`                            | the freshest disc catalog's status (FMA-06), outside the graph, no note |
 | `own_disc_read_in_rebuild`    | `lcsas catalog rebuild`, reading the volume's own disc | `STAGING`/`BURNING → BURNED` (#678), no note |
 
-A check of the ISO image (`lcsas verify <label>`, `lcsas verify --all`)
+A check of the ISO image (`lcsas verify <label> --iso`, `lcsas verify --all --iso`)
 changes no status: `VERIFIED` means a disc of the volume was read back
 (#906).  No event writes the volume-wide `DESTROYED` status, which is
 not in the graph (#907).
@@ -963,8 +963,8 @@ volume-wide status above, each disc has its own status of
 `deprecate_copy(conn, volume_id, location)` and
 `destroy_copy(conn, volume_id, location, lost=False)` toggle these
 (`src/lcsas/db/volume_copies.py`), surfaced by the CLI as
-`lcsas copy deprecate <volume_label> <location>` /
-`lcsas copy destroy [--lost] <volume_label> <location>`.  A lost disc is
+`lcsas disc deprecate <volume_label> <location>` /
+`lcsas disc destroy [--lost] <volume_label> <location>`.  A lost disc is
 recorded `DESTROYED` like a destroyed one; only its `NOTE` event says
 "lost".  Recording a volume's last in-service disc gone makes it a lost
 volume: the lifecycle event `last_disc_lost` writes `DEPRECATED` directly
@@ -973,11 +973,11 @@ displays show it as `LOST`
 ([ADR 0003](../adr/0003-lost-volumes-are-not-a-schema-state.md)).  *The deprecation
 triggered by `consolidate --deprecate` does NOT cascade into
 `volume_copies`* — an owner with a multi-copy archive must run
-`lcsas copy deprecate`/`destroy` per location separately.
+`lcsas disc deprecate`/`destroy` per location separately.
 
 **Gaps for this section:**
 - There is no volume-wide destroy: the graph has no `DESTROYED`
-  status (#907).  Destroying one disc is recorded via `lcsas copy
+  status (#907).  Destroying one disc is recorded via `lcsas disc
   destroy`.
 - `consolidate --deprecate` does not propagate a volume-level
   DEPRECATED status to the matching `volume_copies` rows.
@@ -1003,7 +1003,7 @@ Python layer as `VALID_EVENT_TYPES` (`src/lcsas/db/volume_events.py`).
 | `consolidate --execute`                       | `NOTE` ×2 (per source volume)  | `"Status changed: VERIFIED → CONSOLIDATING"` and `"consolidation: packs staged into burn session <id>"` |
 | `session abort` of that burn session          | `NOTE` (per source volume)     | `"Status changed: CONSOLIDATING → VERIFIED"` |
 | `consolidate --deprecate` (success)           | `NOTE` (per source volume)     | `"Status changed: <prev> → DEPRECATED"`     |
-| `copy deprecate` / `copy destroy [--lost]`    | `NOTE` (per disc)              | `"disc at <loc> recorded as deprecated (out of service)"` / `"… as destroyed"` / `"… as lost (whereabouts unknown)"` |
+| `disc deprecate` / `disc destroy [--lost]`    | `NOTE` (per disc)              | `"disc at <loc> recorded as deprecated (out of service)"` / `"… as destroyed"` / `"… as lost (whereabouts unknown)"` |
 | last in-service disc recorded gone            | `NOTE` (lost volume)           | `"auto-deprecated: last in-service disc <deprecated\|destroyed\|lost> at <loc>"` |
 | `catalog import-receipts` (verify pass/fail)  | `VERIFY_PASS` / `VERIFY_FAIL` / `VERIFY_FAIL_REBURN` + `BURN_RECEIPT_IMPORTED` | receipt filename; JSON provenance (iso_sha256, burn_date, session_id, device, pack_ids, verify_passed) |
 | `catalog validate` (PASS/FAIL)                | **none** — see *Gaps*          | n/a                                         |

@@ -353,7 +353,7 @@ def test_a_lost_disc_is_replaced_with_the_live_repositories_only(
     inst, first, _ = _retired_at_two_locations(tmp_path / "x")
     caplog.clear()
     with caplog.at_level(logging.INFO):
-        assert inst.lcsas("copy", "destroy", "--lost", "--yes", first,
+        assert inst.lcsas("disc", "destroy", "--lost", "--yes", first,
                           "Home_Shelf") == 0
     flat = _flat(caplog.text)
     assert "Home_Shelf now lacks 4 pack(s) that discs elsewhere hold." in flat
@@ -395,10 +395,10 @@ def test_the_last_disc_of_a_retired_set_is_lost(
     still burn them); once it is gone the stage goes on and warns."""
     inst, first, _ = _retired_at_two_locations(
         tmp_path / "x", mirror_gone=mirror_gone)
-    assert inst.lcsas("copy", "destroy", "--lost", "--yes", first, "Home_Shelf") == 0
+    assert inst.lcsas("disc", "destroy", "--lost", "--yes", first, "Home_Shelf") == 0
     caplog.clear()
     with caplog.at_level(logging.INFO):
-        assert inst.lcsas("copy", "destroy", "--lost", "--yes", first,
+        assert inst.lcsas("disc", "destroy", "--lost", "--yes", first,
                           "Offsite_A") == 0
     flat = _flat(caplog.text)
     assert ("WARNING: 2 pack(s) of retired repository 'alpha' are now on no "

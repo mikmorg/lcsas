@@ -743,21 +743,21 @@ EVENTS: dict[str, Event] = {
         "burn-iso --no-verify)", lambda env: _receipt(env, None)),
     # --- discs --------------------------------------------------------
     "the disc is taken out of service": Event(
-        "lcsas copy deprecate L Home",
-        lambda env: _main("--catalog", str(env.db), "copy", "deprecate",
+        "lcsas disc deprecate L Home",
+        lambda env: _main("--catalog", str(env.db), "disc", "deprecate",
                           env.label, "Home")),
     "the disc is destroyed": Event(
-        "lcsas copy destroy L Home",
-        lambda env: _main("--catalog", str(env.db), "copy", "destroy",
+        "lcsas disc destroy L Home",
+        lambda env: _main("--catalog", str(env.db), "disc", "destroy",
                           env.label, "Home")),
     "the last disc is marked lost": Event(
-        "lcsas copy destroy L Home --lost",
-        lambda env: _main("--catalog", str(env.db), "copy", "destroy",
+        "lcsas disc destroy L Home --lost",
+        lambda env: _main("--catalog", str(env.db), "disc", "destroy",
                           env.label, "Home", "--lost", "--yes")),
     # #1097: the reverse of the three above.
     "the disc at Home is put back in service": Event(
-        "lcsas copy reinstate L Home --yes",
-        lambda env: _main("--catalog", str(env.db), "copy", "reinstate",
+        "lcsas disc reinstate L Home --yes",
+        lambda env: _main("--catalog", str(env.db), "disc", "reinstate",
                           env.label, "Home", "--yes")),
     # --- consolidation and deprecation --------------------------------
     "consolidation starts": Event(
@@ -2697,7 +2697,7 @@ def test_status_write_sites_are_the_ones_the_table_was_written_for():
     calls (events that shared a sequence share one call) and 9 status
     writes (#892).  #906 removed the ISO check's event (2 calls, 1
     ``_update_status``), #907 the dead ``abort_consolidation`` (1 call).
-    #1097 added ``copy reinstate``'s ``disc_back_in_service`` (1 call).
+    #1097 added ``disc reinstate``'s ``disc_back_in_service`` (1 call).
     A new one needs rows that reach it."""
     counts = Counter(site.kind for site in status_write_sites())
     assert counts == {"lifecycle event": 26, "_update_status": 17,

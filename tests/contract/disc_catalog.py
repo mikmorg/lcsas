@@ -45,7 +45,7 @@ class Vol:
 
     ``disc`` is the status of its one disc record (``volume_copies``),
     ``None`` for a volume with no disc recorded.  ``lost`` makes the
-    volume lost the way ``lcsas copy destroy`` of its last disc does
+    volume lost the way ``lcsas disc destroy`` of its last disc does
     (ADR 0003): DEPRECATED, the disc DESTROYED and the
     ``auto-deprecated:`` note.
     """

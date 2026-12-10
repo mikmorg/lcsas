@@ -88,7 +88,7 @@ def _print_lost_volume_packs(
         )
         for repo, packs in sorted(by_repo(mirror_only).items()):
             logger.warning(
-                "    repo %s: %d pack(s) (%.2f GB)",
+                "    repository %s: %d pack(s) (%.2f GB)",
                 repo, len(packs), sum(p.size_bytes for p in packs) / 1e9,
             )
             _log_pack_ids(logger.warning, packs, limit)
@@ -103,7 +103,7 @@ def _print_lost_volume_packs(
             len(left.gone), label,
         )
         for repo, packs in sorted(by_repo(left.gone).items()):
-            logger.error("    repo %s: %d pack(s)", repo, len(packs))
+            logger.error("    repository %s: %d pack(s)", repo, len(packs))
             _log_pack_ids(logger.error, packs, limit)
 
 

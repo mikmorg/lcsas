@@ -22,7 +22,7 @@ disc is in hand.
 2. [`lcsas location list`](#lcsas-location-list)
 3. [`lcsas location status`](#lcsas-location-status) (and `lcsas location discs`)
 4. [`lcsas location move`](#lcsas-location-move)
-5. [`lcsas copy deprecate` / `lcsas copy destroy`](#lcsas-copy-deprecate--lcsas-copy-destroy) (and `lcsas copy reinstate`)
+5. [`lcsas disc deprecate` / `lcsas disc destroy`](#lcsas-copy-deprecate--lcsas-copy-destroy) (and `lcsas disc reinstate`)
 6. [Multi-copy sync via `--for-location`](#multi-copy-sync-via---for-location)
 7. [How `volume_copies` and `locations` interact](#how-volume_copies-and-locations-interact)
 8. [Gaps & multi-copy edge cases](#gaps--multi-copy-edge-cases)
@@ -290,7 +290,7 @@ the volume was staged for, not where its discs are (see
 
 ---
 
-## `lcsas copy deprecate` / `lcsas copy destroy`
+## `lcsas disc deprecate` / `lcsas disc destroy`
 
 **Purpose:** Record the *fate* of a single disc when it is damaged, taken
 out of service, destroyed, or lost. `deprecate` marks a disc as out of
@@ -307,8 +307,8 @@ events say "lost". All three mutate one `volume_copies` row (by
   accepts a disc row in any status.
 
 **Steps:**
-1. Parser registers `copy deprecate <volume_label> <location>` and
-   `copy destroy [--lost] <volume_label> <location>` (both positional)
+1. Parser registers `disc deprecate <volume_label> <location>` and
+   `disc destroy [--lost] <volume_label> <location>` (both positional)
    in `build_parser()`.
 2. `cmd_copy` resolves the label with `get_volume_by_label`; a missing
    label logs an error and returns 1.
@@ -356,7 +356,7 @@ guard stop counting it, and its packs re-enter the next `lcsas stage`.
   a lost volume.
 - Multi-repository — operates on a volume label, independent of repository.
 
-**Undo: `lcsas copy reinstate <volume_label> <location> [--yes]`**
+**Undo: `lcsas disc reinstate <volume_label> <location> [--yes]`**
 (#1097). A disc found again, or a mistyped `deprecate`/`destroy`, is put
 back in service. It asks first unless `--yes` (without a terminal it needs
 `--yes`), then `reinstate_copy` (`src/lcsas/db/volume_copies.py`) sets the
@@ -366,14 +366,14 @@ row `ACTIVE` and writes the `NOTE` `disc at <location> put back in service
 (#666) do not read it as a fate. A lost volume comes back in service
 through the lifecycle event `disc_back_in_service` (ADR 0003 §6), as
 `BURNED`, not `VERIFIED`: nothing read the disc. A disc that was lost
-also loses its `last_verified_at`, so `status --stale-copies` lists it
+also loses its `last_verified_at`, so `status --stale-discs` lists it
 first until it is read back. A volume deprecated by consolidation stays
 `DEPRECATED`. A disc in service, or none recorded there, is refused.
 Tests: `tests/unit/test_reinstate_disc.py`; the #891 table row "the disc
 at Home is put back in service".
 
 **Source refs:**
-- `build_parser()` (`copy` subparser), `cmd_copy`, `_reinstate`,
+- `build_parser()` (`disc` subparser), `cmd_copy`, `_reinstate`,
   `_print_lost_volume_packs` (`src/lcsas/cli/commands/copy.py` and `src/lcsas/cli/parser.py`)
 - `src/lcsas/db/volume_copies.py` (`deprecate_copy`, `destroy_copy`, `reinstate_copy`)
 
@@ -637,15 +637,15 @@ operating LCSAS in a multi-location production setup:
    archived pack (#680). The location row remains in the registry until
    explicitly deleted.
 
-9. **Recording a disc's fate is supported via `lcsas copy`.**
+9. **Recording a disc's fate is supported via `lcsas disc`.**
    The catalog layer's `deprecate_copy` / `destroy_copy`
    (`src/lcsas/db/volume_copies.py`) are wired into the CLI as
-   `lcsas copy deprecate` and `lcsas copy destroy` (`cmd_copy` in
+   `lcsas disc deprecate` and `lcsas disc destroy` (`cmd_copy` in
    `src/lcsas/cli/commands/copy.py`). Marking a damaged, destroyed or lost disc
-   (`copy destroy --lost`) no longer requires a Python REPL or direct
-   SQL — see the [`lcsas copy`](#lcsas-copy-deprecate--lcsas-copy-destroy)
+   (`disc destroy --lost`) no longer requires a Python REPL or direct
+   SQL — see the [`lcsas disc`](#lcsas-copy-deprecate--lcsas-copy-destroy)
    section. `location move` never takes a disc out of service, so only
-   `lcsas copy` can make a volume a lost volume.
+   `lcsas disc` can make a volume a lost volume.
 
 10. **`media_serial` holds the disc's media batch (#1097).**
     The schema reserves `media_serial` and `last_verified_at` columns
@@ -653,7 +653,7 @@ operating LCSAS in a multi-location production setup:
     `last_verified_at` is written at burn time — the
     `add_volume_copy()` call in `BurnOrchestrator.burn_session()`
     passes the post-burn verification timestamp — and surfaced via
-    `lcsas status --stale-copies`. `media_serial` is the media batch
+    `lcsas status --stale-discs`. `media_serial` is the media batch
     (CONTEXT.md) the owner gives with `--media-batch NAME` to `lcsas
     burn` (stamped on the discs the run recorded, after the burn, by
     `stamp_media_batch_since`), `lcsas catalog import-receipts` and

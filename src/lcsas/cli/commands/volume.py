@@ -60,20 +60,20 @@ def _print_snapshot_impact(
         repo_cfg = config.repositories.get(key) if key is not None else None
         if repo_cfg is None or repo_cfg.password_file is None:
             logger.warning(
-                "repo %s: %s (repository or password_file missing from "
+                "repository %s: %s (repository or password_file missing from "
                 "--config).", name, degrade,
             )
             continue
         if not repo_cfg.mirror_path.is_dir():
             logger.warning(
-                "repo %s: %s (mirror not mounted at %s).",
+                "repository %s: %s (mirror not mounted at %s).",
                 name, degrade, repo_cfg.mirror_path,
             )
             continue
         snaps = list_snapshots(conn, repo_id=repo_id)
         if not snaps:
             logger.warning(
-                "repo %s: no snapshots registered in the catalog — run "
+                "repository %s: no snapshots registered in the catalog — run "
                 "'lcsas scan' first.", name,
             )
             continue
@@ -84,7 +84,7 @@ def _print_snapshot_impact(
             }
         except SnapshotPacksError as exc:
             logger.warning(
-                "repo %s: cannot tell which snapshots are affected: %s",
+                "repository %s: cannot tell which snapshots are affected: %s",
                 name, exc,
             )
             continue
@@ -95,7 +95,7 @@ def _print_snapshot_impact(
             if found is None:
                 unchecked += 1
                 logger.warning(
-                    "repo %s snapshot %s: not in the mirror — cannot tell "
+                    "repository %s snapshot %s: not in the mirror — cannot tell "
                     "whether it is affected.", name, snap.snapshot_id,
                 )
                 continue
@@ -106,24 +106,24 @@ def _print_snapshot_impact(
                 # be short, so "not affected" is not known.
                 unchecked += 1
                 logger.warning(
-                    "repo %s snapshot %s: %d of its trees or blobs cannot be "
+                    "repository %s snapshot %s: %d of its trees or blobs cannot be "
                     "read in the mirror — cannot tell whether it is "
                     "affected.", name, snap.snapshot_id, len(found.unreadable),
                 )
         if not affected:
             if unchecked:
                 logger.warning(
-                    "repo %s: no snapshot that could be checked references "
+                    "repository %s: no snapshot that could be checked references "
                     "an at-risk pack; %d could not be checked.",
                     name, unchecked,
                 )
             else:
                 logger.info(
-                    "repo %s: no snapshot references an at-risk pack.", name
+                    "repository %s: no snapshot references an at-risk pack.", name
                 )
             continue
         logger.warning(
-            "repo %s: %d snapshot(s) would become unrestorable:",
+            "repository %s: %d snapshot(s) would become unrestorable:",
             name, len(affected),
         )
         for snap in affected:
@@ -134,7 +134,7 @@ def _print_snapshot_impact(
             )
         if unchecked:
             logger.warning(
-                "repo %s: %d more snapshot(s) could not be checked.",
+                "repository %s: %d more snapshot(s) could not be checked.",
                 name, unchecked,
             )
 
@@ -257,7 +257,7 @@ def cmd_volume_impact(args: argparse.Namespace) -> int:
         for repo_id in sorted(by_repo, key=lambda r: repo_names.get(r, r)):
             packs = by_repo[repo_id]
             logger.warning(
-                "  repo %-15s %d pack(s) (%.2f GB)",
+                "  repository %-15s %d pack(s) (%.2f GB)",
                 repo_names.get(repo_id, repo_id), len(packs),
                 sum(p.size_bytes for p in packs) / 1e9,
             )

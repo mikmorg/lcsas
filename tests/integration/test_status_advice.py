@@ -161,7 +161,7 @@ def test_volume_impact_tells_pruned_from_copied(
         not in out, out
     assert f"{pruned} pruned pack(s)" in out, out
 
-    rc, out = _run(inst, caplog, "copy", "destroy", "--yes", label,
+    rc, out = _run(inst, caplog, "disc", "destroy", "--yes", label,
                     "Home_Shelf")
     assert rc == 0, out
     assert f"DATA LOSS: {pruned} pack(s)" in out, out
