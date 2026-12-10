@@ -107,6 +107,13 @@ class RestoreAbortedError(Exception):
 SKIPPED_ATTR = "lcsas_skipped"
 
 
+class _NoOtherCopyError(Exception):
+    """#1072: a copy of the pack failed authentication for this blob and
+    no other copy was found.  Raised by the search in place of its
+    FileNotFoundError and turned by ``DiscSearch.read_blob`` into that
+    failure (the pack is damaged); never seen outside this file."""
+
+
 #: "No space left" and "quota exceeded" (EDQUOT is absent on Windows).
 _DISK_FULL_ERRNOS = frozenset(
     {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}
@@ -1507,13 +1514,13 @@ class DiscSearch:
         # #1072: a copy failed for this blob and no other is in a drive.
         # No skip is counted: read_blob says the pack is damaged.
         if self._damaged and (not self.interactive or self.stop_asking):
-            raise not_found
+            raise self._gave_up(not_found)
         if not self.interactive or self.stop_asking:
             if self.stop_asking:
                 # #1008: counted at the end of the restore.
                 self.skipped_misses += 1
                 setattr(not_found, SKIPPED_ATTR, True)
-            raise not_found
+            raise self._gave_up(not_found)
 
         # Interactive: prompt-and-retry loop, bounded.  'q' or the end of
         # input stops the WHOLE restore (#658), as in tier 1: failing
@@ -1532,13 +1539,13 @@ class DiscSearch:
                 # #1072: a copy failed for this blob.  Another disc is
                 # asked for only when the catalog names one; otherwise
                 # the pack is damaged, as before.
-                raise not_found
+                raise self._gave_up(not_found)
             if cat_result is not None and cat_result[0]:
                 if not offered:
                     # #1008: counted at the end of the restore.
                     self.skipped_misses += 1
                     setattr(not_found, SKIPPED_ATTR, True)
-                    raise not_found
+                    raise self._gave_up(not_found)
                 cat_result = (offered, cat_result[1])
             self._print_swap_prompt(pack_id, cat_result)
             line = self._prompt_in()
@@ -1551,13 +1558,13 @@ class DiscSearch:
                     self._prompt_out(
                         "[lcsas-restore] no disc is asked for again; files "
                         "on discs not in a drive are listed at the end.\n")
-                    raise not_found
+                    raise self._gave_up(not_found)
                 for lbl in offered:
                     self.skipped_labels.append(lbl)
                     self._prompt_out(
                         f"[lcsas-restore] skipping disc {lbl}; the files "
                         "that need it are listed at the end.\n")
-                raise not_found
+                raise self._gave_up(not_found)
             if not line or line.strip().lower() == "q":
                 # #1008: a blank line, then the reader says the restore
                 # stopped (tier 1: main.c), and the script how to carry
@@ -1580,7 +1587,7 @@ class DiscSearch:
                 return hit
             self._prompt_out(self._still_not_found())
 
-        raise not_found
+        raise self._gave_up(not_found)
 
     def read_pack_range(self, pack_id: str, offset: int, length: int) -> bytes:
         """Read *length* bytes at *offset* of the first copy of *pack_id*
@@ -1613,10 +1620,9 @@ class DiscSearch:
             while True:
                 try:
                     pack_path = self._find_pack_path(pack_id)
-                except FileNotFoundError:
-                    if first is not None:
-                        raise first from None
-                    raise
+                except _NoOtherCopyError:
+                    # Raised only once a copy failed, so `first` is set.
+                    raise (first or AssertionError("no copy failed")) from None
                 data = self._fs.read_range(pack_path, offset, length)
                 if isinstance(data, OSError):
                     if str(pack_path) in self._unreadable:
@@ -1644,6 +1650,11 @@ class DiscSearch:
         finally:
             self._damaged = set()
             self._damaged_labels = []
+
+    def _gave_up(self, not_found: FileNotFoundError) -> Exception:
+        """What the search raises when it finds no copy: *not_found*, or
+        once a copy failed for this blob, ``_NoOtherCopyError`` (#1072)."""
+        return _NoOtherCopyError() if self._damaged else not_found
 
     def _set_aside(self, pack_path: Path) -> None:
         """#1072: the copy at *pack_path* failed authentication: not
