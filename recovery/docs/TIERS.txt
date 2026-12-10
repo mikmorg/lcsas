@@ -152,8 +152,13 @@ guards applied before/within any tier:
     heir-facing entry point is ``restore.sh --check-disc <image>``
     (``restore.bat --check-disc`` on Windows): it runs
     ``lcsas-ecc verify`` and, on damage, offers ``lcsas-ecc fix``.
-    An image with no ECC data (``lcsas-ecc``'s exit 2) ends the check
-    with the script's exit 5: 2 is the scripts' usage error (#887).
+    An image with no ECC data ``lcsas-ecc`` can use (its exit 2:
+    none in the image, or ECC data it found but refused, such as a
+    damaged header no parity confirms or a grown or cut image, #1139)
+    ends the check with the script's exit 5: 2 is the scripts' usage
+    error (#887).  The image is left as it was; the scripts send the
+    reader to another disc with the same label, or to a restore from
+    this disc that lists what it cannot read.
     The parity format is dvdisaster's RS03, unchanged, so the newest
     META disc's ``lcsas-ecc`` repairs every disc already burned.
   * The tier-1 binary then authenticates every blob (Poly1305 MAC +
@@ -450,7 +455,8 @@ apart from A-Z case is a clash when the item's path is already there
 and is that earlier item: on Windows any item there, elsewhere the same
 device and inode, so Linux (or a resume there) restores both.  The
 item is listed ("same name as another item in this folder apart from
-upper/lower case; this computer treats them as one"; a folder once,
+upper/lower case or trailing dots and spaces; this computer treats them
+as one"; a folder once,
 with its contents) and the restore ends with exit 4.  Both tiers fold
 A-Z only: names that differ in the case of another letter, or in
 Unicode normalisation (macOS), are not caught.  #1129: names are also

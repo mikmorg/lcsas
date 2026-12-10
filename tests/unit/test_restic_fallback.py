@@ -3587,7 +3587,8 @@ def test_a_name_the_target_cannot_hold_is_listed(
 # ── #1068: names that differ only in upper/lower case ──────────────
 
 _CLASH = ("same name as another item in this folder apart from "
-          "upper/lower case; this computer treats them as one")
+          "upper/lower case or trailing dots and spaces; this "
+          "computer treats them as one")
 
 
 def test_ascii_lower_folds_a_to_z_only() -> None:

@@ -217,7 +217,8 @@ def test_file_too_big_is_listed(
 # ── #1068 ────────────────────────────────────────────────────────────
 
 CLASH = ("same name as another item in this folder apart from "
-         "upper/lower case; this computer treats them as one")
+         "upper/lower case or trailing dots and spaces; this "
+         "computer treats them as one")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="hard links stand in "
@@ -261,3 +262,21 @@ def test_case_clash_reason_is_the_same_text() -> None:
     j = tree_c.index("\n\n", i)
     c_text = "".join(re.findall(r'"([^"]*)"', tree_c[i:j]))
     assert c_text == CLASH
+
+
+#: The pages that quote the clash reason, and how many times each.
+CLASH_PAGES = {"RESTORE.txt": 2, "RESTORE_WINDOWS.txt": 1, "TIERS.txt": 1}
+
+
+def test_case_clash_reason_quoted_whole_in_the_pages() -> None:
+    """#1139: since #1129 the reason also covers names that differ only
+    in trailing dots and spaces; every page that quotes it quotes the
+    words the readers print (line breaks aside), never the older
+    "upper/lower case" alone."""
+    docs = REPO_ROOT / "recovery" / "docs"
+    for page, times in CLASH_PAGES.items():
+        text = " ".join((docs / page).read_text(encoding="utf-8").split())
+        assert text.count(CLASH) == times, (
+            f"{page} quotes the clash reason {text.count(CLASH)} time(s), "
+            f"want {times}: {CLASH!r}")
+        assert "upper/lower case; this computer" not in text, page

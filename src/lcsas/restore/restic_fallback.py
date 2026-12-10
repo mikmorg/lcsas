@@ -747,9 +747,11 @@ def _target_error_reason(err: int | None, *, writing: bool) -> str | None:
 
 
 #: #1068: the reason a name that clashes with another one apart from
-#: upper/lower case is not restored (tier 1: CASE_CLASH_REASON, tree.c).
+#: upper/lower case, or (#1129, #1139) trailing dots and spaces, is not
+#: restored (tier 1: CASE_CLASH_REASON, tree.c).
 _CASE_CLASH = ("same name as another item in this folder apart from "
-               "upper/lower case; this computer treats them as one")
+               "upper/lower case or trailing dots and spaces; this "
+               "computer treats them as one")
 
 _ASCII_LOWER = str.maketrans(
     "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")

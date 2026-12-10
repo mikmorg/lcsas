@@ -1608,7 +1608,7 @@ make_special(const char *type, const char *path, long long device)
  * compared without their trailing dots and spaces too, which FAT32
  * and exFAT drop ("dot." opens "dot"); the inode check decides. */
 #define CASE_CLASH_REASON "same name as another item in this folder apart " \
-    "from upper/lower case; this computer treats them as one"
+    "from upper/lower case or trailing dots and spaces; this computer treats them as one"
 
 typedef struct {
     unsigned long hash;

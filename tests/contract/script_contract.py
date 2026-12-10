@@ -172,6 +172,10 @@ _MISSING_DISC = (r"[\s\S]*Some of them could not be read: a data disc was not in
 #: restore.bat's advice to carry on (restore.sh's names resume.sh).
 _BAT_CARRY_ON = r"To carry on|run the same restore again"
 _ANOTHER = "Restore another backup set"
+#: #1139: lcsas-ecc's exit 2, no ECC data it can use (none, or refused).
+_NO_USABLE_ECC = (r"lcsas-ecc found no RS03 ECC data it can use in this image:"
+                  r"[\s\S]*burned without it, or it is too damaged to trust\."
+                  r"[\s\S]*Use another disc with the same label\.")
 
 
 #: 0xC0000005 (access violation) as cmd's ERRORLEVEL shows it.
@@ -539,10 +543,12 @@ SCRIPT_CASES: tuple[ScriptCase, ...] = (
         # is their usage error (owner, #887).
         name="check-disc: the image has no ECC data",
         tier=None, check_disc=2,
-        sh=ScriptOutcome(exit=ScriptExit.NO_ECC,
-                         says=r"no RS03 ECC parity layer; nothing to repair\."),
-        bat=ScriptOutcome(exit=ScriptExit.NO_ECC,
-                          says=r"no RS03 ECC parity layer; nothing to repair\."),
+        # #1139: that 2 also means ECC data found but refused, so the
+        # words cover both and name the next step.
+        sh=ScriptOutcome(exit=ScriptExit.NO_ECC, says=_NO_USABLE_ECC,
+                         not_says=r"nothing to repair"),
+        bat=ScriptOutcome(exit=ScriptExit.NO_ECC, says=_NO_USABLE_ECC,
+                          not_says=r"nothing to repair"),
     ),
 )
 

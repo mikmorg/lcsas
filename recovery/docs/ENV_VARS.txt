@@ -37,7 +37,9 @@ the end lists them apart from the variables you may set.
 
   Test only: a test rig sets them, to play the person at the keyboard
   or to run the scripts from a source checkout:
-      LCSAS_INTERACTIVE, LCSAS_NO_RELOCATE, LCSAS_ALLOW_NO_PACK_SEARCH,
+      LCSAS_INTERACTIVE, LCSAS_NO_RELOCATE, LCSAS_ALLOW_NO_PACK_SEARCH
+  Test seams: restore.sh reads them only for the test suite; their
+  entries are under INTERNAL VARIABLES below:
       LCSAS_PROC_MOUNTS, LCSAS_SHELL_TRACE
   Developer only: read by the Makefile, the META disc build or the
   test suite, never by a restore program:
