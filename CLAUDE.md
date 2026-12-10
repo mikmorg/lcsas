@@ -80,7 +80,7 @@ The recovery tiers are documented in `recovery/docs/TIERS.txt` and dispatched by
 
 ### Catalog schema
 
-Volume lifecycle: `STAGING → BURNING → BURNED → VERIFIED → DEPRECATED`, plus `CONSOLIDATING` (entered from VERIFIED while `consolidate/` merges a volume's packs onto a successor); every status change goes through `db/lifecycle.py` (ADR 0004). The volume-wide `DESTROYED` status left the graph (#907) but stays a valid schema value for old catalogs; destroying a disc is per disc (`copy destroy`).
+Volume lifecycle: `STAGING → BURNING → BURNED → VERIFIED → DEPRECATED`, plus `CONSOLIDATING` (entered from VERIFIED while `consolidate/` merges a volume's packs onto a successor); every status change goes through `db/lifecycle.py` (ADR 0004). The volume-wide `DESTROYED` status left the graph (#907) but stays a valid schema value for old catalogs; destroying a disc is per disc (`disc destroy`).
 
 ### Test levels
 
