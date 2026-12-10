@@ -463,7 +463,7 @@ def test_headless_image_repairs_through_computed_layout(
 @pytest.mark.parametrize(
     "change",
     ["grown", "cut", "volume-size"],
-    ids=["wrong-medium-size", "cut-before-crc-layer", "wrong-volume-size"],
+    ids=["wrong-medium-size", "cut-inside-crc-layer", "wrong-volume-size"],
 )
 def test_computed_layout_not_confirmed_is_refused(
     ecc_tools: tuple[Path, Path], headless_image: tuple[bytes, bytes],
@@ -473,7 +473,7 @@ def test_computed_layout_not_confirmed_is_refused(
     The headless image itself is repaired (the test above); the same
     image with a wrong medium size (510 sectors appended: 1275 / 255 is
     5, so spl 4, 5, 6 and the CD-R's 1409 are tried, all wrong), cut
-    short of its CRC layer, or with a wrong volume size (252 gives ndata
+    inside its CRC layer, or with a wrong volume size (252 gives ndata
     86: right spl, exact codewords, but CRC slots read from a parity
     sector) is refused -- exit 2, image untouched -- never repaired
     under a guessed layout."""
@@ -489,7 +489,9 @@ def test_computed_layout_not_confirmed_is_refused(
     if change == "grown":
         data += bytes(510 * SECTOR)
     elif change == "cut":
-        del data[200 * SECTOR:]
+        # Inside the CRC layer (252..254): the header (250) is still in
+        # the image, so the layout is computed -- and not confirmed.
+        del data[254 * SECTOR:]
     else:
         data[16 * SECTOR + 80:16 * SECTOR + 84] = (252).to_bytes(4, "little")
     img.write_bytes(bytes(data))

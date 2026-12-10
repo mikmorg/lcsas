@@ -120,19 +120,22 @@ static void put_u32le(unsigned char *p, unsigned long v)
     p[3] = (unsigned char) ((v >> 24) & 0xff);
 }
 
-/* `kind` bits for build_image_ex / image_copy. */
+/* `kind` bits for image_copy / header_case.  NO_PVD clears the legacy
+ * image's volume descriptor (its type byte) in the copy. */
 #define WITH_CRCBLOCKS 1
-#define WITH_PVD       2
+#define NO_PVD         2
 
 /* Fill a synthetic augmented image; returns malloc'd buffer + len.
- * Without WITH_CRCBLOCKS in `kind` the CRC layer has no CrcBlocks, as
- * lcsas-ecc augment wrote it before #1066.  WITH_PVD makes sector 16
- * an ISO primary volume descriptor whose volume size is data_sectors,
- * as on every real disc (#1121). */
+ * `crcblocks` 0 builds the CRC layer without CrcBlocks, as lcsas-ecc
+ * augment wrote it before #1066; that image also has an ISO primary
+ * volume descriptor at sector 16 whose volume size is data_sectors, as
+ * on every real disc, which the layout is computed from when the header
+ * is gone (#1121).  (Built into the one legacy image rather than a
+ * third: each build solves 170 roots at every position, and the
+ * fault-injection sweep runs this binary 100 times.) */
 static unsigned char *build_image_ex(rs03_layout *L, size_t *len_out,
-                                     int kind)
+                                     int crcblocks)
 {
-    int crcblocks = kind & WITH_CRCBLOCKS;
     unsigned long spl = SPL;
     unsigned long total = 255UL * spl;
     size_t len = (size_t) total * RS03_SECTOR_SIZE;
@@ -157,7 +160,7 @@ static unsigned char *build_image_ex(rs03_layout *L, size_t *len_out,
                 (unsigned char) ((sec * 131 + s * 7 + 11) & 0xff);
         }
     }
-    if (kind & WITH_PVD) {
+    if (!crcblocks) {
         unsigned char *pvd = img + (size_t) 16 * RS03_SECTOR_SIZE;
         memset(pvd, 0, RS03_SECTOR_SIZE);
         pvd[0] = 1;
@@ -231,17 +234,17 @@ static unsigned char *build_image_ex(rs03_layout *L, size_t *len_out,
 
 /* Building an image solves 170 parity roots at every position, which
  * is slow; build each kind once and hand out copies. */
-static unsigned char *built[4];
-static rs03_layout built_L[4];
-static size_t built_len[4];
+static unsigned char *built[2];
+static rs03_layout built_L[2];
+static size_t built_len[2];
 
-/* A copy of the image of `kind` (WITH_* bits; a plain 1 is
- * WITH_CRCBLOCKS). */
+/* A copy of the image of `kind` (a plain 1 is WITH_CRCBLOCKS; NO_PVD
+ * clears the legacy image's volume descriptor). */
 static unsigned char *image_copy(rs03_layout *L, size_t *len_out,
                                  int kind)
 {
     unsigned char *img;
-    int k = kind & (WITH_CRCBLOCKS | WITH_PVD);
+    int k = kind & WITH_CRCBLOCKS;
     if (!built[k]) {
         built[k] = build_image_ex(&built_L[k], &built_len[k], k);
         if (!built[k]) {
@@ -253,6 +256,9 @@ static unsigned char *image_copy(rs03_layout *L, size_t *len_out,
         return NULL;
     }
     memcpy(img, built[k], built_len[k]);
+    if (kind & NO_PVD) {
+        img[(size_t) 16 * RS03_SECTOR_SIZE] = 0;
+    }
     *L = built_L[k];
     *len_out = built_len[k];
     return img;
@@ -777,23 +783,17 @@ static void test_header_crc(void)
      * CrcBlocks, or -- with none, as before #1066 -- by the parity. */
     header_case("creator byte, CrcBlocks", 1, 84, RS03_SRC_CRCBLOCK);
     header_case("creator byte, no CrcBlocks", 0, 84, RS03_SRC_PARITY);
-    /* No CrcBlocks and the geometry itself damaged: nothing to rebuild
-     * it from (these images have no ISO volume descriptor to compute it
-     * from either), so no geometry rather than a wrong one. */
-    header_case("spl field, no CrcBlocks", 0, 120, -1);
-    header_case("ndata field, no CrcBlocks", 0, 76, -1);
-    header_case("zeroed header, no CrcBlocks", 0, -1, -1);
+    /* No CrcBlocks, the geometry itself damaged, and no ISO volume
+     * descriptor to compute it from: nothing to rebuild it from, so no
+     * geometry rather than a wrong one. */
+    header_case("spl field, no CrcBlocks, no PVD", NO_PVD, 120, -1);
+    header_case("ndata field, no CrcBlocks, no PVD", NO_PVD, 76, -1);
+    header_case("zeroed header, no CrcBlocks, no PVD", NO_PVD, -1, -1);
     /* #1121: with the volume descriptor, the layout computed from its
      * volume size and the medium size, once the parity confirms it. */
-    header_case("zeroed header, no CrcBlocks, PVD", WITH_PVD, -1,
-                RS03_SRC_LAYOUT);
-    header_case("spl field, no CrcBlocks, PVD", WITH_PVD, 120,
-                RS03_SRC_LAYOUT);
-    header_case("ndata field, no CrcBlocks, PVD", WITH_PVD, 76,
-                RS03_SRC_LAYOUT);
-    /* The CrcBlocks still come first when there are any. */
-    header_case("zeroed header, CrcBlocks, PVD",
-                WITH_CRCBLOCKS | WITH_PVD, -1, RS03_SRC_CRCBLOCK);
+    header_case("zeroed header, no CrcBlocks", 0, -1, RS03_SRC_LAYOUT);
+    header_case("spl field, no CrcBlocks", 0, 120, RS03_SRC_LAYOUT);
+    header_case("ndata field, no CrcBlocks", 0, 76, RS03_SRC_LAYOUT);
 }
 
 /* The CrcBlock fallback's own checks. */
@@ -858,6 +858,12 @@ static void test_crcblock_fallback(void)
     put_u32le(img + (size_t) L.data_sectors * RS03_SECTOR_SIZE + 76, 86);
     put_u32le(img + (size_t) L.data_sectors * RS03_SECTOR_SIZE + 80, 169);
     rs03_io_mem(&io, &mem, img, len);
+    /* #1121: the layout computed from the volume descriptor is taken
+     * instead -- the right one, not the header's. */
+    CHECK(rs03_parse(&io, &P) == 0 && P.source == RS03_SRC_LAYOUT
+          && P.ndata == L.ndata,
+          "a damaged header's wrong geometry gives way to the computed one");
+    img[(size_t) 16 * RS03_SECTOR_SIZE] = 0;          /* no PVD */
     CHECK(rs03_parse(&io, &P) == -1,
           "a damaged header with a wrong geometry is refused (#1070)");
 
@@ -949,7 +955,7 @@ static unsigned char *headless(size_t len, rs03_layout *L,
                                unsigned char **orig, size_t *orig_len)
 {
     unsigned char *img;
-    *orig = image_copy(L, orig_len, WITH_PVD);
+    *orig = image_copy(L, orig_len, 0);
     img = (unsigned char *) calloc(len, 1);
     if (!*orig || !img) {
         free(img);
@@ -1437,8 +1443,6 @@ int main(void)
 
     free(built[0]);
     free(built[1]);
-    free(built[2]);
-    free(built[3]);
     if (fails == 0) {
         printf("test_ecc: OK\n");
     }
