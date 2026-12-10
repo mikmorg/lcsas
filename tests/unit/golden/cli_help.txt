@@ -563,7 +563,7 @@ options:
   --allow-incomplete-staging
                         Import a receipt for a volume whose staging did not
                         finish (no ISO hash recorded; its ISO may lack RS03
-                        error correction). Check the disc first (#665).
+                        error correction). Check the disc first.
   --allow-other-location
                         Accept a first disc at a location other than the one
                         its volume was staged for.
@@ -801,8 +801,7 @@ options:
   --allow-incomplete-staging
                         With --mark-verified or --disc: accept a volume whose
                         staging did not finish (no ISO hash recorded; its ISO
-                        may lack RS03 error correction). Check the disc first
-                        (#665).
+                        may lack RS03 error correction). Check the disc first.
   --allow-unhashed      With --mark-verified: make a volume VERIFIED although
                         no ISO hash is on record to match its disc to the
                         staged ISO. Check the disc first.
@@ -918,12 +917,12 @@ options:
   --allow-missing-metadata
                         Permit a meta disc that carries no Rustic keys for a
                         live repository whose packs are on discs. By default
-                        that fails the build (#437) — the disc could not
-                        decrypt that repository. Deliberately separate from
-                        --allow-incomplete, which means 'dev build lacking
-                        per-target binaries': a habitual flag must not silence
-                        a survivability gap. The acknowledgement is recorded
-                        on the meta disc in volume_info.json.
+                        that fails the build: the disc could not decrypt that
+                        repository. Deliberately separate from --allow-
+                        incomplete, which means 'dev build lacking per-target
+                        binaries': a habitual flag must not silence a
+                        survivability gap. The acknowledgement is recorded on
+                        the meta disc in volume_info.json.
 ===== lcsas meta verify --help =====
 usage: lcsas meta verify [-h] [--strict] output
 

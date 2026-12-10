@@ -247,7 +247,8 @@ output of plain `lcsas status` is unchanged.
   "stage_running": null,
   "password_changed": [],
   "lost_discs": [],
-  "meta_discs": [{"burn_date": "2026-11-12T09:30:00+00:00", "disc_number": 1, "location": "Home_Shelf", "lcsas_version": "1.0.0"}]
+  "meta_discs": [{"burn_date": "2026-11-12T09:30:00+00:00", "disc_number": 1, "location": "Home_Shelf", "lcsas_version": "1.0.0"}],
+  "staged_before_split": []
 }
 ```
 
@@ -295,6 +296,13 @@ output of plain `lcsas status` is unchanged.
   LOCATION, "disc_number": N}` (#1009). Two lost discs of one volume at
   one location are two entries; `lcsas disc reinstate LABEL LOCATION
   --disc-number N` puts one back.
+- `staged_before_split` lists each burn session waiting to be burned
+  that was staged before a repository's password was split (#1144), as
+  `{"session_id": ID, "labels": [LABEL, ...], "repositories": [NAME,
+  ...], "split_on": DATE}`: the text output's "was staged before the
+  password ... was split" warning. Its discs would not show the split,
+  so `lcsas burn` refuses the session; discard it with `lcsas session
+  abort ID` and stage again.
 - `format` is 1. It changes only when a field changes meaning or is
   removed. New fields can appear without a change.
 

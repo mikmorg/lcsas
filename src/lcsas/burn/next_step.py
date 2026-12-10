@@ -188,6 +188,39 @@ class SplitAfterStage:
     names: list[str]
     #: The date (YYYY-MM-DD) of the newest of those splits.
     split_on: str
+    #: #1144: the volumes were burned before, and the burn would burn
+    #: their kept ISOs again (``--reburn``, or a disc for another
+    #: location).  ``session.location`` is then that burn's location.
+    burned: bool = False
+    #: Of those, the ones whose verified disc at that location the new
+    #: disc would replace (``--reburn``).
+    replacing: list[str] = field(default_factory=list)
+
+
+def _splits_since(
+    conn: sqlite3.Connection, session_id: str,
+) -> tuple[list[str], str] | None:
+    """The repositories (by name) whose password was split after
+    *session_id* was created, and the date of the newest of those
+    splits; None when there is none.
+
+    ``key_escrow``'s ``split_at`` against ``burn_sessions.created_at``,
+    compared with ``julianday`` as the two may be written in different
+    forms.  The caller checks ``can_record_splits``.
+    """
+    # Older records are keyed by the repository's name (#571).
+    rows = conn.execute(
+        """SELECT r.name, ke.split_at FROM key_escrow ke
+           JOIN repositories r
+             ON ke.repo_id = r.repo_id OR ke.repo_id = r.name
+           JOIN burn_sessions bs ON bs.session_id = ?
+           WHERE julianday(ke.split_at) > julianday(bs.created_at)
+           ORDER BY julianday(ke.split_at), r.name""",
+        (session_id,),
+    ).fetchall()
+    if not rows:
+        return None
+    return sorted({str(r[0]) for r in rows}), str(rows[-1][1])[:10]
 
 
 def split_after_stage(
@@ -195,10 +228,8 @@ def split_after_stage(
 ) -> list[SplitAfterStage]:
     """The *sessions* staged before a repository's password was split.
 
-    A split recorded after the session was created (``key_escrow``'s
-    ``split_at`` against ``burn_sessions.created_at``, compared with
-    ``julianday`` as the two may be written in different forms).  A
-    split undone (``password unsplit``) leaves no record, so it is not
+    A split recorded after the session was created (:func:`_splits_since`).
+    A split undone (``password unsplit``) leaves no record, so it is not
     seen here.  A catalog with no ``key_escrow`` table has no split.
     """
     from lcsas.db.key_escrow import can_record_splits
@@ -207,33 +238,89 @@ def split_after_stage(
         return []
     found: list[SplitAfterStage] = []
     for session in sessions:
-        # Older records are keyed by the repository's name (#571).
-        rows = conn.execute(
-            """SELECT r.name, ke.split_at FROM key_escrow ke
-               JOIN repositories r
-                 ON ke.repo_id = r.repo_id OR ke.repo_id = r.name
-               JOIN burn_sessions bs ON bs.session_id = ?
-               WHERE julianday(ke.split_at) > julianday(bs.created_at)
-               ORDER BY julianday(ke.split_at), r.name""",
-            (session.session_id,),
-        ).fetchall()
-        if rows:
-            names = sorted({str(r[0]) for r in rows})
-            found.append(SplitAfterStage(
-                session, names, str(rows[-1][1])[:10]))
+        since = _splits_since(conn, session.session_id)
+        if since is not None:
+            found.append(SplitAfterStage(session, *since))
     return found
+
+
+def burned_split_after_stage(
+    conn: sqlite3.Connection, session_id: str, location: str,
+    *, reburn: bool,
+) -> SplitAfterStage | None:
+    """The burned volumes of *session_id* that a burn at *location* would
+    burn again from their kept ISOs, when the session was staged before a
+    password split (#1144); else None.
+
+    A volume burned before (BURNED or VERIFIED) whose ISO is still in the
+    staging area is burned again when it has no verified disc at
+    *location* (a disc for one more location), or with *reburn* (a disc
+    that replaces the one there).  Its ISO was mastered at stage time, so
+    the new disc would not show the split either.  The session's volumes
+    never burned are :func:`split_after_stage`'s.
+    """
+    from lcsas.db.key_escrow import can_record_splits
+    from lcsas.db.volume_copies import has_verified_disc_at
+
+    if not can_record_splits(conn):
+        return None
+    labels: list[str] = []
+    replacing: list[str] = []
+    for row in conn.execute(
+        """SELECT v.volume_id, v.label, sv.iso_path
+           FROM session_volumes sv
+           JOIN volumes v ON v.volume_id = sv.volume_id
+           WHERE sv.session_id = ? AND v.status IN ('BURNED', 'VERIFIED')
+           ORDER BY v.label""",
+        (session_id,),
+    ):
+        if not row["iso_path"] or not Path(row["iso_path"]).is_file():
+            continue
+        there = has_verified_disc_at(conn, int(row["volume_id"]), location)
+        if there and not reburn:
+            continue  # the burn skips it (#814)
+        labels.append(str(row["label"]))
+        if there:
+            replacing.append(str(row["label"]))
+    if not labels:
+        return None
+    since = _splits_since(conn, session_id)
+    if since is None:
+        return None
+    return SplitAfterStage(WaitingSession(session_id, location, labels),
+                           *since, burned=True, replacing=replacing)
 
 
 def split_after_stage_text(found: SplitAfterStage) -> str:
     """What ``status`` and ``burn --dry-run`` warn of, and ``burn`` refuses."""
     names = " and ".join(f"'{n}'" for n in found.names)
     s = found.session
-    return (
+    head = (
         f"Burn session {s.session_id} ({', '.join(s.labels)}) was staged "
         f"before the password of {names} was split ({found.split_on}): "
         f"its discs do not show that split, so an heir reading them would "
-        f"not know which share cards rebuild the password. Discard it and "
-        f"stage again: 'lcsas session "
-        f"abort {s.session_id}', then 'lcsas stage --for-location "
-        f"{s.location}'."
+        f"not know which share cards rebuild the password."
+    )
+    if not found.burned:
+        return (
+            f"{head} Discard it and stage again: 'lcsas session "
+            f"abort {s.session_id}', then 'lcsas stage --for-location "
+            f"{s.location}'."
+        )
+    # #1144: a burned volume is never discarded; its packs are staged
+    # again on new volumes, whose discs show the split.
+    first = ""
+    if found.replacing:
+        steps = ", ".join(f"'lcsas disc deprecate {label} {s.location}'"
+                          for label in found.replacing)
+        first = (f"record the disc you are replacing at {s.location} as "
+                 f"deprecated ({steps}), then ")
+    one = len(s.labels) == 1
+    return (
+        f"{head} {'That volume was' if one else 'Those volumes were'} "
+        f"burned before, so do not burn {'it' if one else 'them'} again "
+        f"from this session: {first}stage the packs again with 'lcsas "
+        f"stage --for-location {s.location}' and burn the new volumes. "
+        f"'lcsas stage --clean --session {s.session_id}' removes this "
+        f"session's ISOs."
     )

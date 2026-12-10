@@ -8,6 +8,7 @@ import sqlite3
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from lcsas.burn.next_step import (
+    SplitAfterStage,
     burn_command,
     off_disc_clause,
     split_after_stage,
@@ -345,6 +346,7 @@ def _status_json(
     stage_running: dict[str, Any] | None = None,
     password_changed: list[PasswordChange] | None = None,
     meta_discs: list[dict[str, Any]] | None = None,
+    split_late: list[SplitAfterStage] | None = None,
 ) -> dict[str, Any]:
     """The ``lcsas status --json`` document (#701).
 
@@ -368,6 +370,10 @@ def _status_json(
     key file is no longer in the mirror, with the date of the recorded
     split (null when the password is not split).  An empty list does not
     say that every disc opens with today's passwords.
+
+    ``staged_before_split`` (#1144) lists the burn sessions waiting to be
+    burned that were staged before a repository's password was split:
+    the text output's warning, and what ``burn`` refuses.
     """
     from lcsas.db.locations import list_locations
 
@@ -438,6 +444,13 @@ def _status_json(
         # #1009: the meta discs in service; null on a catalog older than
         # schema v11, which cannot record them.
         "meta_discs": meta_discs,
+        # #1144: the "staged before the password ... was split" warning.
+        "staged_before_split": [
+            {"session_id": f.session.session_id,
+             "labels": list(f.session.labels),
+             "repositories": list(f.names), "split_on": f.split_on}
+            for f in split_late or []
+        ],
     }
 
 
@@ -797,6 +810,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
                     k: v for k, v in running.items() if k != "holder"},
                 password_changed=password_changed,
                 meta_discs=meta_json,
+                split_late=split_late,
             )
             doc["lost_discs"] = [
                 {"label": d.label, "location": d.location,

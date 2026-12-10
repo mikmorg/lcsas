@@ -95,6 +95,13 @@ def cmd_key_card(args: argparse.Namespace) -> int:
     if config is None:
         _log_no_config("password card")
         return 1
+    # #1144: no card with the template's EDIT ME hint on it.
+    from lcsas.config.settings import password_card_hint_problem
+
+    placeholder = password_card_hint_problem(config)
+    if placeholder is not None:
+        logger.error("%s", placeholder)
+        return 1
 
     repo_name = args.repo
     if repo_name is None:

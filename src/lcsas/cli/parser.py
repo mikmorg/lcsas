@@ -716,7 +716,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--allow-incomplete-staging", action="store_true", default=False,
         help="Import a receipt for a volume whose staging did not finish "
              "(no ISO hash recorded; its ISO may lack RS03 error "
-             "correction). Check the disc first (#665).",
+             "correction). Check the disc first.",
     )
     cat_import_p.add_argument(
         "--allow-other-location", action="store_true", default=False,
@@ -1025,7 +1025,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--allow-incomplete-staging", action="store_true", default=False,
         help="With --mark-verified or --disc: accept a volume whose staging "
              "did not finish (no ISO hash recorded; its ISO may lack RS03 "
-             "error correction). Check the disc first (#665).",
+             "error correction). Check the disc first.",
     )
     verify_p.add_argument(
         "--allow-unhashed", action="store_true", default=False,
@@ -1152,7 +1152,7 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "Permit a meta disc that carries no Rustic keys for a live "
             "repository whose packs are on discs. By default that fails the "
-            "build (#437) — the disc could not decrypt that repository. Deliberately "
+            "build: the disc could not decrypt that repository. Deliberately "
             "separate from --allow-incomplete, which means 'dev build lacking "
             "per-target binaries': a habitual flag must not silence a "
             "survivability gap. The acknowledgement is recorded on the meta disc "

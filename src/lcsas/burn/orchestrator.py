@@ -1213,7 +1213,7 @@ class BurnOrchestrator:
                 gap = missing_repo_table(self._config, repo.name,
                                          repo.mirror_path)
                 msg = (
-                    f"repo '{repo.name}': no password_file configured — cannot "
+                    f"Repository '{repo.name}': no password_file configured — cannot "
                     f"prove discs will be restorable by the pinned recovery "
                     f"readers."
                 )
@@ -2204,7 +2204,7 @@ class BurnOrchestrator:
                 unchecked[repo.name] = (
                     f"snapshot check failed: {type(exc).__name__}: {exc}")
                 _logger.warning(
-                    "repo '%s': could not check which snapshots are fully "
+                    "Repository '%s': could not check which snapshots are fully "
                     "on discs (%s); every snapshot file is copied.",
                     repo.name, exc,
                 )
