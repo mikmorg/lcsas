@@ -54,7 +54,7 @@ def test_burn_iso_scales_its_timeout_with_the_image(tmp_path):
     iso = tmp_path / "big.iso"
     with open(iso, "wb") as f:  # sparse: no real 100 GB on disk
         f.truncate(_BDXL)
-    with patch("lcsas.iso.xorriso.subprocess.run") as run:
+    with patch("lcsas.iso.xorriso._run_streaming", return_value=(0, "")) as run:
         SubprocessXorrisoRunner().burn_iso(iso, device="/dev/null")
     timeout = run.call_args.kwargs["timeout"]
     assert timeout == optical_timeout(_BDXL, 14400) > 14400
