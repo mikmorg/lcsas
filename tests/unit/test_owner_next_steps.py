@@ -323,6 +323,27 @@ def test_burn_iso_with_no_drive_stops_before_the_burn(tmp_path, caplog):
     assert "proceeding anyway" not in text
 
 
+@pytest.mark.parametrize("mode", ["--no-verify", "--verify-only", None])
+def test_burn_iso_refuses_a_missing_drive_up_front(tmp_path, caplog, mode):
+    """#1009: with --no-verify the burn used to run, xorriso printing its
+    own lines about the missing drive first; the ISO was hashed before
+    any of it.  Now nothing runs: no hash, no media check, no burn."""
+    iso = _iso(tmp_path)
+    gone = tmp_path / "no-drive"
+    with patch(f"{_RUNNER}.media_status") as status, \
+            patch(f"{_RUNNER}.burn_iso") as burn, \
+            patch("lcsas.utils.hashing.sha256_file") as hashed:
+        caplog.clear()
+        assert main(["burn-iso", str(iso), "--device", str(gone),
+                     "--label", "VOL_X", *([mode] if mode else [])]) == 1
+    burn.assert_not_called()
+    status.assert_not_called()
+    hashed.assert_not_called()
+    text = _messages(caplog)
+    assert f"No optical drive at {gone}: that path does not exist" in text
+    assert "Unexpected error" not in text
+
+
 def test_burn_iso_failure_is_one_error(tmp_path, caplog):
     iso = _iso(tmp_path)
     drive = tmp_path / "drive"
@@ -346,9 +367,12 @@ def test_burn_iso_failure_is_one_error(tmp_path, caplog):
 def test_burn_iso_with_a_drive_still_writes_the_receipt(tmp_path):
     iso = _iso(tmp_path)
     out = tmp_path / "r.json"
+    drive = tmp_path / "drive"
+    drive.write_bytes(b"")
     with patch(f"{_RUNNER}.burn_iso"):
         assert main(["burn-iso", str(iso), "--no-verify", "--emit-receipt",
-                     str(out), "--location", "Home", "--label", "VOL_X"]) == 0
+                     str(out), "--location", "Home", "--label", "VOL_X",
+                     "--device", str(drive)]) == 0
     assert json.loads(out.read_text())["verify_passed"] is None
 
 

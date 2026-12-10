@@ -128,7 +128,8 @@ class TestCmdBurnIso:
         out = tmp_path / "r.json"
         with patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.burn_iso"):
             rc = main(["burn-iso", str(iso), "--no-verify",
-                       "--emit-receipt", str(out), "--location", "Home"])
+                       "--emit-receipt", str(out), "--location", "Home",
+                       "--device", _drive_holding(iso, tmp_path)])
         assert rc == 0
         assert json.loads(out.read_text())["verify_passed"] is None
 
@@ -209,9 +210,13 @@ class TestCmdBurnIso:
             patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.media_status",
                   return_value=MediaStatus.BLANK),
         ):
+            # A drive that exists (#1009: burn-iso refuses a missing
+            # path up front) and holds nothing like the ISO.
+            drive = tmp_path / "drive.img"
+            drive.write_bytes(b"")
             result = main(["burn-iso", str(iso),
                            "--emit-receipt", str(out_dir),
-                           "--location", "Test"])
+                           "--location", "Test", "--device", str(drive)])
 
         # Returns 1 because verify failed, but receipt is still written.
         assert result == 1

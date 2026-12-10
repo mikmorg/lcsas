@@ -168,14 +168,18 @@ def cmd_location(args: argparse.Namespace) -> int:
             if vol is None:
                 logger.error(f"Volume '{args.volume_label}' not found.")
                 return 1
+            from_location = args.from_location or _only_disc_location(
+                conn, vol.volume_id, args.volume_label)
+            if from_location is None:
+                return 1
             try:
                 move_volume_copy(
-                    conn, vol.volume_id, args.from_location, args.to_location
+                    conn, vol.volume_id, from_location, args.to_location
                 )
             except ValueError as exc:
                 logger.error(str(exc))
                 return 1
-            logger.info(f"Moved {args.volume_label}: {args.from_location} → {args.to_location}")
+            logger.info(f"Moved {args.volume_label}: {from_location} → {args.to_location}")
 
         else:
             logger.error(
@@ -184,6 +188,25 @@ def cmd_location(args: argparse.Namespace) -> int:
             )
             return 1
     return 0
+
+
+def _only_disc_location(conn: Any, volume_id: int, label: str) -> str | None:
+    """``location move`` without ``--from`` (#1009): the location of the
+    volume's one disc in service.  None, logged, when it has none (there
+    is nothing to move) or several (``--from`` says which)."""
+    from lcsas.db.volume_copies import get_copies_for_volume
+
+    held = sorted(d.location for d in get_copies_for_volume(conn, volume_id))
+    if len(held) == 1:
+        return held[0]
+    if not held:
+        logger.error(f"{label} has no disc in service, so there is no disc "
+                     "to move. Nothing was changed.")
+    else:
+        logger.error(f"{label} has discs in service at {', '.join(held)}. "
+                     "Name the one that moved with --from. Nothing was "
+                     "changed.")
+    return None
 
 
 def _log_retired_absent(conn: Any) -> None:

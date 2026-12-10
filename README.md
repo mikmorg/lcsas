@@ -193,8 +193,8 @@ metadata_reserve_mb = 100
 # Printed on every disc and on the estate card.  Replace each EDIT ME with
 # your own text.  password_hints says where the heir finds the password:
 # name a person, not a findable place (docs/DISC_CONFIDENTIALITY.md).
-# `lcsas stage` refuses a password_hints that still says EDIT ME (#960);
-# the other two are printed as they are, so replace them too.
+# `lcsas stage` refuses any of the three that still says EDIT ME (#960,
+# #1009).
 [survivability]
 archive_owner     = "EDIT ME: your full name"
 technical_contact = "EDIT ME: a name and how to reach them"

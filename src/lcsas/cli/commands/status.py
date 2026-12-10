@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from lcsas.burn.next_step import (
     burn_command,
     off_disc_clause,
+    split_after_stage,
+    split_after_stage_text,
     stageable_pack_count,
     waiting_sessions,
 )
@@ -732,6 +734,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
             for ws in waiting_sessions(conn)
         ]
         burn_cmds = [(ws, labels) for ws, labels in burn_cmds if labels]
+        split_late = split_after_stage(conn, [ws for ws, _ in burn_cmds])
         waiting_off_disc = off_disc_clause(conn, waiting) if waiting else ""
         incomplete_off_disc = (off_disc_clause(conn, incomplete)
                                if incomplete else "")
@@ -845,6 +848,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
             "--emit-receipt' and import the receipts with 'lcsas catalog "
             "import-receipts'."
         )
+    for late in split_late:  # #1009
+        logger.warning("WARNING: %s", split_after_stage_text(late))
     if ghost_labels:
         logger.warning(
             "WARNING: %d volume(s) were staged but never burned, and their "

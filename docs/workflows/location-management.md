@@ -237,13 +237,16 @@ registered locations (e.g. quarterly rotation from `Home_Safe` to
   (`volume_copies` DDL in `src/lcsas/db/schema.py`).
 
 **Steps:**
-1. Parser registers `location move <volume_label> --from <a> --to <b>`
+1. Parser registers `location move <volume_label> [--from <a>] --to <b>`
    (the `location` subparser block in `build_parser()`).
 2. `cmd_location()` enters the `"move"` branch
    (`src/lcsas/cli/commands/location.py`).
 3. `get_volume_by_label(conn, args.volume_label)` resolves the label to
    a `Volume` row; missing labels log an error and return 1
    (the `"move"` branch of `cmd_location()`).
+   Without `--from`, `_only_disc_location()` takes the location of the
+   volume's one disc in service (#1009); a volume with none, or with
+   several, logs an error naming them and returns 1, changing nothing.
 4. `move_volume_copy(conn, volume_id, from_location, to_location)`
    issues an `UPDATE volume_copies SET location = ?, notes = … WHERE
    volume_id = ? AND location = ? AND status = 'ACTIVE'`

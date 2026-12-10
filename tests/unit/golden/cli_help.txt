@@ -406,7 +406,7 @@ positional arguments:
 options:
   -h, --help  show this help message and exit
 ===== lcsas location move --help =====
-usage: lcsas location move [-h] --from FROM_LOCATION --to TO_LOCATION
+usage: lcsas location move [-h] [--from FROM_LOCATION] --to TO_LOCATION
                            volume_label
 
 positional arguments:
@@ -414,7 +414,8 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
-  --from FROM_LOCATION  Source location.
+  --from FROM_LOCATION  Source location (default: where the volume's one disc
+                        in service is; required when it has several).
   --to TO_LOCATION      Destination location.
 ===== lcsas disc --help =====
 usage: lcsas disc [-h] {deprecate,destroy,reinstate} ...
@@ -608,14 +609,15 @@ options:
   -h, --help   show this help message and exit
   --repo REPO  Repository name containing the snapshot.
 ===== lcsas restore exec --help =====
-usage: lcsas restore exec [-h] --repo REPO --password-file PASSWORD_FILE
+usage: lcsas restore exec [-h] --repo REPO [--password-file PASSWORD_FILE]
                           [--cache-dir CACHE_DIR] [--volume-dir VOLUME_DIR]
                           [--iso-dir ISO_DIR] [--skip-verify]
                           snapshot_id restore_folder
 
 Restore a snapshot using the live rustic mirror and LCSAS config. Requires
---repo and --password-file. For offline disc-only restore (no mirrors or
-config needed), use: lcsas restore from-disc
+--repo; the password file is the repository's password_file in lcsas.toml
+unless --password-file names another. For offline disc-only restore (no
+mirrors or config needed), use: lcsas restore from-disc
 
 positional arguments:
   snapshot_id           Rustic snapshot ID to restore.
@@ -625,7 +627,8 @@ options:
   -h, --help            show this help message and exit
   --repo REPO           Repository name containing the snapshot.
   --password-file PASSWORD_FILE
-                        Path to the repository password file.
+                        Path to the repository password file (default:
+                        password_file in [repos.<name>] of lcsas.toml).
   --cache-dir CACHE_DIR
                         Directory for the restore cache.
   --volume-dir VOLUME_DIR

@@ -12,11 +12,13 @@ import re
 import sqlite3
 from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from lcsas.cli.common import (
     _load_config_opt,
     _log_no_config,
     _open_catalog,
+    _size_text,
     _validate_config_or_exit,
 )
 from lcsas.log import get_logger
@@ -27,6 +29,9 @@ from lcsas.restore.orchestrator import (
     restore_from_disc,
     run_restore,
 )
+
+if TYPE_CHECKING:
+    from lcsas.config.settings import LCSASConfig
 
 logger = get_logger()
 
@@ -54,7 +59,37 @@ def cmd_restore_plan(args: argparse.Namespace) -> int:
             if vol is not None:
                 shown[label] = ("LOST" if vol.volume_id in lost_ids
                                 else vol.status)
-    return _log_pick_list(args, planned, shown)
+        where = _disc_locations(conn, [
+            *planned.pick_list.volumes,
+            *planned.pick_list.deprecated_disc_labels,
+        ])
+    return _log_pick_list(args, planned, shown, where)
+
+
+def _disc_locations(
+    conn: sqlite3.Connection, labels: list[str],
+) -> dict[str, str]:
+    """Where each volume's discs are kept, as ``restore plan`` prints it
+    (#1009): the locations of its discs in service, else of its
+    deprecated discs (a deprecated disc still exists and can be read).
+    A volume with neither is left out."""
+    from lcsas.db.volume_copies import get_copies_for_volume
+    from lcsas.db.volumes import get_volume_by_label
+
+    where: dict[str, str] = {}
+    for label in labels:
+        vol = get_volume_by_label(conn, label)
+        if vol is None:
+            continue
+        discs = get_copies_for_volume(conn, vol.volume_id, active_only=False)
+        in_service = sorted({d.location for d in discs if d.status == "ACTIVE"})
+        deprecated = sorted({d.location for d in discs
+                             if d.status == "DEPRECATED"})
+        if in_service:
+            where[label] = f"at {', '.join(in_service)}"
+        elif deprecated:
+            where[label] = f"deprecated disc at {', '.join(deprecated)}"
+    return where
 
 
 def _in_mirror(mirror: Path, pack_id: str) -> bool:
@@ -67,16 +102,19 @@ def _in_mirror(mirror: Path, pack_id: str) -> bool:
 def _log_pick_list(
     args: argparse.Namespace, planned: PlannedRestore,
     shown: dict[str, str] | None = None,
+    where: dict[str, str] | None = None,
 ) -> int:
     """Print the ``restore plan`` pick list; 1 when packs are missing.
 
     *shown* is the status to print for each volume with no disc in
-    service (LOST for a lost one, Q33).  A pack on no disc in service
+    service (LOST for a lost one, Q33).  *where* is where each volume's
+    discs are kept (:func:`_disc_locations`, #1009).  A pack on no disc in service
     that is still in the mirror is not lost: the next ``lcsas stage``
     puts it on a new disc (#1009).  Only the rest make a restore from
     discs impossible.
     """
     shown = shown or {}
+    where = where or {}
     pick_list = planned.pick_list
     resolved = planned.plan.snapshot_id
     asked = (f" ({args.snapshot_id})"
@@ -93,12 +131,13 @@ def _log_pick_list(
                 alt for s in sources for alt in s.alternates if alt != label
             })
             also = f"  also on: {', '.join(also_on)}" if also_on else ""
+            at = f"  {where[label]}" if label in where else ""
             logger.info(f"  {label:<30} {len(sources):>4} packs  "
-                       f"({total / (1024 * 1024):.1f} MB){also}")
+                       f"({_size_text(total)}){at}{also}")
         logger.info("")
         logger.info(f"  Total: {pick_list.total_packs} packs across "
                    f"{len(pick_list.volumes)} volumes "
-                   f"({pick_list.total_bytes / (1024 * 1024):.1f} MB)")
+                   f"({_size_text(pick_list.total_bytes)})")
 
     if pick_list.deprecated_disc_labels:
         logger.warning(
@@ -109,8 +148,9 @@ def _log_pick_list(
         )
         for label, hashes in sorted(pick_list.deprecated_disc_labels.items()):
             status = f"  [{shown[label]}]" if label in shown else ""
+            at = f"  {where[label]}" if label in where else ""
             logger.warning(
-                "    %s%s  (%d pack(s))", label, status, len(hashes)
+                "    %s%s  (%d pack(s))%s", label, status, len(hashes), at,
             )
 
     for label, hashes in sorted(pick_list.unconfirmed_volume_labels.items()):
@@ -165,12 +205,15 @@ def cmd_restore_exec(args: argparse.Namespace) -> int:
         return 1
     if not _validate_config_or_exit(config, skip_staging=True):
         return 1
+    password_file = _exec_password_file(config, args)
+    if password_file is None:
+        return 1
     with _open_catalog(args, config, mode="read") as conn:
         planned = prepare_restore(
             config, conn,
             repo_name=args.repo,
             snapshot_id=args.snapshot_id,
-            password_file=args.password_file,
+            password_file=password_file,
         )
     if planned is None:
         return 1
@@ -182,7 +225,7 @@ def cmd_restore_exec(args: argparse.Namespace) -> int:
             staging_path=config.staging_path,
             snapshot_id=args.snapshot_id,
             target_path=args.restore_folder,
-            password_file=args.password_file,
+            password_file=password_file,
             cache_dir=args.cache_dir,
             volume_dir=args.volume_dir,
             # Only the interactive path reads --iso-dir.
@@ -195,6 +238,30 @@ def cmd_restore_exec(args: argparse.Namespace) -> int:
         logger.error("%s", exc)
         logger.error("Nothing was restored.")
         return 1
+
+
+def _exec_password_file(
+    config: LCSASConfig, args: argparse.Namespace,
+) -> Path | None:
+    """``restore exec``'s password file (#1009): ``--password-file``, else
+    the repository's ``password_file`` in lcsas.toml.  None, logged, when
+    there is neither."""
+    if args.password_file is not None:
+        return Path(args.password_file)
+    repo_cfg = config.repositories.get(args.repo)
+    if repo_cfg is None:
+        # prepare_restore's words, said before the catalog is opened.
+        logger.error(f"repository '{args.repo}' not found in config.")
+        return None
+    if repo_cfg.password_file is None:
+        logger.error(
+            "[repos.%s] in lcsas.toml has no password_file. Name the "
+            "password file with --password-file.", args.repo,
+        )
+        return None
+    logger.info("Password file: %s (password_file in [repos.%s])",
+                repo_cfg.password_file, args.repo)
+    return repo_cfg.password_file
 
 
 #: The interactive restore's questions for a disc's mount path

@@ -541,6 +541,39 @@ def estate_card_reminder(args: argparse.Namespace, tail: str) -> str:
     repeats the ``--config``/``--catalog`` the owner typed, so it reads the
     same archive.
     """
+    return (
+        f"Next: print the estate card again (lcsas{_typed_globals(args)} "
+        f"estate card --output estate-card.txt) {tail}."
+    )
+
+
+def password_card_reminder(
+    args: argparse.Namespace, name: str, split: bool,
+) -> str:
+    """The line ``repo add`` prints before the estate card's (#1009): the
+    new repository's password needs its own card, or its share cards
+    when lcsas.toml says its password is split.  *name* is its
+    ``[repos.<name>]`` key, as ``--repo`` takes it."""
+    import shlex
+
+    repo = shlex.quote(name)
+    if split:
+        return (
+            f"Next: split its password into share cards (lcsas"
+            f"{_typed_globals(args)} password split --repo {repo}): "
+            f"lcsas.toml says it is split."
+        )
+    return (
+        f"Next: make its password card (lcsas{_typed_globals(args)} password "
+        f"card --repo {repo} --output "
+        f"{shlex.quote(f'password-card-{name}.txt')}) and write "
+        f"the password on it by hand."
+    )
+
+
+def _typed_globals(args: argparse.Namespace) -> str:
+    """The ``--config``/``--catalog`` the owner typed, for a printed
+    command that must read the same archive."""
     import shlex
 
     globals_ = ""
@@ -548,10 +581,7 @@ def estate_card_reminder(args: argparse.Namespace, tail: str) -> str:
         globals_ += f" --config {shlex.quote(str(args.config))}"
     if getattr(args, "db", None):
         globals_ += f" --catalog {shlex.quote(str(args.db))}"
-    return (
-        f"Next: print the estate card again (lcsas{globals_} estate card "
-        f"--output estate-card.txt) {tail}."
-    )
+    return globals_
 
 
 def _config_mirror(config: LCSASConfig | None, name: str) -> Path | None:
