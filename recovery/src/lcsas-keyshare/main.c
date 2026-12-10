@@ -36,7 +36,8 @@
  * reads none: --passphrase is an unknown option, and
  * LCSAS_SHARE_PASSPHRASE is not read.  The old name,
  * LCSAS_KEYSHARE_PASSPHRASE, is still refused if set (#934), as the
- * Python combiner refuses it.
+ * Python combiner refuses it, with the same words: the cards have no
+ * passphrase, so unset it (#1079).
  *
  * C89; reuses the SLIP-0039 combiner library.
  */
@@ -429,10 +430,12 @@ int main(int argc, char **argv)
 
     /* #934: the old variable is refused, first, so a passphrase set
      * under the old name is never silently ignored.  (No passphrase is
-     * read under any name, #967: the cards are made without one.) */
+     * read under any name, #967: the cards are made without one, so
+     * the message says to unset it, #1079.) */
     if (getenv("LCSAS_KEYSHARE_PASSPHRASE") != NULL) {
-        fprintf(stderr, "lcsas-shares: LCSAS_KEYSHARE_PASSPHRASE was "
-                        "renamed: use LCSAS_SHARE_PASSPHRASE\n");
+        fprintf(stderr, "lcsas-shares: LCSAS_KEYSHARE_PASSPHRASE is set, "
+                        "but share cards have no passphrase: unset "
+                        "LCSAS_KEYSHARE_PASSPHRASE and run again\n");
         return EXIT_USAGE;
     }
 

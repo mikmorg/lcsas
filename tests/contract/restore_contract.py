@@ -47,6 +47,7 @@ from typing import Literal
 
 from tests.contract.disc_catalog import (
     NO_CATALOG,
+    NO_PROMPT,
     NO_RECORD,
     NONE_LISTED,
     Vol,
@@ -222,6 +223,12 @@ class Faults:
     #: Builder only (#1064): an older snapshot of the same tree is added,
     #: with one byte flipped, so its MAC fails.
     damaged_old_snapshot: bool = False
+    #: #1072: other copies of the packs of ``corrupted``, each on a data
+    #: disc in the mount folder: (its folder and label, True when its
+    #: copy has the same byte flipped too).  The repository's own copy
+    #: is the corrupted one, and is found first.  A ``catalog`` then
+    #: puts those packs on its volumes.
+    copies: tuple[tuple[str, bool], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -774,6 +781,82 @@ CASES: list[Case] = [
             summary=_NOT_ALL,
         ),
     ),
+    # #1072: a copy whose blob fails its MAC is set aside, and the blob
+    # is read from another copy: one on another disc in a drive, or (at
+    # the disc prompt) on another disc the catalog lists.  When every
+    # copy fails, the file is "pack damaged" as with one copy.
+    Case(
+        name="blob fails its MAC: read from another copy",
+        before=_MISSING_PACK_BEFORE,
+        tree=_MISSING_PACK_TREE,
+        faults=Faults(corrupted=(b"b",), copies=((_T1, False),)),
+        expect=Outcome(
+            exit=ReaderExit.OK,
+            summary=_DONE,
+            says=(r"\[lcsas-restore\] the copy at \S+ is damaged; looking "
+                  r"for another copy\.",
+                  rf"\[lcsas-restore\] read from another copy at "
+                  rf"\S*{_T1}/data/\S+\."),
+        ),
+        replaces="new (#1072)",
+    ),
+    Case(
+        name="blob fails its MAC in every copy",
+        before=_MISSING_PACK_BEFORE,
+        tree=_MISSING_PACK_TREE,
+        faults=Faults(corrupted=(b"b",), copies=((_T1, True),)),
+        expect=Outcome(
+            exit=ReaderExit.NOT_ALL_RESTORED,
+            failures=(("b", _PACK_DAMAGED),),
+            summary=_NOT_ALL,
+            says=(rf"\[lcsas-restore\] the copy at \S*{_T1}/data/\S+ is "
+                  r"damaged; looking for another copy\.",),
+            never_says=(r"read from another copy",),
+        ),
+        replaces="new (#1072)",
+    ),
+    Case(
+        name="blob fails its MAC: the prompt names the other disc",
+        before=_MISSING_PACK_BEFORE,
+        tree=_MISSING_PACK_TREE,
+        faults=Faults(corrupted=(b"b",), copies=((_T1, True),),
+                      catalog=(Vol(_T1), Vol(_T2)), answers=b"q\n"),
+        # Not the disc in the drive, whose copy failed too.
+        expect=Outcome(exit=ReaderExit.READER_QUIT, restored=ANY,
+                       discs=(_T2,)),
+        replaces="new (#1072)",
+    ),
+    Case(
+        name="blob fails its MAC: 's' for the other disc",
+        before=_MISSING_PACK_BEFORE,
+        tree=_MISSING_PACK_TREE,
+        faults=Faults(corrupted=(b"b",), copies=((_T1, True),),
+                      catalog=(Vol(_T1), Vol(_T2)), answers=b"s\n"),
+        expect=Outcome(
+            exit=ReaderExit.NOT_ALL_RESTORED,
+            failures=(("b", _PACK_DAMAGED),),
+            summary=_NOT_ALL,
+            discs=(_T2,),
+            says=(rf"skipping disc {_T2}; the files that need it are "
+                  r"listed at the end\.",),
+        ),
+        replaces="new (#1072)",
+    ),
+    Case(
+        name="blob fails its MAC: no other disc to ask for",
+        before=_MISSING_PACK_BEFORE,
+        tree=_MISSING_PACK_TREE,
+        faults=Faults(corrupted=(b"b",), copies=((_T1, True),),
+                      catalog=(Vol(_T1),), answers=b"q\n"),
+        # The catalog names only the disc whose copy failed: no prompt.
+        expect=Outcome(
+            exit=ReaderExit.NOT_ALL_RESTORED,
+            failures=(("b", _PACK_DAMAGED),),
+            summary=_NOT_ALL,
+            discs=NO_PROMPT,
+        ),
+        replaces="new (#1072)",
+    ),
     Case(
         name="an index file fails its MAC",
         repo="builder", pack_per_blob=True,
@@ -1252,7 +1335,7 @@ def _small_tmpfs(mnt: Path):  # type: ignore[no-untyped-def]
 def _command(reader: str, repo: Path, target: Path, pwfile: Path,
              snapshot: str | None, faults: Faults, empty: Path,
              work: Path) -> list[str]:
-    mounts = work / "mnt" if faults.discs else empty
+    mounts = work / "mnt" if faults.discs or faults.copies else empty
     if reader == "tier1":
         cmd = [str(tier1_binary()), "--repo", str(repo),
                "--password-file", str(pwfile),
@@ -1265,7 +1348,7 @@ def _command(reader: str, repo: Path, target: Path, pwfile: Path,
         cmd = [sys.executable, "-I", str(tier3_script(work.parent)),
                "--repo", str(repo), "--password-file", str(pwfile),
                "--interactive", "on" if faults.answers is not None else "off"]
-        if faults.discs:
+        if faults.discs or faults.copies:
             cmd += ["--mount-point", str(repo / "data"),
                     "--mount-point", str(mounts)]
     if faults.catalog is not None:
@@ -1308,6 +1391,26 @@ def _write_disc_catalogs(discs: tuple[DiscCat, ...], packs: list[str],
         os.utime(path, (newest - disc.age, newest - disc.age))
 
 
+def _write_other_copies(copies: tuple[tuple[str, bool], ...],
+                        damaged: list[tuple[str, int, str]], repo: Path,
+                        mounts: Path) -> None:
+    """#1072: each disc of *copies* as a folder in *mounts* with its
+    ``volume_info.json`` and a copy of each corrupted pack of *repo*
+    (taken before the damage), with the byte flipped when it says so."""
+    for name, bad in copies:
+        folder = mounts / name
+        for pack, at, how in damaged:
+            if how != "corrupted":
+                continue
+            dest = folder / "data" / pack[:2] / pack
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            data = bytearray((repo / "data" / pack[:2] / pack).read_bytes())
+            if bad:
+                data[at] ^= 0xFF
+            dest.write_bytes(bytes(data))
+        (folder / "volume_info.json").write_text(json.dumps({"label": name}))
+
+
 def _run(cmd: list[str], stdin: bytes,
          env: Mapping[str, str] | None = None,
          ) -> subprocess.CompletedProcess[bytes]:
@@ -1347,7 +1450,10 @@ def run_reader(reader: str, case: Case, built: Built, work: Path) -> Outcome:
     # unless the case names the folder otherwise.
     set_id = case.faults.set_id or repo.name
     if case.faults.catalog is not None:
-        write_catalog(work / "catalog.db", built.missing_packs,
+        # #1072: with other copies, the catalog holds the damaged packs.
+        on_discs = [pack for pack, _at, how in built.damaged_packs
+                    if case.faults.copies and how == "corrupted"]
+        write_catalog(work / "catalog.db", built.missing_packs + on_discs,
                       case.faults.catalog,
                       knows_pack=case.faults.catalog_knows_pack,
                       repo_id=set_id)
@@ -1374,6 +1480,8 @@ def run_reader(reader: str, case: Case, built: Built, work: Path) -> Outcome:
                     + first.stderr.decode("utf-8", "replace"))
         for pack in built.missing_packs:
             (repo / "data" / pack[:2] / pack).unlink()
+        _write_other_copies(case.faults.copies, built.damaged_packs, repo,
+                            work / "mnt")
         for pack, at, how in built.damaged_packs:
             if how == "unreadable":
                 os.chmod(repo / "data" / pack[:2] / pack, 0)
