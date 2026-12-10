@@ -39,12 +39,13 @@ def test_fault_inject_sweep_no_crashes() -> None:
         pytest.skip("cc not installed")
     # MAX_N=100 for CI/dev runs, not the full sweep.  Each run is a whole
     # test binary: the sweep took 625 s on CI before rc15, and the rc15
-    # test_disc_locator cases took it past the old 900 s.  The limit
-    # stays well inside the job's own (opt-in-gates.yml).
+    # test_disc_locator cases took it past the old 900 s.  The #1072
+    # copy-retry tests made it 21-26 min, with runs past 30 (2026-12-10),
+    # so 2700 s.  The limit stays inside the job's own (opt-in-gates.yml).
     max_n = os.environ.get("LCSAS_FAULT_INJECT_MAX_N", "100")
     res = subprocess.run(
         ["make", "-C", str(RECOVERY), "fault-inject", f"MAX_N={max_n}"],
-        capture_output=True, text=True, timeout=1800,
+        capture_output=True, text=True, timeout=2700,
     )
     assert res.returncode == 0, (
         f"fault-inject reported a crash:\n"
