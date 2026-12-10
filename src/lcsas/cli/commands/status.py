@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from lcsas.burn.orchestrator import PasswordChange
     from lcsas.config.settings import LCSASConfig
     from lcsas.db.models import Pack
+    from lcsas.db.volume_copies import LostDisc
 
 logger = get_logger()
 
@@ -441,8 +442,8 @@ def _status_json(
 class _LostDiscs(NamedTuple):
     """The discs recorded as lost, and what their locations lack now."""
 
-    #: ``(label, location)`` of every lost disc not back in service.
-    discs: list[tuple[str, str]]
+    #: Every lost disc not back in service.
+    discs: list[LostDisc]
     #: location -> how many packs of its lost discs' volumes no disc in
     #: service there holds (only locations that lack some).
     lacking: dict[str, int]
@@ -456,13 +457,13 @@ def _lost_discs(conn: sqlite3.Connection) -> _LostDiscs:
 
     found = lost_discs(conn)
     by_location: dict[str, list[int]] = {}
-    for _label, loc, vid in found:
-        by_location.setdefault(loc, []).append(vid)
+    for d in found:
+        by_location.setdefault(d.location, []).append(d.volume_id)
     lacking = {
         loc: n for loc, vids in sorted(by_location.items())
         if (n := volume_packs_missing_at(conn, vids, loc))
     }
-    return _LostDiscs([(label, loc) for label, loc, _ in found], lacking)
+    return _LostDiscs(list(found), lacking)
 
 
 def _log_lost_discs(lost: _LostDiscs) -> None:
@@ -471,7 +472,14 @@ def _log_lost_discs(lost: _LostDiscs) -> None:
     gives them back; else one plain line, as the loss stays a fact."""
     if not lost.discs:
         return
-    discs = ", ".join(f"{label} at {loc}" for label, loc in lost.discs)
+    # The disc number only where another disc of the volume is recorded
+    # at the same place (schema v11): the reinstate step needs it there.
+    discs = ", ".join(
+        f"{d.label} at {d.location}"
+        + (f" (disc number {d.disc_number})" if d.needs_number else "")
+        for d in lost.discs)
+    number = (" (adding --disc-number N for a disc named by its number)"
+              if any(d.needs_number for d in lost.discs) else "")
     if not lost.lacking:
         logger.info(
             "Discs recorded as lost (whereabouts unknown): %s. Every pack "
@@ -487,8 +495,8 @@ def _log_lost_discs(lost: _LostDiscs) -> None:
     logger.warning(
         "WARNING: %d disc(s) recorded as lost (whereabouts unknown): %s. "
         "%s. If a lost disc turns up, put it back in service with 'lcsas "
-        "disc reinstate <label> <location>'.",
-        len(lost.discs), discs, steps,
+        "disc reinstate <label> <location>'%s.",
+        len(lost.discs), discs, steps, number,
     )
 
 
@@ -788,8 +796,9 @@ def _cmd_status(args: argparse.Namespace) -> int:
                 meta_discs=meta_json,
             )
             doc["lost_discs"] = [
-                {"label": label, "location": loc}
-                for label, loc in lost.discs
+                {"label": d.label, "location": d.location,
+                 "disc_number": d.disc_number}
+                for d in lost.discs
             ]
 
     if getattr(args, "json", False):

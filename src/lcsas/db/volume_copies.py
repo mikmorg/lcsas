@@ -19,6 +19,7 @@ import json
 import sqlite3
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
+from typing import NamedTuple
 
 from lcsas.db.lifecycle import VolumeLifecycle
 from lcsas.db.models import VolumeCopy
@@ -859,13 +860,26 @@ def disc_status_word(conn: sqlite3.Connection, disc: VolumeCopy) -> str:
     return "destroyed"
 
 
-def lost_discs(conn: sqlite3.Connection) -> list[tuple[str, str, int]]:
+class LostDisc(NamedTuple):
+    """A disc recorded as lost, as :func:`lost_discs` lists it."""
+
+    label: str
+    location: str
+    volume_id: int
+    #: The disc number (``volume_copies.id``).
+    disc_number: int
+    #: True when another disc of the volume is recorded at the same
+    #: place, so the owner needs the disc number to name this one.
+    needs_number: bool
+
+
+def lost_discs(conn: sqlite3.Connection) -> list[LostDisc]:
     """Every disc recorded as lost (``disc destroy --lost``) and not put
-    back in service: ``(label, location, volume_id)``, by label then
-    location.  A lost disc shares the DESTROYED status with a destroyed
-    one; :func:`disc_status_word` tells them apart (#1009).  Since schema
-    v11 one entry per lost disc, so two lost discs of one volume at one
-    place are two entries."""
+    back in service, by label, location and disc number.  A lost disc
+    shares the DESTROYED status with a destroyed one;
+    :func:`disc_status_word` tells them apart (#1009).  Since schema v11
+    one entry per lost disc, so two lost discs of one volume at one place
+    are two entries."""
     rows = conn.execute(
         """SELECT v.label AS vlabel, vc.* FROM volume_copies vc
            JOIN volumes v USING (volume_id)
@@ -874,7 +888,9 @@ def lost_discs(conn: sqlite3.Connection) -> list[tuple[str, str, int]]:
     ).fetchall()
     found = [(str(r["vlabel"]), _row_to_copy(r)) for r in rows]
     return [
-        (label, d.location, d.volume_id) for label, d in found
+        LostDisc(label, d.location, d.volume_id, d.id,
+                 bool(_disc_number_tag(conn, d)))
+        for label, d in found
         if disc_status_word(conn, d) == "lost"
     ]
 

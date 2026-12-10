@@ -292,7 +292,9 @@ output of plain `lcsas status` is unchanged.
   catalog older than v11 (one `status` reads without migrating).
 - `lost_discs` lists each disc recorded as lost (`lcsas disc destroy
   --lost`) and not put back in service, as `{"label": LABEL, "location":
-  LOCATION}` (#1009).
+  LOCATION, "disc_number": N}` (#1009). Two lost discs of one volume at
+  one location are two entries; `lcsas disc reinstate LABEL LOCATION
+  --disc-number N` puts one back.
 - `format` is 1. It changes only when a field changes meaning or is
   removed. New fields can appear without a change.
 

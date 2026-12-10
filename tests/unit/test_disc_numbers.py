@@ -282,13 +282,31 @@ def test_status_names_each_lost_disc(
                     "Home", "--disc-number", n) == 0
     c = get_connection(cfg.parent / "catalog.db")
     try:
-        assert lost_discs(c) == [("V1", "Home", 1), ("V1", "Home", 1)]
+        assert [tuple(d) for d in lost_discs(c)] == [
+            ("V1", "Home", 1, 1, True), ("V1", "Home", 1, 2, True)]
     finally:
         c.close()
     capsys.readouterr()
     assert _cli(cfg, "status", "--json") == 0
     doc = json.loads(capsys.readouterr().out)
-    assert doc["lost_discs"] == [{"label": "V1", "location": "Home"}] * 2
+    assert doc["lost_discs"] == [
+        {"label": "V1", "location": "Home", "disc_number": 1},
+        {"label": "V1", "location": "Home", "disc_number": 2}]
+
+
+def test_status_names_the_disc_number_of_a_lost_disc_beside_another(
+    cfg: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The text names a lost disc's number only where another disc of
+    its volume is recorded at the same place."""
+    assert _cli(cfg, "disc", "destroy", "--lost", "--yes", "V1", "Home",
+                "--disc-number", "2") == 0
+    assert _cli(cfg, "disc", "destroy", "--lost", "--yes", "V2",
+                "Home") == 0
+    caplog.clear()
+    assert _cli(cfg, "status") == 0
+    assert ("recorded as lost (whereabouts unknown): V1 at Home (disc "
+            "number 2), V2 at Home.") in caplog.text
 
 
 def test_consolidation_deprecates_both_discs_at_one_place(cfg: Path) -> None:
