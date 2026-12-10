@@ -67,7 +67,12 @@ lcsas [--config lcsas.toml] [--catalog catalog.db] meta build --output DIR \
 ```
 
 `--config` / `--catalog` are **global** flags and must come *before* the
-subcommand. `--output` / `-o` is required.
+subcommand. `--output` / `-o` is required. It must be a new or empty
+folder, or one an earlier `meta build` made: a rebuild first removes
+everything a META build writes there, so the folder ends up as a build
+into an empty one would leave it (#1113). A folder holding anything
+else is refused, and nothing in it is removed: the root
+`MANIFEST.sha256` would list that file as part of the disc.
 
 **Prerequisites:**
 - `rustic` and `xorriso` available on PATH (`_REQUIRED_TOOLS`,
@@ -678,8 +683,10 @@ catalog policy (no `catalog.db`).
   ensures the refreshed source is clean of `__pycache__`.
 - `test_no_incomplete_marker_after_build` confirms a successful rebuild
   leaves no `.incomplete` flag.
-- Gap: no idempotency / overwrite test on re-running `build()` over an
-  existing output directory.
+- `tests/unit/test_meta_rebuild_stale_1113.py` builds three times into
+  one folder (a config, another config, none) and compares each result
+  with a build of the same inputs into an empty folder; it also checks
+  that a folder holding other files is refused and left as it was.
 
 **Source refs:** `cmd_meta_build` (`src/lcsas/cli/commands/meta.py`);
 `MetaVolumeBuilder.build` + `_bundle_source` (`src/lcsas/meta/builder.py`).

@@ -208,12 +208,15 @@ def main(argv: list[str] | None = None) -> int:
     """
     args = list(sys.argv[1:] if argv is None else argv)
 
-    # #934, #967: the old variable is refused first, as lcsas-shares
-    # refuses it, so a passphrase set under it is never silently ignored.
+    # #934, #967, #1079: the old variable is refused first, as
+    # lcsas-shares refuses it, so a passphrase set under it is never
+    # silently ignored.  No passphrase is read under any name: the cards
+    # are made without one, so the message says to unset it.
     if "LCSAS_KEYSHARE_PASSPHRASE" in os.environ:
         sys.stderr.write(
-            f"{_PROG}: LCSAS_KEYSHARE_PASSPHRASE was renamed: use "
-            "LCSAS_SHARE_PASSPHRASE\n"
+            f"{_PROG}: LCSAS_KEYSHARE_PASSPHRASE is set, but share cards "
+            "have no passphrase: unset LCSAS_KEYSHARE_PASSPHRASE and run "
+            "again\n"
         )
         return EXIT_USAGE
 
