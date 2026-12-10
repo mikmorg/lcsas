@@ -2450,6 +2450,7 @@ static void test_1133_items_badly_stored(void)
         "{\"name\":\"d-null\",\"type\":\"dir\",\"subtree\":null},"
         "{\"name\":\"d-list\",\"type\":\"dir\",\"subtree\":[\"ab\"]},"
         "{\"name\":\"d-short\",\"type\":\"dir\",\"subtree\":\"ab\"},"
+        "{\"name\":\"d-long\",\"type\":\"dir\",\"subtree\":\"" TREE_ID "0\"},"
         "{\"name\":\"d-none\",\"type\":\"dir\"},"
         RAW_FILE("e-null", 0, ",\"content\":null") ","
         RAW_FILE("e-empty", 0, ",\"content\":[]") ","
@@ -2484,8 +2485,16 @@ static void test_1133_items_badly_stored(void)
     /* A subtree id that is not 64 characters is not in the index (#909;
      * it used to leave the folder empty with no row). */
     listed(target, "d-short/", "blob not in index: ab", "1133_items");
-    if (failure_rows(target) != 12) {
-        fprintf(stderr, "FAIL 1133_items: %d rows, want 12:\n%s\n",
+    /* Longer: never read as the tree its first 64 characters name (the
+     * row shows 64 of them, #909). */
+    listed(target, "d-long/", "blob not in index: " TREE_ID, "1133_items");
+    sprintf(p, "%s/d-long", target);
+    if (count_entries(p) != 0) {
+        fprintf(stderr, "FAIL 1133_items: d-long is not empty\n");
+        fails++;
+    }
+    if (failure_rows(target) != 13) {
+        fprintf(stderr, "FAIL 1133_items: %d rows, want 13:\n%s\n",
                 failure_rows(target), g_list);
         fails++;
     }

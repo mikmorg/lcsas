@@ -155,18 +155,18 @@ tree.c:1542   DEFENSIVE   decode_link_target: the second lcsas_b64_decode over t
 tree.c:1993   INTRACTABLE   tree_restore_recurse ENOSPC/EDQUOT classifier on mkdir_p fail (#221); a non-ENOSPC mkdir failure is tested, the fs-full branch is integration-only
 tree.c:1997   INTRACTABLE   "  (LCSAS_TREE_DISK_FULL, exit 74)
 tree.c:1998   INTRACTABLE   "
-tree.c:2094   INTRACTABLE   tree_restore_recurse ENOSPC/EDQUOT classifier on symlink() fail (#221); needs a filesystem-full target - integration-only
-tree.c:2098   INTRACTABLE   "  (LCSAS_TREE_DISK_FULL, exit 74)
-tree.c:2099   INTRACTABLE   "
-tree.c:2110   INTRACTABLE   symlink() EPERM/EOPNOTSUPP/ENOSYS: link listed as not restored (#224/#783); needs a non-POSIX (FAT32/exFAT/SMB) target - integration-only (test_tier1_fat32_target.py)
-tree.c:2237   INTRACTABLE   write_failures_file write fail after a successful open (#783); needs a filesystem-full target - integration-only
-tree.c:2243   INTRACTABLE   "
+tree.c:2099   INTRACTABLE   tree_restore_recurse ENOSPC/EDQUOT classifier on symlink() fail (#221); needs a filesystem-full target - integration-only
+tree.c:2103   INTRACTABLE   "  (LCSAS_TREE_DISK_FULL, exit 74)
+tree.c:2104   INTRACTABLE   "
+tree.c:2115   INTRACTABLE   symlink() EPERM/EOPNOTSUPP/ENOSYS: link listed as not restored (#224/#783); needs a non-POSIX (FAT32/exFAT/SMB) target - integration-only (test_tier1_fat32_target.py)
+tree.c:2242   INTRACTABLE   write_failures_file write fail after a successful open (#783); needs a filesystem-full target - integration-only
 tree.c:2248   INTRACTABLE   "
-tree.c:2249   INTRACTABLE   "
-tree.c:2250   INTRACTABLE   "
-tree.c:2251   INTRACTABLE   "
-tree.c:2298   INTRACTABLE   lcsas_tree_restore summary for links the target cannot hold (#783); same constraint as 1634
-tree.c:2321   VOLATILE   lcsas_tree_restore rows-lost summary (#783); reached only when 248/260 are, by the fault-inject sweep
+tree.c:2253   INTRACTABLE   "
+tree.c:2254   INTRACTABLE   "
+tree.c:2255   INTRACTABLE   "
+tree.c:2256   INTRACTABLE   "
+tree.c:2303   INTRACTABLE   lcsas_tree_restore summary for links the target cannot hold (#783); same constraint as 1634
+tree.c:2326   VOLATILE   lcsas_tree_restore rows-lost summary (#783); reached only when 248/260 are, by the fault-inject sweep
 ```<!-- EXEMPTIONS-FENCE-END -->
 
 ## Path forward

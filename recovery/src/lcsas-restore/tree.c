@@ -2031,17 +2031,22 @@ tree_restore_recurse(const char *repo_path,
 #endif
                 /* #1133: a subtree id that is not 64 characters is not
                  * in the index: the folder is listed (#909), as in tier
-                 * 3, not left silently empty. */
+                 * 3, not left silently empty, and never read as the
+                 * tree its first 64 characters name. */
                 if (subtree_i >= 0
+                        && toks[subtree_i].type == LCSAS_JSON_STRING
+                        && toks[subtree_i].size != 64) {
+                    not_in_index_reason((char *)blob + toks[subtree_i].start,
+                                        (size_t)toks[subtree_i].size,
+                                        g_reason);
+                    nr_report_entry(rep, NR_FAILED, node_path, NULL, 0,
+                                    g_reason, NR_FOLDER);
+                } else if (subtree_i >= 0
                         && toks[subtree_i].type == LCSAS_JSON_STRING) {
                     char sub_hex[65];
                     int sub_rc;
-                    size_t sub_len = (size_t)toks[subtree_i].size;
-                    if (sub_len > 64) sub_len = 64;
-                    memset(sub_hex, 0, sizeof sub_hex);
-                    memcpy(sub_hex, (char *)blob + toks[subtree_i].start,
-                           sub_len);
-                    sub_hex[sub_len] = '\0';
+                    memcpy(sub_hex, (char *)blob + toks[subtree_i].start, 64);
+                    sub_hex[64] = '\0';
                     sub_rc = tree_restore_recurse(repo_path, mk, ix,
                                                   sub_hex, node_path,
                                                   target_root, locator,
