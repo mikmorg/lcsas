@@ -461,23 +461,49 @@ class _HuffmanTable:
         self.num_bits = num_bits
 
 
-def _build_huffman_from_weights(weights: list[int]) -> _HuffmanTable:
-    """Build a Huffman decode table from per-symbol weights.
+#: The largest Huffman table log (and weight) the reference decoder
+#: accepts: ``HUF_TABLELOG_MAX`` in the vendored libzstd.
+_HUF_TABLELOG_MAX = 12
 
-    RFC 8878 §4.2.1: a weight ``w`` means bit-length ``max_bits+1-w``
-    (weight 0 = symbol absent).  ``max_bits`` is derived from the sum of
-    ``2^(w-1)`` over all symbols.
+
+def _build_huffman_from_weights(weights: list[int]) -> _HuffmanTable:
+    """Build a Huffman decode table from the explicit per-symbol weights.
+
+    RFC 8878 §4.2.1.3: a weight ``w`` means bit-length ``max_bits+1-w``
+    (weight 0 = symbol absent).  The last symbol's weight is not stored:
+    ``max_bits`` is ``highbit(sum of 2^(w-1)) + 1``, so the total rounds
+    up to the next power of two, and the implied weight fills what is
+    left.  When the stored weights already sum to a power of two
+    (#1125: a single stored weight of 1, say) the total is the NEXT one,
+    never the sum itself.
+
+    The checks are those of libzstd's ``HUF_readStats`` (the tier-1
+    decoder), so this accepts exactly the tables it accepts: at most 255
+    stored weights, none and no table log over ``HUF_TABLELOG_MAX``, a
+    power-of-two remainder, and an even number (at least two) of
+    weight-1 symbols.
     """
+    if len(weights) > 255:
+        raise ZstdError("too many Huffman weights")
+    if any(w > _HUF_TABLELOG_MAX for w in weights):
+        raise ZstdError("Huffman weight too large")
     weight_sum = sum((1 << (w - 1)) for w in weights if w > 0)
     if weight_sum == 0:
         raise ZstdError("empty Huffman weight table")
-    max_bits = (weight_sum - 1).bit_length()
+    max_bits = weight_sum.bit_length()  # highbit32(sum) + 1
+    if max_bits > _HUF_TABLELOG_MAX:
+        raise ZstdError("Huffman table log too large")
     # The last symbol's weight is inferred so the table is complete.
     left = (1 << max_bits) - weight_sum
-    if left & (left - 1) != 0 or left == 0:
+    if left & (left - 1) != 0:
         raise ZstdError("invalid Huffman weight distribution")
     last_weight = left.bit_length()
     weights = weights + [last_weight]
+    # A complete prefix code has an even number of longest codes, and
+    # at least two of them.
+    rank1 = weights.count(1)
+    if rank1 < 2 or rank1 & 1:
+        raise ZstdError("invalid Huffman weight distribution")
 
     table_size = 1 << max_bits
     symbols = [0] * table_size
