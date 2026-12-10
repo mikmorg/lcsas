@@ -212,23 +212,25 @@ def test_wide_names_that_fit_are_restored(
     assert _nothing_lost(target, _WIDE) == {}
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "#1129: the Linux vfat and exfat drivers drop a trailing dot or "
-    "space, so 'dot.' overwrites 'dot' with no row (silent loss)"))
 @pytest.mark.parametrize("fs", ["fat32", "exfat"])
 @pytest.mark.parametrize("reader", ["tier1", "tier3"])
 def test_trailing_dots_and_spaces_are_never_lost_silently(
     reader: str, fs: str, tmp_path: Path, mount_target: object,
     tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
-    """The Linux vfat and exfat drivers drop a trailing dot or space;
-    RESTORE.txt promises no reason for that, but either way neither file
-    of a pair may be lost silently."""
+    """The Linux vfat and exfat drivers drop a trailing dot (and maybe a
+    trailing space): "dot." opened "dot" and replaced its bytes, with no
+    row (#1129).  Neither file of a pair may be lost silently; the
+    second is listed with the case-clash row (RESTORE.txt, TARGET
+    FILESYSTEM LIMITATIONS)."""
     repo = build_repo(tmp_path, _TAILS)
     target = mount_target(fs, 64)  # type: ignore[operator]
     res = _restore(reader, repo, target, tmp_path, tmp_path_factory)
     assert res.returncode in (0, 4), res.stderr
-    _nothing_lost(target, _TAILS)
+    listed = _nothing_lost(target, _TAILS)
+    assert listed.get("dot.") == CASE_CLASH, res.stderr
+    assert set(listed.values()) <= {CASE_CLASH}, listed
+    assert res.returncode == (4 if listed else 0), res.stderr
 
 
 _MIB = b"\0" * (1 << 20)
