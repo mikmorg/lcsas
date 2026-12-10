@@ -620,34 +620,38 @@ def _burn_iso_readback(
 ) -> tuple[bool, str | None]:
     """burn-iso's check of the disc in *device* against the ISO (#664).
 
-    The same steps as the direct burn path (``_verify_burned_disc``): the
-    PVD volume ID equals *label* (FUP-01: the right disc), then exactly
-    *iso_size_bytes* read back from the device must have the ISO's
-    SHA-256.  That read covers every byte of the image, so no separate
-    ``xorriso -check_media`` pass runs (#1081: it doubled the time and
-    its fixed timeout failed good BD50/BDXL discs).  Returns ``(passed,
-    hash read back)``; the hash is None when the read-back did not run or
-    failed.
+    The same steps as the direct burn path
+    (:func:`~lcsas.burn.disc_check.check_disc`): the PVD volume ID equals
+    *label* (FUP-01: the right disc), then exactly *iso_size_bytes* read
+    back from the device must have the ISO's SHA-256.  That read covers
+    every byte of the image, so no separate ``xorriso -check_media`` pass
+    runs (#1081: it doubled the time and its fixed timeout failed good
+    BD50/BDXL discs).  Returns ``(passed, hash read back)``; the hash is
+    None when the read-back did not run or failed.
     """
-    from lcsas.burn.device_verify import read_device_sha256
+    from lcsas.burn.disc_check import Found, RecordedImage, check_disc
 
-    disc_id = runner.read_disc_volume_id(device=device)
-    if disc_id != label:
+    check = check_disc(
+        runner, device, label,
+        # An empty ISO has nothing to compare the disc with.
+        lambda: RecordedImage(iso_sha256 or None, iso_size_bytes or None),
+    )
+    if check.found is Found.WRONG_DISC:
         logger.error(
             "Disc in %s identifies as '%s' — expected '%s'. "
-            "Wrong disc?", device, disc_id, label,
+            "Wrong disc?", device, check.disc_id, label,
         )
         return False, None
-    if not iso_sha256 or not iso_size_bytes:
+    if check.found in (Found.NO_HASH, Found.NO_SIZE):
         logger.error("The ISO is empty; there is nothing to compare the "
                      "disc with.")
         return False, None
-    try:
-        device_sha256 = read_device_sha256(device, iso_size_bytes)
-    except (OSError, ValueError) as exc:
-        logger.error(f"Reading the disc back from {device} failed: {exc}")
+    if check.found is Found.READ_ERROR:
+        logger.error(f"Reading the disc back from {device} failed: "
+                     f"{check.error}")
         return False, None
-    if device_sha256 != iso_sha256:
+    device_sha256 = check.device_sha256 or ""
+    if check.found is not Found.MATCH:
         logger.error(
             f"The disc in {device} does not match the ISO: read back "
             f"SHA-256 {device_sha256}, ISO SHA-256 {iso_sha256}."

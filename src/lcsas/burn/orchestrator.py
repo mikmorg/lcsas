@@ -21,6 +21,7 @@ from pathlib import Path
 
 from lcsas.burn import planning, tool_versions
 from lcsas.burn.device_verify import read_device_sha256
+from lcsas.burn.disc_check import Found, RecordedImage, check_disc
 from lcsas.burn.iso_checks import (
     check_pack_hashes,
     check_rs03_augmented,
@@ -2822,6 +2823,8 @@ class BurnOrchestrator:
         with no hash on record and no ISO to hash (#1081).
         ``-check_media`` alone never grants a pass when a hash is on
         record: any readable disc sitting in the tray would pass it.
+        The steps are :func:`~lcsas.burn.disc_check.check_disc`, as
+        ``burn-iso`` and ``verify`` run them.
 
         Records VERIFY_PASS/VERIFY_FAIL events with ``commit=False``
         (the caller owns the transaction), dated *event_date* when given:
@@ -2837,51 +2840,61 @@ class BurnOrchestrator:
             )
             return False
 
-        # Disc identity: the PVD Volume ID was written from the volume
-        # label at mastering time, so a mismatch means the disc in the
-        # drive is not this volume at all (wrong disc never swapped, or
-        # a silently failed burn left an old disc behind).  [FMA-03]
-        disc_id = self._xorriso.read_disc_volume_id(device)
-        if disc_id != label:
+        def image() -> RecordedImage:
+            expected_hash = sv.iso_sha256
+            if not expected_hash:
+                if iso_path.exists():
+                    # Only a re-burn reaches this: _burn_preflight refuses
+                    # a never-burned volume with no hash (#665), so the
+                    # #370 crash case never burns.  A VERIFIED volume from
+                    # a pre-Phase-13 session has no hash but may still
+                    # have its ISO: re-hash it for a full read-back
+                    # comparison instead of downgrading to
+                    # readability-only (#699 kept this).
+                    expected_hash = sha256_file(iso_path)
+                else:
+                    # Genuine pre-Phase-13 row (no hash ever recorded) AND
+                    # the ISO is gone: readability is all the evidence
+                    # available — preserve old semantics.  Only here does
+                    # -check_media run: the hash read-back reads every
+                    # byte of the image, so a second full pass would only
+                    # add hours and a timeout that rolled back a good
+                    # disc (#1081).
+                    return RecordedImage(
+                        None, None,
+                        check_media=lambda: self._xorriso.verify_disc(device),
+                    )
+            iso_size = sv.iso_size_bytes
+            if iso_size is None and iso_path.exists():
+                # Pre-v7 session row: the ISO file is still around — take
+                # the authoritative length from it.
+                iso_size = iso_path.stat().st_size
+            return RecordedImage(expected_hash, iso_size)
+
+        check = check_disc(self._xorriso, device, label, image,
+                           read_device=self._device_reader)
+        found = check.found
+        if found is Found.WRONG_DISC:
+            # Disc identity: the PVD Volume ID was written from the volume
+            # label at mastering time, so a mismatch means the disc in the
+            # drive is not this volume at all (wrong disc never swapped,
+            # or a silently failed burn left an old disc behind).  [FMA-03]
             return fail(
-                f"Disc in {device} identifies as '{disc_id}' — "
+                f"Disc in {device} identifies as '{check.disc_id}' — "
                 f"expected '{label}'. Wrong disc?"
             )
-
-        expected_hash = sv.iso_sha256
-        if not expected_hash:
-            if iso_path.exists():
-                # Only a re-burn reaches this: _burn_preflight refuses a
-                # never-burned volume with no hash (#665), so the #370
-                # crash case never burns.  A VERIFIED volume from a
-                # pre-Phase-13 session has no hash but may still have its
-                # ISO: re-hash it for a full read-back comparison instead
-                # of downgrading to readability-only (#699 kept this).
-                expected_hash = sha256_file(iso_path)
-            else:
-                # Genuine pre-Phase-13 row (no hash ever recorded) AND the
-                # ISO is gone: readability is all the evidence available —
-                # preserve old semantics.  Only here does -check_media
-                # run: the hash read-back below reads every byte of the
-                # image, so a second full pass would only add hours and a
-                # timeout that rolled back a good disc (#1081).
-                if not self._xorriso.verify_disc(device):
-                    return fail("Post-burn read-back failed")
-                add_event(
-                    self._conn, sv.volume_id, "VERIFY_PASS",
-                    location=location,
-                    event_date=event_date,
-                    detail="Post-burn read-back (no hash on record)",
-                    commit=False,
-                )
-                return True
-
-        iso_size = sv.iso_size_bytes
-        if iso_size is None and iso_path.exists():
-            # Pre-v7 session row: the ISO file is still around — take
-            # the authoritative length from it.
-            iso_size = iso_path.stat().st_size
-        if iso_size is None:
+        if found is Found.NO_HASH_READ_FAILED:
+            return fail("Post-burn read-back failed")
+        if found is Found.NO_HASH_READ_OK:
+            add_event(
+                self._conn, sv.volume_id, "VERIFY_PASS",
+                location=location,
+                event_date=event_date,
+                detail="Post-burn read-back (no hash on record)",
+                commit=False,
+            )
+            return True
+        if found is Found.NO_SIZE:
             _logger.warning(
                 "cannot device-verify %s: no recorded ISO size "
                 "(pre-upgrade session) and the ISO file is gone — "
@@ -2894,15 +2907,13 @@ class BurnOrchestrator:
                 "(pre-upgrade session); -check_media alone is "
                 "insufficient evidence"
             )
-
-        try:
-            device_hash = self._device_reader(device, iso_size)
-        except OSError as exc:
-            return fail(f"device read-back failed: {exc}")
-
-        if device_hash != expected_hash:
+        if found is Found.READ_ERROR:
+            return fail(f"device read-back failed: {check.error}")
+        device_hash = check.device_sha256 or ""
+        if found is not Found.MATCH:
+            expected_hash = check.image.sha256 if check.image else ""
             return fail(
-                f"device hash mismatch: expected {expected_hash[:8]}.., "
+                f"device hash mismatch: expected {(expected_hash or '')[:8]}.., "
                 f"got {device_hash[:8]}.."
             )
 
