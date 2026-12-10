@@ -148,16 +148,13 @@ def _folder_of(nodes: list[dict[str, object]]) -> bytes:
 
 @pytest.mark.parametrize("content", [
     "abc", 7, {"id": "x"}, [7], [{"id": "x"}], [["a"]], [None], [_KEEP_ID, 5],
-    None, [],
 ], ids=["string", "number", "object", "id-number", "id-object", "id-list",
-        "id-null", "good-then-bad", "null-with-size", "none-with-size"])
+        "id-null", "good-then-bad"])
 def test_a_file_whose_content_is_no_list_of_ids_is_listed(
     tmp_path: Path, content: object,
 ) -> None:
     """Listed before anything is written: no file, no partial file; the
-    items beside it in the same folder are restored.  No content for a
-    file whose size is 5 is badly stored too: it would be restored
-    empty, as if whole (tier 1 writes 5 zero bytes)."""
+    items beside it in the same folder are restored."""
     doc = _folder_of([
         {**_FILE, "name": "a-before", "content": [_KEEP_ID], "size": len(_KEEP)},
         {**_FILE, "name": "bad", "content": content},

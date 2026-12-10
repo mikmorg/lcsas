@@ -513,7 +513,8 @@ to do:
     the backup's record of this item, or of what is in this folder, is
     not in the form the restore programs read.  The disc is not at
     fault: the program that made the backup wrote it that way, so
-    another copy of the disc does not help.  Try rustic (tier 2).
+    another copy of the disc does not help.  An older backup of the
+    set, chosen with --snapshot (see below), may hold it whole.
   * "name refused" or "link refused": the backup holds a name or a
     link this computer cannot use.  Try another computer (for example
     Linux instead of Windows), or restore with rustic (tier 2).
