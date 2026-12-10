@@ -15,7 +15,6 @@ import logging
 import shutil
 import subprocess
 from collections import namedtuple
-from dataclasses import replace
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -23,6 +22,7 @@ import pytest
 
 from lcsas.burn.operator import NullOperatorPrompt
 from lcsas.burn.orchestrator import BurnOrchestrator, DiscMetadataTooLargeError
+from lcsas.burn.planning import metadata_reserve, plan_volumes
 from lcsas.config.media import MediaType
 from lcsas.db.connection import get_memory_connection
 from lcsas.db.models import Pack
@@ -53,6 +53,21 @@ def _big_index(config, size: int, files: int = 8) -> None:
     index = config.repositories["family"].mirror_path / "index"
     for i in range(files):
         (index / f"{i:064x}").write_bytes(bytes([i % 251]) * (size // files))
+
+
+def _reserve(conn, config, packs, media, *, configured=None):
+    """:func:`metadata_reserve` with the real measurement of this
+    catalog and mirror, as stage() measures it."""
+    mirrors = {"family": config.repositories["family"].mirror_path}
+    return metadata_reserve(
+        packs, media,
+        configured_bytes=(config.metadata_reserve_bytes
+                          if configured is None else configured),
+        measure=lambda pack_count, volume_count: measure_disc_metadata(
+            conn, mirrors, pack_count=pack_count, volume_count=volume_count,
+            with_source=not media.is_test,
+        ),
+    )
 
 
 def _orch(tmp_path, monkeypatch, *, media=MediaType.TEST_TINY,
@@ -106,14 +121,13 @@ def test_measurement_counts_the_index_catalog_and_tools(tmp_path,
 
 def test_reserve_is_the_larger_of_configured_and_measured(tmp_path,
                                                           monkeypatch):
-    orch, _conn, _config = _orch(tmp_path, monkeypatch, reserve=100)
-    packs = get_unarchived_packs(_conn)
-    reserve, measured = orch._metadata_reserve(packs, MediaType.TEST_TINY)
+    _, conn, config = _orch(tmp_path, monkeypatch, reserve=100)
+    packs = get_unarchived_packs(conn)
+    reserve, measured = _reserve(conn, config, packs, MediaType.TEST_TINY)
     assert reserve == measured.reserve > 100
 
-    orch._config = replace(orch._config,
-                           metadata_reserve_bytes=measured.reserve + 12_345)
-    reserve, measured = orch._metadata_reserve(packs, MediaType.TEST_TINY)
+    reserve, measured = _reserve(conn, config, packs, MediaType.TEST_TINY,
+                                 configured=measured.reserve + 12_345)
     assert reserve == measured.reserve + 12_345
 
 
@@ -133,8 +147,8 @@ def test_large_index_moves_packs_to_more_volumes(tmp_path, monkeypatch):
     """The packs are planned around the measured metadata."""
     orch, conn, config = _orch(tmp_path, monkeypatch, packs=6,
                                pack_size=200_000)
-    before = len(orch._multi_bin_pack(get_unarchived_packs(conn),
-                                      MediaType.TEST_TINY))
+    before = len(orch.plan_volumes(get_unarchived_packs(conn),
+                                   MediaType.TEST_TINY))
     # 600,000 since #1001 (it was 700,000): every disc now also carries
     # the share combiner (96,768 bytes on the ISO, 106,445 with the
     # margin), and with a 700,000-byte index a TEST_TINY disc would keep
@@ -145,11 +159,11 @@ def test_large_index_moves_packs_to_more_volumes(tmp_path, monkeypatch):
     # TEST_TINY disc kept 203,146 bytes, less than one of these packs
     # takes on the disc (205,824).  With 580,000 it keeps 225,674.
     _big_index(config, 580_000)
-    plans = orch._multi_bin_pack(get_unarchived_packs(conn),
-                                 MediaType.TEST_TINY)
+    plans = orch.plan_volumes(get_unarchived_packs(conn),
+                              MediaType.TEST_TINY)
     assert len(plans) > before
-    reserve, _m = orch._metadata_reserve(get_unarchived_packs(conn),
-                                         MediaType.TEST_TINY)
+    reserve, _m = _reserve(conn, config, get_unarchived_packs(conn),
+                           MediaType.TEST_TINY)
     for packs, _bytes in plans:
         used = sum(pack_disc_bytes(p.size_bytes) for p in packs)
         assert used + reserve <= MediaType.TEST_TINY.usable_bytes
@@ -184,23 +198,23 @@ def test_production_plan_keeps_its_rs03_rung(tmp_path, monkeypatch):
     """On ECC media every planned volume, with its measured metadata,
     stays within the usable bytes, so RS03 pads it to the medium's own
     rung with at least the minimum redundancy."""
-    orch, _conn, _config = _orch(tmp_path, monkeypatch, reserve=0)
     big = DiscMetadataSize(catalog=150_000_000, repositories=50_000_000,
                            tools=1_000_000, texts=100_000,
                            iso_overhead=400_000)
-    monkeypatch.setattr(
-        "lcsas.burn.orchestrator.measure_disc_metadata",
-        lambda *a, **k: big,
-    )
     media = MediaType.CD700
     packs = [
         Pack(pack_id=i, sha256=f"{i:064x}", size_bytes=60_000_000,
              repo_id="family", is_pruned=False, created_at="")
         for i in range(1, 21)
     ]
-    reserve, _m = orch._metadata_reserve(packs, media)
+    # The planner is pure: the measurement is passed in.
+    reserve, measured = metadata_reserve(
+        packs, media, configured_bytes=0,
+        measure=lambda pack_count, volume_count: big,
+    )
     assert reserve == big.reserve
-    plans = orch._multi_bin_pack(packs, media, reserve)
+    plans = plan_volumes(packs, media, reserve=reserve, measured=measured,
+                         configured_bytes=0).volumes
     assert sum(len(p) for p, _b in plans) == len(packs)
     for vol_packs, _bytes in plans:
         image = reserve + sum(pack_disc_bytes(p.size_bytes) for p in vol_packs)
@@ -220,8 +234,8 @@ def test_metadata_too_large_stops_before_staging(tmp_path, monkeypatch):
         orch.stage()
     msg = str(exc.value)
     assert "TEST_TINY" in msg
-    reserve, _m = orch._metadata_reserve(get_unarchived_packs(conn),
-                                         MediaType.TEST_TINY)
+    reserve, _m = _reserve(conn, config, get_unarchived_packs(conn),
+                           MediaType.TEST_TINY)
     assert f"{reserve:,}" in msg
     orch._xorriso.create_iso.assert_not_called()
     assert list_volumes(conn) == []

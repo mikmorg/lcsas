@@ -19,8 +19,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from lcsas.binpack.algorithm import first_fit_decreasing
-from lcsas.burn import tool_versions
+from lcsas.burn import planning, tool_versions
 from lcsas.burn.device_verify import read_device_sha256
 from lcsas.burn.iso_checks import (
     check_pack_hashes,
@@ -35,6 +34,13 @@ from lcsas.burn.operator import (
     NullOperatorPrompt,
     OperatorPrompt,
     eject_tray,
+)
+from lcsas.burn.planning import (
+    DiscMetadataTooLargeError as DiscMetadataTooLargeError,
+)
+from lcsas.burn.planning import (
+    PlannedVolume,
+    UnderfilledVolume,
 )
 from lcsas.burn.tool_versions import ToolPreflight
 from lcsas.config.media import MediaType
@@ -94,7 +100,6 @@ from lcsas.staging.metadata import (
     HolographicInjector,
     measure_disc_metadata,
     mirror_metadata_problem,
-    pack_disc_bytes,
 )
 from lcsas.staging.repo_marker import repo_markers
 from lcsas.utils.fs import dir_size_bytes, ensure_dir, safe_remove_tree
@@ -117,10 +122,6 @@ class LowRedundancyError(StagingError):
 
 class NothingToStageError(StagingError, ValueError):
     """Every unarchived pack already waits on a staged volume (#672)."""
-
-
-class DiscMetadataTooLargeError(StagingError):
-    """One disc cannot hold the disc metadata and a pack (#811)."""
 
 
 class PasswordChangedAfterSplitError(StagingError):
@@ -576,25 +577,6 @@ class StageResult:
     # its pack space than the minimum fill.  When it was the only
     # volume, nothing is staged: session_id is "" and manifests is empty.
     underfilled: UnderfilledVolume | None = None
-
-
-@dataclass(frozen=True)
-class UnderfilledVolume:
-    """A planned volume below the minimum fill, not staged (#701)."""
-
-    pack_count: int
-    data_bytes: int
-    pack_space_bytes: int
-    fill_pct: float
-    min_fill_pct: float
-
-    def describe(self, media_name: str) -> str:
-        return (
-            f"{self.pack_count} pack(s), {self.data_bytes:,} bytes: "
-            f"{self.fill_pct:.1f}% of a {media_name} volume's pack space "
-            f"({self.pack_space_bytes:,} bytes), below the minimum fill of "
-            f"{self.min_fill_pct:g}%"
-        )
 
 
 @dataclass
@@ -1537,7 +1519,11 @@ class BurnOrchestrator:
 
         # 2. Measure the metadata every disc carries (#811), then
         #    bin-pack into multiple volumes.  Both before any side effect.
-        reserve, measured = self._metadata_reserve(packs_to_stage, mt)
+        reserve, measured = planning.metadata_reserve(
+            packs_to_stage, mt,
+            configured_bytes=self._config.metadata_reserve_bytes,
+            measure=self._measure(mt),
+        )
         logger.debug(
             "%sDisc metadata: about %s bytes measured (%s); reserving "
             "%s bytes on each %s disc (metadata_reserve_mb: %s bytes).",
@@ -1545,14 +1531,14 @@ class BurnOrchestrator:
             measured.describe(), f"{reserve:,}", mt.name,
             f"{self._config.metadata_reserve_bytes:,}",
         )
-        self._check_metadata_fits(packs_to_stage, mt, reserve, measured)
-        volume_plans = self._multi_bin_pack(packs_to_stage, mt, reserve)
-
         # #701: a last volume below the minimum fill waits for more data.
         # Decided on the plan, before any side effect.
-        volume_plans, underfilled = self._trim_underfilled(
-            volume_plans, mt, min_fill_pct, partial=partial, reserve=reserve,
+        plan = planning.plan_volumes(
+            packs_to_stage, mt, reserve=reserve, measured=measured,
+            configured_bytes=self._config.metadata_reserve_bytes,
+            min_fill_pct=min_fill_pct, partial=partial,
         )
+        volume_plans, underfilled = plan.volumes, plan.underfilled
         if not volume_plans:
             self._password_change_preflight()  # #1003, as above
             logger.info(
@@ -1610,7 +1596,7 @@ class BurnOrchestrator:
             total_bytes = sum(b for _, b in volume_plans)
             logger.info(f"[DRY RUN] {len(volume_plans)} volume(s) planned "
                         f"on {mt.name}")
-            pack_space = self._pack_space_bytes(mt, reserve)
+            pack_space = planning.pack_space_bytes(mt, reserve)
             for i, (packs, vol_bytes) in enumerate(volume_plans, 1):
                 fill_pct = (vol_bytes / mt.capacity_bytes) * 100
                 space_pct = vol_bytes / pack_space * 100
@@ -3543,202 +3529,37 @@ class BurnOrchestrator:
 
     def plan_volumes(
         self, packs: list[Pack], media_type: MediaType,
-    ) -> list[tuple[list[Pack], int]]:
+    ) -> list[PlannedVolume]:
         """The volumes :meth:`stage` makes of exactly *packs*, with no
-        side effect: the measured reserve (#811) and the same bin-packing.
+        side effect: the measured reserve (#811) and the same bin-packing
+        (:mod:`lcsas.burn.planning`).
 
         ``lcsas consolidate`` previews with it, so the volume count it
         shows is the one ``consolidate --execute`` stages (#862).  Raises
         as :meth:`stage` does when the packs cannot fit.
         """
-        reserve, measured = self._metadata_reserve(packs, media_type)
-        self._check_metadata_fits(packs, media_type, reserve, measured)
-        return self._multi_bin_pack(packs, media_type, reserve)
-
-    def _multi_bin_pack(
-        self,
-        packs: list[Pack],
-        media_type: MediaType,
-        reserve: int | None = None,
-    ) -> list[tuple[list[Pack], int]]:
-        """Bin-pack packs into multiple volumes.
-
-        *reserve* is the space kept for the disc metadata on each volume;
-        None measures it (:meth:`_metadata_reserve`), as :meth:`stage`
-        does.  Each pack counts with its ISO 9660 overhead
-        (:func:`~lcsas.staging.metadata.pack_disc_bytes`).
-
-        Returns list of (selected_packs, total_bytes) tuples, one per
-        volume; total_bytes is the packs' own size.
-        """
-        if reserve is None:
-            reserve = self._metadata_reserve(packs, media_type)[0]
-        remaining_packs = list(packs)
-        volume_plans: list[tuple[list[Pack], int]] = []
-
-        while remaining_packs:
-            items = [
-                (p.sha256, pack_disc_bytes(p.size_bytes))
-                for p in remaining_packs
-            ]
-            selected_items, leftover_items = first_fit_decreasing(
-                items,
-                capacity=media_type.usable_bytes,
-                reserved=reserve,
-            )
-
-            if not selected_items:
-                # None of the remaining packs fit — they're all too large.
-                usable = media_type.usable_bytes - reserve
-                oversized = [
-                    p for p in remaining_packs
-                    if pack_disc_bytes(p.size_bytes) > usable
-                ]
-                if oversized:
-                    _logger.error(
-                        "%d pack(s) exceed %s usable capacity (%d bytes) "
-                        "and can never be archived on this media type: %s",
-                        len(oversized),
-                        media_type.name,
-                        usable,
-                        ", ".join(
-                            f"{p.sha256[:12]} ({p.size_bytes:,} B)"
-                            for p in oversized[:10]
-                        ),
-                    )
-                    details = ", ".join(
-                        f"{p.sha256[:12]} ({p.size_bytes:,} bytes)" for p in oversized
-                    )
-                    raise ValueError(
-                        f"{len(oversized)} pack(s) exceed {media_type.name} usable "
-                        f"capacity ({usable:,} bytes) and can never be archived on "
-                        f"this media type: {details}. "
-                        f"Consider using a larger media type (e.g. BDXL100)."
-                    )
-                raise ValueError(
-                    f"Cannot fit remaining packs into {media_type.name} "
-                    f"(usable={media_type.usable_bytes}, "
-                    f"reserved={reserve})"
-                )
-
-            selected_hashes = {sha for sha, _size in selected_items}
-            selected_packs = [
-                p for p in remaining_packs if p.sha256 in selected_hashes
-            ]
-            total_bytes = sum(p.size_bytes for p in selected_packs)
-            volume_plans.append((selected_packs, total_bytes))
-
-            remaining_packs = [
-                p for p in remaining_packs if p.sha256 not in selected_hashes
-            ]
-
-        return volume_plans
-
-    def _pack_space_bytes(self, media_type: MediaType, reserve: int) -> int:
-        """Bytes of packs one volume can hold: what _multi_bin_pack fills.
-
-        The medium's usable bytes (after the ECC share) less the metadata
-        *reserve*.  A volume with this many bytes of packs is 100% full.
-        """
-        return max(1, media_type.usable_bytes - reserve)
-
-    def _metadata_reserve(
-        self, packs: list[Pack], media_type: MediaType,
-    ) -> tuple[int, DiscMetadataSize]:
-        """The space kept for the disc metadata on each volume (#811).
-
-        ``max(metadata_reserve_mb, measured + margin)``: the configured
-        reserve is a floor, and the measurement
-        (:func:`~lcsas.staging.metadata.measure_disc_metadata`) covers an
-        archive whose catalog and index files have outgrown it.  Returns
-        the reserve and the measurement.
-        """
-        configured = self._config.metadata_reserve_bytes
-        measured = measure_disc_metadata(
-            self._conn, self._get_mirror_paths(),
-            pack_count=len(packs), volume_count=1,
-            with_source=not media_type.is_test,
+        reserve, measured = planning.metadata_reserve(
+            packs, media_type,
+            configured_bytes=self._config.metadata_reserve_bytes,
+            measure=self._measure(media_type),
         )
-        # The catalog gains rows for each volume of the stage: estimate
-        # how many volumes the packs need, then count them in.
-        space = media_type.usable_bytes - max(configured, measured.reserve)
-        if space > 0 and len(packs) > 1:
-            pack_bytes = sum(pack_disc_bytes(p.size_bytes) for p in packs)
-            extra = -(-pack_bytes // space)  # one more than needed
-            measured = measure_disc_metadata(
+        return planning.plan_volumes(
+            packs, media_type, reserve=reserve, measured=measured,
+            configured_bytes=self._config.metadata_reserve_bytes,
+        ).volumes
+
+    def _measure(self, media_type: MediaType) -> planning.Measure:
+        """Measures the disc metadata of a stage on *media_type* (#811):
+        :func:`~lcsas.staging.metadata.measure_disc_metadata` on this
+        catalog and its mirrors, the LCSAS source only on production
+        media."""
+        def measure(pack_count: int, volume_count: int) -> DiscMetadataSize:
+            return measure_disc_metadata(
                 self._conn, self._get_mirror_paths(),
-                pack_count=len(packs), volume_count=1 + extra,
+                pack_count=pack_count, volume_count=volume_count,
                 with_source=not media_type.is_test,
             )
-        return max(configured, measured.reserve), measured
-
-    def _check_metadata_fits(
-        self,
-        packs: list[Pack],
-        media_type: MediaType,
-        reserve: int,
-        measured: DiscMetadataSize,
-    ) -> None:
-        """Refuse the stage when one disc cannot hold the disc metadata and
-        the smallest pack (#811), before anything is staged.
-
-        A pack too large for the medium even without metadata is left to
-        :meth:`_multi_bin_pack`, which names it.
-        """
-        if not packs:
-            return
-        usable = media_type.usable_bytes
-        smallest = min(pack_disc_bytes(p.size_bytes) for p in packs)
-        if reserve + smallest <= usable:
-            return
-        if smallest > usable - self._config.metadata_reserve_bytes:
-            return  # the pack itself is too large: _multi_bin_pack says so
-        raise DiscMetadataTooLargeError(
-            f"The metadata that goes on every disc needs {reserve:,} bytes "
-            f"({measured.total:,} measured: {measured.describe()}; plus "
-            f"a margin). A {media_type.name} disc holds {usable:,} bytes "
-            f"besides its error correction, so it has no room left for "
-            f"even the smallest pack ({smallest:,} bytes). Nothing was "
-            f"staged.",
-            recovery_hint=(
-                "Use a larger media type: 'lcsas stage --media <type>', "
-                "or media_type in lcsas.toml."
-            ),
-        )
-
-    def _trim_underfilled(
-        self,
-        volume_plans: list[tuple[list[Pack], int]],
-        media_type: MediaType,
-        min_fill_pct: float,
-        *,
-        partial: bool,
-        reserve: int,
-    ) -> tuple[list[tuple[list[Pack], int]], UnderfilledVolume | None]:
-        """Drop the last planned volume when it is below *min_fill_pct* (#701).
-
-        Fill is measured against the volume's pack space
-        (:meth:`_pack_space_bytes`), so a volume packed as full as it can
-        be is at 100%, whatever the medium's ECC share.  Only the last
-        volume is checked: _multi_bin_pack fills each volume as far as
-        the packs allow before it starts the next, so the last one holds
-        what is left over.  With *partial*, or no minimum, nothing is
-        dropped.
-        """
-        if min_fill_pct <= 0 or partial or not volume_plans:
-            return volume_plans, None
-        packs, data_bytes = volume_plans[-1]
-        space = self._pack_space_bytes(media_type, reserve)
-        fill = data_bytes / space * 100
-        if fill >= min_fill_pct:
-            return volume_plans, None
-        return volume_plans[:-1], UnderfilledVolume(
-            pack_count=len(packs),
-            data_bytes=data_bytes,
-            pack_space_bytes=space,
-            fill_pct=fill,
-            min_fill_pct=min_fill_pct,
-        )
+        return measure
 
     def _write_session_manifest(
         self,
