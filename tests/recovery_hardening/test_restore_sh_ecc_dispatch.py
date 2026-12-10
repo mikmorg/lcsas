@@ -132,15 +132,17 @@ def test_clean_disc_exits_zero_no_fix(tmp_path: Path) -> None:
 
 
 def test_no_ecc_header_exits_five(tmp_path: Path) -> None:
-    """lcsas-ecc verify's 2 ("no RS03 header") is the script's 5: its own
-    2 is a usage error (#887)."""
+    """lcsas-ecc verify's 2 ("no usable RS03 layer": none, or one too
+    damaged to trust) is the script's 5: its own 2 is a usage error
+    (#887, #1139)."""
     recovery = _recovery_fixture(tmp_path)
     img = _image(tmp_path)
     res = _run(["--check-disc", str(img), str(recovery)],
                {"LCSAS_TEST_ECC_VERIFY_RC": "2"})
     assert res.returncode == ScriptExit.NO_ECC == 5, res.stderr
     assert "ECC-CALL: fix" not in res.stdout
-    assert "no RS03 ECC parity" in res.stderr
+    assert "found no RS03 ECC data it can use" in res.stderr
+    assert "too damaged to trust" in res.stderr
 
 
 # ── damage + autofix success: verify 1, fix 0 → exit 0 ────────────────
