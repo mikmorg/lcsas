@@ -128,6 +128,12 @@ def _heir(archive: dict[str, object], work: Path, name: str, *,
         for p in gone:
             shutil.copy2(shutil.which("rustic") or "rustic", p.with_name("rustic-static"))
             p.unlink()
+        # #1130: tools/lib holds the build host's whole stdlib next to
+        # zstandard, and restore.sh puts it on PYTHONPATH for any
+        # python3, so another minor version dies at `import re`.  Taken
+        # away (as in test_tier3_heir_journey.py): the reader uses its
+        # built-in zstd decoder.
+        shutil.rmtree(meta / "tools" / "lib", ignore_errors=True)
     for sub in ("home", "tmp"):
         (run / sub).mkdir()
     out = run / "restored"

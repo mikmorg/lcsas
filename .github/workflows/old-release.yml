@@ -41,6 +41,12 @@ jobs:
           python-version: "3.11"
       - name: Install rustic (pinned; the one pin lives in the action)
         uses: ./.github/actions/install-rustic
+      - name: Install xorriso and dvdisaster (the old release's stage masters ISOs)
+        run: |
+          sh .github/scripts/apt-prepare.sh
+          sudo apt-get update
+          sudo apt-get install -y xorriso dvdisaster
+          xorriso -version
       - name: Install LCSAS (editable, with dev deps)
         run: make dev
       - name: Old releases' archives, restored by HEAD
