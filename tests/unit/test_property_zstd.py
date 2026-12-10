@@ -5,11 +5,9 @@ of ``test_zstd_pure_malformed.py``:
 
 - round trip: whatever ``zstandard`` (the reference encoder, a dev
   dependency) compresses, with or without a checksum and a content
-  size, the decoder gives back byte for byte.  Until #1125 is fixed an
-  example that fails with exactly its error (Huffman weights that sum to
-  a power of two, at any level) is set aside; the frame hypothesis found
-  is pinned below as a strict xfail.  When it passes, drop the marker
-  and the guard;
+  size, at every level, the decoder gives back byte for byte.  The
+  frame hypothesis found for #1125 (Huffman weights that sum to a power
+  of two) is pinned below;
 - damage: a frame cut short, with bytes changed, or bytes that only
   start with the magic number give bytes or :class:`ZstdError`, the
   decoder's one documented error (the tier-3 restore catches only that
@@ -18,9 +16,8 @@ of ``test_zstd_pure_malformed.py``:
 
 from __future__ import annotations
 
-import pytest
 import zstandard
-from hypothesis import assume, given
+from hypothesis import given
 from hypothesis import strategies as st
 
 from lcsas.restore._zstd_pure import ZstdError, decompress
@@ -28,8 +25,6 @@ from lcsas.restore._zstd_pure import ZstdError, decompress
 from .hypothesis_profile import examples
 
 _MAGIC = b"\x28\xb5\x2f\xfd"
-#: The decoder's error for a valid frame it cannot read yet (#1125).
-_ISSUE_1125 = "invalid Huffman weight distribution"
 
 
 @st.composite
@@ -57,22 +52,14 @@ def _compress(data: bytes, level: int, checksum: bool, size: bool) -> bytes:
 
 
 @examples(150)
-@given(_plain(), st.integers(1, 19), st.booleans(), st.booleans())
+@given(_plain(), st.integers(1, 22), st.booleans(), st.booleans())
 def test_what_zstandard_compresses_decodes_byte_for_byte(
     data: bytes, level: int, checksum: bool, size: bool,
 ) -> None:
     frame = _compress(data, level, checksum, size)
-    try:
-        out = decompress(frame, max_output_size=max(len(data), 1))
-    except ZstdError as exc:
-        # #1125, and nothing else: remove with the xfail below.
-        assume(str(exc) != _ISSUE_1125)
-        raise
-    assert out == data
+    assert decompress(frame, max_output_size=max(len(data), 1)) == data
 
 
-@pytest.mark.xfail(strict=True, raises=ZstdError,
-                   reason="#1125: Huffman weights that sum to a power of two")
 def test_huffman_weights_summing_to_a_power_of_two_decode() -> None:
     """A frame hypothesis found (zstd 1.5.7, level 13): one direct
     weight of 1, so two symbols of weight 1 (RFC 8878 4.2.1.3)."""
