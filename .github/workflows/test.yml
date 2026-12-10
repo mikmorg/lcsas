@@ -200,7 +200,8 @@ jobs:
             --require tests/integration/test_meta_volume_restore.py::TestMetaVolumeRestore::test_restored_files_match_originals \
             --require tests/integration/test_pure_python_restore.py::TestPurePythonFallbackRestore::test_fallback_matches_rustic_restore \
             --require tests/integration/test_owner_restore_commands.py::test_restore_exec_volume_dir_restores_byte_identical \
-            --require tests/integration/test_interactive_restore.py::TestInteractiveRestore::test_interactive_restore_completes
+            --require tests/integration/test_interactive_restore.py::TestInteractiveRestore::test_interactive_restore_completes \
+            --require tests/integration/test_rustic_runner_real.py::test_backup_reports_what_it_stored
 
       - name: shellcheck ratchet (recovery/scripts/*.sh)
         run: |
