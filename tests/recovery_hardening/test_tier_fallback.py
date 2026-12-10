@@ -307,7 +307,8 @@ def test_tier3_mount_dirs_appended_when_not_in_pack_search(tmp_path: Path) -> No
 
 def test_tier3_pythonpath_set_from_bundled_zstandard(tmp_path: Path) -> None:
     """When tools/lib/python3.X/zstandard/ exists under META_ROOT,
-    PYTHONPATH is exported so tier-3 can import zstandard (lines 1138-1146)."""
+    PYTHONPATH is exported so tier-3 can import zstandard: a folder holding
+    only the package (#1130)."""
     recovery, pybin_dir = _make_tier3_fixture(tmp_path)
     (pybin_dir / "python3").write_text(textwrap.dedent("""\
         #!/bin/sh
@@ -342,8 +343,13 @@ def test_tier3_pythonpath_set_from_bundled_zstandard(tmp_path: Path) -> None:
         "PYTHONPATH for zstandard not logged to stderr; "
         f"stderr:\n{res.stderr}"
     )
-    assert zstd_libdir in res.stdout, (
-        f"zstandard lib dir not in PYTHONPATH; stdout:\n{res.stdout}"
+    # #1130: a folder of the package alone, not the lib dir (a whole
+    # standard library on a real META disc).
+    assert "/tools/python-path" in res.stdout, (
+        f"zstandard folder not in PYTHONPATH; stdout:\n{res.stdout}"
+    )
+    assert zstd_libdir not in res.stdout, (
+        f"the lib dir itself is on PYTHONPATH; stdout:\n{res.stdout}"
     )
 
 

@@ -66,10 +66,18 @@ def _heir_tier3(inst: ScratchInstall, name: str, out: Path) -> subprocess.Comple
                      p.with_name("rustic-static"))
         p.unlink()
     # A zstandard built for another Python: the folder is there, the
-    # import fails, as on an heir's computer with another Python.
-    shutil.rmtree(meta / "tools" / "lib", ignore_errors=True)
-    broken = meta / "tools" / "lib" / "python3.99" / "zstandard"
-    broken.mkdir(parents=True)
+    # import fails, as on an heir's computer with another Python.  Next
+    # to it stays the standard library the META builder bundled, with
+    # an `re` that dies as another minor version's does in this Python
+    # ("SRE module mismatch"): restore.sh must not put that folder on
+    # PYTHONPATH (#1130).
+    (lib,) = (meta / "tools" / "lib").glob("python3.*")
+    assert (lib / "re").is_dir(), "the META disc bundles no standard library"
+    (lib / "re" / "__init__.py").write_text(
+        'raise AssertionError("SRE module mismatch")\n')
+    broken = lib / "zstandard"
+    shutil.rmtree(broken, ignore_errors=True)
+    broken.mkdir()
     (broken / "__init__.py").write_text(
         'raise ImportError("built for another Python")\n')
     (work / "home").mkdir()

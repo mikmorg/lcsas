@@ -5275,50 +5275,53 @@ if [ "${LCSAS_ALLOW_PYTHON_TIER:-1}" = "1" ]; then
         IFS="$OLD_IFS3"
         # Issue #239 -- wire PYTHONPATH to the bundled zstandard.
         #
-        # `python_reader.py` does `import zstandard` at module
-        # top (guarded by try/ImportError -> _HAS_ZSTD=False, so a
-        # truly-missing zstandard does NOT crash the script -- it
-        # only fails when a zstd-compressed blob is decompressed).
-        # But every real LCSAS repository IS zstd-compressed (rustic v2
-        # default), so the guard's fallback path would die on the
-        # FIRST pack; tier 3 must find zstandard to succeed.
+        # `python_reader.py` does `import zstandard` at module top
+        # (guarded by try/ImportError: without it the reader uses its
+        # slow built-in zstd decoder, #967).  `MetaVolumeBuilder`
+        # bundles the package at <META>/tools/lib/python3.X/zstandard/;
+        # the bundled per-target CPython at $RECOVERY/bin/$TARGET/
+        # python/ has no zstandard of its own, nor has a host python3.
         #
-        # `MetaVolumeBuilder._bundle_tools` calls
-        # `ToolBundler.bundle_python_package("zstandard")` which
-        # stamps the package at <META>/tools/lib/python3.X/zstandard/.
-        # The bundled per-target CPython at $RECOVERY/bin/$TARGET/
-        # python/ does NOT have zstandard baked in, so we must export
-        # PYTHONPATH for tier 3 to find it.  Glob the python3.X
-        # subdir -- the host-built bundle stamps in the BUILD host's
-        # minor version, which matches the bundled per-target
-        # CPython minor (currently 3.12 ↔ 3.12 per
-        # recovery/UPSTREAM.sha256 and host install).  If a future
-        # version skew breaks ABI, the `import zstandard` guard
-        # still lets tier 3 START and fail on the first decompress
-        # with an actionable error.
+        # #1130: only the zstandard package goes on PYTHONPATH, never
+        # the folder it sits in.  That folder is the META builder's
+        # whole standard library (bundled for tools/bin/python3, which
+        # tier 3 does not run; every Python tier 3 runs has its own),
+        # and a Python of another minor version that found it first
+        # died at `import re` ("SRE module mismatch") before the reader
+        # started.  The package is linked (or copied) into a folder of
+        # its own in this run's tools folder, and that folder is used
+        # only when zstandard loads from it.
         for _zstd_libdir in "$META_ROOT"/tools/lib/python*; do
-            if [ -d "$_zstd_libdir/zstandard" ]; then
-                if [ -n "${PYTHONPATH:-}" ]; then
-                    PYTHONPATH="$_zstd_libdir:$PYTHONPATH"
-                else
-                    PYTHONPATH="$_zstd_libdir"
+            [ -d "$_zstd_libdir/zstandard" ] || continue
+            _zstd_path="${STATE_DIR:+$STATE_DIR/tools/python-path}"
+            if [ -n "$_zstd_path" ]; then
+                rm_tree "$_zstd_path" || true
+                if ! mkdir -p "$_zstd_path" 2>/dev/null \
+                   || { ! ln -s "$_zstd_libdir/zstandard" "$_zstd_path/zstandard" 2>/dev/null \
+                        && ! cp -R "$_zstd_libdir/zstandard" "$_zstd_path/zstandard" 2>/dev/null; }; then
+                    rm_tree "$_zstd_path" || true
+                    _zstd_path=""
                 fi
-                export PYTHONPATH
-                # #967: say it is used only when it loads.  One built
-                # for another Python is skipped by the reader, which
-                # then uses its slow built-in zstd decoder.
-                if ${TIER3_PYLOADER:+"$TIER3_PYLOADER"} "$PYBIN" \
-                        -c 'import zstandard' >/dev/null 2>&1 </dev/null; then
-                    printf '[tier 3] using the bundled zstandard at %s\n' \
-                           "$_zstd_libdir" >&2
-                else
-                    printf '[tier 3] the bundled zstandard at %s does not load in this Python: the slower built-in zstd decoder is used\n' \
-                           "$_zstd_libdir" >&2
-                fi
-                break
             fi
+            # #967: say it is used only when it loads.  One built for
+            # another Python is not used: the reader then uses its slow
+            # built-in zstd decoder.
+            if [ -n "$_zstd_path" ] \
+               && PYTHONPATH="$_zstd_path${PYTHONPATH:+:$PYTHONPATH}" \
+                  ${TIER3_PYLOADER:+"$TIER3_PYLOADER"} "$PYBIN" \
+                  -c 'import zstandard' >/dev/null 2>&1 </dev/null; then
+                PYTHONPATH="$_zstd_path${PYTHONPATH:+:$PYTHONPATH}"
+                export PYTHONPATH
+                printf '[tier 3] using the bundled zstandard at %s\n' \
+                       "$_zstd_libdir" >&2
+            else
+                [ -z "$_zstd_path" ] || rm_tree "$_zstd_path" || true
+                printf '[tier 3] the bundled zstandard at %s does not load in this Python: the slower built-in zstd decoder is used\n' \
+                       "$_zstd_libdir" >&2
+            fi
+            break
         done
-        unset _zstd_libdir
+        unset _zstd_libdir _zstd_path
 
         # --interactive: LCSAS_INTERACTIVE when it is set (on, off or
         # auto, as for tier 1, #805), else on: the blind harness
