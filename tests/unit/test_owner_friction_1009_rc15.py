@@ -33,6 +33,10 @@ from lcsas.db.connection import get_connection
 from lcsas.db.key_escrow import record_split
 from lcsas.db.schema import create_all
 from tests.unit.test_burn_keeps_status import _setup
+from tests.unit.test_consolidate_execute import (  # noqa: F401 (fixture)
+    _consolidate,
+    archive,
+)
 
 
 def _messages(caplog: pytest.LogCaptureFixture) -> str:
@@ -431,6 +435,23 @@ def test_commands_that_print_it_refuse(tmp_path, caplog, argv):
     assert ("[survivability] technical_contact still says EDIT ME"
             in _messages(caplog))
     assert not (tmp_path / "META").exists()
+
+
+def test_consolidate_execute_refuses(archive, caplog):  # noqa: F811
+    cfg, db = archive
+    text = Path(cfg).read_text()
+    Path(cfg).write_text(text.replace(
+        "[survivability]\n", "[survivability]\narchive_owner = 'EDIT ME'\n"))
+    with caplog.at_level(logging.INFO):
+        rc, prompt = _consolidate(cfg)
+    assert rc == 1
+    prompt.assert_not_called()
+    assert "[survivability] archive_owner still says EDIT ME" in _messages(caplog)
+    conn = get_connection(db)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM volumes").fetchone()[0] == 2
+    finally:
+        conn.close()
 
 
 # -- the stage's progress line -----------------------------------------------
