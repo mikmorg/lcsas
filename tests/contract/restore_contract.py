@@ -408,6 +408,79 @@ def _builder_spread_file_tree() -> BuilderTree:
     }
 
 
+#: #1133: the reason for an item, or a folder's listing, that its
+#: (MAC-valid) tree blob does not hold in the shape of a tree; the tree
+#: blob's id follows.
+_BADLY_STORED = "badly stored in the backup: "
+_ALPHA_ID = hashlib.sha256(b"alpha\n").hexdigest()
+
+
+def _builder_badly_stored_folders() -> BuilderTree:
+    """Folders whose tree blob is not the shape of a tree (#1133), and
+    two that are empty (no "nodes", or null), between a and z."""
+    from tests.unit.tier3_repo_builder import RawTree
+
+    k = {"name": "k", "type": "file", "mode": 0o644, "size": 6,
+         "content": [_ALPHA_ID]}
+    return {
+        "a": b"alpha\n",
+        "d-deep": RawTree(b"[" * 100_000),
+        "d-node-null": RawTree(json.dumps({"nodes": [None, k]}).encode()),
+        "d-nodes-5": RawTree(b'{"nodes": 5}'),
+        "d-not-json": RawTree(b"\x80"),
+        "d-null": RawTree(b"null"),
+        "e-absent": RawTree(b"{}"),
+        "e-null": RawTree(b'{"nodes": null}'),
+        "z": b"zed\n",
+    }
+
+
+def _builder_badly_stored_items() -> BuilderTree:
+    """Records the walk cannot use (#1133): a file's content that is no
+    list of ids, or none for a file with data; a folder's subtree that
+    is no id.  A zero-size file with no content is an empty file."""
+    from tests.unit.tier3_repo_builder import RawNode
+
+    def file(size: int, **content: object) -> object:
+        return RawNode({"type": "file", "mode": 0o644, "size": size,
+                        **content})
+
+    return {
+        "a": b"alpha\n",
+        "c-absent": file(5),
+        "c-empty": file(5, content=[]),
+        "c-mixed": file(12, content=[_ALPHA_ID, 7]),
+        "c-null": file(5, content=None),
+        "c-str": file(5, content="abc"),
+        "d-five": RawNode({"type": "dir", "mode": 0o755, "subtree": 5}),
+        "d-short": RawNode({"type": "dir", "mode": 0o755, "subtree": "ab"}),
+        "e-absent": file(0),
+        "e-null": file(0, content=None),
+        "z": b"zed\n",
+    }
+
+
+def _builder_bad_metadata() -> BuilderTree:
+    """Fields that only set metadata, of the wrong JSON type (#1133,
+    #1127): skipped, and the data restored."""
+    from tests.unit.tier3_repo_builder import RawNode
+
+    def alpha(**field: object) -> object:
+        return RawNode({"type": "file", "mode": 0o644, "size": 6,
+                        "content": [_ALPHA_ID], **field})
+
+    return {
+        "a": b"alpha\n",
+        "m-atime": alpha(atime={"a": 1}),
+        "m-hardlink": alpha(inode=[1], links=2),
+        "m-links": alpha(inode=9, links="2"),
+        "m-mtime": alpha(mtime=True),
+        "m-owner": alpha(uid="root", gid=[]),
+        "m-size": alpha(size="big"),
+        "m-xattrs": alpha(extended_attributes=5),
+    }
+
+
 def _builder_subfolder_tree() -> BuilderTree:
     return {
         "a": b"alpha\n",
@@ -465,6 +538,70 @@ CASES: list[Case] = [
             summary=_NOT_ALL,
         ),
         replaces="new (#872, #875: exit 4 in both)",
+    ),
+    Case(
+        # #1133: tier 1 stopped the whole walk (exit 1) on a tree blob
+        # that is not JSON or not an object, and left "nodes": 5, or a
+        # node that is no object, silently out (exit 0).
+        name="tree blobs that are not the shape of a tree",
+        repo="builder",
+        tree=_builder_badly_stored_folders(),
+        expect=Outcome(
+            exit=ReaderExit.NOT_ALL_RESTORED,
+            restored={b"a": File(b"alpha\n"), b"d-deep": Dir(),
+                      b"d-node-null": Dir(), b"d-nodes-5": Dir(),
+                      b"d-not-json": Dir(), b"d-null": Dir(),
+                      b"e-absent": Dir(), b"e-null": Dir(),
+                      b"z": File(b"zed\n")},
+            failures=(
+                ("d-deep/", _BADLY_STORED),
+                ("d-node-null/", _BADLY_STORED),
+                ("d-nodes-5/", _BADLY_STORED),
+                ("d-not-json/", _BADLY_STORED),
+                ("d-null/", _BADLY_STORED),
+            ),
+            summary=_NOT_ALL,
+        ),
+        replaces="new (#1133; tier 3: test_tier3_malformed_trees.py)",
+    ),
+    Case(
+        # #1133: tier 1 restored c-null and c-mixed as zeros up to their
+        # size, and left d-five and d-short empty, all with exit 0.
+        name="items badly stored in their tree",
+        repo="builder",
+        tree=_builder_badly_stored_items(),
+        expect=Outcome(
+            exit=ReaderExit.NOT_ALL_RESTORED,
+            restored={b"a": File(b"alpha\n"), b"d-short": Dir(),
+                      b"e-absent": File(b""), b"e-null": File(b""),
+                      b"z": File(b"zed\n")},
+            failures=(
+                ("c-absent", _BADLY_STORED),
+                ("c-empty", _BADLY_STORED),
+                ("c-mixed", _BADLY_STORED),
+                ("c-null", _BADLY_STORED),
+                ("c-str", _BADLY_STORED),
+                ("d-five/", _BADLY_STORED),
+                # A subtree id of the wrong length is not in the index.
+                ("d-short/", "blob not in index: ab"),
+            ),
+            summary=_NOT_ALL,
+        ),
+        replaces="new (#1133; tier 3: test_tier3_malformed_trees.py)",
+    ),
+    Case(
+        name="metadata fields of the wrong type",
+        repo="builder",
+        tree=_builder_bad_metadata(),
+        expect=Outcome(
+            exit=ReaderExit.OK,
+            restored={b"a": File(b"alpha\n"),
+                      **{n: File(b"alpha\n") for n in (
+                          b"m-atime", b"m-hardlink", b"m-links", b"m-mtime",
+                          b"m-owner", b"m-size", b"m-xattrs")}},
+            summary=_DONE,
+        ),
+        replaces="new (#1133; tier 3: test_tier3_malformed_trees.py)",
     ),
     Case(
         name="symlinks",

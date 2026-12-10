@@ -789,6 +789,51 @@ node_size(const char *src, const lcsas_json_tok *toks, long node_idx)
     return (unsigned long long)n;
 }
 
+/* Issue #1133 -- a tree blob whose MAC and content hash pass holds what
+ * the backup program wrote.  When that is not the shape of a tree (a
+ * writer bug, or format drift), the item or folder is listed with this
+ * reason and the tree blob's id, and the walk goes on, as tier 3 does
+ * (_BADLY_STORED, restic_fallback.py, #1127). */
+#define BADLY_STORED "badly stored in the backup: "
+
+/* #1133: 1 when the "nodes" of a tree (toks[arr], an array) are not all
+ * objects. */
+static int
+nodes_not_objects(const lcsas_json_tok *toks, long ntoks, long arr)
+{
+    long k, n = 0;
+    for (k = arr + 1; k < ntoks && n < toks[arr].size; k++) {
+        if (toks[k].parent != arr) continue;
+        if (toks[k].type != LCSAS_JSON_OBJECT) return 1;
+        n++;
+    }
+    return 0;
+}
+
+/* #1133: 1 when the file node at toks[t] has a "content" that is no
+ * list of blob ids, or none ([], null or absent) while its size is
+ * above 0: restic never stores a non-empty file without content, so
+ * restoring it empty, or as zeros, would lose its data silently.  A
+ * zero-size file with no content is a normal empty file.  Tier 3:
+ * _file_malformed. */
+static int
+file_node_malformed(const char *src, const lcsas_json_tok *toks,
+                    long ntoks, long t)
+{
+    long c = lcsas_json_obj_get(src, toks, t, "content");
+    long k, n = 0;
+    if (c >= 0 && toks[c].type != LCSAS_JSON_NULL) {
+        if (toks[c].type != LCSAS_JSON_ARRAY) return 1;
+        for (k = c + 1; k < ntoks && n < toks[c].size; k++) {
+            if (toks[k].parent != c) continue;
+            if (toks[k].type != LCSAS_JSON_STRING) return 1;
+            n++;
+        }
+        if (n > 0) return 0;
+    }
+    return node_size(src, toks, t) > 0;
+}
+
 void
 lcsas_progress_tick(lcsas_progress *p, unsigned long long blob_len)
 {
@@ -1775,18 +1820,27 @@ tree_restore_recurse(const char *repo_path,
         free(blob);
         return -1;
     }
-    if (ntoks < 0) {
-        fprintf(stderr, "ERROR: tree blob %.64s: invalid JSON\n", tree_id_hex);
+    if (ntoks < -1) {           /* out of memory */
+        fprintf(stderr, "ERROR: tree blob %.64s: out of memory\n",
+                tree_id_hex);
         free(blob);
         return -1;
     }
-    if (toks[0].type != LCSAS_JSON_OBJECT) {
-        fprintf(stderr, "ERROR: tree blob %.64s: invalid JSON\n", tree_id_hex);
-        goto out;
+    /* Issue #1133 -- not JSON, not an object, or "nodes" that is not a
+     * list of objects: the folder is listed and left empty, and the
+     * walk goes on, as for a tree blob that cannot be read (#909).
+     * "nodes" absent or null (Go's empty list) is an empty folder. */
+    nodes_arr = ntoks > 0 && toks[0].type == LCSAS_JSON_OBJECT
+        ? lcsas_json_obj_get((char *)blob, toks, 0, "nodes") : -2;
+    if (nodes_arr == -1
+            || (nodes_arr >= 0 && toks[nodes_arr].type == LCSAS_JSON_NULL)) {
+        rc = 0; goto out;
     }
-
-    nodes_arr = lcsas_json_obj_get((char *)blob, toks, 0, "nodes");
-    if (nodes_arr < 0 || toks[nodes_arr].type != LCSAS_JSON_ARRAY) {
+    if (nodes_arr < 0 || toks[nodes_arr].type != LCSAS_JSON_ARRAY
+            || nodes_not_objects(toks, ntoks, nodes_arr)) {
+        sprintf(g_reason, BADLY_STORED "%.64s", tree_id_hex);
+        nr_report_entry(rep, NR_FAILED, target_dir, NULL, 0, g_reason,
+                        NR_FOLDER);
         rc = 0; goto out;
     }
     node_count = toks[nodes_arr].size;
@@ -1863,6 +1917,19 @@ tree_restore_recurse(const char *repo_path,
                                     ? NR_FOLDER : 0);
                     continue;
                 }
+            }
+            /* Issue #1133: a record the walk cannot use (a file's content
+             * that is no list of blob ids, or none for a file with data;
+             * a folder's subtree that is no id) is listed before anything
+             * is made or removed at its path. */
+            if ((strcmp(type_buf, "file") == 0
+                     && file_node_malformed((char *)blob, toks, ntoks, t))
+                    || (strcmp(type_buf, "dir") == 0 && subtree_i >= 0
+                        && toks[subtree_i].type != LCSAS_JSON_STRING)) {
+                sprintf(g_reason, BADLY_STORED "%.64s", tree_id_hex);
+                nr_report_entry(rep, NR_FAILED, node_path, NULL, 0, g_reason,
+                                strcmp(type_buf, "dir") == 0 ? NR_FOLDER : 0);
+                continue;
             }
             /* Issue #784: never write through what an earlier restore
              * left at this path (see make_way). */
@@ -1962,13 +2029,19 @@ tree_restore_recurse(const char *repo_path,
 #else
                 (void)dir_final_mode;
 #endif
+                /* #1133: a subtree id that is not 64 characters is not
+                 * in the index: the folder is listed (#909), as in tier
+                 * 3, not left silently empty. */
                 if (subtree_i >= 0
-                        && toks[subtree_i].type == LCSAS_JSON_STRING
-                        && toks[subtree_i].size == 64) {
+                        && toks[subtree_i].type == LCSAS_JSON_STRING) {
                     char sub_hex[65];
                     int sub_rc;
-                    memcpy(sub_hex, (char *)blob + toks[subtree_i].start, 64);
-                    sub_hex[64] = '\0';
+                    size_t sub_len = (size_t)toks[subtree_i].size;
+                    if (sub_len > 64) sub_len = 64;
+                    memset(sub_hex, 0, sizeof sub_hex);
+                    memcpy(sub_hex, (char *)blob + toks[subtree_i].start,
+                           sub_len);
+                    sub_hex[sub_len] = '\0';
                     sub_rc = tree_restore_recurse(repo_path, mk, ix,
                                                   sub_hex, node_path,
                                                   target_root, locator,

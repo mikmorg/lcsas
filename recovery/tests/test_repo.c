@@ -1592,8 +1592,10 @@ main(void)
             }
         }
 
-        /* Tree where "nodes" is a string (not an array).  Hits tree.c
-         * line 213: rc = 0; goto out; — a soft skip (rc stays 0). */
+        /* Tree where "nodes" is a string (not an array).  #1133: the
+         * folder (here the target) is listed as badly stored and the
+         * walk ends INCOMPLETE; it used to be skipped with rc 0 and no
+         * row, so less than the backup holds came back with exit 0. */
         {
             char tdir[] = "/tmp/lcsas_test_wrong_nodes_XXXXXX";
             if (mkdtemp(tdir)) {
@@ -1601,11 +1603,12 @@ main(void)
                     repo, &mk, &ix, FIXTURE_WRONG_NODES_TREE_HEX,
                     tdir, tdir, NULL, NULL
                 );
-                /* Wrong-type "nodes" causes a graceful skip (rc=0). */
-                if (rc2 != 0) {
+                if (rc2 != LCSAS_TREE_INCOMPLETE
+                        || !file_has(tdir, "RESTORE_FAILURES.txt",
+                                     "/\tbadly stored in the backup: ")) {
                     fprintf(stderr,
-                            "FAIL: wrong-nodes-type should rc=0, got %d\n",
-                            rc2);
+                            "FAIL: wrong-nodes-type rc=%d, want INCOMPLETE "
+                            "and a 'badly stored' row\n", rc2);
                     fails++;
                 }
                 {

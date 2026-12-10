@@ -47,6 +47,11 @@
  *     listed; where they stay apart, both are made, fresh and resumed.
  *   - #1129: likewise for names apart only in trailing dots and
  *     spaces, which FAT32 and exFAT drop.
+ *   - #1133: a tree blob that is not the shape of a tree lists its
+ *     folder; a file node whose content is no list of ids (or none,
+ *     with a size above 0), or a folder node whose subtree is no id,
+ *     is listed and nothing is made at its path.  "badly stored in the
+ *     backup: <tree id>", as in tier 3; the walk goes on.
  *   - #1079: the FILETIME a Windows build sets, and lcsas_read_file
  *     refuses a file larger than size_t holds (a seam stands in for
  *     a 32-bit system).
@@ -425,9 +430,11 @@ static void test_resume_readonly_partial(void)
     struct stat st;
     sprintf(fpath, "%s/f", target);
     write_file(fpath, "xx", 0444);
+    /* #1133: a file with data has content. */
     g_blobs[0] = "{\"nodes\":[{\"name\":\"f\",\"type\":\"file\","
-                 "\"mode\":292,\"size\":5,\"content\":[]}]}";
-    g_blobs[1] = NULL;
+                 "\"mode\":292,\"size\":5,\"content\":[\"" TREE_ID "\"]}]}";
+    g_blobs[1] = "hello";
+    g_blobs[2] = NULL;
     if (run_scripted(target) != 0) {
         fprintf(stderr, "FAIL ro_partial: rc != 0\n");
         fails++;
@@ -451,10 +458,13 @@ static void test_resume_skip_needs_mtime(void)
     struct stat st;
     struct utimbuf ub;
     sprintf(fpath, "%s/f", target);
+    /* #1133: a file with data has content. */
     g_blobs[0] = "{\"nodes\":[{\"name\":\"f\",\"type\":\"file\","
                  "\"mode\":420,\"size\":3,"
-                 "\"mtime\":\"2020-01-01T00:00:00Z\",\"content\":[]}]}";
-    g_blobs[1] = NULL;
+                 "\"mtime\":\"2020-01-01T00:00:00Z\","
+                 "\"content\":[\"" TREE_ID "\"]}]}";
+    g_blobs[1] = "xyz";
+    g_blobs[2] = NULL;
 
     write_file(fpath, "abc", 0644);
     ub.actime = ub.modtime = (time_t)1000000000;
@@ -1589,10 +1599,13 @@ static void test_909_resume_removes_stale_partial(void)
     (void)utime(p, &ub);
     sprintf(p, "%s/%s", target, partial_of("f", pn));
     write_file(p, "a", 0600);
+    /* #1133: a file with data has content. */
     g_blobs[0] = "{\"nodes\":[{\"name\":\"f\",\"type\":\"file\","
                  "\"mode\":420,\"size\":3,"
-                 "\"mtime\":\"2020-01-01T00:00:00Z\",\"content\":[]}]}";
-    g_blobs[1] = NULL;
+                 "\"mtime\":\"2020-01-01T00:00:00Z\","
+                 "\"content\":[\"" TREE_ID "\"]}]}";
+    g_blobs[1] = "xyz";
+    g_blobs[2] = NULL;
     if (run_scripted(target) != 0) {
         fprintf(stderr, "FAIL 909_resume: rc != 0\n");
         fails++;
@@ -1852,9 +1865,11 @@ static void test_909_readonly_stale_partial(void)
     struct stat st;
     sprintf(p, "%s/%s", target, partial_of("f", pn));
     write_file(p, "xx", 0444);
+    /* #1133: a file with data has content. */
     g_blobs[0] = "{\"nodes\":[{\"name\":\"f\",\"type\":\"file\","
-                 "\"mode\":292,\"size\":5,\"content\":[]}]}";
-    g_blobs[1] = NULL;
+                 "\"mode\":292,\"size\":5,\"content\":[\"" TREE_ID "\"]}]}";
+    g_blobs[1] = "hello";
+    g_blobs[2] = NULL;
     if (geteuid() == 0) {   /* root ignores the mode: nothing to retry */
         rmrf(target);
         return;
@@ -2318,6 +2333,173 @@ static void test_1129_tails_kept_apart(void)
     rmrf(target);
 }
 
+/* ── #1133: tree blobs that are not the shape of a tree ─────────── */
+
+#define BADLY "badly stored in the backup: "
+
+/* a, the folder d whose tree blob is `doc`, z.  `want_row`: d is listed
+ * as badly stored (else it is an empty folder and nothing is listed). */
+static void folder_doc(const char *doc, int want_row, const char *tag)
+{
+    char *target = mktarget();
+    char p[512];
+    struct stat st;
+    int rc, rows;
+    g_blobs[0] = "{\"nodes\":[" FILE_NODE("a", 2) ","
+                 "{\"name\":\"d\",\"type\":\"dir\",\"mode\":493,"
+                 "\"subtree\":\"" TREE_ID "\"},"
+                 FILE_NODE("z", 2) "]}";
+    g_blobs[1] = "A\n";
+    g_blobs[2] = doc;
+    g_blobs[3] = "Z\n";
+    g_blobs[4] = NULL;
+    rc = run_scripted(target);
+    if (rc != (want_row ? LCSAS_TREE_INCOMPLETE : 0)) {
+        fprintf(stderr, "FAIL %s: rc %d\n", tag, rc);
+        fails++;
+    }
+    file_is(target, "a", "A\n", tag);
+    file_is(target, "z", "Z\n", tag);
+    if (want_row) listed(target, "d/", BADLY TREE_ID, tag);
+    rows = failure_rows(target);
+    if (rows < 0) rows = 0;          /* no list: nothing listed */
+    if (rows != (want_row ? 1 : 0)) {
+        fprintf(stderr, "FAIL %s: %d rows\n", tag, rows);
+        fails++;
+    }
+    sprintf(p, "%s/d", target);
+    if (stat(p, &st) != 0 || !S_ISDIR(st.st_mode) || count_entries(p) != 0) {
+        fprintf(stderr, "FAIL %s: d is not an empty folder\n", tag);
+        fails++;
+    }
+    rmrf(target);
+}
+
+static void test_1133_folder_badly_stored(void)
+{
+    static char deep[100001];
+    static const char *docs[13];
+    int k;
+    memset(deep, '[', sizeof deep - 1);
+    docs[0] = "\x80";
+    docs[1] = "not json";
+    docs[2] = "null";
+    docs[3] = "[]";
+    docs[4] = "7";
+    docs[5] = "\"nodes\"";
+    docs[6] = "{\"nodes\": 5}";
+    docs[7] = "{\"nodes\": {\"name\": \"f\"}}";
+    docs[8] = "{\"nodes\": [null]}";
+    docs[9] = "{\"nodes\": [{\"name\": \"f\", \"type\": \"file\"}, 3]}";
+    docs[10] = "{\"nodes\": [null, " FILE_NODE("k", 2) "]}";
+    docs[11] = deep;
+    docs[12] = NULL;
+    for (k = 0; docs[k]; k++) {
+        char tag[64];
+        sprintf(tag, "1133_folder[%d]", k);
+        folder_doc(docs[k], 1, tag);
+    }
+    /* No "nodes", or null (Go's empty list): an empty folder. */
+    folder_doc("{}", 0, "1133_empty[{}]");
+    folder_doc("{\"nodes\": null}", 0, "1133_empty[null]");
+    folder_doc("{\"nodes\": []}", 0, "1133_empty[[]]");
+}
+
+static void test_1133_root_badly_stored(void)
+{
+    /* The snapshot's own tree: the target is listed, as a folder. */
+    char *target = mktarget();
+    g_blobs[0] = "null";
+    g_blobs[1] = NULL;
+    if (run_scripted(target) != LCSAS_TREE_INCOMPLETE) {
+        fprintf(stderr, "FAIL 1133_root: rc not INCOMPLETE\n");
+        fails++;
+    }
+    listed(target, "/", BADLY TREE_ID, "1133_root");
+    rmrf(target);
+}
+
+/* A node "<name>" of type file, size `size`, and `rest` (JSON members). */
+#define RAW_FILE(name, size, rest) \
+    "{\"name\":\"" name "\",\"type\":\"file\",\"mode\":420,\"size\":" \
+    #size rest "}"
+
+static void test_1133_items_badly_stored(void)
+{
+    /* Each bad record is listed before anything is made at its path,
+     * and none of its data is read: a, then z, are the only blobs.  A
+     * zero-size file with no content is an empty file. */
+    static const char *const bad[] = {
+        "c-null", "c-str", "c-num", "c-obj", "c-ids-num", "c-mixed",
+        "c-empty", "c-absent", NULL
+    };
+    char *target = mktarget();
+    char p[512];
+    struct stat st;
+    int k, rc;
+    g_blobs[0] = "{\"nodes\":[" FILE_NODE("a", 2) ","
+        RAW_FILE("c-null", 5, ",\"content\":null") ","
+        RAW_FILE("c-str", 5, ",\"content\":\"abc\"") ","
+        RAW_FILE("c-num", 5, ",\"content\":7") ","
+        RAW_FILE("c-obj", 5, ",\"content\":{\"id\":\"x\"}") ","
+        RAW_FILE("c-ids-num", 5, ",\"content\":[7]") ","
+        RAW_FILE("c-mixed", 62, ",\"content\":[\"" TREE_ID "\",7]") ","
+        RAW_FILE("c-empty", 5, ",\"content\":[]") ","
+        RAW_FILE("c-absent", 5, "") ","
+        "{\"name\":\"d-five\",\"type\":\"dir\",\"subtree\":5},"
+        "{\"name\":\"d-null\",\"type\":\"dir\",\"subtree\":null},"
+        "{\"name\":\"d-list\",\"type\":\"dir\",\"subtree\":[\"ab\"]},"
+        "{\"name\":\"d-short\",\"type\":\"dir\",\"subtree\":\"ab\"},"
+        "{\"name\":\"d-none\",\"type\":\"dir\"},"
+        RAW_FILE("e-null", 0, ",\"content\":null") ","
+        RAW_FILE("e-empty", 0, ",\"content\":[]") ","
+        RAW_FILE("e-absent", 0, "") ","
+        FILE_NODE("z", 2) "]}";
+    g_blobs[1] = "A\n";
+    g_blobs[2] = "Z\n";
+    g_blobs[3] = NULL;
+    rc = run_scripted(target);
+    if (rc != LCSAS_TREE_INCOMPLETE) {
+        fprintf(stderr, "FAIL 1133_items: rc %d\n", rc);
+        fails++;
+    }
+    file_is(target, "a", "A\n", "1133_items");
+    file_is(target, "z", "Z\n", "1133_items");
+    for (k = 0; bad[k]; k++) {
+        listed(target, bad[k], BADLY TREE_ID, "1133_items");
+        no_partial(target, bad[k], "1133_items");
+        if (path_exists(target, bad[k])) {
+            fprintf(stderr, "FAIL 1133_items: %s left at its path\n", bad[k]);
+            fails++;
+        }
+    }
+    listed(target, "d-five/", BADLY TREE_ID, "1133_items");
+    listed(target, "d-null/", BADLY TREE_ID, "1133_items");
+    listed(target, "d-list/", BADLY TREE_ID, "1133_items");
+    if (path_exists(target, "d-five") || path_exists(target, "d-null")
+            || path_exists(target, "d-list")) {
+        fprintf(stderr, "FAIL 1133_items: a bad folder was made\n");
+        fails++;
+    }
+    /* A subtree id that is not 64 characters is not in the index (#909;
+     * it used to leave the folder empty with no row). */
+    listed(target, "d-short/", "blob not in index: ab", "1133_items");
+    if (failure_rows(target) != 12) {
+        fprintf(stderr, "FAIL 1133_items: %d rows, want 12:\n%s\n",
+                failure_rows(target), g_list);
+        fails++;
+    }
+    sprintf(p, "%s/d-none", target);
+    if (stat(p, &st) != 0 || !S_ISDIR(st.st_mode)) {
+        fprintf(stderr, "FAIL 1133_items: d-none is not a folder\n");
+        fails++;
+    }
+    file_is(target, "e-null", "", "1133_items");
+    file_is(target, "e-empty", "", "1133_items");
+    file_is(target, "e-absent", "", "1133_items");
+    rmrf(target);
+}
+
 /* ── #1079: Windows file times; lcsas_read_file's size limit ───── */
 
 static void test_1079_filetime(void)
@@ -2415,6 +2597,9 @@ int main(void)
     test_1068_case_kept_apart();
     test_1129_tail_clash();
     test_1129_tails_kept_apart();
+    test_1133_folder_badly_stored();
+    test_1133_root_badly_stored();
+    test_1133_items_badly_stored();
     test_1079_filetime();
     test_1079_read_file_too_big();
     if (fails) {
