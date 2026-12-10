@@ -180,6 +180,67 @@ function Test-TreeAgainstManifest {
     else { Write-Host "Restored tree is byte-identical to manifest ($($expected.Count) files)." }
 }
 
+# #1100: tier 3 on Windows.  RESTORE_WINDOWS.txt, "MANUAL PYTHON
+# RESTORE", as written: the set's folder copied off the NEWEST data disc
+# (STEP 4), the password in a file with nothing else in it (STEP 3), and
+# the META disc's own python_reader.py run from the META disc's root with
+# one --mount-point per data disc (STEP 5), on this runner's Python with
+# nothing installed (the reader falls back to its pure-Python zstd).  No
+# other job ran tier 3 on Windows.  Checks exit 0, "Restore complete."
+# and the tree byte for byte against manifest.json.  Expects every ISO
+# mounted, as the happy path leaves them.
+function Invoke-Tier3PythonLeg {
+    param([string]$Fixture)
+    $problems = New-Object 'System.Collections.Generic.List[string]'
+    $sets = Get-FixtureSets -Fixture $Fixture
+    $meta = Find-MetaDrive
+    if (-not $meta) { throw 'no META disc mounted' }
+    $reader = "${meta}:\python_reader.py"
+    if (-not (Test-Path -LiteralPath $reader)) { throw "no python_reader.py at the META disc's root ($reader)" }
+
+    # The data ISOs, by the letter each is mounted at.
+    $letters = @{}
+    foreach ($iso in @(Get-ChildItem -Path $Fixture -Filter '*.iso')) {
+        $l = [string](Get-DiskImage -ImagePath $iso.FullName | Get-Volume).DriveLetter
+        if ($l -and (Test-Path -LiteralPath "${l}:\data")) { $letters[$iso.FullName] = $l }
+    }
+    if ($letters.Count -lt 2) { throw "only $($letters.Count) data disc(s) mounted" }
+    $newest = Get-NewestDataIso -DataIsos @($letters.Keys)
+    $newestLetter = $letters[$newest]
+    Write-Host "Newest data disc: $([IO.Path]::GetFileName($newest)) at ${newestLetter}:"
+
+    # STEP 4: the set's folder, copied off the newest data disc.
+    $id = $sets.restore.id
+    $from = "${newestLetter}:\metadata\$id"
+    if (-not (Test-Path -LiteralPath $from)) { throw "the newest data disc has no $from" }
+    $repo = Join-Path $env:RUNNER_TEMP "lcsas-set\$id"
+    if (Test-Path -LiteralPath $repo) { Remove-Item -LiteralPath $repo -Recurse -Force }
+    Copy-Item -LiteralPath $from -Destination $repo -Recurse
+    # STEP 3: the password and nothing else (as Notepad saves it).
+    $pwFile = Join-Path $env:RUNNER_TEMP 'tier3-pw.txt'
+    $pw = (Get-Content (Join-Path $Fixture 'repo.pw') -Raw).Trim()
+    [IO.File]::WriteAllText($pwFile, $pw)
+
+    # STEP 5, from the META disc's root, as a Command Prompt would.
+    $target = Join-Path $env:RUNNER_TEMP 'restored-tier3'
+    $mounts = (@($letters.Values | Sort-Object) | ForEach-Object { "--mount-point ${_}:\" }) -join ' '
+    $outFile = Join-Path $env:RUNNER_TEMP 'tier3-out.txt'
+    python --version
+    $cmd = "cd /d ${meta}:\ && python python_reader.py --repo `"$repo`" --password-file `"$pwFile`" " +
+           "--restore-folder `"$target`" $mounts < nul > `"$outFile`" 2>&1"
+    Write-Host "Running: $cmd"
+    cmd /c $cmd
+    $rc = $LASTEXITCODE
+    $out = Get-Content -LiteralPath $outFile -Raw
+    Write-Host $out
+    Write-Host "python_reader.py exit code: $rc"
+    Remove-Item -LiteralPath $pwFile -Force
+    if ($rc -ne 0) { $problems.Add("python_reader.py exited $rc") }
+    if ($out -cnotmatch 'Restore complete\.') { $problems.Add("no 'Restore complete.' line") }
+    Test-TreeAgainstManifest -Fixture $Fixture -Target $target -Problems $problems
+    if ($problems.Count -gt 0) { throw ($problems -join "`n") }
+}
+
 # The tools folder restore.bat copies itself into from a disc (#609), and
 # the launcher it puts on the Desktop while a restore can be carried on.
 function Get-ToolsDir { return (Join-Path $env:LOCALAPPDATA 'lcsas-tools') }

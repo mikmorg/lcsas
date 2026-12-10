@@ -210,6 +210,13 @@ jobs:
           name: windows-fixture
           path: fixture
 
+      # The tier-3 leg's Python (#1100): a python.org-style build with
+      # nothing pip-installed, as RESTORE_WINDOWS.txt has the heir install.
+      - name: Set up Python (for the tier-3 leg)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Mount ISOs and run restore.bat (happy path)
         shell: pwsh
         run: |
@@ -309,6 +316,18 @@ jobs:
           $ErrorActionPreference = "Stop"
           . (Join-Path $env:GITHUB_WORKSPACE 'repo/tests/e2e/windows_e2e_lib.ps1')
           Assert-MultiDisc -Minimum 2
+
+      # ---- #1100: tier 3 on Windows ---------------------------------------
+      # restore.bat does not chain to the Python reader: the heir runs it
+      # by hand (RESTORE_WINDOWS.txt, "MANUAL PYTHON RESTORE").  This runs
+      # those steps as written, every ISO still mounted from the happy path.
+      - name: Tier-3 leg — python_reader.py by hand, as RESTORE_WINDOWS.txt says
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          $ErrorActionPreference = "Stop"
+          . (Join-Path $env:GITHUB_WORKSPACE 'repo/tests/e2e/windows_e2e_lib.ps1')
+          Invoke-Tier3PythonLeg -Fixture (Join-Path $PWD 'fixture')
 
       # ---- #517: single-drive relocation -------------------------------------
       # Same restore, but WITHOUT LCSAS_NO_RELOCATE, so the "Single-drive
