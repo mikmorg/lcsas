@@ -606,6 +606,46 @@ test_copy_retry_1072(void)
     }
     lcsas_disc_locator_free(&l);
 
+    /* (11) After a damaged copy, one that cannot be opened is set aside
+     * too (as the Python reader does): the next copy serves; with none,
+     * damaged, not unreadable.  Mode 000 does not stop root. */
+    if (geteuid() != 0) {
+        char shut[200], shut_path[1400];
+        snprintf(shut, sizeof shut, "%s/shut", tmp);
+        snprintf(shut_path, sizeof shut_path, "%s/data/10/%s", shut, hex);
+        (void)put_copy_1072(shut, hex, pack, n, -1, NULL);
+        chmod(shut_path, 0);
+        search[0] = bad1; search[1] = shut; search[2] = good;
+        lcsas_disc_locator_init(&l, search, 3, NULL, 0);
+        rc = read_1072(repo, &mk, &la, &l, NULL, pa, &log);
+        if (rc != 0 || lines_with_1072(log, "read from another copy") != 1) {
+            fprintf(stderr, "FAIL: 1072 (11) past a shut copy: rc %d\n", rc);
+            fails++;
+        }
+        if (log) fclose(log);
+        lcsas_disc_locator_free(&l);
+        lcsas_disc_locator_init(&l, search, 2, NULL, 0);
+        rc = read_1072(repo, &mk, &la, &l, NULL, pa, &log);
+        if (rc != LCSAS_REPO_ERR_DAMAGED) {
+            fprintf(stderr, "FAIL: 1072 (11) damaged then shut: rc %d\n", rc);
+            fails++;
+        }
+        if (log) fclose(log);
+        lcsas_disc_locator_free(&l);
+        /* Eight damaged copies fill the list: the shut ninth ends it. */
+        for (i = 0; i < 8; i++) search[i] = many[i];
+        search[8] = shut;
+        lcsas_disc_locator_init(&l, search, 9, NULL, 0);
+        rc = read_1072(repo, &mk, &la, &l, NULL, pa, &log);
+        if (rc != LCSAS_REPO_ERR_DAMAGED) {
+            fprintf(stderr, "FAIL: 1072 (11) list full: rc %d\n", rc);
+            fails++;
+        }
+        if (log) fclose(log);
+        lcsas_disc_locator_free(&l);
+        chmod(shut_path, 0600);
+    }
+
     free(ea); free(eb); free(pack);
     rm_tmp_dir(tmp);
 }

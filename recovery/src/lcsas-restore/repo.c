@@ -1378,6 +1378,17 @@ lcsas_repo_read_blob(const char *repo_path,
             fprintf(stderr, "[lcsas-restore] read from another copy at "
                             "%s.\n", path);
         }
+        if (rc == LCSAS_REPO_ERR_UNREADABLE && damaged) {
+            /* #1072: another copy, which could not be read either (its
+             * line is above).  Look on, as the Python reader does; when
+             * none serves, the pack is damaged. */
+            if (lcsas_disc_locator_reject_copy(extra_locator, path) != 0) {
+                rc = LCSAS_REPO_ERR_DAMAGED;
+                break;
+            }
+            if (from_repo) in_repo = 0;
+            continue;
+        }
         if (rc != LCSAS_REPO_ERR_DAMAGED || extra_locator == NULL) break;
 
         /* #1072: this copy failed authentication.  Set it aside and
