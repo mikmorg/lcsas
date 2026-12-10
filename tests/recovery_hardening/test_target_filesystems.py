@@ -218,18 +218,18 @@ def test_trailing_dots_and_spaces_are_never_lost_silently(
     reader: str, fs: str, tmp_path: Path, mount_target: object,
     tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
-    """The Linux vfat and exfat drivers drop a trailing dot (and maybe a
-    trailing space): "dot." opened "dot" and replaced its bytes, with no
-    row (#1129).  Neither file of a pair may be lost silently; the
-    second is listed with the case-clash row (RESTORE.txt, TARGET
-    FILESYSTEM LIMITATIONS)."""
+    """The Linux vfat and exfat drivers drop a trailing dot: "dot."
+    opened "dot" and replaced its bytes, with no row (#1129).  Neither
+    file of a pair may be lost silently; "dot." is listed with the
+    case-clash row (RESTORE.txt, TARGET FILESYSTEM LIMITATIONS).  vfat
+    refuses a trailing space ("cannot hold this name")."""
     repo = build_repo(tmp_path, _TAILS)
     target = mount_target(fs, 64)  # type: ignore[operator]
     res = _restore(reader, repo, target, tmp_path, tmp_path_factory)
     assert res.returncode in (0, 4), res.stderr
     listed = _nothing_lost(target, _TAILS)
     assert listed.get("dot.") == CASE_CLASH, res.stderr
-    assert set(listed.values()) <= {CASE_CLASH}, listed
+    assert set(listed.values()) <= {CASE_CLASH, CANNOT_HOLD}, listed
     assert res.returncode == (4 if listed else 0), res.stderr
 
 
