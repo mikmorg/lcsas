@@ -2074,8 +2074,14 @@ class PurePythonRestorer:
             )
             self._index_packs_set = True
         try:
-            encrypted = self._search.read_pack_range(
+            # #1072: a copy whose bytes fail authentication is set aside
+            # and another copy is read; when none is left, the first
+            # failure is raised here (the pack is damaged).
+            return self._search.read_blob(
                 loc.pack_id, loc.offset, loc.length,
+                lambda encrypted: self._decrypt_and_decode(
+                    blob_id, loc, encrypted),
+                (IntegrityError,),
             )
         except FileNotFoundError as exc:
             # A copy that was found but could not be read is set aside
@@ -2088,12 +2094,10 @@ class PurePythonRestorer:
         except OSError as exc:
             _with_reason(exc, f"pack unreadable: {loc.pack_id}")
             raise
-        try:
-            return self._decrypt_and_decode(blob_id, loc, encrypted)
         except IntegrityError as exc:
             # A short pack, a MAC that fails, a bad zstd frame and a
             # wrong content hash all say the same: the stored bytes are
-            # not what was written.
+            # not what was written (in every copy found).
             _with_reason(exc, f"pack damaged: {loc.pack_id}")
             raise
 

@@ -1138,58 +1138,26 @@ lcsas_snapshot_find(const lcsas_snapshot_list *l, const char *id)
     return match;
 }
 
-/* FD LIFETIME: all file handles opened in this function are closed
- * before it returns.  Do not hold fds across a disc unmount. */
-int
-lcsas_repo_read_blob(const char *repo_path,
-                     const lcsas_master_key *mk,
-                     const lcsas_blob_loc *loc,
-                     struct lcsas_disc_locator *extra_locator,
-                     unsigned char **out, size_t *out_len)
+/*
+ * #1072: read, decrypt and authenticate the blob `loc` from the copy of
+ * its pack at `path` (`hex`: the pack id), for lcsas_repo_read_blob,
+ * with its return codes.
+ *
+ * FD LIFETIME: all file handles opened in this function are closed
+ * before it returns.  Do not hold fds across a disc unmount.
+ */
+static int
+read_blob_at(const char *path, const char *hex,
+             const lcsas_master_key *mk, const lcsas_blob_loc *loc,
+             unsigned char **out, size_t *out_len)
 {
-    char path[4096];
-    char hex[65];
     int fd;
     unsigned char *enc = NULL;
     unsigned char *pt = NULL;
     size_t pt_len = 0;
     unsigned char digest[32];
-    struct stat st;
     int rc = -1;
-    int found = 0;
     int do_decompress;
-
-    lcsas_hex_encode(loc->pack_id, 32, hex);
-    hex[64] = '\0';
-
-    /* Try two-level layout: data/<XX>/<id> in the primary repo. */
-    snprintf(path, sizeof path, "%s/data/%c%c/%s", repo_path, hex[0], hex[1], hex);
-    if (stat(path, &st) == 0) {
-        found = 1;
-    } else {
-        /* Flat layout: data/<id> */
-        snprintf(path, sizeof path, "%s/data/%s", repo_path, hex);
-        if (stat(path, &st) == 0) found = 1;
-    }
-
-    /* Fall through to the disc locator if the primary repo doesn't
-     * have it.  The locator may scan additional mount points and may
-     * prompt the heir interactively. */
-    if (!found && extra_locator != NULL) {
-        if (lcsas_disc_locate_pack(extra_locator, loc->pack_id,
-                                   path, sizeof path) == 0) {
-            found = 1;
-        }
-    }
-
-    if (!found) {
-        /* #1008: not for a disc the reader answered 's' for (the end of
-         * the restore counts those), nor after 'q' (the restore stops). */
-        if (extra_locator == NULL || (!extra_locator->last_miss_skipped
-                                      && !extra_locator->reader_quit))
-            fprintf(stderr, "pack not found: %s\n", hex);
-        return LCSAS_REPO_ERR_NOT_FOUND;
-    }
 
     fd = open(path, O_RDONLY | O_BINARY);
     if (fd < 0) {
@@ -1335,5 +1303,92 @@ lcsas_repo_read_blob(const char *repo_path,
     *out = pt;
     *out_len = pt_len;
     rc = 0;
+    return rc;
+}
+
+int
+lcsas_repo_read_blob(const char *repo_path,
+                     const lcsas_master_key *mk,
+                     const lcsas_blob_loc *loc,
+                     struct lcsas_disc_locator *extra_locator,
+                     unsigned char **out, size_t *out_len)
+{
+    char path[4096];
+    char hex[65];
+    struct stat st;
+    int rc;
+    int in_repo = 1;     /* #1072: the --repo copy is not set aside */
+    int damaged = 0;     /* #1072: a copy failed authentication */
+
+    lcsas_hex_encode(loc->pack_id, 32, hex);
+    hex[64] = '\0';
+
+    /* #1072: a copy is set aside for this blob only.  A pack holds many
+     * blobs and damage spoils only some of them, so the same copy may
+     * serve the next blob. */
+    if (extra_locator != NULL) lcsas_disc_locator_clear_rejected(extra_locator);
+    for (;;) {
+        int found = 0;
+        int from_repo = 0;
+
+        if (in_repo) {
+            /* Try two-level layout: data/<XX>/<id> in the primary repo. */
+            snprintf(path, sizeof path, "%s/data/%c%c/%s", repo_path,
+                     hex[0], hex[1], hex);
+            if (stat(path, &st) == 0) {
+                found = 1;
+            } else {
+                /* Flat layout: data/<id> */
+                snprintf(path, sizeof path, "%s/data/%s", repo_path, hex);
+                if (stat(path, &st) == 0) found = 1;
+            }
+            from_repo = found;
+        }
+
+        /* Fall through to the disc locator if the primary repo doesn't
+         * have it.  The locator may scan additional mount points and
+         * may prompt the heir interactively.  It never gives back a
+         * copy set aside below. */
+        if (!found && extra_locator != NULL) {
+            if (lcsas_disc_locate_pack(extra_locator, loc->pack_id,
+                                       path, sizeof path) == 0) {
+                found = 1;
+            }
+        }
+
+        if (!found && damaged) {
+            /* #1072: every copy found failed: damaged, as with one. */
+            rc = LCSAS_REPO_ERR_DAMAGED;
+            break;
+        }
+        if (!found) {
+            /* #1008: not for a disc the reader answered 's' for (the end
+             * of the restore counts those), nor after 'q' (the restore
+             * stops). */
+            if (extra_locator == NULL || (!extra_locator->last_miss_skipped
+                                          && !extra_locator->reader_quit))
+                fprintf(stderr, "pack not found: %s\n", hex);
+            rc = LCSAS_REPO_ERR_NOT_FOUND;
+            break;
+        }
+
+        rc = read_blob_at(path, hex, mk, loc, out, out_len);
+        if (rc == 0 && damaged) {
+            /* The Python reader prints the same (_disc_search.py). */
+            fprintf(stderr, "[lcsas-restore] read from another copy at "
+                            "%s.\n", path);
+        }
+        if (rc != LCSAS_REPO_ERR_DAMAGED || extra_locator == NULL) break;
+
+        /* #1072: this copy failed authentication.  Set it aside and
+         * look for another: on the discs in a drive, then (at the disc
+         * prompt) on the other discs the catalog lists for the pack. */
+        if (lcsas_disc_locator_reject_copy(extra_locator, path) != 0) break;
+        fprintf(stderr, "[lcsas-restore] the copy at %s is damaged; "
+                        "looking for another copy.\n", path);
+        if (from_repo) in_repo = 0;
+        damaged = 1;
+    }
+    if (extra_locator != NULL) lcsas_disc_locator_clear_rejected(extra_locator);
     return rc;
 }

@@ -19,6 +19,9 @@
 /* #949: how many skipped disc labels a run remembers. */
 #define LCSAS_SKIPPED_MAX 64
 
+/* #1072: how many copies of one pack a blob read may set aside. */
+#define LCSAS_REJECTED_MAX 8
+
 /* Tagged so that `struct lcsas_disc_locator`, which repo.h and tree.h
  * forward-declare, names this same type (#467). */
 typedef struct lcsas_disc_locator {
@@ -194,6 +197,17 @@ typedef struct lcsas_disc_locator {
      * RESTORE_FAILURES.txt, and its "pack not found" lines are not
      * printed (the end of the restore counts them). */
     int    last_miss_skipped;
+
+    /* #1072: the copies of a pack set aside while one blob is read
+     * (they failed authentication), and the labels of the discs they
+     * are on.  lcsas_disc_locate_pack never returns a copy set aside;
+     * while any is, a pack not found in a drive is asked for only
+     * when the catalog lists another disc for it.  Fixed size, no
+     * allocation; lcsas_repo_read_blob empties them for each blob. */
+    char   rejected[LCSAS_REJECTED_MAX][4096];
+    size_t n_rejected;
+    char   rejected_labels[LCSAS_REJECTED_MAX][64];
+    size_t n_rejected_labels;
 } lcsas_disc_locator;
 
 /*
@@ -347,5 +361,22 @@ void lcsas_disc_locator_set_auto_mount(lcsas_disc_locator *l, int on);
 int lcsas_disc_locate_pack(lcsas_disc_locator *l,
                            const unsigned char pack_id[32],
                            char *out_path, size_t out_path_cap);
+
+/*
+ * #1072: set aside the copy of a pack at `path` (as
+ * lcsas_disc_locate_pack or the --repo folder gave it), because a blob
+ * read from it failed authentication.  The locator does not return it
+ * again until lcsas_disc_locator_clear_rejected.  While a copy is set
+ * aside, a pack found in no drive is not asked for when the catalog
+ * names no disc for it but the ones holding the copies set aside, or
+ * skipped ones (lcsas_disc_locate_pack returns -1 at once, and counts
+ * no skip); otherwise the prompt names the other discs only.  Returns
+ * 0, or -1 when it cannot be remembered (too many, a path too long):
+ * the caller then stops looking.
+ */
+int lcsas_disc_locator_reject_copy(lcsas_disc_locator *l, const char *path);
+
+/* #1072: forget the copies set aside (before and after each blob). */
+void lcsas_disc_locator_clear_rejected(lcsas_disc_locator *l);
 
 #endif  /* LCSAS_DISC_LOCATOR_H */

@@ -15,6 +15,7 @@ import collections
 import errno
 import hashlib
 import json
+import re
 import shutil
 from pathlib import Path
 
@@ -589,3 +590,193 @@ class TestReportSkips1008:
         # A total below the files made is no total.
         assert search.report_skips(5, 3, False) == [
             "finished with errors: 5 files were restored; some were not."]
+
+
+# ── #1072: a copy whose bytes fail authentication is set aside ────
+
+
+class _DamagedError(Exception):
+    """What the test's decode raises for bytes that fail it."""
+
+
+_PACK_1072 = "10" * 32
+_GOOD_1072 = b"0123456789abcdef"
+
+
+def _copy_1072(root: Path, data: bytes, label: str | None = None) -> Path:
+    """*root* as a disc holding a copy of ``_PACK_1072`` (*data*)."""
+    _labelled(root, label)
+    pack = root / "data" / _PACK_1072[:2] / _PACK_1072
+    pack.parent.mkdir(parents=True)
+    pack.write_bytes(data)
+    return pack
+
+
+def _check_1072(data: bytes) -> bytes:
+    """Accept only the bytes written, either half of the copy (a MAC
+    check, for the test)."""
+    if data not in (_GOOD_1072[:8], _GOOD_1072[8:]):
+        raise _DamagedError(data)
+    return data
+
+
+_BAD_1072 = b"0123X56789abcdef"      # one byte changed, inside 0..8
+
+
+def _read_1072(search: DiscSearch, offset: int = 0, length: int = 8) -> bytes:
+    return search.read_blob(_PACK_1072, offset, length, _check_1072,
+                            (_DamagedError,))
+
+
+class TestAnotherCopy1072:
+    def test_two_copies_the_first_damaged(self, tmp_path: Path) -> None:
+        bad = _copy_1072(tmp_path / "A", _BAD_1072)
+        good = _copy_1072(tmp_path / "B", _GOOD_1072)
+        search, out = _search(tmp_path, [tmp_path / "A", tmp_path / "B"])
+        assert _read_1072(search) == _GOOD_1072[:8]
+        said = "".join(out)
+        assert (f"[lcsas-restore] the copy at {bad} is damaged; looking for "
+                "another copy.\n") in said
+        assert f"[lcsas-restore] read from another copy at {good}.\n" in said
+
+    def test_every_copy_damaged(self, tmp_path: Path) -> None:
+        _copy_1072(tmp_path / "A", _BAD_1072)
+        _copy_1072(tmp_path / "B", _BAD_1072)
+        search, out = _search(tmp_path, [tmp_path / "A", tmp_path / "B"])
+        # The first failure, not "not found": the pack is damaged.
+        with pytest.raises(_DamagedError):
+            _read_1072(search)
+        said = "".join(out)
+        assert said.count("is damaged; looking for another copy.") == 2
+        assert "read from another copy" not in said
+
+    def test_set_aside_for_one_blob_only(self, tmp_path: Path) -> None:
+        # Damage spoils one blob of a pack: the same copy serves the next.
+        _copy_1072(tmp_path / "A", _BAD_1072)
+        search, _ = _search(tmp_path, [tmp_path / "A"])
+        with pytest.raises(_DamagedError):
+            _read_1072(search)
+        assert _read_1072(search, 8, 8) == _GOOD_1072[8:]
+
+    def test_read_pack_range_checks_nothing(self, tmp_path: Path) -> None:
+        _copy_1072(tmp_path / "A", _BAD_1072)
+        search, out = _search(tmp_path, [tmp_path / "A"])
+        assert search.read_pack_range(_PACK_1072, 0, 8) == _BAD_1072[:8]
+        assert out == []
+
+    def _prompted(self, tmp_path: Path, vols: tuple[Vol, ...],
+                  answer: str) -> tuple[DiscSearch, str, BaseException]:
+        """Disc A (in the drive) holds a damaged copy; the catalog puts
+        the pack on *vols*; *answer* at any prompt."""
+        _copy_1072(tmp_path / "A", _BAD_1072, "DISC_A_0001")
+        cat = tmp_path / "catalog.db"
+        write_catalog(cat, [_PACK_1072], vols)
+        search, out = _search(tmp_path, [tmp_path / "A"], interactive=True,
+                              catalog_path=cat, prompt_in=lambda: answer)
+        with pytest.raises((_DamagedError, RestoreAbortedError)) as ei:
+            _read_1072(search)
+        return search, "".join(out), ei.value
+
+    def test_the_prompt_names_the_other_disc(self, tmp_path: Path) -> None:
+        _, said, exc = self._prompted(
+            tmp_path, (Vol("DISC_A_0001"), Vol("DISC_B_0002")), "q\n")
+        assert isinstance(exc, RestoreAbortedError)
+        # Not the disc in the drive, whose copy failed.
+        assert named_discs(said) == ("DISC_B_0002",)
+
+    def test_s_for_the_other_disc(self, tmp_path: Path) -> None:
+        search, said, exc = self._prompted(
+            tmp_path, (Vol("DISC_A_0001"), Vol("DISC_B_0002")), "s\n")
+        # Damaged (not "not found"): every copy at hand failed.
+        assert isinstance(exc, _DamagedError)
+        assert search.skipped_labels == ["DISC_B_0002"]
+        assert "skipping disc DISC_B_0002" in said
+        # The next damaged read asks for no disc: B is skipped.
+        with pytest.raises(_DamagedError):
+            _read_1072(search)
+        assert "".join(said).count("is required for the next file") == 1
+
+    def test_no_other_disc_no_prompt(self, tmp_path: Path) -> None:
+        search, said, exc = self._prompted(
+            tmp_path, (Vol("DISC_A_0001"),), "q\n")
+        assert isinstance(exc, _DamagedError)
+        assert "is required for the next file" not in said
+        assert search.skipped_misses == 0
+
+    def test_found_after_enter(self, tmp_path: Path) -> None:
+        # The other disc goes in at the prompt: read from it.
+        _copy_1072(tmp_path / "A", _BAD_1072, "DISC_A_0001")
+        cat = tmp_path / "catalog.db"
+        write_catalog(cat, [_PACK_1072],
+                      (Vol("DISC_A_0001"), Vol("DISC_B_0002")))
+        mnt = tmp_path / "mnt"
+        mnt.mkdir()
+
+        def insert() -> str:
+            _copy_1072(mnt / "B", _GOOD_1072, "DISC_B_0002")
+            return "\n"
+
+        search, out = _search(tmp_path, [tmp_path / "A", mnt],
+                              interactive=True, catalog_path=cat,
+                              prompt_in=insert)
+        assert _read_1072(search) == _GOOD_1072[:8]
+        said = "".join(out)
+        assert named_discs(said) == ("DISC_B_0002",)
+        assert "[lcsas-restore] found the disc; continuing." in said
+        assert "read from another copy at" in said
+
+    def test_after_s_at_a_box_naming_no_disc(self, tmp_path: Path) -> None:
+        _copy_1072(tmp_path / "A", _BAD_1072)
+        search, out = _search(tmp_path, [tmp_path / "A"], interactive=True,
+                              prompt_in=lambda: "q\n")
+        search.stop_asking = True
+        with pytest.raises(_DamagedError):
+            _read_1072(search)
+        assert "is required for the next file" not in "".join(out)
+        assert search.skipped_misses == 0
+
+
+class TestRestorerReadsAnotherCopy1072:
+    """The Python reader end to end: a blob that fails its MAC in one
+    copy of its pack is read from another (tier 1: test_repo.c)."""
+
+    def _run(self, tmp_path: Path, *, both_bad: bool) -> tuple[Path, str]:
+        layout: dict[str, list[str]] = {}
+        repo = build_repo(tmp_path, {"a": b"alpha\n", "b": b"bravo\n"},
+                          pack_per_blob=True, layout=layout)
+        (pack,) = layout["b"]
+        mine = repo / "data" / pack[:2] / pack
+        disc = tmp_path / "disc"
+        other = disc / "data" / pack[:2] / pack
+        other.parent.mkdir(parents=True)
+        data = bytearray(mine.read_bytes())
+        data[len(data) // 2] ^= 0xFF          # inside the one blob
+        other.write_bytes(bytes(data))        # found first: damaged
+        if both_bad:
+            mine.write_bytes(bytes(data))
+        out: list[str] = []
+        with fb.quiet_log():
+            r = fb.PurePythonRestorer(
+                repo, password=PASSWORD, interactive=False,
+                pack_search_paths=[disc, repo / "data"],
+                prompt_out=out.append)
+            target = tmp_path / "out"
+            r.restore(target=target)
+        return target, "".join(out)
+
+    def test_read_from_the_second_copy(self, tmp_path: Path) -> None:
+        target, said = self._run(tmp_path, both_bad=False)
+        assert (target / "b").read_bytes() == b"bravo\n"
+        assert not (target / "RESTORE_FAILURES.txt").exists()
+        assert re.search(r"\[lcsas-restore\] the copy at \S+/disc/data/\S+ "
+                         r"is damaged; looking for another copy\.", said)
+        assert re.search(r"\[lcsas-restore\] read from another copy at "
+                         r"\S+/repo/data/\S+\.", said)
+
+    def test_every_copy_damaged(self, tmp_path: Path) -> None:
+        target, said = self._run(tmp_path, both_bad=True)
+        assert not (target / "b").exists()
+        assert re.search(r"(?m)\bb\tpack damaged: [0-9a-f]{64}\t",
+                         (target / "RESTORE_FAILURES.txt").read_text())
+        assert said.count("is damaged; looking for another copy.") == 2
+        assert "read from another copy" not in said
