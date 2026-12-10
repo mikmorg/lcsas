@@ -1079,17 +1079,10 @@ static int parity_confirms(rs03_io *io, const rs03_layout *L,
             nonzero = chunk_sec(&c, layer, 0)[b] != 0;
         }
     }
-    /* The syndromes first: under a wrong geometry they fail at once. */
-    if (nonzero && nerased + 8 <= L->nroots
-        && syndrome_check(&c, 0, erased, trusted, changed) == 0) {
-        rc = 1;
-        for (layer = 0; layer < GF_FIELDMAX; layer++) {
-            if (changed[layer]) {
-                rc = 0;
-            }
-        }
-    }
-    if (rc == 1) {
+    /* The CRC slots first: they are cheap, and a wrong spl or ndata
+     * fails them at once, where the 2048 syndromes of the right spl
+     * would all hold. */
+    if (nonzero && nerased + 8 <= L->nroots) {
         if (io->read(io->ctx, slot_sec, 1, slots) != 0) {
             free(c.buf);
             return -1;
@@ -1102,7 +1095,15 @@ static int parity_confirms(rs03_io *io, const rs03_layout *L,
                                        RS03_SECTOR_SIZE);
             }
         }
-        rc = 2 * match > present;
+    }
+    if (2 * match > present
+        && syndrome_check(&c, 0, erased, trusted, changed) == 0) {
+        rc = 1;
+        for (layer = 0; layer < GF_FIELDMAX; layer++) {
+            if (changed[layer]) {
+                rc = 0;
+            }
+        }
     }
     free(c.buf);
     return rc;

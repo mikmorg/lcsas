@@ -121,9 +121,13 @@ static void put_u32le(unsigned char *p, unsigned long v)
 }
 
 /* `kind` bits for image_copy / header_case.  NO_PVD clears the legacy
- * image's volume descriptor (its type byte) in the copy. */
+ * image's volume descriptor (its type byte) in the copy.  PARSE_ONLY
+ * (header_case alone) stops after the parse: the verify and fix that
+ * follow are the same as another case's, and each solves the parity
+ * (the fault-injection sweep runs this binary 100 times). */
 #define WITH_CRCBLOCKS 1
 #define NO_PVD         2
+#define PARSE_ONLY     4
 
 /* Fill a synthetic augmented image; returns malloc'd buffer + len.
  * `crcblocks` 0 builds the CRC layer without CrcBlocks, as lcsas-ecc
@@ -757,6 +761,8 @@ static void header_case(const char *name, int kind, int off,
               && P.sectors_per_layer == L.sectors_per_layer
               && P.data_sectors == L.data_sectors
               && P.total_sectors == L.total_sectors, msg);
+    }
+    if (want_source >= 0 && !(kind & PARSE_ONLY)) {
         sprintf(msg, "%s: verify flags the header sector alone", name);
         CHECK(mem_verify(img, len, &P, bad) == 1
               && rs03_bit(bad, L.data_sectors), msg);
@@ -792,8 +798,8 @@ static void test_header_crc(void)
     /* #1121: with the volume descriptor, the layout computed from its
      * volume size and the medium size, once the parity confirms it. */
     header_case("zeroed header, no CrcBlocks", 0, -1, RS03_SRC_LAYOUT);
-    header_case("spl field, no CrcBlocks", 0, 120, RS03_SRC_LAYOUT);
-    header_case("ndata field, no CrcBlocks", 0, 76, RS03_SRC_LAYOUT);
+    header_case("spl field, no CrcBlocks", PARSE_ONLY, 120, RS03_SRC_LAYOUT);
+    header_case("ndata field, no CrcBlocks", PARSE_ONLY, 76, RS03_SRC_LAYOUT);
 }
 
 /* The CrcBlock fallback's own checks. */
