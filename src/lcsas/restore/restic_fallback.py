@@ -116,6 +116,76 @@ def _node_size(node: dict[str, Any]) -> int:
     return size if isinstance(size, int) and size > 0 else 0
 
 
+# ── Malformed trees (#1127) ──────────────────────────────────────
+#
+# A tree blob whose MAC and content hash pass holds what the backup
+# program wrote.  When that is not the shape a tree has (a writer bug,
+# or format drift), the item or folder it describes is listed in
+# RESTORE_FAILURES.txt with this reason and the walk goes on, as for a
+# damaged pack: the last-resort reader never stops on one bad record.
+# Another copy of the disc holds the same bytes, so the reason does not
+# say "damaged".
+
+#: The reason for an item (or a folder's contents) badly stored in its
+#: tree blob; the tree blob's id follows.
+_BADLY_STORED = "badly stored in the backup: "
+
+
+def _plain_int(value: object) -> bool:
+    """A JSON whole number (``true`` is no number)."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _tree_nodes(tree_data: bytes) -> list[dict[str, Any]]:
+    """The nodes of a tree blob's JSON.
+
+    A tree is an object whose ``nodes`` is a list of objects; with no
+    ``nodes``, or ``null`` (Go's empty list), it has none.  Raises
+    ValueError (a JSONDecodeError or a UnicodeDecodeError among them)
+    for anything else: bytes that are not JSON, or JSON of another
+    shape (#1127).
+    """
+    try:
+        doc = json.loads(tree_data)
+    except RecursionError as exc:  # nested past the parser's limit
+        raise ValueError("tree nested too deeply") from exc
+    if not isinstance(doc, dict):
+        raise ValueError("tree is not a JSON object")
+    nodes = doc.get("nodes")
+    if nodes is None:
+        return []
+    if not isinstance(nodes, list) or not all(
+            isinstance(n, dict) for n in nodes):
+        raise ValueError("tree nodes are not a list of objects")
+    return nodes
+
+
+def _file_content(node: dict[str, Any]) -> list[str] | None:
+    """A file node's content blob ids (none when ``content`` is absent
+    or ``null``), or ``None`` when ``content`` is not a list of strings
+    (#1127)."""
+    content = node.get("content")
+    if content is None:
+        return []
+    if not isinstance(content, list) or not all(
+            isinstance(c, str) for c in content):
+        return None
+    return content
+
+
+def _file_malformed(node: dict[str, Any]) -> bool:
+    """A file node whose content is no list of blob ids, or that has
+    none although its size says it holds data: restoring it would write
+    a file short of its data as if it were whole (#1127)."""
+    content = _file_content(node)
+    return content is None or (not content and _node_size(node) > 0)
+
+
+def _subtree_malformed(node: dict[str, Any]) -> bool:
+    """A folder node whose ``subtree`` is there but is no string."""
+    return "subtree" in node and not isinstance(node["subtree"], str)
+
+
 def _duration_words(seconds: float) -> str:
     """*seconds* in words, rounded: "8 seconds", "12 minutes",
     "3 hours 10 minutes", "2 days 9 hours" (#967)."""
@@ -1921,19 +1991,48 @@ class PurePythonRestorer:
             doc: Any,
         ) -> tuple[list[str], list[tuple[str, BlobLocation]]]:
             # Read whole here, so a malformed file is skipped as a whole.
+            # #1127: every field is checked here, so a file of the wrong
+            # shape is skipped ("is corrupt") rather than failing later,
+            # outside this parse.  A list may be absent or null (Go's
+            # empty list).
+            def items(value: Any) -> list[Any]:
+                if value is None:
+                    return []
+                if not isinstance(value, list):
+                    raise TypeError("not a list")
+                return value
+
+            def whole(value: Any, least: int) -> int:
+                if not _plain_int(value) or value < least:
+                    raise ValueError(f"bad offset or length: {value!r}")
+                return int(value)
+
+            if not isinstance(doc, dict):
+                raise TypeError("index is not a JSON object")
+            supersedes = items(doc.get("supersedes"))
+            if not all(isinstance(s, str) for s in supersedes):
+                raise TypeError("supersedes is not a list of ids")
             got: list[tuple[str, BlobLocation]] = []
-            for pack_entry in doc.get("packs", []):
+            for pack_entry in items(doc.get("packs")):
                 pack_id = pack_entry["id"]
-                for blob in pack_entry.get("blobs", []):
-                    got.append((blob["id"], BlobLocation(
+                if not isinstance(pack_id, str):
+                    raise TypeError("pack id is not a string")
+                for blob in items(pack_entry.get("blobs")):
+                    blob_id, blob_type = blob["id"], blob["type"]
+                    ulen = blob.get("uncompressed_length")
+                    if not (isinstance(blob_id, str)
+                            and isinstance(blob_type, str)):
+                        raise TypeError("blob id or type is not a string")
+                    got.append((blob_id, BlobLocation(
                         pack_id=pack_id,
-                        offset=blob["offset"],
-                        length=blob["length"],
+                        offset=whole(blob["offset"], 0),
+                        length=whole(blob["length"], 1),
                         # One "data" and one "tree" string, not one each.
-                        blob_type=sys.intern(blob["type"]),
-                        uncompressed_length=blob.get("uncompressed_length"),
+                        blob_type=sys.intern(blob_type),
+                        uncompressed_length=(
+                            None if ulen is None else whole(ulen, 0)),
                     )))
-            return list(doc.get("supersedes", [])), got
+            return list(supersedes), got
 
         # #1077: one pass over the files, each parsed document dropped
         # once its entries are read; the superseded files are dropped
@@ -2239,19 +2338,32 @@ class PurePythonRestorer:
         """
         try:
             tree_data = self._read_blob(tree_id)
-            tree_doc = json.loads(tree_data)
-        except (IntegrityError, KeyError, OSError, json.JSONDecodeError) as exc:
+        except (IntegrityError, KeyError, OSError) as exc:
             if self._strict:
                 raise
             # #1008: a folder's row ends in "/" (as tier 1's).
             self._record_failure(target_dir, tree_id, exc, folder=True)
+            return
+        try:
+            nodes = _tree_nodes(tree_data)
+        except ValueError as exc:
+            # #1127: MAC-valid but not a tree: the folder is listed and
+            # left empty, as for a tree blob that cannot be read.
+            if self._strict:
+                raise IntegrityError(
+                    f"tree {tree_id} is badly stored: {exc}") from exc
+            badly = f"{_BADLY_STORED}{tree_id}"
+            self._record_failure(
+                target_dir, tree_id,
+                _with_reason(ValueError(f"{badly} ({exc})"), badly),
+                folder=True)
             return
 
         # #1068: the names made in this folder (or kept by a resume), by
         # their A-Z-lowered form.
         made: dict[str, list[str]] = {}
 
-        for node in tree_doc.get("nodes", []):
+        for node in nodes:
             name = node.get("name")
             # A node with no type is not restored, as in tier 1: it is
             # listed as "unknown item type: ?" (it used to be read as a
@@ -2285,6 +2397,21 @@ class PurePythonRestorer:
             # #784: never write through what an earlier restore left at
             # this path (see _make_way).  #783: an unknown type is an
             # error.
+            # #1127: a record the walk cannot use (content that is no
+            # list of blob ids or none for a file with data, a subtree
+            # that is no id) is listed before anything is made or
+            # removed at its path.
+            if ((node_type == "file" and _file_malformed(node))
+                    or (node_type == "dir" and _subtree_malformed(node))):
+                if self._strict:
+                    raise IntegrityError(
+                        f"NOT RESTORED: {self._shown(node_path)} "
+                        f"({_BADLY_STORED}{tree_id})")
+                self._not_restored(
+                    f"{node_path}/" if node_type == "dir" else node_path,
+                    f"{_BADLY_STORED}{tree_id}")
+                continue
+
             special = _SPECIAL_LABELS.get(node_type)
             if node_type == "file":
                 want = "file"
@@ -2310,11 +2437,17 @@ class PurePythonRestorer:
             # them propagate (the inner handlers re-raise unchanged).
             try:
                 if node_type == "file":
+                    # #1127: a field that is no whole number counts as
+                    # absent (no hardlink), as in tier 1.
                     inode = node.get("inode", 0)
                     links = node.get("links", 1)
+                    device_id = node.get("device_id", 0)
+                    if not (_plain_int(inode) and _plain_int(links)
+                            and _plain_int(device_id)):
+                        inode, links, device_id = 0, 1, 0
                     # #1077: "device_id" only (0 when absent), as tier 1
                     # keys it; "device" is a device file's number.
-                    hl_key = (node.get("device_id", 0), inode)
+                    hl_key = (device_id, inode)
 
                     # Hardlink dedup: if inode already restored, link it
                     if inode and links > 1 and hl_key in hardlink_map:
@@ -2368,7 +2501,7 @@ class PurePythonRestorer:
                             node_type, node_path, int(node.get("device", 0))
                         )
                     except (OSError, NotImplementedError, ValueError,
-                            TypeError) as exc:
+                            TypeError, OverflowError) as exc:
                         if isinstance(exc, OSError) and exc.errno:
                             why = os.strerror(exc.errno)
                         else:
@@ -2457,7 +2590,8 @@ class PurePythonRestorer:
         ``_already_restored``) is kept and none of its data is read.
         """
         path.parent.mkdir(parents=True, exist_ok=True)
-        content_ids: list[str] = node.get("content", [])
+        # The walk lists a file whose content is no list of ids (#1127).
+        content_ids = _file_content(node) or []
         tmp_path = path.with_name(_partial_name(path.name))
         # #1058: a partial file an earlier release left under the old
         # name (a file or a link, never a folder) is removed.  That name
@@ -2649,8 +2783,7 @@ class PurePythonRestorer:
             visited.add(tid)
             try:
                 tree_data = self._read_blob(tid)
-                tree_doc = json.loads(tree_data)
-            except (IntegrityError, KeyError, OSError, json.JSONDecodeError):
+            except (IntegrityError, KeyError, OSError):
                 # Corrupted, missing or unreadable (EIO) tree blob — give
                 # up the count; _restore_tree catches the same errors and
                 # records the failure.  Missing OSError here aborted the
@@ -2659,12 +2792,17 @@ class PurePythonRestorer:
             if self._tree_cache_bytes + len(tree_data) <= _TREE_CACHE_MAX_BYTES:
                 self._tree_cache[tid] = tree_data
                 self._tree_cache_bytes += len(tree_data)
-            for node in tree_doc.get("nodes", []):
+            try:
+                nodes = _tree_nodes(tree_data)
+            except ValueError:
+                # #1127: badly stored; the walk lists the folder.
+                continue
+            for node in nodes:
                 ntype = node.get("type")
                 if ntype == "file":
                     total += 1
                     self._progress_total_bytes += _node_size(node)
-                elif ntype == "dir" and "subtree" in node:
+                elif ntype == "dir" and isinstance(node.get("subtree"), str):
                     stack.append(node["subtree"])
         return total
 
@@ -2720,18 +2858,24 @@ class PurePythonRestorer:
                     if m is not None:
                         own.add(m)
                     try:
-                        doc = json.loads(self._read_blob(tid))
+                        nodes = _tree_nodes(self._read_blob(tid))
                     except (IntegrityError, KeyError, OSError,
                             ValueError) as exc:
                         _log(f"tree {tid[:12]} unreadable: {exc}")
                         memo[tid] = frozenset(own | {f"?tree:{tid}"})
                         continue
-                    for node in doc.get("nodes") or []:
+                    for node in nodes:
                         ntype = node.get("type")
-                        if ntype == "dir" and node.get("subtree"):
+                        content = _file_content(node)
+                        if ((ntype == "dir" and _subtree_malformed(node))
+                                or (ntype == "file" and _file_malformed(node))):
+                            # #1127: a record the walk lists as badly
+                            # stored: the snapshot is not complete.
+                            own.add(f"?tree:{tid}")
+                        elif ntype == "dir" and node.get("subtree"):
                             subtrees.append(node["subtree"])
                         elif ntype == "file":
-                            for blob_id in node.get("content") or []:
+                            for blob_id in content or []:
                                 m = blob_pack_missing(blob_id)
                                 if m is not None:
                                     own.add(m)
@@ -2829,6 +2973,8 @@ class PurePythonRestorer:
         last.  Nothing here follows a link (*is_link*: the link's own
         owner, xattrs and times; a link has no mode of its own).
         """
+        # #1127: a field of the wrong type or range is logged and skipped,
+        # as tier 1 skips it: what is restored is the data.
         uid, gid = node.get("uid"), node.get("gid")
         if (
             hasattr(os, "geteuid") and os.geteuid() == 0
@@ -2837,28 +2983,30 @@ class PurePythonRestorer:
         ):
             try:
                 os.chown(path, uid, gid, follow_symlinks=False)
-            except (OSError, NotImplementedError) as exc:
+            except (OSError, NotImplementedError, OverflowError) as exc:
                 _log(f"Could not set the owner of {self._shown(path)}: {exc}")
 
         try:
             if "mode" in node and not is_link and not path.is_symlink():
                 os.chmod(path, _mode_from_go(int(node["mode"])))
-        except (OSError, TypeError, ValueError) as exc:
+        except (OSError, TypeError, ValueError, OverflowError) as exc:
             _log(f"Could not set permissions on {self._shown(path)}: {exc}")
 
         # Extended attributes (restic stores as list of {name, value})
-        for xa in node.get("extended_attributes") or []:
+        xattrs = node.get("extended_attributes")
+        for xa in xattrs if isinstance(xattrs, list) else []:
+            xa_name = xa.get("name") if isinstance(xa, dict) else None
             try:
-                xa_name = xa.get("name", "")
                 xa_value = base64.b64decode(xa.get("value", ""))
-                if xa_name and hasattr(os, "setxattr"):
+                if (isinstance(xa_name, str) and xa_name
+                        and hasattr(os, "setxattr")):
                     os.setxattr(
                         str(path), xa_name, xa_value,
                         follow_symlinks=False,
                     )
-            except (OSError, ValueError, AttributeError):
+            except (OSError, ValueError, TypeError, AttributeError):
                 _log(
-                    f"Could not set xattr {xa.get('name')} on {self._shown(path)}"
+                    f"Could not set xattr {xa_name} on {self._shown(path)}"
                 )
 
         try:
@@ -2870,15 +3018,17 @@ class PurePythonRestorer:
             # resume skipped nothing.  A file or a folder is no link, so
             # it is set without the argument; a link only where it works.
             no_follow = os.utime in os.supports_follow_symlinks
-            if mtime and (no_follow or not is_link):
+            if isinstance(mtime, str) and mtime and (no_follow or not is_link):
                 # Parse ISO 8601 nanosecond timestamp → epoch float
                 mt = _parse_timestamp(mtime)
-                at = _parse_timestamp(atime) if atime else mt
+                at = (_parse_timestamp(atime)
+                      if isinstance(atime, str) and atime else mt)
                 if no_follow:
                     os.utime(path, (at, mt), follow_symlinks=False)
                 else:
                     os.utime(path, (at, mt))
-        except (OSError, ValueError, NotImplementedError) as exc:
+        except (OSError, ValueError, NotImplementedError,
+                OverflowError) as exc:
             _log(f"Could not set timestamps on {self._shown(path)}: {exc}")
 
     # ── Diagnostic / Info ────────────────────────────────────────
