@@ -166,6 +166,7 @@ def test_lost_cancelled_records_nothing(cfg: Path) -> None:
 def test_move_one_of_two(cfg: Path, caplog: pytest.LogCaptureFixture) -> None:
     assert _cli(cfg, "location", "move", "V1", "--from", "Home", "--to",
                 "Office", "--disc-number", "1") == 0
+    assert "Moved V1 (disc number 1): Home → Office" in caplog.text
     assert _discs(cfg, 1, "Home") == {2: ("ACTIVE", False)}
     assert _discs(cfg, 1, "Office") == {1: ("ACTIVE", False)}
 
@@ -331,3 +332,19 @@ def test_consolidation_deprecates_both_discs_at_one_place(cfg: Path) -> None:
         f"disc at Home recorded as {why}; disc number 1",
         f"disc at Home recorded as {why}; disc number 2",
     ]
+
+
+def test_move_without_from_takes_the_one_place(
+    cfg: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#1009 ``--from`` defaults to where the discs in service are; two
+    discs there are still told apart by ``--disc-number``."""
+    assert _cli(cfg, "location", "move", "V1", "--to", "Office") == 1
+    assert "disc number 1" in caplog.text and "disc number 2" in caplog.text
+    caplog.clear()
+    assert _cli(cfg, "location", "move", "V1", "--to", "Office",
+                "--disc-number", "2") == 0
+    assert "Moved V1 (disc number 2): Home → Office" in caplog.text
+    caplog.clear()
+    assert _cli(cfg, "location", "move", "V2", "--to", "Office") == 0
+    assert "Moved V2: Home → Office" in caplog.text

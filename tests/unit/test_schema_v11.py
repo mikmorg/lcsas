@@ -30,6 +30,9 @@ from lcsas.db.volume_copies import (
 )
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "catalogs"
+#: The schema v10 disc catalog kept for good: v1.0's catalog is made again
+#: at its tag, by an LCSAS that writes v11 (test_catalogs_across_releases).
+V10_CATALOG = "schema-v10/catalog.db.gz"
 V10_COPY_COLUMNS = (
     "id", "volume_id", "location", "status", "burn_date", "notes",
     "iso_sha256", "iso_size_bytes", "last_verified_at", "media_serial",
@@ -111,7 +114,7 @@ def _add_v10_discs(db: Path) -> None:
     conn.close()
 
 
-@pytest.mark.parametrize("name", ["v1.0.db.gz", "v1.0-migrated.db.gz"])
+@pytest.mark.parametrize("name", [V10_CATALOG, "v1.0-migrated.db.gz"])
 def test_migration_keeps_every_row(tmp_path: Path, name: str) -> None:
     db = _unpack(name, tmp_path / "catalog.db")
     _add_v10_discs(db)
@@ -151,7 +154,7 @@ def test_migration_keeps_every_row(tmp_path: Path, name: str) -> None:
 
 
 def test_migrating_twice_changes_nothing(tmp_path: Path) -> None:
-    db = _unpack("v1.0.db.gz", tmp_path / "catalog.db")
+    db = _unpack(V10_CATALOG, tmp_path / "catalog.db")
     _migrate(db)
     first = _copies(db, (*V10_COPY_COLUMNS, "uuid", "lost"))
     _migrate(db)
@@ -163,7 +166,7 @@ def test_migrating_twice_changes_nothing(tmp_path: Path) -> None:
 
 
 def test_status_words_of_migrated_discs(tmp_path: Path) -> None:
-    db = _unpack("v1.0.db.gz", tmp_path / "catalog.db")
+    db = _unpack(V10_CATALOG, tmp_path / "catalog.db")
     _add_v10_discs(db)
     _migrate(db)
     conn = get_connection(db)
@@ -183,7 +186,7 @@ def test_a_new_disc_never_overwrites_an_old_one(tmp_path: Path) -> None:
     lost overwrote the lost disc's row.  Now each disc keeps its row:
     the lost one, the one in service, and a re-burn of it, which marks
     the one it replaces deprecated."""
-    db = _unpack("v1.0.db.gz", tmp_path / "catalog.db")
+    db = _unpack(V10_CATALOG, tmp_path / "catalog.db")
     _migrate(db)
     conn = get_connection(db)
     try:
@@ -217,7 +220,7 @@ def test_owner_reads_an_unmigrated_v10_catalog(
     migrating it (reads take no lock, #1096); after the first write
     migrates it they list the same discs, and status asks for the META
     discs to be recorded."""
-    db = _unpack("v1.0.db.gz", tmp_path / "catalog.db")
+    db = _unpack(V10_CATALOG, tmp_path / "catalog.db")
     _add_v10_discs(db)
     for _ in range(2):
         caplog.clear()
@@ -268,7 +271,7 @@ def test_rebuild_keeps_two_discs_at_one_place_and_the_lost_one(
     from lcsas.db.meta_discs import list_meta_discs, record_meta_disc
     from lcsas.db.rebuild import rebuild_catalog
 
-    db = _unpack("v1.0.db.gz", tmp_path / "catalog.db")
+    db = _unpack(V10_CATALOG, tmp_path / "catalog.db")
     _migrate(db)
     older = _disc_dir(tmp_path, "older", db)
     conn = get_connection(db)
@@ -302,7 +305,7 @@ def test_rebuild_of_a_v10_disc_catalog_reads_lost_from_its_notes(
 ) -> None:
     from lcsas.db.rebuild import rebuild_catalog
 
-    db = _unpack("v1.0.db.gz", tmp_path / "catalog.db")
+    db = _unpack(V10_CATALOG, tmp_path / "catalog.db")
     _add_v10_discs(db)
     disc = _disc_dir(tmp_path, "v10disc", db)
     out = tmp_path / "rebuilt.db"
@@ -315,3 +318,25 @@ def test_rebuild_of_a_v10_disc_catalog_reads_lost_from_its_notes(
     ]
     uuids = [r[5] for r in _merged(out)]
     assert len(set(uuids)) == 3 and all(uuids)
+
+
+def test_the_first_write_says_the_catalog_was_upgraded(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#969: one line when a write migrates the catalog, naming both
+    versions and that an older LCSAS can no longer open it; a read and
+    a later write say nothing of it."""
+    db = _unpack(V10_CATALOG, tmp_path / "catalog.db")
+    line = ("Catalog upgraded to schema v11 (was v10). An LCSAS older than "
+            "this build can no longer open it")
+    assert main(["--catalog", str(db), "status"]) == 0
+    assert "Catalog upgraded" not in caplog.text
+    caplog.clear()
+    assert main(["--catalog", str(db), "meta", "record", "--location",
+                 "Home_Shelf"]) == 0
+    assert caplog.text.count(line) == 1, caplog.text
+    caplog.clear()
+    assert main(["--catalog", str(db), "meta", "record", "--location",
+                 "Home_Shelf"]) == 0
+    assert "Catalog upgraded" not in caplog.text
+    assert _version(db) == 11

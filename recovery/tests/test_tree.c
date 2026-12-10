@@ -2228,7 +2228,7 @@ static void test_1060_truncate_too_big(void)
 /* ── #1068: names that differ only in upper/lower case ──────────── */
 
 #define CLASH "same name as another item in this folder apart from " \
-    "upper/lower case; this computer treats them as one"
+    "upper/lower case or trailing dots and spaces; this computer treats them as one"
 
 /* An empty file node with the mtime the resume check wants. */
 #define EMPTY_NODE(name) \

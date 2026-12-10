@@ -21,8 +21,9 @@ The loop, with the same real tools the production path uses:
    ``verify_disc``, ``media_status``, ``read_disc_volume_id`` (it answers
    what a burned disc really reports -- the ISO's own PVD volume ID, read
    here by an independent parser) and the #664 device read-back (it hashes
-   the image the "drive" holds) with an unplugged device name, as
-   ``tests/unit/test_burn_iso_receipt_io.py`` does on the batch-1 branch.
+   the image the "drive" holds) with ``/dev/null`` as the device: a path
+   that exists (``burn-iso`` refuses one that does not, #1009) and is never
+   read, as ``tests/unit/test_burn_iso_receipt_io.py`` does.
 4. **Transport** the receipt back to **A** and ``catalog import-receipts`` it.
 
 Requires: ``rustic`` and ``xorriso`` on PATH (self-skip otherwise).
@@ -59,7 +60,7 @@ pytestmark = [
 ]
 
 _RUNNER = "lcsas.iso.xorriso.SubprocessXorrisoRunner"
-_FAKE_DEVICE = "/dev/lcsas-test-no-such-drive"
+_FAKE_DEVICE = "/dev/null"
 _READBACK = "lcsas.burn.device_verify.read_device_sha256"
 _SITE = "Offsite_Safe"
 _SECOND_SITE = "Cold_Vault"

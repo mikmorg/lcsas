@@ -303,6 +303,11 @@ for name in $sets; do
                    "$name" >&2
             printf '    LCSAS_PASSWORD_FILE does not decrypt this backup set'"'"'s keys;\n' >&2
             printf '    the remaining backup sets are still attempted.\n' >&2
+            # #969: this script hands every set the one password file
+            # (see its header); a set with a password of its own is
+            # restored with restore.sh itself.
+            printf '    If %s has a password of its own, restore it with restore.sh\n' "$name" >&2
+            printf '    itself: this script gives every set the same password file.\n' >&2
             fail=1 ;;
         75)
             stop_loop "$name" 75 "you chose to stop at a disc prompt" ;;

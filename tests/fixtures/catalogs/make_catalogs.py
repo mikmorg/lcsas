@@ -45,6 +45,12 @@ when a v12 is real, the row 12 here (``NEXT_ROW``) and the version the
 test expects of the next-version catalogs become 13.  The v1.0 catalog
 is v10, made before schema v11; a v11 catalog is tested by migrating
 it (test_catalogs_across_releases.py).
+
+``schema-v10/`` is not made here and never remade: a copy of the v1.0
+catalog as it was before schema v11, with its own copy of the set's
+metadata (``--release`` replaces ``repo/``), kept so a v10 catalog stays
+tested once v1.0's catalog is made again at its tag.  When that happens,
+the ``""`` and ``migrated`` rows of the test's ``KINDS`` become v11.
 """
 from __future__ import annotations
 

@@ -35,6 +35,24 @@ class TestParseBackup:
         result = parse_backup_output(output)
         assert result.snapshot_id == "final_snap"
 
+    def test_parse_rustic_0_11_pretty_printed_snapshot(self):
+        """#969: rustic 0.11.2 prints the new snapshot as one object over
+        many lines, its counts under "summary"; read one line at a time
+        it held no id at all.  Its shape, trimmed."""
+        output = json.dumps({
+            "time": "2026-12-10T14:40:40+00:00",
+            "program_version": "rustic v0.11.2",
+            "paths": ["src"],
+            "summary": {"files_new": 1, "files_changed": 0,
+                        "files_unmodified": 0, "data_added": 648,
+                        "total_duration": 0.03},
+            "id": "c5bbc012" + "0" * 56,
+        }, indent=2)
+        result = parse_backup_output(output)
+        assert result.snapshot_id == "c5bbc012" + "0" * 56
+        assert (result.files_new, result.data_added_bytes) == (1, 648)
+        assert result.total_duration_secs == 0.03
+
     def test_parse_unparseable(self):
         import pytest
         with pytest.raises(ValueError, match="Could not extract snapshot_id"):

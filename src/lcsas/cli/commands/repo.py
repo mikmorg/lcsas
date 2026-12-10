@@ -110,8 +110,27 @@ def cmd_repo_add(args: argparse.Namespace) -> int:
     logger.info(f"Registered repository '{args.name}' (id: {repo_id})")
     _warn_if_not_in_config(args, args.name, mirror)
     # #1032 Q7: the estate card lists the backup sets.
+    _remind_password_card(args, args.name, mirror)
     logger.info(estate_card_reminder(args, f"so it names set {args.name}"))
     return 0
+
+
+def _remind_password_card(
+    args: argparse.Namespace, name: str, mirror: Path,
+) -> None:
+    """#1009: nothing said that a new repository's password needs a card.
+    Only when lcsas.toml has its table with a password_file: without
+    them both card commands refuse, and the warning above says what to
+    add first."""
+    from lcsas.cli.common import password_card_reminder
+    from lcsas.config.mirrors import config_for_repo
+
+    config = _config_if_loadable(args)
+    cfg = None if config is None else config_for_repo(config, name, str(mirror))
+    if config is None or cfg is None or cfg.password_file is None:
+        return
+    split, _k, _n = config.repo_split(cfg.name)
+    logger.info(password_card_reminder(args, cfg.name, split))
 
 
 def _warn_if_not_in_config(

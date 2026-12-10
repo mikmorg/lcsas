@@ -28,6 +28,13 @@ release with no catalog passed, and v1.0's was made from pre-rc12 code.
 A catalog for a release not tagged yet is provisional: once the tag
 exists it must be made again at the tag (make_catalogs.py's docstring).
 CI's recovery-hardening job fetches the tags for this.
+
+``schema-v10/`` holds a schema v10 disc catalog kept for good (#969):
+v1.0's catalog as committed before schema v11, with its set's metadata.
+v1.0's own catalog is made again at its tag, by an LCSAS that writes v11,
+so without it nothing here would read a v10 catalog.  It is never remade
+and is not a release (no tag); it is read unmigrated and migrated like a
+release's catalog.
 """
 from __future__ import annotations
 
@@ -101,6 +108,29 @@ def _catalogs() -> list[tuple[str, str, str]]:
 
 
 CATALOGS = _catalogs()
+
+#: The schema v10 disc catalog kept for good (#969, the module docstring).
+V10 = "schema-v10"
+V10_CATALOG = f"{V10}/catalog.db.gz"
+
+
+def _info(release: str) -> dict[str, object]:
+    """A release's ``<release>.json``, or the kept v10 catalog's, which
+    carries its own copy of the set's metadata."""
+    if release == V10:
+        info: dict[str, object] = json.loads(
+            (FIXTURES / V10 / "catalog.json").read_text())
+        info["repo_base"] = f"{V10}/repo"
+        return info
+    return _releases()[release]
+
+
+def _expect(release: str, kind: str) -> Expect:
+    return Expect(10) if release == V10 else KINDS[kind]
+
+
+#: Every catalog read unmigrated: each release's, and the kept v10 one.
+READ_CATALOGS = [*CATALOGS, (V10_CATALOG, V10, "")]
 
 
 def test_every_release_has_its_catalogs() -> None:
@@ -205,10 +235,11 @@ def _tier1() -> Path:
 
 def _repo(work: Path, release: dict[str, object]) -> tuple[Path, Path]:
     """A copy of the set's disc metadata with no packs, and its password."""
+    base = FIXTURES / str(release.get("repo_base", "repo"))
     repo = work / "repo" / str(release["repo_id"])
-    shutil.copytree(FIXTURES / "repo" / str(release["repo_id"]), repo)
+    shutil.copytree(base / str(release["repo_id"]), repo)
     (repo / "data").mkdir()
-    return repo, FIXTURES / "repo" / "password"
+    return repo, base / "password"
 
 
 def _env() -> dict[str, str]:
@@ -243,20 +274,20 @@ def _first_disc(release: dict[str, object]) -> tuple[str, ...]:
     return (min(release["labels"]),)  # type: ignore[type-var]
 
 
-@pytest.mark.parametrize(("name", "release", "kind"), CATALOGS)
+@pytest.mark.parametrize(("name", "release", "kind"), READ_CATALOGS)
 @pytest.mark.parametrize("reader", ["tier1", "tier3"])
 def test_readers_name_the_disc(tmp_path: Path, reader: str, name: str,
                                release: str, kind: str) -> None:
     """Both readers read the catalog and name the disc holding the pack
     they want first; tier 1 reads the catalog's version as its highest
     row."""
-    info = _releases()[release]
+    info = _info(release)
     catalog = _unpack(name, tmp_path / "catalog.db")
     res = _run_reader(reader, catalog, info, tmp_path / "w")
     output = res.stdout + res.stderr
     assert named_discs(output) == _first_disc(info), output
     if reader == "tier1":
-        assert f"[catalog] schema v{KINDS[kind].version}\n" in res.stderr, (
+        assert f"[catalog] schema v{_expect(release, kind).version}\n" in res.stderr, (
             res.stderr)
         assert "newer than this recovery binary" not in res.stderr, res.stderr
 
@@ -269,7 +300,7 @@ def _labels(db: Path) -> list[str]:
         conn.close()
 
 
-@pytest.mark.parametrize(("name", "release", "kind"), CATALOGS)
+@pytest.mark.parametrize(("name", "release", "kind"), READ_CATALOGS)
 def test_catalog_rebuild_reads_the_disc(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, name: str,
     release: str, kind: str,
@@ -279,7 +310,7 @@ def test_catalog_rebuild_reads_the_disc(
     and says it is newer."""
     from lcsas.cli.main import main
 
-    info = _releases()[release]
+    info = _info(release)
     disc = tmp_path / "disc"
     disc.mkdir()
     _unpack(name, disc / "catalog.db")
@@ -287,7 +318,7 @@ def test_catalog_rebuild_reads_the_disc(
     out = tmp_path / "rebuilt.db"
     with caplog.at_level(logging.INFO):
         rc = main(["catalog", "rebuild", "--output", str(out), str(disc)])
-    want = KINDS[kind]
+    want = _expect(release, kind)
     label = info["disc"]["label"]  # type: ignore[index]
     if want.refused_for is None:
         assert rc == 0, caplog.text
@@ -333,7 +364,26 @@ def _migrated(name: str, dst: Path) -> Path:
     return dst
 
 
-RELEASE_CATALOGS = [(n, r) for n, r, k in CATALOGS if k == ""]
+RELEASE_CATALOGS = [(n, r) for n, r, k in READ_CATALOGS if k == ""]
+
+
+def test_the_kept_v10_catalog_is_v10(tmp_path: Path) -> None:
+    """The kept catalog is what it is kept for: v10, one disc row per
+    volume and location, before any v11 column."""
+    db = _unpack(V10_CATALOG, tmp_path / "catalog.db")
+    conn = sqlite3.connect(db)
+    try:
+        assert conn.execute(
+            "SELECT MAX(version) FROM schema_version").fetchone()[0] == 10
+        cols = {str(r[1]) for r in conn.execute(
+            "PRAGMA table_info(volume_copies)")}
+        assert not cols & {"uuid", "lost"}, cols
+        assert conn.execute(
+            "SELECT name FROM sqlite_master WHERE name = 'meta_discs'"
+        ).fetchone() is None
+    finally:
+        conn.close()
+    assert V10 not in _releases()
 
 
 @pytest.mark.parametrize(("name", "release"), RELEASE_CATALOGS)
@@ -343,7 +393,7 @@ def test_readers_name_the_disc_after_migration(
 ) -> None:
     """Both readers read a release's catalog migrated to v11, with two
     discs of one volume at one location and a META disc recorded."""
-    info = _releases()[release]
+    info = _info(release)
     catalog = _migrated(name, tmp_path / "catalog.db")
     res = _run_reader(reader, catalog, info, tmp_path / "w")
     output = res.stdout + res.stderr
@@ -359,7 +409,7 @@ def test_catalog_rebuild_reads_the_migrated_disc(
 ) -> None:
     from lcsas.cli.main import main
 
-    info = _releases()[release]
+    info = _info(release)
     disc = tmp_path / "disc"
     disc.mkdir()
     _migrated(name, disc / "catalog.db")

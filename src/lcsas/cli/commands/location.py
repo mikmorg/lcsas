@@ -162,33 +162,60 @@ def _move(conn: Any, args: argparse.Namespace) -> int:
     """``lcsas location move LABEL --from A --to B [--disc-number N]``:
     a disc in service moves.  Other discs of the volume may already be
     at B (schema v11, #969).  ``LCSAS_META`` moves a meta disc."""
-    from lcsas.db.meta_discs import META_LABEL, move_meta_disc, select_meta_disc
-    from lcsas.db.volume_copies import move_volume_copy
+    from lcsas.db.meta_discs import (
+        META_LABEL,
+        list_meta_discs,
+        move_meta_disc,
+        select_meta_disc,
+    )
+    from lcsas.db.volume_copies import discs_of_volume_at, move_volume_copy
     from lcsas.db.volumes import get_volume_by_label
 
     number = getattr(args, "disc_number", None)
+    from_location = args.from_location
     try:
         if args.volume_label == META_LABEL:
+            if from_location is None:
+                from_location = _one_place(
+                    sorted({m.location for m in list_meta_discs(conn)
+                            if m.status == "ACTIVE"}), META_LABEL)
+                if from_location is None:
+                    return 1
             meta = select_meta_disc(
-                conn, args.from_location, number, prefer=(("ACTIVE",),),
+                conn, from_location, number, prefer=(("ACTIVE",),),
                 none_message=(f"No meta disc in service at "
-                              f"'{args.from_location}'"))
+                              f"'{from_location}'"))
             move_meta_disc(conn, meta, args.to_location)
             moved = meta.id
+            others = any(m.id != meta.id
+                         and m.location in (from_location, args.to_location)
+                         for m in list_meta_discs(conn))
         else:
             vol = get_volume_by_label(conn, args.volume_label)
             if vol is None:
                 logger.error(f"Volume '{args.volume_label}' not found.")
                 return 1
+            if from_location is None:
+                from_location = _only_disc_location(
+                    conn, vol.volume_id, args.volume_label)
+                if from_location is None:
+                    return 1
             moved = move_volume_copy(
-                conn, vol.volume_id, args.from_location, args.to_location,
+                conn, vol.volume_id, from_location, args.to_location,
                 disc_number=number,
             ).id
+            others = any(d.id != moved
+                         for loc in (from_location, args.to_location)
+                         for d in discs_of_volume_at(conn, vol.volume_id, loc))
     except ValueError as exc:
         logger.error(f"{str(exc).rstrip('.')}. Nothing was recorded.")
         return 1
-    logger.info(f"Moved {args.volume_label} (disc number {moved}): "
-                f"{args.from_location} → {args.to_location}")
+    # The disc number only where another disc of the volume is recorded
+    # at either place (schema v11): there the label and places alone do
+    # not say which disc moved.
+    which = f" (disc number {moved})" if others else ""
+    logger.info(f"Moved {args.volume_label}{which}: "
+                f"{from_location} → {args.to_location}")
     return 0
 
 
@@ -272,6 +299,31 @@ def _log_config_names(args: argparse.Namespace, old: str, new: str) -> None:
                        f"{args.config}:")
         for line in stale:
             logger.warning(f"  {line}")
+
+
+def _only_disc_location(conn: Any, volume_id: int, label: str) -> str | None:
+    """``location move`` without ``--from`` (#1009): the one location
+    that holds the volume's discs in service (schema v11: maybe two discs
+    there; ``--disc-number`` then says which).  None, logged, when none is
+    in service (there is nothing to move) or they are at several places
+    (``--from`` says which)."""
+    from lcsas.db.volume_copies import get_copies_for_volume
+
+    held = sorted({d.location for d in get_copies_for_volume(conn, volume_id)})
+    return _one_place(held, label)
+
+
+def _one_place(held: list[str], label: str) -> str | None:
+    if len(held) == 1:
+        return held[0]
+    if not held:
+        logger.error(f"{label} has no disc in service, so there is no disc "
+                     "to move. Nothing was changed.")
+    else:
+        logger.error(f"{label} has discs in service at {', '.join(held)}. "
+                     "Name the one that moved with --from. Nothing was "
+                     "changed.")
+    return None
 
 
 def _log_retired_absent(conn: Any) -> None:

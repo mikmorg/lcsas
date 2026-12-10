@@ -437,12 +437,15 @@ repair the damage.
 |------|---------|
 | 0 | clean (`verify`); fully repaired (`fix`) |
 | 1 | damage found (`verify`); damage left uncorrectable (`fix`) |
-| 2 | no RS03 header: not an augmented image |
+| 2 | no RS03 layout it can trust: not an augmented image, or RS03 data it found but refused (§5) |
 | 3 | usage or I/O error |
 
 These are `lcsas-ecc`'s own codes; `restore.sh --check-disc` and
-`restore.bat --check-disc` report "no RS03 header" as their exit 5,
-since 2 is their usage error (#887).
+`restore.bat --check-disc` report its 2 as their exit 5, since 2 is
+their usage error (#887).  An image with no RS03 data and one whose RS03
+data was refused end the same way, so the scripts' words cover both
+(#1139): no ECC data it can use, the image unchanged, another disc with
+the same label next.
 
 ### 5.2 Repair
 
@@ -534,7 +537,9 @@ it.  When none of these yields a confirmed layout — no volume
 descriptor, a medium size that does not match the image (a grown or
 cut image), or an image cut short of its CRC layer — `lcsas-ecc`
 reports "no RS03 ECC header" (exit 2) rather than decode under a
-guessed layout.
+guessed layout.  Exit 2 therefore means "no layout it can trust", not
+only "never augmented": a header zeroed outright with no CrcBlock left
+cannot be told from a plain ISO (#1139).
 
 ---
 

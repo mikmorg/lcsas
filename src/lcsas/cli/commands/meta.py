@@ -23,6 +23,14 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
         config = _load_config_opt(args)
     except Exception as e:
         logger.warning(f"Could not load config for START_HERE.txt: {e}")
+    if config is not None:
+        # #1009: START_HERE.txt prints the owner and the contact as they
+        # are; a META disc burned with the template's EDIT ME keeps it.
+        from lcsas.config.settings import survivability_placeholder_problem
+        placeholder = survivability_placeholder_problem(config)
+        if placeholder is not None:
+            logger.error("%s Nothing was built.", placeholder)
+            return 1
 
     output = args.output.resolve()
     db_path: Path | None = None

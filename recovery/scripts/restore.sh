@@ -48,8 +48,9 @@
 #        they are listed in <target>/RESTORE_FAILURES.txt (#799).  When
 #        a disc was not there ("pack not found" rows), the tools folder
 #        and resume.sh stay: insert it and run resume.sh (#887)
-#   5    --check-disc: the image has no ECC data, so there is nothing to
-#        repair (lcsas-ecc verify's own code for that is 2; #887)
+#   5    --check-disc: no ECC data lcsas-ecc can use: the image has none,
+#        or its ECC data is too damaged to trust (#1139).  Nothing was
+#        changed (lcsas-ecc verify's own code for that is 2; #887)
 #   64   no recovery binary available at any tier (issue #225)
 #   65   the reader stopped at a question this script asked
 #   74   the disk is full; free some space, then carry on with resume.sh
@@ -1000,9 +1001,11 @@ done
 #   0   disc clean, or damage fully repaired
 #   1   damage remained uncorrectable after fix (or heir declined fix)
 #   3   usage / I-O error (missing image, no lcsas-ecc binary)
-#   5   image has no RS03 ECC header (nothing to check/repair):
-#       lcsas-ecc verify exits 2 for it, which is this script's usage
-#       error, so it is reported as 5 (#887)
+#   5   no RS03 ECC data lcsas-ecc can use: none in the image, or
+#       data too damaged to trust (a damaged header no parity confirms,
+#       a grown or cut image; #1139).  lcsas-ecc verify exits 2 for
+#       both, which is this script's usage error, so it is reported as
+#       5 (#887)
 if [ -n "$CHECK_DISC_IMG" ]; then
     if [ ! -f "$CHECK_DISC_IMG" ]; then
         printf 'restore.sh: --check-disc: image not found: %s\n' \
@@ -1096,8 +1099,14 @@ if [ -n "$CHECK_DISC_IMG" ]; then
             printf '[check-disc] no damage found; disc image is intact.\n' >&2
             exit 0 ;;
         2)
-            printf '[check-disc] this image has no RS03 ECC parity layer; ' >&2
-            printf 'nothing to repair.\n' >&2
+            # #1139: lcsas-ecc's 2 is "no layout it can trust": no ECC
+            # data at all, or ECC data it found but refused.  The words
+            # are restore.bat's :check_disc_no_ecc.
+            printf '[check-disc] lcsas-ecc found no RS03 ECC data it can use in this image:\n' >&2
+            printf '[check-disc] the disc was burned without it, or it is too damaged to trust.\n' >&2
+            printf '[check-disc] Nothing was changed, and this image cannot be repaired.\n' >&2
+            printf '[check-disc] Use another disc with the same label.  Without one, restore\n' >&2
+            printf '[check-disc] from this disc anyway: what cannot be read is listed in RESTORE_FAILURES.txt.\n' >&2
             exit 5 ;;
         1)
             : ;;  # damage found -- fall through to the repair offer

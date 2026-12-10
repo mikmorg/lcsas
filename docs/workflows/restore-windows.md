@@ -506,7 +506,7 @@ passed too, and searched once the META disc is out.
 | 2  | `--snapshot` without an ID, or with something that is not one; `--backup-set` or `--restore-folder` without a value; a flag or environment variable that was renamed (the message names the new one). |
 | 3  | `--check-disc` only: no image, no `lcsas-ecc.exe`, or a read error. |
 | 4  | The restore finished, but some items could not be restored: they are listed in `RESTORE_FAILURES.txt` in the restore folder. |
-| 5  | `--check-disc` only: the image has no ECC data (no RS03 layer). |
+| 5  | `--check-disc` only: no ECC data `lcsas-ecc` can use (no RS03 layer, or one too damaged to trust); the image is unchanged. |
 | 64 | `lcsas-restore.exe` is missing, so a set with no `data\` cannot be read from the discs. |
 | 65 | The reader typed Q at a question `restore.bat` asked (the newest data disc, the backup set, the folder), or did not type YES at the non-empty-folder warning. |
 | 74 | The disk is full. Free some space, then carry on with the launcher. |

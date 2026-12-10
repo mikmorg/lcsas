@@ -776,7 +776,8 @@ RESTORE FOLDER NOTES
     FOO.TXT as one name.  If the backup has both in one folder (made
     on Linux), the first is restored and the second is listed in
     RESTORE_FAILURES.txt ("same name as another item in this folder
-    apart from upper/lower case; this computer treats them as one");
+    apart from upper/lower case or trailing dots and spaces; this
+    computer treats them as one");
     nothing is overwritten, and the restore finishes everything else
     (exit code 4).  To get both, restore the backup set on Linux.
     Only the letters A to Z are compared: two names that differ only
@@ -1073,9 +1074,12 @@ same as for restore.sh; see RESTORE.txt):
         RESTORED" in RESTORE.txt).  Nothing is left to carry on,
         unless a disc was not there ("pack not found"): then insert
         it and carry on as the message says
-    5   --check-disc only: the image has no ECC data, so there is
-        nothing to repair: that disc was burned without ECC.  If it
-        cannot be read, use another disc with the same label
+    5   --check-disc only: no ECC data that lcsas-ecc can use: the
+        disc was burned without ECC, or its ECC data is too damaged
+        to trust.  The image was not changed and cannot be repaired:
+        use another disc with the same label.  Without one, restore
+        from this disc anyway: what cannot be read is listed in
+        RESTORE_FAILURES.txt
     64  lcsas-restore.exe is missing (antivirus may have removed
         it), so the backup set cannot be read from the discs; see
         "WHAT IF restore.bat DOES NOT RUN?", CASE E

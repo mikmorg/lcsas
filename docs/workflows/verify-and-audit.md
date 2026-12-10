@@ -373,11 +373,13 @@ Follow this schedule while you, the owner, maintain the archive.
    lcsas --config lcsas.toml restore plan latest --repo <REPO>
    ```
 
-   The plan is worked out from the mirror (the snapshot's trees are read with the password file of `<REPO>`); no disc is read and rustic is not needed. Then restore:
+   The plan is worked out from the mirror (the snapshot's trees are read with the password file of `<REPO>`); no disc is read and rustic is not needed. It names each disc's location. Then restore:
 
    ```bash
-   lcsas --config lcsas.toml restore exec latest <SCRATCH_DIR> --repo <REPO> --password-file <PASSWORD_FILE>
+   lcsas --config lcsas.toml restore exec latest <SCRATCH_DIR> --repo <REPO>
    ```
+
+   The password comes from `password_file` in `[repos.<REPO>]`; `--password-file <PASSWORD_FILE>` names another file.
 
    `restore exec` asks for each disc the plan names: mount it and type its mount path. To run it without questions, mount or extract every disc of the plan into one folder, one sub-folder per disc label, and add `--volume-dir <FOLDER>`. The packs come from the discs only, and rustic (on `PATH`) restores the snapshot the plan resolved `latest` to. Compare a few restored files with the originals.
 

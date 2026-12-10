@@ -517,6 +517,15 @@ def ensure_schema(conn: sqlite3.Connection) -> int:
             )
         return version
     create_all(conn)  # runs migrate() on the writable catalog
+    if 0 < version < CURRENT_SCHEMA_VERSION:
+        # #969: the owner learns the catalog moved on, and that an older
+        # LCSAS (an older install, an older drill kit) now refuses it.
+        _logger.warning(
+            "Catalog upgraded to schema v%d (was v%d). An LCSAS older than "
+            "this build can no longer open it; a copy saved before the "
+            "upgrade (lcsas catalog backup) still can.",
+            CURRENT_SCHEMA_VERSION, version,
+        )
     # #1094: a catalog from before the label mark (#676) gets one from its
     # labels.  Not a schema change: the header field only.
     from lcsas.db.label_mark import seed_label_high_water

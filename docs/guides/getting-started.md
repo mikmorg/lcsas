@@ -218,8 +218,10 @@ be changed on a disc already burned. Then check that none is left:
 grep -n "EDIT ME" ~/.config/lcsas/lcsas.toml
 ```
 
-It must print nothing. LCSAS itself refuses an `EDIT ME` only in
-`password_hints`; the other two it would print as they are.
+It must print nothing. LCSAS itself refuses an `EDIT ME` left in any of
+them: `lcsas config check` reports it, and `lcsas stage` and `lcsas estate
+card` stop until it is replaced. To leave `archive_owner` or
+`technical_contact` off the discs, remove the line.
 
 To use other discs, change `media_type`. The media types are:
 
@@ -251,8 +253,8 @@ lcsas config check
 
 It must say `Configuration is valid.` If it lists errors instead, fix each
 one in the config and run it again. A missing folder means step 2 or step 4
-was skipped; a complaint about `password_hints` means an `EDIT ME` is still
-there.
+was skipped; a complaint about `password_hints`, `archive_owner` or
+`technical_contact` means an `EDIT ME` is still there.
 
 ## 7. Create the master catalog
 

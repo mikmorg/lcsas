@@ -10,9 +10,10 @@ two properties matter and were untested:
   a power cut right after "Receipt written" must not lose it.
 
 The xorriso runner is fully mocked (including ``media_status`` and
-``read_disc_volume_id``), so is the device read-back, and an unplugged
-device name is passed, so the
-host's real optical drive is never touched.
+``read_disc_volume_id``), so is the device read-back, and the device
+named is ``/dev/null``: a path that exists, which ``burn-iso`` asks of a
+drive before anything else (#1009), and never the host's real optical
+drive.
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ from lcsas.exceptions import BurnError
 from lcsas.iso.xorriso import MediaStatus
 
 _RUNNER = "lcsas.iso.xorriso.SubprocessXorrisoRunner"
-_FAKE_DEVICE = "/dev/lcsas-test-no-such-drive"
+_FAKE_DEVICE = "/dev/null"
 _LABEL = "VOL_RECEIPT_0001"
 _ISO_BYTES = b"not-really-an-iso" * 100
 

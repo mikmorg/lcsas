@@ -249,6 +249,12 @@ holder-identity stamp the next waiter would have read.
 
 ---
 
+## The owner's `lcsas` exit codes
+
+`lcsas` exits 0 on success, 1 on a failure its message names, 2 on a usage error (a wrong or renamed flag or command, or `lcsas restore` refusing an older disc), 75 for "try again later" (the catalog lock was not free in time, or `lcsas scan` must run again), 130 after Ctrl-C and 141 when the program reading its output went away (`lcsas ... | head`); `lcsas recovery verify` exits with `make`'s code.
+
+---
+
 ## `lcsas scan` exits 75
 
 Exit code 75 (`EX_TEMPFAIL`) means "try again", not "broken" (#1089).

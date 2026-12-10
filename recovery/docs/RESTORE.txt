@@ -529,14 +529,15 @@ to do:
     Restore into a folder on another drive, formatted NTFS, ext4 or
     APFS.  Nothing is left at the item's path.
   * "same name as another item in this folder apart from upper/lower
-    case; this computer treats them as one": the backup has, say, both
-    README and readme in one folder, and this computer (Windows; macOS
-    as it comes) keeps only one of them.  The first one is restored;
-    this one is not.  To get both, restore on Linux, or into a folder
-    on a drive that tells upper and lower case apart (see NAMES THAT
-    DIFFER ONLY IN CASE below).  The same row is given for two names
-    that differ only in a trailing dot or space ("notes" and
-    "notes."), which a FAT32 or exFAT drive keeps as one.
+    case or trailing dots and spaces; this computer treats them as
+    one": the backup has, say, both README and readme in one folder,
+    and this computer (Windows; macOS as it comes) keeps only one of
+    them.  The first one is restored; this one is not.  To get both,
+    restore on Linux, or into a folder on a drive that tells upper and
+    lower case apart (see NAMES THAT DIFFER ONLY IN CASE below).  The
+    same row is given for two names that differ only in a trailing dot
+    or space ("notes" and "notes."), which a FAT32 or exFAT drive
+    keeps as one.
 
 The restore never writes through a link: a link left by an earlier
 restore where this backup has a file or a folder is replaced by the
@@ -578,11 +579,11 @@ come) treat them as one name.  When the backup has two names in one
 folder that differ only in upper and lower case (A to Z), the first
 one is restored and the second is listed in RESTORE_FAILURES.txt
 ("same name as another item in this folder apart from upper/lower
-case; this computer treats them as one"); the restore goes on and
-ends with exit code 4.  Nothing is overwritten.  For two folders, the
-second folder and everything in it is listed as one row.  To get
-both, restore on Linux, or on macOS into a disk image formatted APFS
-(Case-sensitive).  Names that differ only in the case of an accented
+case or trailing dots and spaces; this computer treats them as one");
+the restore goes on and ends with exit code 4.  Nothing is
+overwritten.  For two folders, the second folder and everything in it
+is listed as one row.  To get both, restore on Linux, or on macOS
+into a disk image formatted APFS (Case-sensitive).  Names that differ only in the case of an accented
 letter, or in how an accented letter is stored, are not caught: on
 macOS one of them is restored over the other, with no row.
 
@@ -814,7 +815,8 @@ If the disc returns I/O errors:
          /mnt/recovery/bin/<arch>/lcsas-ecc verify /tmp/disc.iso
          /mnt/recovery/bin/<arch>/lcsas-ecc fix    /tmp/disc.iso
       -- where <arch> is your machine's target dir under recovery/bin/.
-      lcsas-ecc verify exits 2 for an image with no ECC data;
+      lcsas-ecc verify exits 2 when it finds no ECC data it can use:
+      none in the image, or ECC data too damaged to trust;
       restore.sh --check-disc exits 5 for it, see EXIT CODES.)
 
      ADVANCED, only if you made the image with ddrescue: give
@@ -1062,9 +1064,12 @@ EXIT CODES
           on, unless a disc was not there ("pack not found"): then
           insert it and carry on with resume.sh.  restore.bat uses the
           same code
-    5  -- --check-disc only: the image has no ECC data, so there is
-          nothing to repair: that disc was burned without ECC.  If it
-          cannot be read, use another disc with the same label
+    5  -- --check-disc only: no ECC data that lcsas-ecc can use: the
+          disc was burned without ECC, or its ECC data is too damaged
+          to trust.  The image was not changed and cannot be repaired:
+          use another disc with the same label.  Without one, restore
+          from this disc anyway: what cannot be read is listed in
+          RESTORE_FAILURES.txt
     64 -- no recovery program on this META disc can run on this
           computer (see below)
     65 -- you stopped at a question restore.sh asked (the newest

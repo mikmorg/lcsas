@@ -244,13 +244,17 @@ registered locations (e.g. quarterly rotation from `Home_Safe` to
   (`lcsas meta record`), with `--disc-number` when several are at A.
 
 **Steps:**
-1. Parser registers `location move <volume_label> --from <a> --to <b>`
+1. Parser registers `location move <volume_label> [--from <a>] --to <b>`
    (the `location` subparser block in `build_parser()`).
 2. `cmd_location()` enters the `"move"` branch
    (`src/lcsas/cli/commands/location.py`).
 3. `get_volume_by_label(conn, args.volume_label)` resolves the label to
    a `Volume` row; missing labels log an error and return 1
    (the `"move"` branch of `cmd_location()`).
+   Without `--from`, `_only_disc_location()` takes the one location
+   that holds the volume's discs in service (#1009); a volume with none,
+   or with discs at several places, logs an error naming them and
+   returns 1, changing nothing.
 4. `move_volume_copy(conn, volume_id, from_location, to_location,
    disc_number=...)` picks the one in-service disc (`select_disc`) and
    issues an `UPDATE volume_copies SET location = ?, notes = … WHERE
@@ -264,8 +268,10 @@ registered locations (e.g. quarterly rotation from `Home_Safe` to
    `--disc-number`, raises `ValueError` (`DiscChoiceError`) naming the
    disc numbers (`select_disc()`).
 7. The `LOCATION_MOVE` detail carries the `disc_number`.
-8. On success, the handler logs `Moved <label>: <a> → <b>`
-   (the `"move"` branch of `cmd_location()`).
+8. On success, the handler logs `Moved <label>: <a> → <b>`, with
+   ` (disc number N)` after the label when another disc of the volume
+   is recorded at either place (`_move()` in
+   `src/lcsas/cli/commands/location.py`).
 
 **Expected outcome:** A single `volume_copies` row mutated in place —
 `location = to`, `notes` extended with the move record — plus one

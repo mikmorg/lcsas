@@ -170,7 +170,10 @@ class TestBurnIsoReadBack:
         with _drive() as mocks, patch(
             "lcsas.burn.device_verify.read_device_sha256",
         ) as reader:
-            assert _run(iso, tmp_path / "no-drive", out, "--no-verify") == 0
+            # #1009: burn-iso refuses a drive path that does not exist.
+            drive = tmp_path / "drive.img"
+            drive.touch()
+            assert _run(iso, drive, out, "--no-verify") == 0
 
         reader.assert_not_called()
         mocks["verify_disc"].assert_not_called()
