@@ -70,6 +70,27 @@ class TestSessionCRUD:
         with pytest.raises(ValueError):
             resolve_session_id(conn, "nonexistent")
 
+    def test_resolve_the_staging_folder_form(self, conn):
+        """#1009: the staging folder is the ID with each ':' as '-'; that
+        form names the session too, and resolves to the stored ID."""
+        from lcsas.utils.labels import generate_session_id
+
+        sid = generate_session_id()
+        assert ":" in sid
+        create_session(conn, "TEST_TINY", "/tmp/s1", session_id=sid)
+        assert resolve_session_id(conn, sid.replace(":", "-")) == sid
+        assert resolve_session_id(conn, sid) == sid
+
+    def test_resolve_a_folder_form_matching_two_sessions_refuses(self, conn):
+        create_session(conn, "TEST_TINY", "/tmp/a", session_id="2026-01-01T10:00")
+        create_session(conn, "TEST_TINY", "/tmp/b", session_id="2026-01-01T10-00")
+        # The exact ID wins; the dash form matches both, so it is refused.
+        assert resolve_session_id(conn, "2026-01-01T10-00") == "2026-01-01T10-00"
+        create_session(conn, "TEST_TINY", "/tmp/c", session_id="2026-01-01T11:00:00")
+        create_session(conn, "TEST_TINY", "/tmp/d", session_id="2026-01-01T11-00:00")
+        with pytest.raises(ValueError, match="matches several burn sessions"):
+            resolve_session_id(conn, "2026-01-01T11-00-00")
+
     def test_update_status(self, conn):
         create_session(conn, "TEST_TINY", "/tmp/s1", session_id="s1")
         update_session_status(conn, "s1", "COMPLETE")

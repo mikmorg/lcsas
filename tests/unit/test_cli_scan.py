@@ -169,7 +169,7 @@ class TestCmdScan:
         assert "alpha:" in out
         assert "beta:" not in out
         # #516: the footer counts the repos scanned, not those configured.
-        assert "across 1 repo(s)" in out
+        assert "across 1 repository(ies)" in out
 
         # Only alpha's pack should be registered
         conn = get_connection(db_path)
@@ -197,7 +197,7 @@ class TestCmdScan:
                        "scan", "--no-snapshots"])
         assert result == 0
         out = capsys.readouterr().out
-        assert "across 1 repo(s) (1 skipped, not registered: beta)" in out
+        assert "across 1 repository(ies) (1 skipped, not registered: beta)" in out
 
     def test_scan_empty_mirror(self, tmp_path, capsys):
         """Scanning a mirror with no packs reports zero."""

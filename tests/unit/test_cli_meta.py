@@ -360,7 +360,7 @@ class TestCmdMetaBuildGate:
         ])
         # Still exit 0: a stale catalog row must not block a rescue disc.
         assert result == 0
-        assert "bundled for 1 of 2 catalogued repo(s): family" in caplog.text
+        assert "bundled for 1 of 2 catalogued repository(ies): family" in caplog.text
         assert "NO keys on this meta disc: gone" in caplog.text
         assert (out / "metadata" / "family" / "keys" / "k0").is_file()
 
@@ -605,7 +605,7 @@ class TestCmdMetaBuildPerRepoKeysNotAllowIncomplete:
 
     @staticmethod
     def _catalog_with_keyless_mirror(tmp_path):
-        """A reachable mirror for repo 'family' with a config file but
+        """A reachable mirror for repository 'family' with a config file but
         deliberately NO keys/ subtree, so `_bundle_metadata` bundles it
         (bundled=True) while `missing_required_contents()` still flags
         `metadata/family/keys` as missing."""

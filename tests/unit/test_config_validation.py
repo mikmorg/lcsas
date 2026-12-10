@@ -327,20 +327,20 @@ class TestStagingRepoOverlap:
         staging.mkdir()
         errors = validate_config(_with(cfg, staging_path=staging,
                                        repositories={"family": repo}))
-        assert _errors_mentioning(errors, "repo 'family' mirror_path cannot overlap")
+        assert _errors_mentioning(errors, "repository 'family' mirror_path cannot overlap")
 
     def test_a_repo_inside_staging_is_rejected(self, tmp_path):
         cfg = _base_config(tmp_path)
         repo = self._repo(cfg.staging_path / "family")
         errors = validate_config(_with(cfg, repositories={"family": repo}))
-        assert _errors_mentioning(errors, "repo 'family' mirror_path cannot overlap")
+        assert _errors_mentioning(errors, "repository 'family' mirror_path cannot overlap")
 
     def test_staging_identical_to_a_repo_is_rejected(self, tmp_path):
         cfg = _base_config(tmp_path)
         repo = self._repo(tmp_path / "elsewhere")
         errors = validate_config(_with(cfg, staging_path=repo.mirror_path,
                                        repositories={"family": repo}))
-        assert _errors_mentioning(errors, "repo 'family' mirror_path cannot be identical")
+        assert _errors_mentioning(errors, "repository 'family' mirror_path cannot be identical")
 
     def test_mirror_base_inside_staging_is_still_rejected(self, tmp_path):
         cfg = _base_config(tmp_path)

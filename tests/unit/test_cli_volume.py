@@ -80,8 +80,8 @@ class TestVolumeImpact:
         # s1 (photos, 1 GB) + s2 (docs, 0.5 GB) at risk; shared1 lives
         # on VOL_DOUBLE too, so it must NOT count.
         assert "2 pack(s) (1.50 GB) become unrestorable" in out
-        assert "repo photos" in out and "1 pack(s) (1.00 GB)" in out
-        assert "repo docs" in out and "1 pack(s) (0.50 GB)" in out
+        assert "repository photos" in out and "1 pack(s) (1.00 GB)" in out
+        assert "repository docs" in out and "1 pack(s) (0.50 GB)" in out
         # Copy inventory with verification age (FMA-05 tie-in).
         assert "Home_Shelf" in out and "never verified" in out
 
@@ -116,7 +116,7 @@ class TestVolumeImpact:
 
 
 def _write_impact_config(tmp_path, *, with_mirror: bool) -> str:
-    """TOML config wiring repo 'photos' to a mirror + password file."""
+    """TOML config wiring repository 'photos' to a mirror + password file."""
     staging = tmp_path / "staging"
     staging.mkdir(exist_ok=True)
     mirror = tmp_path / "mirror" / "photos"
@@ -349,8 +349,8 @@ password_file = "{pw}"
         walker, out = self._impact(cfg, db, capsys)
         walker.assert_called_once()
         assert walker.call_args.args[0] == tmp_path / "mirror" / "pics"
-        assert "repo photos: 1 snapshot(s) would become unrestorable" in out
-        assert "repo photos: snapshot impact needs the live mirror" not in out
+        assert "repository photos: 1 snapshot(s) would become unrestorable" in out
+        assert "repository photos: snapshot impact needs the live mirror" not in out
 
     def test_joined_by_key_id_on_a_rebuilt_catalog(self, tmp_path, capsys):
         """A catalog rebuilt from discs has no mirror path: the table
@@ -361,7 +361,7 @@ password_file = "{pw}"
 
         walker, out = self._impact(cfg, db, capsys)
         walker.assert_called_once()
-        assert "repo photos: 1 snapshot(s) would become unrestorable" in out
+        assert "repository photos: 1 snapshot(s) would become unrestorable" in out
 
     def test_no_table_joins_it(self, tmp_path, capsys):
         """Neither path, name nor key id: the degrade message, as before."""
@@ -371,6 +371,6 @@ password_file = "{pw}"
 
         walker, out = self._impact(cfg, db, capsys)
         walker.assert_not_called()
-        assert ("repo photos: snapshot impact needs the live mirror — "
+        assert ("repository photos: snapshot impact needs the live mirror — "
                 "pack-level report above is catalog-only (repository or "
                 "password_file missing from --config)") in out

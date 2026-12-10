@@ -404,8 +404,8 @@ def test_the_last_disc_of_a_retired_set_is_lost(
     assert ("WARNING: 2 pack(s) of retired repository 'alpha' are now on no "
             "disc in service.") in flat, flat
     # Only beta's packs are burned again by the next stage.
-    assert "repo beta: 2 pack(s)" in flat, flat
-    assert "repo alpha:" not in flat, flat
+    assert "repository beta: 2 pack(s)" in flat, flat
+    assert "repository alpha:" not in flat, flat
     if mirror_gone:
         assert "Its mirror is gone, so no new disc of it can be made." in flat
     else:
