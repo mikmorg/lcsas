@@ -482,6 +482,15 @@ the same volumes to a different location.
   and `lcsas burn --dry-run` warn of the same session
   (`split_after_stage` in `src/lcsas/burn/next_step.py`). `lcsas
   burn-iso` opens no catalog, so it cannot tell.
+  A volume of such a session that was already burned is refused the
+  same way when the burn would burn its kept ISO again: with `--reburn`,
+  or for a location where it has no verified disc (#1144,
+  `burned_split_after_stage`). A burned volume cannot be aborted, so the
+  error says to stage its packs again with `lcsas stage --for-location
+  <name>` (after `lcsas disc deprecate <label> <name>` when a disc of it
+  is in service there, since that disc holds the packs at that
+  location), and that `lcsas stage --clean --session <id>` removes the
+  old ISOs.
 
 **Steps:**
 
