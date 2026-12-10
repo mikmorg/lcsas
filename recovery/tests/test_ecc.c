@@ -120,12 +120,19 @@ static void put_u32le(unsigned char *p, unsigned long v)
     p[3] = (unsigned char) ((v >> 24) & 0xff);
 }
 
+/* `kind` bits for build_image_ex / image_copy. */
+#define WITH_CRCBLOCKS 1
+#define WITH_PVD       2
+
 /* Fill a synthetic augmented image; returns malloc'd buffer + len.
- * `crcblocks` 0 builds the CRC layer without CrcBlocks, as lcsas-ecc
- * augment wrote it before #1066. */
+ * Without WITH_CRCBLOCKS in `kind` the CRC layer has no CrcBlocks, as
+ * lcsas-ecc augment wrote it before #1066.  WITH_PVD makes sector 16
+ * an ISO primary volume descriptor whose volume size is data_sectors,
+ * as on every real disc (#1121). */
 static unsigned char *build_image_ex(rs03_layout *L, size_t *len_out,
-                                     int crcblocks)
+                                     int kind)
 {
+    int crcblocks = kind & WITH_CRCBLOCKS;
     unsigned long spl = SPL;
     unsigned long total = 255UL * spl;
     size_t len = (size_t) total * RS03_SECTOR_SIZE;
@@ -149,6 +156,13 @@ static unsigned char *build_image_ex(rs03_layout *L, size_t *len_out,
             img[(size_t) sec * RS03_SECTOR_SIZE + s] =
                 (unsigned char) ((sec * 131 + s * 7 + 11) & 0xff);
         }
+    }
+    if (kind & WITH_PVD) {
+        unsigned char *pvd = img + (size_t) 16 * RS03_SECTOR_SIZE;
+        memset(pvd, 0, RS03_SECTOR_SIZE);
+        pvd[0] = 1;
+        memcpy(pvd + 1, "CD001", 5);
+        put_u32le(pvd + 80, data_sectors);   /* volume space size */
     }
 
     /* Write the ECC header at sector data_sectors. */
@@ -217,17 +231,19 @@ static unsigned char *build_image_ex(rs03_layout *L, size_t *len_out,
 
 /* Building an image solves 170 parity roots at every position, which
  * is slow; build each kind once and hand out copies. */
-static unsigned char *built[2];
-static rs03_layout built_L[2];
-static size_t built_len[2];
+static unsigned char *built[4];
+static rs03_layout built_L[4];
+static size_t built_len[4];
 
+/* A copy of the image of `kind` (WITH_* bits; a plain 1 is
+ * WITH_CRCBLOCKS). */
 static unsigned char *image_copy(rs03_layout *L, size_t *len_out,
-                                 int crcblocks)
+                                 int kind)
 {
     unsigned char *img;
-    int k = crcblocks ? 1 : 0;
+    int k = kind & (WITH_CRCBLOCKS | WITH_PVD);
     if (!built[k]) {
-        built[k] = build_image_ex(&built_L[k], &built_len[k], crcblocks);
+        built[k] = build_image_ex(&built_L[k], &built_len[k], k);
         if (!built[k]) {
             return NULL;
         }
@@ -697,12 +713,12 @@ static void test_parse_pvd(void)
  * from `want_source` (or refuses, want_source < 0), verify flags the
  * header sector alone, and fix restores it byte-identically.
  */
-static void header_case(const char *name, int crcblocks, int off,
+static void header_case(const char *name, int kind, int off,
                         int want_source)
 {
     rs03_layout L, P;
     size_t len;
-    unsigned char *orig = image_copy(&L, &len, crcblocks);
+    unsigned char *orig = image_copy(&L, &len, kind);
     unsigned char *img, *bad, *h;
     rs03_io io;
     rs03_mem mem;
@@ -762,10 +778,22 @@ static void test_header_crc(void)
     header_case("creator byte, CrcBlocks", 1, 84, RS03_SRC_CRCBLOCK);
     header_case("creator byte, no CrcBlocks", 0, 84, RS03_SRC_PARITY);
     /* No CrcBlocks and the geometry itself damaged: nothing to rebuild
-     * it from, so no geometry rather than a wrong one. */
+     * it from (these images have no ISO volume descriptor to compute it
+     * from either), so no geometry rather than a wrong one. */
     header_case("spl field, no CrcBlocks", 0, 120, -1);
     header_case("ndata field, no CrcBlocks", 0, 76, -1);
     header_case("zeroed header, no CrcBlocks", 0, -1, -1);
+    /* #1121: with the volume descriptor, the layout computed from its
+     * volume size and the medium size, once the parity confirms it. */
+    header_case("zeroed header, no CrcBlocks, PVD", WITH_PVD, -1,
+                RS03_SRC_LAYOUT);
+    header_case("spl field, no CrcBlocks, PVD", WITH_PVD, 120,
+                RS03_SRC_LAYOUT);
+    header_case("ndata field, no CrcBlocks, PVD", WITH_PVD, 76,
+                RS03_SRC_LAYOUT);
+    /* The CrcBlocks still come first when there are any. */
+    header_case("zeroed header, CrcBlocks, PVD",
+                WITH_CRCBLOCKS | WITH_PVD, -1, RS03_SRC_CRCBLOCK);
 }
 
 /* The CrcBlock fallback's own checks. */
@@ -904,6 +932,188 @@ static void test_crcblock_cross_check(void)
           "a lone CrcBlock no probe confirms is not taken");
     CHECK(cross_check_parse(1000, 1001, 1, &P) == -1,
           "two CrcBlocks that disagree confirm nothing");
+}
+
+/* ---- #1121: the layout computed from the ISO volume size ------------ */
+/*
+ * The images here have a PVD at sector 16, no CrcBlocks, and their
+ * header sector (250, layer 83 position 1) zeroed: nothing records the
+ * layout.  It is computed as dvdisaster does: spl from the medium size
+ * (765 sectors: the ladder's CD-R first, then 765 / 255 = 3 and one
+ * either side), ndata from the volume size (250 -> 84 + 1).
+ */
+
+/* A `len`-byte buffer holding the headless image (cut short of it, or
+ * zero-filled past it); *orig gets a copy of the intact image. */
+static unsigned char *headless(size_t len, rs03_layout *L,
+                               unsigned char **orig, size_t *orig_len)
+{
+    unsigned char *img;
+    *orig = image_copy(L, orig_len, WITH_PVD);
+    img = (unsigned char *) calloc(len, 1);
+    if (!*orig || !img) {
+        free(img);
+        free(*orig);
+        *orig = NULL;
+        return NULL;
+    }
+    memcpy(img, *orig, len < *orig_len ? len : *orig_len);
+    if ((L->data_sectors + 1) * RS03_SECTOR_SIZE <= len) {
+        zero_sector(img, L->data_sectors);
+    }
+    return img;
+}
+
+static int same_layout(const rs03_layout *a, const rs03_layout *b)
+{
+    return a->data_sectors == b->data_sectors && a->ndata == b->ndata
+        && a->nroots == b->nroots
+        && a->sectors_per_layer == b->sectors_per_layer
+        && a->total_sectors == b->total_sectors
+        && a->first_crc_pos == b->first_crc_pos
+        && a->first_ecc_pos == b->first_ecc_pos;
+}
+
+static void test_computed_layout(void)
+{
+    rs03_layout L, P;
+    size_t len, cut = (size_t) 600 * RS03_SECTOR_SIZE;
+    unsigned char *orig, *img, *full, *bad;
+
+    /* Cut at sector 600, inside the parity: 600 / 255 = 2, and the
+     * candidate one above it, 3, is the layout.  55 parity layers are
+     * missing, which leaves the parity roots to spare. */
+    img = headless(cut, &L, &orig, &len);
+    if (!img) { fails++; return; }
+    memset(&P, 0, sizeof(P));
+    CHECK(parse_buf(img, cut, &P) == 0 && P.source == RS03_SRC_LAYOUT
+          && same_layout(&P, &L),
+          "a cut image's layout is computed from its volume size (#1121)");
+    full = (unsigned char *) calloc(len, 1);
+    bad = (unsigned char *) malloc(RS03_BITMAP_BYTES(L.total_sectors));
+    if (full && bad) {
+        CHECK(mem_verify(img, cut, &P, bad) == 1 + 165
+              && rs03_bit(bad, L.data_sectors),
+              "verify flags the header sector and the missing tail");
+        memcpy(full, img, cut);
+        CHECK(mem_fix(full, len, &P, bad) == 0
+              && memcmp(full, orig, len) == 0,
+              "fix under the computed layout is byte-identical");
+    } else {
+        fails++;
+    }
+    free(full);
+    free(bad);
+    free(img);
+    free(orig);
+}
+
+/*
+ * Each refusal starts from the headless image the computed layout
+ * repairs, so it shows the fallback is there and declines.
+ */
+static void test_computed_refusals(void)
+{
+    rs03_layout L, P;
+    size_t len, full = (size_t) 255 * SPL * RS03_SECTOR_SIZE;
+    unsigned char *orig, *img;
+
+    img = headless(full, &L, &orig, &len);
+    if (!img) { fails++; return; }
+    CHECK(parse_buf(img, len, &P) == 0 && P.source == RS03_SRC_LAYOUT
+          && same_layout(&P, &L),
+          "a headless image with no CrcBlocks: the computed layout");
+
+    /* A wrong PVD volume size: 252 gives ndata 86.  The spl is right,
+     * so the codewords hold exactly; only the CRC slots, read from a
+     * parity sector, refuse it. */
+    put_u32le(img + 16 * RS03_SECTOR_SIZE + 80, 252);
+    CHECK(parse_buf(img, len, &P) == -1,
+          "a wrong volume size is refused, not guessed (#1121)");
+    free(img);
+    free(orig);
+
+    /* A wrong medium size: 510 sectors more (1275 / 255 = 5; 4, 5, 6
+     * and the CD-R's 1409 are all wrong). */
+    img = headless(full + (size_t) 510 * RS03_SECTOR_SIZE, &L, &orig, &len);
+    if (!img) { fails++; return; }
+    CHECK(parse_buf(img, full + (size_t) 510 * RS03_SECTOR_SIZE, &P) == -1,
+          "a wrong medium size is refused, not guessed (#1121)");
+    free(img);
+    free(orig);
+
+    /* Cut short of the CRC layer (it ends at sector 254), and inside
+     * it: 200 / 255 and 254 / 255 are 0, so spl 1 at most. */
+    img = headless((size_t) 200 * RS03_SECTOR_SIZE, &L, &orig, &len);
+    if (!img) { fails++; return; }
+    CHECK(parse_buf(img, (size_t) 200 * RS03_SECTOR_SIZE, &P) == -1,
+          "an image cut short of its CRC layer is refused (#1121)");
+    free(img);
+    free(orig);
+    img = headless((size_t) 254 * RS03_SECTOR_SIZE, &L, &orig, &len);
+    if (!img) { fails++; return; }
+    CHECK(parse_buf(img, (size_t) 254 * RS03_SECTOR_SIZE, &P) == -1,
+          "an image cut inside its CRC layer is refused (#1121)");
+    free(img);
+    free(orig);
+}
+
+/* A read callback that fails single-sector reads from sector `from`
+ * on (the parity probes'), passing the rest to a memory backend. */
+typedef struct {
+    rs03_io inner;
+    unsigned long from;
+} fail_io;
+
+static int fail_read(void *ctx, unsigned long first, unsigned long count,
+                     unsigned char *buf)
+{
+    fail_io *f = (fail_io *) ctx;
+    if (count == 1 && first >= f->from) {
+        return -1;
+    }
+    return f->inner.read(f->inner.ctx, first, count, buf);
+}
+
+static void test_computed_guards(void)
+{
+    rs03_layout L, P;
+    size_t len, n = (size_t) 300 * RS03_SECTOR_SIZE;
+    unsigned char *img, *orig;
+    rs03_io io;
+    rs03_mem mem;
+    fail_io f;
+
+    /* Only a PVD, volume size 253, in 300 sectors: spl 1 would need
+     * ndata 255, which set_geometry refuses; spl 2 and the CD-R's
+     * 1409 find no codeword. */
+    img = (unsigned char *) calloc(n, 1);
+    if (!img) { fails++; return; }
+    img[16 * RS03_SECTOR_SIZE] = 1;
+    memcpy(img + 16 * RS03_SECTOR_SIZE + 1, "CD001", 5);
+    put_u32le(img + 16 * RS03_SECTOR_SIZE + 80, 253);
+    CHECK(parse_buf(img, n, &P) == -1,
+          "a bare volume descriptor yields no layout");
+    /* A volume size past the image: nothing to compute from. */
+    put_u32le(img + 16 * RS03_SECTOR_SIZE + 80, 0xffffffffUL);
+    CHECK(parse_buf(img, n, &P) == -1,
+          "a volume size past the image yields no layout");
+    free(img);
+
+    /* A read error while the parity is probed is an I/O error, not a
+     * refusal. */
+    img = headless((size_t) 255 * SPL * RS03_SECTOR_SIZE, &L, &orig, &len);
+    if (!img) { fails++; return; }
+    rs03_io_mem(&f.inner, &mem, img, len);
+    f.from = L.first_ecc_pos;
+    io.ctx = &f;
+    io.nsec = f.inner.nsec;
+    io.read = fail_read;
+    io.write = f.inner.write;
+    CHECK(rs03_parse(&io, &P) == -2,
+          "a read error in a parity probe is an I/O error");
+    free(img);
+    free(orig);
 }
 
 /* ---- #1067: a ddrescue read-error map ------------------------------- */
@@ -1218,12 +1428,17 @@ int main(void)
     test_header_crc();
     test_crcblock_fallback();
     test_crcblock_cross_check();
+    test_computed_layout();
+    test_computed_refusals();
+    test_computed_guards();
     test_map_parse();
     test_map_capacity();
     test_map_legacy_crc();
 
     free(built[0]);
     free(built[1]);
+    free(built[2]);
+    free(built[3]);
     if (fails == 0) {
         printf("test_ecc: OK\n");
     }

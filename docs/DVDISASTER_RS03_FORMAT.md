@@ -517,12 +517,24 @@ Every command finds the geometry the same way (`rs03_parse`):
    `selfCRC`, lies inside the CRC layer it describes, and is confirmed
    by a second CrcBlock (dvdisaster's own cross-check before it
    rebuilds a header, `rs03-recognize.c`) or by the parity.
+4. Otherwise — the header zeroed or its geometry damaged, and no
+   CrcBlock left — the layout is computed the way dvdisaster computes
+   it for an augmented image (#1121; `RS03RecognizeImage` in
+   `rs03-recognize.c`, `CalcRS03Layout` in `rs03-common.c`):
+   `dataSectors` is the volume size in the primary volume descriptor
+   (sector 16), and `sectorsPerLayer` comes from the medium size —
+   first that of the smallest medium on the ladder (§2.2) the image is
+   shorter than, then the image size / 255 and one either side.
+   `ndata` follows from the two (§4.1).  A candidate is taken only when
+   the parity confirms it, by the same test as in step 2.
 
 A rebuilt geometry is reported on stderr.  The damaged header sector
 then fails its own data CRC, so `verify` counts it and `fix` rewrites
-it.  With no CrcBlocks and a damaged geometry field there is nothing to
-rebuild from: `lcsas-ecc` reports "no RS03 ECC header" (exit 2) rather
-than decode under a wrong layout.
+it.  When none of these yields a confirmed layout — no volume
+descriptor, a medium size that does not match the image (a grown or
+cut image), or an image cut short of its CRC layer — `lcsas-ecc`
+reports "no RS03 ECC header" (exit 2) rather than decode under a
+guessed layout.
 
 ---
 

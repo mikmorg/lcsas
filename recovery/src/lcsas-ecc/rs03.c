@@ -297,6 +297,30 @@ void rs03_crcblock_write(unsigned char *sec, const rs03_layout *L,
 /* ---- geometry ------------------------------------------------------- */
 
 /*
+ * dvdisaster's medium-size ladder (src/dvdisaster.h), in 2048-byte
+ * sectors, smallest first: CD-R, DVD, DVD9, then BD-R single/dual and
+ * BDXL triple/quad layer at their sizes with defect management on
+ * (dvdisaster's default).
+ */
+#define RS03_LADDER_N 7
+static const unsigned long rs03_ladder[RS03_LADDER_N] = {
+    351UL * 1024UL, 2295104UL, 4171712UL,
+    11826176UL, 23652352UL, 47305728UL, 60403712UL
+};
+
+/*
+ * CalcRS03Layout's ndata for an augmented image (src/rs03-common.c):
+ * the layers the `ds` data sectors and the 2-sector header fill on
+ * layers of `spl` sectors, at least 84 (redundancy is clipped at 170
+ * roots), plus the CRC layer.  spl > 0, and ds + spl must not wrap.
+ */
+static unsigned long calc_ndata(unsigned long ds, unsigned long spl)
+{
+    unsigned long nd = (ds + 2 + spl - 1) / spl;
+    return (nd < 84 ? 84 : nd) + 1;
+}
+
+/*
  * Fill *out from untrusted geometry fields (a header's or a CrcBlock's).
  * Every field is bounded BEFORE any arithmetic: ndata and nroots are
  * each in (0, GF_FIELDSIZE-1) and sum to 255 (#402), and
@@ -377,14 +401,37 @@ static int parity_confirms(rs03_io *io, const rs03_layout *L,
                            unsigned long pos);
 
 /*
+ * Does the parity confirm `L` at one of a few codeword positions
+ * spread over the layer (parity_confirms)?  1 yes, 0 no, -1 on an I/O
+ * error or when out of memory.
+ */
+static int parity_confirmed(rs03_io *io, const rs03_layout *L)
+{
+    unsigned long i, pos, prev = NO_SECTOR;
+    int rc;
+
+    for (i = 0; i < CONFIRM_PROBES; i++) {
+        pos = i * L->sectors_per_layer / CONFIRM_PROBES;
+        if (pos == prev) {
+            continue;
+        }
+        prev = pos;
+        rc = parity_confirms(io, L, pos);
+        if (rc != 0) {
+            return rc;
+        }
+    }
+    return 0;
+}
+
+/*
  * Is `L`, read from an untrusted source, this image's geometry?  Yes
  * when a CrcBlock that passes its self-check, in L's own CRC layer and
  * at a sector other than `skip`, records the same geometry (the
  * cross-check dvdisaster makes before it rebuilds a header from a
- * CrcBlock, rs03-recognize.c); else when the parity confirms it at one
- * of a few codeword positions spread over the layer.  Returns
- * RS03_SRC_CRCBLOCK or RS03_SRC_PARITY, 0 if neither, -2 on an I/O
- * error or when out of memory.
+ * CrcBlock, rs03-recognize.c); else when the parity confirms it
+ * (parity_confirmed).  Returns RS03_SRC_CRCBLOCK or RS03_SRC_PARITY, 0
+ * if neither, -2 on an I/O error or when out of memory.
  */
 static int confirm_geometry(rs03_io *io, const rs03_layout *L,
                             unsigned long skip)
@@ -409,19 +456,8 @@ static int confirm_geometry(rs03_io *io, const rs03_layout *L,
             return RS03_SRC_CRCBLOCK;
         }
     }
-    prev = NO_SECTOR;
-    for (i = 0; i < CONFIRM_PROBES; i++) {
-        pos = i * L->sectors_per_layer / CONFIRM_PROBES;
-        if (pos == prev) {
-            continue;
-        }
-        prev = pos;
-        rc = parity_confirms(io, L, pos);
-        if (rc != 0) {
-            return rc < 0 ? -2 : RS03_SRC_PARITY;
-        }
-    }
-    return 0;
+    rc = parity_confirmed(io, L);
+    return rc < 0 ? -2 : (rc ? RS03_SRC_PARITY : 0);
 }
 
 /* Read the two header sectors at `pos` (< nsec) into `hdr`; a second
@@ -492,6 +528,59 @@ static int try_crcblock(rs03_io *io, unsigned long pos,
     }
     *out = cand;
     return 0;
+}
+
+/*
+ * The last fallback (#1121), for an image whose header is gone and
+ * that carries no CrcBlock to rebuild it from: compute the layout the
+ * way dvdisaster does for an augmented image (rs03-recognize.c
+ * RS03RecognizeImage, rs03-common.c CalcRS03Layout).  The header sits
+ * right after the ISO volume, so `ds`, the PVD's volume size, is
+ * dataSectors.  The layer size comes from the medium size: first that
+ * of the smallest medium on the ladder the image is shorter than, then
+ * the image size / 255 and one either side (an image augmented for a
+ * medium off the ladder).  ndata follows from the two.  A candidate is
+ * taken only when the parity confirms it (parity_confirmed: exact
+ * codewords with roots to spare, and most CRC slots matching), so a
+ * wrong medium size, or an image cut short of its CRC layer, is
+ * refused, never guessed.  Returns 0, -1 (none confirmed) or -2.
+ */
+static int try_computed(rs03_io *io, unsigned long ds, rs03_layout *out)
+{
+    unsigned long spl[4], nd;
+    rs03_layout cand;
+    int i, rc;
+
+    i = 0;
+    while (i < RS03_LADDER_N - 1 && io->nsec >= rs03_ladder[i]) {
+        i++;
+    }
+    spl[0] = rs03_ladder[i] / GF_FIELDMAX;
+    spl[1] = io->nsec / GF_FIELDMAX - 1;      /* wraps at 0: skipped */
+    spl[2] = io->nsec / GF_FIELDMAX;
+    spl[3] = io->nsec / GF_FIELDMAX + 1;
+    for (i = 0; i < 4; i++) {
+        /* spl and ds are bounded first, so calc_ndata cannot wrap. */
+        if (spl[i] == 0 || spl[i] > RS03_MAX_SPL
+            || (i > 0 && spl[i] == spl[0])
+            || ds >= (unsigned long) GF_FIELDMAX * spl[i]) {
+            continue;
+        }
+        nd = calc_ndata(ds, spl[i]);
+        if (set_geometry(ds, nd, nd < GF_FIELDMAX ? GF_FIELDMAX - nd : 0,
+                         spl[i], RS03_SRC_LAYOUT, &cand) != 0) {
+            continue;
+        }
+        rc = parity_confirmed(io, &cand);
+        if (rc < 0) {
+            return -2;
+        }
+        if (rc > 0) {
+            *out = cand;
+            return 0;
+        }
+    }
+    return -1;
 }
 
 #define PARSE_SCAN_SECTORS 32UL
@@ -565,6 +654,9 @@ int rs03_parse(rs03_io *io, rs03_layout *out)
         }
     }
     free(buf);
+    if (rc == -1 && tried != NO_SECTOR) {
+        rc = try_computed(io, tried, out);
+    }
     return rc;
 }
 
@@ -1564,15 +1656,6 @@ done:
  * test fixture uses, so no separate RS encoder is needed).
  */
 
-/* dvdisaster medium-size ladder (src/dvdisaster.h), in 2048-byte sectors. */
-#define RS03_CDR_SIZE      (351L * 1024L)
-#define RS03_DVD_SL_SIZE   2295104L
-#define RS03_DVD_DL_SIZE   4171712L
-#define RS03_BD_SL_SIZE    11826176L
-#define RS03_BD_DL_SIZE    23652352L
-#define RS03_BDXL_TL_SIZE  47305728L
-#define RS03_BDXL_QL_SIZE  60403712L
-
 /*
  * roots(data_sectors, medium_capacity): dvdisaster's get_roots
  * (src/rs03-common.c).  Number of parity roots the codec would use if the
@@ -1592,8 +1675,7 @@ static int rs03_get_roots(unsigned long data_sectors,
 
 int rs03_calc_layout(unsigned long data_sectors, rs03_layout *out)
 {
-    unsigned long capacity = 0;
-    int ndata;
+    int ndata, i = 0;
 
     if (data_sectors == 0) {
         return -1;
@@ -1602,34 +1684,16 @@ int rs03_calc_layout(unsigned long data_sectors, rs03_layout *out)
     /* Smallest fitting medium yielding >= 8 roots (CalcRS03Layout,
      * ECC_IMAGE; defect-management defaults on, so the plain BD/BDXL
      * sizes are used). */
-    if (rs03_get_roots(data_sectors, RS03_CDR_SIZE) >= 8) {
-        capacity = RS03_CDR_SIZE;
-    } else if (rs03_get_roots(data_sectors, RS03_DVD_SL_SIZE) >= 8) {
-        capacity = RS03_DVD_SL_SIZE;
-    } else if (rs03_get_roots(data_sectors, RS03_DVD_DL_SIZE) >= 8) {
-        capacity = RS03_DVD_DL_SIZE;
-    } else if (rs03_get_roots(data_sectors, RS03_BD_SL_SIZE) >= 8) {
-        capacity = RS03_BD_SL_SIZE;
-    } else if (rs03_get_roots(data_sectors, RS03_BD_DL_SIZE) >= 8) {
-        capacity = RS03_BD_DL_SIZE;
-    } else if (rs03_get_roots(data_sectors, RS03_BDXL_TL_SIZE) >= 8) {
-        capacity = RS03_BDXL_TL_SIZE;
-    } else if (rs03_get_roots(data_sectors, RS03_BDXL_QL_SIZE) >= 8) {
-        capacity = RS03_BDXL_QL_SIZE;
-    } else {
+    while (i < RS03_LADDER_N
+           && rs03_get_roots(data_sectors, rs03_ladder[i]) < 8) {
+        i++;
+    }
+    if (i == RS03_LADDER_N) {
         return -1;   /* too big even for a quad-layer BDXL */
     }
 
-    out->sectors_per_layer = capacity / GF_FIELDMAX;
-
-    /* ndata = ceil((dataSectors + 2) / spl), clipped up to 84
-     * (CalcRS03Layout); then +1 for the CRC layer. */
-    ndata = (int) ((data_sectors + 2 + out->sectors_per_layer - 1)
-                   / out->sectors_per_layer);
-    if (ndata < 84) {
-        ndata = 84;
-    }
-    ndata += 1;                       /* CRC layer counts as data */
+    out->sectors_per_layer = rs03_ladder[i] / GF_FIELDMAX;
+    ndata = (int) calc_ndata(data_sectors, out->sectors_per_layer);
     out->ndata  = ndata;
     out->nroots = GF_FIELDMAX - ndata;
 
