@@ -95,7 +95,9 @@ def test_a_volume_deprecated_by_consolidation_stays_deprecated(conn):
     # consolidation's deprecation is allowed.
     VolumeLifecycle(conn).consolidation_finished(1)
     conn.commit()
-    deprecate_copy(conn, 1, "Home")
+    # #1009: the consolidation deprecated its discs in service too.
+    disc = get_copy_at_location(conn, 1, "Home")
+    assert disc is not None and disc.status == "DEPRECATED"
     was, revived = reinstate_copy(conn, 1, "Home")
     assert (was, revived) == ("deprecated", False)
     assert get_volume_by_id(conn, 1).status == "DEPRECATED"

@@ -249,6 +249,14 @@ def test_status_says_packs_on_discs_elsewhere_are_on_discs(two, caplog):
     _burn(two)
     conn = two["conn"]
     labels = [m.volume_label for m in two["manifests"]]
+    # Their discs are where they were staged for, as a consolidation's
+    # new volumes' packs are on the old discs there (#1009).
+    assert off_disc_clause(conn, labels) == (
+        "Their packs are already on discs in service at the location they "
+        "were staged for (as when consolidating).")
+    # Staged for another location, as volumes staged for Bank would be.
+    conn.execute("UPDATE volumes SET location = 'Bank'")
+    conn.commit()
     assert off_disc_clause(conn, labels).startswith(
         "Their packs are already on discs at other locations")
     # Put them back to waiting, as volumes staged for Bank would be.

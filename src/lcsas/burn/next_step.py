@@ -140,12 +140,36 @@ def packs_on_no_disc(conn: sqlite3.Connection, labels: list[str]) -> int:
     return sum(1 for p in pack_ids if not live.get(p))
 
 
+def packs_lacking_where_staged(
+    conn: sqlite3.Connection, labels: list[str],
+) -> int:
+    """How many packs of the never-burned volumes *labels* no disc in
+    service at the location each was staged for holds (#1009)."""
+    from lcsas.db.queries import volume_packs_missing_at
+
+    by_location: dict[str, list[int]] = {}
+    for label in labels:
+        row = conn.execute(
+            "SELECT volume_id, location FROM volumes WHERE label = ?",
+            (label,),
+        ).fetchone()
+        if row is not None:
+            by_location.setdefault(str(row[1]), []).append(int(row[0]))
+    return sum(volume_packs_missing_at(conn, vids, loc)
+               for loc, vids in by_location.items())
+
+
 def off_disc_clause(conn: sqlite3.Connection, labels: list[str]) -> str:
     """The sentence a status warning ends with: whether the packs of the
-    never-burned volumes *labels* are on no disc, or on discs elsewhere."""
+    never-burned volumes *labels* are on no disc, on discs only at other
+    locations, or already on discs at the location they were staged for
+    (a consolidation's new volumes)."""
     missing = packs_on_no_disc(conn, labels)
     if missing:
         return f"Until then {missing} of their pack(s) are NOT on any disc."
+    if not packs_lacking_where_staged(conn, labels):
+        return ("Their packs are already on discs in service at the "
+                "location they were staged for (as when consolidating).")
     return ("Their packs are already on discs at other locations; until "
             "then the location they were staged for lacks them.")
 

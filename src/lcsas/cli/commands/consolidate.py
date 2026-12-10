@@ -135,16 +135,7 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
             if args.execute:
                 logger.error("--deprecate and --execute are mutually exclusive.")
                 return 1
-            # Mark source volumes as DEPRECATED after consolidation succeeds.
-            # A refusal (a status that is never deprecated, or packs on no
-            # other volume) is one line, and no volume changes (#905).
-            try:
-                merger.deprecate_sources(args.volume_ids)
-            except ValueError as e:
-                logger.error("%s Nothing was deprecated.", e)
-                return 1
-            logger.info("Marked %d source volume(s) as DEPRECATED", len(args.volume_ids))
-            return 0
+            return _deprecate(conn, merger, args)
 
         # The owner and the heir know volumes by label, not catalog ID.
         # #1097: --all may be hundreds of volumes; the next steps say
@@ -233,14 +224,9 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
             len(plan.active_packs), plan.volumes_needed, location,
             len(args.volume_ids),
         )
-        try:
-            if not _confirm("Are you sure you want to proceed? Type 'yes' to confirm: "):
-                logger.info("Consolidation canceled.")
-                return 0
-        except EOFError:
-            logger.error("No terminal available for confirmation (redirected input).")
-            logger.error("Run it again from a terminal so it can ask for confirmation.")
-            return 1
+        asked = _ask_yes(args, "Nothing was staged.")
+        if asked is not None:
+            return asked
 
         # Execute: stage exactly the active packs from the consolidation
         # plan (#677: stage() used to intersect them with the unarchived pool,
@@ -294,6 +280,76 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
             session.session_id,
         )
 
+    return 0
+
+
+def _ask_yes(args: argparse.Namespace, nothing: str) -> int | None:
+    """Ask the owner to type 'yes' unless --yes: None to go on, else the
+    exit code (0 when the owner said no, 1 with no terminal)."""
+    if getattr(args, "yes", False):
+        return None
+    try:
+        if _confirm("Are you sure you want to proceed? Type 'yes' to "
+                    "confirm: "):
+            return None
+    except EOFError:
+        logger.error("No terminal available for confirmation (redirected "
+                     "input). %s", nothing)
+        logger.error("Run it again from a terminal so it can ask, or "
+                     "pass --yes.")
+        return 1
+    logger.info("Consolidation canceled. %s", nothing)
+    return 0
+
+
+def _deprecate(conn: Any, merger: Any, args: argparse.Namespace) -> int:
+    """``consolidate --deprecate``: the step that cannot be undone, so it
+    says what it does and asks first (#1009).  The source volumes become
+    DEPRECATED and their discs in service deprecated discs
+    (``VolumeLifecycle.consolidation_finished``).  A refusal (a status
+    that is never deprecated, or packs on no other volume) is one line,
+    and no volume changes (#905)."""
+    from lcsas.db.lifecycle import VolumeLifecycle
+    from lcsas.db.volume_copies import get_copies_for_volume
+    from lcsas.db.volumes import get_volume_by_id
+
+    # A refusal comes before the question, not after "yes" (#677): try
+    # it, and roll the try back.
+    try:
+        lifecycle = VolumeLifecycle(conn)
+        for vid in args.volume_ids:
+            lifecycle.consolidation_finished(vid)
+    except ValueError as e:
+        conn.rollback()
+        logger.error("%s Nothing was deprecated.", e)
+        return 1
+    conn.rollback()
+    labels = [get_volume_by_id(conn, vid).label for vid in args.volume_ids]
+    discs = [f"{label} at {c.location}"
+             for vid, label in zip(args.volume_ids, labels, strict=True)
+             for c in sorted(get_copies_for_volume(conn, vid),
+                             key=lambda c: c.location)]
+    logger.warning("")
+    logger.warning(
+        "This deprecates %d source volume(s) (%s): their packs are on the "
+        "new volumes, so their discs are no longer needed. %s It cannot "
+        "be undone: a deprecated volume is never in service again.",
+        len(labels), ", ".join(labels),
+        (f"Their {len(discs)} disc(s) in service become deprecated discs: "
+         f"{', '.join(discs)}." if discs else "No disc of them is in "
+                                              "service."),
+    )
+    asked = _ask_yes(args, "Nothing was deprecated.")
+    if asked is not None:
+        return asked
+    try:
+        merger.deprecate_sources(args.volume_ids)
+    except ValueError as e:
+        logger.error("%s Nothing was deprecated.", e)
+        return 1
+    logger.info("Marked %d source volume(s) as DEPRECATED%s.",
+                len(labels),
+                f" and {len(discs)} disc(s) as deprecated" if discs else "")
     return 0
 
 

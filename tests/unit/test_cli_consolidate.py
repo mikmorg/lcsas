@@ -178,7 +178,7 @@ class TestCmdConsolidate:
             "--catalog", str(db), "consolidate",
             *[str(v) for v in vol_ids],
             "--media-type", "BDXL100",
-            "--deprecate",
+            "--deprecate", "--yes",
         ])
         assert result == 0
         assert f"Marked {len(vol_ids)} source volume" in caplog.text

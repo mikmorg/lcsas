@@ -826,7 +826,14 @@ class VolumeLifecycle:
         a one-line reason for the owner, nothing written) when the status
         graph forbids it, or when a pack would be on no other live volume.
         A never-burned volume is deleted or staged again, never deprecated
-        (#905)."""
+        (#905).
+
+        Its discs in service become deprecated discs (#1009, CONTEXT.md: a
+        deprecated disc is one "taken out of service ... because its
+        volume has been deprecated"), each with its per-disc fate NOTE,
+        written after the ``Status changed`` note.  Not through
+        ``deprecate_copy``: its :meth:`last_disc_lost` note would make the
+        volume a lost one (ADR 0003)."""
         vol = get_volume_by_id(self._conn, volume_id)
         if STATUS_DEPRECATED not in _TRANSITIONS.get(vol.status, set()):
             why = {
@@ -847,6 +854,19 @@ class VolumeLifecycle:
                 f"{why}."
             )
         _update_status(self._conn, volume_id, STATUS_DEPRECATED, commit=False)
+        from lcsas.db.volume_copies import _record_disc_fate
+
+        in_service = [str(r[0]) for r in self._conn.execute(
+            "SELECT location FROM volume_copies WHERE volume_id = ? "
+            "AND status = 'ACTIVE' ORDER BY location", (volume_id,))]
+        self._conn.execute(
+            "UPDATE volume_copies SET status = 'DEPRECATED' "
+            "WHERE volume_id = ? AND status = 'ACTIVE'", (volume_id,))
+        for location in in_service:
+            _record_disc_fate(
+                self._conn, volume_id, location,
+                "deprecated (its volume was deprecated by consolidation)",
+            )
         return get_volume_by_id(self._conn, volume_id)
 
     def consolidation_abandoned(self, volume_id: int) -> Volume:

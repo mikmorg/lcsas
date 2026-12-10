@@ -51,6 +51,7 @@ def cmd_config_check(args: argparse.Namespace) -> int:
         explicit=isinstance(defaults, dict) and "location" in defaults,
     ))
     _warn_repo_names(args, config)
+    errors.extend(_config_check_repo_tables(args, config))
     # #960: the hint goes on every disc; meet the problem here, not at
     # the first stage.
     from lcsas.config.settings import password_hint_problem
@@ -156,6 +157,40 @@ def _warn_repo_names(args: argparse.Namespace, config: LCSASConfig) -> None:
                     f"table was renamed, rename it back to "
                     f"[repos.{repo.name}]."
                 )
+
+
+def _config_check_repo_tables(
+    args: argparse.Namespace, config: LCSASConfig,
+) -> list[str]:
+    """``config check`` errors for a catalog repository the config has no
+    ``[repos.<name>]`` table for, or no password_file in it (#1009): scan
+    skips it and stage refuses it, so the config is not valid.  With
+    ``allow_unverified_repo_format`` stage goes on, so only a warning.
+    Retired repositories are left out.  Nothing to check without a
+    catalog; the catalog is never created here."""
+    from lcsas.config.mirrors import missing_repo_tables
+    from lcsas.exceptions import CatalogError
+
+    db_path = _resolve_db_path(args, config)
+    if not db_path.exists():
+        return []
+    try:
+        with _open_catalog(args, mode="read", db_path=db_path) as conn:
+            gaps = missing_repo_tables(conn, config)
+    except CatalogError:
+        return []  # a damaged catalog: other checks report it
+    errors: list[str] = []
+    for gap in gaps:
+        base = (f"repository '{gap.name}' is registered in the catalog, "
+                f"but {gap.what()}")
+        if config.allow_unverified_repo_format:
+            logger.warning(
+                "%s: allow_unverified_repo_format is set, so 'lcsas stage' "
+                "stages it without checking it. %s", base, gap.fix())
+        else:
+            errors.append(f"{base}: 'lcsas stage' refuses to stage. "
+                          f"{gap.fix()}")
+    return errors
 
 
 def _config_check_collections(

@@ -767,14 +767,16 @@ EVENTS: dict[str, Event] = {
         lambda env: _main("--config", env.cfg, "consolidate", env.label,
                           "--media-type", "TEST_TINY", "--execute")),
     "consolidation finishes (packs on another volume too)": Event(
-        "lcsas consolidate L --media-type TEST_TINY --deprecate",
+        "lcsas consolidate L --media-type TEST_TINY --deprecate --yes",
         lambda env: _main("--config", env.cfg, "consolidate", env.label,
-                          "--media-type", "TEST_TINY", "--deprecate"),
+                          "--media-type", "TEST_TINY", "--deprecate",
+                          "--yes"),
         prepare=seed_replica),
     "deprecate by hand (packs on no other volume)": Event(
-        "lcsas consolidate L --media-type TEST_TINY --deprecate",
+        "lcsas consolidate L --media-type TEST_TINY --deprecate --yes",
         lambda env: _main("--config", env.cfg, "consolidate", env.label,
-                          "--media-type", "TEST_TINY", "--deprecate")),
+                          "--media-type", "TEST_TINY", "--deprecate",
+                          "--yes")),
     "consolidation abandoned (its session aborted)": Event(
         "lcsas session abort <consolidation session>",
         lambda env: _main("--config", env.cfg, "session", "abort", "--yes",
@@ -1984,12 +1986,14 @@ TABLE: dict[str, list[dict[str, str]]] = {
           rc="1",
           says=("Cannot deprecate volume <L>: it is BURNED; verify its disc first ('lcsas verify "
                 "<L> --disc'). Nothi…")),
-        R("VERIFIED + disc", "DEPRECATED", "Home ACTIVE",
-          events="NOTE VERIFIED → DEPRECATED"),
+        R("VERIFIED + disc", "DEPRECATED", "Home DEPRECATED",
+          events=("NOTE VERIFIED → DEPRECATED, NOTE disc at Home recorded as deprecated (its "
+                  "volume was depreca…")),
         R("VERIFIED", "DEPRECATED",
           events="NOTE VERIFIED → DEPRECATED"),
-        R("CONSOLIDATING + disc", "DEPRECATED", "Home ACTIVE",
-          events="NOTE CONSOLIDATING → DEPRECATED"),
+        R("CONSOLIDATING + disc", "DEPRECATED", "Home DEPRECATED",
+          events=("NOTE CONSOLIDATING → DEPRECATED, NOTE disc at Home recorded as deprecated "
+                  "(its volume was depreca…")),
         R("CONSOLIDATING", "DEPRECATED",
           events="NOTE CONSOLIDATING → DEPRECATED"),
         R("DEPRECATED + disc", "DEPRECATED", "Home ACTIVE",
@@ -2700,9 +2704,11 @@ def test_status_write_sites_are_the_ones_the_table_was_written_for():
     writes (#892).  #906 removed the ISO check's event (2 calls, 1
     ``_update_status``), #907 the dead ``abort_consolidation`` (1 call).
     #1097 added ``disc reinstate``'s ``disc_back_in_service`` (1 call).
+    #1009 added ``consolidate --deprecate``'s trial of
+    ``consolidation_finished`` before it asks, rolled back (1 call).
     A new one needs rows that reach it."""
     counts = Counter(site.kind for site in status_write_sites())
-    assert counts == {"lifecycle event": 26, "_update_status": 17,
+    assert counts == {"lifecycle event": 27, "_update_status": 17,
                       "_delete_volume": 2, "status write": 9}
 
 

@@ -198,9 +198,9 @@ post-verification step.
 5. `--location` names the location the new volumes are staged for; it
    must already exist.  Without it, the configured default location is
    used.
-6. Prompt the owner for `yes` confirmation; abort on anything
-   else, error on `EOFError` (non-interactive stdin —
-   `cmd_consolidate`).
+6. Prompt the owner for `yes` confirmation, unless `--yes`; abort on
+   anything else, error on `EOFError` (non-interactive stdin with no
+   `--yes` — `cmd_consolidate`).
 7. Build a `BurnOrchestrator` with the xorriso/dvdisaster runners and
    call `orch.stage(media_type, for_location=<location>,
    pack_sha256s=...)` with the plan's active packs.  With
@@ -298,7 +298,11 @@ two-phase consolidation.
    (`cmd_consolidate`).
 2. Build the plan as in the dry-run path (the plan is constructed
    before the `--deprecate` branch — `cmd_consolidate`).
-3. Enter the `--deprecate` branch (`cmd_consolidate`).
+3. Enter the `--deprecate` branch (`_deprecate` in
+   `cmd_consolidate`).  It first sends the events below and rolls them
+   back, so a refusal comes before the question (#677), then says which
+   volumes and which discs in service it deprecates, that it cannot be
+   undone, and asks for `yes` unless `--yes` (#1009).
 4. Call `merger.deprecate_sources(volume_ids)`
    (`src/lcsas/consolidate/merger.py`).  For each ID this sends the
    lifecycle event `VolumeLifecycle.consolidation_finished(vid)`
@@ -313,6 +317,12 @@ two-phase consolidation.
    3. Writes the status change.
    4. Inserts a `NOTE` event into `volume_events` with detail
       `"Status changed: <prev> → DEPRECATED"`.
+   5. Marks every `ACTIVE` disc of the volume `DEPRECATED` (a deprecated
+      disc: "taken out of service ... because its volume has been
+      deprecated", `CONTEXT.md`), with a `NOTE` per disc, `"disc at <loc>
+      recorded as deprecated (its volume was deprecated by
+      consolidation)"` (#1009).  Not through `deprecate_copy`, whose
+      auto-deprecation note would make the volume a lost one.
 5. After the loop, commit (`src/lcsas/consolidate/merger.py`).  If any
    source was refused, roll back instead: no source changes.
 6. Log the deprecated count and return 0 (`cmd_consolidate`).
@@ -321,16 +331,12 @@ two-phase consolidation.
 - All source volumes are `DEPRECATED`.
 - `volume_events` contains a `NOTE` row per source recording the
   transition.
-- Existing `volume_copies` rows for the deprecated volumes remain
-  `ACTIVE` until separately marked via
-  `db.volume_copies.deprecate_copy` / `destroy_copy`
-  (`src/lcsas/db/volume_copies.py`) — see the *Multi-copy*
-  axis below.  The CLI surface for this is
-  `lcsas disc deprecate <volume_label> <location>` /
-  `lcsas disc destroy <volume_label> <location>`.
-- The volume stays a deprecated volume, shown as `DEPRECATED`, even after
-  those calls take its last disc out of service: its `"Status changed:
-  … → DEPRECATED"` note marks it as superseded, not lost.  Only a volume
+- Their discs in service are deprecated discs (`volume_copies.status =
+  'DEPRECATED'`), at every location (#1009).  A disc you then destroy is
+  recorded with `lcsas disc destroy <volume_label> <location>`.
+- The volume stays a deprecated volume, shown as `DEPRECATED`, with no
+  disc in service: its `"Status changed: … → DEPRECATED"` note marks it
+  as superseded, not lost.  Only a volume
   whose last in-service disc goes *before* it is deprecated becomes a lost
   volume (shown `LOST`; see
   [ADR 0003](../adr/0003-lost-volumes-are-not-a-schema-state.md)).
@@ -346,27 +352,19 @@ two-phase consolidation.
 - **Multi-repository** — the safety check spans repositories; a pack only
   on this volume and another repository's volume still counts as replicated.
 - **Optical-drive count** — irrelevant.
-- **Multi-copy** — *critical*: `consolidation_finished` changes only the
-  `volumes.status` row, not `volume_copies`.  In an N-location
-  archive, each disc needs its own
-  `lcsas disc deprecate <volume_label> <location>` /
-  `lcsas disc destroy <volume_label> <location>` call (which call
-  `deprecate_copy` / `destroy_copy` in
-  `src/lcsas/db/volume_copies.py`).  `consolidate --deprecate` does
-  **not** propagate the lifecycle to `volume_copies` automatically.
+- **Multi-copy** — `consolidation_finished` deprecates the volume's
+  discs at every location in the same transaction (#1009).  Volumes
+  deprecated by an older LCSAS may still have `ACTIVE` discs; `lcsas
+  disc deprecate <volume_label> <location>` records each one.
 - **Storage stage** — none (master catalog only).
 
 **Test coverage:**
 - `tests/unit/test_consolidate.py::TestVolumeMerger::test_deprecate_sources`
 - `tests/unit/test_consolidate.py::TestVolumeMerger::test_mark_consolidating_then_deprecate`
   (full VERIFIED → CONSOLIDATING → DEPRECATED happy path).
-- **Gap:** no test exercises `cmd_consolidate --deprecate` directly —
-  the deprecation-safety refusal at the CLI layer is untested.
-- **Gap:** no test covers the multi-copy fan-out — i.e., what
-  happens to `volume_copies` rows when a `DEPRECATED` volume still
-  has `ACTIVE` discs at other locations.  `consolidate --deprecate` does
-  not call `deprecate_copy`/`destroy_copy` itself; the owner drives
-  those via `lcsas disc deprecate`/`destroy`.
+- `tests/unit/test_consolidate_deprecate_discs.py` — the CLI's
+  question, `--yes`, the refusal before the question, and the discs
+  at two locations deprecated with the volume (#1009).
 
 **Source refs:**
 - `cmd_consolidate` (`--deprecate` branch) in `src/lcsas/cli/commands/consolidate.py`
@@ -940,7 +938,7 @@ each event does from every start state is pinned by
 | `last_disc_lost`              | `lcsas disc deprecate`/`destroy [--lost]` of the last in-service disc | `→ DEPRECATED` plus an `auto-deprecated:` note, outside the graph (ADR 0003) |
 | `disc_back_in_service`        | a disc of a lost volume recorded or read again, or put back in service by `lcsas disc reinstate` (always `BURNED`: nothing read it, #1097) | `DEPRECATED → VERIFIED`/`BURNED`, outside the graph (#726, #752) |
 | `consolidation_started`       | `lcsas consolidate --execute`, just after staging succeeds | `VERIFIED → CONSOLIDATING`               |
-| `consolidation_finished`      | `lcsas consolidate --deprecate`                    | `VERIFIED`/`CONSOLIDATING → DEPRECATED`; any other status is refused with a one-line reason, and no volume of the command changes (#905) |
+| `consolidation_finished`      | `lcsas consolidate --deprecate`                    | `VERIFIED`/`CONSOLIDATING → DEPRECATED`, and its discs in service deprecated (#1009); any other status is refused with a one-line reason, and no volume of the command changes (#905) |
 | `consolidation_abandoned`     | `lcsas session abort` or `stage --clean --force` of the consolidation's burn session (#817) | `CONSOLIDATING → VERIFIED` |
 | `never_burned_deleted`        | `lcsas session abort [--volume]`, `stage --clean --force`, `catalog reconcile --fix` | the volume is deleted when `may_delete` allows it |
 | `disc_catalog_status_adopted` | `lcsas catalog rebuild`                            | the freshest disc catalog's status (FMA-06), outside the graph, no note |
@@ -970,17 +968,15 @@ recorded `DESTROYED` like a destroyed one; only its `NOTE` event says
 volume: the lifecycle event `last_disc_lost` writes `DEPRECATED` directly
 (outside the status graph) plus an `auto-deprecated:` `NOTE`, and owner
 displays show it as `LOST`
-([ADR 0003](../adr/0003-lost-volumes-are-not-a-schema-state.md)).  *The deprecation
-triggered by `consolidate --deprecate` does NOT cascade into
-`volume_copies`* — an owner with a multi-copy archive must run
-`lcsas disc deprecate`/`destroy` per location separately.
+([ADR 0003](../adr/0003-lost-volumes-are-not-a-schema-state.md)).  The
+deprecation triggered by `consolidate --deprecate` cascades into
+`volume_copies` (#1009): `consolidation_finished` marks every `ACTIVE`
+disc of the volume `DEPRECATED`, without the `auto-deprecated:` note.
 
 **Gaps for this section:**
 - There is no volume-wide destroy: the graph has no `DESTROYED`
   status (#907).  Destroying one disc is recorded via `lcsas disc
   destroy`.
-- `consolidate --deprecate` does not propagate a volume-level
-  DEPRECATED status to the matching `volume_copies` rows.
 - The #891 table (`tests/unit/test_volume_lifecycle_table.py`) pins
   what every event does to a `DESTROYED` volume an old catalog holds.
 
@@ -1002,7 +998,7 @@ Python layer as `VALID_EVENT_TYPES` (`src/lcsas/db/volume_events.py`).
 | --------------------------------------------- | ------------------------------ | ------------------------------------------- |
 | `consolidate --execute`                       | `NOTE` ×2 (per source volume)  | `"Status changed: VERIFIED → CONSOLIDATING"` and `"consolidation: packs staged into burn session <id>"` |
 | `session abort` of that burn session          | `NOTE` (per source volume)     | `"Status changed: CONSOLIDATING → VERIFIED"` |
-| `consolidate --deprecate` (success)           | `NOTE` (per source volume)     | `"Status changed: <prev> → DEPRECATED"`     |
+| `consolidate --deprecate` (success)           | `NOTE` (per source volume), then `NOTE` (per disc in service) | `"Status changed: <prev> → DEPRECATED"`, then `"disc at <loc> recorded as deprecated (its volume was deprecated by consolidation)"` |
 | `disc deprecate` / `disc destroy [--lost]`    | `NOTE` (per disc)              | `"disc at <loc> recorded as deprecated (out of service)"` / `"… as destroyed"` / `"… as lost (whereabouts unknown)"` |
 | last in-service disc recorded gone            | `NOTE` (lost volume)           | `"auto-deprecated: last in-service disc <deprecated\|destroyed\|lost> at <loc>"` |
 | `catalog import-receipts` (verify pass/fail)  | `VERIFY_PASS` / `VERIFY_FAIL` / `VERIFY_FAIL_REBURN` + `BURN_RECEIPT_IMPORTED` | receipt filename; JSON provenance (iso_sha256, burn_date, session_id, device, pack_ids, verify_passed) |
