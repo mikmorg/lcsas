@@ -1763,6 +1763,66 @@ static void test_1008_counts(void)
     rmrf(target);
 }
 
+static void test_1134_skip_unreadable(void)
+{
+    /* #1134: 's' for the disc of a pack that could not be read: the
+     * folder sub and the file b are listed "pack unreadable", quietly
+     * (skip_caused: no NOT RESTORED line, as for "pack not found"),
+     * and the walk goes on to z. */
+    char *target = mktarget();
+    lcsas_disc_locator loc;
+    char errpath[512], err[4096];
+    int saved, fd, rc;
+    FILE *f;
+    size_t n;
+    memset(&loc, 0, sizeof loc);
+    loc.last_miss_skipped = 1;
+    g_blobs[0] = "{\"nodes\":["
+                 "{\"name\":\"sub\",\"type\":\"dir\",\"mode\":493,"
+                 "\"subtree\":\"" TREE_ID "\"},"
+                 FILE_NODE("b", 2) "," FILE_NODE("z", 2) "]}";
+    g_blobs[1] = NULL;          /* sub's listing */
+    g_blobs[2] = NULL;          /* b's data */
+    g_blobs[3] = "Z\n";
+    g_blobs[4] = NULL;
+    memset(g_fail_codes, 0, sizeof g_fail_codes);
+    g_fail_codes[1] = LCSAS_REPO_ERR_UNREADABLE;
+    g_fail_codes[2] = LCSAS_REPO_ERR_UNREADABLE;
+    sprintf(errpath, "%s.stderr", target);
+    fflush(stderr);
+    saved = dup(2);
+    fd = open(errpath, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (saved >= 0 && fd >= 0) dup2(fd, 2);
+    if (fd >= 0) close(fd);
+    rc = run_scripted_with(target, &loc);
+    fflush(stderr);
+    if (saved >= 0) {
+        dup2(saved, 2);
+        close(saved);
+    }
+    err[0] = '\0';
+    f = fopen(errpath, "r");
+    if (f) {
+        n = fread(err, 1, sizeof err - 1, f);
+        err[n] = '\0';
+        fclose(f);
+    }
+    unlink(errpath);
+    if (rc != LCSAS_TREE_INCOMPLETE) {
+        fprintf(stderr, "FAIL 1134_skip: rc not INCOMPLETE\n");
+        fails++;
+    }
+    if (strstr(err, "NOT RESTORED") != NULL) {
+        fprintf(stderr, "FAIL 1134_skip: a NOT RESTORED line:\n%s\n", err);
+        fails++;
+    }
+    listed(target, "sub/", "pack unreadable: " ZERO_PACK, "1134_skip");
+    listed(target, "b", "pack unreadable: " ZERO_PACK, "1134_skip");
+    file_is(target, "z", "Z\n", "1134_skip");
+    memset(g_fail_codes, 0, sizeof g_fail_codes);
+    rmrf(target);
+}
+
 static void test_1008_progress_lines(void)
 {
     /* The line has the snapshot's totals when it has them. */
@@ -2592,6 +2652,7 @@ int main(void)
     test_909_root_listing_fails();
     test_1008_counts();
     test_1008_progress_lines();
+    test_1134_skip_unreadable();
     test_909_quit_stops();
     test_909_hardlink_not_to_failed_file();
     test_909_readonly_stale_partial();
