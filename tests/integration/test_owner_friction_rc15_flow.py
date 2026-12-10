@@ -1,7 +1,7 @@
 """#1009 (rc15): the owner's common commands, on a scratch install.
 
 A password split after the stage is named by ``status`` and ``burn
---dry-run`` until the session is staged again; the stage's progress line
+--dry-run``, and ``burn`` refuses the session, until it is staged again; the stage's progress line
 reads KB; ``location move`` and ``restore exec`` need no flag that has
 one sensible value; ``restore plan`` says where the discs are; an
 ``EDIT ME`` left in ``technical_contact`` stops ``stage``.
@@ -63,6 +63,13 @@ def test_owner_friction_flow(
         assert late in out, argv
         assert "was staged before the password of 'alpha' was split" in out
         assert f"'lcsas session abort {first}'" in out
+    # A real burn refuses it (no override); nothing is burned.
+    before = inst.snapshot()
+    assert inst.lcsas("burn", "--device", str(inst.config),
+                      "--no-prompt") == 1
+    out = _out(capsys)
+    assert late in out and out.rstrip().endswith("Nothing was burned.")
+    assert inst.snapshot() == before
 
     # Staged again, the warning is gone.
     assert inst.lcsas("session", "abort", first, "--yes") == 0

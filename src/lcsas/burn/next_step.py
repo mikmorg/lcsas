@@ -225,7 +225,7 @@ def split_after_stage(
 
 
 def split_after_stage_text(found: SplitAfterStage) -> str:
-    """The warning ``status`` and ``burn --dry-run`` print for *found*."""
+    """What ``status`` and ``burn --dry-run`` warn of, and ``burn`` refuses."""
     names = " and ".join(f"'{n}'" for n in found.names)
     s = found.session
     return (

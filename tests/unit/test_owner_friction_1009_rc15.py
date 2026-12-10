@@ -2,7 +2,7 @@
 
 - ``status`` and ``burn --dry-run`` warn when a waiting burn session was
   staged before a password was split: its discs say nothing of the share
-  cards.
+  cards.  ``burn`` refuses such a session.
 - ``restore plan`` says where each volume's discs are kept.
 - ``restore exec`` takes the password file from lcsas.toml.
 - ``location move`` takes ``--from`` from the volume's one disc.
@@ -120,6 +120,54 @@ def test_status_and_dry_run_warn_and_name_the_remedy(one, caplog):
         assert f"'lcsas session abort {sid}'" in text
         assert "'lcsas stage --for-location Home'" in text
     assert "[DRY RUN] Nothing was burned" in dry
+    assert "A burn refuses this session." in dry
+
+
+def test_burn_refuses_a_session_staged_before_the_split(one, caplog,
+                                                        monkeypatch):
+    """Lead decision 2026-12-10: no override.  Nothing is burned and no
+    media batch is recorded; a session staged after the split burns."""
+    from lcsas.burn.orchestrator import BurnOrchestrator
+
+    calls: list[dict] = []
+
+    def _fake_burn_session(self, **kwargs):
+        calls.append(kwargs)
+        return []
+
+    monkeypatch.setattr(BurnOrchestrator, "burn_session", _fake_burn_session)
+    sid = one["session_id"]
+    burn = ["--config", one["cfg"], "burn", "--session", sid,
+            "--location", "Home", "--device", one["db"], "--no-prompt"]
+
+    _split(one, when="2999-01-01T00:00:00.000+00:00")
+    with caplog.at_level(logging.INFO):
+        caplog.clear()
+        assert main(burn) == 1
+        refused = [r for r in caplog.records if r.levelno == logging.ERROR]
+        # Picked, not named: refused the same way.
+        caplog.clear()
+        assert main(burn[:3] + ["--device", one["db"], "--no-prompt"]) == 1
+        picked = _messages(caplog)
+    assert calls == []
+    (error,) = refused
+    text = error.getMessage()
+    assert (f"Burn session {sid} (" in text
+            and "was staged before the password of 'Family' was split "
+                "(2999-01-01)" in text), text
+    assert f"'lcsas session abort {sid}'" in text
+    assert "'lcsas stage --for-location Home'" in text
+    assert text.endswith("Nothing was burned.")
+    assert "was staged before the password of 'Family'" in picked
+    assert one["conn"].execute(
+        "SELECT COUNT(*) FROM volume_copies").fetchone()[0] == 0
+
+    # The split is older than the session: the burn goes ahead.
+    one["conn"].execute("DELETE FROM key_escrow")
+    _split(one, when="2000-01-01T00:00:00.000+00:00")
+    one["conn"].commit()
+    assert main(burn) == 0, caplog.text
+    assert len(calls) == 1
 
 
 # -- restore plan: where the discs are ---------------------------------------

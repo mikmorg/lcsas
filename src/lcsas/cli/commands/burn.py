@@ -21,6 +21,7 @@ from lcsas.log import get_logger
 if TYPE_CHECKING:
     import sqlite3
 
+    from lcsas.burn.next_step import SplitAfterStage
     from lcsas.config.settings import LCSASConfig
     from lcsas.iso.xorriso import XorrisoRunner
 
@@ -101,6 +102,19 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
         if getattr(args, "dry_run", False):
             return _burn_dry_run(conn, args, config, session_id, location,
                                  new_location=new_location)
+
+        # #1009 (lead decision 2026-12-10): a session staged before its
+        # password was split is refused, with no override: its discs would
+        # give the heir out-of-date password instructions, and staging
+        # again costs little.
+        late = _split_after_stage_of(conn, session_id)
+        if late:
+            from lcsas.burn.next_step import split_after_stage_text
+
+            for found in late:
+                logger.error("%s Nothing was burned.",
+                             split_after_stage_text(found))
+            return 1
 
         device = _resolve_device(args, config)
         if not os.path.exists(device):
@@ -330,6 +344,21 @@ def _session_to_burn(
     return None
 
 
+def _split_after_stage_of(
+    conn: sqlite3.Connection, session_id: str,
+) -> list[SplitAfterStage]:
+    """*session_id*, if it was staged before a password split (#1009).
+
+    Only its volumes that never burned, as ``status`` sees them:
+    ``session abort`` removes those (a burned volume's kept ISO, burned
+    again with ``--reburn``, is another case, not covered here).
+    """
+    from lcsas.burn.next_step import split_after_stage, waiting_sessions
+
+    return split_after_stage(conn, [
+        ws for ws in waiting_sessions(conn) if ws.session_id == session_id])
+
+
 def _burn_dry_run(
     conn: sqlite3.Connection,
     args: argparse.Namespace,
@@ -345,12 +374,7 @@ def _burn_dry_run(
     with its media type and whether it would be skipped, and how many
     blank discs of which type the burn needs.  Nothing is touched.
     """
-    from lcsas.burn.next_step import (
-        burn_command,
-        split_after_stage,
-        split_after_stage_text,
-        waiting_sessions,
-    )
+    from lcsas.burn.next_step import burn_command, split_after_stage_text
     from lcsas.config.media import MediaType
     from lcsas.db.queries import get_lost_volume_ids, volume_display_status
     from lcsas.db.sessions import get_session_volumes
@@ -411,13 +435,11 @@ def _burn_dry_run(
                     f"disc at {location} (--reburn burns them again).")
     if stops:
         logger.info(f"  Stops: {stops} volume(s) have no ISO to burn.")
-    # #1009: discs whose texts predate a password split.  Its volumes
-    # never burned, as 'status' sees them: 'session abort' removes those
-    # (a burned volume's kept ISO is another case, not covered here).
-    late = split_after_stage(conn, [
-        ws for ws in waiting_sessions(conn) if ws.session_id == session_id])
-    for found in late:
-        logger.warning("WARNING: %s", split_after_stage_text(found))
+    # #1009: discs whose texts predate a password split; the real burn
+    # refuses the session.
+    for found in _split_after_stage_of(conn, session_id):
+        logger.warning("WARNING: %s A burn refuses this session.",
+                       split_after_stage_text(found))
     logger.info(
         f"[DRY RUN] Nothing was burned. To burn: "
         f"{burn_command(session_id, location)}"

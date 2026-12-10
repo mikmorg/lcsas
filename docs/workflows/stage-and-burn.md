@@ -473,6 +473,15 @@ the same volumes to a different location.
   `FileNotFoundError` (`BurnOrchestrator.burn_session`).
 - A writable disc in the device; `cmd_burn_session` validates the device
   exists before calling the orchestrator.
+- The session was staged after every recorded password split (#1009).
+  A session waiting to be burned that was staged before a repository's
+  password was split is refused, exit 1, with no override: its discs'
+  texts predate the split, so they would not tell an heir which share
+  cards rebuild the password. The error names the remedy: `lcsas session
+  abort <id>`, then `lcsas stage --for-location <name>`. `lcsas status`
+  and `lcsas burn --dry-run` warn of the same session
+  (`split_after_stage` in `src/lcsas/burn/next_step.py`). `lcsas
+  burn-iso` opens no catalog, so it cannot tell.
 
 **Steps:**
 
