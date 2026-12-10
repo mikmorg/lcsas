@@ -153,3 +153,74 @@ def retired_table_step(config: LCSASConfig | None, repo: Repository) -> str:
             and config_for_repo(config, repo.name, repo.mirror_path) is not None)
     return (f"{'keep' if kept else 'put back'} its [repos.{repo.name}] table "
             "(with its password_file)")
+
+
+class MissingRepoTable:
+    """What lcsas.toml lacks for one active catalog repository (#1009).
+
+    A repository registered with ``lcsas repo add`` but given no
+    ``[repos.<name>]`` table, or a table with no ``password_file``:
+    ``scan`` cannot list its snapshots (with no table it is not scanned
+    at all), and ``stage`` refuses it, as it can neither prove its
+    format readable nor check which of its snapshots have all their
+    packs on discs.  ``repo add``, ``scan``, ``config check`` and
+    ``stage`` all word it from here.
+    """
+
+    def __init__(self, name: str, mirror: str, table: str | None) -> None:
+        #: The catalog name.
+        self.name = name
+        #: The mirror the catalog records ("" in a rebuilt catalog).
+        self.mirror = mirror
+        #: The config key of its table when the table is there with no
+        #: password_file; None when there is no table.
+        self.table = table
+
+    def what(self) -> str:
+        """What is missing, as one clause."""
+        if self.table is None:
+            return f"lcsas.toml has no [repos.<name>] table for '{self.name}'"
+        return f"[repos.{self.table}] in lcsas.toml has no password_file"
+
+    def fix(self) -> str:
+        """What to add: the table to paste, or the key to set."""
+        if self.table is not None:
+            return f"Set password_file in [repos.{self.table}]."
+        mirror = self.mirror or "<the folder of its mirror>"
+        return (
+            f"Add a [repos.<name>] table for '{self.name}' with its "
+            f"password_file, for example:\n"
+            f"  [repos.{self.name}]\n"
+            f"  mirror_path = \"{mirror}\"\n"
+            f"  password_file = \"<the file holding its password>\""
+        )
+
+
+def missing_repo_table(
+    config: LCSASConfig, name: str, catalog_path: str,
+) -> MissingRepoTable | None:
+    """What lcsas.toml lacks for the catalog repository *name*, or None
+    when its table (:func:`config_for_repo`) has a password_file."""
+    cfg = config_for_repo(config, name, catalog_path)
+    if cfg is not None and cfg.password_file is not None:
+        return None
+    return MissingRepoTable(name, catalog_path,
+                            None if cfg is None else cfg.name)
+
+
+def missing_repo_tables(
+    conn: sqlite3.Connection, config: LCSASConfig,
+) -> list[MissingRepoTable]:
+    """:func:`missing_repo_table` of every repository that is not
+    retired, by name.  A retired repository is never staged again
+    (#1020), and its table may be gone on purpose."""
+    from lcsas.db.repos import REPO_STATUS_RETIRED, list_repos
+
+    found = []
+    for repo in sorted(list_repos(conn), key=lambda r: r.name):
+        if repo.status == REPO_STATUS_RETIRED:
+            continue
+        gap = missing_repo_table(config, repo.name, repo.mirror_path)
+        if gap is not None:
+            found.append(gap)
+    return found

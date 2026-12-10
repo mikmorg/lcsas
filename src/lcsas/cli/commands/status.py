@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sqlite3
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from lcsas.burn.next_step import (
     burn_command,
@@ -424,6 +424,60 @@ def _status_json(
     }
 
 
+class _LostDiscs(NamedTuple):
+    """The discs recorded as lost, and what their locations lack now."""
+
+    #: ``(label, location)`` of every lost disc not back in service.
+    discs: list[tuple[str, str]]
+    #: location -> how many packs of its lost discs' volumes no disc in
+    #: service there holds (only locations that lack some).
+    lacking: dict[str, int]
+
+
+def _lost_discs(conn: sqlite3.Connection) -> _LostDiscs:
+    """#1009: the lost discs ``status`` names, and per location the packs
+    of them it lacks."""
+    from lcsas.db.queries import volume_packs_missing_at
+    from lcsas.db.volume_copies import lost_discs
+
+    found = lost_discs(conn)
+    by_location: dict[str, list[int]] = {}
+    for _label, loc, vid in found:
+        by_location.setdefault(loc, []).append(vid)
+    lacking = {
+        loc: n for loc, vids in sorted(by_location.items())
+        if (n := volume_packs_missing_at(conn, vids, loc))
+    }
+    return _LostDiscs([(label, loc) for label, loc, _ in found], lacking)
+
+
+def _log_lost_discs(lost: _LostDiscs) -> None:
+    """``status``'s line for discs recorded as lost (#1009): a warning
+    while a location lacks packs because of them, with the step that
+    gives them back; else one plain line, as the loss stays a fact."""
+    if not lost.discs:
+        return
+    discs = ", ".join(f"{label} at {loc}" for label, loc in lost.discs)
+    if not lost.lacking:
+        logger.info(
+            "Discs recorded as lost (whereabouts unknown): %s. Every pack "
+            "on them is on another disc in service at the same location.",
+            discs,
+        )
+        return
+    steps = "; ".join(
+        f"{loc} lacks {n} of their pack(s): run 'lcsas stage "
+        f"--for-location {loc}' and burn the new volume"
+        for loc, n in lost.lacking.items()
+    )
+    logger.warning(
+        "WARNING: %d disc(s) recorded as lost (whereabouts unknown): %s. "
+        "%s. If a lost disc turns up, put it back in service with 'lcsas "
+        "disc reinstate <label> <location>'.",
+        len(lost.discs), discs, steps,
+    )
+
+
 def _running_stage(
     conn: sqlite3.Connection, db_path: Path,
 ) -> dict[str, Any] | None:
@@ -550,6 +604,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
         ):
             disc_locations.setdefault(row["volume_id"], []).append(row["location"])
         lost_ids = get_lost_volume_ids(conn)
+        lost = _lost_discs(conn)
         partial_sessions = list_sessions(conn, status_filter="PARTIAL")
         # #647: never-burned volumes split by whether their ISO is still in
         # the staging area (waiting to be burned) or gone (a ghost).
@@ -704,6 +759,10 @@ def _cmd_status(args: argparse.Namespace) -> int:
                     k: v for k, v in running.items() if k != "holder"},
                 password_changed=password_changed,
             )
+            doc["lost_discs"] = [
+                {"label": label, "location": loc}
+                for label, loc in lost.discs
+            ]
 
     if getattr(args, "json", False):
         print(json.dumps(doc, indent=2, sort_keys=True))
@@ -736,6 +795,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
             "'lcsas status' again when it has finished.",
             running["holder"], making,
         )
+    _log_lost_discs(lost)
     # #1003: only what is true while it shows.  Once the new key file is
     # recorded this goes quiet, whether or not a new disc is burned.
     for change in password_changed:
@@ -746,8 +806,9 @@ def _cmd_status(args: argparse.Namespace) -> int:
         logger.warning(
             "WARNING: the password of '%s' changed since its key file was "
             "recorded, and no volume has been staged since: no disc staged "
-            "after the change exists yet. Write a new password card (lcsas "
-            "password card --repo %s). %s",
+            "after the change exists yet. If you have not made a new "
+            "password card since the change, make one (lcsas password card "
+            "--repo %s). %s",
             change.name, change.name, KEEP_OLD_PASSWORD,
         )
     for sid, labels in killed:

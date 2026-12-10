@@ -284,7 +284,7 @@ def test_prune_then_scan_consolidate_and_restore(
     assert _in_service(inst)[merged] == live
 
     rc, out = _run(inst, caplog, "consolidate", *sources, "--media-type",
-                   "TEST_TINY", "--deprecate")
+                   "TEST_TINY", "--deprecate", "--yes")
     assert rc == 0, out
     assert set(_in_service(inst)) == {merged}
     disc_packs = {p.name for p in
