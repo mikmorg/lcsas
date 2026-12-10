@@ -463,8 +463,8 @@ def _patches(env: Env) -> Iterator[None]:
     with (
         # Speed only: build the argparse tree once, not per command.
         patch("lcsas.cli.main.build_parser", _parser),
-        patch.object(BurnOrchestrator, "_tool_version_preflight",
-                     lambda self, *, apply_ecc: None),
+        patch("lcsas.burn.tool_versions.check_tool_versions",
+              lambda xorriso, dvdisaster, *, apply_ecc: None),
         # #1098: the ISO read-back checks need a real image.
         patch.object(BurnOrchestrator, "_iso_pack_extents",
                      lambda self, iso, vol_label, volume_id: None),

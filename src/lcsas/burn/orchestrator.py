@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from lcsas.binpack.algorithm import first_fit_decreasing
+from lcsas.burn import tool_versions
 from lcsas.burn.device_verify import read_device_sha256
 from lcsas.burn.iso_checks import (
     check_pack_hashes,
@@ -35,6 +36,7 @@ from lcsas.burn.operator import (
     OperatorPrompt,
     eject_tray,
 )
+from lcsas.burn.tool_versions import ToolPreflight
 from lcsas.config.media import MediaType
 from lcsas.config.settings import LCSASConfig, RepositoryConfig
 from lcsas.db.key_escrow import (
@@ -107,11 +109,6 @@ from lcsas.utils.timestamps import utc_now
 
 _logger = logging.getLogger(__name__)
 
-# #731: the oldest tool versions stage() accepts (docs/workflows/
-# stage-and-burn.md).  xorriso 1.4.0 for reliable ISO 9660 level 3;
-# dvdisaster 0.79 for RS03 augmented images (only on ECC media).
-XORRISO_MIN_VERSION: tuple[int, ...] = (1, 4, 0)
-DVDISASTER_MIN_VERSION: tuple[int, ...] = (0, 79, 0)
 
 
 class LowRedundancyError(StagingError):
@@ -650,6 +647,7 @@ class BurnOrchestrator:
         prompt: OperatorPrompt | None = None,
         allow_low_redundancy: bool = False,
         allow_no_password_hint: bool = False,
+        tool_preflight: ToolPreflight | None = None,
     ) -> None:
         self._config = config
         self._conn = conn
@@ -674,6 +672,13 @@ class BurnOrchestrator:
         # #960: the owner staged with no password hint on purpose; each
         # volume records it (the CLI refuses otherwise).
         self._allow_no_password_hint = allow_no_password_hint
+        # #731/#969: the tool version check stage() runs first.  Looked
+        # up when the orchestrator is made, not bound as a default value,
+        # so the check the module holds then is the one used.
+        self._tool_preflight: ToolPreflight = (
+            tool_preflight if tool_preflight is not None
+            else tool_versions.check_tool_versions
+        )
 
     def _stage_single_volume(
         self,
@@ -1084,7 +1089,8 @@ class BurnOrchestrator:
         pack linked to the volume must be in the image
         (:class:`~lcsas.burn.iso_checks.IsoPackError` otherwise).  None
         for an injected fake runner, which masters no real ISO (as
-        :meth:`_tool_version_preflight` checks only real runners).
+        :func:`~lcsas.burn.tool_versions.check_tool_versions` checks only
+        real runners).
         """
         if not isinstance(self._xorriso, SubprocessXorrisoRunner):
             return None
@@ -1637,7 +1643,8 @@ class BurnOrchestrator:
 
         # #731: the tools must be new enough, checked before any side
         # effect (a dry run never runs them, so it does not need them).
-        self._tool_version_preflight(apply_ecc=mt.ecc_overhead_pct > 0)
+        self._tool_preflight(self._xorriso, self._dvdisaster,
+                             apply_ecc=mt.ecc_overhead_pct > 0)
 
         # FMT-03: prove every participating repository decodes with the pinned
         # recovery readers BEFORE any burn-session/staging/ISO side effect.  A
@@ -1898,26 +1905,6 @@ class BurnOrchestrator:
         if apply_ecc:
             required += max_padded_iso  # augment_iso temp copy
         return required, copied
-
-    def _tool_version_preflight(self, *, apply_ecc: bool) -> None:
-        """Refuse a stage whose xorriso or dvdisaster is too old (#731).
-
-        Raises :class:`~lcsas.exceptions.BinaryError` (missing, or below
-        :data:`XORRISO_MIN_VERSION` / :data:`DVDISASTER_MIN_VERSION`).
-        dvdisaster is checked only when this stage applies ECC.  Only real
-        subprocess runners are checked: an injected fake runs no binary.
-        """
-        from lcsas.utils.subprocess import (
-            SubprocessRunnerBase,
-            check_binary_version,
-        )
-
-        if isinstance(self._xorriso, SubprocessRunnerBase):
-            check_binary_version(self._xorriso._binary, XORRISO_MIN_VERSION)
-        if apply_ecc and isinstance(self._dvdisaster, SubprocessRunnerBase):
-            check_binary_version(
-                self._dvdisaster._binary, DVDISASTER_MIN_VERSION,
-            )
 
     def _mirror_preflight(
         self, volume_plans: list[tuple[list[Pack], int]],
