@@ -900,7 +900,15 @@ def build_parser() -> argparse.ArgumentParser:
                              "deprecating the source volumes); burn them "
                              "with `lcsas burn`.")
     cons_p.add_argument("--deprecate", action="store_true", default=False,
-                        help="Mark source volumes as DEPRECATED (run after --execute succeeds).")
+                        help="Once the new volumes are burned and their "
+                             "discs verified: mark the source volumes "
+                             "DEPRECATED and their discs in service "
+                             "deprecated. Cannot be undone; asks you to "
+                             "type 'yes' first.")
+    cons_p.add_argument("--yes", action="store_true", default=False,
+                        help="With --execute or --deprecate: do not ask "
+                             "(for scripts). Without a terminal they need "
+                             "--yes.")
     cons_p.add_argument("--location", default=None,
                         help="With --execute: the location the new volumes "
                              "are staged for (default: the configured "

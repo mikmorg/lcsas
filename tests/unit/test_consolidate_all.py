@@ -122,7 +122,7 @@ def test_deprecate_all_takes_only_consolidating_volumes(archive, caplog):  # noq
     conn.close()
 
     caplog.clear()
-    assert _run(cfg, "--deprecate", "--all") == 0, caplog.text
+    assert _run(cfg, "--deprecate", "--all", "--yes") == 0, caplog.text
     st = _statuses(db)
     assert st["OLD_0"] == st["OLD_1"] == "DEPRECATED"
     # The new VERIFIED volume is not a source: --deprecate --all leaves it.

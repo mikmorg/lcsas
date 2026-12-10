@@ -598,6 +598,23 @@ def disc_status_word(
     return "destroyed"
 
 
+def lost_discs(conn: sqlite3.Connection) -> list[tuple[str, str, int]]:
+    """Every disc recorded as lost (``disc destroy --lost``) and not put
+    back in service: ``(label, location, volume_id)``, by label then
+    location.  A lost disc shares the DESTROYED status with a destroyed
+    one; :func:`disc_status_word` tells them apart (#1009)."""
+    rows = conn.execute(
+        """SELECT v.label, vc.location, vc.volume_id
+           FROM volume_copies vc JOIN volumes v USING (volume_id)
+           WHERE vc.status = 'DESTROYED'
+           ORDER BY v.label, vc.location"""
+    ).fetchall()
+    return [
+        (str(r[0]), str(r[1]), int(r[2])) for r in rows
+        if disc_status_word(conn, int(r[2]), str(r[1]), "DESTROYED") == "lost"
+    ]
+
+
 def reinstate_copy(
     conn: sqlite3.Connection,
     volume_id: int,

@@ -678,7 +678,7 @@ options:
                         reads.
 ===== lcsas consolidate --help =====
 usage: lcsas consolidate [-h] [--all] [--media-type TARGET_MEDIA] [--execute]
-                         [--deprecate] [--location LOCATION]
+                         [--deprecate] [--yes] [--location LOCATION]
                          [--allow-no-password-hint]
                          [VOLUME ...]
 
@@ -698,8 +698,12 @@ options:
   --execute             Stage the active packs on new volumes (without
                         deprecating the source volumes); burn them with `lcsas
                         burn`.
-  --deprecate           Mark source volumes as DEPRECATED (run after --execute
-                        succeeds).
+  --deprecate           Once the new volumes are burned and their discs
+                        verified: mark the source volumes DEPRECATED and their
+                        discs in service deprecated. Cannot be undone; asks
+                        you to type 'yes' first.
+  --yes                 With --execute or --deprecate: do not ask (for
+                        scripts). Without a terminal they need --yes.
   --location LOCATION   With --execute: the location the new volumes are
                         staged for (default: the configured default location).
                         A location given here must already exist.

@@ -245,7 +245,8 @@ output of plain `lcsas status` is unchanged.
   "single_disc_packs": 0,
   "stale_discs": {"count": 0, "older_than_days": 365},
   "stage_running": null,
-  "password_changed": []
+  "password_changed": [],
+  "lost_discs": []
 }
 ```
 
@@ -284,6 +285,9 @@ output of plain `lcsas status` is unchanged.
   until the next `stage` that stages a volume (not split) or the next
   `password split` (split). An empty list does not say that a disc opens
   with today's password.
+- `lost_discs` lists each disc recorded as lost (`lcsas disc destroy
+  --lost`) and not put back in service, as `{"label": LABEL, "location":
+  LOCATION}` (#1009).
 - `format` is 1. It changes only when a field changes meaning or is
   removed. New fields can appear without a change.
 
