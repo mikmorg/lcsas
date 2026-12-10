@@ -43,12 +43,12 @@ shows them. The owner accepted this on 2026-11-13. See
 ```toml
 [repos.family]
 mirror_path   = "/mnt/mirror/family"
-password_file = "/root/keys/family.key"
+password_file = "/root/passwords/family.txt"
 sources       = ["/srv/photos", "/srv/letters"]
 
 [repos.work]
 mirror_path   = "/mnt/mirror/work"
-password_file = "/root/keys/work.key"
+password_file = "/root/passwords/work.txt"
 
 [collections.home]
 location     = "Home_Shelf"
@@ -288,7 +288,7 @@ output of plain `lcsas status` is unchanged.
   removed. New fields can appear without a change.
 
 `--json` gives the summary only; it cannot be combined with
-`--stale-copies` or `--redundancy`.
+`--stale-discs` or `--redundancy`.
 
 **Source refs:** `cmd_status`, `_status_json`, `STATUS_JSON_FORMAT`
 (`src/lcsas/cli/commands/status.py`).

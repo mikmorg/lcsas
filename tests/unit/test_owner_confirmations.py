@@ -1,7 +1,7 @@
 """Owner 2026-12-01 (#1032): two commands that are hard to undo ask first.
 
-* ``lcsas copy destroy --lost`` shows what it records and asks for
-  "yes"; a lost disc found again is put back with copy reinstate (#1097).
+* ``lcsas disc destroy --lost`` shows what it records and asks for
+  "yes"; a lost disc found again is put back with disc reinstate (#1097).
   Without a terminal it refuses unless ``--yes`` is given.
 * ``lcsas repo remove --force`` gains ``--yes``: ``--force --yes`` deletes
   without asking (for scripts); without a terminal and without ``--yes``
@@ -44,10 +44,10 @@ def _never_asked(_prompt: str = "") -> str:
     raise AssertionError("--yes must not ask")
 
 
-# -- copy destroy --lost ----------------------------------------------------
+# -- disc destroy --lost ----------------------------------------------------
 
 def _lost(db: Path, *extra: str) -> int:
-    return main(["--catalog", str(db), "copy", "destroy", "--lost",
+    return main(["--catalog", str(db), "disc", "destroy", "--lost",
                  "LOST_ME", "Home_Shelf", *extra])
 
 
@@ -64,7 +64,7 @@ def test_lost_on_a_terminal_yes_records_it(tmp_path, capsys, monkeypatch):
     assert ("This records the disc of LOST_ME at Home_Shelf as lost (disc "
             "status DESTROYED).") in out
     assert "It is the last disc of LOST_ME in service" in out
-    assert ("If it turns up later, 'lcsas copy reinstate ") in out
+    assert ("If it turns up later, 'lcsas disc reinstate ") in out
     assert "Recorded the disc of LOST_ME at Home_Shelf as lost" in out
     assert _disc_status(db, "LOST_ME", "Home_Shelf") == "DESTROYED"
 
@@ -103,7 +103,7 @@ def test_no_disc_there_is_said_before_anything_is_asked(
     db = tmp_path / "c.db"
     _cli_catalog(db)
     monkeypatch.setattr("builtins.input", _never_asked)
-    assert main(["--catalog", str(db), "copy", "destroy", "--lost",
+    assert main(["--catalog", str(db), "disc", "destroy", "--lost",
                  "LOST_ME", "Offsite_Safe"]) == 1
     assert "No disc of" in _out(capsys)
 
@@ -114,9 +114,9 @@ def test_plain_destroy_and_deprecate_do_not_ask(tmp_path, capsys, monkeypatch):
     db = tmp_path / "c.db"
     _cli_catalog(db, discs=("Home_Shelf", "Offsite_Safe"))
     monkeypatch.setattr("builtins.input", _never_asked)
-    assert main(["--catalog", str(db), "copy", "deprecate", "LOST_ME",
+    assert main(["--catalog", str(db), "disc", "deprecate", "LOST_ME",
                  "Offsite_Safe"]) == 0
-    assert main(["--catalog", str(db), "copy", "destroy", "--yes", "LOST_ME",
+    assert main(["--catalog", str(db), "disc", "destroy", "--yes", "LOST_ME",
                  "Home_Shelf"]) == 0
 
 
@@ -130,7 +130,7 @@ def _staged_repo(tmp_path: Path) -> Path:
     from lcsas.db.volumes import create_volume
 
     db = tmp_path / "c.db"
-    assert main(["init", "--catalog-path", str(db)]) == 0
+    assert main(["init", "--catalog", str(db)]) == 0
     assert main(["--catalog", str(db), "repo", "add", "--force", "family",
                  str(tmp_path / "mirror")]) == 0
     conn = get_connection(str(db))

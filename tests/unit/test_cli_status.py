@@ -12,7 +12,7 @@ class TestCmdStatus:
     def test_status_with_data(self, tmp_path, capsys):
         """Status with repos shows counts."""
         db = tmp_path / "test.db"
-        main(["init", "--catalog-path", str(db)])
+        main(["init", "--catalog", str(db)])
         main(["--catalog", str(db), "repo", "add", "--force", "fam", "/mnt/fam"])
         capsys.readouterr()
 
@@ -103,7 +103,7 @@ def test_status_reports_staged_unburned_bucket(tmp_path, capsys):
     """`lcsas status` shows the staged bucket + never-burned warning.
     [FMA-01]"""
     db = tmp_path / "test.db"
-    main(["init", "--catalog-path", str(db)])
+    main(["init", "--catalog", str(db)])
     _seed_ghost_volume(str(db))
     capsys.readouterr()
 
@@ -148,7 +148,7 @@ def test_status_says_waiting_not_reconcile_while_the_iso_exists(tmp_path, capsys
     """#647: a staged volume whose ISO is still in the staging area is
     waiting to be burned; status must not point at `catalog reconcile`."""
     db = tmp_path / "test.db"
-    main(["init", "--catalog-path", str(db)])
+    main(["init", "--catalog", str(db)])
     _seed_ghost_volume(str(db))
     _give_staged_iso(str(db), tmp_path)
     capsys.readouterr()
@@ -165,7 +165,7 @@ def test_status_names_what_reconcile_fix_deletes_once_the_iso_is_gone(
     tmp_path, capsys,
 ):
     db = tmp_path / "test.db"
-    main(["init", "--catalog-path", str(db)])
+    main(["init", "--catalog", str(db)])
     _seed_ghost_volume(str(db))
     _give_staged_iso(str(db), tmp_path).unlink()
     capsys.readouterr()
@@ -185,7 +185,7 @@ def test_status_names_a_killed_stage_with_its_way_out(tmp_path, capsys):
     import json
 
     db = tmp_path / "test.db"
-    main(["init", "--catalog-path", str(db)])
+    main(["init", "--catalog", str(db)])
     _seed_ghost_volume(str(db))
     _give_staged_iso(str(db), tmp_path, finished=False)
     capsys.readouterr()
@@ -216,7 +216,7 @@ def test_status_ignores_a_cleaned_session_without_session_json(
     from lcsas.db.sessions import update_session_status
 
     db = tmp_path / "test.db"
-    main(["init", "--catalog-path", str(db)])
+    main(["init", "--catalog", str(db)])
     _seed_ghost_volume(str(db))
     _give_staged_iso(str(db), tmp_path, finished=False)
     conn = get_connection(str(db))
@@ -267,7 +267,7 @@ def _fma05_catalog(db_path, volumes):
 
 
 def test_status_stale_copies_report(tmp_path, capsys):
-    """FMA-05: ``status --stale-copies`` lists never-verified and
+    """FMA-05: ``status --stale-discs`` lists never-verified and
     overdue copies with ages; fresh copies are absent; plain ``status``
     carries a one-line summary warning."""
     from datetime import UTC, datetime, timedelta
@@ -295,7 +295,7 @@ def test_status_stale_copies_report(tmp_path, capsys):
     conn.commit()
     conn.close()
 
-    assert main(["--catalog", str(db), "status", "--stale-copies"]) == 0
+    assert main(["--catalog", str(db), "status", "--stale-discs"]) == 0
     captured = capsys.readouterr()
     out = captured.out + captured.err
     assert "VOL_NEVER" in out and "never verified" in out
@@ -310,7 +310,7 @@ def test_status_stale_copies_report(tmp_path, capsys):
     assert "2 disc(s) not verified in the last 365 days" in out
 
     # Tighter threshold pulls the fresh copy in as well.
-    assert main(["--catalog", str(db), "status", "--stale-copies",
+    assert main(["--catalog", str(db), "status", "--stale-discs",
                  "--older-than-days", "0"]) == 0
     captured = capsys.readouterr()
     out = captured.out + captured.err
@@ -455,7 +455,7 @@ def test_status_shows_where_the_discs_are(tmp_path, capsys):
     from lcsas.db.volumes import create_volume
 
     db = tmp_path / "test.db"
-    main(["init", "--catalog-path", str(db)])
+    main(["init", "--catalog", str(db)])
     conn = get_connection(str(db))
     try:
         for loc in ("Home_Shelf", "Bank_Box"):

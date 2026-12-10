@@ -17,7 +17,7 @@ same way:
   event `Status changed: <prev> → DEPRECATED`.
 - A **lost volume** is a burned volume with no disc left in service. Its
   packs must be burned again unless another volume already holds them.
-  Since BURN-10, `lcsas copy deprecate` / `lcsas copy destroy` on a
+  Since BURN-10, `lcsas disc deprecate` / `lcsas disc destroy` on a
   volume's last in-service disc sends the lifecycle event
   `VolumeLifecycle.last_disc_lost()` (`src/lcsas/db/lifecycle.py`, #892),
   which writes `DEPRECATED` straight
@@ -32,7 +32,7 @@ stop counting it; restore pick lists never choose it. What was wrong is the
 *word*: every owner display said `DEPRECATED`, which reads as
 "superseded, nothing to do" for a volume whose discs are gone.
 
-A related gap (Q38): `lcsas copy destroy` meant "destroyed or lost", and
+A related gap (Q38): `lcsas disc destroy` meant "destroyed or lost", and
 the catalog could not tell the two apart. A destroyed disc is gone; a lost
 disc may be in a stranger's hands, carrying the disc catalog in plain text
 and every repository's locked key files for an offline password-guessing
@@ -100,7 +100,7 @@ attack (`docs/DISC_CONFIDENTIALITY.md`).
    hold their discs. In `lcsas status` a lost volume's packs count as
    unarchived, not as staged on a never-burned volume.
 4. **Recording the last in-service disc gone warns the owner.**
-   `lcsas copy deprecate` / `copy destroy` say the volume is now lost and
+   `lcsas disc deprecate` / `disc destroy` say the volume is now lost and
    list, by repository, the packs now on no disc in service, only in the
    mirror (`get_lost_volume_packs()`, the same rule as the stage pool), and
    say the next `lcsas stage` burns them again. Separately, under `DATA
@@ -108,9 +108,9 @@ attack (`docs/DISC_CONFIDENTIALITY.md`).
    nothing in service holds it, so an older snapshot that still needs it
    can no longer be fully restored. `lcsas volume impact` on a lost volume
    prints the same lists in full.
-5. **A lost disc is recorded with `lcsas copy destroy --lost` (Q38).** The
+5. **A lost disc is recorded with `lcsas disc destroy --lost` (Q38).** The
    disc status is `DESTROYED`, as for a destroyed disc. Every `copy
-   deprecate` / `copy destroy` now writes a per-disc `NOTE` (`disc at
+   deprecate` / `disc destroy` now writes a per-disc `NOTE` (`disc at
    <location> recorded as deprecated (out of service)` / `… as destroyed`
    / `… as lost (whereabouts unknown)`), and the auto-deprecation note
    says `lost` too, so the volume's events tell the two apart. `--lost`
@@ -132,10 +132,10 @@ attack (`docs/DISC_CONFIDENTIALITY.md`).
    consolidation never comes back by accident. Because the newest
    deprecating note decides, a lost volume that came back and was later
    consolidated is a deprecated volume, not a lost one.
-   `lcsas copy reinstate <label> <location>` (#1097) is the fourth way
+   `lcsas disc reinstate <label> <location>` (#1097) is the fourth way
    a disc comes back: it puts a deprecated, destroyed or lost disc back
-   in service (a disc found again, or a mistyped `copy deprecate` /
-   `copy destroy`), writes the `NOTE` `disc at <location> put back in
+   in service (a disc found again, or a mistyped `disc deprecate` /
+   `disc destroy`), writes the `NOTE` `disc at <location> put back in
    service (it was <deprecated|destroyed|lost>)`, and sends the same
    event with `verified=False`, so a lost volume comes back `BURNED`
    until its disc is read back. A disc that was lost also loses its

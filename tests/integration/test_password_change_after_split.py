@@ -83,7 +83,7 @@ def _change_password(inst: ScratchInstall, new: str) -> str:
 
 def _split(inst: ScratchInstall, out: Path) -> None:
     assert inst.lcsas("password", "split", "--repo", "alpha", "-k", "2",
-                      "-n", "3", "--out", str(out)) == 0
+                      "-n", "3", "--output", str(out)) == 0
 
 
 def _stage_and_burn(inst: ScratchInstall) -> str:
@@ -144,7 +144,7 @@ def test_stage_refuses_until_the_new_password_is_split(
         "password", "combine",
         "--share-file", str(cards / "alpha-share-1-card.txt"),
         "--share-file", str(cards / "alpha-share-3-card.txt"),
-        "--out", str(rebuilt),
+        "--output", str(rebuilt),
     ) == 0
     out = inst.root / "restored"
     run = inst.heir_restore("alpha", out, password_file=rebuilt)

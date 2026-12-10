@@ -171,7 +171,7 @@ def split_password(
     with contextlib.redirect_stdout(sys.stderr):
         rc = lcsas_main([
             "--config", str(cfg), "password", "split", "--repo", name,
-            "--out", str(out),
+            "--output", str(out),
         ])
     if rc != 0:
         raise RuntimeError(f"lcsas password split --repo {name!r} exited {rc}")

@@ -1060,7 +1060,10 @@ class TestEscrowDrift:
         manifest = _stage_one(orch)  # drift present, but override set
         events = get_events_for_volume(orch_env["conn"], manifest.volume_id)
         notes = [e for e in events if e.event_type == "NOTE"]
-        assert any("KEY-08 split drift override" in e.detail for e in notes)
+        assert any(e.detail.startswith("split drift override: ")
+                   for e in notes)
+        # #1009: no internal label in what the owner reads.
+        assert not any("KEY-08" in e.detail for e in notes)
 
     def test_refusal_leaves_no_session_behind(self, orch_env):
         """#747: a real stage refused for drift creates no burn session

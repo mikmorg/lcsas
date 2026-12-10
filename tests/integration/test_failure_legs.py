@@ -185,7 +185,7 @@ def test_destroyed_discs_with_two_locations(
     inst.mark_burned(first, "Offsite")
     (label,) = inst.labels()
 
-    rc, out = _run(inst, caplog, "copy", "destroy", label, "Offsite")
+    rc, out = _run(inst, caplog, "disc", "destroy", label, "Offsite")
     assert rc == 0, out
     assert label in _in_service(inst), "one disc left: not lost"
     rc, out = _run(inst, caplog, "stage", "--for-location", "Offsite")
@@ -195,7 +195,7 @@ def test_destroyed_discs_with_two_locations(
     (offsite,) = [lb for lb in inst.labels() if lb != label]
     assert _in_service(inst)[offsite] == _in_service(inst)[label]
 
-    rc, out = _run(inst, caplog, "copy", "destroy", "--yes", label,
+    rc, out = _run(inst, caplog, "disc", "destroy", "--yes", label,
                     "Home_Shelf")
     assert rc == 0, out
     ((status,),) = inst.query("SELECT status FROM volumes WHERE label = ?",
@@ -220,7 +220,7 @@ def test_lost_disc_with_one_location_is_staged_again(
     inst.mark_burned(first)
     (label,) = inst.labels()
 
-    rc, out = _run(inst, caplog, "copy", "destroy", "--yes", label,
+    rc, out = _run(inst, caplog, "disc", "destroy", "--yes", label,
                     "Home_Shelf")
     assert rc == 0, out
     assert label not in _in_service(inst), "its only disc gone: lost"

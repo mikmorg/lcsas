@@ -704,7 +704,7 @@ coverage-c-run:
 	    ( cd .. && python3 -m lcsas.cli.main password split --repo cov \
 	          --threshold 2 --shares 3 \
 	          --password-file recovery/$$ksdir/pw \
-	          --out recovery/$$ksdir/shares >/dev/null 2>&1 ) \
+	          --output recovery/$$ksdir/shares >/dev/null 2>&1 ) \
 	      && $(BUILD)/lcsas-shares-cov \
 	            $$ksdir/shares/cov-share-1-card.txt \
 	            $$ksdir/shares/cov-share-2-card.txt >/dev/null 2>&1 \

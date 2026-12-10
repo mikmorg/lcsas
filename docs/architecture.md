@@ -702,14 +702,14 @@ representative, not exhaustive — run `lcsas --help` (or read
 `cli/parser.py`) for the authoritative, current command surface.
 
 ```
-lcsas init          [--catalog-path PATH]              Initialize the catalog
+lcsas init          [--catalog PATH]               Initialize the catalog
 lcsas repo add      NAME MIRROR_PATH               Register a repository
 lcsas repo list                                    List registered repositories
 lcsas repo remove   REPO_ID [--force]              Delete a never-burned repository
 lcsas repo retire   REPO_ID                        Mark a repository retired (mirror gone for good)
 lcsas repo activate REPO_ID                        Mark a retired repository active again
 lcsas scan          [--repo REPO] [--no-prune-sync] Discover new packs, mark pruned
-lcsas status        [--redundancy] [--stale-copies] Show archive status summary
+lcsas status        [--redundancy] [--stale-discs] Show archive status summary
 lcsas burn          --session ID                   Burn staged ISOs to disc
                     [--location LOC] [--device DEV]
                     [--dry-run]

@@ -58,7 +58,7 @@ following in the clear. The META disc carries the same key files and
   configured repository's name and key id. Filesystem paths are left out.
   The META disc's copies of these two list no repository.
 - **`PASSWORD_INFO.txt`**: every configured repository's name and key id,
-  and the **base name of its password file** (`family.key`, not the
+  and the **base name of its password file** (`family.txt`, not the
   folder it is in). This is by decision (#816): the name stays. So do
   not put the password, or a hint to it, in that file name.
 - **File modification times.** The pack files and each repository's

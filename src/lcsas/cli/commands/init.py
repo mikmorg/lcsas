@@ -15,8 +15,8 @@ def cmd_init(args: argparse.Namespace) -> int:
     """Initialize the LCSAS catalog.
 
     Resolution order for the catalog path:
-      1. ``--catalog-path`` on ``init`` (when provided)
-      2. global ``--catalog``
+      1. ``--catalog`` after ``init`` (when provided)
+      2. global ``--catalog`` (before ``init``)
       3. ``[paths] catalog`` from the config (``--config``, else
          ``$LCSAS_CONFIG``, else ``~/.config/lcsas/lcsas.toml``, #964)
 
@@ -29,8 +29,8 @@ def cmd_init(args: argparse.Namespace) -> int:
     Running ``init`` again registers a default the config has changed to.
     """
 
-    # --catalog-path is init-only and outranks everything; the rest of the
-    # ladder is the same one every other command walks.
+    # init's own --catalog (#1009: the global flag's name) outranks
+    # everything; the rest of the ladder is the one every command walks.
     config = _load_config_opt(args)
     db_path: Path | None = getattr(args, "db_path", None)
     if db_path is None:

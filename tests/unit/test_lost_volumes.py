@@ -3,7 +3,7 @@
 A lost volume is a burned volume with no disc left in service.  The
 catalog records it as DEPRECATED plus the auto-deprecation NOTE event;
 owner displays show it as LOST, while a volume deprecated by
-consolidation still shows DEPRECATED.  ``lcsas copy destroy --lost``
+consolidation still shows DEPRECATED.  ``lcsas disc destroy --lost``
 records a lost disc (disc status DESTROYED, event note "lost").
 """
 
@@ -325,7 +325,7 @@ class TestCopyCommandWarnings:
     def test_last_disc_lost_warns_mirror_only_and_pruned(self, tmp_path, capsys):
         db = tmp_path / "test.db"
         _cli_catalog(db)
-        assert main(["--catalog", str(db), "copy", "destroy", "--lost", "--yes",
+        assert main(["--catalog", str(db), "disc", "destroy", "--lost", "--yes",
                      "LOST_ME", "Home_Shelf"]) == 0
         out = _out(capsys)
 
@@ -354,7 +354,7 @@ class TestCopyCommandWarnings:
     ):
         db = tmp_path / "test.db"
         _cli_catalog(db)
-        assert main(["--catalog", str(db), "copy", "destroy", "--yes",
+        assert main(["--catalog", str(db), "disc", "destroy", "--yes",
                      "LOST_ME", "Home_Shelf"]) == 0
         out = _out(capsys)
         assert "as DESTROYED." in out
@@ -366,7 +366,7 @@ class TestCopyCommandWarnings:
         may be in a stranger's hands) but the volume is not lost."""
         db = tmp_path / "test.db"
         _cli_catalog(db, discs=("Home_Shelf", "Offsite_Safe"))
-        assert main(["--catalog", str(db), "copy", "destroy", "--lost", "--yes",
+        assert main(["--catalog", str(db), "disc", "destroy", "--lost", "--yes",
                      "LOST_ME", "Offsite_Safe"]) == 0
         out = _out(capsys)
         assert "stranger's hands" in out
@@ -389,7 +389,7 @@ class TestCopyCommandWarnings:
             bulk_link_packs(conn, b.volume_id, [p.pack_id])
         finally:
             conn.close()
-        assert main(["--catalog", str(db), "copy", "deprecate", "--yes", "A", "Home_Shelf"]) == 0
+        assert main(["--catalog", str(db), "disc", "deprecate", "--yes", "A", "Home_Shelf"]) == 0
         out = _out(capsys)
         assert "A is now a lost volume" in out
         assert "nothing needs burning again" in out
@@ -399,7 +399,7 @@ class TestCopyCommandWarnings:
         db = tmp_path / "test.db"
         _cli_catalog(db)
         with pytest.raises(SystemExit):
-            main(["--catalog", str(db), "copy", "deprecate", "--lost",
+            main(["--catalog", str(db), "disc", "deprecate", "--lost",
                   "LOST_ME", "Home_Shelf"])
 
 
@@ -575,7 +575,7 @@ class TestRegainedThenLostAgain:
             assert vols["LOST_ME"] not in get_lost_volume_ids(conn)
         finally:
             conn.close()
-        assert main(["--catalog", str(db), "copy", "destroy", "--yes",
+        assert main(["--catalog", str(db), "disc", "destroy", "--yes",
                      "LOST_ME", "Offsite_Safe"]) == 0
         out = _out(capsys)
         assert "LOST_ME is now a lost volume" in out
@@ -593,5 +593,5 @@ class TestRegainedThenLostAgain:
             update_status(conn, old.volume_id, "DEPRECATED")
         finally:
             conn.close()
-        assert main(["--catalog", str(db), "copy", "destroy", "OLD", "Home_Shelf"]) == 0
+        assert main(["--catalog", str(db), "disc", "destroy", "OLD", "Home_Shelf"]) == 0
         assert "now a lost volume" not in _out(capsys)

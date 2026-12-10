@@ -47,7 +47,7 @@ def _setup(tmp_path: Path, on_disk: list[str]) -> tuple[Path, Path, Path]:
         '\n[defaults]\nmedia_type = "TEST_TINY"\nmetadata_reserve_mb = 0\n'
         f'\n[repos.family]\nmirror_path = "{mirror}"\n'
     )
-    main(["init", "--catalog-path", str(db_path)])
+    main(["init", "--catalog", str(db_path)])
     conn = get_connection(db_path)
     create_all(conn)
     register_repo(conn, "family-id", "family", str(mirror), "")

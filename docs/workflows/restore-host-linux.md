@@ -193,7 +193,7 @@ assembling required packs into a local cache and running
 **Steps:**
 1. The owner runs e.g. `lcsas --config /etc/lcsas/lcsas.toml restore exec
    <snapshot_id> /restore/target --repo family
-   --password-file /root/keys/family.key`
+   --password-file /root/passwords/family.txt`
    (the `restore exec` subparser in
    [`build_parser()`](../../src/lcsas/cli/parser.py)).
 2. Config + catalog load, password-file existence and `rustic` version are
@@ -516,7 +516,7 @@ the rustic CLI directly using the cache LCSAS just built.
    `restore exec` workflow once packs are in place).
 2. Stop before/after the final rustic call (currently no flag — see
    Gaps), or simply re-run rustic yourself:
-   `rustic -r /scratch/cache --password-file /root/keys/family.key
+   `rustic -r /scratch/cache --password-file /root/passwords/family.txt
    restore <snapshot>:/path/inside /final/destination`. The cache is
    a valid rustic repository because `prepare_cache` copied `index/`,
    `snapshots/`, `keys/`, `config`

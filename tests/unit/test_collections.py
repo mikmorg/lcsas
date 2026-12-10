@@ -261,7 +261,7 @@ class TestConfigCheckCatalog:
         rc = main(["--config", str(cfg), "config", "check"])
         out = capsys.readouterr().out
         assert rc == 1
-        assert "repo 'work' is not registered in the catalog" in out
+        assert "repository 'work' is not registered in the catalog" in out
 
     def test_retired_repo_fails(self, tmp_path, capsys):
         cfg, db = _setup(tmp_path, _BANK)
@@ -272,7 +272,7 @@ class TestConfigCheckCatalog:
         conn.close()
         rc = main(["--config", str(cfg), "config", "check"])
         assert rc == 1
-        assert "repo 'fam' is retired" in capsys.readouterr().out
+        assert "repository 'fam' is retired" in capsys.readouterr().out
 
     def test_missing_password_file_setting_fails(self, tmp_path, capsys):
         cfg, _db = _setup(tmp_path, _BANK)
@@ -281,7 +281,7 @@ class TestConfigCheckCatalog:
         rc = main(["--config", str(cfg), "config", "check"])
         out = capsys.readouterr().out
         assert rc == 1
-        assert "collection 'bank': repo 'fam' has no password_file" in out
+        assert "collection 'bank': repository 'fam' has no password_file" in out
 
     def test_no_catalog_is_a_note_not_an_error(self, tmp_path, capsys):
         cfg, db = _setup(tmp_path, _BANK.replace("Bank_Box", "Nowhere"))
@@ -347,7 +347,7 @@ class TestStageCollection:
         cfg, db = _setup(tmp_path, _BANK.replace('["fam"]', '["fam", "work"]'),
                          register=("fam",))
         assert _stage(cfg, "--collection", "bank") == 1
-        assert "repo 'work' is not registered" in capsys.readouterr().out
+        assert "repository 'work' is not registered" in capsys.readouterr().out
         assert _volumes(db) == []
 
 

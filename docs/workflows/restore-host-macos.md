@@ -74,7 +74,7 @@ the META disc; this doc is the heir-facing companion.
    Alternative non-interactive forms:
 
    - `LCSAS_PASSWORD='...' sh restore.sh --restore-folder ~/Restored`
-   - `LCSAS_PASSWORD_FILE=/path/to/key.txt sh restore.sh --restore-folder ~/Restored`
+   - `LCSAS_PASSWORD_FILE=/path/to/password.txt sh restore.sh --restore-folder ~/Restored`
 
    If the password of the repository you are restoring was **split** into
    SLIP-0039 shares, the script asks for the share cards itself when the

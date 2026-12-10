@@ -125,7 +125,7 @@ class TestCmdVerify:
                            iso_sha256="")
         conn.close()
 
-        result = main(["--catalog", str(db), "verify", "--all"])
+        result = main(["--catalog", str(db), "verify", "--all", "--iso"])
         assert result == 1
         out = capsys.readouterr().out
         assert "skipped" in out.lower() or "No volumes" in out
@@ -196,7 +196,7 @@ class TestCmdVerify:
             fake_verify_iso,
         ):
             result = main(
-                ["--catalog", str(db), "verify", "--all", "--location", "A"],
+                ["--catalog", str(db), "verify", "--all", "--iso", "--location", "A"],
             )
 
         assert result == 0
@@ -280,7 +280,7 @@ class TestVerifyAllShaFallback:
                 else "/usr/bin/" + name
             ),
         ):
-            result = main(["--catalog", str(db), "verify", "--all"])
+            result = main(["--catalog", str(db), "verify", "--all", "--iso"])
 
         # SHA matched → exit 0 with PASS.
         assert result == 0
@@ -309,7 +309,7 @@ class TestVerifyAllShaFallback:
                 else "/usr/bin/" + name
             ),
         ):
-            result = main(["--catalog", str(db), "verify", "--all"])
+            result = main(["--catalog", str(db), "verify", "--all", "--iso"])
 
         # No verifications performed → "all skipped" exit path (rc=1
         # so operators notice).
@@ -370,7 +370,7 @@ class TestCmdVerifyShaFallback:
             "lcsas.ecc.dvdisaster.SubprocessDVDisasterRunner.verify_iso",
             side_effect=FileNotFoundError("dvdisaster not installed"),
         ):
-            result = main(["--catalog", str(db), "verify", "VOL_SHA"])
+            result = main(["--catalog", str(db), "verify", "VOL_SHA", "--iso"])
 
         # SHA matched the catalog → verify passes overall.
         assert result == 0
@@ -390,7 +390,7 @@ class TestCmdVerifyShaFallback:
         # #1005: the last line says no disc was read, and how to read one.
         assert out.rstrip().splitlines()[-1] == (
             "Checked the ISO image in the staging area. No disc was read. "
-            "To read a disc back: lcsas verify VOL_SHA --disc "
+            "To read a disc back: lcsas verify VOL_SHA "
             "[--location NAME]"
         )
 
@@ -407,7 +407,7 @@ class TestCmdVerifyShaFallback:
             "lcsas.ecc.dvdisaster.SubprocessDVDisasterRunner.verify_iso",
             side_effect=FileNotFoundError("dvdisaster not installed"),
         ):
-            result = main(["--catalog", str(db), "verify", "VOL_SHA"])
+            result = main(["--catalog", str(db), "verify", "VOL_SHA", "--iso"])
 
         assert result == 1
         out = capsys.readouterr().out
@@ -434,7 +434,7 @@ class TestCmdVerifyShaFallback:
             "lcsas.ecc.dvdisaster.SubprocessDVDisasterRunner.verify_iso",
             side_effect=FileNotFoundError("dvdisaster not installed"),
         ):
-            result = main(["--catalog", str(db), "verify", "VOL_SHA"])
+            result = main(["--catalog", str(db), "verify", "VOL_SHA", "--iso"])
 
         assert result == 1
         out = capsys.readouterr().out
@@ -445,7 +445,7 @@ class TestCmdVerifyShaFallback:
         # #1005: nothing could be checked, and no disc was read either.
         assert out.rstrip().splitlines()[-1] == (
             "No disc was read. To read a disc back: lcsas verify VOL_SHA "
-            "--disc [--location NAME]"
+            "[--location NAME]"
         )
 
 
@@ -1110,3 +1110,153 @@ def test_verify_disc_unreadable_disc_records_a_failure(tmp_path, caplog):
                      "--device", "/dev/null"]) == 1
     assert "its Volume ID cannot be read" in caplog.text
     assert _events(db, ids["VOL_A"], "VERIFY_FAIL")
+
+
+# -- #1009: plain verify reads the disc; --iso checks the ISO image ---------
+
+
+def test_plain_verify_reads_the_disc(tmp_path, caplog):
+    """#1009 (owner, 2026-11-29): ``lcsas verify LABEL`` reads the disc
+    back, as ``--disc`` did; before rc15 it checked the ISO image."""
+    disc_bytes = b"plain-1009" * 64
+    device = tmp_path / "fake_device"
+    device.write_bytes(disc_bytes)
+    db = tmp_path / "test.db"
+    ids = _fma05_catalog(db, {"VOL_A": ("Vault", disc_bytes)})
+    with (
+        patch("lcsas.iso.xorriso.SubprocessXorrisoRunner."
+              "read_disc_volume_id", return_value="VOL_A"),
+        patch("lcsas.ecc.dvdisaster.select_ecc_runner",
+              side_effect=AssertionError("an ISO was checked")),
+    ):
+        assert main(["--catalog", str(db), "verify", "VOL_A",
+                     "--device", str(device)]) == 0
+    assert "Device hash verify: PASS" in caplog.text
+    assert "No disc was read" not in caplog.text
+    (ev,) = _events(db, ids["VOL_A"], "VERIFY_PASS")
+    assert ev.detail == "Disc verify"
+
+
+@pytest.mark.parametrize("media_status", ["NO_MEDIA", "BLANK", "UNKNOWN"])
+def test_plain_verify_with_no_disc_names_the_iso_flag(
+    tmp_path, caplog, media_status,
+):
+    """#1009: an existing wrapper that runs plain ``verify`` with no disc
+    in the drive gets exit 1, nothing recorded, and a line naming
+    ``--iso``."""
+    from lcsas.iso.xorriso import MediaStatus
+
+    db = tmp_path / "test.db"
+    ids = _fma05_catalog(db, {"VOL_A": ("Vault", b"x" * 64)})
+    with (
+        patch("lcsas.iso.xorriso.SubprocessXorrisoRunner."
+              "read_disc_volume_id", return_value=""),
+        patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.media_status",
+              return_value=getattr(MediaStatus, media_status)),
+    ):
+        assert main(["--catalog", str(db), "verify", "VOL_A",
+                     "--device", "/dev/sr9"]) == 1
+    assert caplog.records[-1].getMessage() == (
+        "No disc was read.  Put the disc of VOL_A in /dev/sr9 and run it "
+        "again, or check its ISO image instead: 'lcsas verify VOL_A --iso'."
+    )
+    assert not _events(db, ids["VOL_A"], "VERIFY_FAIL")
+    assert not _events(db, ids["VOL_A"], "VERIFY_PASS")
+
+
+def test_plain_verify_of_a_volume_with_no_disc_names_the_iso_flag(
+    tmp_path, caplog,
+):
+    """A volume with no disc recorded (staged, not yet burned): the
+    refusal names --location and the ISO check."""
+    db = tmp_path / "test.db"
+    conn = get_connection(db)
+    create_all(conn)
+    create_volume(conn, "VOL_S", "u-s", "TEST_TINY", 2_097_152, "Home",
+                  "STAGING")
+    conn.close()
+    with patch("lcsas.iso.xorriso.SubprocessXorrisoRunner."
+               "read_disc_volume_id",
+               side_effect=AssertionError("the drive was read")):
+        assert main(["--catalog", str(db), "verify", "VOL_S"]) == 1
+    assert ("To check its ISO image instead: 'lcsas verify VOL_S --iso'."
+            in caplog.text)
+
+
+def test_bare_iso_checks_the_staged_iso_and_reads_no_disc(tmp_path, caplog):
+    """``--iso`` with no PATH checks the ISO recorded at stage time."""
+    import hashlib
+
+    from lcsas.db.sessions import add_session_volume, create_session
+
+    iso = tmp_path / "VOL_I.iso"
+    iso.write_bytes(b"iso-1009" * 64)
+    db = tmp_path / "test.db"
+    conn = get_connection(db)
+    create_all(conn)
+    vol = create_volume(conn, "VOL_I", "u-i", "TEST_TINY", 2_097_152,
+                        "Home", "BURNED")
+    session = create_session(conn, media_type="TEST_TINY", staging_dir="/tmp")
+    add_session_volume(conn, session_id=session.session_id,
+                       volume_id=vol.volume_id, iso_path=str(iso),
+                       iso_sha256=hashlib.sha256(iso.read_bytes()).hexdigest(),
+                       iso_size_bytes=iso.stat().st_size)
+    conn.commit()
+    conn.close()
+    with (
+        patch("lcsas.ecc.dvdisaster.select_ecc_runner", return_value=None),
+        patch("lcsas.iso.xorriso.SubprocessXorrisoRunner."
+              "read_disc_volume_id",
+              side_effect=AssertionError("the drive was read")),
+    ):
+        assert main(["--catalog", str(db), "verify", "VOL_I", "--iso"]) == 0
+    assert f"Verifying ISO: {iso}" in caplog.text
+    assert caplog.records[-1].getMessage().startswith(
+        "Checked the ISO image in the staging area. No disc was read.")
+
+
+def test_iso_before_the_label_says_to_put_the_label_first(tmp_path, caplog):
+    """``lcsas verify --iso LABEL``: argparse gives the label to --iso as
+    its PATH; the message says which order works."""
+    db = tmp_path / "test.db"
+    conn = get_connection(db)
+    create_all(conn)
+    conn.close()
+    assert main(["--catalog", str(db), "verify", "--iso", "VOL_X"]) == 1
+    assert ("put the label first: 'lcsas verify VOL_X --iso'."
+            in caplog.text)
+
+
+def test_iso_and_disc_together_are_a_usage_error(tmp_path):
+    with pytest.raises(SystemExit) as exc:
+        main(["--catalog", str(tmp_path / "c.db"), "verify", "V", "--iso",
+              "--disc"])
+    assert exc.value.code == 2
+
+
+def test_plain_verify_all_without_a_terminal_names_the_iso_flag(
+    tmp_path, caplog,
+):
+    """#1009: a cron job running plain ``verify --all`` (an ISO check
+    before rc15) now meets the per-disc prompt with no terminal: nothing
+    is read, exit 1, and the line names ``--all --iso``."""
+    db = tmp_path / "test.db"
+    _fma05_catalog(db, {"VOL_A": ("Vault", b"x" * 64)})
+    with (
+        patch("builtins.input", side_effect=EOFError),
+        patch("lcsas.iso.xorriso.SubprocessXorrisoRunner."
+              "read_disc_volume_id",
+              side_effect=AssertionError("the drive was read")),
+    ):
+        assert main(["--catalog", str(db), "verify", "--all"]) == 1
+    assert ("To check the ISO images instead, which asks nothing: "
+            "'lcsas verify --all --iso'." in caplog.text)
+
+
+def test_all_with_an_iso_path_is_refused(tmp_path, caplog):
+    """``--all --iso PATH``: one ISO file cannot be every volume's."""
+    db = tmp_path / "test.db"
+    _fma05_catalog(db, {"VOL_A": ("Vault", b"x" * 64)})
+    assert main(["--catalog", str(db), "verify", "--all", "--iso",
+                 str(tmp_path / "x.iso")]) == 1
+    assert "with --all, give --iso alone" in caplog.text

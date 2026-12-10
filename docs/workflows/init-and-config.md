@@ -39,18 +39,18 @@ An empty catalog gives every repository a new id on `repo add`, and `scan` then 
 
 **Prerequisites:**
 - A writable parent directory for the chosen catalog path; missing intermediate dirs are fine — the handler calls `mkdir(parents=True, exist_ok=True)`.
-- A TOML config (found as above), whose `paths.catalog` is the catalog path; or `--catalog-path` / `--catalog`, which need no config.
+- A TOML config (found as above), whose `paths.catalog` is the catalog path; or `--catalog`, which needs no config.
 
 **Steps:**
-1. `lcsas [--config FILE] init [--catalog-path PATH]` — create the SQLite file and run `ensure_schema()` (which calls `create_all()` on a fresh catalog). (`cmd_init`, `src/lcsas/cli/commands/init.py`)
+1. `lcsas [--config FILE] init [--catalog PATH]` — create the SQLite file and run `ensure_schema()` (which calls `create_all()` on a fresh catalog). (`cmd_init`, `src/lcsas/cli/commands/init.py`)
    - Parser: `init` subparser in `build_parser()` (`src/lcsas/cli/parser.py`).
-   - Catalog path resolution order: explicit `--catalog-path` > global `--catalog` > the config's `paths.catalog`. With none of them `init` refuses (#964); it never creates `catalog.db` in the current folder.
+   - Catalog path resolution order: `--catalog` (after `init`, or before it as the global flag) > the config's `paths.catalog`. With none of them `init` refuses (#964); it never creates `catalog.db` in the current folder.
    - `init` is the only command that creates a catalog.
 2. `create_all()` issues `CREATE TABLE IF NOT EXISTS` for every table and inserts a row into `schema_version` if empty. (`src/lcsas/db/schema.py`)
 3. With a config, its `[defaults] location` (`Home_Shelf` when the config sets none) is registered as `lcsas location add` would, so plain `stage`, `burn` and `stage --collection` agree on it (#968). Re-running `init` registers a default the config has changed to; the old one stays registered.
 
 **Expected outcome:**
-- A valid SQLite file exists at `--catalog-path` with tables `schema_version`, `volumes`, `repositories`, `packs`, `volume_packs`, `snapshots`, `locations`, `volume_copies`, `burn_sessions`, `session_volumes`, `volume_events`, `key_escrow`.
+- A valid SQLite file exists at `--catalog` with tables `schema_version`, `volumes`, `repositories`, `packs`, `volume_packs`, `snapshots`, `locations`, `volume_copies`, `burn_sessions`, `session_volumes`, `volume_events`, `key_escrow`.
 - `SELECT MAX(version) FROM schema_version` returns `CURRENT_SCHEMA_VERSION` (currently `10`).
 - Idempotent — re-running against an existing catalog is a no-op and returns 0.
 
@@ -70,7 +70,7 @@ An empty catalog gives every repository a new id on `repo add`, and `scan` then 
   - `tests/unit/test_cli_init.py::TestCLIInit::test_init_honors_config_flag` — `--config` is honored (regression test for issue #17).
   - `tests/unit/test_cli.py::TestCLIParsing::test_init_command` — argparse wiring.
   - `tests/unit/test_cli_init.py::TestCmdInit::test_reinit_on_existing_db` — idempotent re-init.
-  - `tests/unit/test_cli_init.py::TestCmdInit::test_init_creates_nested_parent_dirs` — the `mkdir(parents=True)` branch (`--catalog-path` under several missing directories, issue #40).
+  - `tests/unit/test_cli_init.py::TestCmdInit::test_init_creates_nested_parent_dirs` — the `mkdir(parents=True)` branch (`--catalog` under several missing directories, issue #40).
   - `tests/unit/test_db_schema.py::TestSchema::test_schema_version_recorded` — `create_all()` stamps `CURRENT_SCHEMA_VERSION`; `TestMigrateV3ToV4::test_migrate_updates_version` and `tests/unit/test_cli_repo_retirement.py::TestRepoRetireActivate::test_retire_migrates_a_v9_catalog_in_place` cover `ensure_schema()` migrating an older catalog.
 - Gaps:
   - No CLI-level assertion that `init` itself leaves `schema_version == CURRENT_SCHEMA_VERSION` (intentional: `cmd_init` is a thin wrapper over `ensure_schema()`, and the stamp and migration are pinned one layer down by the tests above).
@@ -161,7 +161,7 @@ Observations from reading the source; **not** fixes.
 
 - **Every disc carries a disc catalog.** The complete SQLite catalog is copied onto every burned disc by `staging/metadata.py::HolographicInjector`, so any single disc is self-describing. There is no separate JSON-export step. (intentional: design note, not a defect.)
 - **Back up the master catalog with `lcsas catalog backup <file>`** (#1097). The catalog runs in WAL mode (`get_connection` in `src/lcsas/db/connection.py`), so a plain copy of the file taken while a command writes can miss the `-wal` sidecar. `catalog backup` holds the catalog lock shared, so a cron `scan` or `stage` cannot write meanwhile (the backup waits for one already running, or gives up after `--lock-timeout`), and copies with SQLite's online backup API into one self-contained file (journal mode DELETE, 0600), written to a temporary file in the destination's folder, checked and renamed into place. It never migrates the catalog, and replaces an existing file only with `--force` (never the catalog or its `-wal`, `-shm` or `.lock` files). Code: `src/lcsas/db/backup.py`; tests: `tests/unit/test_catalog_backup.py`. To use a backup, copy it back over the catalog while no `lcsas` command runs, then record again what happened after it. The disc catalog on every disc stays the designed backup; there is no `db import` or `db export` command.
-- **`init` honors `--config`.** `lcsas --config foo.toml init` writes to the TOML's `paths.catalog` (resolution order: `--catalog-path` > `--catalog` > the config's `paths.catalog`; no `./catalog.db` fallback since #964) — fixed in issue #17 and pinned by `tests/unit/test_cli_init.py::TestCLIInit::test_init_honors_config_flag` (`cmd_init`, `src/lcsas/cli/commands/init.py`). Resolved; kept as a behaviour note.
+- **`init` honors `--config`.** `lcsas --config foo.toml init` writes to the TOML's `paths.catalog` (resolution order: `--catalog` > the config's `paths.catalog`; no `./catalog.db` fallback since #964) — fixed in issue #17 and pinned by `tests/unit/test_cli_init.py::TestCLIInit::test_init_honors_config_flag` (`cmd_init`, `src/lcsas/cli/commands/init.py`). Resolved; kept as a behaviour note.
 - **`init` migrates if needed.** On an existing catalog `ensure_schema()` calls `migrate()` to bring an older catalog up to `CURRENT_SCHEMA_VERSION`; on a fresh catalog `create_all()` stamps the current version directly (`src/lcsas/db/schema.py`). Pinned by `tests/unit/test_db_schema.py` (`TestSchema`, `TestMigrateV3ToV4`). Resolved; kept as a behaviour note.
 - **`config check` does not validate `optical_device`** — typos surface only at burn time. (intentional: see the Gaps bullet under `lcsas config check`.)
 - **`--config` is a top-level flag.** `lcsas config check --config foo.toml` fails argparse (`lcsas: error: unrecognized arguments: --config foo.toml`); correct form is `lcsas --config foo.toml config check`. The error now adds `--config: top-level option(s); put them before the subcommand, ...` (the same for `--catalog`, `--lock-timeout` and `--verbose`); the exit is still argparse's status 2 with nothing run (`_LcsasArgumentParser` in `src/lcsas/cli/parser.py`; `tests/unit/test_cli_config_placement.py`, #517).

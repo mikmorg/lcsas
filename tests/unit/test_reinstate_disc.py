@@ -1,6 +1,6 @@
-"""#1097: ``lcsas copy reinstate`` undoes a disc's fate.
+"""#1097: ``lcsas disc reinstate`` undoes a disc's fate.
 
-A disc found again, or a mistyped ``copy deprecate``/``copy destroy``,
+A disc found again, or a mistyped ``disc deprecate``/``disc destroy``,
 had no way back.  ``reinstate_copy`` puts the disc back in service; a
 lost volume comes back through the lifecycle event a disc recorded again
 sends (ADR 0003 §6), as BURNED: nothing read the disc.
@@ -132,7 +132,7 @@ def test_refused_for_a_disc_in_service_or_not_recorded(conn, location, words):
 
 
 # ---------------------------------------------------------------------
-# lcsas copy reinstate
+# lcsas disc reinstate
 # ---------------------------------------------------------------------
 
 
@@ -147,7 +147,7 @@ def _cli(db: Path, *argv: str, answer: str | None = "yes") -> int:
         return answer
 
     with patch("builtins.input", ask):
-        return main(["--catalog", str(db), "copy", "reinstate", *argv])
+        return main(["--catalog", str(db), "disc", "reinstate", *argv])
 
 
 @pytest.fixture
@@ -205,7 +205,7 @@ def test_cli_yes_does_not_ask(lost_db: Path):
 
     from lcsas.cli.main import main
     with patch("builtins.input", no_input):
-        assert main(["--catalog", str(lost_db), "copy", "reinstate", "V1",
+        assert main(["--catalog", str(lost_db), "disc", "reinstate", "V1",
                      "Home", "--yes"]) == 0
     assert _state(lost_db) == ("BURNED", "ACTIVE")
 

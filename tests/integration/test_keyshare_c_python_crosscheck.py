@@ -47,7 +47,7 @@ def _split_cards(tmp_path: Path) -> list[Path]:
     assert cli_main([
         "password", "split", "--repo", "alpha",
         "--threshold", "2", "--shares", "5",
-        "--password-file", str(pw_file), "--out", str(out),
+        "--password-file", str(pw_file), "--output", str(out),
     ]) == 1  # #1087: no config, so not recorded
     cards = sorted(out.glob("alpha-share-*-card.txt"))
     assert len(cards) == 5
@@ -128,7 +128,7 @@ def test_mismatched_split_parity(tmp_path: Path) -> None:
     assert cli_main([
         "password", "split", "--repo", "beta",
         "--threshold", "2", "--shares", "5",
-        "--password-file", str(pw_b), "--out", str(out_b),
+        "--password-file", str(pw_b), "--output", str(out_b),
     ]) == 1  # #1087: no config, so not recorded
     cards_b = sorted(out_b.glob("beta-share-*-card.txt"))
 

@@ -9,7 +9,7 @@ catalog at X." with a hint that names ``lcsas init`` for a new archive
 and ``lcsas catalog rebuild`` for one that has burned discs (#1004).
 
 Before #964 every command needed ``--config`` typed out, and forgetting it
-made ``repo add``, ``verify --all``, ``copy destroy``, ``consolidate`` and
+made ``repo add``, ``verify --all``, ``disc destroy``, ``consolidate`` and
 ``volume impact`` create ``./catalog.db`` in whatever folder the owner
 stood in.  The two walks below run every command the parser has.
 
@@ -55,9 +55,9 @@ _COMMANDS: dict[str, list[str]] = {
     "location remove": ["location", "remove", "Shelf"],
     "location move": ["location", "move", "--from", "Shelf", "--to", "Box",
                       "LCSAS_X_001"],
-    "copy deprecate": ["copy", "deprecate", "LCSAS_X_001", "Shelf"],
-    "copy destroy": ["copy", "destroy", "LCSAS_X_001", "Shelf"],
-    "copy reinstate": ["copy", "reinstate", "LCSAS_X_001", "Shelf"],
+    "disc deprecate": ["disc", "deprecate", "LCSAS_X_001", "Shelf"],
+    "disc destroy": ["disc", "destroy", "LCSAS_X_001", "Shelf"],
+    "disc reinstate": ["disc", "reinstate", "LCSAS_X_001", "Shelf"],
     "volume impact": ["volume", "impact", "LCSAS_X_001"],
     "catalog import-receipts": ["catalog", "import-receipts", "missing.json"],
     "catalog validate": ["catalog", "validate", "missing-disc"],
@@ -367,7 +367,7 @@ def test_no_home_directory_is_a_worded_refusal(
 
 def test_init_catalog_path_needs_no_config(tmp_path: Path, home: Path) -> None:
     db = tmp_path / "new" / "catalog.db"
-    assert main(["init", "--catalog-path", str(db)]) == 0
+    assert main(["init", "--catalog", str(db)]) == 0
     assert db.is_file()
     assert main(["--catalog", str(db), "repo", "list"]) == 0
 

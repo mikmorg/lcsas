@@ -166,7 +166,7 @@ def _config(tmp_path: Path, db: Path, tables: str) -> Path:
 
 def _init(tmp_path: Path) -> tuple[Path, Path]:
     db = tmp_path / "catalog.db"
-    assert main(["init", "--catalog-path", str(db)]) == 0
+    assert main(["init", "--catalog", str(db)]) == 0
     mirror = tmp_path / "music"
     mirror.mkdir()
     (mirror / "config").write_text("{}")

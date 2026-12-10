@@ -34,7 +34,7 @@ disc must be mounted. On most desktop systems a disc you put in the drive
 is mounted by itself at `/media/$USER/` followed by its label, and this
 page writes that path. If yours is not, mount it with
 `sudo mount -o ro /dev/sr0 /mnt/disc` and use `/mnt/disc` instead.
-`lcsas verify --disc` takes no path: it reads the disc straight from the
+`lcsas verify` takes no path: it reads the disc straight from the
 drive.
 
 Two kinds of output lines can be ignored: lines from rustic that start
@@ -94,7 +94,7 @@ lcsas location list
 lcsas location status Offsite_Safe
 lcsas location discs Offsite_Safe
 lcsas status --redundancy
-lcsas status --stale-copies
+lcsas status --stale-discs
 lcsas session list
 lcsas repo list
 lcsas config check
@@ -107,7 +107,7 @@ lcsas config check
   was burned and last read back and its media batch: the list to check
   against the shelf or the safe.
 - `status --redundancy` lists the packs that are on fewer than two discs.
-- `status --stale-copies` lists the discs that were not read back within
+- `status --stale-discs` lists the discs that were not read back within
   the last year.
 - `session list` lists the burn sessions. `STAGED` and `PARTIAL` ones still
   have discs to burn; `CLEANED` ones have had their ISO images deleted.
@@ -124,7 +124,7 @@ checks are the owner's schedule.
 List every disc in service, the ones never read first:
 
 ```bash
-lcsas status --stale-copies --older-than-days 0
+lcsas status --stale-discs --older-than-days 0
 ```
 
 Read back the discs at the top of the list, about a twelfth of them, so
@@ -132,7 +132,7 @@ that every disc is read once a year. Put a disc in the drive and run, with
 its label and its location:
 
 ```bash
-lcsas verify ARCHIVE_BD25_2026_0001 --disc --location Home_Shelf
+lcsas verify ARCHIVE_BD25_2026_0001 --location Home_Shelf
 ```
 
 It reads the whole disc, compares it with the checksum recorded when the
@@ -142,15 +142,16 @@ you add `--media-batch "<lot>"` to this command and it passes. To read
 every disc of one location in one sitting, run this instead:
 
 ```bash
-lcsas verify --all --disc --location Home_Shelf
+lcsas verify --all --location Home_Shelf
 ```
 
 For each disc it asks `Insert disc LABEL and press Enter (s = skip, q = quit)`,
 and at the end it lists each disc with its result. Without `--location`
 it asks for every disc of every location.
 
-`--disc` is what makes these commands read a disc. Without it, `lcsas
-verify` checks only an ISO image in the staging area and reads no disc.
+With no disc in the drive, these commands read nothing and say so.
+`lcsas verify LABEL --iso` checks only the ISO image in the staging area
+and reads no disc.
 
 If a disc fails, replace it now: see
 [A disc is damaged, destroyed or lost](#a-disc-is-damaged-destroyed-or-lost).
@@ -272,14 +273,14 @@ Make its card before the next `lcsas stage`, as in step 10 of the
 getting-started page. For one password card:
 
 ```bash
-lcsas password card --repo photos --out ~/lcsas/cards/photos-password-card.txt
+lcsas password card --repo photos --output ~/lcsas/cards/photos-password-card.txt
 lcsas password verify --repo photos --password-file ~/lcsas/passwords/photos.txt
 ```
 
 Print the card and write the password on it by hand; the card's check code
 checks what you wrote, as in step 10 of the getting-started page.
 
-(To split it instead, run `lcsas password split --repo photos --out
+(To split it instead, run `lcsas password split --repo photos --output
 ~/lcsas/cards/photos-shares` and add `split = true`, `split_threshold = 2`
 and `split_shares = 5` under `[repos.photos]` in the config.)
 
@@ -352,21 +353,21 @@ make a new one ([below](#make-a-new-meta-disc)).
 First record what happened to the disc, with its label and the location it
 was kept at. Run the one line that fits.
 
-A disc that failed `lcsas verify --disc`, or that is scratched or cracked,
+A disc that failed `lcsas verify`, or that is scratched or cracked,
 but that you still have:
 
 ```bash
-lcsas copy deprecate ARCHIVE_BD25_2026_0001 Home_Shelf
+lcsas disc deprecate ARCHIVE_BD25_2026_0001 Home_Shelf
 ```
 
 A disc that you destroyed yourself:
 
 ```bash
-lcsas copy destroy ARCHIVE_BD25_2026_0001 Home_Shelf
+lcsas disc destroy ARCHIVE_BD25_2026_0001 Home_Shelf
 ```
 
 When the disc is the last disc of its volume still in service, `copy
-deprecate` and `copy destroy` first say so and ask you to type `yes`:
+deprecate` and `disc destroy` first say so and ask you to type `yes`:
 the volume becomes a lost volume. (A script with no terminal adds
 `--yes`.)
 
@@ -375,7 +376,7 @@ command says what such a person could and could not read from it. It
 first asks you to type `yes`. (A script with no terminal adds `--yes`.)
 
 ```bash
-lcsas copy destroy --lost ARCHIVE_BD25_2026_0001 Home_Shelf
+lcsas disc destroy --lost ARCHIVE_BD25_2026_0001 Home_Shelf
 ```
 
 Each command says how many packs the location now lacks. Then burn that
@@ -416,13 +417,13 @@ with its label and the location where it is now kept. It asks you to type
 `yes` first:
 
 ```bash
-lcsas copy reinstate ARCHIVE_BD25_2026_0001 Home_Shelf
+lcsas disc reinstate ARCHIVE_BD25_2026_0001 Home_Shelf
 ```
 
 If it was the volume's last disc, the volume is no longer `LOST`, and the
 next `lcsas stage` no longer burns its packs again. Read the disc back
 before you rely on it, above all a disc that was lost and so out of your
-hands: `lcsas verify ARCHIVE_BD25_2026_0001 --disc --location Home_Shelf`.
+hands: `lcsas verify ARCHIVE_BD25_2026_0001 --location Home_Shelf`.
 
 After any read error, discs from the same media batch may be failing too.
 If you recorded the batch with `--media-batch` when you burned them, list
@@ -490,14 +491,14 @@ disc and the old password.
 5. Make the new cards. For one password card:
 
    ```bash
-   lcsas password card --repo family --out ~/lcsas/cards/family-password-card-2.txt
+   lcsas password card --repo family --output ~/lcsas/cards/family-password-card-2.txt
    ```
 
    For share cards, split the new password into a new, empty folder, and
    check two of the new cards:
 
    ```bash
-   lcsas password split --repo family --out ~/lcsas/cards/family-shares-2
+   lcsas password split --repo family --output ~/lcsas/cards/family-shares-2
    lcsas password verify --repo family --share-file ~/lcsas/cards/family-shares-2/family-share-1-card.txt --share-file ~/lcsas/cards/family-shares-2/family-share-2-card.txt
    ```
 
@@ -674,9 +675,9 @@ copy of the catalog as it was when that disc was made.
    needed):
 
    ```bash
-   lcsas verify ARCHIVE_BD25_2026_0005 --disc --location Home_Shelf
-   lcsas verify ARCHIVE_BD25_2026_0005 --disc --location Offsite_Safe
-   lcsas verify ARCHIVE_BD25_2026_0005 --disc --location Bank_Box
+   lcsas verify ARCHIVE_BD25_2026_0005 --location Home_Shelf
+   lcsas verify ARCHIVE_BD25_2026_0005 --location Offsite_Safe
+   lcsas verify ARCHIVE_BD25_2026_0005 --location Bank_Box
    ```
 
 3. Record again whatever you did after that newest disc was staged. The
@@ -759,7 +760,7 @@ lcsas status
 
 `--deprecate` prints the plan again, with the default media type; that
 line does not matter here. `status` shows the old volumes as `DEPRECATED`.
-Their discs may be kept or destroyed. Record each one you destroy with `lcsas copy destroy`, as in
+Their discs may be kept or destroyed. Record each one you destroy with `lcsas disc destroy`, as in
 [A disc is damaged, destroyed or lost](#a-disc-is-damaged-destroyed-or-lost).
 
 To give up after `--execute` and before burning, run

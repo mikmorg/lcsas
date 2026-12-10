@@ -409,7 +409,7 @@ def test_catalog_reconcile_reports_and_fixes_ghosts(tmp_path, capsys):
     from lcsas.db.queries import get_unarchived_packs
 
     db = tmp_path / "test.db"
-    main(["init", "--catalog-path", str(db)])
+    main(["init", "--catalog", str(db)])
     _seed_ghost_volume(str(db))
     capsys.readouterr()
 
@@ -452,7 +452,7 @@ def test_catalog_reconcile_spares_fresh_and_burned_volumes(tmp_path, capsys):
     from lcsas.db.volumes import create_volume
 
     db = tmp_path / "test.db"
-    main(["init", "--catalog-path", str(db)])
+    main(["init", "--catalog", str(db)])
     _seed_ghost_volume(str(db), label="FRESH_STAGING", age_hours=0)
     conn = get_connection(str(db))
     try:
@@ -511,7 +511,7 @@ def test_catalog_reconcile_fix_spares_an_old_volume_whose_iso_exists(
     from lcsas.db.connection import get_connection
 
     db = tmp_path / "test.db"
-    main(["init", "--catalog-path", str(db)])
+    main(["init", "--catalog", str(db)])
     _seed_ghost_volume(str(db))
     _give_staged_iso(str(db), tmp_path)
     capsys.readouterr()
@@ -544,7 +544,7 @@ def test_catalog_reconcile_fix_spares_an_old_volume_whose_iso_exists(
 def test_catalog_reconcile_confirmation_mentions_receipts(tmp_path, capsys,
                                                           monkeypatch):
     db = tmp_path / "test.db"
-    main(["init", "--catalog-path", str(db)])
+    main(["init", "--catalog", str(db)])
     _seed_ghost_volume(str(db))
     capsys.readouterr()
     prompts: list[str] = []
@@ -1735,7 +1735,7 @@ class TestReimport:
         tmp_path, cfg, db = env
         r = _receipt(tmp_path, "r.json", _good("VOL_GOOD", "Offsite"))
         assert _run(cfg, r) == 0
-        assert main(["--config", str(cfg), "copy", "destroy", "VOL_GOOD",
+        assert main(["--config", str(cfg), "disc", "destroy", "VOL_GOOD",
                      "Offsite", "--lost", "--yes"]) == 0
         capsys.readouterr()
         before = _dump(db)
@@ -1752,7 +1752,7 @@ class TestReimport:
         loss was recorded, cannot bring the lost disc back either."""
         tmp_path, cfg, db = env
         assert _run(cfg, _receipt(tmp_path, "r.json", _good("VOL_GOOD", "Offsite"))) == 0
-        assert main(["--config", str(cfg), "copy", "destroy", "VOL_GOOD",
+        assert main(["--config", str(cfg), "disc", "destroy", "VOL_GOOD",
                      "Offsite", "--lost", "--yes"]) == 0
         capsys.readouterr()
         before = _dump(db)
@@ -1770,7 +1770,7 @@ class TestReimport:
 
         tmp_path, cfg, db = env
         assert _run(cfg, _receipt(tmp_path, "r.json", _good("VOL_GOOD", "Offsite"))) == 0
-        assert main(["--config", str(cfg), "copy", "destroy", "VOL_GOOD",
+        assert main(["--config", str(cfg), "disc", "destroy", "VOL_GOOD",
                      "Offsite", "--lost", "--yes"]) == 0
         reburn = dict(_good("VOL_GOOD", "Offsite"),
                       burn_date=datetime.now(UTC).isoformat())

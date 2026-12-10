@@ -8,7 +8,8 @@ One exception: LCSAS_KEYSHARE_PASSPHRASE, whose new name is not read
 either (#967), fails with exit 2 and a line saying the cards have no
 passphrase and to unset it (#1079).
 
-This table is the contract for the #934 work and the source of the
+This table is the contract for the #934 work (and the #1009 renames
+that followed it) and the source of the
 retired-name check of #933: a retired name must not appear in
 heir-facing text except where a "renamed" message names it.
 
@@ -101,7 +102,8 @@ RENAMES: tuple[Rename, ...] = (
     Rename("[paths].database", "[paths].catalog", "config", "lcsas config"),
     Rename("--allow-escrow-drift", "--allow-split-drift", "flag", "lcsas stage"),
     Rename("--db", "--catalog", "flag", "lcsas (top-level option)"),
-    Rename("--db-path", "--catalog-path", "flag", "lcsas init"),
+    Rename("--db-path", "--catalog", "flag", "lcsas init",
+           "renamed to --catalog-path by #934, then to --catalog by #1009"),
     Rename("archive.db", "catalog.db", "file", "the master catalog's default name"),
     Rename("target_path", "restore_folder", "flag",
            "lcsas restore exec / from-disc (positional)"),
@@ -109,7 +111,18 @@ RENAMES: tuple[Rename, ...] = (
            "lcsas restore"),
     Rename("--target-media", "--media-type", "flag", "lcsas consolidate"),
     Rename("keyshares-", "shares-", "folder",
-           "lcsas password split --out default (shares-<repository>)"),
+           "lcsas password split --output default (shares-<repository>)"),
+    # ── Owner: #1009, the terms against CONTEXT.md ───────────────────
+    Rename("lcsas copy", "lcsas disc", "command",
+           "deprecate, destroy, reinstate",
+           "a disc is not a copy; \"copy\" is only a count"),
+    Rename("--stale-copies", "--stale-discs", "flag", "lcsas status"),
+    Rename("--catalog-path", "--catalog", "flag", "lcsas init",
+           "the same name as the top-level --catalog"),
+    Rename("--out", "--output", "flag",
+           "lcsas password split/combine/card, lcsas estate card",
+           "--output and -o for every lcsas output; the lcsas-ecc tool "
+           "keeps its own --out"),
 )
 
 

@@ -332,7 +332,7 @@ def _estate_card_text(
         "WHAT IS ON THE DISCS",
         *_card_lines(repos_line, "  Backup sets : ", " " * 16),
         f"  Data discs  : {count}, labeled {label_prefix}_*",
-        "                (copies of a disc have the same label)",
+        "                (discs with the same label hold the same data)",
         "  META disc   : LCSAS_META, the restore tools (use the newest)",
         *_retired_card_lines(retired_sets),
         "",

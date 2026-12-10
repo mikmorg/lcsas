@@ -1,14 +1,14 @@
 ===== lcsas --help =====
 usage: lcsas [-h] [--version] [--config CONFIG] [--catalog DB] [--verbose]
              [--lock-timeout LOCK_TIMEOUT]
-             {init,repo,scan,pack,status,burn,stage,burn-iso,staging,location,copy,volume,catalog,restore,consolidate,verify,session,config,meta,recovery,password,estate}
+             {init,repo,scan,pack,status,burn,stage,burn-iso,staging,location,disc,volume,catalog,restore,consolidate,verify,session,config,meta,recovery,password,estate}
              ...
 
 Linux Cold Storage Archival Suite — orchestrates Rustic, Xorriso, and
 DVDisaster for optical archival.
 
 positional arguments:
-  {init,repo,scan,pack,status,burn,stage,burn-iso,staging,location,copy,volume,catalog,restore,consolidate,verify,session,config,meta,recovery,password,estate}
+  {init,repo,scan,pack,status,burn,stage,burn-iso,staging,location,disc,volume,catalog,restore,consolidate,verify,session,config,meta,recovery,password,estate}
                         Available commands
     init                Create the LCSAS catalog (the only command that does).
     repo                Manage backup repositories.
@@ -22,13 +22,14 @@ positional arguments:
                         required).
     staging             Manage the staging area.
     location            Manage the locations where discs are kept.
-    copy                Record the fate of a disc (deprecate/destroy), or undo
+    disc                Record the fate of a disc (deprecate/destroy), or undo
                         it (reinstate).
     volume              Per-volume catalog queries.
     catalog             Catalog management.
     restore             Plan or execute a restore.
     consolidate         Merge volumes into a larger one.
-    verify              Verify a volume's ISO or disc.
+    verify              Verify a volume: read its disc back (default), or
+                        check its ISO image with --iso.
     session             Manage burn sessions.
     config              Configuration management.
     meta                Build a self-contained meta disc (recovery tools +
@@ -52,13 +53,12 @@ options:
                         with exit code 75 (default: wait forever). Overrides
                         LCSAS_LOCK_TIMEOUT.
 ===== lcsas init --help =====
-usage: lcsas init [-h] [--catalog-path DB_PATH]
+usage: lcsas init [-h] [--catalog DB_PATH]
 
 options:
-  -h, --help            show this help message and exit
-  --catalog-path DB_PATH
-                        Path for the SQLite catalog file. Overrides the
-                        config's [paths].catalog when set.
+  -h, --help         show this help message and exit
+  --catalog DB_PATH  Path for the master catalog. Overrides the config's
+                     [paths].catalog when set.
 ===== lcsas repo --help =====
 usage: lcsas repo [-h] {add,list,remove,retire,activate} ...
 
@@ -162,16 +162,16 @@ positional arguments:
 options:
   -h, --help  show this help message and exit
 ===== lcsas status --help =====
-usage: lcsas status [-h] [--stale-copies] [--older-than-days OLDER_THAN_DAYS]
+usage: lcsas status [-h] [--stale-discs] [--older-than-days OLDER_THAN_DAYS]
                     [--media-batch NAME] [--redundancy]
                     [--min-copies MIN_COPIES] [--json]
 
 options:
   -h, --help            show this help message and exit
-  --stale-copies        List discs never verified or not verified within the
+  --stale-discs         List discs never verified or not verified within the
                         threshold.
   --older-than-days OLDER_THAN_DAYS
-                        Staleness threshold in days for --stale-copies and the
+                        Staleness threshold in days for --stale-discs and the
                         summary warning (default: 365).
   --media-batch NAME    List every disc from this media batch, with its
                         location and status: after a read error, the discs
@@ -179,7 +179,8 @@ options:
   --redundancy          Blast-radius report: under-replicated packs grouped by
                         the volume holding them.
   --min-copies MIN_COPIES
-                        Copy threshold for --redundancy (default: 2).
+                        The fewest copies (discs in service) of each pack
+                        --redundancy accepts (default: 2).
   --json                Print the summary as one JSON document on stdout
                         (messages go to stderr), with the volumes waiting to
                         be burned per location. For scripts; see
@@ -198,10 +199,11 @@ options:
   --repo [REPO ...]     Accepted but ignored: a burn session burns every
                         volume it was staged with (choose repositories with
                         `lcsas stage --repo`).
-  --session SESSION     The burn session to burn (its ID or 'latest').
-                        Default: the one session waiting to be burned; with
-                        none or several waiting, burn lists them. `lcsas
-                        stage` makes a session.
+  --session SESSION     The burn session to burn (its ID, as printed or as its
+                        staging folder is named, or 'latest'). Default: the
+                        one session waiting to be burned; with none or several
+                        waiting, burn lists them. `lcsas stage` makes a
+                        session.
   --location LOCATION   Location where these discs are kept. Must already be
                         registered (use `lcsas location add` first or pass
                         --create-location). Default: the location the
@@ -254,11 +256,16 @@ options:
                         collection's max_volumes.
   --partial             Stage the last volume even if it is below the minimum
                         fill.
-  --clean               Clean up staged ISOs for a session.
+  --clean               After a burn: delete a burn session's ISO images and
+                        staging folders; its volumes and discs stay in the
+                        catalog. For a session never burned, 'lcsas session
+                        abort' (or --force here); for staging-area folders no
+                        session owns, 'lcsas staging clean'.
   --force               With --clean: also abort a never-burned session,
                         deleting its volumes and returning their packs to the
                         unarchived pool. A burned volume is never deleted.
-  --session SESSION     Session ID (for --clean).
+  --session SESSION     Burn session ID for --clean, as printed or as its
+                        staging folder is named (default: the latest).
   --dry-run, -n         Show staging plan without creating ISOs or catalog
                         rows. With --clean: show what would be deleted, and
                         delete nothing.
@@ -313,13 +320,17 @@ options:
                         for an ISO with none, the name of its folder.
   --location LOCATION   Location tag for the receipt (required with --emit-
                         receipt).
-  --session SESSION     Optional session ID to record in the receipt.
+  --session SESSION     Optional burn session ID to record in the receipt, as
+                        printed or as its staging folder is named.
 ===== lcsas staging --help =====
 usage: lcsas staging [-h] {clean} ...
 
 positional arguments:
   {clean}
-    clean     Remove orphaned directories from the staging area.
+    clean     Delete folders in the staging area that no burn session in the
+              catalog owns (left by a crash, or by a catalog rebuilt from
+              discs). A session's own ISO images: 'lcsas stage --clean' after
+              its burn, 'lcsas session abort' if it was never burned.
 
 options:
   -h, --help  show this help message and exit
@@ -405,8 +416,8 @@ options:
   -h, --help            show this help message and exit
   --from FROM_LOCATION  Source location.
   --to TO_LOCATION      Destination location.
-===== lcsas copy --help =====
-usage: lcsas copy [-h] {deprecate,destroy,reinstate} ...
+===== lcsas disc --help =====
+usage: lcsas disc [-h] {deprecate,destroy,reinstate} ...
 
 positional arguments:
   {deprecate,destroy,reinstate}
@@ -418,8 +429,8 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
-===== lcsas copy deprecate --help =====
-usage: lcsas copy deprecate [-h] [--yes] volume_label location
+===== lcsas disc deprecate --help =====
+usage: lcsas disc deprecate [-h] [--yes] volume_label location
 
 positional arguments:
   volume_label  Volume label (e.g. LCSAS_BD25_2026_0001).
@@ -430,8 +441,8 @@ options:
   --yes         Record it without asking (for scripts). Asks first when the
                 disc is the volume's last disc in service; without a terminal
                 that needs --yes.
-===== lcsas copy destroy --help =====
-usage: lcsas copy destroy [-h] [--lost] [--yes] volume_label location
+===== lcsas disc destroy --help =====
+usage: lcsas disc destroy [-h] [--lost] [--yes] volume_label location
 
 positional arguments:
   volume_label  Volume label (e.g. LCSAS_BD25_2026_0001).
@@ -442,12 +453,12 @@ options:
   --lost        The disc is lost (whereabouts unknown), not destroyed by you.
                 Its status is DESTROYED either way; the volume's events record
                 it as lost. Asks you to type 'yes' first. A lost disc found
-                again is put back with 'lcsas copy reinstate'.
+                again is put back with 'lcsas disc reinstate'.
   --yes         Record it without asking (for scripts). --lost always asks
                 first, and so does a plain destroy of the volume's last disc
                 in service; without a terminal those need --yes.
-===== lcsas copy reinstate --help =====
-usage: lcsas copy reinstate [-h] [--yes] volume_label location
+===== lcsas disc reinstate --help =====
+usage: lcsas disc reinstate [-h] [--yes] volume_label location
 
 positional arguments:
   volume_label  Volume label (e.g. LCSAS_BD25_2026_0001).
@@ -557,13 +568,14 @@ options:
 usage: lcsas catalog rebuild [-h] --output OUTPUT disc_dirs [disc_dirs ...]
 
 positional arguments:
-  disc_dirs        Paths to mounted LCSAS discs (each must contain
-                   catalog.db).
+  disc_dirs             Paths to mounted LCSAS discs (each must contain
+                        catalog.db).
 
 options:
-  -h, --help       show this help message and exit
-  --output OUTPUT  Path for the rebuilt master catalog (created or merged
-                   into).
+  -h, --help            show this help message and exit
+  --output OUTPUT, -o OUTPUT
+                        Path for the rebuilt master catalog (created or merged
+                        into).
 ===== lcsas catalog backup --help =====
 usage: lcsas catalog backup [-h] [--force] dest
 
@@ -696,24 +708,30 @@ options:
                         password_hints is missing, empty or a placeholder.
                         Recorded as a volume event.
 ===== lcsas verify --help =====
-usage: lcsas verify [-h] [--iso ISO] [--disc] [--device DEVICE]
+usage: lcsas verify [-h] [--iso [PATH] | --disc] [--device DEVICE]
                     [--mark-verified] [--mark-failed] [--detail DETAIL]
                     [--all] [--location LOCATION] [--allow-other-location]
                     [--allow-incomplete-staging] [--allow-unhashed]
                     [--media-batch NAME]
                     [volume_label]
 
+Read a volume's disc in the drive back and match it against the volume's ISO
+image hash. Only a disc check makes a BURNED volume VERIFIED. With --iso,
+check the ISO image in the staging area instead: no disc is read and no status
+changes.
+
 positional arguments:
   volume_label          Label of the volume to verify (omit with --all).
 
 options:
   -h, --help            show this help message and exit
-  --iso ISO             Path to the ISO file (auto-detected from session if
-                        omitted).
-  --disc                Verify a burned disc instead of an ISO file. Only a
-                        disc check makes a BURNED volume VERIFIED; an ISO
-                        check changes no status. Needs --location when the
-                        volume has no disc recorded.
+  --iso [PATH]          Check the ISO image instead of a disc: the one staged
+                        for the volume, or the ISO file at PATH. Changes no
+                        status. Give the label first: 'lcsas verify LABEL
+                        --iso'.
+  --disc                Read the disc back. This is the default; the flag only
+                        says so. Needs --location when the volume has no disc
+                        recorded.
   --device DEVICE       Optical drive device (overrides config; default
                         /dev/sr0 when neither is set).
   --mark-verified       Manually mark the volume as verified (remote
@@ -721,9 +739,10 @@ options:
                         disc recorded.
   --mark-failed         Record a verification failure without checking media.
   --detail DETAIL       Detail text for --mark-verified/--mark-failed event.
-  --all                 Verify all BURNED/VERIFIED volumes in one run. Combine
-                        with --disc to re-verify each disc one at a time,
-                        stamping last_verified_at.
+  --all                 Verify all BURNED/VERIFIED volumes in one run: re-read
+                        each disc in service, one at a time (it asks for
+                        each), stamping last_verified_at. With --iso: check
+                        their ISO images instead, asking nothing.
   --location LOCATION   Filter --all to discs/volumes at this location; with
                         single-volume --disc, stamp the disc at this location
                         (defaults to the volume's only ACTIVE disc when
@@ -755,7 +774,9 @@ positional arguments:
     list        List all burn sessions.
     abort       Abort a never-burned session: delete its volumes and return
                 their packs to the unarchived pool. Refused when a volume of
-                it was burned but its disc is not recorded yet.
+                it was burned but its disc is not recorded yet. After a burn,
+                'lcsas stage --clean' deletes the ISO images instead; 'lcsas
+                staging clean' deletes folders no session owns.
 
 options:
   -h, --help    show this help message and exit
@@ -771,7 +792,8 @@ usage: lcsas session abort [-h] [--yes] [--volume VOLUME] [--never-burned]
                            [ref]
 
 positional arguments:
-  ref              Session ID or 'latest' (default).
+  ref              Burn session ID, as printed or as its staging folder is
+                   named, or 'latest' (default).
 
 options:
   -h, --help       show this help message and exit
@@ -842,7 +864,7 @@ options:
                         restore artifacts (single-arch developer builds). By
                         default the build fails loud and lists every missing
                         artifact so an incomplete meta disc never ships
-                        unnoticed (RST-05).
+                        unnoticed.
   --allow-missing-metadata
                         Permit a meta disc that carries no Rustic keys for a
                         live repository whose packs are on discs. By default
@@ -937,8 +959,8 @@ options:
 ===== lcsas password split --help =====
 usage: lcsas password split [-h] --repo REPO [--threshold THRESHOLD]
                             [--shares SHARES] [--password-file PASSWORD_FILE]
-                            [--out OUT] [--no-verify-repo] [--record-existing]
-                            [--share-file SHARE_FILES]
+                            [--output DIR] [--no-verify-repo]
+                            [--record-existing] [--share-file SHARE_FILES]
 
 options:
   -h, --help            show this help message and exit
@@ -952,7 +974,7 @@ options:
   --password-file PASSWORD_FILE
                         Read the password from this file instead of the
                         repository's configured password_file.
-  --out OUT             Output directory for share files (default:
+  --output DIR, -o DIR  Output directory for share files (default:
                         ./shares-<repository>/).
   --no-verify-repo      Skip checking that the password actually unlocks the
                         repository's key files. Splitting an unchecked
@@ -980,7 +1002,7 @@ options:
                         Verify this password file directly instead of
                         reconstructing from shares.
 ===== lcsas password combine --help =====
-usage: lcsas password combine [-h] [--share-file SHARE_FILES] [--out OUT]
+usage: lcsas password combine [-h] [--share-file SHARE_FILES] [--output FILE]
 
 options:
   -h, --help            show this help message and exit
@@ -988,7 +1010,8 @@ options:
                         A file containing one share mnemonic (repeatable). If
                         omitted, shares are read from stdin, one per line or
                         as a card's rows of words.
-  --out OUT             Write the reconstructed password here (default:
+  --output FILE, -o FILE
+                        Write the reconstructed password here (default:
                         stdout).
 ===== lcsas password unsplit --help =====
 usage: lcsas password unsplit [-h] --repo REPO [--yes]
@@ -1003,14 +1026,16 @@ options:
   --repo REPO  Repository whose recorded split to clear.
   --yes        Do not ask for confirmation.
 ===== lcsas password card --help =====
-usage: lcsas password card [-h] [--repo REPO] [--out OUT] [--no-check-code]
-                           [--check PASSWORD_FILE] [--code CODE]
+usage: lcsas password card [-h] [--repo REPO] [--output FILE]
+                           [--no-check-code] [--check PASSWORD_FILE]
+                           [--code CODE]
 
 options:
   -h, --help            show this help message and exit
   --repo REPO           Repository name the card is for (uses its configured
                         password_file name and creation context).
-  --out OUT             Write the card here (default: stdout). The password is
+  --output FILE, -o FILE
+                        Write the card here (default: stdout). The password is
                         never written — the owner fills the PASSWORD box by
                         hand.
   --no-check-code       Omit the transcription check code. The check code is
@@ -1037,11 +1062,11 @@ positional arguments:
 options:
   -h, --help  show this help message and exit
 ===== lcsas estate card --help =====
-usage: lcsas estate card [-h] [--output OUTPUT] [--allow-no-password-hint]
+usage: lcsas estate card [-h] [--output FILE] [--allow-no-password-hint]
 
 options:
   -h, --help            show this help message and exit
-  --output OUTPUT, --out OUTPUT
+  --output FILE, -o FILE
                         Write the card here (default: stdout).
   --allow-no-password-hint
                         Print the card even though [survivability]

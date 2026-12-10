@@ -41,7 +41,7 @@ def _split_cards(tmp_path: Path) -> list[Path]:
     assert cli_main([
         "password", "split", "--repo", "alpha",
         "--threshold", "2", "--shares", "5",
-        "--password-file", str(pw_file), "--out", str(out),
+        "--password-file", str(pw_file), "--output", str(out),
     ]) == 1  # #1087: no config, so not recorded
     cards = sorted(out.glob("alpha-share-*-card.txt"))
     assert len(cards) == 5
