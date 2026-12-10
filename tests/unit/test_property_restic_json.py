@@ -18,8 +18,7 @@ encoder: real keys, packs, MACs) and restores it in-process.
   is restored byte for byte or listed in RESTORE_FAILURES.txt (#1064).
 
 The two damage properties found #1127 (TypeError, AttributeError and
-UnicodeDecodeError escape the walk); until it is fixed they set those
-examples aside, and the shapes found are strict xfails.
+UnicodeDecodeError escaped the walk); the shapes found are pinned below.
 """
 
 from __future__ import annotations
@@ -35,7 +34,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from hypothesis import assume, given
+from hypothesis import given
 from hypothesis import strategies as st
 
 from lcsas.restore import restic_fallback as fb
@@ -207,13 +206,6 @@ def _add_index(repo: Path, doc: bytes) -> None:
         _encrypt_with_master(doc))
 
 
-#: What escapes the restore today for a malformed (MAC-valid) tree blob
-#: or index file (#1127).  An example that fails with one of these is set
-#: aside until it is fixed; the shapes found are pinned below as strict
-#: xfails.  Remove this guard with them.
-_ISSUE_1127 = (TypeError, AttributeError, UnicodeDecodeError)
-
-
 def _check_damaged_tree(doc: bytes) -> None:
     tree_id = hashlib.sha256(doc).hexdigest()
     with _workdir() as d:
@@ -232,17 +224,12 @@ def _check_damaged_tree(doc: bytes) -> None:
 @examples(100)
 @given(_TREE_DOC)
 def test_a_damaged_tree_never_stops_the_restore(doc: bytes) -> None:
-    try:
-        _check_damaged_tree(doc)
-    except _ISSUE_1127:
-        assume(False)
+    _check_damaged_tree(doc)
 
 
 _FILE_NODE = {"name": "f", "type": "file", "mode": 0o644, "size": 0}
 
 
-@pytest.mark.xfail(strict=True, raises=_ISSUE_1127,
-                   reason="#1127: a malformed tree stops the restore")
 @pytest.mark.parametrize("doc", [
     b"null",
     b"\x80",
@@ -285,13 +272,8 @@ def _check_damaged_index(doc: bytes) -> None:
 
 @given(_INDEX_DOC)
 def test_a_damaged_index_file_never_stops_the_restore(doc: bytes) -> None:
-    try:
-        _check_damaged_index(doc)
-    except _ISSUE_1127:
-        assume(False)
+    _check_damaged_index(doc)
 
 
-@pytest.mark.xfail(strict=True, raises=_ISSUE_1127,
-                   reason="#1127: a malformed index file stops the restore")
 def test_damaged_index_shape_found() -> None:
     _check_damaged_index(b'{"packs": [], "supersedes": [[]]}')

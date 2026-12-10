@@ -324,6 +324,13 @@ blob only: damage spoils some blobs of a pack, and the same copy may
 serve the next.  When no copy serves, the row is "pack damaged" as
 before.
 
+Since rc15 (#1127) tier 3 also lists, with "badly stored in the
+backup: <tree blob id>", a folder or an item whose record passes its
+MAC but is not in the form a tree has (a writer bug, not disc damage),
+and goes on with exit 4.  Tier 1 does not yet (#1133): it stops the
+walk, skips the record without a row, or fills a file that has no
+usable content with zeros up to its size.
+
   * Files are written to a partial file in the same folder and only
     renamed onto the final path after the last blob -- so a truncated
     file is NEVER left at a final restore path, and re-running is
@@ -526,7 +533,11 @@ be able to decompress zstd to be useful.  Two backends, fast-path first:
   * Native ``zstandard`` C extension, when present.  ~100x faster, but
     arch- and CPython-minor-specific: the meta builder bundles only the
     BUILD HOST's copy (tools/lib/pythonX.Y/zstandard), so it helps only
-    a restore host that matches that arch + CPython minor.
+    a restore host that matches that arch + CPython minor.  restore.sh
+    puts that package alone on PYTHONPATH, and only when it loads; never
+    tools/lib/pythonX.Y itself, which is the build host's whole standard
+    library and stopped a Python of another minor version at its first
+    ``import re`` (#1130).
   * Pure-Python decoder (lcsas.restore._zstd_pure), the fallback.  It is
     stdlib-only and ships in the LCSAS source on every META disc AND
     inlined into the per-disc python_reader.py, so it works under

@@ -37,7 +37,7 @@ _RUNNER = "lcsas.iso.xorriso.SubprocessXorrisoRunner"
 @pytest.fixture
 def two(tmp_path, monkeypatch):
     """Two staged volumes of one burn session (TEST_TINY is 2 MB)."""
-    env = _setup(tmp_path, monkeypatch, num_packs=3, pack_size=450_000)
+    env = _setup(tmp_path, monkeypatch, num_packs=3, pack_size=400_000)
     assert len(env["manifests"]) == 2
     yield env
     env["conn"].close()
