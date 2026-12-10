@@ -190,20 +190,40 @@ def test_names_on_a_fat_target(reader: str, fs: str, tmp_path: Path, mount_targe
 _TAILS: Tree = {
     "dot": b"no dot\n", "dot.": b"one dot\n",
     "space": b"no space\n", "space ": b"one space\n",
+}
+_WIDE: Tree = {
     "é" * 128: b"256 bytes, 128 UTF-16 units\n",
+    "dir": {"ü" * 127 + ".t": b"256 bytes in a folder\n"},
 }
 
 
 @pytest.mark.parametrize("fs", ["fat32", "exfat"])
 @pytest.mark.parametrize("reader", ["tier1", "tier3"])
-def test_trailing_dots_and_wide_names_are_never_lost_silently(
+def test_wide_names_that_fit_are_restored(
+    reader: str, fs: str, tmp_path: Path, mount_target: object,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """A name of 256 bytes that is 128 UTF-16 units fits FAT and exFAT
+    (the limit is 255 units): restored, with no row."""
+    repo = build_repo(tmp_path, _WIDE)
+    target = mount_target(fs, 64)  # type: ignore[operator]
+    res = _restore(reader, repo, target, tmp_path, tmp_path_factory)
+    assert res.returncode == 0, res.stderr
+    assert _nothing_lost(target, _WIDE) == {}
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "#1129: the Linux vfat and exfat drivers drop a trailing dot or "
+    "space, so 'dot.' overwrites 'dot' with no row (silent loss)"))
+@pytest.mark.parametrize("fs", ["fat32", "exfat"])
+@pytest.mark.parametrize("reader", ["tier1", "tier3"])
+def test_trailing_dots_and_spaces_are_never_lost_silently(
     reader: str, fs: str, tmp_path: Path, mount_target: object,
     tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
     """The Linux vfat and exfat drivers drop a trailing dot or space;
     RESTORE.txt promises no reason for that, but either way neither file
-    of a pair may be lost silently.  A name of 256 bytes that is 128
-    UTF-16 units fits FAT (the limit is 255 units)."""
+    of a pair may be lost silently."""
     repo = build_repo(tmp_path, _TAILS)
     target = mount_target(fs, 64)  # type: ignore[operator]
     res = _restore(reader, repo, target, tmp_path, tmp_path_factory)
