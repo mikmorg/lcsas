@@ -147,3 +147,32 @@ class TestSessionVolumes:
         assert vols[0].iso_sha256 == "deadbeef"
         assert vols[0].iso_size_bytes == 4096
 
+
+
+def test_a_receipt_naming_the_folder_form_joins_its_session(tmp_path):
+    """#1009: ``burn-iso --session`` records what the owner typed, which
+    may be the staging folder's dash form; the import joins it to the
+    session with the stored (colon) ID, not merely the newest one."""
+    from lcsas.cli.commands.catalog import _receipt_session
+    from lcsas.db.connection import get_connection
+    from lcsas.db.schema import create_all
+    from lcsas.db.sessions import add_session_volume, create_session
+    from lcsas.db.volumes import create_volume
+
+    conn = get_connection(tmp_path / "c.db")
+    create_all(conn)
+    vol = create_volume(conn, "V1", "u1", "TEST_TINY", 2_097_152, "Home",
+                        "STAGING")
+    old = "2026-01-01T10:00:00.000001+00:00-aaaa0001"
+    new = "2026-02-01T10:00:00.000001+00:00-bbbb0002"
+    for sid, created in ((old, "2026-01-01"), (new, "2026-02-01")):
+        create_session(conn, "TEST_TINY", "/tmp", session_id=sid)
+        conn.execute("UPDATE burn_sessions SET created_at = ? "
+                     "WHERE session_id = ?", (created, sid))
+        add_session_volume(conn, sid, vol.volume_id, iso_path="/x.iso",
+                           iso_sha256="")
+    conn.commit()
+    assert _receipt_session(conn, vol.volume_id, old.replace(":", "-")) == old
+    assert _receipt_session(conn, vol.volume_id, old) == old
+    assert _receipt_session(conn, vol.volume_id, "") == new
+    conn.close()

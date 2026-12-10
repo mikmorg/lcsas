@@ -441,6 +441,12 @@ def cmd_verify(args: argparse.Namespace) -> int:
                 if refusal is not None:
                     logger.error(refusal)
                     return 1
+            if args.iso is not None and args.iso is not ISO_FROM_SESSION:
+                logger.error(
+                    "--iso PATH names one volume's ISO file; with --all, "
+                    "give --iso alone (each volume's staged ISO is checked)."
+                )
+                return 1
             if not _checks_iso(args):
                 return _verify_all_disc(conn, args, device)
             return _verify_all(conn, args, config)

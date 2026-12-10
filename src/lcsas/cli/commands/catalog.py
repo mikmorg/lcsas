@@ -114,7 +114,11 @@ def _receipt_session(
 ) -> str | None:
     """The burn session a receipt's disc was burned from: the one the
     receipt names when it holds the volume (``burn --session`` receipts
-    do; ``burn-iso`` ones may not), else the volume's newest session."""
+    do; ``burn-iso`` ones may not), else the volume's newest session.
+
+    ``burn-iso --session`` writes what the owner typed, which may be the
+    session's staging folder name: its ID with each ``:`` as ``-``
+    (#1009).  That form names the session too."""
     rows = [str(r[0]) for r in conn.execute(
         "SELECT sv.session_id FROM session_volumes sv "
         "JOIN burn_sessions bs USING (session_id) WHERE sv.volume_id = ? "
@@ -123,6 +127,10 @@ def _receipt_session(
     )]
     if isinstance(named, str) and named in rows:
         return named
+    if isinstance(named, str) and ":" not in named:
+        folder_form = [r for r in rows if r.replace(":", "-") == named]
+        if len(folder_form) == 1:
+            return folder_form[0]
     return rows[0] if rows else None
 
 

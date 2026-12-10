@@ -1251,3 +1251,12 @@ def test_plain_verify_all_without_a_terminal_names_the_iso_flag(
         assert main(["--catalog", str(db), "verify", "--all"]) == 1
     assert ("To check the ISO images instead, which asks nothing: "
             "'lcsas verify --all --iso'." in caplog.text)
+
+
+def test_all_with_an_iso_path_is_refused(tmp_path, caplog):
+    """``--all --iso PATH``: one ISO file cannot be every volume's."""
+    db = tmp_path / "test.db"
+    _fma05_catalog(db, {"VOL_A": ("Vault", b"x" * 64)})
+    assert main(["--catalog", str(db), "verify", "--all", "--iso",
+                 str(tmp_path / "x.iso")]) == 1
+    assert "with --all, give --iso alone" in caplog.text

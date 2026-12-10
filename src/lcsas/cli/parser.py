@@ -508,7 +508,9 @@ def build_parser() -> argparse.ArgumentParser:
                            help="Location tag for the receipt "
                                 "(required with --emit-receipt).")
     burniso_p.add_argument("--session", type=str, default="",
-                           help="Optional session ID to record in the receipt.")
+                           help="Optional burn session ID to record in the "
+                                "receipt, as printed or as its staging "
+                                "folder is named.")
 
     # --- staging ---
     staging_p = subparsers.add_parser("staging", help="Manage the staging area.")
