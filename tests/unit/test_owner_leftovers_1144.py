@@ -136,6 +136,22 @@ def test_burn_refuses_a_disc_for_another_location(burned, fake_burn, caplog):
     assert "disc deprecate" not in text
 
 
+def test_an_unverified_disc_there_is_deprecated_first(burned, fake_burn,
+                                                     caplog):
+    """A disc in service but not verified (a receipt imported, say) is
+    not skipped by a plain burn, and holds the packs at that location:
+    'stage --for-location' stages them only once it is deprecated."""
+    label = burned["label"]
+    burned["conn"].execute("UPDATE volume_copies SET last_verified_at = NULL")
+    _split(burned, when=AFTER)
+    with caplog.at_level(logging.INFO):
+        caplog.clear()
+        assert main(_burn_cli(burned, "--location", "Home")) == 1
+    assert fake_burn == []
+    assert (f"record its disc at Home as deprecated ('lcsas disc deprecate "
+            f"{label} Home'), then stage the packs again") in caplog.text
+
+
 def test_burn_goes_ahead_when_nothing_stale_is_burned(burned, fake_burn,
                                                       caplog):
     """A plain burn at Home burns nothing (skipped, #814); a split older

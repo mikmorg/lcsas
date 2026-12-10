@@ -192,8 +192,8 @@ class SplitAfterStage:
     #: their kept ISOs again (``--reburn``, or a disc for another
     #: location).  ``session.location`` is then that burn's location.
     burned: bool = False
-    #: Of those, the ones whose verified disc at that location the new
-    #: disc would replace (``--reburn``).
+    #: Of those, the ones with a disc in service at that location (the
+    #: disc a ``--reburn`` replaces).
     replacing: list[str] = field(default_factory=list)
 
 
@@ -260,7 +260,7 @@ def burned_split_after_stage(
     never burned are :func:`split_after_stage`'s.
     """
     from lcsas.db.key_escrow import can_record_splits
-    from lcsas.db.volume_copies import has_verified_disc_at
+    from lcsas.db.volume_copies import discs_of_volume_at, has_verified_disc_at
 
     if not can_record_splits(conn):
         return None
@@ -276,11 +276,13 @@ def burned_split_after_stage(
     ):
         if not row["iso_path"] or not Path(row["iso_path"]).is_file():
             continue
-        there = has_verified_disc_at(conn, int(row["volume_id"]), location)
-        if there and not reburn:
+        vid = int(row["volume_id"])
+        if not reburn and has_verified_disc_at(conn, vid, location):
             continue  # the burn skips it (#814)
         labels.append(str(row["label"]))
-        if there:
+        # A disc in service there holds its packs at that location, so
+        # 'stage --for-location' stages them only once it is deprecated.
+        if discs_of_volume_at(conn, vid, location, ("ACTIVE",)):
             replacing.append(str(row["label"]))
     if not labels:
         return None
@@ -309,13 +311,13 @@ def split_after_stage_text(found: SplitAfterStage) -> str:
         )
     # #1144: a burned volume is never discarded; its packs are staged
     # again on new volumes, whose discs show the split.
+    one = len(s.labels) == 1
     first = ""
     if found.replacing:
         steps = ", ".join(f"'lcsas disc deprecate {label} {s.location}'"
                           for label in found.replacing)
-        first = (f"record the disc you are replacing at {s.location} as "
-                 f"deprecated ({steps}), then ")
-    one = len(s.labels) == 1
+        first = (f"record {'its disc' if one else 'their discs'} at "
+                 f"{s.location} as deprecated ({steps}), then ")
     return (
         f"{head} {'That volume was' if one else 'Those volumes were'} "
         f"burned before, so do not burn {'it' if one else 'them'} again "
