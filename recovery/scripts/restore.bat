@@ -544,8 +544,9 @@ if /i "%~1"=="--check-disc" (
         pause
         exit /b 0
     )
-    REM lcsas-ecc.exe's 2 ("no RS03 header") is this script's 5: its own
-    REM 2 is a usage error (#887).  At top level, as :wrong_password.
+    REM lcsas-ecc.exe's 2 (no RS03 ECC data it can use, #1139) is this
+    REM script's 5: its own 2 is a usage error (#887).  At top level, as
+    REM :wrong_password.
     if !VRC! equ 2 goto :check_disc_no_ecc
     if not !VRC! equ 1 (
         echo [check-disc] could not read the image ^(exit !VRC!^).
@@ -3676,10 +3677,16 @@ REM the `exit /b 1` above and never falls into this label.
 exit /b 77
 
 REM Reached only via `goto` from --check-disc when lcsas-ecc.exe verify
-REM exits 2: the image has no ECC data, so there is nothing to repair.
-REM Exit 5, as restore.sh: 2 is the usage error of both scripts (#887).
+REM exits 2: no ECC data it can use, either none in the image or ECC
+REM data it found but refused as too damaged to trust (#1139).  Exit 5,
+REM as restore.sh: 2 is the usage error of both scripts (#887).  The
+REM words are restore.sh's.
 :check_disc_no_ecc
-echo [check-disc] this image has no RS03 ECC parity layer; nothing to repair.
+echo [check-disc] lcsas-ecc found no RS03 ECC data it can use in this image:
+echo [check-disc] the disc was burned without it, or it is too damaged to trust.
+echo [check-disc] Nothing was changed, and this image cannot be repaired.
+echo [check-disc] Use another disc with the same label.  Without one, restore
+echo [check-disc] from this disc anyway: what cannot be read is listed in RESTORE_FAILURES.txt.
 pause
 exit /b 5
 

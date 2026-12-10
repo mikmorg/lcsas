@@ -54,7 +54,8 @@ TOO_LONG = "the name is too long for the target file system"
 CANNOT_HOLD = "the target file system cannot hold this name"
 TOO_BIG = "the file is too big for the target file system"
 CASE_CLASH = ("same name as another item in this folder apart from "
-              "upper/lower case; this computer treats them as one")
+              "upper/lower case or trailing dots and spaces; this "
+              "computer treats them as one")
 NO_LINKS = "link not created: the target file system does not support symlinks"
 
 #: mkfs command and mount options of each target.
