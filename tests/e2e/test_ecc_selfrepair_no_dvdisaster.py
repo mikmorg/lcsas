@@ -398,6 +398,113 @@ def test_damaged_geometry_without_crcblocks_is_refused(
     assert img.read_bytes() == bytes(data)
 
 
+# ---- #1121: header and CrcBlocks gone: the layout computed as dvdisaster
+# does, from the ISO volume size (sector 16) and the medium size ----------
+
+COMPUTED = "computed from its ISO volume size and medium size"
+
+
+@pytest.fixture(scope="module")
+def headless_image(
+    ecc_tools: tuple[Path, Path], tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[bytes, bytes]:
+    """(intact, headless): a legacy fixture image (no CrcBlocks) with an
+    ISO volume descriptor at sector 16, and the same with its header
+    sector zeroed -- nothing left in it records the layout."""
+    fixture_bin, _ = ecc_tools
+    img = tmp_path_factory.mktemp("ecc_pvd") / "legacy_pvd.img"
+    r = subprocess.run([str(fixture_bin), str(img), "--legacy-pvd"],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    intact = img.read_bytes()
+    assert intact[16 * SECTOR:16 * SECTOR + 6] == b"\x01CD001"
+    assert int.from_bytes(intact[16 * SECTOR + 80:16 * SECTOR + 84],
+                          "little") == HEADER
+    data = bytearray(intact)
+    data[HEADER * SECTOR:(HEADER + 1) * SECTOR] = bytes(SECTOR)
+    return intact, bytes(data)
+
+
+def test_headless_image_repairs_through_computed_layout(
+    ecc_tools: tuple[Path, Path], headless_image: tuple[bytes, bytes],
+    tmp_path: Path,
+) -> None:
+    """Header zeroed, no CrcBlocks: before #1121, "no RS03 ECC header"
+    (exit 2).  Now the layout is computed from the volume size and the
+    image size, taken once the parity confirms it, and fix restores the
+    image byte-identically."""
+    _, ecc = ecc_tools
+    intact, headless = headless_image
+    img = tmp_path / "disc.img"
+    img.write_bytes(headless)
+
+    r = subprocess.run([str(ecc), "info", str(img)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert COMPUTED in r.stderr, r.stderr
+    assert "sectors per layer : 3" in r.stdout, r.stdout
+    assert f"data sectors      : {HEADER}" in r.stdout, r.stdout
+
+    r = subprocess.run([str(ecc), "verify", str(img)],
+                       capture_output=True, text=True)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "-- 1 damaged data sector(s)" in r.stdout, r.stdout
+
+    r = subprocess.run([str(ecc), "fix", str(img)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert img.read_bytes() == intact, "repair was not byte-identical"
+
+    r = subprocess.run([str(ecc), "info", str(img)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0 and "damaged" not in r.stderr, r.stderr
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["grown", "cut", "volume-size"],
+    ids=["wrong-medium-size", "cut-inside-crc-layer", "wrong-volume-size"],
+)
+def test_computed_layout_not_confirmed_is_refused(
+    ecc_tools: tuple[Path, Path], headless_image: tuple[bytes, bytes],
+    tmp_path: Path, change: str,
+) -> None:
+    """The computed layout is taken only when the parity confirms it.
+    The headless image itself is repaired (the test above); the same
+    image with a wrong medium size (510 sectors appended: 1275 / 255 is
+    5, so spl 4, 5, 6 and the CD-R's 1409 are tried, all wrong), cut
+    inside its CRC layer, or with a wrong volume size (252 gives ndata
+    86: right spl, exact codewords, but CRC slots read from a parity
+    sector) is refused -- exit 2, image untouched -- never repaired
+    under a guessed layout."""
+    _, ecc = ecc_tools
+    _, headless = headless_image
+    img = tmp_path / "disc.img"
+    img.write_bytes(headless)
+    r = subprocess.run([str(ecc), "info", str(img)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0 and COMPUTED in r.stderr, r.stdout + r.stderr
+
+    data = bytearray(headless)
+    if change == "grown":
+        data += bytes(510 * SECTOR)
+    elif change == "cut":
+        # Inside the CRC layer (252..254): the header (250) is still in
+        # the image, so the layout is computed -- and not confirmed.
+        del data[254 * SECTOR:]
+    else:
+        data[16 * SECTOR + 80:16 * SECTOR + 84] = (252).to_bytes(4, "little")
+    img.write_bytes(bytes(data))
+
+    r = subprocess.run([str(ecc), "fix", str(img)],
+                       capture_output=True, text=True)
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "no RS03 ECC header" in r.stderr, r.stderr
+    assert "REPAIRED" not in r.stdout, r.stdout
+    assert img.read_bytes() == bytes(data), "a refused image must be untouched"
+    assert not Path(str(img) + ".part").exists()
+
+
 # ---- #1067: a ddrescue read-error map (--map) -----------------------------
 
 def _ddrescue_map(path: Path, bad_sectors: list[int], total: int) -> None:

@@ -84,6 +84,10 @@ typedef struct {
 #define RS03_SRC_PARITY   2   /* header damaged, its geometry fields
                                * confirmed by the Reed-Solomon parity
                                * (an image with no CrcBlocks) */
+#define RS03_SRC_LAYOUT   3   /* header gone, no CrcBlock: the layout
+                               * computed from the ISO volume size and
+                               * the medium size, as dvdisaster does,
+                               * confirmed by the parity (#1121) */
 
 /*
  * Sector I/O.  `nsec` is the number of whole sectors the image holds; a
@@ -137,8 +141,14 @@ unsigned long rs03_sector_index(const rs03_layout *L,
  * own sector lies in the CRC layer it describes, confirmed by a second
  * CrcBlock or by the parity (RS03_SRC_CRCBLOCK), or from the damaged
  * header's fields once the parity confirms them (RS03_SRC_PARITY, for
- * images that carry no CrcBlocks).  The damaged header sector then
- * fails its own data CRC, so verify flags it and fix rewrites it.
+ * images that carry no CrcBlocks).  Failing all of these -- the header
+ * zeroed outright and no CrcBlock left -- the layout dvdisaster would
+ * compute from the volume size and the medium size (the ladder medium
+ * the image is shorter than, or the image size / 255 and one either
+ * side) is taken once the parity confirms it (RS03_SRC_LAYOUT, #1121);
+ * a layout the parity does not confirm is refused, never guessed.  The
+ * damaged header sector then fails its own data CRC, so verify flags
+ * it and fix rewrites it.
  * Returns 0 on success, -1 if no RS03 geometry can be established, -2
  * on an I/O error or when out of memory.
  */
