@@ -173,6 +173,17 @@ def _file_content(node: dict[str, Any]) -> list[str] | None:
     return content
 
 
+def _file_malformed(node: dict[str, Any]) -> bool:
+    """A file node whose content is no list of blob ids, or that has
+    none (``[]``, ``null`` or absent) although its size is above zero
+    (#1127).  restic never stores a non-empty file without content (a
+    sparse region is stored as zero chunks), so restoring it empty would
+    lose its data silently.  A zero-size file with no content is a
+    normal empty file."""
+    content = _file_content(node)
+    return content is None or (not content and _node_size(node) > 0)
+
+
 def _subtree_malformed(node: dict[str, Any]) -> bool:
     """A folder node whose ``subtree`` is there but is no string."""
     return "subtree" in node and not isinstance(node["subtree"], str)
@@ -2390,9 +2401,10 @@ class PurePythonRestorer:
             # this path (see _make_way).  #783: an unknown type is an
             # error.
             # #1127: a record the walk cannot use (content that is no
-            # list of blob ids, a subtree that is no id) is listed before
-            # anything is made or removed at its path.
-            if ((node_type == "file" and _file_content(node) is None)
+            # list of blob ids or none for a file with data, a subtree
+            # that is no id) is listed before anything is made or
+            # removed at its path.
+            if ((node_type == "file" and _file_malformed(node))
                     or (node_type == "dir" and _subtree_malformed(node))):
                 if self._strict:
                     raise IntegrityError(
@@ -2859,7 +2871,7 @@ class PurePythonRestorer:
                         ntype = node.get("type")
                         content = _file_content(node)
                         if ((ntype == "dir" and _subtree_malformed(node))
-                                or (ntype == "file" and content is None)):
+                                or (ntype == "file" and _file_malformed(node))):
                             # #1127: a record the walk lists as badly
                             # stored: the snapshot is not complete.
                             own.add(f"?tree:{tid}")

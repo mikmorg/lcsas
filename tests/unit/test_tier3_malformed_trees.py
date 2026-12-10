@@ -148,13 +148,17 @@ def _folder_of(nodes: list[dict[str, object]]) -> bytes:
 
 @pytest.mark.parametrize("content", [
     "abc", 7, {"id": "x"}, [7], [{"id": "x"}], [["a"]], [None], [_KEEP_ID, 5],
+    None, [],
 ], ids=["string", "number", "object", "id-number", "id-object", "id-list",
-        "id-null", "good-then-bad"])
+        "id-null", "good-then-bad", "null-with-size", "none-with-size"])
 def test_a_file_whose_content_is_no_list_of_ids_is_listed(
     tmp_path: Path, content: object,
 ) -> None:
     """Listed before anything is written: no file, no partial file; the
-    items beside it in the same folder are restored."""
+    items beside it in the same folder are restored.  No content for a
+    file whose size is 5 is badly stored too: restic never stores a
+    non-empty file without content, so restoring it empty would lose its
+    data silently (tier 1 writes 5 zero bytes, #1133)."""
     doc = _folder_of([
         {**_FILE, "name": "a-before", "content": [_KEEP_ID], "size": len(_KEEP)},
         {**_FILE, "name": "bad", "content": content},
@@ -173,10 +177,37 @@ def test_a_file_whose_content_is_no_list_of_ids_is_listed(
         str(folder / "bad"), f"badly stored in the backup: {tree_id}", "")]
 
 
-def test_a_file_whose_content_is_null_is_empty(tmp_path: Path) -> None:
-    """``"content": null`` is Go's empty list, as if absent: an empty
-    file (rustic and restic write ``[]``)."""
-    doc = _folder_of([{**_FILE, "name": "f", "size": 0, "content": None}])
+def test_a_file_with_no_content_and_a_size_is_listed(tmp_path: Path) -> None:
+    """No ``content`` at all, for a file whose size is 5: badly stored,
+    as for ``[]`` and ``null`` above."""
+    assert "content" not in _FILE
+    doc = _folder_of([{**_FILE, "name": "bad"}])
+    repo, tree_id = _repo_with_folder(tmp_path, doc)
+    target = tmp_path / "out"
+    restorer = _restore(repo, target)
+    assert not (target / "damaged" / "bad").exists()
+    _no_partial_files(target)
+    assert restorer.failures == 1
+    assert _rows(target) == [(
+        str(target / "damaged" / "bad"),
+        f"badly stored in the backup: {tree_id}", "")]
+
+
+_ABSENT = object()
+
+
+@pytest.mark.parametrize("content", [None, [], _ABSENT],
+                         ids=["null", "empty-list", "absent"])
+def test_a_zero_size_file_with_no_content_is_empty(
+    tmp_path: Path, content: object,
+) -> None:
+    """A zero-size file with no content is a normal empty file:
+    ``"content": null`` is Go's empty list (rustic and restic write
+    ``[]``), and an absent one is the same."""
+    node: dict[str, object] = {**_FILE, "name": "f", "size": 0}
+    if content is not _ABSENT:
+        node["content"] = content
+    doc = _folder_of([node])
     repo, _tree_id = _repo_with_folder(tmp_path, doc)
     target = tmp_path / "out"
     restorer = _restore(repo, target)
@@ -262,6 +293,19 @@ def test_the_stage_walk_counts_a_badly_stored_record_as_missing(
     restorer = fb.PurePythonRestorer(repo2, password=PASSWORD, interactive=False)
     ((_snap, missing),) = restorer.missing_packs_by_snapshot(set())
     assert f"?tree:{tree2}" in missing
+
+
+@pytest.mark.parametrize(("size", "listed"), [(5, True), (0, False)])
+def test_the_stage_walk_and_a_file_with_no_content(
+    tmp_path: Path, size: int, listed: bool,
+) -> None:
+    """No content for a file with data is missing data to the stage
+    walk too; for a zero-size file it is not."""
+    doc = _folder_of([{**_FILE, "name": "f", "size": size, "content": []}])
+    repo, tree_id = _repo_with_folder(tmp_path, doc)
+    restorer = fb.PurePythonRestorer(repo, password=PASSWORD, interactive=False)
+    ((_snap, missing),) = restorer.missing_packs_by_snapshot(set())
+    assert (f"?tree:{tree_id}" in missing) is listed
 
 
 # ── Index files of the wrong shape ──────────────────────────────────
