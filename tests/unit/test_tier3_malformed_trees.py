@@ -158,7 +158,7 @@ def test_a_file_whose_content_is_no_list_of_ids_is_listed(
     items beside it in the same folder are restored.  No content for a
     file whose size is 5 is badly stored too: restic never stores a
     non-empty file without content, so restoring it empty would lose its
-    data silently (tier 1 writes 5 zero bytes, #1133)."""
+    data silently (tier 1 wrote 5 zero bytes until #1133)."""
     doc = _folder_of([
         {**_FILE, "name": "a-before", "content": [_KEEP_ID], "size": len(_KEEP)},
         {**_FILE, "name": "bad", "content": content},

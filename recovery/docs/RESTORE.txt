@@ -512,12 +512,12 @@ to do:
     means no copy it found could be read.
   * "blob not in index: <id>": the backup's index does not list this
     data.  Re-run from the newest META disc.
-  * "badly stored in the backup: <id>" (the Python reader, tier 3):
-    the backup's record of this item, or of what is in this folder, is
-    not in the form the restore programs read.  The disc is not at
-    fault: the program that made the backup wrote it that way, so
-    another copy of the disc does not help.  An older backup of the
-    set, chosen with --snapshot (see below), may hold it whole.
+  * "badly stored in the backup: <id>": the backup's record of this
+    item, or of what is in this folder, is not in the form the restore
+    programs read.  The disc is not at fault: the program that made
+    the backup wrote it that way, so another copy of the disc does not
+    help.  An older backup of the set, chosen with --snapshot (see
+    below), may hold it whole.
   * "name refused" or "link refused": the backup holds a name or a
     link this computer cannot use.  Try another computer (for example
     Linux instead of Windows), or restore with rustic (tier 2).

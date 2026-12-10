@@ -329,12 +329,19 @@ is still asked for, since reseating may cure a read error, and ENTER
 at the prompt reads it again; a disc whose copy failed authentication
 is never asked for again for that blob.
 
-Since rc15 (#1127) tier 3 also lists, with "badly stored in the
-backup: <tree blob id>", a folder or an item whose record passes its
-MAC but is not in the form a tree has (a writer bug, not disc damage),
-and goes on with exit 4.  Tier 1 does not yet (#1133): it stops the
-walk, skips the record without a row, or fills a file that has no
-usable content with zeros up to its size.
+Since rc15 (#1127, #1133) both tiers also list, with "badly stored in
+the backup: <tree blob id>", a folder or an item whose record passes
+its MAC but is not in the form a tree has (a writer bug, not disc
+damage), and go on with exit 4.  A folder is listed when its tree is
+not JSON, not an object, or has "nodes" that is not a list of objects
+("nodes" absent or null is an empty folder).  An item is listed, and
+nothing made at its path, when it is a file whose content is not a
+list of blob ids, or has none ([], null or absent) although its size
+is above 0 (a zero-size file with none is an empty file), or a folder
+whose subtree is not a string.  A subtree id that is not 64
+characters is listed as "blob not in index".  Tier 1 used to stop the
+walk, skip the record without a row, or fill a file that had no usable
+content with zeros up to its size, with exit 0.
 
   * Files are written to a partial file in the same folder and only
     renamed onto the final path after the last blob -- so a truncated
