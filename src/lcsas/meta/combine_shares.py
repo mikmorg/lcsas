@@ -91,11 +91,18 @@ from pathlib import Path  # noqa: E402
 # sys.path so a bare ``python3 combine_shares.py`` resolves the package
 # without PYTHONPATH or ambient setup.  In a dev/source tree the glob is
 # empty and the import succeeds via the installed ``lcsas.keyshare``.
+# #1130: a bundled-stdlib dir goes LAST.  It is the META builder's whole
+# standard library, and a Python of another minor version that found it
+# before its own loaded that version's modules (``re`` stops with "SRE
+# module mismatch").  Last, it still gives ``keyshare``, which no
+# standard library has.
 _HERE = Path(__file__).resolve().parent
-for _cand in [_HERE, *sorted(_HERE.glob("tools/lib/python*"))]:
+if str(_HERE) not in sys.path:
+    sys.path.insert(0, str(_HERE))
+for _cand in sorted(_HERE.glob("tools/lib/python*")):
     _path = str(_cand)
     if _cand.is_dir() and _path not in sys.path:
-        sys.path.insert(0, _path)
+        sys.path.append(_path)
 
 try:  # source checkout / dev: lcsas.keyshare
     from lcsas.keyshare import (

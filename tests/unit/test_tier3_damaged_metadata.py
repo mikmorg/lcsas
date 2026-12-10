@@ -23,7 +23,7 @@ from lcsas.restore import restic_fallback as fb
 from lcsas.restore.standalone_builder import build_standalone
 
 from .test_restic_fallback import _encrypt_with_master
-from .tier3_repo_builder import PASSWORD, RawNode, build_repo
+from .tier3_repo_builder import PASSWORD, build_repo
 
 _TREE = {"a.txt": b"alpha\n", "b.txt": b"bravo\n"}
 _A_BLOB = hashlib.sha256(b"alpha\n").hexdigest()
@@ -239,13 +239,33 @@ def test_cli_latest_refused_exits_1(tmp_path: Path) -> None:
 
 def test_cli_error_part_way_says_the_restore_stopped(tmp_path: Path) -> None:
     """An error this reader does not expect, after files were written:
-    not "could not start … check the password"."""
-    repo = build_repo(tmp_path, {
-        "a.txt": b"alpha\n",
-        "z.txt": RawNode({"type": "file", "content": 7, "size": 1}),
-    })
-    res = _cli(tmp_path, repo)
-    assert res.returncode == 1
+    not "could not start … check the password".  (A ``content`` of 7
+    was such an error until #1127 listed it as badly stored; the error
+    is now made by hand, in the reader's own process.)"""
+    repo = build_repo(tmp_path, {"a.txt": b"alpha\n", "z.txt": b"zulu\n"})
+    script = tmp_path / "python_reader.py"
+    script.write_text(build_standalone())
+    pw = tmp_path / "pw"
+    pw.write_bytes(PASSWORD + b"\n")
+    runner = tmp_path / "run.py"
+    runner.write_text(
+        "import runpy, sys\n"
+        f"g = runpy.run_path({str(script)!r}, run_name='reader')\n"
+        "real = g['PurePythonRestorer']._restore_file\n"
+        "def broken(self, node, path):\n"
+        "    if path.name == 'z.txt':\n"
+        "        raise TypeError('unexpected')\n"
+        "    return real(self, node, path)\n"
+        "g['PurePythonRestorer']._restore_file = broken\n"
+        f"sys.argv = ['python_reader.py', '--repo', {str(repo)!r},\n"
+        f"            '--password-file', {str(pw)!r}, '--restore-folder',\n"
+        f"            {str(tmp_path / 'out')!r}, '--interactive', 'off']\n"
+        "g['_cli_main']()\n")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("LCSAS_")}
+    res = subprocess.run([sys.executable, "-I", str(runner)],
+                         capture_output=True, text=True, timeout=120,
+                         env=env, check=False)
+    assert res.returncode == 1, res.stderr
     assert "[lcsas-restore] the restore stopped: TypeError: " in res.stderr
     assert "could not start" not in res.stderr
     assert "Check the password" not in res.stderr

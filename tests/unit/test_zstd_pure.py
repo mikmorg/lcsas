@@ -601,9 +601,11 @@ class TestHelperUnits:
     def test_build_huffman_invalid_distribution_rejected(self):
         from lcsas.restore._zstd_pure import _build_huffman_from_weights
 
-        # A single weight-1 symbol can never complete a power-of-two table.
+        # Stored weights summing to 9: the total rounds up to 16, and the
+        # 7 left is no power of two, so no last weight completes it.  (A
+        # single stored weight of 1 is valid: #1125, below.)
         with pytest.raises(ZstdError, match="invalid Huffman weight"):
-            _build_huffman_from_weights([1])
+            _build_huffman_from_weights([3, 3, 1])
 
     def test_fse_accuracy_log_too_high_rejected(self):
         from lcsas.restore._zstd_pure import (
@@ -705,3 +707,71 @@ class TestSequenceDefensiveBranches:
         assert table.is_offset
         assert table.base_value == [0x1D]  # _OF_CODE_BASE[5]
         assert table.add_bits == [5]
+
+
+class TestHuffmanWeightsSumToPowerOfTwo:
+    """#1125: RFC 8878 4.2.1.3 -- the last weight is implied, and the
+    total is the power of two ABOVE the stored weights' sum, also when
+    that sum is a power of two itself.  The decoder used to take the sum
+    as the total, found nothing left for the last symbol, and rejected a
+    valid frame ("invalid Huffman weight distribution"): about 1 in 15
+    small blobs with few distinct byte values at level 11 or more, and
+    now and then at rustic's default level 3.  The checks are libzstd's
+    (HUF_readStats), so tier 3 accepts exactly the tables tier 1 does.
+    """
+
+    def test_one_stored_weight_of_one(self):
+        # One stored weight 1 (sum 1): the total is 2, so the implied
+        # last symbol has weight 1 too: two 1-bit codes.
+        table = _zp._build_huffman_from_weights([1])
+        assert table.max_bits == 1
+        assert table.symbols == [0, 1]
+        assert table.num_bits == [1, 1]
+
+    @pytest.mark.parametrize(("weights", "max_bits", "last"), [
+        ([1, 1], 2, 2),        # sum 2 -> total 4, last weight 2
+        ([2, 1, 1], 3, 3),     # sum 4 -> total 8
+        ([3, 2, 1, 1], 4, 4),  # sum 8 -> total 16
+        ([2, 1], 2, 1),        # sum 3 -> total 4 (as before)
+    ])
+    def test_power_of_two_sums_get_the_next_total(self, weights, max_bits, last):
+        table = _zp._build_huffman_from_weights(list(weights))
+        assert table.max_bits == max_bits
+        full = [*weights, last]
+        # Each symbol of weight w holds 2^(w-1) entries of max_bits+1-w bits.
+        for sym, w in enumerate(full):
+            if w:
+                assert table.symbols.count(sym) == 1 << (w - 1)
+        assert len(table.symbols) == 1 << max_bits
+
+    @pytest.mark.parametrize(("weights", "why"), [
+        ([2], "invalid Huffman weight"),         # libzstd: rank 1 empty
+        ([13, 1], "Huffman weight too large"),   # over HUF_TABLELOG_MAX
+        ([12, 12], "table log too large"),       # total 2^13
+        ([1] * 256, "too many Huffman weights"),  # symbols past 255
+    ])
+    def test_what_libzstd_rejects_is_rejected(self, weights, why):
+        with pytest.raises(ZstdError, match=why):
+            _zp._build_huffman_from_weights(weights)
+
+    def test_the_frame_from_the_issue(self):
+        # zstd 1.5.7, level 13; one direct weight of 1 (no encoder needed).
+        data = b"\x00" * 11 + b"\x01\x00\x01\x00\x01"
+        frame = bytes.fromhex("28b52ffd00004d0000024101801015000100")
+        assert decompress(frame, max_output_size=len(data)) == data
+
+    @pytest.mark.skipif(not _HAS_ZSTD, reason="zstandard needed to produce frames")
+    def test_few_byte_values_at_every_level(self):
+        # Before the fix this seeded sweep failed about 1 frame in 3 at
+        # levels 11-22 (and a few at levels 1-4).
+        import random
+
+        rng = random.Random(1125)
+        for level in range(1, 23):
+            c = _zstd.ZstdCompressor(level=level)
+            for _ in range(30):
+                alpha = bytes(rng.sample(range(256), rng.randint(2, 4)))
+                data = bytes(rng.choice(alpha) for _ in range(rng.randint(8, 300)))
+                frame = c.compress(data)
+                assert decompress(frame, max_output_size=len(data)) == data, (
+                    level, frame.hex())
