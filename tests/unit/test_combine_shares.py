@@ -166,7 +166,7 @@ class TestCombinerInProcess:
         assert cli_main([
             "password", "split", "--repo", "alpha",
             "--threshold", "2", "--shares", "5",
-            "--password-file", str(pw_file), "--out", str(out),
+            "--password-file", str(pw_file), "--output", str(out),
         ]) == 1  # #1087: no config, so not recorded
         capsysbinary.readouterr()
 
@@ -187,7 +187,7 @@ class TestCombinerInProcess:
         out = tmp_path / "shares"
         assert cli_main([
             "password", "split", "--repo", "alpha",
-            "--password-file", str(pw_file), "--out", str(out),
+            "--password-file", str(pw_file), "--output", str(out),
         ]) == 1  # #1087: no config, so not recorded
         capsysbinary.readouterr()
 
@@ -208,7 +208,7 @@ class TestCombinerInProcess:
         out = tmp_path / "shares"
         assert cli_main([
             "password", "split", "--repo", "alpha",
-            "--password-file", str(pw_file), "--out", str(out),
+            "--password-file", str(pw_file), "--output", str(out),
         ]) == 1  # #1087: no config, so not recorded
         capsys.readouterr()
 

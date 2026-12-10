@@ -32,11 +32,24 @@ from tests.contract.renames import RENAMES, renamed
          "lcsas restore standalone", "lcsas restore from-disc"),
         (["--db", "x.db", "status"], "--db", "--catalog"),
         (["--db=x.db", "status"], "--db", "--catalog"),
-        (["init", "--db-path", "x.db"], "--db-path", "--catalog-path"),
+        (["init", "--db-path", "x.db"], "--db-path", "--catalog"),
         (["stage", "--allow-escrow-drift"], "--allow-escrow-drift",
          "--allow-split-drift"),
         (["consolidate", "V1", "--target-media", "BD25"], "--target-media",
          "--media-type"),
+        # #1009
+        (["copy", "destroy", "V1", "Home", "--lost"], "lcsas copy", "lcsas disc"),
+        (["copy", "reinstate", "V1", "Home"], "lcsas copy", "lcsas disc"),
+        (["--catalog", "c.db", "copy", "deprecate", "V1", "Home"],
+         "lcsas copy", "lcsas disc"),
+        (["copy"], "lcsas copy", "lcsas disc"),
+        (["status", "--stale-copies"], "--stale-copies", "--stale-discs"),
+        (["init", "--catalog-path", "x.db"], "--catalog-path", "--catalog"),
+        (["init", "--catalog-path=x.db"], "--catalog-path", "--catalog"),
+        (["password", "split", "--repo", "r", "--out", "d"], "--out", "--output"),
+        (["password", "combine", "--out", "pw"], "--out", "--output"),
+        (["password", "card", "--repo", "r", "--out=c.txt"], "--out", "--output"),
+        (["estate", "card", "--out", "e.txt"], "--out", "--output"),
     ],
 )
 def test_old_name_exits_2_naming_the_new(argv, old, new, capsys):
@@ -45,14 +58,28 @@ def test_old_name_exits_2_naming_the_new(argv, old, new, capsys):
     assert err.strip() == f"lcsas: {old} was renamed: use {new}"
 
 
+def test_no_refusal_points_at_a_retired_name():
+    """A "renamed: use NEW" line never names another retired name (#1009
+    renamed --catalog-path, which #934's --db-path pointed at)."""
+    from lcsas.cli.parser import _RENAMED_FLAGS
+
+    retired = {r.old for r in RENAMES}
+    assert not [r for r in RENAMES if r.new in retired]
+    assert not [new for new in _RENAMED_FLAGS.values() if new in retired]
+
+
 def test_the_renames_match_the_contract_table():
     for old, new in [
         ("lcsas key", "lcsas password"),
         ("lcsas restore standalone", "lcsas restore from-disc"),
         ("--db", "--catalog"),
-        ("--db-path", "--catalog-path"),
+        ("--db-path", "--catalog"),
         ("--allow-escrow-drift", "--allow-split-drift"),
         ("--target-media", "--media-type"),
+        ("lcsas copy", "lcsas disc"),
+        ("--stale-copies", "--stale-discs"),
+        ("--catalog-path", "--catalog"),
+        ("--out", "--output"),
     ]:
         assert renamed(old).new == new
 
@@ -76,7 +103,18 @@ def test_new_and_unrelated_names_pass_the_check(argv):
 def test_new_flags_and_commands_parse():
     p = build_parser()
     assert p.parse_args(["--catalog", "c.db", "status"]).db == Path("c.db")
-    assert p.parse_args(["init", "--catalog-path", "c.db"]).db_path == Path("c.db")
+    assert p.parse_args(["init", "--catalog", "c.db"]).db_path == Path("c.db")
+    assert p.parse_args(["--catalog", "c.db", "init"]).db == Path("c.db")
+    assert p.parse_args(["status", "--stale-discs"]).stale_copies is True
+    d = p.parse_args(["disc", "destroy", "V1", "Home", "--lost"])
+    assert (d.command, d.copy_command, d.lost) == ("disc", "destroy", True)
+    for cmd in (["password", "split", "--repo", "r"],
+                ["password", "combine"],
+                ["password", "card", "--repo", "r"]):
+        assert p.parse_args([*cmd, "--output", "o"]).out == Path("o")
+        assert p.parse_args([*cmd, "-o", "o"]).out == Path("o")
+    assert p.parse_args(["estate", "card", "-o", "e"]).output == Path("e")
+    assert p.parse_args(["catalog", "rebuild", "d", "-o", "c"]).output == Path("c")
     assert p.parse_args(["stage", "--allow-split-drift"]).allow_escrow_drift is True
     assert p.parse_args(["consolidate", "V1", "--media-type", "BD25"]).target_media == "BD25"
     a = p.parse_args(["restore", "exec", "snap", "/out", "--repo", "r",

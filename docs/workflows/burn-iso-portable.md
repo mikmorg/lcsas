@@ -526,7 +526,7 @@ the command exits non-zero (#669).
       not count the disc as
       never verified (#646).  A `--no-verify` receipt leaves it NULL.
       Discs imported before #646 keep a NULL `last_verified_at` and are
-      listed by `lcsas status --stale-copies` until `lcsas verify <label>
+      listed by `lcsas status --stale-discs` until `lcsas verify <label>
       --disc` is run on them.
    13. Record a `BURN_RECEIPT_IMPORTED` audit event whose `detail` is a
       JSON blob of the receipt provenance (`iso_sha256`, `burn_date`,
@@ -605,7 +605,7 @@ behaviour.
 - `tests/unit/test_cli_catalog.py::TestReimport` (#666) — the
   same receipt imported twice changes nothing the second time and says
   "already imported" (also for a receipt imported before the burn date was
-  recorded in the event); after `copy destroy --lost` the old receipt
+  recorded in the event); after `disc destroy --lost` the old receipt
   leaves the disc DESTROYED with a warning, another receipt not newer than
   the loss is refused, and a later re-burn puts the disc back in service.
 - `tests/unit/test_receipt_replay_direct_burn.py` (#727) — a receipt

@@ -1,0 +1,75 @@
+name: target-fs
+
+# Restores onto real FAT32 and exFAT targets (#1104): both readers
+# (tier 1, tier 3) restore crafted repositories onto loop-mounted images,
+# and every promise of RESTORE.txt's "TARGET FILESYSTEM LIMITATIONS" and
+# "NAMES THAT DIFFER ONLY IN CASE" is checked against the kernel's own
+# vfat and exfat drivers: reserved characters, over-long and 242-255-byte
+# names, a case clash, a symlink, and a file over 4 GiB on FAT32.
+#
+# tests/recovery_hardening/test_target_filesystems.py skips unless
+# LCSAS_TARGET_FS=1.  It needs passwordless sudo for mount, umount and
+# losetup only; the readers run as the runner's user, as an heir's would.
+# The job proves the tests ran: a floor, no skip allowed, and each test
+# by name.
+#
+# No `schedule:` here (#462): weekly.yml calls this file every Monday.
+# A PR that changes the readers or this test runs it too.
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/target-fs.yml"
+      - "tests/recovery_hardening/test_target_filesystems.py"
+      - "tests/recovery_hardening/test_readers_target_errors.py"
+      - "tests/unit/tier3_repo_builder.py"
+      - "src/lcsas/restore/**"
+      - "recovery/src/**"
+      - "recovery/vendored/**"
+      - "recovery/Makefile"
+  workflow_dispatch: {}
+  workflow_call: {}
+
+permissions:
+  contents: read
+
+jobs:
+  target-fs:
+    runs-on: ubuntu-24.04
+    # The two 4 GiB cases dominate: tier 3 checks 4 GiB of MACs in pure
+    # Python (about five minutes); each writes 4 GiB to a loop image.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install mkfs.vfat and mkfs.exfat
+        run: |
+          sh .github/scripts/apt-prepare.sh
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dosfstools exfatprogs
+          command -v mkfs.vfat
+          command -v mkfs.exfat
+      - name: Install LCSAS (editable, with dev deps)
+        run: make dev
+      - name: Build the host tier-1 binary
+        run: make -C recovery all
+      - name: Restores onto FAT32 and exFAT loop images
+        env:
+          LCSAS_TARGET_FS: "1"
+        run: |
+          pytest tests/recovery_hardening/test_target_filesystems.py -v \
+            --junitxml=/tmp/target-fs.xml
+      - name: Every case ran (not skipped)
+        # 2 readers x (2 file systems x 2 name tests + the 4 GiB case); the
+        # 4 trailing-dot cases are strict xfails (#1129), which junit counts
+        # as skips.
+        run: |
+          f=tests/recovery_hardening/test_target_filesystems.py
+          python3 scripts/ci_min_passed.py /tmp/target-fs.xml --min-passed 10 --max-skipped 4 \
+            --require "$f::test_wide_names_that_fit_are_restored[tier1-fat32]" \
+            --require "$f::test_names_on_a_fat_target[tier1-fat32]" \
+            --require "$f::test_names_on_a_fat_target[tier3-exfat]" \
+            --require "$f::test_a_file_over_4_gib_on_fat32[tier1]" \
+            --require "$f::test_a_file_over_4_gib_on_fat32[tier3]"

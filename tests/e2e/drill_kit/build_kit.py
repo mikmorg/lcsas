@@ -223,9 +223,9 @@ def main() -> int:
     for repo, *_ in corpus.CORPUS:
         lcsas("repo", "add", repo, str(work / "mirror" / repo))
     lcsas("password", "split", "--repo", "photos",
-          "--out", str(work / "cards" / "photos-shares"))
+          "--output", str(work / "cards" / "photos-shares"))
     lcsas("password", "card", "--repo", "documents",
-          "--out", str(work / "cards" / "documents-password-card.txt"))
+          "--output", str(work / "cards" / "documents-password-card.txt"))
     lcsas("scan")
 
     log(f"4. first burn session: stage the data discs ({args.media})")

@@ -208,14 +208,16 @@ def test_disc_check_records_the_batch_of_a_disc_recorded_before(
     assert _batch_of(db, "VOL_MV", "Home") == batch
 
 
-@pytest.mark.parametrize("extra", [[], ["--all", "--disc"], ["--mark-failed"]])
+@pytest.mark.parametrize("extra", [["--iso"], ["--all"], ["--all", "--disc"],
+                                   ["--mark-failed"]])
 def test_verify_media_batch_needs_one_disc(tmp_path, caplog, extra):
     db = tmp_path / "c.db"
     _verify_catalog(db, "VERIFIED", copy_at="Home")
     label = [] if "--all" in extra else ["VOL_MV"]
     assert main(["--catalog", str(db), "verify", *label, *extra,
                  "--media-batch", "LOT-A"]) == 1
-    assert "use it with --disc or --mark-verified" in caplog.text
+    assert ("use it when reading one volume's disc, or with --mark-verified"
+            in caplog.text)
     assert _batch_of(db, "VOL_MV", "Home") == ""
 
 

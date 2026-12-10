@@ -16,7 +16,7 @@ LEAD = "Next: print the estate card again (lcsas "
 
 def _init(tmp_path: Path) -> Path:
     db = tmp_path / "catalog.db"
-    assert main(["init", "--catalog-path", str(db)]) == 0
+    assert main(["init", "--catalog", str(db)]) == 0
     return db
 
 
@@ -48,7 +48,7 @@ def test_password_split_reminds_last_on_stdout(tmp_path: Path, capsys) -> None:
     shares = tmp_path / "shares"
     argv = ["password", "split", "--repo", "photos",
             "--threshold", "2", "--shares", "3",
-            "--password-file", str(pw), "--out", str(shares)]
+            "--password-file", str(pw), "--output", str(shares)]
     # #1087: with no config the split is not recorded: exit 1, and the
     # error that says how to record it comes after the reminder.
     assert main(argv) == 1

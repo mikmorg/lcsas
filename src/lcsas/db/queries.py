@@ -629,7 +629,7 @@ def get_at_risk_packs_for_volume(
 
     With *pruned*, the same for the packs pruned from the mirror: no live
     snapshot needs them, but an older one kept only in older disc
-    catalogs may (#968; ``copy destroy`` calls losing them DATA LOSS).
+    catalogs may (#968; ``disc destroy`` calls losing them DATA LOSS).
     """
     rows = conn.execute(
         """SELECT p.*

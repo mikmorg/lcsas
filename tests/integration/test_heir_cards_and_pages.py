@@ -80,7 +80,7 @@ def _split_install(root: Path) -> tuple[ScratchInstall, list[Path]]:
     inst.add_repos()
     cards_dir = root / "cards"
     assert inst.lcsas("password", "split", "--repo", "photos",
-                      "--out", str(cards_dir)) == 0
+                      "--output", str(cards_dir)) == 0
     cards = sorted(cards_dir.glob("*-share-*-card.txt"))
     assert len(cards) == 3, cards
     assert inst.lcsas("scan") == 0
@@ -97,7 +97,7 @@ def test_cards_and_a_staged_data_disc(tmp_path: Path) -> None:
     assert inst.lcsas("estate", "card", "--output", str(estate)) == 0
     pw_card = tmp_path / "documents-password-card.txt"
     assert inst.lcsas("password", "card", "--repo", "documents",
-                      "--out", str(pw_card)) == 0
+                      "--output", str(pw_card)) == 0
     estate_text = estate.read_text(encoding="utf-8")
     assert ("Then answer its questions (START_HERE.txt on the META disc lists "
             "them):") in _flat(estate_text)

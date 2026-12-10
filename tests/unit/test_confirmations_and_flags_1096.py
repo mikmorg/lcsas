@@ -1,6 +1,6 @@
 """#1096: confirmations and parsing.
 
-* ``copy destroy`` (without ``--lost``) and ``copy deprecate`` cannot be
+* ``disc destroy`` (without ``--lost``) and ``disc deprecate`` cannot be
   undone either, and taking a volume's last disc in service out of
   service makes it a lost volume: that case asks first, as ``--lost``
   does, and ``--yes`` confirms without a terminal.
@@ -49,7 +49,7 @@ def _disc_status(db: Path, label: str, location: str) -> str:
         conn.close()
 
 
-# -- copy destroy / copy deprecate --------------------------------------------
+# -- disc destroy / disc deprecate --------------------------------------------
 
 @pytest.mark.parametrize("command", ["destroy", "deprecate"])
 def test_last_disc_without_terminal_is_refused(tmp_path, capsys, monkeypatch,
@@ -57,12 +57,12 @@ def test_last_disc_without_terminal_is_refused(tmp_path, capsys, monkeypatch,
     db = tmp_path / "c.db"
     _cli_catalog(db)
     monkeypatch.setattr("builtins.input", _no_terminal)
-    assert main(["--catalog", str(db), "copy", command, "LOST_ME",
+    assert main(["--catalog", str(db), "disc", command, "LOST_ME",
                  "Home_Shelf"]) == 1
     out = _out(capsys)
     assert "It is the last disc of LOST_ME in service" in out
     assert "becomes a lost volume" in out
-    assert "If this is a mistake, 'lcsas copy reinstate LOST_ME Home_Shelf'" in out
+    assert "If this is a mistake, 'lcsas disc reinstate LOST_ME Home_Shelf'" in out
     assert "add --yes" in out
     assert _disc_status(db, "LOST_ME", "Home_Shelf") == "ACTIVE"
 
@@ -75,13 +75,13 @@ def test_last_disc_cancel_records_nothing(tmp_path, capsys, monkeypatch,
     db = tmp_path / "c.db"
     _cli_catalog(db)
     monkeypatch.setattr("builtins.input", lambda _p="": "no")
-    assert main(["--catalog", str(db), "copy", command, "LOST_ME",
+    assert main(["--catalog", str(db), "disc", command, "LOST_ME",
                  "Home_Shelf"]) == 0
     assert "Canceled: nothing was recorded." in _out(capsys)
     assert _disc_status(db, "LOST_ME", "Home_Shelf") == "ACTIVE"
 
     monkeypatch.setattr("builtins.input", lambda _p="": "yes")
-    assert main(["--catalog", str(db), "copy", command, "LOST_ME",
+    assert main(["--catalog", str(db), "disc", command, "LOST_ME",
                  "Home_Shelf"]) == 0
     assert _disc_status(db, "LOST_ME", "Home_Shelf") == recorded
 
@@ -91,7 +91,7 @@ def test_last_disc_with_yes_does_not_ask(tmp_path, capsys, monkeypatch, command)
     db = tmp_path / "c.db"
     _cli_catalog(db)
     monkeypatch.setattr("builtins.input", _never_asked)
-    assert main(["--catalog", str(db), "copy", command, "--yes", "LOST_ME",
+    assert main(["--catalog", str(db), "disc", command, "--yes", "LOST_ME",
                  "Home_Shelf"]) == 0
     assert "LOST_ME is now a lost volume" in _out(capsys)
 
@@ -100,7 +100,7 @@ def test_disc_with_another_in_service_does_not_ask(tmp_path, monkeypatch):
     db = tmp_path / "c.db"
     _cli_catalog(db, discs=("Home_Shelf", "Offsite_Safe"))
     monkeypatch.setattr("builtins.input", _never_asked)
-    assert main(["--catalog", str(db), "copy", "destroy", "LOST_ME",
+    assert main(["--catalog", str(db), "disc", "destroy", "LOST_ME",
                  "Offsite_Safe"]) == 0
 
 
@@ -108,9 +108,9 @@ def test_lost_still_asks_with_its_own_words(tmp_path, capsys, monkeypatch):
     db = tmp_path / "c.db"
     _cli_catalog(db, discs=("Home_Shelf", "Offsite_Safe"))
     monkeypatch.setattr("builtins.input", _no_terminal)
-    assert main(["--catalog", str(db), "copy", "destroy", "--lost", "LOST_ME",
+    assert main(["--catalog", str(db), "disc", "destroy", "--lost", "LOST_ME",
                  "Offsite_Safe"]) == 1
-    assert ("If it turns up later, 'lcsas copy reinstate LOST_ME "
+    assert ("If it turns up later, 'lcsas disc reinstate LOST_ME "
             "Offsite_Safe' puts it back in service") in _out(capsys)
 
 

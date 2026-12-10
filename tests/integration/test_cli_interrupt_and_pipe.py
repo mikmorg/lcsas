@@ -147,7 +147,7 @@ def test_closed_stdout_under_print_is_quiet(inst: ScratchInstall) -> None:
     closed pipe is still met once and quietly, after the shares exist."""
     rc, err = _closed_reader_run(
         inst, "password", "split", "--repo", "alpha",
-        "--out", str(inst.root / "shares"),
+        "--output", str(inst.root / "shares"),
     )
     assert "BrokenPipeError" not in err, err
     assert "Unexpected error" not in err, err

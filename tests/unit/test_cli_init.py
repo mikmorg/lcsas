@@ -8,12 +8,12 @@ from lcsas.cli.main import main
 class TestCmdInit:
     def test_reinit_on_existing_db(self, tmp_path, capsys):
         db = tmp_path / "existing.db"
-        main(["init", "--catalog-path", str(db)])
-        result = main(["init", "--catalog-path", str(db)])
+        main(["init", "--catalog", str(db)])
+        result = main(["init", "--catalog", str(db)])
         assert result == 0
 
     def test_init_creates_nested_parent_dirs(self, tmp_path, capsys):
-        """`lcsas init --catalog-path` creates missing intermediate directories.
+        """`lcsas init --catalog` creates missing intermediate directories.
 
         Issue #40: ``cmd_init`` calls ``mkdir(parents=True, exist_ok=True)``
         on the DB path's parent so XDG-style or fresh-deployment paths
@@ -25,7 +25,7 @@ class TestCmdInit:
         # Sanity: the parent chain is genuinely missing up front.
         assert not db_path.parent.exists()
 
-        result = main(["init", "--catalog-path", str(db_path)])
+        result = main(["init", "--catalog", str(db_path)])
         assert result == 0
 
         # Every intermediate directory must now exist.
@@ -39,7 +39,7 @@ class TestCmdInit:
 class TestCLIInit:
     def test_init_creates_db(self, tmp_path):
         db_path = tmp_path / "test.db"
-        result = main(["init", "--catalog-path", str(db_path)])
+        result = main(["init", "--catalog", str(db_path)])
         assert result == 0
         assert db_path.exists()
 

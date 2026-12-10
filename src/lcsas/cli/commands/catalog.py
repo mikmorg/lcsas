@@ -114,7 +114,11 @@ def _receipt_session(
 ) -> str | None:
     """The burn session a receipt's disc was burned from: the one the
     receipt names when it holds the volume (``burn --session`` receipts
-    do; ``burn-iso`` ones may not), else the volume's newest session."""
+    do; ``burn-iso`` ones may not), else the volume's newest session.
+
+    ``burn-iso --session`` writes what the owner typed, which may be the
+    session's staging folder name: its ID with each ``:`` as ``-``
+    (#1009).  That form names the session too."""
     rows = [str(r[0]) for r in conn.execute(
         "SELECT sv.session_id FROM session_volumes sv "
         "JOIN burn_sessions bs USING (session_id) WHERE sv.volume_id = ? "
@@ -123,6 +127,10 @@ def _receipt_session(
     )]
     if isinstance(named, str) and named in rows:
         return named
+    if isinstance(named, str) and ":" not in named:
+        folder_form = [r for r in rows if r.replace(":", "-") == named]
+        if len(folder_form) == 1:
+            return folder_form[0]
     return rows[0] if rows else None
 
 
@@ -1109,7 +1117,7 @@ def cmd_catalog_rebuild(args: argparse.Namespace) -> int:
             "This catalog is as of %s, the date of the newest disc read "
             "(%s). It cannot know what happened after: discs destroyed, "
             "lost, moved, or burned later for another location. Record those "
-            "again ('lcsas copy destroy <label> <location>' with --lost for a "
+            "again ('lcsas disc destroy <label> <location>' with --lost for a "
             "lost disc, 'lcsas location move <label> --from <old> --to <new>', "
             "'lcsas verify <label> --disc --location <where it is kept>'). "
             "Until then 'lcsas location list' can show a location behind by "

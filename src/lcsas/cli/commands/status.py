@@ -478,7 +478,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     if args.stale_copies or args.redundancy or getattr(args, "media_batch", None):
         logger.error(
             "--json gives the summary only; it cannot be combined with "
-            "--stale-copies, --redundancy or --media-batch."
+            "--stale-discs, --redundancy or --media-batch."
         )
         return 1
     with log_to_stderr():
@@ -844,7 +844,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
             logger.warning(
                 "WARNING: %s needs re-burn at %s: its disc there failed "
                 "verification. Check it with 'lcsas verify %s --disc'; if it "
-                "is bad, record it with 'lcsas copy deprecate %s %s', then "
+                "is bad, record it with 'lcsas disc deprecate %s %s', then "
                 "stage it again with 'lcsas stage --for-location %s' and burn "
                 "the new volume.",
                 label, loc, label, label, loc, loc,
@@ -870,7 +870,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
     if stale_count > 0:
         logger.warning(
             "WARNING: %d disc(s) not verified in the last %d "
-            "days — run 'lcsas status --stale-copies' to list them and "
+            "days — run 'lcsas status --stale-discs' to list them and "
             "'lcsas verify --all --disc' to re-verify.",
             stale_count, args.older_than_days,
         )

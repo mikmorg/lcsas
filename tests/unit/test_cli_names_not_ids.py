@@ -69,7 +69,7 @@ def test_the_id_only_list_has_no_stale_entries() -> None:
 
 def _catalog(tmp_path: Path) -> tuple[Path, str]:
     db = tmp_path / "test.db"
-    assert main(["init", "--catalog-path", str(db)]) == 0
+    assert main(["init", "--catalog", str(db)]) == 0
     assert main(["--catalog", str(db), "repo", "add", "--force", "Family", "/mnt/family"]) == 0
     conn = get_connection(db)
     repo_id = next(r.repo_id for r in list_repos(conn) if r.name == "Family")
