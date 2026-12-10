@@ -6,7 +6,7 @@
 3. ``location list`` and ``location status`` count the packs on no disc.
 4. ``location rename`` prints the config line to change, and ``config
    check`` reports a default location that is not registered.
-5. ``copy destroy`` of a disc that is not the volume's last prints the
+5. ``disc destroy`` of a disc that is not the volume's last prints the
    step that burns its packs again for that location.
 6. Refusals name a volume by its label, not its catalog row id.
 
@@ -180,8 +180,8 @@ def test_copy_destroy_of_one_disc_prints_the_restage_step(
     inst.mark_burned(session)
     inst.mark_burned(session, "Offsite")
     (label,) = inst.labels()
-    for argv in (("copy", "destroy", label, "Offsite"),
-                 ("copy", "deprecate", "--yes", label, "Home_Shelf")):
+    for argv in (("disc", "destroy", label, "Offsite"),
+                 ("disc", "deprecate", "--yes", label, "Home_Shelf")):
         rc, out = _run(inst, caplog, *argv)
         assert rc == 0, out
         where = argv[-1]
@@ -202,8 +202,8 @@ def test_refusals_name_the_volume_by_label(
                            label)
     assert inst.lcsas("location", "add", "Bank") == 0
     for argv in (("location", "move", label, "--from", "Home_Shelf", "--to", "Offsite"),
-                 ("copy", "deprecate", label, "Bank"),
-                 ("copy", "destroy", label, "Bank"),
+                 ("disc", "deprecate", label, "Bank"),
+                 ("disc", "destroy", label, "Bank"),
                  ("location", "move", label, "--from", "Bank", "--to", "Offsite")):
         rc, out = _run(inst, caplog, *argv)
         assert rc == 1, (argv, out)

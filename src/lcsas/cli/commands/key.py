@@ -141,7 +141,7 @@ def cmd_key_card(args: argparse.Namespace) -> int:
 
     if args.out is not None:
         _write_private_file(args.out, card.encode("utf-8"))
-        print(f"Wrote password card for repo '{repo_name}' to {args.out}")
+        print(f"Wrote password card for repository '{repo_name}' to {args.out}")
         print(
             "  Mode 0600. The password is NOT on the card — write it in by "
             "hand and store the card separate from the discs.",
@@ -799,7 +799,7 @@ def cmd_key_split(args: argparse.Namespace) -> int:
             "earlier split:\n  %s\nNew cards must not sit beside them: cards "
             "of two splits cannot be combined with each other. Move these "
             "files into a dated subfolder (or destroy them, once every holder "
-            "has the new cards), or pass --out with an empty folder, then "
+            "has the new cards), or pass --output with an empty folder, then "
             "split again. No shares were written.",
             out_dir, args.repo, "\n  ".join(str(p) for p in old_cards),
         )

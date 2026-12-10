@@ -806,7 +806,7 @@ class BurnOrchestrator:
                 self._conn,
                 volume.volume_id,
                 "NOTE",
-                detail=f"KEY-08 split drift override: {drift_msg}",
+                detail=f"split drift override: {drift_msg}",
                 commit=False,
             )
         if self._allow_no_password_hint:

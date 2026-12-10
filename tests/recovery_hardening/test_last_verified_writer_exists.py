@@ -48,7 +48,7 @@ def test_last_verified_at_has_production_writer() -> None:
         "'UPDATE volume_copies SET last_verified_at' writer.  The "
         "last_verified_at column has regressed to dead: nothing records "
         "disc re-verification, so 'which copies are overdue?' "
-        "(lcsas status --stale-copies) silently reports everything as "
+        "(lcsas status --stale-discs) silently reports everything as "
         "never verified.  Restore touch_last_verified() (FMA-05)."
     )
 
@@ -68,8 +68,8 @@ def test_staleness_report_exists() -> None:
     """The staleness report that surfaces the stamp must exist."""
     parser = CLI_PARSER_PY.read_text(encoding="utf-8")
     status = CLI_STATUS_PY.read_text(encoding="utf-8")
-    assert "--stale-copies" in parser and "find_stale_copies" in status, (
-        "The 'lcsas status --stale-copies' report is gone.  Without it "
+    assert "--stale-discs" in parser and "find_stale_copies" in status, (
+        "The 'lcsas status --stale-discs' report is gone.  Without it "
         "the last_verified_at stamps are write-only: neither the owner "
         "nor an heir can ask which physical copies are overdue for "
         "re-verification (FMA-05)."

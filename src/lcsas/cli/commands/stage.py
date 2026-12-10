@@ -164,16 +164,16 @@ def _collection_catalog_check(
         try:
             repo = resolve_repo(conn, name, _config_mirror(config, name))
         except ValueError as exc:
-            problems.append(f"{where}: repo '{name}': {exc}")
+            problems.append(f"{where}: repository '{name}': {exc}")
             continue
         if repo is None:
             problems.append(
-                f"{where}: repo '{name}' is not registered in the catalog. "
+                f"{where}: repository '{name}' is not registered in the catalog. "
                 f"Add it with 'lcsas repo add {name} <mirror_path>'."
             )
         elif repo.status != "active":
             problems.append(
-                f"{where}: repo '{name}' is {repo.status} in the catalog; "
+                f"{where}: repository '{name}' is {repo.status} in the catalog; "
                 f"take it out of the collection or 'lcsas repo activate "
                 f"{name}'."
             )

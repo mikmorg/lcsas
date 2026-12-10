@@ -45,7 +45,7 @@ class TestInitRepoScanPipeline:
         mirror.mkdir()
 
         # 1. init creates the database
-        assert main(["init", "--catalog-path", str(db)]) == 0
+        assert main(["init", "--catalog", str(db)]) == 0
         assert db.exists()
 
         # 2. repo add registers the repository
@@ -84,7 +84,7 @@ class TestInitRepoScanPipeline:
         mirror = tmp_path / "mirror"
         mirror.mkdir()
 
-        assert main(["init", "--catalog-path", str(db)]) == 0
+        assert main(["init", "--catalog", str(db)]) == 0
         assert main(["--catalog", str(db), "repo", "add", "--force", "test_repo", str(mirror)]) == 0
 
         data_dir = mirror / "data" / "cc"
@@ -109,7 +109,7 @@ class TestInitRepoScanPipeline:
     def test_status_empty_db(self, tmp_path, capsys):
         """Status on a freshly initialised DB reports zero packs and volumes."""
         db = tmp_path / "empty.db"
-        assert main(["init", "--catalog-path", str(db)]) == 0
+        assert main(["init", "--catalog", str(db)]) == 0
 
         capsys.readouterr()
         assert main(["--catalog", str(db), "status"]) == 0
@@ -127,7 +127,7 @@ class TestRepoRemovePipeline:
         mirror = tmp_path / "mirror"
         mirror.mkdir()
 
-        assert main(["init", "--catalog-path", str(db)]) == 0
+        assert main(["init", "--catalog", str(db)]) == 0
         assert main(["--catalog", str(db), "repo", "add", "--force", "temp_repo", str(mirror)]) == 0
 
         # Extract repo_id directly from the catalog

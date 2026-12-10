@@ -363,7 +363,7 @@ def cmd_restore_from_disc(args: argparse.Namespace) -> int:
     Typical usage::
 
         lcsas restore from-disc /mnt/disc1 ~/restored/ \\
-            --password-file ~/secret.key
+            --password-file ~/password.txt
 
     The restore is done by the Python reader (tier 3), which looks for
     each pack on the disc given and under ``--volume-dir``, and asks for
@@ -372,7 +372,7 @@ def cmd_restore_from_disc(args: argparse.Namespace) -> int:
     For scripted restores with pre-extracted discs::
 
         lcsas restore from-disc /tmp/disc1 ~/restored/ \\
-            --password-file ~/secret.key \\
+            --password-file ~/password.txt \\
             --volume-dir /tmp/extracted_discs/
 
     The snapshot list comes from the disc given, so that disc should be

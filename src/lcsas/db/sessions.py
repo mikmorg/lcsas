@@ -99,9 +99,34 @@ def get_latest_session(conn: sqlite3.Connection) -> BurnSession:
 
 
 def resolve_session_id(conn: sqlite3.Connection, session_ref: str) -> str:
-    """Resolve 'latest' or a session_id string to an actual session_id."""
+    """Resolve 'latest' or a session_id string to an actual session_id.
+
+    #1009: a session's staging folder is named after its ID with each
+    ``:`` written ``-`` (``2026-12-10T09-30-00.123456+00-00-1a2b3c4d``),
+    so that form is accepted too and resolves to the ID as stored, with
+    its colons.  IDs stay as they are: catalogs, receipts and printed
+    burn commands already carry them.
+    """
     if session_ref == "latest":
         return get_latest_session(conn).session_id
+    if conn.execute(
+        "SELECT 1 FROM burn_sessions WHERE session_id = ?", (session_ref,),
+    ).fetchone() is None and ":" not in session_ref:
+        matches = [str(r[0]) for r in conn.execute(
+            "SELECT session_id FROM burn_sessions "
+            "WHERE replace(session_id, ':', '-') = ?",
+            (session_ref,),
+        )]
+        if len(matches) == 1:
+            return matches[0]
+        if len(matches) > 1:
+            from lcsas.exceptions import InputError
+
+            raise InputError(
+                f"Session '{session_ref}' matches several burn sessions: "
+                f"{', '.join(matches)}",
+                recovery_hint="Name one by its ID, with colons.",
+            )
     # Check it exists
     get_session(conn, session_ref)
     return session_ref

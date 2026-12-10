@@ -241,7 +241,7 @@ Procedure after any password change:
    between splits) so you can tell card generations apart in the binder.
    `password split` will not write into a folder that already holds
    `R-share-*` files: move the old cards into a dated subfolder first, or
-   pass `--out` with an empty folder (#683). Cards of two splits never
+   pass `--output` with an empty folder (#683). Cards of two splits never
    combine with each other.
 2. **Redistribute** the new cards to the same share holders and places.
 3. **Keep the superseded cards** (and an old password card) until a disc
@@ -353,14 +353,14 @@ set there overrides `[defaults]` for that repository only:
 ```toml
 [repos.photos]
 mirror_path = "/mnt/mirror/photos"
-password_file = "/root/keys/photos.key"
+password_file = "/root/passwords/photos.txt"
 split = true       # only this repository's password is split
 split_threshold = 2
 split_shares = 3
 
 [repos.documents]      # no split: an ordinary password
 mirror_path = "/mnt/mirror/documents"
-password_file = "/root/keys/documents.key"
+password_file = "/root/passwords/documents.txt"
 ```
 
 Keep each password file to one line.  rustic and every LCSAS reader use only

@@ -350,7 +350,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
         skipped = (f" ({len(repos_unregistered)} skipped, not registered: "
                    f"{', '.join(repos_unregistered)})")
     logger.info(f"\nTotal scanned: {total_scanned} packs across "
-               f"{repos_scanned} repo(s){skipped}")
+               f"{repos_scanned} repository(ies){skipped}")
     if snapshot_failures:
         # Pack registration succeeded, but the catalog's snapshots of
         # these repositories are stale: said at the end, where it is

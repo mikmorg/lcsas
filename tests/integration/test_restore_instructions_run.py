@@ -144,7 +144,7 @@ def test_manual_steps_restore_a_split_set_with_no_meta_disc(tmp_path: Path) -> N
     inst.add_repos()
     cards_dir = tmp_path / "cards"
     assert inst.lcsas("password", "split", "--repo", "alpha",
-                      "--out", str(cards_dir)) == 0
+                      "--output", str(cards_dir)) == 0
     cards = sorted(cards_dir.glob("*-share-*-card.txt"))
     assert len(cards) == 3
     assert inst.lcsas("scan") == 0

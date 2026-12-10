@@ -5,7 +5,8 @@
 # with no aliases.  An old flag or a set old environment variable fails
 # with exit 2 (usage) and one line naming the replacement:
 #   lcsas-restore --target            -> use --restore-folder
-#   lcsas-shares  LCSAS_KEYSHARE_PASSPHRASE -> use LCSAS_SHARE_PASSPHRASE
+#   lcsas-shares  LCSAS_KEYSHARE_PASSPHRASE -> the cards have no passphrase:
+#                 unset it (#1079; no other name is read, #967)
 #
 # Usage: sh tests/test_renamed_names.sh [BUILD_DIR]   (default: build)
 # `make test` runs it against the binaries it just built, so coverage-c
@@ -76,7 +77,9 @@ else
 fi
 
 # ── lcsas-shares: LCSAS_KEYSHARE_PASSPHRASE ──────────────────────
-PP_MSG="lcsas-shares: LCSAS_KEYSHARE_PASSPHRASE was renamed: use LCSAS_SHARE_PASSPHRASE"
+# #1079: not "renamed: use LCSAS_SHARE_PASSPHRASE": the cards have no
+# passphrase, so no name is read; the message says to unset the old one.
+PP_MSG="lcsas-shares: LCSAS_KEYSHARE_PASSPHRASE is set, but share cards have no passphrase: unset LCSAS_KEYSHARE_PASSPHRASE and run again"
 check "lcsas-shares with the old variable set" 2 "$PP_MSG" \
     env LCSAS_KEYSHARE_PASSPHRASE=x "$SHARES" "$WORK/none.txt"
 # Set but empty is still set: refused.

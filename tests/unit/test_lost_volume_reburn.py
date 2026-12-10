@@ -106,7 +106,7 @@ def burned(tmp_path):
     label = session.manifests[0].volume_label
     conn.close()
 
-    assert main(["--catalog", str(config.db_path), "copy", "destroy", "--lost", "--yes",
+    assert main(["--catalog", str(config.db_path), "disc", "destroy", "--lost", "--yes",
                  label, "Home"]) == 0
     cfg = tmp_path / "lcsas.toml"
     cfg.write_text(

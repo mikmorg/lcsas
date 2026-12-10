@@ -216,7 +216,7 @@ to manually assemble a rustic-format repository by hand:
 
 ```sh
 /mnt/recovery/bin/<arch>/rustic-static -r /tmp/manual-repo \
-    --password-file ~/key.txt restore latest ~/restored/
+    --password-file ~/password.txt restore latest ~/restored/
 ```
 
 The end result is identical to a successful `restore.sh` run — just
@@ -282,7 +282,7 @@ The message lists each lost pack with its path and the discs that hold
 it.  To repair, mount one of those discs and copy each file back:
 
     cp /mnt/disc/data/98/98f010e8...  <mirror>/data/98/98f010e8...
-    rustic -r <mirror> --password-file <key> check
+    rustic -r <mirror> --password-file <password file> check
     lcsas scan
 
 `rustic check` must report no missing pack, and `lcsas scan` then runs

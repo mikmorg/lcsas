@@ -723,10 +723,12 @@ EVENTS: dict[str, Event] = {
     "disc check passes where no disc is recorded": Event(
         "lcsas verify L --disc --location Bank",
         _verify("--disc", "--device", "/dev/sr0", "--location", "Bank")),
-    "ISO check passes": Event("lcsas verify L", _verify()),
+    # #1009: plain verify reads the disc; --iso checks the ISO image.
+    "ISO check passes": Event("lcsas verify L --iso", _verify("--iso")),
     "batch ISO check passes": Event(
-        "lcsas verify --all",
-        lambda env: _main("--catalog", str(env.db), "verify", "--all")),
+        "lcsas verify --all --iso",
+        lambda env: _main("--catalog", str(env.db), "verify", "--all",
+                          "--iso")),
     "batch disc check passes": Event(
         "lcsas verify --all --disc",
         lambda env: _main("--catalog", str(env.db), "verify", "--all", "--disc",
@@ -743,21 +745,21 @@ EVENTS: dict[str, Event] = {
         "burn-iso --no-verify)", lambda env: _receipt(env, None)),
     # --- discs --------------------------------------------------------
     "the disc is taken out of service": Event(
-        "lcsas copy deprecate L Home",
-        lambda env: _main("--catalog", str(env.db), "copy", "deprecate",
+        "lcsas disc deprecate L Home",
+        lambda env: _main("--catalog", str(env.db), "disc", "deprecate",
                           env.label, "Home")),
     "the disc is destroyed": Event(
-        "lcsas copy destroy L Home",
-        lambda env: _main("--catalog", str(env.db), "copy", "destroy",
+        "lcsas disc destroy L Home",
+        lambda env: _main("--catalog", str(env.db), "disc", "destroy",
                           env.label, "Home")),
     "the last disc is marked lost": Event(
-        "lcsas copy destroy L Home --lost",
-        lambda env: _main("--catalog", str(env.db), "copy", "destroy",
+        "lcsas disc destroy L Home --lost",
+        lambda env: _main("--catalog", str(env.db), "disc", "destroy",
                           env.label, "Home", "--lost", "--yes")),
     # #1097: the reverse of the three above.
     "the disc at Home is put back in service": Event(
-        "lcsas copy reinstate L Home --yes",
-        lambda env: _main("--catalog", str(env.db), "copy", "reinstate",
+        "lcsas disc reinstate L Home --yes",
+        lambda env: _main("--catalog", str(env.db), "disc", "reinstate",
                           env.label, "Home", "--yes")),
     # --- consolidation and deprecation --------------------------------
     "consolidation starts": Event(
@@ -2697,7 +2699,7 @@ def test_status_write_sites_are_the_ones_the_table_was_written_for():
     calls (events that shared a sequence share one call) and 9 status
     writes (#892).  #906 removed the ISO check's event (2 calls, 1
     ``_update_status``), #907 the dead ``abort_consolidation`` (1 call).
-    #1097 added ``copy reinstate``'s ``disc_back_in_service`` (1 call).
+    #1097 added ``disc reinstate``'s ``disc_back_in_service`` (1 call).
     A new one needs rows that reach it."""
     counts = Counter(site.kind for site in status_write_sites())
     assert counts == {"lifecycle event": 26, "_update_status": 17,

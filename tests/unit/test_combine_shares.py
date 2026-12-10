@@ -92,6 +92,31 @@ class TestCombinerInProcess:
         err = capsys.readouterr().err
         assert "combine_shares.py" in err
 
+    def test_retired_passphrase_variable_says_unset_it(
+        self, tmp_path, monkeypatch, capsysbinary
+    ):
+        """#1079: the old variable is refused before any share is read,
+        and the message says the cards have no passphrase and to unset
+        it.  It used to say "renamed: use LCSAS_SHARE_PASSPHRASE", a name
+        this combiner does not read either (#967)."""
+        mns = _make_2of5()
+        f1 = tmp_path / "card1.txt"
+        f4 = tmp_path / "card4.txt"
+        f1.write_text(mns[0] + "\n")
+        f4.write_text(mns[3] + "\n")
+        monkeypatch.setenv("LCSAS_KEYSHARE_PASSPHRASE", "")
+
+        rc = combine_shares.main([str(f1), str(f4)])
+
+        assert rc == combine_shares.EXIT_USAGE == 2
+        cap = capsysbinary.readouterr()
+        assert cap.out == b""
+        assert cap.err.decode() == (
+            "combine_shares.py: LCSAS_KEYSHARE_PASSPHRASE is set, but share "
+            "cards have no passphrase: unset LCSAS_KEYSHARE_PASSPHRASE and "
+            "run again\n"
+        )
+
     def test_no_shares_errors(self, monkeypatch, capsys):
         import io
 
@@ -141,7 +166,7 @@ class TestCombinerInProcess:
         assert cli_main([
             "password", "split", "--repo", "alpha",
             "--threshold", "2", "--shares", "5",
-            "--password-file", str(pw_file), "--out", str(out),
+            "--password-file", str(pw_file), "--output", str(out),
         ]) == 1  # #1087: no config, so not recorded
         capsysbinary.readouterr()
 
@@ -162,7 +187,7 @@ class TestCombinerInProcess:
         out = tmp_path / "shares"
         assert cli_main([
             "password", "split", "--repo", "alpha",
-            "--password-file", str(pw_file), "--out", str(out),
+            "--password-file", str(pw_file), "--output", str(out),
         ]) == 1  # #1087: no config, so not recorded
         capsysbinary.readouterr()
 
@@ -183,7 +208,7 @@ class TestCombinerInProcess:
         out = tmp_path / "shares"
         assert cli_main([
             "password", "split", "--repo", "alpha",
-            "--password-file", str(pw_file), "--out", str(out),
+            "--password-file", str(pw_file), "--output", str(out),
         ]) == 1  # #1087: no config, so not recorded
         capsys.readouterr()
 

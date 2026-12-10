@@ -21,7 +21,7 @@ class TestCLIParsing:
             self.parser.parse_args(["--version"])
 
     def test_init_command(self):
-        args = self.parser.parse_args(["init", "--catalog-path", "/tmp/test.db"])
+        args = self.parser.parse_args(["init", "--catalog", "/tmp/test.db"])
         assert args.command == "init"
 
     def test_repo_add(self):
@@ -92,7 +92,7 @@ class TestDispatchRouting:
         """Verify parser accepts all known commands without errors."""
         parser = build_parser()
         commands = [
-            ["init", "--catalog-path", "/tmp/x.db"],
+            ["init", "--catalog", "/tmp/x.db"],
             ["repo", "add", "fam", "/mnt"],
             ["repo", "list"],
             ["scan"],

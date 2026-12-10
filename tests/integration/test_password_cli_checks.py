@@ -50,7 +50,7 @@ def _split(inst: ScratchInstall, out: Path, *extra: str,
            catalog: Path | None = None) -> int:
     pre = ["--catalog", str(catalog)] if catalog is not None else []
     return main(["--config", str(inst.config), *pre, "password", "split",
-                 "--repo", "alpha", "--out", str(out), *extra])
+                 "--repo", "alpha", "--output", str(out), *extra])
 
 
 # -- 24 ---------------------------------------------------------------------

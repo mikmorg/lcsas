@@ -51,7 +51,7 @@ _logger = logging.getLogger(__name__)
 # below are the only writers of volumes.status (#892).
 #
 # DESTROYED is not in it (#907): no command writes the volume-wide
-# DESTROYED status ("destroy" is the disc-level 'copy destroy').  It stays
+# DESTROYED status ("destroy" is the disc-level 'disc destroy').  It stays
 # a valid value in the volumes.status CHECK constraint, which needs no
 # migration: the tier-1 reader filters on it (db/schema.py
 # TIER1_REQUIRED_VOLUME_STATUS), and an old catalog, or a catalog rebuilt

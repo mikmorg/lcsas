@@ -396,14 +396,14 @@ def load_config(config_path: Path) -> LCSASConfig:  # noqa: C901
 
         [repos.family]
         mirror_path = "/mnt/mirror/family"
-        password_file = "/root/keys/family.key"
+        password_file = "/root/passwords/family.txt"
         # Optional, descriptive only (#701): the folders backed up into
         # this repository.  LCSAS does not run backups.
         sources = ["/srv/photos", "/srv/documents"]
 
         [repos.work]
         mirror_path = "/mnt/mirror/work"
-        password_file = "/root/keys/work.key"
+        password_file = "/root/passwords/work.txt"
         # Optional: split only this repository's password (#587); each
         # key overrides the same [defaults] key for this repository.
         split = true
@@ -649,12 +649,12 @@ def collection_password_errors(
             if pw is None:
                 if not config.allow_unverified_repo_format:
                     errors.append(
-                        f"collection '{cname}': repo '{rname}' has no "
+                        f"collection '{cname}': repository '{rname}' has no "
                         f"password_file"
                     )
             elif pw.exists() and not os.access(pw, os.R_OK):
                 errors.append(
-                    f"collection '{cname}': repo '{rname}': password_file "
+                    f"collection '{cname}': repository '{rname}': password_file "
                     f"is not readable: {pw}"
                 )
     return errors
@@ -920,25 +920,25 @@ def validate_config(config: LCSASConfig) -> list[str]:
     for name, repo in config.repositories.items():
         if not repo.mirror_path.exists():
             errors.append(
-                f"repo '{name}': mirror_path does not exist: {repo.mirror_path}"
+                f"repository '{name}': mirror_path does not exist: {repo.mirror_path}"
             )
         elif not repo.mirror_path.is_dir():
             errors.append(
-                f"repo '{name}': mirror_path is not a directory: "
+                f"repository '{name}': mirror_path is not a directory: "
                 f"{repo.mirror_path}"
             )
         if repo.password_file is not None and not repo.password_file.exists():
             errors.append(
-                f"repo '{name}': password_file does not exist: "
+                f"repository '{name}': password_file does not exist: "
                 f"{repo.password_file}"
             )
         elif repo.password_file is not None:
             note = password_file_lines_warning(repo.password_file)
             if note is not None:
-                _logger.warning("repo '%s': %s", name, note)
+                _logger.warning("repository '%s': %s", name, note)
             for typing_note in password_typing_warnings(
                     repo.password_file, multi_line=note is not None):
-                _logger.warning("repo '%s': %s", name, typing_note)
+                _logger.warning("repository '%s': %s", name, typing_note)
 
     # Check for critical path overlaps that could cause data loss during cleanup.
     # The staging area must not hold, or sit inside, a repository mirror:
@@ -975,12 +975,12 @@ def validate_config(config: LCSASConfig) -> list[str]:
             kind = _overlap(staging_real, repo_real)
             if kind == "identical":
                 errors.append(
-                    f"staging_path and repo '{name}' mirror_path cannot be "
+                    f"staging_path and repository '{name}' mirror_path cannot be "
                     f"identical: {staging_real}"
                 )
             elif kind == "overlap":
                 errors.append(
-                    f"staging_path and repo '{name}' mirror_path cannot "
+                    f"staging_path and repository '{name}' mirror_path cannot "
                     f"overlap: {staging_real} vs {repo_real} "
                     f"(cleaning the staging area would affect the mirror)"
                 )

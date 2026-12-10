@@ -80,13 +80,13 @@ The recovery tiers are documented in `recovery/docs/TIERS.txt` and dispatched by
 
 ### Catalog schema
 
-Volume lifecycle: `STAGING → BURNING → BURNED → VERIFIED → DEPRECATED`, plus `CONSOLIDATING` (entered from VERIFIED while `consolidate/` merges a volume's packs onto a successor); every status change goes through `db/lifecycle.py` (ADR 0004). The volume-wide `DESTROYED` status left the graph (#907) but stays a valid schema value for old catalogs; destroying a disc is per disc (`copy destroy`).
+Volume lifecycle: `STAGING → BURNING → BURNED → VERIFIED → DEPRECATED`, plus `CONSOLIDATING` (entered from VERIFIED while `consolidate/` merges a volume's packs onto a successor); every status change goes through `db/lifecycle.py` (ADR 0004). The volume-wide `DESTROYED` status left the graph (#907) but stays a valid schema value for old catalogs; destroying a disc is per disc (`disc destroy`).
 
 ### Test levels
 
 `tests/` has four levels, run in order by `make test-all` / `make gate`:
 
-1. `tests/unit/` — no external tools required.
+1. `tests/unit/` — no external tools required. The property tests (`test_property_*.py`, hypothesis, a dev dependency only) run up to 200 examples each; `LCSAS_HYPOTHESIS_EXAMPLES=N` runs N, for a long run by hand.
 2. `tests/integration/` — real `rustic`/`xorriso`/`dvdisaster`/`cdemu` binaries, gated behind pytest markers (`requires_rustic`, etc.) so missing tools self-skip rather than fail.
 3. `tests/e2e/` — full-pipeline scripted drills (e.g. `test_burn_verify_disc.py`, live-USB restore).
 4. `tests/recovery_hardening/` — the last gate before a build ships (see `tests/recovery_hardening/README.md`). Each test exists because a specific bug reached production only after slipping through levels 1–3; most are cheap static-analysis/stub-binary checks, plus a handful of opt-in slow gates behind env vars: `LCSAS_FAULT_INJECT=1`, `LCSAS_DIFF=1`, `LCSAS_PETABYTE=1` and `LCSAS_ZSTD_QEMU=1` run weekly (`opt-in-gates.yml`); `LCSAS_COVERAGE=1` and `LCSAS_SANITIZE=1` wrap `make -C recovery coverage-c` / `sanitize`, which `audit-gate.yml` runs on every PR touching tier-1 C. `tests/recovery_hardening/test_ci_gate_inventory.py` finds every skip gate the tests read (an `LCSAS_*` variable, a tool, a module, root) and fails unless each is declared as run by a named workflow job, whose code it checks, or as hand-only with the reason; an `LCSAS_*` variable named here must be one of them.

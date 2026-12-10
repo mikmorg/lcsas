@@ -95,10 +95,10 @@ This walkthrough covers a realistic home archival scenario: two family members a
 
 | Directory | Repository | Password File |
 |-----------|-----------|----------------|
-| `/srv/family1` | `family` | `/root/keys/family.key` |
-| `/srv/family2` | `family` | `/root/keys/family.key` |
-| `/srv/personal1` | `personal` | `/root/keys/personal.key` |
-| `/srv/personal2` | `personal` | `/root/keys/personal.key` |
+| `/srv/family1` | `family` | `/root/passwords/family.txt` |
+| `/srv/family2` | `family` | `/root/passwords/family.txt` |
+| `/srv/personal1` | `personal` | `/root/passwords/personal.txt` |
+| `/srv/personal2` | `personal` | `/root/passwords/personal.txt` |
 
 Both repositories write to 100 GB M-Discs. Each burn cycle produces two discs of every volume — one for the home shelf, one for an offsite safe.
 
@@ -122,11 +122,11 @@ Each repository gets its own password so that compromise of one password does no
 # Seven words picked at random are what docs/ESTATE_PLANNING.md asks for,
 # and they can be written on a card by hand.  The word list is the package
 # `wamerican` on Debian and Ubuntu; without it the files come out empty.
-mkdir -p /root/keys
-grep -E '^[a-z]{3,8}$' /usr/share/dict/words | shuf --random-source=/dev/urandom -n 7 | paste -sd ' ' > /root/keys/family.key
-grep -E '^[a-z]{3,8}$' /usr/share/dict/words | shuf --random-source=/dev/urandom -n 7 | paste -sd ' ' > /root/keys/personal.key
-chmod 600 /root/keys/*.key
-wc -w /root/keys/*.key        # must show 7 words for each file
+mkdir -p /root/passwords
+grep -E '^[a-z]{3,8}$' /usr/share/dict/words | shuf --random-source=/dev/urandom -n 7 | paste -sd ' ' > /root/passwords/family.txt
+grep -E '^[a-z]{3,8}$' /usr/share/dict/words | shuf --random-source=/dev/urandom -n 7 | paste -sd ' ' > /root/passwords/personal.txt
+chmod 600 /root/passwords/*.txt
+wc -w /root/passwords/*.txt        # must show 7 words for each file
 ```
 
 ### Password Backup (Critical)
@@ -136,7 +136,7 @@ lost, all archived data can never be restored — no matter how many discs
 exist. Put each password on paper with one of these, once the repository
 is registered (step 6) and before the first `lcsas stage`:
 
-- **A password card** — `lcsas password card --repo family --out family-card.txt`
+- **A password card** — `lcsas password card --repo family --output family-card.txt`
   prints a card with a box for the password, which you write in by hand, and
   a check code that shows a copied password is right
   (`lcsas password card --check FILE --code CODE`).
@@ -164,12 +164,12 @@ LCSAS uses Rustic to create deduplicated, encrypted local mirrors. Each mirror i
 # Family mirror — one repository backing up two source directories
 rustic init \
   --repo /mnt/mirror/family \
-  --password-file /root/keys/family.key
+  --password-file /root/passwords/family.txt
 
 # Personal mirror — separate password file
 rustic init \
   --repo /mnt/mirror/personal \
-  --password-file /root/keys/personal.key
+  --password-file /root/passwords/personal.txt
 ```
 
 ### 4. Write the LCSAS Config
@@ -202,13 +202,13 @@ password_hints    = "EDIT ME: who holds the password, for example: Ask my sister
 
 [repos.family]
 mirror_path   = "/mnt/mirror/family"
-password_file = "/root/keys/family.key"
+password_file = "/root/passwords/family.txt"
 # Optional, descriptive only: the folders backed up into this repository.
 sources       = ["/srv/family1", "/srv/family2"]
 
 [repos.personal]
 mirror_path   = "/mnt/mirror/personal"
-password_file = "/root/keys/personal.key"
+password_file = "/root/passwords/personal.txt"
 
 # Optional: the discs kept at one location. `lcsas stage --collection
 # bank` stages these repositories for Bank_Box on MDISC100, and holds
@@ -303,13 +303,13 @@ Run this each month. Rustic's CDC (content-defined chunking) means only changed 
 # Family: two directories, one encrypted repository
 rustic backup \
   --repo /mnt/mirror/family \
-  --password-file /root/keys/family.key \
+  --password-file /root/passwords/family.txt \
   /srv/family1 /srv/family2
 
 # Personal: two directories, separate password file
 rustic backup \
   --repo /mnt/mirror/personal \
-  --password-file /root/keys/personal.key \
+  --password-file /root/passwords/personal.txt \
   /srv/personal1 /srv/personal2
 
 # ── Step 2: Scan mirrors for new packs ──
@@ -449,7 +449,7 @@ lcsas burn --session latest --location Bank_Vault
 ### 8. Restoring All of Family
 
 To restore the `family` repository (both `/srv/family1` and `/srv/family2`), you need:
-1. The password file (`/root/keys/family.key`)
+1. The password file (`/root/passwords/family.txt`)
 2. Any subset of discs that collectively contain all the family packs
 
 LCSAS generates a **pick list** telling you exactly which discs to retrieve.
@@ -459,7 +459,7 @@ LCSAS generates a **pick list** telling you exactly which discs to retrieve.
 
 rustic snapshots \
   --repo /mnt/mirror/family \
-  --password-file /root/keys/family.key
+  --password-file /root/passwords/family.txt
 
 # Pick the snapshot you want (e.g., the latest: "abc123def456")
 
@@ -491,7 +491,7 @@ lcsas restore plan abc123def456 --repo family
 # against the assembled cache.
 
 lcsas restore exec abc123def456 /srv/restored \
-  --repo family --password-file /root/keys/family.key
+  --repo family --password-file /root/passwords/family.txt
 
 # LCSAS will:
 #   1. Prepare a restore cache with the repository metadata
@@ -509,21 +509,21 @@ If your home shelf discs are lost or damaged, the offsite discs work identically
 
 ```bash
 # Check the damaged home disc
-lcsas verify ARCHIVE_MD100_2026_0001 --disc --location Home_Shelf
+lcsas verify ARCHIVE_MD100_2026_0001 --location Home_Shelf
 # → If verification fails, a VERIFY_FAIL event is recorded in the
 #   volume's audit trail. Taking the disc out of service is a
 #   separate, explicit step:
-lcsas copy deprecate ARCHIVE_MD100_2026_0001 Home_Shelf
+lcsas disc deprecate ARCHIVE_MD100_2026_0001 Home_Shelf
 
 # Re-plan — LCSAS routes to surviving offsite discs
 lcsas restore plan abc123def456 --repo family
 # Pick list now points to offsite discs instead
 ```
 
-Record a disc you destroyed with `copy destroy`, and one you cannot find with `copy destroy --lost`: both get the disc status `DESTROYED`, and the volume's events say which. A lost disc may be in a stranger's hands, so the command reminds you that it carries the disc catalog and the locked key files (see [docs/DISC_CONFIDENTIALITY.md](docs/DISC_CONFIDENTIALITY.md)). When the last in-service disc of a volume goes, the volume is lost: `lcsas status` shows it as `LOST` (the catalog records `DEPRECATED`), and the command lists the packs now only in the mirror, which the next `lcsas stage` burns again, and, loudly, any pack that was also pruned from the mirror, which neither the mirror nor any disc in service holds any more.
+Record a disc you destroyed with `disc destroy`, and one you cannot find with `disc destroy --lost`: both get the disc status `DESTROYED`, and the volume's events say which. A lost disc may be in a stranger's hands, so the command reminds you that it carries the disc catalog and the locked key files (see [docs/DISC_CONFIDENTIALITY.md](docs/DISC_CONFIDENTIALITY.md)). When the last in-service disc of a volume goes, the volume is lost: `lcsas status` shows it as `LOST` (the catalog records `DEPRECATED`), and the command lists the packs now only in the mirror, which the next `lcsas stage` burns again, and, loudly, any pack that was also pruned from the mirror, which neither the mirror nor any disc in service holds any more.
 
 ```bash
-lcsas copy destroy --lost ARCHIVE_MD100_2026_0001 Offsite_Safe
+lcsas disc destroy --lost ARCHIVE_MD100_2026_0001 Offsite_Safe
 ```
 
 #### Restoring a Single Directory
@@ -534,7 +534,7 @@ Rustic supports path-based filters at restore time:
 # Restore only /srv/family2 from the snapshot
 rustic restore abc123def456 /srv/restored \
   --repo /path/to/restore/cache \
-  --password-file /root/keys/family.key \
+  --password-file /root/passwords/family.txt \
   --filter /srv/family2
 ```
 
@@ -549,7 +549,7 @@ lcsas catalog rebuild /mnt/disc1 /mnt/disc2 \
   --output /var/lib/lcsas/catalog.db
 ```
 
-The rebuilt catalog knows what the newest disc read knew. The command lists what it could not know and the commands that record it again, such as where the discs of the newest burn session are kept (`lcsas verify LABEL --disc --location NAME`). Then run `lcsas scan` and `lcsas status` as usual. Details: [`lcsas catalog rebuild`](docs/workflows/consolidate-and-catalog-ops.md#lcsas-catalog-rebuild).
+The rebuilt catalog knows what the newest disc read knew. The command lists what it could not know and the commands that record it again, such as where the discs of the newest burn session are kept (`lcsas verify LABEL --location NAME`). Then run `lcsas scan` and `lcsas status` as usual. Details: [`lcsas catalog rebuild`](docs/workflows/consolidate-and-catalog-ops.md#lcsas-catalog-rebuild).
 
 ### Summary
 
@@ -894,7 +894,7 @@ ln -s "$PWD/docker/rustic-c" ~/bin/rustic-c
 lcsas scan
 lcsas stage --media CD700
 rustic-c -r /srv/lcsas/mirror/personal \
-    --password-file /srv/lcsas/keys/personal.key backup /srv/data/personal
+    --password-file /srv/lcsas/passwords/personal.txt backup /srv/data/personal
 ```
 
 Both mount `LCSAS_ROOT` (default `/srv/lcsas`) as a **single** bind mount, because

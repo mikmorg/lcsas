@@ -140,7 +140,7 @@ def test_location_list_does_not_call_an_empty_location_current(tmp_path, capsys)
         f'[paths]\nmirror_base = "{tmp_path}"\nstaging = "{tmp_path}"\n'
         f'catalog = "{db_path}"\n'
     )
-    main(["init", "--catalog-path", str(db_path)])
+    main(["init", "--catalog", str(db_path)])
     c = get_connection(db_path)
     create_all(c)
     register_repo(c, "family", "family", "/mnt/mirror/family")
