@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import collections
 import logging
 import os
+import re
 import subprocess
 import threading
 import time
@@ -104,6 +106,106 @@ def optical_timeout(size_bytes: int | None, floor: int) -> int:
     """
     size = size_bytes if size_bytes and size_bytes > 0 else _LARGEST_DISC_BYTES
     return max(floor, int(2 * size / SLOWEST_DRIVE_BYTES_PER_S) + 900)
+
+
+ISO_SECTOR_BYTES = 2048
+
+# One line of ``-exec report_lba``:
+#   File data lba:  0 ,       33 ,        3 ,     5000 , '/data/ab/ab12...'
+# extent index, start sector, sectors, bytes, path (single-quoted).
+_REPORT_LBA_LINE = re.compile(
+    r"^File data lba:\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,"
+    r"\s*'(.*)'\s*$"
+)
+
+
+def parse_report_lba(output: str) -> dict[str, list[tuple[int, int]]]:
+    """Parse ``xorriso -exec report_lba`` output (#1098).
+
+    Returns ``{iso path: [(byte offset, byte length), ...]}`` with each
+    file's extents in extent-index order.  Lines in any other shape (the
+    ``Report layout`` header, notes) are skipped: a caller that expects a
+    file and does not find it treats it as missing, so a format change
+    fails loudly rather than passing.
+    """
+    found: dict[str, list[tuple[int, int, int]]] = {}
+    for line in output.splitlines():
+        m = _REPORT_LBA_LINE.match(line.strip())
+        if m is None:
+            continue
+        xt, lba, _blocks, size = (int(m.group(i)) for i in range(1, 5))
+        found.setdefault(m.group(5), []).append(
+            (xt, lba * ISO_SECTOR_BYTES, size))
+    return {
+        path: [(offset, size) for _, offset, size in sorted(extents)]
+        for path, extents in found.items()
+    }
+
+
+# "N of M MB written": xorriso's own UPDATE lines and cdrecord's
+# "Track 01: N of M MB written" pacifier.
+_BURN_PROGRESS = re.compile(r"(\d+)\s+of\s+(\d+)\s+MB written")
+# Lines of output kept for the error message of a failed run.
+_KEEP_LINES = 200
+
+
+def _run_streaming(
+    cmd: list[str],
+    *,
+    env: dict[str, str] | None,
+    timeout: float,
+    label: str,
+    progress_interval: float,
+) -> tuple[int, str]:
+    """Run *cmd*, logging its output while it runs (#1098).
+
+    stderr goes into stdout, read as text lines (a pacifier ending in
+    ``\r`` is a line too).  A progress line ("N of M MB written") is
+    logged at most every *progress_interval* seconds, the first at once;
+    any other line is logged as it comes.  Returns ``(exit status, the
+    last lines)``.  On a timeout the process is killed and
+    ``subprocess.TimeoutExpired`` raised; on any other exception
+    (Ctrl-C) it is killed too, as ``subprocess.run`` does.
+    """
+    proc = subprocess.Popen(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, errors="replace", env=env,
+    )
+    tail: collections.deque[str] = collections.deque(maxlen=_KEEP_LINES)
+    start = time.monotonic()
+    last_progress = [float("-inf")]
+
+    def _pump() -> None:
+        assert proc.stdout is not None
+        for raw in proc.stdout:
+            line = raw.strip()
+            if not line:
+                continue
+            tail.append(line)
+            m = _BURN_PROGRESS.search(line)
+            if m is None:
+                _logger.info("  xorriso: %s", line)
+                continue
+            now = time.monotonic()
+            if now - last_progress[0] < progress_interval:
+                continue
+            last_progress[0] = now
+            done, total = int(m.group(1)), int(m.group(2))
+            pct = done * 100 // total if total else 0
+            _logger.info("%s: %d of %d MB written (%d%%), %ds elapsed",
+                         label, done, total, pct, int(now - start))
+
+    reader = threading.Thread(target=_pump, daemon=True)
+    reader.start()
+    try:
+        returncode = proc.wait(timeout=timeout)
+    except BaseException:
+        proc.kill()
+        proc.wait()
+        reader.join(timeout=5)
+        raise
+    reader.join(timeout=5)
+    return returncode, "\n".join(tail)
 
 
 class XorrisoRunner(Protocol):
@@ -287,16 +389,66 @@ class SubprocessXorrisoRunner(SubprocessRunnerBase):
             raise
         return output_iso
 
+    def file_extents(
+        self,
+        iso_path: Path,
+        iso_dir: str = "/data",
+        timeout: int = 600,
+    ) -> dict[str, list[tuple[int, int]]]:
+        """Where each file under *iso_dir* lies inside the image (#1098).
+
+        One ``xorriso -find <iso_dir> -type f -exec report_lba`` run: it
+        reads only the image's directory tree, not file data.  Returns
+        ``{iso path: [(byte offset, byte length), ...]}``, the extents in
+        order (a single one for every file LCSAS masters: larger files
+        are refused, :class:`OversizeFileError`).  The caller reads the
+        bytes out of the image itself.
+
+        Raises:
+            RuntimeError: xorriso failed, timed out or is missing.
+        """
+        cmd = [
+            self._binary,
+            "-indev", str(iso_path),
+            "-find", iso_dir, "-type", "f",
+            "-exec", "report_lba", "--",
+        ]
+        try:
+            result = subprocess.run(
+                cmd, capture_output=True, text=True, check=False,
+                env=self._env(), timeout=timeout,
+            )
+        except subprocess.TimeoutExpired as exc:
+            self._handle_timeout("xorriso", "listing the ISO's files", exc)
+        except FileNotFoundError:
+            raise RuntimeError(
+                f"Required tool '{self._binary}' not found on PATH."
+            ) from None
+        if result.returncode != 0:
+            tail = " ".join((result.stderr or "").strip().splitlines()[-3:])
+            raise RuntimeError(
+                f"xorriso could not list the files of {iso_path.name} "
+                f"(exit {result.returncode}): {tail}"
+            )
+        return parse_report_lba(result.stdout or "")
+
     def burn_iso(
         self,
         iso_path: Path,
         device: str = "/dev/sr0",
         timeout: int | None = None,
+        progress_interval: int = 30,
     ) -> None:
         """Burn an ISO image to optical media using DAO mode.
 
         *timeout* defaults to :func:`optical_timeout` of the image's size,
         at least the four hours it used to be (#1081).
+
+        xorriso's output is shown as it comes (#1098), not captured
+        silently for the hours a burn takes: its "N of M MB written"
+        lines every *progress_interval* seconds, other lines as they come
+        (:func:`_run_streaming`).  On failure the last lines are the
+        error's ``stderr``.
         """
         if not iso_path.is_file():
             raise FileNotFoundError(f"ISO file not found: {iso_path}")
@@ -312,10 +464,14 @@ class SubprocessXorrisoRunner(SubprocessRunnerBase):
             str(iso_path),
         ]
         try:
-            subprocess.run(
-                cmd, capture_output=True, text=True, check=True,
-                env=self._env(), timeout=timeout,
+            returncode, tail = _run_streaming(
+                cmd, env=self._env(), timeout=timeout,
+                label=f"Burning {iso_path.name} to {device}",
+                progress_interval=progress_interval,
             )
+            if returncode != 0:
+                raise subprocess.CalledProcessError(
+                    returncode, cmd, output=tail, stderr=tail)
         except subprocess.TimeoutExpired as exc:
             self._handle_timeout("xorriso", f"burning to {device}", exc)
         except subprocess.CalledProcessError as exc:

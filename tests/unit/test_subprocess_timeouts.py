@@ -39,7 +39,7 @@ class TestXorrisoTimeouts:
         assert not output.with_suffix(".iso.tmp").exists()
         assert not output.exists()
 
-    @patch("lcsas.iso.xorriso.subprocess.run")
+    @patch("lcsas.iso.xorriso._run_streaming")
     def test_burn_iso_timeout_raises_runtime_error(self, mock_run, tmp_path):
         """burn_iso raises RuntimeError when the process times out."""
         mock_run.side_effect = subprocess.TimeoutExpired(["xorriso"], 14400)

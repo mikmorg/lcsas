@@ -122,9 +122,22 @@ The end-to-end flow inside a single session:
    - If the media type carries non-zero `ecc_overhead_pct` (i.e. all
      production media), `dvdisaster -mRS03 -c` augments the ISO
      in-place via a temporary copy + atomic rename
-     (`SubprocessDVDisasterRunner.augment_iso`; `LcsasEccRunner` is the
-     dvdisaster-free fallback, FMT-01). Test media (`TEST_TINY`) is
-     implicitly skipped — see `MediaType.ecc_overhead_pct`.
+     (`SubprocessDVDisasterRunner.augment_iso`; dvdisaster is required:
+     no command stages with `LcsasEccRunner`, #1098). Test media
+     (`TEST_TINY`) is implicitly skipped — see
+     `MediaType.ecc_overhead_pct`. After augmenting, the ISO must be
+     exactly the size RS03 gives its pre-ECC image
+     (`smallest_fitting_medium_bytes`) and carry dvdisaster's ECC header
+     right after the ISO data, or the stage fails (#1098). A full
+     `dvdisaster -t` is not run: about 3 min per CD image, over an hour
+     for a BD25.
+   - Before the hash is taken, the finished ISO and its folder are
+     fsynced (#1098). The one read that hashes the whole ISO also
+     hashes every pack file inside it, located with one
+     `xorriso -exec report_lba` run: each must hash to its pack ID. A
+     staged pack is a hardlink to the mirror's file, so a backup or prune
+     writing to the mirror while staging fails the stage here instead of
+     reaching a disc.
    - Before mastering, the staging tree (packs + disc metadata) must fit
      in `media_type.usable_bytes`, the capacity less the ECC share. Since
      the reserve is measured (#811) this is a last check: it fails only
@@ -171,7 +184,9 @@ The end-to-end flow inside a single session:
 7. **Burn (separate phase, `burn_session`)** — for each session-volume:
    - Transition `STAGING → BURNING` (`BurnOrchestrator.burn_session`).
    - `xorriso burn_iso` writes the ISO to `/dev/srN`
-     (`SubprocessXorrisoRunner.burn_iso`).
+     (`SubprocessXorrisoRunner.burn_iso`). xorriso's output is shown as
+     it comes, its "N of M MB written" progress every 30 seconds
+     (#1098).
    - `verify_disc` reads the disc back and compares against the ISO
      (`SubprocessXorrisoRunner.verify_disc`); on pass, transition `BURNING →
      VERIFIED`; on fail, emit a `VERIFY_FAIL` event and return the volume
@@ -732,10 +747,13 @@ to bypass it — production archives without ECC cannot survive a single
 read error and were judged a vestigial misfeature (see GH-36).
 
 `dvdisaster -mRS03 -c` is run on the ISO via a temp copy + atomic rename
-(`SubprocessDVDisasterRunner.augment_iso`). When dvdisaster is unavailable,
-the in-house `lcsas-ecc` binary produces a bidirectionally
-dvdisaster-compatible RS03 image (`LcsasEccRunner.augment_iso`, FMT-01) so
-the burn pipeline can run dvdisaster-free. See
+(`SubprocessDVDisasterRunner.augment_iso`). dvdisaster is required to
+stage production media: the stage, burn, session and consolidate
+commands always use it, and the stage's tool pre-flight refuses a missing
+or too-old dvdisaster (#731). The in-house `lcsas-ecc` binary can also
+write a bidirectionally dvdisaster-compatible RS03 image
+(`LcsasEccRunner.augment_iso`, FMT-01), but no command stages with it;
+it serves the owner-side verify/repair paths (#1098). See
 [`docs/DVDISASTER_RS03_FORMAT.md`](../DVDISASTER_RS03_FORMAT.md) for the
 on-disc RS03 layout. No `-n` is passed (BURN-07): RS03
 augmented images cannot take a redundancy setting — dvdisaster pads the

@@ -210,6 +210,7 @@ GATES: dict[tuple[str, str], Where] = {
     ("tool:setfattr", "recovery_hardening"): HandOnly(_XATTRS),
     ("tool:bash", "unit"): OnRunner(),
     ("tool:sh", "unit"): OnRunner(),
+    ("tool:sha256sum", "unit"): OnRunner(),
     ("tool:git", "unit"): OnRunner(),
     ("tool:git", "recovery_hardening"): OnRunner(),
     ("tool:make", "unit"): OnRunner(),
