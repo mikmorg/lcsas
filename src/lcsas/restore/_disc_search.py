@@ -491,6 +491,8 @@ class DiscSearch:
         self._fs = fs if fs is not None else _DiscFs()
         self.interactive = interactive
         self.catalog_path = catalog_path
+        # #1134: a catalog found, not yet named (_say_found_catalog).
+        self._found_catalog: Path | None = None
         self._repo_data = repo_data
         self._log = log
         self._prompt_in = prompt_in if prompt_in is not None else _ds_read_line
@@ -641,6 +643,7 @@ class DiscSearch:
                     where += f"  It is on a disc newer than: {newest}"
             where = _visible(where)
             counts[where] = counts.get(where, 0) + 1
+        self._say_found_catalog()
         if not counts:
             return []
         return [
@@ -1358,9 +1361,9 @@ class DiscSearch:
                 return None
             self.catalog_path = discovered
             was_auto_discovered = True
-            self._prompt_out(
-                f"[lcsas-restore] auto-discovered catalog at {discovered}\n"
-            )
+            # #1134: said with the next box (_print_swap_prompt) or the
+            # end's disc names, not when no box follows.
+            self._found_catalog = discovered
         result = self._query_catalog(self.catalog_path, pack_id)
         if result is None:
             # Corrupt / locked / missing-tables catalog: treat as "no
@@ -1390,6 +1393,13 @@ class DiscSearch:
             text = "..." + text[-51:]
         return f"|   {text:<54s} |"
 
+    def _say_found_catalog(self) -> None:
+        """Name the catalog found since the last box, once (#253)."""
+        if self._found_catalog is not None:
+            self._prompt_out("[lcsas-restore] auto-discovered catalog at "
+                             f"{self._found_catalog}\n")
+            self._found_catalog = None
+
     def _print_swap_prompt(
         self, pack_id: str,
         cat_result: tuple[list[str], str] | None = None,
@@ -1403,6 +1413,12 @@ class DiscSearch:
         skipped discs taken out (#949); looked up here when not given.
         """
         bar = "+" + "-" * 58 + "+"
+        # The catalog only adds a hint; a disc or folder that cannot be
+        # read must never stop the prompt (rc10 sweep): every probe of it
+        # goes through _DiscFs, which says "not there" instead of raising.
+        if cat_result is None:
+            cat_result = self._lookup_volume_labels(pack_id)
+        self._say_found_catalog()
         lines = [
             "",
             bar,
@@ -1411,11 +1427,6 @@ class DiscSearch:
             "| A disc is required for the next file.                    |",
         ]
 
-        # The catalog only adds a hint; a disc or folder that cannot be
-        # read must never stop the prompt (rc10 sweep): every probe of it
-        # goes through _DiscFs, which says "not there" instead of raising.
-        if cat_result is None:
-            cat_result = self._lookup_volume_labels(pack_id)
         names_discs = cat_result is not None and bool(cat_result[0])
         if cat_result is None:
             # No catalog in use: none given or found, or none that could
@@ -1587,6 +1598,9 @@ class DiscSearch:
                     "are kept.",
                     exit_code=EXIT_READER_QUIT,
                 )
+            # #1134: a copy that could not be read is read again: the
+            # disc may have been reseated (tier 1: forget_unreadable).
+            self._unreadable.clear()
             # #602: copy whatever disc is in now, asked for or not.
             self._drain_visible_discs()
             hit = self._scan_pack_search_paths(pack_id)

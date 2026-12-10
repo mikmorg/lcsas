@@ -208,6 +208,13 @@ typedef struct lcsas_disc_locator {
     size_t n_rejected;
     char   rejected_labels[LCSAS_REJECTED_MAX][64];
     size_t n_rejected_labels;
+    /* #1134: rejected[i] could not be opened or read (1), or failed
+     * authentication (0); and how many failed authentication.  Only
+     * those hold their disc back from the prompt and stop it when the
+     * catalog names no other disc; ENTER at the prompt forgets the
+     * others, so a disc reseated is read again. */
+    unsigned char rejected_unreadable[LCSAS_REJECTED_MAX];
+    size_t n_damaged;
 } lcsas_disc_locator;
 
 /*
@@ -375,6 +382,15 @@ int lcsas_disc_locate_pack(lcsas_disc_locator *l,
  * the caller then stops looking.
  */
 int lcsas_disc_locator_reject_copy(lcsas_disc_locator *l, const char *path);
+
+/*
+ * #1134: set aside the copy at `path` because it could not be opened or
+ * read: it is not returned again for this blob, but its disc is still
+ * asked for (reseating it may cure a read error), and ENTER at the
+ * prompt forgets it.  Returns 0, or -1 as lcsas_disc_locator_reject_copy.
+ */
+int lcsas_disc_locator_reject_unreadable(lcsas_disc_locator *l,
+                                         const char *path);
 
 /* #1072: forget the copies set aside (before and after each blob). */
 void lcsas_disc_locator_clear_rejected(lcsas_disc_locator *l);

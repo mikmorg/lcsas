@@ -27,7 +27,7 @@ from .test_restic_fallback import (
     _make_key_file,
 )
 
-__all__ = ["PASSWORD", "Blob", "RawNode", "build_repo"]
+__all__ = ["PASSWORD", "Blob", "RawNode", "RawTree", "build_repo"]
 
 
 @dataclass(frozen=True)
@@ -57,9 +57,18 @@ class RawNode:
     node: dict[str, object]
 
 
+@dataclass(frozen=True)
+class RawTree:
+    """A folder whose tree blob is *doc*, stored as given (MAC-valid,
+    its id the SHA-256 of *doc*): for a tree blob that is not the shape
+    of a tree (#1133)."""
+
+    doc: bytes
+
+
 #: A file is its content bytes (one plain blob) or a list of Blob.
 #: A directory is a dict of name -> file or directory.
-Tree = dict[str, Union[bytes, list[Blob], RawNode, "Tree"]]
+Tree = dict[str, Union[bytes, list[Blob], RawNode, RawTree, "Tree"]]
 
 
 def build_repo(
@@ -119,6 +128,13 @@ def build_repo(
                 continue
             if isinstance(item, RawNode):
                 nodes.append({"name": nm, **item.node})
+                continue
+            if isinstance(item, RawTree):
+                tid = hashlib.sha256(item.doc).hexdigest()
+                add_blob(item.doc, tid, "tree", None)
+                item_blobs[path] = [tid]
+                nodes.append({"name": nm, "type": "dir", "mode": 0o755,
+                              "subtree": tid})
                 continue
             blobs = [Blob(item)] if isinstance(item, bytes) else item
             for b in blobs:

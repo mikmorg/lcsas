@@ -646,6 +646,153 @@ test_copy_retry_1072(void)
         chmod(shut_path, 0600);
     }
 
+    /* #1134: a copy that cannot be opened, the first one found.  Mode
+     * 000 does not stop root. */
+    if (geteuid() != 0) {
+        char shut[200], shut_path[1400], shutb[200], shutb_path[1400];
+        char rp[1400];
+        snprintf(shut, sizeof shut, "%s/shut1134", tmp);
+        snprintf(shut_path, sizeof shut_path, "%s/data/10/%s", shut, hex);
+        snprintf(shutb, sizeof shutb, "%s/shutb1134", tmp);
+        snprintf(shutb_path, sizeof shutb_path, "%s/data/10/%s", shutb,
+                 hex);
+        (void)put_copy_1072(shut, hex, pack, n, -1, NULL);
+        (void)put_copy_1072(shutb, hex, pack, n, -1, L1072_B);
+        chmod(shut_path, 0);
+        chmod(shutb_path, 0);
+
+        /* (12) The next copy serves, with no "read from another copy"
+         * (the Python reader says that only after a damaged copy). */
+        search[0] = shut; search[1] = good;
+        lcsas_disc_locator_init(&l, search, 2, NULL, 0);
+        rc = read_1072(repo, &mk, &la, &l, NULL, pa, &log);
+        if (rc != 0 || lines_with_1072(log, "source disc read failed") != 1
+                || lines_with_1072(log, "read from another copy") != 0
+                || l.n_rejected != 0) {
+            fprintf(stderr, "FAIL: 1134 (12) past a shut first copy: "
+                            "rc %d\n", rc);
+            fails++;
+        }
+        if (log) fclose(log);
+        lcsas_disc_locator_free(&l);
+
+        /* (13) No other copy: unreadable, and no "pack not found". */
+        lcsas_disc_locator_init(&l, search, 1, NULL, 0);
+        rc = read_1072(repo, &mk, &la, &l, NULL, pa, &log);
+        if (rc != LCSAS_REPO_ERR_UNREADABLE
+                || lines_with_1072(log, "pack not found") != 0) {
+            fprintf(stderr, "FAIL: 1134 (13) one shut copy: rc %d\n", rc);
+            fails++;
+        }
+        if (log) fclose(log);
+        lcsas_disc_locator_free(&l);
+
+        /* (14) The --repo folder's copy cannot be opened: the locator's
+         * copy serves. */
+        (void)put_copy_1072(repo, hex, pack, n, -1, NULL);
+        snprintf(rp, sizeof rp, "%s/data/10/%s", repo, hex);
+        chmod(rp, 0);
+        search[0] = good;
+        lcsas_disc_locator_init(&l, search, 1, NULL, 0);
+        rc = read_1072(repo, &mk, &la, &l, NULL, pa, &log);
+        if (rc != 0) {
+            fprintf(stderr, "FAIL: 1134 (14) shut repo copy: rc %d\n", rc);
+            fails++;
+        }
+        if (log) fclose(log);
+        lcsas_disc_locator_free(&l);
+        chmod(rp, 0600);
+        snprintf(path, sizeof path, "rm -rf '%s/data'", repo);
+        (void)system(path);
+
+        /* (15) A damaged copy on disc A, then one on disc B that cannot
+         * be opened: the prompt names B again (reseating it may help),
+         * never A. */
+        cat = catalog_1072(cat_path, hex, 1);
+        search[0] = bad1; search[1] = shutb;
+        lcsas_disc_locator_init(&l, search, 2, cat, 1);
+        lcsas_disc_locator_set_auto_mount(&l, 0);
+        rc = read_1072(repo, &mk, &la, &l, "q\n", pa, &log);
+        if (!cat || rc != LCSAS_REPO_ERR_DAMAGED || !l.reader_quit
+                || lines_with_1072(log, "is required for the next file") != 1
+                || lines_with_1072(log, "|   " L1072_B) != 1
+                || lines_with_1072(log, "|   " L1072_A) != 0) {
+            fprintf(stderr, "FAIL: 1134 (15) prompt names the shut disc: "
+                            "rc %d\n", rc);
+            fails++;
+        }
+        if (log) fclose(log);
+        lcsas_disc_locator_free(&l);
+
+        /* (15b) The other way round, and ENTER: B is read again, A's
+         * damaged copy stays set aside, and the prompt still names B. */
+        search[0] = shutb; search[1] = bad1;
+        lcsas_disc_locator_init(&l, search, 2, cat, 1);
+        lcsas_disc_locator_set_auto_mount(&l, 0);
+        rc = read_1072(repo, &mk, &la, &l, "\nq\n", pa, &log);
+        if (rc != LCSAS_REPO_ERR_DAMAGED || !l.reader_quit
+                || lines_with_1072(log, "source disc read failed") != 2
+                || lines_with_1072(log, "is damaged") != 1
+                || lines_with_1072(log, "is required for the next file") != 2
+                || lines_with_1072(log, "|   " L1072_B) != 2
+                || lines_with_1072(log, "|   " L1072_A) != 0) {
+            fprintf(stderr, "FAIL: 1134 (15b) ENTER after both: rc %d\n",
+                    rc);
+            fails++;
+        }
+        if (log) fclose(log);
+        lcsas_disc_locator_free(&l);
+
+        /* (16) Only the copy on B, which cannot be opened: the prompt
+         * names both discs; ENTER reads that copy again (one more
+         * "source disc read failed"), then the prompt is back; 'q'. */
+        search[0] = shutb;
+        lcsas_disc_locator_init(&l, search, 1, cat, 1);
+        lcsas_disc_locator_set_auto_mount(&l, 0);
+        rc = read_1072(repo, &mk, &la, &l, "\nq\n", pa, &log);
+        if (rc != LCSAS_REPO_ERR_UNREADABLE || !l.reader_quit
+                || lines_with_1072(log, "source disc read failed") != 2
+                || lines_with_1072(log, "found the disc; continuing") != 1
+                || lines_with_1072(log, "is required for the next file") != 2
+                || lines_with_1072(log, "|   " L1072_B) != 2
+                || lines_with_1072(log, "|   " L1072_A) != 2
+                || lines_with_1072(log, "pack not found") != 0) {
+            fprintf(stderr, "FAIL: 1134 (16) ENTER reads it again: rc %d\n",
+                    rc);
+            fails++;
+        }
+        if (log) fclose(log);
+        lcsas_disc_locator_free(&l);
+
+        /* (17) 's' for those discs: unreadable, and a skip. */
+        lcsas_disc_locator_init(&l, search, 1, cat, 1);
+        lcsas_disc_locator_set_auto_mount(&l, 0);
+        rc = read_1072(repo, &mk, &la, &l, "s\n", pa, &log);
+        if (rc != LCSAS_REPO_ERR_UNREADABLE || l.reader_quit
+                || !l.last_miss_skipped || l.n_skipped != 2) {
+            fprintf(stderr, "FAIL: 1134 (17) s: rc %d\n", rc);
+            fails++;
+        }
+        if (log) fclose(log);
+        lcsas_disc_locator_free(&l);
+        if (cat) lcsas_catalog_close(cat);
+
+        /* (18) The set-aside list: a copy that cannot be opened holds no
+         * disc back and is forgotten by ENTER; a damaged one is not. */
+        lcsas_disc_locator_init(&l, search, 1, NULL, 0);
+        if (lcsas_disc_locator_reject_unreadable(&l, shutb_path) != 0
+                || l.n_rejected != 1 || l.n_rejected_labels != 0
+                || l.n_damaged != 0) {
+            fprintf(stderr, "FAIL: 1134 (18) unreadable set aside\n");
+            fails++;
+        }
+        lcsas_disc_locator_clear_rejected(&l);
+        lcsas_disc_locator_free(&l);
+
+        chmod(shut_path, 0600);
+        chmod(shutb_path, 0600);
+    }
+
     free(ea); free(eb); free(pack);
     rm_tmp_dir(tmp);
 }
@@ -1445,8 +1592,10 @@ main(void)
             }
         }
 
-        /* Tree where "nodes" is a string (not an array).  Hits tree.c
-         * line 213: rc = 0; goto out; — a soft skip (rc stays 0). */
+        /* Tree where "nodes" is a string (not an array).  #1133: the
+         * folder (here the target) is listed as badly stored and the
+         * walk ends INCOMPLETE; it used to be skipped with rc 0 and no
+         * row, so less than the backup holds came back with exit 0. */
         {
             char tdir[] = "/tmp/lcsas_test_wrong_nodes_XXXXXX";
             if (mkdtemp(tdir)) {
@@ -1454,11 +1603,12 @@ main(void)
                     repo, &mk, &ix, FIXTURE_WRONG_NODES_TREE_HEX,
                     tdir, tdir, NULL, NULL
                 );
-                /* Wrong-type "nodes" causes a graceful skip (rc=0). */
-                if (rc2 != 0) {
+                if (rc2 != LCSAS_TREE_INCOMPLETE
+                        || !file_has(tdir, "RESTORE_FAILURES.txt",
+                                     "/\tbadly stored in the backup: ")) {
                     fprintf(stderr,
-                            "FAIL: wrong-nodes-type should rc=0, got %d\n",
-                            rc2);
+                            "FAIL: wrong-nodes-type rc=%d, want INCOMPLETE "
+                            "and a 'badly stored' row\n", rc2);
                     fails++;
                 }
                 {

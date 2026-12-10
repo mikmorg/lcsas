@@ -674,3 +674,132 @@ def test_lcsas_ecc_map_repairs_past_crc_only_capacity(tmp_path: Path) -> None:
     assert f"{len(victims)} unreadable sector(s)" in r.stderr, r.stderr
     assert iso.read_bytes() == original, "repair was not byte-identical"
     assert SubprocessDVDisasterRunner().verify_iso(iso) is True
+
+
+def _file_sha(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _write_at(path: Path, offset: int, data: bytes) -> None:
+    with path.open("r+b") as f:
+        f.seek(offset)
+        f.write(data)
+
+
+def test_lcsas_ecc_computes_layout_without_header_or_crcblocks(
+    tmp_path: Path,
+) -> None:
+    """#1121: with the RS03 header zeroed and no CrcBlocks, lcsas-ecc
+    computes the layout as dvdisaster does -- ndata from the ISO volume
+    size in the PVD, the layer size from the medium size -- and takes it
+    only once the parity confirms it.
+
+    dvdisaster always writes CrcBlocks, and a CrcBlock is part of its
+    CRC sector, so zeroing it in place would leave every codeword with
+    an error (which the parity rightly refuses to confirm).  So the
+    image is first made one with no CrcBlocks: the REAL dvdisaster
+    image, its CrcBlocks stripped, and its parity re-solved by
+    ``lcsas-ecc fix --map`` with every parity sector unreadable.  Its
+    data, header, padding, CRC slots and layout are dvdisaster's.  Then
+    the header sector is zeroed: before #1121 lcsas-ecc said "no RS03
+    ECC header" (exit 2); now fix restores it byte-identically.  The
+    same image with a wrong medium size, or cut short of its CRC layer,
+    is refused (exit 2, untouched), never repaired under a guess.
+
+    The ISO is padded (inside its volume, as stage pads) to the last
+    size on the CD rung, so the image has 8 roots: re-solving 8 parity
+    layers takes seconds where 170 would take many minutes."""
+    ecc_bin = _resolve_lcsas_ecc()
+    if ecc_bin is None:
+        pytest.skip("no runnable lcsas-ecc (build: make -C recovery ecc-arches)")
+
+    src, _ = _padded_fixture(tmp_path, RNG_SEED + 23)
+    iso = tmp_path / "vol.iso"
+    SubprocessXorrisoRunner().create_iso(src, iso, "ECCHDR")
+    _master_padded(src, iso, (246 * 1409 - 2) * SECTOR)
+    SubprocessDVDisasterRunner().augment_iso(iso)
+    with iso.open("rb") as f:
+        f.seek(16 * SECTOR + 80)
+        hdr = int.from_bytes(f.read(4), "little")
+        base = hdr * SECTOR
+        f.seek(base)
+        header = f.read(SECTOR)
+    assert header[:16] == b"*dvdisaster*RS03"
+    ndata = int.from_bytes(header[76:80], "little")
+    spl = int.from_bytes(header[120:128], "little")
+    total = iso.stat().st_size // SECTOR
+    first_crc = (ndata - 1) * spl
+    first_ecc = first_crc + spl
+    assert (ndata, spl) == (247, 1409) and 255 * spl == total
+
+    # No CrcBlocks: zero the block (bytes 1024.. of every CRC sector),
+    # then re-solve the parity with every parity sector an erasure.
+    with iso.open("r+b") as f:
+        for s in range(first_crc, first_ecc):
+            f.seek(s * SECTOR + 1024)
+            f.write(bytes(SECTOR - 1024))
+    mapfile = tmp_path / "parity.map"
+    mapfile.write_text(
+        "# Mapfile. Created by GNU ddrescue version 1.30\n"
+        f"0x{(total - 1) * SECTOR:08X}     +               1\n"
+        f"0x00000000  0x{first_ecc * SECTOR:08X}  +\n"
+        f"0x{first_ecc * SECTOR:08X}  0x{(total - first_ecc) * SECTOR:08X}  -\n"
+    )
+    r = subprocess.run([ecc_bin, "fix", str(iso), "--map", str(mapfile)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    r = subprocess.run([ecc_bin, "verify", str(iso)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    intact = _file_sha(iso)
+
+    # The header zeroed: nothing in the image records the layout now.
+    _write_at(iso, base, bytes(SECTOR))
+    headless = _file_sha(iso)
+    r = subprocess.run([ecc_bin, "verify", str(iso)],
+                       capture_output=True, text=True)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "computed from its ISO volume size and medium size" in r.stderr, (
+        r.stderr
+    )
+    assert "-- 1 damaged data sector(s)" in r.stdout, r.stdout
+
+    # A wrong medium size: 510 sectors appended put the image size two
+    # layers past its own (spl+2 and either side), and past the CD-R
+    # rung.  Refused, untouched.
+    with iso.open("ab") as f:
+        f.write(bytes(510 * SECTOR))
+    grown = _file_sha(iso)
+    r = subprocess.run([ecc_bin, "fix", str(iso)],
+                       capture_output=True, text=True)
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "no RS03 ECC header" in r.stderr, r.stderr
+    assert _file_sha(iso) == grown, "a refused image must be untouched"
+    assert not Path(str(iso) + ".part").exists()
+    os.truncate(iso, total * SECTOR)
+    assert _file_sha(iso) == headless
+
+    # The right size: repaired through the computed layout.
+    r = subprocess.run([ecc_bin, "fix", str(iso)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert _file_sha(iso) == intact, "repair was not byte-identical"
+    r = subprocess.run([ecc_bin, "info", str(iso)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0 and "damaged" not in r.stderr, r.stderr
+
+    # Cut short of the CRC layer: the computed layout (the CD-R rung's,
+    # and the right one) has no CRC layer or parity to confirm it.
+    _write_at(iso, base, bytes(SECTOR))
+    os.truncate(iso, first_crc * SECTOR)
+    cut = _file_sha(iso)
+    r = subprocess.run([ecc_bin, "fix", str(iso)],
+                       capture_output=True, text=True)
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "no RS03 ECC header" in r.stderr, r.stderr
+    assert _file_sha(iso) == cut, "a refused image must be untouched"
+    assert not Path(str(iso) + ".part").exists()

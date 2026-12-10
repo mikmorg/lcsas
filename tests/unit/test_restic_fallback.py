@@ -3648,6 +3648,44 @@ def test_names_kept_apart_both_restore(tmp_path: Path) -> None:
         assert (target / "readme").read_bytes() == b"b"
 
 
+def test_a_trailing_dot_or_space_clash_is_listed(tmp_path: Path) -> None:
+    """#1129: FAT32 and exFAT drop a trailing dot or space, so "dot."
+    opened "dot" and its bytes replaced dot's, with no row.  Hard links
+    stand in for that file system, as for #1068."""
+    from tests.unit.tier3_repo_builder import build_repo
+
+    repo = build_repo(tmp_path, {"README": b"", "README ": {"in": b"x"},
+                                 "README.": b"other", "readme .": b"o",
+                                 "z.txt": b"z"})
+    target = tmp_path / "out"
+    _ignore_case_target(target, "README ", "README.", "readme .")
+    r = PurePythonRestorer(repo, password=PASSWORD)
+    r.restore(target=target)
+    assert r.failures == 3
+    rows = (target / "RESTORE_FAILURES.txt").read_text().splitlines()
+    for name in ("README /", "README.", "readme ."):
+        assert f"{target}/{name}\t{_CLASH}\t" in rows
+    assert (target / "README").stat().st_nlink == 4
+    assert (target / "README").read_bytes() == b""
+    assert (target / "z.txt").read_bytes() == b"z"
+
+
+def test_trailing_dots_kept_apart_all_restore(tmp_path: Path) -> None:
+    """#1129: where the file system keeps "dot", "dot." and "dot "
+    apart (here, and on a resume here), all are restored."""
+    from tests.unit.tier3_repo_builder import build_repo
+
+    tree = {"dot": b"A", "dot.": b"b", "dot ": b"c", "...": b"d", ". .": b"e"}
+    repo = build_repo(tmp_path, tree)
+    target = tmp_path / "out"
+    for _ in range(2):
+        r = PurePythonRestorer(repo, password=PASSWORD)
+        r.restore(target=target)
+        assert r.failures == 0
+        for name, data in tree.items():
+            assert (target / name).read_bytes() == data
+
+
 def test_clear_read_only(tmp_path: Path) -> None:
     """#1068: on Windows a read-only file is made writable before a new
     copy replaces it (os.replace fails on it there)."""

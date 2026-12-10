@@ -12,9 +12,13 @@
  * unlike a dvdisaster-padded full-medium image (~700 MB) -- so the
  * repair path can be gated always-on instead of opt-in.
  *
- * Usage:  ecc_make_fixture <out.img> [--legacy | --big]
+ * Usage:  ecc_make_fixture <out.img> [--legacy | --legacy-pvd | --big]
  *   --legacy  no CrcBlocks: the CRC layer as lcsas-ecc augment wrote it
  *             before #1066, so old images stay covered.
+ *   --legacy-pvd  --legacy, and sector 16 is an ISO primary volume
+ *             descriptor whose volume size is the header's sector, as
+ *             on a real disc: what lcsas-ecc computes the layout from
+ *             when the header and the CrcBlocks are gone (#1121).
  *   --big     a sparse image of 4.7 GB (#1067): ndata 247 / nroots 8,
  *             9000 sectors per layer, so the ECC header (sector
  *             2213998) and the CRC layer lie past 4 GiB.  Sector 16 is
@@ -67,7 +71,7 @@ static void put_header(unsigned char *hdr, unsigned long data_sectors,
     rs03_header_seal(hdr);
 }
 
-static int write_tiny(const char *path, int legacy)
+static int write_tiny(const char *path, int legacy, int pvd)
 {
     rs03_layout L;
     rs03_io io;
@@ -93,6 +97,13 @@ static int write_tiny(const char *path, int legacy)
             img[(size_t) sec * RS03_SECTOR_SIZE + s] =
                 (unsigned char) ((sec * 131 + s * 7 + 11) & 0xff);
         }
+    }
+    if (pvd) {
+        unsigned char *v = img + (size_t) 16 * RS03_SECTOR_SIZE;
+        memset(v, 0, RS03_SECTOR_SIZE);
+        v[0] = 1;
+        memcpy(v + 1, "CD001", 5);
+        put_u32le(v + 80, data_sectors);      /* volume space size */
     }
     put_header(img + (size_t) data_sectors * RS03_SECTOR_SIZE,
                data_sectors, NDATA, spl);
@@ -309,8 +320,11 @@ int main(int argc, char **argv)
 {
     if (argc < 2 || argc > 3
         || (argc == 3 && strcmp(argv[2], "--legacy") != 0
+            && strcmp(argv[2], "--legacy-pvd") != 0
             && strcmp(argv[2], "--big") != 0)) {
-        fprintf(stderr, "usage: %s <out.img> [--legacy | --big]\n", argv[0]);
+        fprintf(stderr,
+                "usage: %s <out.img> [--legacy | --legacy-pvd | --big]\n",
+                argv[0]);
         return 2;
     }
 
@@ -319,5 +333,6 @@ int main(int argc, char **argv)
     if (argc == 3 && strcmp(argv[2], "--big") == 0) {
         return write_big(argv[1]);
     }
-    return write_tiny(argv[1], argc == 3);
+    return write_tiny(argv[1], argc == 3,
+                      argc == 3 && strcmp(argv[2], "--legacy-pvd") == 0);
 }

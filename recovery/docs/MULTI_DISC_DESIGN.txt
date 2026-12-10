@@ -426,7 +426,10 @@ E1. Same pack exists on multiple discs (LCSAS supports replicated
        the other discs the catalog lists (not the disc whose copy
        failed, nor a skipped one; with none left, no prompt and the
        item is "pack damaged").  Tier 3 does the same
-       (DiscSearch.read_blob).]
+       (DiscSearch.read_blob).  #1134: a copy that cannot be opened
+       or read is set aside too (lcsas_disc_locator_reject_unreadable),
+       the first one found included, but its disc is still asked for,
+       and ENTER at the prompt reads it again.]
 
 E2. The heir inserts the wrong disc and presses Enter.
     -> Re-scan does not find the pack.  Prompt re-fires with

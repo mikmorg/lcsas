@@ -1319,6 +1319,7 @@ lcsas_repo_read_blob(const char *repo_path,
     int rc;
     int in_repo = 1;     /* #1072: the --repo copy is not set aside */
     int damaged = 0;     /* #1072: a copy failed authentication */
+    int unreadable = 0;  /* #1134: a copy could not be opened or read */
 
     lcsas_hex_encode(loc->pack_id, 32, hex);
     hex[64] = '\0';
@@ -1361,6 +1362,11 @@ lcsas_repo_read_blob(const char *repo_path,
             rc = LCSAS_REPO_ERR_DAMAGED;
             break;
         }
+        if (!found && unreadable) {
+            /* #1134: no copy could be read (its line is above). */
+            rc = LCSAS_REPO_ERR_UNREADABLE;
+            break;
+        }
         if (!found) {
             /* #1008: not for a disc the reader answered 's' for (the end
              * of the restore counts those), nor after 'q' (the restore
@@ -1378,15 +1384,18 @@ lcsas_repo_read_blob(const char *repo_path,
             fprintf(stderr, "[lcsas-restore] read from another copy at "
                             "%s.\n", path);
         }
-        if (rc == LCSAS_REPO_ERR_UNREADABLE && damaged) {
-            /* #1072: another copy, which could not be read either (its
-             * line is above).  Look on, as the Python reader does; when
-             * none serves, the pack is damaged. */
-            if (lcsas_disc_locator_reject_copy(extra_locator, path) != 0) {
-                rc = LCSAS_REPO_ERR_DAMAGED;
+        if (rc == LCSAS_REPO_ERR_UNREADABLE && extra_locator != NULL) {
+            /* #1072, #1134: a copy that could not be opened or read (its
+             * line is above), the first one or one after a damaged one.
+             * Look on, as the Python reader does; when none serves, the
+             * pack is damaged if a copy was, else unreadable. */
+            if (lcsas_disc_locator_reject_unreadable(extra_locator,
+                                                     path) != 0) {
+                if (damaged) rc = LCSAS_REPO_ERR_DAMAGED;
                 break;
             }
             if (from_repo) in_repo = 0;
+            unreadable = 1;
             continue;
         }
         if (rc != LCSAS_REPO_ERR_DAMAGED || extra_locator == NULL) break;

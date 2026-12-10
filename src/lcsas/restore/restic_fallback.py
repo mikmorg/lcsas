@@ -2363,7 +2363,7 @@ class PurePythonRestorer:
             return
 
         # #1068: the names made in this folder (or kept by a resume), by
-        # their A-Z-lowered form.
+        # their A-Z-lowered form; #1129: less trailing dots and spaces.
         made: dict[str, list[str]] = {}
 
         for node in nodes:
@@ -2387,7 +2387,9 @@ class PurePythonRestorer:
             # #1068: a name another item of this folder already has apart
             # from upper/lower case, on a file system that treats them as
             # one: checked before anything at the path is removed or kept.
-            folded = _ascii_lower(safe_name)
+            # #1129: or apart from trailing dots and spaces, which FAT32
+            # and exFAT drop (tier 1: fold_len, tree.c).
+            folded = _ascii_lower(safe_name).rstrip(". ")
             other = next((o for o in made.get(folded, ()) if o != safe_name),
                          None)
             if other is not None and _case_clash(node_path,
