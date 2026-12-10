@@ -316,6 +316,26 @@ class TestCombinerIsolation:
         assert result.returncode == 0, result.stderr.decode()
         assert result.stdout == _PASSWORD
 
+    def test_the_bundled_stdlib_does_not_shadow_this_pythons(self, tmp_path):
+        """#1130: tools/lib/pythonX.Y is the META builder's whole
+        standard library; a Python of another minor version must keep
+        its own modules (a 3.12 ``re`` stops 3.14 with "SRE module
+        mismatch").  Here that library's ``hashlib``, which keyshare
+        imports, is one that fails."""
+        sandbox = self._stage_meta_layout(tmp_path)
+        version = f"python{sys.version_info.major}.{sys.version_info.minor}"
+        (sandbox / "tools" / "lib" / version / "hashlib.py").write_text(
+            'raise AssertionError("another Python\'s hashlib")\n')
+        mns = _make_2of5()
+        (sandbox / "a.txt").write_text(mns[0] + "\n")
+        (sandbox / "b.txt").write_text(mns[4] + "\n")
+        result = subprocess.run(
+            [sys.executable, "-I", "combine_shares.py", "a.txt", "b.txt"],
+            cwd=sandbox, capture_output=True,
+        )
+        assert result.returncode == 0, result.stderr.decode()
+        assert result.stdout == _PASSWORD
+
     def test_lcsas_is_actually_blocked(self, tmp_path):
         """Sanity: the blocker truly prevents importing lcsas."""
         sandbox = self._stage_meta_layout(tmp_path)
