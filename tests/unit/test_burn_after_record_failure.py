@@ -44,7 +44,7 @@ def one(tmp_path, monkeypatch):
 
 @pytest.fixture
 def two(tmp_path, monkeypatch):
-    env = _setup(tmp_path, monkeypatch, num_packs=3, pack_size=450_000)
+    env = _setup(tmp_path, monkeypatch, num_packs=3, pack_size=400_000)
     assert len(env["manifests"]) == 2
     yield env
     env["conn"].close()

@@ -31,7 +31,7 @@ _BURN = "lcsas.burn.orchestrator.BurnOrchestrator.burn_session"
 def env(tmp_path, monkeypatch):
     """Two volumes of one burn session, staged for Bank (the config's
     default location is Home_Shelf)."""
-    env = _setup(tmp_path, monkeypatch, num_packs=3, pack_size=450_000)
+    env = _setup(tmp_path, monkeypatch, num_packs=3, pack_size=400_000)
     assert len(env["manifests"]) == 2
     env["conn"].execute("UPDATE volumes SET location = 'Bank'")
     env["conn"].commit()
