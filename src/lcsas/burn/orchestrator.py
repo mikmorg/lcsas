@@ -86,6 +86,7 @@ from lcsas.iso.xorriso import (
 )
 from lcsas.packs.snapshot_coverage import LeftOutSnapshot, snapshot_coverage
 from lcsas.staging.builder import MirrorUnavailableError, StagingBuilder
+from lcsas.staging.data_disc_contents import missing_data_disc_contents
 from lcsas.staging.metadata import (
     DiscMetadataSize,
     HolographicInjector,
@@ -766,9 +767,10 @@ class BurnOrchestrator:
         #    those with packs on this volume — and each repository's
         #    metadata/<repo_id>/LCSAS_BACKUP_SET.txt.
         injector = HolographicInjector(staging_root)
+        required_repos = set(packs_by_repo) | self._active_repo_ids()
         injector.inject_metadata(
             mirror_paths,
-            required_repos=set(packs_by_repo) | self._active_repo_ids(),
+            required_repos=required_repos,
             markers=markers,
             snapshot_allow=self._snapshot_allow,
         )
@@ -892,6 +894,15 @@ class BurnOrchestrator:
             )
             injector.write_config_summary(self._config)
             injector.write_disc_care(self._config)
+            # #969: the staged tree is checked against the stated list
+            # of what a data disc carries before it is mastered.
+            incomplete = missing_data_disc_contents(
+                staging_root, required_repos, test_media=media_type.is_test)
+            if incomplete:
+                raise StagingError(
+                    f"The staged tree of {vol_label} is not a whole data "
+                    "disc: " + "; ".join(incomplete) + ". Nothing was "
+                    "mastered; the volume was not created.")
 
             # 6-8. Master the ISO, apply ECC, record its hash, give it
             # its final name.

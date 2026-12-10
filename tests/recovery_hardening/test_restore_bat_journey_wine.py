@@ -47,6 +47,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.recovery_hardening._data_disc import fill_from_list, write_volume_info
 from tests.recovery_hardening._wine_helpers import stop_and_remove_prefix, stop_wineserver
 from tests.recovery_hardening.test_restore_bat_wine_smoke import (
     _harden_prefix_drives,
@@ -724,6 +725,49 @@ def test_a_lower_disc_put_in_is_said_and_the_higher_one_put_back_is_taken(
         assert f"newest data disc: {LABEL_A}" not in out, out
     finally:
         _make_writable(meta)
+
+
+@pytest.mark.parametrize("typed", [True, False], ids=["typed", "old-untyped"])
+def test_a_data_disc_from_the_stated_list_is_the_newest(
+        fresh: _Wine, tmp_path: Path, typed: bool) -> None:
+    """#969: a data disc built from the stated list of what a data disc
+    carries (lcsas.staging.data_disc_contents), its volume_info.json
+    written by the real writer with ``"type": "data"`` or, as on every
+    disc burned before, without it, is taken for a data disc and named
+    by its label.  Q at the folder question then stops with 65."""
+    wine = fresh
+    docs = _docs()
+    _build_set(tmp_path, docs)
+    meta = tmp_path / "meta"
+    _write_meta(meta, [docs])
+    disc = tmp_path / "disc_b"
+    _write_disc(disc, LABEL_B, [docs], [docs],
+                _catalog(tmp_path / "cat.db", [docs], None))
+    write_volume_info(disc, LABEL_B, typed=typed)
+    fill_from_list(disc, [docs.repo_id])
+    tools = f"lcsas tools {'typed' if typed else 'untyped'}"
+    _make_read_only(meta)
+    try:
+        _map_drive(wine.prefix, "g", meta)
+        _map_drive(wine.prefix, "d", disc)
+        run = _Run(wine, "G:\\restore.bat", {
+            "LCSAS_NO_RELOCATE": "1", "LCSAS_TOOLS_DIR": f"C:\\{tools}",
+            "LCSAS_BACKUP_SET": docs.name, "LCSAS_PASSWORD": docs.password,
+        })
+        try:
+            asked = run.answer("Newest data disc: ", "")
+            run.answer("Restore to which folder?", "Q")
+            run.expect("nothing was restored")
+        finally:
+            rc = run.finish()
+        out = run.text
+        _assert_clean(out)
+        assert f" The disc in the drive is {LABEL_B}.\r\n" in asked, asked
+        assert f"newest data disc: {LABEL_B} in drive D:" in out, out
+        assert rc == 65, f"rc={rc}\n{out}"
+    finally:
+        _make_writable(meta)
+        shutil.rmtree(wine.drive_c / tools, ignore_errors=True)
 
 
 def test_menu_shows_names_never_runs_them(fresh: _Wine, tmp_path: Path) -> None:

@@ -24,6 +24,7 @@ from lcsas.db.repos import RetiredSet
 from lcsas.db.snapshots import DISC_BLANKED_SNAPSHOT_COLUMNS
 from lcsas.restore.standalone_builder import build_standalone
 from lcsas.staging.builder import MirrorUnavailableError
+from lcsas.staging.data_disc_contents import VOLUME_TYPE
 from lcsas.staging.repo_marker import RepoMarker, write_repo_marker
 from lcsas.utils.fs import PYTHON_BYTECODE, copy_file, copy_tree, ensure_dir
 from lcsas.utils.pack_layout import METADATA_SUBDIRS
@@ -1155,7 +1156,11 @@ class HolographicInjector:
         # went lives in ``volume_copies`` in the owner's master catalog
         # and in the durable burn receipts (``<db dir>/receipts/``) —
         # deliberately NO location field is written here.  [BURN-08]
+        # #969: "type" says which kind of disc this is, as the META
+        # disc's "meta" does.  Older data discs have no "type" key, so
+        # no reader may need it (staging/data_disc_contents.py).
         info: dict[str, Any] = {
+            "type": VOLUME_TYPE,
             "uuid": volume.uuid,
             "label": volume.label,
             "media_type": volume.media_type,
