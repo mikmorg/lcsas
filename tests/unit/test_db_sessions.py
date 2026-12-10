@@ -153,7 +153,7 @@ def test_a_receipt_naming_the_folder_form_joins_its_session(tmp_path):
     """#1009: ``burn-iso --session`` records what the owner typed, which
     may be the staging folder's dash form; the import joins it to the
     session with the stored (colon) ID, not merely the newest one."""
-    from lcsas.cli.commands.catalog import _receipt_session
+    from lcsas.burn.receipt_import import receipt_session
     from lcsas.db.connection import get_connection
     from lcsas.db.schema import create_all
     from lcsas.db.sessions import add_session_volume, create_session
@@ -172,7 +172,7 @@ def test_a_receipt_naming_the_folder_form_joins_its_session(tmp_path):
         add_session_volume(conn, sid, vol.volume_id, iso_path="/x.iso",
                            iso_sha256="")
     conn.commit()
-    assert _receipt_session(conn, vol.volume_id, old.replace(":", "-")) == old
-    assert _receipt_session(conn, vol.volume_id, old) == old
-    assert _receipt_session(conn, vol.volume_id, "") == new
+    assert receipt_session(conn, vol.volume_id, old.replace(":", "-")) == old
+    assert receipt_session(conn, vol.volume_id, old) == old
+    assert receipt_session(conn, vol.volume_id, "") == new
     conn.close()

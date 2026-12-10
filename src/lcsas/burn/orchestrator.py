@@ -36,13 +36,11 @@ from lcsas.burn.operator import (
     OperatorPrompt,
     eject_tray,
 )
-from lcsas.burn.planning import (
+from lcsas.burn.planning import (  # DiscMetadataTooLargeError: re-exported
     DiscMetadataTooLargeError as DiscMetadataTooLargeError,
 )
-from lcsas.burn.planning import (
-    PlannedVolume,
-    UnderfilledVolume,
-)
+from lcsas.burn.planning import PlannedVolume, UnderfilledVolume
+from lcsas.burn.receipt import BurnReceipt, durable_receipt_name
 from lcsas.burn.tool_versions import ToolPreflight
 from lcsas.config.media import MediaType
 from lcsas.config.settings import LCSASConfig, RepositoryConfig
@@ -590,26 +588,6 @@ class AbortSummary:
     labels: list[str] = field(default_factory=list)
     # Consolidation sources returned to VERIFIED (#677, #817).
     sources_released: list[str] = field(default_factory=list)
-
-
-@dataclass
-class BurnReceipt:
-    """Burn receipt for one disc, emitted after burning it."""
-
-    volume_label: str
-    volume_id: int
-    session_id: str
-    location: str
-    device: str
-    burn_date: str
-    iso_sha256: str
-    verify_passed: bool
-    pack_count: int
-    pack_ids: list[int] = field(default_factory=list)
-    # Post-ECC ISO byte length — travels with the hash so an imported burn
-    # receipt (or a catalog rebuilt from the discs) can still device-
-    # verify the disc after the ISO file is gone (FMA-03).
-    iso_size_bytes: int | None = None
 
 
 class BurnOrchestrator:
@@ -3614,30 +3592,6 @@ class BurnOrchestrator:
         os.replace(work, manifest_path)
         return manifest_path
 
-    @staticmethod
-    def _dump_receipt(receipt: BurnReceipt, path: Path) -> None:
-        """Serialize one burn receipt to *path* (fsynced)."""
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(
-                {
-                    "volume_label": receipt.volume_label,
-                    "volume_id": receipt.volume_id,
-                    "session_id": receipt.session_id,
-                    "location": receipt.location,
-                    "device": receipt.device,
-                    "burn_date": receipt.burn_date,
-                    "iso_sha256": receipt.iso_sha256,
-                    "iso_size_bytes": receipt.iso_size_bytes,
-                    "verify_passed": receipt.verify_passed,
-                    "pack_count": receipt.pack_count,
-                    "pack_ids": receipt.pack_ids,
-                },
-                f,
-                indent=2,
-            )
-            f.flush()
-            os.fsync(f.fileno())
-
     def _write_receipts(
         self,
         receipts: list[BurnReceipt],
@@ -3659,7 +3613,7 @@ class BurnOrchestrator:
             receipt_path = receipts_dir / (
                 f"{receipt.volume_label}_{file_name_part(location)}.json"
             )
-            self._dump_receipt(receipt, receipt_path)
+            receipt.write(receipt_path)
             paths.append(receipt_path)
 
         return paths
@@ -3685,12 +3639,10 @@ class BurnOrchestrator:
         paths: list[Path] = []
         for receipt in receipts:
             # Same ':' sanitization as the session staging dir name.
-            session_part = receipt.session_id.replace(":", "-")
-            receipt_path = receipts_dir / (
-                f"{session_part}_{receipt.volume_label}_"
-                f"{file_name_part(location)}.json"
+            receipt_path = receipts_dir / durable_receipt_name(
+                receipt.session_id or "", receipt.volume_label, location,
             )
-            self._dump_receipt(receipt, receipt_path)
+            receipt.write(receipt_path)
             _logger.info(
                 "Burn receipt: %s — print it and file it with the disc.",
                 receipt_path,

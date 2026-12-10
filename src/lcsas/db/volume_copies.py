@@ -512,6 +512,28 @@ def touch_last_verified(
     return True
 
 
+def fill_missing_iso(
+    conn: sqlite3.Connection,
+    disc: VolumeCopy,
+    iso_sha256: str | None,
+    iso_size_bytes: int | None,
+) -> None:
+    """Give *disc* the ISO hash and size it lacks, keeping any it has.
+
+    A disc recorded by ``verify --disc --location`` after a rebuild has
+    neither; a receipt of that disc fills them in (#754).  Writes in the
+    caller's transaction.
+    """
+    conn.execute(
+        "UPDATE volume_copies SET "
+        "iso_sha256 = CASE WHEN COALESCE(iso_sha256, '') "
+        "= '' THEN ? ELSE iso_sha256 END, "
+        "iso_size_bytes = COALESCE(iso_size_bytes, ?) "
+        "WHERE id = ?",
+        (iso_sha256, iso_size_bytes, disc.id),
+    )
+
+
 def find_stale_copies(
     conn: sqlite3.Connection,
     older_than_days: int = 365,

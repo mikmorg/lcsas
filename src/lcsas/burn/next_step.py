@@ -237,3 +237,45 @@ def split_after_stage_text(found: SplitAfterStage) -> str:
         f"abort {s.session_id}', then 'lcsas stage --for-location "
         f"{s.location}'."
     )
+
+
+def restage_hint(location: str) -> str:
+    """The one next step for a disc that failed verification (#671).
+
+    It is what `lcsas stage --for-location` already does: packs of a
+    volume whose disc failed verification count as missing at that
+    location (``get_unarchived_or_missing_at_location``), so they are
+    staged again on a new volume.
+    """
+    return (
+        f"Stage it again for that location with 'lcsas stage "
+        f"--for-location {location}', then burn the new volume."
+    )
+
+
+def reburn_hint(
+    conn: sqlite3.Connection, volume_id: int, location: str,
+) -> str:
+    """The one next step for a burn that failed verification and recorded
+    no disc (#728).
+
+    While the session's ISO is still in the staging area, burn the same
+    session again: the step the burn command itself prints, and it keeps
+    the volume and its label.  Once the ISO is gone, stage the packs again
+    for that location (:func:`restage_hint`).
+    """
+    from lcsas.db.sessions import retained_iso_session
+    from lcsas.db.volume_copies import has_verified_disc_at
+
+    session_id = retained_iso_session(conn, volume_id)
+    if session_id is None:
+        return restage_hint(location)
+    # #814: the burn skips a volume whose earlier disc there is still
+    # recorded as verified, unless --reburn.
+    reburn = (" --reburn" if has_verified_disc_at(conn, volume_id, location)
+              else "")
+    return (
+        f"Its ISO is still in the staging area: burn it again with "
+        f"'lcsas burn --session {session_id} --location {location}"
+        f"{reburn}'."
+    )
