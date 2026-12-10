@@ -1161,10 +1161,39 @@ fuzz-rs03: $(FUZZ_BUILD)/fuzz_rs03_parse
 	    $(FUZZ_DIR)/corpus/rs03/
 	@echo "[fuzz-rs03] 30min PASS — 0 crashes"
 
+# ── fuzz_rs03_parse, 32-bit (#1070) ──────────────────────────────
+# `unsigned long` and `size_t` are 32 bits on Windows (long) and armv7
+# (both), where a corrupt header once wrapped 255 * spl into a heap
+# overwrite that the LP64 harness above cannot see.  The same harness,
+# built for i386, runs every input of the rs03 corpus -- the committed
+# seeds and whatever fuzz-rs03-smoke just added -- once each.  Ubuntu
+# ships no i386 libFuzzer or clang ASan runtime, so this is gcc -m32
+# with ASan + UBSan (apt g++-multilib: the 32-bit libc and sanitizer
+# runtimes) and a plain replay main (fuzz/replay_main.c) in place of
+# libFuzzer: a corpus run, not a fuzzing run.
+$(FUZZ_BUILD)/fuzz_rs03_parse32: $(FUZZ_DIR)/fuzz_rs03_parse.c \
+        $(FUZZ_DIR)/replay_main.c \
+        $(FUZZ_RS03_SRCS) $(ECC_DIR)/rs03.h $(ECC_DIR)/gf256.h
+	@command -v gcc >/dev/null 2>&1 || { echo "[fuzz] need gcc (apt install g++-multilib)"; exit 1; }
+	@mkdir -p $(FUZZ_BUILD)
+	gcc -m32 -fsanitize=address,undefined -fno-sanitize-recover=all \
+	    -O1 -g -fno-omit-frame-pointer \
+	    -std=c89 -D_POSIX_C_SOURCE=200809L -D_FILE_OFFSET_BITS=64 \
+	    -Wno-long-long \
+	    -I $(ECC_DIR) \
+	    $(FUZZ_DIR)/fuzz_rs03_parse.c $(FUZZ_DIR)/replay_main.c \
+	    $(FUZZ_RS03_SRCS) \
+	    -o $(FUZZ_BUILD)/fuzz_rs03_parse32
+
+fuzz-rs03-32-smoke: $(FUZZ_BUILD)/fuzz_rs03_parse32
+	$(FUZZ_BUILD)/fuzz_rs03_parse32 $(FUZZ_DIR)/corpus/rs03/*
+	@echo "[fuzz-rs03-32-smoke] i386 corpus run PASS — 0 crashes"
+
 # ── fuzz-smoke (all harnesses × 60 s) ────────────────────────────
-# Runs all eight LibFuzzer harnesses for 60 seconds each (~8 min total).
-# Used by the audit-gate composite target below.
-fuzz-smoke: fuzz-json-smoke fuzz-b64-smoke fuzz-zstd-smoke fuzz-path-smoke fuzz-repo-smoke fuzz-keyshare-smoke fuzz-tree-smoke fuzz-rs03-smoke
+# Runs all eight LibFuzzer harnesses for 60 seconds each (~8 min total),
+# then the rs03 corpus through a 32-bit build.  Used by the
+# audit-gate composite target below.
+fuzz-smoke: fuzz-json-smoke fuzz-b64-smoke fuzz-zstd-smoke fuzz-path-smoke fuzz-repo-smoke fuzz-keyshare-smoke fuzz-tree-smoke fuzz-rs03-smoke fuzz-rs03-32-smoke
 	@echo "[fuzz-smoke] all harnesses: 0 crashes"
 
 # ── audit-gate ────────────────────────────────────────────────────
@@ -1178,7 +1207,8 @@ fuzz-smoke: fuzz-json-smoke fuzz-b64-smoke fuzz-zstd-smoke fuzz-path-smoke fuzz-
 # Steps (in order):
 #   1. coverage-c    — gcov line coverage report (~2 min)
 #   2. sanitize      — ASan + UBSan + LSan gate  (~2 min, needs clang)
-#   3. fuzz-smoke    — 8 harnesses × 60 s        (~8 min, needs clang)
+#   3. fuzz-smoke    — 8 harnesses × 60 s, rs03 corpus also i386
+#                      (~8 min, needs clang and g++-multilib)
 #   4. coverage_check — per-file threshold check
 #
 # Expected to run in under 10 min on a 4-core dev machine.
@@ -1203,7 +1233,7 @@ audit-gate:
 	    --json $(abspath $(BUILD))/coverage.json
 	@echo "[audit-gate] Step 3/4: sanitize"
 	$(MAKE) sanitize
-	@echo "[audit-gate] Step 4/4: fuzz-smoke (8 harnesses × 60 s)"
+	@echo "[audit-gate] Step 4/4: fuzz-smoke (8 harnesses × 60 s, rs03 corpus also i386)"
 	$(MAKE) fuzz-smoke
 	@echo "[audit-gate] PASS"
 
@@ -1232,4 +1262,4 @@ fault-inject: $(BUILD)/malloc_inject.so
 	python3 scripts/run_fault_inject.py --max-sweep $(MAX_N)
 	@echo "[fault-inject] PASS: 0 crashes across all test binaries"
 
-.PHONY: all all-arches test test-e2e test-bare-path test-windows windows macos clean manifest vendored-pin repro-check check-toolchain bin-parity zig-aarch64 keyshare-arches ecc-arches coverage-c coverage-c-run decontaminate sanitize sanitize-run fuzz-json-smoke fuzz-json fuzz-b64-smoke fuzz-b64 fuzz-zstd-smoke fuzz-zstd fuzz-path-smoke fuzz-path fuzz-repo-smoke fuzz-repo fuzz-keyshare-smoke fuzz-keyshare fuzz-tree-smoke fuzz-tree fuzz-rs03-smoke fuzz-rs03 fuzz-smoke audit-gate fault-inject
+.PHONY: all all-arches test test-e2e test-bare-path test-windows windows macos clean manifest vendored-pin repro-check check-toolchain bin-parity zig-aarch64 keyshare-arches ecc-arches coverage-c coverage-c-run decontaminate sanitize sanitize-run fuzz-json-smoke fuzz-json fuzz-b64-smoke fuzz-b64 fuzz-zstd-smoke fuzz-zstd fuzz-path-smoke fuzz-path fuzz-repo-smoke fuzz-repo fuzz-keyshare-smoke fuzz-keyshare fuzz-tree-smoke fuzz-tree fuzz-rs03-smoke fuzz-rs03 fuzz-rs03-32-smoke fuzz-smoke audit-gate fault-inject

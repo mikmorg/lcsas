@@ -538,3 +538,139 @@ def test_lcsas_ecc_repairs_crc_layer_damage(tmp_path: Path) -> None:
             f"{name}: not recovered byte-identical after lcsas-ecc repaired "
             f"CRC-layer damage"
         )
+
+
+def _augmented_fixture(tmp_path: Path, seed: int) -> tuple[Path, bytes]:
+    """A dvdisaster-augmented ISO of NUM_FILES random files, and its bytes."""
+    src = tmp_path / "src"
+    src.mkdir()
+    rng = random.Random(seed)
+    for i in range(NUM_FILES):
+        (src / f"file_{i:03d}.bin").write_bytes(
+            rng.randbytes(rng.randint(100_000, 200_000))
+        )
+    iso = tmp_path / "vol.iso"
+    _make_iso(src, iso)
+    SubprocessDVDisasterRunner().augment_iso(iso, redundancy_pct=REDUNDANCY_PCT)
+    return iso, iso.read_bytes()
+
+
+def _header_sector(iso_bytes: bytes) -> int:
+    """The RS03 header's sector: right after the ISO volume (PVD size)."""
+    return int.from_bytes(iso_bytes[16 * SECTOR + 80:16 * SECTOR + 84], "little")
+
+
+@pytest.mark.parametrize("damage", ["sectors-field", "zeroed"])
+def test_lcsas_ecc_rebuilds_damaged_dvdisaster_header(
+    tmp_path: Path, damage: str,
+) -> None:
+    """#1070: lcsas-ecc checks the RS03 header's self-CRC.  A damaged
+    header of a REAL dvdisaster image is not trusted; the layout is
+    rebuilt from the CrcBlocks dvdisaster wrote, the header sector is
+    counted as damage, and fix restores the image byte-identically --
+    which real dvdisaster then accepts as intact.  This proves lcsas-ecc
+    reads dvdisaster's CrcBlocks as dvdisaster writes them."""
+    ecc_bin = _resolve_lcsas_ecc()
+    if ecc_bin is None:
+        pytest.skip("no runnable lcsas-ecc (build: make -C recovery ecc-arches)")
+
+    iso, original = _augmented_fixture(tmp_path, RNG_SEED + 17)
+    hdr = _header_sector(original)
+    assert original[hdr * SECTOR:hdr * SECTOR + 16] == b"*dvdisaster*RS03"
+    buf = bytearray(original)
+    if damage == "zeroed":
+        buf[hdr * SECTOR:(hdr + 1) * SECTOR] = bytes(SECTOR)
+    else:
+        buf[hdr * SECTOR + 68] ^= 0x01       # the sectors field
+    iso.write_bytes(bytes(buf))
+    del buf
+
+    r = subprocess.run([ecc_bin, "verify", str(iso)],
+                       capture_output=True, text=True)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "recorded in its CRC blocks" in r.stderr, r.stderr
+    assert "-- 1 damaged data sector(s)" in r.stdout, r.stdout
+
+    r = subprocess.run([ecc_bin, "fix", str(iso)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert iso.read_bytes() == original, "repair was not byte-identical"
+    assert SubprocessDVDisasterRunner().verify_iso(iso) is True, (
+        "dvdisaster must agree the repaired image is intact"
+    )
+
+
+def _write_mapfile(path: Path, bad: list[int], total_sectors: int) -> None:
+    """A ddrescue mapfile marking `bad` sectors unreadable.  Written by
+    the real ``ddrescuelog`` when it is installed (CI installs gddrescue),
+    else by hand in the same format."""
+    tool = shutil.which("ddrescuelog")
+    if tool:
+        subprocess.run(
+            [tool, "-b2048", f"-s{total_sectors * SECTOR}",
+             "--create-mapfile=-+", str(path)],
+            input="".join(f"{s}\n" for s in sorted(bad)),
+            check=True, capture_output=True, text=True,
+        )
+        return
+    lines = ["# Mapfile. Created by GNU ddrescuelog version 1.30",
+             "0x00000000     ?               1"]
+    pos = 0
+    for s in sorted(set(bad)):
+        if s * SECTOR > pos:
+            lines.append(f"0x{pos:08X}  0x{s * SECTOR - pos:08X}  +")
+        lines.append(f"0x{s * SECTOR:08X}  0x{SECTOR:08X}  -")
+        pos = (s + 1) * SECTOR
+    if pos < total_sectors * SECTOR:
+        lines.append(f"0x{pos:08X}  0x{total_sectors * SECTOR - pos:08X}  +")
+    path.write_text("\n".join(lines) + "\n")
+
+
+def test_lcsas_ecc_map_repairs_past_crc_only_capacity(tmp_path: Path) -> None:
+    """#1067: a ddrescue read-error map makes unreadable sectors erasures.
+
+    On a REAL dvdisaster image, one codeword position loses 10 data
+    sectors (the CRC layer flags them) and enough parity sectors (which
+    nothing flags: the decoder meets them as unknown errors at two roots
+    each) to exceed the parity without the map.  `lcsas-ecc fix` fails
+    without it; with `--map` every loss is an erasure at one root each,
+    and the image is restored byte-identically -- which dvdisaster then
+    accepts as intact."""
+    ecc_bin = _resolve_lcsas_ecc()
+    if ecc_bin is None:
+        pytest.skip("no runnable lcsas-ecc (build: make -C recovery ecc-arches)")
+
+    iso, original = _augmented_fixture(tmp_path, RNG_SEED + 19)
+    hdr = _header_sector(original) * SECTOR
+    ndata = int.from_bytes(original[hdr + 76:hdr + 80], "little")
+    nroots = int.from_bytes(original[hdr + 80:hdr + 84], "little")
+    spl = int.from_bytes(original[hdr + 120:hdr + 128], "little")
+    total = len(original) // SECTOR
+    assert ndata + nroots == 255 and 255 * spl == total
+    n_data = 10
+    n_parity = (nroots - n_data) // 2 + 1          # n_data + 2*n_parity > nroots
+    assert n_data + n_parity <= nroots
+    pos = DAMAGE_START_SECTOR                     # inside the files' data
+    victims = [layer * spl + pos for layer in range(n_data)] + [
+        layer * spl + pos for layer in range(ndata, ndata + n_parity)
+    ]
+    buf = bytearray(original)
+    for s in victims:
+        buf[s * SECTOR:(s + 1) * SECTOR] = bytes(SECTOR)
+    iso.write_bytes(bytes(buf))
+    damaged = bytes(buf)
+    del buf
+    mapfile = tmp_path / "disc.map"
+    _write_mapfile(mapfile, victims, total)
+
+    r = subprocess.run([ecc_bin, "fix", str(iso)],
+                       capture_output=True, text=True)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert iso.read_bytes() == damaged, "a failed fix must not touch the image"
+
+    r = subprocess.run([ecc_bin, "fix", str(iso), "--map", str(mapfile)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert f"{len(victims)} unreadable sector(s)" in r.stderr, r.stderr
+    assert iso.read_bytes() == original, "repair was not byte-identical"
+    assert SubprocessDVDisasterRunner().verify_iso(iso) is True

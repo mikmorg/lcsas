@@ -14,8 +14,15 @@
  * verify → fix (over the in-memory rs03_io backend) and lets ASan/UBSan
  * catch any memory or UB defect.
  *
+ * `unsigned long` and `size_t` are 32 bits on Windows/armv7, where a
+ * corrupt header once wrapped 255 * spl into a heap overwrite that the
+ * LP64 build could not see (#1070), so the audit gate also builds this
+ * harness for i386 (gcc -m32, ASan + UBSan, with replay_main.c in place
+ * of libFuzzer) and runs the corpus through it.
+ *
  * Compile / run:
  *   make -C recovery fuzz-rs03-smoke      # 60 s
+ *   make -C recovery fuzz-rs03-32-smoke   # the corpus once, i386
  *   make -C recovery fuzz-rs03            # 30 min
  */
 #include "rs03.h"
@@ -29,28 +36,13 @@
  * branch in parse/verify/fix on realistic small images. */
 #define MAX_IMG (4u * 1024u * 1024u)
 
-int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
+/* parse -> verify -> fix over the `size`-byte image `img`. */
+static void run(unsigned char *img, size_t size)
 {
-    unsigned char *img;
     unsigned char *bad;
     rs03_layout    L;
     rs03_io        io;
     rs03_mem       mem;
-
-    if (size > MAX_IMG) {
-        size = MAX_IMG;
-    }
-
-    /* Mutable copy so rs03_fix (writes in place) and ASan can see the
-     * exact allocation bounds. */
-    img = (unsigned char *)malloc(size + 1u);
-    if (img == NULL) {
-        return 0;
-    }
-    if (size > 0u) {
-        memcpy(img, data, size);
-    }
-    img[size] = 0u; /* sentinel */
 
     memset(&L, 0, sizeof(L));
     rs03_io_mem(&io, &mem, img, size);
@@ -74,6 +66,54 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             free(bad);
         }
     }
+}
+
+/*
+ * Give every header and CrcBlock in `img` a good self-CRC (#1070).  A
+ * fuzzer cannot forge a CRC-32, so without this pass a header that fails
+ * its self-CRC would wall off the geometry checks, verify and fix -- the
+ * code the 32-bit run exists to cover.
+ */
+static void seal(unsigned char *img, size_t size)
+{
+    size_t off;
+    for (off = 0; off + RS03_SECTOR_SIZE <= size; off += RS03_SECTOR_SIZE) {
+        if (memcmp(img + off, RS03_COOKIE, RS03_COOKIE_LEN) == 0
+            && off + RS03_HEADER_BYTES <= size) {
+            rs03_header_seal(img + off);
+        }
+        if (memcmp(img + off + 1024, RS03_COOKIE, RS03_COOKIE_LEN) == 0) {
+            rs03_crcblock_seal(img + off);
+        }
+    }
+}
+
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
+{
+    unsigned char *img;
+
+    if (size > MAX_IMG) {
+        size = MAX_IMG;
+    }
+
+    /* Mutable copy so rs03_fix (writes in place) and ASan can see the
+     * exact allocation bounds.  Run it as it came (a damaged header, the
+     * CrcBlock and parity fallbacks), then sealed. */
+    img = (unsigned char *)malloc(size + 1u);
+    if (img == NULL) {
+        return 0;
+    }
+    if (size > 0u) {
+        memcpy(img, data, size);
+    }
+    img[size] = 0u; /* sentinel */
+    run(img, size);
+
+    if (size > 0u) {
+        memcpy(img, data, size);
+    }
+    seal(img, size);
+    run(img, size);
 
     free(img);
     return 0;

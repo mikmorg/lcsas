@@ -189,12 +189,13 @@ jobs:
         # tenth of the suite.  Master push 48104776901 (c48f7de5,
         # 2026-12-08): 433 passed / 14 skipped (the LCSAS_ECC_REPAIR
         # tests, ziglang, stock restic: they run in ecc-repair.yml or by
-        # hand).  Floor 424 (2% below); ceiling 16 (measured + 2).  The
+        # hand).  Floor 424 (2% below); ceiling 16 (measured + 2), 19 since
+        # #1067/#1070 added three more LCSAS_ECC_REPAIR tests.  The
         # named tests are the restore paths this job exists to prove; each
         # PASSED in that run.  Re-baseline from a known-good run's printed
         # values, never to chase a flake.
         run: |
-          python3 scripts/ci_min_passed.py /tmp/integration.xml --min-passed 424 --max-skipped 16 \
+          python3 scripts/ci_min_passed.py /tmp/integration.xml --min-passed 424 --max-skipped 19 \
             --require tests/integration/test_disc_only_restore.py::TestDiscOnlyRestore::test_restore_family_from_discs_only \
             --require tests/integration/test_meta_volume_restore.py::TestMetaVolumeRestore::test_restored_files_match_originals \
             --require tests/integration/test_pure_python_restore.py::TestPurePythonFallbackRestore::test_fallback_matches_rustic_restore \
@@ -252,11 +253,15 @@ jobs:
       # (42 + 2: a test turning into a skip fails however large the suite
       # gets).  ci_min_passed prints the values a re-baseline would use:
       # copy them from a known-good run, never to chase a flake.
-      # #1104: +16, test_target_filesystems.py (14, LCSAS_TARGET_FS) and
-      # test_old_release_restore.py (2, LCSAS_OLD_RELEASE), which
-      # target-fs.yml and old-release.yml run.
-      FLOOR: "1632"
-      MAX_SKIPPED: "60"
+      # #1100 wired shamir-mnemonic, attr, zig and the shipped tier-2
+      # rustic: PR run 48431343191 (2026-12-10): 1731 passed / 39 skipped
+      # (the xfail and the four root cases, which the last step runs as
+      # root, among them).  FLOOR = 1696 (2% below); MAX_SKIPPED = 41.
+      # #1104: +16 skips, test_target_filesystems.py (14, LCSAS_TARGET_FS)
+      # and test_old_release_restore.py (2, LCSAS_OLD_RELEASE), which
+      # target-fs.yml and old-release.yml run: MAX_SKIPPED = 57.
+      FLOOR: "1696"
+      MAX_SKIPPED: "57"
 
     steps:
       - name: Checkout
@@ -325,13 +330,57 @@ jobs:
           # actually run here instead of skipping — raising the floor.
           # gcc-mingw-w64-x86-64 builds the stub .exe the restore.bat rows
           # of the script contract table run under wine (#887).
-          sudo apt-get install -y xorriso dvdisaster qemu-user-static wine \
+          # attr gives setfattr/getfattr, without which test_tier1_xattrs.py
+          # (#190, the #361 out-of-bounds read) skipped in every job (#1100).
+          sudo apt-get install -y attr xorriso dvdisaster qemu-user-static wine \
             gcc-mingw-w64-x86-64
           xorriso -version
           dvdisaster --version
+          setfattr --version
 
       - name: Install LCSAS (editable, with dev deps)
         run: make dev
+
+      - name: Install the reference SLIP-0039 library (pinned by hash)
+        # #1100: RESTORE_STANDARD_TOOLS.txt tells the heir to combine the
+        # share cards with Trezor's shamir-mnemonic, and the test that
+        # checks it can (test_reference_slip39_recovers_lcsas_split)
+        # skipped everywhere: nothing installed it.  Version and wheel
+        # hash are pinned in the requirements file; it needs no deps.
+        run: |
+          pip install --no-deps --only-binary :all: --require-hashes \
+            -r .github/requirements/shamir-mnemonic.txt
+          python -c "import shamir_mnemonic"
+
+      - name: Install the pinned zig toolchain (recovery/TOOLCHAIN)
+        # #1100: test_tier1_windows_names_wine.py's long-path helper
+        # (lcsas_w_path, the \\?\ prefix) is built with zig and skipped
+        # without it.  The same pin bin-parity.yml builds the bins with.
+        # The stub .exe of the script contract still uses mingw: it is
+        # tried first, and the ziglang module puts no `zig` on PATH.
+        run: |
+          pip install "$(cat recovery/TOOLCHAIN)"
+          python3 -m ziglang version
+
+      - name: Fetch the shipped tier-2 rustic (musl + windows-gnu, pinned)
+        # #1100: the rustic a META disc ships as tier 2 (the musl
+        # rustic-static, the windows-gnu rustic.exe) was never executed:
+        # this job's rustic is the -gnu build of install-rustic, and the
+        # e2e fixtures build META without the upstream cache.  Fetch just
+        # those two archives with the script `make fetch-recovery` uses,
+        # against their lines of recovery/UPSTREAM.sha256 (hash-checked
+        # there; the manifest itself is not changed), into a cache that
+        # test_upstream_rustic_shipped.py reads.
+        run: |
+          set -euo pipefail
+          pins="$RUNNER_TEMP/upstream-rustic.sha256"
+          grep -E '^[0-9a-f]{64}  rustic/(x86_64-unknown-linux-musl|x86_64-pc-windows-gnu)/' \
+            recovery/UPSTREAM.sha256 > "$pins"
+          cat "$pins"
+          test "$(wc -l < "$pins")" -eq 2
+          sh recovery/scripts/fetch_upstream.sh --manifest "$pins" \
+            --cache "$RUNNER_TEMP/recovery-binaries"
+          echo "LCSAS_RECOVERY_CACHE=$RUNNER_TEMP/recovery-binaries" >> "$GITHUB_ENV"
 
       - name: Build host tier-1 binaries + C unit tests
         # Gives the tier-1 hardening tests a build/lcsas-restore to target,
@@ -355,7 +404,26 @@ jobs:
             --require tests/recovery_hardening/test_restore_sh_tier1_missing_multidisc.py::test_tier1_missing_multidisc_falls_to_tier3_byte_identical \
             --require tests/recovery_hardening/test_stock_restic_compat.py::test_stock_restic_restores_lcsas_repo_byte_identical \
             --require tests/recovery_hardening/test_restore_sh_journey.py::test_another_set_restores_the_next_set_then_removes_the_tools \
-            --require tests/recovery_hardening/test_restore_bat_ecc_dispatch_wine.py::test_check_disc_repairs_damage_byte_identical
+            --require tests/recovery_hardening/test_restore_bat_ecc_dispatch_wine.py::test_check_disc_repairs_damage_byte_identical \
+            --require tests/recovery_hardening/test_stock_restic_compat.py::test_reference_slip39_recovers_lcsas_split \
+            --require tests/recovery_hardening/test_tier1_xattrs.py::test_xattr_compiled_in_restores_user_namespace \
+            --require tests/recovery_hardening/test_tier1_xattrs.py::test_xattr_compiled_in_restores_multiple_user_xattrs \
+            --require tests/recovery_hardening/test_tier1_windows_names_wine.py::test_long_path_prefix_helper \
+            --require tests/recovery_hardening/test_upstream_rustic_shipped.py::test_shipped_musl_rustic_static_restores_as_tier_2 \
+            --require tests/recovery_hardening/test_upstream_rustic_shipped.py::test_shipped_windows_rustic_exe_restores
+
+      - name: Standard-tools runbook drill (stock restic)
+        # #1100: test_restore_instructions_run.py's RESTORE_STANDARD_TOOLS.txt
+        # leg needs a stock restic, which only this job installs, so it
+        # skipped in the `test` job.  It runs here instead of putting restic
+        # on the `test` job's PATH: restore.sh's tier 2b prefers restic over
+        # rustic on PATH, which would change what the unit, integration and
+        # e2e suites run.  One test: floor 1, ceiling 0.
+        run: |
+          pytest "tests/integration/test_restore_instructions_run.py::test_standard_tools_runbook_restores_a_two_disc_set" \
+            -v --junitxml=/tmp/runbook.xml
+          python3 scripts/ci_min_passed.py /tmp/runbook.xml --min-passed 1 --max-skipped 0 \
+            --require tests/integration/test_restore_instructions_run.py::test_standard_tools_runbook_restores_a_two_disc_set
 
       - name: Shell coverage floor (restore.sh)
         # GATE-09: a real, enforced line-coverage floor for the heir's single
@@ -364,3 +432,30 @@ jobs:
         # Self-contained (pytest + bash + tools/cov_shell.py); rides this job
         # because restore.sh's behavioral tests all live in recovery_hardening.
         run: make shell-coverage
+
+      - name: Root-only restore cases (as root)
+        # #1100: these restore as root -- owner before mode so setuid and
+        # setgid survive (#785), device nodes made (#783) -- and skipped in
+        # every job, though runners have passwordless sudo.  Last in the
+        # job, so the root-owned files it leaves cannot trip a later step.
+        # sudo resets the environment, and sudo -E is not to be relied on
+        # (#1055): PATH (rustic, this job's python and pytest) and the rest
+        # are passed explicitly.  Only these node ids: the same files as
+        # root would skip their needs-a-user cases.  Four tests: floor 4,
+        # ceiling 0, each one required.
+        run: |
+          set -euo pipefail
+          py="$(command -v python)"
+          sudo env PATH="$PATH" HOME=/root PYTHONPATH="$PWD/src:$PWD" \
+            PYTHONDONTWRITEBYTECODE=1 \
+            "$py" -m pytest -p no:cacheprovider -v --basetemp=/tmp/lcsas-root-pt \
+            "tests/recovery_hardening/test_links_specials_differential.py::test_root_restore_keeps_owner_setuid_and_devices" \
+            "tests/recovery_hardening/test_contract_readers.py::test_reader_meets_contract[setuid-and-setgid-as-root-tier1]" \
+            "tests/recovery_hardening/test_contract_readers.py::test_reader_meets_contract[setuid-and-setgid-as-root-tier3]" \
+            "tests/recovery_hardening/test_contract_readers.py::test_readers_agree[setuid-and-setgid-as-root]" \
+            --junitxml=/tmp/root.xml
+          python3 scripts/ci_min_passed.py /tmp/root.xml --min-passed 4 --max-skipped 0 \
+            --require tests/recovery_hardening/test_links_specials_differential.py::test_root_restore_keeps_owner_setuid_and_devices \
+            --require "tests/recovery_hardening/test_contract_readers.py::test_reader_meets_contract[setuid-and-setgid-as-root-tier1]" \
+            --require "tests/recovery_hardening/test_contract_readers.py::test_reader_meets_contract[setuid-and-setgid-as-root-tier3]" \
+            --require "tests/recovery_hardening/test_contract_readers.py::test_readers_agree[setuid-and-setgid-as-root]"

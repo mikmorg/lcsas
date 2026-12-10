@@ -65,7 +65,7 @@ jobs:
         run: |
           sh .github/scripts/apt-prepare.sh
           sudo apt-get update
-          sudo apt-get install -y xorriso dvdisaster qemu-user-static wine
+          sudo apt-get install -y xorriso dvdisaster qemu-user-static wine gddrescue
           xorriso -version
           dvdisaster --version
       - name: Build in-house lcsas-ecc (so the cross-conformance test runs)
@@ -106,10 +106,11 @@ jobs:
         # at 5 with 7 tests, so both C-decoder cross-conformance tests
         # (the only proof our RS03 codec and dvdisaster read each other's
         # parity) could skip on "no runnable lcsas-ecc" unnoticed.  PR run
-        # 48088355434 (2026-12-08, rc15/ecc): 7 passed, 0 skipped.  Every
-        # test must pass, none may skip, and the pair is named.
+        # 48088355434 (2026-12-08, rc15/ecc): 7 passed, 0 skipped; with #1067 and #1070,
+        # PR run 48396653619: 10 passed.  Every test must pass, none may skip,
+        # and the pair is named.
         run: |
-          python3 scripts/ci_min_passed.py /tmp/ecc-repair.xml --min-passed 7 --max-skipped 0 \
+          python3 scripts/ci_min_passed.py /tmp/ecc-repair.xml --min-passed 10 --max-skipped 0 \
             --require tests/integration/test_ecc_repair.py::test_lcsas_ecc_repairs_dvdisaster_augmented_image \
             --require tests/integration/test_ecc_repair.py::test_dvdisaster_repairs_lcsas_ecc_augmented_image
       - name: lcsas-ecc on an image past 4 GiB, 32-bit builds included

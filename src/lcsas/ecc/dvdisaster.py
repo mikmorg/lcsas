@@ -377,8 +377,10 @@ class LcsasEccRunner(SubprocessRunnerBase):
     ``lcsas verify`` / ``restore exec`` keep working when no dvdisaster is
     installed — the same C89 RS03 codec that ships on the meta disc's
     tier-1 path (FMT-01).  As of FMT-01 phase 2 it *also* encodes
-    (``augment_iso``), so the burn pipeline can run dvdisaster-free.  The
-    format is identical to dvdisaster's, so this reads/repairs/writes any
+    (``augment_iso``), but no command augments with it: ``lcsas stage``
+    (and the burn, session and consolidate commands) always use
+    :class:`SubprocessDVDisasterRunner`, so staging production media needs
+    dvdisaster (#1098).  The format is identical to dvdisaster's, so this reads/repairs/writes any
     dvdisaster-compatible RS03 image (bidirectionally conformant: real
     ``dvdisaster -t`` recognises and repairs ``lcsas-ecc``-augmented
     output, and vice versa).
@@ -549,16 +551,22 @@ def select_ecc_runner(
 
     ``require_augment=True`` restricts the choice to runners that can
     *write* parity (encode).  Both dvdisaster and ``lcsas-ecc`` now
-    qualify (the latter since FMT-01 phase 2), so the burn pipeline is
-    dvdisaster-free: it prefers real dvdisaster when present and otherwise
-    augments with the in-house tool.  ``None`` is returned only when
-    neither encoder is on ``PATH``.
+    qualify (the latter since FMT-01 phase 2).  ``None`` is returned only
+    when neither encoder is on ``PATH``.
+
+    The burn pipeline does NOT use this selection and is not
+    dvdisaster-free (#1098): the stage, burn, session and consolidate
+    commands always build a :class:`SubprocessDVDisasterRunner`, the
+    stage's tool pre-flight requires dvdisaster
+    (``DVDISASTER_MIN_VERSION``, #731) and the RS03 ECC on every
+    production disc comes from it.  This selection serves the owner-side
+    verify/repair paths (``lcsas verify``, ``restore exec``).
 
     Criticality asymmetry (why ``lcsas-ecc augment`` is *not* perf-tuned):
-    encode runs at WRITE time, on the owner's machine, which has
-    dvdisaster (the preferred, fast encoder); the in-house augment is a
-    correctness fallback / defence-in-depth, not on the durability-critical
-    path.  Only DECODE (verify/repair) is durability-critical -- it runs at
+    encode runs at WRITE time, on the owner's machine, which must have
+    dvdisaster (the encoder the stage uses); the in-house augment is
+    defence-in-depth that no command selects today, not on the
+    durability-critical path.  Only DECODE (verify/repair) is durability-critical -- it runs at
     the heir's RESTORE time, decades out, on a bare machine with no
     dvdisaster -- so that is the half that must be in-house and is the half
     we optimise.  ``lcsas-ecc augment`` is intentionally left slow (it fills

@@ -218,6 +218,15 @@ header.  A tool scanning for RS03 ECC data searches for this cookie on a
 2048-byte sector boundary at or after the ISO 9660 filesystem size; the
 adjacent `method` field (`"RS03"`) distinguishes RS03 from RS01/RS02.
 
+**Header self-check.** dvdisaster takes a header only when its
+`selfCRC` holds (`rs03-recognize.c` `valid_header`), and so does
+`lcsas-ecc` (#1070): a bit-rotted header must not hand the decoder a
+wrong geometry.  RS03 keeps no second copy of the header (the "-150"
+probe in `FindRS03HeaderInImage` is for drives that pad the image, not
+a copy).  The redundant copies of the geometry are the CrcBlocks of
+§3.3, one in every CRC sector, and that is where both tools rebuild a
+damaged header from — see §5.4.
+
 ### 3.3 CRC Sectors
 
 The CRC layer (§4.1) holds a CRC-32 for every data sector.  These
@@ -415,7 +424,7 @@ path.
 ### 5.1 Verify (non-destructive)
 
 ```
-lcsas-ecc verify <image>          # dvdisaster equivalent: dvdisaster -i image.iso -t
+lcsas-ecc verify <image> [--map M]   # dvdisaster equivalent: dvdisaster -i image.iso -t
 ```
 
 Reads all sectors, computes CRC-32, compares against stored CRCs.
@@ -438,7 +447,7 @@ since 2 is their usage error (#887).
 ### 5.2 Repair
 
 ```
-lcsas-ecc fix <image> [--out F]   # dvdisaster equivalent: dvdisaster -i image.iso -f
+lcsas-ecc fix <image> [--map M] [--out F]   # dvdisaster equivalent: dvdisaster -i image.iso -f
 ```
 
 Reads all sectors (including damaged ones), applies Reed-Solomon
@@ -452,6 +461,24 @@ the image; if writing fails, the original image is left as it was
 (exit 3).  `lcsas-ecc` streams the image a few codeword positions at a
 time with 64-bit file offsets, so it handles images of any medium on
 every target, 32-bit ones included.
+
+**Read-error map (`--map M`, #1067).**  An image made with GNU
+ddrescue comes with a mapfile listing the byte ranges the drive could
+not read.  Given it, `verify` and `fix` treat every sector overlapping
+a block that is not finished (`?` non-tried, `*` non-trimmed, `/`
+non-scraped, `-` bad sector) as an erasure: a known position costs one
+parity root, where an unknown error costs two.  The gain is in the
+sectors nothing else checks — parity sectors, and data sectors whose
+CRC sector is damaged; a data sector the CRC layer verifies, or a CRC
+sector whose CrcBlock passes, is good whatever the map says (so a
+stale map costs nothing).  The mapfile is parsed strictly to the
+format in ddrescue's manual ("Mapfile structure"): comments, the
+status line (the pass is optional, as before ddrescue 1.21), then
+blocks that start at 0 and are contiguous, numbers as C integer
+constants.  A file that does not parse is refused with the line and the
+reason (exit 3), never partly used.  The restore scripts do not pass a
+map; it is an advanced step for someone who imaged the disc with
+ddrescue (`recovery/docs/RESTORE.txt`).
 
 ### 5.3 Augment (create ECC)
 
@@ -473,6 +500,29 @@ lcsas-ecc info <image>
 
 Prints the parsed RS03 geometry (ndata/nroots/sectorsPerLayer and the
 derived layer positions of §4) without reading the whole image.
+
+Every command finds the geometry the same way (`rs03_parse`):
+
+1. The header right after the ISO volume (the volume size in the
+   primary volume descriptor), then the first header found at its own
+   position by a scan of every sector.  A header is taken as it stands
+   only when its `selfCRC` holds (§3.2).
+2. A header that fails its `selfCRC` is not trusted (#1070).  Its
+   fields are a guess, taken only when a CrcBlock in the CRC layer they
+   describe records the same geometry, or — for images that carry no
+   CrcBlocks, which older `lcsas-ecc augment` wrote — when the parity
+   confirms them: at some codeword position the 255 sectors form a
+   codeword exactly, and the CRC layer's slots match the data sectors.
+3. Otherwise the scan takes the first CrcBlock that passes its own
+   `selfCRC`, lies inside the CRC layer it describes, and is confirmed
+   by a second CrcBlock (dvdisaster's own cross-check before it
+   rebuilds a header, `rs03-recognize.c`) or by the parity.
+
+A rebuilt geometry is reported on stderr.  The damaged header sector
+then fails its own data CRC, so `verify` counts it and `fix` rewrites
+it.  With no CrcBlocks and a damaged geometry field there is nothing to
+rebuild from: `lcsas-ecc` reports "no RS03 ECC header" (exit 2) rather
+than decode under a wrong layout.
 
 ---
 

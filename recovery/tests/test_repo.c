@@ -22,6 +22,10 @@
 #include "lcsas_io.h"
 #include "aes.h"
 #include "poly1305.h"
+#include "sha256.h"
+#include "catalog.h"
+#include "disc_locator.h"
+#include "../vendored/sqlite/sqlite3.h"
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -203,6 +207,447 @@ copy_valid_indexes(const char *fixture_repo, const char *dst_repo)
     }
     closedir(d);
     return 0;
+}
+
+/* ---- #1072: a copy of a pack whose blob fails is set aside ---------
+ *
+ * lcsas_repo_read_blob reads the blob from another copy of its pack:
+ * the --repo folder's, the other folders searched, then (at the disc
+ * prompt) the other discs the catalog lists.  When every copy fails,
+ * the pack is damaged, as with one copy. */
+
+#define L1072_A "LCSAS_TEST_TINY_2026_0001"
+#define L1072_B "LCSAS_TEST_TINY_2026_0002"
+
+/* Write <dir>/data/<xx>/<hex> holding `pack` (`n` bytes) with the byte
+ * at `flip` flipped (-1: none), and, with a `label`, the disc's
+ * volume_info.json.  Returns 0 on success. */
+static int
+put_copy_1072(const char *dir, const char *hex, const unsigned char *pack,
+              size_t n, long flip, const char *label)
+{
+    char p[1400];
+    FILE *f;
+    size_t wrote;
+    snprintf(p, sizeof p, "%s", dir);             mkdir(p, 0700);
+    snprintf(p, sizeof p, "%s/data", dir);        mkdir(p, 0700);
+    snprintf(p, sizeof p, "%s/data/%c%c", dir, hex[0], hex[1]);
+    mkdir(p, 0700);
+    snprintf(p, sizeof p, "%s/data/%c%c/%s", dir, hex[0], hex[1], hex);
+    f = fopen(p, "wb");
+    if (!f) return -1;
+    wrote = fwrite(pack, 1, n, f);
+    if (flip >= 0 && (size_t)flip < n) {
+        unsigned char b = (unsigned char)(pack[flip] ^ 0xFF);
+        fseek(f, flip, SEEK_SET);
+        fputc(b, f);
+    }
+    if (fclose(f) != 0 || wrote != n) return -1;
+    if (label) {
+        snprintf(p, sizeof p, "%s/volume_info.json", dir);
+        f = fopen(p, "wb");
+        if (!f) return -1;
+        fprintf(f, "{\"label\": \"%s\"}", label);
+        fclose(f);
+    }
+    return 0;
+}
+
+/* How many lines of `f` (rewound; NULL: none) hold `needle`. */
+static int
+lines_with_1072(FILE *f, const char *needle)
+{
+    char line[1024];
+    int n = 0;
+    if (!f) return 0;
+    rewind(f);
+    while (fgets(line, sizeof line, f)) {
+        if (strstr(line, needle)) n++;
+    }
+    return n;
+}
+
+/* One lcsas_repo_read_blob of `loc` through `l` (NULL: no locator),
+ * what it printed on stderr (and the locator's prompt, which goes
+ * there) in *log (a temp file the caller closes; NULL when none could
+ * be made).  The prompt reads `answer` (NULL: no prompt input).
+ * Returns the rc; a blob read must be `want`. */
+static int
+read_1072(const char *repo, const lcsas_master_key *mk,
+          const lcsas_blob_loc *loc, lcsas_disc_locator *l,
+          const char *answer, const char *want, FILE **log)
+{
+    unsigned char *blob = NULL;
+    size_t blob_len = 0;
+    int saved;
+    int rc;
+    int pfd[2];
+    FILE *in = NULL;
+
+    if (answer != NULL && pipe(pfd) == 0) {
+        size_t alen = strlen(answer);
+        if (write(pfd[1], answer, alen) != (ssize_t)alen) {
+            /* A short write ends the input early: an abort. */
+        }
+        close(pfd[1]);
+        in = fdopen(pfd[0], "r");
+        if (!in) close(pfd[0]);
+    }
+    if (l != NULL) {
+        l->prompt_in = in;
+        l->prompt_out = stderr;
+    }
+    *log = tmpfile();
+    fflush(stderr);
+    saved = dup(2);
+    if (*log && saved >= 0) dup2(fileno(*log), 2);
+    alarm(20);
+    rc = lcsas_repo_read_blob(repo, mk, loc, l, &blob, &blob_len);
+    alarm(0);
+    fflush(stderr);
+    if (saved >= 0) {
+        dup2(saved, 2);
+        close(saved);
+    }
+    if (in) fclose(in);
+    if (rc == 0 && (blob_len != strlen(want)
+                    || memcmp(blob, want, blob_len) != 0)) {
+        fprintf(stderr, "FAIL: 1072 the blob read is not the one written\n");
+        fails++;
+    }
+    free(blob);
+    return rc;
+}
+
+/* A catalog at `path` holding pack `hex` on L1072_A and, when `two`,
+ * on L1072_B too.  Returns it open, or NULL. */
+static lcsas_catalog *
+catalog_1072(const char *path, const char *hex, int two)
+{
+    static const char schema[] =
+        "CREATE TABLE schema_version (version INTEGER);"
+        "INSERT INTO schema_version VALUES (10);"
+        "CREATE TABLE packs (pack_id INTEGER PRIMARY KEY, sha256 TEXT,"
+        "  size_bytes INTEGER, repo_id TEXT);"
+        "CREATE TABLE volumes (volume_id INTEGER PRIMARY KEY,"
+        "  label TEXT, uuid TEXT, media_type TEXT, status TEXT);"
+        "CREATE TABLE volume_packs (volume_id INTEGER, pack_id INTEGER);";
+    char sql[1024];
+    sqlite3 *db = NULL;
+    int ok;
+    snprintf(sql, sizeof sql,
+             "INSERT INTO packs VALUES(1, '%s', 10, 'r');"
+             "INSERT INTO volumes VALUES(1, '" L1072_A "', 'u1', 'BD25',"
+             "  'VERIFIED');"
+             "INSERT INTO volumes VALUES(2, '" L1072_B "', 'u2', 'BD25',"
+             "  'VERIFIED');"
+             "INSERT INTO volume_packs VALUES(1, 1);"
+             "%s",
+             hex, two ? "INSERT INTO volume_packs VALUES(2, 1);" : "");
+    unlink(path);
+    if (sqlite3_open(path, &db) != SQLITE_OK) {
+        sqlite3_close(db);
+        return NULL;
+    }
+    ok = sqlite3_exec(db, schema, NULL, NULL, NULL) == SQLITE_OK
+         && sqlite3_exec(db, sql, NULL, NULL, NULL) == SQLITE_OK;
+    sqlite3_close(db);
+    return ok ? lcsas_catalog_open(path) : NULL;
+}
+
+static void
+test_copy_retry_1072(void)
+{
+    char tmp[] = "/tmp/lcsas_1072_copies_XXXXXX";
+    char repo[200], good[200], bad1[200], bad2[200], other[200];
+    char path[1400], cat_path[200];
+    char want_line[1500];
+    static const char pa[] = "lcsas #1072 the first blob of the pack";
+    static const char pb[] = "lcsas #1072 the second blob, never damaged";
+    const char *hex =
+        "1072107210721072107210721072107210721072107210721072107210721072";
+    lcsas_master_key mk;
+    lcsas_blob_loc la, lb;
+    unsigned char iv[16];
+    unsigned char *ea = NULL, *eb = NULL, *pack = NULL;
+    size_t na = 0, nb = 0, n;
+    lcsas_disc_locator l;
+    lcsas_catalog *cat;
+    const char *search[10];
+    char many[9][200];
+    FILE *log = NULL;
+    int rc;
+    size_t i;
+
+    memset(&mk, 0, sizeof mk);
+    memset(iv, 0, 16); iv[0] = 0x72;
+    if (mkdtemp(tmp) == NULL) {
+        fprintf(stderr, "FAIL: 1072 mkdtemp\n"); fails++;
+        return;
+    }
+    /* A pack of two blobs (a and b), each MAC-valid. */
+    snprintf(path, sizeof path, "%s/a.bin", tmp);
+    if (enc_write(&mk, iv, (const unsigned char *)pa, sizeof pa - 1, path) == 0)
+        (void)lcsas_read_file(path, &ea, &na);
+    iv[0] = 0x73;
+    snprintf(path, sizeof path, "%s/b.bin", tmp);
+    if (enc_write(&mk, iv, (const unsigned char *)pb, sizeof pb - 1, path) == 0)
+        (void)lcsas_read_file(path, &eb, &nb);
+    n = na + nb;
+    pack = (unsigned char *)malloc(n ? n : 1);
+    if (!ea || !eb || !pack) {
+        fprintf(stderr, "FAIL: 1072 setup\n"); fails++;
+        free(ea); free(eb); free(pack);
+        rm_tmp_dir(tmp);
+        return;
+    }
+    memcpy(pack, ea, na);
+    memcpy(pack + na, eb, nb);
+    memset(&la, 0, sizeof la);
+    lcsas_hex_decode(hex, 32, la.pack_id);
+    lcsas_sha256(pa, sizeof pa - 1, la.id);
+    la.offset = 0; la.length = (long long)na;
+    la.uncompressed_length = -1;
+    lb = la;
+    lcsas_sha256(pb, sizeof pb - 1, lb.id);
+    lb.offset = (long long)na; lb.length = (long long)nb;
+
+    snprintf(repo, sizeof repo, "%s/repo", tmp);   mkdir(repo, 0700);
+    snprintf(good, sizeof good, "%s/good", tmp);
+    snprintf(bad1, sizeof bad1, "%s/bad1", tmp);
+    snprintf(bad2, sizeof bad2, "%s/bad2", tmp);
+    snprintf(other, sizeof other, "%s/other", tmp);
+    /* One byte flipped inside blob a; blob b is intact in every copy. */
+    if (put_copy_1072(good, hex, pack, n, -1, L1072_B) != 0
+            || put_copy_1072(bad1, hex, pack, n, (long)(na / 2), L1072_A) != 0
+            || put_copy_1072(bad2, hex, pack, n, (long)(na / 2), NULL) != 0) {
+        fprintf(stderr, "FAIL: 1072 copies\n"); fails++;
+    }
+
+    /* (1) Two copies, the first damaged: read from the second. */
+    search[0] = bad1; search[1] = good;
+    lcsas_disc_locator_init(&l, search, 2, NULL, 0);
+    rc = read_1072(repo, &mk, &la, &l, NULL, pa, &log);
+    snprintf(want_line, sizeof want_line,
+             "[lcsas-restore] the copy at %s/data/10/%s is damaged; "
+             "looking for another copy.", bad1, hex);
+    if (rc != 0 || lines_with_1072(log, want_line) != 1) {
+        fprintf(stderr, "FAIL: 1072 (1) second copy: rc %d\n", rc); fails++;
+    }
+    snprintf(want_line, sizeof want_line,
+             "[lcsas-restore] read from another copy at %s/data/10/%s.",
+             good, hex);
+    if (lines_with_1072(log, want_line) != 1 || l.n_rejected != 0) {
+        fprintf(stderr, "FAIL: 1072 (1) says it used another copy\n");
+        fails++;
+    }
+    if (log) fclose(log);
+    lcsas_disc_locator_free(&l);
+
+    /* (2) Every copy damaged: damaged, as with one copy. */
+    search[0] = bad1; search[1] = bad2;
+    lcsas_disc_locator_init(&l, search, 2, NULL, 0);
+    rc = read_1072(repo, &mk, &la, &l, NULL, pa, &log);
+    if (rc != LCSAS_REPO_ERR_DAMAGED
+            || lines_with_1072(log, "is damaged; looking for another") != 2
+            || lines_with_1072(log, "read from another copy") != 0
+            || lines_with_1072(log, "pack not found") != 0) {
+        fprintf(stderr, "FAIL: 1072 (2) every copy damaged: rc %d\n", rc);
+        fails++;
+    }
+    if (log) fclose(log);
+    lcsas_disc_locator_free(&l);
+
+    /* (3) A copy is set aside for one blob only: its other blob is read
+     * from it on the next call. */
+    search[0] = bad1;
+    lcsas_disc_locator_init(&l, search, 1, NULL, 0);
+    rc = read_1072(repo, &mk, &la, &l, NULL, pa, &log);
+    if (log) fclose(log);
+    if (rc != LCSAS_REPO_ERR_DAMAGED) {
+        fprintf(stderr, "FAIL: 1072 (3) one copy: rc %d\n", rc); fails++;
+    }
+    rc = read_1072(repo, &mk, &lb, &l, NULL, pb, &log);
+    if (rc != 0 || lines_with_1072(log, "is damaged") != 0) {
+        fprintf(stderr, "FAIL: 1072 (3) the next blob: rc %d\n", rc); fails++;
+    }
+    if (log) fclose(log);
+    lcsas_disc_locator_free(&l);
+
+    /* (4) The --repo folder's copy damaged, another found by the
+     * locator; without a locator, damaged and nothing else said. */
+    if (put_copy_1072(repo, hex, pack, n, (long)(na / 2), NULL) != 0) {
+        fprintf(stderr, "FAIL: 1072 repo copy\n"); fails++;
+    }
+    search[0] = good;
+    lcsas_disc_locator_init(&l, search, 1, NULL, 0);
+    rc = read_1072(repo, &mk, &la, &l, NULL, pa, &log);
+    if (rc != 0 || lines_with_1072(log, "is damaged") != 1
+            || lines_with_1072(log, "read from another copy") != 1) {
+        fprintf(stderr, "FAIL: 1072 (4) repo copy damaged: rc %d\n", rc);
+        fails++;
+    }
+    if (log) fclose(log);
+    lcsas_disc_locator_free(&l);
+    rc = read_1072(repo, &mk, &la, NULL, NULL, pa, &log);
+    if (rc != LCSAS_REPO_ERR_DAMAGED
+            || lines_with_1072(log, "looking for another copy") != 0) {
+        fprintf(stderr, "FAIL: 1072 (4) no locator: rc %d\n", rc); fails++;
+    }
+    if (log) fclose(log);
+    snprintf(path, sizeof path, "rm -rf '%s/data'", repo);
+    (void)system(path);
+
+    /* (5) The disc prompt names the other disc the catalog lists, not
+     * the one in the drive whose copy failed; 'q' stops. */
+    snprintf(cat_path, sizeof cat_path, "%s/catalog.db", tmp);
+    cat = catalog_1072(cat_path, hex, 1);
+    search[0] = bad1;
+    lcsas_disc_locator_init(&l, search, 1, cat, 1);
+    lcsas_disc_locator_set_auto_mount(&l, 0);
+    rc = read_1072(repo, &mk, &la, &l, "q\n", pa, &log);
+    if (!cat || rc != LCSAS_REPO_ERR_DAMAGED || !l.reader_quit
+            || lines_with_1072(log, "is required for the next file") != 1
+            || lines_with_1072(log, "|   " L1072_B) != 1
+            || lines_with_1072(log, "|   " L1072_A) != 0
+            || lines_with_1072(log, "If you do not have it: type 's'") != 1) {
+        fprintf(stderr, "FAIL: 1072 (5) prompt for the other disc: rc %d\n",
+                rc);
+        fails++;
+    }
+    if (log) fclose(log);
+    lcsas_disc_locator_free(&l);
+
+    /* (6) 's' for that disc: damaged; the disc is skipped for the run. */
+    lcsas_disc_locator_init(&l, search, 1, cat, 1);
+    lcsas_disc_locator_set_auto_mount(&l, 0);
+    rc = read_1072(repo, &mk, &la, &l, "s\n", pa, &log);
+    if (rc != LCSAS_REPO_ERR_DAMAGED || l.reader_quit || l.n_skipped != 1
+            || strcmp(l.skipped_labels[0], L1072_B) != 0
+            || lines_with_1072(log, "skipping disc " L1072_B) != 1) {
+        fprintf(stderr, "FAIL: 1072 (6) s at the prompt: rc %d\n", rc);
+        fails++;
+    }
+    if (log) fclose(log);
+    /* The next damaged read asks for no disc: the other one is skipped. */
+    rc = read_1072(repo, &mk, &la, &l, "q\n", pa, &log);
+    if (rc != LCSAS_REPO_ERR_DAMAGED || l.reader_quit
+            || lines_with_1072(log, "is required for the next file") != 0) {
+        fprintf(stderr, "FAIL: 1072 (6) asked again: rc %d\n", rc); fails++;
+    }
+    if (log) fclose(log);
+    lcsas_disc_locator_free(&l);
+
+    /* (7) After 's' at a box that named no disc: no prompt either. */
+    lcsas_disc_locator_init(&l, search, 1, cat, 1);
+    lcsas_disc_locator_set_auto_mount(&l, 0);
+    l.stop_asking = 1;
+    rc = read_1072(repo, &mk, &la, &l, "q\n", pa, &log);
+    if (rc != LCSAS_REPO_ERR_DAMAGED || l.skipped_misses != 0
+            || lines_with_1072(log, "is required for the next file") != 0) {
+        fprintf(stderr, "FAIL: 1072 (7) stop_asking: rc %d\n", rc); fails++;
+    }
+    if (log) fclose(log);
+    lcsas_disc_locator_free(&l);
+    if (cat) lcsas_catalog_close(cat);
+
+    /* (8) The catalog lists only the disc whose copy failed: no prompt,
+     * damaged as before. */
+    cat = catalog_1072(cat_path, hex, 0);
+    lcsas_disc_locator_init(&l, search, 1, cat, 1);
+    lcsas_disc_locator_set_auto_mount(&l, 0);
+    rc = read_1072(repo, &mk, &la, &l, "q\n", pa, &log);
+    if (!cat || rc != LCSAS_REPO_ERR_DAMAGED || l.reader_quit
+            || l.skipped_misses != 0 || l.misses != 0
+            || lines_with_1072(log, "is required for the next file") != 0) {
+        fprintf(stderr, "FAIL: 1072 (8) no other disc: rc %d\n", rc); fails++;
+    }
+    if (log) fclose(log);
+    lcsas_disc_locator_free(&l);
+    if (cat) lcsas_catalog_close(cat);
+
+    /* (9) More damaged copies than can be set aside: damaged. */
+    for (i = 0; i < 9; i++) {
+        snprintf(many[i], sizeof many[i], "%s/many%lu", tmp,
+                 (unsigned long)i);
+        (void)put_copy_1072(many[i], hex, pack, n, (long)(na / 2), NULL);
+        search[i] = many[i];
+    }
+    lcsas_disc_locator_init(&l, search, 9, NULL, 0);
+    rc = read_1072(repo, &mk, &la, &l, NULL, pa, &log);
+    if (rc != LCSAS_REPO_ERR_DAMAGED
+            || lines_with_1072(log, "is damaged") != LCSAS_REJECTED_MAX) {
+        fprintf(stderr, "FAIL: 1072 (9) too many copies: rc %d\n", rc);
+        fails++;
+    }
+    if (log) fclose(log);
+    lcsas_disc_locator_free(&l);
+
+    /* (10) The set-aside list itself: a path too long is refused; a
+     * copy is named by the innermost folder searched that holds it. */
+    snprintf(path, sizeof path, "%s/data/10/%s", bad1, hex);
+    search[0] = tmp; search[1] = bad1;
+    lcsas_disc_locator_init(&l, search, 2, NULL, 0);
+    {
+        static char long_path[5000];
+        memset(long_path, 'x', sizeof long_path - 1);
+        long_path[sizeof long_path - 1] = '\0';
+        if (lcsas_disc_locator_reject_copy(&l, long_path) != -1
+                || lcsas_disc_locator_reject_copy(&l, path) != 0
+                || lcsas_disc_locator_reject_copy(&l, path) != 0
+                || l.n_rejected != 2 || l.n_rejected_labels != 1
+                || strcmp(l.rejected_labels[0], L1072_A) != 0) {
+            fprintf(stderr, "FAIL: 1072 (10) set-aside list\n"); fails++;
+        }
+    }
+    lcsas_disc_locator_clear_rejected(&l);
+    if (l.n_rejected != 0 || l.n_rejected_labels != 0) {
+        fprintf(stderr, "FAIL: 1072 (10) clear\n"); fails++;
+    }
+    lcsas_disc_locator_free(&l);
+
+    /* (11) After a damaged copy, one that cannot be opened is set aside
+     * too (as the Python reader does): the next copy serves; with none,
+     * damaged, not unreadable.  Mode 000 does not stop root. */
+    if (geteuid() != 0) {
+        char shut[200], shut_path[1400];
+        snprintf(shut, sizeof shut, "%s/shut", tmp);
+        snprintf(shut_path, sizeof shut_path, "%s/data/10/%s", shut, hex);
+        (void)put_copy_1072(shut, hex, pack, n, -1, NULL);
+        chmod(shut_path, 0);
+        search[0] = bad1; search[1] = shut; search[2] = good;
+        lcsas_disc_locator_init(&l, search, 3, NULL, 0);
+        rc = read_1072(repo, &mk, &la, &l, NULL, pa, &log);
+        if (rc != 0 || lines_with_1072(log, "read from another copy") != 1) {
+            fprintf(stderr, "FAIL: 1072 (11) past a shut copy: rc %d\n", rc);
+            fails++;
+        }
+        if (log) fclose(log);
+        lcsas_disc_locator_free(&l);
+        lcsas_disc_locator_init(&l, search, 2, NULL, 0);
+        rc = read_1072(repo, &mk, &la, &l, NULL, pa, &log);
+        if (rc != LCSAS_REPO_ERR_DAMAGED) {
+            fprintf(stderr, "FAIL: 1072 (11) damaged then shut: rc %d\n", rc);
+            fails++;
+        }
+        if (log) fclose(log);
+        lcsas_disc_locator_free(&l);
+        /* Eight damaged copies fill the list: the shut ninth ends it. */
+        for (i = 0; i < 8; i++) search[i] = many[i];
+        search[8] = shut;
+        lcsas_disc_locator_init(&l, search, 9, NULL, 0);
+        rc = read_1072(repo, &mk, &la, &l, NULL, pa, &log);
+        if (rc != LCSAS_REPO_ERR_DAMAGED) {
+            fprintf(stderr, "FAIL: 1072 (11) list full: rc %d\n", rc);
+            fails++;
+        }
+        if (log) fclose(log);
+        lcsas_disc_locator_free(&l);
+        chmod(shut_path, 0600);
+    }
+
+    free(ea); free(eb); free(pack);
+    rm_tmp_dir(tmp);
 }
 
 int
@@ -2094,6 +2539,10 @@ main(void)
             (void)system(path);
         }
     }
+
+    /* #1072: after #909, so the fault sweep's first-100 window is
+     * unchanged. */
+    test_copy_retry_1072();
 
     if (fails == 0) printf("test_repo: OK\n");
     return fails ? 1 : 0;

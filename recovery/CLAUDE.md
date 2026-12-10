@@ -31,7 +31,8 @@ make -C recovery fuzz-repo-smoke      # 60 s
 make -C recovery fuzz-keyshare-smoke  # 60 s
 make -C recovery fuzz-tree-smoke      # 60 s
 make -C recovery fuzz-rs03-smoke      # 60 s
-make -C recovery fuzz-smoke           # all eight × 60 s (~8 min)
+make -C recovery fuzz-rs03-32-smoke   # the rs03 corpus through an i386 gcc ASan/UBSan build (needs g++-multilib)
+make -C recovery fuzz-smoke           # all eight × 60 s, rs03 corpus also i386 (~8 min)
 
 # Comprehensive audit gate (opt-in — NOT part of make gate):
 make -C recovery audit-gate           # coverage + sanitize + fuzz-smoke (~10 min)

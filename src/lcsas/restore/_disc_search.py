@@ -23,6 +23,7 @@ import shutil
 import stat
 import sys
 import tempfile
+import urllib.parse
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
@@ -105,6 +106,13 @@ class RestoreAbortedError(Exception):
 #: item and counts it at the end, with no line of its own (tier 1:
 #: last_miss_skipped).
 SKIPPED_ATTR = "lcsas_skipped"
+
+
+class _NoOtherCopyError(Exception):
+    """#1072: a copy of the pack failed authentication for this blob and
+    no other copy was found.  Raised by the search in place of its
+    FileNotFoundError and turned by ``DiscSearch.read_blob`` into that
+    failure (the pack is damaged); never seen outside this file."""
 
 
 #: "No space left" and "quota exceeded" (EDQUOT is absent on Windows).
@@ -350,9 +358,16 @@ class _DiscFs:
         # (critically) leaves a kernel reference on the mount point that
         # makes `umount /media` fail with EBUSY, preventing disc swaps.
         # Issue #284 root cause 2.
+        #
+        # The path is percent-encoded (#1113), as lcsas.db's
+        # sqlite_file_uri() does it (#1093): an unquoted '?' or '#' in a
+        # folder name ends the file name, and SQLite opened some other
+        # (new, empty) file.  Inline, not imported: this module ships in
+        # the stdlib-only tier-3 reader.
         if sqlite3 is None:
             raise OSError(errno.ENOSYS, "this Python has no sqlite3 module")
-        return sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
+        uri = "file:" + urllib.parse.quote(str(path)) + "?mode=ro&immutable=1"
+        return sqlite3.connect(uri, uri=True)
 
     def _copy(
         self, src: Path, dst: Path, pack_id: str, tick: Callable[[int], None],
@@ -419,9 +434,11 @@ class DiscSearch:
     """Where tier 3 finds a pack: the pack cache, each search root, the
     discs mounted one level below a root, and the disc prompt.
 
-    The interface is three calls: ``read_pack_range`` (the bytes of a
-    pack), ``set_index_packs`` (the packs the pack cache may copy) and
-    ``close`` (remove the catalog copies).  Tier 1 does the same job in
+    The interface is four calls: ``read_blob`` (a blob, from the first
+    copy of its pack whose bytes pass authentication, #1072),
+    ``read_pack_range`` (the bytes of a pack), ``set_index_packs`` (the
+    packs the pack cache may copy) and ``close`` (remove the catalog
+    copies).  Tier 1 does the same job in
     ``recovery/src/lcsas-restore/disc_locator.c``.
     """
 
@@ -510,6 +527,17 @@ class DiscSearch:
         # #909: the packs with such a copy, so a pack that is then not
         # found is listed as unreadable (as tier 1 lists it), not missing.
         self._unreadable_packs: set[str] = set()
+        # #1072: the copies set aside while one blob is read (its bytes
+        # failed authentication there), and the labels of the discs they
+        # are on: for that blob they are not chosen again, nor those
+        # discs asked for.  Emptied for each blob (read_blob): damage
+        # spoils some blobs of a pack, and the copy may serve the next.
+        # Tier 1: the locator's rejected / rejected_labels.
+        self._damaged: set[str] = set()
+        self._damaged_labels: list[str] = []
+        # The folder searched that each copy found was under, for the
+        # label of its disc.
+        self._copy_roots: dict[str, Path] = {}
         self._meta_disc = meta_disc if meta_disc and str(meta_disc) else None
 
         # #602: the pack cache (None: off), this repository's pack ids
@@ -694,7 +722,8 @@ class DiscSearch:
                     # A copy this user cannot read (a folder only root may
                     # read, say) is not a copy: look on, and ask for the
                     # disc if none is found, as tier 1 does.
-                    if str(candidate) in self._unreadable:
+                    if (str(candidate) in self._unreadable
+                            or str(candidate) in self._damaged):
                         continue
                     if not self._fs.readable(candidate):
                         # #909: listed as unreadable if no copy is read.
@@ -705,6 +734,7 @@ class DiscSearch:
                         cached = self._cached_pack(pack_id)
                         if cached is not None:
                             return cached
+                    self._copy_roots[str(candidate)] = root
                     return candidate
         return None
 
@@ -782,7 +812,7 @@ class DiscSearch:
         if self._pack_cache is None:
             return None
         path = self._pack_cache / "data" / pack_id[:2] / pack_id
-        if str(path) in self._unreadable:
+        if str(path) in self._unreadable or str(path) in self._damaged:
             return None
         return path if self._fs.is_file(path) else None
 
@@ -1489,12 +1519,16 @@ class DiscSearch:
             f"Pack file not found: {pack_id}\n"
             f"Looked in: {searched}"
         )
+        # #1072: a copy failed for this blob and no other is in a drive.
+        # No skip is counted: read_blob says the pack is damaged.
+        if self._damaged and (not self.interactive or self.stop_asking):
+            raise self._gave_up(not_found)
         if not self.interactive or self.stop_asking:
             if self.stop_asking:
                 # #1008: counted at the end of the restore.
                 self.skipped_misses += 1
                 setattr(not_found, SKIPPED_ATTR, True)
-            raise not_found
+            raise self._gave_up(not_found)
 
         # Interactive: prompt-and-retry loop, bounded.  'q' or the end of
         # input stops the WHOLE restore (#658), as in tier 1: failing
@@ -1505,13 +1539,21 @@ class DiscSearch:
             cat_result = self._lookup_volume_labels(pack_id)
             offered: list[str] = []
             if cat_result is not None and cat_result[0]:
+                # #1072: nor a disc whose copy failed for this blob.
                 offered = [lbl for lbl in cat_result[0]
-                           if lbl not in self.skipped_labels]
+                           if lbl not in self.skipped_labels
+                           and lbl not in self._damaged_labels]
+            if self._damaged and not offered:
+                # #1072: a copy failed for this blob.  Another disc is
+                # asked for only when the catalog names one; otherwise
+                # the pack is damaged, as before.
+                raise self._gave_up(not_found)
+            if cat_result is not None and cat_result[0]:
                 if not offered:
                     # #1008: counted at the end of the restore.
                     self.skipped_misses += 1
                     setattr(not_found, SKIPPED_ATTR, True)
-                    raise not_found
+                    raise self._gave_up(not_found)
                 cat_result = (offered, cat_result[1])
             self._print_swap_prompt(pack_id, cat_result)
             line = self._prompt_in()
@@ -1524,13 +1566,13 @@ class DiscSearch:
                     self._prompt_out(
                         "[lcsas-restore] no disc is asked for again; files "
                         "on discs not in a drive are listed at the end.\n")
-                    raise not_found
+                    raise self._gave_up(not_found)
                 for lbl in offered:
                     self.skipped_labels.append(lbl)
                     self._prompt_out(
                         f"[lcsas-restore] skipping disc {lbl}; the files "
                         "that need it are listed at the end.\n")
-                raise not_found
+                raise self._gave_up(not_found)
             if not line or line.strip().lower() == "q":
                 # #1008: a blank line, then the reader says the restore
                 # stopped (tier 1: main.c), and the script how to carry
@@ -1553,7 +1595,7 @@ class DiscSearch:
                 return hit
             self._prompt_out(self._still_not_found())
 
-        raise not_found
+        raise self._gave_up(not_found)
 
     def read_pack_range(self, pack_id: str, offset: int, length: int) -> bytes:
         """Read *length* bytes at *offset* of the first copy of *pack_id*
@@ -1561,18 +1603,78 @@ class DiscSearch:
         where a mode check said yes, an I/O error on a damaged disc) is
         set aside for the run and the search goes on, ending at the disc
         prompt as for a pack not found (rc10 sweep, tier1-missing)."""
-        while True:
-            pack_path = self._find_pack_path(pack_id)
-            data = self._fs.read_range(pack_path, offset, length)
-            if not isinstance(data, OSError):
-                return data
-            if str(pack_path) in self._unreadable:
-                # Not reached: the search never offers a copy set aside.
-                raise data
-            self._unreadable.add(str(pack_path))
-            self._unreadable_packs.add(pack_id)
-            self._log(f"cannot read {pack_path} ({data.strerror or data}); "
-                      "looking for another copy.")
+        return self.read_blob(pack_id, offset, length, bytes, ())
+
+    def read_blob(
+        self, pack_id: str, offset: int, length: int,
+        decode: Callable[[bytes], bytes],
+        damaged: tuple[type[Exception], ...],
+    ) -> bytes:
+        """``decode`` of the bytes ``read_pack_range`` reads, from the
+        first copy of *pack_id* whose bytes it accepts (#1072).
+
+        *decode* raises one of *damaged* when the bytes fail
+        authentication.  That copy is then set aside for this blob, and
+        the search goes on: the other copies in a drive, then (at the
+        disc prompt) the other discs the catalog lists for the pack.
+        When no other copy is found, the first such error is raised, so
+        the pack is "damaged" (as with one copy), not "not found".
+        Tier 1 does the same in ``lcsas_repo_read_blob``.
+        """
+        first: Exception | None = None
+        self._damaged = set()
+        self._damaged_labels = []
+        try:
+            while True:
+                try:
+                    pack_path = self._find_pack_path(pack_id)
+                except _NoOtherCopyError:
+                    # Raised only once a copy failed, so `first` is set.
+                    raise (first or AssertionError("no copy failed")) from None
+                data = self._fs.read_range(pack_path, offset, length)
+                if isinstance(data, OSError):
+                    if str(pack_path) in self._unreadable:
+                        # Not reached: the search never offers a copy
+                        # set aside.
+                        raise data
+                    self._unreadable.add(str(pack_path))
+                    self._unreadable_packs.add(pack_id)
+                    self._log(f"cannot read {pack_path} "
+                              f"({data.strerror or data}); "
+                              "looking for another copy.")
+                    continue
+                try:
+                    decoded = decode(data)
+                except damaged as exc:
+                    if first is None:
+                        first = exc
+                    self._set_aside(pack_path)
+                    continue
+                if first is not None:
+                    # Tier 1's words (repo.c, lcsas_repo_read_blob).
+                    self._prompt_out("[lcsas-restore] read from another "
+                                     f"copy at {pack_path}.\n")
+                return decoded
+        finally:
+            self._damaged = set()
+            self._damaged_labels = []
+
+    def _gave_up(self, not_found: FileNotFoundError) -> Exception:
+        """What the search raises when it finds no copy: *not_found*, or
+        once a copy failed for this blob, ``_NoOtherCopyError`` (#1072)."""
+        return _NoOtherCopyError() if self._damaged else not_found
+
+    def _set_aside(self, pack_path: Path) -> None:
+        """#1072: the copy at *pack_path* failed authentication: not
+        chosen again for this blob, nor its disc asked for."""
+        self._damaged.add(str(pack_path))
+        root = self._copy_roots.get(str(pack_path))
+        label = self._disc_label(root) if root is not None else None
+        if label and label not in self._damaged_labels:
+            self._damaged_labels.append(label)
+        # Tier 1's words (repo.c, lcsas_repo_read_blob).
+        self._prompt_out(f"[lcsas-restore] the copy at {pack_path} is "
+                         "damaged; looking for another copy.\n")
 
     def pack_was_unreadable(self, pack_id: str) -> bool:
         """Was a copy of *pack_id* found but not readable this run (#909)?"""
