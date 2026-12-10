@@ -223,12 +223,13 @@ class Faults:
     #: Builder only (#1064): an older snapshot of the same tree is added,
     #: with one byte flipped, so its MAC fails.
     damaged_old_snapshot: bool = False
-    #: #1072: other copies of the packs of ``corrupted``, each on a data
-    #: disc in the mount folder: (its folder and label, True when its
-    #: copy has the same byte flipped too).  The repository's own copy
-    #: is the corrupted one, and is found first.  A ``catalog`` then
-    #: puts those packs on its volumes.
-    copies: tuple[tuple[str, bool], ...] = ()
+    #: #1072: other copies of the packs of ``corrupted`` (#1134: and
+    #: ``unreadable``), each on a data disc in the mount folder: (its
+    #: folder and label, "good", "damaged" (the same byte flipped too)
+    #: or "unreadable" (mode 000)).  The repository's own copy is found
+    #: first.  A ``catalog`` then puts those packs on its volumes.
+    copies: tuple[tuple[str, Literal["good", "damaged", "unreadable"]],
+                  ...] = ()
 
 
 @dataclass(frozen=True)
@@ -407,6 +408,79 @@ def _builder_spread_file_tree() -> BuilderTree:
     }
 
 
+#: #1133: the reason for an item, or a folder's listing, that its
+#: (MAC-valid) tree blob does not hold in the shape of a tree; the tree
+#: blob's id follows.
+_BADLY_STORED = "badly stored in the backup: "
+_ALPHA_ID = hashlib.sha256(b"alpha\n").hexdigest()
+
+
+def _builder_badly_stored_folders() -> BuilderTree:
+    """Folders whose tree blob is not the shape of a tree (#1133), and
+    two that are empty (no "nodes", or null), between a and z."""
+    from tests.unit.tier3_repo_builder import RawTree
+
+    k = {"name": "k", "type": "file", "mode": 0o644, "size": 6,
+         "content": [_ALPHA_ID]}
+    return {
+        "a": b"alpha\n",
+        "d-deep": RawTree(b"[" * 100_000),
+        "d-node-null": RawTree(json.dumps({"nodes": [None, k]}).encode()),
+        "d-nodes-5": RawTree(b'{"nodes": 5}'),
+        "d-not-json": RawTree(b"\x80"),
+        "d-null": RawTree(b"null"),
+        "e-absent": RawTree(b"{}"),
+        "e-null": RawTree(b'{"nodes": null}'),
+        "z": b"zed\n",
+    }
+
+
+def _builder_badly_stored_items() -> BuilderTree:
+    """Records the walk cannot use (#1133): a file's content that is no
+    list of ids, or none for a file with data; a folder's subtree that
+    is no id.  A zero-size file with no content is an empty file."""
+    from tests.unit.tier3_repo_builder import RawNode
+
+    def file(size: int, **content: object) -> object:
+        return RawNode({"type": "file", "mode": 0o644, "size": size,
+                        **content})
+
+    return {
+        "a": b"alpha\n",
+        "c-absent": file(5),
+        "c-empty": file(5, content=[]),
+        "c-mixed": file(12, content=[_ALPHA_ID, 7]),
+        "c-null": file(5, content=None),
+        "c-str": file(5, content="abc"),
+        "d-five": RawNode({"type": "dir", "mode": 0o755, "subtree": 5}),
+        "d-short": RawNode({"type": "dir", "mode": 0o755, "subtree": "ab"}),
+        "e-absent": file(0),
+        "e-null": file(0, content=None),
+        "z": b"zed\n",
+    }
+
+
+def _builder_bad_metadata() -> BuilderTree:
+    """Fields that only set metadata, of the wrong JSON type (#1133,
+    #1127): skipped, and the data restored."""
+    from tests.unit.tier3_repo_builder import RawNode
+
+    def alpha(**field: object) -> object:
+        return RawNode({"type": "file", "mode": 0o644, "size": 6,
+                        "content": [_ALPHA_ID], **field})
+
+    return {
+        "a": b"alpha\n",
+        "m-atime": alpha(atime={"a": 1}),
+        "m-hardlink": alpha(inode=[1], links=2),
+        "m-links": alpha(inode=9, links="2"),
+        "m-mtime": alpha(mtime=True),
+        "m-owner": alpha(uid="root", gid=[]),
+        "m-size": alpha(size="big"),
+        "m-xattrs": alpha(extended_attributes=5),
+    }
+
+
 def _builder_subfolder_tree() -> BuilderTree:
     return {
         "a": b"alpha\n",
@@ -464,6 +538,70 @@ CASES: list[Case] = [
             summary=_NOT_ALL,
         ),
         replaces="new (#872, #875: exit 4 in both)",
+    ),
+    Case(
+        # #1133: tier 1 stopped the whole walk (exit 1) on a tree blob
+        # that is not JSON or not an object, and left "nodes": 5, or a
+        # node that is no object, silently out (exit 0).
+        name="tree blobs that are not the shape of a tree",
+        repo="builder",
+        tree=_builder_badly_stored_folders(),
+        expect=Outcome(
+            exit=ReaderExit.NOT_ALL_RESTORED,
+            restored={b"a": File(b"alpha\n"), b"d-deep": Dir(),
+                      b"d-node-null": Dir(), b"d-nodes-5": Dir(),
+                      b"d-not-json": Dir(), b"d-null": Dir(),
+                      b"e-absent": Dir(), b"e-null": Dir(),
+                      b"z": File(b"zed\n")},
+            failures=(
+                ("d-deep/", _BADLY_STORED),
+                ("d-node-null/", _BADLY_STORED),
+                ("d-nodes-5/", _BADLY_STORED),
+                ("d-not-json/", _BADLY_STORED),
+                ("d-null/", _BADLY_STORED),
+            ),
+            summary=_NOT_ALL,
+        ),
+        replaces="new (#1133; tier 3: test_tier3_malformed_trees.py)",
+    ),
+    Case(
+        # #1133: tier 1 restored c-null and c-mixed as zeros up to their
+        # size, and left d-five and d-short empty, all with exit 0.
+        name="items badly stored in their tree",
+        repo="builder",
+        tree=_builder_badly_stored_items(),
+        expect=Outcome(
+            exit=ReaderExit.NOT_ALL_RESTORED,
+            restored={b"a": File(b"alpha\n"), b"d-short": Dir(),
+                      b"e-absent": File(b""), b"e-null": File(b""),
+                      b"z": File(b"zed\n")},
+            failures=(
+                ("c-absent", _BADLY_STORED),
+                ("c-empty", _BADLY_STORED),
+                ("c-mixed", _BADLY_STORED),
+                ("c-null", _BADLY_STORED),
+                ("c-str", _BADLY_STORED),
+                ("d-five/", _BADLY_STORED),
+                # A subtree id of the wrong length is not in the index.
+                ("d-short/", "blob not in index: ab"),
+            ),
+            summary=_NOT_ALL,
+        ),
+        replaces="new (#1133; tier 3: test_tier3_malformed_trees.py)",
+    ),
+    Case(
+        name="metadata fields of the wrong type",
+        repo="builder",
+        tree=_builder_bad_metadata(),
+        expect=Outcome(
+            exit=ReaderExit.OK,
+            restored={b"a": File(b"alpha\n"),
+                      **{n: File(b"alpha\n") for n in (
+                          b"m-atime", b"m-hardlink", b"m-links", b"m-mtime",
+                          b"m-owner", b"m-size", b"m-xattrs")}},
+            summary=_DONE,
+        ),
+        replaces="new (#1133; tier 3: test_tier3_malformed_trees.py)",
     ),
     Case(
         name="symlinks",
@@ -789,7 +927,7 @@ CASES: list[Case] = [
         name="blob fails its MAC: read from another copy",
         before=_MISSING_PACK_BEFORE,
         tree=_MISSING_PACK_TREE,
-        faults=Faults(corrupted=(b"b",), copies=((_T1, False),)),
+        faults=Faults(corrupted=(b"b",), copies=((_T1, "good"),)),
         expect=Outcome(
             exit=ReaderExit.OK,
             summary=_DONE,
@@ -804,7 +942,7 @@ CASES: list[Case] = [
         name="blob fails its MAC in every copy",
         before=_MISSING_PACK_BEFORE,
         tree=_MISSING_PACK_TREE,
-        faults=Faults(corrupted=(b"b",), copies=((_T1, True),)),
+        faults=Faults(corrupted=(b"b",), copies=((_T1, "damaged"),)),
         expect=Outcome(
             exit=ReaderExit.NOT_ALL_RESTORED,
             failures=(("b", _PACK_DAMAGED),),
@@ -819,7 +957,7 @@ CASES: list[Case] = [
         name="blob fails its MAC: the prompt names the other disc",
         before=_MISSING_PACK_BEFORE,
         tree=_MISSING_PACK_TREE,
-        faults=Faults(corrupted=(b"b",), copies=((_T1, True),),
+        faults=Faults(corrupted=(b"b",), copies=((_T1, "damaged"),),
                       catalog=(Vol(_T1), Vol(_T2)), answers=b"q\n"),
         # Not the disc in the drive, whose copy failed too.
         expect=Outcome(exit=ReaderExit.READER_QUIT, restored=ANY,
@@ -830,7 +968,7 @@ CASES: list[Case] = [
         name="blob fails its MAC: 's' for the other disc",
         before=_MISSING_PACK_BEFORE,
         tree=_MISSING_PACK_TREE,
-        faults=Faults(corrupted=(b"b",), copies=((_T1, True),),
+        faults=Faults(corrupted=(b"b",), copies=((_T1, "damaged"),),
                       catalog=(Vol(_T1), Vol(_T2)), answers=b"s\n"),
         expect=Outcome(
             exit=ReaderExit.NOT_ALL_RESTORED,
@@ -846,7 +984,7 @@ CASES: list[Case] = [
         name="blob fails its MAC: no other disc to ask for",
         before=_MISSING_PACK_BEFORE,
         tree=_MISSING_PACK_TREE,
-        faults=Faults(corrupted=(b"b",), copies=((_T1, True),),
+        faults=Faults(corrupted=(b"b",), copies=((_T1, "damaged"),),
                       catalog=(Vol(_T1),), answers=b"q\n"),
         # The catalog names only the disc whose copy failed: no prompt.
         expect=Outcome(
@@ -856,6 +994,60 @@ CASES: list[Case] = [
             discs=NO_PROMPT,
         ),
         replaces="new (#1072)",
+    ),
+    # #1134: a copy that cannot be opened is set aside and another is
+    # read, the first copy found too (tier 1 stopped there).  At the
+    # disc prompt its disc is asked for again: reseating it may help.
+    Case(
+        name="first copy cannot be opened: read from another copy",
+        needs="user",              # root reads a mode-000 file
+        before=_MISSING_PACK_BEFORE,
+        tree=_MISSING_PACK_TREE,
+        faults=Faults(unreadable=(b"b",), copies=((_T1, "good"),)),
+        expect=Outcome(exit=ReaderExit.OK, summary=_DONE,
+                       never_says=(r"read from another copy",
+                                   r"pack not found")),
+        replaces="new (#1134)",
+    ),
+    Case(
+        name="a copy that cannot be opened: the prompt names its disc",
+        needs="user",
+        before=_MISSING_PACK_BEFORE,
+        tree=_MISSING_PACK_TREE,
+        faults=Faults(unreadable=(b"b",), copies=((_T1, "unreadable"),),
+                      catalog=(Vol(_T1),), answers=b"q\n"),
+        expect=Outcome(exit=ReaderExit.READER_QUIT, restored=ANY,
+                       discs=(_T1,)),
+        replaces="new (#1134)",
+    ),
+    Case(
+        name="a damaged copy, then one that cannot be opened: the prompt",
+        needs="user",
+        before=_MISSING_PACK_BEFORE,
+        tree=_MISSING_PACK_TREE,
+        faults=Faults(corrupted=(b"b",),
+                      copies=((_T1, "damaged"), (_T2, "unreadable")),
+                      catalog=(Vol(_T1), Vol(_T2)), answers=b"q\n"),
+        # Its disc, not the one whose copy failed authentication.
+        expect=Outcome(exit=ReaderExit.READER_QUIT, restored=ANY,
+                       discs=(_T2,)),
+        replaces="new (#1134)",
+    ),
+    Case(
+        name="a copy that cannot be opened: 's' for its disc",
+        needs="user",
+        before=_MISSING_PACK_BEFORE,
+        tree=_MISSING_PACK_TREE,
+        faults=Faults(unreadable=(b"b",), catalog=(Vol(_T1),),
+                      answers=b"s\n"),
+        expect=Outcome(
+            exit=ReaderExit.NOT_ALL_RESTORED,
+            failures=(("b", _PACK_UNREADABLE),),
+            discs=(_T1,),
+            says=(rf"skipping disc {_T1}; the files that need it are "
+                  r"listed at the end\.",),
+        ),
+        replaces="new (#1134)",
     ),
     Case(
         name="an index file fails its MAC",
@@ -1391,23 +1583,26 @@ def _write_disc_catalogs(discs: tuple[DiscCat, ...], packs: list[str],
         os.utime(path, (newest - disc.age, newest - disc.age))
 
 
-def _write_other_copies(copies: tuple[tuple[str, bool], ...],
+def _write_other_copies(copies: tuple[tuple[str, str], ...],
                         damaged: list[tuple[str, int, str]], repo: Path,
                         mounts: Path) -> None:
     """#1072: each disc of *copies* as a folder in *mounts* with its
-    ``volume_info.json`` and a copy of each corrupted pack of *repo*
-    (taken before the damage), with the byte flipped when it says so."""
-    for name, bad in copies:
+    ``volume_info.json`` and a copy of each corrupted (#1134: or
+    unreadable) pack of *repo* (taken before the damage), with the byte
+    flipped or mode 000 when it says so."""
+    for name, state in copies:
         folder = mounts / name
         for pack, at, how in damaged:
-            if how != "corrupted":
+            if how not in ("corrupted", "unreadable"):
                 continue
             dest = folder / "data" / pack[:2] / pack
             dest.parent.mkdir(parents=True, exist_ok=True)
             data = bytearray((repo / "data" / pack[:2] / pack).read_bytes())
-            if bad:
+            if state == "damaged":
                 data[at] ^= 0xFF
             dest.write_bytes(bytes(data))
+            if state == "unreadable":
+                os.chmod(dest, 0)
         (folder / "volume_info.json").write_text(json.dumps({"label": name}))
 
 
@@ -1450,9 +1645,11 @@ def run_reader(reader: str, case: Case, built: Built, work: Path) -> Outcome:
     # unless the case names the folder otherwise.
     set_id = case.faults.set_id or repo.name
     if case.faults.catalog is not None:
-        # #1072: with other copies, the catalog holds the damaged packs.
+        # #1072: with other copies, the catalog holds the damaged packs;
+        # #1134: and always the unreadable ones.
         on_discs = [pack for pack, _at, how in built.damaged_packs
-                    if case.faults.copies and how == "corrupted"]
+                    if how == "unreadable"
+                    or (case.faults.copies and how == "corrupted")]
         write_catalog(work / "catalog.db", built.missing_packs + on_discs,
                       case.faults.catalog,
                       knows_pack=case.faults.catalog_knows_pack,

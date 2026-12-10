@@ -146,6 +146,7 @@ lcsas_disc_locator_init(lcsas_disc_locator *l,
     l->last_miss_skipped   = 0;
     l->n_rejected          = 0;
     l->n_rejected_labels   = 0;
+    l->n_damaged           = 0;
     l->auto_mount          = 1;
     /* 2 s: a desktop auto-mount takes a second or two, so a faster
      * poll gains nothing, and each tick costs one readdir per mount
@@ -1120,8 +1121,10 @@ inside_root(const char *path, const char *root)
     return n > 0 && strncmp(path, root, n) == 0 && path[n] == '/';
 }
 
-int
-lcsas_disc_locator_reject_copy(lcsas_disc_locator *l, const char *path)
+/* #1072, #1134: set aside the copy at `path` for this blob; a damaged
+ * one also holds its disc back from the prompt. */
+static int
+set_aside(lcsas_disc_locator *l, const char *path, int unreadable)
 {
     size_t i;
     size_t n = l->n_paths + l->n_discovered;
@@ -1131,7 +1134,10 @@ lcsas_disc_locator_reject_copy(lcsas_disc_locator *l, const char *path)
     if (l->n_rejected >= LCSAS_REJECTED_MAX
             || strlen(path) >= sizeof l->rejected[0])
         return -1;
+    l->rejected_unreadable[l->n_rejected] = (unsigned char)unreadable;
     strcpy(l->rejected[l->n_rejected++], path);
+    if (unreadable) return 0;
+    l->n_damaged++;
     /* The disc it is on (the innermost folder searched that holds it),
      * by the label in its volume_info.json: the prompt does not ask
      * for that disc for this blob. */
@@ -1150,11 +1156,38 @@ lcsas_disc_locator_reject_copy(lcsas_disc_locator *l, const char *path)
     return 0;
 }
 
+int
+lcsas_disc_locator_reject_copy(lcsas_disc_locator *l, const char *path)
+{
+    return set_aside(l, path, 0);
+}
+
+int
+lcsas_disc_locator_reject_unreadable(lcsas_disc_locator *l, const char *path)
+{
+    return set_aside(l, path, 1);
+}
+
 void
 lcsas_disc_locator_clear_rejected(lcsas_disc_locator *l)
 {
     l->n_rejected = 0;
     l->n_rejected_labels = 0;
+    l->n_damaged = 0;
+}
+
+/* #1134: ENTER at the prompt: the copies that could not be read are
+ * tried again (the disc may have been reseated). */
+static void
+forget_unreadable(lcsas_disc_locator *l)
+{
+    size_t i, kept = 0;
+    for (i = 0; i < l->n_rejected; i++) {
+        if (l->rejected_unreadable[i]) continue;
+        if (kept != i) strcpy(l->rejected[kept], l->rejected[i]);
+        l->rejected_unreadable[kept++] = 0;
+    }
+    l->n_rejected = kept;
 }
 
 /*
@@ -2067,7 +2100,7 @@ lcsas_disc_locate_pack(lcsas_disc_locator *l,
 
     /* #1072: a copy failed for this blob and no other is in a drive.
      * No skip is counted: the caller says the pack is damaged. */
-    if (l->n_rejected > 0 && (l->stop_asking || !l->interactive))
+    if (l->n_damaged > 0 && (l->stop_asking || !l->interactive))
         return -1;
     if (l->stop_asking) {
         /* #1008: counted at the end of the restore, not printed. */
@@ -2120,7 +2153,7 @@ lcsas_disc_locate_pack(lcsas_disc_locator *l,
         /* #1072: a copy failed for this blob.  Ask for another disc
          * only when the catalog names one (not one whose copy failed,
          * nor one skipped); otherwise the pack is damaged, as before. */
-        if (l->n_rejected > 0 && n_vols <= 0) return -1;
+        if (l->n_damaged > 0 && n_vols <= 0) return -1;
         /* #949: every disc that holds the pack was skipped: not found
          * at once, as in a run with no terminal. */
         if (all_skipped) {
@@ -2169,6 +2202,7 @@ lcsas_disc_locate_pack(lcsas_disc_locator *l,
                   l->prompt_out);
             return 0;
         }
+        forget_unreadable(l);    /* #1134 */
         refresh_discovered(l);
         if (scan_paths(l, hex, out_path, out_path_cap)) {
             fputs("[lcsas-restore] found the disc; continuing.\n",

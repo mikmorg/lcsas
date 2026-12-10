@@ -62,12 +62,13 @@ jobs:
           pytest tests/recovery_hardening/test_target_filesystems.py -v \
             --junitxml=/tmp/target-fs.xml
       - name: Every case ran (not skipped)
-        # 2 readers x (2 file systems x 2 name tests + the 4 GiB case); the
-        # 4 trailing-dot cases are strict xfails (#1129), which junit counts
-        # as skips.
+        # 2 readers x (2 file systems x 3 name tests + the 4 GiB case); the
+        # trailing-dot cases pass since #1129.
         run: |
           f=tests/recovery_hardening/test_target_filesystems.py
-          python3 scripts/ci_min_passed.py /tmp/target-fs.xml --min-passed 10 --max-skipped 4 \
+          python3 scripts/ci_min_passed.py /tmp/target-fs.xml --min-passed 14 --max-skipped 0 \
+            --require "$f::test_trailing_dots_and_spaces_are_never_lost_silently[tier1-exfat]" \
+            --require "$f::test_trailing_dots_and_spaces_are_never_lost_silently[tier3-fat32]" \
             --require "$f::test_wide_names_that_fit_are_restored[tier1-fat32]" \
             --require "$f::test_names_on_a_fat_target[tier1-fat32]" \
             --require "$f::test_names_on_a_fat_target[tier3-exfat]" \

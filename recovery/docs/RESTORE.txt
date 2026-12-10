@@ -506,15 +506,18 @@ to do:
     in a drive that holds it ("read from another copy at <path>.").
     Run in a terminal window, it also asks for another disc the
     catalog lists for it, if there is one.  "pack damaged" means every
-    copy it found was damaged.
+    copy it found was damaged.  A copy that cannot be read at all is
+    passed over the same way, and its disc is asked for again: take
+    it out, clean it, put it back and press ENTER.  "pack unreadable"
+    means no copy it found could be read.
   * "blob not in index: <id>": the backup's index does not list this
     data.  Re-run from the newest META disc.
-  * "badly stored in the backup: <id>" (the Python reader, tier 3):
-    the backup's record of this item, or of what is in this folder, is
-    not in the form the restore programs read.  The disc is not at
-    fault: the program that made the backup wrote it that way, so
-    another copy of the disc does not help.  An older backup of the
-    set, chosen with --snapshot (see below), may hold it whole.
+  * "badly stored in the backup: <id>": the backup's record of this
+    item, or of what is in this folder, is not in the form the restore
+    programs read.  The disc is not at fault: the program that made
+    the backup wrote it that way, so another copy of the disc does not
+    help.  An older backup of the set, chosen with --snapshot (see
+    below), may hold it whole.
   * "name refused" or "link refused": the backup holds a name or a
     link this computer cannot use.  Try another computer (for example
     Linux instead of Windows), or restore with rustic (tier 2).
@@ -531,7 +534,9 @@ to do:
     as it comes) keeps only one of them.  The first one is restored;
     this one is not.  To get both, restore on Linux, or into a folder
     on a drive that tells upper and lower case apart (see NAMES THAT
-    DIFFER ONLY IN CASE below).
+    DIFFER ONLY IN CASE below).  The same row is given for two names
+    that differ only in a trailing dot or space ("notes" and
+    "notes."), which a FAT32 or exFAT drive keeps as one.
 
 The restore never writes through a link: a link left by an earlier
 restore where this backup has a file or a folder is replaced by the
@@ -560,7 +565,10 @@ A file over 4 GiB (FAT32), a name longer than the file system takes,
 or a name it cannot hold (: ? * < > | or a double quote, on FAT32 and
 exFAT) is listed in RESTORE_FAILURES.txt with its reason; the restore
 goes on and ends with exit code 4 (see ITEMS NOT RESTORED above).  A
-full disk still stops the restore ("out of space").
+full disk still stops the restore ("out of space").  FAT32 and exFAT
+also drop a dot or space at the end of a name: of "notes" and "notes."
+in one folder, the first is restored and the second listed, as for
+names that differ only in case (below).
 
 NAMES THAT DIFFER ONLY IN CASE
 
