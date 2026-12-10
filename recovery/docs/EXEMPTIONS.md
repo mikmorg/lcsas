@@ -62,20 +62,20 @@ permitted (ignored by the parser).
 catalog.c:171   INTRACTABLE   lcsas_catalog_check (#788): sqlite3_prepare_v2 of PRAGMA quick_check fails only on malloc inside SQLite (fault-inject cannot reach)
 
 # disc_locator.c
-disc_locator.c:1336  DEFENSIVE   drain_walk path-too-long defensive continue (prefix_dir overflow)
-disc_locator.c:1338  DEFENSIVE   "
-disc_locator.c:1345  DEFENSIVE   drain_walk path-too-long defensive continue (cache_prefix overflow)
-disc_locator.c:1347  DEFENSIVE   "
-disc_locator.c:1358  DEFENSIVE   drain_walk path-too-long defensive continue (src path overflow)
-disc_locator.c:1360  DEFENSIVE   "
-disc_locator.c:1365  DEFENSIVE   drain_walk path-too-long defensive continue (dst path overflow)
-disc_locator.c:1367  DEFENSIVE   "
-disc_locator.c:1500   VOLATILE   drain_disc no-room warn (lcsas_drain_fits, #634); covered via the gated tmpfs harness (LCSAS_TEST_FULL_FS_DIR, test_restore_space_preflight.py) or on hosts whose cache fs lacks room for a test disc plus the margin [FMA-09]
-disc_locator.c:1501   VOLATILE   "
-disc_locator.c:1509   VOLATILE   "
-disc_locator.c:1510   VOLATILE   "
-disc_locator.c:1512   VOLATILE   "  (#786: the disc that did not fit is remembered)
-disc_locator.c:1513   VOLATILE   "
+disc_locator.c:1406  DEFENSIVE   drain_walk path-too-long defensive continue (prefix_dir overflow)
+disc_locator.c:1408  DEFENSIVE   "
+disc_locator.c:1415  DEFENSIVE   drain_walk path-too-long defensive continue (cache_prefix overflow)
+disc_locator.c:1417  DEFENSIVE   "
+disc_locator.c:1428  DEFENSIVE   drain_walk path-too-long defensive continue (src path overflow)
+disc_locator.c:1430  DEFENSIVE   "
+disc_locator.c:1435  DEFENSIVE   drain_walk path-too-long defensive continue (dst path overflow)
+disc_locator.c:1437  DEFENSIVE   "
+disc_locator.c:1570   VOLATILE   drain_disc no-room warn (lcsas_drain_fits, #634); covered via the gated tmpfs harness (LCSAS_TEST_FULL_FS_DIR, test_restore_space_preflight.py) or on hosts whose cache fs lacks room for a test disc plus the margin [FMA-09]
+disc_locator.c:1571   VOLATILE   "
+disc_locator.c:1579   VOLATILE   "
+disc_locator.c:1580   VOLATILE   "
+disc_locator.c:1582   VOLATILE   "  (#786: the disc that did not fit is remembered)
+disc_locator.c:1583   VOLATILE   "
 
 # lcsas_io.c
 lcsas_io.c:30   INTRACTABLE   EINTR retry in lcsas_pread_exact read loop; needs racy signal injection
@@ -110,15 +110,15 @@ repo.c:491   DEFENSIVE   "
 repo.c:727   DEFERRED   index count exceeded sanity limit guard; needs >1M index files
 repo.c:728   DEFERRED   "
 repo.c:729   DEFERRED   "
-repo.c:1246   INTRACTABLE   read_blob pread() disc-disconnect EIO/ENXIO classifier; the fstat guard passed, so pread fails only on a real media error / shrink race - hardware/race only
-repo.c:1247   INTRACTABLE   "
-repo.c:1248   INTRACTABLE   "
-repo.c:1249   INTRACTABLE   "
-repo.c:1253   INTRACTABLE   "
-repo.c:1254   INTRACTABLE   "
-repo.c:1257   INTRACTABLE   read_blob pread generic-errno else-branch + shared exit; needs a non-classified errno from pread (hardware/race)
-repo.c:1260   INTRACTABLE   "
-repo.c:1262   INTRACTABLE   "  (#909: the exit now returns LCSAS_REPO_ERR_UNREADABLE)
+repo.c:1214   INTRACTABLE   read_blob pread() disc-disconnect EIO/ENXIO classifier; the fstat guard passed, so pread fails only on a real media error / shrink race - hardware/race only
+repo.c:1215   INTRACTABLE   "
+repo.c:1216   INTRACTABLE   "
+repo.c:1217   INTRACTABLE   "
+repo.c:1221   INTRACTABLE   "
+repo.c:1222   INTRACTABLE   "
+repo.c:1225   INTRACTABLE   read_blob pread generic-errno else-branch + shared exit; needs a non-classified errno from pread (hardware/race)
+repo.c:1228   INTRACTABLE   "
+repo.c:1230   INTRACTABLE   "  (#909: the exit now returns LCSAS_REPO_ERR_UNREADABLE)
 
 # tree.c
 tree.c:249   VOLATILE   nr_report_item row malloc fail (#783): only the fault-inject sweep (coverage-c step 3c) can fail this allocation, and whether its N lands here depends on the allocation count of the test binaries

@@ -58,7 +58,11 @@ def _env(tmp_path, monkeypatch, *, fail_on: int | None = None,
     conn = get_memory_connection()
     create_all(conn)
     register_repo(conn, "family", "Family", str(repo.mirror_path))
-    _seed_packs(conn, config, num_packs=3, pack_size=900_000)
+    # Two packs overfill one TEST_TINY volume, so each gets its own.
+    # The size leaves room for the disc metadata reserve to grow: it
+    # counts the Python reader, and 900_000-byte packs stopped fitting
+    # when the reader grew in #1072.
+    _seed_packs(conn, config, num_packs=3, pack_size=600_000)
 
     xorriso = MagicMock()
     calls = {"n": 0}

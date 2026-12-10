@@ -419,6 +419,14 @@ E1. Same pack exists on multiple discs (LCSAS supports replicated
     volumes).
     -> lcsas_disc_locate_pack returns the FIRST one found, in
        search-path order.  No prompt.
+       [#1072: a copy whose blob fails authentication (MAC, zstd,
+       hash, cut short) is set aside for that blob
+       (lcsas_disc_locator_reject_copy) and the next copy is read:
+       the other folders and discs in a drive, then, at the prompt,
+       the other discs the catalog lists (not the disc whose copy
+       failed, nor a skipped one; with none left, no prompt and the
+       item is "pack damaged").  Tier 3 does the same
+       (DiscSearch.read_blob).]
 
 E2. The heir inserts the wrong disc and presses Enter.
     -> Re-scan does not find the pack.  Prompt re-fires with
@@ -456,6 +464,7 @@ E7. The disc has been re-burned with the same volume label but
 E8. Disc is mounted but pack file is corrupted (read error).
     -> Currently bubbles up; with this design, we treat it as
        "not found" and re-prompt.
+       [#1072: bytes that fail authentication: see E1.]
 
 E9. The heir presses Ctrl+C during the prompt.
     -> Default SIGINT handler is fine; cleanup tmp files.

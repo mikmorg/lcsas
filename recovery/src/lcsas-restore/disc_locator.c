@@ -144,6 +144,8 @@ lcsas_disc_locator_init(lcsas_disc_locator *l,
     l->stop_asking         = 0;
     l->skipped_misses      = 0;
     l->last_miss_skipped   = 0;
+    l->n_rejected          = 0;
+    l->n_rejected_labels   = 0;
     l->auto_mount          = 1;
     /* 2 s: a desktop auto-mount takes a second or two, so a faster
      * poll gains nothing, and each tick costs one readdir per mount
@@ -1088,6 +1090,73 @@ try_one_path(const char *root, const char *hex,
     return 0;
 }
 
+/* #1072: 1 when the copy at `path` is set aside for this blob. */
+static int
+copy_rejected(const lcsas_disc_locator *l, const char *path)
+{
+    size_t i;
+    for (i = 0; i < l->n_rejected; i++) {
+        if (strcmp(l->rejected[i], path) == 0) return 1;
+    }
+    return 0;
+}
+
+/* #1072: 1 when disc `label` holds a copy set aside for this blob. */
+static int
+label_rejected(const lcsas_disc_locator *l, const char *label)
+{
+    size_t i;
+    for (i = 0; i < l->n_rejected_labels; i++) {
+        if (strcmp(l->rejected_labels[i], label) == 0) return 1;
+    }
+    return 0;
+}
+
+/* #1072: 1 when `path` is inside the folder `root`. */
+static int
+inside_root(const char *path, const char *root)
+{
+    size_t n = root ? strlen(root) : 0;
+    return n > 0 && strncmp(path, root, n) == 0 && path[n] == '/';
+}
+
+int
+lcsas_disc_locator_reject_copy(lcsas_disc_locator *l, const char *path)
+{
+    size_t i;
+    size_t n = l->n_paths + l->n_discovered;
+    const char *disc = NULL;
+    char label[64];
+
+    if (l->n_rejected >= LCSAS_REJECTED_MAX
+            || strlen(path) >= sizeof l->rejected[0])
+        return -1;
+    strcpy(l->rejected[l->n_rejected++], path);
+    /* The disc it is on (the innermost folder searched that holds it),
+     * by the label in its volume_info.json: the prompt does not ask
+     * for that disc for this blob. */
+    for (i = 0; i < n; i++) {
+        const char *root = i < l->n_paths
+            ? l->search_paths[i] : l->discovered_paths[i - l->n_paths];
+        if (inside_root(path, root)
+                && (disc == NULL || strlen(root) > strlen(disc)))
+            disc = root;
+    }
+    if (disc != NULL && root_label(disc, label, sizeof label)
+            && !label_rejected(l, label)) {
+        /* Never full: one label per copy, at most. */
+        strcpy(l->rejected_labels[l->n_rejected_labels++], label);
+    }
+    return 0;
+}
+
+void
+lcsas_disc_locator_clear_rejected(lcsas_disc_locator *l)
+{
+    l->n_rejected = 0;
+    l->n_rejected_labels = 0;
+}
+
 /*
  * Try a single search candidate, skipping anything on the meta disc.
  * Returns 1 on hit (with out_path populated), 0 otherwise.
@@ -1102,6 +1171,7 @@ try_with_meta(lcsas_disc_locator *l, const char *p, const char *hex,
     if (meta_live && path_under(p, l->meta_disc)) return 0;
     if (!try_one_path(p, hex, out_path, cap)) return 0;
     if (meta_live && path_under(out_path, l->meta_disc)) return 0;
+    if (copy_rejected(l, out_path)) return 0;    /* #1072 */
     return 1;
 }
 
@@ -1712,7 +1782,10 @@ offered_discs(lcsas_disc_locator *l, const char *hex,
     n = lcsas_catalog_volumes_for_pack(cat, pk.pack_id, vols, 8);
     if (n <= 0) return -1;
     for (i = 0; i < n; i++) {
-        if (!label_skipped(l, vols[i].label)) vols[kept++] = vols[i];
+        /* #1072: nor a disc whose copy failed for this blob. */
+        if (!label_skipped(l, vols[i].label)
+                && !label_rejected(l, vols[i].label))
+            vols[kept++] = vols[i];
     }
     *all_skipped = kept == 0;
     return kept;
@@ -1772,8 +1845,10 @@ print_prompt(lcsas_disc_locator *l, const char *hex, int names_discs)
                 {
                     int j;
                     for (j = 0; j < n; j++) {
-                        /* #949: not a disc the reader said is gone. */
-                        if (!label_skipped(l, vols[j].label)) {
+                        /* #949: not a disc the reader said is gone;
+                         * #1072: nor one whose copy failed. */
+                        if (!label_skipped(l, vols[j].label)
+                                && !label_rejected(l, vols[j].label)) {
                             print_search_path(o, vols[j].label);
                         }
                     }
@@ -1990,6 +2065,10 @@ lcsas_disc_locate_pack(lcsas_disc_locator *l,
         if (scan_paths(l, hex, out_path, out_path_cap)) return 0;
     }
 
+    /* #1072: a copy failed for this blob and no other is in a drive.
+     * No skip is counted: the caller says the pack is damaged. */
+    if (l->n_rejected > 0 && (l->stop_asking || !l->interactive))
+        return -1;
     if (l->stop_asking) {
         /* #1008: counted at the end of the restore, not printed. */
         l->skipped_misses++;
@@ -2038,6 +2117,10 @@ lcsas_disc_locate_pack(lcsas_disc_locator *l,
         int all_skipped;
         int n_vols = offered_discs(l, hex, vols, &all_skipped);
 
+        /* #1072: a copy failed for this blob.  Ask for another disc
+         * only when the catalog names one (not one whose copy failed,
+         * nor one skipped); otherwise the pack is damaged, as before. */
+        if (l->n_rejected > 0 && n_vols <= 0) return -1;
         /* #949: every disc that holds the pack was skipped: not found
          * at once, as in a run with no terminal. */
         if (all_skipped) {

@@ -312,6 +312,18 @@ id>".  Tier 1 also writes each file to a partial file first (as
 below).  q at the disc prompt (75) and a full disk (74) still stop
 either tier.
 
+Since rc15 (#1072) a copy of a pack whose blob fails (a MAC, a zstd
+frame, a hash, a pack cut short) is set aside for that blob, and both
+tiers look for another copy: the --repo folder, the other folders and
+discs in a drive, then, at the disc prompt, the other discs the
+catalog lists for the pack (not the disc whose copy failed, nor a
+skipped one; with none, no prompt).  Each says "the copy at <path> is
+damaged; looking for another copy." and, when another copy serves,
+"read from another copy at <path>.".  The copy is set aside for one
+blob only: damage spoils some blobs of a pack, and the same copy may
+serve the next.  When no copy serves, the row is "pack damaged" as
+before.
+
   * Files are written to a partial file in the same folder and only
     renamed onto the final path after the last blob -- so a truncated
     file is NEVER left at a final restore path, and re-running is

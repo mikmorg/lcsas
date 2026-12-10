@@ -500,7 +500,13 @@ to do:
     part of the backup on the disc could not be read correctly (a
     scratched or failing disc).  Run the restore again with another
     disc that has the same label.  Nothing is left at the item's path;
-    a copy an earlier restore put there is kept as it was.
+    a copy an earlier restore put there is kept as it was.  A damaged
+    copy is not used: the restore says "the copy at <path> is damaged;
+    looking for another copy." and reads that part from another disc
+    in a drive that holds it ("read from another copy at <path>.").
+    Run in a terminal window, it also asks for another disc the
+    catalog lists for it, if there is one.  "pack damaged" means every
+    copy it found was damaged.
   * "blob not in index: <id>": the backup's index does not list this
     data.  Re-run from the newest META disc.
   * "name refused" or "link refused": the backup holds a name or a
