@@ -128,7 +128,8 @@ def test_the_lib_and_every_pwsh_step_parse(tmp_path: Path) -> None:
     # prove nothing.
     assert len(steps) >= 13, [n for n, _ in steps]
     for leg in ("Invoke-SingleDriveLeg", "Invoke-StopAndResumeLeg",
-                "Invoke-HiddenPasswordLeg", "Invoke-SplitCardsLeg"):
+                "Invoke-HiddenPasswordLeg", "Invoke-SplitCardsLeg",
+                "Invoke-Tier3PythonLeg"):
         assert any(leg in s for _, s in steps), leg
     files = [str(LIB)]
     for n, (_name, script) in enumerate(steps):

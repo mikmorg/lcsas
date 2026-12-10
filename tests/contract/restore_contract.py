@@ -1421,7 +1421,7 @@ def _run(cmd: list[str], stdin: bytes,
 def run_reader(reader: str, case: Case, built: Built, work: Path) -> Outcome:
     """Run *reader* on a copy of *built* in *work*; return what it did."""
     if case.needs == "root" and os.geteuid() != 0:
-        raise Skip("needs root: run by hand with sudo")
+        raise Skip("needs root (test.yml runs it with sudo, #1100)")
     if case.needs == "user" and os.geteuid() == 0:
         raise Skip("as root this case is a different one")
     if reader == "tier1":

@@ -104,8 +104,6 @@ Where = Runs | OnRunner | HandOnly | NotAGate
 _RUSTIC = r"uses:\s*\./\.github/actions/install-rustic"
 _MAKE_DEV = r"\bmake dev\b"
 _APT = r"apt-get install[^\n]*\b{}\b"
-_XATTRS = ("no job installs the attr package, so test_tier1_xattrs.py skips "
-           "in CI: run it by hand (apt install attr)")
 
 #: (gate, test directory under tests/) -> where it runs.
 GATES: dict[tuple[str, str], Where] = {
@@ -133,6 +131,12 @@ GATES: dict[tuple[str, str], Where] = {
     ("env:LCSAS_LIVE_USB_SMOKE", "e2e"): Runs("live-usb-smoke.yml", "live-usb-smoke"),
     ("env:LCSAS_RESTIC_BIN", "recovery_hardening"): Runs(
         "test.yml", "recovery-hardening", r"LCSAS_RESTIC_BIN=\S"),
+    # The job fetches the shipped tier-2 rustic archives into a cache of its
+    # own (#1100); the variable's value is "$RUNNER_TEMP/...", which
+    # _is_set does not take as a setter, so the evidence names it.
+    ("env:LCSAS_RECOVERY_CACHE", "recovery_hardening"): Runs(
+        "test.yml", "recovery-hardening",
+        r"fetch_upstream\.sh --manifest[\s\S]*LCSAS_RECOVERY_CACHE=\$RUNNER_TEMP/"),
     ("env:LCSAS_META_BUILT_DIR", "recovery_hardening"): HandOnly(
         "set by `make meta-gate` (fetch-recovery + build-recovery: network "
         "and the zig/qemu toolchains), run by hand on the lab VM"),
@@ -152,10 +156,9 @@ GATES: dict[tuple[str, str], Where] = {
     ("module:zstandard", "unit"): Runs("test.yml", "test", _MAKE_DEV),
     ("module:zstandard", "recovery_hardening"): Runs(
         "test.yml", "recovery-hardening", _MAKE_DEV),
-    ("module:shamir_mnemonic", "recovery_hardening"): HandOnly(
-        "the Trezor reference SLIP-0039 library is no dev dependency and no "
-        "job installs it: `pip install shamir-mnemonic`, then run "
-        "test_stock_restic_compat.py by hand"),
+    ("module:shamir_mnemonic", "recovery_hardening"): Runs(
+        "test.yml", "recovery-hardening",
+        r"--require-hashes[\s\\]*-r \.github/requirements/shamir-mnemonic\.txt"),
     ("module:ziglang", "integration"): HandOnly(
         "the test job does not install the ziglang module; bin-parity.yml "
         "cross-builds the six targets with the pinned zig instead.  Run "
@@ -171,10 +174,12 @@ GATES: dict[tuple[str, str], Where] = {
     ("root", "integration"): OnRunner(
         "the one site skips only AS root (root ignores read-only modes); "
         "runners are not root"),
-    ("root", "recovery_hardening"): HandOnly(
-        "the setuid/device cases of the reader contract and the links and "
-        "specials differential need root: run them by hand with sudo.  The "
-        "other sites skip only AS root, and runners are not root"),
+    # The setuid/device cases of the reader contract and the links and
+    # specials differential run in the job's last step, as root (#1100).
+    # The other sites skip only AS root, and the suite's own run is not.
+    ("root", "recovery_hardening"): Runs(
+        "test.yml", "recovery-hardening",
+        r"sudo env PATH=\"\$PATH\"[\s\S]*-m pytest[\s\S]*test_links_specials_differential\.py"),
     ("root", "unit"): OnRunner(
         "every site skips only AS root or needs a non-root user; runners "
         "are not root (the unit run has no skips)"),
@@ -198,18 +203,22 @@ GATES: dict[tuple[str, str], Where] = {
         "test.yml", "recovery-hardening", _APT.format("qemu-user-static")),
     ("tool:restic", "recovery_hardening"): Runs(
         "test.yml", "recovery-hardening", r"install -m 0755 restic"),
-    ("tool:restic", "integration"): HandOnly(
-        "stock restic is installed only in the recovery-hardening job, so "
-        "test_restore_instructions_run.py's standard-tools runbook leg skips "
-        "in the test job; the other two sites take rustic or restic and run"),
+    # Stock restic is installed only in the recovery-hardening job, which
+    # runs test_restore_instructions_run.py's standard-tools runbook leg as
+    # a step of its own (#1100); the other two sites take rustic or restic.
+    ("tool:restic", "integration"): Runs(
+        "test.yml", "recovery-hardening", r"install -m 0755 restic"),
     ("tool:/usr/bin/time", "recovery_hardening"): Runs(
         "opt-in-gates.yml", "diff-petabyte", _APT.format("time")),
     ("tool:cdemu", "e2e"): HandOnly(
         "CDEmu needs the vhba kernel module and root, which GitHub runners lack"),
-    ("tool:getfattr", "recovery_hardening"): HandOnly(_XATTRS),
-    ("tool:setfattr", "recovery_hardening"): HandOnly(_XATTRS),
+    ("tool:getfattr", "recovery_hardening"): Runs(
+        "test.yml", "recovery-hardening", _APT.format("attr")),
+    ("tool:setfattr", "recovery_hardening"): Runs(
+        "test.yml", "recovery-hardening", _APT.format("attr")),
     ("tool:bash", "unit"): OnRunner(),
     ("tool:sh", "unit"): OnRunner(),
+    ("tool:sha256sum", "unit"): OnRunner("coreutils, on every Linux runner"),
     ("tool:git", "unit"): OnRunner(),
     ("tool:git", "recovery_hardening"): OnRunner(),
     ("tool:make", "unit"): OnRunner(),

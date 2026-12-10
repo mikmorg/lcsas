@@ -18,7 +18,8 @@ Each test builds a real rustic repo and restores it with tier 1
   replace the links, keep the folder and report that item.
 - As root only (#785, #783): a setuid and a setgid file owned by another
   user keep their mode and owner, and a character device is made.  This
-  test skips unless run as root (run it by hand with sudo).
+  test skips unless run as root; the recovery-hardening job of test.yml
+  runs it as root, in a step of its own (#1100).
 
 Runs by default; skips when rustic or the lcsas-restore binary is absent
 (set LCSAS_RESTORE_BIN to test a private build).
@@ -256,7 +257,7 @@ def test_restore_over_earlier_restore_writes_nothing_outside(
 
 @pytest.mark.skipif(
     not hasattr(os, "geteuid") or os.geteuid() != 0,
-    reason="needs root: run by hand with sudo",
+    reason="needs root (test.yml runs it with sudo, #1100)",
 )
 def test_root_restore_keeps_owner_setuid_and_devices(tmp_path: Path) -> None:
     """#785: the owner is set before the mode, so setuid and setgid

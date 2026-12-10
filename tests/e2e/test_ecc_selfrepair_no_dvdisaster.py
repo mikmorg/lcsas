@@ -322,3 +322,214 @@ def test_fix_uncorrectable_writes_nothing(
     assert "NOT writing a partial repair" in r.stderr
     assert img.read_bytes() == damaged
     assert not Path(str(img) + ".part").exists()
+
+
+# ---- #1070: an ECC header that fails its own CRC --------------------------
+#
+# The fixture's ECC header is the two sectors at 250 (= its data_sectors).
+HEADER = FIRST_CRC - 2
+
+
+@pytest.mark.parametrize(
+    ("legacy", "offset", "source"),
+    [
+        (False, 68, "recorded in its CRC blocks"),   # the sectors field
+        (False, None, "recorded in its CRC blocks"),  # the whole sector
+        (True, 84, "its parity confirms"),           # not geometry, no blocks
+    ],
+    ids=["sectors-field", "zeroed", "legacy-creator-byte"],
+)
+def test_damaged_header_rebuilt_and_repaired(
+    ecc_tools: tuple[Path, Path], images: dict[bool, bytes], tmp_path: Path,
+    legacy: bool, offset: int | None, source: str,
+) -> None:
+    """A header that fails its self-CRC is not trusted as it stands: the
+    layout comes from the CrcBlocks (or, with none, from its own fields
+    once the parity confirms them), verify counts the header sector, and
+    fix rewrites it.  Before #1070 a damaged sectors field gave "no RS03
+    ECC header" (exit 2) and a damaged geometry field a wrong layout."""
+    _, ecc = ecc_tools
+    img = tmp_path / "disc.img"
+    original = images[legacy]
+    data = bytearray(original)
+    assert data[HEADER * SECTOR:HEADER * SECTOR + 16] == b"*dvdisaster*RS03"
+    if offset is None:
+        data[HEADER * SECTOR:(HEADER + 1) * SECTOR] = bytes(SECTOR)
+    else:
+        data[HEADER * SECTOR + offset] ^= 0x10
+    img.write_bytes(bytes(data))
+
+    r = subprocess.run([str(ecc), "info", str(img)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "header in" in r.stderr and source in r.stderr, r.stderr
+    assert "sectors per layer : 3" in r.stdout, r.stdout
+
+    r = subprocess.run([str(ecc), "verify", str(img)],
+                       capture_output=True, text=True)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "-- 1 damaged data sector(s)" in r.stdout, r.stdout
+
+    r = subprocess.run([str(ecc), "fix", str(img)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert img.read_bytes() == original, "repair was not byte-identical"
+
+    # The rewritten header holds up on its own again.
+    r = subprocess.run([str(ecc), "info", str(img)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0 and "damaged" not in r.stderr, r.stderr
+
+
+def test_damaged_geometry_without_crcblocks_is_refused(
+    ecc_tools: tuple[Path, Path], images: dict[bool, bytes], tmp_path: Path,
+) -> None:
+    """No CrcBlocks and a damaged geometry field: there is nothing to
+    rebuild the layout from, so "no RS03 header" (exit 2) and the image
+    untouched -- never a repair under a wrong layout."""
+    _, ecc = ecc_tools
+    img = tmp_path / "disc.img"
+    data = bytearray(images[True])
+    data[HEADER * SECTOR + 120] ^= 0x10            # sectorsPerLayer
+    img.write_bytes(bytes(data))
+    r = subprocess.run([str(ecc), "fix", str(img)],
+                       capture_output=True, text=True)
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert img.read_bytes() == bytes(data)
+
+
+# ---- #1067: a ddrescue read-error map (--map) -----------------------------
+
+def _ddrescue_map(path: Path, bad_sectors: list[int], total: int) -> None:
+    """Write a mapfile exactly as GNU ddrescue -b2048 does: hex byte
+    positions, '-' for each unreadable sector, '+' between."""
+    lines = [
+        "# Mapfile. Created by GNU ddrescue version 1.30",
+        "# Command line: ddrescue -b2048 /dev/sr0 disc.iso disc.map",
+        "# Start time:   2026-12-09 07:42:24",
+        "# Current time: 2026-12-09 07:42:31",
+        "# Finished",
+        "# current_pos  current_status  current_pass",
+        f"0x{(total - 1) * SECTOR:08X}     +               1",
+        "#      pos        size  status",
+    ]
+    pos = 0
+    for s in sorted(set(bad_sectors)):
+        if s * SECTOR > pos:
+            lines.append(f"0x{pos:08X}  0x{s * SECTOR - pos:08X}  +")
+        lines.append(f"0x{s * SECTOR:08X}  0x{SECTOR:08X}  -")
+        pos = (s + 1) * SECTOR
+    if pos < total * SECTOR:
+        lines.append(f"0x{pos:08X}  0x{total * SECTOR - pos:08X}  +")
+    path.write_text("\n".join(lines) + "\n")
+
+
+# At position 1: 10 data sectors (layers 0..9; the CRC layer flags them)
+# and 85 parity sectors (layers 85..169; nothing flags them, so the
+# decoder meets them as errors at two roots each).  10 + 2*85 > 170
+# roots without the map; 95 erasures <= 170 with it.
+MAP_VICTIMS = [layer * 3 + 1 for layer in range(10)] + [
+    layer * 3 + 1 for layer in range(85, 170)
+]
+
+
+def test_map_repairs_past_crc_only_capacity(
+    ecc_tools: tuple[Path, Path], images: dict[bool, bytes], tmp_path: Path,
+) -> None:
+    _, ecc = ecc_tools
+    img = tmp_path / "disc.img"
+    original = images[False]
+    total = len(original) // SECTOR
+    img.write_bytes(original)
+    _zero_sectors(img, MAP_VICTIMS)
+    damaged = img.read_bytes()
+    mapfile = tmp_path / "disc.map"
+    _ddrescue_map(mapfile, MAP_VICTIMS, total)
+
+    # Without the map: only the 10 data sectors are seen, and fix fails
+    # (exit 1) leaving the image as it was.
+    r = subprocess.run([str(ecc), "verify", str(img)],
+                       capture_output=True, text=True)
+    assert r.returncode == 1 and "-- 10 damaged" in r.stdout, r.stdout
+    r = subprocess.run([str(ecc), "fix", str(img)],
+                       capture_output=True, text=True)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert img.read_bytes() == damaged
+
+    # With it: all 95 are erasures, and fix repairs byte-identically.
+    r = subprocess.run([str(ecc), "verify", str(img), "--map", str(mapfile)],
+                       capture_output=True, text=True)
+    assert r.returncode == 1 and "-- 95 damaged" in r.stdout, r.stdout
+    assert "95 unreadable sector(s)" in r.stderr, r.stderr
+    out = tmp_path / "repaired.img"
+    r = subprocess.run([str(ecc), "fix", str(img), "--map", str(mapfile),
+                        "--out", str(out)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert out.read_bytes() == original, "repair was not byte-identical"
+    assert img.read_bytes() == damaged, "--out leaves the image as it is"
+    # The options in the other order, in place.
+    r = subprocess.run([str(ecc), "fix", str(img), "--out", str(img),
+                        "--map", str(mapfile)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert img.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "this is not a mapfile\n",
+        "0 + 1\n0x800 0x1000 +\n",                  # does not start at 0
+        "0 + 1\n0 0x1000 +\n0x2000 0x800 -\n",      # a gap
+        "0 + 1\n0 0x1000 bad\n",                    # unknown status
+    ],
+    ids=["garbage", "not-from-0", "gap", "status"],
+)
+def test_malformed_map_is_refused(
+    ecc_tools: tuple[Path, Path], images: dict[bool, bytes], tmp_path: Path,
+    text: str,
+) -> None:
+    """A map that is not exactly a ddrescue mapfile is refused (exit 3,
+    with the reason), never partly used, and the image is untouched."""
+    _, ecc = ecc_tools
+    img = tmp_path / "disc.img"
+    img.write_bytes(images[False])
+    _zero_sectors(img, [5])
+    damaged = img.read_bytes()
+    mapfile = tmp_path / "disc.map"
+    mapfile.write_text(text)
+    for cmd in ("verify", "fix"):
+        r = subprocess.run([str(ecc), cmd, str(img), "--map", str(mapfile)],
+                           capture_output=True, text=True)
+        assert r.returncode == 3, r.stdout + r.stderr
+        assert "is not a ddrescue mapfile we can use" in r.stderr, r.stderr
+    assert img.read_bytes() == damaged
+    r = subprocess.run([str(ecc), "fix", str(img), "--map",
+                        str(tmp_path / "missing.map")],
+                       capture_output=True, text=True)
+    assert r.returncode == 3 and "cannot open the map" in r.stderr
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["fix", "{img}", "--mpa", "x"],             # a typo is not ignored
+        ["fix", "{img}", "--map"],                  # missing argument
+        ["fix", "{img}", "--out", "a", "--out", "b"],
+        ["verify", "{img}", "--out", "x"],          # verify writes nothing
+        ["info", "{img}", "--map", "x"],
+        ["augment", "{img}", "--map", "x"],
+        ["fix", "{img}", "extra"],
+    ],
+)
+def test_unexpected_arguments_are_refused(
+    ecc_tools: tuple[Path, Path], images: dict[bool, bytes], tmp_path: Path,
+    args: list[str],
+) -> None:
+    _, ecc = ecc_tools
+    img = tmp_path / "disc.img"
+    img.write_bytes(images[False])
+    r = subprocess.run([str(ecc)] + [a.format(img=img) for a in args],
+                       capture_output=True, text=True)
+    assert r.returncode == 3, r.stdout + r.stderr
+    assert "usage: lcsas-ecc" in r.stderr and "--map MAPFILE" in r.stderr
+    assert img.read_bytes() == images[False]

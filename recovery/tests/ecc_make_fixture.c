@@ -53,15 +53,18 @@ static void put_u32le(unsigned char *p, unsigned long v)
     p[3] = (unsigned char) ((v >> 24) & 0xff);
 }
 
+/* The 4096-byte header at `hdr` (zeroed first), with its self-CRC. */
 static void put_header(unsigned char *hdr, unsigned long data_sectors,
                        int ndata, unsigned long spl)
 {
+    memset(hdr, 0, RS03_HEADER_BYTES);
     memcpy(hdr + 0, RS03_COOKIE, RS03_COOKIE_LEN);
     memcpy(hdr + 12, "RS03", 4);
     put_u32le(hdr + 68, data_sectors);
     put_u32le(hdr + 76, (unsigned long) ndata);
     put_u32le(hdr + 80, (unsigned long) (255 - ndata));
     put_u32le(hdr + 120, spl);
+    rs03_header_seal(hdr);
 }
 
 static int write_tiny(const char *path, int legacy)
@@ -165,7 +168,10 @@ static int big_data(const rs03_layout *L, unsigned long sec,
         return 1;
     }
     if (sec == L->data_sectors) {
-        put_header(out, L->data_sectors, L->ndata, L->sectors_per_layer);
+        /* The header's second sector is a zero hole. */
+        unsigned char hdr[RS03_HEADER_BYTES];
+        put_header(hdr, L->data_sectors, L->ndata, L->sectors_per_layer);
+        memcpy(out, hdr, RS03_SECTOR_SIZE);
         return 1;
     }
     if (sec >= BIG_BAND_LO && sec <= BIG_BAND_HI) {

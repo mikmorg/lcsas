@@ -46,6 +46,7 @@ static unsigned long rd_u32le(const unsigned char *p)
 #define OFF_COOKIE            0
 #define OFF_METHOD            12
 #define OFF_SECTORS           68
+#define OFF_SELFCRC           96
 #define OFF_DATABYTES         76   /* ndata  */
 #define OFF_ECCBYTES          80   /* nroots */
 #define OFF_SECTORSPERLAYER   120
@@ -148,6 +149,44 @@ unsigned long rs03_crc32(const unsigned char *data, size_t len)
     return crc_update(0xffffffffUL, data, len);
 }
 
+/*
+ * The self-CRC dvdisaster gives the EccHeader and each CrcBlock: Crc32
+ * over the `len`-byte structure at `p` with the placeholder standing in
+ * the 4-byte CRC field at `field` (rs03-recognize.c valid_header and
+ * valid_crc_block).
+ */
+static unsigned long self_crc(const unsigned char *p, size_t len,
+                              size_t field)
+{
+    unsigned char ph[4];
+    unsigned long c;
+    wr_u32le(ph, RS03_SELFCRC_PLACEHOLDER);
+    c = crc_update(0xffffffffUL, p, field);
+    c = crc_update(c, ph, 4);
+    return crc_update(c, p + field + 4, len - field - 4);
+}
+
+/* The cookie and the "RS03" method, at the start of a header or of a
+ * CrcBlock (the same 16 bytes). */
+static int has_rs03_cookie(const unsigned char *p)
+{
+    return memcmp(p, RS03_COOKIE, RS03_COOKIE_LEN) == 0
+        && memcmp(p + RS03_COOKIE_LEN, "RS03", 4) == 0;
+}
+
+int rs03_header_valid(const unsigned char *hdr)
+{
+    return has_rs03_cookie(hdr + OFF_COOKIE)
+        && self_crc(hdr, RS03_HEADER_BYTES, OFF_SELFCRC)
+           == rd_u32le(hdr + OFF_SELFCRC);
+}
+
+void rs03_header_seal(unsigned char *hdr)
+{
+    wr_u32le(hdr + OFF_SELFCRC,
+             self_crc(hdr, RS03_HEADER_BYTES, OFF_SELFCRC));
+}
+
 /* ---- offsets, bitmaps, memory backend ------------------------------- */
 
 rs03_off rs03_sector_offset(unsigned long sector)
@@ -220,145 +259,20 @@ unsigned long rs03_sector_index(const rs03_layout *L,
          + (unsigned long) (layer - L->ndata) * L->sectors_per_layer + pos;
 }
 
-/*
- * Accept the header sector `h` read from image sector `pos`.  Every
- * field is untrusted: a bit-rotted header sector must fail cleanly here
- * rather than produce a geometry whose arithmetic wraps (#1070).
- */
-static int accept_header(const unsigned char *h, unsigned long pos,
-                         rs03_layout *out)
-{
-    unsigned long nd, nr, spl;
-
-    if (memcmp(h + OFF_COOKIE, RS03_COOKIE, RS03_COOKIE_LEN) != 0
-        || memcmp(h + OFF_METHOD, "RS03", 4) != 0) {
-        return -1;
-    }
-    /* The two 64-bit fields: every medium on the ladder fits the low
-     * word, so a set high word is corruption. */
-    if (rd_u32le(h + OFF_SECTORS + 4) != 0
-        || rd_u32le(h + OFF_SECTORSPERLAYER + 4) != 0) {
-        return -1;
-    }
-    nd  = rd_u32le(h + OFF_DATABYTES);
-    nr  = rd_u32le(h + OFF_ECCBYTES);
-    spl = rd_u32le(h + OFF_SECTORSPERLAYER);
-
-    /* Geometry sanity, bounded BEFORE any arithmetic: ndata and nroots
-     * are each in (0, GF_FIELDSIZE-1) and sum to 255 (#402), and
-     * sectors_per_layer is at most the largest medium's (#1070) -- so
-     * 255 * spl stays below 2^26 and nothing below can wrap, even where
-     * unsigned long is 32 bits. */
-    if (nd == 0 || nd >= GF_FIELDSIZE - 1
-        || nr == 0 || nr >= GF_FIELDSIZE - 1
-        || nd + nr != GF_FIELDSIZE - 1
-        || spl == 0 || spl > RS03_MAX_SPL) {
-        return -1;
-    }
-
-    out->data_sectors      = rd_u32le(h + OFF_SECTORS);
-    out->ndata             = (int) nd;
-    out->nroots            = (int) nr;
-    out->sectors_per_layer = spl;
-
-    /* The header sector IS at data_sectors (spec sec 4.1). If the
-     * stored sectors field disagrees with where we found the cookie the
-     * sector is not this image's header -- reject rather than mis-decode. */
-    if (out->data_sectors != pos) {
-        return -1;
-    }
-
-    out->total_sectors  = (unsigned long) GF_FIELDMAX * spl;
-    out->ecc_header_pos = out->data_sectors;
-    out->first_crc_pos  = (unsigned long) (out->ndata - 1) * spl;
-    out->first_ecc_pos  = out->first_crc_pos + spl;
-
-    /* The data region (header + payload) must fit before the CRC layer. */
-    if (out->data_sectors >= out->first_crc_pos) {
-        return -1;
-    }
-    return 0;
-}
-
-#define PARSE_SCAN_SECTORS 32UL
-
-int rs03_parse(rs03_io *io, rs03_layout *out)
-{
-    unsigned char sec[RS03_SECTOR_SIZE];
-    unsigned char *buf;
-    unsigned long s, n, i;
-
-    if (io->nsec == 0) {
-        return -1;
-    }
-
-    /* dvdisaster puts the header right after the ISO volume: try the
-     * volume size from the primary volume descriptor first (sector 16,
-     * "\1CD001", LE volume space size at byte 80).  This finds the
-     * header of a 25 GB image without reading the 25 GB in front of it,
-     * and is not fooled by an augmented image stored as a file inside. */
-    if (io->nsec > 16) {
-        if (io->read(io->ctx, 16, 1, sec) != 0) {
-            return -2;
-        }
-        if (sec[0] == 1 && memcmp(sec + 1, "CD001", 5) == 0) {
-            unsigned long h = rd_u32le(sec + 80);
-            if (h < io->nsec) {
-                if (io->read(io->ctx, h, 1, sec) != 0) {
-                    return -2;
-                }
-                if (accept_header(sec, h, out) == 0) {
-                    return 0;
-                }
-            }
-        }
-    }
-
-    /* Otherwise scan for the cookie on every 2048-byte boundary and take
-     * the first sector that is a consistent header at its own position. */
-    buf = (unsigned char *) malloc(PARSE_SCAN_SECTORS * RS03_SECTOR_SIZE);
-    if (!buf) {
-        return -2;
-    }
-    for (s = 0; s < io->nsec; s += n) {
-        n = io->nsec - s;
-        if (n > PARSE_SCAN_SECTORS) {
-            n = PARSE_SCAN_SECTORS;
-        }
-        if (io->read(io->ctx, s, n, buf) != 0) {
-            free(buf);
-            return -2;
-        }
-        for (i = 0; i < n; i++) {
-            if (accept_header(buf + i * RS03_SECTOR_SIZE, s + i, out) == 0) {
-                free(buf);
-                return 0;
-            }
-        }
-    }
-    free(buf);
-    return -1;
-}
-
 /* ---- CrcBlock ------------------------------------------------------- */
 
 int rs03_crcblock_valid(const unsigned char *sec)
 {
-    unsigned char ph[4];
-    unsigned long c;
-
-    if (memcmp(sec + CB_COOKIE, RS03_COOKIE, RS03_COOKIE_LEN) != 0
-        || memcmp(sec + CB_METHOD, "RS03", 4) != 0) {
-        return 0;
-    }
     /* selfCRC = Crc32 over the whole 2048-byte sector with the
      * placeholder in the selfCRC field (rs03-recognize.c valid_crc_block). */
-    wr_u32le(ph, RS03_SELFCRC_PLACEHOLDER);
-    c = crc_update(0xffffffffUL, sec, CB_SELFCRC);
-    c = crc_update(c, ph, 4);
-    c = crc_update(c, sec + CB_SELFCRC + 4,
-                   RS03_SECTOR_SIZE - CB_SELFCRC - 4);
-    return c == rd_u32le(sec + CB_SELFCRC);
+    return has_rs03_cookie(sec + CB_COOKIE)
+        && self_crc(sec, RS03_SECTOR_SIZE, CB_SELFCRC)
+           == rd_u32le(sec + CB_SELFCRC);
+}
+
+void rs03_crcblock_seal(unsigned char *sec)
+{
+    wr_u32le(sec + CB_SELFCRC, self_crc(sec, RS03_SECTOR_SIZE, CB_SELFCRC));
 }
 
 void rs03_crcblock_write(unsigned char *sec, const rs03_layout *L,
@@ -377,8 +291,281 @@ void rs03_crcblock_write(unsigned char *sec, const rs03_layout *L,
     wr_u32le(sec + CB_DATABYTES, (unsigned long) L->ndata);
     wr_u32le(sec + CB_ECCBYTES, (unsigned long) L->nroots);
     wr_u64le(sec + CB_SECTORSPERLAYER, L->sectors_per_layer);
-    wr_u32le(sec + CB_SELFCRC, RS03_SELFCRC_PLACEHOLDER);
-    wr_u32le(sec + CB_SELFCRC, rs03_crc32(sec, RS03_SECTOR_SIZE));
+    rs03_crcblock_seal(sec);
+}
+
+/* ---- geometry ------------------------------------------------------- */
+
+/*
+ * Fill *out from untrusted geometry fields (a header's or a CrcBlock's).
+ * Every field is bounded BEFORE any arithmetic: ndata and nroots are
+ * each in (0, GF_FIELDSIZE-1) and sum to 255 (#402), and
+ * sectors_per_layer is at most the largest medium's (#1070) -- so
+ * 255 * spl stays below 2^26 and nothing below can wrap, even where
+ * unsigned long is 32 bits.  The data region (header + payload) must
+ * fit before the CRC layer.
+ */
+static int set_geometry(unsigned long ds, unsigned long nd,
+                        unsigned long nr, unsigned long spl, int source,
+                        rs03_layout *out)
+{
+    if (nd == 0 || nd >= GF_FIELDSIZE - 1
+        || nr == 0 || nr >= GF_FIELDSIZE - 1
+        || nd + nr != GF_FIELDSIZE - 1
+        || spl == 0 || spl > RS03_MAX_SPL
+        || ds >= (nd - 1) * spl) {
+        return -1;
+    }
+    out->data_sectors      = ds;
+    out->ndata             = (int) nd;
+    out->nroots            = (int) nr;
+    out->sectors_per_layer = spl;
+    out->total_sectors     = (unsigned long) GF_FIELDMAX * spl;
+    out->ecc_header_pos    = ds;
+    out->first_crc_pos     = (nd - 1) * spl;
+    out->first_ecc_pos     = out->first_crc_pos + spl;
+    out->source            = source;
+    return 0;
+}
+
+/*
+ * The geometry fields of the header `h` found at image sector `pos`; its
+ * self-CRC is NOT checked here.  The header sits AT data_sectors (spec
+ * sec 4.1): if the stored sectors field disagrees with where the cookie
+ * was found the sector is not this image's header.  The two 64-bit
+ * fields: every medium on the ladder fits the low word, so a set high
+ * word is corruption.
+ */
+static int header_geometry(const unsigned char *h, unsigned long pos,
+                           int source, rs03_layout *out)
+{
+    if (!has_rs03_cookie(h + OFF_COOKIE)
+        || rd_u32le(h + OFF_SECTORS + 4) != 0
+        || rd_u32le(h + OFF_SECTORSPERLAYER + 4) != 0
+        || rd_u32le(h + OFF_SECTORS) != pos) {
+        return -1;
+    }
+    return set_geometry(pos, rd_u32le(h + OFF_DATABYTES),
+                        rd_u32le(h + OFF_ECCBYTES),
+                        rd_u32le(h + OFF_SECTORSPERLAYER), source, out);
+}
+
+/* The geometry a CrcBlock records (ReconstructRS03Header). */
+static int crcblock_geometry(const unsigned char *sec, rs03_layout *out)
+{
+    if (rd_u32le(sec + CB_DATASECTORS + 4) != 0
+        || rd_u32le(sec + CB_SECTORSPERLAYER + 4) != 0) {
+        return -1;
+    }
+    return set_geometry(rd_u32le(sec + CB_DATASECTORS),
+                        rd_u32le(sec + CB_DATABYTES),
+                        rd_u32le(sec + CB_ECCBYTES),
+                        rd_u32le(sec + CB_SECTORSPERLAYER),
+                        RS03_SRC_CRCBLOCK, out);
+}
+
+static int same_geometry(const rs03_layout *a, const rs03_layout *b)
+{
+    return a->data_sectors == b->data_sectors && a->ndata == b->ndata
+        && a->sectors_per_layer == b->sectors_per_layer;
+}
+
+#define NO_SECTOR      ((unsigned long) -1)
+#define CONFIRM_PROBES 8UL
+
+static int parity_confirms(rs03_io *io, const rs03_layout *L,
+                           unsigned long pos);
+
+/*
+ * Is `L`, read from an untrusted source, this image's geometry?  Yes
+ * when a CrcBlock that passes its self-check, in L's own CRC layer and
+ * at a sector other than `skip`, records the same geometry (the
+ * cross-check dvdisaster makes before it rebuilds a header from a
+ * CrcBlock, rs03-recognize.c); else when the parity confirms it at one
+ * of a few codeword positions spread over the layer.  Returns
+ * RS03_SRC_CRCBLOCK or RS03_SRC_PARITY, 0 if neither, -2 on an I/O
+ * error or when out of memory.
+ */
+static int confirm_geometry(rs03_io *io, const rs03_layout *L,
+                            unsigned long skip)
+{
+    unsigned char sec[RS03_SECTOR_SIZE];
+    rs03_layout cb;
+    unsigned long i, pos, prev = NO_SECTOR, s;
+    int rc;
+
+    for (i = 0; i < CONFIRM_PROBES; i++) {
+        pos = i * L->sectors_per_layer / CONFIRM_PROBES;
+        s = L->first_crc_pos + pos;
+        if (pos == prev || s == skip || s >= io->nsec) {
+            continue;
+        }
+        prev = pos;
+        if (io->read(io->ctx, s, 1, sec) != 0) {
+            return -2;
+        }
+        if (rs03_crcblock_valid(sec) && crcblock_geometry(sec, &cb) == 0
+            && same_geometry(&cb, L)) {
+            return RS03_SRC_CRCBLOCK;
+        }
+    }
+    prev = NO_SECTOR;
+    for (i = 0; i < CONFIRM_PROBES; i++) {
+        pos = i * L->sectors_per_layer / CONFIRM_PROBES;
+        if (pos == prev) {
+            continue;
+        }
+        prev = pos;
+        rc = parity_confirms(io, L, pos);
+        if (rc != 0) {
+            return rc < 0 ? -2 : RS03_SRC_PARITY;
+        }
+    }
+    return 0;
+}
+
+/* Read the two header sectors at `pos` (< nsec) into `hdr`; a second
+ * sector past the end of the image reads as zeros.  0, or -2. */
+static int read_header(rs03_io *io, unsigned long pos, unsigned char *hdr)
+{
+    unsigned long n = pos + 1 < io->nsec ? 2 : 1;
+    memset(hdr + RS03_SECTOR_SIZE, 0, RS03_SECTOR_SIZE);
+    return io->read(io->ctx, pos, n, hdr) == 0 ? 0 : -2;
+}
+
+/*
+ * The geometry from the header `hdr` read at `pos`.  A header whose
+ * self-CRC is good is taken as it stands.  One whose self-CRC fails is
+ * not trusted (#1070): its fields are a guess, taken only once a
+ * CrcBlock or the parity confirms them -- which keeps a disc whose
+ * header rotted in a byte that is not geometry repairable even when it
+ * carries no CrcBlocks.  Returns 0, -1 (no geometry here) or -2.
+ */
+static int try_header(rs03_io *io, unsigned long pos,
+                      const unsigned char *hdr, rs03_layout *out)
+{
+    rs03_layout cand;
+    int rc;
+
+    if (rs03_header_valid(hdr)) {
+        return header_geometry(hdr, pos, RS03_SRC_HEADER, out);
+    }
+    if (header_geometry(hdr, pos, RS03_SRC_PARITY, &cand) != 0) {
+        return -1;
+    }
+    rc = confirm_geometry(io, &cand, NO_SECTOR);
+    if (rc <= 0) {
+        return rc < 0 ? -2 : -1;
+    }
+    *out = cand;
+    out->source = rc;
+    return 0;
+}
+
+/*
+ * The geometry from the CrcBlock in `sec`, image sector `pos`: it must
+ * pass its self-check, lie inside the CRC layer it describes, and be
+ * confirmed by a second CrcBlock or by the parity.  The scan is a cross
+ * check of its own: a CrcBlock left unconfirmed is kept in *pending,
+ * and a later one that records the same geometry confirms it without
+ * more probes.  0, -1 or -2.
+ */
+static int try_crcblock(rs03_io *io, unsigned long pos,
+                        const unsigned char *sec, rs03_layout *out,
+                        rs03_layout *pending)
+{
+    rs03_layout cand;
+    int rc;
+
+    if (!rs03_crcblock_valid(sec) || crcblock_geometry(sec, &cand) != 0
+        || pos < cand.first_crc_pos || pos >= cand.first_ecc_pos) {
+        return -1;
+    }
+    if (pending->sectors_per_layer != 0 && same_geometry(&cand, pending)) {
+        *out = cand;
+        return 0;
+    }
+    rc = confirm_geometry(io, &cand, pos);
+    if (rc <= 0) {
+        *pending = cand;
+        return rc < 0 ? -2 : -1;
+    }
+    *out = cand;
+    return 0;
+}
+
+#define PARSE_SCAN_SECTORS 32UL
+
+int rs03_parse(rs03_io *io, rs03_layout *out)
+{
+    unsigned char hdr[RS03_HEADER_BYTES];
+    unsigned char *buf, *sec;
+    unsigned long s, n, i, tried = NO_SECTOR;
+    rs03_layout pending;
+    int rc;
+
+    if (io->nsec == 0) {
+        return -1;
+    }
+    pending.sectors_per_layer = 0;        /* none yet */
+
+    /* dvdisaster puts the header right after the ISO volume: try the
+     * volume size from the primary volume descriptor first (sector 16,
+     * "\1CD001", LE volume space size at byte 80).  This finds the
+     * header of a 25 GB image without reading the 25 GB in front of it,
+     * and is not fooled by an augmented image stored as a file inside. */
+    if (io->nsec > 16) {
+        if (io->read(io->ctx, 16, 1, hdr) != 0) {
+            return -2;
+        }
+        if (hdr[0] == 1 && memcmp(hdr + 1, "CD001", 5) == 0) {
+            unsigned long h = rd_u32le(hdr + 80);
+            if (h < io->nsec) {
+                if (read_header(io, h, hdr) != 0) {
+                    return -2;
+                }
+                rc = try_header(io, h, hdr, out);
+                if (rc != -1) {
+                    return rc;
+                }
+                tried = h;
+            }
+        }
+    }
+
+    /* Otherwise scan every 2048-byte boundary: the first header at its
+     * own position that holds up, or else the first CrcBlock that does.
+     * The header lies in front of the CRC layer, so a good one is found
+     * before any CrcBlock. */
+    buf = (unsigned char *) malloc(PARSE_SCAN_SECTORS * RS03_SECTOR_SIZE);
+    if (!buf) {
+        return -2;
+    }
+    rc = -1;
+    for (s = 0; s < io->nsec && rc == -1; s += n) {
+        n = io->nsec - s;
+        if (n > PARSE_SCAN_SECTORS) {
+            n = PARSE_SCAN_SECTORS;
+        }
+        if (io->read(io->ctx, s, n, buf) != 0) {
+            rc = -2;
+            break;
+        }
+        for (i = 0; i < n && rc == -1; i++) {
+            sec = buf + i * RS03_SECTOR_SIZE;
+            if (s + i != tried && has_rs03_cookie(sec + OFF_COOKIE)) {
+                rc = read_header(io, s + i, hdr);
+                if (rc == 0) {
+                    rc = try_header(io, s + i, hdr, out);
+                }
+            }
+            if (rc == -1 && has_rs03_cookie(sec + CB_COOKIE)) {
+                rc = try_crcblock(io, s + i, sec, out, &pending);
+            }
+        }
+    }
+    free(buf);
+    return rc;
 }
 
 /* ---- Reed-Solomon error+erasure decode ------------------------------ */
@@ -747,6 +934,88 @@ static int syndrome_check(const rs03_chunk *c, unsigned long i,
     return 0;
 }
 
+/*
+ * Does the parity confirm the geometry `L` (from a header that failed
+ * its self-CRC) at codeword position `pos`?  Under the right geometry
+ * the 255 sectors at `pos` form a Reed-Solomon codeword; under a wrong
+ * one they are unrelated sectors.  Confirmed only when, with at least 8
+ * roots to spare beyond the sectors missing from the image, every one
+ * of the 2048 byte-codewords holds exactly (the decoder changes nothing
+ * outside the missing sectors), and a present sector is non-zero: the
+ * all-zero word is a codeword under any geometry, so it proves nothing.
+ * A wrong spl passes with odds below 2^-64.  The codeword does not pin
+ * ndata, though: with the same spl every ndata maps layer L to sector
+ * L * spl + pos, and the syndromes of fewer roots are a subset of the
+ * syndromes of more.  So the CRC layer must agree as well: most of the
+ * present data sectors at `pos` match their slots in the CRC sector of
+ * position pos-1.  A damaged position does not confirm; the caller
+ * tries another.  Returns 1 confirmed, 0 not, -1 on an I/O error or
+ * when out of memory.
+ */
+static int parity_confirms(rs03_io *io, const rs03_layout *L,
+                           unsigned long pos)
+{
+    rs03_chunk c;
+    unsigned char erased[MAXSYM], trusted[MAXSYM], changed[MAXSYM];
+    unsigned char slots[RS03_SECTOR_SIZE];
+    unsigned long spl = L->sectors_per_layer;
+    unsigned long slot_sec = L->first_crc_pos + (pos + spl - 1) % spl;
+    int layer, nerased = 0, nonzero = 0, rc = 0, present = 0, match = 0;
+    size_t b;
+
+    if (slot_sec >= io->nsec) {
+        return 0;
+    }
+    c.L = L;
+    c.io = io;
+    c.kmax = 1;
+    c.buf = (unsigned char *) malloc((size_t) GF_FIELDMAX * RS03_SECTOR_SIZE);
+    if (!c.buf) {
+        return -1;
+    }
+    if (chunk_load(&c, pos, 1, 0, GF_FIELDMAX) != 0) {
+        free(c.buf);
+        return -1;
+    }
+    memset(trusted, 0, sizeof(trusted));
+    for (layer = 0; layer < GF_FIELDMAX; layer++) {
+        erased[layer] = (unsigned char)
+            (rs03_sector_index(L, layer, pos) >= io->nsec);
+        nerased += erased[layer];
+        for (b = 0; !erased[layer] && !nonzero && b < RS03_SECTOR_SIZE;
+             b++) {
+            nonzero = chunk_sec(&c, layer, 0)[b] != 0;
+        }
+    }
+    /* The syndromes first: under a wrong geometry they fail at once. */
+    if (nonzero && nerased + 8 <= L->nroots
+        && syndrome_check(&c, 0, erased, trusted, changed) == 0) {
+        rc = 1;
+        for (layer = 0; layer < GF_FIELDMAX; layer++) {
+            if (changed[layer]) {
+                rc = 0;
+            }
+        }
+    }
+    if (rc == 1) {
+        if (io->read(io->ctx, slot_sec, 1, slots) != 0) {
+            free(c.buf);
+            return -1;
+        }
+        for (layer = 0; layer < L->ndata - 1; layer++) {
+            if (!erased[layer]) {
+                present++;
+                match += rd_u32le(slots + (size_t) layer * 4)
+                         == rs03_crc32(chunk_sec(&c, layer, 0),
+                                       RS03_SECTOR_SIZE);
+            }
+        }
+        rc = 2 * match > present;
+    }
+    free(c.buf);
+    return rc;
+}
+
 /* ---- verification --------------------------------------------------- */
 /*
  * CRC layer storage -- dvdisaster RS03 conformant (src/rs03-create.c,
@@ -775,8 +1044,27 @@ static int syndrome_check(const rs03_chunk *c, unsigned long i,
  * there a CRC sector is suspect when its CRCs mismatch most of the data
  * sectors they cover, since a damaged data sector hits one slot and a
  * damaged CRC sector all of them.
+ *
+ * A read-error map (#1067) adds what the drive knows: a sector it could
+ * not read is an erasure where no check of its own says otherwise --
+ * every parity sector, a CRC sector in an image with no CrcBlocks, and a
+ * data sector whose CRC sector is damaged.  A data sector the CRC layer
+ * verifies is good whatever the map says (its zero fill may even be the
+ * right content).
  */
 long rs03_verify(rs03_io *io, const rs03_layout *L, unsigned char *bad)
+{
+    return rs03_verify_map(io, L, NULL, bad);
+}
+
+/* Bit s of the read-error map, 0 without one. */
+static int unreadable(const unsigned char *map, unsigned long s)
+{
+    return map != NULL && rs03_bit(map, s);
+}
+
+long rs03_verify_map(rs03_io *io, const rs03_layout *L,
+                     const unsigned char *map, unsigned char *bad)
 {
     rs03_chunk c;
     unsigned long spl = L->sectors_per_layer;
@@ -848,6 +1136,12 @@ long rs03_verify(rs03_io *io, const rs03_layout *L, unsigned char *bad)
          pos < L->total_sectors; pos++) {
         rs03_set_bit(bad, pos, 1);
     }
+    /* So is one the drive could not read: nothing else checks parity. */
+    for (pos = L->first_ecc_pos; map && pos < L->total_sectors; pos++) {
+        if (rs03_bit(map, pos)) {
+            rs03_set_bit(bad, pos, 1);
+        }
+    }
 
     /* Which CRC sectors are damaged.  A missing one always is. */
     for (pos = 0; pos < spl; pos++) {
@@ -866,7 +1160,8 @@ long rs03_verify(rs03_io *io, const rs03_layout *L, unsigned char *bad)
                     mism += rs03_bit(bad, sec);
                 }
             }
-            s = present > 0 && 2 * mism > present;
+            s = (present > 0 && 2 * mism > present)
+                || unreadable(map, L->first_crc_pos + pos);
         }
         rs03_set_bit(suspect, pos, s);
         rs03_set_bit(bad, L->first_crc_pos + pos, s);
@@ -899,9 +1194,13 @@ long rs03_verify(rs03_io *io, const rs03_layout *L, unsigned char *bad)
             for (layer = 0; layer < GF_FIELDMAX; layer++) {
                 unsigned long sec = rs03_sector_index(L, layer, pos);
                 erased[layer] = (unsigned char) (sec >= io->nsec
-                    || (layer == ndl && rs03_bit(suspect, pos)));
+                    || (layer == ndl ? rs03_bit(suspect, pos)
+                                     : unreadable(map, sec)));
                 trusted[layer] = (unsigned char) (layer == ndl
                     && nblocks > 0 && rs03_bit(crc_ok, pos));
+                if (erased[layer]) {
+                    rs03_set_bit(bad, sec, 1);
+                }
             }
             if (syndrome_check(&c, i, erased, trusted, changed) != 0) {
                 continue;
@@ -922,6 +1221,204 @@ done:
     free(crc_ok);
     free(suspect);
     return result;
+}
+
+/* ---- read-error map (GNU ddrescue mapfile, #1067) ------------------- */
+
+#define MAP_LINE_MAX 1024          /* ddrescue writes lines under 80 */
+
+static int map_space(int ch)
+{
+    return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n'
+        || ch == '\v' || ch == '\f';
+}
+
+/*
+ * One line of `f` into `line` (NUL-terminated, newline dropped).
+ * Returns 1 for a line, 0 at the end of the file, -1 for a line longer
+ * than MAP_LINE_MAX or holding a NUL byte (not a text mapfile), -2 on
+ * a read error.
+ */
+static int map_getline(FILE *f, char *line)
+{
+    size_t n = 0;
+    int ch;
+    while ((ch = getc(f)) != EOF && ch != '\n') {
+        if (ch == '\0' || n == MAP_LINE_MAX) {
+            return -1;
+        }
+        line[n++] = (char) ch;
+    }
+    line[n] = '\0';
+    if (ch == EOF && ferror(f)) {
+        return -2;
+    }
+    return ch == EOF && n == 0 ? 0 : 1;
+}
+
+/*
+ * Split `line` in place into whitespace-separated tokens.  A '#' at the
+ * start of the line or after whitespace starts a comment that runs to
+ * the end of the line; a '#' inside a token is part of it (and makes it
+ * invalid).  Returns the number of tokens, at most 4 (4 = too many).
+ */
+static int map_tokens(char *line, char **tok)
+{
+    int n = 0;
+    char *p = line;
+    for (;;) {
+        while (map_space((unsigned char) *p)) {
+            p++;
+        }
+        if (*p == '\0' || *p == '#' || n == 4) {
+            return n;
+        }
+        tok[n++] = p;
+        while (*p != '\0' && !map_space((unsigned char) *p)) {
+            p++;
+        }
+        if (*p != '\0') {
+            *p++ = '\0';
+        }
+    }
+}
+
+/* The largest file offset: 2^63 - 1, written without overflow. */
+#define MAP_OFF_MAX ((((rs03_off) 1 << 62) - 1) * 2 + 1)
+
+/*
+ * A non-negative C integer constant, the whole token: decimal, 0x/0X
+ * hexadecimal or 0-prefixed octal (no sign, no suffix).  0 ok, -1 not a
+ * number, -2 too large for a file offset.
+ */
+static int map_number(const char *t, rs03_off *out)
+{
+    const char *digits = "0123456789abcdef";
+    rs03_off v = 0;
+    int base = 10, d;
+    const char *p = t, *q;
+
+    if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) {
+        base = 16;
+        p += 2;
+    } else if (p[0] == '0' && p[1] != '\0') {
+        base = 8;
+        p += 1;
+    }
+    if (*p == '\0') {
+        return -1;
+    }
+    for (; *p != '\0'; p++) {
+        int ch = *p >= 'A' && *p <= 'F' ? *p - 'A' + 'a' : *p;
+        q = strchr(digits, ch);
+        if (ch == '\0' || q == NULL || (d = (int) (q - digits)) >= base) {
+            return -1;
+        }
+        if (v > (MAP_OFF_MAX - d) / base) {
+            return -2;
+        }
+        v = v * base + d;
+    }
+    *out = v;
+    return 0;
+}
+
+/* The pass of the status line: a positive decimal integer. */
+static int map_pass(const char *t)
+{
+    rs03_off v;
+    return t[0] >= '1' && t[0] <= '9' && map_number(t, &v) == 0;
+}
+
+static long map_error(char *err, unsigned long line, const char *why)
+{
+    if (line > 0) {
+        sprintf(err, "line %lu: %s", line, why);
+    } else {
+        sprintf(err, "%s", why);
+    }
+    return -1;
+}
+
+long rs03_map_read(FILE *f, unsigned long total_sectors, unsigned char *map,
+                   char err[RS03_MAP_ERR_MAX])
+{
+    char line[MAP_LINE_MAX + 1];
+    char *tok[4];
+    unsigned long lineno = 0, s, last;
+    rs03_off pos, size, end = 0;
+    long marked = 0;
+    int rc, ntok, have_status = 0, nblocks = 0;
+
+    memset(map, 0, RS03_BITMAP_BYTES(total_sectors));
+    while ((rc = map_getline(f, line)) == 1) {
+        lineno++;
+        ntok = map_tokens(line, tok);
+        if (ntok == 0) {
+            continue;
+        }
+        if (!have_status) {
+            if (ntok < 2 || ntok > 3 || map_number(tok[0], &pos) != 0
+                || strlen(tok[1]) != 1 || strchr("?*%/-FG+", tok[1][0]) == NULL
+                || (ntok == 3 && !map_pass(tok[2]))) {
+                return map_error(err, lineno, "not a ddrescue status line "
+                                 "(position, status, pass)");
+            }
+            have_status = 1;
+            continue;
+        }
+        if (ntok != 3) {
+            return map_error(err, lineno, "a block line needs a position, "
+                             "a size and a status");
+        }
+        if (map_number(tok[0], &pos) != 0 || map_number(tok[1], &size) != 0) {
+            return map_error(err, lineno, "a position or size is not a "
+                             "number, or is too large");
+        }
+        if (strlen(tok[2]) != 1 || strchr("?*/-+", tok[2][0]) == NULL) {
+            return map_error(err, lineno, "unknown block status");
+        }
+        if (pos != end) {
+            return map_error(err, lineno, nblocks == 0
+                             ? "the first block does not start at 0"
+                             : "the block does not start where the one "
+                               "before it ended");
+        }
+        if (size > MAP_OFF_MAX - pos) {
+            return map_error(err, lineno, "the block ends past the largest "
+                             "file offset");
+        }
+        end = pos + size;
+        nblocks++;
+        if (tok[2][0] == '+' || size == 0
+            || pos / RS03_SECTOR_SIZE >= (rs03_off) total_sectors) {
+            continue;
+        }
+        s = (unsigned long) (pos / RS03_SECTOR_SIZE);
+        last = (end - 1) / RS03_SECTOR_SIZE >= (rs03_off) total_sectors
+             ? total_sectors - 1
+             : (unsigned long) ((end - 1) / RS03_SECTOR_SIZE);
+        for (; s <= last; s++) {
+            if (!rs03_bit(map, s)) {
+                rs03_set_bit(map, s, 1);
+                marked++;
+            }
+        }
+    }
+    if (rc == -1) {
+        return map_error(err, lineno + 1, "too long, or not text");
+    }
+    if (rc == -2) {
+        map_error(err, 0, "cannot read the map");
+        return -2;
+    }
+    if (!have_status) {
+        return map_error(err, 0, "no status line: not a ddrescue mapfile");
+    }
+    if (nblocks == 0) {
+        return map_error(err, 0, "no blocks: not a ddrescue mapfile");
+    }
+    return marked;
 }
 
 /* ---- repair --------------------------------------------------------- */
@@ -1141,6 +1638,7 @@ int rs03_calc_layout(unsigned long data_sectors, rs03_layout *out)
     out->ecc_header_pos = data_sectors;
     out->first_crc_pos  = (unsigned long) (ndata - 1) * out->sectors_per_layer;
     out->first_ecc_pos  = out->first_crc_pos + out->sectors_per_layer;
+    out->source         = RS03_SRC_HEADER;
 
     if (out->nroots < 8 || out->data_sectors >= out->first_crc_pos) {
         return -1;
@@ -1164,8 +1662,6 @@ int rs03_calc_layout(unsigned long data_sectors, rs03_layout *out)
 static void write_ecc_header(unsigned char *hdr, const rs03_layout *L,
                              unsigned int in_last)
 {
-    unsigned long crc;
-
     memset(hdr, 0, 4096);
     memcpy(hdr + OFF_COOKIE, RS03_COOKIE, RS03_COOKIE_LEN);
     memcpy(hdr + OFF_METHOD, "RS03", 4);
@@ -1184,9 +1680,8 @@ static void write_ecc_header(unsigned char *hdr, const rs03_layout *L,
                         + L->sectors_per_layer + 2);  /* sectorsAddedByEcc */
 
     /* selfCRC = Crc32 over the 4096-byte header with the placeholder in
-     * the CRC field (already written above). */
-    crc = rs03_crc32(hdr, 4096);
-    wr_u32le(hdr + 96, crc);
+     * the CRC field. */
+    rs03_header_seal(hdr);
 }
 
 /*

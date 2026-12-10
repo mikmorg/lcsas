@@ -449,9 +449,10 @@ def _parser() -> Any:
 
 @contextlib.contextmanager
 def _patches(env: Env) -> Iterator[None]:
-    """The fakes every row runs with: no tool version check, no tray, a
-    drive that holds the volume's disc and reads back its ISO, no ECC
-    tool (ISO checks fall back to SHA-256), and "yes" to every prompt."""
+    """The fakes every row runs with: no tool version check, no ISO
+    read-back checks (#1098), no tray, a drive that holds the volume's
+    disc and reads back its ISO, no ECC tool (ISO checks fall back to
+    SHA-256), and "yes" to every prompt."""
     from lcsas.burn.orchestrator import BurnOrchestrator
 
     def _create_iso(self, source_dir, output_iso, volume_label, **kwargs):
@@ -464,6 +465,11 @@ def _patches(env: Env) -> Iterator[None]:
         patch("lcsas.cli.main.build_parser", _parser),
         patch.object(BurnOrchestrator, "_tool_version_preflight",
                      lambda self, *, apply_ecc: None),
+        # #1098: the ISO read-back checks need a real image.
+        patch.object(BurnOrchestrator, "_iso_pack_extents",
+                     lambda self, iso, vol_label, volume_id: None),
+        patch.object(BurnOrchestrator, "_check_ecc_added",
+                     lambda self, iso, data_bytes, vol_label: None),
         patch("lcsas.burn.orchestrator.eject_tray", lambda _d: True),
         patch(f"{xr}.create_iso", _create_iso),
         patch(f"{xr}.read_disc_volume_id",

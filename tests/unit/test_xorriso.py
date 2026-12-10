@@ -47,9 +47,8 @@ class TestXorrisoMocked:
         # Final file should exist after rename
         assert output.exists()
 
-    @patch("lcsas.iso.xorriso.subprocess.run")
+    @patch("lcsas.iso.xorriso._run_streaming", return_value=(0, ""))
     def test_burn_iso_args(self, mock_run, tmp_path):
-        mock_run.return_value = MagicMock(returncode=0)
         runner = SubprocessXorrisoRunner()
         iso = tmp_path / "test.iso"
         iso.write_bytes(b"fake ISO")
@@ -171,7 +170,7 @@ class TestXorrisoMocked:
         iso.write_bytes(b"ISO")
 
         with (
-            patch("lcsas.iso.xorriso.subprocess.run", side_effect=FileNotFoundError()),
+            patch("lcsas.iso.xorriso.subprocess.Popen", side_effect=FileNotFoundError()),
             pytest.raises(RuntimeError, match="xorriso"),
         ):
             runner.burn_iso(iso, "/dev/sr0")

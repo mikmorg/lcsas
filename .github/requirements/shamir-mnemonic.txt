@@ -1,0 +1,12 @@
+# Trezor's reference SLIP-0039 library, pinned for CI (#1100).
+#
+# RESTORE_STANDARD_TOOLS.txt tells the heir to combine the share cards
+# with it, and tests/recovery_hardening/test_stock_restic_compat.py::
+# test_reference_slip39_recovers_lcsas_split checks it can.  The
+# recovery-hardening job (test.yml) installs this file with
+#   pip install --no-deps --only-binary :all: --require-hashes -r <this file>
+# 0.3.0 needs nothing at run time (click is only for its `cli` extra).
+# The hash is the wheel's sha256 on PyPI
+# (https://pypi.org/pypi/shamir-mnemonic/0.3.0/json), checked on download.
+shamir-mnemonic==0.3.0 \
+    --hash=sha256:188c6b5bd00d5e756e12e2b186c3cb7c98ff7ff44df608d4c1d2077f6b6e730f
