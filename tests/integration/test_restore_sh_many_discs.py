@@ -44,10 +44,14 @@ from tests.integration.scratch_install import ScratchInstall, tree_digest
 pytestmark = [pytest.mark.integration, pytest.mark.requires_rustic]
 
 SET = "photos"
-#: About 30 MB of incompressible data in packs of 256-512 KiB: 3-5 packs
-#: per 2 MB TEST_TINY disc (its catalog and metadata take the rest).
-FILES = 30
-FILE_BYTES = 1_000_000
+#: About 18 MB of incompressible data.  rustic's chunker never cuts a
+#: file under its 512 KiB minimum chunk, so each file is one blob, and a
+#: 256 KiB pack target closes each pack after one blob: packs of about
+#: 300 KB, two to a 2 MB TEST_TINY disc (whose usable pack capacity,
+#: after its catalog and metadata, is about 760 KB; a bigger pack is
+#: refused by ``lcsas stage``).  About 30 discs.
+FILES = 60
+FILE_BYTES = 300_000
 MIN_DISCS = 20
 
 
