@@ -191,7 +191,15 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
             return 1
 
         # #960: consolidation discs carry the hint too.
-        from lcsas.config.settings import password_hint_problem
+        from lcsas.config.settings import (
+            password_hint_problem,
+            survivability_placeholder_problem,
+        )
+        placeholder = survivability_placeholder_problem(config)
+        if placeholder is not None:  # #1009
+            logger.error("%s", placeholder)
+            logger.error("Nothing was staged.")
+            return 1
         hint_problem = password_hint_problem(config)
         if (hint_problem is not None
                 and not getattr(args, "allow_no_password_hint", False)):

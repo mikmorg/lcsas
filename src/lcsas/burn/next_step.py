@@ -148,3 +148,66 @@ def off_disc_clause(conn: sqlite3.Connection, labels: list[str]) -> str:
         return f"Until then {missing} of their pack(s) are NOT on any disc."
     return ("Their packs are already on discs at other locations; until "
             "then the location they were staged for lacks them.")
+
+
+@dataclass
+class SplitAfterStage:
+    """A waiting burn session staged before a password was split (#1009).
+
+    Its discs' texts were written at stage time, and every disc names
+    every repository's split, so they say nothing of the share cards.
+    """
+
+    session: WaitingSession
+    #: The repositories split since, by name.
+    names: list[str]
+    #: The date (YYYY-MM-DD) of the newest of those splits.
+    split_on: str
+
+
+def split_after_stage(
+    conn: sqlite3.Connection, sessions: list[WaitingSession],
+) -> list[SplitAfterStage]:
+    """The *sessions* staged before a repository's password was split.
+
+    A split recorded after the session was created (``key_escrow``'s
+    ``split_at`` against ``burn_sessions.created_at``, compared with
+    ``julianday`` as the two may be written in different forms).  A
+    split undone (``password unsplit``) leaves no record, so it is not
+    seen here.  A catalog with no ``key_escrow`` table has no split.
+    """
+    from lcsas.db.key_escrow import can_record_splits
+
+    if not sessions or not can_record_splits(conn):
+        return []
+    found: list[SplitAfterStage] = []
+    for session in sessions:
+        # Older records are keyed by the repository's name (#571).
+        rows = conn.execute(
+            """SELECT r.name, ke.split_at FROM key_escrow ke
+               JOIN repositories r
+                 ON ke.repo_id = r.repo_id OR ke.repo_id = r.name
+               JOIN burn_sessions bs ON bs.session_id = ?
+               WHERE julianday(ke.split_at) > julianday(bs.created_at)
+               ORDER BY julianday(ke.split_at), r.name""",
+            (session.session_id,),
+        ).fetchall()
+        if rows:
+            names = sorted({str(r[0]) for r in rows})
+            found.append(SplitAfterStage(
+                session, names, str(rows[-1][1])[:10]))
+    return found
+
+
+def split_after_stage_text(found: SplitAfterStage) -> str:
+    """The warning ``status`` and ``burn --dry-run`` print for *found*."""
+    names = " and ".join(f"'{n}'" for n in found.names)
+    s = found.session
+    return (
+        f"Burn session {s.session_id} ({', '.join(s.labels)}) was staged "
+        f"before the password of {names} was split ({found.split_on}): "
+        f"its discs would not say that the password is split, nor how many "
+        f"share cards rebuild it. Discard it and stage again: 'lcsas session "
+        f"abort {s.session_id}', then 'lcsas stage --for-location "
+        f"{s.location}'."
+    )

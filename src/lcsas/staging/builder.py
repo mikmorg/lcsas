@@ -19,6 +19,15 @@ _logger = logging.getLogger(__name__)
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
+def _size_text(n: int) -> str:
+    """A byte count for the stage's progress line, in the unit the other
+    owner sizes use (#1009: a small stage read "0.0 MB hashed")."""
+    for unit, size in (("GB", 10**9), ("MB", 10**6), ("KB", 10**3)):
+        if n >= size:
+            return f"{n / size:.1f} {unit}"
+    return f"{n:,} bytes"
+
+
 class MissingPacksError(Exception):
     """Raised when one or more required packs are not found in the mirror."""
 
@@ -323,8 +332,8 @@ class StagingBuilder:
             done = done_before + i
             if done % 100 == 0 or done == overall:
                 _logger.info(
-                    "Staging packs: %d/%d complete (%.1f MB hashed)",
-                    done, overall, self._hashed_bytes / 1e6,
+                    "Staging packs: %d/%d complete (%s hashed)",
+                    done, overall, _size_text(self._hashed_bytes),
                 )
 
         if corrupt:

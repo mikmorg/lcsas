@@ -57,6 +57,10 @@ def cmd_config_check(args: argparse.Namespace) -> int:
     hint_problem = password_hint_problem(config)
     if hint_problem is not None:
         errors.append(hint_problem)
+    from lcsas.config.settings import survivability_placeholder_problem
+    placeholder = survivability_placeholder_problem(config)
+    if placeholder is not None:
+        errors.append(placeholder)
     for key, value in (("archive_owner", config.archive_owner),
                        ("technical_contact", config.technical_contact)):
         if not value.strip():

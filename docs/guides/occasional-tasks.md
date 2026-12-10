@@ -171,8 +171,11 @@ own user name in place of `$USER`, such as
 it does not expand `$USER` or `~`.
 
 ```bash
-lcsas restore exec latest ~/lcsas/restore-test --repo family --password-file ~/lcsas/passwords/family.txt
+lcsas restore exec latest ~/lcsas/restore-test --repo family
 ```
+
+It reads the password from the `password_file` of `[repos.family]` in
+the config; `--password-file FILE` names another file.
 
 It ends with `Restore complete!`. The files are under the restore folder
 with their full original path. Compare them with the originals, then

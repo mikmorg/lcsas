@@ -809,6 +809,41 @@ def password_hint_problem(config: LCSASConfig) -> str | None:
     )
 
 
+def survivability_placeholder_problem(config: LCSASConfig) -> str | None:
+    """Why ``[survivability]`` text other than the hint cannot go on a
+    disc, or None (#1009).
+
+    ``archive_owner``, ``archive_description`` and ``technical_contact``
+    are printed on every disc and on the estate card.  Each may be left
+    out (the discs then leave it out), but one that still holds the
+    config template's ``EDIT ME`` (any case) would be printed as it is
+    and can never be changed on a burned disc.  ``stage``,
+    ``consolidate --execute``, ``estate card`` and ``meta build`` refuse;
+    ``config check`` reports it as an error.  ``--allow-no-password-hint``
+    does not cover it: replacing the text, or removing the key, is the
+    way out.
+    """
+    keys = [
+        key for key, value in (
+            ("archive_owner", config.archive_owner),
+            ("archive_description", config.archive_description),
+            ("technical_contact", config.technical_contact),
+        )
+        if "edit me" in value.lower()
+    ]
+    if not keys:
+        return None
+    named = " and ".join(
+        [", ".join(keys[:-1]), keys[-1]] if len(keys) > 1 else keys)
+    return (
+        f"[survivability] {named} still "
+        f"{'says' if len(keys) == 1 else 'say'} EDIT ME. "
+        f"{'It is' if len(keys) == 1 else 'They are'} printed on every disc "
+        f"and on the estate card. Replace the text in lcsas.toml, or remove "
+        f"the key to leave it off."
+    )
+
+
 def validate_config(config: LCSASConfig) -> list[str]:
     """Validate an ``LCSASConfig`` and return a list of error strings.
 

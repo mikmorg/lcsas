@@ -566,8 +566,10 @@ def build_parser() -> argparse.ArgumentParser:
                                     help="Record a disc moving between locations.")
     loc_move_p.add_argument("volume_label",
                             help="Volume label (e.g. LCSAS_BD25_2026_0001).")
-    loc_move_p.add_argument("--from", dest="from_location", required=True,
-                            help="Source location.")
+    loc_move_p.add_argument("--from", dest="from_location", default=None,
+                            help="Source location (default: where the "
+                                 "volume's one disc in service is; "
+                                 "required when it has several).")
     loc_move_p.add_argument("--to", dest="to_location", required=True,
                             help="Destination location.")
 
@@ -793,7 +795,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Execute a restore (requires live mirrors and config file).",
         description=(
             "Restore a snapshot using the live rustic mirror and LCSAS config. "
-            "Requires --repo and --password-file. "
+            "Requires --repo; the password file is the repository's "
+            "password_file in lcsas.toml unless --password-file names "
+            "another. "
             "For offline disc-only restore (no mirrors or config needed), "
             "use: lcsas restore from-disc"
         ),
@@ -804,8 +808,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="The restore folder: where the restored files go.")
     exec_p.add_argument("--repo", type=str, required=True,
                         help="Repository name containing the snapshot.")
-    exec_p.add_argument("--password-file", type=Path, required=True,
-                        help="Path to the repository password file.")
+    exec_p.add_argument("--password-file", type=Path, default=None,
+                        help="Path to the repository password file "
+                             "(default: password_file in [repos.<name>] "
+                             "of lcsas.toml).")
     exec_p.add_argument("--cache-dir", type=Path, default=None,
                         help="Directory for the restore cache.")
     exec_p.add_argument("--volume-dir", type=Path, default=None,

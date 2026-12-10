@@ -345,7 +345,12 @@ def _burn_dry_run(
     with its media type and whether it would be skipped, and how many
     blank discs of which type the burn needs.  Nothing is touched.
     """
-    from lcsas.burn.next_step import burn_command
+    from lcsas.burn.next_step import (
+        WaitingSession,
+        burn_command,
+        split_after_stage,
+        split_after_stage_text,
+    )
     from lcsas.config.media import MediaType
     from lcsas.db.queries import get_lost_volume_ids, volume_display_status
     from lcsas.db.sessions import get_session_volumes
@@ -406,6 +411,12 @@ def _burn_dry_run(
                     f"disc at {location} (--reburn burns them again).")
     if stops:
         logger.info(f"  Stops: {stops} volume(s) have no ISO to burn.")
+    # #1009: discs whose texts predate a password split.
+    late = split_after_stage(conn, [WaitingSession(
+        session_id, location,
+        [get_volume_by_id(conn, sv.volume_id).label for sv in vols])])
+    for found in late:
+        logger.warning("WARNING: %s", split_after_stage_text(found))
     logger.info(
         f"[DRY RUN] Nothing was burned. To burn: "
         f"{burn_command(session_id, location)}"
@@ -457,6 +468,11 @@ def cmd_burn_iso(args: argparse.Namespace) -> int:
     # not given and only when --config was: --device short-circuits
     # first, and _load_config_opt returns None without a --config.
     device = _resolve_device(args)
+    # #1009: no drive at that path is said up front, before the ISO is
+    # hashed and before xorriso prints its own lines about it.
+    if not os.path.exists(device):
+        logger.error("%s", _no_drive_message(device))
+        return 1
 
     # Hash before burn — cheap insurance against the file changing under
     # us, and the hash the disc is read back against (#664).
