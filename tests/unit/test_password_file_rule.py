@@ -126,6 +126,6 @@ def test_validate_config_logs_the_warning(
         errors = validate_config(config)
     assert not [e for e in errors if "password_file" in e]
     assert any(
-        "repo 'r1'" in r.getMessage() and "more than one line" in r.getMessage()
+        "repository 'r1'" in r.getMessage() and "more than one line" in r.getMessage()
         for r in caplog.records
     )

@@ -723,10 +723,12 @@ EVENTS: dict[str, Event] = {
     "disc check passes where no disc is recorded": Event(
         "lcsas verify L --disc --location Bank",
         _verify("--disc", "--device", "/dev/sr0", "--location", "Bank")),
-    "ISO check passes": Event("lcsas verify L", _verify()),
+    # #1009: plain verify reads the disc; --iso checks the ISO image.
+    "ISO check passes": Event("lcsas verify L --iso", _verify("--iso")),
     "batch ISO check passes": Event(
-        "lcsas verify --all",
-        lambda env: _main("--catalog", str(env.db), "verify", "--all")),
+        "lcsas verify --all --iso",
+        lambda env: _main("--catalog", str(env.db), "verify", "--all",
+                          "--iso")),
     "batch disc check passes": Event(
         "lcsas verify --all --disc",
         lambda env: _main("--catalog", str(env.db), "verify", "--all", "--disc",
