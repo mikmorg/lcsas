@@ -250,8 +250,12 @@ jobs:
       # (42 + 2: a test turning into a skip fails however large the suite
       # gets).  ci_min_passed prints the values a re-baseline would use:
       # copy them from a known-good run, never to chase a flake.
-      FLOOR: "1632"
-      MAX_SKIPPED: "44"
+      # #1100 wired shamir-mnemonic, attr, zig and the shipped tier-2
+      # rustic: PR run 48431343191 (2026-12-10): 1731 passed / 39 skipped
+      # (the xfail and the four root cases, which the last step runs as
+      # root, among them).  FLOOR = 1696 (2% below); MAX_SKIPPED = 41.
+      FLOOR: "1696"
+      MAX_SKIPPED: "41"
 
     steps:
       - name: Checkout
