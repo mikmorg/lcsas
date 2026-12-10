@@ -12,6 +12,7 @@ Real rustic, real xorriso, every owner command through ``main()``.
 """
 from __future__ import annotations
 
+import os
 import sqlite3
 import subprocess
 from pathlib import Path
@@ -44,7 +45,8 @@ def test_a_repository_with_no_table_is_named_at_every_step(
     key.write_text("scratch-password-music\n")
     (inst.root / "data" / "music").mkdir()
     (inst.root / "data" / "music" / "x.bin").write_bytes(b"m" * 5000)
-    env = {"HOME": str(inst.root / "tmp"), "PATH": "/usr/local/bin:/usr/bin:/bin"}
+    env = {**os.environ, "HOME": str(inst.root / "tmp"),
+           "TMPDIR": str(inst.root / "tmp")}
     for argv in (["init"], ["backup", str(inst.root / "data" / "music")]):
         subprocess.run(["rustic", "-r", str(music), "--password-file",
                         str(key), *argv], check=True, capture_output=True,
