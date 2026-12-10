@@ -155,7 +155,8 @@ class SplitAfterStage:
     """A waiting burn session staged before a password was split (#1009).
 
     Its discs' texts were written at stage time, and every disc names
-    every repository's split, so they say nothing of the share cards.
+    every repository's split, so they do not show this one (no share
+    cards, or those of an earlier split).
     """
 
     session: WaitingSession
@@ -206,8 +207,9 @@ def split_after_stage_text(found: SplitAfterStage) -> str:
     return (
         f"Burn session {s.session_id} ({', '.join(s.labels)}) was staged "
         f"before the password of {names} was split ({found.split_on}): "
-        f"its discs would not say that the password is split, nor how many "
-        f"share cards rebuild it. Discard it and stage again: 'lcsas session "
+        f"its discs do not show that split, so an heir reading them would "
+        f"not know which share cards rebuild the password. Discard it and "
+        f"stage again: 'lcsas session "
         f"abort {s.session_id}', then 'lcsas stage --for-location "
         f"{s.location}'."
     )

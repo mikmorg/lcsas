@@ -116,7 +116,7 @@ def test_status_and_dry_run_warn_and_name_the_remedy(one, caplog):
         assert (f"Burn session {sid} (" in text
                 and "was staged before the password of 'Family' was split "
                     "(2999-01-01)" in text), text
-        assert "nor how many share cards rebuild it" in text
+        assert "would not know which share cards rebuild the password" in text
         assert f"'lcsas session abort {sid}'" in text
         assert "'lcsas stage --for-location Home'" in text
     assert "[DRY RUN] Nothing was burned" in dry
@@ -356,13 +356,18 @@ def test_repo_add_names_the_card(tmp_path, capsys, split, line):
     assert lines[-1].startswith("Next: print the estate card again")
 
 
-def test_repo_add_with_no_table_names_no_card(tmp_path, capsys):
+@pytest.mark.parametrize("table", ["", "[repos.music]\nmirror_path = '{m}'\n"])
+def test_repo_add_with_no_table_or_no_password_file_names_no_card(
+    tmp_path, capsys, table,
+):
+    """Both card commands refuse without a password_file: the warning
+    about the table says what to add first."""
     db = tmp_path / "catalog.db"
     assert main(["init", "--catalog", str(db)]) == 0
     mirror = tmp_path / "music"
     mirror.mkdir()
     (mirror / "config").write_text("{}")
-    cfg = _repo_config(tmp_path, db, "")
+    cfg = _repo_config(tmp_path, db, table.format(m=mirror))
     assert main(["--config", str(cfg), "repo", "add", "music",
                  str(mirror)]) == 0
     assert "password card" not in capsys.readouterr().out
@@ -424,9 +429,10 @@ def _placeholder_config(tmp_path: Path) -> Path:
     ["config", "check"],
     ["estate", "card"],
     ["stage", "--allow-no-password-hint"],
-    ["meta", "build", "--output", "META"],
+    ["meta", "build", "--output", "{tmp}/META"],
 ])
 def test_commands_that_print_it_refuse(tmp_path, caplog, argv):
+    argv = [a.format(tmp=tmp_path) for a in argv]
     cfg = _placeholder_config(tmp_path)
     assert main(["init", "--catalog", str(tmp_path / "catalog.db")]) == 0
     caplog.clear()

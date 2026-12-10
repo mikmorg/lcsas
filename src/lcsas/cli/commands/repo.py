@@ -119,14 +119,15 @@ def _remind_password_card(
     args: argparse.Namespace, name: str, mirror: Path,
 ) -> None:
     """#1009: nothing said that a new repository's password needs a card.
-    Only when lcsas.toml has its table: without one, the warning above
-    comes first, and the split it would name is not known."""
+    Only when lcsas.toml has its table with a password_file: without
+    them both card commands refuse, and the warning above says what to
+    add first."""
     from lcsas.cli.common import password_card_reminder
     from lcsas.config.mirrors import config_for_repo
 
     config = _config_if_loadable(args)
     cfg = None if config is None else config_for_repo(config, name, str(mirror))
-    if config is None or cfg is None:
+    if config is None or cfg is None or cfg.password_file is None:
         return
     split, _k, _n = config.repo_split(cfg.name)
     logger.info(password_card_reminder(args, cfg.name, split))
