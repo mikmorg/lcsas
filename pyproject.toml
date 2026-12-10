@@ -29,6 +29,8 @@ dev = [
     # the tier-3 Python reader against real rustic v2 blobs, which are
     # zstd-compressed.  Pinned here, not in base deps, on purpose.  See #141.
     "zstandard>=0.22",
+    # The property tests (#1104).  Test-only: nothing under src/ imports it.
+    "hypothesis>=6.100",
 ]
 
 [tool.setuptools.packages.find]

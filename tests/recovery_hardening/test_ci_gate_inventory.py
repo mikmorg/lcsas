@@ -129,6 +129,8 @@ GATES: dict[tuple[str, str], Where] = {
     ("env:LCSAS_ECC_REPAIR", "integration"): Runs("ecc-repair.yml", "ecc-repair"),
     ("env:LCSAS_FORMAT_CANARY", "recovery_hardening"): Runs("format-canary.yml", "canary"),
     ("env:LCSAS_LIVE_USB_SMOKE", "e2e"): Runs("live-usb-smoke.yml", "live-usb-smoke"),
+    ("env:LCSAS_TARGET_FS", "recovery_hardening"): Runs("target-fs.yml", "target-fs"),
+    ("env:LCSAS_OLD_RELEASE", "recovery_hardening"): Runs("old-release.yml", "old-release"),
     ("env:LCSAS_RESTIC_BIN", "recovery_hardening"): Runs(
         "test.yml", "recovery-hardening", r"LCSAS_RESTIC_BIN=\S"),
     # The job fetches the shipped tier-2 rustic archives into a cache of its
@@ -254,6 +256,9 @@ NOT_A_GATE_IN_DOCS: dict[str, str] = {
     # A cost acknowledgement the blind-restore make targets CHECK for; a
     # person sets it on purpose, nothing should set it for them.
     "LCSAS_BLIND_ACK_COST": "cost acknowledgement, set by a person",
+    # How many examples the property tests run (#1104); no test skips
+    # without it.
+    "LCSAS_HYPOTHESIS_EXAMPLES": "example count for a long run by hand, not a skip",
 }
 
 #: How a job runs a whole test directory.

@@ -136,14 +136,16 @@ jobs:
         # good run and paired with a skip ceiling, which growth cannot
         # erode.  Master push 48104776901 (c48f7de5, 2026-12-08): 5460
         # passed / 0 skipped.  Floor 5350 (2% below, rounded down).
-        # Ceiling 5: 3 known skips, plus 2 so one new opt-in test is not
+        # Ceiling 10: 8 known skips, plus 2 so one new opt-in test is not
         # a red build.  The known skips: the two visudo parses of the
         # blind sudoers rule (#1055; sudo-rs and visudo.ws are on the
-        # 26.04 lab VM, not on this runner), and the lifecycle reach check,
-        # which skips under --cov and runs in the next step instead.
+        # 26.04 lab VM, not on this runner), the lifecycle reach check,
+        # which skips under --cov and runs in the next step instead, and
+        # the 5 strict xfails of the property tests (#1104: the bugs they
+        # found, #1125 and #1127; junit files an xfail as a skip).
         # ci_min_passed prints the values a re-baseline would use; copy
         # them from a known-good run, never chase a flake.
-        run: python3 scripts/ci_min_passed.py /tmp/unit.xml --min-passed 5350 --max-skipped 5
+        run: python3 scripts/ci_min_passed.py /tmp/unit.xml --min-passed 5350 --max-skipped 10
 
       - name: Lifecycle reach check (without --cov)
         # test_every_status_write_is_reached_by_a_row traces the status
@@ -255,8 +257,11 @@ jobs:
       # rustic: PR run 48431343191 (2026-12-10): 1731 passed / 39 skipped
       # (the xfail and the four root cases, which the last step runs as
       # root, among them).  FLOOR = 1696 (2% below); MAX_SKIPPED = 41.
+      # #1104: +16 skips, test_target_filesystems.py (14, LCSAS_TARGET_FS)
+      # and test_old_release_restore.py (2, LCSAS_OLD_RELEASE), which
+      # target-fs.yml and old-release.yml run: MAX_SKIPPED = 57.
       FLOOR: "1696"
-      MAX_SKIPPED: "41"
+      MAX_SKIPPED: "57"
 
     steps:
       - name: Checkout

@@ -1,0 +1,180 @@
+"""An archive made by an old release, restored by today's readers (#1104).
+
+The catalog fixtures (tests/fixtures/catalogs, #961) keep each release's
+disc catalog and a set's metadata, with no packs: they prove the readers
+name the right disc, not that they restore data.  No data-bearing disc
+set from a tagged release was ever restored by HEAD's tier 1, tier 3
+and restore.sh, so a change to the readers that broke what an old
+release wrote would ship green.
+
+Rather than keep disc images in git, each archive is made again from its
+tag:
+
+1. ``git worktree add`` the release tag into a temporary folder;
+2. tests/fixtures/old_release/build_archive.py, run with that worktree's
+   ``src`` on ``PYTHONPATH`` (it refuses to run on any other lcsas),
+   makes a small archive with the release's own owner commands: two
+   backup sets, real rustic, TEST_TINY discs (the staged disc folders);
+3. HEAD's META disc (``MetaVolumeBuilder``) restores each set with
+   restore.sh: once with tier 1 (HEAD's committed binary), once with
+   tier 1 taken away so restore.sh falls to tier 3 (HEAD's Python
+   reader); every file must come back byte for byte.
+
+Opt-in: ``LCSAS_OLD_RELEASE=1`` (about a minute per release, and the
+tags must be fetched).  .github/workflows/old-release.yml runs it, and
+weekly.yml calls that every Monday.  With the gate open, a missing tag
+or rustic fails rather than skips.
+
+``RELEASES`` lists the release tags this runs: the newest ones, for
+which the script's owner commands and config keys are the same as
+today's.  Add each new release tag.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+BUILDER = ROOT / "tests" / "fixtures" / "old_release" / "build_archive.py"
+
+#: Release tags whose archive HEAD must restore: the newest first.
+RELEASES = ["v1.0.0-rc13", "v1.0.0-rc12"]
+
+pytestmark = pytest.mark.skipif(
+    os.environ.get("LCSAS_OLD_RELEASE") != "1",
+    reason="opt-in: LCSAS_OLD_RELEASE=1 (builds each release tag's archive)")
+
+
+def _git(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True,
+                          text=True, timeout=300, check=False)
+
+
+@pytest.fixture
+def worktree(tmp_path: Path) -> Iterator[object]:
+    """``add(tag) -> Path``: the tag checked out in a temporary worktree,
+    removed afterwards."""
+    added: list[Path] = []
+
+    def add(tag: str) -> Path:
+        found = _git("rev-parse", "--verify", "--quiet", f"refs/tags/{tag}^{{commit}}")
+        assert found.returncode == 0, (
+            f"tag {tag} is not in this clone: fetch the tags "
+            "(actions/checkout with fetch-depth: 0, or `git fetch --tags`)")
+        wt = tmp_path / f"wt-{tag}"
+        res = _git("worktree", "add", "--detach", str(wt), tag)
+        assert res.returncode == 0, res.stderr
+        added.append(wt)
+        return wt
+
+    yield add
+    for wt in added:
+        _git("worktree", "remove", "--force", str(wt))
+    _git("worktree", "prune")
+
+
+def _build(wt: Path, work: Path) -> dict[str, object]:
+    assert shutil.which("rustic"), "rustic is not on PATH: LCSAS_OLD_RELEASE=1 needs it"
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("LCSAS_", "PYTHON"))}
+    env["PYTHONPATH"] = str(wt / "src")
+    res = subprocess.run(
+        [sys.executable, str(BUILDER), "--work", str(work), "--expect-src", str(wt / "src")],
+        cwd=work.parent, env=env, capture_output=True, text=True, timeout=900, check=False)
+    assert res.returncode == 0, f"{res.stdout}\n{res.stderr}"
+    return json.loads((work / "archive.json").read_text())
+
+
+def _version(wt: Path) -> str:
+    m = re.search(r'^version = "([^"]+)"', (wt / "pyproject.toml").read_text(), re.M)
+    assert m, "no version in the tag's pyproject.toml"
+    return m.group(1)
+
+
+def _digest(folder: Path) -> dict[str, str]:
+    return {
+        p.relative_to(folder).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in sorted(folder.rglob("*")) if p.is_file()
+    }
+
+
+def _heir(archive: dict[str, object], work: Path, name: str, *,
+          tier3: bool) -> tuple[subprocess.CompletedProcess[str], Path]:
+    """restore.sh of a META disc built from HEAD, with every disc of the
+    archive mounted and no questions; with *tier3*, tier 1 taken away
+    (the real rustic in its place as tier 2, which a set spread over
+    discs makes restore.sh skip)."""
+    from lcsas.meta.builder import MetaVolumeBuilder
+
+    run = work / f"heir-{name}-{'t3' if tier3 else 't1'}"
+    mnt = run / "mnt"
+    mnt.mkdir(parents=True)
+    for label, tree in sorted(archive["discs"].items()):  # type: ignore[attr-defined]
+        shutil.copytree(tree, mnt / label)
+    meta = mnt / "LCSAS_META"
+    MetaVolumeBuilder(meta, catalog_db_path=None, allow_no_dvdisaster_source=True).build()
+    if tier3:
+        gone = list((meta / "recovery" / "bin").rglob("lcsas-restore*"))
+        assert gone, "the META disc has no tier-1 program to take away"
+        for p in gone:
+            shutil.copy2(shutil.which("rustic") or "rustic", p.with_name("rustic-static"))
+            p.unlink()
+        # #1130: tools/lib holds the build host's whole stdlib next to
+        # zstandard, and restore.sh puts it on PYTHONPATH for any
+        # python3, so another minor version dies at `import re`.  Taken
+        # away (as in test_tier3_heir_journey.py): the reader uses its
+        # built-in zstd decoder.
+        shutil.rmtree(meta / "tools" / "lib", ignore_errors=True)
+    for sub in ("home", "tmp"):
+        (run / sub).mkdir()
+    out = run / "restored"
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": str(run / "home"),
+        "TMPDIR": str(run / "tmp"),
+        "LCSAS_MOUNT_DIRS": str(mnt),
+        "LCSAS_TOOLS_DIR": str(run / "tools"),
+        "LCSAS_NEWEST_DISC_PROMPT": "0",
+        "LCSAS_ANOTHER_SET": "0",
+        "LCSAS_INTERACTIVE": "off",
+        "LCSAS_BACKUP_SET": name,
+    }
+    sets = archive["sets"]
+    res = subprocess.run(
+        ["sh", str(meta / "restore.sh"),
+         "--password-file", sets[name]["password_file"],  # type: ignore[index]
+         "--restore-folder", str(out)],
+        capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL, timeout=900)
+    return res, out
+
+
+@pytest.mark.parametrize("tag", RELEASES)
+def test_heads_readers_restore_an_old_releases_archive(
+    tag: str, tmp_path: Path, worktree: object,
+) -> None:
+    wt = worktree(tag)  # type: ignore[operator]
+    work = tmp_path / "archive"
+    archive = _build(wt, work)
+    # The archive is the release's: made by its lcsas, not by HEAD's.
+    assert Path(str(archive["lcsas_file"])).is_relative_to((wt / "src").resolve())
+    assert archive["version"] == _version(wt)
+    assert len(archive["discs"]) >= 2, archive["discs"]  # type: ignore[arg-type]
+
+    for name, meta in archive["sets"].items():  # type: ignore[attr-defined]
+        for tier3 in (False, True):
+            res, out = _heir(archive, tmp_path, name, tier3=tier3)
+            how = f"{tag} set {name} by {'tier 3' if tier3 else 'tier 1'}"
+            assert res.returncode == 0, f"{how}: rc={res.returncode}\n{res.stderr[-4000:]}"
+            assert (f"[tier {3 if tier3 else 1}]" in res.stderr
+                    or f"[tier {3 if tier3 else 1}]" in res.stdout), (
+                f"{how}: restore.sh did not say it used that tier\n{res.stderr[-4000:]}")
+            assert _digest(out / name) == meta["files"], f"{how}: files differ"
