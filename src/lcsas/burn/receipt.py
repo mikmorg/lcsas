@@ -202,7 +202,7 @@ def _write_json(data: object, path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-class InvalidReceipt(Exception):  # noqa: N818 - a receipt that is invalid
+class InvalidReceiptError(Exception):
     """A receipt file that cannot be imported; the message says why."""
 
 
@@ -269,7 +269,7 @@ class ReceiptFile:
 def read_receipt(receipt_file: str | Path) -> ReceiptFile:
     """Read and check the receipt file *receipt_file*.
 
-    Raises :class:`InvalidReceipt` when it is not a UTF-8 JSON object, a
+    Raises :class:`InvalidReceiptError` when it is not a UTF-8 JSON object, a
     required key is missing (``volume_label``, ``location``) or a key has
     the wrong type.  ``verify_passed`` must be JSON true, false or null
     (#669: it used to go through bool(), so the string "false" counted
@@ -281,20 +281,20 @@ def read_receipt(receipt_file: str | Path) -> ReceiptFile:
         with open(receipt_file, encoding="utf-8") as f:
             receipt = json.load(f)
     except (ValueError, OSError) as e:
-        raise InvalidReceipt(
+        raise InvalidReceiptError(
             f"Failed to read receipt '{receipt_file}': {e} "
             "(a receipt must be a UTF-8 JSON file), skipping."
         ) from e
     if not isinstance(receipt, dict):
-        raise InvalidReceipt(
+        raise InvalidReceiptError(
             f"Receipt '{receipt_file}' is not a JSON object "
             f"(got {type(receipt).__name__}), skipping."
         )
 
     missing = [k for k in ("volume_label", "location") if k not in receipt]
     if missing:
-        raise InvalidReceipt(f"Receipt '{receipt_file}' missing keys: "
-                             f"{', '.join(missing)}, skipping.")
+        raise InvalidReceiptError(f"Receipt '{receipt_file}' missing keys: "
+                                  f"{', '.join(missing)}, skipping.")
     bad_fields = [
         k for k in ("volume_label", "location")
         if not isinstance(receipt[k], str) or not receipt[k].strip()
@@ -326,7 +326,7 @@ def read_receipt(receipt_file: str | Path) -> ReceiptFile:
                    else json.dumps(raw_verify))
             why = (" (verify_passed must be JSON true, false or "
                    f"null; got {got})")
-        raise InvalidReceipt(
+        raise InvalidReceiptError(
             f"Receipt '{receipt_file}' has invalid "
             f"{', '.join(bad_fields)}{why}, skipping."
         )

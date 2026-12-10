@@ -16,7 +16,7 @@ import pytest
 from lcsas.burn.receipt import (
     BurnIsoCheck,
     BurnReceipt,
-    InvalidReceipt,
+    InvalidReceiptError,
     durable_receipt_name,
     read_receipt,
 )
@@ -95,7 +95,7 @@ def test_an_invalid_receipt_is_refused_with_its_reason(tmp_path, content,
                                                        words):
     path = tmp_path / "r.json"
     path.write_text(content)
-    with pytest.raises(InvalidReceipt, match="skipping") as exc:
+    with pytest.raises(InvalidReceiptError, match="skipping") as exc:
         read_receipt(path)
     assert words in str(exc.value)
 

@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from lcsas.burn.receipt import (
-    InvalidReceipt,
+    InvalidReceiptError,
     ReceiptFile,
     durable_receipt_name,
     read_receipt,
@@ -85,7 +85,7 @@ class ImportOptions:
     media_batch: str = ""
 
 
-def receipt_verified_at(burn_date: object) -> str:
+def _receipt_verified_at(burn_date: object) -> str:
     """The time a verified receipt's disc was read back, as the UTC ISO-8601
     string ``volume_copies.last_verified_at`` is compared in (#646): the
     receipt's ``burn_date`` (burn-iso verifies straight after burning),
@@ -237,12 +237,12 @@ class ReceiptImport:
         """
         try:
             receipt = read_receipt(receipt_file)
-        except InvalidReceipt as e:
+        except InvalidReceiptError as e:
             logger.warning(str(e))
             return Imported.REFUSED
         return self._import(receipt_file, receipt)
 
-    def _import(  # noqa: C901 - one decision per step, in order
+    def _import(
         self, receipt_file: str | Path, receipt: ReceiptFile,
     ) -> Imported:
         from lcsas.burn.next_step import reburn_hint
@@ -518,7 +518,7 @@ class ReceiptImport:
                 # burn and compared its SHA-256 with the ISO (#664),
                 # as the direct burn path does, so the disc was
                 # verified then.
-                verified_at=receipt_verified_at(burn_date),
+                verified_at=_receipt_verified_at(burn_date),
                 detail=event_detail,
                 media_batch=opts.media_batch,
             )
