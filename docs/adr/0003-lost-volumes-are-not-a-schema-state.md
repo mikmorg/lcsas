@@ -115,7 +115,12 @@ attack (`docs/DISC_CONFIDENTIALITY.md`).
    / `… as lost (whereabouts unknown)`), and the auto-deprecation note
    says `lost` too, so the volume's events tell the two apart. `--lost`
    also warns that the disc may be in a stranger's hands and that only a
-   strong password protects it.
+   strong password protects it. Schema v11 (#969) gave each disc its own
+   row and a `lost` column beside the `DESTROYED` status (the v10 → v11
+   migration sets it from this note), so a lost disc is told apart without
+   reading the events; the disc status is still `DESTROYED`, and the
+   volume's status is unchanged by this: a lost volume is still not a
+   schema state.
 
 6. **A lost volume that gets a disc back is back in service (#726).**
    When a disc of a lost volume is recorded again (`lcsas burn` of its

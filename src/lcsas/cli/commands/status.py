@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from lcsas.burn.orchestrator import PasswordChange
     from lcsas.config.settings import LCSASConfig
     from lcsas.db.models import Pack
+    from lcsas.db.volume_copies import LostDisc
 
 logger = get_logger()
 
@@ -104,7 +105,7 @@ def _print_media_batch(conn: sqlite3.Connection, media_batch: str) -> int:
         f"{len(in_service)} in service:"
     )
     for label, d in discs:
-        word = disc_status_word(conn, d.volume_id, d.location, d.status)
+        word = disc_status_word(conn, d)
         verified = (d.last_verified_at or "never")[:10]
         logger.info(f"  {label:<25} {d.location:<15} {word:<11} "
                     f"last verified {verified}")
@@ -308,6 +309,16 @@ def _password_changes(
     return password_changes(conn, mirrors, names)
 
 
+def _where(locations: list[str]) -> str:
+    """Where a volume's discs in service are: ``Home_Shelf x2,
+    Offsite_Safe`` (#969: several may be at one location)."""
+    counts: dict[str, int] = {}
+    for loc in locations:
+        counts[loc] = counts.get(loc, 0) + 1
+    return ", ".join(loc if n == 1 else f"{loc} x{n}"
+                     for loc, n in counts.items())
+
+
 # Version of the `lcsas status --json` document.  Bump it when a field
 # changes meaning or is removed; adding a field does not need a bump.
 STATUS_JSON_FORMAT = 1
@@ -333,6 +344,7 @@ def _status_json(
     older_than_days: int,
     stage_running: dict[str, Any] | None = None,
     password_changed: list[PasswordChange] | None = None,
+    meta_discs: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """The ``lcsas status --json`` document (#701).
 
@@ -423,14 +435,17 @@ def _status_json(
             {"repository": c.name, "split_on": c.split_on}
             for c in password_changed or []
         ],
+        # #1009: the meta discs in service; null on a catalog older than
+        # schema v11, which cannot record them.
+        "meta_discs": meta_discs,
     }
 
 
 class _LostDiscs(NamedTuple):
     """The discs recorded as lost, and what their locations lack now."""
 
-    #: ``(label, location)`` of every lost disc not back in service.
-    discs: list[tuple[str, str]]
+    #: Every lost disc not back in service.
+    discs: list[LostDisc]
     #: location -> how many packs of its lost discs' volumes no disc in
     #: service there holds (only locations that lack some).
     lacking: dict[str, int]
@@ -444,13 +459,13 @@ def _lost_discs(conn: sqlite3.Connection) -> _LostDiscs:
 
     found = lost_discs(conn)
     by_location: dict[str, list[int]] = {}
-    for _label, loc, vid in found:
-        by_location.setdefault(loc, []).append(vid)
+    for d in found:
+        by_location.setdefault(d.location, []).append(d.volume_id)
     lacking = {
         loc: n for loc, vids in sorted(by_location.items())
         if (n := volume_packs_missing_at(conn, vids, loc))
     }
-    return _LostDiscs([(label, loc) for label, loc, _ in found], lacking)
+    return _LostDiscs(list(found), lacking)
 
 
 def _log_lost_discs(lost: _LostDiscs) -> None:
@@ -459,7 +474,14 @@ def _log_lost_discs(lost: _LostDiscs) -> None:
     gives them back; else one plain line, as the loss stays a fact."""
     if not lost.discs:
         return
-    discs = ", ".join(f"{label} at {loc}" for label, loc in lost.discs)
+    # The disc number only where another disc of the volume is recorded
+    # at the same place (schema v11): the reinstate step needs it there.
+    discs = ", ".join(
+        f"{d.label} at {d.location}"
+        + (f" (disc number {d.disc_number})" if d.needs_number else "")
+        for d in lost.discs)
+    number = (" (adding --disc-number N for a disc named by its number)"
+              if any(d.needs_number for d in lost.discs) else "")
     if not lost.lacking:
         logger.info(
             "Discs recorded as lost (whereabouts unknown): %s. Every pack "
@@ -475,8 +497,8 @@ def _log_lost_discs(lost: _LostDiscs) -> None:
     logger.warning(
         "WARNING: %d disc(s) recorded as lost (whereabouts unknown): %s. "
         "%s. If a lost disc turns up, put it back in service with 'lcsas "
-        "disc reinstate <label> <location>'.",
-        len(lost.discs), discs, steps,
+        "disc reinstate <label> <location>'%s.",
+        len(lost.discs), discs, steps, number,
     )
 
 
@@ -739,6 +761,19 @@ def _cmd_status(args: argparse.Namespace) -> int:
         incomplete_off_disc = (off_disc_clause(conn, incomplete)
                                if incomplete else "")
         to_stage = stageable_pack_count(conn)
+        # #1009: how many meta discs are in service, and where.
+        from lcsas.db.meta_discs import (
+            has_meta_discs_table,
+            list_meta_discs,
+            meta_disc_summary,
+        )
+
+        meta_line = meta_disc_summary(conn)
+        meta_json = ([{"disc_number": m.id, "location": m.location,
+                       "burn_date": m.burn_date,
+                       "lcsas_version": m.lcsas_version}
+                      for m in list_meta_discs(conn, statuses=("ACTIVE",))]
+                     if has_meta_discs_table(conn) else None)
         if getattr(args, "json", False):
             doc = _status_json(
                 conn,
@@ -761,10 +796,12 @@ def _cmd_status(args: argparse.Namespace) -> int:
                 stage_running=None if running is None else {
                     k: v for k, v in running.items() if k != "holder"},
                 password_changed=password_changed,
+                meta_discs=meta_json,
             )
             doc["lost_discs"] = [
-                {"label": label, "location": loc}
-                for label, loc in lost.discs
+                {"label": d.label, "location": d.location,
+                 "disc_number": d.disc_number}
+                for d in lost.discs
             ]
 
     if getattr(args, "json", False):
@@ -782,11 +819,19 @@ def _cmd_status(args: argparse.Namespace) -> int:
     logger.info(f"Volumes: {len(volumes)} total{lost_note}")
     for v in volumes:
         shown = volume_display_status(v, lost_ids)
-        where = ", ".join(disc_locations.get(v.volume_id, []))
+        where = _where(disc_locations.get(v.volume_id, []))
         if not where:
             where = (f"(for {v.location})" if v.status in ("STAGING", "BURNING")
                      else "(no disc in service)")
         logger.info(f"  {v.label:<25} {v.media_type:<10} {shown:<10} {where}")
+    if meta_line == "none recorded" and not disc_locations:
+        pass  # nothing burned yet: no META disc is expected
+    elif meta_line == "none recorded":
+        logger.info("META discs: none recorded. After burning one, record "
+                    "it with 'lcsas meta record --location <where it is "
+                    "kept>'.")
+    elif meta_line is not None:
+        logger.info(f"META discs: {meta_line}")
     if running is not None:
         making = ""
         if running["session_id"] is not None:

@@ -621,7 +621,7 @@ rebuilds the master.
       its newest disc numbered a later volume the same; the merge used
       to keep one and drop the other without a word.
    3. Open (or create) `output_db` and run `ensure_schema` to install
-      the current (v10) schema; it is then reopened on a connection
+      the current (v11) schema; it is then reopened on a connection
       that reads URI file names, so sources attach read-only.
       Pre-existing master rows seed a freshness baseline (the newest
       timestamp in its rows) for their volumes and split records
@@ -647,6 +647,10 @@ rebuilds the master.
          **ID-translated** via `uuid`/`sha256` joins because
          auto-increment IDs differ between catalogs), plus the audit tables
          `volume_events`, `burn_sessions`, and `session_volumes`.
+         A disc (`volume_copies`, and `meta_discs`) from a v11 disc
+         catalog is one disc by its own `uuid`, and keeps its disc
+         number when the number is free; one from a v10 catalog is
+         keyed on `(volume, location)` as v10 kept it (#969).
          Because discs are merged newest-first, the row already there
          is the freshest catalog's for each natural key.  No row is
          dropped by a constraint (the old `INSERT OR IGNORE` dropped a
@@ -749,9 +753,10 @@ rebuilds the master.
   mount discs sequentially (or in parallel with multiple drives).
   The rebuild itself is single-threaded
   (`src/lcsas/db/rebuild.py`).
-- **Multi-copy** — `volume_copies` is keyed on `(volume_id,
-  location)`, so merging discs from multiple locations coalesces all
-  known discs of each volume.
+- **Multi-copy** — each disc is merged by its `uuid` (schema v11;
+  `(volume_id, location)` for a v10 disc catalog), so merging discs
+  from multiple locations coalesces all known discs of each volume,
+  two discs at one location included.
 - **Storage stage** — the discs → the master catalog.  The output is a
   fresh master catalog usable to drive future scan/burn/restore.
 

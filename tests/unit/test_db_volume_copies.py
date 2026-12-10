@@ -59,16 +59,21 @@ class TestVolumeCopyCRUD:
         assert locations == {"Home_Shelf", "Offsite_Safe"}
 
     def test_duplicate_location_upserts(self, conn, volume):
-        """Re-burning at the same location updates instead of raising."""
-        add_volume_copy(conn, volume.volume_id, "Home_Shelf",
-                        notes="first burn")
+        """Re-burning at the same location replaces the disc in service
+        there instead of raising.  Since schema v11 (#969) the new disc
+        is a new row and the one it replaces is kept, deprecated."""
+        first = add_volume_copy(conn, volume.volume_id, "Home_Shelf",
+                                notes="first burn")
         copy2 = add_volume_copy(conn, volume.volume_id, "Home_Shelf",
                                 notes="re-burn")
-        # Should be UPSERT (same row), not a new row
         copies = get_copies_for_volume(conn, volume.volume_id)
         assert len(copies) == 1
         assert copies[0].notes == "re-burn"
-        # Verify return value is correct on UPSERT (not dependent on lastrowid)
+        assert copy2.id != first.id
+        everything = get_copies_for_volume(conn, volume.volume_id,
+                                           active_only=False)
+        assert [(c.id, c.status) for c in everything] == [
+            (first.id, "DEPRECATED"), (copy2.id, "ACTIVE")]
         assert copy2.volume_id == volume.volume_id
         assert copy2.location == "Home_Shelf"
         assert copy2.notes == "re-burn"
@@ -100,14 +105,21 @@ class TestVolumeCopyCRUD:
         assert copies[0].iso_size_bytes == 2000
 
     def test_upsert_blank_media_serial_preserves_existing(self, conn, volume):
-        """FMA-04 companion: media_serial defaults to '' (not None), so
-        the preserve-on-absent rule keys off the empty string."""
-        add_volume_copy(
+        """FMA-04 companion: media_serial defaults to '' (not None).
+        Since schema v11 (#969) a re-burn is a new disc with its own
+        media batch: the replaced disc keeps its batch, and the new one
+        has none unless given (a batch is the blank disc's lot, not the
+        volume's)."""
+        first = add_volume_copy(
             conn, volume.volume_id, "Home_Shelf", media_serial="SER123",
         )
         add_volume_copy(conn, volume.volume_id, "Home_Shelf")
         copies = get_copies_for_volume(conn, volume.volume_id)
-        assert copies[0].media_serial == "SER123"
+        assert copies[0].media_serial == ""
+        old = [c for c in get_copies_for_volume(conn, volume.volume_id,
+                                                active_only=False)
+               if c.id == first.id]
+        assert old[0].media_serial == "SER123"
 
         add_volume_copy(
             conn, volume.volume_id, "Home_Shelf", media_serial="SER456",

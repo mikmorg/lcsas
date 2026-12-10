@@ -140,8 +140,11 @@ def test_large_index_moves_packs_to_more_volumes(tmp_path, monkeypatch):
     # margin), and with a 700,000-byte index a TEST_TINY disc would keep
     # 162,596 bytes for packs, less than one of these 200,000-byte packs
     # (269,041 before #1001).  With 600,000 it keeps about as much as
-    # it did.
-    _big_index(config, 600_000)
+    # it did.  580,000 since schema v11 (#969): the catalog gained the
+    # meta_discs table and the disc uuid index, and with 600,000 a
+    # TEST_TINY disc kept 203,146 bytes, less than one of these packs
+    # takes on the disc (205,824).  With 580,000 it keeps 225,674.
+    _big_index(config, 580_000)
     plans = orch._multi_bin_pack(get_unarchived_packs(conn),
                                  MediaType.TEST_TINY)
     assert len(plans) > before

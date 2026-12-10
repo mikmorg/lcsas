@@ -201,11 +201,22 @@ def test_refusals_name_the_volume_by_label(
     ((vid,),) = inst.query("SELECT volume_id FROM volumes WHERE label = ?",
                            label)
     assert inst.lcsas("location", "add", "Bank") == 0
-    for argv in (("location", "move", label, "--from", "Home_Shelf", "--to", "Offsite"),
-                 ("disc", "deprecate", label, "Bank"),
+    for argv in (("disc", "deprecate", label, "Bank"),
                  ("disc", "destroy", label, "Bank"),
                  ("location", "move", label, "--from", "Bank", "--to", "Offsite")):
         rc, out = _run(inst, caplog, *argv)
         assert rc == 1, (argv, out)
         assert f"volume {vid}" not in out, (argv, out)
         assert label in out, (argv, out)
+    # Up to schema v10 a move onto a location that already held a disc of
+    # the volume was refused: UNIQUE(volume_id, location) allowed one
+    # disc row there.  Since v11 (#969) a location may keep any number of
+    # discs of a volume, so the move is recorded, by label and disc number.
+    rc, out = _run(inst, caplog, "location", "move", label,
+                   "--from", "Home_Shelf", "--to", "Offsite")
+    assert rc == 0, out
+    assert f"volume {vid}" not in out, out
+    assert f"Moved {label} (disc number" in out, out
+    assert len(inst.query(
+        "SELECT id FROM volume_copies WHERE volume_id = ? AND location = "
+        "'Offsite' AND status = 'ACTIVE'", vid)) == 2

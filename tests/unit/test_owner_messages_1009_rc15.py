@@ -251,7 +251,11 @@ def test_status_json_lists_the_lost_disc(two_places, capsys):
     capsys.readouterr()
     assert main(["--catalog", env["db"], "status", "--json"]) == 0
     doc = json.loads(capsys.readouterr().out)
-    assert doc["lost_discs"] == [{"label": label, "location": "Bank"}]
+    # Schema v11 adds each lost disc's disc number.
+    assert [{k: e[k] for k in ("label", "location")}
+            for e in doc["lost_discs"]] == [{"label": label,
+                                             "location": "Bank"}]
+    assert all(isinstance(e["disc_number"], int) for e in doc["lost_discs"])
 
 
 def test_status_of_a_lost_volume_names_its_location(two_places, caplog):

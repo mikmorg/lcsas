@@ -177,12 +177,29 @@ def list_locations(conn: sqlite3.Connection) -> list[Location]:
     return [_row_to_location(r) for r in rows]
 
 
+def _location_tables(conn: sqlite3.Connection) -> tuple[str, ...]:
+    """The tables whose ``location`` column names a location: disc
+    records, audit events, volumes, and (schema v11) meta discs."""
+    from lcsas.db.meta_discs import has_meta_discs_table
+
+    tables = ("volume_copies", "volume_events", "volumes")
+    return (*tables, "meta_discs") if has_meta_discs_table(conn) else tables
+
+
 def location_references(conn: sqlite3.Connection, name: str) -> dict[str, int]:
-    """Rows that name location *name*: disc records and audit events."""
+    """Rows that name location *name*: disc records (data and meta
+    discs) and audit events."""
+    from lcsas.db.meta_discs import has_meta_discs_table
+
+    discs = conn.execute(
+        "SELECT COUNT(*) FROM volume_copies WHERE location = ?", (name,)
+    ).fetchone()[0]
+    if has_meta_discs_table(conn):
+        discs += conn.execute(
+            "SELECT COUNT(*) FROM meta_discs WHERE location = ?", (name,)
+        ).fetchone()[0]
     return {
-        "discs": conn.execute(
-            "SELECT COUNT(*) FROM volume_copies WHERE location = ?", (name,)
-        ).fetchone()[0],
+        "discs": discs,
         "events": conn.execute(
             "SELECT COUNT(*) FROM volume_events WHERE location = ?", (name,)
         ).fetchone()[0],
@@ -236,11 +253,69 @@ def rename_location(conn: sqlite3.Connection, old: str, new: str) -> int:
             (new, loc.description, loc.created_at),
         )
         moved = 0
-        for table in ("volume_copies", "volume_events", "volumes"):
+        for table in _location_tables(conn):
             moved += conn.execute(
                 f"UPDATE {table} SET location = ? WHERE location = ?",
                 (new, old),
             ).rowcount
+        conn.execute("DELETE FROM locations WHERE name = ?", (old,))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return moved
+
+
+def merge_location(conn: sqlite3.Connection, old: str, into: str) -> int:
+    """Merge location *old* into *into*, which exists (#969, #1009).
+
+    Every disc record (data and meta discs), audit event and volume that
+    names *old* names *into* instead, in one transaction, and *old* is
+    removed.  Since schema v11 a location may hold any number of discs
+    of one volume, so discs of the same volumes at both places are kept
+    side by side, each with its own disc number.  Each disc in service
+    that moves gets a LOCATION_MOVE event, as ``location move`` writes.
+    Returns the number of rows repointed.  Raises ValueError if either
+    location is missing or they are the same.
+    """
+    import json
+
+    from lcsas.utils.timestamps import utc_now
+
+    if old == into:
+        raise ValueError("A location cannot be merged into itself")
+    get_location(conn, old)
+    get_location(conn, into)
+    conn.commit()  # start from a clean transaction boundary
+    try:
+        conn.execute("BEGIN")
+        now = utc_now()
+        rows = conn.execute(
+            "SELECT id, volume_id FROM volume_copies "
+            "WHERE location = ? AND status = 'ACTIVE' ORDER BY id",
+            (old,),
+        ).fetchall()
+        moved = 0
+        for table in _location_tables(conn):
+            moved += conn.execute(
+                f"UPDATE {table} SET location = ? WHERE location = ?",
+                (into, old),
+            ).rowcount
+        for disc_id, volume_id in rows:
+            conn.execute(
+                "UPDATE volume_copies SET notes = COALESCE(notes, '') || "
+                "'Moved from ' || ? || ' on ' || ? || ' (locations merged)' "
+                "|| char(10) WHERE id = ?",
+                (old, now, disc_id),
+            )
+            conn.execute(
+                "INSERT INTO volume_events (volume_id, event_type, "
+                "event_date, location, detail) VALUES (?, 'LOCATION_MOVE', "
+                "?, ?, ?)",
+                (volume_id, now, into, json.dumps({
+                    "from_location": old, "to_location": into,
+                    "disc_number": disc_id, "merged": True})),
+            )
         conn.execute("DELETE FROM locations WHERE name = ?", (old,))
         conn.commit()
     except Exception:

@@ -1,0 +1,18 @@
+{
+  "about": "A schema v10 disc catalog kept for good (#969): the v1.0 catalog as committed before schema v11, so the readers, the migration and catalog rebuild stay tested on a v10 catalog after v1.0's catalog is made again at its tag. Never remade.",
+  "copied_from": "v1.0.db.gz",
+  "copied_from_commit": "c9e6c92af581ed5ae917ef9a67db290422aa0dec",
+  "disc": {
+    "label": "LCSAS_TEST_TINY_2026_0002",
+    "uuid": "6e10cb3c-3042-43d2-ad2c-9feba0ace1a5"
+  },
+  "labels": [
+    "LCSAS_TEST_TINY_2026_0001",
+    "LCSAS_TEST_TINY_2026_0002"
+  ],
+  "repo_id": "391696d0-15f9-4819-9e8e-6143adb18d5c",
+  "snapshots": [
+    "0507dcc99c0239b2ce2cd0777a1f4fb457c281de4f3dd4c27f264891f0ec4a1f",
+    "09301cd2364feacfedb06ac74a630301eff3d076f279c9848e500be84fe8402c"
+  ]
+}

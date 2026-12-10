@@ -205,6 +205,9 @@ class Faults:
     catalog: tuple[Vol, ...] | None = None
     #: False: the catalog has those volumes but no record of the packs.
     catalog_knows_pack: bool = True
+    #: The schema version of that catalog: None for this LCSAS's (v11),
+    #: or 10, the shape every disc burned before v11 carries (#969).
+    catalog_schema: int | None = None
     #: Discs in a mount folder the readers search, each holding only a
     #: catalog (#950).
     discs: tuple[DiscCat, ...] = ()
@@ -326,17 +329,19 @@ _V2 = "LCSAS_BD50_2026_0002"
 
 
 def _disc_prompt(name: str, vols: tuple[Vol, ...],
-                 named: tuple[str, ...] | str, knows: bool = True) -> Case:
+                 named: tuple[str, ...] | str, knows: bool = True,
+                 schema: int | None = None) -> Case:
     """The pack of ``b`` is on no disc; the catalog puts it on *vols*.
     The restored tree is not compared: tier 1 leaves an empty ``b``
     (see "disc missing, q at the prompt"), and a ``differs`` for it
-    would make the agreement on the discs named an expected failure."""
+    would make the agreement on the discs named an expected failure.
+    *schema* 10 makes the catalog a v10 one (#969)."""
     return Case(
         name=f"disc prompt: {name}",
         before=_MISSING_PACK_BEFORE,
         tree=_MISSING_PACK_TREE,
         faults=Faults(missing=(b"b",), answers=b"q\n", catalog=vols,
-                      catalog_knows_pack=knows),
+                      catalog_knows_pack=knows, catalog_schema=schema),
         expect=Outcome(exit=ReaderExit.READER_QUIT, restored=ANY,
                        discs=named),
         replaces="new (#896)",
@@ -1122,6 +1127,23 @@ CASES: list[Case] = [
                  newer_than(_V2)),
     _disc_prompt("pack unknown to the catalog", (Vol(_V1), Vol(_V2)),
                  NO_RECORD, knows=False),
+    # #969: a schema v11 catalog records each disc in its own row, so a
+    # volume may have several discs at one location; the readers read
+    # volumes, never discs, and a disc catalog burned before v11 (schema
+    # v10) must read the same.
+    _disc_prompt("v11: two discs of a volume at one location, one lost",
+                 (Vol(_V1, more_discs=("DESTROYED",)), Vol(_V2)),
+                 (_V2, _V1)),
+    _disc_prompt("v11: every disc of a volume at one location lost",
+                 (Vol(_V1, lost=True, more_discs=("DESTROYED",)), Vol(_V2)),
+                 (_V2, _V1)),
+    _disc_prompt("v10 catalog: two volumes, newest first",
+                 (Vol(_V1), Vol(_V2)), (_V2, _V1), schema=10),
+    _disc_prompt("v10 catalog: one of two lost",
+                 (Vol(_V1, lost=True), Vol(_V2)), (_V2, _V1), schema=10),
+    _disc_prompt("v10 catalog: its only volume DESTROYED",
+                 (Vol(_V1, "DESTROYED", "DESTROYED"),), NONE_LISTED,
+                 schema=10),
     # #950: which catalog a reader takes, when several are in reach.
     # The scripts pass the one with the newest file time; tier 1 used
     # it, and never one older.  The pack is on a disc not in a drive.
@@ -1653,7 +1675,8 @@ def run_reader(reader: str, case: Case, built: Built, work: Path) -> Outcome:
         write_catalog(work / "catalog.db", built.missing_packs + on_discs,
                       case.faults.catalog,
                       knows_pack=case.faults.catalog_knows_pack,
-                      repo_id=set_id)
+                      repo_id=set_id,
+                      schema_version=case.faults.catalog_schema)
     _write_disc_catalogs(case.faults.discs, built.missing_packs,
                          work / "mnt", set_id, repo)
     _reset_outside(built.outside)

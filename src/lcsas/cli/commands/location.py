@@ -132,24 +132,7 @@ def cmd_location(args: argparse.Namespace) -> int:
                 f"Renamed location {args.old_name} → {new_name} "
                 f"({moved} disc, event and volume record(s) updated)."
             )
-            # #968: the config names locations too, and the catalog cannot
-            # change it: say which lines to change.
-            stale = []
-            assert config is not None  # only list and status run without
-            if config.default_location == args.old_name:
-                stale.append(f'[defaults] location = "{new_name}"')
-            for cname, coll in sorted(config.collections.items()):
-                if coll.location == args.old_name:
-                    stale.append(
-                        f'[collections.{cname}] location = "{new_name}"'
-                    )
-            if stale:
-                logger.warning(
-                    f"The config still names {args.old_name}. Change it "
-                    f"in {args.config}:"
-                )
-                for line in stale:
-                    logger.warning(f"  {line}")
+            _log_config_names(args, args.old_name, new_name)
 
         elif args.location_command == "remove":
             from lcsas.db.locations import delete_location
@@ -161,42 +144,176 @@ def cmd_location(args: argparse.Namespace) -> int:
             logger.info(f"Removed location: {args.name}")
 
         elif args.location_command == "move":
-            from lcsas.db.volume_copies import move_volume_copy
-            from lcsas.db.volumes import get_volume_by_label
+            return _move(conn, args)
 
-            vol = get_volume_by_label(conn, args.volume_label)
-            if vol is None:
-                logger.error(f"Volume '{args.volume_label}' not found.")
-                return 1
-            from_location = args.from_location or _only_disc_location(
-                conn, vol.volume_id, args.volume_label)
-            if from_location is None:
-                return 1
-            try:
-                move_volume_copy(
-                    conn, vol.volume_id, from_location, args.to_location
-                )
-            except ValueError as exc:
-                logger.error(str(exc))
-                return 1
-            logger.info(f"Moved {args.volume_label}: {from_location} → {args.to_location}")
+        elif args.location_command == "merge":
+            return _merge(conn, args)
 
         else:
             logger.error(
                 "Usage: lcsas location "
-                "{list|add|status|discs|rename|remove|move}"
+                "{list|add|status|discs|rename|remove|move|merge}"
             )
             return 1
     return 0
 
 
+def _move(conn: Any, args: argparse.Namespace) -> int:
+    """``lcsas location move LABEL --from A --to B [--disc-number N]``:
+    a disc in service moves.  Other discs of the volume may already be
+    at B (schema v11, #969).  ``LCSAS_META`` moves a meta disc."""
+    from lcsas.db.meta_discs import (
+        META_LABEL,
+        list_meta_discs,
+        move_meta_disc,
+        select_meta_disc,
+    )
+    from lcsas.db.volume_copies import discs_of_volume_at, move_volume_copy
+    from lcsas.db.volumes import get_volume_by_label
+
+    number = getattr(args, "disc_number", None)
+    from_location = args.from_location
+    try:
+        if args.volume_label == META_LABEL:
+            if from_location is None:
+                from_location = _one_place(
+                    sorted({m.location for m in list_meta_discs(conn)
+                            if m.status == "ACTIVE"}), META_LABEL)
+                if from_location is None:
+                    return 1
+            meta = select_meta_disc(
+                conn, from_location, number, prefer=(("ACTIVE",),),
+                none_message=(f"No meta disc in service at "
+                              f"'{from_location}'"))
+            move_meta_disc(conn, meta, args.to_location)
+            moved = meta.id
+            others = any(m.id != meta.id
+                         and m.location in (from_location, args.to_location)
+                         for m in list_meta_discs(conn))
+        else:
+            vol = get_volume_by_label(conn, args.volume_label)
+            if vol is None:
+                logger.error(f"Volume '{args.volume_label}' not found.")
+                return 1
+            if from_location is None:
+                from_location = _only_disc_location(
+                    conn, vol.volume_id, args.volume_label)
+                if from_location is None:
+                    return 1
+            moved = move_volume_copy(
+                conn, vol.volume_id, from_location, args.to_location,
+                disc_number=number,
+            ).id
+            others = any(d.id != moved
+                         for loc in (from_location, args.to_location)
+                         for d in discs_of_volume_at(conn, vol.volume_id, loc))
+    except ValueError as exc:
+        logger.error(f"{str(exc).rstrip('.')}. Nothing was recorded.")
+        return 1
+    # The disc number only where another disc of the volume is recorded
+    # at either place (schema v11): there the label and places alone do
+    # not say which disc moved.
+    which = f" (disc number {moved})" if others else ""
+    logger.info(f"Moved {args.volume_label}{which}: "
+                f"{from_location} → {args.to_location}")
+    return 0
+
+
+def _merge(conn: Any, args: argparse.Namespace) -> int:
+    """``lcsas location merge FROM INTO [--yes]`` (#1009): every disc
+    at FROM is recorded at INTO, which already exists, with the history;
+    FROM goes.  Asks first unless ``--yes``: it cannot be undone by a
+    rename, since the discs of both places are then one list."""
+    from lcsas.cli.common import _confirm
+    from lcsas.db.locations import get_location, merge_location
+    from lcsas.db.meta_discs import list_meta_discs
+    from lcsas.db.volume_copies import discs_at_location
+
+    src, into = args.from_name, args.into_name
+    try:
+        get_location(conn, src)
+        get_location(conn, into)
+    except ValueError as exc:
+        logger.error(f"{exc}. See `lcsas location list`. Nothing was "
+                     "recorded.")
+        return 1
+    if src == into:
+        logger.error("A location cannot be merged into itself.")
+        return 1
+    discs = discs_at_location(conn, src)
+    metas = list_meta_discs(conn, location=src)
+    # Discs still kept at both places: a destroyed or lost record is not.
+    both = sorted({lbl for lbl, d in discs if d.status != "DESTROYED"}
+                  & {lbl for lbl, d in discs_at_location(conn, into)
+                     if d.status != "DESTROYED"})
+    if not getattr(args, "yes", False):
+        logger.warning(
+            f"This records the {len(discs)} disc record(s) and "
+            f"{len(metas)} meta disc record(s) at {src}, with their history, "
+            f"at {into}, and removes {src}. Do it only if the discs kept at "
+            f"{src} are now kept at {into}."
+        )
+        if both:
+            logger.warning(
+                f"{into} already holds discs of {len(both)} of the same "
+                f"volume(s) ({', '.join(both[:5])}"
+                f"{', ...' if len(both) > 5 else ''}): each disc keeps its "
+                f"own disc number there."
+            )
+        try:
+            if not _confirm(f"Type 'yes' to merge {src} into {into}, or "
+                            "anything else to cancel: "):
+                logger.info("Canceled: nothing was recorded.")
+                return 0
+        except (EOFError, OSError):
+            logger.error(
+                "No terminal available for confirmation (redirected input). "
+                "Nothing was recorded. Run it from a terminal, or add --yes."
+            )
+            return 1
+    try:
+        moved = merge_location(conn, src, into)
+    except ValueError as exc:
+        logger.error(f"{str(exc).rstrip('.')}. Nothing was recorded.")
+        return 1
+    logger.info(f"Merged location {src} into {into} ({moved} disc, event "
+                f"and volume record(s) updated). {src} is removed.")
+    _log_config_names(args, src, into)
+    return 0
+
+
+def _log_config_names(args: argparse.Namespace, old: str, new: str) -> None:
+    """#968: the config names locations too, and the catalog cannot
+    change it: say which lines to change."""
+    config = _load_config_opt(args)
+    if config is None:
+        return
+    stale = []
+    if config.default_location == old:
+        stale.append(f'[defaults] location = "{new}"')
+    for cname, coll in sorted(config.collections.items()):
+        if coll.location == old:
+            stale.append(f'[collections.{cname}] location = "{new}"')
+    if stale:
+        logger.warning(f"The config still names {old}. Change it in "
+                       f"{args.config}:")
+        for line in stale:
+            logger.warning(f"  {line}")
+
+
 def _only_disc_location(conn: Any, volume_id: int, label: str) -> str | None:
-    """``location move`` without ``--from`` (#1009): the location of the
-    volume's one disc in service.  None, logged, when it has none (there
-    is nothing to move) or several (``--from`` says which)."""
+    """``location move`` without ``--from`` (#1009): the one location
+    that holds the volume's discs in service (schema v11: maybe two discs
+    there; ``--disc-number`` then says which).  None, logged, when none is
+    in service (there is nothing to move) or they are at several places
+    (``--from`` says which)."""
     from lcsas.db.volume_copies import get_copies_for_volume
 
-    held = sorted(d.location for d in get_copies_for_volume(conn, volume_id))
+    held = sorted({d.location for d in get_copies_for_volume(conn, volume_id)})
+    return _one_place(held, label)
+
+
+def _one_place(held: list[str], label: str) -> str | None:
     if len(held) == 1:
         return held[0]
     if not held:
@@ -240,23 +357,42 @@ def _log_discs_at(conn: Any, name: str) -> int:
     except ValueError as exc:
         logger.error(f"{exc}. See `lcsas location list`.")
         return 1
+    from lcsas.db.meta_discs import (
+        META_LABEL,
+        list_meta_discs,
+        meta_disc_status_word,
+    )
+
     discs = discs_at_location(conn, name)
     kept = [(lbl, d) for lbl, d in discs if d.status in ("ACTIVE", "DEPRECATED")]
-    gone = len(discs) - len(kept)
-    if not kept:
+    metas = list_meta_discs(conn, location=name)
+    kept_metas = [m for m in metas if m.status in ("ACTIVE", "DEPRECATED")]
+    gone = len(discs) - len(kept) + len(metas) - len(kept_metas)
+    if not kept and not kept_metas:
         logger.info(f"No disc is kept at {name}.")
     else:
-        in_service = sum(1 for _lbl, d in kept if d.status == "ACTIVE")
+        in_service = (sum(1 for _lbl, d in kept if d.status == "ACTIVE")
+                      + sum(1 for m in kept_metas if m.status == "ACTIVE"))
+        deprecated = len(kept) + len(kept_metas) - in_service
         logger.info(f"Discs kept at {name}: {in_service} in service, "
-                    f"{len(kept) - in_service} deprecated")
-        logger.info(f"  {'LABEL':<25} {'STATUS':<11} {'BURNED':<10}  "
-                    f"{'LAST READ':<10}  MEDIA BATCH")
+                    f"{deprecated} deprecated")
+        # #969: the disc number tells two discs of one volume apart.
+        logger.info(f"  {'LABEL':<25} {'DISC':>5}  {'STATUS':<11} "
+                    f"{'BURNED':<10}  {'LAST READ':<10}  MEDIA BATCH")
         for label, d in kept:
-            word = disc_status_word(conn, d.volume_id, name, d.status)
+            word = disc_status_word(conn, d)
             logger.info(
-                f"  {label:<25} {word:<11} {(d.burn_date or '')[:10]:<10}  "
+                f"  {label:<25} {d.number:>5}  {word:<11} "
+                f"{(d.burn_date or '')[:10]:<10}  "
                 f"{(d.last_verified_at or 'never')[:10]:<10}  "
                 f"{d.media_serial or '-'}"
+            )
+        for m in kept_metas:
+            # A meta disc is not read back by verify, and has no batch.
+            logger.info(
+                f"  {META_LABEL:<25} {m.id:>5}  "
+                f"{meta_disc_status_word(m):<11} {m.burn_date[:10]:<10}  "
+                f"{'-':<10}  -"
             )
     if gone:
         logger.info(f"  {gone} more disc record(s) at {name} are destroyed "

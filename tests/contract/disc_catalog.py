@@ -43,11 +43,13 @@ class Vol:
     """A volume (holding the pack unless ``holds=False``), as the
     catalog records it.
 
-    ``disc`` is the status of its one disc record (``volume_copies``),
+    ``disc`` is the status of its disc record (``volume_copies``),
     ``None`` for a volume with no disc recorded.  ``lost`` makes the
-    volume lost the way ``lcsas disc destroy`` of its last disc does
-    (ADR 0003): DEPRECATED, the disc DESTROYED and the
-    ``auto-deprecated:`` note.
+    volume lost the way ``lcsas disc destroy --lost`` of its last disc
+    does (ADR 0003): DEPRECATED, the disc DESTROYED (and lost, in a v11
+    catalog) and the ``auto-deprecated:`` note.  ``more_discs`` are the
+    statuses of more discs of the volume at the same location, which
+    only a schema v11 catalog can record (#969).
     """
 
     label: str
@@ -55,13 +57,30 @@ class Vol:
     disc: str | None = "ACTIVE"
     lost: bool = False
     holds: bool = True
+    more_discs: tuple[str, ...] = ()
+
+
+def _as_v10(conn: sqlite3.Connection) -> None:
+    """Make the empty catalog *conn* a schema-v10 one: the disc table
+    with its v10 shape (one disc of a volume per location), no meta
+    disc table, and the version 10.  The readers must read both."""
+    from lcsas.db import schema
+
+    conn.execute("DROP TABLE meta_discs")
+    conn.execute("DROP TABLE volume_copies")
+    conn.execute(schema.SQL_CREATE_VOLUME_COPIES_V10)
+    conn.execute("DELETE FROM schema_version")
+    conn.execute("INSERT INTO schema_version (version) VALUES (10)")
 
 
 def write_catalog(path: Path, packs: Sequence[str], vols: Sequence[Vol],
                   *, knows_pack: bool = True, repo_id: str = "repo-1",
                   mark: int = 0,
-                  extra: Sequence[tuple[str, str]] = ()) -> None:
-    """A schema-v10 catalog with *vols* (volume_id 1, 2, ... in order)
+                  extra: Sequence[tuple[str, str]] = (),
+                  schema_version: int | None = None) -> None:
+    """A catalog of this LCSAS's schema (v11), or with
+    ``schema_version=10`` of schema v10, with *vols* (volume_id 1, 2,
+    ... in order)
     each holding every pack in *packs* (but a ``holds=False`` one).  With ``knows_pack=False`` the
     catalog has the volumes but no record of those packs (they hold an
     unrelated one instead).  The packs belong to backup set *repo_id*
@@ -75,6 +94,10 @@ def write_catalog(path: Path, packs: Sequence[str], vols: Sequence[Vol],
     conn = sqlite3.connect(path)
     try:
         schema.create_all(conn)
+        if schema_version == 10:
+            _as_v10(conn)
+        else:
+            assert schema_version in (None, schema.CURRENT_SCHEMA_VERSION)
         conn.execute("INSERT INTO repositories (repo_id, name, mirror_path) "
                      "VALUES (?, 'one', '/srv/one')", (repo_id,))
         conn.execute("INSERT OR IGNORE INTO locations (name) "
@@ -99,6 +122,15 @@ def write_catalog(path: Path, packs: Sequence[str], vols: Sequence[Vol],
                     "INSERT INTO volume_copies (volume_id, location, status, "
                     "burn_date) VALUES (?, 'Home_Shelf', ?, '2026-01-01')",
                     (n, disc),
+                )
+                if vol.lost and schema_version != 10:
+                    conn.execute("UPDATE volume_copies SET lost = 1 "
+                                 "WHERE volume_id = ?", (n,))
+            for k, more in enumerate(vol.more_discs, start=2):
+                conn.execute(
+                    "INSERT INTO volume_copies (volume_id, location, status, "
+                    "burn_date) VALUES (?, 'Home_Shelf', ?, ?)",
+                    (n, more, f"2026-01-{k:02d}"),
                 )
             if vol.lost:
                 conn.execute(

@@ -854,17 +854,23 @@ class VolumeLifecycle:
                 f"{why}."
             )
         _update_status(self._conn, volume_id, STATUS_DEPRECATED, commit=False)
-        from lcsas.db.volume_copies import _record_disc_fate
+        from lcsas.db.volume_copies import (
+            _record_disc_fate,
+            get_copies_for_volume,
+        )
 
-        in_service = [str(r[0]) for r in self._conn.execute(
-            "SELECT location FROM volume_copies WHERE volume_id = ? "
-            "AND status = 'ACTIVE' ORDER BY location", (volume_id,))]
+        # Every disc in service, each with its own fate NOTE (schema
+        # v11: one location can hold two discs of the volume).
+        in_service = sorted(
+            (c for c in get_copies_for_volume(self._conn, volume_id)
+             if c.status == "ACTIVE"),
+            key=lambda c: (c.location, c.id))
         self._conn.execute(
             "UPDATE volume_copies SET status = 'DEPRECATED' "
             "WHERE volume_id = ? AND status = 'ACTIVE'", (volume_id,))
-        for location in in_service:
+        for disc in in_service:
             _record_disc_fate(
-                self._conn, volume_id, location,
+                self._conn, disc,
                 "deprecated (its volume was deprecated by consolidation)",
             )
         return get_volume_by_id(self._conn, volume_id)

@@ -345,7 +345,10 @@ def _mark_verified(
         from lcsas.db.volume_copies import set_media_batch
 
         # Committed with the VERIFY_PASS that verified_by_hand writes.
-        set_media_batch(conn, vol.volume_id, batch_at, media_batch)
+        # #969: --disc-number names one of several discs there; without
+        # it the newest disc in service there gets the batch.
+        set_media_batch(conn, vol.volume_id, batch_at, media_batch,
+                        disc_number=getattr(args, "disc_number", None))
     VolumeLifecycle(conn).verified_by_hand(
         vol.volume_id, location=location, record_disc=not active,
         detail=detail or "Manual verification (remote)",
@@ -558,7 +561,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
                         f"instead: '{check_iso}'."
                     )
                     return 1
-                if len(active) == 1:
+                if len({c.location for c in active}) == 1:
                     stamp_location = active[0].location
                 else:
                     locs = ", ".join(sorted(c.location for c in active))
@@ -568,6 +571,29 @@ def cmd_verify(args: argparse.Namespace) -> int:
                         f"verified."
                     )
                     return 1
+            # #969: with several discs in service at that location, the
+            # owner says which one is in the drive before it is read.
+            stamp_disc: int | None = getattr(args, "disc_number", None)
+            if not record_location:
+                from lcsas.db.volume_copies import (
+                    DiscChoiceError,
+                    discs_of_volume_at,
+                    select_disc,
+                )
+
+                here = discs_of_volume_at(conn, vol.volume_id,
+                                          stamp_location, ("ACTIVE",))
+                if stamp_disc is not None or len(here) > 1:
+                    try:
+                        stamp_disc = select_disc(
+                            conn, vol.volume_id, stamp_location, stamp_disc,
+                            prefer=(("ACTIVE",),),
+                            none_message=(f"No disc of {vol.label} is in "
+                                          f"service at {stamp_location}"),
+                        ).id
+                    except DiscChoiceError as exc:
+                        logger.error(f"{str(exc).rstrip('.')}. Nothing was read.")
+                        return 1
             # #1080: a volume whose stage did not finish is not made
             # VERIFIED by a disc check either (#665).  The location and the
             # ISO hash are not checked here: this check reads the disc and
@@ -624,7 +650,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
                 # Stamp uncommitted: the add_event() below commits it
                 # atomically with the VERIFY_PASS event.
                 elif touch_last_verified(
-                    conn, vol.volume_id, stamp_location, commit=False,
+                    conn, vol.volume_id, stamp_location,
+                    disc_number=stamp_disc, commit=False,
                 ):
                     logger.info(
                         f"  Stamped last_verified_at on the disc at {stamp_location}"
@@ -632,7 +659,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
                     if media_batch:
                         # #1097: a disc recorded before gets its batch.
                         set_media_batch(conn, vol.volume_id, stamp_location,
-                                        media_batch)
+                                        media_batch, disc_number=stamp_disc)
                         logger.info(f"  Media batch {media_batch} recorded "
                                     "on it")
                 else:
@@ -856,9 +883,9 @@ def _verify_all_disc(
         where += " AND vc.location = ?"
         params = (args.location,)
     rows = conn.execute(
-        f"SELECT vc.volume_id, vc.location, v.label "
+        f"SELECT vc.id, vc.volume_id, vc.location, v.label "
         f"FROM volume_copies vc JOIN volumes v USING (volume_id) "
-        f"WHERE {where} ORDER BY v.label, vc.location",
+        f"WHERE {where} ORDER BY v.label, vc.location, vc.id",
         params,
     ).fetchall()
     if not rows:
@@ -893,7 +920,8 @@ def _verify_all_disc(
         )
         if outcome == "PASS":
             # Uncommitted stamp + event commit together (one transaction).
-            touch_last_verified(conn, row["volume_id"], location, commit=False)
+            touch_last_verified(conn, row["volume_id"], location,
+                                disc_number=row["id"], commit=False)
             add_event(conn, row["volume_id"], "VERIFY_PASS",
                       location=location, detail="Batch disc verify")
             logger.info(f"  Stamped last_verified_at on the disc at {location}")

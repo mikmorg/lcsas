@@ -89,7 +89,7 @@ _BARE_GROUPS = [
     (["catalog"], "Usage: lcsas catalog {import-receipts|validate|reconcile|rebuild|backup}"),
     (["session"], "Usage: lcsas session {list,abort}"),
     (["restore"], "Usage: lcsas restore {plan,exec,from-disc}"),
-    (["meta"], "Usage: lcsas meta {build,verify}"),
+    (["meta"], "Usage: lcsas meta {build,verify,record}"),
     (["password"], "Usage: lcsas password {split,unsplit,combine,verify,card}"),
     (["estate"], "Usage: lcsas estate card"),
     (["recovery"], "Usage: lcsas recovery {build,test,manifest,verify}"),

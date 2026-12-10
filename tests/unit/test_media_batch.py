@@ -93,8 +93,7 @@ def test_set_and_list_one_batch(catalog: Path):
         assert [(lbl, d.location) for lbl, d in found] == [("V1", "Home"),
                                                            ("V2", "Home")]
         assert media_batches(conn) == [("LOT-A", 2), ("LOT-B", 1)]
-        words = [disc_status_word(conn, d.volume_id, d.location, d.status)
-                 for _lbl, d in found]
+        words = [disc_status_word(conn, d) for _lbl, d in found]
         assert words == ["in service", "lost"]
     finally:
         conn.close()

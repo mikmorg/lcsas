@@ -57,12 +57,16 @@ def _import(cfg: Path, receipt: Path, caplog) -> str:
 
 
 def _disc(db: Path, label: str) -> tuple:
+    """The volume's newest disc record.  Since schema v11 (#969) the
+    older disc, when its receipt was imported first, keeps its own row,
+    deprecated as replaced by the newer one."""
     conn = get_connection(db)
     try:
         row = conn.execute(
             "SELECT c.status, c.burn_date, c.last_verified_at, c.iso_sha256, "
             "c.iso_size_bytes, v.status FROM volume_copies c "
-            "JOIN volumes v USING (volume_id) WHERE v.label = ?", (label,),
+            "JOIN volumes v USING (volume_id) WHERE v.label = ? "
+            "ORDER BY c.id DESC LIMIT 1", (label,),
         ).fetchone()
         return tuple(row)
     finally:
@@ -108,6 +112,13 @@ def test_older_then_newer_takes_the_newer_disc(env, caplog, tmp_path):  # noqa: 
     assert _disc(_db(cfg), env["label"]) == _expected(older)
     _import(cfg, newer, caplog)
     assert _disc(_db(cfg), env["label"]) == _expected(newer)
+    conn = get_connection(_db(cfg))
+    try:
+        assert [r[0] for r in conn.execute(
+            "SELECT status FROM volume_copies ORDER BY id")] == [
+            "DEPRECATED", "ACTIVE"]
+    finally:
+        conn.close()
 
     before = _catalog_state(_db(cfg))
     for receipt in (older, newer):

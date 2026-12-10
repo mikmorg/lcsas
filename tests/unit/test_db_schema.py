@@ -735,6 +735,12 @@ class TestMigrateV7ToV8:
                 UNIQUE(volume_id, location)
             )"""
         )
+        # The parents its row names: the v11 step rebuilds volume_copies
+        # with its foreign keys (#969), which then must resolve.
+        conn.execute("CREATE TABLE volumes (volume_id INTEGER PRIMARY KEY)")
+        conn.execute("CREATE TABLE locations (name TEXT PRIMARY KEY)")
+        conn.execute("INSERT INTO volumes VALUES (1)")
+        conn.execute("INSERT INTO locations VALUES ('Home_Shelf')")
         conn.execute(
             "INSERT INTO volume_copies "
             "(volume_id, location, burn_date, iso_sha256) "
@@ -1135,8 +1141,10 @@ class TestMigrationCrashAtomicity:
 
         conn = sqlite3.connect(db, factory=_InstrumentedConnection)
         assert migrate(conn) == CURRENT_SCHEMA_VERSION
-        # v5→v6 renames volume_events.
-        assert len(conn.rename_txn_states) == 1
+        # v5→v6 renames volume_events; v10→v11 renames the rebuilt
+        # volume_copies into place (#969).
+        assert [sql.split()[2] for sql, _ in conn.rename_txn_states] == [
+            "volume_events", "volume_copies_v11"]
         for sql, in_txn in conn.rename_txn_states:
             assert in_txn, f"{sql!r} ran outside a transaction (autocommitted)"
         conn.close()

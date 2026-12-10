@@ -107,7 +107,7 @@ LCSAS CATALOG
 
   - Schema version: the highest "version" in table schema_version,
     SELECT MAX(version) FROM schema_version (10 for discs from LCSAS
-    1.0).  The table has one row for each version the catalog went
+    1.0, 11 from the release after it).  The table has one row for each version the catalog went
     through: a catalog made new has one row, and each migration
     appends one, older rows kept.  So a catalog first made by an
     older LCSAS has several rows, oldest first; the highest is its
@@ -117,9 +117,10 @@ LCSAS CATALOG
     is NOT the schema version.  Tier 1 ranks the catalogs it finds
     by it.  It will never be used for anything else.
   - PRAGMA application_id is 0: unused.  A later LCSAS may claim it.
-  - Twelve tables: schema_version, repositories, packs, volumes,
+  - Thirteen tables: schema_version, repositories, packs, volumes,
     volume_packs, snapshots, locations, volume_copies, burn_sessions,
-    session_volumes, volume_events, key_escrow.  The full schema is
+    session_volumes, volume_events, key_escrow, meta_discs (since
+    v11; a v10 catalog has the first twelve).  The full schema is
     in the LCSAS source, db/schema.py: on the META disc under
     lcsas/src/lcsas/, on a production data disc under lcsas_src/.
   - The frozen surface.  This is all the readers on a META disc
@@ -170,6 +171,17 @@ LCSAS CATALOG
     Where its discs are kept is in volume_copies (one row for each
     disc: location, status).  A reader that wants to know where a
     disc is reads volume_copies, never volumes.location.
+    From v11 each row is one disc and keeps its id (the disc number)
+    for good: a volume may have several rows at one location, a
+    destroyed or lost disc's row stays, and the columns uuid (32 hex
+    digits, the same disc in every catalog) and lost (1: a DESTROYED
+    disc whose whereabouts are unknown) are added.  In v10 a volume
+    had at most one row at a location (UNIQUE(volume_id, location)),
+    and a new disc there replaced it.  Neither restore tier reads
+    volume_copies.
+  - meta_discs (v11) records the META discs burned: location, status
+    (ACTIVE, DEPRECATED or DESTROYED), burn_date, lcsas_version,
+    notes, uuid, lost.  No restore tier reads it.
     volumes.location is written when the volume is staged.  Only
     renaming that location changes it (to the new name): burning a
     disc for another location, moving a disc or losing one changes

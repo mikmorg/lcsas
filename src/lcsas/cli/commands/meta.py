@@ -303,6 +303,44 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_meta_record(args: argparse.Namespace) -> int:
+    """``lcsas meta record --location NAME``: record one burned meta disc
+    and where it is kept (#1009), so ``lcsas status`` can say how many
+    there are and where."""
+    from lcsas import __version__
+    from lcsas.cli.common import _open_catalog
+    from lcsas.db.meta_discs import (
+        META_LABEL,
+        list_meta_discs,
+        meta_disc_summary,
+        record_meta_disc,
+    )
+
+    config = _load_config_opt(args)
+    with _open_catalog(args, db_path=_resolve_db_path(args, config)) as conn:
+        try:
+            disc = record_meta_disc(
+                conn, args.location, burn_date=args.burn_date,
+                lcsas_version=__version__,
+            )
+        except ValueError as exc:
+            logger.error(f"{str(exc).rstrip('.')}. Nothing was recorded.")
+            return 1
+        logger.info(f"Recorded a {META_LABEL} disc at {disc.location} (disc "
+                    f"number {disc.id}, burned {disc.burn_date[:10]}, LCSAS "
+                    f"{__version__}).")
+        if len(list_meta_discs(conn, location=disc.location,
+                               statuses=("ACTIVE",))) > 1:
+            logger.info(
+                f"An older meta disc is also in service at {disc.location}. "
+                f"If this one replaces it, record that with 'lcsas disc "
+                f"deprecate {META_LABEL} {disc.location} --disc-number N' "
+                f"('lcsas location discs {disc.location}' shows N)."
+            )
+        logger.info(f"META discs: {meta_disc_summary(conn)}")
+    return 0
+
+
 def cmd_meta_verify(args: argparse.Namespace) -> int:
     """Audit a built meta disc against its recovery/MANIFEST.sha256.
 

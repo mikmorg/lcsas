@@ -9,7 +9,7 @@ from lcsas.exceptions import LcsasError
 
 _logger = logging.getLogger(__name__)
 
-CURRENT_SCHEMA_VERSION = 10
+CURRENT_SCHEMA_VERSION = 11
 
 # The oldest catalog schema this build migrates (#822).  The steps from
 # v2-v4 were removed: the v4->v5 step renamed ``volumes`` to
@@ -66,12 +66,14 @@ class WedgedMigrationError(RuntimeError):
 # over the committed disc catalog of each release (tests/fixtures/catalogs/)
 # and over synthetic next-version ones.
 #
-# How a v11 is made and rolled out: CURRENT_SCHEMA_VERSION becomes 11, the new
-# DDL goes into create_all() and a `current < 11` step into migrate() that
-# changes the catalog and appends the row 11 (older rows are kept); the frozen
-# surface stays as it is, and that release's disc catalog joins
-# tests/fixtures/catalogs/.  Old META discs keep reading the new data discs,
-# because nothing they read has changed.
+# How a new version is made and rolled out (v11 was, #969): CURRENT_SCHEMA_
+# VERSION goes up by one, the new DDL goes into create_all() and a
+# `current < N` step into migrate() that changes the catalog and appends the
+# row N (older rows are kept); the frozen surface stays as it is, and that
+# release's disc catalog joins tests/fixtures/catalogs/ (until then
+# test_catalogs_across_releases.py migrates the last release's catalog).  Old
+# META discs keep reading the new data discs, because nothing they read has
+# changed: v11 changed volume_copies and added meta_discs, neither read.
 TIER1_FROZEN_SURFACE: dict[str, tuple[str, ...]] = {
     "schema_version": ("version",),
     "packs": ("pack_id", "sha256", "size_bytes", "repo_id"),
@@ -189,7 +191,41 @@ CREATE TABLE IF NOT EXISTS locations (
 );
 """
 
+# One row per disc (#969, schema v11): ``id`` is the disc number the
+# owner sees, and ``uuid`` names the disc across catalogs, so ``catalog
+# rebuild`` merges a disc carried by many disc catalogs once (a master
+# rebuilt before v11 numbered its rows afresh, so ``id`` cannot do that).
+# Any number of discs of one volume may be recorded at one location: up
+# to v10 the table was UNIQUE(volume_id, location), so a second disc
+# there could not be recorded and a destroyed disc's row was overwritten
+# by the next disc recorded there.  A row is never overwritten by another
+# disc.  ``lost`` tells a lost disc (status DESTROYED, whereabouts
+# unknown) from one the owner destroyed: the status stays DESTROYED for
+# both (ADR 0003, Q38), so older LCSAS builds still read the value.
+# The new columns come last, after the v10 ones.
 SQL_CREATE_VOLUME_COPIES = """
+CREATE TABLE IF NOT EXISTS volume_copies (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    volume_id       INTEGER NOT NULL,
+    location        TEXT    NOT NULL,
+    status          TEXT    NOT NULL DEFAULT 'ACTIVE'
+                    CHECK (status IN ('ACTIVE', 'DEPRECATED', 'DESTROYED')),
+    burn_date       TEXT    NOT NULL,
+    notes           TEXT    DEFAULT '',
+    iso_sha256      TEXT,
+    iso_size_bytes  INTEGER,
+    last_verified_at DATETIME,
+    media_serial    TEXT    NOT NULL DEFAULT '',
+    uuid            TEXT    NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+    lost            INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (volume_id) REFERENCES volumes (volume_id) ON DELETE CASCADE,
+    FOREIGN KEY (location) REFERENCES locations (name)
+);
+"""
+
+# The v10 shape of volume_copies, kept for the v10 -> v11 step and for
+# tests that make a v10 catalog.  Never created by create_all().
+SQL_CREATE_VOLUME_COPIES_V10 = """
 CREATE TABLE IF NOT EXISTS volume_copies (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     volume_id       INTEGER NOT NULL,
@@ -205,6 +241,27 @@ CREATE TABLE IF NOT EXISTS volume_copies (
     FOREIGN KEY (volume_id) REFERENCES volumes (volume_id) ON DELETE CASCADE,
     FOREIGN KEY (location) REFERENCES locations (name),
     UNIQUE(volume_id, location)
+);
+"""
+
+# The meta discs the owner has burned and where each is kept (#1009,
+# schema v11).  A meta disc is not a volume (CONTEXT.md), so it has no
+# row in volumes and none in volume_copies; its label is always
+# LCSAS_META.  Status and ``lost`` mean what they mean for a data disc.
+# ``lcsas_version`` is the LCSAS that recorded it, which tells the
+# generations apart.
+SQL_CREATE_META_DISCS = """
+CREATE TABLE IF NOT EXISTS meta_discs (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    location        TEXT    NOT NULL,
+    status          TEXT    NOT NULL DEFAULT 'ACTIVE'
+                    CHECK (status IN ('ACTIVE', 'DEPRECATED', 'DESTROYED')),
+    burn_date       TEXT    NOT NULL,
+    lcsas_version   TEXT    NOT NULL DEFAULT '',
+    notes           TEXT    NOT NULL DEFAULT '',
+    uuid            TEXT    NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+    lost            INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (location) REFERENCES locations (name)
 );
 """
 
@@ -281,6 +338,14 @@ SQL_CREATE_INDICES = [
     "CREATE INDEX IF NOT EXISTS idx_volume_events_volume ON volume_events (volume_id);",
     "CREATE INDEX IF NOT EXISTS idx_volume_events_type ON volume_events (event_type);",
     "CREATE INDEX IF NOT EXISTS idx_volume_events_date ON volume_events (event_date);",
+]
+
+# Indexes on the v11 columns.  create_all() makes them after migrate(),
+# because a v10 catalog's volume_copies has no uuid until the v11 step.
+SQL_CREATE_INDICES_V11 = [
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_volume_copies_uuid ON volume_copies (uuid);",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_meta_discs_uuid ON meta_discs (uuid);",
+    "CREATE INDEX IF NOT EXISTS idx_meta_discs_location ON meta_discs (location);",
 ]
 
 
@@ -362,6 +427,7 @@ def create_all(conn: sqlite3.Connection) -> None:
     cursor.execute(SQL_CREATE_SESSION_VOLUMES)
     cursor.execute(SQL_CREATE_VOLUME_EVENTS)
     cursor.execute(SQL_CREATE_KEY_ESCROW)
+    cursor.execute(SQL_CREATE_META_DISCS)
 
     for idx_sql in SQL_CREATE_INDICES:
         cursor.execute(idx_sql)
@@ -382,6 +448,9 @@ def create_all(conn: sqlite3.Connection) -> None:
     # session_volumes.iso_size_bytes on upgraded v≤6 catalogs).
     # No-op on freshly created catalogs (version is already current).
     migrate(conn)
+    for idx_sql in SQL_CREATE_INDICES_V11:
+        conn.execute(idx_sql)
+    conn.commit()
 
 
 def _is_readonly(conn: sqlite3.Connection) -> bool:
@@ -448,6 +517,15 @@ def ensure_schema(conn: sqlite3.Connection) -> int:
             )
         return version
     create_all(conn)  # runs migrate() on the writable catalog
+    if 0 < version < CURRENT_SCHEMA_VERSION:
+        # #969: the owner learns the catalog moved on, and that an older
+        # LCSAS (an older install, an older drill kit) now refuses it.
+        _logger.warning(
+            "Catalog upgraded to schema v%d (was v%d). An LCSAS older than "
+            "this build can no longer open it; a copy saved before the "
+            "upgrade (lcsas catalog backup) still can.",
+            CURRENT_SCHEMA_VERSION, version,
+        )
     # #1094: a catalog from before the label mark (#676) gets one from its
     # labels.  Not a schema change: the header field only.
     from lcsas.db.label_mark import seed_label_high_water
@@ -643,6 +721,25 @@ def migrate(conn: sqlite3.Connection) -> int:
                 (10,),
             )
             cursor.execute("COMMIT")
+
+        # v10 → v11: a disc has its own row (#969).  volume_copies loses
+        # UNIQUE(volume_id, location) and gains ``uuid`` (the disc's name
+        # across catalogs) and ``lost``; the table meta_discs is added
+        # (#1009).  SQLite cannot drop a constraint, so the table is
+        # rebuilt: the new one is made under another name, every row is
+        # copied with its id, the old one is dropped and the new one
+        # renamed into place (the order #822 requires; no table refers to
+        # volume_copies).  The AUTOINCREMENT counter is carried over, so
+        # a disc number is never used twice.  ``lost`` is set from the
+        # newest per-disc NOTE at the disc's location, which up to v10
+        # was the only record of a lost disc (Q38): one row per
+        # (volume, location) makes that unambiguous here.  Foreign keys
+        # are off for the copy, as in the v5 → v6 step, so a catalog
+        # carrying an old dangling reference keeps its rows as they are.
+        if current < 11:
+            fk_off = True
+            _migrate_v10_to_v11(conn, cursor)
+            fk_off = False
     except BaseException:
         # A failed step must leave the catalog exactly as it was before
         # the step: roll back the open block and restore FK enforcement.
@@ -655,6 +752,97 @@ def migrate(conn: sqlite3.Connection) -> int:
         conn.isolation_level = prior_isolation
 
     return CURRENT_SCHEMA_VERSION
+
+
+# Sets ``lost`` on a v10 disc row from the per-disc NOTE ``lcsas disc
+# destroy --lost`` wrote (db/volume_copies.py, _disc_fate_prefix): the
+# newest ``disc at <location> recorded as <fate>`` at the disc's location
+# says ``lost``.  Only the v10 -> v11 step uses it.
+_V10_LOST_FATE_SQL = """
+    UPDATE volume_copies SET lost = 1
+    WHERE status = 'DESTROYED' AND (
+        SELECT substr(e.detail,
+                      length('disc at ' || volume_copies.location
+                             || ' recorded as ') + 1, 4) = 'lost'
+        FROM volume_events e
+        WHERE e.volume_id = volume_copies.volume_id
+          AND e.event_type = 'NOTE'
+          AND e.location = volume_copies.location
+          AND substr(e.detail, 1,
+                     length('disc at ' || volume_copies.location
+                            || ' recorded as '))
+              = 'disc at ' || volume_copies.location || ' recorded as '
+        ORDER BY julianday(e.event_date) DESC, e.event_id DESC
+        LIMIT 1
+    ) = 1
+"""
+
+# The v10 columns of volume_copies, copied as they are by the v11 step.
+_V10_COPY_COLUMNS = (
+    "id", "volume_id", "location", "status", "burn_date", "notes",
+    "iso_sha256", "iso_size_bytes", "last_verified_at", "media_serial",
+)
+
+
+def _migrate_v10_to_v11(
+    conn: sqlite3.Connection, cursor: sqlite3.Cursor,
+) -> None:
+    """The v10 → v11 step of :func:`migrate` (see the comment there).
+
+    Turns foreign keys off for the copy and back on after COMMIT; on a
+    failure :func:`migrate` rolls back and turns them on again."""
+    conn.execute("PRAGMA foreign_keys=OFF")
+    cursor.execute("BEGIN IMMEDIATE")
+    tables = {
+        r[0] for r in cursor.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        ).fetchall()
+    }
+    if "volume_copies" not in tables:
+        # Partial legacy catalogs and migration-unit fixtures.
+        cursor.execute(SQL_CREATE_VOLUME_COPIES)
+    else:
+        cols = {
+            str(r[1]) for r in cursor.execute(
+                "PRAGMA table_info(volume_copies)"
+            ).fetchall()
+        }
+        seq_row = (
+            cursor.execute(
+                "SELECT seq FROM sqlite_sequence WHERE name = 'volume_copies'"
+            ).fetchone()
+            if "sqlite_sequence" in tables else None
+        )
+        cursor.execute(SQL_CREATE_VOLUME_COPIES.replace(
+            "volume_copies (", "volume_copies_v11 (", 1))
+        # A column an old partial catalog lacks is left to its default.
+        names = ", ".join(c for c in _V10_COPY_COLUMNS if c in cols)
+        cursor.execute(
+            f"INSERT INTO volume_copies_v11 ({names}) "
+            f"SELECT {names} FROM volume_copies ORDER BY id"
+        )
+        cursor.execute("DROP TABLE volume_copies")
+        cursor.execute("ALTER TABLE volume_copies_v11 RENAME TO volume_copies")
+        if seq_row is not None:
+            cursor.execute(
+                "UPDATE sqlite_sequence SET seq = MAX(seq, ?) "
+                "WHERE name = 'volume_copies'",
+                (int(seq_row[0]),),
+            )
+        if "volume_events" in tables:
+            cursor.execute(_V10_LOST_FATE_SQL)
+    cursor.execute(SQL_CREATE_META_DISCS)
+    for idx_sql in (
+        "CREATE INDEX IF NOT EXISTS idx_volume_copies_volume_id "
+        "ON volume_copies (volume_id);",
+        "CREATE INDEX IF NOT EXISTS idx_volume_copies_location "
+        "ON volume_copies (location);",
+        *SQL_CREATE_INDICES_V11,
+    ):
+        cursor.execute(idx_sql)
+    cursor.execute("INSERT INTO schema_version (version) VALUES (?)", (11,))
+    cursor.execute("COMMIT")
+    conn.execute("PRAGMA foreign_keys=ON")
 
 
 def get_schema_version(conn: sqlite3.Connection) -> int:

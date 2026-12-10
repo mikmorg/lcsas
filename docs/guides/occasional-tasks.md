@@ -382,6 +382,10 @@ first asks you to type `yes`. (A script with no terminal adds `--yes`.)
 lcsas disc destroy --lost ARCHIVE_BD25_2026_0001 Home_Shelf
 ```
 
+If you keep two discs of one volume at the same location, each of these
+commands asks which one you mean: `lcsas location discs Home_Shelf` lists
+them with their disc numbers, and `--disc-number N` names one.
+
 Each command says how many packs the location now lacks. Then burn that
 location a replacement, and clear the staging area:
 
@@ -859,9 +863,24 @@ back and compares it with the ISO image:
 lcsas burn-iso ~/lcsas/meta.iso
 ```
 
-Write `LCSAS_META` and the date on each disc. Then delete the folder. Keep
-`meta.iso` if you may want one more META disc later (for a new location);
-otherwise delete it too:
+Write `LCSAS_META` and the date on each disc, and record each one with
+the location it goes to (`lcsas status` then lists them on its
+`META discs:` line):
+
+```bash
+lcsas meta record --location Home_Shelf
+```
+
+When the new disc replaces an older META disc at that location, record the
+older one's fate as for any disc, with the label `LCSAS_META`
+(`lcsas location discs Home_Shelf` shows the disc numbers):
+
+```bash
+lcsas disc deprecate LCSAS_META Home_Shelf --disc-number 1
+```
+
+Then delete the folder. Keep `meta.iso` if you may want one more META disc
+later (for a new location); otherwise delete it too:
 
 ```bash
 rm -rf ~/lcsas/meta ~/lcsas/meta.iso
