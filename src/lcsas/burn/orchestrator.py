@@ -259,15 +259,23 @@ def _check_failed_message(repo_name: str, exc: BaseException) -> str:
 
 def _unchecked_message(
     repo_name: str, repo_cfg: RepositoryConfig | None,
-    password_file: Path | None,
+    password_file: Path | None, mirror: str = "",
 ) -> str:
     """#994: the refusal for a repository stage cannot read."""
     if repo_cfg is None:
-        why = "has no [repos.<name>] table in the config"
-        fix = (f"Add a [repos.<name>] table for '{repo_name}' with its "
-               f"password_file (or, if its mirror is gone for good, 'lcsas "
-               f"repo retire {repo_name}')")
-    elif password_file is None:
+        # #1009: the table to add, as 'repo add' and 'scan' print it.
+        from lcsas.config.mirrors import MissingRepoTable
+        return (
+            f"Repository '{repo_name}' has no [repos.<name>] table in the "
+            f"config, so stage cannot check which of its snapshots have "
+            f"all their packs on discs. "
+            f"{MissingRepoTable(repo_name, mirror, None).fix()}\n"
+            f"If it is no longer backed up, retire it instead ('lcsas repo "
+            f"retire {repo_name}'). To stage anyway, set "
+            f"allow_unverified_repo_format = true in [defaults] of lcsas.toml "
+            f"(NOT recommended)."
+        )
+    if password_file is None:
         why = f"has no password_file in [repos.{repo_cfg.name}]"
         fix = f"Set password_file in [repos.{repo_cfg.name}]"
     else:
@@ -1190,6 +1198,9 @@ class BurnOrchestrator:
             password_file = repo_cfg.password_file if repo_cfg else None
 
             if password_file is None:
+                from lcsas.config.mirrors import missing_repo_table
+                gap = missing_repo_table(self._config, repo.name,
+                                         repo.mirror_path)
                 msg = (
                     f"repo '{repo.name}': no password_file configured — cannot "
                     f"prove discs will be restorable by the pinned recovery "
@@ -1201,10 +1212,9 @@ class BurnOrchestrator:
                         "— NOT recommended.", msg,
                     )
                     continue
+                assert gap is not None
                 raise FormatDriftError(
-                    f"{msg} Set password_file or set "
-                    f"allow_unverified_repo_format = true in lcsas.toml to "
-                    f"burn anyway (NOT recommended)."
+                    f"{msg} {gap.what()}. {gap.fix()}\nNothing was staged."
                 )
 
             from lcsas.config.mirrors import mirror_path
@@ -1334,8 +1344,9 @@ class BurnOrchestrator:
                 continue
             _logger.warning(
                 "The password of '%s' changed since it was registered: "
-                "password cards and hints written before today name the old "
-                "one. Write new ones (lcsas password card --repo %s). %s",
+                "password cards and hints made before the change name the "
+                "old one. If you have not made new ones since the change, "
+                "make them now (lcsas password card --repo %s). %s",
                 change.name, change.name, KEEP_OLD_PASSWORD,
             )
             updates[change.repo_id] = change.key
@@ -2163,7 +2174,8 @@ class BurnOrchestrator:
                 if (not self._config.allow_unverified_repo_format
                         and repo.status != REPO_STATUS_RETIRED):
                     raise UncheckedSnapshotsError(_unchecked_message(
-                        repo.name, repo_cfg, password_file))
+                        repo.name, repo_cfg, password_file,
+                        repo.mirror_path))
                 unchecked[repo.name] = "no password_file configured"
                 continue
             held = get_archived_pack_ids(self._conn, repo_id)

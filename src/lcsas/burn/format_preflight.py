@@ -32,6 +32,7 @@ from pathlib import Path
 # The tier-3 reader on purpose (see above).  restic_fallback is a leaf: it
 # imports nothing from LCSAS but its pure-Python helpers, so burn depends on
 # nothing else in restore/ (tests/unit/test_import_boundaries.py).
+from lcsas.exceptions import StagingError
 from lcsas.restore.restic_fallback import IntegrityError, PurePythonRestorer, quiet_log
 
 _logger = logging.getLogger(__name__)
@@ -43,13 +44,15 @@ _logger = logging.getLogger(__name__)
 SUPPORTED_REPO_VERSIONS = (1, 2)
 
 
-class FormatDriftError(Exception):
+class FormatDriftError(StagingError):
     """The mirror cannot be proven restorable by the pinned recovery readers.
 
     Raised by :func:`check_repo_recoverable` when the repository format has
     drifted past what the shipped recovery tiers understand, when no password
     is available to prove decodability, or when the in-process decode proof
-    itself fails.  The orchestrator refuses to burn on this error.
+    itself fails.  The orchestrator refuses to burn on this error.  A
+    :class:`~lcsas.exceptions.StagingError`, so ``main()`` prints it as the
+    refusal it is, not as "Unexpected error" (#1009).
     """
 
 

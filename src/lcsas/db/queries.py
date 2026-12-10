@@ -893,6 +893,25 @@ def get_packs_missing_at_location(
     return [_row_to_pack(r) for r in rows]
 
 
+def volume_packs_missing_at(
+    conn: sqlite3.Connection, volume_ids: Collection[int], location: str,
+) -> int:
+    """How many packs of the volumes *volume_ids* (not pruned) no
+    in-service disc at *location* holds (#1009): what *location* lacks of
+    them since their discs there went out of service, whether or not
+    another location has them."""
+    if not volume_ids:
+        return 0
+    marks = ",".join("?" * len(volume_ids))
+    return int(conn.execute(
+        f"""SELECT COUNT(DISTINCT p.pack_id) FROM packs p
+           JOIN volume_packs vp ON vp.pack_id = p.pack_id
+           WHERE vp.volume_id IN ({marks}) AND p.is_pruned = 0
+             AND NOT {_HELD_AT_LOCATION}""",
+        (*volume_ids, location),
+    ).fetchone()[0])
+
+
 def get_location_summary(
     conn: sqlite3.Connection,
 ) -> list[dict[str, Any]]:

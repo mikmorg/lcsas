@@ -859,6 +859,26 @@ def disc_status_word(conn: sqlite3.Connection, disc: VolumeCopy) -> str:
     return "destroyed"
 
 
+def lost_discs(conn: sqlite3.Connection) -> list[tuple[str, str, int]]:
+    """Every disc recorded as lost (``disc destroy --lost``) and not put
+    back in service: ``(label, location, volume_id)``, by label then
+    location.  A lost disc shares the DESTROYED status with a destroyed
+    one; :func:`disc_status_word` tells them apart (#1009).  Since schema
+    v11 one entry per lost disc, so two lost discs of one volume at one
+    place are two entries."""
+    rows = conn.execute(
+        """SELECT v.label AS vlabel, vc.* FROM volume_copies vc
+           JOIN volumes v USING (volume_id)
+           WHERE vc.status = 'DESTROYED'
+           ORDER BY v.label, vc.location, vc.id"""
+    ).fetchall()
+    found = [(str(r["vlabel"]), _row_to_copy(r)) for r in rows]
+    return [
+        (label, d.location, d.volume_id) for label, d in found
+        if disc_status_word(conn, d) == "lost"
+    ]
+
+
 def reinstate_copy(
     conn: sqlite3.Connection,
     volume_id: int,

@@ -266,3 +266,50 @@ def test_the_same_disc_recorded_again_is_not_doubled(cfg: Path) -> None:
         c.close()
     assert _discs(cfg, 2, "Home") == {3: ("DEPRECATED", False),
                                       other.id: ("ACTIVE", False)}
+
+
+def test_status_names_each_lost_disc(
+    cfg: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#1009 ``status`` lost discs: two lost discs of one volume at one
+    place are two entries."""
+    import json
+
+    from lcsas.db.volume_copies import lost_discs
+
+    for n in ("1", "2"):
+        assert _cli(cfg, "disc", "destroy", "--lost", "--yes", "V1",
+                    "Home", "--disc-number", n) == 0
+    c = get_connection(cfg.parent / "catalog.db")
+    try:
+        assert lost_discs(c) == [("V1", "Home", 1), ("V1", "Home", 1)]
+    finally:
+        c.close()
+    capsys.readouterr()
+    assert _cli(cfg, "status", "--json") == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["lost_discs"] == [{"label": "V1", "location": "Home"}] * 2
+
+
+def test_consolidation_deprecates_both_discs_at_one_place(cfg: Path) -> None:
+    """#1009 consolidation_finished: every disc in service, each with its
+    own fate NOTE naming its disc number."""
+    from lcsas.db.lifecycle import VolumeLifecycle
+
+    c = get_connection(cfg.parent / "catalog.db")
+    try:
+        VolumeLifecycle(c).consolidation_finished(1)
+        c.commit()
+        notes = [str(r[0]) for r in c.execute(
+            "SELECT detail FROM volume_events WHERE volume_id = 1 "
+            "AND event_type = 'NOTE' AND detail LIKE 'disc at %' "
+            "ORDER BY event_id")]
+    finally:
+        c.close()
+    assert _discs(cfg, 1, "Home") == {1: ("DEPRECATED", False),
+                                      2: ("DEPRECATED", False)}
+    why = "deprecated (its volume was deprecated by consolidation)"
+    assert notes[-2:] == [
+        f"disc at Home recorded as {why}; disc number 1",
+        f"disc at Home recorded as {why}; disc number 2",
+    ]

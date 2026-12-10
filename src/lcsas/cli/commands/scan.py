@@ -343,6 +343,11 @@ def cmd_scan(args: argparse.Namespace) -> int:
         summary = get_archive_status_summary(conn)
         from lcsas.burn.next_step import stageable_pack_count
         to_stage = stageable_pack_count(conn)
+        # #1009: a repository registered with 'repo add' and no table (or
+        # no password_file) is skipped here, and stage refuses it.  A
+        # --repo scan names config tables only, so it says nothing.
+        from lcsas.config.mirrors import missing_repo_tables
+        gaps = [] if repo_filter else missing_repo_tables(conn, config)
 
     # Count what was scanned, not what is configured (#516).
     skipped = ""
@@ -399,6 +404,17 @@ def cmd_scan(args: argparse.Namespace) -> int:
                 ", ".join(repos_prune_refused),
             )
         return EXIT_SCAN_RETRY
+    for gap in gaps:
+        logger.warning(
+            "WARNING: %s, so %s. %s\nThen run 'lcsas scan' again: "
+            "'lcsas stage' refuses to stage until then.",
+            gap.what(),
+            f"repository '{gap.name}' was not scanned" if gap.table is None
+            else "its snapshots were not listed",
+            gap.fix(),
+        )
+    if gaps:
+        return 0
     if to_stage:
         # #1009: the next step.
         logger.info(

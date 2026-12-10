@@ -976,8 +976,32 @@ def _promote_read_discs(
             continue
         VolumeLifecycle(conn).own_disc_read_in_rebuild(volume_id)
         result.needs_verify.append(label)
+    _complete_read_sessions(conn)
     conn.commit()
     result.needs_verify.sort()
+
+
+def _complete_read_sessions(conn: sqlite3.Connection) -> None:
+    """#1009: a burn session every volume of which left STAGING/BURNING
+    is COMPLETE, as the burn that made its discs recorded it.
+
+    Every disc catalog is copied at stage time, so the newest burn
+    session is STAGED in all of them; once its volumes' own discs are
+    read (:func:`_promote_read_discs`) nothing waits in it.  Never
+    PARTIAL: that says a burn failed verification.  A session with a
+    volume still STAGING or BURNING (its disc not read) stays STAGED.
+    """
+    conn.execute(
+        """UPDATE burn_sessions SET status = 'COMPLETE'
+           WHERE status = 'STAGED'
+             AND EXISTS (SELECT 1 FROM session_volumes sv
+                         WHERE sv.session_id = burn_sessions.session_id)
+             AND NOT EXISTS (
+                 SELECT 1 FROM session_volumes sv
+                 JOIN volumes v ON v.volume_id = sv.volume_id
+                 WHERE sv.session_id = burn_sessions.session_id
+                   AND v.status IN ('STAGING', 'BURNING'))"""
+    )
 
 
 def _mark_burn_unknown(

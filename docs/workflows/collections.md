@@ -246,6 +246,7 @@ output of plain `lcsas status` is unchanged.
   "stale_discs": {"count": 0, "older_than_days": 365},
   "stage_running": null,
   "password_changed": [],
+  "lost_discs": [],
   "meta_discs": [{"burn_date": "2026-11-12T09:30:00+00:00", "disc_number": 1, "location": "Home_Shelf", "lcsas_version": "1.0.0"}]
 }
 ```
@@ -289,6 +290,9 @@ output of plain `lcsas status` is unchanged.
   recorded (schema v11, #1009), each with its `disc_number`, `location`,
   `burn_date` and the `lcsas_version` that recorded it. It is null on a
   catalog older than v11 (one `status` reads without migrating).
+- `lost_discs` lists each disc recorded as lost (`lcsas disc destroy
+  --lost`) and not put back in service, as `{"label": LABEL, "location":
+  LOCATION}` (#1009).
 - `format` is 1. It changes only when a field changes meaning or is
   removed. New fields can appear without a change.
 

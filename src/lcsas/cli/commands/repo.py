@@ -123,32 +123,21 @@ def _warn_if_not_in_config(
     Advisory only: a config that is absent or does not load says
     nothing, and the registration stands.
     """
-    from lcsas.config.mirrors import config_for_repo
+    from lcsas.config.mirrors import missing_repo_table
 
     config = _config_if_loadable(args)
     if config is None:
         return
-    cfg = config_for_repo(config, name, str(mirror))
-    if cfg is None:
-        logger.warning(
-            "lcsas.toml has no [repos.<name>] table for '%s'. Add a "
-            "[repos.<name>] table for '%s' with its password_file, for "
-            "example:\n"
-            "  [repos.%s]\n"
-            "  mirror_path = \"%s\"\n"
-            "  password_file = \"<the file holding its password>\"\n"
-            "Until then 'lcsas scan' skips it, and 'lcsas stage' refuses "
-            "to stage: it cannot check which of its snapshots have all "
-            "their packs on discs.", name, name, name, mirror,
-        )
-    elif cfg.password_file is None:
-        logger.warning(
-            "[repos.%s] in lcsas.toml has no password_file. Set "
-            "password_file in [repos.%s]: until then 'lcsas stage' refuses "
-            "to stage, as it cannot check which of its snapshots have all "
-            "their packs on discs.",
-            cfg.name, cfg.name,
-        )
+    gap = missing_repo_table(config, name, str(mirror))
+    if gap is None:
+        return
+    until = ("Until then 'lcsas scan' skips it, and 'lcsas stage' refuses "
+             "to stage" if gap.table is None else
+             "Until then 'lcsas stage' refuses to stage")
+    logger.warning(
+        "%s. %s\n%s: it cannot check which of its snapshots have all "
+        "their packs on discs.", gap.what(), gap.fix(), until,
+    )
 
 
 def cmd_repo_list(args: argparse.Namespace) -> int:

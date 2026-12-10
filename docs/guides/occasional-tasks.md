@@ -518,11 +518,11 @@ disc and the old password.
    with the new password. If `lcsas stage` says there is nothing to stage,
    wait until a backup has added something; until then the old cards are
    the only ones that open any disc. `lcsas stage` may say that the
-   password changed and that cards written before today name the old one:
-   that is expected, and step 5 has made the new cards. `lcsas status`
-   shows a warning that the password changed, and asks for a new password
-   card, until a `lcsas stage` has staged a volume after the change. Once
-   step 5 is done, the card it asks for is already made.
+   password changed and that cards made before the change name the old
+   one: that is expected, and step 5 has made the new cards. `lcsas
+   status` shows a warning that the password changed, and asks for a new
+   password card if you have not made one since the change, until a
+   `lcsas stage` has staged a volume after the change.
 
    Then put that newest disc in the drive, mount it at a fixed place, and
    restore from it with the new password file:
@@ -763,8 +763,11 @@ lcsas status
 ```
 
 `--deprecate` prints the plan again, with the default media type; that
-line does not matter here. `status` shows the old volumes as `DEPRECATED`.
-Their discs may be kept or destroyed. Record each one you destroy with `lcsas disc destroy`, as in
+line does not matter here. It then names the old volumes and their discs,
+says that this cannot be undone, and asks you to type `yes` (`--yes` skips
+the question, for scripts). `status` shows the old volumes as `DEPRECATED`,
+and their discs are recorded as deprecated discs, no longer in service.
+They may be kept or destroyed. Record each one you destroy with `lcsas disc destroy`, as in
 [A disc is damaged, destroyed or lost](#a-disc-is-damaged-destroyed-or-lost).
 
 To give up after `--execute` and before burning, run
