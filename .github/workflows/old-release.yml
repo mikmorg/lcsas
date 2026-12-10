@@ -1,0 +1,56 @@
+name: old-release
+
+# An archive made by an old release, restored by today's readers (#1104).
+# tests/recovery_hardening/test_old_release_restore.py checks out each
+# release tag it lists in a temporary worktree, makes a small two-set
+# archive on TEST_TINY discs with that release's own owner commands and
+# real rustic, and restores every set with HEAD's restore.sh: with tier 1
+# and with tier 1 taken away (tier 3).  Every file must come back byte for
+# byte.  No disc images are kept in git: each archive is made again from
+# its tag.
+#
+# The test skips unless LCSAS_OLD_RELEASE=1.  The job proves it ran: a
+# floor, no skip allowed, and the newest release by name.
+#
+# No `schedule:` here (#462): weekly.yml calls this file every Monday.
+# A PR that changes this test, its builder or this file runs it too.
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/old-release.yml"
+      - "tests/recovery_hardening/test_old_release_restore.py"
+      - "tests/fixtures/old_release/**"
+  workflow_dispatch: {}
+  workflow_call: {}
+
+permissions:
+  contents: read
+
+jobs:
+  old-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The release tags: each archive is made from its tag.
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install rustic (pinned; the one pin lives in the action)
+        uses: ./.github/actions/install-rustic
+      - name: Install LCSAS (editable, with dev deps)
+        run: make dev
+      - name: Old releases' archives, restored by HEAD
+        env:
+          LCSAS_OLD_RELEASE: "1"
+        run: |
+          pytest tests/recovery_hardening/test_old_release_restore.py -v \
+            --junitxml=/tmp/old-release.xml
+      - name: Every release ran (not skipped)
+        # One test per release in RELEASES.
+        run: |
+          python3 scripts/ci_min_passed.py /tmp/old-release.xml --min-passed 2 --max-skipped 0 \
+            --require "tests/recovery_hardening/test_old_release_restore.py::test_heads_readers_restore_an_old_releases_archive[v1.0.0-rc13]"

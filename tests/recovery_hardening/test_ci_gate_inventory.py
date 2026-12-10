@@ -132,6 +132,7 @@ GATES: dict[tuple[str, str], Where] = {
     ("env:LCSAS_FORMAT_CANARY", "recovery_hardening"): Runs("format-canary.yml", "canary"),
     ("env:LCSAS_LIVE_USB_SMOKE", "e2e"): Runs("live-usb-smoke.yml", "live-usb-smoke"),
     ("env:LCSAS_TARGET_FS", "recovery_hardening"): Runs("target-fs.yml", "target-fs"),
+    ("env:LCSAS_OLD_RELEASE", "recovery_hardening"): Runs("old-release.yml", "old-release"),
     ("env:LCSAS_RESTIC_BIN", "recovery_hardening"): Runs(
         "test.yml", "recovery-hardening", r"LCSAS_RESTIC_BIN=\S"),
     ("env:LCSAS_META_BUILT_DIR", "recovery_hardening"): HandOnly(

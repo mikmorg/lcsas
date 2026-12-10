@@ -23,6 +23,8 @@ name: weekly
 #                                         (#694)
 #   target-fs        target-fs.yml        both readers restore onto real
 #                                         FAT32 and exFAT targets (#1104)
+#   old-release      old-release.yml      HEAD's readers restore archives made
+#                                         by old release tags (#1104)
 #
 # The canary jobs have no `needs:` between them, so one red canary never
 # stops another.  Only the watchdog waits for all of them.
@@ -92,6 +94,9 @@ jobs:
   target-fs:
     uses: ./.github/workflows/target-fs.yml
 
+  old-release:
+    uses: ./.github/workflows/old-release.yml
+
   canary-watchdog:
     # The one scheduled-canary watchdog (#420, #693).  Scheduled-run
     # failures only email the workflow author: canaries rotted for weeks
@@ -117,6 +122,7 @@ jobs:
       - live-usb-smoke
       - opt-in-gates
       - target-fs
+      - old-release
     # Runs after every scheduled run, red or green, and decides from the
     # run's own job list (#1083): a cancelled matrix leg inside a reusable
     # workflow (macos-e2e's arm64 restore leg, "not acquired by Runner")
@@ -229,6 +235,12 @@ jobs:
                 title="target-fs: a restore onto FAT32 or exFAT went red"
                 detail=$(cat <<'EOF'
           A restore by tier 1 or tier 3 onto a real FAT32 or exFAT target (a USB disk as an heir formats it) no longer does what RESTORE.txt promises: a name or a file the target cannot hold is listed with its reason, a case clash keeps the first item, and nothing is lost silently.
+          EOF
+                ) ;;
+              old-release)
+                title="old-release: an old release's archive no longer restores"
+                detail=$(cat <<'EOF'
+          An archive made by an old release tag (its own owner commands, real rustic) did not come back byte for byte through today's restore.sh with tier 1 or tier 3.  Every disc an heir holds was written by some old release: a reader change that breaks one must not ship.
           EOF
                 ) ;;
               *)
