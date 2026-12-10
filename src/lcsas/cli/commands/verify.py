@@ -156,52 +156,18 @@ def _first_disc_refusal(
     *,
     check_hash: bool,
 ) -> str | None:
-    """Why this check may not give *vol* its first disc, or None (#1080).
+    """Why this check may not give *vol* its first disc, or None (#1080):
+    :func:`~lcsas.db.first_disc.first_disc_refusal` with the command's
+    ``--allow-*`` flags."""
+    from lcsas.db.first_disc import first_disc_refusal
 
-    The checks ``catalog import-receipts`` makes before it records a
-    volume's first disc (db/first_disc.py), with its flag names: the disc
-    belongs at the location the volume was staged for (#669,
-    ``--allow-other-location``; only checked when *location* records a
-    disc), the volume's stage finished (#665,
-    ``--allow-incomplete-staging``), and with *check_hash* an ISO hash is
-    on record to tie a disc to the staged ISO (#669, ``--allow-unhashed``).
-    A volume that already has a verified disc is not checked.
-    """
-    from lcsas.db.first_disc import (
-        iso_hash_known,
-        needs_first_disc,
-        stage_unfinished,
-        staged_elsewhere,
+    return first_disc_refusal(
+        conn, vol, location, check_hash=check_hash,
+        allow_other_location=getattr(args, "allow_other_location", False),
+        allow_incomplete_staging=getattr(args, "allow_incomplete_staging",
+                                         False),
+        allow_unhashed=getattr(args, "allow_unhashed", False),
     )
-
-    if not needs_first_disc(vol):
-        return None
-    if (location is not None and staged_elsewhere(vol, location)
-            and not getattr(args, "allow_other_location", False)):
-        return (
-            f"Volume {vol.label} was staged for location {vol.location}, "
-            f"not {location}: a volume's first disc is recorded at the "
-            f"location it was staged for.  If its disc really is kept at "
-            f"{location}, run again with --allow-other-location."
-        )
-    if (stage_unfinished(conn, vol)
-            and not getattr(args, "allow_incomplete_staging", False)):
-        return (
-            f"The staging of {vol.label} did not finish (no ISO hash was "
-            f"recorded), so its ISO may lack RS03 error correction.  Abort "
-            f"that burn session ('lcsas session abort <session>') and stage "
-            f"again.  If you have checked the disc and want it recorded "
-            f"anyway, run again with --allow-incomplete-staging."
-        )
-    if (check_hash and not iso_hash_known(conn, vol)
-            and not getattr(args, "allow_unhashed", False)):
-        return (
-            f"No ISO hash was recorded when {vol.label} was staged, so its "
-            f"disc cannot be matched to the ISO staged for it.  Check the "
-            f"disc against the staged ISO (sha256sum), then run again with "
-            f"--allow-unhashed."
-        )
-    return None
 
 
 def _mark_verified(

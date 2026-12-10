@@ -74,7 +74,9 @@ The end-to-end flow inside a single session:
    `max(metadata_reserve_mb, measured + 10 %)`; `lcsas stage` prints it.
    When one disc cannot hold the reserve and the smallest pack, the
    stage stops with `DiscMetadataTooLargeError` before anything is
-   staged, naming the size and the media type.  `_multi_bin_pack` then
+   staged, naming the size and the media type.  The planner
+   (`plan_volumes` in `src/lcsas/burn/planning.py`, pure: it reads and
+   writes nothing, the reserve is measured by the orchestrator) then
    wraps `first_fit_decreasing` (`src/lcsas/binpack/algorithm.py`),
    producing one volume plan per disc until all packs are placed; each
    pack counts with its own ISO overhead (`pack_disc_bytes`).  Oversize
@@ -194,7 +196,8 @@ The end-to-end flow inside a single session:
      `lcsas stage` offers them.  A failed disc is not recorded
      (BURN-05) and the session ends `PARTIAL`.
    - `add_volume_copy` records the location + burn timestamp.
-   - Emit a `BurnReceipt` JSON to `<session_dir>/receipts/`.
+   - Emit a `BurnReceipt` JSON (`src/lcsas/burn/receipt.py`) to
+     `<session_dir>/receipts/`.
    - On success, delete the ISO file to reclaim space in the staging area.
 8. **Finalize session** — `update_session_status(... "COMPLETE")` on success,
    `PARTIAL` if any volume failed mid-session
@@ -260,7 +263,7 @@ machines, or when staging in advance for an unattended burn.
    less than that percent of its pack space; the volumes before it are
    staged. `--partial` stages it anyway. If it is the only volume,
    nothing is staged and the exit code is 0
-   (`BurnOrchestrator._trim_underfilled`).
+   (`trim_underfilled` in `src/lcsas/burn/planning.py`).
    `--max-volumes N` stages only the first N volumes of the plan (made
    after `--min-fill`); the packs of the others stay unarchived for the
    next stage (#965). A collection may set it as `max_volumes`; the flag
@@ -297,7 +300,7 @@ machines, or when staging in advance for an unattended burn.
 8. `--clean --session <id|latest>` (optionally `--force`) — clean up a staged
    session rather than staging anything new (see "Cleaning a session" below).
 9. Internally: `orch.stage(...)` → `_gather_packs_for_staging` →
-   `_multi_bin_pack` → per-volume `_stage_single_volume`
+   `planning.plan_volumes` → per-volume `_stage_single_volume`
    (`cmd_stage`, `BurnOrchestrator.stage`).
 
 **Expected outcome:** A new burn session in `STAGED` state, with one volume
@@ -713,8 +716,8 @@ The orchestrator's media handling rules:
 - **Bin-pack capacity** — `usable_bytes` is `capacity_bytes × (100 −
   ecc_overhead_pct) / 100` (`MediaType.usable_bytes`).
 - **Hard reject on oversize packs** — A pack larger than `usable_bytes`
-  less the metadata reserve raises `ValueError` from `_multi_bin_pack`
-  before any side effects (`BurnOrchestrator._multi_bin_pack`).
+  less the metadata reserve raises `ValueError` from the planner before
+  any side effects (`plan_volumes` in `src/lcsas/burn/planning.py`).
 - **Hard reject on oversized metadata** — When the measured disc
   metadata leaves no room for the smallest pack, `stage()` raises
   `DiscMetadataTooLargeError` before any side effects (#811).
@@ -1027,7 +1030,10 @@ Refs are by symbol name (line numbers drift); grep the file for the symbol.
 | `BurnOrchestrator.burn_session` | `src/lcsas/burn/orchestrator.py` | `burn_session` |
 | `BurnOrchestrator.clean_session` | `src/lcsas/burn/orchestrator.py` | `clean_session` |
 | `BurnOrchestrator._gather_packs_for_staging` | `src/lcsas/burn/orchestrator.py` | `_gather_packs_for_staging` |
-| `BurnOrchestrator._multi_bin_pack` | `src/lcsas/burn/orchestrator.py` | `_multi_bin_pack` |
+| Planning: metadata reserve, bin-packing, minimum fill | `src/lcsas/burn/planning.py` | `metadata_reserve` / `plan_volumes` |
+| Tool version check (injected, #731) | `src/lcsas/burn/tool_versions.py` | `check_tool_versions` |
+| Disc check after a burn (shared with `burn-iso` and `verify`) | `src/lcsas/burn/disc_check.py` | `check_disc` |
+| Burn receipt: shape, file, reading | `src/lcsas/burn/receipt.py` | `BurnReceipt` / `read_receipt` |
 | `first_fit_decreasing` / `estimate_volumes_needed` | `src/lcsas/binpack/algorithm.py` | `first_fit_decreasing` |
 | `StagingBuilder` | `src/lcsas/staging/builder.py` | `StagingBuilder` |
 | `HolographicInjector.inject_metadata` / `inject_catalog` | `src/lcsas/staging/metadata.py` | `HolographicInjector` |

@@ -76,13 +76,14 @@ airgapped machines, and split-machine "stage here, burn there" pipelines.
    refuse the run, before anything is burned, if a file is already there
    that is not a receipt of this volume at this location, or if a file
    stands where the receipt's folder should be (#675;
-   `_receipt_overwrite_refusal`).
+   `overwrite_refusal` in `src/lcsas/burn/receipt.py`).
 5. Unless `--no-verify` is passed, a blank-media pre-check refuses a disc
    that already carries data before the burn begins (`cmd_burn_iso`).
 6. Stream the ISO to the optical device with xorriso in `-as cdrecord
    -dao` mode (`cmd_burn_iso`, `src/lcsas/iso/xorriso.py`).
 7. Unless `--no-verify` is passed, check the disc against the ISO (#664,
-   `_burn_iso_readback`), with the same steps as `lcsas burn`:
+   `_burn_iso_readback`, through `check_disc` in
+   `src/lcsas/burn/disc_check.py`), with the same steps as `lcsas burn`:
    1. The disc's PVD Volume ID equals the label: it is the right disc.
    2. Read back exactly the ISO's length from the device, hash it with
       SHA-256 and compare it with the ISO's hash
@@ -271,7 +272,7 @@ where its discs will be kept (B).
    be left out for ISOs from `lcsas stage` (#514; before that the default
    was the session directory's name and the identity check failed).
    `--session` is free-form metadata that ends up in the receipt's
-   `session_id` field; note that `cmd_catalog_import` does **not**
+   `session_id` field; note that `ReceiptImport` does **not**
    consult it (it reads only `volume_label`, `location`,
    `verify_passed`, `burn_date`, `iso_sha256`, and `iso_size_bytes`),
    though the value is preserved verbatim in the
@@ -312,14 +313,14 @@ where its discs will be kept (B).
 - A failed verify on B leaves the volume `STAGING` on A (#483), records
   no disc, and writes a `VERIFY_FAIL` event. `lcsas status` then lists
   the volume under "needs re-burn" with one next step (#671, #728;
-  `cmd_catalog_import`): while the session's ISO is still in A's
+  `ReceiptImport`): while the session's ISO is still in A's
   staging area, burn it again (`lcsas burn --session <id> --location
   <location>`, or `burn-iso` it again on B and import that receipt);
   once the ISO is gone, stage it again for that location with
   `lcsas stage --for-location <location>` and burn the new volume.
 - A complete audit trail exists on A: every receipt-imported event
   includes the receipt filename in its detail field
-  (`cmd_catalog_import`).
+  (`ReceiptImport`).
 
 **Variant axes that apply:**
 
@@ -328,7 +329,7 @@ where its discs will be kept (B).
   location, a second ISO goes to host C which burns its own disc, both
   receipts come back to A. The catalog merges them via two
   `volume_copies` rows for the same volume_id (re-burn case handled by
-  `cmd_catalog_import`).
+  `ReceiptImport`).
 - **Multi-repository:** Each volume can contain packs from several
   repositories; the receipt is repository-agnostic — it carries only the
   volume label — so multi-repository archives need no special handling at
@@ -369,7 +370,7 @@ B.
 - (Resolved) The `session_id` carried by a remote-burn receipt is
   preserved verbatim in the `BURN_RECEIPT_IMPORTED` audit event and
   asserted by `tests/unit/test_cli_catalog.py::TestCmdCatalogImport::test_import_persists_receipt_provenance`.
-  For volume status transitions `cmd_catalog_import` consults only
+  For volume status transitions `ReceiptImport` consults only
   `volume_label`, `location`, `verify_passed`, `burn_date`, `iso_sha256`,
   and `iso_size_bytes` (a session id is free-form metadata on the
   portable path).
@@ -390,7 +391,10 @@ B.
 - `build_parser()` in `src/lcsas/cli/parser.py` — `burn-iso` and
   `catalog import-receipts` CLI wiring.
 - `cmd_burn_iso` in `src/lcsas/cli/commands/burn.py`.
-- `cmd_catalog_import` in `src/lcsas/cli/commands/catalog.py`.
+- `cmd_catalog_import` in `src/lcsas/cli/commands/catalog.py`, a thin
+  caller of `ReceiptImport` in `src/lcsas/burn/receipt_import.py`.
+- `src/lcsas/burn/receipt.py` — the receipt's shape (`BurnReceipt`),
+  its file and its reading (`read_receipt`).
 - `src/lcsas/burn/orchestrator.py` — `stage()` (on host A) and the
   session manifest + receipt writers.
 - `src/lcsas/staging/metadata.py` — disc catalog injection.
@@ -413,7 +417,7 @@ pipeline.
 - Read/write access to the master `catalog.db` (defaults from config;
   overridable via `--catalog`).
 - One or more receipt JSON files with the keys `volume_label`,
-  `location` and `verify_passed` (`cmd_catalog_import`).
+  `location` and `verify_passed` (`ReceiptImport`).
 - The referenced volume must already exist in the master catalog —
   i.e. `lcsas stage` must have run for it.
 - The receipt's location must be registered (`lcsas location add`).
@@ -434,13 +438,13 @@ the command exits non-zero (#669).
 **Steps:**
 
 1. Load the LCSAS config; refuse if `--config` was not provided
-   (`cmd_catalog_import`).
+   (`ReceiptImport`).
 2. Open `catalog.db` under a locked connection and ensure the schema
-   exists (`cmd_catalog_import`,
+   exists (`ReceiptImport`,
    `src/lcsas/db/connection.py`, `src/lcsas/db/schema.py`).
 3. For each receipt file:
    1. Parse JSON; refuse a file that cannot be read or is not a JSON
-      object (`cmd_catalog_import`).
+      object (`ReceiptImport`).
    2. Check the fields: `volume_label` and `location` must be non-blank
       strings, `iso_size_bytes` a non-negative integer, and
       `verify_passed` JSON `true`, `false` or `null` — nothing else, so
@@ -546,7 +550,7 @@ the command exits non-zero (#669).
 - For volumes that were already `VERIFIED` at import time, **no**
   status change — only a `volume_copies` row is added (the "re-burn to a
   new location" path)
-  (`cmd_catalog_import`;
+  (`ReceiptImport`;
   asserted by `TestCmdCatalogImport::test_import_reburn_only_adds_copy`).
 - Exit `0` when every receipt was imported, already imported, or older
   than the disc recorded at its location.
@@ -652,7 +656,7 @@ behaviour.
 - (Resolved) `iso_sha256` and `iso_size_bytes` are persisted onto the
   `volume_copies` row, and `iso_sha256`, `session_id`, `device`, and
   `pack_ids` are persisted as a `BURN_RECEIPT_IMPORTED` audit event
-  (issue #18 — `cmd_catalog_import`), pinned by
+  (issue #18 — `ReceiptImport`), pinned by
   `TestCmdCatalogImport::test_import_persists_receipt_provenance` and
   `::test_import_rejects_hash_mismatch`. (Resolved, #514) A
   `verify_passed: false` receipt records no disc:
@@ -663,7 +667,8 @@ behaviour.
 
 - `build_parser()` in `src/lcsas/cli/parser.py` — argparse for `catalog
   import-receipts`.
-- `cmd_catalog_import` in `src/lcsas/cli/commands/catalog.py` — handler and dispatch.
+- `cmd_catalog_import` in `src/lcsas/cli/commands/catalog.py` — handler and dispatch;
+  the rules are `ReceiptImport` in `src/lcsas/burn/receipt_import.py`.
 - `src/lcsas/db/lifecycle.py` — `VolumeLifecycle`, the receipt
   events (`passing_receipt_imported`, `unverified_receipt_imported`,
   `failing_receipt_imported`) and the status graph;
@@ -712,7 +717,7 @@ and how the code responds today.
   No `volume_copies` row is added (BURN-05, #514): a disc that failed
   verification is not counted as holding the volume, so its packs stay
   in the unarchived pool and the next `lcsas stage` offers them again
-  (`cmd_catalog_import`;
+  (`ReceiptImport`;
   `TestCmdCatalogImport::test_import_keeps_staging_on_verify_fail`,
   `::test_import_failed_first_burn_records_no_copy`). `lcsas status`
   lists the volume under "needs re-burn" (#671).
@@ -783,7 +788,7 @@ and how the code responds today.
   back, or the receipt is for a volume that never existed).
 - **Behaviour:** `get_volume_by_label` returns `None`; the receipt is
   skipped with a warning and the command exits `1` (#669)
-  (`cmd_catalog_import`). No partial update.
+  (`ReceiptImport`). No partial update.
 - **Fix:** Stage the volume on A (or put back the missing volume
   row), then re-import the receipt.
 
@@ -808,7 +813,7 @@ and how the code responds today.
   itself, populate the `volume_packs` rows for the volume. The
   session-based burn path on A produces receipts that carry `pack_ids`
   (see `BurnReceipt` in
-  `src/lcsas/burn/orchestrator.py`), but the standalone
+  `src/lcsas/burn/receipt.py`), but the standalone
   `cmd_burn_iso` path emits a receipt **without** `pack_ids` —
   `cmd_burn_iso` does not have catalog access on the burner host and
   therefore cannot resolve the staged ISO's contents to the packs'
@@ -881,7 +886,7 @@ workflow (the three that could leave the catalog wrong were resolved in
   ISO).
 - **No batching guarantee (intentional: per-receipt commits keep a bad
   receipt from poisoning the rest, and re-running is idempotent).** Each
-  receipt is committed individually (`cmd_catalog_import`), so a
+  receipt is committed individually (`ReceiptImport`), so a
   `KeyboardInterrupt` mid-batch leaves a partial import; this is benign
   because every operation is idempotent on re-run (a receipt imported
   before is reported as "already imported" and changes nothing, #666),
@@ -902,8 +907,11 @@ workflow (the three that could leave the catalog wrong were resolved in
 - CLI: `build_parser()` in `src/lcsas/cli/parser.py` (argparse for
   `burn-iso` and `catalog import-receipts`), `cmd_burn_iso` and
   `cmd_catalog_import` in `src/lcsas/cli/commands/burn.py`, `src/lcsas/cli/commands/catalog.py` and `src/lcsas/cli/parser.py` (handlers + dispatch).
-- Burn pipeline: `src/lcsas/burn/orchestrator.py` — `BurnReceipt`,
-  `stage`, `burn_session`, and the manifest + receipt writers.
+- Burn pipeline: `src/lcsas/burn/orchestrator.py` — `stage`,
+  `burn_session`, and the manifest + receipt writers.
+- Receipts: `src/lcsas/burn/receipt.py` (`BurnReceipt`, `read_receipt`)
+  and `src/lcsas/burn/receipt_import.py` (`ReceiptImport`, the import
+  rules).
 - ISO tooling: `src/lcsas/iso/xorriso.py` — `burn_iso`, `verify_disc`.
 - Catalog: `src/lcsas/db/lifecycle.py` (`VolumeLifecycle`, the status
   graph), `src/lcsas/db/volumes.py` (`mark_closed`), `src/lcsas/db/volume_copies.py` (`add_volume_copy`
