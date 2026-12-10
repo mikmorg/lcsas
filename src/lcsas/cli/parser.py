@@ -48,7 +48,7 @@ from lcsas.cli.commands.session import cmd_session_abort, cmd_session_list
 from lcsas.cli.commands.stage import cmd_stage
 from lcsas.cli.commands.staging import cmd_staging_clean
 from lcsas.cli.commands.status import cmd_status
-from lcsas.cli.commands.verify import cmd_verify
+from lcsas.cli.commands.verify import ISO_FROM_SESSION, cmd_verify
 from lcsas.cli.commands.volume import cmd_volume_impact
 from lcsas.log import get_logger
 
@@ -89,9 +89,13 @@ class _LcsasArgumentParser(argparse.ArgumentParser):
 # Flags renamed before v1.0.0 (#934): old flag -> new flag.  No aliases.
 _RENAMED_FLAGS = {
     "--db": "--catalog",
-    "--db-path": "--catalog-path",
+    "--db-path": "--catalog",
     "--allow-escrow-drift": "--allow-split-drift",
     "--target-media": "--media-type",
+    # #1009: the glossary's names.
+    "--catalog-path": "--catalog",
+    "--stale-copies": "--stale-discs",
+    "--out": "--output",
 }
 # Top-level options that take a value (the next token is not the command).
 _VALUE_OPTIONS = ("--config", "--catalog", "--lock-timeout")
@@ -100,9 +104,10 @@ _VALUE_OPTIONS = ("--config", "--catalog", "--lock-timeout")
 def renamed_message(argv: list[str]) -> str | None:
     """The "was renamed" line when *argv* uses a retired name, else None.
 
-    The old command ``lcsas key``, the old subcommand ``lcsas restore
-    standalone`` and the old flags fail with exit 2 and this message,
-    never run (#934).  Checked before argparse so no alias exists.
+    The old commands ``lcsas key`` and ``lcsas copy``, the old
+    subcommand ``lcsas restore standalone`` and the old flags fail with
+    exit 2 and this message, never run (#934, #1009).  Checked before
+    argparse so no alias exists.
     """
     command: list[str] = []
     skip = False
@@ -121,6 +126,8 @@ def renamed_message(argv: list[str]) -> str | None:
             command.append(tok)
     if command[:1] == ["key"]:
         return "lcsas: lcsas key was renamed: use lcsas password"
+    if command[:1] == ["copy"]:
+        return "lcsas: lcsas copy was renamed: use lcsas disc"
     if command[:2] == ["restore", "standalone"]:
         return ("lcsas: lcsas restore standalone was renamed: "
                 "use lcsas restore from-disc")
@@ -180,8 +187,10 @@ def build_parser() -> argparse.ArgumentParser:
     init_p = subparsers.add_parser(
         "init", help="Create the LCSAS catalog (the only command that does).")
     init_p.set_defaults(func=cmd_init)
-    init_p.add_argument("--catalog-path", dest="db_path", type=Path, default=None,
-                        help="Path for the SQLite catalog file. "
+    # #1009: the same name as the top-level --catalog, here or before
+    # 'init' (its own dest, as 'restore from-disc --catalog' has).
+    init_p.add_argument("--catalog", dest="db_path", type=Path, default=None,
+                        help="Path for the master catalog. "
                              "Overrides the config's [paths].catalog when set.")
 
     # --- repo ---
@@ -296,11 +305,12 @@ def build_parser() -> argparse.ArgumentParser:
     # --- status ---
     status_p = subparsers.add_parser("status", help="Show archive status summary.")
     status_p.set_defaults(func=cmd_status)
-    status_p.add_argument("--stale-copies", action="store_true", default=False,
+    status_p.add_argument("--stale-discs", dest="stale_copies",
+                          action="store_true", default=False,
                           help="List discs never verified or not "
                                "verified within the threshold.")
     status_p.add_argument("--older-than-days", type=int, default=365,
-                          help="Staleness threshold in days for --stale-copies "
+                          help="Staleness threshold in days for --stale-discs "
                                "and the summary warning (default: 365).")
     status_p.add_argument("--media-batch", type=str, default=None,
                           metavar="NAME",
@@ -312,7 +322,8 @@ def build_parser() -> argparse.ArgumentParser:
                           help="Blast-radius report: under-replicated packs "
                                "grouped by the volume holding them.")
     status_p.add_argument("--min-copies", type=int, default=2,
-                          help="Copy threshold for --redundancy (default: 2).")
+                          help="The fewest copies (discs in service) of each "
+                               "pack --redundancy accepts (default: 2).")
     status_p.add_argument("--json", action="store_true", default=False,
                           help="Print the summary as one JSON document on "
                                "stdout (messages go to stderr), with the "
@@ -332,7 +343,8 @@ def build_parser() -> argparse.ArgumentParser:
                              "volume it was staged with (choose repositories "
                              "with `lcsas stage --repo`).")
     burn_p.add_argument("--session", type=str, default=None,
-                        help="The burn session to burn (its ID or 'latest'). "
+                        help="The burn session to burn (its ID, as printed or "
+                             "as its staging folder is named, or 'latest'). "
                              "Default: the one session waiting to be "
                              "burned; with none or several waiting, burn "
                              "lists them. `lcsas stage` makes a session.")
@@ -417,14 +429,21 @@ def build_parser() -> argparse.ArgumentParser:
                          help="Stage the last volume even if it is below "
                               "the minimum fill.")
     stage_p.add_argument("--clean", action="store_true",
-                         help="Clean up staged ISOs for a session.")
+                         help="After a burn: delete a burn session's ISO "
+                              "images and staging folders; its volumes and "
+                              "discs stay in the catalog. For a session "
+                              "never burned, 'lcsas session abort' (or "
+                              "--force here); for staging-area folders no "
+                              "session owns, 'lcsas staging clean'.")
     stage_p.add_argument("--force", action="store_true",
                          help="With --clean: also abort a never-burned "
                               "session, deleting its volumes and returning "
                               "their packs to the unarchived pool. A "
                               "burned volume is never deleted.")
     stage_p.add_argument("--session", type=str, default=None,
-                         help="Session ID (for --clean).")
+                         help="Burn session ID for --clean, as printed or "
+                              "as its staging folder is named (default: "
+                              "the latest).")
     stage_p.add_argument("--dry-run", "-n", action="store_true", default=False,
                          help="Show staging plan without creating ISOs or "
                               "catalog rows. With --clean: show what would "
@@ -496,7 +515,12 @@ def build_parser() -> argparse.ArgumentParser:
     staging_p.set_defaults(func=_usage("Usage: lcsas staging {clean}"))
     staging_sub = staging_p.add_subparsers(dest="staging_command")
     staging_clean_p = staging_sub.add_parser(
-        "clean", help="Remove orphaned directories from the staging area.",
+        "clean",
+        help="Delete folders in the staging area that no burn session in "
+             "the catalog owns (left by a crash, or by a catalog rebuilt "
+             "from discs). A session's own ISO images: 'lcsas stage "
+             "--clean' after its burn, 'lcsas session abort' if it was "
+             "never burned.",
     )
     staging_clean_p.set_defaults(func=cmd_staging_clean)
     staging_clean_p.add_argument(
@@ -545,14 +569,14 @@ def build_parser() -> argparse.ArgumentParser:
     loc_move_p.add_argument("--to", dest="to_location", required=True,
                             help="Destination location.")
 
-    # --- copy ---
+    # --- disc ---
     copy_p = subparsers.add_parser(
-        "copy",
+        "disc",
         help="Record the fate of a disc (deprecate/destroy), or undo it "
              "(reinstate).",
     )
     copy_p.set_defaults(func=_usage(
-        "Usage: lcsas copy {deprecate,destroy,reinstate}"))
+        "Usage: lcsas disc {deprecate,destroy,reinstate}"))
     copy_sub = copy_p.add_subparsers(dest="copy_command")
 
     copy_dep_p = copy_sub.add_parser(
@@ -585,7 +609,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="The disc is lost (whereabouts unknown), not destroyed by you. "
              "Its status is DESTROYED either way; the volume's events "
              "record it as lost. Asks you to type 'yes' first. A lost disc "
-             "found again is put back with 'lcsas copy reinstate'.",
+             "found again is put back with 'lcsas disc reinstate'.",
     )
     copy_des_p.add_argument(
         "--yes", action="store_true", default=False,
@@ -730,7 +754,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Paths to mounted LCSAS discs (each must contain catalog.db).",
     )
     cat_rebuild_p.add_argument(
-        "--output",
+        "--output", "-o",
         type=Path,
         required=True,
         help="Path for the rebuilt master catalog (created or merged into).",
@@ -888,18 +912,33 @@ def build_parser() -> argparse.ArgumentParser:
                              "event.")
 
     # --- verify ---
-    verify_p = subparsers.add_parser("verify", help="Verify a volume's ISO or disc.")
+    verify_p = subparsers.add_parser(
+        "verify",
+        help="Verify a volume: read its disc back (default), or check its "
+             "ISO image with --iso.",
+        description=(
+            "Read a volume's disc in the drive back and match it against "
+            "the volume's ISO image hash.  Only a disc check makes a BURNED "
+            "volume VERIFIED.  With --iso, check the ISO image in the "
+            "staging area instead: no disc is read and no status changes."
+        ),
+    )
     verify_p.set_defaults(func=cmd_verify)
     verify_p.add_argument("volume_label", nargs="?", default=None,
                           help="Label of the volume to verify (omit with --all).")
-    verify_p.add_argument("--iso", type=Path, default=None,
-                          help="Path to the ISO file (auto-detected from session if omitted).")
-    verify_p.add_argument("--disc", action="store_true", default=False,
-                          help="Verify a burned disc instead of an ISO file. "
-                               "Only a disc check makes a BURNED volume "
-                               "VERIFIED; an ISO check changes no status. "
-                               "Needs --location when the volume has no "
-                               "disc recorded.")
+    verify_mode = verify_p.add_mutually_exclusive_group()
+    # #1009 (owner, 2026-11-29): "verify", unqualified, reads the disc
+    # (CONTEXT.md); checking the ISO image is the flag.
+    verify_mode.add_argument(
+        "--iso", nargs="?", const=ISO_FROM_SESSION, type=Path, default=None,
+        metavar="PATH",
+        help="Check the ISO image instead of a disc: the one staged for the "
+             "volume, or the ISO file at PATH. Changes no status. Give the "
+             "label first: 'lcsas verify LABEL --iso'.")
+    verify_mode.add_argument(
+        "--disc", action="store_true", default=False,
+        help="Read the disc back. This is the default; the flag only says "
+             "so. Needs --location when the volume has no disc recorded.")
     verify_p.add_argument("--device", default=None,
                           help="Optical drive device (overrides config; "
                                "default /dev/sr0 when neither is set).")
@@ -912,9 +951,11 @@ def build_parser() -> argparse.ArgumentParser:
     verify_p.add_argument("--detail", default="",
                           help="Detail text for --mark-verified/--mark-failed event.")
     verify_p.add_argument("--all", action="store_true", default=False, dest="verify_all",
-                          help="Verify all BURNED/VERIFIED volumes in one run. "
-                               "Combine with --disc to re-verify each disc "
-                               "one at a time, stamping last_verified_at.")
+                          help="Verify all BURNED/VERIFIED volumes in one run: "
+                               "re-read each disc in service, one at a time "
+                               "(it asks for each), stamping "
+                               "last_verified_at. With --iso: check their "
+                               "ISO images instead, asking nothing.")
     verify_p.add_argument("--location", default=None,
                           help="Filter --all to discs/volumes at this location; "
                                "with single-volume --disc, stamp the disc at "
@@ -965,12 +1006,15 @@ def build_parser() -> argparse.ArgumentParser:
         "abort",
         help="Abort a never-burned session: delete its volumes and return "
              "their packs to the unarchived pool. Refused when a volume of "
-             "it was burned but its disc is not recorded yet.",
+             "it was burned but its disc is not recorded yet. After a "
+             "burn, 'lcsas stage --clean' deletes the ISO images instead; "
+             "'lcsas staging clean' deletes folders no session owns.",
     )
     sess_abort_p.set_defaults(func=cmd_session_abort)
     sess_abort_p.add_argument(
         "ref", nargs="?", default="latest",
-        help="Session ID or 'latest' (default).",
+        help="Burn session ID, as printed or as its staging folder is "
+             "named, or 'latest' (default).",
     )
     sess_abort_p.add_argument(
         "--yes", action="store_true", default=False,
@@ -1050,7 +1094,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Permit a meta disc missing per-target binaries or root "
             "restore artifacts (single-arch developer builds). By default "
             "the build fails loud and lists every missing artifact so an "
-            "incomplete meta disc never ships unnoticed (RST-05)."
+            "incomplete meta disc never ships unnoticed."
         ),
     )
     meta_build.add_argument(
@@ -1186,7 +1230,7 @@ def build_parser() -> argparse.ArgumentParser:
              "configured password_file.",
     )
     key_split.add_argument(
-        "--out", type=Path, default=None,
+        "--output", "-o", dest="out", type=Path, default=None,
         help="Output directory for share files (default: ./shares-<repository>/).",
     )
     key_split.add_argument(
@@ -1245,7 +1289,7 @@ def build_parser() -> argparse.ArgumentParser:
              "as a card's rows of words.",
     )
     key_combine.add_argument(
-        "--out", type=Path, default=None,
+        "--output", "-o", dest="out", type=Path, default=None,
         help="Write the reconstructed password here (default: stdout).",
     )
 
@@ -1283,7 +1327,7 @@ def build_parser() -> argparse.ArgumentParser:
              "password_file name and creation context).",
     )
     key_card.add_argument(
-        "--out", type=Path, default=None,
+        "--output", "-o", dest="out", type=Path, default=None,
         help="Write the card here (default: stdout). The password is never "
              "written — the owner fills the PASSWORD box by hand.",
     )
@@ -1320,7 +1364,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     estate_card.set_defaults(func=cmd_estate_card)
     estate_card.add_argument(
-        "--output", "--out", dest="output", type=Path, default=None,
+        "--output", "-o", dest="output", type=Path, default=None,
         help="Write the card here (default: stdout).",
     )
     estate_card.add_argument(

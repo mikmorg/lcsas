@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from lcsas.cli.common import (
     _load_config_opt,
@@ -18,13 +18,27 @@ from lcsas.log import get_logger
 
 logger = get_logger()
 
+#: ``--iso`` given with no PATH: check the ISO image staged for the volume
+#: (argparse stores this object itself, so it is matched by identity).
+ISO_FROM_SESSION: Final = Path("<the ISO image staged for the volume>")
+
+
+def _checks_iso(args: argparse.Namespace) -> bool:
+    """``--iso`` was given: check ISO images, read no disc (#1009).
+
+    ``lcsas verify``, unqualified, reads the disc back (CONTEXT.md:
+    "Verify"); before rc15 it checked the ISO image unless ``--disc``
+    was given.
+    """
+    return getattr(args, "iso", None) is not None
+
 
 def _no_disc_read(
     command: str, checked: str | None = None, discs: str = "a disc",
 ) -> str:
     """The last line of every check that read no disc (#1005).
 
-    Without ``--disc``, ``lcsas verify`` checks ISO images in the staging
+    With ``--iso``, ``lcsas verify`` checks ISO images in the staging
     area.  "PASS" then says nothing about a burned disc, and "ISO file
     not found" does not mean a disc failed: the line says so, and names
     *command*, which reads *discs* back.  *checked* is what was checked
@@ -40,7 +54,7 @@ def _verify_disc_against_recorded_hash(
     label: str,
     device: str,
 ) -> bool:
-    """Device read-back SHA-256 compare for ``verify --disc`` (BURN-04).
+    """Device read-back SHA-256 compare for ``lcsas verify`` (BURN-04).
 
     Returns True when the disc's bytes match the ISO hash recorded at
     stage time, or when no hash was ever recorded (pre-Phase-13 volume:
@@ -101,8 +115,9 @@ def _verify_disc_against_recorded_hash(
         if not ok:
             return False
         logger.warning(
-            "  No recorded ISO SHA-256 for %s — device hash check skipped "
-            "(pre-Phase-13 volume); check_media proved readability only.",
+            "  No recorded ISO SHA-256 for %s (a volume staged by an "
+            "early version) — device hash check skipped; the disc was "
+            "only proved readable.",
             label,
         )
         return True
@@ -378,11 +393,14 @@ def _media_batch_arg(args: argparse.Namespace) -> str | None:
     given = getattr(args, "media_batch", None)
     if given is None:
         return ""
+    reads_disc = not (_checks_iso(args) or args.mark_verified
+                      or args.mark_failed)
     if getattr(args, "verify_all", False) or not (
-            args.disc or args.mark_verified):
+            reads_disc or args.mark_verified):
         logger.error(
-            "--media-batch records the batch of one disc: use it with "
-            "--disc or --mark-verified, for one volume (not with --all)."
+            "--media-batch records the batch of one disc: use it when "
+            "reading one volume's disc, or with --mark-verified (not with "
+            "--all or --iso)."
         )
         return None
     try:
@@ -393,10 +411,11 @@ def _media_batch_arg(args: argparse.Namespace) -> str | None:
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
-    """Verify a volume's ISO image or burned disc.
+    """Verify a volume's burned disc, or with ``--iso`` its ISO image.
 
     Supports three modes:
-    - Physical/ISO verification: check media integrity (default)
+    - Reading the disc back (default; #1009), or checking the ISO image
+      with ``--iso``
     - Manual marking: --mark-verified / --mark-failed for remote workflows
     - All volumes: --all to verify every BURNED/VERIFIED volume
     """
@@ -422,12 +441,23 @@ def cmd_verify(args: argparse.Namespace) -> int:
                 if refusal is not None:
                     logger.error(refusal)
                     return 1
-            if args.disc:
+            if not _checks_iso(args):
                 return _verify_all_disc(conn, args, device)
             return _verify_all(conn, args, config)
 
         # --- Single volume mode ---
         if not args.volume_label:
+            iso = getattr(args, "iso", None)
+            if (iso is not None and iso is not ISO_FROM_SESSION
+                    and not Path(iso).exists()):
+                # `lcsas verify --iso LABEL`: --iso took the label as its
+                # PATH (#1009).
+                logger.error(
+                    f"No ISO file {iso}.  To check the ISO image staged "
+                    f"for a volume, put the label first: 'lcsas verify "
+                    f"{iso} --iso'."
+                )
+                return 1
             logger.error("Volume label required (or use --all to verify every volume).")
             return 1
 
@@ -449,9 +479,10 @@ def cmd_verify(args: argparse.Namespace) -> int:
             return 0
 
         # --- Physical verification ---
-        # Find ISO path from session_volumes if not explicitly provided
-        iso_path = args.iso
-        if iso_path is None and not args.disc:
+        reads_disc = not _checks_iso(args)
+        # With a bare --iso, the ISO path recorded when it was staged.
+        iso_path: Path | None = args.iso
+        if iso_path is ISO_FROM_SESSION:
             row = conn.execute(
                 "SELECT iso_path FROM session_volumes WHERE volume_id = ? "
                 "ORDER BY rowid DESC LIMIT 1",
@@ -460,15 +491,19 @@ def cmd_verify(args: argparse.Namespace) -> int:
             if row and row["iso_path"]:
                 iso_path = Path(row["iso_path"])
             else:
-                logger.error("No ISO path found for this volume. "
-                             "Use --iso to specify one, or --disc to verify a burned disc.")
+                logger.error(
+                    f"No ISO image is recorded for {vol.label}.  Give its "
+                    f"path: 'lcsas verify {vol.label} --iso PATH'; or read "
+                    f"its disc: 'lcsas verify {vol.label}'."
+                )
                 return 1
 
         passed = True
         recorded_disc = False
-        read_disc = f"lcsas verify {vol.label} --disc [--location NAME]"
+        read_disc = f"lcsas verify {vol.label} [--location NAME]"
+        check_iso = f"lcsas verify {vol.label} --iso"
 
-        if args.disc:
+        if reads_disc:
             from lcsas.db.volume_copies import (
                 add_volume_copy,
                 get_copies_for_volume,
@@ -513,7 +548,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
                         f"Volume {vol.label} has no disc recorded.  Give "
                         f"--location to say where the disc in the drive "
                         f"is kept, and a passing check records it there.  "
-                        f"Nothing was read."
+                        f"Nothing was read.  To check its ISO image "
+                        f"instead: '{check_iso}'."
                     )
                     return 1
                 if len(active) == 1:
@@ -546,7 +582,16 @@ def cmd_verify(args: argparse.Namespace) -> int:
             outcome = _check_disc_for_volume(
                 conn, vol.volume_id, vol.label, device,
             )
-            if outcome in ("WRONG_DISC", "NO_DISC"):
+            if outcome == "NO_DISC":
+                # #1009: plain `verify` reads the disc; before rc15 it
+                # checked the ISO image, so name the flag for that.
+                logger.error(
+                    f"No disc was read.  Put the disc of {vol.label} in "
+                    f"{device} and run it again, or check its ISO image "
+                    f"instead: '{check_iso}'."
+                )
+                return 1
+            if outcome == "WRONG_DISC":
                 return 1
             passed = outcome == "PASS"
             if passed:
@@ -556,7 +601,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
                     add_volume_copy(
                         conn, vol.volume_id, stamp_location,
                         notes=(
-                            "recorded by 'lcsas verify --disc'; the burn "
+                            "recorded by 'lcsas verify'; the burn "
                             "date is the date it was recorded"
                         ),
                         last_verified_at=utc_now(),
@@ -590,12 +635,13 @@ def cmd_verify(args: argparse.Namespace) -> int:
                         f"last_verified_at not updated"
                     )
         else:
+            assert iso_path is not None  # --iso was given
             if not iso_path.exists():
                 logger.error(f"ISO file not found: {iso_path}")
                 logger.error(_no_disc_read(read_disc))
                 return 1
 
-            # Phase 21.3 / FMT-01: try an RS03 ECC verify first (can detect
+            # FMT-01: try an RS03 ECC verify first (can detect
             # AND repair).  Prefer the real dvdisaster when installed; else
             # fall back to the bundled in-house lcsas-ecc (decode-only) so a
             # host without dvdisaster still spends the burned parity.  If
@@ -625,8 +671,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
                 if not expected:
                     logger.error(
                         "  No recorded ISO SHA-256 for %s — cannot verify "
-                        "without dvdisaster.  (Catalog rows pre-dating "
-                        "Phase 13 don't carry the hash.)",
+                        "without dvdisaster.  (Volumes staged by an early "
+                        "version have no hash recorded.)",
                         args.volume_label,
                     )
                     logger.error(_no_disc_read(read_disc))
@@ -638,14 +684,14 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
         # Record event
         event_type = "VERIFY_PASS" if passed else "VERIFY_FAIL"
-        detail = args.detail or ("Disc verify" if args.disc else f"ISO verify: {iso_path}")
+        detail = args.detail or ("Disc verify" if reads_disc else f"ISO verify: {iso_path}")
         add_event(conn, vol.volume_id, event_type, detail=detail)
 
         # A passing disc check may promote the volume to VERIFIED: a
         # BURNED one, or (#678) a STAGING/BURNING one whose disc this
         # check identified, read and recorded.  An ISO check never does:
         # VERIFIED means a disc was read back (#906).
-        if passed and args.disc:
+        if passed and reads_disc:
             promoted = VolumeLifecycle(conn).disc_check_passed(
                 vol.volume_id, disc_recorded=recorded_disc,
             )
@@ -659,9 +705,9 @@ def cmd_verify(args: argparse.Namespace) -> int:
                 f"does not verify a disc."
             )
 
-        if not args.disc:
+        if not reads_disc:
             # #1005: PASS or FAIL, it was the ISO image's, not a disc's.
-            where = (f"at {iso_path}" if args.iso is not None
+            where = (f"at {iso_path}" if args.iso is not ISO_FROM_SESSION
                      else "in the staging area")
             logger.info(_no_disc_read(read_disc, f"the ISO image {where}"))
         return 0 if passed else 1
@@ -693,15 +739,15 @@ def _verify_all(conn: sqlite3.Connection, args: argparse.Namespace, config: Any)
     logger.info(f"Verifying {len(candidates)} volume(s)...")
     passed_count = 0
     failed_count = 0
-    read_discs = "lcsas verify --all --disc"
+    read_discs = "lcsas verify --all"
     if args.location:
         read_discs += f" --location {args.location}"
 
-    # Phase 21.5.a / FMT-01: probe the ECC tool ONCE up front, not
+    # FMT-01: probe the ECC tool ONCE up front, not
     # per-volume.  Prefer real dvdisaster, else the in-house lcsas-ecc
     # (decode-only) so a host without dvdisaster still spends the burned
     # parity; if neither is present, fall back to SHA-256 verification
-    # against the catalog-recorded hash (Phase 21.3 pattern).
+    # against the catalog-recorded hash.
     from lcsas.db.volume_copies import get_iso_sha256_for_label
     from lcsas.ecc.dvdisaster import select_ecc_runner
     from lcsas.restore.executor import verify_iso_sha256
@@ -725,11 +771,11 @@ def _verify_all(conn: sqlite3.Connection, args: argparse.Namespace, config: Any)
         if not row or not row["iso_path"]:
             # FMA-05: burn_session() deletes the ISO after a verified
             # burn — for a burned volume this is the NORMAL state, so
-            # point at the disc mode (--all --disc) instead of leaving
+            # point at the disc check (plain --all) instead of leaving
             # a bare skip.
             logger.info(
                 f"  {vol.label}: ISO deleted after burn — use "
-                f"'verify --all --disc' to verify the physical disc"
+                f"'lcsas verify --all' to read the disc"
             )
             continue
 
@@ -737,7 +783,7 @@ def _verify_all(conn: sqlite3.Connection, args: argparse.Namespace, config: Any)
         if not iso_path.exists():
             logger.info(
                 f"  {vol.label}: ISO deleted after burn ({iso_path}) — use "
-                f"'verify --all --disc' to verify the physical disc"
+                f"'lcsas verify --all' to read the disc"
             )
             continue
 
@@ -816,6 +862,7 @@ def _verify_all_disc(
     logger.info(f"Re-verifying {len(rows)} disc(s) on {device}")
     results: list[tuple[str, str, str]] = []
     quit_early = False
+    no_terminal = False
     for row in rows:
         label, location = row["label"], row["location"]
         if quit_early:
@@ -827,6 +874,7 @@ def _verify_all_disc(
             ).strip().lower()
         except EOFError:
             answer = "q"
+            no_terminal = True
         if answer == "q":
             quit_early = True
             results.append((label, location, "SKIPPED"))
@@ -896,5 +944,13 @@ def _verify_all_disc(
         return 1
     if n_pass == 0:
         logger.warning("No discs were actually verified (all skipped).")
+        if no_terminal:
+            # #1009: plain `verify --all` checked the ISO images before
+            # rc15, unattended; now it asks for each disc.
+            logger.error(
+                "No terminal to answer the prompts, so no disc was read.  "
+                "To check the ISO images instead, which asks nothing: "
+                "'lcsas verify --all --iso'."
+            )
         return 1
     return 0

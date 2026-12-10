@@ -1109,7 +1109,7 @@ def cmd_catalog_rebuild(args: argparse.Namespace) -> int:
             "This catalog is as of %s, the date of the newest disc read "
             "(%s). It cannot know what happened after: discs destroyed, "
             "lost, moved, or burned later for another location. Record those "
-            "again ('lcsas copy destroy <label> <location>' with --lost for a "
+            "again ('lcsas disc destroy <label> <location>' with --lost for a "
             "lost disc, 'lcsas location move <label> --from <old> --to <new>', "
             "'lcsas verify <label> --disc --location <where it is kept>'). "
             "Until then 'lcsas location list' can show a location behind by "

@@ -389,7 +389,7 @@ def _record_disc_fate(
     location: str,
     fate: str,
 ) -> None:
-    """Write the per-disc NOTE event for ``lcsas copy deprecate/destroy``.
+    """Write the per-disc NOTE event for ``lcsas disc deprecate/destroy``.
 
     One event per call, last disc or not, so the volume's events always
     say what happened to each disc.  A lost disc and a destroyed disc
@@ -604,7 +604,7 @@ def reinstate_copy(
     location: str,
 ) -> tuple[str, bool]:
     """Put a deprecated, destroyed or lost disc back in service (#1097):
-    a disc found again, or a mistyped ``copy deprecate``/``copy destroy``.
+    a disc found again, or a mistyped ``disc deprecate``/``disc destroy``.
 
     The reverse of :func:`deprecate_copy` and :func:`destroy_copy`.  The
     disc is ACTIVE again and a NOTE says what it was; the NOTE does not
@@ -615,7 +615,7 @@ def reinstate_copy(
     (:meth:`~lcsas.db.lifecycle.VolumeLifecycle.disc_back_in_service`,
     ADR 0003 §6), as BURNED, not VERIFIED: nothing read the disc.  A disc
     that was lost was out of the owner's hands, so its
-    ``last_verified_at`` is cleared, and ``status --stale-copies`` lists
+    ``last_verified_at`` is cleared, and ``status --stale-discs`` lists
     it first until it is read back.  A volume deprecated by consolidation
     stays DEPRECATED.
 

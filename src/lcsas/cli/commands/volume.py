@@ -211,7 +211,7 @@ def cmd_volume_impact(args: argparse.Namespace) -> int:
                 vol.status,
             )
         # #968: a pruned pack is not "live", but losing its last disc
-        # still loses it (copy destroy says DATA LOSS): count it apart.
+        # still loses it (disc destroy says DATA LOSS): count it apart.
         pruned_only = get_at_risk_packs_for_volume(
             conn, vol.volume_id, pruned=True,
         )

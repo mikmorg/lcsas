@@ -1,4 +1,4 @@
-"""``lcsas copy``: deprecate, destroy, reinstate."""
+"""``lcsas disc``: deprecate, destroy, reinstate."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 logger = get_logger()
 
 
-# How many pack IDs `lcsas copy` lists per group before "... and N more".
+# How many pack IDs `lcsas disc` lists per group before "... and N more".
 _LOST_PACK_LIST_LIMIT = 20
 
 
@@ -236,7 +236,7 @@ def _confirm_lost(
             f"new volume.")
     logger.warning(
         "This records the disc of %s at %s as lost (disc status "
-        "DESTROYED).%s If it turns up later, 'lcsas copy reinstate %s %s' "
+        "DESTROYED).%s If it turns up later, 'lcsas disc reinstate %s %s' "
         "puts it back in service.",
         label, location, last, label, location,
     )
@@ -248,7 +248,7 @@ def _confirm_last_disc(
     conn: sqlite3.Connection, volume_id: int, label: str, location: str,
     *, deprecate: bool,
 ) -> int | None:
-    """Ask before ``copy destroy``/``copy deprecate`` takes a volume's
+    """Ask before ``disc destroy``/``disc deprecate`` takes a volume's
     last disc in service out of service (#1096).
 
     Neither can be undone, and the volume then becomes a lost volume.
@@ -284,7 +284,7 @@ def _confirm_last_disc(
     logger.warning(
         "This records the disc of %s at %s as %s. It is the last disc of %s "
         "in service, so %s becomes a lost volume and the next 'lcsas stage' "
-        "puts its packs on a new volume. If this is a mistake, 'lcsas copy "
+        "puts its packs on a new volume. If this is a mistake, 'lcsas disc "
         "reinstate %s %s' puts the disc back in service.",
         label, location, recorded, label, label, label, location,
     )
@@ -294,9 +294,9 @@ def _confirm_last_disc(
 def _reinstate(
     conn: sqlite3.Connection, volume_id: int, args: argparse.Namespace,
 ) -> int:
-    """``lcsas copy reinstate LABEL LOCATION``: put a deprecated,
+    """``lcsas disc reinstate LABEL LOCATION``: put a deprecated,
     destroyed or lost disc back in service (#1097): a disc found again,
-    or a mistyped ``copy deprecate``/``copy destroy``.
+    or a mistyped ``disc deprecate``/``disc destroy``.
 
     Asks first, unless ``--yes``: the catalog then relies on a disc it
     had given up, and a lost volume stops being burned again.
