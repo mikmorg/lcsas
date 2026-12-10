@@ -168,18 +168,18 @@ def _events(world: _World) -> int:
 
 
 def test_plain_verify_with_no_disc_names_the_iso_flag(
-    world: _World, caplog: pytest.LogCaptureFixture, tmp_path: Path,
+    world: _World, caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """#1009: plain ``verify`` reads the disc.  An empty drive (here a
-    device that does not exist) reads nothing, records nothing, and the
-    last line names the flag that checks the ISO image instead."""
+    """#1009: plain ``verify`` reads the disc.  A device xorriso refuses
+    as a drive (``/dev/null``: a missing path or an empty file would be
+    opened as an image file instead) reads nothing, records nothing,
+    and the last line names the flag that checks the ISO image."""
     before = _events(world)
-    rc, lines = _run(world, caplog, world.label,
-                     "--device", str(tmp_path / "no-drive"))
+    rc, lines = _run(world, caplog, world.label, "--device", "/dev/null")
     assert rc == 1
     assert lines[-1] == (
         f"No disc was read.  Put the disc of {world.label} in "
-        f"{tmp_path / 'no-drive'} and run it again, or check its ISO image "
+        f"/dev/null and run it again, or check its ISO image "
         f"instead: 'lcsas verify {world.label} --iso'."
     )
     assert not any("Verifying ISO" in line for line in lines)
