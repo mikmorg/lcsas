@@ -493,7 +493,17 @@ the same volumes to a different location.
   <name>` (after `lcsas disc deprecate <label> <name>` when a disc of it
   is in service there, since that disc holds the packs at that
   location), and that `lcsas stage --clean --session <id>` removes the
-  old ISOs.
+  old ISOs. When the session also has a volume that was never burned,
+  `stage --clean` refuses it, so the error says to run `lcsas session
+  abort <id>` first: the abort deletes the never-burned volumes and
+  removes all the session's ISOs (#1147).
+  The hints that would name such a burn give this fix instead (#1147,
+  `split_refusals`): the needs-re-burn lines of `lcsas status` and
+  `lcsas catalog import-receipts` (`reburn_hint`), and the list of kept
+  sessions `lcsas burn` prints without `--session`. `lcsas status` (and
+  `status --json`'s `staged_before_split`) also warns of every session
+  not cleaned whose burned volumes' kept ISOs predate a split
+  (`kept_split_after_stage`).
 
 **Steps:**
 

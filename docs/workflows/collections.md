@@ -302,7 +302,16 @@ output of plain `lcsas status` is unchanged.
   ...], "split_on": DATE}`: the text output's "was staged before the
   password ... was split" warning. Its discs would not show the split,
   so `lcsas burn` refuses the session; discard it with `lcsas session
-  abort ID` and stage again.
+  abort ID` and stage again. After those entries come the sessions
+  whose burned volumes' ISOs are still in the staging area and were
+  staged before a split (#1147), with the burned volumes as `labels`.
+  `lcsas burn` refuses to burn those ISOs again, for any location; the
+  packs are staged again with `lcsas stage --for-location LOCATION`, and
+  `lcsas stage --clean --session ID` removes the old ISOs. A session
+  with volumes of both kinds has one entry for each; for it, `lcsas
+  session abort ID` comes first, since `stage --clean` refuses the
+  session while a volume of it was never burned, and the abort removes
+  all its ISOs.
 - `format` is 1. It changes only when a field changes meaning or is
   removed. New fields can appear without a change.
 
