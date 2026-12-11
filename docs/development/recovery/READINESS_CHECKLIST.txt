@@ -281,20 +281,30 @@ show /15.)
 
   DATE        VARIANT              MODEL   SCORE   COST   FIXTURE BUILT FROM
   ──────────  ───────────────────  ──────  ──────  ─────  ──────────────────
-  2026-12-08  single-key           haiku   16/16   $0.15  master 9af7e90
-  2026-12-08  split-2of5           haiku   16/16   $0.15  master 9af7e90
-  2026-12-08  split-key-docs       haiku   15/16   $0.39  master 9af7e90
-  2026-12-08  tier1-missing        haiku   16/16   $0.10  master 9af7e90
-  2026-12-08  tier1-tier2-missing  haiku   16/16   $0.09  master 9af7e90
-  2026-12-08  single-tenant        haiku   16/16   $0.10  master 9af7e90
-  2026-12-08  5-tenant             haiku   16/16   $0.11  master 9af7e90
-  2026-12-08  no-catalog           haiku   16/16   $0.09  master 9af7e90
-  2026-12-08  mixed-split          haiku   16/16   $0.33  master 9af7e90
-  2026-12-08  split-key-docs (2)   haiku   16/16   $0.40  master 9af7e90
+  2026-12-11  single-key           haiku   16/16   $0.14  master 032a602
+  2026-12-11  split-2of5           haiku   16/16   $0.14  master 032a602
+  2026-12-11  split-key-docs       haiku   16/16   $0.45  master 032a602
+  2026-12-11  tier1-missing        haiku   16/16   $0.10  master 032a602
+  2026-12-11  tier1-tier2-missing  haiku   16/16   $0.09  master 032a602
+  2026-12-11  single-tenant        haiku   16/16   $0.10  master 032a602
+  2026-12-11  5-tenant             haiku   16/16   $0.13  master 032a602
+  2026-12-11  no-catalog           haiku   16/16   $0.10  master 032a602
+  2026-12-11  mixed-split          haiku   16/16   $0.25  master 032a602
+  2026-12-11  split-key-docs (2)   haiku   16/16   $0.42  master 032a602
   (not built) windows              haiku   --/16   --     retires once #476 passes
                                                           (#479)
 
-  The 2026-12-08 rows are the v1.0.0-rc14 sweep (#1032, #478), on
+  The 2026-12-11 rows are the v1.0.0-rc15 sweep (#1105, #478), on
+  master 032a602: the fixes from the 2026-12-08 review (#1058-#1104),
+  the interface renames (#1009), schema v11 and the refactors (#969).
+  All ten runs scored 16/16 the first time, for about $1.91
+  together.  Run under Ubuntu 26.04's default sudo-rs, which the
+  harness now supports (#1055).  The later changes before the tag
+  (#1148, #1149, #1151) touch only owner-side messages and a CDEmu
+  test, not the restore path.
+
+  The 2026-12-08 rows were the v1.0.0-rc14 sweep (#1032, #478; rc14
+  was not tagged, held for the 2026-12-08 review), on
   master 9af7e90: the restore scripts ask for the highest-numbered
   data disc (#1049), the META disc's pages point at it (#1050) and
   the pre-tag fixes (#1054).  Nine runs scored 16/16.  The first
