@@ -206,6 +206,7 @@ ANY_LOCATION = "<location>"
 
 def _splits_since(
     conn: sqlite3.Connection, session_id: str,
+    *, burned_at: str | None = None,
 ) -> tuple[list[str], str] | None:
     """The repositories (by name) whose password was split after
     *session_id* was created, and the date of the newest of those
@@ -214,6 +215,10 @@ def _splits_since(
     ``key_escrow``'s ``split_at`` against ``burn_sessions.created_at``,
     compared with ``julianday`` as the two may be written in different
     forms.  The caller checks ``can_record_splits``.
+
+    #1152: with *burned_at* (a UTC ISO-8601 time), only the splits made
+    before it: a disc burned before a split is like any disc burned
+    before it, and ``burn`` would not have refused that burn.
     """
     # Older records are keyed by the repository's name (#571).
     rows = conn.execute(
@@ -222,8 +227,9 @@ def _splits_since(
              ON ke.repo_id = r.repo_id OR ke.repo_id = r.name
            JOIN burn_sessions bs ON bs.session_id = ?
            WHERE julianday(ke.split_at) > julianday(bs.created_at)
+             AND (? IS NULL OR julianday(ke.split_at) < julianday(?))
            ORDER BY julianday(ke.split_at), r.name""",
-        (session_id,),
+        (session_id, burned_at, burned_at),
     ).fetchall()
     if not rows:
         return None
@@ -299,16 +305,67 @@ def burned_split_after_stage(
     since = _splits_since(conn, session_id)
     if since is None:
         return None
-    unburned = conn.execute(
+    return SplitAfterStage(WaitingSession(session_id, location, labels),
+                           *since, burned=True, replacing=replacing,
+                           unburned_too=_has_unburned(conn, session_id))
+
+
+def _has_unburned(conn: sqlite3.Connection, session_id: str) -> bool:
+    """Whether *session_id* still has a volume that was never burned."""
+    return conn.execute(
         """SELECT 1 FROM session_volumes sv
            JOIN volumes v ON v.volume_id = sv.volume_id
            WHERE sv.session_id = ? AND v.status IN ('STAGING', 'BURNING')
            LIMIT 1""",
         (session_id,),
     ).fetchone() is not None
+
+
+def imported_split_after_stage(
+    conn: sqlite3.Connection, session_id: str, location: str,
+    discs: list[tuple[str, str]],
+) -> SplitAfterStage | None:
+    """The discs ``catalog import-receipts`` just recorded at *location*
+    from *session_id*'s ISOs that ``burn`` would have refused (#1152).
+
+    *discs* are ``(label, burn date)`` pairs from the receipts.  A disc
+    counts when a password was split after the session was staged and
+    before the disc was burned (``burn-iso`` opens no catalog, so it
+    could not refuse).  A burn date that cannot be read counts as after
+    every split.  The fix is that of a burned volume: deprecate the disc
+    (each one is in service there now), then stage the packs again.
+    """
+    from lcsas.db.key_escrow import can_record_splits
+    from lcsas.db.volume_copies import discs_of_volume_at
+    from lcsas.db.volumes import get_volume_by_label
+    from lcsas.utils.timestamps import to_utc_iso
+
+    if not discs or not can_record_splits(conn):
+        return None
+    labels: list[str] = []
+    names: set[str] = set()
+    split_on = ""
+    for label, burn_date in discs:
+        since = _splits_since(conn, session_id,
+                              burned_at=to_utc_iso(burn_date))
+        if since is None:
+            continue
+        labels.append(label)
+        names.update(since[0])
+        split_on = max(split_on, since[1])
+    if not labels:
+        return None
+    labels.sort()
+    replacing = []
+    for label in labels:
+        vol = get_volume_by_label(conn, label)
+        if vol is not None and discs_of_volume_at(
+                conn, vol.volume_id, location, ("ACTIVE",)):
+            replacing.append(label)
     return SplitAfterStage(WaitingSession(session_id, location, labels),
-                           *since, burned=True, replacing=replacing,
-                           unburned_too=unburned)
+                           sorted(names), split_on, burned=True,
+                           replacing=replacing,
+                           unburned_too=_has_unburned(conn, session_id))
 
 
 def split_refusals(
@@ -352,7 +409,8 @@ def kept_split_after_stage(
 
 
 def split_after_stage_text(found: SplitAfterStage) -> str:
-    """What ``status`` and ``burn --dry-run`` warn of, and ``burn`` refuses."""
+    """What ``status``, ``burn --dry-run`` and ``catalog import-receipts``
+    warn of, and ``burn`` refuses."""
     names = " and ".join(f"'{n}'" for n in found.names)
     s = found.session
     head = (

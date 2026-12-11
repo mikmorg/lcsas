@@ -484,7 +484,11 @@ the same volumes to a different location.
   abort <id>`, then `lcsas stage --for-location <name>`. `lcsas status`
   and `lcsas burn --dry-run` warn of the same session
   (`split_after_stage` in `src/lcsas/burn/next_step.py`). `lcsas
-  burn-iso` opens no catalog, so it cannot tell.
+  burn-iso` opens no catalog, so it cannot tell. `lcsas catalog
+  import-receipts` records a disc that `burn-iso` burned from such a
+  session after the split, and then warns with the burned-volume fix
+  below (#1152, `imported_split_after_stage`; see
+  `burn-iso-portable.md`).
   A volume of such a session that was already burned is refused the
   same way when the burn would burn its kept ISO again: with `--reburn`,
   or for a location where it has no verified disc (#1144,

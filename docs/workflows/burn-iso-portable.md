@@ -537,7 +537,23 @@ the command exits non-zero (#669).
       `session_id`, `device`, `pack_ids`, receipt filename,
       `verify_passed`).
    14. Commit per receipt.
-4. Log how many receipts were imported, already imported, kept out by
+4. Password split after the stage (#1152): once every receipt is
+   imported, for each burn session and location with a disc recorded
+   in this run, check whether a repository's password was split after
+   the session was staged and before the disc was burned (the
+   receipt's `burn_date`; a date that cannot be read counts as after
+   the split). `lcsas burn` refuses that burn, but `burn-iso` opens no
+   catalog, so the disc exists. It stays recorded, and a WARNING gives
+   the split text of `lcsas burn` for a burned volume
+   (`imported_split_after_stage` and `split_after_stage_text` in
+   `src/lcsas/burn/next_step.py`): its discs do not show the split, so
+   deprecate each one (`lcsas disc deprecate <label> <location>`) and
+   stage the packs again (`lcsas stage --for-location <location>`). A
+   disc burned before the split (for example a receipt replayed onto a
+   rebuilt catalog) is not warned of, nor is a disc that failed
+   verification: its own message gives the same fix. The exit code is
+   not changed.
+5. Log how many receipts were imported, already imported, kept out by
    a newer disc, and rejected; exit non-zero if any was rejected (`cmd_catalog_import`).
 
 **Expected outcome:**

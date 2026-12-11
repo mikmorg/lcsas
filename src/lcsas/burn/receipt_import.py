@@ -560,18 +560,31 @@ class ReceiptImport:
           its own, so ``catalog import-receipts <catalog dir>/receipts/
           *.json`` replays it onto a rebuilt catalog.  A receipt imported
           from there is not copied onto itself.
+
+        #1152: then a WARNING for the discs recorded here that ``burn``
+        would have refused: burned after a password split from a session
+        staged before it.  They stay recorded (they exist); the warning
+        says to deprecate them and stage the packs again.
         """
         from lcsas.constants import SESSION_CLEANED
         from lcsas.db.sessions import get_session, update_session_status
 
         conn = self._conn
         failed_in: dict[str, bool] = {}
+        # (session, location) -> [(label, burn date)] of the discs recorded.
+        discs_from: dict[tuple[str, str], list[tuple[str, str]]] = {}
         for volume_id, source, receipt, failed in self._recorded:
             session_id = receipt_session(conn, volume_id,
                                          receipt.raw.get("session_id"))
             if session_id is None:
                 continue
             failed_in[session_id] = failed_in.get(session_id, False) or failed
+            if not failed:
+                # A failed disc is not recorded; its message already
+                # gives the split's fix (reburn_hint).
+                discs_from.setdefault(
+                    (session_id, receipt.location), [],
+                ).append((receipt.volume_label, receipt.burn_date))
 
             target = receipts_dir / durable_receipt_name(
                 session_id, receipt.volume_label, receipt.location,
@@ -597,3 +610,24 @@ class ReceiptImport:
             ).fetchone()
             if without == 0:
                 update_session_status(conn, session_id, "COMPLETE")
+
+        self._warn_split_after_stage(discs_from)
+
+    def _warn_split_after_stage(
+        self, discs_from: dict[tuple[str, str], list[tuple[str, str]]],
+    ) -> None:
+        """#1152: warn of the recorded discs whose texts predate a split.
+
+        Said once per session and location, after every receipt is
+        imported, so the fix sees the session as it is now (a volume of
+        it whose receipt came later in the run is burned too)."""
+        from lcsas.burn.next_step import (
+            imported_split_after_stage,
+            split_after_stage_text,
+        )
+
+        for (session_id, location), discs in sorted(discs_from.items()):
+            found = imported_split_after_stage(self._conn, session_id,
+                                               location, discs)
+            if found is not None:
+                logger.warning("WARNING: %s", split_after_stage_text(found))
