@@ -2225,6 +2225,8 @@ class BurnOrchestrator:
                         name, set()).add(snap_id)
         if not gaps:
             return
+        from lcsas.burn.next_step import split_after_stage_text, split_refusals
+
         labels: dict[str, set[str]] = {}
         locations: dict[str, set[str]] = {}
         for label, session_id, location in waiting.values():
@@ -2247,14 +2249,20 @@ class BurnOrchestrator:
                     f"(lcsas session abort {session_id}) and stage again."
                 )
                 continue
+            # #1150: never a burn that 'burn' refuses (staged before a
+            # password split): the split's fix instead.
+            refused = split_refusals(self._conn, session_id, location,
+                                     reburn=False)
+            step = (" ".join(split_after_stage_text(f) for f in refused)
+                    if refused else
+                    f"Burn it first (lcsas burn --session {session_id} "
+                    f"--location {location}), or discard it (lcsas session "
+                    f"abort {session_id}) and stage again.")
             parts.append(
                 f"Session {session_id} "
                 f"({', '.join(sorted(labels[session_id]))}) is staged and "
                 f"waits to be burned. Staging now would leave {sets} off "
-                f"the new discs for good. Burn it first (lcsas burn "
-                f"--session {session_id} --location {location}), or "
-                f"discard it (lcsas session abort {session_id}) and stage "
-                f"again."
+                f"the new discs for good. {step}"
             )
         raise WaitingSessionGapError(" ".join(parts))
 
@@ -2979,9 +2987,7 @@ class BurnOrchestrator:
                 f"no verified disc ({labels}) — never burned, or burned "
                 f"but post-burn verification failed. Cleaning now would "
                 f"permanently strand their packs as falsely 'archived'. "
-                f"Re-burn the session ('lcsas burn --session {session_id}'), "
-                f"or abort it ('lcsas session abort {session_id}') to return "
-                f"the packs to the unarchived pool. "
+                f"{self._clean_refusal_step(session_id, session_vols)} "
                 f"Use --force to clean AND abort in one step."
             )
 
@@ -3166,6 +3172,40 @@ class BurnOrchestrator:
             label, summary.packs_reclaimed, f"{summary.bytes_reclaimed:,}",
         )
         return summary
+
+    def _clean_refusal_step(
+        self, session_id: str, session_vols: Sequence[SessionVolume],
+    ) -> str:
+        """What ``clean_session`` refuses with, after the reason: burn the
+        session again or abort it; or, when ``burn`` refuses that burn
+        (staged before a password split, #1150), the split's fix.
+
+        The burn named has no ``--location``: ``burn`` then takes the
+        location the volumes with no disc yet were staged for.
+        """
+        from lcsas.burn.next_step import (
+            ANY_LOCATION,
+            split_after_stage_text,
+            split_refusals,
+        )
+        from lcsas.db.first_disc import needs_first_disc
+
+        staged_for = sorted({
+            vol.location for vol in (
+                get_volume_by_id(self._conn, sv.volume_id)
+                for sv in session_vols)
+            if needs_first_disc(vol) and vol.location
+        })
+        location = staged_for[0] if len(staged_for) == 1 else ANY_LOCATION
+        refused = split_refusals(self._conn, session_id, location,
+                                 reburn=False)
+        if refused:
+            return " ".join(split_after_stage_text(f) for f in refused)
+        return (
+            f"Re-burn the session ('lcsas burn --session {session_id}'), "
+            f"or abort it ('lcsas session abort {session_id}') to return "
+            f"the packs to the unarchived pool."
+        )
 
     def _strandable_session_volumes(
         self, session_id: str, *, never_burned: bool = False,

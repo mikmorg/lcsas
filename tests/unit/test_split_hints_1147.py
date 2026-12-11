@@ -209,7 +209,7 @@ def test_status_of_a_mixed_session_names_no_refused_burn(partial, capsys,
 
 def test_status_json_lists_both_kinds_of_one_session(partial, capsys):
     """A session with a volume waiting to be burned and a burned one has
-    an entry for each, with its own labels."""
+    one entry (#1150), with the labels of both."""
     cfg, sid = partial["cfg"], partial["session_id"]
     first, second = partial["labels"]
     # Take the failed verification away: the second volume waits.
@@ -221,9 +221,7 @@ def test_status_json_lists_both_kinds_of_one_session(partial, capsys):
     doc = json.loads(capsys.readouterr().out)
     assert doc["waiting"] == [second]
     assert doc["staged_before_split"] == [
-        {"session_id": sid, "labels": [second],
-         "repositories": ["Family"], "split_on": "2999-01-01"},
-        {"session_id": sid, "labels": [first],
+        {"session_id": sid, "labels": sorted([first, second]),
          "repositories": ["Family"], "split_on": "2999-01-01"},
     ]
 

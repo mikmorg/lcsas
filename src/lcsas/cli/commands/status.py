@@ -8,13 +8,16 @@ import sqlite3
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from lcsas.burn.next_step import (
+    ANY_LOCATION,
     SplitAfterStage,
     burn_command,
+    kept_sessions,
     kept_split_after_stage,
     off_disc_clause,
     reburn_hint,
     split_after_stage,
     split_after_stage_text,
+    split_refusals,
     stageable_pack_count,
     waiting_sessions,
 )
@@ -33,7 +36,7 @@ if TYPE_CHECKING:
 
     from lcsas.burn.orchestrator import PasswordChange
     from lcsas.config.settings import LCSASConfig
-    from lcsas.db.models import Pack
+    from lcsas.db.models import Pack, Volume
     from lcsas.db.volume_copies import LostDisc
 
 logger = get_logger()
@@ -127,7 +130,6 @@ def _print_redundancy_report(conn: sqlite3.Connection, min_copies: int) -> int:
     data?" from the catalog alone.  Per-volume detail (repositories, snapshots)
     lives in ``lcsas volume impact <LABEL>``.
     """
-    from lcsas.db.models import Volume
     from lcsas.db.queries import (
         get_live_volumes_for_packs,
         get_lost_volume_ids,
@@ -376,8 +378,8 @@ def _status_json(
     burned that were staged before a repository's password was split:
     the text output's warning, and what ``burn`` refuses.  #1147: then
     the sessions whose burned volumes' ISOs are kept and predate a split
-    (``burn`` refuses to burn them again).  A session with volumes of
-    both kinds has one entry for each, with its own labels.
+    (``burn`` refuses to burn them again).  #1150: one entry per
+    session; a session with volumes of both kinds has its labels merged.
     """
     from lcsas.db.locations import list_locations
 
@@ -449,13 +451,61 @@ def _status_json(
         # schema v11, which cannot record them.
         "meta_discs": meta_discs,
         # #1144: the "staged before the password ... was split" warning.
-        "staged_before_split": [
-            {"session_id": f.session.session_id,
-             "labels": list(f.session.labels),
-             "repositories": list(f.names), "split_on": f.split_on}
-            for f in split_late or []
-        ],
+        "staged_before_split": _staged_before_split(split_late or []),
     }
+
+
+def _staged_before_split(
+    split_late: list[SplitAfterStage],
+) -> list[dict[str, Any]]:
+    """``status --json``'s ``staged_before_split``: one entry per burn
+    session (#1150), in the order the text warns of them.
+
+    A session with both burned and never-burned volumes has two warnings
+    in the text; its entry merges their labels and repositories, with
+    the newest split's date.
+    """
+    merged: dict[str, dict[str, Any]] = {}
+    for f in split_late:
+        entry = merged.setdefault(f.session.session_id, {
+            "session_id": f.session.session_id, "labels": [],
+            "repositories": [], "split_on": f.split_on,
+        })
+        entry["labels"] = sorted({*entry["labels"], *f.session.labels})
+        entry["repositories"] = sorted({*entry["repositories"], *f.names})
+        entry["split_on"] = max(entry["split_on"], f.split_on)
+    return list(merged.values())
+
+
+def _partial_step(conn: sqlite3.Connection, session_id: str) -> str:
+    """The step a PARTIAL session's warning names: burn it again, or,
+    when ``burn`` refuses that (staged before a password split, #1150),
+    the split's fix."""
+    refused = split_refusals(conn, session_id, ANY_LOCATION, reburn=False)
+    if refused:
+        return " ".join(split_after_stage_text(f) for f in refused)
+    return f"Re-run: {burn_command(session_id, ANY_LOCATION)}"
+
+
+def _single_disc_burn(
+    conn: sqlite3.Connection,
+    single_disc_packs: list[Pack],
+    live_map: dict[int, list[Volume]],
+) -> bool:
+    """Whether the single-disc warning may name a burn of a kept session.
+
+    False only when every kept session holding a volume of those packs
+    is one ``burn`` refuses (staged before a password split, #1150); its
+    own warning gives the fix.  With no such session the line is as it
+    always was: it names the burn only for when the ISOs are kept.
+    """
+    labels = {v.label for p in single_disc_packs
+              for v in live_map.get(p.pack_id, [])}
+    holders = [ws for ws in kept_sessions(conn) if labels & set(ws.labels)]
+    return not holders or any(
+        not split_refusals(conn, ws.session_id, ANY_LOCATION, reburn=False)
+        for ws in holders
+    )
 
 
 class _LostDiscs(NamedTuple):
@@ -778,6 +828,20 @@ def _cmd_status(args: argparse.Namespace) -> int:
         # to burn again for the same reason.  One list for the text and
         # the JSON.
         split_late += kept_split_after_stage(conn)
+        # #1150: no line names a burn that 'burn' refuses for that reason.
+        # A waiting session it refuses is left out of "Burn them with:";
+        # its split warning (split_late) gives the fix.
+        burn_cmds = [
+            (ws, labels) for ws, labels in burn_cmds
+            if not split_refusals(conn, ws.session_id, ws.location,
+                                  reburn=False)
+        ]
+        partial_steps = {
+            s.session_id: _partial_step(conn, s.session_id)
+            for s in partial_sessions if s.session_id not in covered_sessions
+        }
+        single_disc_burn = _single_disc_burn(conn, single_disc_packs,
+                                             live_map)
         waiting_off_disc = off_disc_clause(conn, waiting) if waiting else ""
         incomplete_off_disc = (off_disc_clause(conn, incomplete)
                                if incomplete else "")
@@ -910,11 +974,11 @@ def _cmd_status(args: argparse.Namespace) -> int:
             for ws, _labels in burn_cmds:
                 logger.warning("    %s", burn_command(ws.session_id,
                                                       ws.location))
-        logger.warning(
-            "  Or burn the ISOs elsewhere with 'lcsas burn-iso "
-            "--emit-receipt' and import the receipts with 'lcsas catalog "
-            "import-receipts'."
-        )
+            logger.warning(
+                "  Or burn the ISOs elsewhere with 'lcsas burn-iso "
+                "--emit-receipt' and import the receipts with 'lcsas "
+                "catalog import-receipts'."
+            )
     for late in split_late:  # #1009
         logger.warning("WARNING: %s", split_after_stage_text(late))
     if ghost_labels:
@@ -962,9 +1026,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
             continue
         logger.warning(
             "WARNING: session %s is PARTIAL — at least one burn failed "
-            "verification and recorded no disc. Re-run: "
-            "lcsas burn --session %s --location <location>",
-            s.session_id, s.session_id,
+            "verification and recorded no disc. %s",
+            s.session_id, partial_steps[s.session_id],
         )
     for label, loc, has_disc in needs_reburn:
         if loc == "<unknown>":
@@ -988,7 +1051,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
                 "verification and no disc of it is recorded there. %s",
                 label, loc, reburn_hints[(label, loc)],
             )
-    if single_disc_packs:
+    if single_disc_packs and single_disc_burn:
         logger.warning(
             "WARNING: %d pack(s) (%s) exist on only one disc. To put them "
             "on a second disc at another location: while their burn "
@@ -997,6 +1060,18 @@ def _cmd_status(args: argparse.Namespace) -> int:
             "keep their labels); otherwise stage new volumes for it with "
             "'lcsas stage --for-location <location>' and burn them. 'lcsas "
             "status --redundancy' lists them by volume.",
+            len(single_disc_packs),
+            _size_text(sum(p.size_bytes for p in single_disc_packs)),
+        )
+    elif single_disc_packs:
+        # #1150: 'burn' refuses every kept session that holds them.
+        logger.warning(
+            "WARNING: %d pack(s) (%s) exist on only one disc. To put them "
+            "on a second disc at another location, stage new volumes for "
+            "that location with 'lcsas stage --for-location <location>' and "
+            "burn them. Their burn session's ISOs in the staging area were "
+            "staged before a password split, so do not burn them again. "
+            "'lcsas status --redundancy' lists them by volume.",
             len(single_disc_packs),
             _size_text(sum(p.size_bytes for p in single_disc_packs)),
         )
