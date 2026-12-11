@@ -498,9 +498,15 @@ the same volumes to a different location.
   abort <id>` first: the abort deletes the never-burned volumes and
   removes all the session's ISOs (#1147).
   The hints that would name such a burn give this fix instead (#1147,
-  `split_refusals`): the needs-re-burn lines of `lcsas status` and
-  `lcsas catalog import-receipts` (`reburn_hint`), and the list of kept
-  sessions `lcsas burn` prints without `--session`. `lcsas status` (and
+  #1150, `split_refusals`): the needs-re-burn lines of `lcsas status`
+  and `lcsas catalog import-receipts` (`reburn_hint`), the lists of
+  waiting and kept sessions `lcsas burn` prints without `--session`,
+  `lcsas status`'s PARTIAL-session line, and the refusals of `lcsas
+  stage --clean` and of `lcsas stage` while a session waits. `lcsas
+  status` leaves such a session out of its "Burn them with:" list (its
+  own warning gives the fix), and its single-disc line leaves out the
+  burn when every kept session that holds those packs is refused.
+  `lcsas status` (and
   `status --json`'s `staged_before_split`) also warns of every session
   not cleaned whose burned volumes' kept ISOs predate a split
   (`kept_split_after_stage`).

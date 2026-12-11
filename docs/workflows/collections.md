@@ -307,11 +307,12 @@ output of plain `lcsas status` is unchanged.
   staged before a split (#1147), with the burned volumes as `labels`.
   `lcsas burn` refuses to burn those ISOs again, for any location; the
   packs are staged again with `lcsas stage --for-location LOCATION`, and
-  `lcsas stage --clean --session ID` removes the old ISOs. A session
-  with volumes of both kinds has one entry for each; for it, `lcsas
-  session abort ID` comes first, since `stage --clean` refuses the
-  session while a volume of it was never burned, and the abort removes
-  all its ISOs.
+  `lcsas stage --clean --session ID` removes the old ISOs. There is one
+  entry per `session_id` (#1150). A session with volumes of both kinds
+  has one entry, with the labels of both (sorted) and the date of the
+  newest split; for it, `lcsas session abort ID` comes first, since
+  `stage --clean` refuses the session while a volume of it was never
+  burned, and the abort removes all its ISOs.
 - `format` is 1. It changes only when a field changes meaning or is
   removed. New fields can appear without a change.
 

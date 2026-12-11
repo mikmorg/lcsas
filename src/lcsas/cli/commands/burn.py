@@ -326,9 +326,16 @@ def _session_to_burn(
             "--session:", len(waiting),
         )
         for ws in waiting:
+            location = args.location or ws.location
+            # #1150: as for the kept sessions below.
+            refused = split_refusals(conn, ws.session_id, location,
+                                     reburn=False)
+            if refused:
+                for found in refused:
+                    logger.error("  %s", split_after_stage_text(found))
+                continue
             logger.error("  %s    (%s)",
-                         burn_command(ws.session_id,
-                                      args.location or ws.location),
+                         burn_command(ws.session_id, location),
                          ", ".join(ws.labels))
         return None
     kept = kept_sessions(conn)
