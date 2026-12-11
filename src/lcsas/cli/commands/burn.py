@@ -106,7 +106,8 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
         # password was split is refused, with no override: its discs would
         # give the heir out-of-date password instructions, and staging
         # again costs little.
-        late = _split_after_stage_of(conn, session_id)
+        late = _split_after_stage_of(conn, session_id, location,
+                                     reburn=getattr(args, "reburn", False))
         if late:
             from lcsas.burn.next_step import split_after_stage_text
 
@@ -344,18 +345,26 @@ def _session_to_burn(
 
 
 def _split_after_stage_of(
-    conn: sqlite3.Connection, session_id: str,
+    conn: sqlite3.Connection, session_id: str, location: str,
+    *, reburn: bool,
 ) -> list[SplitAfterStage]:
     """*session_id*, if it was staged before a password split (#1009).
 
-    Only its volumes that never burned, as ``status`` sees them:
-    ``session abort`` removes those (a burned volume's kept ISO, burned
-    again with ``--reburn``, is another case, not covered here).
+    Its volumes that never burned, as ``status`` sees them (``session
+    abort`` removes those), and #1144 its burned volumes that a burn at
+    *location* would burn again from their kept ISOs.
     """
-    from lcsas.burn.next_step import split_after_stage, waiting_sessions
+    from lcsas.burn.next_step import (
+        burned_split_after_stage,
+        split_after_stage,
+        waiting_sessions,
+    )
 
-    return split_after_stage(conn, [
+    found = split_after_stage(conn, [
         ws for ws in waiting_sessions(conn) if ws.session_id == session_id])
+    burned = burned_split_after_stage(conn, session_id, location,
+                                      reburn=reburn)
+    return found + ([burned] if burned is not None else [])
 
 
 def _burn_dry_run(
@@ -436,7 +445,8 @@ def _burn_dry_run(
         logger.info(f"  Stops: {stops} volume(s) have no ISO to burn.")
     # #1009: discs whose texts predate a password split; the real burn
     # refuses the session.
-    for found in _split_after_stage_of(conn, session_id):
+    for found in _split_after_stage_of(conn, session_id, location,
+                                       reburn=reburn):
         logger.warning("WARNING: %s A burn refuses this session.",
                        split_after_stage_text(found))
     logger.info(

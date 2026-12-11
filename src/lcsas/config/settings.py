@@ -809,6 +809,29 @@ def password_hint_problem(config: LCSASConfig) -> str | None:
     )
 
 
+def password_card_hint_problem(config: LCSASConfig) -> str | None:
+    """Why ``password card`` cannot print the config's password hint, or
+    None (#1144).
+
+    The card prints ``[survivability] password_hints`` under WHERE COPIES
+    ARE KEPT.  A hint left out prints a blank to fill in by hand; a
+    placeholder (``EDIT ME``, or the example text: see
+    :func:`usable_password_hint`) would be printed as it is, so the card
+    refuses, with no override flag.  ``config check`` and ``stage``
+    report the same placeholder (:func:`password_hint_problem`).
+    """
+    hint = (config.key_storage_hints or "").strip()
+    if not hint or usable_password_hint(config):
+        return None
+    return (
+        "[survivability] password_hints still holds a placeholder (EDIT ME "
+        "or the example text). It is printed on the password card and on "
+        "every disc, and it is how the heir finds the password. Replace it "
+        "in lcsas.toml with where the password is kept. No card was "
+        "printed."
+    )
+
+
 def survivability_placeholder_problem(config: LCSASConfig) -> str | None:
     """Why ``[survivability]`` text other than the hint cannot go on a
     disc, or None (#1009).
