@@ -1,0 +1,599 @@
+"""Importing burn receipts into the catalog (#969).
+
+``lcsas catalog import-receipts`` records the discs of remote burns
+(``burn-iso --emit-receipt``) and replays the receipts ``lcsas burn``
+keeps beside the catalog onto a rebuilt one.  :class:`ReceiptImport`
+holds the rules; the command reads its options and says the totals.
+
+A receipt for a volume with no verified disc yet (STAGING, BURNING or
+BURNED; #670) moves the volume on:
+
+- verify_passed=true  → VERIFIED (+ mark_closed, VERIFY_PASS).  The
+  receipt's iso_sha256 must match the ISO recorded at staging, unless
+  allow_unhashed (#669).
+- verify_passed=false → back to STAGING, VERIFY_FAIL event (#483, as
+  burn_session does: the packs go back to the unarchived pool, and
+  ``lcsas stage --for-location`` stages them again, #671)
+- verify_passed=null  → BURNED (burn-iso --no-verify: a disc exists but
+  was never read back, so it is not VERIFIED)
+
+Already-VERIFIED volumes (re-burn to a new location) keep their status.
+
+A disc is recorded for every receipt except verify_passed=false: a disc
+that failed verification is not recorded (BURN-05, as burn_session does),
+so that location still needs the volume.  A re-burn that failed gets a
+VERIFY_FAIL_REBURN event instead (#514).
+
+Every receipt that cannot be imported is refused with a message, the
+others are still imported (#669).  A receipt imported before is skipped
+as "already imported", and an old receipt never brings back a disc
+recorded lost or destroyed (#666).
+"""
+
+from __future__ import annotations
+
+import enum
+import json
+import sqlite3
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from lcsas.burn.receipt import (
+    InvalidReceiptError,
+    ReceiptFile,
+    durable_receipt_name,
+    read_receipt,
+)
+from lcsas.log import get_logger
+
+if TYPE_CHECKING:
+    from lcsas.db.models import VolumeCopy
+
+logger = get_logger()
+
+
+class Imported(enum.Enum):
+    """What :meth:`ReceiptImport.import_file` did with one receipt."""
+
+    #: A disc was recorded (verify_passed true or null).
+    DISC = "disc recorded"
+    #: The disc failed verification: recorded as such, with no disc.
+    FAILED_DISC = "failed disc recorded"
+    #: Imported before; nothing changed.
+    ALREADY = "already imported"
+    #: A newer disc at the location was kept (#754).
+    SUPERSEDED = "superseded"
+    #: Refused, with a message saying why.
+    REFUSED = "refused"
+
+
+@dataclass(frozen=True)
+class ImportOptions:
+    """The overrides of ``catalog import-receipts``."""
+
+    #: --allow-unhashed: a passing receipt that cannot be matched to the
+    #: staged ISO may still make the volume VERIFIED (#669).
+    allow_unhashed: bool = False
+    #: --allow-other-location: a first disc at another location than the
+    #: one the volume was staged for (#669).
+    allow_other_location: bool = False
+    #: --allow-incomplete-staging: a disc of a volume whose staging never
+    #: finished (#665).
+    allow_incomplete_staging: bool = False
+    #: --media-batch, cleaned (#1097); "" for none.
+    media_batch: str = ""
+
+
+def _receipt_verified_at(burn_date: object) -> str:
+    """The time a verified receipt's disc was read back, as the UTC ISO-8601
+    string ``volume_copies.last_verified_at`` is compared in (#646): the
+    receipt's ``burn_date`` (burn-iso verifies straight after burning),
+    normalised to UTC with its own precision (to_utc_iso, so it stays the
+    receipt's text), or the import time when it is missing or unreadable.
+    A time in the future is clamped to now (written by utc_now(), #826)."""
+    from lcsas.utils.timestamps import parse_utc, to_utc_iso, utc_now
+
+    now_text = utc_now()
+    when = parse_utc(burn_date)
+    now = parse_utc(now_text)
+    if when is None or now is None or when >= now:
+        return now_text
+    return to_utc_iso(burn_date) or now_text
+
+
+def _timestamp(value: object) -> float | None:
+    """A receipt or catalog time as POSIX seconds, or None when it is
+    missing or unreadable.  A time without a zone is read as UTC."""
+    from datetime import UTC, datetime
+
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        when = datetime.fromisoformat(value.strip())
+    except ValueError:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    return when.timestamp()
+
+
+def receipt_already_imported(
+    conn: sqlite3.Connection,
+    volume_id: int,
+    location: str,
+    burn_date: str,
+    receipt_hash: str,
+) -> bool:
+    """True when a receipt with this location, burn date and ISO hash was
+    imported for the volume before (#666), or was written by a direct
+    ``lcsas burn`` on this catalog (#727).
+
+    The BURN_RECEIPT_IMPORTED event records the burn date since #666; for
+    receipts imported earlier the disc record's burn date stands in.  A
+    direct burn records the disc with the receipt's burn date, and dates
+    its verify events (pass or fail) with it, so its receipt matches the
+    disc record, or the verify event when the disc failed or a later
+    burn at the location replaced the record.  An import dates its own
+    events with the import time, so only the burn matches them.
+    """
+    from lcsas.db.volume_events import get_events_for_volume
+    from lcsas.utils.timestamps import same_instant
+
+    # #730: the catalog stores a receipt's burn date in UTC, so a date
+    # written with another offset is matched as the same instant.
+    for prior in get_events_for_volume(conn, volume_id):
+        if (
+            prior.event_type in ("VERIFY_PASS", "VERIFY_FAIL",
+                                 "VERIFY_FAIL_REBURN")
+            and prior.location == location
+            and burn_date
+            and same_instant(prior.event_date, burn_date)
+        ):
+            return True
+    for prior in get_events_for_volume(conn, volume_id, "BURN_RECEIPT_IMPORTED"):
+        if prior.location != location:
+            continue
+        try:
+            detail = json.loads(prior.detail) if prior.detail else {}
+        except json.JSONDecodeError:
+            continue
+        if (
+            isinstance(detail, dict)
+            and detail.get("burn_date") == burn_date
+            and (detail.get("iso_sha256") or "") == receipt_hash
+        ):
+            return True
+    return receipt_disc(conn, volume_id, location, burn_date,
+                        receipt_hash) is not None
+
+
+def receipt_disc(
+    conn: sqlite3.Connection,
+    volume_id: int,
+    location: str,
+    burn_date: str,
+    receipt_hash: str,
+) -> VolumeCopy | None:
+    """The disc a receipt describes: one of the volume's discs at
+    *location* with the receipt's burn date and ISO hash, or None.
+    Since schema v11 several discs of a volume may be recorded there
+    (#969), deprecated, destroyed or lost ones among them."""
+    from lcsas.db.volume_copies import discs_of_volume_at
+    from lcsas.utils.timestamps import same_instant
+
+    for copy in discs_of_volume_at(conn, volume_id, location):
+        if (same_instant(copy.burn_date, burn_date)
+                and (copy.iso_sha256 or "") == receipt_hash):
+            return copy
+    return None
+
+
+def receipt_session(
+    conn: sqlite3.Connection, volume_id: int, named: object,
+) -> str | None:
+    """The burn session a receipt's disc was burned from: the one the
+    receipt names when it holds the volume (``burn --session`` receipts
+    do; ``burn-iso`` ones may not), else the volume's newest session.
+
+    ``burn-iso --session`` writes what the owner typed, which may be the
+    session's staging folder name: its ID with each ``:`` as ``-``
+    (#1009).  That form names the session too."""
+    rows = [str(r[0]) for r in conn.execute(
+        "SELECT sv.session_id FROM session_volumes sv "
+        "JOIN burn_sessions bs USING (session_id) WHERE sv.volume_id = ? "
+        "ORDER BY julianday(bs.created_at) DESC, sv.rowid DESC",
+        (volume_id,),
+    )]
+    if isinstance(named, str) and named in rows:
+        return named
+    if isinstance(named, str) and ":" not in named:
+        folder_form = [r for r in rows if r.replace(":", "-") == named]
+        if len(folder_form) == 1:
+            return folder_form[0]
+    return rows[0] if rows else None
+
+
+class ReceiptImport:
+    """One ``catalog import-receipts`` run on a catalog.
+
+    :meth:`import_file` imports each receipt, in the order given, and
+    commits it; :meth:`finish` then leaves what a local burn leaves.
+    Messages are logged as each receipt is decided.
+    """
+
+    def __init__(self, conn: sqlite3.Connection,
+                 options: ImportOptions | None = None) -> None:
+        self._conn = conn
+        self._options = options or ImportOptions()
+        # (volume_id, receipt file, receipt, failed) of each import.
+        self._recorded: list[tuple[int, Path, ReceiptFile, bool]] = []
+
+    def import_file(self, receipt_file: str | Path) -> Imported:
+        """Import the receipt file *receipt_file*.
+
+        A receipt that cannot be imported is refused with a message and
+        the run goes on (#522); :attr:`Imported.REFUSED` says so (#669).
+        """
+        try:
+            receipt = read_receipt(receipt_file)
+        except InvalidReceiptError as e:
+            logger.warning(str(e))
+            return Imported.REFUSED
+        return self._import(receipt_file, receipt)
+
+    def _import(
+        self, receipt_file: str | Path, receipt: ReceiptFile,
+    ) -> Imported:
+        from lcsas.burn.next_step import reburn_hint
+        from lcsas.db.first_disc import (
+            needs_first_disc,
+            stage_unfinished,
+            staged_elsewhere,
+        )
+        from lcsas.db.lifecycle import VolumeLifecycle
+        from lcsas.db.locations import (
+            UnknownLocationError,
+            list_locations,
+            resolve_location,
+        )
+        from lcsas.db.sessions import get_staged_iso
+        from lcsas.db.volume_copies import (
+            fill_missing_iso,
+            get_copy_at_location,
+            get_disc_retired_at,
+        )
+        from lcsas.db.volume_events import add_event, get_events_for_volume
+        from lcsas.db.volumes import get_volume_by_label
+
+        conn = self._conn
+        opts = self._options
+        verify_passed = receipt.verify_passed is True
+        verify_failed = receipt.verify_passed is False
+        label = receipt.volume_label
+        location = receipt.location
+        receipt_hash = receipt.iso_sha256
+        burn_date = receipt.burn_date
+        receipt_size = receipt.iso_size_bytes
+        name = Path(receipt_file).name
+
+        vol = get_volume_by_label(conn, label)
+        if vol is None:
+            logger.warning(f"Volume '{label}' not found, skipping.")
+            return Imported.REFUSED
+
+        # #666: a receipt imported before changes nothing.  In particular
+        # it never brings back a disc recorded lost or destroyed since.
+        if receipt_already_imported(
+            conn, vol.volume_id, location, burn_date, receipt_hash,
+        ):
+            copy = (receipt_disc(conn, vol.volume_id, location,
+                                 burn_date, receipt_hash)
+                    or get_copy_at_location(conn, vol.volume_id, location))
+            if copy is not None and copy.status != "ACTIVE":
+                logger.warning(
+                    f"Receipt '{receipt_file}': already imported.  The "
+                    f"disc of '{label}' at {location} has since been "
+                    f"recorded as {copy.status} (lost, destroyed or out "
+                    "of service); it stays so."
+                )
+            else:
+                logger.info(f"Receipt '{receipt_file}': already imported.")
+            return Imported.ALREADY
+
+        # #669: the location must be a known one, as for `lcsas burn`;
+        # a mistyped name must not become a new location.
+        try:
+            resolve_location(conn, location)
+        except UnknownLocationError as exc:
+            known = [loc.name for loc in list_locations(conn)]
+            hint = (f" Did you mean: {', '.join(exc.suggestions)}?"
+                    if exc.suggestions else "")
+            logger.error(
+                f"Receipt '{receipt_file}': unknown location "
+                f"'{location}'.{hint} Known locations: "
+                f"{', '.join(known) if known else '(none)'}.  If the "
+                "disc really is kept there, register it with 'lcsas "
+                f"location add {location}' and import the receipt "
+                "again; skipping."
+            )
+            return Imported.REFUSED
+
+        # #670: STAGING, BURNING and BURNED all have no verified disc yet.
+        first_disc = needs_first_disc(vol)
+
+        # #669: the first disc belongs where the volume was staged for.
+        # A VERIFIED volume taking a disc elsewhere is the multi-copy
+        # path and is not checked.  Older volumes may have no location.
+        # The same checks guard burn and verify (db/first_disc.py).
+        if staged_elsewhere(vol, location) and not opts.allow_other_location:
+            logger.error(
+                f"Receipt '{receipt_file}': '{label}' was staged for "
+                f"location {vol.location}, but the receipt says "
+                f"{location}; skipping.  If the disc really is kept at "
+                f"{location}, import it again with --allow-other-location."
+            )
+            return Imported.REFUSED
+
+        # #665: a volume whose staging never finished (no ISO hash was
+        # recorded, so mastering or ECC was cut short) may have been
+        # burned from an ISO without RS03 data.  Never record such a
+        # disc as good on the receipt's word alone.
+        if (stage_unfinished(conn, vol)
+                and not opts.allow_incomplete_staging):
+            logger.error(
+                f"Receipt '{receipt_file}': the staging of '{label}' did "
+                "not finish (no ISO hash was recorded), so its ISO may "
+                "lack RS03 error correction; skipping.  Abort that burn "
+                "session ('lcsas session abort <session>') and stage "
+                "again.  If you have checked the disc and want it "
+                "recorded anyway, import again with "
+                "--allow-incomplete-staging."
+            )
+            return Imported.REFUSED
+
+        # #644: the receipt must name the ISO that was staged.  burn-iso
+        # hashes whatever file it is given on the burning machine, so an
+        # ISO damaged or swapped on its way there would otherwise burn,
+        # pass its own verify, and import as VERIFIED.
+        staged = get_staged_iso(conn, vol.volume_id)
+        hash_mismatch = False
+        unchecked = ""
+        if staged is None:
+            unchecked = f"no ISO hash was recorded when '{label}' was staged"
+        elif not receipt_hash:
+            unchecked = "the receipt carries no iso_sha256"
+        else:
+            staged_hash, staged_size = staged
+            if receipt_hash != staged_hash:
+                logger.error(
+                    f"Receipt '{receipt_file}' iso_sha256 {receipt_hash} "
+                    f"does not match the ISO staged for volume "
+                    f"'{label}' ({staged_hash}): the "
+                    "disc was burned from a different or damaged copy "
+                    "of the ISO; rejecting.  Copy the ISO again, check "
+                    "it with sha256sum, and re-burn."
+                )
+                hash_mismatch = True
+            elif (
+                receipt_size is not None and staged_size is not None
+                and receipt_size != staged_size
+            ):
+                logger.error(
+                    f"Receipt '{receipt_file}' iso_size_bytes "
+                    f"{receipt_size} does not match the ISO staged for "
+                    f"volume '{label}' ({staged_size} bytes); rejecting."
+                )
+                hash_mismatch = True
+        # Issue #18: receipt-vs-prior-receipt hash check. If a previous
+        # BURN_RECEIPT_IMPORTED event for this volume recorded an
+        # iso_sha256, the new receipt's iso_sha256 must match. Mismatch
+        # means the receipt is for a different physical ISO (swapped /
+        # tampered / re-mastered) — reject without writing anything.
+        if receipt_hash and not hash_mismatch:
+            for prior in get_events_for_volume(
+                conn, vol.volume_id, "BURN_RECEIPT_IMPORTED"
+            ):
+                try:
+                    prior_detail = (
+                        json.loads(prior.detail) if prior.detail else {}
+                    )
+                except json.JSONDecodeError:
+                    continue
+                prior_hash = prior_detail.get("iso_sha256") or ""
+                if prior_hash and prior_hash != receipt_hash:
+                    logger.error(
+                        f"Receipt '{receipt_file}' iso_sha256 "
+                        f"{receipt_hash} does not match previously "
+                        f"recorded hash {prior_hash} for volume "
+                        f"'{label}'; rejecting."
+                    )
+                    hash_mismatch = True
+                    break
+        if hash_mismatch:
+            return Imported.REFUSED
+        if unchecked:
+            # #669: a volume becomes VERIFIED from a receipt only when
+            # the receipt proves its disc holds the staged ISO.
+            if first_disc and verify_passed and not opts.allow_unhashed:
+                logger.error(
+                    f"Receipt '{receipt_file}': {unchecked}, so the disc "
+                    f"cannot be matched to the ISO staged for '{label}'; "
+                    "skipping.  Check the disc against the staged ISO "
+                    "(sha256sum), then import the receipt again with "
+                    "--allow-unhashed."
+                )
+                return Imported.REFUSED
+            logger.warning(
+                f"Receipt '{receipt_file}': {unchecked}; the check "
+                f"against the ISO staged for '{label}' was SKIPPED."
+            )
+
+        # #666: never turn a disc recorded lost, destroyed or out of
+        # service back into an in-service one, unless this receipt is
+        # for a disc burned after that was recorded (a real re-burn).
+        old_copy = get_copy_at_location(conn, vol.volume_id, location)
+        if (
+            old_copy is not None and old_copy.status != "ACTIVE"
+            and not verify_failed
+        ):
+            retired = (get_disc_retired_at(conn, vol.volume_id, location)
+                       or old_copy.burn_date)
+            retired_ts = _timestamp(retired)
+            burn_ts = _timestamp(burn_date)
+            if retired_ts is None or burn_ts is None or burn_ts <= retired_ts:
+                logger.warning(
+                    f"Receipt '{receipt_file}': the disc of '{label}' at "
+                    f"{location} was recorded as {old_copy.status} "
+                    f"({retired or 'date unknown'}), and this receipt's "
+                    f"burn date ({burn_date or 'none'}) is not later.  "
+                    f"It stays {old_copy.status}; skipping."
+                )
+                return Imported.REFUSED
+
+        provenance = receipt.provenance(name)
+
+        # #754: the disc in service at this location was burned after
+        # this receipt's disc (a re-burn there), so the receipt is for
+        # a disc it replaced.  The disc record keeps its newer burn
+        # date and verify time; a passing receipt only fills in an ISO
+        # hash or size the record lacks (a disc recorded by 'verify
+        # --disc --location' after a rebuild has none).  A failing one
+        # records no VERIFY_FAIL_REBURN: the newer disc is what is
+        # there.  The import event makes a re-run "already imported".
+        if old_copy is not None and old_copy.status == "ACTIVE":
+            recorded_ts = _timestamp(old_copy.burn_date)
+            burn_ts = _timestamp(burn_date)
+            if (recorded_ts is not None and burn_ts is not None
+                    and burn_ts < recorded_ts):
+                filled = ""
+                if not verify_failed and (
+                    (receipt_hash and not old_copy.iso_sha256)
+                    or (receipt_size is not None
+                        and old_copy.iso_size_bytes is None)
+                ):
+                    fill_missing_iso(conn, old_copy, receipt_hash or None,
+                                     receipt_size)
+                    filled = (" Its ISO hash and size were added to the "
+                              "disc record, which lacked them.")
+                logger.warning(
+                    f"Receipt '{receipt_file}': the disc of '{label}' "
+                    f"at {location} on record was burned "
+                    f"{old_copy.burn_date}, after this receipt's disc "
+                    f"({burn_date}).  The newer disc record is kept."
+                    f"{filled}"
+                )
+                add_event(
+                    conn, vol.volume_id, "BURN_RECEIPT_IMPORTED",
+                    location=location,
+                    detail=json.dumps(provenance),
+                    commit=False,
+                )
+                conn.commit()
+                return Imported.SUPERSEDED
+
+        event_detail = f"Offline burn receipt: {name}"
+        lifecycle = VolumeLifecycle(conn)
+        if verify_failed:
+            # #483: no disc is recorded; a BURNING volume's first disc
+            # failing returns it to the status before its burn, so its
+            # packs go back to the unarchived pool.  A BURNED volume
+            # stays BURNED (#810): a disc of it exists.
+            lifecycle.failing_receipt_imported(
+                vol.volume_id, first_disc=first_disc, location=location,
+                detail=event_detail,
+            )
+            logger.warning(
+                f"Receipt '{receipt_file}': the disc for '{label}' "
+                f"FAILED verification at {location}.  No disc was "
+                "recorded; that location still needs this volume.  "
+                + reburn_hint(conn, vol.volume_id, location)
+            )
+        elif verify_passed:
+            lifecycle.passing_receipt_imported(
+                vol.volume_id, first_disc=first_disc, location=location,
+                burn_date=burn_date, iso_sha256=receipt_hash or None,
+                iso_size_bytes=receipt_size,
+                # #646: burn-iso read the disc back right after the
+                # burn and compared its SHA-256 with the ISO (#664),
+                # as the direct burn path does, so the disc was
+                # verified then.
+                verified_at=_receipt_verified_at(burn_date),
+                detail=event_detail,
+                media_batch=opts.media_batch,
+            )
+        else:
+            logger.warning(
+                f"Receipt '{receipt_file}': '{label}' was burned at "
+                f"{location} without verification (burn-iso "
+                "--no-verify).  Recorded, but not as VERIFIED: check "
+                f"it with `lcsas verify {label} --disc`."
+            )
+            lifecycle.unverified_receipt_imported(
+                vol.volume_id, location=location, burn_date=burn_date,
+                iso_sha256=receipt_hash or None,
+                iso_size_bytes=receipt_size,
+                media_batch=opts.media_batch,
+            )
+
+        add_event(
+            conn, vol.volume_id, "BURN_RECEIPT_IMPORTED",
+            location=location,
+            detail=json.dumps(provenance),
+            commit=False,
+        )
+        conn.commit()
+        self._recorded.append((vol.volume_id, Path(receipt_file), receipt,
+                               verify_failed))
+        return Imported.FAILED_DISC if verify_failed else Imported.DISC
+
+    def finish(self, receipts_dir: Path) -> None:
+        """What a local burn leaves that an import of its receipts did
+        not (#968).
+
+        - The burn session's status: PARTIAL when a disc of it failed
+          verification in this import, else COMPLETE once every volume of
+          it has a disc in service (a session with receipts still to come
+          stays STAGED).  A CLEANED session stays CLEANED.
+        - A durable copy of each imported receipt in *receipts_dir* (the
+          catalog's ``receipts`` folder), named as the local burn names
+          its own, so ``catalog import-receipts <catalog dir>/receipts/
+          *.json`` replays it onto a rebuilt catalog.  A receipt imported
+          from there is not copied onto itself.
+        """
+        from lcsas.constants import SESSION_CLEANED
+        from lcsas.db.sessions import get_session, update_session_status
+
+        conn = self._conn
+        failed_in: dict[str, bool] = {}
+        for volume_id, source, receipt, failed in self._recorded:
+            session_id = receipt_session(conn, volume_id,
+                                         receipt.raw.get("session_id"))
+            if session_id is None:
+                continue
+            failed_in[session_id] = failed_in.get(session_id, False) or failed
+
+            target = receipts_dir / durable_receipt_name(
+                session_id, receipt.volume_label, receipt.location,
+            )
+            if target.exists() and target.resolve() == source.resolve():
+                continue
+            receipt.write_copy(target, session_id)
+            logger.info(
+                f"Burn receipt: {target} — print it and file it with the disc."
+            )
+
+        for session_id, failed in sorted(failed_in.items()):
+            if get_session(conn, session_id).status == SESSION_CLEANED:
+                continue
+            if failed:
+                update_session_status(conn, session_id, "PARTIAL")
+                continue
+            (without,) = conn.execute(
+                "SELECT COUNT(*) FROM session_volumes sv WHERE sv.session_id = ? "
+                "AND NOT EXISTS (SELECT 1 FROM volume_copies vc WHERE "
+                "vc.volume_id = sv.volume_id AND vc.status = 'ACTIVE')",
+                (session_id,),
+            ).fetchone()
+            if without == 0:
+                update_session_status(conn, session_id, "COMPLETE")

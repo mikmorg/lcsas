@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import os
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -455,8 +454,6 @@ def cmd_burn_iso(args: argparse.Namespace) -> int:
     is checked against the ISO and a receipt is written for it, which
     replaces a receipt that was lost (#673).
     """
-    from datetime import UTC, datetime
-
     from lcsas.iso.xorriso import SubprocessXorrisoRunner
 
     iso_path = args.iso_path
@@ -516,8 +513,11 @@ def cmd_burn_iso(args: argparse.Namespace) -> int:
     # burn: a refusal after it would leave a disc with no receipt.
     out_path: Path | None = None
     if emit_receipt is not None:
-        out_path = _receipt_out_path(str(emit_receipt), label, args.location)
-        refusal = _receipt_overwrite_refusal(out_path, label, args.location)
+        from lcsas.burn.receipt import burn_iso_receipt_path, overwrite_refusal
+
+        out_path = burn_iso_receipt_path(str(emit_receipt), label,
+                                         args.location)
+        refusal = overwrite_refusal(out_path, label, args.location)
         if refusal is not None:
             logger.error(refusal)
             return 1
@@ -579,30 +579,23 @@ def cmd_burn_iso(args: argparse.Namespace) -> int:
         logger.info(f"  Verify: {'PASS' if verify_passed else 'FAIL'}")
 
     if out_path is not None:
-        receipt = {
-            "volume_label": label,
-            "session_id": args.session,
-            "location": args.location,
-            "device": device,
+        from lcsas.burn.receipt import BurnIsoCheck, BurnReceipt, receipt_now
+
+        BurnReceipt(
+            volume_label=label,
+            session_id=args.session,
+            location=args.location,
+            device=device,
             # A receipt is a file, not the catalog: its burn date keeps the
             # format receipts always had (microseconds), and import copies
             # it to the disc record through to_utc_iso, as it always did.
-            "burn_date": datetime.now(UTC).isoformat(),
-            "iso_sha256": iso_sha256,
-            "iso_size_bytes": iso_size_bytes,
-            "verify_passed": verify_passed,
-            # #664: SHA-256 of the bytes read back from the disc (null when
-            # nothing was read back).
-            "device_sha256": device_sha256,
-            # #673: true when this run checked a disc burned earlier instead
-            # of burning one (a receipt that replaces a lost one).
-            "verify_only": verify_only,
-        }
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(out_path, "w", encoding="utf-8") as f:
-            json.dump(receipt, f, indent=2)
-            f.flush()
-            os.fsync(f.fileno())
+            burn_date=receipt_now(),
+            iso_sha256=iso_sha256,
+            iso_size_bytes=iso_size_bytes,
+            verify_passed=verify_passed,
+            burn_iso=BurnIsoCheck(device_sha256=device_sha256,
+                                  verify_only=verify_only),
+        ).write(out_path)
         logger.info(f"Receipt written: {out_path}")
 
     if verify_passed is False:
@@ -620,34 +613,38 @@ def _burn_iso_readback(
 ) -> tuple[bool, str | None]:
     """burn-iso's check of the disc in *device* against the ISO (#664).
 
-    The same steps as the direct burn path (``_verify_burned_disc``): the
-    PVD volume ID equals *label* (FUP-01: the right disc), then exactly
-    *iso_size_bytes* read back from the device must have the ISO's
-    SHA-256.  That read covers every byte of the image, so no separate
-    ``xorriso -check_media`` pass runs (#1081: it doubled the time and
-    its fixed timeout failed good BD50/BDXL discs).  Returns ``(passed,
-    hash read back)``; the hash is None when the read-back did not run or
-    failed.
+    The same steps as the direct burn path
+    (:func:`~lcsas.burn.disc_check.check_disc`): the PVD volume ID equals
+    *label* (FUP-01: the right disc), then exactly *iso_size_bytes* read
+    back from the device must have the ISO's SHA-256.  That read covers
+    every byte of the image, so no separate ``xorriso -check_media`` pass
+    runs (#1081: it doubled the time and its fixed timeout failed good
+    BD50/BDXL discs).  Returns ``(passed, hash read back)``; the hash is
+    None when the read-back did not run or failed.
     """
-    from lcsas.burn.device_verify import read_device_sha256
+    from lcsas.burn.disc_check import Found, RecordedImage, check_disc
 
-    disc_id = runner.read_disc_volume_id(device=device)
-    if disc_id != label:
+    check = check_disc(
+        runner, device, label,
+        # An empty ISO has nothing to compare the disc with.
+        lambda: RecordedImage(iso_sha256 or None, iso_size_bytes or None),
+    )
+    if check.found is Found.WRONG_DISC:
         logger.error(
             "Disc in %s identifies as '%s' — expected '%s'. "
-            "Wrong disc?", device, disc_id, label,
+            "Wrong disc?", device, check.disc_id, label,
         )
         return False, None
-    if not iso_sha256 or not iso_size_bytes:
+    if check.found in (Found.NO_HASH, Found.NO_SIZE):
         logger.error("The ISO is empty; there is nothing to compare the "
                      "disc with.")
         return False, None
-    try:
-        device_sha256 = read_device_sha256(device, iso_size_bytes)
-    except (OSError, ValueError) as exc:
-        logger.error(f"Reading the disc back from {device} failed: {exc}")
+    if check.found is Found.READ_ERROR:
+        logger.error(f"Reading the disc back from {device} failed: "
+                     f"{check.error}")
         return False, None
-    if device_sha256 != iso_sha256:
+    device_sha256 = check.device_sha256 or ""
+    if check.found is not Found.MATCH:
         logger.error(
             f"The disc in {device} does not match the ISO: read back "
             f"SHA-256 {device_sha256}, ISO SHA-256 {iso_sha256}."
@@ -656,71 +653,6 @@ def _burn_iso_readback(
     logger.info(f"  Read back {iso_size_bytes:,} bytes; SHA-256 matches "
                 f"the ISO ({device_sha256[:16]}..).")
     return True, device_sha256
-
-
-def _receipt_out_path(target: str, label: str, location: str) -> Path:
-    """Where ``burn-iso --emit-receipt TARGET`` writes the receipt (#675).
-
-    TARGET is a folder when it is one, when it ends in a path separator,
-    or when it does not exist and has no file extension: the receipt is
-    then ``<label>_<location>.json`` inside it (the folder is created when
-    the receipt is written).  Any other TARGET is the receipt file itself.
-    """
-    path = Path(target)
-    seps = tuple(s for s in (os.sep, os.altsep) if s)
-    if path.is_dir() or target.endswith(seps) or (
-        not path.exists() and not path.suffix
-    ):
-        from lcsas.utils.labels import file_name_part
-
-        return path / f"{file_name_part(label)}_{file_name_part(location)}.json"
-    return path
-
-
-def _receipt_overwrite_refusal(
-    out_path: Path, label: str, location: str,
-) -> str | None:
-    """Why the receipt may not be written to *out_path*, or None (#675).
-
-    A file already there may only be replaced by a receipt for the same
-    volume and location (a re-run); anything else is another disc's
-    receipt, or not a receipt at all, and is kept.  The folder the receipt
-    goes in must be one, or be creatable: a file in its place (e.g. a
-    'receipts' file written before #675) is refused too.
-    """
-    ancestor = out_path.parent
-    while not ancestor.exists() and ancestor != ancestor.parent:
-        ancestor = ancestor.parent
-    if ancestor.exists() and not ancestor.is_dir():
-        return (
-            f"{ancestor} is a file, not a folder, so the receipt cannot be "
-            f"written in it.  Move that file aside or give --emit-receipt "
-            f"another folder.  Nothing was burned or checked."
-        )
-    if not out_path.exists():
-        return None
-    existing: object = None
-    if out_path.is_file():
-        try:
-            with open(out_path, encoding="utf-8") as f:
-                existing = json.load(f)
-        except (OSError, ValueError):
-            existing = None
-    if isinstance(existing, dict) and (
-        existing.get("volume_label") == label
-        and existing.get("location") == location
-    ):
-        return None
-    if isinstance(existing, dict) and "volume_label" in existing:
-        owner = (f"the receipt of volume '{existing.get('volume_label')}' "
-                 f"at '{existing.get('location')}'")
-    else:
-        owner = "not a receipt of this volume"
-    return (
-        f"{out_path} already exists and is {owner}; refusing to overwrite "
-        f"it.  Give --emit-receipt a folder (for example 'receipts/') or "
-        f"another file name.  Nothing was burned or checked."
-    )
 
 
 def _iso_volume_id(iso_path: Path) -> str | None:

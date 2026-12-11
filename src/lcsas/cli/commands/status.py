@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from lcsas.burn.next_step import (
     burn_command,
     off_disc_clause,
+    reburn_hint,
     split_after_stage,
     split_after_stage_text,
     stageable_pack_count,
@@ -18,7 +19,6 @@ from lcsas.burn.next_step import (
 from lcsas.cli.common import (
     _load_config_opt,
     _open_catalog,
-    _reburn_hint,
     _resolve_db_path,
     _size_text,
     estate_card_reminder,
@@ -649,7 +649,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
             vid = int(conn.execute(
                 "SELECT volume_id FROM volumes WHERE label = ?", (label,)
             ).fetchone()[0])
-            reburn_hints[(label, loc)] = _reburn_hint(conn, vid, loc)
+            reburn_hints[(label, loc)] = reburn_hint(conn, vid, loc)
             covered_sessions.update(
                 str(r[0]) for r in conn.execute(
                     "SELECT session_id FROM session_volumes "

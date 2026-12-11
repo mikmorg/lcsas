@@ -16,6 +16,7 @@ import shutil
 from pathlib import Path
 from unittest.mock import patch
 
+from lcsas.burn.disc_check import DiscCheck, Found
 from lcsas.cli.main import main
 from lcsas.db.connection import get_connection
 from tests.unit.test_receipt_replay_direct_burn import (
@@ -170,8 +171,8 @@ def test_receipt_fills_the_hash_of_a_disc_recorded_by_verify(
               "read_disc_volume_id", return_value=label),
         patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.verify_disc",
               return_value=True),
-        patch("lcsas.cli.commands.verify._verify_disc_against_recorded_hash",
-              return_value=True),
+        patch("lcsas.burn.disc_check.check_disc",
+              return_value=DiscCheck(Found.MATCH, label)),
     ):
         assert main(["--catalog", str(db), "verify", label, "--disc",
                      "--device", "/dev/null", "--location",

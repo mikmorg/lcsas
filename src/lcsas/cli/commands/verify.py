@@ -48,112 +48,14 @@ def _no_disc_read(
     return f"{head}No disc was read. To read {discs} back: {command}"
 
 
-def _verify_disc_against_recorded_hash(
-    conn: sqlite3.Connection,
-    volume_id: int,
-    label: str,
-    device: str,
-) -> bool:
-    """Device read-back SHA-256 compare for ``lcsas verify`` (BURN-04).
-
-    Returns True when the disc's bytes match the ISO hash recorded at
-    stage time, or when no hash was ever recorded (pre-Phase-13 volume:
-    readability is all the evidence available) and ``xorriso
-    -check_media`` reads the whole disc, timed for the volume's medium
-    (#1081).  Returns False on mismatch, on read errors, and when a hash
-    is recorded but the ISO byte length cannot be determined
-    (-check_media alone is not enough evidence for a volume that carries
-    a hash).
-
-    Hash + length come from ``session_volumes`` (written at stage time),
-    falling back to ``volume_copies`` — the disc rows survive receipt
-    import and catalog rebuild from disc, where session_volumes does
-    not (FMA-03).
-    """
-    from lcsas.burn.device_verify import read_device_sha256
-
-    expected: str | None = None
-    iso_size: int | None = None
-
-    row = conn.execute(
-        "SELECT iso_path, iso_sha256, iso_size_bytes FROM session_volumes "
-        "WHERE volume_id = ? AND iso_sha256 IS NOT NULL AND iso_sha256 != '' "
-        "ORDER BY rowid DESC LIMIT 1",
-        (volume_id,),
-    ).fetchone()
-    if row is not None:
-        expected = str(row["iso_sha256"])
-        iso_size = row["iso_size_bytes"]
-        if iso_size is None and row["iso_path"]:
-            iso_file = Path(row["iso_path"])
-            if iso_file.exists():
-                iso_size = iso_file.stat().st_size
-    else:
-        # Rebuilt / receipt-imported catalog: session_volumes is empty
-        # but the volume_copies rows carry the evidence (schema v8, FMA-03).
-        copy_row = conn.execute(
-            "SELECT iso_sha256, iso_size_bytes FROM volume_copies "
-            "WHERE volume_id = ? AND iso_sha256 IS NOT NULL AND iso_sha256 != '' "
-            "ORDER BY (iso_size_bytes IS NULL), id DESC LIMIT 1",
-            (volume_id,),
-        ).fetchone()
-        if copy_row is not None:
-            expected = str(copy_row["iso_sha256"])
-            iso_size = copy_row["iso_size_bytes"]
-
-    if expected is None:
-        from lcsas.iso.xorriso import SubprocessXorrisoRunner
-
-        (capacity,) = conn.execute(
-            "SELECT capacity_bytes FROM volumes WHERE volume_id = ?",
-            (volume_id,),
-        ).fetchone()
-        ok = SubprocessXorrisoRunner().verify_disc(
-            device=device, size_bytes=iso_size or capacity,
-        )
-        logger.info(f"  Disc verify (check_media): {'PASS' if ok else 'FAIL'}")
-        if not ok:
-            return False
-        logger.warning(
-            "  No recorded ISO SHA-256 for %s (a volume staged by an "
-            "early version) — device hash check skipped; the disc was "
-            "only proved readable.",
-            label,
-        )
-        return True
-
-    if iso_size is None:
-        logger.warning(
-            "  cannot device-verify %s: no recorded ISO size (pre-upgrade "
-            "session) and the ISO file is gone — NOT passing on "
-            "check_media alone.",
-            label,
-        )
-        return False
-
-    try:
-        device_hash = read_device_sha256(device, int(iso_size))
-    except OSError as exc:
-        logger.error(f"  Device hash verify: FAIL (read error: {exc})")
-        return False
-
-    ok = device_hash == expected
-    logger.info(f"  Device hash verify: {'PASS' if ok else 'FAIL'}")
-    if not ok:
-        logger.error(
-            f"  device hash mismatch: expected {expected[:8]}.., "
-            f"got {device_hash[:8]}.."
-        )
-    return ok
-
-
 def _check_disc_for_volume(
     conn: sqlite3.Connection,
     volume_id: int,
     label: str,
     device: str,
 ) -> str:
-    """FMA-03 disc check chain: identity gate → readability → device hash.
+    """FMA-03 disc check chain: identity gate → device hash (BURN-04), as
+    :func:`~lcsas.burn.disc_check.check_disc` runs it for every reader.
 
     Returns ``"PASS"``, ``"FAIL"``, ``"UNREADABLE"``, ``"NO_DISC"`` or
     ``"WRONG_DISC"``.  WRONG_DISC means the disc in the drive is
@@ -163,15 +65,33 @@ def _check_disc_for_volume(
     callers must record NOTHING for them.  UNREADABLE (#1084): the drive
     holds a written disc whose Volume ID cannot be read — the rotted
     disc a check exists to find; callers record it as a failure.
+
+    The image's hash and length are the ones on record
+    (:func:`~lcsas.burn.disc_check.recorded_image`).  The read-back reads
+    every byte of the image, so ``xorriso -check_media`` (readability
+    only: any readable disc in the tray passes it) runs only for a volume
+    with no hash on record (a pre-Phase-13 volume), timed for the
+    volume's medium (#1081).  A hash on record with no ISO byte length is
+    a FAIL: -check_media alone is not enough evidence for it.
     """
+    from lcsas.burn.disc_check import Found, check_disc, recorded_image
     from lcsas.iso.xorriso import MediaStatus, SubprocessXorrisoRunner
 
+    def check_media(size_bytes: int) -> bool:
+        return SubprocessXorrisoRunner().verify_disc(
+            device=device, size_bytes=size_bytes,
+        )
+
     runner = SubprocessXorrisoRunner()
-    disc_id = runner.read_disc_volume_id(device=device)
-    if disc_id != label:
-        if disc_id:
+    check = check_disc(
+        runner, device, label,
+        lambda: recorded_image(conn, volume_id, check_media),
+    )
+    found = check.found
+    if found is Found.WRONG_DISC:
+        if check.disc_id:
             logger.error(
-                f"Disc in {device} identifies as '{disc_id}' — "
+                f"Disc in {device} identifies as '{check.disc_id}' — "
                 f"expected '{label}'. Wrong disc? "
                 f"Nothing was recorded."
             )
@@ -192,14 +112,40 @@ def _check_disc_for_volume(
             f"'{label}'. Nothing was recorded."
         )
         return "NO_DISC"
-    # BURN-04: read back the recorded ISO byte length from the device and
-    # compare against the SHA-256 recorded at stage time.  That reads
-    # every byte of the image, so -check_media (readability only: any
-    # readable disc in the tray passes it) runs only when no hash is on
-    # record (#1081).
-    if _verify_disc_against_recorded_hash(conn, volume_id, label, device):
+    if found in (Found.NO_HASH_READ_OK, Found.NO_HASH_READ_FAILED):
+        ok = found is Found.NO_HASH_READ_OK
+        logger.info(f"  Disc verify (check_media): {'PASS' if ok else 'FAIL'}")
+        if not ok:
+            return "FAIL"
+        logger.warning(
+            "  No recorded ISO SHA-256 for %s (a volume staged by an "
+            "early version) — device hash check skipped; the disc was "
+            "only proved readable.",
+            label,
+        )
         return "PASS"
-    return "FAIL"
+    if found is Found.NO_SIZE:
+        logger.warning(
+            "  cannot device-verify %s: no recorded ISO size (pre-upgrade "
+            "session) and the ISO file is gone — NOT passing on "
+            "check_media alone.",
+            label,
+        )
+        return "FAIL"
+    if found is Found.READ_ERROR:
+        logger.error(f"  Device hash verify: FAIL (read error: {check.error})")
+        return "FAIL"
+    ok = found is Found.MATCH
+    logger.info(f"  Device hash verify: {'PASS' if ok else 'FAIL'}")
+    if not ok:
+        expected = (check.image.sha256 if check.image else None) or ""
+        device_hash = check.device_sha256 or ""
+        logger.error(
+            f"  device hash mismatch: expected {expected[:8]}.., "
+            f"got {device_hash[:8]}.."
+        )
+        return "FAIL"
+    return "PASS"
 
 
 def _first_disc_refusal(
@@ -210,52 +156,18 @@ def _first_disc_refusal(
     *,
     check_hash: bool,
 ) -> str | None:
-    """Why this check may not give *vol* its first disc, or None (#1080).
+    """Why this check may not give *vol* its first disc, or None (#1080):
+    :func:`~lcsas.db.first_disc.first_disc_refusal` with the command's
+    ``--allow-*`` flags."""
+    from lcsas.db.first_disc import first_disc_refusal
 
-    The checks ``catalog import-receipts`` makes before it records a
-    volume's first disc (db/first_disc.py), with its flag names: the disc
-    belongs at the location the volume was staged for (#669,
-    ``--allow-other-location``; only checked when *location* records a
-    disc), the volume's stage finished (#665,
-    ``--allow-incomplete-staging``), and with *check_hash* an ISO hash is
-    on record to tie a disc to the staged ISO (#669, ``--allow-unhashed``).
-    A volume that already has a verified disc is not checked.
-    """
-    from lcsas.db.first_disc import (
-        iso_hash_known,
-        needs_first_disc,
-        stage_unfinished,
-        staged_elsewhere,
+    return first_disc_refusal(
+        conn, vol, location, check_hash=check_hash,
+        allow_other_location=getattr(args, "allow_other_location", False),
+        allow_incomplete_staging=getattr(args, "allow_incomplete_staging",
+                                         False),
+        allow_unhashed=getattr(args, "allow_unhashed", False),
     )
-
-    if not needs_first_disc(vol):
-        return None
-    if (location is not None and staged_elsewhere(vol, location)
-            and not getattr(args, "allow_other_location", False)):
-        return (
-            f"Volume {vol.label} was staged for location {vol.location}, "
-            f"not {location}: a volume's first disc is recorded at the "
-            f"location it was staged for.  If its disc really is kept at "
-            f"{location}, run again with --allow-other-location."
-        )
-    if (stage_unfinished(conn, vol)
-            and not getattr(args, "allow_incomplete_staging", False)):
-        return (
-            f"The staging of {vol.label} did not finish (no ISO hash was "
-            f"recorded), so its ISO may lack RS03 error correction.  Abort "
-            f"that burn session ('lcsas session abort <session>') and stage "
-            f"again.  If you have checked the disc and want it recorded "
-            f"anyway, run again with --allow-incomplete-staging."
-        )
-    if (check_hash and not iso_hash_known(conn, vol)
-            and not getattr(args, "allow_unhashed", False)):
-        return (
-            f"No ISO hash was recorded when {vol.label} was staged, so its "
-            f"disc cannot be matched to the ISO staged for it.  Check the "
-            f"disc against the staged ISO (sha256sum), then run again with "
-            f"--allow-unhashed."
-        )
-    return None
 
 
 def _mark_verified(

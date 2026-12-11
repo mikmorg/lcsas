@@ -14,15 +14,15 @@ import hashlib
 import json
 import textwrap
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
-from lcsas.burn.orchestrator import BurnOrchestrator
+from lcsas.burn.planning import trim_underfilled
 from lcsas.cli.main import main
 from lcsas.config.media import MediaType
 from lcsas.config.settings import LCSASConfig, load_config
-from lcsas.db.connection import get_connection, get_memory_connection
+from lcsas.db.connection import get_connection
 from lcsas.db.locations import create_location
 from lcsas.db.models import Pack
 from lcsas.db.packs import list_packs, register_pack
@@ -467,19 +467,17 @@ class TestMinFill:
             mirror_base_path=tmp_path, staging_path=tmp_path,
             db_path=tmp_path / "a.db",
         )
-        conn = get_memory_connection()
-        orch = BurnOrchestrator(config, conn, MagicMock(), MagicMock())
         full = MediaType.BD25.usable_bytes - config.metadata_reserve_bytes
         pack = Pack(pack_id=1, sha256="a" * 64, size_bytes=full,
                     repo_id="r", is_pruned=False, created_at="")
         plans = [([pack], full)]
         reserve = config.metadata_reserve_bytes
-        kept, short = orch._trim_underfilled(plans, MediaType.BD25, 90,
-                                             partial=False, reserve=reserve)
+        kept, short = trim_underfilled(plans, MediaType.BD25, 90,
+                                       partial=False, reserve=reserve)
         assert kept == plans and short is None
-        kept, short = orch._trim_underfilled([([pack], full // 2)],
-                                             MediaType.BD25, 90, partial=False,
-                                             reserve=reserve)
+        kept, short = trim_underfilled([([pack], full // 2)],
+                                       MediaType.BD25, 90, partial=False,
+                                       reserve=reserve)
         assert kept == [] and short is not None
         assert round(short.fill_pct) == 50
 

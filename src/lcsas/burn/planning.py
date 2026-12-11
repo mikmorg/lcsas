@@ -1,0 +1,273 @@
+"""Planning a stage: which packs go on which volume (#969).
+
+Pure: it takes the packs, the media type and the measured disc metadata,
+and returns the plan.  It reads no catalog, no mirror and no file, and
+writes nothing; the caller measures the disc metadata
+(:func:`~lcsas.staging.metadata.measure_disc_metadata`) and passes the
+measurement in as a callable.  The one side effect is the error it logs
+before refusing packs too large for the media type.
+
+:meth:`lcsas.burn.orchestrator.BurnOrchestrator.stage` and
+:meth:`~lcsas.burn.orchestrator.BurnOrchestrator.plan_volumes` (which
+``lcsas consolidate`` previews with) plan through it, so both make the
+same volumes of the same packs.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+
+from lcsas.binpack.algorithm import first_fit_decreasing
+from lcsas.config.media import MediaType
+from lcsas.db.models import Pack
+from lcsas.exceptions import StagingError
+from lcsas.staging.metadata import DiscMetadataSize, pack_disc_bytes
+
+_logger = logging.getLogger(__name__)
+
+#: One planned volume: its packs, and their own size in bytes.
+PlannedVolume = tuple[list[Pack], int]
+
+#: Measures the metadata every disc of the stage carries, for this many
+#: packs and volumes: ``measure(pack_count, volume_count)``.
+Measure = Callable[[int, int], DiscMetadataSize]
+
+
+class DiscMetadataTooLargeError(StagingError):
+    """One disc cannot hold the disc metadata and a pack (#811)."""
+
+
+@dataclass(frozen=True)
+class UnderfilledVolume:
+    """A planned volume below the minimum fill, not staged (#701)."""
+
+    pack_count: int
+    data_bytes: int
+    pack_space_bytes: int
+    fill_pct: float
+    min_fill_pct: float
+
+    def describe(self, media_name: str) -> str:
+        return (
+            f"{self.pack_count} pack(s), {self.data_bytes:,} bytes: "
+            f"{self.fill_pct:.1f}% of a {media_name} volume's pack space "
+            f"({self.pack_space_bytes:,} bytes), below the minimum fill of "
+            f"{self.min_fill_pct:g}%"
+        )
+
+
+@dataclass(frozen=True)
+class VolumePlan:
+    """The volumes a stage makes, and the last one it left out."""
+
+    volumes: list[PlannedVolume]
+    # #701: the last planned volume, left out because it filled less of
+    # its pack space than the minimum fill.
+    underfilled: UnderfilledVolume | None = None
+
+
+def metadata_reserve(
+    packs: Sequence[Pack],
+    media_type: MediaType,
+    *,
+    configured_bytes: int,
+    measure: Measure,
+) -> tuple[int, DiscMetadataSize]:
+    """The space kept for the disc metadata on each volume (#811).
+
+    ``max(configured_bytes, measured + margin)``: the configured reserve
+    (``metadata_reserve_mb``) is a floor, and the measurement covers an
+    archive whose catalog and index files have outgrown it.  Returns the
+    reserve and the measurement.
+    """
+    measured = measure(len(packs), 1)
+    # The catalog gains rows for each volume of the stage: estimate how
+    # many volumes the packs need, then count them in.
+    space = media_type.usable_bytes - max(configured_bytes, measured.reserve)
+    if space > 0 and len(packs) > 1:
+        pack_bytes = sum(pack_disc_bytes(p.size_bytes) for p in packs)
+        extra = -(-pack_bytes // space)  # one more than needed
+        measured = measure(len(packs), 1 + extra)
+    return max(configured_bytes, measured.reserve), measured
+
+
+def plan_volumes(
+    packs: Sequence[Pack],
+    media_type: MediaType,
+    *,
+    reserve: int,
+    measured: DiscMetadataSize,
+    configured_bytes: int,
+    min_fill_pct: float = 0.0,
+    partial: bool = False,
+) -> VolumePlan:
+    """The volumes *packs* make on *media_type*, *reserve* bytes kept on
+    each for the disc metadata (:func:`metadata_reserve`).
+
+    Raises :class:`DiscMetadataTooLargeError` when one disc cannot hold
+    the metadata and the smallest pack, and ``ValueError`` naming the
+    packs too large for the media type.  The volumes are filled first
+    fit decreasing, each pack counted with its ISO 9660 overhead
+    (:func:`~lcsas.staging.metadata.pack_disc_bytes`).  With a
+    *min_fill_pct*, a last volume below it is left out
+    (:func:`trim_underfilled`) unless *partial*.
+    """
+    _check_metadata_fits(packs, media_type, reserve, measured,
+                         configured_bytes=configured_bytes)
+    volumes = _bin_pack(packs, media_type, reserve)
+    volumes, underfilled = trim_underfilled(
+        volumes, media_type, min_fill_pct, partial=partial, reserve=reserve,
+    )
+    return VolumePlan(volumes=volumes, underfilled=underfilled)
+
+
+def pack_space_bytes(media_type: MediaType, reserve: int) -> int:
+    """Bytes of packs one volume can hold: what :func:`plan_volumes` fills.
+
+    The medium's usable bytes (after the ECC share) less the metadata
+    *reserve*.  A volume with this many bytes of packs is 100% full.
+    """
+    return max(1, media_type.usable_bytes - reserve)
+
+
+def trim_underfilled(
+    volume_plans: list[PlannedVolume],
+    media_type: MediaType,
+    min_fill_pct: float,
+    *,
+    partial: bool,
+    reserve: int,
+) -> tuple[list[PlannedVolume], UnderfilledVolume | None]:
+    """Drop the last planned volume when it is below *min_fill_pct* (#701).
+
+    Fill is measured against the volume's pack space
+    (:func:`pack_space_bytes`), so a volume packed as full as it can be
+    is at 100%, whatever the medium's ECC share.  Only the last volume is
+    checked: the bin-packing fills each volume as far as the packs allow
+    before it starts the next, so the last one holds what is left over.
+    With *partial*, or no minimum, nothing is dropped.
+    """
+    if min_fill_pct <= 0 or partial or not volume_plans:
+        return volume_plans, None
+    packs, data_bytes = volume_plans[-1]
+    space = pack_space_bytes(media_type, reserve)
+    fill = data_bytes / space * 100
+    if fill >= min_fill_pct:
+        return volume_plans, None
+    return volume_plans[:-1], UnderfilledVolume(
+        pack_count=len(packs),
+        data_bytes=data_bytes,
+        pack_space_bytes=space,
+        fill_pct=fill,
+        min_fill_pct=min_fill_pct,
+    )
+
+
+def _check_metadata_fits(
+    packs: Sequence[Pack],
+    media_type: MediaType,
+    reserve: int,
+    measured: DiscMetadataSize,
+    *,
+    configured_bytes: int,
+) -> None:
+    """Refuse the stage when one disc cannot hold the disc metadata and
+    the smallest pack (#811), before anything is staged.
+
+    A pack too large for the medium even without metadata is left to
+    :func:`_bin_pack`, which names it.
+    """
+    if not packs:
+        return
+    usable = media_type.usable_bytes
+    smallest = min(pack_disc_bytes(p.size_bytes) for p in packs)
+    if reserve + smallest <= usable:
+        return
+    if smallest > usable - configured_bytes:
+        return  # the pack itself is too large: _bin_pack says so
+    raise DiscMetadataTooLargeError(
+        f"The metadata that goes on every disc needs {reserve:,} bytes "
+        f"({measured.total:,} measured: {measured.describe()}; plus "
+        f"a margin). A {media_type.name} disc holds {usable:,} bytes "
+        f"besides its error correction, so it has no room left for "
+        f"even the smallest pack ({smallest:,} bytes). Nothing was "
+        f"staged.",
+        recovery_hint=(
+            "Use a larger media type: 'lcsas stage --media <type>', "
+            "or media_type in lcsas.toml."
+        ),
+    )
+
+
+def _bin_pack(
+    packs: Sequence[Pack],
+    media_type: MediaType,
+    reserve: int,
+) -> list[PlannedVolume]:
+    """Bin-pack *packs* into volumes, *reserve* bytes kept on each.
+
+    Returns one ``(selected_packs, total_bytes)`` per volume;
+    total_bytes is the packs' own size.
+    """
+    remaining_packs = list(packs)
+    volume_plans: list[PlannedVolume] = []
+
+    while remaining_packs:
+        items = [
+            (p.sha256, pack_disc_bytes(p.size_bytes))
+            for p in remaining_packs
+        ]
+        selected_items, _leftover_items = first_fit_decreasing(
+            items,
+            capacity=media_type.usable_bytes,
+            reserved=reserve,
+        )
+
+        if not selected_items:
+            # None of the remaining packs fit — they're all too large.
+            usable = media_type.usable_bytes - reserve
+            oversized = [
+                p for p in remaining_packs
+                if pack_disc_bytes(p.size_bytes) > usable
+            ]
+            if oversized:
+                _logger.error(
+                    "%d pack(s) exceed %s usable capacity (%d bytes) "
+                    "and can never be archived on this media type: %s",
+                    len(oversized),
+                    media_type.name,
+                    usable,
+                    ", ".join(
+                        f"{p.sha256[:12]} ({p.size_bytes:,} B)"
+                        for p in oversized[:10]
+                    ),
+                )
+                details = ", ".join(
+                    f"{p.sha256[:12]} ({p.size_bytes:,} bytes)" for p in oversized
+                )
+                raise ValueError(
+                    f"{len(oversized)} pack(s) exceed {media_type.name} usable "
+                    f"capacity ({usable:,} bytes) and can never be archived on "
+                    f"this media type: {details}. "
+                    f"Consider using a larger media type (e.g. BDXL100)."
+                )
+            raise ValueError(
+                f"Cannot fit remaining packs into {media_type.name} "
+                f"(usable={media_type.usable_bytes}, "
+                f"reserved={reserve})"
+            )
+
+        selected_hashes = {sha for sha, _size in selected_items}
+        selected_packs = [
+            p for p in remaining_packs if p.sha256 in selected_hashes
+        ]
+        total_bytes = sum(p.size_bytes for p in selected_packs)
+        volume_plans.append((selected_packs, total_bytes))
+
+        remaining_packs = [
+            p for p in remaining_packs if p.sha256 not in selected_hashes
+        ]
+
+    return volume_plans

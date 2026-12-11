@@ -213,9 +213,9 @@ def test_a_receipt_finds_its_own_disc_among_several(cfg: Path) -> None:
     """Receipts are matched to the disc with their burn date and ISO
     hash, so a re-run of either of two receipts at one location is seen
     as already imported (#666, #969)."""
-    from lcsas.cli.commands.catalog import (
-        _receipt_already_imported,
-        _receipt_disc,
+    from lcsas.burn.receipt_import import (
+        receipt_already_imported,
+        receipt_disc,
     )
 
     c = get_connection(cfg.parent / "catalog.db")
@@ -226,17 +226,17 @@ def test_a_receipt_finds_its_own_disc_among_several(cfg: Path) -> None:
                               burn_date="2026-12-01T00:00:00+00:00",
                               iso_sha256="b" * 64)
         c.commit()
-        old_disc = _receipt_disc(c, 2, "Home", "2026-10-03T00:00:00+00:00",
-                                 "a" * 64)
-        new_disc = _receipt_disc(c, 2, "Home", "2026-12-01T00:00:00Z",
-                                 "b" * 64)
+        old_disc = receipt_disc(c, 2, "Home", "2026-10-03T00:00:00+00:00",
+                                "a" * 64)
+        new_disc = receipt_disc(c, 2, "Home", "2026-12-01T00:00:00Z",
+                                "b" * 64)
         assert old_disc is not None and old_disc.id == 3
         assert new_disc is not None and new_disc.id == new.id
-        assert _receipt_disc(c, 2, "Home", "2026-12-01T00:00:00Z",
-                             "a" * 64) is None
+        assert receipt_disc(c, 2, "Home", "2026-12-01T00:00:00Z",
+                            "a" * 64) is None
         for when, digest in (("2026-10-03T00:00:00+00:00", "a" * 64),
                              ("2026-12-01T00:00:00+00:00", "b" * 64)):
-            assert _receipt_already_imported(c, 2, "Home", when, digest)
+            assert receipt_already_imported(c, 2, "Home", when, digest)
     finally:
         c.close()
 

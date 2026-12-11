@@ -522,7 +522,7 @@ def _run_burn_pipeline(conn, *, repo: str | None = None) -> list[Path]:
         return []
     pack_sha256s = [p.sha256 for p in unarchived]
     # The plan stage() makes for exactly these packs, in the same order.
-    planned = len(orchestrator._multi_bin_pack(
+    planned = len(orchestrator.plan_volumes(
         orchestrator._packs_by_sha256(pack_sha256s), media,
     ))
     what = f"{repo}'s packs" if repo is not None else "the remaining packs"

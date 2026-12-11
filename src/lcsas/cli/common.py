@@ -592,48 +592,6 @@ def _config_mirror(config: LCSASConfig | None, name: str) -> Path | None:
     return repo_cfg.mirror_path if repo_cfg is not None else None
 
 
-def _restage_hint(location: str) -> str:
-    """The one next step for a disc that failed verification (#671).
-
-    It is what `lcsas stage --for-location` already does: packs of a
-    volume whose disc failed verification count as missing at that
-    location (``get_unarchived_or_missing_at_location``), so they are
-    staged again on a new volume.
-    """
-    return (
-        f"Stage it again for that location with 'lcsas stage "
-        f"--for-location {location}', then burn the new volume."
-    )
-
-
-def _reburn_hint(
-    conn: sqlite3.Connection, volume_id: int, location: str,
-) -> str:
-    """The one next step for a burn that failed verification and recorded
-    no disc (#728).
-
-    While the session's ISO is still in the staging area, burn the same
-    session again: the step the burn command itself prints, and it keeps
-    the volume and its label.  Once the ISO is gone, stage the packs again
-    for that location (:func:`_restage_hint`).
-    """
-    from lcsas.db.sessions import retained_iso_session
-    from lcsas.db.volume_copies import has_verified_disc_at
-
-    session_id = retained_iso_session(conn, volume_id)
-    if session_id is None:
-        return _restage_hint(location)
-    # #814: the burn skips a volume whose earlier disc there is still
-    # recorded as verified, unless --reburn.
-    reburn = (" --reburn" if has_verified_disc_at(conn, volume_id, location)
-              else "")
-    return (
-        f"Its ISO is still in the staging area: burn it again with "
-        f"'lcsas burn --session {session_id} --location {location}"
-        f"{reburn}'."
-    )
-
-
 def _size_text(n: int) -> str:
     """A size for owner output (#1009): GB from 0.1 GB up, else MB (or
     KB, or bytes), so a small volume does not read "0.0 GB"."""

@@ -15,10 +15,11 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from lcsas.burn.orchestrator import (
+from lcsas.burn import tool_versions
+from lcsas.burn.tool_versions import (
     DVDISASTER_MIN_VERSION,
     XORRISO_MIN_VERSION,
-    BurnOrchestrator,
+    check_tool_versions,
 )
 from lcsas.cli.main import main
 from lcsas.db.connection import get_connection
@@ -30,12 +31,12 @@ from lcsas.exceptions import BinaryError
 from lcsas.iso.xorriso import SubprocessXorrisoRunner
 
 # The real check; tests/unit/conftest.py stubs it for every other test.
-_REAL_PREFLIGHT = BurnOrchestrator._tool_version_preflight
+_REAL_PREFLIGHT = check_tool_versions
 
 
 @pytest.fixture(autouse=True)
 def _real_check(monkeypatch):
-    monkeypatch.setattr(BurnOrchestrator, "_tool_version_preflight",
+    monkeypatch.setattr(tool_versions, "check_tool_versions",
                         _REAL_PREFLIGHT)
 
 
@@ -47,12 +48,11 @@ def _tool(bin_dir: Path, name: str, banner: str) -> Path:
     return p
 
 
-def _orch(xorriso: Path, dvdisaster: Path) -> BurnOrchestrator:
-    return BurnOrchestrator(
-        MagicMock(), MagicMock(),
-        SubprocessXorrisoRunner(str(xorriso)),
-        SubprocessDVDisasterRunner(str(dvdisaster)),
-    )
+def _runners(
+    xorriso: Path, dvdisaster: Path,
+) -> tuple[SubprocessXorrisoRunner, SubprocessDVDisasterRunner]:
+    return (SubprocessXorrisoRunner(str(xorriso)),
+            SubprocessDVDisasterRunner(str(dvdisaster)))
 
 
 def test_minimums_are_the_documented_ones():
@@ -62,39 +62,39 @@ def test_minimums_are_the_documented_ones():
 
 def test_old_xorriso_is_refused(tmp_path):
     bins = tmp_path / "bin"
-    orch = _orch(_tool(bins, "xorriso", "xorriso 1.3.8 : RockRidge"),
-                 _tool(bins, "dvdisaster", "dvdisaster 0.79.10"))
+    tools = _runners(_tool(bins, "xorriso", "xorriso 1.3.8 : RockRidge"),
+                     _tool(bins, "dvdisaster", "dvdisaster 0.79.10"))
     with pytest.raises(BinaryError, match=r"version 1\.3\.8 is too old; 1\.4\.0\+"):
-        orch._tool_version_preflight(apply_ecc=False)
+        check_tool_versions(*tools, apply_ecc=False)
 
 
 def test_old_dvdisaster_is_refused_only_with_ecc(tmp_path):
     bins = tmp_path / "bin"
-    orch = _orch(_tool(bins, "xorriso", "xorriso 1.5.6 : RockRidge"),
-                 _tool(bins, "dvdisaster", "dvdisaster 0.72.4"))
+    tools = _runners(_tool(bins, "xorriso", "xorriso 1.5.6 : RockRidge"),
+                     _tool(bins, "dvdisaster", "dvdisaster 0.72.4"))
     with pytest.raises(BinaryError, match=r"version 0\.72\.4 is too old; 0\.79\.0\+"):
-        orch._tool_version_preflight(apply_ecc=True)
+        check_tool_versions(*tools, apply_ecc=True)
     # No ECC on this media: dvdisaster is not run, so not checked.
-    orch._tool_version_preflight(apply_ecc=False)
+    check_tool_versions(*tools, apply_ecc=False)
 
 
 def test_new_enough_tools_pass(tmp_path):
     bins = tmp_path / "bin"
-    orch = _orch(_tool(bins, "xorriso", "xorriso 1.5.6 : RockRidge"),
-                 _tool(bins, "dvdisaster", "dvdisaster 0.79.10 (unstable)"))
-    orch._tool_version_preflight(apply_ecc=True)
+    tools = _runners(_tool(bins, "xorriso", "xorriso 1.5.6 : RockRidge"),
+                     _tool(bins, "dvdisaster", "dvdisaster 0.79.10 (unstable)"))
+    check_tool_versions(*tools, apply_ecc=True)
 
 
 def test_missing_xorriso_is_refused(tmp_path):
-    orch = _orch(tmp_path / "no-such-xorriso", tmp_path / "no-such-dvdisaster")
+    tools = _runners(tmp_path / "no-such-xorriso",
+                     tmp_path / "no-such-dvdisaster")
     with pytest.raises(BinaryError, match="not found"):
-        orch._tool_version_preflight(apply_ecc=False)
+        check_tool_versions(*tools, apply_ecc=False)
 
 
 def test_fakes_are_not_checked():
     """An injected fake runner runs no binary, so it is not checked."""
-    orch = BurnOrchestrator(MagicMock(), MagicMock(), MagicMock(), MagicMock())
-    orch._tool_version_preflight(apply_ecc=True)
+    check_tool_versions(MagicMock(), MagicMock(), apply_ecc=True)
 
 
 # ---------------------------------------------------------------------------
@@ -175,4 +175,34 @@ def test_stage_dry_run_needs_no_tools(tmp_path, monkeypatch, capsys):
     assert main(["--config", str(cfg), "stage", "--dry-run"]) == 0
     out = capsys.readouterr()
     assert "too old" not in out.out + out.err
+    assert _sessions(cfg) == 0
+
+
+def test_stage_runs_the_injected_check(tmp_path):
+    """#969: the orchestrator takes the check as a dependency; stage()
+    runs the one it was given, with its own runners, before any side
+    effect."""
+    from lcsas.burn.orchestrator import BurnOrchestrator
+    from lcsas.config.settings import load_config
+
+    cfg = _catalog(tmp_path)
+    config = load_config(cfg)
+    xorriso, dvdisaster = MagicMock(), MagicMock()
+    calls: list[tuple[object, object, bool]] = []
+
+    def refuse(x: object, d: object, *, apply_ecc: bool) -> None:
+        calls.append((x, d, apply_ecc))
+        raise BinaryError("injected check refused")
+
+    conn = get_connection(cfg.parent / "catalog.db")
+    try:
+        orch = BurnOrchestrator(config, conn, xorriso, dvdisaster,
+                                tool_preflight=refuse)
+        with pytest.raises(BinaryError, match="injected check refused"):
+            orch.stage()
+    finally:
+        conn.close()
+    # TEST_TINY carries no ECC.
+    assert calls == [(xorriso, dvdisaster, False)]
+    xorriso.create_iso.assert_not_called()
     assert _sessions(cfg) == 0

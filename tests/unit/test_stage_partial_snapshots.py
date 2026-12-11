@@ -83,8 +83,8 @@ def _env(tmp_path, monkeypatch, *, fail_on: int | None = None,
     orch = BurnOrchestrator(config, conn, xorriso, MagicMock(),
                             prompt=NullOperatorPrompt())
 
-    plans = orch._multi_bin_pack(get_unarchived_packs(conn),
-                                 MediaType.TEST_TINY)
+    plans = orch.plan_volumes(get_unarchived_packs(conn),
+                              MediaType.TEST_TINY)
     assert [len(p) for p, _b in plans] == [1, 1, 1]
     order = [p[0].sha256 for p, _b in plans]
 

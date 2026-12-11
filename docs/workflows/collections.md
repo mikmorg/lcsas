@@ -197,8 +197,8 @@ waiting for more data is the normal case for a scheduled run.
 `--partial` stages the last volume whatever its fill. Use it for the
 final disc before a drill, or when a backup must reach a location now.
 
-**Source refs:** `BurnOrchestrator.stage`, `_trim_underfilled`,
-`_pack_space_bytes`, `UnderfilledVolume`
+**Source refs:** `BurnOrchestrator.stage`; `trim_underfilled`,
+`pack_space_bytes`, `UnderfilledVolume` in `src/lcsas/burn/planning.py`
 (`src/lcsas/burn/orchestrator.py`).
 
 ---
@@ -354,7 +354,8 @@ Exit codes of `stage --collection`, for a script:
   `_load_collections`, `collection_password_errors`, `unknown_toml_keys`,
   `_type_errors`.
 - `src/lcsas/burn/orchestrator.py`: `BurnOrchestrator.stage`,
-  `_trim_underfilled`, `_pack_space_bytes`, `UnderfilledVolume`.
+  `trim_underfilled`, `pack_space_bytes`, `UnderfilledVolume`
+  (`src/lcsas/burn/planning.py`).
 - `src/lcsas/cli/commands/stage.py`: `cmd_stage`, `_stage_collection_and_fill`,
   `_collection_catalog_check`; `src/lcsas/cli/commands/config.py`:
   `cmd_config_check`, `_config_check_collections`;

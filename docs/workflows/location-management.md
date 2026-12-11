@@ -454,7 +454,7 @@ by staging and burning *only* the packs that location is missing.
    (`BurnOrchestrator.stage()`). The CLI prints the message and exits 1.
 
 6. The remaining pipeline is identical to a fresh burn: FFD bin-pack
-   (`BurnOrchestrator._multi_bin_pack()`), staging-dir build with
+   (`plan_volumes()` in `src/lcsas/burn/planning.py`), staging-dir build with
    disc catalog injection, ISO image mastering via xorriso, ECC via
    DVDisaster, then `burn_session()`.
 
