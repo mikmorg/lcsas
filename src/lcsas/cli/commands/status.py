@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from lcsas.burn.next_step import (
     SplitAfterStage,
     burn_command,
+    kept_split_after_stage,
     off_disc_clause,
     reburn_hint,
     split_after_stage,
@@ -373,7 +374,10 @@ def _status_json(
 
     ``staged_before_split`` (#1144) lists the burn sessions waiting to be
     burned that were staged before a repository's password was split:
-    the text output's warning, and what ``burn`` refuses.
+    the text output's warning, and what ``burn`` refuses.  #1147: then
+    the sessions whose burned volumes' ISOs are kept and predate a split
+    (``burn`` refuses to burn them again).  A session with volumes of
+    both kinds has one entry for each, with its own labels.
     """
     from lcsas.db.locations import list_locations
 
@@ -770,6 +774,10 @@ def _cmd_status(args: argparse.Namespace) -> int:
         ]
         burn_cmds = [(ws, labels) for ws, labels in burn_cmds if labels]
         split_late = split_after_stage(conn, [ws for ws, _ in burn_cmds])
+        # #1147: and the kept ISOs of burned volumes, which 'burn' refuses
+        # to burn again for the same reason.  One list for the text and
+        # the JSON.
+        split_late += kept_split_after_stage(conn)
         waiting_off_disc = off_disc_clause(conn, waiting) if waiting else ""
         incomplete_off_disc = (off_disc_clause(conn, incomplete)
                                if incomplete else "")

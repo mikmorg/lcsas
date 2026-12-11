@@ -195,6 +195,13 @@ class SplitAfterStage:
     #: Of those, the ones with a disc in service at that location (the
     #: disc a ``--reburn`` replaces).
     replacing: list[str] = field(default_factory=list)
+    #: #1147: the session also has volumes that were never burned.
+    #: ``stage --clean`` refuses it until ``session abort`` deletes them.
+    unburned_too: bool = False
+
+
+#: The location a hint names when it does not know one (#1147).
+ANY_LOCATION = "<location>"
 
 
 def _splits_since(
@@ -258,6 +265,9 @@ def burned_split_after_stage(
     that replaces the one there).  Its ISO was mastered at stage time, so
     the new disc would not show the split either.  The session's volumes
     never burned are :func:`split_after_stage`'s.
+
+    #1147: *location* :data:`ANY_LOCATION` is a burn for a location not
+    named yet; no disc is recorded there, so every such volume counts.
     """
     from lcsas.db.key_escrow import can_record_splits
     from lcsas.db.volume_copies import discs_of_volume_at, has_verified_disc_at
@@ -289,8 +299,56 @@ def burned_split_after_stage(
     since = _splits_since(conn, session_id)
     if since is None:
         return None
+    unburned = conn.execute(
+        """SELECT 1 FROM session_volumes sv
+           JOIN volumes v ON v.volume_id = sv.volume_id
+           WHERE sv.session_id = ? AND v.status IN ('STAGING', 'BURNING')
+           LIMIT 1""",
+        (session_id,),
+    ).fetchone() is not None
     return SplitAfterStage(WaitingSession(session_id, location, labels),
-                           *since, burned=True, replacing=replacing)
+                           *since, burned=True, replacing=replacing,
+                           unburned_too=unburned)
+
+
+def split_refusals(
+    conn: sqlite3.Connection, session_id: str, location: str,
+    *, reburn: bool,
+) -> list[SplitAfterStage]:
+    """What ``lcsas burn --session`` *session_id* ``--location``
+    *location* refuses as staged before a password split (#1009).
+
+    Its volumes that never burned, as ``status`` sees them (``session
+    abort`` removes those), and #1144 its burned volumes that a burn at
+    *location* would burn again from their kept ISOs.  #1147: a hint
+    that would name that burn (``status``, ``catalog import-receipts``,
+    ``burn``'s list of kept sessions) gives these texts instead.
+    """
+    found = split_after_stage(conn, [
+        ws for ws in waiting_sessions(conn) if ws.session_id == session_id])
+    burned = burned_split_after_stage(conn, session_id, location,
+                                      reburn=reburn)
+    return found + ([burned] if burned is not None else [])
+
+
+def kept_split_after_stage(
+    conn: sqlite3.Connection,
+) -> list[SplitAfterStage]:
+    """The burned volumes whose kept ISOs predate a password split
+    (#1147): one entry per session not cleaned, oldest first.
+
+    A session keeps its ISOs to burn discs for another location
+    (BURN-06); ``burn`` refuses that burn once a password was split
+    after the stage (:func:`burned_split_after_stage`).  The location
+    is :data:`ANY_LOCATION`.
+    """
+    found: list[SplitAfterStage] = []
+    for ws in kept_sessions(conn):
+        late = burned_split_after_stage(conn, ws.session_id, ANY_LOCATION,
+                                        reburn=False)
+        if late is not None:
+            found.append(late)
+    return found
 
 
 def split_after_stage_text(found: SplitAfterStage) -> str:
@@ -318,13 +376,26 @@ def split_after_stage_text(found: SplitAfterStage) -> str:
                           for label in found.replacing)
         first = (f"record {'its disc' if one else 'their discs'} at "
                  f"{s.location} as deprecated ({steps}), then ")
-    return (
+    burned = (
         f"{head} {'That volume was' if one else 'Those volumes were'} "
         f"burned before, so do not burn {'it' if one else 'them'} again "
-        f"from this session: {first}stage the packs again with 'lcsas "
-        f"stage --for-location {s.location}' and burn the new volumes. "
-        f"'lcsas stage --clean --session {s.session_id}' removes this "
-        f"session's ISOs."
+        f"from this session"
+    )
+    restage = (f"stage the packs again with 'lcsas stage --for-location "
+               f"{s.location}' and burn the new volumes.")
+    if found.unburned_too:
+        # #1147: 'stage --clean' refuses a session while a volume of it
+        # was never burned (clean_session); 'session abort' deletes those
+        # volumes and removes all the session's ISOs.
+        return (
+            f"{burned}. First run 'lcsas session abort {s.session_id}'. "
+            f"It deletes the session's volumes that were never burned and "
+            f"removes all its ISOs ('lcsas stage --clean' refuses the "
+            f"session while those volumes remain). Then {first}{restage}"
+        )
+    return (
+        f"{burned}: {first}{restage} 'lcsas stage --clean --session "
+        f"{s.session_id}' removes this session's ISOs."
     )
 
 
@@ -351,7 +422,9 @@ def reburn_hint(
     While the session's ISO is still in the staging area, burn the same
     session again: the step the burn command itself prints, and it keeps
     the volume and its label.  Once the ISO is gone, stage the packs again
-    for that location (:func:`restage_hint`).
+    for that location (:func:`restage_hint`).  #1147: when ``burn``
+    refuses that burn (the session was staged before a password split),
+    the split's fix (:func:`split_after_stage_text`) instead.
     """
     from lcsas.db.sessions import retained_iso_session
     from lcsas.db.volume_copies import has_verified_disc_at
@@ -361,8 +434,12 @@ def reburn_hint(
         return restage_hint(location)
     # #814: the burn skips a volume whose earlier disc there is still
     # recorded as verified, unless --reburn.
-    reburn = (" --reburn" if has_verified_disc_at(conn, volume_id, location)
-              else "")
+    again = has_verified_disc_at(conn, volume_id, location)
+    # #1147: never a burn that 'burn' refuses (staged before a split).
+    refused = split_refusals(conn, session_id, location, reburn=again)
+    if refused:
+        return " ".join(split_after_stage_text(f) for f in refused)
+    reburn = " --reburn" if again else ""
     return (
         f"Its ISO is still in the staging area: burn it again with "
         f"'lcsas burn --session {session_id} --location {location}"
