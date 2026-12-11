@@ -137,8 +137,26 @@ def _load(iso: Path, device: str) -> None:
 
 
 def _unload() -> None:
-    _cdemu("unload", "0")
-    time.sleep(1)
+    """Empty cdemu device 0, and wait until it reports nothing loaded.
+
+    One ``cdemu unload`` can fail while the kernel or udev still holds
+    the medium just after a read (seen once in the rc15 gate: the next
+    load then failed with "Device is already loaded").  So retry until
+    ``status`` shows the device empty; raise only if it never empties.
+    """
+    deadline = time.monotonic() + 30
+    last: RuntimeError | None = None
+    while True:
+        try:
+            _cdemu("unload", "0")
+        except RuntimeError as exc:  # nothing loaded, or the device is busy
+            last = exc
+        time.sleep(1)
+        if _loaded_image() is None:
+            return
+        if time.monotonic() > deadline:
+            raise RuntimeError(
+                f"cdemu device 0 still has a medium after unload: {last}")
 
 
 @pytest.fixture
