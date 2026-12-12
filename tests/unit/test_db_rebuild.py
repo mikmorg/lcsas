@@ -1211,11 +1211,10 @@ class TestRebuildDamagedDisc:
     def test_good_damaged_good(self, tmp_path: Path) -> None:
         discs = self._three_discs(tmp_path)
         output_db = tmp_path / "master.db"
-        # The damaged disc is merged second: a good disc follows it.
-        good1, damaged, good2 = (
-            rebuild._source_freshness(d / "catalog.db") for d in discs
-        )
-        assert good1 > damaged > good2
+        # Since #963 the damaged file is refused when it is read, before
+        # any merge (the #820 rollback itself: TestRebuildRollbackReached).
+        damaged = discs[1]
+        assert rebuild._read_source(damaged, damaged / "catalog.db").refusal
 
         result = rebuild.rebuild_catalog(discs, output_db)
 
@@ -1319,3 +1318,346 @@ def test_disc_catalog_states(tmp_path: Path) -> None:
     state = inspect_disc_catalog(good)
     assert state.kind == "newer"
     assert f"schema v{schema.CURRENT_SCHEMA_VERSION + 1}" in state.describe()
+
+
+# ── Characterization of the merge state (C3, #1160) ──────────────────
+#
+# These pin what a catalog rebuild does through rebuild_catalog: the
+# #820 rollback (actually reached: since #963 a damaged file is refused
+# before any merge), a rebuild into an existing master catalog (the
+# freshness baseline and its +inf tie), and the order and text of every
+# warning, error and log line.
+
+def _label(n: int) -> str:
+    return f"LCSAS_BD25_2026_{n:04d}"
+
+
+def _keep_mtime_write(catalog_db: Path, sql: list[tuple[str, tuple]]) -> None:
+    """Run *sql* on a disc catalog with foreign keys off (a raw
+    connection), keeping the file's mtime."""
+    import sqlite3
+
+    mtime = catalog_db.stat().st_mtime
+    conn = sqlite3.connect(catalog_db)
+    for statement, params in sql:
+        conn.execute(statement, params)
+    conn.commit()
+    conn.close()
+    os.utime(catalog_db, (mtime, mtime))
+
+
+def _add_disc_at_unknown_place(disc: Path, volume_uuid: str,
+                               burn_date: str) -> None:
+    """A disc record whose location is in no locations row: the merge of
+    this disc catalog fails on the output's FOREIGN KEY check."""
+    _keep_mtime_write(disc / "catalog.db", [(
+        "INSERT INTO volume_copies (volume_id, location, status, burn_date, "
+        "uuid) SELECT volume_id, 'nowhere', 'ACTIVE', ?, ? FROM volumes "
+        "WHERE uuid = ?",
+        (burn_date, f"disc-of-{volume_uuid}", volume_uuid),
+    )])
+
+
+def _write_volume_info(disc: Path, label: str, uuid_: str) -> None:
+    (disc / "volume_info.json").write_text(
+        f'{{"label": "{label}", "uuid": "{uuid_}"}}', encoding="utf-8",
+    )
+
+
+def _status(db: Path, uuid_: str) -> str:
+    conn = get_connection(db)
+    try:
+        return str(conn.execute(
+            "SELECT status FROM volumes WHERE uuid = ?", (uuid_,)
+        ).fetchone()[0])
+    finally:
+        conn.close()
+
+
+def _split(db: Path, repo_id: str = "repo1") -> tuple | None:
+    conn = get_connection(db)
+    try:
+        row = conn.execute(
+            "SELECT threshold, shares, slip39_id FROM key_escrow "
+            "WHERE repo_id = ?", (repo_id,)
+        ).fetchone()
+    finally:
+        conn.close()
+    return None if row is None else tuple(row)
+
+
+def _resurrection(label: str, stale: str, fresh: str) -> str:
+    return (
+        f"volume {label}: an older disc catalog records {stale} but a "
+        f"newer one records {fresh} — keeping {fresh}. If you physically "
+        f"hold a disc of this volume, verify it with 'lcsas verify {label} "
+        f"--disc'."
+    )
+
+
+class TestRebuildRollbackReached:
+    """#820, reached: a disc catalog that reads fine but fails to merge."""
+
+    def test_failed_disc_leaves_no_warning_and_no_status(
+        self, tmp_path: Path,
+    ) -> None:
+        fresh = _build_disc(
+            tmp_path, "fresh", STALE_MTIME,
+            [(_label(1), "uuid-1", "DESTROYED", "2026-03-01 00:00:00")],
+        )
+        stale = _build_disc(
+            tmp_path, "stale", FRESH_MTIME,
+            [(_label(1), "uuid-1", "VERIFIED", "2026-01-01 00:00:00")],
+        )
+        _add_disc_at_unknown_place(stale, "uuid-1", "2026-01-02")
+        assert not rebuild._read_source(stale, stale / "catalog.db").refusal
+
+        output = tmp_path / "master.db"
+        result = rebuild.rebuild_catalog([stale, fresh], output)
+
+        assert (result.discs_processed, result.discs_skipped) == (1, 1)
+        assert len(result.errors) == 1
+        assert "FOREIGN KEY constraint failed" in result.errors[0]
+        # The stale disc's resurrection warning went with its merge.
+        assert result.warnings == []
+        assert _status(output, "uuid-1") == "DESTROYED"
+
+    def test_failed_fresher_disc_does_not_keep_its_freshness(
+        self, tmp_path: Path,
+    ) -> None:
+        """The failed disc is the freshest and touched a volume and a
+        split record the master already had.  Its freshness for them is
+        rolled back with its rows, so a staler disc that is still newer
+        than the master decides both."""
+        master = _build_disc(
+            tmp_path, "master", STALE_MTIME,
+            [(_label(1), "uuid-1", "VERIFIED", "2026-01-01 00:00:00")],
+        )
+        failing = _build_disc(
+            tmp_path, "failing", STALE_MTIME,
+            [(_label(1), "uuid-1", "DESTROYED", "2026-01-01 00:00:00"),
+             (_label(3), "uuid-3", "VERIFIED", "2026-05-01 00:00:00")],
+        )
+        # repo1 (known, no split: it would clear repo1's record) sorts
+        # before repo2, whose split row breaks the output's NOT NULL.
+        _keep_mtime_write(failing / "catalog.db", [
+            ("DROP TABLE key_escrow", ()),
+            ("CREATE TABLE key_escrow (repo_id TEXT PRIMARY KEY, "
+             "threshold INTEGER, shares INTEGER, slip39_id INTEGER, "
+             "split_at DATETIME)", ()),
+            ("INSERT INTO key_escrow VALUES ('repo2', NULL, 3, 9, "
+             "'2026-04-01T00:00:00+00:00')", ()),
+        ])
+        middle = _build_disc(
+            tmp_path, "middle", STALE_MTIME,
+            [(_label(1), "uuid-1", "DEPRECATED", "2026-01-01 00:00:00"),
+             (_label(2), "uuid-2", "VERIFIED", "2026-03-01 00:00:00")],
+        )
+        _keep_mtime_write(middle / "catalog.db", [(
+            "INSERT INTO key_escrow (repo_id, threshold, shares, slip39_id, "
+            "split_at) VALUES ('repo1', 2, 3, 7, '2026-02-15T00:00:00+00:00')",
+            (),
+        )])
+
+        output = master / "catalog.db"
+        result = rebuild.rebuild_catalog([failing, middle], output)
+
+        assert (result.discs_processed, result.discs_skipped) == (1, 1)
+        assert "NOT NULL constraint failed" in result.errors[0]
+        assert result.warnings == []
+        assert _status(output, "uuid-1") == "DEPRECATED"
+        assert _split(output) == (2, 3, 7)
+        assert result.splits_merged == 1
+
+
+class TestRebuildIntoMaster:
+    """A rebuild into an existing master catalog: its rows set a baseline
+    of (newest row, +inf), so only a strictly newer disc overrides it."""
+
+    def test_master_newer_status_beats_a_staler_disc(
+        self, tmp_path: Path,
+    ) -> None:
+        master = _build_disc(
+            tmp_path, "master", STALE_MTIME,
+            [(_label(1), "uuid-1", "DESTROYED", "2026-03-01 00:00:00")],
+        )
+        disc = _build_disc(
+            tmp_path, "disc", FRESH_MTIME,
+            [(_label(1), "uuid-1", "VERIFIED", "2026-01-01 00:00:00")],
+        )
+        output = master / "catalog.db"
+        result = rebuild.rebuild_catalog([disc], output)
+        assert result.ok
+        assert _status(output, "uuid-1") == "DESTROYED"
+        assert result.warnings == [
+            _resurrection(_label(1), "VERIFIED", "DESTROYED"),
+        ]
+
+    def test_equal_rows_do_not_override_the_master(
+        self, tmp_path: Path,
+    ) -> None:
+        master = _build_disc(
+            tmp_path, "master", STALE_MTIME,
+            [(_label(1), "uuid-1", "VERIFIED", "2026-02-01 00:00:00")],
+        )
+        disc = _build_disc(
+            tmp_path, "disc", FRESH_MTIME,
+            [(_label(1), "uuid-1", "DESTROYED", "2026-02-01 00:00:00")],
+        )
+        output = master / "catalog.db"
+        result = rebuild.rebuild_catalog([disc], output)
+        assert result.ok
+        assert _status(output, "uuid-1") == "VERIFIED"
+        assert result.warnings == []
+
+    def test_a_strictly_fresher_disc_overrides_the_master(
+        self, tmp_path: Path,
+    ) -> None:
+        master = _build_disc(
+            tmp_path, "master", STALE_MTIME,
+            [(_label(1), "uuid-1", "VERIFIED", "2026-02-01 00:00:00")],
+        )
+        disc = _build_disc(
+            tmp_path, "disc", STALE_MTIME,
+            [(_label(1), "uuid-1", "DESTROYED", "2026-02-01 00:00:00"),
+             (_label(2), "uuid-2", "VERIFIED", "2026-02-02 00:00:00")],
+        )
+        output = master / "catalog.db"
+        result = rebuild.rebuild_catalog([disc], output)
+        assert result.ok
+        assert _status(output, "uuid-1") == "DESTROYED"
+        assert result.warnings == []
+
+    def test_master_without_a_split_stays_cleared(
+        self, tmp_path: Path,
+    ) -> None:
+        """The master knows repo1 through newer rows and records no split:
+        an older disc's split does not come back."""
+        master = _build_disc(
+            tmp_path, "master", STALE_MTIME,
+            [(_label(2), "uuid-2", "VERIFIED", "2026-03-01 00:00:00")],
+        )
+        disc = TestRebuildKeepsPasswordSplits._disc_with_split(
+            tmp_path, "d1", FRESH_MTIME,
+            (2, 3, 7, "2026-02-01T00:00:00+00:00"),
+        )
+        output = master / "catalog.db"
+        result = rebuild.rebuild_catalog([disc], output)
+        assert result.ok and result.splits_merged == 0
+        assert _split(output) is None
+
+    def test_a_newer_disc_split_reaches_the_master(
+        self, tmp_path: Path,
+    ) -> None:
+        master = _build_disc(
+            tmp_path, "master", STALE_MTIME,
+            [(_label(2), "uuid-2", "VERIFIED", "2026-03-01 00:00:00")],
+        )
+        disc = TestRebuildKeepsPasswordSplits._disc_with_split(
+            tmp_path, "d1", STALE_MTIME,
+            (2, 3, 7, "2026-04-01T00:00:00+00:00"),
+        )
+        output = master / "catalog.db"
+        result = rebuild.rebuild_catalog([disc], output)
+        assert result.ok and result.splits_merged == 1
+        assert _split(output) == (2, 3, 7)
+
+
+def test_every_message_in_order(tmp_path: Path, caplog) -> None:
+    """A golden of every warning, error and log line a rebuild gives,
+    in order: discs in merge order (freshest first, a missing catalog
+    last), each disc's resurrection warnings before its newer-LCSAS
+    warning, then the is_pruned summary, then the VERIFY_FAIL hold."""
+    import logging
+
+    caplog.set_level(logging.INFO, logger="lcsas.db.rebuild")
+    a, b = "a" * 64, "b" * 64
+    # d1, the freshest: L1 destroyed; L2 is its own volume, still
+    # STAGING, with a failed verification.
+    d1 = _build_disc(
+        tmp_path, "d1", STALE_MTIME,
+        [(_label(1), "uuid-1", "DESTROYED", "2026-01-01 00:00:00"),
+         (_label(2), "uuid-2", "STAGING", "2026-05-01 00:00:00")],
+        ((a, 100, 1, "uuid-1"),),
+    )
+    _keep_mtime_write(d1 / "catalog.db", [(
+        "INSERT INTO volume_events (volume_id, event_type, event_date, "
+        "detail) SELECT volume_id, 'VERIFY_FAIL', '2026-05-01 00:00:00', "
+        "'x' FROM volumes WHERE uuid = 'uuid-2'", (),
+    )])
+    _write_volume_info(d1, _label(2), "uuid-2")
+    # d4 reads fine but fails to merge.
+    d4 = _build_disc(
+        tmp_path, "d4", STALE_MTIME,
+        [(_label(5), "uuid-5", "VERIFIED", "2026-04-01 00:00:00")],
+    )
+    _add_disc_at_unknown_place(d4, "uuid-5", "2026-04-01")
+    _write_volume_info(d4, _label(5), "uuid-5")
+    # d3 holds a repository status this LCSAS does not know.
+    d3 = _build_disc(
+        tmp_path, "d3", STALE_MTIME,
+        [(_label(4), "uuid-4", "VERIFIED", "2026-03-01 00:00:00")],
+    )
+    _keep_mtime_write(d3 / "catalog.db", [
+        ("UPDATE repositories SET status = 'frozen'", ()),
+    ])
+    # d2, the stalest catalog, written by a newer LCSAS.
+    d2 = _build_disc(
+        tmp_path, "d2", STALE_MTIME,
+        [(_label(1), "uuid-1", "VERIFIED", "2026-01-01 00:00:00"),
+         (_label(3), "uuid-3", "VERIFIED", "2026-02-01 00:00:00")],
+        ((a, 100, 0, "uuid-1"), (b, 100, 0, "uuid-3")),
+    )
+    newer = schema.CURRENT_SCHEMA_VERSION + 1
+    _keep_mtime_write(d2 / "catalog.db", [
+        ("INSERT INTO schema_version (version) VALUES (?)", (newer,)),
+    ])
+    d5 = tmp_path / "d5"
+    d5.mkdir()
+
+    output = tmp_path / "master.db"
+    result = rebuild.rebuild_catalog([d5, d2, d3, d4, d1], output)
+
+    current = schema.CURRENT_SCHEMA_VERSION
+    assert result.warnings == [
+        _resurrection(_label(1), "VERIFIED", "DESTROYED"),
+        f"disc at {d2} was written by a newer LCSAS (schema v{newer}). "
+        f"Every value in it fits this LCSAS and was merged, but a newer "
+        f"LCSAS may record more than this one reads: rebuild with that "
+        f"version if you have it.",
+        "1 pack record(s) in staler disc catalogs disagreed on is_pruned "
+        "— kept the freshest catalog's view (discs are merged "
+        "newest-first).",
+        f"volume {_label(2)}: its disc was read, but a catalog records "
+        f"that a burn of it failed verification, so it stays STAGING. "
+        f"Check the disc with 'lcsas verify {_label(2)} --disc --location "
+        f"<where it is kept>'.",
+    ]
+    refusal = (
+        f"disc at {d3}: its catalog holds values this LCSAS does not know "
+        f"(repositories.status holds 'frozen'), though it says schema "
+        f"v{current}: it may be damaged. Nothing from it was merged."
+    )
+    failure = (
+        f"disc {_label(5)} ({d4}): its catalog is damaged or unreadable "
+        f"(FOREIGN KEY constraint failed). Nothing from it was merged."
+    )
+    assert result.errors == [failure, refusal, f"No catalog.db at {d5}"]
+    assert (result.discs_processed, result.discs_skipped) == (2, 3)
+    assert (result.as_of, result.newest_disc) == ("2026-05-01", _label(2))
+    assert result.needs_verify == []
+    assert result.burn_unknown == []
+    assert (result.label_mark, result.label_mark_label) == (5, "")
+
+    logged = [(r.levelname, r.getMessage()) for r in caplog.records
+              if r.name == "lcsas.db.rebuild"]
+    assert logged == [
+        ("INFO", f"Merging catalog from: {d1}"),
+        ("INFO", "  → 1 repositories, 2 volumes, 1 packs, 0 snapshots merged"),
+        ("INFO", f"Merging catalog from: {d4}"),
+        ("ERROR", failure),
+        ("ERROR", refusal),
+        ("INFO", f"Merging catalog from: {d2}"),
+        ("INFO", "  → 0 repositories, 1 volumes, 1 packs, 0 snapshots merged"),
+        ("WARNING", f"No catalog.db found at {d5} — skipping."),
+    ]
