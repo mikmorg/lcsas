@@ -238,8 +238,14 @@ def _cmd_repo_set_status(
             return 0, repo, False, join
         # #1156 review: the table named by the word must not hold another
         # repository's key files, or none of a retired one's it names.
-        doubt = (join.mirror_doubt(args.repo_id, repo)
-                 if status == REPO_STATUS_ACTIVE else None)
+        # Typed as a catalog ID or name, the row is still joined by its
+        # name to the table of that name once active: check that table's
+        # mirror too (a rebuilt catalog, #1166 re-review).
+        doubt = None
+        if status == REPO_STATUS_ACTIVE:
+            doubt = join.mirror_doubt(args.repo_id, repo)
+            if doubt is None and repo.name != args.repo_id:
+                doubt = join.mirror_doubt(repo.name, repo)
         if doubt is not None:
             logger.error("%s Nothing was activated.", doubt)
             return 1, None, False, None

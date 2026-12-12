@@ -300,3 +300,20 @@ def test_a_split_whose_password_opens_another_sets_key_file_is_refused(
         assert get_repo(conn, alpha).encryption_key_id == "c" * 64
     finally:
         conn.close()
+
+
+def test_activate_by_the_catalog_id_reads_the_named_tables_key_files(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Typed as its catalog ID, the old set would still be joined by its
+    name to [repos.photos] once active, and the new set's packs staged
+    under it: the table's mirror holds the new set's key file, so the
+    activation is refused."""
+    db, cfg = _cli_state(tmp_path)
+    assert main(["--config", str(cfg), "repo", "activate", "id-old"]) == 1
+    assert "Nothing was activated." in caplog.text
+    conn = get_connection(db)
+    try:
+        assert get_repo(conn, "id-old").status == "retired"
+    finally:
+        conn.close()
