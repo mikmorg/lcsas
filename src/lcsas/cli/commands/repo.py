@@ -213,7 +213,7 @@ def _cmd_repo_set_status(
     catalog ID.
     """
     from lcsas.config.table_join import Reads, TableJoin
-    from lcsas.db.repos import set_repo_status
+    from lcsas.db.repos import REPO_STATUS_ACTIVE, set_repo_status
 
     db_path = _resolve_db_path(args)
     # _open_catalog's write mode (not mode="read"): a
@@ -236,6 +236,13 @@ def _cmd_repo_set_status(
                 f"{status}."
             )
             return 0, repo, False, join
+        # #1156 review: the table named by the word must not hold another
+        # repository's key files, or none of a retired one's it names.
+        doubt = (join.mirror_doubt(args.repo_id, repo)
+                 if status == REPO_STATUS_ACTIVE else None)
+        if doubt is not None:
+            logger.error("%s Nothing was activated.", doubt)
+            return 1, None, False, None
         repo = set_repo_status(conn, repo.repo_id, status)
 
     logger.info(f"Repository '{repo.name}' ({repo.repo_id}) is now {status}.")
@@ -420,14 +427,19 @@ def cmd_repo_remove(args: argparse.Namespace) -> int:
 
     with _open_catalog(args) as conn:
         try:
-            repo = TableJoin.of(
+            join = TableJoin.of(
                 conn, _config_if_loadable(args), reads=Reads.NONE,
-            ).find(args.repo_id)
+            )
+            repo = join.find(args.repo_id)
         except ValueError as exc:
             logger.error(str(exc))
             return 1
         if repo is None:
             logger.error(f"Repository '{args.repo_id}' not found.")
+            return 1
+        doubt = join.mirror_doubt(args.repo_id, repo)
+        if doubt is not None:
+            logger.error("%s Nothing was deleted.", doubt)
             return 1
 
         burned = _burned_volume_labels(conn, repo.repo_id)

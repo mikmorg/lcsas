@@ -13,7 +13,9 @@ often.  Every archive must keep the join's invariants:
 - I8: ``find(t)`` is ``repository(t)`` for a table name (for a table
   refused only for the name of one retired row, that row:
   ``retired_names``), and ``find(ref(r))`` is ``r`` for every row whose
-  catalog ID is not itself the name of a table placed elsewhere.
+  catalog ID is not itself the name of a table placed elsewhere;
+- a table names a retired row (``retired_names``) only while no active
+  row with no mirror path is left with no table (#1156 review).
 """
 from __future__ import annotations
 
@@ -137,3 +139,17 @@ def test_find_and_ref_round_trip(
         if rid in tables and names.get(rid) != rid:
             continue  # its ID is a table placed elsewhere: no word left
         assert join.find(join.ref(rid)) is repo
+
+
+@examples(100)
+@given(_rows, _tables)
+def test_no_retired_name_while_an_active_row_may_be_the_table(
+    rows: list[tuple[str, str, bool]], tables: dict[str, str],
+) -> None:
+    join = _join(rows, tables)
+    joined = join.config_names()
+    open_active = [r for r in join.repositories
+                   if r.status == "active" and not r.mirror_path
+                   and r.repo_id not in joined]
+    if open_active:
+        assert join.retired_names == {}

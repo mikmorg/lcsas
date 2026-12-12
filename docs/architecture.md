@@ -248,9 +248,19 @@ key_escrow (
 > each `[repos.<name>]` table is placed on its catalog repository by
 > mirror path, then by the catalog name of an active repository, its
 > catalog ID, or the catalog name of an active repository ignoring case,
-> then by key file (`scan` only). A `--repo` word that is a table name
-> means that table's repository (`TableJoin.find`); any other word is a
-> catalog name, then a catalog ID, then a catalog name ignoring case.
+> then by key file (`scan` only). A table its name placed is refused
+> when its mirror holds the key file of exactly one other repository. A
+> retired repository is never placed by its name; a table refused only
+> for the name of one retired repository still names it (the retired-set
+> advice, the recorded split, `--repo`), but only while no active
+> repository without a table could be that table (no mirror path
+> recorded, or a key file a scan could find in its mirror). Until then
+> the table names neither, and its refusal says to run `lcsas scan`. A
+> `--repo` word that is a table name means that table's repository
+> (`TableJoin.find`); any other word is a catalog name, then a catalog
+> ID, then a catalog name ignoring case. `password split`/`unsplit`
+> and `repo activate`/`remove` given a table name refuse when its key
+> files say it is another repository (`TableJoin.key_file_doubt`).
 
 ### Volume Lifecycle States
 

@@ -193,9 +193,16 @@ catalog ID (the UUID from `lcsas repo list`) (#581).
    (`TableJoin.find` in `src/lcsas/config/table_join.py`): a
    `[repos.<name>]` table name means that table's repository; any other
    word is a catalog name (any status), then a catalog ID, then a
-   catalog name ignoring case. Exit 1 with
-   `Repository '<repo>' not found.` if absent, or name the clash if
+   catalog name ignoring case. A table named after a retired
+   repository still names it, so `repo activate <name>` finds it again,
+   unless an active repository without a table could be that table (a
+   catalog rebuilt from discs, before its first `scan`): then the table
+   names neither and the refusal says to run `lcsas scan` first. Exit 1
+   with `Repository '<repo>' not found.` if absent, or name the clash if
    two repositories share the name or the table is refused.
+   `repo activate` given a table name also refuses when that table's
+   mirror holds key files and none is the repository's, or holds another
+   repository's (`TableJoin.mirror_doubt`).
    (`cmd_repo_retire` in `src/lcsas/cli/commands/repo.py`)
 2. The handler opens a `locked_connection` and runs `ensure_schema`
    first, so a pre-v10 catalog (no `status` column) migrates in place

@@ -476,6 +476,14 @@ def _unresolved_repo_warning(
                 f"[repos.{name}] to it yet: run 'lcsas scan' first. "
                 f"Skipping '{name}'."
             )
+        if name in join.unanswered:
+            return (
+                f"repository '{name}': the mirror "
+                f"{config.repositories[name].mirror_path} of [repos.{name}] "
+                f"did not answer, so its key files could not tell which "
+                f"catalog repository it is. Mount it, or wait for it, and "
+                f"run the command again. Skipping '{name}'."
+            )
         pathless = [r.name for r in join.repositories if not r.mirror_path]
         if pathless:
             return (

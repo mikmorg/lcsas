@@ -119,7 +119,9 @@ def test_the_refusal_before_key_files_are_read(
 
 
 def test_the_refusal_once_key_files_are_read(tmp_path: Path) -> None:
-    """keys/ holds none of its key files: no scan advice, no repo add."""
+    """keys/ holds none of its key files: no scan advice, and no 'repo
+    activate' beside that (#1156 review); keys/ is empty, so no 'repo
+    add' either."""
     conn, config, mirror = _state_s(tmp_path, key="k" * 64)
     join = TableJoin.of(conn, config, reads=Reads.KEY_FILES)
     assert join.refused["photos"] == (
@@ -129,8 +131,7 @@ def test_the_refusal_once_key_files_are_read(tmp_path: Path) -> None:
         "files, never by its name alone, and the catalog records no "
         f"mirror path for it. Its mirror {mirror} holds none of its key "
         "files either. To keep it retired, remove the [repos.photos] "
-        "table. To back it up again, run 'lcsas repo activate id-old'. "
-        "Nothing was done for [repos.photos].")
+        "table. Nothing was done for [repos.photos].")
 
 
 def test_a_scan_joins_it_when_its_mirror_holds_its_key_file(
