@@ -522,8 +522,8 @@ ARCHIVES: dict[str, ArchiveSpec] = {
 
 @dataclass(frozen=True)
 class Altered:
-    """An archive made from another by changing its data discs: the
-    copies are the base's, then ``how``:
+    """An archive made from another by changing its data discs (or its
+    META disc): the copies are the base's, then ``how``:
 
     - "damaged pack": a byte in the middle of the largest pack (a data
       pack) flipped, as a scratch the ECC could not repair leaves it;
@@ -634,7 +634,8 @@ def writable(root: Path) -> None:
 
 
 def alter_archive(base: Archive, how: str, workdir: Path) -> Archive:
-    """The archive ``base`` with its data discs changed (:class:`Altered`)."""
+    """The archive ``base`` with its data discs, or its META disc,
+    changed (:class:`Altered`)."""
     import sqlite3
 
     if how == "no restore program":
