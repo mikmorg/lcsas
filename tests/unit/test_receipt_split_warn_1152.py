@@ -56,15 +56,17 @@ def two(tmp_path, monkeypatch):
 
 
 def _receipt(env: dict, label: str, *, verify_passed: bool | None = True,
-             burn_date: str | None = None) -> Path:
+             burn_date: str | None = None, location: str = "Home",
+             name: str = "") -> Path:
     """The receipt ``burn-iso --emit-receipt`` writes for *label*'s ISO."""
     sha, size = env["conn"].execute(
         "SELECT sv.iso_sha256, sv.iso_size_bytes FROM session_volumes sv "
         "JOIN volumes v USING (volume_id) WHERE v.label = ?", (label,),
     ).fetchone()
-    path = Path(env["db"]).parent / "incoming" / f"{label}_Home.json"
+    path = (Path(env["db"]).parent / "incoming"
+            / f"{label}_{location}{name}.json")
     BurnReceipt(
-        volume_label=label, session_id=env["session_id"], location="Home",
+        volume_label=label, session_id=env["session_id"], location=location,
         device="/dev/sr0", burn_date=burn_date or receipt_now(),
         iso_sha256=sha, iso_size_bytes=size, verify_passed=verify_passed,
     ).write(path)
@@ -174,16 +176,103 @@ def test_one_warning_for_the_session_after_every_receipt(two, caplog):
     assert "session abort" not in warning
 
 
-def test_a_volume_still_unburned_puts_the_abort_first(two, caplog):
+def test_a_volume_with_no_disc_yet_puts_its_receipt_before_the_abort(
+        two, caplog):
+    """The second volume may be on a disc burned with burn-iso whose
+    receipt is not imported yet: 'session abort' would delete it, and
+    its receipt would then be refused (volume not found)."""
     sid, (first, second) = two["session_id"], two["labels"]
     _split(two, when=SPLIT)
     code, _ = _import(two, caplog, _receipt(two, first))
     assert code == 0
     [warning] = _warnings(caplog)
     assert f"Burn session {sid} ({first}) {HEAD}" in warning
-    assert f"First run 'lcsas session abort {sid}'." in warning
-    assert f"'lcsas disc deprecate {first} Home'" in warning
+    receipts = warning.index(
+        "If one of them was burned with 'lcsas burn-iso', import its "
+        "receipt first: 'lcsas session abort' deletes a volume that has "
+        "no disc recorded.")
+    abort = warning.index(f"Then run 'lcsas session abort {sid}'.")
+    deprecate = warning.index(f"'lcsas disc deprecate {first} Home'")
+    assert receipts < abort < deprecate
+    assert "First run" not in warning
+    assert "This run refused" not in warning
     assert second not in warning
+    # status, burn and --dry-run keep their wording (#1147).
+    from lcsas.burn.next_step import kept_split_after_stage
+    from lcsas.burn.next_step import split_after_stage_text as text
+    [kept] = kept_split_after_stage(two["conn"])
+    assert f"First run 'lcsas session abort {sid}'." in text(kept)
+    assert "burn-iso" not in text(kept)
+
+
+def test_a_receipt_refused_in_the_run_comes_before_the_abort(two, caplog):
+    """The second receipt names Bank, not the location its volume was
+    staged for: refused, with its own fix (import again with
+    --allow-other-location).  The warning names it and puts that fix
+    before the abort, which would delete its volume."""
+    sid, (first, second) = two["session_id"], two["labels"]
+    _split(two, when=SPLIT)
+    bank = _receipt(two, second, location="Bank")
+    code, text = _import(two, caplog, _receipt(two, first), bank)
+    assert code == 1
+    assert "import it again with --allow-other-location" in text
+    [warning] = _warnings(caplog)
+    refused = warning.index(
+        f"This run refused the receipt of {second}: do what its message "
+        "says before you abort the session.")
+    assert refused < warning.index(f"Then run 'lcsas session abort {sid}'.")
+    # Done in that order, the second disc is recorded and the abort
+    # deletes no volume.
+    caplog.clear()
+    assert main(["--config", two["cfg"], "catalog", "import-receipts",
+                 "--allow-other-location", str(bank)]) == 0
+    assert _discs(two, second) == [("Bank", "ACTIVE")]
+    main(["--config", two["cfg"], "session", "abort", sid, "--yes"])
+    assert sorted(r[0] for r in two["conn"].execute(
+        "SELECT label FROM volumes")) == sorted(two["labels"])
+
+
+def test_an_unreadable_burn_date_warns(one, caplog):
+    [label] = one["labels"]
+    _split(one, when=SPLIT)
+    code, _ = _import(one, caplog, _receipt(one, label,
+                                            burn_date="not a date"))
+    assert code == 0
+    assert _discs(one, label) == [("Home", "ACTIVE")]
+    assert len(_warnings(caplog)) == 1
+
+
+def test_only_the_disc_burned_after_the_split_is_named(two, caplog):
+    sid, (early, late) = two["session_id"], two["labels"]
+    _split(two, when=SPLIT)
+    code, _ = _import(
+        two, caplog,
+        _receipt(two, early, burn_date="2021-01-01T00:00:00+00:00"),
+        _receipt(two, late))
+    assert code == 0
+    [warning] = _warnings(caplog)
+    assert f"Burn session {sid} ({late}) {HEAD}" in warning
+    assert "That volume was burned before" in warning
+    assert f"'lcsas disc deprecate {late} Home'" in warning
+    assert early not in warning
+
+
+def test_a_volume_burned_twice_in_the_run_is_named_once(one, caplog):
+    """Two discs of one volume at Home from the same ISO in one run (a
+    re-burn): the volume is named once, with one deprecate step."""
+    [label] = one["labels"]
+    _split(one, when=SPLIT)
+    code, _ = _import(
+        one, caplog,
+        _receipt(one, label, burn_date="2026-01-01T00:00:00+00:00",
+                 name="-1"),
+        _receipt(one, label, name="-2"))
+    assert code == 0
+    assert ("Home", "ACTIVE") in _discs(one, label)
+    [warning] = _warnings(caplog)
+    assert f"({label}) {HEAD}" in warning
+    assert "That volume was burned before" in warning
+    assert warning.count("lcsas disc deprecate") == 1
 
 
 def test_a_receipt_imported_again_says_nothing_more(one, caplog):

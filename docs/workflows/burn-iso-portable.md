@@ -543,16 +543,31 @@ the command exits non-zero (#669).
    the session was staged and before the disc was burned (the
    receipt's `burn_date`; a date that cannot be read counts as after
    the split). `lcsas burn` refuses that burn, but `burn-iso` opens no
-   catalog, so the disc exists. It stays recorded, and a WARNING gives
-   the split text of `lcsas burn` for a burned volume
-   (`imported_split_after_stage` and `split_after_stage_text` in
-   `src/lcsas/burn/next_step.py`): its discs do not show the split, so
-   deprecate each one (`lcsas disc deprecate <label> <location>`) and
-   stage the packs again (`lcsas stage --for-location <location>`). A
-   disc burned before the split (for example a receipt replayed onto a
-   rebuilt catalog) is not warned of, nor is a disc that failed
-   verification: its own message gives the same fix. The exit code is
-   not changed.
+   catalog, so the disc exists. It stays recorded, and one WARNING per
+   session and location gives the split text of `lcsas burn` for a
+   burned volume (`imported_split_after_stage` and
+   `split_after_stage_text` in `src/lcsas/burn/next_step.py`): its
+   discs do not show the split, so deprecate each one (`lcsas disc
+   deprecate <label> <location>`) and stage the packs again (`lcsas
+   stage --for-location <location>`); `lcsas stage --clean --session
+   <id>` removes the session's ISOs.
+   When the session still has a volume with no disc recorded, `stage
+   --clean` refuses it, so the warning puts `lcsas session abort <id>`
+   first. Before that it says to import the receipt of any of those
+   volumes that was burned with `burn-iso`, since the abort deletes a
+   volume with no disc recorded, and it names each of them whose
+   receipt this run refused: do what that message says before the
+   abort.
+   A split recorded with `password split --record-existing` is dated
+   midnight of the day on its cards, so a disc burned earlier that day
+   is warned of too; that is on purpose (a false warning costs a disc,
+   a missed one leaves wrong split text on a disc).
+   Not warned of: a disc burned before the split (for example a receipt
+   replayed onto a rebuilt catalog), and a disc that failed
+   verification. No disc is recorded for that one, and its own message
+   already names the split: for a volume never burned, `lcsas session
+   abort <id>` and a new stage; for one burned before, stage the packs
+   again. The exit code is not changed.
 5. Log how many receipts were imported, already imported, kept out by
    a newer disc, and rejected; exit non-zero if any was rejected (`cmd_catalog_import`).
 
