@@ -490,11 +490,13 @@ def _warn_retired_on_no_disc(
     """#1020: a lost volume left packs of a retired repository on no disc
     in service.  A stage does not burn them again."""
     from lcsas.config.mirrors import retired_mirror_line
+    from lcsas.config.table_join import Reads, TableJoin
     from lcsas.db.queries import get_lost_volume_packs
-    from lcsas.db.repos import REPO_STATUS_RETIRED, list_repos
+    from lcsas.db.repos import REPO_STATUS_RETIRED
 
     left = get_lost_volume_packs(conn, volume_id)
-    for repo in list_repos(conn):
+    join = TableJoin.of(conn, config, reads=Reads.PATHS)
+    for repo in join.repositories:
         if repo.status != REPO_STATUS_RETIRED:
             continue
         k = sum(1 for p in left.mirror_only if p.repo_id == repo.repo_id)
@@ -502,5 +504,5 @@ def _warn_retired_on_no_disc(
             logger.warning(
                 "WARNING: %d pack(s) of retired repository '%s' are now on "
                 "no disc in service. %s", k, repo.name,
-                retired_mirror_line(config, repo),
+                retired_mirror_line(join, repo),
             )

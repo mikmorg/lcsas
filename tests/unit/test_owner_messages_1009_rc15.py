@@ -191,13 +191,15 @@ def test_the_preflight_refusal_names_the_table(tmp_path):
     from lcsas.burn.format_preflight import FormatDriftError
     from lcsas.burn.orchestrator import BurnOrchestrator
     from lcsas.config.settings import LCSASConfig
+    from lcsas.config.table_join import Reads, TableJoin
 
     config = LCSASConfig(mirror_base_path=Path("/srv"),
                          staging_path=Path("/srv/st"),
                          db_path=Path("/srv/catalog.db"))
     fake = MagicMock()
     fake._config = config
-    fake._match_repo_config.return_value = None
+    # A real join, with no catalog: no repository has a table.
+    fake._join.return_value = TableJoin.of(None, config, reads=Reads.PATHS)
     repo = MagicMock()
     repo.name = "music"
     repo.mirror_path = "/srv/music"
