@@ -460,9 +460,10 @@ def _say_old_discs_need_old_password(
 
 
 def _table_mirror(join: TableJoin, repo_id: str) -> Path | None:
-    """The mirror path of *repo_id*'s repository table, or None when the
-    config join gives it none."""
-    cfg = join.table(repo_id)
+    """The mirror path of *repo_id*'s repository table (or of the table
+    that names it, when it is retired: :meth:`TableJoin.retired_table`),
+    or None when the config join gives it none."""
+    cfg = join.table(repo_id) or join.retired_table(repo_id)
     return cfg.mirror_path if cfg is not None else None
 
 

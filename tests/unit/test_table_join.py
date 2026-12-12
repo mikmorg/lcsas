@@ -747,7 +747,9 @@ def test_meta_build_refuses_a_refused_table_before_writing(
     register_repo(conn, "id-p", "photos", str(tmp_path / "photos"))
     conn.close()
     cfg = config(tmp_path, family=tmp_path / "photos", photos=tmp_path / "x")
-    monkeypatch.setenv("LCSAS_RECOVERY_CACHE", str(tmp_path / "cache"))
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    monkeypatch.setenv("LCSAS_RECOVERY_CACHE", str(cache))
 
     def builder(out: Path) -> MetaVolumeBuilder:
         meta = MetaVolumeBuilder(out, catalog_db_path=db, config=cfg,
