@@ -17,11 +17,15 @@ grew from ~550 to 1666 hardening tests under a floor of 540, so about
 
 --min-passed N    fewer than N passed fails.  Catches a lost file or a
                   collection that stopped; set ~2% below a good run.
---max-skipped N   more than N skipped (xfail counts: junit files it as a
-                  skip) fails.  Growth adds passes, not skips, so this one
-                  does not drift: a test turning into a skip fails here
-                  however large the suite has become.  A PR that adds an
-                  opt-in test raises it, on purpose, in the same diff.
+--max-skipped N   more than N skipped fails.  Growth adds passes, not
+                  skips, so this one does not drift: a test turning into a
+                  skip fails here however large the suite has become.  A PR
+                  that adds an opt-in test raises it, on purpose, in the
+                  same diff.  An xfail is not a skip here: junit files it
+                  as one (``<skipped type="pytest.xfail">``), but it ran
+                  and failed as expected, and a strict one fails the job
+                  (XPASS) the day its bug is fixed.  Xfails are counted
+                  and printed apart (#1160: characterization tests).
 --require ID      the test with pytest node id ID (path::[Class::]name)
                   must be in the file and must have passed.  For the
                   few tests a job exists to run.
@@ -54,10 +58,30 @@ def count_passed(junit_path: Path) -> int:
     return total_passed
 
 
-def count_skipped(junit_path: Path) -> int:
-    """Return the number of skipped testcases (xfail included) across all suites."""
+XFAIL_TYPE = "pytest.xfail"
+
+
+def _is_xfail(case: ET.Element) -> bool:
+    return any(child.tag == "skipped" and child.get("type") == XFAIL_TYPE
+               for child in case)
+
+
+def count_xfailed(junit_path: Path) -> int:
+    """Return the number of xfailed testcases across all suites.
+
+    pytest's junit writer files an xfail as ``<skipped type="pytest.xfail">``
+    and counts it in its suite's ``skipped`` attribute.
+    """
     root = ET.parse(junit_path).getroot()
-    return sum(int(s.get("skipped", "0")) for s in root.iter("testsuite"))
+    return sum(1 for case in root.iter("testcase") if _is_xfail(case))
+
+
+def count_skipped(junit_path: Path) -> int:
+    """Return the number of skipped testcases across all suites, xfails
+    left out (:func:`count_xfailed` counts those)."""
+    root = ET.parse(junit_path).getroot()
+    filed = sum(int(s.get("skipped", "0")) for s in root.iter("testsuite"))
+    return max(0, filed - count_xfailed(junit_path))
 
 
 def junit_key(node_id: str) -> tuple[str, str]:
@@ -73,7 +97,8 @@ def junit_key(node_id: str) -> tuple[str, str]:
 
 
 def outcomes(junit_path: Path) -> dict[tuple[str, str], str]:
-    """{(classname, name): 'passed' | 'failed' | 'error' | 'skipped'} of every testcase."""
+    """{(classname, name): 'passed' | 'failed' | 'error' | 'skipped' | 'xfailed'}
+    of every testcase."""
     root = ET.parse(junit_path).getroot()
     found: dict[tuple[str, str], str] = {}
     for case in root.iter("testcase"):
@@ -82,6 +107,8 @@ def outcomes(junit_path: Path) -> dict[tuple[str, str], str]:
             outcome = "error"
         elif "failure" in tags:
             outcome = "failed"
+        elif _is_xfail(case):
+            outcome = "xfailed"
         elif "skipped" in tags:
             outcome = "skipped"
         else:
@@ -110,7 +137,7 @@ def main(argv: list[str] | None = None) -> int:
         "--max-skipped",
         type=int,
         default=None,
-        help="fail if more than this many tests skipped (xfail included)",
+        help="fail if more than this many tests skipped (xfails not counted)",
     )
     parser.add_argument(
         "--require",
@@ -127,7 +154,8 @@ def main(argv: list[str] | None = None) -> int:
 
     passed = count_passed(args.junit)
     skipped = count_skipped(args.junit)
-    print(f"ci_min_passed: passed={passed} skipped={skipped} "
+    xfailed = count_xfailed(args.junit)
+    print(f"ci_min_passed: passed={passed} skipped={skipped} xfailed={xfailed} "
           f"(a re-baseline from this run: {rebaseline(passed, skipped)})")
     failed = False
     if passed < args.min_passed:
@@ -161,7 +189,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"ci_min_passed: OK — passed={passed} >= floor={args.min_passed}"
           + ("" if args.max_skipped is None
              else f", skipped={skipped} <= ceiling={args.max_skipped}")
-          + (f", {len(args.require)} required test(s) passed" if args.require else ""))
+          + (f", {len(args.require)} required test(s) passed" if args.require else "")
+          + (f", xfailed={xfailed} (not counted as skips)" if xfailed else ""))
     return 0
 
 if __name__ == "__main__":

@@ -109,8 +109,9 @@ jobs:
             tests/recovery_hardening/test_tier1_petabyte_fixture.py
       - name: Every profile and the stress fixture ran (not skipped)
         # 9 differential profiles + 3 petabyte tests.  A profile marked
-        # xfail does not count as passed and junit files it as a skip:
-        # lower the floor and raise the ceiling with the marker.
+        # xfail does not count as passed: lower the floor with the marker.
+        # It is not a skip either (#1162: ci_min_passed counts xfails
+        # apart), so the ceiling stays 0.
         run: python3 scripts/ci_min_passed.py /tmp/diff-petabyte.xml --min-passed 12 --max-skipped 0
 
   tier3-qemu:

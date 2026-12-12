@@ -143,6 +143,10 @@ jobs:
         # which skips under --cov and runs in the next step instead, and
         # the 5 strict xfails of the property tests (#1104: the bugs they
         # found, #1125 and #1127; junit files an xfail as a skip).
+        # #1162: ci_min_passed no longer counts an xfail as a skip (it
+        # prints xfailed=N apart), so #1160's strict-xfail characterization
+        # tests do not eat this ceiling.  PR #1162's run: 6235 passed /
+        # 3 skipped / 12 xfailed.
         # ci_min_passed prints the values a re-baseline would use; copy
         # them from a known-good run, never chase a flake.
         run: python3 scripts/ci_min_passed.py /tmp/unit.xml --min-passed 5350 --max-skipped 10
@@ -261,6 +265,8 @@ jobs:
       # #1104: +16 skips, test_target_filesystems.py (14, LCSAS_TARGET_FS)
       # and test_old_release_restore.py (2, LCSAS_OLD_RELEASE), which
       # target-fs.yml and old-release.yml run: MAX_SKIPPED = 57.
+      # #1162: ci_min_passed no longer counts an xfail as a skip, so the
+      # one xfail above now leaves one skip of slack under the ceiling.
       FLOOR: "1696"
       MAX_SKIPPED: "57"
 

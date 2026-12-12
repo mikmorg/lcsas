@@ -109,8 +109,51 @@ def _write_cases(path: Path) -> Path:
     return path
 
 
-def test_count_skipped_includes_xfail(tmp_path: Path) -> None:
-    assert _cmp.count_skipped(_write_cases(tmp_path / "j.xml")) == 2
+def test_count_skipped_leaves_xfail_out(tmp_path: Path) -> None:
+    """junit files the xfail as a skip (suite skipped="2"); it is counted
+    apart, and still not as a pass."""
+    f = _write_cases(tmp_path / "j.xml")
+    assert _cmp.count_skipped(f) == 1
+    assert _cmp.count_xfailed(f) == 1
+    assert _cmp.count_passed(f) == 2
+
+
+def _write_xfails(path: Path, *, skips: int, xfails: int, passes: int) -> Path:
+    """A junit file in the exact shape pytest 9 writes an xfail."""
+    cases = (
+        [f'<testcase classname="tests.unit.t" name="p{i}" time="0.1" />'
+         for i in range(passes)]
+        + [f'<testcase classname="tests.unit.t" name="s{i}" time="0.0">'
+           '<skipped type="pytest.skip" message="no tool">t.py:1: no tool'
+           '</skipped></testcase>' for i in range(skips)]
+        + [f'<testcase classname="tests.unit.t" name="x{i}" time="0.1">'
+           '<skipped type="pytest.xfail" message="#1157: known bug" />'
+           '</testcase>' for i in range(xfails)]
+    )
+    path.write_text(
+        '<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests">'
+        f'<testsuite name="pytest" errors="0" failures="0" '
+        f'skipped="{skips + xfails}" tests="{passes + skips + xfails}">'
+        + "".join(cases) + "</testsuite></testsuites>"
+    )
+    return path
+
+
+def test_xfails_do_not_count_against_the_skip_ceiling(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#1162: 12 strict xfails (#1160's characterization tests) plus 3 real
+    skips must pass a ceiling of 10; the summary names the xfails."""
+    f = _write_xfails(tmp_path / "j.xml", skips=3, xfails=12, passes=20)
+    assert _cmp.main([str(f), "--min-passed", "20", "--max-skipped", "10"]) == 0
+    out = capsys.readouterr().out
+    assert "passed=20 skipped=3 xfailed=12 " in out
+    assert "--min-passed 19 --max-skipped 3" in out
+    assert "xfailed=12 (not counted as skips)" in out
+    # Real skips still fail the ceiling, and xfails are still not passes.
+    f = _write_xfails(tmp_path / "k.xml", skips=11, xfails=12, passes=20)
+    assert _cmp.main([str(f), "--min-passed", "20", "--max-skipped", "10"]) == 1
+    assert _cmp.main([str(f), "--min-passed", "21"]) == 1
 
 
 def test_skip_ceiling_fails_above_and_passes_at(tmp_path: Path) -> None:
