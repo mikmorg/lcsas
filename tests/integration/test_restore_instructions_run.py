@@ -215,9 +215,33 @@ def test_manual_steps_restore_a_split_set_with_no_meta_disc(tmp_path: Path) -> N
     assert got == tree_digest(inst.data("alpha")), sorted(restored)
 
 
+def _share_a_data_folder(newer: Path, older: Path) -> str:
+    """#1163: make two extracted discs share a ``data/<xx>/`` folder, as
+    two discs of a real archive usually do (256 folders, hundreds of
+    packs per disc).  A real pack of *newer* is put on *older* as well
+    (the same pack on two discs), and so is a file of another name in
+    that folder, which restic never reads.  Both discs are read-only
+    again afterwards.  Returns the folder's name."""
+    pack = sorted(p for p in (newer / "data").rglob("*") if p.is_file())[0]
+    folder = pack.parent.name
+    subprocess.run(["chmod", "-R", "u+w", str(older)], check=True)
+    (older / "data" / folder).mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(pack, older / "data" / folder / pack.name)
+    stray = folder + "0" * 62
+    assert stray != pack.name
+    (older / "data" / folder / stray).write_bytes(b"not a pack restic reads")
+    subprocess.run(["chmod", "-R", "a-w", str(newer), str(older)], check=True)
+    return folder
+
+
 def test_standard_tools_runbook_restores_a_two_disc_set(tmp_path: Path) -> None:
     """The META disc's RESTORE_STANDARD_TOOLS.txt (zero LCSAS code), steps
-    2 and 4 as written, with stock restic, on discs extracted read-only."""
+    2 and 4 as written, with stock restic, on discs extracted read-only.
+
+    #1163: step 2a copied a read-only data/<xx>/ folder off the first
+    disc, so a second disc with another pack in that folder failed.  The
+    discs here always share a folder, so the drill no longer depends on
+    the random pack ids colliding."""
     if not shutil.which("restic"):
         pytest.skip("stock restic not on PATH")
     inst = ScratchInstall(tmp_path / "x", repos=("alpha",))
@@ -236,6 +260,7 @@ def test_standard_tools_runbook_restores_a_two_disc_set(tmp_path: Path) -> None:
                         "-extract", "/", str(disc)],
                        capture_output=True, check=True)
         discs.append(disc)
+    shared = _share_a_data_folder(discs[0], discs[1])
 
     runbook = (Path(__file__).resolve().parents[2] / "recovery" / "docs"
                / "RESTORE_STANDARD_TOOLS.txt").read_text()
@@ -265,8 +290,18 @@ def test_standard_tools_runbook_restores_a_two_disc_set(tmp_path: Path) -> None:
         script.append(line)
     env = {"PATH": os.environ["PATH"], "HOME": str(work),
            "TMPDIR": str(tmp), "RESTIC_CACHE_DIR": str(work / "cache")}
-    run = _run_sh("\n".join(script), env)
+    try:
+        run = _run_sh("\n".join(script), env)
+    finally:
+        subprocess.run(["chmod", "-R", "u+w", *map(str, discs)], check=False)
     assert run.returncode == 0, ("\n".join(script), run.stderr[-3000:])
     restored = tree_digest(tmp / "restored")
     got = {k.rsplit("/", 1)[-1]: v for k, v in restored.items()}
     assert got == tree_digest(inst.data("alpha")), sorted(restored)
+    # Step 2a merged every disc's files into the shared folder, and left
+    # the merged tree writable for one more disc.
+    data = tmp / "restore-repo" / "data"
+    on_discs = {p.name for d in discs for p in (d / "data" / shared).iterdir()}
+    assert {p.name for p in (data / shared).iterdir()} == on_discs
+    assert len(on_discs) >= 2
+    assert all(os.access(p, os.W_OK) for p in (data, *data.rglob("*")))

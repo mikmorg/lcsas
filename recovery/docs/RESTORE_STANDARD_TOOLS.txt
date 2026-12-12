@@ -67,9 +67,13 @@ backup set is one restic repository).  Then:
 
     # 2a. Merge the pack files from EVERY disc into one data/ tree.
     #     (The data/<xx>/<pack-id> layout is restic's native layout; merging
-    #      is just copying -- identical files on two discs are harmless.)
+    #      is just copying -- identical files on two discs are harmless.
+    #      A disc's folders are read-only and cp copies that, so chmod
+    #      makes the copy writable again before the next disc adds to
+    #      the same folders.)
     for d in /mnt/disc1 /mnt/disc2 /mnt/disc3 ; do        # list ALL your discs
-        cp -rn "$d"/data/* "$REPO/data/"
+        cp -R "$d"/data/. "$REPO/data/"
+        chmod -R u+w "$REPO/data"
     done
 
     # 2b. Copy the repository metadata from ONE disc.  Use a disc with
