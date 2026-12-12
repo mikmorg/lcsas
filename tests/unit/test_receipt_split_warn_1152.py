@@ -20,6 +20,8 @@ import pytest
 
 from lcsas.burn.receipt import BurnReceipt, receipt_now
 from lcsas.cli.main import main
+from lcsas.db.sessions import get_staged_iso
+from lcsas.db.volumes import get_volume_by_label
 from tests.unit.test_burn_keeps_status import _setup
 from tests.unit.test_owner_leftovers_1144 import AFTER, BEFORE, _split
 
@@ -30,39 +32,38 @@ SPLIT = "2021-06-01T00:00:00.000+00:00"
 HEAD = "was staged before the password of 'Family' was split"
 
 
-def _env(tmp_path, monkeypatch, *, pack_size: int = 50) -> dict:
-    env = _setup(tmp_path, monkeypatch, num_packs=3, pack_size=pack_size)
+def _env(tmp_path, monkeypatch, volumes: int):
+    """*volumes* volumes of one session staged for Home, never burned in
+    this catalog."""
+    env = _setup(tmp_path, monkeypatch, num_packs=3,
+                 pack_size=50 if volumes == 1 else 400_000)
     env["conn"].execute("UPDATE burn_sessions SET created_at = ?", (STAGED,))
     env["conn"].commit()
     env["labels"] = [m.volume_label for m in env["manifests"]]
-    return env
+    assert len(env["labels"]) == volumes
+    yield env
+    env["conn"].close()
 
 
 @pytest.fixture
 def one(tmp_path, monkeypatch):
-    """One volume staged for Home, never burned in this catalog."""
-    env = _env(tmp_path, monkeypatch)
-    yield env
-    env["conn"].close()
+    yield from _env(tmp_path, monkeypatch, 1)
 
 
 @pytest.fixture
 def two(tmp_path, monkeypatch):
-    """Two volumes of one session staged for Home."""
-    env = _env(tmp_path, monkeypatch, pack_size=400_000)
-    assert len(env["labels"]) == 2
-    yield env
-    env["conn"].close()
+    yield from _env(tmp_path, monkeypatch, 2)
 
 
 def _receipt(env: dict, label: str, *, verify_passed: bool | None = True,
              burn_date: str | None = None, location: str = "Home",
              name: str = "") -> Path:
     """The receipt ``burn-iso --emit-receipt`` writes for *label*'s ISO."""
-    sha, size = env["conn"].execute(
-        "SELECT sv.iso_sha256, sv.iso_size_bytes FROM session_volumes sv "
-        "JOIN volumes v USING (volume_id) WHERE v.label = ?", (label,),
-    ).fetchone()
+    vol = get_volume_by_label(env["conn"], label)
+    assert vol is not None
+    staged = get_staged_iso(env["conn"], vol.volume_id)
+    assert staged is not None
+    sha, size = staged
     path = (Path(env["db"]).parent / "incoming"
             / f"{label}_{location}{name}.json")
     BurnReceipt(
