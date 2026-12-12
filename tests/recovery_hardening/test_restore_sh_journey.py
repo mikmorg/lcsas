@@ -2391,3 +2391,23 @@ def test_q_at_the_share_cards_says_nothing_was_restored(tmp_path: Path) -> None:
             f"    sh {tools}/resume.sh\n"
             "It asks for the share cards again.") in res.stderr, res.stderr[-900:]
 
+
+
+def test_probe_readonly_meta_merge(tmp_path: Path) -> None:
+    meta, recovery = _single_drive(tmp_path)
+    (meta / "metadata" / DOCS_ID / "keys" / "keys-meta").rename(
+        meta / "metadata" / DOCS_ID / "keys" / "key-shared")
+    new = _data_disc(tmp_path / "media", "NEW", "LCSAS_TEST_TINY_2026_0002")
+    _set(new, DOCS_ID, DOCS, tag="new")
+    (new / "metadata" / DOCS_ID / "keys" / "keys-new").rename(
+        new / "metadata" / DOCS_ID / "keys" / "key-shared")
+    subprocess.run(["chmod", "-R", "a-w", str(meta), str(new)], check=True)
+    try:
+        res = _run(recovery, tmp_path / "out",
+                   _env(tmp_path, LCSAS_NO_RELOCATE="1", LCSAS_PASSWORD=GOOD_PW,
+                        LCSAS_BACKUP_SET=DOCS_ID, STUB_RC="1"))
+    finally:
+        subprocess.run(["chmod", "-R", "u+w", str(meta), str(new)], check=True)
+    print(res.stderr)
+    print(_runs(tmp_path))
+    assert "could not copy all" not in res.stderr
