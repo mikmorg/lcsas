@@ -455,12 +455,16 @@ def _unresolved_repo_warning(
     join at ``Reads.KEY_FILES``, #982) until ``scan`` records the mirror
     path.  Before that first ``scan`` (a catalog rebuilt from discs has
     no mirror paths) it is registered all the same: say to run ``scan``,
-    not that it is unknown.
+    not that it is unknown.  Every table's ``keys/`` is probed with a
+    time bound first, so a stale mount of another table cannot hang the
+    command (#427).
     """
     if config is not None and name in config.repositories:
         from lcsas.config.table_join import Reads, TableJoin
+        from lcsas.utils.fs import MIRROR_PROBE_TIMEOUT_S
 
-        join = TableJoin.of(conn, config, reads=Reads.KEY_FILES)
+        join = TableJoin.of(conn, config, reads=Reads.KEY_FILES,
+                            key_timeout=MIRROR_PROBE_TIMEOUT_S)
         if name in join.refused:
             return f"{join.refused[name]} Skipping '{name}'."
         placed = join.repository(name)

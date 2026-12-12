@@ -102,3 +102,35 @@ def test_an_unknown_name_is_still_not_registered(
 def test_a_registered_name_resolves(tmp_path: Path) -> None:
     conn = _catalog(("r1", "photos", str(tmp_path / "photos"), KEY_A))
     assert _resolve_repo_names_to_ids(conn, ["photos"], None) == ["r1"]
+
+
+def test_a_stale_mount_of_another_table_is_never_listed(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#427: the warning joins every table at KEY_FILES (to find a
+    clash), but probes each keys/ with a time bound first: a keys/ that
+    does not answer (a stale mount) is never listed, so it cannot hang
+    ``stage --repo alpha``."""
+    from lcsas.utils import fs
+
+    conn = _catalog(("r1", "Family Photos", "", KEY_A))
+    config = _config(tmp_path, "alpha", KEY_A)
+    stale = tmp_path / "stale"
+    config.repositories["stale"] = RepositoryConfig(name="stale",
+                                                    mirror_path=stale)
+    real_list = fs.read_repo_key_ids
+    listed: list[Path] = []
+
+    def spy(path: Path) -> list[str]:
+        listed.append(path)
+        return real_list(path)
+
+    def probe(path: Path, timeout: float) -> bool | None:
+        return None if path == stale / "keys" else path.is_dir()
+
+    monkeypatch.setattr(fs, "read_repo_key_ids", spy)
+    monkeypatch.setattr(fs, "is_dir_bounded", probe)
+    text = _warning(conn, "alpha", config, caplog)
+    assert "repository 'alpha' is the catalog repository 'Family Photos'" in text
+    assert listed == [tmp_path / "alpha"]

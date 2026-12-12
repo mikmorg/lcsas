@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Any
 from lcsas.cli.common import (
     _config_if_loadable,
     _confirm,
-    _load_config_opt,
     _open_catalog,
     _resolve_db_path,
     estate_card_reminder,
@@ -16,7 +15,7 @@ from lcsas.cli.common import (
 from lcsas.log import get_logger
 
 if TYPE_CHECKING:
-    from lcsas.config.settings import LCSASConfig
+    from lcsas.config.settings import LCSASConfig, RepositoryConfig
     from lcsas.config.table_join import TableJoin
     from lcsas.db.models import Repository
 
@@ -193,17 +192,20 @@ def _config_sources(join: TableJoin, repo: Repository) -> tuple[str, ...]:
 
 def _cmd_repo_set_status(
     args: argparse.Namespace, status: str
-) -> tuple[int, Repository | None, bool]:
+) -> tuple[int, Repository | None, bool, TableJoin | None]:
     """Shared implementation of `repo retire` / `repo activate` (#437).
 
     No confirmation prompt: unlike `repo remove --force`, which destroys
     pack and snapshot history, this only flips a flag and is reversible
     with the opposite verb.
 
-    Returns ``(exit_code, repo, changed)``; *repo* is None when the
+    Returns ``(exit_code, repo, changed, join)``; *repo* is None when the
     repository could not be resolved, so callers can base follow-up
     advice on it without resolving it again.  *changed* is False when
-    the repository already had *status*.
+    the repository already had *status*.  *join* is the config join
+    made before the status changed (None when the word was not found),
+    so ``repo retire``'s advice names the set the way the join did
+    while it was active.
 
     The word is found on the config join (:meth:`TableJoin.find`): a
     table name means its table's repository (#1160 decision 5); a
@@ -219,30 +221,29 @@ def _cmd_repo_set_status(
     # the UPDATE — otherwise this would fail on exactly the catalogs that
     # most need retiring.
     with _open_catalog(args, db_path=db_path) as conn:
+        join = TableJoin.of(conn, _config_if_loadable(args), reads=Reads.NONE)
         try:
-            repo = TableJoin.of(
-                conn, _config_if_loadable(args), reads=Reads.NONE,
-            ).find(args.repo_id)
+            repo = join.find(args.repo_id)
         except ValueError as exc:
             logger.error(str(exc))
-            return 1, None, False
+            return 1, None, False, None
         if repo is None:
             logger.error(f"Repository '{args.repo_id}' not found.")
-            return 1, None, False
+            return 1, None, False, None
         if repo.status == status:
             logger.info(
                 f"Repository '{repo.name}' ({repo.repo_id}) is already "
                 f"{status}."
             )
-            return 0, repo, False
+            return 0, repo, False, join
         repo = set_repo_status(conn, repo.repo_id, status)
 
     logger.info(f"Repository '{repo.name}' ({repo.repo_id}) is now {status}.")
-    return 0, repo, True
+    return 0, repo, True, join
 
 
 def _warn_if_still_in_config(
-    args: argparse.Namespace, conn: Any, repo: Repository,
+    repo: Repository, cfg: RepositoryConfig | None,
 ) -> None:
     """Warn when a just-retired repository is still a live ``[repos.*]`` block.
 
@@ -256,21 +257,12 @@ def _warn_if_still_in_config(
     still listed in lcsas.toml.  Close that loop here, where the owner
     actually is, rather than leaving it to be discovered mid-restore.
 
-    Advisory only: a config that is absent or unparseable must never turn
-    a successful retirement into a failure — the catalog write already
-    happened.  Its table is the one the config join gives it
-    (:meth:`TableJoin.table`), never a table that only shares its
-    catalog name (#1156).
+    *cfg* is its table on the config join made before the retirement
+    (:meth:`TableJoin.table`, or the table that names it), never a table
+    that only shares its catalog name (#1156); None (no config, or one
+    that does not load) says nothing: a successful retirement is never
+    turned into a failure.
     """
-    from lcsas.config.table_join import Reads, TableJoin
-
-    try:
-        config = _load_config_opt(args)
-    except Exception:  # noqa: BLE001 - advisory path, never fatal
-        return
-    if config is None:
-        return
-    cfg = TableJoin.of(conn, config, reads=Reads.NONE).table(repo.repo_id)
     if cfg is None:
         return
     repo_name, table = repo.name, cfg.name
@@ -303,12 +295,13 @@ def cmd_repo_retire(args: argparse.Namespace) -> int:
     (#437)."""
     from lcsas.db.repos import REPO_STATUS_RETIRED
 
-    rc, repo, changed = _cmd_repo_set_status(args, REPO_STATUS_RETIRED)
+    rc, repo, changed, join = _cmd_repo_set_status(args, REPO_STATUS_RETIRED)
     if rc == 0:
         # #1156: the word that finds it again (its catalog ID when
-        # another repository's table has its name).
-        word = (_ref(args, repo.repo_id) if repo is not None
-                else args.repo_id)
+        # another repository's table has its name), on the join made
+        # before the retirement: its table is still placed on it then.
+        word = (join.ref(repo.repo_id)
+                if repo is not None and join is not None else args.repo_id)
         logger.info(
             "Its packs, snapshots and discs are untouched: retirement "
             "records that it is no longer backed up, and a stage never "
@@ -326,25 +319,14 @@ def cmd_repo_retire(args: argparse.Namespace) -> int:
                         logger.info("Later discs and the estate card say: %s",
                                     rs.sentence())
                         _warn_retired_lacking(conn, rs.repo_id, word)
-                _warn_if_still_in_config(args, conn, repo)
+            cfg = (join.table(repo.repo_id) or join.retired_table(repo.repo_id)
+                   if join is not None else None)
+            _warn_if_still_in_config(repo, cfg)
             # #1009, #1032 Q7: the estate card names the retired sets.
             if changed:
                 logger.info(estate_card_reminder(
                     args, f"so it says set {repo_name} is retired"))
     return rc
-
-
-def _ref(args: argparse.Namespace, repo_id: str) -> str:
-    """What ``--repo`` (and ``repo activate``) takes for *repo_id*
-    (:meth:`TableJoin.ref`): its catalog name, or its catalog ID when a
-    table of another repository has that name (#1156)."""
-    from lcsas.config.table_join import Reads, TableJoin
-
-    with _open_catalog(args, mode="read",
-                       db_path=_resolve_db_path(args)) as conn:
-        return TableJoin.of(
-            conn, _config_if_loadable(args), reads=Reads.NONE,
-        ).ref(repo_id)
 
 
 def _warn_retired_lacking(conn: Any, repo_id: str, name: str) -> None:
@@ -394,7 +376,8 @@ def cmd_repo_activate(args: argparse.Namespace) -> int:
     """Mark a retired repository active again (#437)."""
     from lcsas.db.repos import REPO_STATUS_ACTIVE
 
-    rc, _repo, _changed = _cmd_repo_set_status(args, REPO_STATUS_ACTIVE)
+    rc, _repo, _changed, _join = _cmd_repo_set_status(
+        args, REPO_STATUS_ACTIVE)
     return rc
 
 

@@ -122,7 +122,7 @@ def _repo_name(conn: sqlite3.Connection, repo_id: str) -> str | None:
 def recorded_splits(
     conn: sqlite3.Connection, config_names: Mapping[str, str]
 ) -> dict[str, tuple[int, int]]:
-    """``(K, N)`` of each recorded split, by config key (#587, KEY-08).
+    """``(K, N)`` of each recorded split, by table name (#587, KEY-08).
 
     *config_names* maps catalog ``repo_id`` to table name (the config
     join's :meth:`~lcsas.config.table_join.TableJoin.config_names`).
@@ -142,12 +142,18 @@ def recorded_splits_by_name(
     """``(K, N)`` of each configured repository's recorded split, by table
     name, on the config *join* of *conn*.
 
-    For readers outside the burn (meta disc, estate card).  A table the
-    join leaves unplaced (not refused) is still looked up by its name:
-    splits recorded before #571 were keyed by name.
+    For readers outside the burn (meta disc, estate card).  A table
+    refused only because its name is the name of one retired repository
+    names that repository (``join.retired_names``), and reads its record:
+    the record wins (#1160 decision 7).  A table the join leaves unplaced
+    (not refused) is still looked up by its name: splits recorded before
+    #571 were keyed by name.
     """
-    names = join.config_names()
-    out = recorded_splits(conn, names)
+    out = recorded_splits(conn, join.config_names())
+    for table, repo in join.retired_names.items():
+        record = get_split_for_repo(conn, repo.repo_id)
+        if record is not None:
+            out[table] = (record.threshold, record.shares)
     for key in join.unplaced_tables():
         record = get_split(conn, key)
         if record is not None:
@@ -209,13 +215,14 @@ def detect_escrow_drift(
     ``config_split``/``config_threshold``/``config_shares`` are the TOML's
     ``[defaults]``.  A repository's ``[repos.<name>]`` table may override
     them (#587): pass ``split_for`` (``LCSASConfig.repo_split``), which maps a
-    repository's config key to its ``(split, K, N)``, and it replaces the
+    repository's table name to its ``(split, K, N)``, and it replaces the
     three defaults for that repository.  ``config_names`` maps a catalog
     ``repo_id`` to its table name (the config join's ``config_names()``);
     a repository with no entry has no table, so the three defaults are
     its split, never the table of another repository that happens to
-    share its catalog name (#1156).  Splits are recorded per repository.
-    For each repository being burned:
+    share its catalog name (#1156).  ``split_for`` without
+    ``config_names`` raises TypeError: it would never be read.  Splits
+    are recorded per repository.  For each repository being burned:
 
     - config says split, no record (or K/N mismatch) → drift.
     - record exists, config says ``split=false`` → drift (the heir would
@@ -223,6 +230,9 @@ def detect_escrow_drift(
 
     A repository with neither a record nor ``split`` is consistent (no split).
     """
+    if split_for is not None and config_names is None:
+        raise TypeError("detect_escrow_drift: split_for needs config_names "
+                        "(the config join's config_names())")
     for repo_id in sorted(set(repo_ids)):
         record = get_split_for_repo(conn, repo_id)
         # Name the repository the way ``--repo`` takes it, not by its UUID.

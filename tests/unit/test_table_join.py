@@ -243,8 +243,9 @@ def test_a_retired_repository_joins_by_path_or_catalog_id(
 
 
 def test_a_table_naming_only_a_retired_repository(tmp_path: Path) -> None:
-    """Refused at NONE and PATHS (its advice: scan); joined by its key
-    file at KEY_FILES, which is what scan reads."""
+    """Refused at NONE and PATHS (scan is one way out: the row records a
+    key file); joined by its key file at KEY_FILES, which is what scan
+    reads."""
     conn = catalog(("id-r", "photos", "", KEY_A))
     set_repo_status(conn, "id-r", "retired")
     mirror = mirror_with_keys(tmp_path, "photos", KEY_A)
@@ -257,11 +258,11 @@ def test_a_table_naming_only_a_retired_repository(tmp_path: Path) -> None:
             "repository 'photos' (id-r), but a retired repository is "
             "joined to a table only by its mirror path, its catalog ID or "
             "its key files, never by its name alone, and the catalog "
-            "records no mirror path for it. If [repos.photos] is that "
-            "repository, run 'lcsas scan': it joins the table by the key "
-            "files in its mirror. If it is a new repository, register it "
-            f"with 'lcsas repo add <new name> {mirror}' (the table can "
-            "keep its name). Nothing was done for [repos.photos].")}
+            f"records no mirror path for it. If its mirror {mirror} holds "
+            "that repository's key files, 'lcsas scan' joins the table to "
+            "it by them. To keep it retired, remove the [repos.photos] "
+            "table. To back it up again, run 'lcsas repo activate id-r'. "
+            "Nothing was done for [repos.photos].")}
     join = TableJoin.of(conn, cfg, reads=Reads.KEY_FILES)
     assert placed(join) == {"photos": "id-r"}
     assert join.evidence("photos") == "key file"
@@ -275,13 +276,97 @@ def test_a_retired_name_with_no_key_match_is_refused_at_key_files(
     mirror = mirror_with_keys(tmp_path, "new", KEY_B)
     join = TableJoin.of(conn, config(tmp_path, photos=mirror),
                         reads=Reads.KEY_FILES)
-    assert join.refused["photos"].startswith(
+    assert join.refused["photos"] == (
         "[repos.photos]: its name is the name of retired catalog "
         "repository 'photos' (id-r), but a retired repository is joined "
         "to a table only by its mirror path, its catalog ID or its key "
         "files, never by its name alone, and the catalog records its "
         f"mirror at /m/photos, not {mirror}. Its mirror {mirror} holds "
-        "none of its key files either. If it is a new repository,")
+        "none of its key files either. To keep it retired, remove the "
+        "[repos.photos] table. To back it up again, run 'lcsas repo "
+        "activate id-r'. Nothing was done for [repos.photos].")
+    assert "repo add" not in join.refused["photos"]
+
+
+def test_a_retired_row_with_no_key_file_gets_no_scan_advice(
+    tmp_path: Path,
+) -> None:
+    """A scan cannot join a table to a row that records no key file."""
+    conn = catalog(("id-r", "photos", "", ""))
+    set_repo_status(conn, "id-r", "retired")
+    join = TableJoin.of(conn, config(tmp_path, photos="/m/p"),
+                        reads=Reads.NONE)
+    assert join.refused["photos"] == (
+        "[repos.photos]: its name is the name of retired catalog "
+        "repository 'photos' (id-r), but a retired repository is joined "
+        "to a table only by its mirror path, its catalog ID or its key "
+        "files, never by its name alone, and the catalog records no "
+        "mirror path for it. To keep it retired, remove the "
+        "[repos.photos] table. To back it up again, run 'lcsas repo "
+        "activate id-r'. Nothing was done for [repos.photos].")
+
+
+def test_a_table_refused_for_a_retired_name_still_names_that_row(
+    tmp_path: Path,
+) -> None:
+    """Refused, so nothing stages it, but ``--repo photos`` finds the
+    retired row, ``ref()`` says ``photos``, and ``retired_table`` gives
+    the table, for the retired-set advice (#1160 decision 6)."""
+    conn = catalog(("id-r", "photos", "", ""))
+    set_repo_status(conn, "id-r", "retired")
+    join = TableJoin.of(conn, config(tmp_path, photos="/m/p"),
+                        reads=Reads.NONE)
+    assert list(join.refused) == ["photos"]
+    with pytest.raises(TableRefusedError):
+        join.repository("photos")
+    assert join.table("id-r") is None
+    assert join.config_names() == {}
+    row = join.retired_names["photos"]
+    assert row.repo_id == "id-r"
+    assert join.find("photos") is row
+    assert join.ref("id-r") == "photos"
+    cfg = join.retired_table("id-r")
+    assert cfg is not None and cfg.name == "photos"
+
+
+def test_two_retired_rows_of_one_name_refuse_the_table(
+    tmp_path: Path,
+) -> None:
+    """A catalog from before #685: the name names neither row."""
+    conn = catalog(("id-1", "photos", "", ""), ("id-2", "photos", "", ""))
+    set_repo_status(conn, "id-1", "retired")
+    set_repo_status(conn, "id-2", "retired")
+    join = TableJoin.of(conn, config(tmp_path, photos="/m/p"),
+                        reads=Reads.NONE)
+    assert join.refused == {"photos": (
+        "[repos.photos]: its name is the name of the retired catalog "
+        "repositories 'photos' (id-1) and 'photos' (id-2), but a retired "
+        "repository is joined to a table only by its mirror path, its "
+        "catalog ID or its key files, never by its name alone. To keep "
+        "them retired, remove the [repos.photos] table. To back one of "
+        "them up again, run 'lcsas repo activate' with its catalog ID. "
+        "Nothing was done for [repos.photos].")}
+    assert join.retired_names == {}
+    with pytest.raises(TableRefusedError):
+        join.find("photos")
+
+
+def test_a_retired_name_another_table_joins_is_a_clash(
+    tmp_path: Path,
+) -> None:
+    """[repos.old] is the retired 'photos' by its mirror path, so
+    [repos.photos] names a repository another table already is."""
+    conn = catalog(("id-r", "photos", "/m/photos", ""))
+    set_repo_status(conn, "id-r", "retired")
+    join = TableJoin.of(conn, config(tmp_path, old="/m/photos",
+                                     photos="/m/x"), reads=Reads.NONE)
+    assert placed(join) == {"old": "id-r"}
+    assert join.refused == {"photos": (
+        "[repos.photos]: its name is the name of catalog repository "
+        "'photos' (id-r), which [repos.old] also joins. Which table is "
+        "that repository is not guessed; nothing was done for "
+        "[repos.photos].")}
+    assert join.retired_names == {}
 
 
 def test_an_active_row_of_the_name_wins_over_a_retired_one(
@@ -406,7 +491,11 @@ def test_none_reads_nothing(
 ) -> None:
     from lcsas.config.mirrors import mirror_paths
 
-    conn, cfg = _ceiling_case(tmp_path)
+    _conn, cfg = _ceiling_case(tmp_path)
+    # The catalog records another path than the table's: mirror_path
+    # would stat the table's at PATHS and up.
+    conn = catalog(("r1", "photos", str(tmp_path / "old-p"), KEY_A),
+                   ("r2", "Old", "", KEY_B))
     _forbid(monkeypatch, "resolve", "exists", "is_dir", "iterdir", "keys")
     join = TableJoin.of(conn, cfg, reads=Reads.NONE)
     assert placed(join) == {"photos": "r1"}
@@ -444,8 +533,38 @@ def test_key_files_lists_keys_only_of_tables_left_open(
     assert sorted(listed) == [tmp_path / "alpha", tmp_path / "gone"]
 
 
+def test_a_key_timeout_skips_a_keys_folder_that_does_not_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#427: with ``key_timeout``, a ``keys/`` whose bounded probe does
+    not answer (a stale mount) is never listed; one that answers is."""
+    from lcsas.utils import fs
+
+    conn, cfg = _ceiling_case(tmp_path)
+    mirror_with_keys(tmp_path, "alpha", KEY_B)
+    listed: list[Path] = []
+    real = fs.read_repo_key_ids
+
+    def spy(path: Path) -> list[str]:
+        listed.append(path)
+        return real(path)
+
+    def probe(path: Path, timeout: float) -> bool | None:
+        assert timeout == 5.0
+        return None if path.parent == tmp_path / "gone" else path.is_dir()
+
+    monkeypatch.setattr(fs, "read_repo_key_ids", spy)
+    monkeypatch.setattr(fs, "is_dir_bounded", probe)
+    join = TableJoin.of(conn, cfg, reads=Reads.KEY_FILES, key_timeout=5.0)
+    assert placed(join) == {"photos": "r1", "alpha": "r2"}
+    assert listed == [tmp_path / "alpha"]
+
+
 def test_more_reads_only_add_placements(tmp_path: Path) -> None:
-    """I6: PATHS -> KEY_FILES places or refuses more, never changes."""
+    """I6: PATHS -> KEY_FILES places or refuses more, and changes
+    nothing else, except a table refused for a retired name: the
+    key-file step may place it, and its sentence changes
+    (test_a_table_naming_only_a_retired_repository)."""
     conn, cfg = _ceiling_case(tmp_path)
     mirror_with_keys(tmp_path, "alpha", KEY_B)
     paths = TableJoin.of(conn, cfg, reads=Reads.PATHS)
@@ -560,9 +679,40 @@ def test_refuse_any_names_every_refused_table(tmp_path: Path) -> None:
         "lcsas.toml has 1 repository table(s) that cannot be joined to one "
         "catalog repository, and every disc carries every repository's "
         "metadata:\n  " + join.refused["photos"] + "\nNothing was staged.")
-    assert "[repos.<name>]" in exc.value.recovery_hint
+    assert exc.value.recovery_hint == (
+        "Give each [repos.<name>] table its own repository's mirror_path "
+        "(or its catalog ID as its name). Then run the command again.")
     # Nothing refused: nothing raised.
     TableJoin.of(conn, None, reads=Reads.PATHS).refuse_any("x")
+
+
+def test_refuse_any_hint_for_a_retired_name(tmp_path: Path) -> None:
+    """A table named after a retired repository: remove it or activate
+    that repository; never 'repo add', never 'scan' alone."""
+    conn = catalog(("id-r", "photos", "", ""))
+    set_repo_status(conn, "id-r", "retired")
+    join = TableJoin.of(conn, config(tmp_path, photos="/m/p"),
+                        reads=Reads.PATHS)
+    with pytest.raises(RefusedTablesError) as exc:
+        join.refuse_any("Nothing was staged.")
+    assert exc.value.recovery_hint == (
+        "Remove each table named after a retired repository, or run "
+        "'lcsas repo activate <catalog ID>' with the ID named above to "
+        "back that repository up again. Then run the command again.")
+    # With a clash as well, both.
+    register_repo(conn, "id-p", "pics", "/m/pics")
+    join = TableJoin.of(conn, config(tmp_path, photos="/m/p",
+                                     family="/m/pics", pics="/m/x"),
+                        reads=Reads.PATHS)
+    assert sorted(join.refused) == ["photos", "pics"]
+    with pytest.raises(RefusedTablesError) as exc:
+        join.refuse_any("Nothing was staged.")
+    assert exc.value.recovery_hint == (
+        "Give each [repos.<name>] table its own repository's mirror_path "
+        "(or its catalog ID as its name). Remove each table named after "
+        "a retired repository, or run 'lcsas repo activate <catalog ID>' "
+        "with the ID named above to back that repository up again. Then "
+        "run the command again.")
 
 
 def test_stage_refuses_a_refused_table_before_reading_a_mirror(
@@ -584,8 +734,10 @@ def test_stage_refuses_a_refused_table_before_reading_a_mirror(
 
 
 def test_meta_build_refuses_a_refused_table_before_writing(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """``build()`` stops before any side effect: no output folder is
+    made, and an earlier build's files are left as they were (#1113)."""
     from lcsas.db.connection import get_connection
     from lcsas.meta.builder import MetaBuildError, MetaVolumeBuilder
 
@@ -594,12 +746,65 @@ def test_meta_build_refuses_a_refused_table_before_writing(
     create_all(conn)
     register_repo(conn, "id-p", "photos", str(tmp_path / "photos"))
     conn.close()
-    out = tmp_path / "out"
-    builder = MetaVolumeBuilder(
-        out, project_root=tmp_path, catalog_db_path=db,
-        config=config(tmp_path, family=tmp_path / "photos",
-                      photos=tmp_path / "x"),
-    )
+    cfg = config(tmp_path, family=tmp_path / "photos", photos=tmp_path / "x")
+    monkeypatch.setenv("LCSAS_RECOVERY_CACHE", str(tmp_path / "cache"))
+
+    def builder(out: Path) -> MetaVolumeBuilder:
+        meta = MetaVolumeBuilder(out, catalog_db_path=db, config=cfg,
+                                 allow_no_dvdisaster_source=True)
+        if not (meta.project_root / "recovery" / "scripts"
+                / "restore.sh").is_file():
+            pytest.skip("no recovery/ tree in this checkout")
+        return meta
+
+    fresh = tmp_path / "fresh"
     with pytest.raises(MetaBuildError, match="Nothing was built."):
-        builder._require_joinable_tables()
-    assert not out.exists()
+        builder(fresh).build()
+    assert not fresh.exists()
+
+    earlier = tmp_path / "earlier"
+    earlier.mkdir()
+    (earlier / "START_HERE.txt").write_text("the earlier build\n")
+    with pytest.raises(MetaBuildError, match="Nothing was built."):
+        builder(earlier).build()
+    assert [p.name for p in earlier.iterdir()] == ["START_HERE.txt"]
+    assert (earlier / "START_HERE.txt").read_text() == "the earlier build\n"
+
+
+def test_a_split_of_a_refused_table_says_no_second_candidate(
+    tmp_path: Path,
+) -> None:
+    """``password split --repo photos``: a refused table prints its own
+    sentence; "cannot tell which one" only follows two candidates."""
+    import argparse
+
+    from lcsas.cli.commands.key import _check_split_repo_registered
+    from lcsas.db.connection import get_connection
+
+    db = tmp_path / "catalog.db"
+    conn = get_connection(db)
+    create_all(conn)
+    register_repo(conn, "id-p", "photos", "/m/photos")
+    register_repo(conn, "id-a", "Pics", "")
+    register_repo(conn, "id-b", "pics", "")
+    conn.close()
+    cfg = config(tmp_path, family="/m/photos", photos="/m/x")
+    cfg = LCSASConfig(mirror_base_path=cfg.mirror_base_path,
+                      staging_path=cfg.staging_path, db_path=db,
+                      repositories=cfg.repositories)
+
+    def refusal(word: str) -> str:
+        with pytest.raises(ValueError) as exc:
+            _check_split_repo_registered(
+                argparse.Namespace(repo=word, db=str(db)), cfg)
+        return str(exc.value)
+
+    assert refusal("photos") == (
+        "[repos.photos]: its name is the name of catalog repository "
+        "'photos' (id-p), which [repos.family] also joins. Which table is "
+        "that repository is not guessed; nothing was done for "
+        "[repos.photos]. No shares were written.")
+    assert refusal("PICS") == (
+        "'PICS' matches 2 repositories; use its catalog ID (`lcsas repo "
+        "list`). The split cannot tell which one to record. No shares were "
+        "written.")

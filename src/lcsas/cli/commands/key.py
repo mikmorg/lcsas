@@ -373,7 +373,7 @@ def _check_split_repo_registered(
     when the repository is not registered in it, so the caller can stop
     before any share exists.
     """
-    from lcsas.config.table_join import Reads, TableJoin
+    from lcsas.config.table_join import Reads, TableJoin, TableRefusedError
     from lcsas.exceptions import (
         CatalogError,
         CatalogLockTimeout,
@@ -402,6 +402,8 @@ def _check_split_repo_registered(
             f"init', then 'lcsas --config ... repo add {name} {mirror}', then "
             f"split again. No shares were written."
         ) from None
+    except TableRefusedError as e:  # its own sentence names the candidates
+        raise ValueError(f"{e} No shares were written.") from None
     except ValueError as e:  # two repositories share the name
         raise ValueError(
             f"{e} The split cannot tell which one to record. No shares were "

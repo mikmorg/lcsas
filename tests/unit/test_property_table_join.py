@@ -10,9 +10,10 @@ often.  Every archive must keep the join's invariants:
 - I4: a retired repository is placed only by its mirror path or its
   catalog ID (no key files here: reads stop at PATHS);
 - I7: the order of the tables and of the rows changes nothing;
-- I8: ``find(t)`` is ``repository(t)`` for a table name, and
-  ``find(ref(r))`` is ``r`` for every row whose catalog ID is not
-  itself the name of a table placed elsewhere.
+- I8: ``find(t)`` is ``repository(t)`` for a table name (for a table
+  refused only for the name of one retired row, that row:
+  ``retired_names``), and ``find(ref(r))`` is ``r`` for every row whose
+  catalog ID is not itself the name of a table placed elsewhere.
 """
 from __future__ import annotations
 
@@ -114,6 +115,11 @@ def test_find_and_ref_round_trip(
 ) -> None:
     join = _join(rows, tables)
     for table in tables:  # I8, first half
+        if table in join.retired_names:
+            assert table in join.refused
+            row = join.retired_names[table]
+            assert row.status == "retired" and join.find(table) is row
+            continue
         try:
             want = join.repository(table)
         except TableRefusedError as exc:

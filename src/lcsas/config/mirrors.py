@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 from lcsas.exceptions import ConfigError
 
 if TYPE_CHECKING:
+    from lcsas.config.settings import RepositoryConfig
     from lcsas.config.table_join import TableJoin
     from lcsas.db.models import Repository
 
@@ -39,11 +40,17 @@ def mirror_path(join: TableJoin, repo: Repository) -> Path | None:
     may read paths (``Reads.PATHS`` and up) looks: at ``Reads.NONE``
     nothing is read and the table's path is the answer.
     """
+    return _mirror_of(join, repo, join.table(repo.repo_id))
+
+
+def _mirror_of(
+    join: TableJoin, repo: Repository, cfg: RepositoryConfig | None,
+) -> Path | None:
+    """:func:`mirror_path` of *repo* with *cfg* as its table."""
     from lcsas.config.table_join import Reads
     from lcsas.db.repos import same_mirror_path
 
     catalog = Path(repo.mirror_path) if repo.mirror_path else None
-    cfg = join.table(repo.repo_id)
     if cfg is None:
         return catalog
     configured = cfg.mirror_path
@@ -77,12 +84,22 @@ def mirror_paths(
     return paths
 
 
+def _retired_table(
+    join: TableJoin, repo: Repository,
+) -> RepositoryConfig | None:
+    """The table of retired *repo*: the one the join places on it, else
+    the one that names it (:meth:`TableJoin.retired_table`: a table
+    refused only because its name is *repo*'s, #1160 decision 6)."""
+    return join.table(repo.repo_id) or join.retired_table(repo.repo_id)
+
+
 def retired_mirror(join: TableJoin, repo: Repository) -> Path | None:
     """A retired repository's mirror while it can still be read (#1020):
-    :func:`mirror_path` (the catalog's path when its table is gone), when
-    it has a ``data/`` folder; else None."""
+    :func:`mirror_path`, with the table that names it when the join
+    places none (the catalog's path when its table is gone), when it has
+    a ``data/`` folder; else None."""
     try:
-        path = mirror_path(join, repo)
+        path = _mirror_of(join, repo, _retired_table(join, repo))
     except ConfigError:
         path = Path(repo.mirror_path) if repo.mirror_path else None
     if path is None:
@@ -116,10 +133,11 @@ def retired_mirror_line(
 
 def retired_table_step(join: TableJoin, repo: Repository) -> str:
     """"keep its [repos.X] table (with its password_file)" when its
-    table is there (X: the real table name), else "put back" the table
-    of its catalog name; or, when another repository's table has that
-    name (#1156), add one under a name no other table uses."""
-    cfg = join.table(repo.repo_id)
+    table is there (X: the real table name, or the table that names it),
+    else "put back" the table of its catalog name; or, when another
+    repository's table has that name (#1156), add one under a name no
+    other table uses."""
+    cfg = _retired_table(join, repo)
     if cfg is not None:
         return f"keep its [repos.{cfg.name}] table (with its password_file)"
     if join.ref(repo.repo_id) != repo.name:
@@ -145,7 +163,7 @@ class MissingRepoTable:
         self.name = name
         #: The mirror the catalog records ("" in a rebuilt catalog).
         self.mirror = mirror
-        #: The config key of its table when the table is there with no
+        #: The table name of its table when the table is there with no
         #: password_file; None when there is no table.
         self.table = table
 
