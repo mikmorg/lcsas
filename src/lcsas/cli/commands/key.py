@@ -496,17 +496,21 @@ def _record_existing_table(
     (None when none: [defaults] then gives K/N) and that repository's
     catalog name; None when the catalog does not have it.  A retired set
     whose table is refused (#1160 decision 13) is reached this way, by
-    its catalog ID.  Raises ValueError (two repositories of one name)."""
+    its catalog ID.  Raises ValueError (two repositories of one name,
+    or a catalog sqlite cannot read); a catalog that cannot be opened
+    (missing, locked, a newer schema: :class:`LcsasError`) and an
+    OSError are left to ``main()``, which says what is wrong."""
     from lcsas.config.table_join import Reads, TableJoin
-    from lcsas.exceptions import LcsasError
 
     try:
         with _open_catalog(args, config, mode="read") as conn:
             join = TableJoin.of(conn, config, reads=Reads.NONE)
             repo = join.find(word)
             cfg = join.table(repo.repo_id) if repo is not None else None
-    except (LcsasError, sqlite3.Error, OSError):
-        return None  # the record step says what is wrong with the catalog
+    except sqlite3.Error as e:
+        raise ValueError(
+            f"The catalog cannot be read to find repository '{word}': "
+            f"{e}.") from None
     if repo is None:
         return None
     return (cfg.name if cfg is not None else None), repo.name
