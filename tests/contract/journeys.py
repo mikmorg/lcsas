@@ -531,16 +531,34 @@ class Altered:
       no disk has room for what the catalog says the set needs.  Under
       100 TB, so restore.bat's set /a can count it and compares;
     - "petabyte packs": every pack said to be 1 PB, more than set /a can
-      count: restore.bat says it cannot check, and asks (#927)."""
+      count: restore.bat says it cannot check, and asks (#927);
+    - "no restore program": the data discs are the base's, and the META
+      disc is a copy with every restore program
+      (:data:`RESTORE_PROGRAMS`) taken out of ``recovery/bin``, so no
+      recovery tier can run.  All a script can still do is what it
+      decides from the files on the discs alone, before it chooses a
+      tier: the set-id rule (#1160 R1)."""
 
     base: str
     how: str
 
 
+#: #1160 R1: the archives of the set-id rule's journeys, with no
+#: restore program on the META disc (:class:`Altered`).
+NO_TIER_FOREIGN = "two sessions, another archive's disc, no restore program"
+NO_TIER_RETIRED = "a retired set's disc, no restore program"
+#: The restore programs, one a tier (1, 2, 2b, 3), as a META disc has
+#: them in ``recovery/bin/<target>/`` (``.exe`` on Windows; ``python``
+#: is a folder).
+RESTORE_PROGRAMS = ("lcsas-restore", "rustic-static", "restic", "python")
+
 ALTERED: dict[str, Altered] = {
     "one set, a pack damaged": Altered("one set", "damaged pack"),
     "one set, catalog sizes huge": Altered("one set", "huge packs"),
     "one set, catalog sizes in petabytes": Altered("one set", "petabyte packs"),
+    NO_TIER_FOREIGN: Altered("two sessions, another archive's disc",
+                             "no restore program"),
+    NO_TIER_RETIRED: Altered("a retired set's disc", "no restore program"),
 }
 
 
@@ -619,6 +637,8 @@ def alter_archive(base: Archive, how: str, workdir: Path) -> Archive:
     """The archive ``base`` with its data discs changed (:class:`Altered`)."""
     import sqlite3
 
+    if how == "no restore program":
+        return _without_restore_programs(base, workdir)
     discs: dict[str, Path] = {}
     for label, disc in base.discs.items():
         discs[label] = workdir / "discs" / label
@@ -641,6 +661,28 @@ def alter_archive(base: Archive, how: str, workdir: Path) -> Archive:
     for d in discs.values():
         _read_only(d)
     return replace(base, discs=discs)
+
+
+def _without_restore_programs(base: Archive, workdir: Path) -> Archive:
+    """``base`` with a META disc that has no restore program
+    (:data:`RESTORE_PROGRAMS`): a copy; the data discs are the base's."""
+    meta = workdir / "meta" / base.meta.name
+    shutil.copytree(base.meta, meta, symlinks=True)
+    writable(meta)
+    gone = 0
+    for target in (meta / "recovery" / "bin").iterdir():
+        for name in RESTORE_PROGRAMS:
+            for path in (target / name, target / f"{name}.exe"):
+                if path.is_dir() and not path.is_symlink():
+                    shutil.rmtree(path)
+                elif path.exists() or path.is_symlink():
+                    path.unlink()
+                else:
+                    continue
+                gone += 1
+    assert gone, f"no restore program under {meta / 'recovery' / 'bin'}"
+    _read_only(meta)
+    return replace(base, meta=meta)
 
 
 def build_archive(spec: ArchiveSpec, workdir: Path) -> Archive:
@@ -1335,7 +1377,10 @@ def _bat_tools_copy(archive: Archive, tools: Path) -> None:
     bindir = tools / "recovery" / "bin" / BAT_TRIPLE
     bindir.mkdir(parents=True)
     for prog in WIN_PROGRAMS:
-        shutil.copyfile(src / "bin" / BAT_TRIPLE / prog, bindir / prog)
+        # (A META disc with no restore program, ALTERED, has no
+        # lcsas-restore.exe.)
+        if (src / "bin" / BAT_TRIPLE / prog).is_file():
+            shutil.copyfile(src / "bin" / BAT_TRIPLE / prog, bindir / prog)
     (tools / "recovery" / "docs").mkdir()
     shutil.copyfile(src / "docs" / "RESTORE_WINDOWS.txt",
                     tools / "recovery" / "docs" / "RESTORE_WINDOWS.txt")
@@ -2128,6 +2173,41 @@ JOURNEYS: tuple[Journey, ...] = (
                       asked=("newest data disc", "which set", "folder",
                              "password", "another set"),
                       restored=RETIRED, tools_folder="removed",
+                      says=(_RETIRED_SENTENCE,),
+                      never_says=(r"different\s+LCSAS\s+archive",)),
+        differs={"bat": Differs(because=("menu by number",))},
+    ),
+    # #1160 R1: the set-id rule, held with no restore program.  Whether
+    # a disc is a disc of this archive (CONTEXT.md) is decided by each
+    # script from the files on the disc alone: metadata/<id>/keys
+    # against the META disc's sets and its RETIRED_SETS.txt (restore.sh:
+    # disc_foreign, in_archive, disc_all_retired, retired_lines;
+    # restore.bat: :disc_foreign, :df_one, :retired_line).  It is decided
+    # before a recovery tier is chosen, because it is needed on a
+    # computer where tier 1 will not run; whether a catalog is a catalog
+    # for this backup set is the readers' question, not this one.  So
+    # the META disc here has no restore program at all: each script
+    # still refuses the other archive's disc, takes the disc whose sets
+    # are all retired, lists its set and says #959's sentence, and only
+    # then stops with exit 64, before the folder question.  Python is
+    # turned off, so tier 3 cannot run from the computer's own python3.
+    Journey(
+        name="no restore program: a disc of another archive is still refused",
+        archive=NO_TIER_FOREIGN,
+        env={"LCSAS_ALLOW_PYTHON_TIER": "0"},
+        typed=(Insert("foreign"), NEWEST),
+        expect=Expect(exit=ScriptExit.NO_RECOVERY_BIN,
+                      asked=("newest data disc", "newest data disc"),
+                      says=(r"The disc labelled OTHER_\w+ belongs to a\s+different "
+                            r"LCSAS archive",)),
+    ),
+    Journey(
+        name="no restore program: a disc whose sets are all retired is still taken",
+        archive=NO_TIER_RETIRED,
+        env={"LCSAS_ALLOW_PYTHON_TIER": "0"},
+        typed=(Insert("oldest"), Pick(RETIRED)),
+        expect=Expect(exit=ScriptExit.NO_RECOVERY_BIN,
+                      asked=("newest data disc", "which set"),
                       says=(_RETIRED_SENTENCE,),
                       never_says=(r"different\s+LCSAS\s+archive",)),
         differs={"bat": Differs(because=("menu by number",))},
