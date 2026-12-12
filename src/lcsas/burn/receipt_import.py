@@ -228,9 +228,8 @@ class ReceiptImport:
         self._options = options or ImportOptions()
         # (volume_id, receipt file, receipt, failed) of each import.
         self._recorded: list[tuple[int, Path, ReceiptFile, bool]] = []
-        # #1152: (volume_id, receipt) of each refused receipt whose
-        # volume is in the catalog.
-        self._refused: list[tuple[int, ReceiptFile]] = []
+        # #1152: the volume labels of the receipts refused.
+        self._refused: set[str] = set()
 
     def import_file(self, receipt_file: str | Path) -> Imported:
         """Import the receipt file *receipt_file*.
@@ -245,11 +244,7 @@ class ReceiptImport:
             return Imported.REFUSED
         result = self._import(receipt_file, receipt)
         if result is Imported.REFUSED:
-            from lcsas.db.volumes import get_volume_by_label
-
-            vol = get_volume_by_label(self._conn, receipt.volume_label)
-            if vol is not None:
-                self._refused.append((vol.volume_id, receipt))
+            self._refused.add(receipt.volume_label)
         return result
 
     def _import(
@@ -638,21 +633,9 @@ class ReceiptImport:
             imported_split_after_stage,
             split_after_stage_text,
         )
-        from lcsas.db.volumes import get_volume_by_label
-
-        refused_in: dict[str, list[str]] = {}
-        for volume_id, receipt in self._refused:
-            vol = get_volume_by_label(self._conn, receipt.volume_label)
-            if vol is None or vol.status not in ("STAGING", "BURNING"):
-                continue  # 'session abort' does not delete it
-            session_id = receipt_session(self._conn, volume_id,
-                                         receipt.raw.get("session_id"))
-            if session_id is not None:
-                refused_in.setdefault(session_id, []).append(vol.label)
 
         for (session_id, location), discs in sorted(discs_from.items()):
             found = imported_split_after_stage(
-                self._conn, session_id, location, discs,
-                refused=refused_in.get(session_id))
+                self._conn, session_id, location, discs, self._refused)
             if found is not None:
                 logger.warning("WARNING: %s", split_after_stage_text(found))
