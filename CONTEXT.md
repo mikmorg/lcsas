@@ -126,7 +126,9 @@ be meant)
 A repository that is no longer backed up but whose discs are kept. "Retire"
 is used only for repositories. A retired repository is never joined to a
 repository table by its name alone; only by its mirror path, its catalog ID
-or a key file.
+or a key file. A table named after a retired repository and joined by none
+of them is refused, and so is its name after `--repo`: the retired
+repository is reached by its catalog ID.
 
 **Repository table**:
 A `[repos.<name>]` table in lcsas.toml: one repository's mirror path,

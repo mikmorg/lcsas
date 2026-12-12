@@ -193,16 +193,18 @@ catalog ID (the UUID from `lcsas repo list`) (#581).
    (`TableJoin.find` in `src/lcsas/config/table_join.py`): a
    `[repos.<name>]` table name means that table's repository; any other
    word is a catalog name (any status), then a catalog ID, then a
-   catalog name ignoring case. A table named after a retired
-   repository still names it, so `repo activate <name>` finds it again,
-   unless an active repository without a table could be that table (a
-   catalog rebuilt from discs, before its first `scan`): then the table
-   names neither and the refusal says to run `lcsas scan` first. Exit 1
-   with `Repository '<repo>' not found.` if absent, or name the clash if
-   two repositories share the name or the table is refused.
+   catalog name ignoring case. A table named after a retired repository
+   and placed by no mirror path, catalog ID or key file is always
+   refused (#1160 decision 13), and so is its name as the word: the
+   retired repository is reached by its catalog ID, which `repo retire`
+   prints in its `Re-enable with` line when its table joined it by name
+   only. Exit 1 with `Repository '<repo>' not found.` if absent, or name
+   the clash if two repositories share the name or the table is refused.
    `repo activate` given a table name also refuses when that table's
-   mirror holds key files and none is the repository's, or holds another
-   repository's (`TableJoin.mirror_doubt`).
+   mirror holds another repository's key file and not the repository's
+   (`TableJoin.mirror_doubt`); and, however it is typed, when the table
+   that would join it by its name once active does
+   (`TableJoin.activation_doubt`), before the status changes.
    (`cmd_repo_retire` in `src/lcsas/cli/commands/repo.py`)
 2. The handler opens a `locked_connection` and runs `ensure_schema`
    first, so a pre-v10 catalog (no `status` column) migrates in place

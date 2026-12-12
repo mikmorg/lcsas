@@ -2,19 +2,21 @@
 
 State S (review of #1166): a catalog rebuilt from discs, not yet
 scanned, so it records no mirror paths; the set ``photos`` is retired;
-its ``[repos.photos]`` table is still in lcsas.toml.  The config join
-refuses that table (a retired repository is never joined by its name
-alone), so ``stage`` and ``meta build`` refuse.  But the table still
-*names* that retired set, and everything that only talks about it reads
-it as before the join (#1160 decisions 5, 6 and 7):
+its ``[repos.photos]`` table is still in lcsas.toml.  #1160 decision 13:
+a table named after a retired set is always refused, so the table names
+nothing:
 
-- the retired-set advice is byte for byte the text from before the join
-  (decision 6: the table name equals the catalog name);
-- ``repo retire photos`` names it ``photos`` and keeps the still-in-config
-  advice, and ``repo activate photos`` finds it again;
-- the refusal says how out: remove the table, or activate the set by its
-  catalog ID; never ``repo add``;
-- the estate card prints the recorded split, not the table's (decision 7).
+- ``--repo photos`` is refused with the table's sentence; the retired
+  set is reached by its catalog ID (``repo activate``, ``repo retire``,
+  ``password split``);
+- the refusal offers removing the table and ``repo activate <catalog
+  ID>`` (nothing says the table is another repository); never ``repo
+  add``;
+- the retired-set advice says the table and its mirror, and the ways
+  out, never "its mirror is gone" while that mirror is there;
+- the estate card prints the recorded split, not the table's
+  (decision 7);
+- the scan joins the table by the key files in its mirror.
 """
 from __future__ import annotations
 
@@ -27,9 +29,13 @@ import pytest
 from lcsas.cli.main import main
 from lcsas.config.mirrors import retired_mirror_line, retired_table_step
 from lcsas.config.settings import LCSASConfig, RepositoryConfig
-from lcsas.config.table_join import Reads, TableJoin
+from lcsas.config.table_join import Reads, TableJoin, TableRefusedError
 from lcsas.db.connection import get_connection, get_memory_connection
-from lcsas.db.key_escrow import record_split, recorded_splits_by_name
+from lcsas.db.key_escrow import (
+    get_split_for_repo,
+    record_split,
+    recorded_splits_by_name,
+)
 from lcsas.db.repos import get_repo, register_repo, set_repo_status
 from lcsas.db.schema import create_all
 
@@ -57,26 +63,50 @@ def _state_s(tmp_path: Path, *, key: str = "") -> tuple[
 
 
 # ---------------------------------------------------------------------------
-# Decision 6: the retired-set advice, as before the join
+# Decision 13: the table names nothing
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("reads", list(Reads))
-def test_the_retired_advice_keeps_its_text(
+def test_the_table_is_refused_and_names_nothing(
+    tmp_path: Path, reads: Reads,
+) -> None:
+    conn, config, _mirror = _state_s(tmp_path)
+    join = TableJoin.of(conn, config, reads=reads)
+    assert list(join.refused) == ["photos"]
+    with pytest.raises(TableRefusedError) as exc:
+        join.find("photos")
+    assert str(exc.value) == join.refused["photos"]
+    assert join.table("id-old") is None
+    assert join.ref("id-old") == "id-old"
+    found = join.find("id-old")
+    assert found is not None and found.repo_id == "id-old"
+
+
+# ---------------------------------------------------------------------------
+# The retired-set advice: the table, its mirror, the ways out
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("reads", list(Reads))
+def test_the_retired_advice_says_the_table_and_its_ways_out(
     tmp_path: Path, reads: Reads,
 ) -> None:
     conn, config, mirror = _state_s(tmp_path)
     join = TableJoin.of(conn, config, reads=reads)
     old = get_repo(conn, "id-old")
-    assert "photos" in join.refused
     assert retired_table_step(join, old) == (
-        "keep its [repos.photos] table (with its password_file)")
-    # The text master printed for this state, byte for byte.
+        "set the mirror_path of the [repos.photos] table to that mirror "
+        "(with its password_file)")
     assert retired_mirror_line(join, old) == (
-        f"Its mirror is still at {mirror}. To give a location a disc of "
-        "it, keep its [repos.photos] table (with its password_file), run "
-        "'lcsas repo activate photos', run 'lcsas stage' and burn it, then "
-        "run 'lcsas repo retire photos' and remove the table.")
+        f"The [repos.photos] table has its name, with the mirror {mirror}, "
+        "but is not joined to it: a retired repository is joined to a "
+        "table only by its mirror path, its catalog ID or its key files. "
+        f"To give a location a disc of it from {mirror}, keep that table "
+        "(with its password_file), run 'lcsas repo activate id-old', run "
+        "'lcsas stage' and burn it, then run 'lcsas repo retire id-old' "
+        "and remove the table. To keep it retired, remove the "
+        "[repos.photos] table; while it is there, 'lcsas stage' refuses.")
 
 
 def test_the_retired_advice_once_the_mirror_is_gone(tmp_path: Path) -> None:
@@ -85,14 +115,6 @@ def test_the_retired_advice_once_the_mirror_is_gone(tmp_path: Path) -> None:
     join = TableJoin.of(conn, config, reads=Reads.PATHS)
     assert retired_mirror_line(join, get_repo(conn, "id-old")) == (
         "Its mirror is gone, so no new disc of it can be made.")
-
-
-def test_the_table_name_finds_the_retired_set(tmp_path: Path) -> None:
-    conn, config, _mirror = _state_s(tmp_path)
-    join = TableJoin.of(conn, config, reads=Reads.NONE)
-    found = join.find("photos")
-    assert found is not None and found.repo_id == "id-old"
-    assert join.ref("id-old") == "photos"
 
 
 # ---------------------------------------------------------------------------
@@ -156,8 +178,31 @@ def test_the_estate_card_reads_the_recorded_split(tmp_path: Path) -> None:
     record_split(conn, "id-old", 2, 3, 1)
     join = TableJoin.of(conn, config, reads=Reads.NONE)
     assert "photos" in join.refused
-    # The table says 2-of-4; the record (2-of-3) wins.
+    # The table says 2-of-4; the record (2-of-3) wins, on the table's
+    # line, though the table is refused.
     assert recorded_splits_by_name(conn, join) == {"photos": (2, 3)}
+    _discs, recorded, _retired = card_catalog_facts(conn, config)
+    assert recorded == {"photos": (2, 3)}
+
+
+def test_the_estate_card_in_state_s_with_an_active_set(
+    tmp_path: Path,
+) -> None:
+    """State S with the active set 'docs' beside it, as in the review:
+    the retired set's 2-of-3 on its line, nothing on the docs line."""
+    from lcsas.cli.commands.estate import card_catalog_facts
+
+    conn, config, _mirror = _state_s(tmp_path)
+    register_repo(conn, "id-docs", "docs", "", "d" * 64)
+    record_split(conn, "id-old", 2, 3, 1)
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    config = LCSASConfig(
+        mirror_base_path=config.mirror_base_path,
+        staging_path=config.staging_path, db_path=config.db_path,
+        repositories={**config.repositories, "docs": RepositoryConfig(
+            name="docs", mirror_path=docs, password_file=tmp_path / "pw")},
+    )
     _discs, recorded, _retired = card_catalog_facts(conn, config)
     assert recorded == {"photos": (2, 3)}
 
@@ -210,28 +255,178 @@ def _status(db: Path, repo_id: str) -> str:
         conn.close()
 
 
-def test_retire_names_the_set_by_its_table_name(
+def test_retire_names_the_set_by_its_catalog_id_once_retired(
     tmp_path: Path, caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Before and after the retirement: ``photos``, never the UUID, and
-    the table is still its table."""
+    """Joined by its name alone, the table is refused once the set is
+    retired: the advice names the set by its catalog ID, and says that
+    stage and meta build refuse while the block is there."""
     db, cfg, repo_id = _cli_state(tmp_path)
     base = ["--config", str(cfg), "--catalog", str(db)]
+    refused_block = (
+        "Its [repos.photos] block has its name, but no mirror path or "
+        "catalog ID joins it to it, and a retired repository is never "
+        "joined to a table by its name alone, so 'lcsas stage' and 'lcsas "
+        "meta build' refuse while the block is there. Remove the block.")
 
     caplog.clear()
     assert main([*base, "repo", "retire", "photos"]) == 0
     assert _status(db, repo_id) == "retired"
-    assert "Re-enable with `lcsas repo activate photos`." in caplog.text
-    assert ("Its [repos.photos] block can stay in your config while you "
-            "keep the mirror") in caplog.text
+    assert (f"Re-enable with `lcsas repo activate {repo_id}`."
+            in caplog.text)
+    assert refused_block in caplog.text
+    assert "block can stay in your config" not in caplog.text
 
-    # Again, now that it is retired: the same words.
+    # Now the name is refused; the catalog ID reaches it.
     caplog.clear()
-    assert main([*base, "repo", "retire", "photos"]) == 0
-    assert "Re-enable with `lcsas repo activate photos`." in caplog.text
-    assert ("Its [repos.photos] block can stay in your config while you "
-            "keep the mirror") in caplog.text
+    assert main([*base, "repo", "retire", "photos"]) == 1
+    assert ("[repos.photos]: its name is the name of retired catalog "
+            f"repository 'photos' ({repo_id})") in caplog.text
+    assert _status(db, repo_id) == "retired"
+    caplog.clear()
+    assert main([*base, "repo", "retire", repo_id]) == 0
+    assert (f"Re-enable with `lcsas repo activate {repo_id}`."
+            in caplog.text)
+    assert refused_block in caplog.text
 
-    # And the word it gave finds it.
-    assert main([*base, "repo", "activate", "photos"]) == 0
+    assert main([*base, "repo", "activate", "photos"]) == 1
+    assert _status(db, repo_id) == "retired"
+    # The word it gave finds it; once active, the name does too.
+    assert main([*base, "repo", "activate", repo_id]) == 0
     assert _status(db, repo_id) == "active"
+    assert main([*base, "repo", "retire", "photos"]) == 0
+    assert _status(db, repo_id) == "retired"
+
+
+# ---------------------------------------------------------------------------
+# password split on the command line: --repo <catalog ID>
+# ---------------------------------------------------------------------------
+
+KP, KD = "p" * 64, "d" * 64
+
+
+def _cli_split_state(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """State S as files, as in the review: retired 'photos' (P, its key
+    file in its mirror) and active 'docs' (D), both with no mirror path;
+    both tables kept; every split 2-of-3.  Returns the catalog, the
+    config and the password file."""
+    db = tmp_path / "catalog.db"
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    pw = tmp_path / "pw"
+    pw.write_text("a long enough password for the test\n")
+    mirrors = {}
+    for name, key in (("photos", KP), ("docs", KD)):
+        mirror = tmp_path / name
+        (mirror / "data").mkdir(parents=True)
+        (mirror / "keys").mkdir()
+        (mirror / "keys" / key).write_text("x")
+        mirrors[name] = mirror
+    assert main(["init", "--catalog", str(db)]) == 0
+    conn = get_connection(db)
+    try:
+        register_repo(conn, "P", "photos", "", KP)
+        set_repo_status(conn, "P", "retired")
+        register_repo(conn, "D", "docs", "", KD)
+        conn.commit()
+    finally:
+        conn.close()
+    cfg = tmp_path / "lcsas.toml"
+    cfg.write_text(textwrap.dedent(f"""\
+        [paths]
+        mirror_base = "{tmp_path}"
+        staging = "{staging}"
+        catalog = "{db}"
+
+        [defaults]
+        media_type = "BD25"
+        split = true
+        split_threshold = 2
+        split_shares = 3
+
+        [repos.photos]
+        mirror_path = "{mirrors['photos']}"
+        password_file = "{pw}"
+
+        [repos.docs]
+        mirror_path = "{mirrors['docs']}"
+        password_file = "{pw}"
+    """))
+    return db, cfg, pw
+
+
+def _split_of(db: Path, repo_id: str) -> tuple[int, int] | None:
+    conn = get_connection(db)
+    try:
+        record = get_split_for_repo(conn, repo_id)
+        return None if record is None else (record.threshold, record.shares)
+    finally:
+        conn.close()
+
+
+def _key_of(db: Path, repo_id: str) -> str:
+    conn = get_connection(db)
+    try:
+        return get_repo(conn, repo_id).encryption_key_id
+    finally:
+        conn.close()
+
+
+def test_record_existing_with_one_card_by_the_catalog_id(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The cards of the retired set were made after the newest disc, so
+    the rebuilt catalog lacks the record: ``--repo photos`` is refused
+    by the join; ``--repo P`` records it with one card (K/N from
+    [defaults]: no table is joined to P), and no key file."""
+    db, cfg, pw = _cli_split_state(tmp_path)
+    cards = tmp_path / "cards"
+    # Made with no config: written, not recorded.
+    assert main(["password", "split", "--repo", "photos", "--password-file",
+                 str(pw), "--threshold", "2", "--shares", "3", "--output",
+                 str(cards)]) == 1
+    card = sorted(cards.glob("photos-share-*-card.txt"))[0]
+
+    caplog.clear()
+    assert main(["--config", str(cfg), "password", "split",
+                 "--record-existing", "--repo", "photos",
+                 "--share-file", str(card)]) == 1
+    assert ("[repos.photos]: its name is the name of retired catalog "
+            "repository 'photos' (P)") in caplog.text
+    assert ("Nothing was done for [repos.photos]. Nothing was recorded."
+            in caplog.text)
+    assert _split_of(db, "P") is None
+
+    caplog.clear()
+    assert main(["--config", str(cfg), "password", "split",
+                 "--record-existing", "--repo", "P",
+                 "--share-file", str(card)]) == 0
+    assert ("password split --record-existing: recorded the existing "
+            "2-of-3 split of repository 'P'") in caplog.text
+    assert _split_of(db, "P") == (2, 3)
+    assert _split_of(db, "D") is None
+    assert _key_of(db, "P") == KP
+
+
+def test_split_no_verify_by_the_catalog_id(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """``password split --no-verify-repo``: by the table name refused,
+    nothing written; by the catalog ID (with --password-file: no table
+    is joined to P) recorded on P only."""
+    db, cfg, pw = _cli_split_state(tmp_path)
+    out = tmp_path / "o1"
+    assert main(["--config", str(cfg), "password", "split", "--repo",
+                 "photos", "--no-verify-repo", "--output", str(out)]) == 1
+    assert ("Nothing was done for [repos.photos]. No shares were written."
+            in caplog.text)
+    assert not out.exists()
+    assert _split_of(db, "P") is None
+
+    out = tmp_path / "o2"
+    assert main(["--config", str(cfg), "password", "split", "--repo", "P",
+                 "--password-file", str(pw), "--no-verify-repo",
+                 "--output", str(out)]) == 0
+    assert _split_of(db, "P") == (2, 3)
+    assert _split_of(db, "D") is None
+    assert _key_of(db, "P") == KP

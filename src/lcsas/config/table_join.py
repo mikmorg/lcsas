@@ -276,9 +276,9 @@ class TableJoin:
         if any(t not in self._named for t in self.refused):
             steps.append("Give each [repos.<name>] table its own repository's "
                          "mirror_path (or its catalog ID as its name).")
-        exits = {e for t in self.refused if t in self._named
-                 for e in self._named[t].exits}
-        if exits:
+        named = [t for t in self.refused if t in self._named]
+        if named:
+            exits = {e for t in named for e in self._named[t].exits}
             ways = ["remove the table"]
             if "activate" in exits:
                 ways.append("run 'lcsas repo activate <catalog ID>' to back "
@@ -290,7 +290,8 @@ class TableJoin:
                 "Remove each table named after a retired repository."
                 if len(ways) == 1 else
                 "For each table named after a retired repository, "
-                + ", ".join(ways[:-1]) + " or " + ways[-1]
+                + (" or " if len(ways) == 2 else ", or ").join(
+                    [", ".join(ways[:-1]), ways[-1]])
                 + ", as its line above says.")
         return " ".join(steps) + " Then run the command again."
 
@@ -511,6 +512,9 @@ class _Placement:
         self.retired_by_name: dict[str, tuple[Repository, ...]] = {}
         #: Table -> the step (a key of _CLAUSE) that placed it.
         self.steps: dict[str, str] = {}
+        #: Table -> (step, its name's row, the key files' row): refused
+        #: by rule (b), worded at the end of :meth:`run`.
+        self._outweighed: dict[str, tuple[str, Repository, Repository]] = {}
         #: Table -> its ``keys/`` listing; None when it could not be read.
         self._keys: dict[str, list[str] | None] = {}
         #: Tables whose ``keys/`` did not answer within key_timeout.
@@ -526,6 +530,9 @@ class _Placement:
         if self.reads >= Reads.KEY_FILES:
             self._names_against_key_files()
             self._round(self._key_file)
+        for table, (step, repo, other) in self._outweighed.items():
+            self.refused[table] = self._outweighed_sentence(
+                table, step, repo, other)
         # After the key-file step, which may still place such a table.
         # Decision 13: a table named after a retired row is refused.
         named: dict[str, _Named] = {}
@@ -683,24 +690,31 @@ class _Placement:
             if len(matches) != 1 or matches[0].repo_id == repo.repo_id:
                 continue
             del self.placed[table]
-            mirror = self.tables[table].mirror_path
-            other = matches[0]
-            # The ways out: its catalog ID as its name (while no other
-            # table is that repository), or its own mirror.
-            held = any(r.repo_id == other.repo_id
-                       for r, _e in self.placed.values())
-            rename = ("" if held else
-                      f"If it is '{other.name}', name the table "
-                      f"[repos.{other.repo_id}]; if")
-            self.refused[table] = (
-                f"[repos.{table}]: {_CLAUSE[step]} catalog repository "
-                f"'{repo.name}' ({repo.repo_id}), but its mirror {mirror} "
-                f"holds the key file of catalog repository "
-                f"'{other.name}' ({other.repo_id}). Which "
-                f"repository it is is not guessed; nothing was done for "
-                f"[repos.{table}]. {rename or 'If'} it is '{repo.name}', "
-                f"point its mirror_path at the mirror of '{repo.name}'."
-            )
+            # Worded once every step has placed what it can (_outweighed).
+            self.refused[table] = ""
+            self._outweighed[table] = (step, repo, matches[0])
+
+    def _outweighed_sentence(
+        self, table: str, step: str, repo: Repository, other: Repository,
+    ) -> str:
+        """A table rule (b) refused, with its ways out: its catalog ID
+        as its name (while no other table is that repository), or its
+        own repository's mirror."""
+        mirror = self.tables[table].mirror_path
+        held = any(r.repo_id == other.repo_id
+                   for r, _e in self.placed.values())
+        rename = ("If" if held else
+                  f"If it is '{other.name}', name the table "
+                  f"[repos.{other.repo_id}]; if")
+        return (
+            f"[repos.{table}]: {_CLAUSE[step]} catalog repository "
+            f"'{repo.name}' ({repo.repo_id}), but its mirror {mirror} "
+            f"holds the key file of catalog repository "
+            f"'{other.name}' ({other.repo_id}). Which "
+            f"repository it is is not guessed; nothing was done for "
+            f"[repos.{table}]. {rename} it is '{repo.name}', "
+            f"point its mirror_path at the mirror of '{repo.name}'."
+        )
 
     def _key_file(self, table: str) -> _Candidate | None:
         mirror = self.tables[table].mirror_path

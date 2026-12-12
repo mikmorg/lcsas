@@ -250,17 +250,25 @@ key_escrow (
 > catalog ID, or the catalog name of an active repository ignoring case,
 > then by key file (`scan` only). A table its name placed is refused
 > when its mirror holds the key file of exactly one other repository. A
-> retired repository is never placed by its name; a table refused only
-> for the name of one retired repository still names it (the retired-set
-> advice, the recorded split, `--repo`), but only while no active
-> repository without a table could be that table (no mirror path
-> recorded, or a key file a scan could find in its mirror). Until then
-> the table names neither, and its refusal says to run `lcsas scan`. A
-> `--repo` word that is a table name means that table's repository
-> (`TableJoin.find`); any other word is a catalog name, then a catalog
-> ID, then a catalog name ignoring case. `password split`/`unsplit`
-> and `repo activate`/`remove` given a table name refuse when its key
-> files say it is another repository (`TableJoin.key_file_doubt`).
+> retired repository is never placed by its name: a table named after a
+> retired repository, and placed by no mirror path, catalog ID or key
+> file, is always refused (#1160 decision 13). It names nothing, so
+> `--repo` with its name is refused too, and the retired repository is
+> reached by its catalog ID. Its refusal offers removing the table,
+> `lcsas repo activate <catalog ID>` while nothing says the table is
+> another repository, and `lcsas repo add <new name> <mirror>` when the
+> catalog records another mirror for it or its mirror's `keys/` holds
+> other key files. Only what is said about a retired repository (its
+> advice, its recorded split on the estate card) reads that table
+> (`TableJoin.named_table`). A `--repo` word that is a table name means
+> that table's repository (`TableJoin.find`); any other word is a
+> catalog name, then a catalog ID, then a catalog name ignoring case.
+> `password split`/`unsplit` and `repo activate`/`remove` given a table
+> name refuse when its key files say it is another repository
+> (`TableJoin.key_file_doubt`). `repo activate`, however the repository
+> is typed, refuses before the status changes when the table that would
+> join it by its name once active holds another repository's key file
+> and not its own (`TableJoin.activation_doubt`).
 
 ### Volume Lifecycle States
 

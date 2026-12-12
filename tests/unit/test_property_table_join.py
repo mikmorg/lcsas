@@ -10,18 +10,19 @@ often.  Every archive must keep the join's invariants:
 - I4: a retired repository is placed only by its mirror path or its
   catalog ID (no key files here: reads stop at PATHS);
 - I7: the order of the tables and of the rows changes nothing;
-- I8: ``find(t)`` is ``repository(t)`` for a table name (for a table
-  refused only for the name of one retired row, that row:
-  ``retired_names``), and ``find(ref(r))`` is ``r`` for every row whose
-  catalog ID is not itself the name of a table placed elsewhere;
-- a table names a retired row (``retired_names``) only while no active
-  row with no mirror path is left with no table (#1156 review).
+- I8: ``find(t)`` is ``repository(t)`` for a table name, and
+  ``find(ref(r))`` is ``r`` for every row whose catalog ID is not
+  itself the name of a table placed elsewhere;
+- #1160 decision 13: a table no step places whose name is a retired
+  row's (and no active row's or catalog ID) is refused, and
+  ``find`` of it raises; only ``named_table`` (advice text) reads it.
 """
 from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -117,11 +118,6 @@ def test_find_and_ref_round_trip(
 ) -> None:
     join = _join(rows, tables)
     for table in tables:  # I8, first half
-        if table in join.retired_names:
-            assert table in join.refused
-            row = join.retired_names[table]
-            assert row.status == "retired" and join.find(table) is row
-            continue
         try:
             want = join.repository(table)
         except TableRefusedError as exc:
@@ -143,13 +139,25 @@ def test_find_and_ref_round_trip(
 
 @examples(100)
 @given(_rows, _tables)
-def test_no_retired_name_while_an_active_row_may_be_the_table(
+def test_a_table_named_after_a_retired_row_is_refused(
     rows: list[tuple[str, str, bool]], tables: dict[str, str],
 ) -> None:
     join = _join(rows, tables)
-    joined = join.config_names()
-    open_active = [r for r in join.repositories
-                   if r.status == "active" and not r.mirror_path
-                   and r.repo_id not in joined]
-    if open_active:
-        assert join.retired_names == {}
+    placed = set(join.config_names().values())
+    ids = {r.repo_id for r in join.repositories}
+    active = {r.name.lower() for r in join.repositories
+              if r.status == "active"}
+    for table in tables:
+        if table in placed or table in ids or table.lower() in active:
+            continue
+        if any(r.status == "retired" and r.name.lower() == table.lower()
+               for r in join.repositories):
+            assert table in join.refused
+            with pytest.raises(TableRefusedError):
+                join.find(table)
+    for repo in join.repositories:
+        named = join.named_table(repo.repo_id)
+        if named is not None:
+            assert repo.status == "retired"
+            assert named.name in join.refused
+            assert join.table(repo.repo_id) is None

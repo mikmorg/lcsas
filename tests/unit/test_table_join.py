@@ -310,12 +310,12 @@ def test_a_retired_row_with_no_key_file_gets_no_scan_advice(
         "activate id-r'. Nothing was done for [repos.photos].")
 
 
-def test_a_table_refused_for_a_retired_name_still_names_that_row(
+def test_a_table_named_after_a_retired_repository_names_nothing(
     tmp_path: Path,
 ) -> None:
-    """Refused, so nothing stages it, but ``--repo photos`` finds the
-    retired row, ``ref()`` says ``photos``, and ``retired_table`` gives
-    the table, for the retired-set advice (#1160 decision 6)."""
+    """#1160 decision 13: refused, and ``--repo photos`` is refused with
+    its sentence; the retired row is reached by its catalog ID, and
+    ``named_table`` gives the table for what is said about the row."""
     conn = catalog(("id-r", "photos", "", ""))
     set_repo_status(conn, "id-r", "retired")
     join = TableJoin.of(conn, config(tmp_path, photos="/m/p"),
@@ -323,14 +323,17 @@ def test_a_table_refused_for_a_retired_name_still_names_that_row(
     assert list(join.refused) == ["photos"]
     with pytest.raises(TableRefusedError):
         join.repository("photos")
+    with pytest.raises(TableRefusedError) as exc:
+        join.find("photos")
+    assert str(exc.value) == join.refused["photos"]
     assert join.table("id-r") is None
     assert join.config_names() == {}
-    row = join.retired_names["photos"]
-    assert row.repo_id == "id-r"
-    assert join.find("photos") is row
-    assert join.ref("id-r") == "photos"
-    cfg = join.retired_table("id-r")
+    found = join.find("id-r")
+    assert found is not None and found.repo_id == "id-r"
+    assert join.ref("id-r") == "id-r"
+    cfg = join.named_table("id-r")
     assert cfg is not None and cfg.name == "photos"
+    assert join.named_exits("photos") == {"activate"}
 
 
 def test_two_retired_rows_of_one_name_refuse_the_table(
@@ -350,7 +353,9 @@ def test_two_retired_rows_of_one_name_refuse_the_table(
         "them retired, remove the [repos.photos] table. To back one of "
         "them up again, run 'lcsas repo activate' with its catalog ID. "
         "Nothing was done for [repos.photos].")}
-    assert join.retired_names == {}
+    # Its name is two rows': it names neither, even for advice.
+    assert join.named_table("id-1") is None
+    assert join.named_table("id-2") is None
     with pytest.raises(TableRefusedError):
         join.find("photos")
 
@@ -370,7 +375,7 @@ def test_a_retired_name_another_table_joins_is_a_clash(
         "'photos' (id-r), which [repos.old] also joins. Which table is "
         "that repository is not guessed; nothing was done for "
         "[repos.photos].")}
-    assert join.retired_names == {}
+    assert join.named_table("id-r") is None
 
 
 def test_an_active_row_of_the_name_wins_over_a_retired_one(
@@ -422,7 +427,8 @@ def test_a_name_never_outweighs_the_key_files(tmp_path: Path) -> None:
         "[repos.docs]: its name is the name of catalog repository 'docs' "
         f"(r2), but its mirror {docs} holds the key file of catalog "
         "repository 'Family Photos' (r1). Which repository it is is not "
-        "guessed; nothing was done for [repos.docs].")}
+        "guessed; nothing was done for [repos.docs]. If it is 'docs', "
+        "point its mirror_path at the mirror of 'docs'.")}
     # Before the key files are read, the name places it.
     assert placed(TableJoin.of(conn, config(tmp_path, docs=docs),
                                reads=Reads.PATHS)) == {"docs": "r2"}
@@ -714,9 +720,10 @@ def test_refuse_any_names_every_refused_table(tmp_path: Path) -> None:
 
 
 def test_refuse_any_hint_for_a_retired_name(tmp_path: Path) -> None:
-    """A table named after a retired repository: remove it, or follow
-    its own line (which offers 'repo activate' only when nothing says
-    the table is another repository)."""
+    """A table named after a retired repository: the ways out its own
+    line offers (decision 13): 'repo activate' only when nothing says
+    the table is another repository, 'repo add' when something says it
+    may be a new one, and removing it always."""
     conn = catalog(("id-r", "photos", "", ""))
     set_repo_status(conn, "id-r", "retired")
     join = TableJoin.of(conn, config(tmp_path, photos="/m/p"),
@@ -724,8 +731,10 @@ def test_refuse_any_hint_for_a_retired_name(tmp_path: Path) -> None:
     with pytest.raises(RefusedTablesError) as exc:
         join.refuse_any("Nothing was staged.")
     assert exc.value.recovery_hint == (
-        "Remove each table named after a retired repository, or follow "
-        "its line above. Then run the command again.")
+        "For each table named after a retired repository, remove the "
+        "table or run 'lcsas repo activate <catalog ID>' to back that "
+        "repository up again, as its line above says. Then run the "
+        "command again.")
     # With a clash as well, both.
     register_repo(conn, "id-p", "pics", "/m/pics")
     join = TableJoin.of(conn, config(tmp_path, photos="/m/p",
@@ -736,8 +745,48 @@ def test_refuse_any_hint_for_a_retired_name(tmp_path: Path) -> None:
         join.refuse_any("Nothing was staged.")
     assert exc.value.recovery_hint == (
         "Give each [repos.<name>] table its own repository's mirror_path "
-        "(or its catalog ID as its name). Remove each table named after "
-        "a retired repository, or follow its line above. Then run the "
+        "(or its catalog ID as its name). For each table named after a "
+        "retired repository, remove the table or run 'lcsas repo activate "
+        "<catalog ID>' to back that repository up again, as its line "
+        "above says. Then run the command again.")
+
+
+def test_refuse_any_hint_offers_only_what_the_lines_offer(
+    tmp_path: Path,
+) -> None:
+    """The catalog records another mirror: 'repo add', never 'repo
+    activate'; with a second table that offers it, both; an empty
+    ``keys/`` and a recorded key file: only removing the table."""
+    conn = catalog(("id-r", "photos", "/m/photos", ""),
+                   ("id-s", "music", "", ""))
+    set_repo_status(conn, "id-r", "retired")
+    set_repo_status(conn, "id-s", "retired")
+
+    def hint(join: TableJoin) -> str:
+        with pytest.raises(RefusedTablesError) as exc:
+            join.refuse_any("Nothing was staged.")
+        return exc.value.recovery_hint
+
+    assert hint(TableJoin.of(conn, config(tmp_path, photos="/m/p"),
+                             reads=Reads.PATHS)) == (
+        "For each table named after a retired repository, remove the "
+        "table or register its mirror as a new repository with 'lcsas "
+        "repo add <new name> <mirror>', as its line above says. Then run "
+        "the command again.")
+    assert hint(TableJoin.of(conn, config(tmp_path, photos="/m/p",
+                                          music="/m/q"),
+                             reads=Reads.PATHS)) == (
+        "For each table named after a retired repository, remove the "
+        "table, run 'lcsas repo activate <catalog ID>' to back that "
+        "repository up again, or register its mirror as a new repository "
+        "with 'lcsas repo add <new name> <mirror>', as its line above "
+        "says. Then run the command again.")
+    keyed = catalog(("id-r", "photos", "", KEY_A))
+    set_repo_status(keyed, "id-r", "retired")
+    empty = mirror_with_keys(tmp_path, "empty")
+    assert hint(TableJoin.of(keyed, config(tmp_path, photos=empty),
+                             reads=Reads.KEY_FILES)) == (
+        "Remove each table named after a retired repository. Then run the "
         "command again.")
 
 
