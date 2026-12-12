@@ -198,14 +198,13 @@ class SplitAfterStage:
     #: #1147: the session also has volumes that were never burned.
     #: ``stage --clean`` refuses it until ``session abort`` deletes them.
     unburned_too: bool = False
-    #: #1152: said by ``catalog import-receipts``.  A volume with no disc
-    #: recorded may have been burned with ``burn-iso``, its receipt not
-    #: imported yet, and ``session abort`` would delete it: its receipt
-    #: comes first.
-    receipts_first: bool = False
-    #: #1152: of those volumes, the ones whose receipt this import run
-    #: refused (their messages say what to do).
-    refused: list[str] = field(default_factory=list)
+    #: #1152: None unless said by ``catalog import-receipts``.  Then a
+    #: volume with no disc recorded may have been burned with
+    #: ``burn-iso``, its receipt not imported yet, and ``session abort``
+    #: would delete it: its receipt comes first.  The list names those
+    #: volumes whose receipt this import run refused (their messages say
+    #: what to do).
+    refused: list[str] | None = None
 
 
 #: The location a hint names when it does not know one (#1147).
@@ -320,18 +319,23 @@ def burned_split_after_stage(
 
 def _has_unburned(conn: sqlite3.Connection, session_id: str) -> bool:
     """Whether *session_id* still has a volume that was never burned."""
-    return conn.execute(
-        """SELECT 1 FROM session_volumes sv
+    return bool(_unburned_labels(conn, session_id))
+
+
+def _unburned_labels(conn: sqlite3.Connection, session_id: str) -> list[str]:
+    """The labels of *session_id*'s volumes that were never burned."""
+    return [str(row[0]) for row in conn.execute(
+        """SELECT v.label FROM session_volumes sv
            JOIN volumes v ON v.volume_id = sv.volume_id
            WHERE sv.session_id = ? AND v.status IN ('STAGING', 'BURNING')
-           LIMIT 1""",
+           ORDER BY v.label""",
         (session_id,),
-    ).fetchone() is not None
+    )]
 
 
 def imported_split_after_stage(
     conn: sqlite3.Connection, session_id: str, location: str,
-    discs: list[tuple[str, str]], *, refused: list[str] | None = None,
+    discs: list[tuple[str, str]], refused: set[str],
 ) -> SplitAfterStage | None:
     """The discs ``catalog import-receipts`` just recorded at *location*
     from *session_id*'s ISOs that ``burn`` would have refused (#1152).
@@ -343,8 +347,8 @@ def imported_split_after_stage(
     every split.  The fix is that of a burned volume: deprecate the disc
     (each one is in service there now), then stage the packs again.
     When the session still has a volume with no disc recorded, its
-    receipt comes before ``session abort`` (``receipts_first``); *refused*
-    are the labels of the session whose receipts this run refused.
+    receipt comes before ``session abort``; *refused* are the labels
+    whose receipts this run refused.
 
     ``password split --record-existing`` records a split at midnight of
     the date on its cards, so a disc burned earlier that day is warned of
@@ -352,11 +356,9 @@ def imported_split_after_stage(
     one leaves a disc whose texts give the wrong split.
     """
     from lcsas.db.key_escrow import can_record_splits
-    from lcsas.db.volume_copies import discs_of_volume_at
-    from lcsas.db.volumes import get_volume_by_label
     from lcsas.utils.timestamps import to_utc_iso
 
-    if not discs or not can_record_splits(conn):
+    if not can_record_splits(conn):
         return None
     found: set[str] = set()
     names: set[str] = set()
@@ -372,18 +374,13 @@ def imported_split_after_stage(
     if not found:
         return None
     labels = sorted(found)
-    replacing = []
-    for label in labels:
-        vol = get_volume_by_label(conn, label)
-        if vol is not None and discs_of_volume_at(
-                conn, vol.volume_id, location, ("ACTIVE",)):
-            replacing.append(label)
+    unburned = _unburned_labels(conn, session_id)
+    # Each disc was just recorded in service at *location*: every label
+    # is replaced there.
     return SplitAfterStage(WaitingSession(session_id, location, labels),
                            sorted(names), split_on, burned=True,
-                           replacing=replacing,
-                           unburned_too=_has_unburned(conn, session_id),
-                           receipts_first=True,
-                           refused=sorted(set(refused or [])))
+                           replacing=labels, unburned_too=bool(unburned),
+                           refused=sorted(refused.intersection(unburned)))
 
 
 def split_refusals(
@@ -459,33 +456,30 @@ def split_after_stage_text(found: SplitAfterStage) -> str:
     )
     restage = (f"stage the packs again with 'lcsas stage --for-location "
                f"{s.location}' and burn the new volumes.")
-    if found.unburned_too and found.receipts_first:
-        # #1152: a volume with no disc recorded may be on a disc whose
-        # receipt is not imported yet; 'session abort' would delete it.
-        refused = ""
-        if found.refused:
-            refused = (f" This run refused the receipt of "
-                       f"{', '.join(found.refused)}: do what its message "
-                       f"says before you abort the session.")
-        return (
-            f"{burned}. Some volumes of this session have no disc recorded "
-            f"yet. If one of them was burned with 'lcsas burn-iso', import "
-            f"its receipt first: 'lcsas session abort' deletes a volume "
-            f"that has no disc recorded.{refused} Then run 'lcsas session "
-            f"abort {s.session_id}'. It deletes the session's volumes that "
-            f"were never burned and removes all its ISOs ('lcsas stage "
-            f"--clean' refuses the session while those volumes remain). "
-            f"After that, {first}{restage}"
-        )
     if found.unburned_too:
         # #1147: 'stage --clean' refuses a session while a volume of it
         # was never burned (clean_session); 'session abort' deletes those
         # volumes and removes all the session's ISOs.
+        lead, then = "First run", "Then"
+        if found.refused is not None:
+            # #1152: a volume with no disc recorded may be on a disc whose
+            # receipt is not imported yet; 'session abort' would delete it.
+            refused = ""
+            if found.refused:
+                refused = (f" This run refused the receipt of "
+                           f"{', '.join(found.refused)}: do what its "
+                           f"message says before you abort the session.")
+            lead = (f"Some volumes of this session have no disc recorded "
+                    f"yet. If one of them was burned with 'lcsas "
+                    f"burn-iso', import its receipt first: 'lcsas session "
+                    f"abort' deletes a volume that has no disc recorded."
+                    f"{refused} Then run")
+            then = "After that,"
         return (
-            f"{burned}. First run 'lcsas session abort {s.session_id}'. "
+            f"{burned}. {lead} 'lcsas session abort {s.session_id}'. "
             f"It deletes the session's volumes that were never burned and "
             f"removes all its ISOs ('lcsas stage --clean' refuses the "
-            f"session while those volumes remain). Then {first}{restage}"
+            f"session while those volumes remain). {then} {first}{restage}"
         )
     return (
         f"{burned}: {first}{restage} 'lcsas stage --clean --session "
