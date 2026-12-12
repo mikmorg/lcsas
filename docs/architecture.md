@@ -243,9 +243,14 @@ key_escrow (
 
 > `repositories.name` and `mirror_path` have no UNIQUE index (schema v10
 > is burned on discs); `lcsas repo add` refuses a duplicate of either
-> (#685). Every command that takes a repository resolves it the same way:
-> the configured mirror path first, then the name (`resolve_repo` in
-> `src/lcsas/db/repos.py`, #687).
+> (#685). Every command that takes a repository finds it on the config
+> join (`TableJoin` in `src/lcsas/config/table_join.py`, #687, #1156):
+> each `[repos.<name>]` table is placed on its catalog repository by
+> mirror path, then by the catalog name of an active repository, its
+> catalog ID, or the catalog name of an active repository ignoring case,
+> then by key file (`scan` only). A `--repo` word that is a table name
+> means that table's repository (`TableJoin.find`); any other word is a
+> catalog name, then a catalog ID, then a catalog name ignoring case.
 
 ### Volume Lifecycle States
 

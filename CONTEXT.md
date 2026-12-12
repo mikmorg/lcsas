@@ -144,10 +144,11 @@ catalog ID is the one name that never collides.
 
 **Config join**:
 Which catalog repository each repository table is. One ordered rule decides
-it: mirror path, then name, then catalog ID, then key file. A table the join
-cannot place without guessing is refused, naming every candidate, and
-`stage` and `meta build` then refuse to run. One repository has at most one
-table.
+it: the mirror path first; then the catalog name of an active repository,
+then the catalog ID, then the catalog name of an active repository ignoring
+case; then, for `scan`, the key files in the mirror. A table the join cannot
+place without guessing is refused, naming every candidate, and `stage` and
+`meta build` then refuse to run. One repository has at most one table.
 _Avoid_: resolve, match (for this decision)
 
 **Mirror**:

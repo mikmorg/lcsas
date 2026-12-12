@@ -84,7 +84,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
                 continue
             db_repo = join.repository(repo_name)
             if db_repo is not None and join.evidence(repo_name) == "key file":
-                # #982: the catalog keeps its name; the config key is
+                # #982: the catalog keeps its name; the table name is
                 # this computer's name for it.
                 logger.info(
                     "  [repos.%s] is the catalog repository '%s': its "
@@ -96,7 +96,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
             db_repo_id = db_repo.repo_id if db_repo is not None else None
             if db_repo_id is None:
                 # #958: a catalog rebuilt from discs has no mirror paths,
-                # so a config key that differs from the catalog name finds
+                # so a table name that differs from the catalog name finds
                 # nothing by path or name, and nothing by key id either
                 # here.  'repo add' would register the set twice.
                 placed_ids = set(join.config_names())

@@ -189,10 +189,13 @@ catalog ID (the UUID from `lcsas repo list`) (#581).
 
 **Steps:**
 
-1. `lcsas repo retire <repo>` — look up by catalog ID, then by name
-   (exact, then any case; `_find_repo`); exit 1 with
+1. `lcsas repo retire <repo>` — look up on the config join
+   (`TableJoin.find` in `src/lcsas/config/table_join.py`): a
+   `[repos.<name>]` table name means that table's repository; any other
+   word is a catalog name (any status), then a catalog ID, then a
+   catalog name ignoring case. Exit 1 with
    `Repository '<repo>' not found.` if absent, or name the clash if
-   two repositories share the name.
+   two repositories share the name or the table is refused.
    (`cmd_repo_retire` in `src/lcsas/cli/commands/repo.py`)
 2. The handler opens a `locked_connection` and runs `ensure_schema`
    first, so a pre-v10 catalog (no `status` column) migrates in place
@@ -310,8 +313,8 @@ subcommand exists for repositories; the DEPRECATED state lives on
 
 **Steps:**
 
-1. `lcsas repo remove <repo> [--force]` — look up by name or catalog ID
-   (`_find_repo`); exit 1 with `not found` if missing. (`cmd_repo_remove` in `src/lcsas/cli/commands/repo.py`)
+1. `lcsas repo remove <repo> [--force]` — look up on the config join, as
+   `repo retire` does (`TableJoin.find`); exit 1 with `not found` if missing. (`cmd_repo_remove` in `src/lcsas/cli/commands/repo.py`)
 2. Refuse, with or without `--force`, when any of its packs (pruned
    included: a pruned pack is still on its discs) is on a burned volume:
    one that has left STAGING, or that has a disc recorded. The error
