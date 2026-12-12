@@ -41,8 +41,9 @@ from lcsas.burn.operator import NullOperatorPrompt
 from lcsas.burn.orchestrator import BurnOrchestrator
 from lcsas.config.media import MediaType
 from lcsas.config.settings import LCSASConfig, RepositoryConfig
+from lcsas.config.table_join import Reads, TableJoin
 from lcsas.db.connection import get_connection, get_memory_connection
-from lcsas.db.key_escrow import config_names_by_repo_id, record_split
+from lcsas.db.key_escrow import record_split
 from lcsas.db.models import KeyEscrow
 from lcsas.db.packs import register_pack
 from lcsas.db.repos import register_repo
@@ -356,9 +357,7 @@ def test_repo_markers_from_a_mixed_catalog(tmp_path: Path) -> None:
     config = _mixed_config(tmp_path, mirror)
     conn = get_memory_connection()
     _mixed_catalog(conn, mirror)
-    names = config_names_by_repo_id(conn, {
-        k: r.mirror_path for k, r in config.repositories.items()
-    })
+    names = TableJoin.of(conn, config, reads=Reads.NONE).config_names()
 
     markers = repo_markers(
         conn, [PHOTOS, DOCUMENTS], config=config, config_names=names
@@ -387,9 +386,7 @@ def test_no_record_on_a_catalog_that_records_splits_means_no_split(
     conn = get_memory_connection()
     create_all(conn)
     register_repo(conn, PHOTOS, "Family Photos", str(mirror / "photos"))
-    names = config_names_by_repo_id(conn, {
-        k: r.mirror_path for k, r in config.repositories.items()
-    })
+    names = TableJoin.of(conn, config, reads=Reads.NONE).config_names()
     assert config.repo_split(names[PHOTOS]) == (True, 2, 3)
 
     markers = repo_markers(conn, [PHOTOS], config=config, config_names=names)

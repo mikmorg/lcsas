@@ -18,13 +18,16 @@ so every reader goes through it.
 
 from __future__ import annotations
 
-import os
 import sqlite3
 from collections.abc import Callable, Mapping
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 from lcsas.db.models import KeyEscrow
 from lcsas.utils.timestamps import utc_now
+
+if TYPE_CHECKING:
+    # A type only: nothing under db/ imports config at run time.
+    from lcsas.config.table_join import TableJoin
 
 
 def _table_exists(conn: sqlite3.Connection) -> bool:
@@ -116,46 +119,14 @@ def _repo_name(conn: sqlite3.Connection, repo_id: str) -> str | None:
     return row["name"] if row else None
 
 
-def config_names_by_repo_id(
-    conn: sqlite3.Connection, mirrors: Mapping[str, Path]
-) -> dict[str, str]:
-    """Catalog ``repo_id`` -> the repository's ``[repos.<name>]`` config key.
-
-    *mirrors* maps each config key to its ``mirror_path``.  The join is the
-    burn's (``BurnOrchestrator._match_repo_config``): mirror path first —
-    the catalog name may differ from the config key (``repo add`` takes any
-    name) — then exact name, then case-insensitive name.  Paths are compared
-    lexically: a stale mount must not hang this (#427).  This is the same
-    order as :func:`lcsas.db.repos.resolve_repo` (#687), run from the
-    catalog side; it reads only three columns so it also works on disc
-    catalogs of any vintage, which ``list_repos`` does not.
-    """
-    try:
-        rows = conn.execute(
-            "SELECT repo_id, name, mirror_path FROM repositories"
-        ).fetchall()
-    except sqlite3.OperationalError:  # no repositories table
-        return {}
-    by_path = {os.path.normpath(str(m)): key for key, m in mirrors.items()}
-    by_lower = {key.lower(): key for key in mirrors}
-    out: dict[str, str] = {}
-    for repo_id, name, mirror_path in rows:
-        key = by_path.get(os.path.normpath(str(mirror_path or "")))
-        if key is None:
-            key = name if name in mirrors else by_lower.get(str(name).lower())
-        if key is not None:
-            out[repo_id] = key
-    return out
-
-
 def recorded_splits(
     conn: sqlite3.Connection, config_names: Mapping[str, str]
 ) -> dict[str, tuple[int, int]]:
     """``(K, N)`` of each recorded split, by config key (#587, KEY-08).
 
-    *config_names* maps catalog ``repo_id`` to config key
-    (:func:`config_names_by_repo_id`).  Repositories with no recorded split
-    are left out.
+    *config_names* maps catalog ``repo_id`` to table name (the config
+    join's :meth:`~lcsas.config.table_join.TableJoin.config_names`).
+    Repositories with no recorded split are left out.
     """
     out: dict[str, tuple[int, int]] = {}
     for repo_id, key in config_names.items():
@@ -166,20 +137,18 @@ def recorded_splits(
 
 
 def recorded_splits_by_name(
-    conn: sqlite3.Connection, mirrors: Mapping[str, Path]
+    conn: sqlite3.Connection, join: TableJoin,
 ) -> dict[str, tuple[int, int]]:
-    """``(K, N)`` of each configured repository's recorded split, by config key.
+    """``(K, N)`` of each configured repository's recorded split, by table
+    name, on the config *join* of *conn*.
 
-    For readers outside the burn (meta disc, estate card).  A config key no
-    catalog repository matches is still looked up as-is: splits recorded
-    before #571 were keyed by name.
+    For readers outside the burn (meta disc, estate card).  A table the
+    join leaves unplaced (not refused) is still looked up by its name:
+    splits recorded before #571 were keyed by name.
     """
-    names = config_names_by_repo_id(conn, mirrors)
+    names = join.config_names()
     out = recorded_splits(conn, names)
-    matched = set(names.values())
-    for key in mirrors:
-        if key in out or key in matched:
-            continue
+    for key in join.unplaced_tables():
         record = get_split(conn, key)
         if record is not None:
             out[key] = (record.threshold, record.shares)
@@ -242,8 +211,10 @@ def detect_escrow_drift(
     them (#587): pass ``split_for`` (``LCSASConfig.repo_split``), which maps a
     repository's config key to its ``(split, K, N)``, and it replaces the
     three defaults for that repository.  ``config_names`` maps a catalog
-    ``repo_id`` to its config key (:func:`config_names_by_repo_id`); without
-    an entry the catalog name is used.  Splits are recorded per repository.
+    ``repo_id`` to its table name (the config join's ``config_names()``);
+    a repository with no entry has no table, so the three defaults are
+    its split, never the table of another repository that happens to
+    share its catalog name (#1156).  Splits are recorded per repository.
     For each repository being burned:
 
     - config says split, no record (or K/N mismatch) → drift.
@@ -256,12 +227,13 @@ def detect_escrow_drift(
         record = get_split_for_repo(conn, repo_id)
         # Name the repository the way ``--repo`` takes it, not by its UUID.
         name = _repo_name(conn, repo_id) or repo_id
-        key = (config_names or {}).get(repo_id, name)
+        key = (config_names or {}).get(repo_id)
         split, threshold, shares = (
-            split_for(key) if split_for is not None
+            split_for(key) if split_for is not None and key is not None
             else (config_split, config_threshold, config_shares)
         )
-        where = f"[repos.{key}] or [defaults]" if split_for else "[defaults]"
+        where = (f"[repos.{key or name}] or [defaults]" if split_for
+                 else "[defaults]")
         if split:
             if record is None:
                 return (
