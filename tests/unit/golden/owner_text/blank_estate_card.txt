@@ -1,0 +1,43 @@
+=================== LCSAS ESTATE CARD ====================
+Owner       :
+Description :
+Made on     : 2026-01-01
+
+WHAT THIS IS
+  This is the starting sheet for an entire LCSAS backup
+  archive.  Keep it WITH the discs; keep the password(s)
+  SOMEWHERE ELSE.  WITHOUT the password the discs cannot
+  be decrypted — nobody can restore the files.
+
+WHAT IS ON THE DISCS
+  Backup sets : photos
+  Data discs  : 3, labeled FAMILY_*
+                (discs with the same label hold the same data)
+  META disc   : LCSAS_META, the restore tools (use the newest)
+
+WHERE THE PASSWORD IS KEPT
+  ______________________________
+
+FIRST STEP — start the restore
+  Insert the newest META disc, then for your computer:
+    Windows : open the LCSAS_META disc and double-click
+              restore.bat
+    macOS   : open Terminal and type
+                sh /Volumes/LCSAS_META/restore.sh
+    Linux   : open a terminal and type
+                sh /media/$USER/LCSAS_META/restore.sh
+  Then answer its questions (START_HERE.txt on the META disc
+  lists them): the newest data disc, the backup set, the folder
+  to restore into, then the password.
+
+IF YOU GET STUCK
+  A disc that will not read can often be repaired: see
+  "REPAIRING A DAMAGED DISC" in RESTORE.txt (Windows: "A DISC
+  IS MISSING OR WILL NOT READ" in RESTORE_WINDOWS.txt), on the
+  META disc in recovery/docs.
+  Technical contact:
+  Or take ALL the discs AND the password to any computer
+  professional — the instructions travel on the discs.
+
+STORE THIS SHEET WITH THE DISCS — STORE THE PASSWORD ELSEWHERE.
+==========================================================

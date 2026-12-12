@@ -1,0 +1,11 @@
+LCSAS CONFIGURATION SUMMARY
+===========================
+
+Media type:      BD25
+ECC:             dvdisaster RS03, filling the disc
+Label prefix:    FAMILY
+
+
+NOTE: Filesystem paths are omitted because they are
+specific to the original system and not useful for
+restoration. See START_HERE.txt instead.
