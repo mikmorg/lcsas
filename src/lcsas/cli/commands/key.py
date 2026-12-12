@@ -482,11 +482,34 @@ def _say_old_discs_need_old_password(
 
 
 def _table_mirror(join: TableJoin, repo_id: str) -> Path | None:
-    """The mirror path of *repo_id*'s repository table (or of the table
-    that names it, when it is retired: :meth:`TableJoin.retired_table`),
-    or None when the config join gives it none."""
-    cfg = join.table(repo_id) or join.retired_table(repo_id)
+    """The mirror path of *repo_id*'s repository table, or None when the
+    config join places no table on it."""
+    cfg = join.table(repo_id)
     return cfg.mirror_path if cfg is not None else None
+
+
+def _record_existing_table(
+    args: argparse.Namespace, config: LCSASConfig, word: str,
+) -> tuple[str | None, str] | None:
+    """For ``--record-existing --repo <word>`` where *word* is no table
+    name: the table the config join places on the repository it finds
+    (None when none: [defaults] then gives K/N) and that repository's
+    catalog name; None when the catalog does not have it.  A retired set
+    whose table is refused (#1160 decision 13) is reached this way, by
+    its catalog ID.  Raises ValueError (two repositories of one name)."""
+    from lcsas.config.table_join import Reads, TableJoin
+    from lcsas.exceptions import LcsasError
+
+    try:
+        with _open_catalog(args, config, mode="read") as conn:
+            join = TableJoin.of(conn, config, reads=Reads.NONE)
+            repo = join.find(word)
+            cfg = join.table(repo.repo_id) if repo is not None else None
+    except (LcsasError, sqlite3.Error, OSError):
+        return None  # the record step says what is wrong with the catalog
+    if repo is None:
+        return None
+    return (cfg.name if cfg is not None else None), repo.name
 
 
 def _record_split_by_name(
@@ -591,16 +614,31 @@ def _record_existing_split(args: argparse.Namespace) -> int:
             "leave out --threshold/--shares."
         )
         return 1
+    # The table of the repository: the word itself, or (a catalog name or
+    # ID, #1166) the table the config join places on it, if any.
+    table: str | None = name
+    set_names = {name}
     if name not in config.repositories:
-        logger.error("Repository '%s' is not defined in the config file.", name)
-        return 1
-    split, cfg_k, cfg_n = config.repo_split(name)
+        try:
+            found = _record_existing_table(args, config, name)
+        except ValueError as e:
+            logger.error("%s Nothing was recorded.", e)
+            return 1
+        if found is None:
+            logger.error(
+                "Repository '%s' is not defined in the config file.", name)
+            return 1
+        table, catalog_name = found
+        set_names |= {catalog_name} | ({table} if table else set())
+    section = f"[repos.{table}]" if table is not None else "[defaults]"
+    split, cfg_k, cfg_n = config.repo_split(table if table is not None
+                                            else name)
     if not split:
         logger.error(
             "lcsas.toml says the password of repository '%s' is not split. "
             "Set split = true (with split_threshold and split_shares) under "
-            "[repos.%s] first, so the config and the recorded split agree. "
-            "Nothing was recorded.", name, name,
+            "%s first, so the config and the recorded split agree. "
+            "Nothing was recorded.", name, section,
         )
         return 1
 
@@ -634,7 +672,8 @@ def _record_existing_split(args: argparse.Namespace) -> int:
             )
             return 1
         backup_set = _CARD_BACKUP_SET_RE.search(text)
-        if backup_set is not None and backup_set.group(1).strip() != name:
+        if (backup_set is not None
+                and backup_set.group(1).strip() not in set_names):
             logger.error(
                 "%s is a card of backup set '%s', not '%s'. Nothing was "
                 "recorded.", card, backup_set.group(1).strip(), name,
@@ -670,14 +709,23 @@ def _record_existing_split(args: argparse.Namespace) -> int:
         logger.error(
             "The cards are of a %d-of-%d split, but lcsas.toml says %d-of-%d "
             "for repository '%s'. Fix split_threshold/split_shares under "
-            "[repos.%s] (or [defaults]) to match the cards. Nothing was "
-            "recorded.", k, n, cfg_k, cfg_n, name, name,
+            "%s to match the cards. Nothing was "
+            "recorded.", k, n, cfg_k, cfg_n, name,
+            f"{section} (or [defaults])" if table is not None else section,
         )
         return 1
 
     # ── With K cards, the password they rebuild must unlock the repo ──
     key_file: str | None = None
-    if len(mnemonics) >= k and not args.no_verify_repo:
+    if len(mnemonics) >= k and not args.no_verify_repo and table is None:
+        logger.error(
+            "No [repos.<name>] table is joined to repository '%s', so the "
+            "password its %d cards rebuild cannot be checked against its "
+            "mirror. Pass --no-verify-repo to record the split without that "
+            "check. Nothing was recorded.", name, len(mnemonics),
+        )
+        return 1
+    if len(mnemonics) >= k and not args.no_verify_repo and table is not None:
         try:
             password = decode_master_secret(recover_secret(mnemonics))
         except KeyShareError as e:
@@ -687,7 +735,7 @@ def _record_existing_split(args: argparse.Namespace) -> int:
             )
             return 1
         err = _verify_password_unlocks_repo(
-            config.repositories[name].mirror_path / "keys", password, name,
+            config.repositories[table].mirror_path / "keys", password, name,
         )
         if err is not None:
             logger.error("%s Nothing was recorded.", err)
@@ -695,7 +743,7 @@ def _record_existing_split(args: argparse.Namespace) -> int:
         logger.info("The %d cards rebuild the password of '%s'.", len(mnemonics), name)
         # #956: the key file the cards' password opens, for stage's check.
         key_file = _unlocking_key_file(
-            config.repositories[name].mirror_path / "keys", password,
+            config.repositories[table].mirror_path / "keys", password,
         )
     elif len(mnemonics) < k:
         logger.info(

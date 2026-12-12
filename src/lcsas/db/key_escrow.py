@@ -142,18 +142,28 @@ def recorded_splits_by_name(
     """``(K, N)`` of each configured repository's recorded split, by table
     name, on the config *join* of *conn*.
 
-    For readers outside the burn (meta disc, estate card).  A table
-    refused only because its name is the name of one retired repository
-    names that repository (``join.retired_names``), and reads its record:
-    the record wins (#1160 decision 7).  A table the join leaves unplaced
-    (not refused) is still looked up by its name: splits recorded before
-    #571 were keyed by name.
+    For readers outside the burn (meta disc, estate card).  The record
+    wins (#1160 decision 7), read by the catalog row: a retired
+    repository with no table joined to it whose name a refused table has
+    (``join.named_table``, decision 13) shows its record on that table's
+    line, so the refusal never puts the config's K/N there.  A table
+    placed on another repository is that repository's line, and never
+    shows a retired one's record (#1156).  A table the join leaves
+    unplaced (not refused) is still looked up by its name: splits
+    recorded before #571 were keyed by name.
     """
+    from lcsas.db.repos import REPO_STATUS_RETIRED
+
     out = recorded_splits(conn, join.config_names())
-    for table, repo in join.retired_names.items():
-        record = get_split_for_repo(conn, repo.repo_id)
-        if record is not None:
-            out[table] = (record.threshold, record.shares)
+    for repo in join.repositories:
+        if (repo.status != REPO_STATUS_RETIRED
+                or join.table(repo.repo_id) is not None):
+            continue
+        named = join.named_table(repo.repo_id)
+        record = (get_split_for_repo(conn, repo.repo_id)
+                  if named is not None else None)
+        if named is not None and record is not None:
+            out[named.name] = (record.threshold, record.shares)
     for key in join.unplaced_tables():
         record = get_split(conn, key)
         if record is not None:

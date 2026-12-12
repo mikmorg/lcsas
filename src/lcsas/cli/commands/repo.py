@@ -204,13 +204,12 @@ def _cmd_repo_set_status(
     advice on it without resolving it again.  *changed* is False when
     the repository already had *status*.  *join* is the config join
     made before the status changed (None when the word was not found),
-    so ``repo retire``'s advice names the set the way the join did
-    while it was active.
+    so ``repo retire`` can say which table it had while it was active.
 
     The word is found on the config join (:meth:`TableJoin.find`): a
-    table name means its table's repository (#1160 decision 5); a
-    retired repository another table's name hides is reached by its
-    catalog ID.
+    table name means its table's repository (#1160 decision 5), and a
+    table named after a retired repository is refused (decision 13), so
+    a retired repository is reached by its catalog ID.
     """
     from lcsas.config.table_join import Reads, TableJoin
     from lcsas.db.repos import REPO_STATUS_ACTIVE, set_repo_status
@@ -237,15 +236,15 @@ def _cmd_repo_set_status(
             )
             return 0, repo, False, join
         # #1156 review: the table named by the word must not hold another
-        # repository's key files, or none of a retired one's it names.
-        # Typed as a catalog ID or name, the row is still joined by its
-        # name to the table of that name once active: check that table's
-        # mirror too (a rebuilt catalog, #1166 re-review).
+        # repository's key files; and once active, the row is joined by
+        # its name to the table of that name, unless that table's mirror
+        # path places it on another row: that table must not hold
+        # another repository's key file either (#1166 review).  Checked
+        # before the status changes.
         doubt = None
         if status == REPO_STATUS_ACTIVE:
-            doubt = join.mirror_doubt(args.repo_id, repo)
-            if doubt is None and repo.name != args.repo_id:
-                doubt = join.mirror_doubt(repo.name, repo)
+            doubt = (join.mirror_doubt(args.repo_id, repo)
+                     or join.activation_doubt(repo))
         if doubt is not None:
             logger.error("%s Nothing was activated.", doubt)
             return 1, None, False, None
@@ -256,7 +255,7 @@ def _cmd_repo_set_status(
 
 
 def _warn_if_still_in_config(
-    repo: Repository, cfg: RepositoryConfig | None,
+    repo: Repository, cfg: RepositoryConfig | None, refused: bool = False,
 ) -> None:
     """Warn when a just-retired repository is still a live ``[repos.*]`` block.
 
@@ -271,10 +270,12 @@ def _warn_if_still_in_config(
     actually is, rather than leaving it to be discovered mid-restore.
 
     *cfg* is its table on the config join made before the retirement
-    (:meth:`TableJoin.table`, or the table that names it), never a table
+    (:meth:`TableJoin.table`), else the refused table that has its name
+    (:meth:`TableJoin.named_table`), never a table of another repository
     that only shares its catalog name (#1156); None (no config, or one
     that does not load) says nothing: a successful retirement is never
-    turned into a failure.
+    turned into a failure.  *refused*: the join refuses *cfg* now that
+    the repository is retired (decision 13: it had its name only).
     """
     if cfg is None:
         return
@@ -294,6 +295,20 @@ def _warn_if_still_in_config(
             repo_name, table, mirror,
         )
         return
+    if refused:
+        scan = (f" If its mirror {mirror} holds the key files of "
+                f"'{repo_name}', 'lcsas scan' instead joins the block to it "
+                f"by them and records its mirror path."
+                if repo.encryption_key_id else "")
+        logger.warning(
+            "Its [repos.%s] block has its name, but no mirror path or "
+            "catalog ID joins it to it, and a retired repository is never "
+            "joined to a table by its name alone, so 'lcsas stage' and "
+            "'lcsas meta build' refuse while the block is there. Remove the "
+            "block.%s",
+            table, scan,
+        )
+        return
     logger.info(
         "Its [repos.%s] block can stay in your config while you keep the "
         "mirror. If you delete the mirror, remove that block too: commands "
@@ -310,11 +325,13 @@ def cmd_repo_retire(args: argparse.Namespace) -> int:
 
     rc, repo, changed, join = _cmd_repo_set_status(args, REPO_STATUS_RETIRED)
     if rc == 0:
-        # #1156: the word that finds it again (its catalog ID when
-        # another repository's table has its name), on the join made
-        # before the retirement: its table is still placed on it then.
-        word = (join.ref(repo.repo_id)
-                if repo is not None and join is not None else args.repo_id)
+        # #1156, decision 13: the word that finds it again once retired
+        # (its catalog ID when a table has its name), on the join as it
+        # is after the retirement; its table, on the join from before.
+        after = (join.with_status(repo.repo_id, REPO_STATUS_RETIRED)
+                 if repo is not None and join is not None else None)
+        word = (after.ref(repo.repo_id)
+                if repo is not None and after is not None else args.repo_id)
         logger.info(
             "Its packs, snapshots and discs are untouched: retirement "
             "records that it is no longer backed up, and a stage never "
@@ -332,9 +349,11 @@ def cmd_repo_retire(args: argparse.Namespace) -> int:
                         logger.info("Later discs and the estate card say: %s",
                                     rs.sentence())
                         _warn_retired_lacking(conn, rs.repo_id, word)
-            cfg = (join.table(repo.repo_id) or join.retired_table(repo.repo_id)
+            cfg = (join.table(repo.repo_id) or join.named_table(repo.repo_id)
                    if join is not None else None)
-            _warn_if_still_in_config(repo, cfg)
+            _warn_if_still_in_config(
+                repo, cfg, refused=(after is not None and cfg is not None
+                                    and cfg.name in after.refused))
             # #1009, #1032 Q7: the estate card names the retired sets.
             if changed:
                 logger.info(estate_card_reminder(
