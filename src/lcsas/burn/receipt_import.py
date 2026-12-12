@@ -228,6 +228,9 @@ class ReceiptImport:
         self._options = options or ImportOptions()
         # (volume_id, receipt file, receipt, failed) of each import.
         self._recorded: list[tuple[int, Path, ReceiptFile, bool]] = []
+        # #1152: (volume_id, receipt) of each refused receipt whose
+        # volume is in the catalog.
+        self._refused: list[tuple[int, ReceiptFile]] = []
 
     def import_file(self, receipt_file: str | Path) -> Imported:
         """Import the receipt file *receipt_file*.
@@ -240,7 +243,14 @@ class ReceiptImport:
         except InvalidReceiptError as e:
             logger.warning(str(e))
             return Imported.REFUSED
-        return self._import(receipt_file, receipt)
+        result = self._import(receipt_file, receipt)
+        if result is Imported.REFUSED:
+            from lcsas.db.volumes import get_volume_by_label
+
+            vol = get_volume_by_label(self._conn, receipt.volume_label)
+            if vol is not None:
+                self._refused.append((vol.volume_id, receipt))
+        return result
 
     def _import(
         self, receipt_file: str | Path, receipt: ReceiptFile,
@@ -560,18 +570,31 @@ class ReceiptImport:
           its own, so ``catalog import-receipts <catalog dir>/receipts/
           *.json`` replays it onto a rebuilt catalog.  A receipt imported
           from there is not copied onto itself.
+
+        #1152: then a WARNING for the discs recorded here that ``burn``
+        would have refused: burned after a password split from a session
+        staged before it.  They stay recorded (they exist); the warning
+        says to deprecate them and stage the packs again.
         """
         from lcsas.constants import SESSION_CLEANED
         from lcsas.db.sessions import get_session, update_session_status
 
         conn = self._conn
         failed_in: dict[str, bool] = {}
+        # (session, location) -> [(label, burn date)] of the discs recorded.
+        discs_from: dict[tuple[str, str], list[tuple[str, str]]] = {}
         for volume_id, source, receipt, failed in self._recorded:
             session_id = receipt_session(conn, volume_id,
                                          receipt.raw.get("session_id"))
             if session_id is None:
                 continue
             failed_in[session_id] = failed_in.get(session_id, False) or failed
+            if not failed:
+                # A failed disc is not recorded; its message already
+                # gives the split's fix (reburn_hint).
+                discs_from.setdefault(
+                    (session_id, receipt.location), [],
+                ).append((receipt.volume_label, receipt.burn_date))
 
             target = receipts_dir / durable_receipt_name(
                 session_id, receipt.volume_label, receipt.location,
@@ -597,3 +620,39 @@ class ReceiptImport:
             ).fetchone()
             if without == 0:
                 update_session_status(conn, session_id, "COMPLETE")
+
+        self._warn_split_after_stage(discs_from)
+
+    def _warn_split_after_stage(
+        self, discs_from: dict[tuple[str, str], list[tuple[str, str]]],
+    ) -> None:
+        """#1152: warn of the recorded discs whose texts predate a split.
+
+        Said once per session and location, after every receipt is
+        imported, so the fix sees the session as it is now (a volume of
+        it whose receipt came later in the run is burned too).  The
+        session's volumes with no disc recorded whose receipts this run
+        refused are named, so the warning's 'session abort' comes after
+        their own fix."""
+        from lcsas.burn.next_step import (
+            imported_split_after_stage,
+            split_after_stage_text,
+        )
+        from lcsas.db.volumes import get_volume_by_label
+
+        refused_in: dict[str, list[str]] = {}
+        for volume_id, receipt in self._refused:
+            vol = get_volume_by_label(self._conn, receipt.volume_label)
+            if vol is None or vol.status not in ("STAGING", "BURNING"):
+                continue  # 'session abort' does not delete it
+            session_id = receipt_session(self._conn, volume_id,
+                                         receipt.raw.get("session_id"))
+            if session_id is not None:
+                refused_in.setdefault(session_id, []).append(vol.label)
+
+        for (session_id, location), discs in sorted(discs_from.items()):
+            found = imported_split_after_stage(
+                self._conn, session_id, location, discs,
+                refused=refused_in.get(session_id))
+            if found is not None:
+                logger.warning("WARNING: %s", split_after_stage_text(found))
