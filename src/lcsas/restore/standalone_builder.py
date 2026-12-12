@@ -1,10 +1,12 @@
 """Build tier 3, the Python reader (``python_reader.py``), from source modules.
 
-Concatenates ``_aes_pure.py``, ``_aes_fast.py``, ``_zstd_pure.py``,
-``_disc_search.py`` and ``restic_fallback.py`` into a single file that can be placed on every
-data disc.  The output has no imports
-from the ``lcsas`` package — it is completely self-contained and can run
-with nothing but Python ≥ 3.10 stdlib (plus optional ``zstandard``).
+Concatenates the modules of :data:`INLINED` (``_aes_pure.py``,
+``_aes_fast.py``, ``_zstd_pure.py``, ``_disc_search.py`` and
+``restic_fallback.py``) into a single file that can be placed on every
+data disc.  Their imports of each other are removed by one rule,
+:func:`_inline_imports`.  The output has no imports from the ``lcsas``
+package — it is completely self-contained and can run with nothing but
+Python ≥ 3.10 stdlib (plus optional ``zstandard``).
 
 Usage::
 
@@ -21,129 +23,120 @@ The generated script supports CLI usage::
 
 from __future__ import annotations
 
-import re
+import ast
 import textwrap
 from pathlib import Path
 
 _SRC_DIR = Path(__file__).resolve().parent
 
+#: The modules of the single file, in order: a module may import only the
+#: ones before it (:func:`_inline_imports`).
+INLINED: tuple[str, ...] = (
+    "_aes_pure", "_aes_fast", "_zstd_pure", "_disc_search", "restic_fallback",
+)
+
+_PACKAGE = "lcsas.restore."
+
 
 def build_standalone() -> str:
     """Return the text of a self-contained python_reader.py.
 
-    Reads ``_aes_pure.py``, ``_aes_fast.py``, ``_zstd_pure.py``,
-    ``_disc_search.py`` and ``restic_fallback.py`` from the same directory, strips
-    ``from lcsas...`` imports, and concatenates them with a ``__main__``
-    CLI block.
+    Reads each module of :data:`INLINED` from this directory, in that
+    order, removes its imports of the earlier ones (:func:`_inline_imports`)
+    and its header (:func:`_strip_header`), and concatenates them after
+    :data:`_HEADER` and before the ``__main__`` CLI block.
     """
-    aes_src = (_SRC_DIR / "_aes_pure.py").read_text()
-    aes_fast_src = (_SRC_DIR / "_aes_fast.py").read_text()
-    zstd_src = (_SRC_DIR / "_zstd_pure.py").read_text()
-    search_src = (_SRC_DIR / "_disc_search.py").read_text()
-    fallback_src = (_SRC_DIR / "restic_fallback.py").read_text()
+    bodies = [
+        "\n".join(_strip_header(
+            _inline_imports((_SRC_DIR / f"{name}.py").read_text(), name)))
+        for name in INLINED
+    ]
+    return _HEADER + "\n\n".join(bodies) + "\n\n" + _CLI_BLOCK
 
-    # ── Process _aes_pure.py ─────────────────────────────────────
-    # Strip module docstring and __future__ import (will be at top of output)
-    aes_lines = _strip_header(aes_src)
-    aes_body = "\n".join(aes_lines)
 
-    # ── Process _aes_fast.py ─────────────────────────────────────
-    # The native AES-256-CTR selector (ctypes libcrypto / openssl command,
-    # pure as the floor).  Its one lcsas import, the pure aes_ctr, becomes
-    # a binding to the inlined function of that name.
-    aes_fast_src = re.sub(
-        r"^from lcsas\.restore\._aes_pure import aes_ctr as (\w+)$",
-        r"\1 = aes_ctr",
-        aes_fast_src,
-        flags=re.MULTILINE,
-    )
-    aes_fast_body = "\n".join(_strip_header(aes_fast_src))
+def _inline_imports(source: str, module: str) -> str:
+    """Return *source*, the text of the inlined *module*, with its
+    imports of the earlier inlined modules removed.
 
-    # ── Process _zstd_pure.py ────────────────────────────────────
-    # Pure-Python zstd decompressor — the tier-3 fallback when the
-    # native ``zstandard`` package is absent (RST-04).
-    zstd_lines = _strip_header(zstd_src)
-    zstd_body = "\n".join(zstd_lines)
+    In the single file those modules' names are already defined above,
+    so ``from lcsas.restore.X import a, b as c`` is removed wherever it
+    is (a lazy import inside a function or an ``except`` too): each
+    ``a as c`` becomes ``c = a`` at the import's indent, and a plain
+    name or ``a as a`` leaves nothing.
 
-    # ── Process _disc_search.py ──────────────────────────────────
-    # The disc search (#884): stdlib only, so nothing to rewrite.  It
-    # goes before restic_fallback.py, which imports names from it.
-    search_body = "\n".join(_strip_header(search_src))
+    An import the single file cannot do without is refused with a
+    ValueError naming ``src/lcsas/restore/<module>.py:<line>``: an
+    lcsas module that is not inlined, or not inlined before *module*;
+    ``import lcsas...``; a relative import; ``import *``; an import
+    sharing its line with other code; and a removal that would leave a
+    block empty.
+    """
+    where = f"src/lcsas/restore/{module}.py"
+    if module not in INLINED:
+        raise ValueError(f"{where}: {module} is not an inlined module")
+    earlier = INLINED[:INLINED.index(module)]
+    lines = source.splitlines(keepends=True)
+    tree = ast.parse(source)
 
-    # ── Process restic_fallback.py ───────────────────────────────
-    # Remove the lcsas import lines (both _aes_pure and _zstd_pure; the
-    # latter is imported lazily inside the ImportError branch, so it is
-    # rewritten to a direct reference to the inlined decompress()).
-    fallback_src = re.sub(
-        r"^from lcsas\.restore\._aes_pure import \(\n"
-        r"(?:    .*\n)*"
-        r"\)\n",
-        "",
-        fallback_src,
-        flags=re.MULTILINE,
-    )
-    fallback_src = re.sub(
-        r"^from lcsas\.restore\._aes_fast import .*$\n",
-        "",
-        fallback_src,
-        flags=re.MULTILINE,
-    )
-    # Also handle single-line import form
-    fallback_src = re.sub(
-        r"^from lcsas\.restore\._aes_pure import .*$\n",
-        "",
-        fallback_src,
-        flags=re.MULTILINE,
-    )
-    # The disc search's names are inlined above (#884): drop the import,
-    # in the parenthesised form and the single-line form.
-    fallback_src = re.sub(
-        r"^from lcsas\.restore\._disc_search import \(\n"
-        r"(?:    .*\n)*"
-        r"\)\n",
-        "",
-        fallback_src,
-        flags=re.MULTILINE,
-    )
-    fallback_src = re.sub(
-        r"^from lcsas\.restore\._disc_search import .*$\n",
-        "",
-        fallback_src,
-        flags=re.MULTILINE,
-    )
-    # The pure-zstd import is inside the ImportError branch; replace the
-    # import statement with a binding to the inlined symbol so the
-    # generated single file remains self-contained.
-    fallback_src = re.sub(
-        r"^(\s*)from lcsas\.restore\._zstd_pure import "
-        r"decompress as (\w+)$",
-        r"\1\2 = decompress",
-        fallback_src,
-        flags=re.MULTILINE,
-    )
-    # The pure-zstd ZstdError import (used to classify a corrupt zstd
-    # frame as a skippable bad blob, #374) is likewise rebound to the
-    # inlined class name.
-    fallback_src = re.sub(
-        r"^(\s*)from lcsas\.restore\._zstd_pure import "
-        r"ZstdError as (\w+)$",
-        r"\1\2 = ZstdError",
-        fallback_src,
-        flags=re.MULTILINE,
-    )
-    fallback_lines = _strip_header(fallback_src)
-    fallback_body = "\n".join(fallback_lines)
+    # Each import to remove -> its lines (first, last; 1-based) and the
+    # bindings that replace them.
+    removed: dict[ast.stmt, tuple[int, int, list[str]]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.split(".")[0] == "lcsas":
+                    raise ValueError(
+                        f"{where}:{node.lineno}: import {alias.name}: only "
+                        "'from lcsas.restore.X import ...' can be inlined")
+            continue
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        if node.level:
+            raise ValueError(
+                f"{where}:{node.lineno}: a relative import cannot be inlined")
+        name = node.module or ""
+        if name.split(".")[0] != "lcsas":
+            continue
+        leaf = name.removeprefix(_PACKAGE)
+        if leaf == name or leaf not in INLINED:
+            raise ValueError(
+                f"{where}:{node.lineno}: {name} is not an inlined module")
+        if leaf not in earlier:
+            raise ValueError(
+                f"{where}:{node.lineno}: {name} is not inlined before {module}")
+        if any(alias.name == "*" for alias in node.names):
+            raise ValueError(
+                f"{where}:{node.lineno}: import * from {name} cannot be inlined")
+        first, last = node.lineno, node.end_lineno or node.lineno
+        # The offsets count UTF-8 bytes.
+        indent = lines[first - 1].encode()[:node.col_offset].decode()
+        after = lines[last - 1].encode()[node.end_col_offset or 0:].decode().strip()
+        if indent.strip() or (after and not after.startswith("#")):
+            raise ValueError(
+                f"{where}:{node.lineno}: the import of {name} shares a line "
+                "with other code")
+        removed[node] = (first, last, [
+            f"{indent}{alias.asname} = {alias.name}\n"
+            for alias in node.names
+            if alias.asname and alias.asname != alias.name
+        ])
 
-    # ── Assemble ─────────────────────────────────────────────────
-    return (
-        _HEADER
-        + aes_body + "\n\n"
-        + aes_fast_body + "\n\n"
-        + zstd_body + "\n\n"
-        + search_body + "\n\n"
-        + fallback_body + "\n\n"
-        + _CLI_BLOCK
-    )
+    # A block left with no statement would not compile.
+    for node in ast.walk(tree):
+        for field in ("body", "orelse", "finalbody"):
+            block = getattr(node, field, None)
+            if (isinstance(block, list) and block
+                    and not isinstance(node, ast.Module)
+                    and all(stmt in removed and not removed[stmt][2]
+                            for stmt in block)):
+                raise ValueError(
+                    f"{where}:{getattr(node, 'lineno', block[0].lineno)}: "
+                    "removing its imports of inlined modules leaves this "
+                    "block empty")
+
+    for first, last, binding in sorted(removed.values(), reverse=True):
+        lines[first - 1:last] = binding
+    return "".join(lines)
 
 
 def _strip_header(source: str) -> list[str]:
