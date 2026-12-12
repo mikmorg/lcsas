@@ -300,13 +300,17 @@ def _warn_if_still_in_config(
                 f"'{repo_name}', 'lcsas scan' instead joins the block to it "
                 f"by them and records its mirror path."
                 if repo.encryption_key_id else "")
+        # Activating it again is the line before (its word): which of
+        # these the block is, is the owner's to say (decision 13).
         logger.warning(
             "Its [repos.%s] block has its name, but no mirror path or "
             "catalog ID joins it to it, and a retired repository is never "
             "joined to a table by its name alone, so 'lcsas stage' and "
-            "'lcsas meta build' refuse while the block is there. Remove the "
-            "block.%s",
-            table, scan,
+            "'lcsas meta build' refuse while the block is there.%s If the "
+            "block is a different repository, register it with 'lcsas repo "
+            "add <new name> %s' (the block can keep its name). To keep it "
+            "retired, remove the block.",
+            table, scan, mirror,
         )
         return
     logger.info(

@@ -31,10 +31,12 @@ table, and :meth:`TableJoin.table` is the exact inverse of
 A table named after a retired repository, and placed by no mirror path,
 catalog ID or key file, is always refused (#1160 decision 13): it names
 nothing, and ``--repo`` with its name is refused with its sentence.  The
-sentence offers the ways out the evidence allows: remove the table;
-``lcsas repo activate <catalog ID>`` while nothing says the table is
-another repository; ``lcsas repo add <new name> <mirror>`` when
-something says it may be a new one.  Only what is *said* about a retired
+sentence offers every way out, each as a condition, as a moved or
+re-keyed mirror of the retired repository looks just like a new
+repository's: ``lcsas scan`` while its key files are unread (it joins
+the table by them); ``lcsas repo activate <catalog ID>`` if the table is
+that repository; ``lcsas repo add <new name> <mirror>`` if it is another;
+removing the table to keep it retired.  Only what is *said* about a retired
 set may look up that table (:meth:`TableJoin.named_table`), never what
 is placed or written.
 
@@ -169,8 +171,8 @@ class _Named:
     """A table refused because its name is only retired rows' names."""
 
     rows: tuple[Repository, ...]
-    #: The ways out its sentence offers besides removing it.
-    exits: frozenset[str]
+    #: Its sentence says a scan may join it by its key files.
+    scan: bool
 
 
 class TableJoin:
@@ -202,7 +204,7 @@ class TableJoin:
         self._by_id = {r.repo_id: r for r in repositories}
         self._table_of = {repo.repo_id: t for t, (repo, _e) in placed.items()}
         #: Refused table -> the retired rows its name is the name of, and
-        #: the ways out its sentence offers (a subset of :attr:`refused`).
+        #: whether its sentence offers a scan (a subset of :attr:`refused`).
         self._named = dict(named or {})
         #: Tables whose ``keys/`` did not answer within ``key_timeout``.
         self.unanswered: frozenset[str] = frozenset(unanswered)
@@ -270,29 +272,27 @@ class TableJoin:
 
     def _refused_hint(self) -> str:
         """What to do about :attr:`refused`: for a table named after a
-        retired repository, the ways out its line offers (decision 13);
-        for any other, give it its own repository's mirror path."""
+        retired repository, the ways out its line offers (decision 13):
+        a scan when a line offers one, then activating it, registering
+        it as a new repository and removing it, each said as a
+        condition, as the join cannot tell which is true; for any other,
+        give it its own repository's mirror path."""
         steps = []
         if any(t not in self._named for t in self.refused):
             steps.append("Give each [repos.<name>] table its own repository's "
                          "mirror_path (or its catalog ID as its name).")
         named = [t for t in self.refused if t in self._named]
         if named:
-            exits = {e for t in named for e in self._named[t].exits}
-            ways = ["remove the table"]
-            if "activate" in exits:
-                ways.append("run 'lcsas repo activate <catalog ID>' to back "
-                            "that repository up again")
-            if "add" in exits:
-                ways.append("register its mirror as a new repository with "
-                            "'lcsas repo add <new name> <mirror>'")
+            scan = ("if its mirror holds that repository's key files, "
+                    "'lcsas scan' joins the table to it by them; "
+                    if any(self._named[t].scan for t in named) else "")
             steps.append(
-                "Remove each table named after a retired repository."
-                if len(ways) == 1 else
-                "For each table named after a retired repository, "
-                + (" or " if len(ways) == 2 else ", or ").join(
-                    [", ".join(ways[:-1]), ways[-1]])
-                + ", as its line above says.")
+                "For each table named after a retired repository, as its "
+                f"line above says: {scan}if it is that repository, run "
+                "'lcsas repo activate <catalog ID>' to back it up again; if "
+                "it is a different repository, register it with 'lcsas repo "
+                "add <new name> <mirror>'; to keep it retired, remove the "
+                "table.")
         return " ".join(steps) + " Then run the command again."
 
     # -- repository table -> catalog repository -------------------------
@@ -333,12 +333,19 @@ class TableJoin:
                 return self._tables[table]
         return None
 
-    def named_exits(self, table: str) -> frozenset[str]:
-        """The ways out the refusal of *table*, a table named after a
-        retired repository, offers besides removing it: "activate"
-        and/or "add" (empty for any other table)."""
+    def named_scan(self, table: str) -> bool:
+        """The refusal of *table*, a table named after a retired
+        repository, says a scan may join it by its key files: the row
+        records a key file, and they were not read (False for any other
+        table)."""
         named = self._named.get(table)
-        return named.exits if named is not None else frozenset()
+        return named is not None and named.scan
+
+    def named_rows(self, table: str) -> tuple[Repository, ...]:
+        """The retired rows whose name refused *table* (decision 13);
+        empty for any other table.  For what is *said* only."""
+        named = self._named.get(table)
+        return named.rows if named is not None else ()
 
     def unplaced_tables(self) -> tuple[str, ...]:
         """The table names neither placed nor refused, sorted."""
@@ -546,16 +553,13 @@ class _Placement:
                     table, _Candidate(repos[0], "name"),
                     [holder[repos[0].repo_id]])
                 continue
-            exits = frozenset(
-                (() if all(self._against(table, r) for r in repos)
-                 else ("activate",))
-                + (("add",) if any(self._new_set(table, r) for r in repos)
-                   else ()))
-            named[table] = _Named(repos, exits)
+            scan = (len(repos) == 1 and self.reads < Reads.KEY_FILES
+                    and bool(repos[0].encryption_key_id))
+            named[table] = _Named(repos, scan)
             self.refused[table] = (
-                self._retired_sentence(table, repos[0], exits)
+                self._retired_sentence(table, repos[0], scan)
                 if len(repos) == 1 else
-                self._retired_rows_sentence(table, repos, exits))
+                self._retired_rows_sentence(table, repos))
         return self.placed, self.refused, named, self.unanswered
 
     def _open(self) -> list[str]:
@@ -736,80 +740,67 @@ class _Placement:
         return (key_ids is not None and bool(repo.encryption_key_id)
                 and repo.encryption_key_id not in key_ids)
 
-    def _against(self, table: str, repo: Repository) -> bool:
-        """Evidence that *table* is not retired *repo*: the catalog
-        records another mirror path for it, or its mirror's key files
-        were read and none is *repo*'s.  No ``repo activate`` is offered
-        then (#1156 review)."""
-        return bool(repo.mirror_path) or self._says_no_key_file(table, repo)
-
-    def _new_set(self, table: str, repo: Repository) -> bool:
-        """Evidence that *table* may be a new repository: the catalog
-        records another mirror path for *repo*, or the table's mirror
-        holds key files and none is *repo*'s."""
-        return bool(repo.mirror_path) or (
-            self._says_no_key_file(table, repo) and bool(self._keys[table]))
-
-    def _new_set_exit(self, table: str) -> str:
-        return (f" If it is a new repository, register it with 'lcsas repo "
-                f"add <new name> {self.tables[table].mirror_path}' (the "
-                f"table can keep its name).")
-
     def _retired_sentence(
-        self, table: str, repo: Repository, exits: frozenset[str],
+        self, table: str, repo: Repository, scan: bool,
     ) -> str:
         """A table whose name reaches only one retired row (#1156,
         decision 13).
 
-        Its ways out (*exits*): a scan, when its mirror may hold the
-        row's key files (never said once the key files were read);
-        removing the table, always; activating the row by its catalog
-        ID ("activate"), only while nothing says the table is another
-        repository; and ``repo add`` under a new name ("add"), when
-        something says it may be a new one.
+        Its ways out: a scan (*scan*), when its mirror may hold the
+        row's key files (never said once the key files were read); then
+        activating the row by its catalog ID, registering the table's
+        mirror as a new repository, and removing the table, each said
+        as a condition.  A moved or re-keyed mirror of the row looks
+        just like a new repository's (#958), so which is true is never
+        guessed.  At ``Reads.KEY_FILES`` the table's mirror holds no
+        row's key file here: one that held another row's would have been
+        placed on it, or refused with its own sentence.
         """
         mirror = self.tables[table].mirror_path
         recorded = (f"the catalog records its mirror at {repo.mirror_path}, "
                     f"not {mirror}" if repo.mirror_path else
                     "the catalog records no mirror path for it")
-        if self._says_no_key_file(table, repo):
+        rekeyed = self._says_no_key_file(table, repo)
+        if rekeyed:
             check = f" Its mirror {mirror} holds none of its key files either."
-        elif self.reads < Reads.KEY_FILES and repo.encryption_key_id:
+        elif scan:
             check = (f" If its mirror {mirror} holds that repository's key "
                      f"files, 'lcsas scan' joins the table to it by them.")
         else:
             check = ""
-        activate = ("" if "activate" not in exits else
-                    f" To back it up again, run 'lcsas repo activate "
-                    f"{repo.repo_id}'.")
-        new = self._new_set_exit(table) if "add" in exits else ""
+        why = (" (its mirror moved, or its password changed)"
+               if repo.mirror_path else
+               " (its password changed)" if rekeyed else "")
         return (
             f"[repos.{table}]: its name is the name of retired catalog "
             f"repository '{repo.name}' ({repo.repo_id}), but a retired "
             f"repository is joined to a table only by its mirror path, its "
             f"catalog ID or its key files, never by its name alone, and "
-            f"{recorded}.{check} To keep it retired, remove the "
-            f"[repos.{table}] table.{activate}{new} Nothing was done for "
-            f"[repos.{table}]."
+            f"{recorded}.{check} If [repos.{table}] is that repository{why}, "
+            f"run 'lcsas repo activate {repo.repo_id}' to back it up again."
+            f"{self._new_set_exit(table)} To keep it retired, remove the "
+            f"[repos.{table}] table. Nothing was done for [repos.{table}]."
         )
+
+    def _new_set_exit(self, table: str) -> str:
+        return (f" If it is a different repository, register it with 'lcsas "
+                f"repo add <new name> {self.tables[table].mirror_path}' (the "
+                f"table can keep its name).")
 
     def _retired_rows_sentence(
         self, table: str, repos: tuple[Repository, ...],
-        exits: frozenset[str],
     ) -> str:
         """A table whose name reaches two retired rows of one name (a
         catalog from before #685): the same ways out, for one of them."""
-        activate = ("" if "activate" not in exits else
-                    " To back one of them up again, run 'lcsas repo "
-                    "activate' with its catalog ID.")
-        new = self._new_set_exit(table) if "add" in exits else ""
         return (
             f"[repos.{table}]: its name is the name of the retired catalog "
             f"repositories {_grouped(repos)}, but a retired "
             f"repository is joined to a table only by its mirror path, its "
-            f"catalog ID or its key files, never by its name alone. To keep "
-            f"them retired, remove the [repos.{table}] table.{activate}"
-            f"{new} Nothing was done for [repos.{table}]."
+            f"catalog ID or its key files, never by its name alone. If "
+            f"[repos.{table}] is one of them, run 'lcsas repo activate' with "
+            f"its catalog ID to back it up again.{self._new_set_exit(table)} "
+            f"To keep them retired, remove the [repos.{table}] table. Nothing "
+            f"was done for [repos.{table}]."
         )
 
 

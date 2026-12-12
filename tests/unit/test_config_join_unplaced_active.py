@@ -13,7 +13,13 @@ The scan joins the table by its key file.
 
 State pD: the retired 'photos' records mirror X; the table points at a
 new mirror Y holding other key files.  Its refusal keeps the way out for
-a new repository and offers no ``repo activate``.
+a new repository; it offers ``repo activate`` too, as a condition: a
+moved or re-keyed mirror of the retired set looks just the same.
+
+A moved mirror (the catalog records Pold, the table says Pnew) and a
+re-keyed one (a rebuilt catalog; the mirror holds only a new key file):
+the refusal offers ``repo activate <catalog ID>`` first, and it works;
+the stage hint keeps the scan.
 
 The ordinary #1156 collision (paths recorded, the new set's table placed
 by its mirror path): ``repo activate <catalog ID>`` works as on master.
@@ -41,7 +47,12 @@ from lcsas.db.key_escrow import (
     record_split,
     recorded_splits_by_name,
 )
-from lcsas.db.repos import get_repo, register_repo, set_repo_status
+from lcsas.db.repos import (
+    get_repo,
+    list_repos,
+    register_repo,
+    set_repo_status,
+)
 from lcsas.db.schema import create_all
 
 from .test_cli_key import _config_file
@@ -58,9 +69,28 @@ def _refused(mirror: Path) -> str:
         "files, never by its name alone, and the catalog records no "
         f"mirror path for it. If its mirror {mirror} holds that "
         "repository's key files, 'lcsas scan' joins the table to it by "
-        "them. To keep it retired, remove the [repos.photos] table. To "
-        "back it up again, run 'lcsas repo activate id-old'. Nothing was "
-        "done for [repos.photos].")
+        "them. If [repos.photos] is that repository, run 'lcsas repo "
+        "activate id-old' to back it up again. If it is a different "
+        "repository, register it with 'lcsas repo add <new name> "
+        f"{mirror}' (the table can keep its name). To keep it retired, "
+        "remove the [repos.photos] table. Nothing was done for "
+        "[repos.photos].")
+
+
+#: The stage hint for a table named after a retired repository, with
+#: the scan (its row records a key file, not yet read).
+_HINT = (
+    "For each table named after a retired repository, as its line above "
+    "says: if its mirror holds that repository's key files, 'lcsas scan' "
+    "joins the table to it by them; if it is that repository, run 'lcsas "
+    "repo activate <catalog ID>' to back it up again; if it is a "
+    "different repository, register it with 'lcsas repo add <new name> "
+    "<mirror>'; to keep it retired, remove the table. Then run the "
+    "command again.")
+#: The same once its key files were read: no scan.
+_HINT_READ = _HINT.replace(
+    "if its mirror holds that repository's key files, 'lcsas scan' "
+    "joins the table to it by them; ", "")
 
 
 def _state_pa(tmp_path: Path) -> tuple[sqlite3.Connection, LCSASConfig]:
@@ -99,16 +129,21 @@ def test_before_its_key_files_are_read_the_table_is_refused(
     assert join.ref("id-old") == "id-old"
     assert join.ref("id-new") == "photos-2"
     # The advice says the table and its mirror, never that it is the
-    # retired set's: 'repo activate id-old' says why not (below).
+    # retired set's: each way out is a condition, and 'repo activate
+    # id-old' says why not here (below).
     assert retired_mirror_line(join, get_repo(conn, "id-old")) == (
         f"The [repos.photos] table has its name, with the mirror {mirror}, "
         "but is not joined to it: a retired repository is joined to a "
         "table only by its mirror path, its catalog ID or its key files. "
-        f"To give a location a disc of it from {mirror}, keep that table "
-        "(with its password_file), run 'lcsas repo activate id-old', run "
-        "'lcsas stage' and burn it, then run 'lcsas repo retire id-old' "
-        "and remove the table. To keep it retired, remove the "
-        "[repos.photos] table; while it is there, 'lcsas stage' refuses.")
+        f"If {mirror} holds its key files, 'lcsas scan' joins the table "
+        f"to it by them. If {mirror} is its mirror, to give a location a "
+        "disc of it from there, keep that table (with its password_file), "
+        "run 'lcsas repo activate id-old', run 'lcsas stage' and burn it, "
+        "then run 'lcsas repo retire id-old' and remove the table. If "
+        f"{mirror} is a different repository, register it with 'lcsas repo "
+        f"add <new name> {mirror}' (the table can keep its name). To keep "
+        "it retired, remove the [repos.photos] table; while it is there, "
+        "'lcsas stage' refuses.")
 
 
 def test_stage_is_told_the_ways_out(tmp_path: Path) -> None:
@@ -117,11 +152,7 @@ def test_stage_is_told_the_ways_out(tmp_path: Path) -> None:
     conn, config = _state_pa(tmp_path)
     with pytest.raises(RefusedTablesError) as exc:
         TableJoin.of(conn, config, reads=Reads.PATHS).refuse_any("x")
-    assert exc.value.recovery_hint == (
-        "For each table named after a retired repository, remove the "
-        "table or run 'lcsas repo activate <catalog ID>' to back that "
-        "repository up again, as its line above says. Then run the "
-        "command again.")
+    assert exc.value.recovery_hint == _HINT
 
 
 def test_the_scan_joins_it_by_its_key_file(tmp_path: Path) -> None:
@@ -243,7 +274,8 @@ def test_activate_and_unsplit_by_the_table_name_are_refused(
 
 def test_a_new_set_keeps_its_way_out(tmp_path: Path) -> None:
     """State pD: another mirror recorded and other key files: 'repo add'
-    under a new name, and no 'repo activate'."""
+    under a new name, beside 'repo activate', each as a condition (the
+    join cannot tell a new set from a moved, re-keyed one)."""
     conn = get_memory_connection()
     create_all(conn)
     register_repo(conn, "id-old", "photos", str(tmp_path / "X"), KOLD)
@@ -264,15 +296,12 @@ def test_a_new_set_keeps_its_way_out(tmp_path: Path) -> None:
         "its name alone, and the catalog records its mirror at "
         f"{tmp_path / 'X'}, not {mirror}.")
     tail = (
-        " To keep it retired, remove the [repos.photos] table. If it is a "
-        "new repository, register it with 'lcsas repo add <new name> "
-        f"{mirror}' (the table can keep its name). Nothing was done for "
-        "[repos.photos].")
-    hint = (
-        "For each table named after a retired repository, remove the table "
-        "or register its mirror as a new repository with 'lcsas repo add "
-        "<new name> <mirror>', as its line above says. Then run the command "
-        "again.")
+        " If [repos.photos] is that repository (its mirror moved, or its "
+        "password changed), run 'lcsas repo activate id-old' to back it up "
+        "again. If it is a different repository, register it with 'lcsas "
+        f"repo add <new name> {mirror}' (the table can keep its name). To "
+        "keep it retired, remove the [repos.photos] table. Nothing was "
+        "done for [repos.photos].")
     for reads in (Reads.NONE, Reads.PATHS):
         paths = TableJoin.of(conn, config, reads=reads)
         assert paths.refused["photos"] == (
@@ -280,21 +309,21 @@ def test_a_new_set_keeps_its_way_out(tmp_path: Path) -> None:
             f"files, 'lcsas scan' joins the table to it by them.{tail}")
         with pytest.raises(RefusedTablesError) as exc:
             paths.refuse_any("Nothing was staged.")
-        assert exc.value.recovery_hint == hint
+        assert exc.value.recovery_hint == _HINT
     keys = TableJoin.of(conn, config, reads=Reads.KEY_FILES)
     assert keys.refused["photos"] == (
         f"{head} Its mirror {mirror} holds none of its key files "
         f"either.{tail}")
     with pytest.raises(RefusedTablesError) as exc:
         keys.refuse_any("Nothing was staged.")
-    assert exc.value.recovery_hint == hint
+    assert exc.value.recovery_hint == _HINT_READ
 
 
 def test_activate_by_the_table_name_is_refused_in_state_pd(
     tmp_path: Path, caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """State pD: the table name is refused (decision 13), with the way
-    out for a new repository."""
+    """State pD: the table name is refused (decision 13), with every way
+    out; 'repo add' under a new name registers a new set."""
     db, cfg = _cli_state(tmp_path, new_set=False)
     mirror = tmp_path / "photos-new"
     assert main(["--config", str(cfg), "repo", "activate", "photos"]) == 1
@@ -305,15 +334,171 @@ def test_activate_by_the_table_name_is_refused_in_state_pd(
         "its name alone, and the catalog records its mirror at "
         f"{tmp_path / 'X'}, not {mirror}. If its mirror {mirror} holds that "
         "repository's key files, 'lcsas scan' joins the table to it by "
-        "them. To keep it retired, remove the [repos.photos] table. If it "
-        "is a new repository, register it with 'lcsas repo add <new name> "
-        f"{mirror}' (the table can keep its name). Nothing was done for "
-        "[repos.photos].") in caplog.text
+        "them. If [repos.photos] is that repository (its mirror moved, or "
+        "its password changed), run 'lcsas repo activate id-old' to back "
+        "it up again. If it is a different repository, register it with "
+        f"'lcsas repo add <new name> {mirror}' (the table can keep its "
+        "name). To keep it retired, remove the [repos.photos] table. "
+        "Nothing was done for [repos.photos].") in caplog.text
+    (mirror / "config").write_text("x")  # a rustic repository's
+    assert main(["--config", str(cfg), "repo", "add", "photos-new",
+                 str(mirror)]) == 0
     conn = get_connection(db)
     try:
         assert get_repo(conn, "id-old").status == "retired"
+        assert sorted((r.name, r.status) for r in list_repos(conn)) == [
+            ("photos", "retired"), ("photos-new", "active")]
     finally:
         conn.close()
+
+
+# ---------------------------------------------------------------------------
+# A moved or re-keyed mirror of the retired set: 'repo activate' works
+# ---------------------------------------------------------------------------
+
+
+def _moved_state(tmp_path: Path, *, key: str) -> tuple[Path, Path, Path]:
+    """Retired 'photos' (id-old) records the mirror Pold, which is gone,
+    and the key file *key* ("" for none); its table says Pnew, the
+    moved mirror, which holds KOLD.  Returns the catalog, the config
+    and Pnew."""
+    db = tmp_path / "catalog.db"
+    mirror = tmp_path / "Pnew"
+    (mirror / "data").mkdir(parents=True)
+    (mirror / "keys").mkdir()
+    (mirror / "keys" / KOLD).write_text("x")
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    pw = tmp_path / "pw"
+    pw.write_text("a long enough password for the test\n")
+    assert main(["init", "--catalog", str(db)]) == 0
+    conn = get_connection(db)
+    try:
+        register_repo(conn, "id-old", "photos", str(tmp_path / "Pold"), key)
+        set_repo_status(conn, "id-old", "retired")
+        conn.commit()
+    finally:
+        conn.close()
+    cfg = tmp_path / "lcsas.toml"
+    cfg.write_text(textwrap.dedent(f"""\
+        [paths]
+        mirror_base = "{tmp_path}"
+        staging = "{staging}"
+        catalog = "{db}"
+
+        [defaults]
+        media_type = "BD25"
+
+        [repos.photos]
+        mirror_path = "{mirror}"
+        password_file = "{pw}"
+    """))
+    return db, cfg, mirror
+
+
+def _moved_refusal(tmp_path: Path, mirror: Path, scan: str) -> str:
+    return (
+        "[repos.photos]: its name is the name of retired catalog repository "
+        "'photos' (id-old), but a retired repository is joined to a table "
+        "only by its mirror path, its catalog ID or its key files, never by "
+        "its name alone, and the catalog records its mirror at "
+        f"{tmp_path / 'Pold'}, not {mirror}.{scan} If [repos.photos] is "
+        "that repository (its mirror moved, or its password changed), run "
+        "'lcsas repo activate id-old' to back it up again. If it is a "
+        "different repository, register it with 'lcsas repo add <new name> "
+        f"{mirror}' (the table can keep its name). To keep it retired, "
+        "remove the [repos.photos] table. Nothing was done for "
+        "[repos.photos].")
+
+
+def _activated_and_joined(db: Path, cfg: Path) -> None:
+    """``repo activate id-old`` works, and the table is placed on it
+    afterwards (by its name, at PATHS)."""
+    from lcsas.config.settings import load_config
+
+    assert main(["--config", str(cfg), "repo", "activate", "id-old"]) == 0
+    conn = get_connection(db)
+    try:
+        assert get_repo(conn, "id-old").status == "active"
+        join = TableJoin.of(conn, load_config(cfg), reads=Reads.PATHS)
+        assert join.config_names() == {"id-old": "photos"}
+        assert join.refused == {}
+    finally:
+        conn.close()
+
+
+def test_a_moved_mirror_with_its_key_file_is_offered_every_way_out(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The scan and 'repo activate <ID>' are offered (and the stage
+    hint keeps the scan); activating it by its catalog ID works."""
+    from lcsas.config.settings import load_config
+
+    db, cfg, mirror = _moved_state(tmp_path, key=KOLD)
+    scan = (f" If its mirror {mirror} holds that repository's key files, "
+            "'lcsas scan' joins the table to it by them.")
+    conn = get_connection(db)
+    try:
+        join = TableJoin.of(conn, load_config(cfg), reads=Reads.PATHS)
+        assert join.refused == {
+            "photos": _moved_refusal(tmp_path, mirror, scan)}
+        with pytest.raises(RefusedTablesError) as exc:
+            join.refuse_any("Nothing was staged.")
+        assert exc.value.recovery_hint == _HINT
+    finally:
+        conn.close()
+    assert main(["--config", str(cfg), "stage", "--dry-run",
+                 "--allow-no-password-hint"]) == 1
+    assert f"Hint: {_HINT}" in caplog.text
+    _activated_and_joined(db, cfg)
+
+
+def test_a_moved_mirror_with_no_recorded_key_is_offered_activate(
+    tmp_path: Path,
+) -> None:
+    from lcsas.config.settings import load_config
+
+    db, cfg, mirror = _moved_state(tmp_path, key="")
+    conn = get_connection(db)
+    try:
+        join = TableJoin.of(conn, load_config(cfg), reads=Reads.PATHS)
+        assert join.refused == {
+            "photos": _moved_refusal(tmp_path, mirror, "")}
+    finally:
+        conn.close()
+    _activated_and_joined(db, cfg)
+
+
+def test_a_rekeyed_mirror_in_a_rebuilt_catalog_is_offered_activate(
+    tmp_path: Path,
+) -> None:
+    """A rebuilt catalog (no mirror path); the retired set records KOLD,
+    its mirror now holds only KNEW (its password changed)."""
+    from lcsas.config.settings import load_config
+
+    db, cfg, mirror = _moved_state(tmp_path, key=KOLD)
+    (mirror / "keys" / KOLD).unlink()
+    (mirror / "keys" / KNEW).write_text("x")
+    conn = get_connection(db)
+    try:
+        conn.execute("UPDATE repositories SET mirror_path = ''")
+        conn.commit()
+        join = TableJoin.of(conn, load_config(cfg), reads=Reads.KEY_FILES)
+        assert join.refused == {"photos": (
+            "[repos.photos]: its name is the name of retired catalog "
+            "repository 'photos' (id-old), but a retired repository is "
+            "joined to a table only by its mirror path, its catalog ID or "
+            "its key files, never by its name alone, and the catalog "
+            f"records no mirror path for it. Its mirror {mirror} holds none "
+            "of its key files either. If [repos.photos] is that repository "
+            "(its password changed), run 'lcsas repo activate id-old' to "
+            "back it up again. If it is a different repository, register "
+            f"it with 'lcsas repo add <new name> {mirror}' (the table can "
+            "keep its name). To keep it retired, remove the [repos.photos] "
+            "table. Nothing was done for [repos.photos].")}
+    finally:
+        conn.close()
+    _activated_and_joined(db, cfg)
 
 
 def test_a_split_whose_password_opens_another_sets_key_file_is_refused(

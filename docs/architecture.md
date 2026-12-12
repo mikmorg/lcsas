@@ -254,11 +254,13 @@ key_escrow (
 > retired repository, and placed by no mirror path, catalog ID or key
 > file, is always refused (#1160 decision 13). It names nothing, so
 > `--repo` with its name is refused too, and the retired repository is
-> reached by its catalog ID. Its refusal offers removing the table,
-> `lcsas repo activate <catalog ID>` while nothing says the table is
-> another repository, and `lcsas repo add <new name> <mirror>` when the
-> catalog records another mirror for it or its mirror's `keys/` holds
-> other key files. Only what is said about a retired repository (its
+> reached by its catalog ID. Its refusal offers every way out, each as a
+> condition, since a moved or re-keyed mirror of the retired repository
+> looks just like a new repository's: `lcsas scan` while its key files
+> are unread (it joins the table by them), `lcsas repo activate <catalog
+> ID>` if the table is that repository, `lcsas repo add <new name>
+> <mirror>` if it is another, and removing the table to keep it retired.
+> Only what is said about a retired repository (its
 > advice, its recorded split on the estate card) reads that table
 > (`TableJoin.named_table`). A `--repo` word that is a table name means
 > that table's repository (`TableJoin.find`); any other word is a
