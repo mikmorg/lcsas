@@ -20,14 +20,13 @@ from lcsas.cli.main import _resolve_repo_names_to_ids, main
 from lcsas.config.settings import load_config
 from lcsas.db.connection import get_connection, get_memory_connection
 from lcsas.db.key_escrow import (
-    config_names_by_repo_id,
     detect_escrow_drift,
     get_split,
     get_split_for_repo,
     record_split,
 )
 from lcsas.db.packs import register_pack
-from lcsas.db.repos import list_repos, register_repo, resolve_repo
+from lcsas.db.repos import list_repos, register_repo
 from lcsas.db.schema import create_all
 from tests.unit.test_cli_key import PASSWORD, _make_key_file, _write_pw_file
 
@@ -85,28 +84,8 @@ def test_resolve_names_raises_on_an_ambiguous_name():
 
 
 # --------------------------------------------------------------------------
-# #687: one resolver
+# #687: one resolver (the order itself: tests/unit/test_table_join.py)
 # --------------------------------------------------------------------------
-
-
-def test_resolver_order_mirror_path_then_name_then_id():
-    conn = get_memory_connection()
-    create_all(conn)
-    register_repo(conn, "id-a", "photos", "/m/photos")
-    register_repo(conn, "id-b", "pics", "/m/other")
-
-    # The config key 'pics' points at photos' mirror: the mirror wins.
-    assert resolve_repo(conn, "pics", Path("/m/photos/")).repo_id == "id-a"
-    # Without a config, the name.
-    assert resolve_repo(conn, "pics").repo_id == "id-b"
-    # The catalog ID, then the name ignoring case.
-    assert resolve_repo(conn, "id-a").repo_id == "id-a"
-    assert resolve_repo(conn, "PHOTOS").repo_id == "id-a"
-    assert resolve_repo(conn, "nothing") is None
-    # The burn's reverse map puts the mirror first too.
-    names = config_names_by_repo_id(conn, {"pics": Path("/m/photos")})
-    assert names["id-a"] == "pics"
-    conn.close()
 
 
 def _renamed_setup(tmp_path: Path) -> tuple[Path, Path, str]:

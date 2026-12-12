@@ -132,7 +132,7 @@ def _warn_repo_names(args: argparse.Namespace, config: LCSASConfig) -> None:
     resolved by its mirror path on purpose (#687).  Nothing to check
     without a catalog.
     """
-    from lcsas.db.repos import list_repos, same_mirror_path
+    from lcsas.config.table_join import Reads, TableJoin
     from lcsas.exceptions import CatalogError
 
     if not config.repositories:
@@ -142,21 +142,23 @@ def _warn_repo_names(args: argparse.Namespace, config: LCSASConfig) -> None:
         return
     try:
         with _open_catalog(args, mode="read", db_path=db_path) as conn:
-            registered = list_repos(conn)
+            join = TableJoin.of(conn, config, reads=Reads.NONE)
     except CatalogError:
         return  # no catalog yet, or one the collections check reports
     for key, repo_cfg in config.repositories.items():
-        for repo in registered:
-            if (repo.name != key and repo.mirror_path
-                    and same_mirror_path(repo.mirror_path, repo_cfg.mirror_path)):
-                logger.warning(
-                    f"[repos.{key}]: its mirror {repo_cfg.mirror_path} is "
-                    f"registered in the catalog as '{repo.name}'. New discs "
-                    f"name the backup set '{key}' while the catalog and the "
-                    f"discs already burned name it '{repo.name}'. If the "
-                    f"table was renamed, rename it back to "
-                    f"[repos.{repo.name}]."
-                )
+        if key in join.refused:
+            continue  # _config_check_repo_tables reports it
+        repo = join.repository(key)
+        if (repo is not None and repo.name != key
+                and join.evidence(key) == "mirror path"):
+            logger.warning(
+                f"[repos.{key}]: its mirror {repo_cfg.mirror_path} is "
+                f"registered in the catalog as '{repo.name}'. New discs "
+                f"name the backup set '{key}' while the catalog and the "
+                f"discs already burned name it '{repo.name}'. If the "
+                f"table was renamed, rename it back to "
+                f"[repos.{repo.name}]."
+            )
 
 
 def _config_check_repo_tables(
@@ -166,9 +168,12 @@ def _config_check_repo_tables(
     ``[repos.<name>]`` table for, or no password_file in it (#1009): scan
     skips it and stage refuses it, so the config is not valid.  With
     ``allow_unverified_repo_format`` stage goes on, so only a warning.
-    Retired repositories are left out.  Nothing to check without a
-    catalog; the catalog is never created here."""
+    Retired repositories are left out.  A table the config join refuses
+    is an error too: stage and meta build refuse it (#1160 decision 4).
+    Nothing to check without a catalog; the catalog is never created
+    here."""
     from lcsas.config.mirrors import missing_repo_tables
+    from lcsas.config.table_join import Reads, TableJoin
     from lcsas.exceptions import CatalogError
 
     db_path = _resolve_db_path(args, config)
@@ -176,10 +181,11 @@ def _config_check_repo_tables(
         return []
     try:
         with _open_catalog(args, mode="read", db_path=db_path) as conn:
-            gaps = missing_repo_tables(conn, config)
+            join = TableJoin.of(conn, config, reads=Reads.PATHS)
     except CatalogError:
         return []  # a damaged catalog: other checks report it
-    errors: list[str] = []
+    gaps = missing_repo_tables(join)
+    errors: list[str] = [join.refused[t] for t in sorted(join.refused)]
     for gap in gaps:
         base = (f"repository '{gap.name}' is registered in the catalog, "
                 f"but {gap.what()}")

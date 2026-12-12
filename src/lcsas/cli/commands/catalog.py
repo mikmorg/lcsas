@@ -384,9 +384,8 @@ def _warn_unrecorded_splits(args: argparse.Namespace, output_db: Path) -> None:
     --record-existing`` records the existing split from one card.  Needs
     ``--config`` to know which repositories are split.
     """
-    from lcsas.cli.common import _config_mirror
+    from lcsas.config.table_join import Reads, TableJoin
     from lcsas.db.key_escrow import get_split_for_repo
-    from lcsas.db.repos import resolve_repo
 
     config = _load_config_opt(args)
     if config is None or not output_db.is_file():
@@ -398,9 +397,10 @@ def _warn_unrecorded_splits(args: argparse.Namespace, output_db: Path) -> None:
     conn = sqlite3.connect(output_db)
     conn.row_factory = sqlite3.Row
     try:
+        join = TableJoin.of(conn, config, reads=Reads.NONE)
         for name in split_repos:
             try:
-                repo = resolve_repo(conn, name, _config_mirror(config, name))
+                repo = join.find(name)
             except ValueError:
                 continue
             if repo is None or get_split_for_repo(conn, repo.repo_id) is not None:

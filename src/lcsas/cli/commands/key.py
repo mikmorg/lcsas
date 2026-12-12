@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from lcsas.cli.common import (
-    _config_mirror,
     _confirm,
     _load_config_opt,
     _log_no_config,
@@ -26,6 +25,7 @@ from lcsas.log import get_logger, log_to_stderr
 
 if TYPE_CHECKING:
     from lcsas.config.settings import LCSASConfig
+    from lcsas.config.table_join import TableJoin
 
 logger = get_logger()
 
@@ -373,7 +373,7 @@ def _check_split_repo_registered(
     when the repository is not registered in it, so the caller can stop
     before any share exists.
     """
-    from lcsas.db.repos import resolve_repo
+    from lcsas.config.table_join import Reads, TableJoin
     from lcsas.exceptions import (
         CatalogError,
         CatalogLockTimeout,
@@ -386,7 +386,7 @@ def _check_split_repo_registered(
     db_path = _resolve_db_path(args, config)
     try:
         with _open_catalog(args, mode="write-existing", db_path=db_path) as conn:
-            repo = resolve_repo(conn, name, _config_mirror(config, name))
+            repo = TableJoin.of(conn, config, reads=Reads.NONE).find(name)
     except CatalogLockTimeout:
         raise  # main() names the holder; nothing was written
     except CatalogUnreadableError as e:  # a damaged file: there, not missing
@@ -457,33 +457,43 @@ def _say_old_discs_need_old_password(
         )
 
 
+def _table_mirror(join: TableJoin, repo_id: str) -> Path | None:
+    """The mirror path of *repo_id*'s repository table, or None when the
+    config join gives it none."""
+    cfg = join.table(repo_id)
+    return cfg.mirror_path if cfg is not None else None
+
+
 def _record_split_by_name(
     conn: sqlite3.Connection,
     name: str,
     threshold: int,
     shares: int,
     split_id: int,
-    mirror_path: Path | None = None,
+    config: LCSASConfig | None = None,
     key_file: str | None = None,
     *,
     split_at: str | None = None,
 ) -> str:
     """Record a split under the catalog repo_id of the repository *name*.
 
-    *name* is resolved like every other ``--repo`` (#687), with
-    *mirror_path* (its configured mirror) first.  Also drops a record that
+    *name* is found like every other ``--repo`` (#687), on the config
+    join of *config* (:meth:`TableJoin.find`).  Also drops a record that
     an earlier build left under the name (#571), so one row stands for one
     repository.  *key_file*, the key file the split password opens, goes
     into ``repositories.encryption_key_id``: ``stage`` refuses once it is
     gone from the mirror (#956).  Returns the repository's repo_id.
     """
+    from lcsas.config.table_join import Reads, TableJoin
     from lcsas.db.key_escrow import clear_split, record_split
-    from lcsas.db.repos import resolve_repo, set_encryption_key_id
+    from lcsas.db.repos import set_encryption_key_id
 
-    repo = resolve_repo(conn, name, mirror_path)
+    join = TableJoin.of(conn, config, reads=Reads.NONE)
+    repo = join.find(name)
     if repo is None:
         raise ValueError(f"repository '{name}' is not registered in the catalog")
-    _say_old_discs_need_old_password(name, repo.encryption_key_id, mirror_path)
+    _say_old_discs_need_old_password(
+        name, repo.encryption_key_id, _table_mirror(join, repo.repo_id))
     record_split(conn, repo.repo_id, threshold, shares, split_id,
                  split_at=split_at, commit=False)
     if key_file is not None:
@@ -524,8 +534,8 @@ def _record_existing_split(args: argparse.Namespace) -> int:
     the config, and writes the record.  With K cards it also rebuilds the
     password and checks that it unlocks the repository.
     """
+    from lcsas.config.table_join import Reads, TableJoin
     from lcsas.db.key_escrow import get_split_for_repo
-    from lcsas.db.repos import resolve_repo
     from lcsas.keyshare import (
         KeyShareError,
         check_share,
@@ -669,7 +679,8 @@ def _record_existing_split(args: argparse.Namespace) -> int:
     # ── Record ────────────────────────────────────────────────────────
     with _open_catalog(args, config, mode="write-existing") as conn:
         try:
-            repo = resolve_repo(conn, name, _config_mirror(config, name))
+            join = TableJoin.of(conn, config, reads=Reads.NONE)
+            repo = join.find(name)
         except ValueError as e:
             logger.error("%s Nothing was recorded.", e)
             return 1
@@ -690,7 +701,7 @@ def _record_existing_split(args: argparse.Namespace) -> int:
                     from lcsas.db.repos import set_encryption_key_id
                     _say_old_discs_need_old_password(
                         name, repo.encryption_key_id,
-                        _config_mirror(config, name))
+                        _table_mirror(join, repo.repo_id))
                     set_encryption_key_id(conn, repo.repo_id, key_file)
                     logger.info(
                         "The catalog already records this %d-of-%d split "
@@ -718,8 +729,8 @@ def _record_existing_split(args: argparse.Namespace) -> int:
         # form (utc_now's); now when the card prints none.
         when = next(iter(split_on)) if split_on else None
         _record_split_by_name(
-            conn, name, k, n, split_id, _config_mirror(config, name),
-            key_file, split_at=f"{when}T00:00:00.000+00:00" if when else None,
+            conn, name, k, n, split_id, config, key_file,
+            split_at=f"{when}T00:00:00.000+00:00" if when else None,
         )
 
     from lcsas.utils.timestamps import utc_now
@@ -967,7 +978,7 @@ def cmd_key_split(args: argparse.Namespace) -> int:
             with _open_catalog(args, config) as conn:
                 repo_id = _record_split_by_name(
                     conn, args.repo, threshold, shares, split_id,
-                    _config_mirror(config, args.repo), key_file,
+                    config, key_file,
                 )
         except Exception as e:  # noqa: BLE001 - cards are written; say how to record them
             not_recorded = (
@@ -1079,15 +1090,16 @@ def cmd_key_unsplit(args: argparse.Namespace) -> int:
     that makes the catalog agree.  It asks first, and logs one audit line
     naming what was cleared.
     """
+    from lcsas.config.table_join import Reads, TableJoin
     from lcsas.db.key_escrow import clear_split, get_split_for_repo
-    from lcsas.db.repos import resolve_repo
 
     config = _load_config_opt(args)
     db_path = _resolve_db_path(args, config)
     # No catalog: say so, don't make one.
     with _open_catalog(args, mode="write-existing", db_path=db_path) as conn:
         try:
-            repo = resolve_repo(conn, args.repo, _config_mirror(config, args.repo))
+            repo = TableJoin.of(
+                conn, config, reads=Reads.NONE).find(args.repo)
         except ValueError as exc:
             logger.error("%s", exc)
             return 1

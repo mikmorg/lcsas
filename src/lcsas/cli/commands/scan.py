@@ -25,13 +25,10 @@ def cmd_scan(args: argparse.Namespace) -> int:
     """Scan mirrors for new packs and register them in the catalog."""
     import json as _json
 
+    from lcsas.config.table_join import Reads, TableJoin
     from lcsas.db.packs import list_packs
     from lcsas.db.queries import get_archive_status_summary
-    from lcsas.db.repos import (
-        join_config_tables,
-        list_repos,
-        refresh_mirror_path,
-    )
+    from lcsas.db.repos import refresh_mirror_path
     from lcsas.packs.delta import DeltaAnalyzer
     from lcsas.packs.scanner import scan_mirror_packs
 
@@ -70,14 +67,11 @@ def cmd_scan(args: argparse.Namespace) -> int:
                 )
                 return 1
 
-        # Config key → catalog repository: mirror path, then name (#687),
-        # then key id (#982).  Every table is placed before any pack is
-        # registered, so a table refused for a clash with another one
-        # changes nothing.
-        join = join_config_tables(conn, {
-            name: cfg.mirror_path
-            for name, cfg in config.repositories.items()
-        })
+        # Table name → catalog repository, by the config join: mirror
+        # path, then name (#687), then key file (#982).  Every table is
+        # placed before any pack is registered, so a table refused for a
+        # clash with another one changes nothing.
+        join = TableJoin.of(conn, config, reads=Reads.KEY_FILES)
         repos_refused: list[str] = []
 
         for repo_name, repo_cfg in config.repositories.items():
@@ -88,8 +82,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
                 logger.error("%s", join.refused[repo_name])
                 repos_refused.append(repo_name)
                 continue
-            db_repo = join.placed.get(repo_name)
-            if db_repo is not None and repo_name in join.by_key_id:
+            db_repo = join.repository(repo_name)
+            if db_repo is not None and join.evidence(repo_name) == "key file":
                 # #982: the catalog keeps its name; the config key is
                 # this computer's name for it.
                 logger.info(
@@ -97,7 +91,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
                     "mirror holds the key file %s that the catalog "
                     "recorded for it.",
                     repo_name, db_repo.name,
-                    join.by_key_id[repo_name][:12],
+                    db_repo.encryption_key_id[:12],
                 )
             db_repo_id = db_repo.repo_id if db_repo is not None else None
             if db_repo_id is None:
@@ -105,8 +99,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
                 # so a config key that differs from the catalog name finds
                 # nothing by path or name, and nothing by key id either
                 # here.  'repo add' would register the set twice.
-                placed_ids = {r.repo_id for r in join.placed.values()}
-                unplaced = [r.name for r in list_repos(conn)
+                placed_ids = set(join.config_names())
+                unplaced = [r.name for r in join.repositories
                             if not r.mirror_path
                             and r.repo_id not in placed_ids]
                 if unplaced:
@@ -346,8 +340,10 @@ def cmd_scan(args: argparse.Namespace) -> int:
         # #1009: a repository registered with 'repo add' and no table (or
         # no password_file) is skipped here, and stage refuses it.  A
         # --repo scan names config tables only, so it says nothing.
+        # A new join: this scan recorded mirror paths.
         from lcsas.config.mirrors import missing_repo_tables
-        gaps = [] if repo_filter else missing_repo_tables(conn, config)
+        gaps = [] if repo_filter else missing_repo_tables(
+            TableJoin.of(conn, config, reads=Reads.PATHS))
 
     # Count what was scanned, not what is configured (#516).
     skipped = ""
