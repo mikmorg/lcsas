@@ -124,7 +124,31 @@ be meant)
 
 **Retired repository**:
 A repository that is no longer backed up but whose discs are kept. "Retire"
-is used only for repositories.
+is used only for repositories. A retired repository is never joined to a
+repository table by its name alone; only by its mirror path, its catalog ID
+or a key file.
+
+**Repository table**:
+A `[repos.<name>]` table in lcsas.toml: one repository's mirror path,
+password file and split settings on this computer.
+_Avoid_: config block, repo config
+
+**Table name**:
+The `<name>` of a repository table, what `--repo` usually takes. It may
+differ from the catalog name.
+_Avoid_: config key, table key ("key" means a key file)
+
+**Catalog name**, **catalog ID**:
+The name `repo add` registered a repository under, and its repo_id. The
+catalog ID is the one name that never collides.
+
+**Config join**:
+Which catalog repository each repository table is. One ordered rule decides
+it: mirror path, then name, then catalog ID, then key file. A table the join
+cannot place without guessing is refused, naming every candidate, and
+`stage` and `meta build` then refuse to run. One repository has at most one
+table.
+_Avoid_: resolve, match (for this decision)
 
 **Mirror**:
 The owner's live on-disk copy of a repository: backups write to it, and discs
@@ -215,7 +239,9 @@ _Avoid_: key share
 
 **Key**:
 One of a repository's internal locked key files, which the password opens.
-Heirs never handle keys, and "key" never means the password.
+Heirs never handle keys, and "key" never means the password. A repository's
+key files also identify its mirror to the catalog (the config join's key-file
+step).
 
 **Estate card**:
 The printed overview of the whole archive. It holds no secret and is kept

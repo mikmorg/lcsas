@@ -19,7 +19,12 @@ from pathlib import Path
 import pytest
 
 from lcsas.config.settings import LCSASConfig, RepositoryConfig
-from lcsas.config.table_join import Reads, TableJoin, TableRefusedError
+from lcsas.config.table_join import (
+    Reads,
+    RefusedTablesError,
+    TableJoin,
+    TableRefusedError,
+)
 from lcsas.db.connection import get_memory_connection
 from lcsas.db.repos import register_repo, set_repo_status
 from lcsas.db.schema import create_all
@@ -524,3 +529,77 @@ def test_any_catalog_vintage(tmp_path: Path) -> None:
     assert TableJoin.of(bare, config(tmp_path, a="/m"),
                         reads=Reads.NONE).repositories == ()
     assert TableJoin.of(None, None, reads=Reads.NONE).config_names() == {}
+
+
+def test_unplaced_tables_are_neither_placed_nor_refused(tmp_path: Path) -> None:
+    """The #571 name lookup of recorded_splits_by_name reads these."""
+    conn = catalog(("id-p", "photos", "/m/photos", ""))
+    join = TableJoin.of(conn, config(
+        tmp_path, family="/m/photos", photos="/m/x", legacy="/m/legacy"),
+        reads=Reads.NONE)
+    assert join.unplaced_tables() == ("legacy",)
+
+
+# ---------------------------------------------------------------------------
+# #1160 decision 4: a refused table stops stage and meta build
+# ---------------------------------------------------------------------------
+
+
+def _clash(tmp_path: Path) -> tuple[sqlite3.Connection, LCSASConfig]:
+    conn = catalog(("id-p", "photos", str(tmp_path / "photos"), ""))
+    return conn, config(tmp_path, family=tmp_path / "photos",
+                        photos=tmp_path / "x")
+
+
+def test_refuse_any_names_every_refused_table(tmp_path: Path) -> None:
+    conn, cfg = _clash(tmp_path)
+    join = TableJoin.of(conn, cfg, reads=Reads.PATHS)
+    with pytest.raises(RefusedTablesError) as exc:
+        join.refuse_any("Nothing was staged.")
+    assert str(exc.value) == (
+        "lcsas.toml has 1 repository table(s) that cannot be joined to one "
+        "catalog repository, and every disc carries every repository's "
+        "metadata:\n  " + join.refused["photos"] + "\nNothing was staged.")
+    assert "[repos.<name>]" in exc.value.recovery_hint
+    # Nothing refused: nothing raised.
+    TableJoin.of(conn, None, reads=Reads.PATHS).refuse_any("x")
+
+
+def test_stage_refuses_a_refused_table_before_reading_a_mirror(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import MagicMock
+
+    from lcsas.burn import orchestrator as orch_mod
+
+    conn, cfg = _clash(tmp_path)
+
+    def no_mirror_read(*_a: object, **_k: object) -> object:
+        raise AssertionError("a mirror was read before the refusal")
+
+    monkeypatch.setattr(orch_mod, "mirror_metadata_problem", no_mirror_read)
+    orch = orch_mod.BurnOrchestrator(cfg, conn, MagicMock(), MagicMock())
+    with pytest.raises(RefusedTablesError, match="Nothing was staged.$"):
+        orch.check_active_mirrors()
+
+
+def test_meta_build_refuses_a_refused_table_before_writing(
+    tmp_path: Path,
+) -> None:
+    from lcsas.db.connection import get_connection
+    from lcsas.meta.builder import MetaBuildError, MetaVolumeBuilder
+
+    db = tmp_path / "catalog.db"
+    conn = get_connection(db)
+    create_all(conn)
+    register_repo(conn, "id-p", "photos", str(tmp_path / "photos"))
+    conn.close()
+    out = tmp_path / "out"
+    builder = MetaVolumeBuilder(
+        out, project_root=tmp_path, catalog_db_path=db,
+        config=config(tmp_path, family=tmp_path / "photos",
+                      photos=tmp_path / "x"),
+    )
+    with pytest.raises(MetaBuildError, match="Nothing was built."):
+        builder._require_joinable_tables()
+    assert not out.exists()

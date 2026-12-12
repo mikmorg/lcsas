@@ -48,6 +48,7 @@ from lcsas.db.repos import (
     holds_recorded_key,
     same_mirror_path,
 )
+from lcsas.exceptions import ConfigError
 
 if TYPE_CHECKING:
     from lcsas.config.settings import LCSASConfig, RepositoryConfig
@@ -71,6 +72,12 @@ class Reads(enum.IntEnum):
 class TableRefusedError(ValueError):
     """Joining a repository table would be a guess.  ``str()`` is the
     whole owner sentence; it names every candidate."""
+
+
+class RefusedTablesError(ConfigError):
+    """A command that writes every repository's metadata onto discs
+    (``stage``, ``meta build``) met a refused table (owner decision 4,
+    #1160): it stops before any side effect, naming every one."""
 
 
 #: Which step of the rule placed a table.
@@ -185,6 +192,23 @@ class TableJoin:
         return cls(reads, tuple(rows), tables,
                    *_Placement(rows, tables, reads).run())
 
+    def refuse_any(self, nothing: str) -> None:
+        """Raise :class:`RefusedTablesError` naming every refused table,
+        when there is one; *nothing* ends it ("Nothing was staged.")."""
+        if not self.refused:
+            return
+        lines = "\n".join(f"  {self.refused[t]}" for t in sorted(self.refused))
+        raise RefusedTablesError(
+            f"lcsas.toml has {len(self.refused)} repository table(s) that "
+            f"cannot be joined to one catalog repository, and every disc "
+            f"carries every repository's metadata:\n{lines}\n{nothing}",
+            recovery_hint=(
+                "Give each [repos.<name>] table its own repository's "
+                "mirror_path (or its catalog ID as its name), then run the "
+                "command again."
+            ),
+        )
+
     # -- repository table -> catalog repository -------------------------
 
     def repository(self, table: str) -> Repository | None:
@@ -211,6 +235,11 @@ class TableJoin:
     def config_names(self) -> dict[str, str]:
         """Catalog ID -> table name, for exactly the placed tables."""
         return dict(self._table_of)
+
+    def unplaced_tables(self) -> tuple[str, ...]:
+        """The table names neither placed nor refused, sorted."""
+        return tuple(sorted(t for t in self._tables
+                            if t not in self._placed and t not in self.refused))
 
     # -- the words typed after --repo ----------------------------------
 
@@ -453,6 +482,7 @@ def _resolved(path: Path) -> Path | None:
 __all__ = [
     "Evidence",
     "Reads",
+    "RefusedTablesError",
     "TableJoin",
     "TableRefusedError",
 ]
