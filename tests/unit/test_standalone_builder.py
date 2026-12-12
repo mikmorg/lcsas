@@ -8,7 +8,12 @@ import runpy
 
 import pytest
 
-from lcsas.restore.standalone_builder import _strip_header, build_standalone
+from lcsas.restore.standalone_builder import (
+    INLINED,
+    _inline_imports,
+    _strip_header,
+    build_standalone,
+)
 
 # ── _strip_header tests ────────────────────────────────────────────
 
@@ -121,10 +126,130 @@ class TestBuildStandalone:
         assert dupes == [], f"Duplicate class definitions: {set(dupes)}"
 
 
+# ── _inline_imports: the inlined modules' imports of each other ────
+
+
+class TestInlineImports:
+    """One AST rule replaces the per-import regex rules (R2, #1160):
+    an import of an EARLIER inlined module is removed, and an alias
+    becomes a binding to the name the earlier module defined."""
+
+    def test_the_inlined_modules_in_order(self):
+        assert INLINED == ("_aes_pure", "_aes_fast", "_zstd_pure",
+                           "_disc_search", "restic_fallback")
+
+    def test_an_aliased_lazy_import_becomes_a_binding_at_its_indent(self):
+        src = (
+            "try:\n"
+            "    import zstandard\n"
+            "except ImportError:\n"
+            "    from lcsas.restore._zstd_pure import decompress as _dz\n"
+            "    from lcsas.restore._zstd_pure import ZstdError as _Ze, decompress\n"
+            "    x = 1\n"
+        )
+        assert _inline_imports(src, "restic_fallback") == (
+            "try:\n"
+            "    import zstandard\n"
+            "except ImportError:\n"
+            "    _dz = decompress\n"
+            "    _Ze = ZstdError\n"
+            "    x = 1\n"
+        )
+
+    def test_plain_names_and_x_as_x_leave_nothing(self):
+        src = (
+            "import os\n"
+            "from lcsas.restore._aes_fast import FastAesCtr\n"
+            "from lcsas.restore._aes_pure import (\n"
+            "    aes_ctr,\n"
+            "    key_schedule,\n"
+            ")\n"
+            "# Re-exported: callers import these from here.\n"
+            "from lcsas.restore._disc_search import (\n"
+            "    EXIT_READER_QUIT as EXIT_READER_QUIT,\n"
+            ")\n"
+            "x = 1\n"
+        )
+        assert _inline_imports(src, "restic_fallback") == (
+            "import os\n"
+            "# Re-exported: callers import these from here.\n"
+            "x = 1\n"
+        )
+
+    def test_text_that_is_not_an_import_is_kept(self):
+        src = (
+            '"""Use it as:\n'
+            "\n"
+            "    from lcsas.restore.restic_fallback import PurePythonRestorer\n"
+            '"""\n'
+            "SRC = 'from lcsas.restore._aes_pure import aes_ctr'\n"
+        )
+        assert _inline_imports(src, "restic_fallback") == src
+
+    def test_a_module_with_no_lcsas_import_is_unchanged(self):
+        src = "import struct\n\n\ndef f():\n    return struct\n"
+        assert _inline_imports(src, "_aes_pure") == src
+
+    @pytest.mark.parametrize(
+        ("src", "words"),
+        [
+            # Not an inlined module at all.
+            ("x = 1\nfrom lcsas.restore.planner import plan\n",
+             "lcsas.restore.planner is not an inlined module"),
+            ("from lcsas.db import catalog\n",
+             "lcsas.db is not an inlined module"),
+            # An inlined module, but not an earlier one.
+            ("from lcsas.restore.restic_fallback import X\n",
+             "lcsas.restore.restic_fallback is not inlined before _aes_fast"),
+            ("from lcsas.restore._aes_fast import FastAesCtr\n",
+             "lcsas.restore._aes_fast is not inlined before _aes_fast"),
+            # Forms the rule cannot rewrite.
+            ("import lcsas.restore._aes_pure\n", "import lcsas.restore._aes_pure"),
+            ("def f():\n    import lcsas\n", "import lcsas"),
+            ("from . import _aes_pure\n", "a relative import"),
+            ("from lcsas.restore._aes_pure import *\n", "import *"),
+            ("x = 1; from lcsas.restore._aes_pure import aes_ctr\n",
+             "shares a line"),
+        ],
+    )
+    def test_an_import_it_cannot_inline_is_refused(self, src, words):
+        with pytest.raises(ValueError, match=re.escape(words)) as caught:
+            _inline_imports(src, "_aes_fast")
+        line = src[:src.index("import")].count("\n") + 1
+        assert str(caught.value).startswith(
+            f"src/lcsas/restore/_aes_fast.py:{line}: ")
+
+    def test_a_block_the_removal_would_empty_is_refused(self):
+        src = (
+            "try:\n"
+            "    import zstandard\n"
+            "except ImportError:\n"
+            "    from lcsas.restore._zstd_pure import decompress\n"
+        )
+        with pytest.raises(ValueError, match=r"restic_fallback\.py:3: .*empty"):
+            _inline_imports(src, "restic_fallback")
+
+    def test_a_module_not_inlined_is_refused(self):
+        with pytest.raises(ValueError, match="planner is not an inlined module"):
+            _inline_imports("x = 1\n", "planner")
+
+    def test_every_lcsas_import_of_the_real_modules_is_inlined(self):
+        """The real modules pass the rule, and leave no lcsas import."""
+        from lcsas.restore import standalone_builder
+
+        for name in INLINED:
+            out = _inline_imports(
+                (standalone_builder._SRC_DIR / f"{name}.py").read_text(), name)
+            assert not [
+                node for node in ast.walk(ast.parse(out))
+                if isinstance(node, ast.ImportFrom)
+                and (node.module or "").startswith("lcsas")
+            ], name
+
+
 # ── Native AES selector ─────────────────────────────────────────────
 
-_CONCATENATED = ("_aes_pure.py", "_aes_fast.py", "_zstd_pure.py",
-                 "_disc_search.py", "restic_fallback.py")
+_CONCATENATED = tuple(f"{name}.py" for name in INLINED)
 
 
 def _top_level_names(source: str) -> set[str]:

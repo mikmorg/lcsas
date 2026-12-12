@@ -183,6 +183,18 @@ possible, as in recovery tools. The tiers are the C reader (tier 1), rustic
 (tier 2), stock restic (tier 2b) and the Python reader (tier 3).
 _Avoid_: storage tier, media tier, pure-Python restorer, standalone restorer
 
+**Python reader**:
+Recovery tier 3: one generated file, python_reader.py, that runs on Python
+3.10 or newer with the standard library only. It is built from the restore
+package's inlined modules, concatenated in order into that one file.
+_Avoid_: standalone restorer, standalone script, tier-3 CLI block
+
+**Usage error**:
+Exit 2: a command line a reader cannot take, such as an unknown or missing
+flag, a renamed flag (ADR 0005), or a --repo or --password-file path that is
+not there. It is never a restore outcome; "finished, some items not restored"
+is exit 4.
+
 **Restore folder**:
 The folder an heir chooses to receive the restored files.
 _Avoid_: target, destination folder, output dir
