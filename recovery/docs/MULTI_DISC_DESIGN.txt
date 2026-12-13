@@ -233,13 +233,14 @@ restore.sh (POSIX):
 restore.bat (Windows CMD):
 
   Scan drive letters D through Z.  Pass the META disc's own letter,
-  and every letter that holds a data disc at launch (a data\ folder,
-  or a volume_info.json on a disc that is not a META disc), as
+  and every letter that holds a data disc at launch (a data\ folder
+  with a metadata\ folder beside it, or a volume_info.json on a disc
+  that is not a META disc; a data\ folder alone is not one, #1175), as
   --pack-search.  Once the pack cache folder exists, pass the same
   letters as --mount-parent too (shipped in rc6, #604):
 
       for %%L in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do (
-          if exist "%%L:\data\" set "DISC_LETTERS=!DISC_LETTERS! %%L:\"
+          if exist "%%L:\data\" if exist "%%L:\metadata\" set "DISC_LETTERS=!DISC_LETTERS! %%L:\"
       )
       for %%D in (%DISC_LETTERS%) do (
           set "ARGS=!ARGS! --pack-search %%D --mount-parent %%D"

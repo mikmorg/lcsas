@@ -1153,6 +1153,28 @@ def test_restore_bat_same_label_takes_the_newer_catalog():
     assert "%%~t" not in content and "~t" not in "".join(consider)
 
 
+def test_restore_bat_a_bare_data_folder_is_not_a_data_disc():
+    """#1175: a drive with a data\\ folder and nothing of LCSAS (a second
+    partition, a USB disk or a share with a folder named Data) counted
+    as a data disc with no label, so the newest data disc question was
+    skipped, and the drive was searched for packs.  A data\\ folder
+    counts only with a metadata\\ folder beside it, as restore.sh needs
+    metadata/; a volume_info.json off a META disc still counts.  The
+    journey "a drive with a plain data folder in reach" runs it."""
+    content = RESTORE_BAT.read_text()
+    consider = _label_body(content, ":consider_disc")
+    assert ('if exist "%1:\\data\\" if exist "%1:\\metadata\\" '
+            'set "CD_DATA=1"') in consider, consider
+    assert ('if exist "%1:\\volume_info.json" if not exist '
+            '"%1:\\recovery\\scripts\\restore.bat" set "CD_DATA=1"') in consider
+    code = _code(content)
+    assert ('if exist "%%L:\\data\\" if exist "%%L:\\metadata\\" '
+            'set "ADD_L=1"') in code
+    for line in code:
+        assert not re.fullmatch(r'if exist "%(?:1|%L):\\data\\" set "\w+=1"',
+                                line), line
+
+
 def test_restore_bat_banner_repeats_the_quickedit_note():
     """#613: the relocated copy, which runs the rest of the restore, did
     not repeat the QuickEdit note; the banner of every run now says it
