@@ -238,12 +238,14 @@ archive's repositories, a retired one included. A disc carries no archive id,
 so the restore scripts (restore.sh, restore.bat) decide it by the scripts'
 set-id rule: they compare the repository folders on the disc that have keys
 with those on the meta disc (or, when it has none, on the first data disc
-taken) and with the retired ones named in RETIRED_SETS.txt. They read only
-those files, and decide before they choose a recovery tier, because they need
-the answer on a computer where tier 1 will not run. A disc that is not one is
-refused: its backup sets are not listed, its metadata is not copied and its
-catalog is not taken. Whether a catalog serves the backup set being restored
-is a separate question, the readers'.
+taken) and with the retired ones named in RETIRED_SETS.txt (restore.sh:
+disc_foreign, in_archive, disc_all_retired; restore.bat: :disc_foreign,
+:df_one, :retired_line). They read only those files, and decide before they
+choose a recovery tier, because they need the answer on a computer where
+tier 1 will not run. A disc that is not one is refused: its backup sets are
+not listed, its metadata is not copied and its catalog is not taken. Whether a
+catalog serves the backup set being restored is a separate question, the
+readers'.
 _Avoid_: archive id (a disc has none), catalog for this backup set (the
 readers' question)
 
@@ -252,12 +254,13 @@ A disc catalog that a reader may use to name discs while it restores one
 backup set. The catalog records packs of that backup set or, failing that,
 every pack of the backup set's index that it records belongs to one backup
 set, which is then taken as the one being restored. Tier 1's disc locator and
-the Python reader's disc search (disc_locator.c, _disc_search.py) decide it
-with SQLite, catalog by catalog, during the restore. A disc of this archive
-may carry a catalog that is not one: a disc burned before the backup set was
-added, which the readers call an older disc of this archive. When the readers
-say a catalog is another archive's, that is this rule's answer, not the
-scripts' set-id rule.
+the Python reader's disc search decide it with SQLite, catalog by catalog,
+during the restore (disc_locator.c: adopt_set, CAT_OLDER, CAT_FOREIGN;
+_disc_search.py: _adopt_set, _older_disc). A disc of this archive may carry a
+catalog that is not one: a disc burned before the backup set was added, which
+the readers call an older disc of this archive. When the readers say a catalog
+is another archive's, that is this rule's answer, not the scripts' set-id
+rule.
 _Avoid_: disc of this archive (the scripts' question), archive membership
 
 ### Secrets and cards
