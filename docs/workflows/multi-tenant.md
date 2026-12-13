@@ -78,7 +78,11 @@ the repository's own Rustic id, so LCSAS cannot tell two mirrors of one
 repository apart from two repositories. A copy (clone) of a repository's
 mirror registered as a second repository is not supported: a pack ID is
 unique across the catalog, so the second registration finds every pack
-already owned by the first and gets none. Register each repository once;
+already owned by the first and gets none. `repo add` refuses a mirror
+whose `keys/` holds the key file the catalog records for a repository
+(active or retired), even with `--force`: it names that repository, and
+`lcsas scan` (or a `[repos.<name>]` table named after it) joins a table
+with that mirror to it. Register each repository once;
 if its mirror moves, keep its catalog row. A retired repository is
 brought back with `lcsas repo activate`, never with `repo add`; nothing
 yet updates a recorded mirror path, so put a moved mirror back at the path
@@ -105,6 +109,10 @@ yet updates a recorded mirror path, so put a moved mirror back at the path
     — the retired repository's mirror, at its path or copied elsewhere, is
     refused with the `repo activate` hint; activate keeps its ID and
     queues no pack again (#962).
+  - `tests/unit/test_repo_resolution_and_key_records.py::test_repo_add_refuses_a_copy_of_an_active_repository`
+    and `tests/unit/test_config_join_unplaced_active.py::test_repo_add_of_the_new_sets_mirror_is_refused`
+    — a mirror holding an active repository's recorded key file is
+    refused, with `--force` too, naming that repository (#1166).
 - Gaps:
   - No CLI-level test asserts `encryption_key_id` is populated from a
     real `keys/` layout.

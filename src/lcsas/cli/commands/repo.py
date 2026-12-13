@@ -15,6 +15,9 @@ from lcsas.cli.common import (
 from lcsas.log import get_logger
 
 if TYPE_CHECKING:
+    import sqlite3
+    from pathlib import Path
+
     from lcsas.config.settings import LCSASConfig, RepositoryConfig
     from lcsas.config.table_join import TableJoin
     from lcsas.db.models import Repository
@@ -24,8 +27,9 @@ logger = get_logger()
 
 def cmd_repo_add(args: argparse.Namespace) -> int:
     """Register a new repository."""
+    from lcsas.config.table_join import table_key_ids
     from lcsas.db.repos import register_repo
-    from lcsas.utils.fs import read_repo_key_ids
+    from lcsas.utils.fs import MIRROR_PROBE_TIMEOUT_S
     from lcsas.utils.labels import generate_uuid
 
     # #968: a mistyped or unmounted path registered silently.  Checked
@@ -43,8 +47,9 @@ def cmd_repo_add(args: argparse.Namespace) -> int:
         repo_id = generate_uuid()
         mirror = args.mirror_path.resolve()
 
-        # Auto-detect the key ID from the repository's keys/ dir
-        key_ids = read_repo_key_ids(mirror)
+        # Auto-detect the key ID from the repository's keys/ dir, read
+        # once with a time bound (a stale mount answers nothing, #427).
+        key_ids = table_key_ids(mirror, MIRROR_PROBE_TIMEOUT_S) or []
         encryption_key_id = key_ids[0] if key_ids else ""
 
         # #962: a retired repository is not registered again: its id is on
@@ -106,6 +111,18 @@ def cmd_repo_add(args: argparse.Namespace) -> int:
             )
             return 1
 
+        # #1166 review: nor is a registered repository registered again
+        # under a new id when its recorded mirror path is blank (a
+        # catalog rebuilt from discs) or elsewhere: a mirror holding its
+        # recorded key file is that repository (or a copy of it, which is
+        # not supported either: docs/workflows/multi-tenant.md).
+        held = [r for r in existing_repos
+                if r.status != REPO_STATUS_RETIRED
+                and holds_recorded_key(r, key_ids)]
+        if held:
+            _refuse_registered_key(args, conn, mirror, held)
+            return 1
+
         repo = register_repo(
             conn,
             repo_id=repo_id,
@@ -125,6 +142,37 @@ def cmd_repo_add(args: argparse.Namespace) -> int:
         _remind_password_card(args, config, join.table(repo_id))
     logger.info(estate_card_reminder(args, f"so it names set {args.name}"))
     return 0
+
+
+def _refuse_registered_key(
+    args: argparse.Namespace, conn: sqlite3.Connection, mirror: Path,
+    held: list[Repository],
+) -> None:
+    """``repo add`` of a mirror holding the recorded key file of the
+    active repositories *held*: name them, and how a table is joined to
+    one (a scan by its key files, or a table named after it), unless a
+    table already is."""
+    from lcsas.config.table_join import Reads, TableJoin
+
+    join = TableJoin.of(conn, _config_if_loadable(args), reads=Reads.NONE)
+    each = " and ".join(
+        f"'{r.name}' (id: {r.repo_id}, mirror: "
+        f"{r.mirror_path or 'none recorded'})" for r in held)
+    tables = [cfg.name for r in held
+              if (cfg := join.table(r.repo_id)) is not None]
+    if len(held) == 1 and tables:
+        join_it = f" Its table in lcsas.toml is [repos.{tables[0]}]."
+    else:
+        word = join.ref(held[0].repo_id) if len(held) == 1 else "<its name>"
+        join_it = (f" To join a [repos.<name>] table with this mirror to "
+                   f"it, run 'lcsas scan' (it joins the table by its key "
+                   f"files), or name the table [repos.{word}].")
+    logger.error(
+        f"The mirror {mirror} holds the key file the catalog records for "
+        f"repository {each}, so it is that repository (or a copy of it), "
+        f"and it is not registered again under a new id. Nothing was "
+        f"registered.{join_it}"
+    )
 
 
 def _remind_password_card(
@@ -300,17 +348,16 @@ def _warn_if_still_in_config(
                 f"'{repo_name}', 'lcsas scan' instead joins the block to it "
                 f"by them and records its mirror path."
                 if repo.encryption_key_id else "")
-        # Activating it again is the line before (its word): which of
-        # these the block is, is the owner's to say (decision 13).
+        # Activating it again is the line before (its word).  No 'repo
+        # add' way out: the block was joined to this set by its name
+        # until now, so it is this set's (#1166 review).
         logger.warning(
             "Its [repos.%s] block has its name, but no mirror path or "
             "catalog ID joins it to it, and a retired repository is never "
             "joined to a table by its name alone, so 'lcsas stage' and "
-            "'lcsas meta build' refuse while the block is there.%s If the "
-            "block is a different repository, register it with 'lcsas repo "
-            "add <new name> %s' (the block can keep its name). To keep it "
-            "retired, remove the block.",
-            table, scan, mirror,
+            "'lcsas meta build' refuse while the block is there.%s To keep "
+            "it retired, remove the block.",
+            table, scan,
         )
         return
     logger.info(

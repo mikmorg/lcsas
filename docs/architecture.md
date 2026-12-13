@@ -256,10 +256,15 @@ key_escrow (
 > `--repo` with its name is refused too, and the retired repository is
 > reached by its catalog ID. Its refusal offers every way out, each as a
 > condition, since a moved or re-keyed mirror of the retired repository
-> looks just like a new repository's: `lcsas scan` while its key files
-> are unread (it joins the table by them), `lcsas repo activate <catalog
-> ID>` if the table is that repository, `lcsas repo add <new name>
-> <mirror>` if it is another, and removing the table to keep it retired.
+> looks just like a new repository's: first `lcsas scan`, while the key
+> files are unread and a catalog repository records one (it joins the
+> table by them to whichever repository they are, of any status), `lcsas
+> repo activate <catalog ID>` if the table is that retired repository,
+> `lcsas repo add <new name> <mirror>` if it is a repository the catalog
+> does not have yet, and removing the table to keep it retired. `repo
+> add` refuses a mirror holding the key file the catalog records for a
+> repository, retired or active: that is the repository (or a copy of
+> it), never a new one.
 > Only what is said about a retired repository (its
 > advice, its recorded split on the estate card) reads that table
 > (`TableJoin.named_table`). A `--repo` word that is a table name means

@@ -259,13 +259,14 @@ def test_a_table_naming_only_a_retired_repository(tmp_path: Path) -> None:
             "joined to a table only by its mirror path, its catalog ID or "
             "its key files, never by its name alone, and the catalog "
             f"records no mirror path for it. If its mirror {mirror} holds "
-            "that repository's key files, 'lcsas scan' joins the table to "
-            "it by them. If [repos.photos] is that repository, run 'lcsas "
-            "repo activate id-r' to back it up again. If it is a different "
-            "repository, register it with 'lcsas repo add <new name> "
-            f"{mirror}' (the table can keep its name). To keep it retired, "
-            "remove the [repos.photos] table. Nothing was done for "
-            "[repos.photos].")}
+            "the key files of a catalog repository no other table is "
+            "joined to, 'lcsas scan' joins the table to it by them; run it "
+            "first. If [repos.photos] is that retired repository, run "
+            "'lcsas repo activate id-r' to back it up again. If it is a "
+            "repository the catalog does not have yet, register it with "
+            f"'lcsas repo add <new name> {mirror}' (the table can keep its "
+            "name). To keep it retired, remove the [repos.photos] table. "
+            "Nothing was done for [repos.photos].")}
     join = TableJoin.of(conn, cfg, reads=Reads.KEY_FILES)
     assert placed(join) == {"photos": "id-r"}
     assert join.evidence("photos") == "key file"
@@ -277,7 +278,9 @@ def test_a_retired_name_with_no_key_match_is_refused_at_key_files(
     """The catalog records another mirror and the table's mirror holds
     other key files: a moved and re-keyed mirror of the retired set
     looks just like a new set's, so both 'repo activate' and 'repo add'
-    are offered, each as a condition."""
+    are offered, each as a condition.  Its key files were read: if it is
+    that set, it moved and its password changed (a mirror that only
+    moved would hold its key file)."""
     conn = catalog(("id-r", "photos", "/m/photos", KEY_A))
     set_repo_status(conn, "id-r", "retired")
     mirror = mirror_with_keys(tmp_path, "new", KEY_B)
@@ -289,19 +292,65 @@ def test_a_retired_name_with_no_key_match_is_refused_at_key_files(
         "to a table only by its mirror path, its catalog ID or its key "
         "files, never by its name alone, and the catalog records its "
         f"mirror at /m/photos, not {mirror}. Its mirror {mirror} holds "
-        "none of its key files either. If [repos.photos] is that "
-        "repository (its mirror moved, or its password changed), run "
+        "none of its key files either. If [repos.photos] is that retired "
+        "repository (its mirror moved and its password changed), run "
         "'lcsas repo activate id-r' to back it up again. If it is a "
-        "different repository, register it with 'lcsas repo add <new "
-        f"name> {mirror}' (the table can keep its name). To keep it "
-        "retired, remove the [repos.photos] table. Nothing was done for "
-        "[repos.photos].")
+        "repository the catalog does not have yet, register it with "
+        f"'lcsas repo add <new name> {mirror}' (the table can keep its "
+        "name). To keep it retired, remove the [repos.photos] table. "
+        "Nothing was done for [repos.photos].")
+
+
+def test_a_retired_name_whose_mirror_holds_no_key_file_says_no_change(
+    tmp_path: Path,
+) -> None:
+    """An empty ``keys/``, read: no rustic repository's key file is
+    there, so no "(its password changed)" is said."""
+    conn = catalog(("id-r", "photos", "", KEY_A))
+    set_repo_status(conn, "id-r", "retired")
+    mirror = mirror_with_keys(tmp_path, "empty")
+    join = TableJoin.of(conn, config(tmp_path, photos=mirror),
+                        reads=Reads.KEY_FILES)
+    assert join.refused["photos"] == (
+        "[repos.photos]: its name is the name of retired catalog "
+        "repository 'photos' (id-r), but a retired repository is joined "
+        "to a table only by its mirror path, its catalog ID or its key "
+        "files, never by its name alone, and the catalog records no "
+        f"mirror path for it. Its mirror {mirror} holds none of its key "
+        "files either. If [repos.photos] is that retired repository, run "
+        "'lcsas repo activate id-r' to back it up again. If it is a "
+        "repository the catalog does not have yet, register it with "
+        f"'lcsas repo add <new name> {mirror}' (the table can keep its "
+        "name). To keep it retired, remove the [repos.photos] table. "
+        "Nothing was done for [repos.photos].")
+    assert join.named_change("photos") == ""
+
+
+def test_the_scan_is_offered_first_when_another_row_records_a_key_file(
+    tmp_path: Path,
+) -> None:
+    """State pA's shape (#1166, sixth review): the retired row records no
+    key file, an active one does.  The scan joins the table to whichever
+    row's key file its mirror holds, so it is offered first, before the
+    key files are read; at KEY_FILES it places the table on that row."""
+    conn = catalog(("id-r", "photos", "", ""), ("id-n", "photos-2", "", KEY_B))
+    set_repo_status(conn, "id-r", "retired")
+    mirror = mirror_with_keys(tmp_path, "new", KEY_B)
+    cfg = config(tmp_path, photos=mirror)
+    join = TableJoin.of(conn, cfg, reads=Reads.PATHS)
+    assert join.named_scan("photos")
+    assert (f"If its mirror {mirror} holds the key files of a catalog "
+            "repository no other table is joined to, 'lcsas scan' joins the "
+            "table to it by them; run it first. If [repos.photos] is that "
+            "retired repository, run") in join.refused["photos"]
+    assert placed(TableJoin.of(conn, cfg, reads=Reads.KEY_FILES)) == {
+        "photos": "id-n"}
 
 
 def test_a_retired_row_with_no_key_file_gets_no_scan_advice(
     tmp_path: Path,
 ) -> None:
-    """A scan cannot join a table to a row that records no key file."""
+    """A scan cannot join a table by key files no row records."""
     conn = catalog(("id-r", "photos", "", ""))
     set_repo_status(conn, "id-r", "retired")
     join = TableJoin.of(conn, config(tmp_path, photos="/m/p"),
@@ -311,12 +360,12 @@ def test_a_retired_row_with_no_key_file_gets_no_scan_advice(
         "repository 'photos' (id-r), but a retired repository is joined "
         "to a table only by its mirror path, its catalog ID or its key "
         "files, never by its name alone, and the catalog records no "
-        "mirror path for it. If [repos.photos] is that repository, run "
-        "'lcsas repo activate id-r' to back it up again. If it is a "
-        "different repository, register it with 'lcsas repo add <new "
-        "name> /m/p' (the table can keep its name). To keep it retired, "
-        "remove the [repos.photos] table. Nothing was done for "
-        "[repos.photos].")
+        "mirror path for it. If [repos.photos] is that retired repository, "
+        "run 'lcsas repo activate id-r' to back it up again. If it is a "
+        "repository the catalog does not have yet, register it with "
+        "'lcsas repo add <new name> /m/p' (the table can keep its name). "
+        "To keep it retired, remove the [repos.photos] table. Nothing was "
+        "done for [repos.photos].")
 
 
 def test_a_table_named_after_a_retired_repository_names_nothing(
@@ -343,7 +392,7 @@ def test_a_table_named_after_a_retired_repository_names_nothing(
     cfg = join.named_table("id-r")
     assert cfg is not None and cfg.name == "photos"
     assert [r.repo_id for r in join.named_rows("photos")] == ["id-r"]
-    assert not join.named_scan("photos")  # the row records no key file
+    assert not join.named_scan("photos")  # no row records a key file
 
 
 def test_two_retired_rows_of_one_name_refuse_the_table(
@@ -361,10 +410,11 @@ def test_two_retired_rows_of_one_name_refuse_the_table(
         "repository is joined to a table only by its mirror path, its "
         "catalog ID or its key files, never by its name alone. If "
         "[repos.photos] is one of them, run 'lcsas repo activate' with "
-        "its catalog ID to back it up again. If it is a different "
-        "repository, register it with 'lcsas repo add <new name> /m/p' "
-        "(the table can keep its name). To keep them retired, remove the "
-        "[repos.photos] table. Nothing was done for [repos.photos].")}
+        "its catalog ID to back it up again. If it is a repository the "
+        "catalog does not have yet, register it with 'lcsas repo add <new "
+        "name> /m/p' (the table can keep its name). To keep them retired, "
+        "remove the [repos.photos] table. Nothing was done for "
+        "[repos.photos].")}
     # Its name is two rows': it names neither, even for advice.
     assert join.named_table("id-1") is None
     assert join.named_table("id-2") is None
@@ -735,12 +785,13 @@ def test_refuse_any_names_every_refused_table(tmp_path: Path) -> None:
 #: way out, each as a condition (decision 13); *scan* when a line offers it.
 _RETIRED_HINT = (
     "For each table named after a retired repository, as its line above "
-    "says: {scan}if it is that repository, run 'lcsas repo activate "
-    "<catalog ID>' to back it up again; if it is a different repository, "
-    "register it with 'lcsas repo add <new name> <mirror>'; to keep it "
-    "retired, remove the table.")
-_SCAN = ("if its mirror holds that repository's key files, 'lcsas scan' "
-         "joins the table to it by them; ")
+    "says: {scan}if it is that retired repository, run 'lcsas repo "
+    "activate <catalog ID>' to back it up again; if it is a repository "
+    "the catalog does not have yet, register it with 'lcsas repo add "
+    "<new name> <mirror>'; to keep it retired, remove the table.")
+_SCAN = ("first, if its mirror holds the key files of a catalog repository "
+         "no other table is joined to, 'lcsas scan' joins the table to it "
+         "by them; ")
 
 
 def test_refuse_any_hint_for_a_retired_name(tmp_path: Path) -> None:

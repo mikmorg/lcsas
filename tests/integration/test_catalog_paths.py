@@ -389,13 +389,28 @@ def test_rebuilt_master_refuses_a_key_id_of_two_repositories(
     """#982: a mirror whose key file two catalog repositories recorded (a
     copied mirror registered twice) is refused, naming both, never
     guessed; neither repository changes."""
+    from lcsas.db.connection import get_connection
+    from lcsas.db.repos import register_repo
+    from lcsas.utils.labels import generate_uuid
+
     inst = ScratchInstall(tmp_path / "x", repos=("alpha",))
     inst.backup("alpha", "f1.bin")
     copy = tmp_path / "x" / "copy" / "photos"
     shutil.copytree(inst.mirror("alpha"), copy)
     assert inst.lcsas("repo", "add", "Family Photos",
                       str(inst.mirror("alpha"))) == 0
-    assert inst.lcsas("repo", "add", "Old Photos", str(copy)) == 0
+    # 'repo add' refuses the copy now (#1166: it holds the key file of
+    # 'Family Photos'); a catalog from before that holds it as a second
+    # repository with the same key id.
+    assert inst.lcsas("repo", "add", "Old Photos", str(copy)) == 1
+    ((key,),) = inst.query("SELECT encryption_key_id FROM repositories")
+    conn = get_connection(inst.db)
+    try:
+        register_repo(conn, generate_uuid(), "Old Photos",
+                      str(copy.resolve()), str(key))
+        conn.commit()
+    finally:
+        conn.close()
     assert inst.lcsas("scan") == 0
     # #994: 'Old Photos' has no [repos] table, so stage cannot check its
     # snapshots and refuses unless the owner opts out; the opt-out is

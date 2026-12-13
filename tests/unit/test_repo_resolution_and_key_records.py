@@ -71,6 +71,50 @@ def test_repo_add_refuses_an_existing_mirror_path(tmp_path, capsys):
     conn.close()
 
 
+def test_repo_add_refuses_a_copy_of_an_active_repository(tmp_path, capsys):
+    """#1166 review: a mirror holding the key file the catalog records
+    for an active repository is that repository (or a copy of it, not
+    supported: docs/workflows/multi-tenant.md); --force does not register
+    it a second time either.  Its table is named; with none, the scan
+    or a table named after it."""
+    db = tmp_path / "catalog.db"
+    original = tmp_path / "m1"
+    (original / "keys").mkdir(parents=True)
+    (original / "keys" / ("k" * 64)).write_text("{}")
+    assert _repo_add(db, "photos", original) == 0
+    copy = tmp_path / "m2"
+    (copy / "keys").mkdir(parents=True)
+    (copy / "keys" / ("k" * 64)).write_text("{}")
+    capsys.readouterr()
+
+    assert _repo_add(db, "pictures", copy) == 1
+
+    out = capsys.readouterr().out
+    assert (
+        f"The mirror {copy.resolve()} holds the key file the catalog "
+        f"records for repository 'photos' (id: ") in out
+    assert (
+        f"mirror: {original.resolve()}), so it is that repository (or a "
+        "copy of it), and it is not registered again under a new id. "
+        "Nothing was registered. To join a [repos.<name>] table with this "
+        "mirror to it, run 'lcsas scan' (it joins the table by its key "
+        "files), or name the table [repos.photos].") in out
+    conn = get_connection(db)
+    assert [r.name for r in list_repos(conn)] == ["photos"]
+    conn.close()
+
+    # With a table already joined to it (by its mirror path): named.
+    cfg = tmp_path / "lcsas.toml"
+    cfg.write_text(
+        f'[paths]\nmirror_base = "{tmp_path}"\nstaging = "{tmp_path}"\n'
+        f'catalog = "{db}"\n[defaults]\nmedia_type = "TEST_TINY"\n'
+        f'[repos.pics]\nmirror_path = "{original.resolve()}"\n')
+    assert main(["--config", str(cfg), "repo", "add", "--force", "pictures",
+                 str(copy)]) == 1
+    assert ("Nothing was registered. Its table in lcsas.toml is "
+            "[repos.pics].") in capsys.readouterr().out
+
+
 def test_resolve_names_raises_on_an_ambiguous_name():
     conn = get_memory_connection()
     create_all(conn)

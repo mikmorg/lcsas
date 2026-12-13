@@ -136,8 +136,12 @@ def _named_table_line(
 
     Whether the table is *repo* (its mirror moved, or its password
     changed) or another repository is never guessed: each way out is
-    said as a condition (a scan, while its key files are unread;
-    activating it; ``repo add``; removing the table)."""
+    said as a condition (first a scan, which joins the table to
+    whichever catalog repository its key files are, while they are
+    unread; activating it; ``repo add`` of a repository the catalog does
+    not have yet; removing the table)."""
+    from lcsas.config.table_join import NEW_SET_IF, change_note, scan_sentence
+
     mirror = cfg.mirror_path
     there = _has_data(mirror)
     if path is None and not there:
@@ -152,20 +156,18 @@ def _named_table_line(
         f"to a table only by its mirror path, its catalog ID or its key "
         f"files.")
     if there and join.named_scan(cfg.name):
-        out.append(f"If {mirror} holds its key files, 'lcsas scan' joins the "
-                   f"table to it by them.")
+        out.append(scan_sentence(str(mirror)))
     if path is not None:
         out.append(f"To give {where} a disc of it from {path}, "
                    f"{retired_table_step(join, repo)}, {cycle}.")
     else:
-        why = (" (it moved, or its password changed)" if repo.mirror_path
-               else "")
+        why = change_note(join.named_change(cfg.name), "it")
         out.append(f"If {mirror} is its mirror{why}, to give {where} a disc "
                    f"of it from there, keep that table (with its "
                    f"password_file), {cycle}.")
-        out.append(f"If {mirror} is a different repository, register it "
-                   f"with 'lcsas repo add <new name> {mirror}' (the table "
-                   f"can keep its name).")
+        new_set = NEW_SET_IF.replace("if it is", f"If {mirror} is", 1)
+        out.append(f"{new_set}, register it with 'lcsas repo add <new "
+                   f"name> {mirror}' (the table can keep its name).")
     out.append(f"To keep it retired, remove the [repos.{cfg.name}] table; "
                f"while it is there, 'lcsas stage' refuses.")
     return " ".join(out)
@@ -176,20 +178,29 @@ def retired_table_step(join: TableJoin, repo: Repository) -> str:
     table is there (X: the real table name), else "put back" the table
     of its catalog name; when a refused table has its name (decision
     13), a table with that mirror: that one if it is the repository,
-    else, once its own mirror is registered, a new one (which it is is
-    never guessed); or, when another repository's table has that name
-    (#1156), add one under a name no other table uses."""
+    else a new one, once the refused one is joined to its own (first a
+    scan, while its key files are unread; ``repo add`` of a repository
+    the catalog does not have yet); which it is is never guessed; or,
+    when another repository's table has that name (#1156), add one
+    under a name no other table uses."""
+    from lcsas.config.table_join import NEW_SET_IF
+
     cfg = join.table(repo.repo_id)
     if cfg is not None:
         return f"keep its [repos.{cfg.name}] table (with its password_file)"
     named = join.named_table(repo.repo_id)
     if named is not None:
+        scan = ("first, if its mirror holds the key files of a catalog "
+                "repository no other table is joined to, 'lcsas scan' "
+                "joins it to that one by them; "
+                if join.named_scan(named.name) else "")
         return (f"give it a table with that mirror_path and its "
                 f"password_file (the [repos.{named.name}] table, if that "
-                f"table is this repository; if it is a different one, "
-                f"register its mirror first with 'lcsas repo add <new name> "
-                f"{named.mirror_path}' and add one under a name no other "
-                f"table uses)")
+                f"table is this repository; if it is another, one under a "
+                f"name no other table uses, once [repos.{named.name}] is "
+                f"joined to that other repository: {scan}{NEW_SET_IF}, "
+                f"register its mirror with 'lcsas repo add <new name> "
+                f"{named.mirror_path}')")
     if join.ref(repo.repo_id) != repo.name:
         return ("add a [repos.<name>] table for it under a name no other "
                 "table uses (with that mirror_path and its password_file)")

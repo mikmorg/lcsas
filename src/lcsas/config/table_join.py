@@ -33,9 +33,11 @@ catalog ID or key file, is always refused (#1160 decision 13): it names
 nothing, and ``--repo`` with its name is refused with its sentence.  The
 sentence offers every way out, each as a condition, as a moved or
 re-keyed mirror of the retired repository looks just like a new
-repository's: ``lcsas scan`` while its key files are unread (it joins
-the table by them); ``lcsas repo activate <catalog ID>`` if the table is
-that repository; ``lcsas repo add <new name> <mirror>`` if it is another;
+repository's: first ``lcsas scan``, while the key files are unread and
+any catalog row records one (it joins the table by them to whichever
+repository they are, of any status); ``lcsas repo activate <catalog
+ID>`` if the table is that retired repository; ``lcsas repo add <new
+name> <mirror>`` if it is a repository the catalog does not have yet;
 removing the table to keep it retired.  Only what is *said* about a retired
 set may look up that table (:meth:`TableJoin.named_table`), never what
 is placed or written.
@@ -171,8 +173,32 @@ class _Named:
     """A table refused because its name is only retired rows' names."""
 
     rows: tuple[Repository, ...]
-    #: Its sentence says a scan may join it by its key files.
+    #: Its sentence offers a scan first: the key files were not read,
+    #: and some catalog row records a key file the scan may find.
     scan: bool
+    #: How it may still be its one retired row (a key of :data:`_CHANGE`).
+    change: str = ""
+
+
+#: How a table named after a retired row may still be that row, by what
+#: was read (decision 13).  "{it}" is the subject of "moved".
+_CHANGE: dict[str, str] = {
+    "": "",
+    # Its key files were not read.
+    "moved or rekeyed": "{it} moved, or its password changed",
+    # Read: none is the one the row records (a mirror that only moved
+    # would still hold it).
+    "rekeyed": "its password changed",
+    "moved and rekeyed": "{it} moved and its password changed",
+}
+
+
+def change_note(kind: str, it: str) -> str:
+    """``" (it moved, or its password changed)"``: the note for
+    :attr:`_Named.change` *kind*, with *it* the subject of "moved";
+    empty for none."""
+    words = _CHANGE[kind].format(it=it)
+    return f" ({words})" if words else ""
 
 
 class TableJoin:
@@ -273,26 +299,27 @@ class TableJoin:
     def _refused_hint(self) -> str:
         """What to do about :attr:`refused`: for a table named after a
         retired repository, the ways out its line offers (decision 13):
-        a scan when a line offers one, then activating it, registering
-        it as a new repository and removing it, each said as a
-        condition, as the join cannot tell which is true; for any other,
-        give it its own repository's mirror path."""
+        first a scan when a line offers one (it joins the table to
+        whichever catalog repository its key files are), then activating
+        the retired one, registering a repository the catalog does not
+        have yet and removing the table, each said as a condition, as
+        the join cannot tell which is true; for any other, give it its
+        own repository's mirror path."""
         steps = []
         if any(t not in self._named for t in self.refused):
             steps.append("Give each [repos.<name>] table its own repository's "
                          "mirror_path (or its catalog ID as its name).")
         named = [t for t in self.refused if t in self._named]
         if named:
-            scan = ("if its mirror holds that repository's key files, "
-                    "'lcsas scan' joins the table to it by them; "
-                    if any(self._named[t].scan for t in named) else "")
+            scan = (SCAN_FIRST if any(self._named[t].scan for t in named)
+                    else "")
             steps.append(
                 "For each table named after a retired repository, as its "
-                f"line above says: {scan}if it is that repository, run "
-                "'lcsas repo activate <catalog ID>' to back it up again; if "
-                "it is a different repository, register it with 'lcsas repo "
-                "add <new name> <mirror>'; to keep it retired, remove the "
-                "table.")
+                f"line above says: {scan}if it is that retired repository, "
+                "run 'lcsas repo activate <catalog ID>' to back it up "
+                "again; if it is a repository the catalog does not have "
+                "yet, register it with 'lcsas repo add <new name> "
+                "<mirror>'; to keep it retired, remove the table.")
         return " ".join(steps) + " Then run the command again."
 
     # -- repository table -> catalog repository -------------------------
@@ -335,11 +362,18 @@ class TableJoin:
 
     def named_scan(self, table: str) -> bool:
         """The refusal of *table*, a table named after a retired
-        repository, says a scan may join it by its key files: the row
-        records a key file, and they were not read (False for any other
+        repository, offers a scan first: its key files were not read,
+        and some catalog row (of any status) records a key file, so the
+        scan may join it to that repository (False for any other
         table)."""
         named = self._named.get(table)
         return named is not None and named.scan
+
+    def named_change(self, table: str) -> str:
+        """How *table*, refused for its one retired row's name, may still
+        be that row (a key for :func:`change_note`); "" for any other."""
+        named = self._named.get(table)
+        return named.change if named is not None else ""
 
     def named_rows(self, table: str) -> tuple[Repository, ...]:
         """The retired rows whose name refused *table* (decision 13);
@@ -553,13 +587,19 @@ class _Placement:
                     table, _Candidate(repos[0], "name"),
                     [holder[repos[0].repo_id]])
                 continue
-            scan = (len(repos) == 1 and self.reads < Reads.KEY_FILES
-                    and bool(repos[0].encryption_key_id))
-            named[table] = _Named(repos, scan)
+            # #1166 review: the scan joins the table to any
+            # row whose key file its mirror holds, of any status (state
+            # pA: the active set the table is), so it is offered first
+            # whenever it may, never only for the retired row's own key.
+            scan = (self.reads < Reads.KEY_FILES
+                    and any(r.encryption_key_id for r in self.rows))
+            change = (self._change(table, repos[0])
+                      if len(repos) == 1 else "")
+            named[table] = _Named(repos, scan, change)
             self.refused[table] = (
-                self._retired_sentence(table, repos[0], scan)
+                self._retired_sentence(table, repos[0], scan, change)
                 if len(repos) == 1 else
-                self._retired_rows_sentence(table, repos))
+                self._retired_rows_sentence(table, repos, scan))
         return self.placed, self.refused, named, self.unanswered
 
     def _open(self) -> list[str]:
@@ -740,18 +780,33 @@ class _Placement:
         return (key_ids is not None and bool(repo.encryption_key_id)
                 and repo.encryption_key_id not in key_ids)
 
+    def _change(self, table: str, repo: Repository) -> str:
+        """How *table* may still be the retired row *repo* (a key of
+        :data:`_CHANGE`), by what was read: its key files unread, it
+        moved or its password changed (when the catalog records a mirror
+        elsewhere); read and none is its own, its password changed (and
+        it moved, when the catalog records a mirror elsewhere); an empty
+        ``keys/``, nothing."""
+        moved = bool(repo.mirror_path)
+        if not self._says_no_key_file(table, repo):
+            return "moved or rekeyed" if moved else ""
+        if not self._keys.get(table):
+            return ""
+        return "moved and rekeyed" if moved else "rekeyed"
+
     def _retired_sentence(
-        self, table: str, repo: Repository, scan: bool,
+        self, table: str, repo: Repository, scan: bool, change: str,
     ) -> str:
         """A table whose name reaches only one retired row (#1156,
         decision 13).
 
-        Its ways out: a scan (*scan*), when its mirror may hold the
-        row's key files (never said once the key files were read); then
-        activating the row by its catalog ID, registering the table's
-        mirror as a new repository, and removing the table, each said
-        as a condition.  A moved or re-keyed mirror of the row looks
-        just like a new repository's (#958), so which is true is never
+        Its ways out: first a scan (*scan*: the key files were not read,
+        and some row records one), which joins the table to whichever
+        row's key file its mirror holds, of any status; then activating
+        the row by its catalog ID, registering a repository the catalog
+        does not have yet, and removing the table, each said as a
+        condition.  A moved or re-keyed mirror of the row looks just
+        like a new repository's (#958), so which is true is never
         guessed.  At ``Reads.KEY_FILES`` the table's mirror holds no
         row's key file here: one that held another row's would have been
         placed on it, or refused with its own sentence.
@@ -760,48 +815,70 @@ class _Placement:
         recorded = (f"the catalog records its mirror at {repo.mirror_path}, "
                     f"not {mirror}" if repo.mirror_path else
                     "the catalog records no mirror path for it")
-        rekeyed = self._says_no_key_file(table, repo)
-        if rekeyed:
+        if self._says_no_key_file(table, repo):
             check = f" Its mirror {mirror} holds none of its key files either."
         elif scan:
-            check = (f" If its mirror {mirror} holds that repository's key "
-                     f"files, 'lcsas scan' joins the table to it by them.")
+            check = f" {scan_sentence(f'its mirror {mirror}')}"
         else:
             check = ""
-        why = (" (its mirror moved, or its password changed)"
-               if repo.mirror_path else
-               " (its password changed)" if rekeyed else "")
+        why = change_note(change, "its mirror")
         return (
             f"[repos.{table}]: its name is the name of retired catalog "
             f"repository '{repo.name}' ({repo.repo_id}), but a retired "
             f"repository is joined to a table only by its mirror path, its "
             f"catalog ID or its key files, never by its name alone, and "
-            f"{recorded}.{check} If [repos.{table}] is that repository{why}, "
-            f"run 'lcsas repo activate {repo.repo_id}' to back it up again."
-            f"{self._new_set_exit(table)} To keep it retired, remove the "
-            f"[repos.{table}] table. Nothing was done for [repos.{table}]."
+            f"{recorded}.{check} If [repos.{table}] is that retired "
+            f"repository{why}, run 'lcsas repo activate {repo.repo_id}' to "
+            f"back it up again.{self._new_set_exit(table)} To keep it "
+            f"retired, remove the [repos.{table}] table. Nothing was done "
+            f"for [repos.{table}]."
         )
 
     def _new_set_exit(self, table: str) -> str:
-        return (f" If it is a different repository, register it with 'lcsas "
-                f"repo add <new name> {self.tables[table].mirror_path}' (the "
+        return (f" I{NEW_SET_IF[1:]}, register it with 'lcsas repo "
+                f"add <new name> {self.tables[table].mirror_path}' (the "
                 f"table can keep its name).")
 
     def _retired_rows_sentence(
-        self, table: str, repos: tuple[Repository, ...],
+        self, table: str, repos: tuple[Repository, ...], scan: bool,
     ) -> str:
         """A table whose name reaches two retired rows of one name (a
         catalog from before #685): the same ways out, for one of them."""
+        mirror = self.tables[table].mirror_path
+        check = f" {scan_sentence(f'its mirror {mirror}')}" if scan else ""
         return (
             f"[repos.{table}]: its name is the name of the retired catalog "
             f"repositories {_grouped(repos)}, but a retired "
             f"repository is joined to a table only by its mirror path, its "
-            f"catalog ID or its key files, never by its name alone. If "
-            f"[repos.{table}] is one of them, run 'lcsas repo activate' with "
-            f"its catalog ID to back it up again.{self._new_set_exit(table)} "
-            f"To keep them retired, remove the [repos.{table}] table. Nothing "
-            f"was done for [repos.{table}]."
+            f"catalog ID or its key files, never by its name alone.{check} "
+            f"If [repos.{table}] is one of them, run 'lcsas repo activate' "
+            f"with its catalog ID to back it up again."
+            f"{self._new_set_exit(table)} To keep them retired, remove the "
+            f"[repos.{table}] table. Nothing was done for [repos.{table}]."
         )
+
+
+#: The condition of the way out for a repository the catalog does not
+#: have yet (``repo add``): one the catalog has is joined by a scan or a
+#: table named after it, never registered twice (``repo add`` refuses a
+#: mirror holding a registered repository's key file).
+NEW_SET_IF = "if it is a repository the catalog does not have yet"
+
+#: The scan, first, in a list of ways out (the stage hint, the rebuild
+#: warning): offered while the key files are unread and some catalog
+#: row records one.
+SCAN_IF = ("if its mirror holds the key files of a catalog repository "
+           "no other table is joined to, 'lcsas scan' joins the table to "
+           "it by them; ")
+SCAN_FIRST = "first, " + SCAN_IF
+
+
+def scan_sentence(mirror: str) -> str:
+    """The scan, first, as a sentence: *mirror* is how the table's
+    mirror is named ("its mirror /m", or just "/m")."""
+    return (f"If {mirror} holds the key files of a catalog repository no "
+            f"other table is joined to, 'lcsas scan' joins the table to it "
+            f"by them; run it first.")
 
 
 def _grouped(repos: Iterable[Repository]) -> str:
@@ -865,11 +942,16 @@ def _resolved(path: Path) -> Path | None:
 
 
 __all__ = [
+    "NEW_SET_IF",
+    "SCAN_FIRST",
+    "SCAN_IF",
     "Evidence",
     "Reads",
     "RefusedTablesError",
     "TableJoin",
     "TableRefusedError",
+    "change_note",
+    "scan_sentence",
     "table_key_ids",
 ]
 

@@ -490,16 +490,18 @@ def _table_mirror(join: TableJoin, repo_id: str) -> Path | None:
 
 def _record_existing_table(
     args: argparse.Namespace, config: LCSASConfig, word: str,
-) -> tuple[str | None, str] | None:
+) -> tuple[str | None, str, str | None] | None:
     """For ``--record-existing --repo <word>`` where *word* is no table
     name: the table the config join places on the repository it finds
-    (None when none: [defaults] then gives K/N) and that repository's
-    catalog name; None when the catalog does not have it.  A retired set
-    whose table is refused (#1160 decision 13) is reached this way, by
-    its catalog ID.  Raises ValueError (two repositories of one name,
-    or a catalog sqlite cannot read); a catalog that cannot be opened
-    (missing, locked, a newer schema: :class:`LcsasError`) and an
-    OSError are left to ``main()``, which says what is wrong."""
+    (None when none: [defaults] then gives K/N), that repository's
+    catalog name, and, for a retired set whose only table has its name
+    and is refused (#1160 decision 13, reached this way by its catalog
+    ID), what to say if [defaults] does not say it is split (else None);
+    None when the catalog does not have it.  Raises ValueError (two
+    repositories of one name, or a catalog sqlite cannot read); a
+    catalog that cannot be opened (missing, locked, a newer schema:
+    :class:`LcsasError`) and an OSError are left to ``main()``, which
+    says what is wrong."""
     from lcsas.config.table_join import Reads, TableJoin
 
     try:
@@ -513,7 +515,38 @@ def _record_existing_table(
             f"{e}.") from None
     if repo is None:
         return None
-    return (cfg.name if cfg is not None else None), repo.name
+    # The refused table its name is (one retired row's, or two of one
+    # name from before #685): never "[defaults]" for it.
+    named = None if cfg is not None else next(
+        (t for t in sorted(join.refused)
+         if any(r.repo_id == repo.repo_id for r in join.named_rows(t))),
+        None)
+    return ((cfg.name if cfg is not None else None), repo.name,
+            None if named is None else
+            _unjoined_named_table(join, repo, named))
+
+
+def _unjoined_named_table(
+    join: TableJoin, repo: Repository, table: str,
+) -> str:
+    """``--record-existing`` for the retired *repo* whose only table,
+    *table*, has its name and is refused (decision 13), when [defaults]
+    does not say it is split: never "set split under [defaults]"; the
+    split that table says is recorded once the table is joined (first a
+    scan, while its key files are unread; ``repo activate`` if it is
+    that repository), by the table's name."""
+    from lcsas.config.table_join import SCAN_IF
+
+    scan = SCAN_IF if join.named_scan(table) else ""
+    return (
+        f"[repos.{table}] has the name of retired repository '{repo.name}' "
+        f"({repo.repo_id}), but is not joined to it: a retired repository "
+        f"is never joined to a table by its name alone, so the split that "
+        f"table says cannot be recorded for it. Join the table first: "
+        f"{scan}if it is that retired repository, 'lcsas repo activate "
+        f"{repo.repo_id}' joins it to back it up again. Then run the "
+        f"command again with --repo {table}; it records the split for "
+        f"whichever repository the table is then joined to.")
 
 
 def _record_split_by_name(
@@ -622,6 +655,7 @@ def _record_existing_split(args: argparse.Namespace) -> int:
     # ID, #1166) the table the config join places on it, if any.
     table: str | None = name
     set_names = {name}
+    unjoined: str | None = None
     if name not in config.repositories:
         try:
             found = _record_existing_table(args, config, name)
@@ -632,11 +666,14 @@ def _record_existing_split(args: argparse.Namespace) -> int:
             logger.error(
                 "Repository '%s' is not defined in the config file.", name)
             return 1
-        table, catalog_name = found
+        table, catalog_name, unjoined = found
         set_names |= {catalog_name} | ({table} if table else set())
     section = f"[repos.{table}]" if table is not None else "[defaults]"
     split, cfg_k, cfg_n = config.repo_split(table if table is not None
                                             else name)
+    if not split and unjoined is not None:
+        logger.error("%s Nothing was recorded.", unjoined)
+        return 1
     if not split:
         logger.error(
             "lcsas.toml says the password of repository '%s' is not split. "
