@@ -23,6 +23,7 @@ from pathlib import Path
 
 import pytest
 
+from lcsas.config.table_join import Reads, TableJoin
 from lcsas.db.connection import get_connection
 from lcsas.db.key_escrow import detect_escrow_drift, get_split_for_repo
 from lcsas.db.packs import register_pack
@@ -294,6 +295,8 @@ def test_split_key_docs_records_the_cards_it_hands_out(
         catalog, list(_IDS.values()), config_split=config.key_split,
         config_threshold=config.key_threshold,
         config_shares=config.key_shares, split_for=config.repo_split,
+        config_names=TableJoin.of(
+            catalog, config, reads=Reads.NONE).config_names(),
     ) is None
 
 

@@ -29,9 +29,9 @@ from lcsas.config.settings import (
     load_config,
     unknown_toml_keys,
 )
+from lcsas.config.table_join import Reads, TableJoin
 from lcsas.db.connection import get_connection, get_memory_connection
 from lcsas.db.key_escrow import (
-    config_names_by_repo_id,
     detect_escrow_drift,
     record_split,
     recorded_splits_by_name,
@@ -150,6 +150,8 @@ def test_mixed_archive_has_no_drift(tmp_path: Path) -> None:
     assert detect_escrow_drift(
         conn, repo_ids, config_split=False, config_threshold=2,
         config_shares=5, split_for=config.repo_split,
+        config_names=TableJoin.of(
+            conn, config, reads=Reads.NONE).config_names(),
     ) is None
     # Without the per-repository resolver, the archive-wide [defaults] say
     # "not split" and the recorded photos split is drift, as before #587.
@@ -174,6 +176,8 @@ def test_per_repo_kn_mismatch_is_drift_naming_the_table(tmp_path: Path) -> None:
     msg = detect_escrow_drift(
         conn, repo_ids, config_split=False, config_threshold=2,
         config_shares=5, split_for=config.repo_split,
+        config_names=TableJoin.of(
+            conn, config, reads=Reads.NONE).config_names(),
     )
     assert msg is not None
     assert "'photos'" in msg and "2-of-4" in msg and "2-of-3" in msg
@@ -188,8 +192,20 @@ def test_unsplit_repo_with_a_record_is_still_drift(tmp_path: Path) -> None:
     msg = detect_escrow_drift(
         conn, repo_ids, config_split=False, config_threshold=2,
         config_shares=5, split_for=config.repo_split,
+        config_names=TableJoin.of(
+            conn, config, reads=Reads.NONE).config_names(),
     )
     assert msg is not None and "'documents'" in msg and "split=false" in msg
+
+
+def _join(conn: sqlite3.Connection, **mirrors: str) -> TableJoin:
+    """The config join of tables named *mirrors* (name -> mirror path)."""
+    return TableJoin.of(conn, LCSASConfig(
+        mirror_base_path=Path("/m"), staging_path=Path("/st"),
+        db_path=Path("/a.db"),
+        repositories={k: RepositoryConfig(name=k, mirror_path=Path(m))
+                      for k, m in mirrors.items()},
+    ), reads=Reads.NONE)
 
 
 def test_recorded_splits_by_name() -> None:
@@ -197,11 +213,9 @@ def test_recorded_splits_by_name() -> None:
     _catalog_with_split(conn)
     # Pre-#571 records were keyed by the repository's name.
     record_split(conn, "legacy", 3, 5, 7)
-    mirrors = {
-        "photos": Path("/m/photos"), "documents": Path("/m/documents"),
-        "legacy": Path("/m/legacy"),
-    }
-    assert recorded_splits_by_name(conn, mirrors) == {
+    join = _join(conn, photos="/m/photos", documents="/m/documents",
+                 legacy="/m/legacy")
+    assert recorded_splits_by_name(conn, join) == {
         "photos": (2, 3), "legacy": (3, 5),
     }
 
@@ -212,14 +226,14 @@ def test_catalog_name_may_differ_from_the_config_key() -> None:
     create_all(conn)
     register_repo(conn, "uuid-p", "Family Photos", "/m/photos")
     record_split(conn, "uuid-p", 2, 3, 1)
-    assert config_names_by_repo_id(conn, {"photos": Path("/m/photos/")}) == {
+    assert _join(conn, photos="/m/photos/").config_names() == {
         "uuid-p": "photos",
     }
-    assert recorded_splits_by_name(conn, {"photos": Path("/m/photos")}) == {
+    assert recorded_splits_by_name(conn, _join(conn, photos="/m/photos")) == {
         "photos": (2, 3),
     }
     # Name fallbacks when the mirror path doesn't match: exact, then any case.
-    assert config_names_by_repo_id(conn, {"family photos": Path("/x")}) == {
+    assert _join(conn, **{"family photos": "/x"}).config_names() == {
         "uuid-p": "family photos",
     }
 

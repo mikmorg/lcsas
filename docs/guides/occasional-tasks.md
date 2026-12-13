@@ -578,7 +578,10 @@ A stage never burns a retired repository again: a new location, or a
 replacement for a lost or damaged disc, gets discs of your live
 repositories only. To give a location a disc of a retired repository
 while its mirror still exists: put back its table, run
-`lcsas repo activate`, stage and burn, then retire it again.
+`lcsas repo activate`, stage and burn, then retire it again. When its
+mirror has moved or the catalog was rebuilt from discs, activate it by
+its catalog ID (`lcsas repo activate <ID>`, the ID from `lcsas repo
+list`): the name is refused then.
 
 ```bash
 lcsas repo retire photos
@@ -618,6 +621,13 @@ lcsas repo activate photos
 lcsas config check
 lcsas estate card --output ~/lcsas/cards/estate-card.txt
 ```
+
+If the mirror has moved since it was retired, or the catalog was rebuilt
+from discs, `lcsas repo activate photos` is refused: a retired repository
+is never joined to a table by its name alone, so the table is not yet
+joined to it. Activate it by its catalog ID instead, as the refusal says:
+run `lcsas repo list`, find the ID of `photos`, and run
+`lcsas repo activate <ID>`; then run the other two commands.
 
 Print the new estate card for every location. `lcsas repo activate photos`
 alone is not enough: without the table, `lcsas repo list` shows the

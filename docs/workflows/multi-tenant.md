@@ -78,7 +78,14 @@ the repository's own Rustic id, so LCSAS cannot tell two mirrors of one
 repository apart from two repositories. A copy (clone) of a repository's
 mirror registered as a second repository is not supported: a pack ID is
 unique across the catalog, so the second registration finds every pack
-already owned by the first and gets none. Register each repository once;
+already owned by the first and gets none. `repo add` refuses a mirror
+whose `keys/` holds the key file the catalog records for a repository,
+even with `--force`, and names that repository. For an active
+repository, `lcsas scan` (or a `[repos.<name>]` table named after it)
+joins a table with that mirror to it. For a retired one, `lcsas repo
+activate <catalog ID>` brings it back; a table named after a retired
+repository is never joined to it by that name alone. Register each
+repository once;
 if its mirror moves, keep its catalog row. A retired repository is
 brought back with `lcsas repo activate`, never with `repo add`; nothing
 yet updates a recorded mirror path, so put a moved mirror back at the path
@@ -105,6 +112,10 @@ yet updates a recorded mirror path, so put a moved mirror back at the path
     — the retired repository's mirror, at its path or copied elsewhere, is
     refused with the `repo activate` hint; activate keeps its ID and
     queues no pack again (#962).
+  - `tests/unit/test_repo_resolution_and_key_records.py::test_repo_add_refuses_a_copy_of_an_active_repository`
+    and `tests/unit/test_config_join_unplaced_active.py::test_repo_add_of_the_new_sets_mirror_is_refused`
+    — a mirror holding an active repository's recorded key file is
+    refused, with `--force` too, naming that repository (#1166).
 - Gaps:
   - No CLI-level test asserts `encryption_key_id` is populated from a
     real `keys/` layout.
@@ -189,10 +200,22 @@ catalog ID (the UUID from `lcsas repo list`) (#581).
 
 **Steps:**
 
-1. `lcsas repo retire <repo>` — look up by catalog ID, then by name
-   (exact, then any case; `_find_repo`); exit 1 with
-   `Repository '<repo>' not found.` if absent, or name the clash if
-   two repositories share the name.
+1. `lcsas repo retire <repo>` — look up on the config join
+   (`TableJoin.find` in `src/lcsas/config/table_join.py`): a
+   `[repos.<name>]` table name means that table's repository; any other
+   word is a catalog name (any status), then a catalog ID, then a
+   catalog name ignoring case. A table named after a retired repository
+   and placed by no mirror path, catalog ID or key file is always
+   refused (#1160 decision 13), and so is its name as the word: the
+   retired repository is reached by its catalog ID, which `repo retire`
+   prints in its `Re-enable with` line when its table joined it by name
+   only. Exit 1 with `Repository '<repo>' not found.` if absent, or name
+   the clash if two repositories share the name or the table is refused.
+   `repo activate` given a table name also refuses when that table's
+   mirror holds another repository's key file and not the repository's
+   (`TableJoin.mirror_doubt`); and, however it is typed, when the table
+   that would join it by its name once active does
+   (`TableJoin.activation_doubt`), before the status changes.
    (`cmd_repo_retire` in `src/lcsas/cli/commands/repo.py`)
 2. The handler opens a `locked_connection` and runs `ensure_schema`
    first, so a pre-v10 catalog (no `status` column) migrates in place
@@ -310,8 +333,8 @@ subcommand exists for repositories; the DEPRECATED state lives on
 
 **Steps:**
 
-1. `lcsas repo remove <repo> [--force]` — look up by name or catalog ID
-   (`_find_repo`); exit 1 with `not found` if missing. (`cmd_repo_remove` in `src/lcsas/cli/commands/repo.py`)
+1. `lcsas repo remove <repo> [--force]` — look up on the config join, as
+   `repo retire` does (`TableJoin.find`); exit 1 with `not found` if missing. (`cmd_repo_remove` in `src/lcsas/cli/commands/repo.py`)
 2. Refuse, with or without `--force`, when any of its packs (pruned
    included: a pruned pack is still on its discs) is on a burned volume:
    one that has left STAGING, or that has a disc recorded. The error

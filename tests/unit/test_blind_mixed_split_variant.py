@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from lcsas.config.table_join import Reads, TableJoin
 from lcsas.db.connection import get_memory_connection
 from lcsas.db.key_escrow import detect_escrow_drift, get_split_for_repo
 from lcsas.db.repos import register_repo
@@ -91,6 +92,8 @@ def test_recorded_split_matches_cards_and_passes_drift(
     assert detect_escrow_drift(
         conn, list(_IDS.values()), config_split=False, config_threshold=2,
         config_shares=5, split_for=config.repo_split,
+        config_names=TableJoin.of(
+            conn, config, reads=Reads.NONE).config_names(),
     ) is None
 
 

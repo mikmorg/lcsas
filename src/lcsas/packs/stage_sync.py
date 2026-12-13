@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from lcsas.config.mirrors import mirror_path
-from lcsas.db.repos import list_repos
+from lcsas.config.table_join import Reads, TableJoin
 from lcsas.packs.delta import DeltaAnalyzer
 from lcsas.packs.scanner import scan_mirror_packs
 
@@ -59,12 +59,13 @@ def sync_unscanned_packs(
     """
     result = MirrorSyncResult()
     wanted = set(repo_ids) if repo_ids else None
-    for repo in list_repos(conn):
+    join = TableJoin.of(conn, config, reads=Reads.PATHS)
+    for repo in join.repositories:
         if repo.status != "active":
             continue
         if wanted is not None and repo.repo_id not in wanted:
             continue
-        mirror = mirror_path(config, repo)
+        mirror = mirror_path(join, repo)
         if mirror is None:
             result.incomplete[repo.name] = [
                 "no mirror path in the config or the catalog"]

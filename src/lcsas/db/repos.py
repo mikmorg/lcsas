@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 from lcsas.db.models import Repository
@@ -130,61 +129,6 @@ def same_mirror_path(a: str | Path, b: str | Path) -> bool:
     return os.path.normpath(str(a)) == os.path.normpath(str(b))
 
 
-def resolve_repo(
-    conn: sqlite3.Connection,
-    ref: str,
-    mirror_path: str | Path | None = None,
-) -> Repository | None:
-    """The catalog repository an owner means by *ref* (#687).
-
-    The ONE resolver every command uses for a repository it is given.
-    *ref* is usually a ``[repos.<name>]`` config key; *mirror_path* is that
-    key's configured mirror, when there is a config.  Order:
-
-    1. the catalog repository with that mirror path — the config key may
-       differ from the catalog name (``repo add`` takes any name, and a
-       config can be renamed);
-    2. the repository named *ref*;
-    3. the repository whose catalog ID is *ref*;
-    4. the one repository named *ref* ignoring case.
-
-    Returns None when nothing matches.  Raises ValueError when a step
-    matches more than one repository rather than guessing (#685).
-    """
-    repos = list_repos(conn)
-    if mirror_path is not None:
-        by_path = [r for r in repos if same_mirror_path(r.mirror_path, mirror_path)]
-        if len(by_path) > 1:
-            # Only a catalog from before #685 can hold these.  The name may
-            # still single one out; two of that name too is the name's error.
-            named = [r for r in by_path if r.name == ref]
-            if len(named) == 1:
-                return named[0]
-            if named:
-                get_repo_by_name(conn, ref)  # raises, naming both
-        if len(by_path) > 1:
-            names = ", ".join(f"'{r.name}' ({r.repo_id})" for r in by_path)
-            raise ValueError(
-                f"More than one repository in the catalog has the mirror "
-                f"path {mirror_path}: {names}."
-            )
-        if by_path:
-            return by_path[0]
-    repo = get_repo_by_name(conn, ref)  # raises ValueError when ambiguous
-    if repo is not None:
-        return repo
-    by_id = [r for r in repos if r.repo_id == ref]
-    if by_id:
-        return by_id[0]
-    matches = [r for r in repos if r.name.lower() == ref.lower()]
-    if len(matches) > 1:
-        raise ValueError(
-            f"'{ref}' matches {len(matches)} repositories; use its catalog ID "
-            "(`lcsas repo list`)."
-        )
-    return matches[0] if matches else None
-
-
 def holds_recorded_key(repo: Repository, key_ids: Iterable[str]) -> bool:
     """Whether a mirror whose ``keys/`` holds *key_ids* is *repo* (#962).
 
@@ -195,89 +139,6 @@ def holds_recorded_key(repo: Repository, key_ids: Iterable[str]) -> bool:
     no key id.
     """
     return bool(repo.encryption_key_id) and repo.encryption_key_id in set(key_ids)
-
-
-@dataclass
-class ConfigJoin:
-    """How each ``[repos.<key>]`` table joins its catalog repository (#982)."""
-
-    #: Config key -> its catalog repository.
-    placed: dict[str, Repository] = field(default_factory=dict)
-    #: The keys of *placed* that the key id joined (the name did not).
-    by_key_id: dict[str, str] = field(default_factory=dict)
-    #: Config key -> why it is refused (it names every candidate).
-    refused: dict[str, str] = field(default_factory=dict)
-
-
-def join_config_tables(
-    conn: sqlite3.Connection, mirrors: Mapping[str, Path],
-) -> ConfigJoin:
-    """Join each config key (with its mirror, *mirrors*) to its catalog
-    repository (#982): the ``scan`` join.
-
-    1. :func:`resolve_repo`: the mirror path, then the name (#687).
-    2. Only for a table step 1 did not place: the key id, the catalog's
-       ``encryption_key_id`` against the file names in the mirror's
-       ``keys/`` (:func:`holds_recorded_key`).  A catalog rebuilt from
-       discs has no mirror paths (#958), so a config key that differs
-       from the catalog name joins here.
-
-    Never guesses: a table is refused, naming every candidate, when its
-    key files match more than one catalog repository, or when the
-    repository it matches by key is also placed by another table.  A
-    table neither step places is in none of the three fields.
-    """
-    from lcsas.utils.fs import read_repo_key_ids
-
-    out = ConfigJoin()
-    for key, mirror in mirrors.items():
-        try:
-            repo = resolve_repo(conn, key, mirror)
-        except ValueError as exc:
-            out.refused[key] = str(exc)
-            continue
-        if repo is not None:
-            out.placed[key] = repo
-
-    repos = list_repos(conn)
-    by_key: dict[str, Repository] = {}
-    for key, mirror in mirrors.items():
-        if key in out.placed or key in out.refused:
-            continue
-        try:
-            key_ids = read_repo_key_ids(Path(mirror))
-        except OSError:
-            continue  # an unreadable keys/ places nothing
-        matches = [r for r in repos if holds_recorded_key(r, key_ids)]
-        if len(matches) > 1:
-            names = ", ".join(f"'{r.name}' ({r.repo_id})" for r in matches)
-            out.refused[key] = (
-                f"[repos.{key}]: its mirror {mirror} holds the key files of "
-                f"more than one catalog repository: {names}. Which one it is "
-                f"is not guessed; nothing was done for it."
-            )
-        elif matches:
-            by_key[key] = matches[0]
-
-    named = dict(out.placed)
-    for key, repo in by_key.items():
-        others = sorted(
-            [k for k, r in named.items() if r.repo_id == repo.repo_id]
-            + [k for k, r in by_key.items()
-               if r.repo_id == repo.repo_id and k != key])
-        if others:
-            tables = ", ".join(f"[repos.{k}]" for k in others)
-            out.refused[key] = (
-                f"[repos.{key}]: its mirror {mirrors[key]} holds "
-                f"the key file of catalog repository '{repo.name}' "
-                f"({repo.repo_id}), which {tables} also joins. Which table "
-                f"is that repository is not guessed; nothing was done for "
-                f"[repos.{key}]."
-            )
-            continue
-        out.placed[key] = repo
-        out.by_key_id[key] = repo.encryption_key_id
-    return out
 
 
 def list_repos(conn: sqlite3.Connection) -> list[Repository]:
