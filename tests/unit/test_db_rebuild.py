@@ -1646,7 +1646,9 @@ def test_every_message_in_order(tmp_path: Path, caplog) -> None:
     assert (result.discs_processed, result.discs_skipped) == (2, 3)
     assert (result.as_of, result.newest_disc) == ("2026-05-01", _label(2))
     assert result.needs_verify == []
-    assert result.burn_unknown == []
+    # L2 stays STAGING with no disc record, and a failed verification is
+    # no burn evidence: its burn state is unknown (#758).
+    assert result.burn_unknown == [_label(2)]
     assert (result.label_mark, result.label_mark_label) == (5, "")
 
     logged = [(r.levelname, r.getMessage()) for r in caplog.records
