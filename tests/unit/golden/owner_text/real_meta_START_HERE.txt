@@ -1,0 +1,161 @@
+╔══════════════════════════════════════════════════════════╗
+║                        START HERE                        ║
+╚══════════════════════════════════════════════════════════╝
+
+This is the LCSAS META disc — it contains everything needed
+to restore the files on the LCSAS archive discs.
+
+WHOSE FILES ARE THESE?
+
+  These discs hold backup copies of digital files
+  created by Example Person (the family archivist).
+
+  Contents: Family photographs and home videos from 1998 on,
+  scanned letters and papers.
+
+╔══ Pick the section for your operating system ═══════════╗
+
+  >>> Windows 10 or 11 <<<
+       Open this disc in File Explorer and double-click
+       restore.bat
+       Do not click inside its black window: a click pauses
+       the restore (the title starts with "Select").  Press
+       Esc to let it go on.
+       (See recovery/docs/RESTORE_WINDOWS.txt for details.)
+
+  >>> macOS <<<
+       Open Terminal, then run:
+           sh /Volumes/LCSAS_META/restore.sh
+       (See recovery/docs/RESTORE.txt for details.)
+
+  >>> Linux <<<
+       Open a terminal, then run:
+           sh /media/$USER/LCSAS_META/restore.sh
+       If the disc does not open by itself, type
+           sudo mount /dev/sr0 /mnt
+       and then use /mnt in place of /media/$USER/LCSAS_META
+       in every command on this page.
+       (See recovery/docs/RESTORE.txt for details.)
+
+  >>> No working computer at all <<<
+       These discs are NOT bootable, but they do NOT require
+       a special computer.  Use any other computer — a
+       friend's, a library's, or a cheap second-hand laptop.
+       Windows, macOS and Linux all work (pick your section
+       above).
+       If a computer has no operating system at all, ask a
+       helper to make a "live Linux USB stick" (free; search
+       for "create Ubuntu live USB"), start the computer
+       from it, then follow the macOS/Linux steps above.
+       (See recovery/docs/BOOT.txt for the steps.)
+
+╚══════════════════════════════════════════════════════════╝
+
+WHAT THE RESTORE WILL ASK YOU
+
+  1. Your NEWEST data disc: take this disc out and put that one
+     in (the latest year in its label, then the highest number).
+     If it says that disc may be an older one, see "A WRONG OR
+     MIXED-UP DISC" in recovery/docs/RESTORE.txt (on Windows, the
+     end of "MORE THAN ONE BACKUP SET" in
+     recovery/docs/RESTORE_WINDOWS.txt).
+  2. Which backup set, when the discs hold more than one.
+  3. The folder to restore into (ENTER takes the one it offers).
+  4. The password, or the share cards when the password is
+     split.  On macOS and Linux nothing shows on the screen
+     while you type a password: that is normal.
+  5. Each further data disc, by its label.  If you do not have
+     a disc, type S and ENTER: the files on it are left out.
+  6. Whether to restore another backup set, when the discs hold
+     more than one.
+  After "Restore complete", the number of files restored and the
+  folder they are in, it is done when it says "The restore is
+  finished." (the same line says when the disc can come out).
+
+IF THE COMPUTER REFUSES TO RUN IT
+
+  The files on this disc are fine: a safety setting on the
+  computer is in the way.  Copy the disc to your home folder
+  and run the copy instead (it needs about 1 GB of space;
+  delete ~/lcsas-meta when the restore has finished).
+
+  macOS says "cannot be opened because the developer cannot
+  be verified", or the restore stops with "Killed":
+      cp -R /Volumes/LCSAS_META ~/lcsas-meta
+      xattr -dr com.apple.quarantine ~/lcsas-meta
+      sh ~/lcsas-meta/restore.sh
+
+  Linux says "Permission denied", says "the recovery programs
+  are on this disc, but this computer will not run them", or
+  falls back to the slow Python tier (tier 3).  That happens
+  when the files sit on a USB stick or another place that may
+  not run programs:
+      cp -R /media/$USER/LCSAS_META ~/lcsas-meta
+      chmod -R u+x ~/lcsas-meta/recovery/bin
+      sh ~/lcsas-meta/restore.sh
+
+WHAT YOU NEED
+
+  * The password for the backup set you want to restore (the
+    owner should have written it down separately from the
+    discs).
+    Where to find the password:
+      The password card is in the sealed envelope in the fire safe, top shelf,
+      behind the deeds.
+      The share cards are with the people on the estate card.
+      Ask my sister Ann first.
+  * Your data discs.  Use the highest-numbered data disc you
+    have: it knows every backup set.  START_HERE.txt at the top
+    of that disc names the backup sets.  PASSWORD_INFO.txt
+    beside it says which password opens each one and, for a
+    password split into share cards, how to rebuild it by hand.
+    This disc does not list them: a backup set added after it
+    was made would be missing.
+  * Enough free disk space on your computer for the restored
+    files.  Typical archives are 10 GB to several TB.
+  * A USB Blu-ray reader (or any optical drive that can read
+    the disc format used by this archive).
+
+IF A DISC WILL NOT READ
+
+  A scratched or damaged disc can often be repaired: every
+  disc carries extra repair data.  See "REPAIRING A DAMAGED
+  DISC" in recovery/docs/RESTORE.txt (on Windows, "A DISC IS
+  MISSING OR WILL NOT READ" in recovery/docs/RESTORE_WINDOWS.txt).
+
+WHAT HAPPENS IF YOU LOSE THE PASSWORD
+
+  The data cannot be restored.  This is by design — only the
+  password unlocks the encryption.  There is no back door, no
+  spare copy of the password held anywhere, and no company or
+  service can unlock it for you.
+
+INHERITED A WHOLE STACK OF DISCS?
+
+  Look at the disc labels.  At least one of them will be
+  labelled LCSAS_META (or similar): a META disc like this one.
+  Start with it.  If there are several, use the newest; if
+  that one fails, use the one burned closest in date to the
+  data discs.  The restore first asks for your newest data
+  disc: the latest year in its label, then the highest number
+  (the full label is printed on the disc).  It knows the
+  newest backups.  After that the restore tells you which data
+  disc to insert next.
+
+NEED HELP?
+
+  The archive owner suggested this technical contact:
+      A family friend who works in IT; their number is in the address book
+      under Archive help
+
+  Take all the discs plus the password to any computer
+  professional.  Any system administrator or IT professional
+  should be able to follow the instructions in
+  recovery/docs/RESTORE.txt.
+
+  The full source code is in recovery/src/, so a sufficiently
+  motivated future implementer can rebuild the tooling from
+  scratch even if every prebuilt binary on the disc has gone
+  unusable.
+
+  source/ (project files and documentation) is not needed for a restore.

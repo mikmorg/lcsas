@@ -36,21 +36,12 @@ def cmd_estate_card(args: argparse.Namespace) -> int:
     if config is None:
         _log_no_config("estate card")
         return 1
-    # #960: the card prints the same hint the discs carry.
-    from lcsas.config.settings import (
-        password_hint_problem,
-        survivability_placeholder_problem,
+    # #960, #1009: the card prints the same owner text the discs carry.
+    from lcsas.config.owner_text import PrintedOn, require_owner_text
+    require_owner_text(
+        config, PrintedOn.ESTATE_CARD,
+        allow_no_password_hint=getattr(args, "allow_no_password_hint", False),
     )
-    placeholder = survivability_placeholder_problem(config)
-    if placeholder is not None:  # #1009
-        logger.error("%s", placeholder)
-        return 1
-    hint_problem = password_hint_problem(config)
-    if (hint_problem is not None
-            and not getattr(args, "allow_no_password_hint", False)):
-        logger.error("%s", hint_problem.replace(
-            "to stage without one", "to print the card without one"))
-        return 1
 
     disc_count: int | None = None
     recorded: dict[str, tuple[int, int]] = {}
@@ -126,11 +117,10 @@ def card_catalog_facts(
                     for rs in retired_backup_sets(conn))
     # KEY-08 / #573: print the split actually performed, not the
     # config's K/N.
+    from lcsas.config.table_join import Reads, TableJoin
     from lcsas.db.key_escrow import recorded_splits_by_name
-    recorded = recorded_splits_by_name(conn, {
-        name: repo.mirror_path
-        for name, repo in config.repositories.items()
-    })
+    recorded = recorded_splits_by_name(
+        conn, TableJoin.of(conn, config, reads=Reads.NONE))
     return disc_count, recorded, retired
 
 
@@ -146,18 +136,19 @@ def _render_card(
     # The card text is frozen in main.py; imported here, not at the top,
     # because main.py imports this module.
     from lcsas.cli.main import _estate_card_text
-    from lcsas.config.settings import usable_password_hint
+    from lcsas.config.owner_text import OwnerText
     from lcsas.staging.metadata import split_view
 
     view = split_view(config, recorded=recorded)
     uniform = view.uniform if view is not None else None
     mixed = view is not None and uniform is None
+    owner_text = OwnerText.of(config)
     return _estate_card_text(
-        owner=config.archive_owner,
-        description=config.archive_description,
-        technical_contact=config.technical_contact,
+        owner=owner_text.archive_owner,
+        description=owner_text.archive_description,
+        technical_contact=owner_text.technical_contact,
         repositories=sorted(config.repositories),
-        key_storage_hints=usable_password_hint(config),
+        key_storage_hints=owner_text.password_hints,
         key_split=uniform is not None,
         key_threshold=uniform[0] if uniform else config.key_threshold,
         key_shares=uniform[1] if uniform else config.key_shares,

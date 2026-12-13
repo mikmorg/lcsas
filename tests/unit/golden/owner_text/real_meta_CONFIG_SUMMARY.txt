@@ -1,0 +1,16 @@
+LCSAS CONFIGURATION SUMMARY
+===========================
+
+Media type:      BD25
+ECC:             dvdisaster RS03, filling the disc
+Label prefix:    FAMILY
+
+Archive owner:       Example Person (the family archivist)
+Archive description: Family photographs and home videos from 1998 on,
+                     scanned letters and papers.
+Technical contact:   A family friend who works in IT; their number is in the
+                     address book under Archive help
+
+NOTE: Filesystem paths are omitted because they are
+specific to the original system and not useful for
+restoration. See START_HERE.txt instead.

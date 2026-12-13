@@ -14,18 +14,20 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from lcsas.cli.common import (
-    _config_mirror,
     _confirm,
     _load_config_opt,
     _log_no_config,
     _open_catalog,
     _resolve_db_path,
+    _typed_globals,
     estate_card_reminder,
 )
 from lcsas.log import get_logger, log_to_stderr
 
 if TYPE_CHECKING:
     from lcsas.config.settings import LCSASConfig
+    from lcsas.config.table_join import TableJoin
+    from lcsas.db.models import Repository
 
 logger = get_logger()
 
@@ -96,12 +98,9 @@ def cmd_key_card(args: argparse.Namespace) -> int:
         _log_no_config("password card")
         return 1
     # #1144: no card with the template's EDIT ME hint on it.
-    from lcsas.config.settings import password_card_hint_problem
+    from lcsas.config.owner_text import PrintedOn, require_owner_text
 
-    placeholder = password_card_hint_problem(config)
-    if placeholder is not None:
-        logger.error("%s", placeholder)
-        return 1
+    owner_text = require_owner_text(config, PrintedOn.PASSWORD_CARD)
 
     repo_name = args.repo
     if repo_name is None:
@@ -140,7 +139,8 @@ def cmd_key_card(args: argparse.Namespace) -> int:
     card = _recovery_card_text(
         repo=repo_name,
         key_file_name=repo_cfg.password_file.name,
-        storage_hints=config.key_storage_hints,
+        # #1160 decision 11: a hint of blanks prints the fill-in blank.
+        storage_hints=owner_text.password_hints,
         card_date=date.today().isoformat(),
         label_prefix=config.label_prefix,
         check_code=check_code,
@@ -362,7 +362,7 @@ def _warn_if_weak_password(password: bytes) -> None:
 
 def _check_split_repo_registered(
     args: argparse.Namespace, config: LCSASConfig
-) -> None:
+) -> tuple[TableJoin, Repository]:
     """Refuse a split whose repository is not in the catalog (#571).
 
     ``password split`` records the split under the catalog repo_id that
@@ -371,9 +371,11 @@ def _check_split_repo_registered(
     catalog, when it cannot be opened the way the record step opens it
     (locked, its schema checked: a damaged file, a newer schema, #968), or
     when the repository is not registered in it, so the caller can stop
-    before any share exists.
+    before any share exists.  Returns the config join and the row, for
+    the key-file check once the password is read
+    (:func:`_split_key_doubt`).
     """
-    from lcsas.db.repos import resolve_repo
+    from lcsas.config.table_join import Reads, TableJoin, TableRefusedError
     from lcsas.exceptions import (
         CatalogError,
         CatalogLockTimeout,
@@ -386,7 +388,8 @@ def _check_split_repo_registered(
     db_path = _resolve_db_path(args, config)
     try:
         with _open_catalog(args, mode="write-existing", db_path=db_path) as conn:
-            repo = resolve_repo(conn, name, _config_mirror(config, name))
+            join = TableJoin.of(conn, config, reads=Reads.NONE)
+            repo = join.find(name)
     except CatalogLockTimeout:
         raise  # main() names the holder; nothing was written
     except CatalogUnreadableError as e:  # a damaged file: there, not missing
@@ -402,6 +405,12 @@ def _check_split_repo_registered(
             f"init', then 'lcsas --config ... repo add {name} {mirror}', then "
             f"split again. No shares were written."
         ) from None
+    except TableRefusedError as e:  # its own sentence names the candidates
+        # A refusal of two rows of one name or path (not a table's own
+        # "[repos.X]: ..." sentence) is two candidates, as below.
+        two = ("" if str(e).startswith("[repos.") else
+               " The split cannot tell which one to record.")
+        raise ValueError(f"{e}{two} No shares were written.") from None
     except ValueError as e:  # two repositories share the name
         raise ValueError(
             f"{e} The split cannot tell which one to record. No shares were "
@@ -418,6 +427,20 @@ def _check_split_repo_registered(
             f"{db_path}. Register it first with 'lcsas --config ... repo add "
             f"{name} {mirror}', then split again. No shares were written."
         )
+    return join, repo
+
+
+def _split_key_doubt(
+    join: TableJoin, name: str, repo: Repository, key_file: str | None,
+    checked: bool,
+) -> str | None:
+    """Why recording a split of *name* on *repo* would be a guess by the
+    key file its password opens (:meth:`TableJoin.key_file_doubt`), or
+    None.  *checked* False: which key file it opens is not known."""
+    return join.key_file_doubt(
+        name, repo,
+        [key_file] if key_file else (None if not checked else []),
+        opened=True)
 
 
 def _unopenable_catalog(db_path: Path, exc: BaseException) -> str:
@@ -457,33 +480,107 @@ def _say_old_discs_need_old_password(
         )
 
 
+def _table_mirror(join: TableJoin, repo_id: str) -> Path | None:
+    """The mirror path of *repo_id*'s repository table, or None when the
+    config join places no table on it."""
+    cfg = join.table(repo_id)
+    return cfg.mirror_path if cfg is not None else None
+
+
+def _record_existing_table(
+    args: argparse.Namespace, config: LCSASConfig, word: str,
+) -> tuple[str | None, str, str | None] | None:
+    """For ``--record-existing --repo <word>`` where *word* is no table
+    name: the table the config join places on the repository it finds
+    (None when none: [defaults] then gives K/N), that repository's
+    catalog name, and, for a retired set whose only table has its name
+    and is refused (#1160 decision 13, reached this way by its catalog
+    ID), what to say if [defaults] does not say it is split (else None);
+    None when the catalog does not have it.  Raises ValueError (two
+    repositories of one name, or a catalog sqlite cannot read); a
+    catalog that cannot be opened (missing, locked, a newer schema:
+    :class:`LcsasError`) and an OSError are left to ``main()``, which
+    says what is wrong."""
+    from lcsas.config.table_join import Reads, TableJoin
+
+    try:
+        with _open_catalog(args, config, mode="read") as conn:
+            join = TableJoin.of(conn, config, reads=Reads.NONE)
+            repo = join.find(word)
+            cfg = join.table(repo.repo_id) if repo is not None else None
+    except sqlite3.Error as e:
+        raise ValueError(
+            f"The catalog cannot be read to find repository '{word}': "
+            f"{e}.") from None
+    if repo is None:
+        return None
+    # The refused table its name is (one retired row's, or two of one
+    # name from before #685): never "[defaults]" for it.
+    named = None if cfg is not None else next(
+        (t for t in sorted(join.refused)
+         if any(r.repo_id == repo.repo_id for r in join.named_rows(t))),
+        None)
+    return ((cfg.name if cfg is not None else None), repo.name,
+            None if named is None else
+            _unjoined_named_table(join, repo, named))
+
+
+def _unjoined_named_table(
+    join: TableJoin, repo: Repository, table: str,
+) -> str:
+    """``--record-existing`` for the retired *repo* whose only table,
+    *table*, has its name and is refused (decision 13), when [defaults]
+    does not say it is split: never "set split under [defaults]"; the
+    split that table says is recorded once the table is joined to *repo*
+    (first a scan, while its key files are unread; ``repo activate`` if
+    it is that repository), by the table's name."""
+    from lcsas.config.table_join import SCAN_IF
+
+    scan = SCAN_IF if join.named_scan(table) else ""
+    return (
+        f"[repos.{table}] has the name of retired repository '{repo.name}' "
+        f"({repo.repo_id}), but is not joined to it: a retired repository "
+        f"is never joined to a table by its name alone, so the split that "
+        f"table says cannot be recorded for it. Join the table first: "
+        f"{scan}if it is that retired repository, 'lcsas repo activate "
+        f"{repo.repo_id}' joins it to back it up again. Once the table is "
+        f"joined to '{repo.name}' ({repo.repo_id}), run the command again "
+        f"with --repo {table}.")
+
+
 def _record_split_by_name(
     conn: sqlite3.Connection,
     name: str,
     threshold: int,
     shares: int,
     split_id: int,
-    mirror_path: Path | None = None,
+    config: LCSASConfig | None = None,
     key_file: str | None = None,
     *,
     split_at: str | None = None,
 ) -> str:
     """Record a split under the catalog repo_id of the repository *name*.
 
-    *name* is resolved like every other ``--repo`` (#687), with
-    *mirror_path* (its configured mirror) first.  Also drops a record that
+    *name* is found like every other ``--repo`` (#687), on the config
+    join of *config* (:meth:`TableJoin.find`).  Also drops a record that
     an earlier build left under the name (#571), so one row stands for one
     repository.  *key_file*, the key file the split password opens, goes
     into ``repositories.encryption_key_id``: ``stage`` refuses once it is
     gone from the mirror (#956).  Returns the repository's repo_id.
     """
+    from lcsas.config.table_join import Reads, TableJoin
     from lcsas.db.key_escrow import clear_split, record_split
-    from lcsas.db.repos import resolve_repo, set_encryption_key_id
+    from lcsas.db.repos import set_encryption_key_id
 
-    repo = resolve_repo(conn, name, mirror_path)
+    join = TableJoin.of(conn, config, reads=Reads.NONE)
+    repo = join.find(name)
     if repo is None:
         raise ValueError(f"repository '{name}' is not registered in the catalog")
-    _say_old_discs_need_old_password(name, repo.encryption_key_id, mirror_path)
+    doubt = _split_key_doubt(join, name, repo, key_file, key_file is not None)
+    if doubt is not None:  # checked before any share exists; never written
+        raise ValueError(doubt)
+    _say_old_discs_need_old_password(
+        name, repo.encryption_key_id, _table_mirror(join, repo.repo_id))
     record_split(conn, repo.repo_id, threshold, shares, split_id,
                  split_at=split_at, commit=False)
     if key_file is not None:
@@ -524,8 +621,8 @@ def _record_existing_split(args: argparse.Namespace) -> int:
     the config, and writes the record.  With K cards it also rebuilds the
     password and checks that it unlocks the repository.
     """
+    from lcsas.config.table_join import Reads, TableJoin
     from lcsas.db.key_escrow import get_split_for_repo
-    from lcsas.db.repos import resolve_repo
     from lcsas.keyshare import (
         KeyShareError,
         check_share,
@@ -553,16 +650,35 @@ def _record_existing_split(args: argparse.Namespace) -> int:
             "leave out --threshold/--shares."
         )
         return 1
+    # The table of the repository: the word itself, or (a catalog name or
+    # ID, #1166) the table the config join places on it, if any.
+    table: str | None = name
+    set_names = {name}
+    unjoined: str | None = None
     if name not in config.repositories:
-        logger.error("Repository '%s' is not defined in the config file.", name)
+        try:
+            found = _record_existing_table(args, config, name)
+        except ValueError as e:
+            logger.error("%s Nothing was recorded.", e)
+            return 1
+        if found is None:
+            logger.error(
+                "Repository '%s' is not defined in the config file.", name)
+            return 1
+        table, catalog_name, unjoined = found
+        set_names |= {catalog_name} | ({table} if table else set())
+    section = f"[repos.{table}]" if table is not None else "[defaults]"
+    split, cfg_k, cfg_n = config.repo_split(table if table is not None
+                                            else name)
+    if not split and unjoined is not None:
+        logger.error("%s Nothing was recorded.", unjoined)
         return 1
-    split, cfg_k, cfg_n = config.repo_split(name)
     if not split:
         logger.error(
             "lcsas.toml says the password of repository '%s' is not split. "
             "Set split = true (with split_threshold and split_shares) under "
-            "[repos.%s] first, so the config and the recorded split agree. "
-            "Nothing was recorded.", name, name,
+            "%s first, so the config and the recorded split agree. "
+            "Nothing was recorded.", name, section,
         )
         return 1
 
@@ -596,7 +712,8 @@ def _record_existing_split(args: argparse.Namespace) -> int:
             )
             return 1
         backup_set = _CARD_BACKUP_SET_RE.search(text)
-        if backup_set is not None and backup_set.group(1).strip() != name:
+        if (backup_set is not None
+                and backup_set.group(1).strip() not in set_names):
             logger.error(
                 "%s is a card of backup set '%s', not '%s'. Nothing was "
                 "recorded.", card, backup_set.group(1).strip(), name,
@@ -632,14 +749,23 @@ def _record_existing_split(args: argparse.Namespace) -> int:
         logger.error(
             "The cards are of a %d-of-%d split, but lcsas.toml says %d-of-%d "
             "for repository '%s'. Fix split_threshold/split_shares under "
-            "[repos.%s] (or [defaults]) to match the cards. Nothing was "
-            "recorded.", k, n, cfg_k, cfg_n, name, name,
+            "%s to match the cards. Nothing was "
+            "recorded.", k, n, cfg_k, cfg_n, name,
+            f"{section} (or [defaults])" if table is not None else section,
         )
         return 1
 
     # ── With K cards, the password they rebuild must unlock the repo ──
     key_file: str | None = None
-    if len(mnemonics) >= k and not args.no_verify_repo:
+    if len(mnemonics) >= k and not args.no_verify_repo and table is None:
+        logger.error(
+            "No [repos.<name>] table is joined to repository '%s', so the "
+            "password its %d cards rebuild cannot be checked against its "
+            "mirror. Pass --no-verify-repo to record the split without that "
+            "check. Nothing was recorded.", name, len(mnemonics),
+        )
+        return 1
+    if len(mnemonics) >= k and not args.no_verify_repo and table is not None:
         try:
             password = decode_master_secret(recover_secret(mnemonics))
         except KeyShareError as e:
@@ -649,7 +775,7 @@ def _record_existing_split(args: argparse.Namespace) -> int:
             )
             return 1
         err = _verify_password_unlocks_repo(
-            config.repositories[name].mirror_path / "keys", password, name,
+            config.repositories[table].mirror_path / "keys", password, name,
         )
         if err is not None:
             logger.error("%s Nothing was recorded.", err)
@@ -657,7 +783,7 @@ def _record_existing_split(args: argparse.Namespace) -> int:
         logger.info("The %d cards rebuild the password of '%s'.", len(mnemonics), name)
         # #956: the key file the cards' password opens, for stage's check.
         key_file = _unlocking_key_file(
-            config.repositories[name].mirror_path / "keys", password,
+            config.repositories[table].mirror_path / "keys", password,
         )
     elif len(mnemonics) < k:
         logger.info(
@@ -669,7 +795,8 @@ def _record_existing_split(args: argparse.Namespace) -> int:
     # ── Record ────────────────────────────────────────────────────────
     with _open_catalog(args, config, mode="write-existing") as conn:
         try:
-            repo = resolve_repo(conn, name, _config_mirror(config, name))
+            join = TableJoin.of(conn, config, reads=Reads.NONE)
+            repo = join.find(name)
         except ValueError as e:
             logger.error("%s Nothing was recorded.", e)
             return 1
@@ -679,6 +806,11 @@ def _record_existing_split(args: argparse.Namespace) -> int:
                 "it first with 'lcsas --config ... repo add %s <mirror>'. "
                 "Nothing was recorded.", name, name,
             )
+            return 1
+        doubt = _split_key_doubt(join, name, repo, key_file,
+                                 key_file is not None)
+        if doubt is not None:
+            logger.error("%s Nothing was recorded.", doubt)
             return 1
         record = get_split_for_repo(conn, repo.repo_id)
         if record is not None:
@@ -690,7 +822,7 @@ def _record_existing_split(args: argparse.Namespace) -> int:
                     from lcsas.db.repos import set_encryption_key_id
                     _say_old_discs_need_old_password(
                         name, repo.encryption_key_id,
-                        _config_mirror(config, name))
+                        _table_mirror(join, repo.repo_id))
                     set_encryption_key_id(conn, repo.repo_id, key_file)
                     logger.info(
                         "The catalog already records this %d-of-%d split "
@@ -718,8 +850,8 @@ def _record_existing_split(args: argparse.Namespace) -> int:
         # form (utc_now's); now when the card prints none.
         when = next(iter(split_on)) if split_on else None
         _record_split_by_name(
-            conn, name, k, n, split_id, _config_mirror(config, name),
-            key_file, split_at=f"{when}T00:00:00.000+00:00" if when else None,
+            conn, name, k, n, split_id, config, key_file,
+            split_at=f"{when}T00:00:00.000+00:00" if when else None,
         )
 
     from lcsas.utils.timestamps import utc_now
@@ -841,9 +973,10 @@ def cmd_key_split(args: argparse.Namespace) -> int:
     # The split is recorded under the repository's catalog repo_id.  Check
     # it is registered before any share exists (#571): a split the catalog
     # cannot record would have to be done again, with new share cards.
+    registered: tuple[TableJoin, Repository] | None = None
     if config is not None:
         try:
-            _check_split_repo_registered(args, config)
+            registered = _check_split_repo_registered(args, config)
         except ValueError as e:
             logger.error("%s", e)
             return 1
@@ -900,6 +1033,16 @@ def cmd_key_split(args: argparse.Namespace) -> int:
         # #956: the key file this password opens; stage refuses once a
         # password change has removed it from the mirror.
         key_file = _unlocking_key_file(repo_cfg.mirror_path / "keys", password)
+
+    # #1156 review: the key file the password opens must not say the
+    # table is another repository than the one the split is recorded on.
+    if registered is not None:
+        join, repo = registered
+        doubt = _split_key_doubt(join, args.repo, repo, key_file,
+                                 not args.no_verify_repo)
+        if doubt is not None:
+            logger.error("%s No shares were written.", doubt)
+            return 1
 
     # ── In-memory recombine round-trip (always on) ────────────────────
     err = _recombine_roundtrip_error(mnemonics, password)
@@ -967,7 +1110,7 @@ def cmd_key_split(args: argparse.Namespace) -> int:
             with _open_catalog(args, config) as conn:
                 repo_id = _record_split_by_name(
                     conn, args.repo, threshold, shares, split_id,
-                    _config_mirror(config, args.repo), key_file,
+                    config, key_file,
                 )
         except Exception as e:  # noqa: BLE001 - cards are written; say how to record them
             not_recorded = (
@@ -1038,14 +1181,7 @@ def _split_not_recorded_message(
     import shlex
 
     name = args.repo
-    if config is not None and getattr(args, "config_source", None) == "--config":
-        globals_ = f" --config {shlex.quote(str(args.config))}"
-    elif config is not None:
-        globals_ = ""
-    else:
-        globals_ = " --config <your lcsas.toml>"
-    if getattr(args, "db", None):
-        globals_ += f" --catalog {shlex.quote(str(args.db))}"
+    globals_ = _typed_globals(args, config_loaded=config is not None)
     split, cfg_k, cfg_n = (config.repo_split(name) if config is not None
                            else (False, 0, 0))
     record = (
@@ -1079,15 +1215,16 @@ def cmd_key_unsplit(args: argparse.Namespace) -> int:
     that makes the catalog agree.  It asks first, and logs one audit line
     naming what was cleared.
     """
+    from lcsas.config.table_join import Reads, TableJoin
     from lcsas.db.key_escrow import clear_split, get_split_for_repo
-    from lcsas.db.repos import resolve_repo
 
     config = _load_config_opt(args)
     db_path = _resolve_db_path(args, config)
     # No catalog: say so, don't make one.
     with _open_catalog(args, mode="write-existing", db_path=db_path) as conn:
         try:
-            repo = resolve_repo(conn, args.repo, _config_mirror(config, args.repo))
+            join = TableJoin.of(conn, config, reads=Reads.NONE)
+            repo = join.find(args.repo)
         except ValueError as exc:
             logger.error("%s", exc)
             return 1
@@ -1096,6 +1233,10 @@ def cmd_key_unsplit(args: argparse.Namespace) -> int:
                 "Repository '%s' is not registered in the catalog at %s. "
                 "See `lcsas repo list`.", args.repo, db_path,
             )
+            return 1
+        doubt = join.mirror_doubt(args.repo, repo)
+        if doubt is not None:
+            logger.error("%s Nothing was cleared.", doubt)
             return 1
         record = get_split_for_repo(conn, repo.repo_id)
         if record is None:

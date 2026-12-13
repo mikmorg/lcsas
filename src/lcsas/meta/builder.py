@@ -35,6 +35,7 @@ if TYPE_CHECKING:  # sqlite3 is imported lazily where it is actually used
     import sqlite3
     from collections.abc import Callable, Collection, Iterator
 
+    from lcsas.config.table_join import TableJoin
     from lcsas.db.repos import RetiredSet
     from lcsas.staging.repo_marker import RepoMarker
 
@@ -735,6 +736,7 @@ class MetaVolumeBuilder:
         # check for it before the slow tool bundling (#689).
         self._require_restore_driver(self._recovery_dir / "scripts" / "restore.sh")
         self._require_running_source()
+        self._require_joinable_tables()
         self._output.mkdir(parents=True, exist_ok=True)
         # After the checks above, so a refused build leaves an earlier
         # build as it was (#1113).
@@ -763,6 +765,40 @@ class MetaVolumeBuilder:
         incomplete_marker.unlink(missing_ok=True)
 
         return self._output
+
+    def _join(self, conn: sqlite3.Connection) -> TableJoin:
+        """The config join of the build's config and *conn*: the one
+        answer to which ``[repos.<name>]`` table each catalog repository
+        has, for both its mirror and its marker.  It may resolve mirror
+        paths (``Reads.PATHS``)."""
+        from lcsas.config.table_join import Reads, TableJoin
+
+        return TableJoin.of(conn, self._config, reads=Reads.PATHS)
+
+    def _require_joinable_tables(self) -> None:
+        """Owner decision 4 (#1160): a ``[repos.<name>]`` table the config
+        join refuses stops the build before anything is written, naming
+        every refused table: which repository's metadata and marker its
+        mirror gives would be a guess.  Nothing to check without a config
+        or a catalog."""
+        if self._config is None or self._catalog_db_path is None:
+            return
+        src = Path(self._catalog_db_path)
+        if not src.is_file():
+            return
+        import sqlite3
+
+        from lcsas.config.table_join import RefusedTablesError
+
+        try:
+            with read_catalog(src) as conn:
+                join = self._join(conn)
+        except sqlite3.DatabaseError:
+            return  # _bundle_metadata says what it cannot read
+        try:
+            join.refuse_any("Nothing was built.")
+        except RefusedTablesError as exc:
+            raise MetaBuildError(f"{exc}\n{exc.recovery_hint}") from None
 
     def _clear_previous_build(self) -> None:
         """Remove what an earlier build left in the output folder (#1113).
@@ -1507,22 +1543,21 @@ class MetaVolumeBuilder:
                 )
             ]
             rows = [(repo_id, path) for repo_id, path, _name in named]
-            if self._config is not None:
+            join = self._join(conn) if self._config is not None else None
+            if join is not None:
                 # #958: the config owns a mirror's path; the catalog's is
                 # the last one scan saw (blank on a rebuilt catalog).
                 from lcsas.config.mirrors import mirror_path as find_mirror
-                from lcsas.db.models import Repository
 
+                joined = {r.repo_id: r for r in join.repositories}
                 rows = [
-                    (repo_id, str(find_mirror(self._config, Repository(
-                        repo_id=repo_id, name=name, mirror_path=path,
-                        encryption_key_id="", created_at="",
-                    )) or ""))
-                    for repo_id, path, name in named
+                    (repo_id, str(find_mirror(join, joined[repo_id]) or ""))
+                    for repo_id, _path, _name in named
                 ]
             retired = self._read_retired_repos(conn)
             packs_on_discs = self._read_packs_on_discs(conn)
-            markers = self._read_repo_markers(conn, [r[0] for r in rows])
+            markers = self._read_repo_markers(
+                conn, [r[0] for r in rows], join)
             retired_sets = self._read_retired_sets(conn)
 
         meta_root = self._output / "metadata"
@@ -1593,26 +1628,23 @@ class MetaVolumeBuilder:
             )
 
     def _read_repo_markers(
-        self, conn: sqlite3.Connection, repo_ids: list[str]
+        self, conn: sqlite3.Connection, repo_ids: list[str],
+        join: TableJoin | None = None,
     ) -> dict[str, RepoMarker]:
         """Each catalogued repository's backup set marker (rc6 C1).
 
-        Names: the config key that maps the repo_id when the build has a
-        config, else the catalog name, else the id.  Split: the catalog's
+        Names: the table name the config *join* gives the repo_id when
+        the build has a config, else the catalog name, else the id.  Split: the catalog's
         recorded split, else none; only a catalog with no ``key_escrow``
         table (before schema v9) takes the config's split instead.  A
         hand-rolled catalog with no ``name`` column or no ``key_escrow``
         table still gets a marker (name = id).
         """
-        from lcsas.db.key_escrow import config_names_by_repo_id
         from lcsas.staging.repo_marker import repo_markers
 
-        config_names: dict[str, str] = {}
-        if self._config is not None:
-            config_names = config_names_by_repo_id(conn, {
-                name: repo.mirror_path
-                for name, repo in self._config.repositories.items()
-            })
+        if join is None and self._config is not None:
+            join = self._join(conn)
+        config_names = join.config_names() if join is not None else {}
         return repo_markers(
             conn, repo_ids, config=self._config, config_names=config_names,
         )
@@ -2035,7 +2067,7 @@ class MetaVolumeBuilder:
         so a META disc is rebuilt only for a new LCSAS version.  What
         stays is archive-wide: where the owner keeps the password.
         """
-        from lcsas.config.settings import usable_password_hint
+        from lcsas.config.owner_text import OwnerText
         from lcsas.staging.metadata import wrap_text
 
         lines = [
@@ -2053,7 +2085,7 @@ class MetaVolumeBuilder:
             "a backup set added after it was made would be missing.",
             "",
         ]
-        hint = usable_password_hint(config)
+        hint = OwnerText.of(config).password_hints
         if hint:
             lines += [
                 "WHERE TO FIND THE PASSWORD(S)",
@@ -2094,6 +2126,7 @@ class MetaVolumeBuilder:
         (guarded by tests/unit/test_meta_builder.py), except the two
         files of the pointer, which are on the data disc it names.
         """
+        from lcsas.config.owner_text import OwnerText
         from lcsas.staging.metadata import wrap_text
 
         def wrapped(text: str, indent: str, first: str | None = None) -> str:
@@ -2129,8 +2162,10 @@ class MetaVolumeBuilder:
         key_hints_block = ""
         contact_block = ""
         if config is not None:
-            owner = config.archive_owner or "the person who created this archive"
-            description = config.archive_description or (
+            owner_text = OwnerText.of(config)
+            owner = (owner_text.archive_owner
+                     or "the person who created this archive")
+            description = owner_text.archive_description or (
                 "digital files backed up using LCSAS"
             )
             about_block = (
@@ -2142,16 +2177,17 @@ class MetaVolumeBuilder:
                 + wrapped(description, "  ", first="  Contents: ")
                 + "\n"
             )
-            if config.key_storage_hints:
+            # #1154: never a placeholder hint (EDIT ME, the example).
+            if owner_text.password_hints:
                 hints = wrapped("\n".join(
                     line.strip()
-                    for line in config.key_storage_hints.strip().splitlines()
+                    for line in owner_text.password_hints.strip().splitlines()
                 ), "      ")
                 key_hints_block = f"    Where to find the password:\n{hints}"
-            if config.technical_contact:
+            if owner_text.technical_contact:
                 contact_block = (
                     "  The archive owner suggested this technical contact:\n"
-                    + wrapped(config.technical_contact, "      ")
+                    + wrapped(owner_text.technical_contact, "      ")
                     + "\n"
                 )
 

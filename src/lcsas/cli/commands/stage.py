@@ -7,7 +7,6 @@ import sqlite3
 from typing import TYPE_CHECKING, Any
 
 from lcsas.cli.common import (
-    _config_mirror,
     _load_config_opt,
     _log_no_config,
     _open_catalog,
@@ -145,8 +144,8 @@ def _collection_catalog_check(
     error, not a warning: staging four of five repositories would leave
     one silently off the collection's discs.
     """
+    from lcsas.config.table_join import Reads, TableJoin
     from lcsas.db.locations import UnknownLocationError, resolve_location
-    from lcsas.db.repos import resolve_repo
 
     where = f"collection '{collection.name}'"
     problems: list[str] = []
@@ -160,9 +159,10 @@ def _collection_catalog_check(
             f"{hint}. Add it with 'lcsas location add {collection.location}'."
         )
     repo_ids: list[str] = []
+    join = TableJoin.of(conn, config, reads=Reads.NONE)
     for name in collection.repos:
         try:
-            repo = resolve_repo(conn, name, _config_mirror(config, name))
+            repo = join.find(name)
         except ValueError as exc:
             problems.append(f"{where}: repository '{name}': {exc}")
             continue
@@ -272,25 +272,14 @@ def cmd_stage(args: argparse.Namespace) -> int:
                     "the session that --clean removes).", flag,
                 )
 
-        # #1009: no disc with the template's EDIT ME on it; no flag.
-        from lcsas.config.settings import (
-            password_hint_problem,
-            survivability_placeholder_problem,
+        # #1009, #960: no disc with a placeholder on it, nor without a
+        # password hint unless the owner says so.
+        from lcsas.config.owner_text import PrintedOn, require_owner_text
+        require_owner_text(
+            config, PrintedOn.DATA_DISC,
+            allow_no_password_hint=getattr(
+                args, "allow_no_password_hint", False),
         )
-        placeholder = survivability_placeholder_problem(config)
-        if placeholder is not None:
-            logger.error("%s Nothing was staged.", placeholder)
-            return 1
-        # #960: no disc without a password hint, unless the owner says so.
-        hint_problem = password_hint_problem(config)
-        if hint_problem is not None:
-            if not getattr(args, "allow_no_password_hint", False):
-                logger.error("%s", hint_problem)
-                return 1
-            logger.warning(
-                "Staging with no password hint (--allow-no-password-hint): "
-                "the discs say no hint was given."
-            )
 
         media_type = None
         if args.media:

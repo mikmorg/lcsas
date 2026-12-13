@@ -1453,19 +1453,20 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
             recorded: (K, N) of each repository's recorded split, by
                 repository name (#587); wins over ``escrow_override``.
         """
-        owner = config.archive_owner or "the person who created this archive"
-        description = config.archive_description or (
+        from lcsas.config.owner_text import OwnerText
+
+        owner_text = OwnerText.of(config)
+        owner = owner_text.archive_owner or "the person who created this archive"
+        description = owner_text.archive_description or (
             "digital files backed up using LCSAS (Linux Cold Storage Archival Suite)"
         )
-        from lcsas.config.settings import usable_password_hint
-
         # #960: a placeholder is no hint; say so instead of reassuring.
-        key_hints = usable_password_hint(config) or (
+        key_hints = owner_text.password_hints or (
             "The archive's owner gave no hint of where the password is kept.\n"
             "Check for a USB drive, paper printout, or password manager entry\n"
             "labeled 'LCSAS', 'backup password', or 'archive password'."
         )
-        contact = config.technical_contact or (
+        contact = owner_text.technical_contact or (
             "Any Linux system administrator or IT professional should be\n"
             "able to follow the instructions in RESTORE_INSTRUCTIONS.txt."
         )
@@ -1644,12 +1645,13 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
                         lines.append("  Password: an ordinary password (not split)")
                 lines.append("")
 
-        from lcsas.config.settings import usable_password_hint
+        from lcsas.config.owner_text import OwnerText
 
-        if usable_password_hint(config):
+        owner_text = OwnerText.of(config)
+        if owner_text.password_hints:
             lines.append("WHERE TO FIND THE PASSWORD(S)")
             lines.append("-----------------------------")
-            lines += wrap_text(usable_password_hint(config), "")
+            lines += wrap_text(owner_text.password_hints, "")
             lines.append("")
 
         # #491: say that one password opens every repository ONLY when the
@@ -1708,13 +1710,18 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
         # The owner's text, wrapped under its label (#1010 pre-tag: a long
         # contact ran past the page; a description's later lines started
         # at the margin).
+        from lcsas.config.owner_text import OwnerText
+
+        owner_text = OwnerText.of(config)
         indent = " " * len("Archive description: ")
-        for label, value in (("Archive owner:       ", config.archive_owner),
-                             ("Archive description: ", config.archive_description),
-                             ("Technical contact:   ", config.technical_contact)):
+        for label, value in (
+            ("Archive owner:       ", owner_text.archive_owner),
+            ("Archive description: ", owner_text.archive_description),
+            ("Technical contact:   ", owner_text.technical_contact),
+        ):
             if value:
                 lines += wrap_text(value, indent, first=label)
-        if config.archive_owner or config.archive_description:
+        if owner_text.archive_owner or owner_text.archive_description:
             lines.append("")
 
         if list_sets and config.repositories:

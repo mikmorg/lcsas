@@ -67,9 +67,10 @@ def _not_in_mirror(conn: Any, config: Any, row: Any) -> str | None:
     the next scan, and a stage could not copy it.  When the mirror is back
     (mounted again), ``lcsas scan`` returns its packs to the pool itself
     (#667).  The mirror is where :func:`~lcsas.config.mirrors.mirror_path`
-    says (the config's path, else the catalog's); None when nothing says.
+    says (its table's path, else the catalog's); None when nothing says.
     """
     from lcsas.config.mirrors import mirror_path
+    from lcsas.config.table_join import Reads, TableJoin
     from lcsas.db.repos import get_repo
     from lcsas.utils.pack_layout import find_pack_file
 
@@ -77,7 +78,8 @@ def _not_in_mirror(conn: Any, config: Any, row: Any) -> str | None:
         repo = get_repo(conn, row["repo_id"])
     except ValueError:
         return None
-    where = mirror_path(config, repo)
+    join = TableJoin.of(conn, config, reads=Reads.PATHS)
+    where = mirror_path(join, repo)
     if where is None:
         return None
     if not where.is_dir():

@@ -44,6 +44,7 @@ from lcsas.burn.receipt import BurnReceipt, durable_receipt_name
 from lcsas.burn.tool_versions import ToolPreflight
 from lcsas.config.media import MediaType
 from lcsas.config.settings import LCSASConfig, RepositoryConfig
+from lcsas.config.table_join import Reads, TableJoin
 from lcsas.db.key_escrow import (
     EscrowDriftError,
     detect_escrow_drift,
@@ -690,7 +691,8 @@ class BurnOrchestrator:
         builder = StagingBuilder(staging_root)
         builder.initialize()
 
-        mirror_paths = self._get_mirror_paths()
+        join = self._join()
+        mirror_paths = self._get_mirror_paths(join)
         # Group packs by repository so we look for each pack only in its own
         # mirror.  This avoids MissingPacksError when multiple repositories
         # share a volume.
@@ -727,7 +729,7 @@ class BurnOrchestrator:
         # so a mixed archive (split + single passwords) prints both right.
         # The backup set markers (rc6 C1) read the same catalog: each
         # repository's name and its split, the record winning.
-        config_names = self._config_names()
+        config_names = join.config_names()
         escrow_kn = self._effective_kn(list(packs_by_repo))
         recorded = recorded_splits(self._conn, config_names)
         markers = repo_markers(
@@ -786,8 +788,8 @@ class BurnOrchestrator:
                 commit=False,
             )
         if self._allow_no_password_hint:
-            from lcsas.config.settings import usable_password_hint
-            if not usable_password_hint(self._config):
+            from lcsas.config.owner_text import OwnerText
+            if not OwnerText.of(self._config).password_hints:
                 add_event(
                     self._conn,
                     volume.volume_id,
@@ -1160,9 +1162,8 @@ class BurnOrchestrator:
         A repository with no ``password_file`` configured cannot be
         decode-proven; it is refused unless ``allow_unverified_repo_format``
         is set.  The catalog's repository is matched to its
-        ``RepositoryConfig`` by mirror_path (the authoritative join: the
-        catalog ``name`` may be title-cased / differ from the config key),
-        falling back to name.
+        ``RepositoryConfig`` by the config join (:meth:`_join`): the
+        catalog ``name`` may be title-cased / differ from the config key.
         """
         from lcsas.burn.format_preflight import (
             FormatDriftError,
@@ -1170,15 +1171,15 @@ class BurnOrchestrator:
         )
         from lcsas.db.repos import get_repo
 
+        join = self._join()
         for repo_id in sorted(set(repo_ids)):
             repo = get_repo(self._conn, repo_id)
-            repo_cfg = self._match_repo_config(repo.name, repo.mirror_path)
+            repo_cfg = join.table(repo_id)
             password_file = repo_cfg.password_file if repo_cfg else None
 
             if password_file is None:
                 from lcsas.config.mirrors import missing_repo_table
-                gap = missing_repo_table(self._config, repo.name,
-                                         repo.mirror_path)
+                gap = missing_repo_table(join, repo)
                 msg = (
                     f"Repository '{repo.name}': no password_file configured — cannot "
                     f"prove discs will be restorable by the pinned recovery "
@@ -1196,7 +1197,7 @@ class BurnOrchestrator:
                 )
 
             from lcsas.config.mirrors import mirror_path
-            mirror = mirror_path(self._config, repo)
+            mirror = mirror_path(join, repo)
             if mirror is None:
                 raise MirrorUnavailableError(
                     repo_id, None, [],
@@ -1204,42 +1205,28 @@ class BurnOrchestrator:
                 )
             check_repo_recoverable(mirror, password_file)
 
-    def _match_repo_config(
-        self, db_name: str, db_mirror_path: str,
-    ) -> RepositoryConfig | None:
-        """Find the RepositoryConfig for a catalog repository
-        (:func:`lcsas.config.mirrors.config_for_repo`): mirror path, then
-        name; a blank catalog path joins on the name alone (#958).
-        """
-        from lcsas.config.mirrors import config_for_repo
+    def _join(self) -> TableJoin:
+        """The config join of this config and catalog, as they are now
+        (:class:`lcsas.config.table_join.TableJoin`): the one answer to
+        which ``[repos.<name>]`` table each catalog repository has.  It
+        may resolve mirror paths (``Reads.PATHS``)."""
+        return TableJoin.of(self._conn, self._config, reads=Reads.PATHS)
 
-        return config_for_repo(self._config, db_name, db_mirror_path)
-
-    def _config_names(self) -> dict[str, str]:
-        """Catalog repo_id -> the repository's ``[repos.<name>]`` key (#587).
-
-        Joined with :meth:`_match_repo_config`, so a catalog name that
-        differs from the config key still finds the repository's own split
-        setting and its recorded split.
-        """
-        names: dict[str, str] = {}
-        for repo in list_repos(self._conn):
-            cfg = self._match_repo_config(repo.name, repo.mirror_path)
-            if cfg is not None:
-                names[repo.repo_id] = cfg.name
-        return names
-
-    def _get_mirror_paths(self) -> dict[str, Path]:
-        """Every catalog repository's mirror, by repo_id (#958): the
-        config's ``mirror_path`` first, then the catalog's
-        (:func:`lcsas.config.mirrors.mirror_paths`)."""
+    def _get_mirror_paths(
+        self, join: TableJoin | None = None,
+    ) -> dict[str, Path]:
+        """Every catalog repository's mirror, by repo_id (#958): its
+        table's ``mirror_path`` first, then the catalog's
+        (:func:`lcsas.config.mirrors.mirror_paths`), on *join* (a new
+        :meth:`_join` when None)."""
         from lcsas.config.mirrors import mirror_paths
 
-        paths = mirror_paths(self._conn, self._config)
+        join = join if join is not None else self._join()
+        paths = mirror_paths(join)
 
         # Fallback: if no repositories in the catalog, use mirror_base_path
         # as "default"
-        if not paths and not list_repos(self._conn):
+        if not paths and not join.repositories:
             paths["default"] = self._config.mirror_base_path
 
         return paths
@@ -1261,20 +1248,27 @@ class BurnOrchestrator:
         A retired repository is exempt: a stage never burns it again
         (#1020), and its mirror may be gone.  Raises
         :class:`UnreadableMirrorError` before any side effect.
+
+        First, owner decision 4 (#1160): a ``[repos.<name>]`` table the
+        config join refuses stops the stage, naming every refused table
+        (:class:`lcsas.config.table_join.RefusedTablesError`): which
+        repository's metadata its mirror holds would be a guess.
         """
         from lcsas.config.mirrors import mirror_path
         from lcsas.db.repos import REPO_STATUS_RETIRED
 
-        for repo in sorted(list_repos(self._conn), key=lambda r: r.name):
+        join = self._join()
+        join.refuse_any("Nothing was staged.")
+        for repo in sorted(join.repositories, key=lambda r: r.name):
             if repo.status == REPO_STATUS_RETIRED:
                 continue
-            mirror = mirror_path(self._config, repo)
+            mirror = mirror_path(join, repo)
             problem = (None if mirror is None
                        else mirror_metadata_problem(mirror))
             if mirror is None or problem is not None:
                 raise UnreadableMirrorError(_unreadable_mirror_message(
                     repo.name, mirror, problem or "",
-                    self._match_repo_config(repo.name, repo.mirror_path),
+                    join.table(repo.repo_id),
                 ))
 
     def _escrow_preflight(self, repo_ids: list[str]) -> str | None:
@@ -1291,7 +1285,7 @@ class BurnOrchestrator:
             config_threshold=self._config.key_threshold,
             config_shares=self._config.key_shares,
             split_for=self._config.repo_split,
-            config_names=self._config_names(),
+            config_names=self._join().config_names(),
         )
         if message is None:
             return None
@@ -1313,8 +1307,9 @@ class BurnOrchestrator:
         - no split: warn, and return ``{repo_id: current key file}`` for
           :meth:`stage` to record once the stage passes its checks.
         """
+        join = self._join()
         changes = password_changes(
-            self._conn, self._get_mirror_paths(), self._config_names())
+            self._conn, self._get_mirror_paths(join), join.config_names())
         refusals = [c.split_text() for c in changes if c.split_on is not None]
         updates: dict[str, str] = {}
         for change in changes:
@@ -2120,11 +2115,12 @@ class BurnOrchestrator:
         needs: dict[str, dict[str, frozenset[str]]] = {}
         left_out: dict[str, list[LeftOutSnapshot]] = {}
         unchecked: dict[str, str] = {}
-        for repo_id, mirror in sorted(self._get_mirror_paths().items()):
+        join = self._join()
+        for repo_id, mirror in sorted(self._get_mirror_paths(join).items()):
             repo = get_repo(self._conn, repo_id)
             if not (mirror / "snapshots").is_dir():
                 continue
-            repo_cfg = self._match_repo_config(repo.name, repo.mirror_path)
+            repo_cfg = join.table(repo_id)
             password_file = repo_cfg.password_file if repo_cfg else None
             if password_file is None or not password_file.is_file():
                 # #994: unreadable, so unfiltered: every snapshot file
@@ -3372,7 +3368,8 @@ class BurnOrchestrator:
         from lcsas.log import get_logger
         logger = get_logger()
 
-        repos = list_repos(self._conn)
+        join = self._join()
+        repos = list(join.repositories)
         retired = {r.repo_id: r for r in repos
                    if r.status == REPO_STATUS_RETIRED}
         if not retired:
@@ -3385,7 +3382,7 @@ class BurnOrchestrator:
                 raise StagingError(
                     f"Repository '{repo.name}' is retired: a stage never "
                     "burns a retired repository again. "
-                    + retired_mirror_line(self._config, repo,
+                    + retired_mirror_line(join, repo,
                                           where=where_to, again=again))
         mine = [p for p in packs if p.repo_id in retired]
         if not mine:
@@ -3412,7 +3409,7 @@ class BurnOrchestrator:
             repo = retired[rid]
             unheld = [p for p in mine
                       if p.repo_id == rid and p.pack_id not in held_ids]
-            path = retired_mirror(self._config, repo) if unheld else None
+            path = retired_mirror(join, repo) if unheld else None
             if path is None:
                 continue
             other = (f" To stage your other repositories now, run: lcsas "
@@ -3422,10 +3419,10 @@ class BurnOrchestrator:
                 "its pack(s) are on no disc in service. A stage never burns "
                 "a retired repository, so they are not staged. Its mirror "
                 f"is still at {path}. To burn them, "
-                f"{retired_table_step(self._config, repo)}, run 'lcsas repo "
-                f"activate {repo.name}', run 'lcsas stage{flag}' and burn, "
-                f"then run 'lcsas repo retire {repo.name}' and remove the "
-                f"table.{other}")
+                f"{retired_table_step(join, repo)}, run 'lcsas repo "
+                f"activate {join.ref(rid)}', run 'lcsas stage{flag}' and "
+                f"burn, then run 'lcsas repo retire {join.ref(rid)}' and "
+                f"remove the table.{other}")
         sets = {rs.repo_id: rs for rs in retired_backup_sets(self._conn)}
         for rid in order:
             repo = retired[rid]
@@ -3450,7 +3447,7 @@ class BurnOrchestrator:
                     "stay on the discs%s. %s",
                     len(held), repo.name,
                     f" for {for_location}" if for_location else "", where,
-                    retired_mirror_line(self._config, repo, where=where_to,
+                    retired_mirror_line(join, repo, where=where_to,
                                         again=again),
                 )
         return ([p for p in packs if p.repo_id not in retired],

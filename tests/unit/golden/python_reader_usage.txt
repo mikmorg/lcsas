@@ -1,0 +1,144 @@
+===== --help =====
+exit 0
+--- stdout ---
+usage: python_reader.py [-h] --repo REPO --password-file PASSWORD_FILE
+                        --restore-folder RESTORE_FOLDER [--snapshot SNAPSHOT]
+                        [--list-snapshots] [--info]
+                        [--mount-point MOUNT_POINT]
+                        [--interactive {on,off,auto}] [--catalog CATALOG]
+                        [--meta-disc META_DISC] [--no-resume]
+
+LCSAS tier-3 Python reader: restores a restic/rustic repository
+
+options:
+  -h, --help            show this help message and exit
+  --repo REPO           Path to assembled restic/rustic repository cache
+  --password-file PASSWORD_FILE
+                        Path to the password file
+  --restore-folder RESTORE_FOLDER
+                        The restore folder: the directory to restore files
+                        into
+  --snapshot SNAPSHOT   Snapshot ID (or the start of one) to restore, or
+                        'latest' (the default): the newest snapshot
+  --list-snapshots      List available snapshots and exit
+  --info                Show repository info and exit
+  --mount-point MOUNT_POINT
+                        Additional root to scan for pack files (each may
+                        contain data/<XX>/<hex> or data/<hex>). Pass once per
+                        data disc or mount folder: a disc mounted one level
+                        below it (/media/<user>/<LABEL>) is found too. The
+                        disc-swap prompt re-scans these on retry. Defaults to
+                        <repo>/data only.
+  --interactive {on,off,auto}
+                        Disc-swap prompt mode. 'on' prompts on missing packs;
+                        'off' raises FileNotFoundError; 'auto' (default) is
+                        'on' iff stdin is a TTY.
+  --catalog CATALOG     Path to an LCSAS disc catalog (catalog.db). When
+                        supplied, the disc-swap prompt resolves the missing
+                        pack ID to the label(s) of the discs that hold it,
+                        matching the framed prompt printed by tier 1's lcsas-
+                        restore. A missing or corrupt catalog falls back
+                        silently to the legacy prompt that shows only the pack
+                        ID.
+  --meta-disc META_DISC
+                        Mount point of the META disc (default:
+                        LCSAS_META_DISC). While it is mounted nothing on it is
+                        searched, so it can come out and the drive be used for
+                        data discs.
+  --no-resume           Restore every file again. By default a file that is
+                        already in the target with the size and modification
+                        time it has in the snapshot is kept, so a stopped
+                        restore carries on where it stopped.
+
+Place this script on every data disc so that data can be restored even without
+the META disc or any native binaries. LCSAS_PACK_CACHE_DIR names a folder to
+copy each data disc into once it is found, so no disc has to go back in later
+(unset or empty: no copy).
+--- stderr ---
+===== no arguments =====
+exit 2
+--- stdout ---
+--- stderr ---
+usage: python_reader.py [-h] --repo REPO --password-file PASSWORD_FILE
+                        --restore-folder RESTORE_FOLDER [--snapshot SNAPSHOT]
+                        [--list-snapshots] [--info]
+                        [--mount-point MOUNT_POINT]
+                        [--interactive {on,off,auto}] [--catalog CATALOG]
+                        [--meta-disc META_DISC] [--no-resume]
+python_reader.py: error: the following arguments are required: --repo, --password-file, --restore-folder
+===== --target x =====
+exit 2
+--- stdout ---
+--- stderr ---
+python_reader.py: --target was renamed: use --restore-folder
+===== --target=x =====
+exit 2
+--- stdout ---
+--- stderr ---
+python_reader.py: --target was renamed: use --restore-folder
+===== a missing repository =====
+exit 2
+--- stdout ---
+--- stderr ---
+usage: python_reader.py [-h] --repo REPO --password-file PASSWORD_FILE
+                        --restore-folder RESTORE_FOLDER [--snapshot SNAPSHOT]
+                        [--list-snapshots] [--info]
+                        [--mount-point MOUNT_POINT]
+                        [--interactive {on,off,auto}] [--catalog CATALOG]
+                        [--meta-disc META_DISC] [--no-resume]
+python_reader.py: error: Repository path not found: no-repo
+===== a missing password file =====
+exit 2
+--- stdout ---
+--- stderr ---
+usage: python_reader.py [-h] --repo REPO --password-file PASSWORD_FILE
+                        --restore-folder RESTORE_FOLDER [--snapshot SNAPSHOT]
+                        [--list-snapshots] [--info]
+                        [--mount-point MOUNT_POINT]
+                        [--interactive {on,off,auto}] [--catalog CATALOG]
+                        [--meta-disc META_DISC] [--no-resume]
+python_reader.py: error: Password file not found: no-pw
+===== --restore-folder left off =====
+exit 2
+--- stdout ---
+--- stderr ---
+usage: python_reader.py [-h] --repo REPO --password-file PASSWORD_FILE
+                        --restore-folder RESTORE_FOLDER [--snapshot SNAPSHOT]
+                        [--list-snapshots] [--info]
+                        [--mount-point MOUNT_POINT]
+                        [--interactive {on,off,auto}] [--catalog CATALOG]
+                        [--meta-disc META_DISC] [--no-resume]
+python_reader.py: error: the following arguments are required: --restore-folder
+===== --interactive maybe =====
+exit 2
+--- stdout ---
+--- stderr ---
+usage: python_reader.py [-h] --repo REPO --password-file PASSWORD_FILE
+                        --restore-folder RESTORE_FOLDER [--snapshot SNAPSHOT]
+                        [--list-snapshots] [--info]
+                        [--mount-point MOUNT_POINT]
+                        [--interactive {on,off,auto}] [--catalog CATALOG]
+                        [--meta-disc META_DISC] [--no-resume]
+python_reader.py: error: argument --interactive: invalid choice: 'maybe' (choose from 'on', 'off', 'auto')
+===== --bogus =====
+exit 2
+--- stdout ---
+--- stderr ---
+usage: python_reader.py [-h] --repo REPO --password-file PASSWORD_FILE
+                        --restore-folder RESTORE_FOLDER [--snapshot SNAPSHOT]
+                        [--list-snapshots] [--info]
+                        [--mount-point MOUNT_POINT]
+                        [--interactive {on,off,auto}] [--catalog CATALOG]
+                        [--meta-disc META_DISC] [--no-resume]
+python_reader.py: error: the following arguments are required: --repo, --password-file, --restore-folder
+===== --bogus with a full command line =====
+exit 2
+--- stdout ---
+--- stderr ---
+usage: python_reader.py [-h] --repo REPO --password-file PASSWORD_FILE
+                        --restore-folder RESTORE_FOLDER [--snapshot SNAPSHOT]
+                        [--list-snapshots] [--info]
+                        [--mount-point MOUNT_POINT]
+                        [--interactive {on,off,auto}] [--catalog CATALOG]
+                        [--meta-disc META_DISC] [--no-resume]
+python_reader.py: error: unrecognized arguments: --bogus
