@@ -695,8 +695,9 @@ def test_the_rebuild_split_warning_gives_the_scan_first(
     tmp_path: Path, caplog: pytest.LogCaptureFixture,
 ) -> None:
     """The warning joins the table first, the scan first (here it is
-    what joins it, to photos-2), and records the split by the table's
-    name: for whichever repository the table is then joined to."""
+    what joins it, to photos-2); the retired set's split is recorded by
+    the table's name only once the table is joined to it, and a table
+    the scan joins to another set records that set's own split."""
     import argparse
     import logging
 
@@ -716,12 +717,13 @@ def test_the_rebuild_split_warning_gives_the_scan_first(
         "the table first: if its mirror holds the key files of a catalog "
         "repository no other table is joined to, 'lcsas scan' joins the "
         "table to it by them; if it is that retired repository, 'lcsas "
-        "repo activate id-old' joins it to back it up again. Then, if its "
-        "share cards were handed out, record that split again from one "
-        "card, which makes no new shares: lcsas --config ... password "
-        "split --repo photos --record-existing --share-file <card>. That "
-        "records it for whichever repository the table is then joined "
-        "to."]
+        "repo activate id-old' joins it to back it up again. If the table "
+        "is then joined to 'photos' (id-old) and its share cards were "
+        "handed out, record that split again from one of its cards, which "
+        "makes no new shares: lcsas --config ... password split --repo "
+        "photos --record-existing --share-file <card>. If the scan joins "
+        "it to another repository instead, that repository's own split, "
+        "from its own cards, is what to record if the catalog lacks it."]
     # Nothing was written.
     conn = get_connection(db)
     try:
@@ -778,9 +780,9 @@ def test_record_existing_by_the_catalog_id_names_the_refused_table(
         "holds the key files of a catalog repository no other table is "
         "joined to, 'lcsas scan' joins the table to it by them; if it is "
         "that retired repository, 'lcsas repo activate id-old' joins it to "
-        "back it up again. Then run the command again with --repo photos; "
-        "it records the split for whichever repository the table is then "
-        "joined to. Nothing was recorded.") in caplog.text
+        "back it up again. Once the table is joined to 'photos' (id-old), "
+        "run the command again with --repo photos. Nothing was recorded."
+    ) in caplog.text
     conn = get_connection(db)
     try:
         assert get_split_for_repo(conn, "id-old") is None

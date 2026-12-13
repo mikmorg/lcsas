@@ -532,9 +532,9 @@ def _unjoined_named_table(
     """``--record-existing`` for the retired *repo* whose only table,
     *table*, has its name and is refused (decision 13), when [defaults]
     does not say it is split: never "set split under [defaults]"; the
-    split that table says is recorded once the table is joined (first a
-    scan, while its key files are unread; ``repo activate`` if it is
-    that repository), by the table's name."""
+    split that table says is recorded once the table is joined to *repo*
+    (first a scan, while its key files are unread; ``repo activate`` if
+    it is that repository), by the table's name."""
     from lcsas.config.table_join import SCAN_IF
 
     scan = SCAN_IF if join.named_scan(table) else ""
@@ -544,9 +544,9 @@ def _unjoined_named_table(
         f"is never joined to a table by its name alone, so the split that "
         f"table says cannot be recorded for it. Join the table first: "
         f"{scan}if it is that retired repository, 'lcsas repo activate "
-        f"{repo.repo_id}' joins it to back it up again. Then run the "
-        f"command again with --repo {table}; it records the split for "
-        f"whichever repository the table is then joined to.")
+        f"{repo.repo_id}' joins it to back it up again. Once the table is "
+        f"joined to '{repo.name}' ({repo.repo_id}), run the command again "
+        f"with --repo {table}.")
 
 
 def _record_split_by_name(

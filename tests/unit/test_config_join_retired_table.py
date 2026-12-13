@@ -564,5 +564,6 @@ def test_record_existing_by_the_catalog_id_never_advises_defaults(
             "catalog repository no other table is joined to, 'lcsas scan' "
             "joins the table to it by them; if it is that retired "
             "repository, 'lcsas repo activate id-old' joins it to back it "
-            "up again. Then run the command again with --repo photos"
+            "up again. Once the table is joined to 'photos' (id-old), run "
+            "the command again with --repo photos. Nothing was recorded."
             in caplog.text)

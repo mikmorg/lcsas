@@ -432,9 +432,11 @@ def _warn_refused_split_table(
     refuses.  One named after a single retired repository (#1160
     decision 13) is joined first (a scan, while its key files are
     unread, joins it to whichever repository they are, of any status;
-    ``repo activate`` if it is the retired one, as its line says); then
-    its split is recorded by the table's name, for the repository it is
-    then joined to, as the record reads K and N from that table."""
+    ``repo activate`` if it is the retired one, as its line says); then,
+    once it is joined to that repository, its split is recorded by the
+    table's name, as the record reads K and N from that table.  If the
+    scan joins it to another repository, that one's own split (from its
+    own cards) is the one to record."""
     from lcsas.config.table_join import SCAN_IF
     from lcsas.db.key_escrow import get_split_for_repo
 
@@ -458,12 +460,15 @@ def _warn_refused_split_table(
         "them). A retired repository is never joined to a table by its "
         "name alone, so the split cannot be recorded by that name. Join "
         "the table first: %sif it is that retired repository, 'lcsas repo "
-        "activate %s' joins it to back it up again. Then, if its share "
-        "cards were handed out, record that split again from one card, "
-        "which makes no new shares: lcsas --config ... password split "
-        "--repo %s --record-existing --share-file <card>. That records it "
-        "for whichever repository the table is then joined to.",
-        repo.name, repo.repo_id, name, k, n, scan, repo.repo_id, name,
+        "activate %s' joins it to back it up again. If the table is then "
+        "joined to '%s' (%s) and its share cards were handed out, record "
+        "that split again from one of its cards, which makes no new "
+        "shares: lcsas --config ... password split --repo %s "
+        "--record-existing --share-file <card>. If the scan joins it to "
+        "another repository instead, that repository's own split, from "
+        "its own cards, is what to record if the catalog lacks it.",
+        repo.name, repo.repo_id, name, k, n, scan, repo.repo_id,
+        repo.name, repo.repo_id, name,
     )
 
 
