@@ -996,6 +996,37 @@ def test_a_meta_copy_run_in_place_merges_the_newest_disc(tmp_path: Path) -> None
         "keys-meta"]
 
 
+def test_a_read_only_meta_copy_run_in_place_merges_the_newest_disc(tmp_path: Path) -> None:
+    """#1163: a META copy made with cp -R keeps the disc's read-only
+    modes.  Run where it is (LCSAS_NO_RELOCATE=1), it is the base of the
+    tools folder's copy of the set chosen, and its read-only key and
+    marker files refused the data disc's files of the same name: the
+    merge failed ("could not copy all"), so resume.sh was not tied to
+    the copy.  The merge now makes its new copy writable first."""
+    meta, recovery = _single_drive(tmp_path)
+    new = _data_disc(tmp_path / "media", "NEW", "LCSAS_TEST_TINY_2026_0002")
+    _set(new, DOCS_ID, DOCS, tag="new")
+    for root in (meta, new):   # keys are named by their content: one on both
+        (root / "metadata" / DOCS_ID / "keys" / "key-both").write_text("the same key")
+    subprocess.run(["chmod", "-R", "a-w", str(meta), str(new)], check=True)
+    try:
+        res = _run(recovery, tmp_path / "out",
+                   _env(tmp_path, LCSAS_NO_RELOCATE="1", LCSAS_PASSWORD=GOOD_PW,
+                        LCSAS_BACKUP_SET=DOCS_ID, STUB_RC="1"))
+    finally:
+        subprocess.run(["chmod", "-R", "u+w", str(meta), str(new)], check=True)
+    assert res.returncode == 1, res.stderr
+    assert "could not copy all" not in res.stderr, res.stderr
+    copied = tmp_path / "tools" / "metadata" / DOCS_ID
+    assert sorted(p.name for p in (copied / "keys").iterdir()) == [
+        "key-both", "keys-meta", "keys-new"]
+    assert sorted(p.name for p in (copied / "index").iterdir()) == ["index-new"]
+    assert (tmp_path / "tools" / "metadata" / ".from" / DOCS_ID).read_text().strip() \
+        == "LCSAS_TEST_TINY_2026_0002"
+    assert all(os.access(p, os.W_OK) for p in (copied, *copied.rglob("*")))
+    assert "LCSAS_RESUME=1" in (tmp_path / "tools" / "resume.sh").read_text()
+
+
 def _pty_run(argv: list[str], env: dict[str, str], steps: list[tuple[str, bytes]],
              ) -> tuple[int, str, int]:
     """Run on a pty that is the child's controlling terminal; for each
@@ -2391,23 +2422,3 @@ def test_q_at_the_share_cards_says_nothing_was_restored(tmp_path: Path) -> None:
             f"    sh {tools}/resume.sh\n"
             "It asks for the share cards again.") in res.stderr, res.stderr[-900:]
 
-
-
-def test_probe_readonly_meta_merge(tmp_path: Path) -> None:
-    meta, recovery = _single_drive(tmp_path)
-    (meta / "metadata" / DOCS_ID / "keys" / "keys-meta").rename(
-        meta / "metadata" / DOCS_ID / "keys" / "key-shared")
-    new = _data_disc(tmp_path / "media", "NEW", "LCSAS_TEST_TINY_2026_0002")
-    _set(new, DOCS_ID, DOCS, tag="new")
-    (new / "metadata" / DOCS_ID / "keys" / "keys-new").rename(
-        new / "metadata" / DOCS_ID / "keys" / "key-shared")
-    subprocess.run(["chmod", "-R", "a-w", str(meta), str(new)], check=True)
-    try:
-        res = _run(recovery, tmp_path / "out",
-                   _env(tmp_path, LCSAS_NO_RELOCATE="1", LCSAS_PASSWORD=GOOD_PW,
-                        LCSAS_BACKUP_SET=DOCS_ID, STUB_RC="1"))
-    finally:
-        subprocess.run(["chmod", "-R", "u+w", str(meta), str(new)], check=True)
-    print(res.stderr)
-    print(_runs(tmp_path))
-    assert "could not copy all" not in res.stderr

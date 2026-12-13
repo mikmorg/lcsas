@@ -2107,6 +2107,10 @@ merge_set_metadata() {
         case "${_ms_e##*/}" in index|snapshots) continue ;; esac
         cp -R "$_ms_e" "$_ms_new/" 2>/dev/null || _ms_ok=0
     done
+    # A META copy run where it is can hold the modes of the disc it was
+    # copied from (cp -R keeps them): its key and config files, copied
+    # read-only, would refuse the disc's files of the same name (#1163).
+    make_writable "$_ms_new"
     for _ms_e in index snapshots; do
         if [ -d "$1/$_ms_e" ]; then cp -R "$1/$_ms_e" "$_ms_new/" 2>/dev/null || _ms_ok=0; fi
     done
