@@ -97,12 +97,9 @@ def cmd_key_card(args: argparse.Namespace) -> int:
         _log_no_config("password card")
         return 1
     # #1144: no card with the template's EDIT ME hint on it.
-    from lcsas.config.settings import password_card_hint_problem
+    from lcsas.config.owner_text import PrintedOn, require_owner_text
 
-    placeholder = password_card_hint_problem(config)
-    if placeholder is not None:
-        logger.error("%s", placeholder)
-        return 1
+    owner_text = require_owner_text(config, PrintedOn.PASSWORD_CARD)
 
     repo_name = args.repo
     if repo_name is None:
@@ -141,7 +138,8 @@ def cmd_key_card(args: argparse.Namespace) -> int:
     card = _recovery_card_text(
         repo=repo_name,
         key_file_name=repo_cfg.password_file.name,
-        storage_hints=config.key_storage_hints,
+        # #1160 decision 11: a hint of blanks prints the fill-in blank.
+        storage_hints=owner_text.password_hints,
         card_date=date.today().isoformat(),
         label_prefix=config.label_prefix,
         check_code=check_code,

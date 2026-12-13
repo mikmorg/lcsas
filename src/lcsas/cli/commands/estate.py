@@ -36,21 +36,12 @@ def cmd_estate_card(args: argparse.Namespace) -> int:
     if config is None:
         _log_no_config("estate card")
         return 1
-    # #960: the card prints the same hint the discs carry.
-    from lcsas.config.settings import (
-        password_hint_problem,
-        survivability_placeholder_problem,
+    # #960, #1009: the card prints the same owner text the discs carry.
+    from lcsas.config.owner_text import PrintedOn, require_owner_text
+    require_owner_text(
+        config, PrintedOn.ESTATE_CARD,
+        allow_no_password_hint=getattr(args, "allow_no_password_hint", False),
     )
-    placeholder = survivability_placeholder_problem(config)
-    if placeholder is not None:  # #1009
-        logger.error("%s", placeholder)
-        return 1
-    hint_problem = password_hint_problem(config)
-    if (hint_problem is not None
-            and not getattr(args, "allow_no_password_hint", False)):
-        logger.error("%s", hint_problem.replace(
-            "to stage without one", "to print the card without one"))
-        return 1
 
     disc_count: int | None = None
     recorded: dict[str, tuple[int, int]] = {}

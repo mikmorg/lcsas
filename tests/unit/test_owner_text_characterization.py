@@ -80,7 +80,7 @@ def _survivability(scenario: str) -> str:
         if value is not None)
 
 
-# -- what each maker logs today -------------------------------------------------
+# -- what each maker logs -------------------------------------------------------
 
 OWNER_ONE = (
     "[survivability] archive_owner still says EDIT ME. It is printed on "
@@ -137,18 +137,17 @@ def expected(maker: str, scenario: str) -> list[tuple[str, str]]:
             records += [(W, NOT_SET.format("archive_owner")),
                         (W, NOT_SET.format("technical_contact"))]
         return records
-    if maker in ("stage", "stage waived"):
+    if maker in ("stage", "stage waived", "consolidate",
+                 "consolidate waived"):
+        # #1160 decision 10: one wording for every data disc, whichever
+        # command makes it.  Until rc16 stage's missing-hint refusal had
+        # no tail, consolidate logged its tail as a record of its own,
+        # and only stage warned when the flag waived the hint.
         if owner:
             return [(E, f"{owner} Nothing was staged.")]
         if hint_bad:
-            return ([(W, WAIVED)] if maker == "stage waived"
-                    else [(E, HINT_UNSET)])
-        return []
-    if maker in ("consolidate", "consolidate waived"):
-        if owner:
-            return [(E, owner), (E, "Nothing was staged.")]
-        if hint_bad and maker == "consolidate":
-            return [(E, HINT_UNSET), (E, "Nothing was staged.")]
+            return ([(W, WAIVED)] if maker.endswith("waived")
+                    else [(E, f"{HINT_UNSET} Nothing was staged.")])
         return []
     if maker in ("estate card", "estate card waived"):
         if owner:
