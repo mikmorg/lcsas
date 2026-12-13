@@ -809,8 +809,13 @@ def password_hint_problem(config: LCSASConfig) -> str | None:
     )
 
 
-def password_card_hint_problem(config: LCSASConfig) -> str | None:
-    """Why ``password card`` cannot print the config's password hint, or
+def password_card_hint_problem(
+    config: LCSASConfig,
+    printed_on: str = "the password card",
+    tail: str = "No card was printed.",
+) -> str | None:
+    """Why ``password card`` (or ``meta build``, #1154: *printed_on* and
+    *tail* name its page) cannot print the config's password hint, or
     None (#1144).
 
     The card prints ``[survivability] password_hints`` under WHERE COPIES
@@ -825,10 +830,9 @@ def password_card_hint_problem(config: LCSASConfig) -> str | None:
         return None
     return (
         "[survivability] password_hints still holds a placeholder (EDIT ME "
-        "or the example text). It is printed on the password card and on "
+        f"or the example text). It is printed on {printed_on} and on "
         "every disc, and it is how the heir finds the password. Replace it "
-        "in lcsas.toml with where the password is kept. No card was "
-        "printed."
+        f"in lcsas.toml with where the password is kept. {tail}"
     )
 
 

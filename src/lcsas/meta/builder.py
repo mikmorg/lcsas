@@ -2126,6 +2126,7 @@ class MetaVolumeBuilder:
         (guarded by tests/unit/test_meta_builder.py), except the two
         files of the pointer, which are on the data disc it names.
         """
+        from lcsas.config.settings import usable_password_hint
         from lcsas.staging.metadata import wrap_text
 
         def wrapped(text: str, indent: str, first: str | None = None) -> str:
@@ -2174,10 +2175,12 @@ class MetaVolumeBuilder:
                 + wrapped(description, "  ", first="  Contents: ")
                 + "\n"
             )
-            if config.key_storage_hints:
+            # #1154: never a placeholder hint (EDIT ME, the example).
+            usable_hint = usable_password_hint(config)
+            if usable_hint:
                 hints = wrapped("\n".join(
                     line.strip()
-                    for line in config.key_storage_hints.strip().splitlines()
+                    for line in usable_hint.strip().splitlines()
                 ), "      ")
                 key_hints_block = f"    Where to find the password:\n{hints}"
             if config.technical_contact:

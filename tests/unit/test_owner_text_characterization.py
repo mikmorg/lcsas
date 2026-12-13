@@ -104,6 +104,12 @@ HINT_PLACEHOLDER_CARD = (
     "the example text). It is printed on the password card and on every "
     "disc, and it is how the heir finds the password. Replace it in "
     "lcsas.toml with where the password is kept. No card was printed.")
+#: #1154: meta build refuses a placeholder hint too, with no flag.
+HINT_PLACEHOLDER_META = (
+    "[survivability] password_hints still holds a placeholder (EDIT ME or "
+    "the example text). It is printed on the meta disc and on every disc, "
+    "and it is how the heir finds the password. Replace it in lcsas.toml "
+    "with where the password is kept. Nothing was built.")
 WAIVED = ("Staging with no password hint (--allow-no-password-hint): the "
           "discs say no hint was given.")
 NOT_SET = ("[survivability] {} is not set: the discs and the estate card "
@@ -153,6 +159,8 @@ def expected(maker: str, scenario: str) -> list[tuple[str, str]]:
     if maker == "meta build":
         if owner:
             return [(E, f"{owner} Nothing was built.")]
+        if placeholder:
+            return [(E, HINT_PLACEHOLDER_META)]
         return []
     if maker == "password card":
         if placeholder:
@@ -359,10 +367,9 @@ def test_the_password_card_is_unchanged(tmp_path, kind):
     assert password_card(tmp_path, kind) == golden.read_text(encoding="utf-8")
 
 
-@pytest.mark.xfail(strict=True, reason="#1154: META START_HERE.txt prints "
-                   "the hint as configured")
 @pytest.mark.parametrize("hint", [_EDIT_ME_HINT, _EXAMPLE_HINT])
 def test_meta_start_here_never_prints_a_placeholder_hint(tmp_path, hint):
+    """#1154: the meta disc's START_HERE.txt left the hint unfiltered."""
     from lcsas.meta.builder import MetaVolumeBuilder
 
     config = dataclasses.replace(_page_config(tmp_path, "real"),

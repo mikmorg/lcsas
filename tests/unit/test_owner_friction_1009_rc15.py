@@ -491,6 +491,29 @@ def test_commands_that_print_it_refuse(tmp_path, caplog, argv):
     assert not (tmp_path / "META").exists()
 
 
+@pytest.mark.parametrize("hint", [
+    "EDIT ME: who holds the password",
+    "Sealed envelope with the family attorney (see my will)",
+])
+def test_meta_build_refuses_a_placeholder_hint(tmp_path, caplog, hint):
+    """#1154: the meta disc's START_HERE.txt prints the hint, so meta
+    build refuses a placeholder hint as password card does: no flag."""
+    cfg = _placeholder_config(tmp_path)
+    cfg.write_text(cfg.read_text()
+                   .replace("EDIT ME: a name and how to reach them", "Bob")
+                   .replace("Ask my sister", hint))
+    assert main(["init", "--catalog", str(tmp_path / "catalog.db")]) == 0
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        assert main(["--config", str(cfg), "meta", "build", "--output",
+                     str(tmp_path / "META")]) == 1
+    text = _messages(caplog)
+    assert "password_hints still holds a placeholder" in text
+    assert "It is printed on the meta disc" in text
+    assert text.rstrip().endswith("Nothing was built.")
+    assert not (tmp_path / "META").exists()
+
+
 def test_consolidate_execute_refuses(archive, caplog):  # noqa: F811
     cfg, db = archive
     text = Path(cfg).read_text()

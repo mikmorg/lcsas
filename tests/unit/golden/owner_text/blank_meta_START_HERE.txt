@@ -97,7 +97,6 @@ WHAT YOU NEED
   * The password for the backup set you want to restore (the
     owner should have written it down separately from the
     discs).
-    Where to find the password:
   * Your data discs.  Use the highest-numbered data disc you
     have: it knows every backup set.  START_HERE.txt at the top
     of that disc names the backup sets.  PASSWORD_INFO.txt

@@ -31,6 +31,14 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
         if placeholder is not None:
             logger.error("%s Nothing was built.", placeholder)
             return 1
+        # #1154: nor the template's EDIT ME hint; with no hint at all,
+        # the page says nothing about where the password is.
+        from lcsas.config.settings import password_card_hint_problem
+        hint_problem = password_card_hint_problem(
+            config, "the meta disc", "Nothing was built.")
+        if hint_problem is not None:
+            logger.error("%s", hint_problem)
+            return 1
 
     output = args.output.resolve()
     db_path: Path | None = None
