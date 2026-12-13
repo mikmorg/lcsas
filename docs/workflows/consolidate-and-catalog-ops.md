@@ -805,9 +805,9 @@ rebuilds the master.
   contains rows the source disagrees with on *non-status* columns
   (e.g. `repositories.name` drift) — `ON CONFLICT DO NOTHING`
   retains the existing (newest-first) value without a word.
-- **Gap:** no test exercises the CLI handler `cmd_catalog_rebuild`
-  end-to-end (only the underlying `rebuild_catalog` /
-  `_merge_disc_catalogs` API).
+- **Gap:** the CLI handler `cmd_catalog_rebuild` is driven end to end
+  only for a damaged disc (`TestRebuildDamagedDisc`); every other test
+  goes through `rebuild_catalog`, in every order of its discs.
 
 **Source refs:**
 - `build_parser()` (argparse) in `src/lcsas/cli/parser.py`

@@ -103,11 +103,13 @@ def merged(
     """Rebuild a catalog from *discs* in every order they can be given.
 
     Each order rebuilds into a fresh copy of the catalog *into*, or into
-    a new catalog.  Every order must give the same tables, warnings and
-    errors: a catalog rebuild does not depend on the order of its discs
-    (FMA-06, #686).  Returns the result and the catalog of the first
-    order (the order given).
+    a new catalog.  Every order must give the same tables and the same
+    result (counts, warnings, errors, as-of date, label mark): a catalog
+    rebuild does not depend on the order of its discs (FMA-06, #686).
+    Returns the result and the catalog of the first order (the order
+    given).
     """
+    import dataclasses
     import itertools
     import shutil
 
@@ -121,8 +123,7 @@ def merged(
     first, first_output = runs[0]
     for result, output in runs[1:]:
         assert _dump_catalog(output) == _dump_catalog(first_output)
-        assert result.warnings == first.warnings
-        assert result.errors == first.errors
+        assert dataclasses.asdict(result) == dataclasses.asdict(first)
     return first, first_output
 
 
@@ -1169,7 +1170,9 @@ class TestRebuildDamagedDisc:
         os.utime(catalog_db, (mtime, mtime))
 
     def _three_discs(self, tmp_path: Path) -> list[Path]:
-        # Row freshness orders the merge: good1, damaged, good2.
+        # Row freshness would put the damaged disc between good1 and
+        # good2, but its catalog is refused when it is read (#963), so
+        # it never reaches the merge (see the #820 rollback tests).
         good1 = _build_disc(
             tmp_path, "good1", FRESH_MTIME,
             [("LCSAS_BD25_2026_0003", "uuid-g1", "VERIFIED",
@@ -1455,6 +1458,10 @@ class TestRebuildRollbackReached:
         assert _status(output, "uuid-1") == "DEPRECATED"
         assert _split(output) == (2, 3, 7)
         assert result.splits_merged == 1
+        # The failed disc's own rows went with it (#820).
+        assert _scalar(
+            output, "SELECT COUNT(*) FROM volumes WHERE uuid = ?", ("uuid-3",),
+        ) == 0
 
 
 class TestRebuildIntoMaster:
