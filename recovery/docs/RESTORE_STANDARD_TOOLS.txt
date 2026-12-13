@@ -70,7 +70,9 @@ backup set is one restic repository).  Then:
     #      is just copying -- identical files on two discs are harmless.
     #      A disc's folders are read-only and cp copies that, so chmod
     #      makes the copy writable again before the next disc adds to
-    #      the same folders.)
+    #      the same folders.  If cp reports an error reading a disc,
+    #      repair that disc (step 1) and run the loop again: a copy cut
+    #      short may have replaced a good file from another disc.)
     for d in /mnt/disc1 /mnt/disc2 /mnt/disc3 ; do        # list ALL your discs
         cp -R "$d"/data/. "$REPO/data/"
         chmod -R u+w "$REPO/data"
