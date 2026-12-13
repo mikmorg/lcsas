@@ -19,6 +19,7 @@ from lcsas.cli.common import (
     _log_no_config,
     _open_catalog,
     _resolve_db_path,
+    _typed_globals,
     estate_card_reminder,
 )
 from lcsas.log import get_logger, log_to_stderr
@@ -1180,14 +1181,7 @@ def _split_not_recorded_message(
     import shlex
 
     name = args.repo
-    if config is not None and getattr(args, "config_source", None) == "--config":
-        globals_ = f" --config {shlex.quote(str(args.config))}"
-    elif config is not None:
-        globals_ = ""
-    else:
-        globals_ = " --config <your lcsas.toml>"
-    if getattr(args, "db", None):
-        globals_ += f" --catalog {shlex.quote(str(args.db))}"
+    globals_ = _typed_globals(args, config_loaded=config is not None)
     split, cfg_k, cfg_n = (config.repo_split(name) if config is not None
                            else (False, 0, 0))
     record = (

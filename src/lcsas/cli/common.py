@@ -583,14 +583,20 @@ def password_card_reminder(
     )
 
 
-def _typed_globals(args: argparse.Namespace) -> str:
+def _typed_globals(
+    args: argparse.Namespace, *, config_loaded: bool = True,
+) -> str:
     """The ``--config``/``--catalog`` the owner typed, for a printed
-    command that must read the same archive."""
+    command that must read the same archive.  When the config did not
+    load (*config_loaded* false), ``--config <your lcsas.toml>`` for the
+    owner to fill in."""
     import shlex
 
     globals_ = ""
-    if getattr(args, "config_source", None) == "--config":
-        globals_ += f" --config {shlex.quote(str(args.config))}"
+    if not config_loaded:
+        globals_ = " --config <your lcsas.toml>"
+    elif getattr(args, "config_source", None) == "--config":
+        globals_ = f" --config {shlex.quote(str(args.config))}"
     if getattr(args, "db", None):
         globals_ += f" --catalog {shlex.quote(str(args.db))}"
     return globals_
