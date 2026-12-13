@@ -240,12 +240,14 @@ set-id rule: they compare the repository folders on the disc that have keys
 with those on the meta disc (or, when it has none, on the first data disc
 taken) and with the retired ones named in RETIRED_SETS.txt (restore.sh:
 disc_foreign, in_archive, disc_all_retired; restore.bat: :disc_foreign,
-:df_one, :retired_line). They read only those files, and decide before they
-choose a recovery tier, because they need the answer on a computer where
-tier 1 will not run. A disc that is not one is refused: its backup sets are
-not listed, its metadata is not copied and its catalog is not taken. Whether a
-catalog serves the backup set being restored is a separate question, the
-readers'.
+:df_one, :retired_line). They read only those files, and decide for the discs
+in reach before they choose a recovery tier, so the answer does not depend on
+any tier running. Which discs are in reach differs when tier 1's program is
+missing: restore.sh still asks for the newest data disc, and restore.bat does
+not (#631), so it judges only the discs already in a drive. A disc that is not
+one is refused: its backup sets are not listed, its metadata is not copied and
+its catalog is not taken. Whether a catalog serves the backup set being
+restored is a separate question, the readers'.
 _Avoid_: archive id (a disc has none), catalog for this backup set (the
 readers' question)
 

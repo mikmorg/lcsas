@@ -2183,32 +2183,41 @@ JOURNEYS: tuple[Journey, ...] = (
     # script from the files on the disc alone: metadata/<id>/keys
     # against the META disc's sets and its RETIRED_SETS.txt (restore.sh:
     # disc_foreign, in_archive, disc_all_retired, retired_lines;
-    # restore.bat: :disc_foreign, :df_one, :retired_line).  It is decided
-    # before a recovery tier is chosen, because it is needed on a
-    # computer where tier 1 will not run; whether a catalog is a catalog
-    # for this backup set is the readers' question, not this one.  So
-    # the META disc here has no restore program at all: each script
-    # still refuses the other archive's disc, takes the disc whose sets
-    # are all retired, lists its set and says #959's sentence, and only
-    # then stops with exit 64, before the folder question.  Python is
-    # turned off, so tier 3 cannot run from the computer's own python3.
+    # restore.bat: :disc_foreign, :df_one, :retired_line).  Each script
+    # decides it for the discs in reach before it chooses a recovery
+    # tier; whether a catalog is a catalog for this backup set is the
+    # readers' question, not this one.  So the META disc here has no
+    # restore program at all, and Python is turned off, so tier 3
+    # cannot run from the computer's own python3: each script still
+    # refuses the other archive's disc in reach, takes the disc in the
+    # drive whose sets are all retired, lists its set and says #959's
+    # sentence, and only then stops with exit 64, before the folder
+    # question.
+    # The discs are in reach from the start, and the newest data disc
+    # question is turned off (LCSAS_NEWEST_DISC_PROMPT=0), because the
+    # scripts differ there with no restore program: restore.sh still
+    # asks for the newest data disc (its no-recovery-binary guard comes
+    # later), and restore.bat does not ask with lcsas-restore.exe
+    # missing (#631, e7c6c290: "no data disc can be read").  That is the
+    # disc question, not the set-id rule; it is for the owner, not
+    # these two journeys.
     Journey(
         name="no restore program: a disc of another archive is still refused",
         archive=NO_TIER_FOREIGN,
-        env={"LCSAS_ALLOW_PYTHON_TIER": "0"},
-        typed=(Insert("foreign"), NEWEST),
-        expect=Expect(exit=ScriptExit.NO_RECOVERY_BIN,
-                      asked=("newest data disc", "newest data disc"),
+        env={"LCSAS_ALLOW_PYTHON_TIER": "0", "LCSAS_NEWEST_DISC_PROMPT": "0"},
+        foreign_in_reach=True,
+        typed=(),
+        expect=Expect(exit=ScriptExit.NO_RECOVERY_BIN, asked=(),
                       says=(r"The disc labelled OTHER_\w+ belongs to a\s+different "
                             r"LCSAS archive",)),
     ),
     Journey(
         name="no restore program: a disc whose sets are all retired is still taken",
         archive=NO_TIER_RETIRED,
-        env={"LCSAS_ALLOW_PYTHON_TIER": "0"},
-        typed=(Insert("oldest"), Pick(RETIRED)),
-        expect=Expect(exit=ScriptExit.NO_RECOVERY_BIN,
-                      asked=("newest data disc", "which set"),
+        env={"LCSAS_ALLOW_PYTHON_TIER": "0", "LCSAS_NEWEST_DISC_PROMPT": "0"},
+        in_drive="oldest",
+        typed=(Pick(RETIRED),),
+        expect=Expect(exit=ScriptExit.NO_RECOVERY_BIN, asked=("which set",),
                       says=(_RETIRED_SENTENCE,),
                       never_says=(r"different\s+LCSAS\s+archive",)),
         differs={"bat": Differs(because=("menu by number",))},
