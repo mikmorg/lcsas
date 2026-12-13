@@ -324,7 +324,10 @@ def test_rebuild_freshness_reads_the_newest_instant(tmp_path):
     a = _catalog_with_events(tmp_path, "a", ["2026-11-11 23:00:00",
                                              "2026-11-11T01:00:00+00:00"])
     b = _catalog_with_events(tmp_path, "b", ["2026-11-11T12:00:00+00:00"])
-    assert rebuild._source_freshness(a) > rebuild._source_freshness(b)
+    # Both catalogs label their volume 'V', so they cannot go through one
+    # rebuild: compare the freshness each is read with.
+    assert (rebuild._read_source(a.parent).freshness
+            > rebuild._read_source(b.parent).freshness)
 
 
 def test_utc_now_is_not_newer_than_sqlite_now(conn):

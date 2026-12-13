@@ -17,17 +17,6 @@ VOLUME_CREATED_AT = "2026-01-01 00:00:00"
 STALE_MTIME = 1_770_000_000.0  # 2026-02-02
 FRESH_MTIME = 1_780_000_000.0  # 2026-05-29
 
-_MERGED_TABLES = (
-    "repositories",
-    "locations",
-    "packs",
-    "volumes",
-    "snapshots",
-    "volume_packs",
-    "volume_copies",
-)
-
-
 def _build_disc(
     base: Path,
     name: str,
@@ -75,18 +64,75 @@ def _build_disc(
     return disc_dir
 
 
-def _dump_merged_tables(db_path: Path) -> dict[str, list[tuple]]:
-    """Full contents of every merged table, for order-independence checks."""
+def _dump_catalog(db_path: Path) -> dict[str, object]:
+    """Every row of every table a rebuild writes, sorted, plus the label
+    mark (``user_version``).  ``schema_version`` is left out: its
+    ``applied_at`` is the time the output was created."""
     conn = get_connection(db_path)
-    dump = {
-        table: [
-            tuple(row)
-            for row in conn.execute(f"SELECT * FROM {table} ORDER BY 1, 2")
+    try:
+        tables = [
+            str(r[0]) for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' "
+                "AND name NOT IN ('schema_version', 'sqlite_sequence') "
+                "ORDER BY name"
+            )
         ]
-        for table in _MERGED_TABLES
-    }
-    conn.close()
+        dump: dict[str, object] = {
+            table: sorted(
+                (tuple(row) for row in conn.execute(f"SELECT * FROM {table}")),
+                key=repr,
+            )
+            for table in tables
+        }
+        dump["user_version"] = conn.execute("PRAGMA user_version").fetchone()[0]
+    finally:
+        conn.close()
     return dump
+
+
+def _disc_catalog(base: Path, name: str) -> Path:
+    """The ``catalog.db`` path of a new, empty disc folder *base/name*."""
+    disc = base / name
+    disc.mkdir()
+    return disc / "catalog.db"
+
+
+def merged(
+    tmp_path: Path, *discs: Path, into: Path | None = None,
+) -> tuple[rebuild.RebuildResult, Path]:
+    """Rebuild a catalog from *discs* in every order they can be given.
+
+    Each order rebuilds into a fresh copy of the catalog *into*, or into
+    a new catalog.  Every order must give the same tables and the same
+    result (counts, warnings, errors, as-of date, label mark): a catalog
+    rebuild does not depend on the order of its discs (FMA-06, #686).
+    Returns the result and the catalog of the first order (the order
+    given).
+    """
+    import dataclasses
+    import itertools
+    import shutil
+
+    runs = []
+    for n, order in enumerate(itertools.permutations(discs)):
+        output = tmp_path / f"rebuilt-{n}" / "catalog.db"
+        output.parent.mkdir()
+        if into is not None:
+            shutil.copy2(into, output)
+        runs.append((rebuild.rebuild_catalog(list(order), output), output))
+    first, first_output = runs[0]
+    for result, output in runs[1:]:
+        assert _dump_catalog(output) == _dump_catalog(first_output)
+        assert dataclasses.asdict(result) == dataclasses.asdict(first)
+    return first, first_output
+
+
+def _scalar(db_path: Path, sql: str, params: tuple = ()) -> object:
+    conn = get_connection(db_path)
+    try:
+        return conn.execute(sql, params).fetchone()[0]
+    finally:
+        conn.close()
 
 
 class TestRebuildMerge:
@@ -94,13 +140,8 @@ class TestRebuildMerge:
 
     def test_merge_simple_volumes(self, tmp_path):
         """Merge a simple set of volumes from a source disc."""
-        # Create target DB
-        target_db = tmp_path / "target.db"
-        target_conn = get_connection(target_db)
-        schema.create_all(target_conn)
-
         # Create source DB with one volume
-        source_db = tmp_path / "source.db"
+        source_db = _disc_catalog(tmp_path, "disc")
         source_conn = get_connection(source_db)
         schema.create_all(source_conn)
         source_conn.execute(
@@ -116,118 +157,18 @@ class TestRebuildMerge:
         source_conn.close()
 
         # Merge
-        result = rebuild._merge_one_disc(target_conn, source_db)
+        result, output = merged(tmp_path, source_db.parent)
 
-        assert result["repositories"] == 1
-        assert result["volumes"] == 1
+        assert result.repositories_merged == 1
+        assert result.volumes_merged == 1
 
         # Verify data was copied
+        target_conn = get_connection(output)
         vol = target_conn.execute(
             "SELECT label, status FROM volumes WHERE uuid = ?", ("uuid-001",)
         ).fetchone()
         assert vol[0] == "VOL001"
         assert vol[1] == "VERIFIED"
-
-        target_conn.close()
-
-    def _status_conflict_dbs(self, tmp_path, target_status, source_status):
-        """Target DB holding *target_status*, source DB holding *source_status*
-        for the same volume uuid.  Returns (target_conn, source_db_path)."""
-        target_db = tmp_path / "target.db"
-        target_conn = get_connection(target_db)
-        schema.create_all(target_conn)
-
-        source_db = tmp_path / "source.db"
-        source_conn = get_connection(source_db)
-        schema.create_all(source_conn)
-
-        target_conn.execute(
-            "INSERT INTO volumes (label, uuid, media_type, capacity_bytes, status) "
-            "VALUES (?, ?, ?, ?, ?)",
-            ("VOL001", "same-uuid", "BD25", 25000000000, target_status),
-        )
-        target_conn.commit()
-
-        source_conn.execute(
-            "INSERT INTO volumes (label, uuid, media_type, capacity_bytes, status) "
-            "VALUES (?, ?, ?, ?, ?)",
-            ("VOL001", "same-uuid", "BD25", 25000000000, source_status),
-        )
-        source_conn.commit()
-        source_conn.close()
-        return target_conn, source_db
-
-    def test_merge_status_fresher_source_wins_including_downgrade(self, tmp_path):
-        """Recency wins (FMA-06): a fresher catalog's status is taken even
-        when it is a downgrade (VERIFIED → DESTROYED)."""
-        target_conn, source_db = self._status_conflict_dbs(
-            tmp_path, "VERIFIED", "DESTROYED"
-        )
-
-        warnings: list[str] = []
-        rebuild._merge_one_disc(
-            target_conn,
-            source_db,
-            source_freshness=200.0,
-            status_freshness={"same-uuid": 100.0},
-            warnings=warnings,
-        )
-
-        vol = target_conn.execute(
-            "SELECT status FROM volumes WHERE uuid = ?", ("same-uuid",)
-        ).fetchone()
-        assert vol[0] == "DESTROYED"
-        assert warnings == []
-
-        target_conn.close()
-
-    def test_merge_status_staler_source_cannot_resurrect(self, tmp_path):
-        """A stale catalog claiming a destroyed volume is VERIFIED must not
-        win — the fresh status is kept and a warning names the volume."""
-        target_conn, source_db = self._status_conflict_dbs(
-            tmp_path, "DESTROYED", "VERIFIED"
-        )
-
-        warnings: list[str] = []
-        rebuild._merge_one_disc(
-            target_conn,
-            source_db,
-            source_freshness=100.0,
-            status_freshness={"same-uuid": 200.0},
-            warnings=warnings,
-        )
-
-        vol = target_conn.execute(
-            "SELECT status FROM volumes WHERE uuid = ?", ("same-uuid",)
-        ).fetchone()
-        assert vol[0] == "DESTROYED"
-        assert len(warnings) == 1
-        assert "VOL001" in warnings[0]
-        assert "lcsas verify VOL001 --disc" in warnings[0]
-
-        target_conn.close()
-
-    def test_merge_status_staler_lower_rank_keeps_target_quietly(self, tmp_path):
-        """A stale catalog with a LESS-alive status is ignored without a
-        warning — only the resurrection direction is alarming."""
-        target_conn, source_db = self._status_conflict_dbs(
-            tmp_path, "VERIFIED", "BURNED"
-        )
-
-        warnings: list[str] = []
-        rebuild._merge_one_disc(
-            target_conn,
-            source_db,
-            source_freshness=100.0,
-            status_freshness={"same-uuid": 200.0},
-            warnings=warnings,
-        )
-
-        vol = target_conn.execute(
-            "SELECT status FROM volumes WHERE uuid = ?", ("same-uuid",)
-        ).fetchone()
-        assert vol[0] == "VERIFIED"
-        assert warnings == []
 
         target_conn.close()
 
@@ -237,7 +178,7 @@ class TestRebuildMerge:
         target_conn = get_connection(target_db)
         schema.create_all(target_conn)
 
-        source_db = tmp_path / "source.db"
+        source_db = _disc_catalog(tmp_path, "disc")
         source_conn = get_connection(source_db)
         schema.create_all(source_conn)
 
@@ -261,6 +202,7 @@ class TestRebuildMerge:
             (pack_sha, 1000, "repo1"),
         )
         target_conn.commit()
+        target_conn.close()
 
         source_conn.execute(
             "INSERT INTO packs (sha256, size_bytes, repo_id) VALUES (?, ?, ?)",
@@ -269,16 +211,15 @@ class TestRebuildMerge:
         source_conn.commit()
         source_conn.close()
 
-        # Merge
-        rebuild._merge_one_disc(target_conn, source_db)
+        # Merge into the catalog that already holds the pack.
+        result, output = merged(tmp_path, source_db.parent, into=target_db)
 
         # Pack should not be duplicated (INSERT OR IGNORE)
-        count = target_conn.execute(
-            "SELECT COUNT(*) FROM packs WHERE sha256 = ?", (pack_sha,)
-        ).fetchone()[0]
+        assert result.packs_merged == 0
+        count = _scalar(
+            output, "SELECT COUNT(*) FROM packs WHERE sha256 = ?", (pack_sha,)
+        )
         assert count == 1
-
-        target_conn.close()
 
     def test_rebuild_catalog_skip_missing_disc(self, tmp_path):
         """Skip discs that don't have a catalog.db file."""
@@ -372,7 +313,7 @@ class TestRebuildMerge:
         target_conn = get_connection(target_db)
         schema.create_all(target_conn)
 
-        source_db = tmp_path / "source.db"
+        source_db = _disc_catalog(tmp_path, "disc")
         source_conn = get_connection(source_db)
         schema.create_all(source_conn)
 
@@ -401,10 +342,12 @@ class TestRebuildMerge:
         source_conn.close()
 
         # Merge
-        result = rebuild._merge_one_disc(target_conn, source_db)
+        target_conn.close()
+        result, output = merged(tmp_path, source_db.parent, into=target_db)
+        target_conn = get_connection(output)
 
         # Verify snapshot was merged
-        assert result["snapshots"] == 1
+        assert result.snapshots_merged == 1
         snap = target_conn.execute(
             "SELECT snapshot_id, hostname FROM snapshots WHERE snapshot_id = ?",
             ("snap-001",),
@@ -421,7 +364,7 @@ class TestRebuildMerge:
         target_conn = get_connection(target_db)
         schema.create_all(target_conn)
 
-        source_db = tmp_path / "source.db"
+        source_db = _disc_catalog(tmp_path, "disc")
         source_conn = get_connection(source_db)
         schema.create_all(source_conn)
 
@@ -465,10 +408,14 @@ class TestRebuildMerge:
         source_conn.close()
 
         # Merge
-        result = rebuild._merge_one_disc(target_conn, source_db)
+        target_conn.close()
+        result, output = merged(tmp_path, source_db.parent, into=target_db)
+        target_conn = get_connection(output)
 
         # Verify volume_packs was created with correct ID translation
-        assert result["volume_packs"] == 1
+        assert result.volumes_merged == 1 and result.packs_merged == 1
+        assert target_conn.execute(
+            "SELECT COUNT(*) FROM volume_packs").fetchone()[0] == 1
         vp = target_conn.execute(
             """SELECT vp.volume_id, vp.pack_id, v.uuid, p.sha256
                FROM volume_packs vp
@@ -487,7 +434,7 @@ class TestRebuildMerge:
         target_conn = get_connection(target_db)
         schema.create_all(target_conn)
 
-        source_db = tmp_path / "source.db"
+        source_db = _disc_catalog(tmp_path, "disc")
         source_conn = get_connection(source_db)
         schema.create_all(source_conn)
 
@@ -524,10 +471,14 @@ class TestRebuildMerge:
         source_conn.close()
 
         # Merge
-        result = rebuild._merge_one_disc(target_conn, source_db)
+        target_conn.close()
+        result, output = merged(tmp_path, source_db.parent, into=target_db)
+        target_conn = get_connection(output)
 
         # Verify volume_copies with all fields
-        assert result["volume_copies"] == 1
+        assert result.ok and result.locations_merged == 0
+        assert target_conn.execute(
+            "SELECT COUNT(*) FROM volume_copies").fetchone()[0] == 1
         vc = target_conn.execute(
             "SELECT location, status, burn_date, notes, iso_sha256, last_verified_at, media_serial "
             "FROM volume_copies WHERE location = ?",
@@ -552,7 +503,7 @@ class TestRebuildMerge:
         target_conn = get_connection(target_db)
         schema.create_all(target_conn)
 
-        source_db = tmp_path / "source.db"
+        source_db = _disc_catalog(tmp_path, "disc")
         source_conn = get_connection(source_db)
         schema.create_all(source_conn)
 
@@ -581,10 +532,12 @@ class TestRebuildMerge:
         source_conn.commit()
         source_conn.close()
 
-        result = rebuild._merge_one_disc(target_conn, source_db)
-        assert result["volume_events"] == 1
-        assert result["burn_sessions"] == 1
-        assert result["session_volumes"] == 1
+        target_conn.close()
+        result, output = merged(tmp_path, source_db.parent, into=target_db)
+        target_conn = get_connection(output)
+        assert result.events_merged == 1
+        assert result.sessions_merged == 1
+        assert result.session_volumes_merged == 1
 
         tgt_vol_id = target_conn.execute(
             "SELECT volume_id FROM volumes WHERE uuid = ?", ("uuid-evt",)
@@ -611,9 +564,6 @@ class TestRebuildMerge:
     def test_rebuild_events_dedupe_across_two_discs(self, tmp_path):
         """The same event present on two discs must land once (the natural
         triple is volume-uuid + type + date + detail)."""
-        target_db = tmp_path / "target.db"
-        target_conn = get_connection(target_db)
-        schema.create_all(target_conn)
 
         def _make_source(path: Path) -> Path:
             conn = get_connection(path)
@@ -635,19 +585,16 @@ class TestRebuildMerge:
             conn.close()
             return path
 
-        src1 = _make_source(tmp_path / "s1.db")
-        src2 = _make_source(tmp_path / "s2.db")
+        src1 = _make_source(_disc_catalog(tmp_path, "s1"))
+        src2 = _make_source(_disc_catalog(tmp_path, "s2"))
 
-        r1 = rebuild._merge_one_disc(target_conn, src1)
-        r2 = rebuild._merge_one_disc(target_conn, src2)
-        assert r1["volume_events"] == 1
-        assert r2["volume_events"] == 0  # already present, deduped
+        result, output = merged(tmp_path, src1.parent, src2.parent)
+        # Merged from the first disc; the second's is already there.
+        assert result.discs_processed == 2
+        assert result.events_merged == 1
 
-        count = target_conn.execute(
-            "SELECT COUNT(*) FROM volume_events"
-        ).fetchone()[0]
+        count = _scalar(output, "SELECT COUNT(*) FROM volume_events")
         assert count == 1
-        target_conn.close()
 
     def test_rebuild_tolerates_catalog_without_event_tables(self, tmp_path):
         """A v3-era-shaped source (no volume_events/burn_sessions/
@@ -661,7 +608,7 @@ class TestRebuildMerge:
         # tables that arrived later (volume_events / burn_sessions /
         # session_volumes).  Dropping them off a real schema keeps every
         # other table shaped exactly as the rebuild SELECTs expect.
-        source_db = tmp_path / "source.db"
+        source_db = _disc_catalog(tmp_path, "disc")
         source_conn = get_connection(source_db)
         schema.create_all(source_conn)
         for tbl in ("session_volumes", "burn_sessions", "volume_events"):
@@ -674,11 +621,13 @@ class TestRebuildMerge:
         source_conn.commit()
         source_conn.close()
 
-        result = rebuild._merge_one_disc(target_conn, source_db)
-        assert result["volumes"] == 1
-        assert result["volume_events"] == 0
-        assert result["burn_sessions"] == 0
-        assert result["session_volumes"] == 0
+        target_conn.close()
+        result, output = merged(tmp_path, source_db.parent, into=target_db)
+        target_conn = get_connection(output)
+        assert result.volumes_merged == 1
+        assert result.events_merged == 0
+        assert result.sessions_merged == 0
+        assert result.session_volumes_merged == 0
 
         vol = target_conn.execute(
             "SELECT label FROM volumes WHERE uuid = ?", ("uuid-old",)
@@ -729,75 +678,50 @@ class TestRebuildPreservesRepoStatus:
         conn.commit()
         conn.close()
 
-    def test_retired_survives_a_rebuild(self, tmp_path):
-        target_db = tmp_path / "target.db"
-        target_conn = get_connection(target_db)
-        schema.create_all(target_conn)
+    @staticmethod
+    def _ghost_status(db: Path) -> object:
+        return _scalar(
+            db, "SELECT status FROM repositories WHERE repo_id = ?", ("ghost",)
+        )
 
-        source_db = tmp_path / "source.db"
+    def test_retired_survives_a_rebuild(self, tmp_path):
+        source_db = _disc_catalog(tmp_path, "disc")
         self._source_with_repo(source_db, status="retired")
 
-        assert rebuild._merge_one_disc(target_conn, source_db)["repositories"] == 1
-
-        row = target_conn.execute(
-            "SELECT status FROM repositories WHERE repo_id = ?", ("ghost",)
-        ).fetchone()
-        assert row[0] == "retired"
-        target_conn.close()
+        result, output = merged(tmp_path, source_db.parent)
+        assert result.repositories_merged == 1
+        assert self._ghost_status(output) == "retired"
 
     def test_active_stays_active(self, tmp_path):
-        target_db = tmp_path / "target.db"
-        target_conn = get_connection(target_db)
-        schema.create_all(target_conn)
-
-        source_db = tmp_path / "source.db"
+        source_db = _disc_catalog(tmp_path, "disc")
         self._source_with_repo(source_db, status="active")
 
-        rebuild._merge_one_disc(target_conn, source_db)
-        row = target_conn.execute(
-            "SELECT status FROM repositories WHERE repo_id = ?", ("ghost",)
-        ).fetchone()
-        assert row[0] == "active"
-        target_conn.close()
+        _result, output = merged(tmp_path, source_db.parent)
+        assert self._ghost_status(output) == "active"
 
     def test_pre_v10_disc_catalog_merges_as_active(self, tmp_path):
         """A v≤9 disc has no `status` column at all — probe, don't raise."""
-        target_db = tmp_path / "target.db"
-        target_conn = get_connection(target_db)
-        schema.create_all(target_conn)
-
-        source_db = tmp_path / "source.db"
+        source_db = _disc_catalog(tmp_path, "disc")
         self._source_with_repo(source_db, with_status_col=False)
 
-        assert rebuild._merge_one_disc(target_conn, source_db)["repositories"] == 1
-        row = target_conn.execute(
-            "SELECT status FROM repositories WHERE repo_id = ?", ("ghost",)
-        ).fetchone()
-        assert row[0] == "active"
-        target_conn.close()
+        result, output = merged(tmp_path, source_db.parent)
+        assert result.repositories_merged == 1
+        assert self._ghost_status(output) == "active"
 
     def test_freshest_disc_owns_the_status(self, tmp_path):
         """rebuild_catalog merges discs freshest-first with INSERT OR IGNORE,
         so the freshest catalog that mentions a repo owns its status — the
         same rule volumes follow."""
-        target_db = tmp_path / "target.db"
-        target_conn = get_connection(target_db)
-        schema.create_all(target_conn)
-
-        stale = tmp_path / "stale.db"
-        fresh = tmp_path / "fresh.db"
+        stale = _disc_catalog(tmp_path, "stale")
+        fresh = _disc_catalog(tmp_path, "fresh")
         self._source_with_repo(stale, status="active")
         self._source_with_repo(fresh, status="retired")
+        # No row has a timestamp that counts: the file times decide.
+        os.utime(stale, (STALE_MTIME, STALE_MTIME))
+        os.utime(fresh, (FRESH_MTIME, FRESH_MTIME))
 
-        # Freshest first, exactly as rebuild_catalog orders them.
-        rebuild._merge_one_disc(target_conn, fresh)
-        rebuild._merge_one_disc(target_conn, stale)
-
-        row = target_conn.execute(
-            "SELECT status FROM repositories WHERE repo_id = ?", ("ghost",)
-        ).fetchone()
-        assert row[0] == "retired"
-        target_conn.close()
+        _result, output = merged(tmp_path, stale.parent, fresh.parent)
+        assert self._ghost_status(output) == "retired"
 
 
 class TestRecencyAwareRebuild:
@@ -825,40 +749,34 @@ class TestRecencyAwareRebuild:
             packs=((sha, 1000, 0, "uuid-001"),),
         )
 
-        dumps = []
-        for idx, order in enumerate(([stale, fresh], [fresh, stale])):
-            output_db = tmp_path / f"master-{idx}.db"
-            result = rebuild.rebuild_catalog(order, output_db)
-            assert result.ok
+        # merged() rebuilds in both feed orders and asserts the same
+        # tables and warnings.
+        result, output_db = merged(tmp_path, stale, fresh)
+        assert result.ok
 
-            conn = get_connection(output_db)
-            status = conn.execute(
-                "SELECT status FROM volumes WHERE uuid = ?", ("uuid-001",)
-            ).fetchone()[0]
-            assert status == "DESTROYED"
+        conn = get_connection(output_db)
+        status = conn.execute(
+            "SELECT status FROM volumes WHERE uuid = ?", ("uuid-001",)
+        ).fetchone()[0]
+        assert status == "DESTROYED"
 
-            # Exactly one resurrection warning (emitted when the stale
-            # disc was processed), naming the volume and the remedy.
-            assert len(result.warnings) == 1
-            warning = result.warnings[0]
-            assert "VOL001" in warning
-            assert "VERIFIED" in warning
-            assert "DESTROYED" in warning
-            assert "lcsas verify VOL001 --disc" in warning
+        # Exactly one resurrection warning (emitted when the stale
+        # disc was processed), naming the volume and the remedy.
+        assert len(result.warnings) == 1
+        warning = result.warnings[0]
+        assert "VOL001" in warning
+        assert "VERIFIED" in warning
+        assert "DESTROYED" in warning
+        assert "lcsas verify VOL001 --disc" in warning
 
-            # Restore planning on the rebuilt catalog must NOT offer the
-            # destroyed volume as a pick — its packs go through the
-            # deprecated_disc_labels warning channel instead.
-            pick = RestorePlanner(conn).generate_pick_list([sha])
-            assert pick.volumes == {}
-            assert sha in pick.missing_packs
-            assert pick.deprecated_disc_labels == {"VOL001": [sha]}
-            conn.close()
-
-            dumps.append(_dump_merged_tables(output_db))
-
-        # Order-independence: all merged tables byte-identical.
-        assert dumps[0] == dumps[1]
+        # Restore planning on the rebuilt catalog must NOT offer the
+        # destroyed volume as a pick — its packs go through the
+        # deprecated_disc_labels warning channel instead.
+        pick = RestorePlanner(conn).generate_pick_list([sha])
+        assert pick.volumes == {}
+        assert sha in pick.missing_packs
+        assert pick.deprecated_disc_labels == {"VOL001": [sha]}
+        conn.close()
 
     def test_pack_fields_prefer_freshest_catalog(self, tmp_path):
         """Sources disagree on is_pruned/size_bytes: both feed orders must
@@ -879,28 +797,40 @@ class TestRecencyAwareRebuild:
             packs=((sha, 2222, 1, "uuid-001"),),
         )
 
-        dumps = []
-        for idx, order in enumerate(([stale, fresh], [fresh, stale])):
-            output_db = tmp_path / f"master-{idx}.db"
-            result = rebuild.rebuild_catalog(order, output_db)
-            assert result.ok
+        result, output_db = merged(tmp_path, stale, fresh)
+        assert result.ok
 
-            conn = get_connection(output_db)
-            row = conn.execute(
-                "SELECT size_bytes, is_pruned FROM packs WHERE sha256 = ?",
-                (sha,),
-            ).fetchone()
-            conn.close()
-            assert (row[0], row[1]) == (2222, 1)
+        conn = get_connection(output_db)
+        row = conn.execute(
+            "SELECT size_bytes, is_pruned FROM packs WHERE sha256 = ?",
+            (sha,),
+        ).fetchone()
+        conn.close()
+        assert (row[0], row[1]) == (2222, 1)
 
-            # One summary warning about the is_pruned disagreement —
-            # statuses agree, so it is the only warning.
-            assert len(result.warnings) == 1
-            assert "is_pruned" in result.warnings[0]
+        # One summary warning about the is_pruned disagreement —
+        # statuses agree, so it is the only warning.
+        assert len(result.warnings) == 1
+        assert "is_pruned" in result.warnings[0]
 
-            dumps.append(_dump_merged_tables(output_db))
-
-        assert dumps[0] == dumps[1]
+    def test_staler_lower_rank_keeps_the_fresh_status_quietly(self, tmp_path):
+        """A stale catalog with a LESS-alive status is ignored without a
+        warning — only the resurrection direction is alarming."""
+        stale = _build_disc(
+            tmp_path, "stale", STALE_MTIME,
+            [("VOL001", "uuid-001", "BURNED", VOLUME_CREATED_AT)],
+        )
+        fresh = _build_disc(
+            tmp_path, "fresh", FRESH_MTIME,
+            [("VOL001", "uuid-001", "VERIFIED", VOLUME_CREATED_AT)],
+        )
+        result, output_db = merged(tmp_path, stale, fresh)
+        assert result.ok
+        assert _scalar(
+            output_db, "SELECT status FROM volumes WHERE uuid = ?",
+            ("uuid-001",),
+        ) == "VERIFIED"
+        assert result.warnings == []
 
     def test_freshness_falls_back_to_max_created_at(self, tmp_path):
         """Equal mtimes (older than every row): the row-derived
@@ -924,18 +854,14 @@ class TestRecencyAwareRebuild:
             ],
         )
 
-        for idx, order in enumerate(([stale, fresh], [fresh, stale])):
-            output_db = tmp_path / f"master-{idx}.db"
-            result = rebuild.rebuild_catalog(order, output_db)
-            assert result.ok
-
-            conn = get_connection(output_db)
-            status = conn.execute(
-                "SELECT status FROM volumes WHERE uuid = ?", ("uuid-001",)
-            ).fetchone()[0]
-            conn.close()
-            assert status == "DESTROYED"
-            assert len(result.warnings) == 1
+        result, output_db = merged(tmp_path, stale, fresh)
+        assert result.ok
+        status = _scalar(
+            output_db, "SELECT status FROM volumes WHERE uuid = ?",
+            ("uuid-001",),
+        )
+        assert status == "DESTROYED"
+        assert len(result.warnings) == 1
 
     def test_newer_rows_beat_a_newer_file_mtime(self, tmp_path):
         """#686: the older catalog was copied without keeping its mtime, so
@@ -956,24 +882,17 @@ class TestRecencyAwareRebuild:
                 ("VOL002", "uuid-002", "VERIFIED", "2026-04-01 00:00:00"),
             ],
         )
-        assert (
-            rebuild._source_freshness(newer_rows / "catalog.db")
-            > rebuild._source_freshness(older_rows / "catalog.db")
+        result, output_db = merged(tmp_path, older_rows, newer_rows)
+        assert result.ok
+        assert result.newest_disc == str(newer_rows)
+        status = _scalar(
+            output_db, "SELECT status FROM volumes WHERE uuid = ?",
+            ("uuid-001",),
         )
-        for idx, order in enumerate(([older_rows, newer_rows],
-                                     [newer_rows, older_rows])):
-            output_db = tmp_path / f"master-{idx}.db"
-            result = rebuild.rebuild_catalog(order, output_db)
-            assert result.ok
-            conn = get_connection(output_db)
-            status = conn.execute(
-                "SELECT status FROM volumes WHERE uuid = ?", ("uuid-001",)
-            ).fetchone()[0]
-            conn.close()
-            assert status == "DESTROYED"
-            # The older catalog's VERIFIED is reported, not applied.
-            assert len(result.warnings) == 1
-            assert "VOL001" in result.warnings[0]
+        assert status == "DESTROYED"
+        # The older catalog's VERIFIED is reported, not applied.
+        assert len(result.warnings) == 1
+        assert "VOL001" in result.warnings[0]
 
     def test_event_dates_count_as_row_freshness(self, tmp_path):
         """A later event (a verify, a location move) makes a catalog newer
@@ -994,10 +913,16 @@ class TestRecencyAwareRebuild:
         conn.commit()
         conn.close()
         os.utime(b / "catalog.db", (STALE_MTIME, STALE_MTIME))
-        assert (
-            rebuild._source_freshness(b / "catalog.db")
-            > rebuild._source_freshness(a / "catalog.db")
-        )
+        # Without the event, a's newer file would make it the fresher
+        # catalog, its BURNED would win and b's VERIFIED would warn.
+        result, output_db = merged(tmp_path, a, b)
+        assert result.ok
+        assert result.newest_disc == str(b)
+        assert _scalar(
+            output_db, "SELECT status FROM volumes WHERE uuid = ?",
+            ("uuid-001",),
+        ) == "VERIFIED"
+        assert result.warnings == []
 
 
 class TestRebuildKeepsPasswordSplits:
@@ -1057,15 +982,13 @@ class TestRebuildKeepsPasswordSplits:
         new_split = self._disc_with_split(
             tmp_path, "stale", 1_000, (3, 4, 2, "2026-10-01T10:00:00+00:00"),
         )
-        for order, name in (([old_split, new_split], "a"),
-                            ([new_split, old_split], "b")):
-            out = tmp_path / f"rebuilt-{name}.db"
-            assert rebuild.rebuild_catalog(order, out).ok
-            conn = get_connection(out)
-            record = get_split_for_repo(conn, "repo1")
-            conn.close()
-            assert record is not None
-            assert (record.threshold, record.shares, record.slip39_id) == (3, 4, 2)
+        result, out = merged(tmp_path, old_split, new_split)
+        assert result.ok
+        conn = get_connection(out)
+        record = get_split_for_repo(conn, "repo1")
+        conn.close()
+        assert record is not None
+        assert (record.threshold, record.shares, record.slip39_id) == (3, 4, 2)
 
     def test_cleared_split_stays_cleared(self, tmp_path: Path) -> None:
         """#686: disc 1 records a split; the split was cleared before disc 2
@@ -1082,14 +1005,12 @@ class TestRebuildKeepsPasswordSplits:
             tmp_path, "d2", STALE_MTIME,
             [("LCSAS_d2", "uuid-d2", "STAGING", "2026-03-01 00:00:00")],
         )
-        for order, name in (([disc1, disc2], "a"), ([disc2, disc1], "b")):
-            out = tmp_path / f"rebuilt-{name}.db"
-            result = rebuild.rebuild_catalog(order, out)
-            assert result.ok
-            assert result.splits_merged == 0
-            conn = get_connection(out)
-            assert get_split_for_repo(conn, "repo1") is None
-            conn.close()
+        result, out = merged(tmp_path, disc1, disc2)
+        assert result.ok
+        assert result.splits_merged == 0
+        conn = get_connection(out)
+        assert get_split_for_repo(conn, "repo1") is None
+        conn.close()
 
     def test_split_kept_when_the_newer_disc_still_records_it(
         self, tmp_path: Path,
@@ -1122,6 +1043,73 @@ class TestRebuildKeepsPasswordSplits:
         conn.close()
         result = rebuild.rebuild_catalog([disc], tmp_path / "rebuilt.db")
         assert result.ok and result.splits_merged == 0
+
+
+class TestSplitRecordColumns:
+    """A rebuild copies every column of a split record (``key_escrow``)
+    that the disc catalog and the output catalog both have, so a column a
+    later schema adds travels through a rebuild with no edit to it."""
+
+    @staticmethod
+    def _rows(db: Path) -> list[tuple]:
+        conn = get_connection(db)
+        try:
+            return [tuple(r) for r in conn.execute(
+                "SELECT * FROM key_escrow ORDER BY repo_id")]
+        finally:
+            conn.close()
+
+    def test_every_column_survives_a_rebuild(self, tmp_path: Path) -> None:
+        disc = TestRebuildKeepsPasswordSplits._disc_with_split(
+            tmp_path, "d1", FRESH_MTIME,
+            (3, 5, 4242, "2026-10-01T10:00:00+00:00"),
+        )
+        result, output = merged(tmp_path, disc)
+        assert result.ok and result.splits_merged == 1
+        assert self._rows(output) == self._rows(disc / "catalog.db")
+
+    def test_a_column_both_catalogs_have_travels(self, tmp_path: Path) -> None:
+        """The output and one disc have an extra column: its value is
+        copied.  A disc without the column gives it the default."""
+        extra = ("ALTER TABLE key_escrow ADD COLUMN probe TEXT NOT NULL "
+                 "DEFAULT 'unset'")
+        master = tmp_path / "master.db"
+        conn = get_connection(master)
+        schema.create_all(conn)
+        conn.execute(extra)
+        conn.commit()
+        conn.close()
+
+        with_column = _build_disc(
+            tmp_path, "with", FRESH_MTIME,
+            [(_label(1), "uuid-1", "BURNED", VOLUME_CREATED_AT)],
+        )
+        _keep_mtime_write(with_column / "catalog.db", [
+            (extra, ()),
+            ("INSERT INTO key_escrow (repo_id, threshold, shares, slip39_id, "
+             "split_at, probe) VALUES ('repo1', 2, 3, 7, "
+             "'2026-02-01T00:00:00+00:00', 'carried')", ()),
+        ])
+        # The staler disc knows repo1 too, so its repo2 split is the one
+        # it decides.
+        without_column = _build_disc(
+            tmp_path, "without", STALE_MTIME,
+            [(_label(2), "uuid-2", "BURNED", VOLUME_CREATED_AT)],
+        )
+        _keep_mtime_write(without_column / "catalog.db", [(
+            "INSERT INTO key_escrow (repo_id, threshold, shares, slip39_id, "
+            "split_at) VALUES ('repo2', 3, 5, 9, '2026-01-15T00:00:00+00:00')",
+            (),
+        )])
+
+        result, output = merged(
+            tmp_path, with_column, without_column, into=master,
+        )
+        assert result.ok and result.splits_merged == 2
+        assert self._rows(output) == [
+            ("repo1", 2, 3, 7, "2026-02-01T00:00:00+00:00", "carried"),
+            ("repo2", 3, 5, 9, "2026-01-15T00:00:00+00:00", "unset"),
+        ]
 
 
 def test_repo_remove_drops_its_split_record(tmp_path: Path, capsys) -> None:
@@ -1182,7 +1170,9 @@ class TestRebuildDamagedDisc:
         os.utime(catalog_db, (mtime, mtime))
 
     def _three_discs(self, tmp_path: Path) -> list[Path]:
-        # Row freshness orders the merge: good1, damaged, good2.
+        # Row freshness would put the damaged disc between good1 and
+        # good2, but its catalog is refused when it is read (#963), so
+        # it never reaches the merge (see the #820 rollback tests).
         good1 = _build_disc(
             tmp_path, "good1", FRESH_MTIME,
             [("LCSAS_BD25_2026_0003", "uuid-g1", "VERIFIED",
@@ -1211,11 +1201,10 @@ class TestRebuildDamagedDisc:
     def test_good_damaged_good(self, tmp_path: Path) -> None:
         discs = self._three_discs(tmp_path)
         output_db = tmp_path / "master.db"
-        # The damaged disc is merged second: a good disc follows it.
-        good1, damaged, good2 = (
-            rebuild._source_freshness(d / "catalog.db") for d in discs
-        )
-        assert good1 > damaged > good2
+        # Since #963 the damaged file is refused when it is read, before
+        # any merge (the #820 rollback itself: TestRebuildRollbackReached).
+        damaged = discs[1]
+        assert rebuild._read_source(damaged).refusal
 
         result = rebuild.rebuild_catalog(discs, output_db)
 
@@ -1319,3 +1308,352 @@ def test_disc_catalog_states(tmp_path: Path) -> None:
     state = inspect_disc_catalog(good)
     assert state.kind == "newer"
     assert f"schema v{schema.CURRENT_SCHEMA_VERSION + 1}" in state.describe()
+
+
+# ── Characterization of the merge state (C3, #1160) ──────────────────
+#
+# These pin what a catalog rebuild does through rebuild_catalog: the
+# #820 rollback (actually reached: since #963 a damaged file is refused
+# before any merge), a rebuild into an existing master catalog (the
+# freshness baseline and its +inf tie), and the order and text of every
+# warning, error and log line.
+
+def _label(n: int) -> str:
+    return f"LCSAS_BD25_2026_{n:04d}"
+
+
+def _keep_mtime_write(catalog_db: Path, sql: list[tuple[str, tuple]]) -> None:
+    """Run *sql* on a disc catalog with foreign keys off (a raw
+    connection), keeping the file's mtime."""
+    import sqlite3
+
+    mtime = catalog_db.stat().st_mtime
+    conn = sqlite3.connect(catalog_db)
+    for statement, params in sql:
+        conn.execute(statement, params)
+    conn.commit()
+    conn.close()
+    os.utime(catalog_db, (mtime, mtime))
+
+
+def _add_disc_at_unknown_place(disc: Path, volume_uuid: str,
+                               burn_date: str) -> None:
+    """A disc record whose location is in no locations row: the merge of
+    this disc catalog fails on the output's FOREIGN KEY check."""
+    _keep_mtime_write(disc / "catalog.db", [(
+        "INSERT INTO volume_copies (volume_id, location, status, burn_date, "
+        "uuid) SELECT volume_id, 'nowhere', 'ACTIVE', ?, ? FROM volumes "
+        "WHERE uuid = ?",
+        (burn_date, f"disc-of-{volume_uuid}", volume_uuid),
+    )])
+
+
+def _write_volume_info(disc: Path, label: str, uuid_: str) -> None:
+    (disc / "volume_info.json").write_text(
+        f'{{"label": "{label}", "uuid": "{uuid_}"}}', encoding="utf-8",
+    )
+
+
+def _status(db: Path, uuid_: str) -> str:
+    conn = get_connection(db)
+    try:
+        return str(conn.execute(
+            "SELECT status FROM volumes WHERE uuid = ?", (uuid_,)
+        ).fetchone()[0])
+    finally:
+        conn.close()
+
+
+def _split(db: Path, repo_id: str = "repo1") -> tuple | None:
+    conn = get_connection(db)
+    try:
+        row = conn.execute(
+            "SELECT threshold, shares, slip39_id FROM key_escrow "
+            "WHERE repo_id = ?", (repo_id,)
+        ).fetchone()
+    finally:
+        conn.close()
+    return None if row is None else tuple(row)
+
+
+def _resurrection(label: str, stale: str, fresh: str) -> str:
+    return (
+        f"volume {label}: an older disc catalog records {stale} but a "
+        f"newer one records {fresh} — keeping {fresh}. If you physically "
+        f"hold a disc of this volume, verify it with 'lcsas verify {label} "
+        f"--disc'."
+    )
+
+
+class TestRebuildRollbackReached:
+    """#820, reached: a disc catalog that reads fine but fails to merge."""
+
+    def test_failed_disc_leaves_no_warning_and_no_status(
+        self, tmp_path: Path,
+    ) -> None:
+        fresh = _build_disc(
+            tmp_path, "fresh", STALE_MTIME,
+            [(_label(1), "uuid-1", "DESTROYED", "2026-03-01 00:00:00")],
+        )
+        stale = _build_disc(
+            tmp_path, "stale", FRESH_MTIME,
+            [(_label(1), "uuid-1", "VERIFIED", "2026-01-01 00:00:00")],
+        )
+        _add_disc_at_unknown_place(stale, "uuid-1", "2026-01-02")
+        assert not rebuild._read_source(stale).refusal
+
+        output = tmp_path / "master.db"
+        result = rebuild.rebuild_catalog([stale, fresh], output)
+
+        assert (result.discs_processed, result.discs_skipped) == (1, 1)
+        assert len(result.errors) == 1
+        assert "FOREIGN KEY constraint failed" in result.errors[0]
+        # The stale disc's resurrection warning went with its merge.
+        assert result.warnings == []
+        assert _status(output, "uuid-1") == "DESTROYED"
+
+    def test_failed_fresher_disc_does_not_keep_its_freshness(
+        self, tmp_path: Path,
+    ) -> None:
+        """The failed disc is the freshest and touched a volume and a
+        split record the master already had.  Its freshness for them is
+        rolled back with its rows, so a staler disc that is still newer
+        than the master decides both."""
+        master = _build_disc(
+            tmp_path, "master", STALE_MTIME,
+            [(_label(1), "uuid-1", "VERIFIED", "2026-01-01 00:00:00")],
+        )
+        failing = _build_disc(
+            tmp_path, "failing", STALE_MTIME,
+            [(_label(1), "uuid-1", "DESTROYED", "2026-01-01 00:00:00"),
+             (_label(3), "uuid-3", "VERIFIED", "2026-05-01 00:00:00")],
+        )
+        # repo1 (known, no split: it would clear repo1's record) sorts
+        # before repo2, whose split row breaks the output's NOT NULL.
+        _keep_mtime_write(failing / "catalog.db", [
+            ("DROP TABLE key_escrow", ()),
+            ("CREATE TABLE key_escrow (repo_id TEXT PRIMARY KEY, "
+             "threshold INTEGER, shares INTEGER, slip39_id INTEGER, "
+             "split_at DATETIME)", ()),
+            ("INSERT INTO key_escrow VALUES ('repo2', NULL, 3, 9, "
+             "'2026-04-01T00:00:00+00:00')", ()),
+        ])
+        middle = _build_disc(
+            tmp_path, "middle", STALE_MTIME,
+            [(_label(1), "uuid-1", "DEPRECATED", "2026-01-01 00:00:00"),
+             (_label(2), "uuid-2", "VERIFIED", "2026-03-01 00:00:00")],
+        )
+        _keep_mtime_write(middle / "catalog.db", [(
+            "INSERT INTO key_escrow (repo_id, threshold, shares, slip39_id, "
+            "split_at) VALUES ('repo1', 2, 3, 7, '2026-02-15T00:00:00+00:00')",
+            (),
+        )])
+
+        output = master / "catalog.db"
+        result = rebuild.rebuild_catalog([failing, middle], output)
+
+        assert (result.discs_processed, result.discs_skipped) == (1, 1)
+        assert "NOT NULL constraint failed" in result.errors[0]
+        assert result.warnings == []
+        assert _status(output, "uuid-1") == "DEPRECATED"
+        assert _split(output) == (2, 3, 7)
+        assert result.splits_merged == 1
+        # The failed disc's own rows went with it (#820).
+        assert _scalar(
+            output, "SELECT COUNT(*) FROM volumes WHERE uuid = ?", ("uuid-3",),
+        ) == 0
+
+
+class TestRebuildIntoMaster:
+    """A rebuild into an existing master catalog: its rows set a baseline
+    of (newest row, +inf), so only a strictly newer disc overrides it."""
+
+    def test_master_newer_status_beats_a_staler_disc(
+        self, tmp_path: Path,
+    ) -> None:
+        master = _build_disc(
+            tmp_path, "master", STALE_MTIME,
+            [(_label(1), "uuid-1", "DESTROYED", "2026-03-01 00:00:00")],
+        )
+        disc = _build_disc(
+            tmp_path, "disc", FRESH_MTIME,
+            [(_label(1), "uuid-1", "VERIFIED", "2026-01-01 00:00:00")],
+        )
+        output = master / "catalog.db"
+        result = rebuild.rebuild_catalog([disc], output)
+        assert result.ok
+        assert _status(output, "uuid-1") == "DESTROYED"
+        assert result.warnings == [
+            _resurrection(_label(1), "VERIFIED", "DESTROYED"),
+        ]
+
+    def test_equal_rows_do_not_override_the_master(
+        self, tmp_path: Path,
+    ) -> None:
+        master = _build_disc(
+            tmp_path, "master", STALE_MTIME,
+            [(_label(1), "uuid-1", "VERIFIED", "2026-02-01 00:00:00")],
+        )
+        disc = _build_disc(
+            tmp_path, "disc", FRESH_MTIME,
+            [(_label(1), "uuid-1", "DESTROYED", "2026-02-01 00:00:00")],
+        )
+        output = master / "catalog.db"
+        result = rebuild.rebuild_catalog([disc], output)
+        assert result.ok
+        assert _status(output, "uuid-1") == "VERIFIED"
+        assert result.warnings == []
+
+    def test_a_strictly_fresher_disc_overrides_the_master(
+        self, tmp_path: Path,
+    ) -> None:
+        master = _build_disc(
+            tmp_path, "master", STALE_MTIME,
+            [(_label(1), "uuid-1", "VERIFIED", "2026-02-01 00:00:00")],
+        )
+        disc = _build_disc(
+            tmp_path, "disc", STALE_MTIME,
+            [(_label(1), "uuid-1", "DESTROYED", "2026-02-01 00:00:00"),
+             (_label(2), "uuid-2", "VERIFIED", "2026-02-02 00:00:00")],
+        )
+        output = master / "catalog.db"
+        result = rebuild.rebuild_catalog([disc], output)
+        assert result.ok
+        assert _status(output, "uuid-1") == "DESTROYED"
+        assert result.warnings == []
+
+    def test_master_without_a_split_stays_cleared(
+        self, tmp_path: Path,
+    ) -> None:
+        """The master knows repo1 through newer rows and records no split:
+        an older disc's split does not come back."""
+        master = _build_disc(
+            tmp_path, "master", STALE_MTIME,
+            [(_label(2), "uuid-2", "VERIFIED", "2026-03-01 00:00:00")],
+        )
+        disc = TestRebuildKeepsPasswordSplits._disc_with_split(
+            tmp_path, "d1", FRESH_MTIME,
+            (2, 3, 7, "2026-02-01T00:00:00+00:00"),
+        )
+        output = master / "catalog.db"
+        result = rebuild.rebuild_catalog([disc], output)
+        assert result.ok and result.splits_merged == 0
+        assert _split(output) is None
+
+    def test_a_newer_disc_split_reaches_the_master(
+        self, tmp_path: Path,
+    ) -> None:
+        master = _build_disc(
+            tmp_path, "master", STALE_MTIME,
+            [(_label(2), "uuid-2", "VERIFIED", "2026-03-01 00:00:00")],
+        )
+        disc = TestRebuildKeepsPasswordSplits._disc_with_split(
+            tmp_path, "d1", STALE_MTIME,
+            (2, 3, 7, "2026-04-01T00:00:00+00:00"),
+        )
+        output = master / "catalog.db"
+        result = rebuild.rebuild_catalog([disc], output)
+        assert result.ok and result.splits_merged == 1
+        assert _split(output) == (2, 3, 7)
+
+
+def test_every_message_in_order(tmp_path: Path, caplog) -> None:
+    """A golden of every warning, error and log line a rebuild gives,
+    in order: discs in merge order (freshest first, a missing catalog
+    last), each disc's resurrection warnings before its newer-LCSAS
+    warning, then the is_pruned summary, then the VERIFY_FAIL hold."""
+    import logging
+
+    caplog.set_level(logging.INFO, logger="lcsas.db.rebuild")
+    a, b = "a" * 64, "b" * 64
+    # d1, the freshest: L1 destroyed; L2 is its own volume, still
+    # STAGING, with a failed verification.
+    d1 = _build_disc(
+        tmp_path, "d1", STALE_MTIME,
+        [(_label(1), "uuid-1", "DESTROYED", "2026-01-01 00:00:00"),
+         (_label(2), "uuid-2", "STAGING", "2026-05-01 00:00:00")],
+        ((a, 100, 1, "uuid-1"),),
+    )
+    _keep_mtime_write(d1 / "catalog.db", [(
+        "INSERT INTO volume_events (volume_id, event_type, event_date, "
+        "detail) SELECT volume_id, 'VERIFY_FAIL', '2026-05-01 00:00:00', "
+        "'x' FROM volumes WHERE uuid = 'uuid-2'", (),
+    )])
+    _write_volume_info(d1, _label(2), "uuid-2")
+    # d4 reads fine but fails to merge.
+    d4 = _build_disc(
+        tmp_path, "d4", STALE_MTIME,
+        [(_label(5), "uuid-5", "VERIFIED", "2026-04-01 00:00:00")],
+    )
+    _add_disc_at_unknown_place(d4, "uuid-5", "2026-04-01")
+    _write_volume_info(d4, _label(5), "uuid-5")
+    # d3 holds a repository status this LCSAS does not know.
+    d3 = _build_disc(
+        tmp_path, "d3", STALE_MTIME,
+        [(_label(4), "uuid-4", "VERIFIED", "2026-03-01 00:00:00")],
+    )
+    _keep_mtime_write(d3 / "catalog.db", [
+        ("UPDATE repositories SET status = 'frozen'", ()),
+    ])
+    # d2, the stalest catalog, written by a newer LCSAS.
+    d2 = _build_disc(
+        tmp_path, "d2", STALE_MTIME,
+        [(_label(1), "uuid-1", "VERIFIED", "2026-01-01 00:00:00"),
+         (_label(3), "uuid-3", "VERIFIED", "2026-02-01 00:00:00")],
+        ((a, 100, 0, "uuid-1"), (b, 100, 0, "uuid-3")),
+    )
+    newer = schema.CURRENT_SCHEMA_VERSION + 1
+    _keep_mtime_write(d2 / "catalog.db", [
+        ("INSERT INTO schema_version (version) VALUES (?)", (newer,)),
+    ])
+    d5 = tmp_path / "d5"
+    d5.mkdir()
+
+    output = tmp_path / "master.db"
+    result = rebuild.rebuild_catalog([d5, d2, d3, d4, d1], output)
+
+    current = schema.CURRENT_SCHEMA_VERSION
+    assert result.warnings == [
+        _resurrection(_label(1), "VERIFIED", "DESTROYED"),
+        f"disc at {d2} was written by a newer LCSAS (schema v{newer}). "
+        f"Every value in it fits this LCSAS and was merged, but a newer "
+        f"LCSAS may record more than this one reads: rebuild with that "
+        f"version if you have it.",
+        "1 pack record(s) in staler disc catalogs disagreed on is_pruned "
+        "— kept the freshest catalog's view (discs are merged "
+        "newest-first).",
+        f"volume {_label(2)}: its disc was read, but a catalog records "
+        f"that a burn of it failed verification, so it stays STAGING. "
+        f"Check the disc with 'lcsas verify {_label(2)} --disc --location "
+        f"<where it is kept>'.",
+    ]
+    refusal = (
+        f"disc at {d3}: its catalog holds values this LCSAS does not know "
+        f"(repositories.status holds 'frozen'), though it says schema "
+        f"v{current}: it may be damaged. Nothing from it was merged."
+    )
+    failure = (
+        f"disc {_label(5)} ({d4}): its catalog is damaged or unreadable "
+        f"(FOREIGN KEY constraint failed). Nothing from it was merged."
+    )
+    assert result.errors == [failure, refusal, f"No catalog.db at {d5}"]
+    assert (result.discs_processed, result.discs_skipped) == (2, 3)
+    assert (result.as_of, result.newest_disc) == ("2026-05-01", _label(2))
+    assert result.needs_verify == []
+    # L2 stays STAGING with no disc record, and a failed verification is
+    # no burn evidence: its burn state is unknown (#758).
+    assert result.burn_unknown == [_label(2)]
+    assert (result.label_mark, result.label_mark_label) == (5, "")
+
+    logged = [(r.levelname, r.getMessage()) for r in caplog.records
+              if r.name == "lcsas.db.rebuild"]
+    assert logged == [
+        ("INFO", f"Merging catalog from: {d1}"),
+        ("INFO", "  → 1 repositories, 2 volumes, 1 packs, 0 snapshots merged"),
+        ("INFO", f"Merging catalog from: {d4}"),
+        ("ERROR", failure),
+        ("ERROR", refusal),
+        ("INFO", f"Merging catalog from: {d2}"),
+        ("INFO", "  → 0 repositories, 1 volumes, 1 packs, 0 snapshots merged"),
+        ("WARNING", f"No catalog.db found at {d5} — skipping."),
+    ]
