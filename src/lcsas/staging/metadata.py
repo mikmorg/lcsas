@@ -1378,10 +1378,13 @@ HOW TO RESTORE (manual)
    /tmp/cache/REPO_ID: REPO_ID is the backup set's id (step 4 says
    which), and the Python reader takes it from the folder's name.  On
    a disc the packs are in data/<first 2 characters>/<name>; keep that
-   layout:
-       for d in /tmp/vol*/data/*/; do
-           mkdir -p "/tmp/cache/REPO_ID/data/$(basename "$d")"
-           cp "$d"* "/tmp/cache/REPO_ID/data/$(basename "$d")/"
+   layout.  A pack on two discs is the same file, so copying it twice
+   is harmless.  What is copied off a disc is read-only, so chmod makes
+   it writable again before the next disc is copied:
+       mkdir -p /tmp/cache/REPO_ID/data
+       for d in /tmp/vol*; do
+           cp -R "$d"/data/. /tmp/cache/REPO_ID/data/
+           chmod -R u+w /tmp/cache/REPO_ID/data
        done
 
 4. Copy metadata (index, snapshots, keys, config) from any disc.

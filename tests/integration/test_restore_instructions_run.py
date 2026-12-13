@@ -58,7 +58,29 @@ def _run_sh(script: str, env: dict[str, str]) -> subprocess.CompletedProcess[str
                           text=True, env=env, timeout=600)
 
 
+def _share_a_data_folder(newer: Path, older: Path, *, stray: bool = True) -> str:
+    """#1163: make two extracted discs share a ``data/<xx>/`` folder, as
+    two discs of a real archive usually do (256 folders, hundreds of
+    packs per disc).  A real pack of *newer* is put on *older* as well
+    (the same pack on two discs), and, with *stray*, so is a file of
+    another name in that folder, which restic never reads.  Both discs
+    are read-only again afterwards.  Returns the folder's name."""
+    pack = sorted(p for p in (newer / "data").rglob("*") if p.is_file())[0]
+    folder = pack.parent.name
+    subprocess.run(["chmod", "-R", "u+w", str(older)], check=True)
+    (older / "data" / folder).mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(pack, older / "data" / folder / pack.name)
+    if stray:
+        name = folder + "0" * 62
+        assert name != pack.name
+        (older / "data" / folder / name).write_bytes(b"not a pack restic reads")
+    subprocess.run(["chmod", "-R", "a-w", str(newer), str(older)], check=True)
+    return folder
+
+
 def test_manual_steps_restore_a_two_disc_set(tmp_path: Path) -> None:
+    """#1163: the same pack on two discs (vol1 and vol2) is copied twice
+    by step 3; the copy off vol1 was read-only, so vol2's copy failed."""
     inst = ScratchInstall(tmp_path / "x", repos=("alpha",))
     for i in range(3):
         inst.backup("alpha", f"big{i}.bin", size=700_000)
@@ -94,12 +116,21 @@ def test_manual_steps_restore_a_two_disc_set(tmp_path: Path) -> None:
                .replace("VOLUME.iso", str(iso)))
         run = _run_sh(cmd, env)
         assert run.returncode == 0, run.stderr
+    vols = [tmp / f"vol{n}" for n in range(1, len(isos) + 1)]
+    shared = _share_a_data_folder(vols[1], vols[0], stray=False)
     # Steps 3, 4 and 6 as written, in one POSIX shell (step 5 is only
     # for a password split into share cards: the test below).
     script = "\n".join(fill(c) for s in (3, 4, 6) for c in steps[s]
                        if not c.startswith("grep "))
-    run = _run_sh(script, env)
+    try:
+        run = _run_sh(script, env)
+    finally:
+        subprocess.run(["chmod", "-R", "u+w", *map(str, vols)], check=False)
     assert run.returncode == 0, (script, run.stdout, run.stderr)
+    cache = tmp / "cache" / inst.repo_id("alpha") / "data"
+    assert {p.name for p in (cache / shared).iterdir()} == {
+        p.name for v in vols for p in (v / "data" / shared).iterdir()}
+    assert all(os.access(p, os.W_OK) for p in (cache, *cache.rglob("*")))
 
     expected = tree_digest(inst.data("alpha"))
     restored = tree_digest(work / "output")
@@ -213,25 +244,6 @@ def test_manual_steps_restore_a_split_set_with_no_meta_disc(tmp_path: Path) -> N
     restored = tree_digest(work / "output")
     got = {k.rsplit("/", 1)[-1]: v for k, v in restored.items()}
     assert got == tree_digest(inst.data("alpha")), sorted(restored)
-
-
-def _share_a_data_folder(newer: Path, older: Path) -> str:
-    """#1163: make two extracted discs share a ``data/<xx>/`` folder, as
-    two discs of a real archive usually do (256 folders, hundreds of
-    packs per disc).  A real pack of *newer* is put on *older* as well
-    (the same pack on two discs), and so is a file of another name in
-    that folder, which restic never reads.  Both discs are read-only
-    again afterwards.  Returns the folder's name."""
-    pack = sorted(p for p in (newer / "data").rglob("*") if p.is_file())[0]
-    folder = pack.parent.name
-    subprocess.run(["chmod", "-R", "u+w", str(older)], check=True)
-    (older / "data" / folder).mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(pack, older / "data" / folder / pack.name)
-    stray = folder + "0" * 62
-    assert stray != pack.name
-    (older / "data" / folder / stray).write_bytes(b"not a pack restic reads")
-    subprocess.run(["chmod", "-R", "a-w", str(newer), str(older)], check=True)
-    return folder
 
 
 def test_standard_tools_runbook_restores_a_two_disc_set(tmp_path: Path) -> None:
