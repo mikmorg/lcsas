@@ -13,9 +13,10 @@ import contextlib
 import hashlib
 import io
 import logging
+import os
 import re
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -219,6 +220,49 @@ def said(
     out.extend((r.levelname, r.getMessage()) for r in caplog.records
                if r.levelno >= level)
     caplog.clear()
+
+
+def _noting(real: Callable[..., Any], under: str, log: Path) -> Callable[..., Any]:
+    """*real* (an ``os`` function whose first argument is a path), which
+    first writes that path to *log* when it is *under* or below it."""
+
+    def looked(*args: Any, **kwargs: Any) -> Any:
+        path = args[0] if args else kwargs.get("path")
+        if isinstance(path, (str, bytes, os.PathLike)):
+            text = os.fsdecode(path)
+            if text == under or text.startswith(under + os.sep):
+                # One write to a file opened for appending: whole, and in
+                # order, from whichever process makes it.
+                fd = os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT,
+                             0o600)
+                try:
+                    os.write(fd, f"{text}\n".encode())
+                finally:
+                    os.close(fd)
+        return real(*args, **kwargs)
+
+    return looked
+
+
+@contextlib.contextmanager
+def looks_under(root: Path, log: Path) -> Iterator[Callable[[], list[str]]]:
+    """Inside the block, each path at or below *root* that is looked at
+    (``os.stat``, ``os.lstat``, ``os.listdir``, ``os.scandir``) is
+    written to the file *log* (outside *root*), by this process and by
+    every child it forks.  Yields a function that gives the paths looked
+    at so far, in order.
+
+    A list kept in memory misses the child: the bounded probe of a
+    mirror (``lcsas.utils.fs.is_dir_bounded``) stats in a forked child,
+    whose memory the test never sees, so a spy on ``os.stat`` that
+    appends to a list passes while ``status`` probes the mirror.
+    """
+    with pytest.MonkeyPatch.context() as patched:
+        for name in ("stat", "lstat", "listdir", "scandir"):
+            patched.setattr(os, name, _noting(getattr(os, name), str(root),
+                                              log))
+        yield lambda: (log.read_text(encoding="utf-8").splitlines()
+                       if log.is_file() else [])
 
 
 def stdout_of(archive_: Archive, *argv: str) -> tuple[int, str]:

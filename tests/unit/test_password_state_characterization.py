@@ -17,8 +17,10 @@ unannounced:
   ``status`` reads no retired mirror and does not wait on a stale mount;
 * the "staged before a password split" texts of ``status``, ``burn`` and
   ``catalog import-receipts``, for a split recorded under the catalog ID
-  and one recorded under the name (#571);
-* the ``catalog rebuild`` warning for a split that is on no disc;
+  and one recorded under the name (#571), and with several splits: the
+  order of the names, the newest date, a retired repository's split;
+* the ``catalog rebuild`` warning for a split that is on no disc, and
+  which repositories get it (it follows the config's tables);
 * the lines of ``password unsplit`` and ``password split
   --record-existing`` that print when a split was made, what
   ``--record-existing`` stores, and which rows a clear removes (#571).
@@ -53,6 +55,7 @@ import pytest
 from lcsas.burn.receipt import BurnReceipt
 from lcsas.config.settings import load_config
 from lcsas.meta.builder import MetaVolumeBuilder
+from lcsas.utils.fs import is_dir_bounded
 from tests.unit.password_state_archive import (
     DOCUMENTS,
     IDS,
@@ -65,6 +68,7 @@ from tests.unit.password_state_archive import (
     Archive,
     Repo,
     archive,
+    looks_under,
     said,
     share_card,
     stdout_of,
@@ -626,34 +630,32 @@ def test_stage_warns_of_a_changed_ordinary_password_and_records_the_key(
 
 def test_status_reads_no_retired_mirror(
     tmp_path: Path, caplog: pytest.LogCaptureFixture,
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Pre-tag D4-2 (#427): a retired repository's password is not
-    reported, and nothing under its mirror is looked at.  The unit twin
-    of the integration test of this name."""
+    reported, and nothing under its mirror is looked at: not by
+    ``status``, and not by a child it forks.  The bounded probe of a
+    mirror's ``keys/`` stats in a forked child, and one probe of a
+    retired mirror on a stale mount costs every ``status`` the probe's
+    time limit.  The unit twin of the integration test of this name."""
     a = archive(tmp_path, [
         Repo("photos", recorded_key="key-old", retired=True),
         Repo("documents", recorded_key="key-old"),
     ])
-    retired = str(a.mirror("photos"))
-    looked: list[str] = []
-    real_stat = os.stat
-
-    def stat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
-        if not isinstance(path, int) and os.fspath(path).startswith(retired):
-            looked.append(os.fspath(path))
-        return real_stat(path, *args, **kwargs)
-
-    monkeypatch.setattr(os, "stat", stat)
-    with said(caplog) as logged:
-        assert a.run("status") == 0
-    doc = _status_json(a, capsys)
-    monkeypatch.undo()
+    retired = a.mirror("photos")
+    with looks_under(retired, tmp_path / "looked") as looked:
+        with said(caplog) as logged:
+            assert a.run("status") == 0
+        doc = _status_json(a, capsys)
+        assert looked() == []
+        # The control: when the bounded probe does look at the retired
+        # mirror, from its child, that is seen.
+        assert is_dir_bounded(retired / "keys") is True
+        assert str(retired / "keys") in looked()
     assert _password_records(logged) == [
         ("WARNING", STATUS_CHANGED.format(name="documents"))]
     assert doc["password_changed"] == [
         {"repository": "documents", "split_on": None}]
-    assert looked == []
 
 
 def test_status_says_nothing_of_a_mirror_that_is_away_or_does_not_answer(
@@ -708,22 +710,26 @@ def test_status_says_nothing_of_a_mirror_that_is_away_or_does_not_answer(
 # ---------------------------------------------------------------------------
 
 STAGED = "2020-01-01T00:00:00.000+00:00"
-HEAD = (
+STAGED_BEFORE = (
     "Burn session {sid} ({label}) was staged before the password of "
-    "'photos' was split (2021-06-01): its discs do not show that split, so "
-    "an heir reading them would not know which share cards rebuild the "
+    "{names} was split ({on}): its discs do not show that split, so an "
+    "heir reading them would not know which share cards rebuild the "
     "password."
 )
-NEVER_BURNED = (
-    HEAD + " Discard it and stage again: 'lcsas session abort {sid}', then "
+ABORT = (
+    " Discard it and stage again: 'lcsas session abort {sid}', then "
     "'lcsas stage --for-location Home'."
 )
-BURNED = (
-    HEAD + " That volume was burned before, so do not burn it again from "
+AGAIN = (
+    " That volume was burned before, so do not burn it again from "
     "this session: {deprecate}stage the packs again with 'lcsas stage "
     "--for-location {location}' and burn the new volumes. 'lcsas stage "
     "--clean --session {sid}' removes this session's ISOs."
 )
+HEAD = STAGED_BEFORE.replace("{names}", "'photos'").replace(
+    "{on}", "2021-06-01")
+NEVER_BURNED = HEAD + ABORT
+BURNED = HEAD + AGAIN
 DEPRECATE = ("record its disc at Home as deprecated ('lcsas disc deprecate "
              "{label} Home'), then ")
 
@@ -733,12 +739,16 @@ def _late_records(logged: list[tuple[str, str]]) -> list[tuple[str, str]]:
             if "was staged before the password" in text]
 
 
-def _receipt(a: Archive, sid: str, label: str, burn_date: str) -> Path:
+def _receipt(
+    a: Archive, sid: str, label: str, burn_date: str,
+    name: str | None = None,
+) -> Path:
     """The receipt ``burn-iso --emit-receipt`` writes for the volume's
-    ISO, burned at Home on *burn_date*."""
+    ISO, burned at Home on *burn_date* (in the file *name*, when one
+    volume has two)."""
     ((sha, size),) = a.sql(
         "SELECT iso_sha256, iso_size_bytes FROM session_volumes")
-    path = a.root / "incoming" / f"{label}_Home.json"
+    path = a.root / "incoming" / (name or f"{label}_Home.json")
     BurnReceipt(
         volume_label=label, session_id=sid, location="Home",
         device="/dev/sr0", burn_date=burn_date, iso_sha256=sha,
@@ -837,6 +847,104 @@ def test_a_disc_burned_before_the_split_is_not_warned_of(
     assert a.sql("SELECT status FROM volumes") == [("VERIFIED",)]
 
 
+#: videos' catalog ID in the test below: with it the catalog IDs order
+#: the three as videos, photos, documents.
+VIDEOS_FIRST = "1b7e4d2a-6c3f-4b58-8d1e-2a9c5f7b3e60"
+SPLIT_EARLIER = "2021-03-03T03:03:03.000+00:00"
+SPLIT_LATER = "2021-09-09T09:09:09.000+00:00"
+ALL_THREE = "'documents' and 'photos' and 'videos'"
+
+
+def test_a_session_staged_before_several_splits(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Three passwords were split: videos' in March, documents' in June
+    and photos' in September 2021 (photos' is recorded under its name,
+    #571).  The texts name each repository split since the session was
+    staged, in the order of the names, with the date of the newest of
+    those splits.  The newest of all is photos': the middle one by name
+    and by catalog ID, so neither order finds its date.  A repository
+    retired since still counts.  A disc is warned of for the splits made
+    before it was burned, and no other."""
+    a = archive(tmp_path, [
+        Repo("documents", SPLIT_2_OF_3, record=(2, 3, 4242)),
+        Repo("photos", SPLIT_3_OF_5, record=(3, 5, 7), split_at=SPLIT_LATER,
+             name_keyed=True),
+        Repo("videos", SPLIT_2_OF_3, record=(2, 3, 99),
+             split_at=SPLIT_EARLIER, repo_id=VIDEOS_FIRST),
+    ])
+    assert a.stage() == 0
+    assert a.sql("SELECT name FROM repositories ORDER BY repo_id") == [
+        ("videos",), ("photos",), ("documents",)]
+    ((sid,),) = a.sql("SELECT session_id FROM burn_sessions")
+    ((label,),) = a.sql("SELECT label FROM volumes")
+
+    def head(names: str, on: str) -> str:
+        return STAGED_BEFORE.format(sid=sid, label=label, names=names, on=on)
+
+    def status(staged: str) -> tuple[list[tuple[str, str]], Any]:
+        a.sql("UPDATE burn_sessions SET created_at = ?", (staged,))
+        with said(caplog) as logged:
+            assert a.run("status") == 0
+        return (_late_records(logged),
+                _status_json(a, capsys)["staged_before_split"])
+
+    def entry(*names: str) -> dict[str, Any]:
+        return {"session_id": sid, "labels": [label],
+                "repositories": list(names), "split_on": "2021-09-09"}
+
+    # Staged after all three, then between two of them: the later ones.
+    abort = ABORT.format(sid=sid)
+    assert status("2021-10-10T00:00:00.000+00:00") == ([], [])
+    assert status("2021-07-07T00:00:00.000+00:00") == (
+        [("WARNING", "WARNING: " + head("'photos'", "2021-09-09") + abort)],
+        [entry("photos")])
+    assert status("2021-04-04T00:00:00.000+00:00") == (
+        [("WARNING", "WARNING: "
+          + head("'documents' and 'photos'", "2021-09-09") + abort)],
+        [entry("documents", "photos")])
+    # Staged before all three.
+    never = head(ALL_THREE, "2021-09-09") + abort
+    all_three = ([("WARNING", f"WARNING: {never}")],
+                 [entry("documents", "photos", "videos")])
+    assert status(STAGED) == all_three
+
+    # videos is retired since: its split still counts.
+    a.sql("UPDATE repositories SET status = 'retired' WHERE name = 'videos'")
+    assert a.sql("SELECT name, status FROM repositories ORDER BY name") == [
+        ("documents", "active"), ("photos", "active"), ("videos", "retired")]
+    assert status(STAGED) == all_three
+    with said(caplog) as logged:
+        assert a.run("burn", "--session", sid, "--location", "Home") == 1
+    assert _late_records(logged) == [("ERROR", f"{never} Nothing was burned.")]
+
+    # burn-iso burned it twice at Home, both times before photos' split:
+    # in April 2021 (after videos' split alone) and in July (after
+    # documents' too).  One warning names the volume once, the two
+    # repositories, and the newer of their two dates.
+    receipts = [_receipt(a, sid, label, f"2021-{month}-07T00:00:00+00:00",
+                         name=f"{month}.json") for month in ("04", "07")]
+    with said(caplog) as logged:
+        assert a.run("catalog", "import-receipts",
+                     *(str(r) for r in receipts)) == 0
+    assert _late_records(logged) == [("WARNING", "WARNING: " + head(
+        "'documents' and 'videos'", "2021-06-01") + AGAIN.format(
+            sid=sid, location="Home",
+            deprecate=DEPRECATE.format(label=label)))]
+    # A burn from this session now would come after all three.
+    assert status(STAGED) == (
+        [("WARNING", "WARNING: " + head(ALL_THREE, "2021-09-09")
+          + AGAIN.format(sid=sid, location="<location>", deprecate=""))],
+        [entry("documents", "photos", "videos")])
+    with said(caplog) as logged:
+        assert a.run("burn", "--session", sid, "--location", "Bank") == 1
+    assert _late_records(logged) == [("ERROR", head(ALL_THREE, "2021-09-09")
+                                      + AGAIN.format(sid=sid, location="Bank",
+                                                     deprecate="")
+                                      + " Nothing was burned.")]
+
+
 # ---------------------------------------------------------------------------
 # 6. catalog rebuild: a split that is on no disc
 # ---------------------------------------------------------------------------
@@ -886,6 +994,99 @@ def test_catalog_rebuild_warns_of_each_split_no_disc_records(
     try:
         assert conn.execute("SELECT * FROM key_escrow").fetchall() == [
             (PHOTOS, 2, 3, 4242, SPLIT_AT)]
+    finally:
+        conn.close()
+
+
+REBUILT_RETIRED = (
+    "The rebuilt catalog records no password split for retired repository "
+    "'{name}' ({repo_id}), but lcsas.toml says the password of "
+    "[repos.{name}], the table with its name, is split {k}-of-{n}: no disc "
+    "read carries the record (the split was made after the newest of "
+    "them). A retired repository is never joined to a table by its name "
+    "alone, so the split cannot be recorded by that name. Join the table "
+    "first: if it is that retired repository, 'lcsas repo activate "
+    "{repo_id}' joins it to back it up again. If the table is then joined "
+    "to '{name}' ({repo_id}) and its share cards were handed out, record "
+    "that split again from one of its cards, which makes no new shares: "
+    "lcsas --config ... password split --repo {name} --record-existing "
+    "--share-file <card>. If the scan joins it to another repository "
+    "instead, that repository's own split, from its own cards, is what to "
+    "record if the catalog lacks it."
+)
+
+
+@dataclass
+class Rebuilt:
+    #: The archive when its one disc was staged: no password is split.
+    repos: list[Repo]
+    #: The config line the split is then written under.
+    under: str
+    #: Each line of ``catalog rebuild`` that names a password split.
+    says: list[str]
+
+
+#: Today the warning follows the ``[repos.X]`` tables of lcsas.toml, by
+#: their names, and not the repositories of the rebuilt catalog: a
+#: repository whose split no table states gets no warning, though
+#: ``stage`` calls that state split drift (``DRIFTS["no table"]``).
+REBUILDS: dict[str, Rebuilt] = {
+    # Split under [defaults], with no table: there is no table to follow.
+    "no table": Rebuilt(
+        [Repo("photos", None), Repo("documents", None)],
+        "allow_unverified_repo_format = true\n", []),
+    # A table named unlike the catalog name is joined by its mirror path,
+    # and a rebuilt catalog holds no mirror path: the table is joined to
+    # no repository there.
+    "table named otherwise": Rebuilt(
+        [Repo("photos"), Repo("documents", key="papers")],
+        "[repos.papers]\nmirror_path = \"{documents}\"\n", []),
+    # A table named after a retired repository is never joined to it by
+    # the name alone (#1160 decision 13): it has its own text.
+    "retired": Rebuilt(
+        [Repo("photos"), Repo("documents", retired=True, packs=0)],
+        "[repos.documents]\nmirror_path = \"{documents}\"\n",
+        [REBUILT_RETIRED.format(name="documents", repo_id=DOCUMENTS,
+                                k=3, n=5)]),
+}
+
+
+@pytest.mark.parametrize("case", list(REBUILDS))
+def test_catalog_rebuild_split_warning_follows_the_tables(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, case: str,
+) -> None:
+    """The disc was staged while no password was split.  documents (with
+    no table, every repository) is then split 3-of-5 in lcsas.toml, and
+    no disc records that split."""
+    rebuilt_case = REBUILDS[case]
+    a = archive(tmp_path / "a", rebuilt_case.repos)
+    assert a.stage() == 0
+    disc = tmp_path / "disc"
+    shutil.copytree(a.disc(), disc)
+    under = rebuilt_case.under.format(documents=a.mirror("documents"))
+    text = a.cfg.read_text()
+    assert text.count(under) == 1
+    a.cfg.write_text(text.replace(under, under + SPLIT_3_OF_5))
+    assert load_config(a.cfg).repo_split(
+        "papers" if case == "table named otherwise" else "documents",
+    ) == (True, 3, 5)
+
+    rebuilt = tmp_path / "rebuilt.db"
+    with said(caplog) as logged:
+        assert a.run("catalog", "rebuild", str(disc),
+                     "--output", str(rebuilt)) == 0
+    # Every line that speaks of a split, however it is worded.
+    assert [(level, line) for level, line in logged if "split" in line] == [
+        ("WARNING", line) for line in rebuilt_case.says]
+    conn = sqlite3.connect(rebuilt)
+    try:
+        assert conn.execute("SELECT * FROM key_escrow").fetchall() == []
+        assert conn.execute(
+            "SELECT name, mirror_path, status FROM repositories "
+            "ORDER BY name").fetchall() == [
+            ("documents", "",
+             "retired" if case == "retired" else "active"),
+            ("photos", "", "active")]
     finally:
         conn.close()
 
