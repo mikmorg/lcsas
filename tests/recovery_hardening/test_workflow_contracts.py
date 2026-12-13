@@ -329,7 +329,7 @@ def test_every_floor_has_a_skip_ceiling() -> None:
     ]
     assert not problems, (
         "These passed-test floors have no skip ceiling.  Add `--max-skipped N` "
-        "with N the skips (xfail included) of a known-good run of that step; "
+        "with N the skips (xfails not counted) of a known-good run of that step; "
         "ci_min_passed prints it:\n  " + "\n  ".join(problems)
     )
 

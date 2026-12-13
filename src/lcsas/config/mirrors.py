@@ -7,20 +7,21 @@ column is a record of the last path ``lcsas scan`` saw (scan refreshes
 it), read only where no config is in play, and blank in every disc copy
 of the catalog, so a catalog rebuilt from discs has none.
 
-Every command that opens a mirror with a config at hand finds it with
-:func:`mirror_path`: the config's path, else the catalog's, and a worded
-refusal naming both when they differ and the config's does not exist.
+Every command that opens a mirror finds it with :func:`mirror_path`, on
+the config join (:class:`lcsas.config.table_join.TableJoin`): its
+repository table's path, else the catalog's, and a worded refusal naming
+both when they differ and the table's does not exist.
 """
 from __future__ import annotations
 
-import sqlite3
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from lcsas.exceptions import ConfigError
 
 if TYPE_CHECKING:
-    from lcsas.config.settings import LCSASConfig, RepositoryConfig
+    from lcsas.config.settings import RepositoryConfig
+    from lcsas.config.table_join import TableJoin
     from lcsas.db.models import Repository
 
 
@@ -29,60 +30,26 @@ class MirrorPathError(ConfigError):
     another one: which is right is the owner's to say."""
 
 
-def config_for_repo(
-    config: LCSASConfig, name: str, catalog_path: str,
-) -> RepositoryConfig | None:
-    """The ``[repos.<key>]`` of a catalog repository, or None.
-
-    Joined on the mirror path first (the catalog ``name`` may differ from
-    the config key), then the name, then the name ignoring case.  A blank
-    catalog path (a catalog rebuilt from discs) joins on the name alone:
-    ``Path('')`` is the current folder, never a mirror.
-    """
-    from lcsas.db.repos import same_mirror_path
-
-    if catalog_path:
-        # Lexical first: no file system access while the path is the
-        # same, so a stale mount cannot hang the join (#427).
-        for cfg in config.repositories.values():
-            if same_mirror_path(cfg.mirror_path, catalog_path):
-                return cfg
-        try:
-            db_resolved = Path(catalog_path).resolve()
-        except OSError:
-            db_resolved = Path(catalog_path)
-        for cfg in config.repositories.values():
-            try:
-                if cfg.mirror_path.resolve() == db_resolved:
-                    return cfg
-            except OSError:
-                continue
-    if name in config.repositories:
-        return config.repositories[name]
-    for key, cfg in config.repositories.items():
-        if key.lower() == name.lower():
-            return cfg
-    return None
-
-
-def mirror_path(config: LCSASConfig | None, repo: Repository) -> Path | None:
+def mirror_path(join: TableJoin, repo: Repository) -> Path | None:
     """Where *repo*'s mirror is, or None when nothing says.
 
-    The config's ``mirror_path`` when the config has the repository;
-    else the path the catalog records (None when it is blank).  Raises
-    :class:`MirrorPathError` when the config's path does not exist and
-    the catalog records a different one.
+    The ``mirror_path`` of its repository table (:meth:`TableJoin.table`)
+    when it has one; else the path the catalog records (None when it is
+    blank).  Raises :class:`MirrorPathError` when the table's path does
+    not exist and the catalog records a different one; only a join that
+    may read paths (``Reads.PATHS`` and up) looks: at ``Reads.NONE``
+    nothing is read and the table's path is the answer.
     """
+    from lcsas.config.table_join import Reads
     from lcsas.db.repos import same_mirror_path
 
+    cfg = join.table(repo.repo_id)
     catalog = Path(repo.mirror_path) if repo.mirror_path else None
-    cfg = (config_for_repo(config, repo.name, repo.mirror_path)
-           if config is not None else None)
     if cfg is None:
         return catalog
     configured = cfg.mirror_path
     if (catalog is None or same_mirror_path(configured, catalog)
-            or configured.exists()):
+            or join.reads < Reads.PATHS or configured.exists()):
         return configured
     raise MirrorPathError(
         f"Repository '{repo.name}': the config's [repos.{cfg.name}] "
@@ -97,62 +64,147 @@ def mirror_path(config: LCSASConfig | None, repo: Repository) -> Path | None:
 
 
 def mirror_paths(
-    conn: sqlite3.Connection, config: LCSASConfig | None,
-    repo_ids: set[str] | None = None,
+    join: TableJoin, repo_ids: set[str] | None = None,
 ) -> dict[str, Path]:
     """:func:`mirror_path` of every catalog repository (or only
     *repo_ids*), by repo_id.  A repository nothing places is left out."""
-    from lcsas.db.repos import list_repos
-
     paths: dict[str, Path] = {}
-    for repo in list_repos(conn):
+    for repo in join.repositories:
         if repo_ids is not None and repo.repo_id not in repo_ids:
             continue
-        path = mirror_path(config, repo)
+        path = mirror_path(join, repo)
         if path is not None:
             paths[repo.repo_id] = path
     return paths
 
 
-def retired_mirror(config: LCSASConfig | None, repo: Repository) -> Path | None:
+def retired_mirror(join: TableJoin, repo: Repository) -> Path | None:
     """A retired repository's mirror while it can still be read (#1020):
-    :func:`mirror_path` (the catalog's path when its table is gone), when
-    it has a ``data/`` folder; else None."""
+    :func:`mirror_path` (the catalog's path when no table is joined to
+    it), when it has a ``data/`` folder; else None."""
     try:
-        path = mirror_path(config, repo)
+        path = mirror_path(join, repo)
     except ConfigError:
         path = Path(repo.mirror_path) if repo.mirror_path else None
+    return path if _has_data(path) else None
+
+
+def _has_data(path: Path | None) -> bool:
     if path is None:
-        return None
+        return False
     try:
-        return path if (path / "data").is_dir() else None
+        return (path / "data").is_dir()
     except OSError:
-        return None
+        return False
 
 
 def retired_mirror_line(
-    config: LCSASConfig | None, repo: Repository, *,
+    join: TableJoin, repo: Repository, *,
     where: str = "a location", again: str = "run 'lcsas stage' and burn it",
 ) -> str:
     """What the owner can still do for retired *repo* (#1020): while its
     mirror is there, give *where* a disc of it the one way there is (it
-    is active again for one stage); once it is gone, nothing."""
-    path = retired_mirror(config, repo)
+    is active again for one stage); once it is gone, nothing.
+
+    The commands name it the way ``--repo`` finds it
+    (:meth:`TableJoin.ref`): its catalog name, or its catalog ID when a
+    table has that name (#1156, #1160 decision 13).  A table named after
+    it that the join refuses (:meth:`TableJoin.named_table`, read for
+    this text only) is said, with its mirror and the ways out its
+    refusal offers: it is never taken for the repository's own."""
+    path = retired_mirror(join, repo)
+    named = (join.named_table(repo.repo_id)
+             if join.table(repo.repo_id) is None else None)
+    if named is not None:
+        return _named_table_line(join, repo, named, path, where, again)
     if path is None:
         return "Its mirror is gone, so no new disc of it can be made."
+    word = join.ref(repo.repo_id)
     return (f"Its mirror is still at {path}. To give {where} a disc of it, "
-            f"{retired_table_step(config, repo)}, run 'lcsas repo activate "
-            f"{repo.name}', {again}, then run 'lcsas repo retire "
-            f"{repo.name}' and remove the table.")
+            f"{retired_table_step(join, repo)}, run 'lcsas repo activate "
+            f"{word}', {again}, then run 'lcsas repo retire "
+            f"{word}' and remove the table.")
 
 
-def retired_table_step(config: LCSASConfig | None, repo: Repository) -> str:
-    """"put back its [repos.X] table (with its password_file)", or "keep"
-    when the config still has it."""
-    kept = (config is not None
-            and config_for_repo(config, repo.name, repo.mirror_path) is not None)
-    return (f"{'keep' if kept else 'put back'} its [repos.{repo.name}] table "
-            "(with its password_file)")
+def _named_table_line(
+    join: TableJoin, repo: Repository, cfg: RepositoryConfig,
+    path: Path | None, where: str, again: str,
+) -> str:
+    """:func:`retired_mirror_line` when the only table with *repo*'s
+    name is refused for it (decision 13).  *path*: its mirror by the
+    catalog, when that is still there.
+
+    Whether the table is *repo* (its mirror moved, or its password
+    changed) or another repository is never guessed: each way out is
+    said as a condition (first a scan, which joins the table to
+    whichever catalog repository its key files are, while they are
+    unread; activating it; ``repo add`` of a repository the catalog does
+    not have yet; removing the table)."""
+    from lcsas.config.table_join import NEW_SET_IF, change_note, scan_sentence
+
+    mirror = cfg.mirror_path
+    there = _has_data(mirror)
+    if path is None and not there:
+        return "Its mirror is gone, so no new disc of it can be made."
+    word = join.ref(repo.repo_id)
+    cycle = (f"run 'lcsas repo activate {word}', {again}, then run 'lcsas "
+             f"repo retire {word}' and remove the table")
+    out = [f"Its mirror is still at {path}."] if path is not None else []
+    out.append(
+        f"The [repos.{cfg.name}] table has its name, with the mirror "
+        f"{mirror}, but is not joined to it: a retired repository is joined "
+        f"to a table only by its mirror path, its catalog ID or its key "
+        f"files.")
+    if there and join.named_scan(cfg.name):
+        out.append(scan_sentence(str(mirror)))
+    if path is not None:
+        out.append(f"To give {where} a disc of it from {path}, "
+                   f"{retired_table_step(join, repo)}, {cycle}.")
+    else:
+        why = change_note(join.named_change(cfg.name), "it")
+        out.append(f"If {mirror} is its mirror{why}, to give {where} a disc "
+                   f"of it from there, keep that table (with its "
+                   f"password_file), {cycle}.")
+        new_set = NEW_SET_IF.replace("if it is", f"If {mirror} is", 1)
+        out.append(f"{new_set}, register it with 'lcsas repo add <new "
+                   f"name> {mirror}' (the table can keep its name).")
+    out.append(f"To keep it retired, remove the [repos.{cfg.name}] table; "
+               f"while it is there, 'lcsas stage' refuses.")
+    return " ".join(out)
+
+
+def retired_table_step(join: TableJoin, repo: Repository) -> str:
+    """"keep its [repos.X] table (with its password_file)" when its
+    table is there (X: the real table name), else "put back" the table
+    of its catalog name; when a refused table has its name (decision
+    13), a table with that mirror: that one if it is the repository,
+    else a new one, once the refused one is joined to its own (first a
+    scan, while its key files are unread; ``repo add`` of a repository
+    the catalog does not have yet); which it is is never guessed; or,
+    when another repository's table has that name (#1156), add one
+    under a name no other table uses."""
+    from lcsas.config.table_join import NEW_SET_IF
+
+    cfg = join.table(repo.repo_id)
+    if cfg is not None:
+        return f"keep its [repos.{cfg.name}] table (with its password_file)"
+    named = join.named_table(repo.repo_id)
+    if named is not None:
+        scan = ("first, if its mirror holds the key files of a catalog "
+                "repository no other table is joined to, 'lcsas scan' "
+                "joins it to that one by them; "
+                if join.named_scan(named.name) else "")
+        return (f"give it a table with that mirror_path and its "
+                f"password_file (the [repos.{named.name}] table, if that "
+                f"table is this repository; if it is another, one under a "
+                f"name no other table uses, once [repos.{named.name}] is "
+                f"joined to that other repository: {scan}{NEW_SET_IF}, "
+                f"register its mirror with 'lcsas repo add <new name> "
+                f"{named.mirror_path}')")
+    if join.ref(repo.repo_id) != repo.name:
+        return ("add a [repos.<name>] table for it under a name no other "
+                "table uses (with that mirror_path and its password_file)")
+    return f"put back its [repos.{repo.name}] table (with its password_file)"
 
 
 class MissingRepoTable:
@@ -172,7 +224,7 @@ class MissingRepoTable:
         self.name = name
         #: The mirror the catalog records ("" in a rebuilt catalog).
         self.mirror = mirror
-        #: The config key of its table when the table is there with no
+        #: The table name of its table when the table is there with no
         #: password_file; None when there is no table.
         self.table = table
 
@@ -197,30 +249,28 @@ class MissingRepoTable:
 
 
 def missing_repo_table(
-    config: LCSASConfig, name: str, catalog_path: str,
+    join: TableJoin, repo: Repository,
 ) -> MissingRepoTable | None:
-    """What lcsas.toml lacks for the catalog repository *name*, or None
-    when its table (:func:`config_for_repo`) has a password_file."""
-    cfg = config_for_repo(config, name, catalog_path)
+    """What lcsas.toml lacks for the catalog repository *repo*, or None
+    when its table (:meth:`TableJoin.table`) has a password_file."""
+    cfg = join.table(repo.repo_id)
     if cfg is not None and cfg.password_file is not None:
         return None
-    return MissingRepoTable(name, catalog_path,
+    return MissingRepoTable(repo.name, repo.mirror_path,
                             None if cfg is None else cfg.name)
 
 
-def missing_repo_tables(
-    conn: sqlite3.Connection, config: LCSASConfig,
-) -> list[MissingRepoTable]:
+def missing_repo_tables(join: TableJoin) -> list[MissingRepoTable]:
     """:func:`missing_repo_table` of every repository that is not
     retired, by name.  A retired repository is never staged again
     (#1020), and its table may be gone on purpose."""
-    from lcsas.db.repos import REPO_STATUS_RETIRED, list_repos
+    from lcsas.db.repos import REPO_STATUS_RETIRED
 
     found = []
-    for repo in sorted(list_repos(conn), key=lambda r: r.name):
+    for repo in sorted(join.repositories, key=lambda r: r.name):
         if repo.status == REPO_STATUS_RETIRED:
             continue
-        gap = missing_repo_table(config, repo.name, repo.mirror_path)
+        gap = missing_repo_table(join, repo)
         if gap is not None:
             found.append(gap)
     return found

@@ -243,9 +243,39 @@ key_escrow (
 
 > `repositories.name` and `mirror_path` have no UNIQUE index (schema v10
 > is burned on discs); `lcsas repo add` refuses a duplicate of either
-> (#685). Every command that takes a repository resolves it the same way:
-> the configured mirror path first, then the name (`resolve_repo` in
-> `src/lcsas/db/repos.py`, #687).
+> (#685). Every command that takes a repository finds it on the config
+> join (`TableJoin` in `src/lcsas/config/table_join.py`, #687, #1156):
+> each `[repos.<name>]` table is placed on its catalog repository by
+> mirror path, then by the catalog name of an active repository, its
+> catalog ID, or the catalog name of an active repository ignoring case,
+> then by key file (`scan` only). A table its name placed is refused
+> when its mirror holds the key file of exactly one other repository. A
+> retired repository is never placed by its name: a table named after a
+> retired repository, and placed by no mirror path, catalog ID or key
+> file, is always refused (#1160 decision 13). It names nothing, so
+> `--repo` with its name is refused too, and the retired repository is
+> reached by its catalog ID. Its refusal offers every way out, each as a
+> condition, since a moved or re-keyed mirror of the retired repository
+> looks just like a new repository's: first `lcsas scan`, while the key
+> files are unread and a catalog repository records one (it joins the
+> table by them to whichever repository they are, of any status), `lcsas
+> repo activate <catalog ID>` if the table is that retired repository,
+> `lcsas repo add <new name> <mirror>` if it is a repository the catalog
+> does not have yet, and removing the table to keep it retired. `repo
+> add` refuses a mirror holding the key file the catalog records for a
+> repository, retired or active: that is the repository (or a copy of
+> it), never a new one.
+> Only what is said about a retired repository (its
+> advice, its recorded split on the estate card) reads that table
+> (`TableJoin.named_table`). A `--repo` word that is a table name means
+> that table's repository (`TableJoin.find`); any other word is a
+> catalog name, then a catalog ID, then a catalog name ignoring case.
+> `password split`/`unsplit` and `repo activate`/`remove` given a table
+> name refuse when its key files say it is another repository
+> (`TableJoin.key_file_doubt`). `repo activate`, however the repository
+> is typed, refuses before the status changes when the table that would
+> join it by its name once active holds another repository's key file
+> and not its own (`TableJoin.activation_doubt`).
 
 ### Volume Lifecycle States
 

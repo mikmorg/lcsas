@@ -124,7 +124,34 @@ be meant)
 
 **Retired repository**:
 A repository that is no longer backed up but whose discs are kept. "Retire"
-is used only for repositories.
+is used only for repositories. A retired repository is never joined to a
+repository table by its name alone; only by its mirror path, its catalog ID
+or a key file. A table named after a retired repository and joined by none
+of them is refused, and so is its name after `--repo`: the retired
+repository is reached by its catalog ID.
+
+**Repository table**:
+A `[repos.<name>]` table in lcsas.toml: one repository's mirror path,
+password file and split settings on this computer.
+_Avoid_: config block, repo config
+
+**Table name**:
+The `<name>` of a repository table, what `--repo` usually takes. It may
+differ from the catalog name.
+_Avoid_: config key, table key ("key" means a key file)
+
+**Catalog name**, **catalog ID**:
+The name `repo add` registered a repository under, and its repo_id. The
+catalog ID is the one name that never collides.
+
+**Config join**:
+Which catalog repository each repository table is. One ordered rule decides
+it: the mirror path first; then the catalog name of an active repository,
+then the catalog ID, then the catalog name of an active repository ignoring
+case; then, for `scan`, the key files in the mirror. A table the join cannot
+place without guessing is refused, naming every candidate, and `stage` and
+`meta build` then refuse to run. One repository has at most one table.
+_Avoid_: resolve, match (for this decision)
 
 **Mirror**:
 The owner's live on-disk copy of a repository: backups write to it, and discs
@@ -182,6 +209,18 @@ media type. "Recovery" otherwise only names the kit that makes a restore
 possible, as in recovery tools. The tiers are the C reader (tier 1), rustic
 (tier 2), stock restic (tier 2b) and the Python reader (tier 3).
 _Avoid_: storage tier, media tier, pure-Python restorer, standalone restorer
+
+**Python reader**:
+Recovery tier 3: one generated file, python_reader.py, that runs on Python
+3.10 or newer with the standard library only. It is built from the restore
+package's inlined modules, concatenated in order into that one file.
+_Avoid_: standalone restorer, standalone script, tier-3 CLI block
+
+**Usage error**:
+Exit 2: a command line a reader cannot take, such as an unknown or missing
+flag, a renamed flag (ADR 0005), or a --repo or --password-file path that is
+not there. It is never a restore outcome; "finished, some items not restored"
+is exit 4.
 
 **Restore folder**:
 The folder an heir chooses to receive the restored files.
@@ -243,7 +282,9 @@ _Avoid_: key share
 
 **Key**:
 One of a repository's internal locked key files, which the password opens.
-Heirs never handle keys, and "key" never means the password.
+Heirs never handle keys, and "key" never means the password. A repository's
+key files also identify its mirror to the catalog (the config join's key-file
+step).
 
 **Estate card**:
 The printed overview of the whole archive. It holds no secret and is kept
