@@ -1,0 +1,1069 @@
+"""Characterization of the password state (rc16 C2: #1160, #1157, #1159).
+
+What LCSAS says and writes about a repository's password comes from
+three places today: the config's ``split`` keys, the catalog's recorded
+split (``key_escrow``) and the key file recorded for the repository
+(``repositories.encryption_key_id``).  C2 moves every reader and writer
+of them into one module.  This file pins, byte for byte, what the owner
+and the heir are told today, so the move cannot change a byte
+unannounced:
+
+* the three split drift texts ``stage`` refuses with, the warning and
+  the volume NOTE that ``--allow-split-drift`` leaves;
+* ``PASSWORD_INFO.txt``, ``START_HERE.txt``, each backup set marker and
+  the estate card of seven archives (``tests/unit/golden/password_state/``);
+* the meta disc's markers for each catalog vintage;
+* what ``stage`` and ``status`` say of a changed password, and that
+  ``status`` reads no retired mirror and does not wait on a stale mount;
+* the "staged before a password split" texts of ``status``, ``burn`` and
+  ``catalog import-receipts``, for a split recorded under the catalog ID
+  and one recorded under the name (#571);
+* the ``catalog rebuild`` warning for a split that is on no disc;
+* the lines of ``password unsplit`` and ``password split
+  --record-existing`` that print when a split was made, what
+  ``--record-existing`` stores, and which rows a clear removes (#571).
+
+Everything runs through ``main([...])`` on an archive on disk
+(:mod:`tests.unit.password_state_archive`); the meta disc's markers go
+through ``MetaVolumeBuilder``.  Nothing here imports a name the move
+renames, so the move must pass this file with no edit.
+
+Regenerate the golden pages, when a change moves them on purpose::
+
+    PYTHONPATH=src:. python3 tests/unit/test_password_state_characterization.py
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import shutil
+import sqlite3
+import sys
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from lcsas.burn.receipt import BurnReceipt
+from lcsas.config.settings import load_config
+from lcsas.meta.builder import MetaVolumeBuilder
+from tests.unit.password_state_archive import (
+    DOCUMENTS,
+    IDS,
+    NOT_SPLIT,
+    PHOTOS,
+    SPLIT_2_OF_3,
+    SPLIT_3_OF_5,
+    SPLIT_AT,
+    VIDEOS,
+    Archive,
+    Repo,
+    archive,
+    said,
+    share_card,
+    stdout_of,
+)
+
+GOLDEN = Path(__file__).resolve().parent / "golden" / "password_state"
+
+# ---------------------------------------------------------------------------
+# 1. Split drift: what ``stage`` refuses with
+# ---------------------------------------------------------------------------
+
+UNRECORDED = (
+    "password split drift for repository '{name}': lcsas.toml says "
+    "split=true {k}-of-{n} but the catalog records no split for this "
+    "repository. Discs would print instructions to gather share cards that "
+    "were never made. If the cards of a split were handed out (a catalog "
+    "rebuilt from discs has no record of a split made after its newest "
+    "disc), record that split again from one card, which makes no new "
+    "shares: 'lcsas --config ... password split --repo {name} "
+    "--record-existing --share-file <card>'. If no cards were made, run "
+    "'lcsas --config ... password split --repo {name}' or set split=false "
+    "under {where}."
+)
+MISMATCH = (
+    "password split drift for repository '{name}': lcsas.toml says "
+    "split=true {k}-of-{n} but the catalog records a {rk}-of-{rn} split on "
+    "{at}. Discs would print wrong instructions. Re-run 'lcsas password "
+    "split' or fix split_threshold/split_shares under {where}."
+)
+UNCONFIGURED = (
+    "password split drift for repository '{name}': lcsas.toml says "
+    "split=false but the catalog records a {rk}-of-{rn} split on {at}. "
+    "Discs would tell the heir to find a single password that was "
+    "superseded by that split. Set split=true (split_threshold={rk}, "
+    "split_shares={rn}) under {where}, or, if the split was abandoned, run "
+    "'lcsas --config ... password unsplit --repo {name}' to clear the "
+    "recorded split."
+)
+REFUSING = ("Refusing to stage. Pass --allow-split-drift to override (discs "
+            "may print wrong share instructions).")
+PROCEEDING = " (proceeding: --allow-split-drift)"
+
+#: A split recorded by ``password split --record-existing`` up to rc15:
+#: midnight UTC of the date on the card.
+MIDNIGHT = "2021-06-01T00:00:00.000+00:00"
+
+
+@dataclass
+class Drift:
+    repos: list[Repo]
+    says: str
+    defaults: str = ""
+
+
+DRIFTS: dict[str, Drift] = {
+    # The config says split; the catalog (v9+) has no record.
+    "unrecorded": Drift(
+        [Repo("photos", SPLIT_2_OF_3), Repo("documents")],
+        UNRECORDED.format(name="photos", k=2, n=3,
+                          where="[repos.photos] or [defaults]")),
+    # Both say split, with different K and N.
+    "mismatch": Drift(
+        [Repo("photos", SPLIT_2_OF_3, record=(3, 5, 4242)),
+         Repo("documents")],
+        MISMATCH.format(name="photos", k=2, n=3, rk=3, rn=5, at=SPLIT_AT,
+                        where="[repos.photos] or [defaults]")),
+    # The catalog records a split; the config says none.
+    "unconfigured": Drift(
+        [Repo("photos", record=(2, 3, 4242)), Repo("documents")],
+        UNCONFIGURED.format(name="photos", rk=2, rn=3, at=SPLIT_AT,
+                            where="[repos.photos] or [defaults]")),
+    # A table whose name is not the catalog name (joined by its mirror
+    # path): --repo takes the catalog name, the fix names the table.
+    "table named otherwise": Drift(
+        [Repo("photos"), Repo("documents", SPLIT_3_OF_5, key="papers")],
+        UNRECORDED.format(name="documents", k=3, n=5,
+                          where="[repos.papers] or [defaults]")),
+    # No table at all: [defaults] is its split.
+    "no table": Drift(
+        [Repo("photos", None), Repo("documents", NOT_SPLIT)],
+        UNRECORDED.format(name="photos", k=2, n=3,
+                          where="[repos.photos] or [defaults]"),
+        defaults=SPLIT_2_OF_3),
+    # [defaults] says split, the table turns it off, a record stands.
+    "table turns the split off": Drift(
+        [Repo("photos", NOT_SPLIT, record=(2, 3, 4242)),
+         Repo("documents", NOT_SPLIT)],
+        UNCONFIGURED.format(name="photos", rk=2, rn=3, at=SPLIT_AT,
+                            where="[repos.photos] or [defaults]"),
+        defaults=SPLIT_2_OF_3),
+    # #571: a record an earlier build left under the repository's name
+    # is read like one under the catalog ID.
+    "record under the name": Drift(
+        [Repo("photos", SPLIT_2_OF_3, record=(3, 5, 4242), name_keyed=True),
+         Repo("documents")],
+        MISMATCH.format(name="photos", k=2, n=3, rk=3, rn=5, at=SPLIT_AT,
+                        where="[repos.photos] or [defaults]")),
+    # A split recorded from a card (midnight of the card's date) prints
+    # as it is stored.
+    "record from a card": Drift(
+        [Repo("photos", record=(2, 3, 4242), split_at=MIDNIGHT),
+         Repo("documents")],
+        UNCONFIGURED.format(name="photos", rk=2, rn=3, at=MIDNIGHT,
+                            where="[repos.photos] or [defaults]")),
+    # Two repositories drift: the first by catalog ID is named (photos
+    # 3f2b..., documents a9c4...), not the first by name.
+    "two drift": Drift(
+        [Repo("documents", SPLIT_2_OF_3), Repo("photos", SPLIT_2_OF_3)],
+        UNRECORDED.format(name="photos", k=2, n=3,
+                          where="[repos.photos] or [defaults]")),
+}
+
+
+def _drift_records(logged: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    return [(level, text) for level, text in logged
+            if text.startswith(("password split drift", "Refusing to stage"))]
+
+
+def _volumes(a: Archive) -> int:
+    return int(a.sql("SELECT COUNT(*) FROM volumes")[0][0])
+
+
+@pytest.mark.parametrize("dry_run", [False, True], ids=["stage", "dry run"])
+@pytest.mark.parametrize("case", list(DRIFTS))
+def test_stage_refuses_split_drift_with_this_text(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, case: str,
+    dry_run: bool,
+) -> None:
+    drift = DRIFTS[case]
+    a = archive(tmp_path, drift.repos, defaults=drift.defaults)
+    with said(caplog) as logged:
+        rc = a.stage(*(["--dry-run"] if dry_run else []))
+    assert rc == 1
+    assert _drift_records(logged) == [("ERROR", drift.says),
+                                      ("ERROR", REFUSING)]
+    assert _volumes(a) == 0
+    assert list((tmp_path / "staging").iterdir()) == []
+
+
+@pytest.mark.parametrize("case", list(DRIFTS))
+def test_allow_split_drift_warns_and_notes_the_volume(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, case: str,
+) -> None:
+    drift = DRIFTS[case]
+    a = archive(tmp_path, drift.repos, defaults=drift.defaults)
+    with said(caplog) as logged:
+        rc = a.stage("--allow-split-drift", "--dry-run")
+    assert rc == 0
+    assert _drift_records(logged) == [("WARNING", drift.says + PROCEEDING)]
+    assert _volumes(a) == 0
+
+    with said(caplog) as logged:
+        rc = a.stage("--allow-split-drift")
+    assert rc == 0
+    assert _drift_records(logged) == [("WARNING", drift.says + PROCEEDING)]
+    assert _volumes(a) == 1
+    assert a.sql(
+        "SELECT detail FROM volume_events WHERE event_type = 'NOTE'"
+    ) == [(f"split drift override: {drift.says}",)]
+
+
+def test_no_drift_says_nothing_of_it(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Config and records agree: a split under the catalog ID, one under
+    the name (#571), and a set with neither."""
+    a = archive(tmp_path, [
+        Repo("photos", SPLIT_2_OF_3, record=(2, 3, 4242)),
+        Repo("videos", SPLIT_3_OF_5, record=(3, 5, 7), name_keyed=True),
+        Repo("documents"),
+    ])
+    with said(caplog) as logged:
+        assert a.stage() == 0
+    assert _drift_records(logged) == []
+    assert a.sql("SELECT COUNT(*) FROM volume_events "
+                 "WHERE event_type = 'NOTE'") == [(0,)]
+
+
+# ---------------------------------------------------------------------------
+# 2. What the discs and the estate card state: pages, markers, card
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Case:
+    """An archive whose one staged disc and estate card are golden."""
+
+    repos: list[Repo]
+    defaults: str = ""
+    #: The config and the records disagree: staged with
+    #: --allow-split-drift.  #1160 decision 7 changes these pages (the
+    #: record will win on every page); the cases with no drift must
+    #: never move.
+    drift: bool = False
+
+
+CASES: dict[str, Case] = {
+    # Every set split alike, under [defaults]: the archive-wide text.
+    "uniform": Case(
+        [Repo("photos", record=(2, 3, 4242)),
+         Repo("documents", record=(2, 3, 311))],
+        defaults=SPLIT_2_OF_3),
+    # #587: one set split 2-of-3, one 3-of-5 (recorded under its name,
+    # #571, and with nothing new to stage), one with an ordinary password.
+    "mixed": Case([
+        Repo("photos", SPLIT_2_OF_3, record=(2, 3, 4242)),
+        Repo("documents"),
+        Repo("videos", SPLIT_3_OF_5, record=(3, 5, 7), name_keyed=True,
+             packs=0),
+    ]),
+    "unsplit": Case([Repo("photos"), Repo("documents")]),
+    # No [repos] table at all: [defaults] and the records.
+    "no_tables": Case(
+        [Repo("photos", None, record=(2, 3, 4242)),
+         Repo("documents", None, record=(2, 3, 311))],
+        defaults=SPLIT_2_OF_3),
+    # Each kind of drift at once.  photos: K/N differ; documents: a
+    # record the config does not say; videos: a split the catalog does
+    # not record (and no pack: the guard does not see it, #1157).
+    "drift": Case([
+        Repo("photos", SPLIT_2_OF_3, record=(3, 5, 4242)),
+        Repo("documents", record=(2, 4, 311)),
+        Repo("videos", SPLIT_2_OF_3, packs=0),
+    ], drift=True),
+    # No table, and one record that differs from [defaults].
+    "no_tables_drift": Case(
+        [Repo("photos", None, record=(3, 5, 4242)), Repo("documents", None)],
+        defaults=SPLIT_2_OF_3, drift=True),
+    # One table, split with no record, beside a set with no table whose
+    # record differs (#626).
+    "one_table_drift": Case(
+        [Repo("photos", SPLIT_2_OF_3),
+         Repo("documents", None, record=(3, 5, 311))],
+        drift=True),
+}
+
+_CARD_DATE = "2026-01-01"
+
+
+def staged_texts(root: Path, case: str) -> dict[str, str]:
+    """The golden texts of *case*, from an archive made under *root*."""
+    spec = CASES[case]
+    a = archive(root, spec.repos, defaults=spec.defaults)
+    assert a.stage(*(["--allow-split-drift"] if spec.drift else [])) == 0
+    disc = a.disc()
+    markers = "".join(
+        f"metadata/{repo}/LCSAS_BACKUP_SET.txt\n"
+        + (disc / "metadata" / repo / "LCSAS_BACKUP_SET.txt").read_bytes()
+        .decode("utf-8") + "\n"
+        for repo in sorted(a.repo_id(r.name) for r in spec.repos))
+    rc, card = stdout_of(a, "estate", "card")
+    assert rc == 0
+    return {
+        "PASSWORD_INFO.txt":
+            (disc / "PASSWORD_INFO.txt").read_bytes().decode("utf-8"),
+        "START_HERE.txt":
+            (disc / "START_HERE.txt").read_bytes().decode("utf-8"),
+        "markers.txt": markers,
+        "estate_card.txt": card.replace(date.today().isoformat(), _CARD_DATE),
+    }
+
+
+@pytest.mark.parametrize("case", list(CASES))
+def test_the_disc_and_the_estate_card_are_unchanged(
+    tmp_path: Path, case: str,
+) -> None:
+    for name, text in staged_texts(tmp_path, case).items():
+        golden = GOLDEN / f"{case}_{name}"
+        assert text == golden.read_bytes().decode("utf-8"), golden.name
+
+
+def _marker_splits(case: str) -> dict[str, tuple[str, str]]:
+    """``name -> (split, split_id)`` from *case*'s golden markers."""
+    out: dict[str, tuple[str, str]] = {}
+    text = (GOLDEN / f"{case}_markers.txt").read_text(encoding="utf-8")
+    for block in text.split("metadata/")[1:]:
+        fields = dict(line.split("=", 1) for line in block.splitlines()
+                      if "=" in line and not line.startswith("#"))
+        out[fields["name"]] = (fields["split"], fields["split_id"])
+    return out
+
+
+def test_what_the_golden_pages_say() -> None:
+    """The golden files hold what this file's header says they hold: a
+    regenerated file that lost a split fails here, not only in a diff."""
+    assert _marker_splits("uniform") == {
+        "photos": ("2-of-3", "04242"), "documents": ("2-of-3", "00311")}
+    assert _marker_splits("mixed") == {
+        "photos": ("2-of-3", "04242"), "documents": ("none", ""),
+        "videos": ("3-of-5", "00007")}
+    assert _marker_splits("unsplit") == {
+        "photos": ("none", ""), "documents": ("none", "")}
+    assert _marker_splits("no_tables") == _marker_splits("uniform")
+    # The marker follows the record, whatever the config says.
+    assert _marker_splits("drift") == {
+        "photos": ("3-of-5", "04242"), "documents": ("2-of-4", "00311"),
+        "videos": ("none", "")}
+    assert _marker_splits("no_tables_drift") == {
+        "photos": ("3-of-5", "04242"), "documents": ("none", "")}
+    assert _marker_splits("one_table_drift") == {
+        "photos": ("none", ""), "documents": ("3-of-5", "00311")}
+
+    def page(case: str, name: str) -> str:
+        return (GOLDEN / f"{case}_{name}").read_text(encoding="utf-8")
+
+    for name in ("PASSWORD_INFO.txt", "START_HERE.txt"):
+        for case in ("uniform", "no_tables"):
+            assert "SPLIT into 3 share cards" in page(case, name), (case, name)
+            assert "ANY 2 of them" in page(case, name), (case, name)
+        assert "share card" not in page("unsplit", name)
+    info = page("mixed", "PASSWORD_INFO.txt")
+    assert "      photos : any 2 of 3 share cards\n" in info
+    assert "      videos : any 3 of 5 share cards\n" in info
+    assert "Every other backup set (documents) has an ordinary password." in info
+    card = page("mixed", "estate_card.txt")
+    assert "  photos: any 2 of 3 share cards rebuild its password\n" in card
+    assert "  videos: any 3 of 5 share cards rebuild its password\n" in card
+    assert "  documents: an ordinary password (not split)\n" in card
+
+    # Today, with drift allowed, the pages follow the config for whether
+    # a set is split, and the record for its K and N; a set with no
+    # record of its own keeps its config K/N in a config with several
+    # tables (#626), and borrows another set's record in a config with
+    # one table or none.  Decision 7 (#1160) replaces this.
+    info = page("drift", "PASSWORD_INFO.txt")
+    assert "      photos : any 3 of 5 share cards\n" in info
+    assert "      videos : any 2 of 3 share cards\n" in info
+    assert "Every other backup set (documents) has an ordinary password." in info
+    assert "ANY 3 of them" in page("no_tables_drift", "PASSWORD_INFO.txt")
+    assert "Any 2 of 3 share cards" in page("no_tables_drift",
+                                            "estate_card.txt")
+    assert "ANY 3 of them" in page("one_table_drift", "PASSWORD_INFO.txt")
+    assert "Any 2 of 3 share cards" in page("one_table_drift",
+                                            "estate_card.txt")
+
+
+def test_the_estate_card_before_there_is_a_catalog(tmp_path: Path) -> None:
+    """No catalog yet: the config's split, which is what the mixed
+    archive's records say too."""
+    spec = CASES["mixed"]
+    a = archive(tmp_path, spec.repos, defaults=spec.defaults)
+    a.db.unlink()
+    rc, card = stdout_of(a, "estate", "card")
+    assert rc == 0
+    assert not a.db.exists()
+    assert card.replace(date.today().isoformat(), _CARD_DATE) == (
+        GOLDEN / "mixed_estate_card.txt").read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# 3. The meta disc's markers, by catalog vintage
+# ---------------------------------------------------------------------------
+
+_MARKER = ("# LCSAS backup set marker. Restore works without this file.\n"
+           "format=1\nid={id}\nname={name}\nname_cmd={name}\n"
+           "split={split}\nsplit_id={split_id}\n")
+
+
+def _v11(conn: sqlite3.Connection, mirror: Path) -> None:
+    from lcsas.db.repos import register_repo
+    from lcsas.db.schema import create_all
+
+    conn.row_factory = sqlite3.Row
+    create_all(conn)
+    register_repo(conn, PHOTOS, "Family Photos", str(mirror))
+
+
+def _recorded(key: str) -> Callable[[sqlite3.Connection, Path], None]:
+    def make(conn: sqlite3.Connection, mirror: Path) -> None:
+        _v11(conn, mirror)
+        conn.execute("INSERT INTO key_escrow VALUES (?, 3, 5, 42, ?)",
+                     (key, SPLIT_AT))
+    return make
+
+
+def _v8(conn: sqlite3.Connection, mirror: Path) -> None:
+    """Before schema v9: no ``key_escrow`` table."""
+    conn.execute(
+        "CREATE TABLE repositories (repo_id TEXT, name TEXT, mirror_path TEXT)")
+    conn.execute("INSERT INTO repositories VALUES (?, ?, ?)",
+                 (PHOTOS, "Family Photos", str(mirror)))
+
+
+def _hand_rolled(conn: sqlite3.Connection, mirror: Path) -> None:
+    conn.execute("CREATE TABLE repositories (repo_id TEXT, mirror_path TEXT)")
+    conn.execute("INSERT INTO repositories VALUES (?, ?)",
+                 (PHOTOS, str(mirror)))
+
+
+#: vintage -> (catalog maker, the marker with the config, without it).
+#: The config's [repos.photos] says split 2-of-3.
+VINTAGES: dict[str, tuple[Callable[[sqlite3.Connection, Path], None],
+                          tuple[str, str, str], tuple[str, str, str]]] = {
+    "v9+ with a record":
+        (_recorded(PHOTOS), ("photos", "3-of-5", "00042"),
+         ("Family Photos", "3-of-5", "00042")),
+    "v9+ with a record under the name (#571)":
+        (_recorded("Family Photos"), ("photos", "3-of-5", "00042"),
+         ("Family Photos", "3-of-5", "00042")),
+    "v9+ with no record":
+        (_v11, ("photos", "none", ""), ("Family Photos", "none", "")),
+    "v8: no key_escrow table":
+        (_v8, ("photos", "2-of-3", ""), ("Family Photos", "none", "")),
+    "hand-rolled: no name column, no key_escrow table":
+        (_hand_rolled, ("photos", "2-of-3", ""), (PHOTOS, "none", "")),
+}
+
+
+@pytest.mark.parametrize("with_config", [True, False],
+                         ids=["config", "no config"])
+@pytest.mark.parametrize("vintage", list(VINTAGES))
+def test_the_meta_disc_marker_by_catalog_vintage(
+    tmp_path: Path, vintage: str, with_config: bool,
+) -> None:
+    make, configured, bare = VINTAGES[vintage]
+    a = archive(tmp_path / "a", [Repo("photos", SPLIT_2_OF_3, packs=0)])
+    db = tmp_path / "meta-catalog.db"
+    conn = sqlite3.connect(db)
+    make(conn, a.mirror("photos"))
+    conn.commit()
+    conn.close()
+    out = tmp_path / "out"
+    out.mkdir()
+    builder = MetaVolumeBuilder(
+        out, project_root=tmp_path, catalog_db_path=db,
+        config=load_config(a.cfg) if with_config else None)
+    builder._bundle_metadata()
+    name, split, split_id = configured if with_config else bare
+    marker = out / "metadata" / PHOTOS / "LCSAS_BACKUP_SET.txt"
+    assert marker.read_bytes().decode("utf-8") == _MARKER.format(
+        id=PHOTOS, name=name, split=split, split_id=split_id)
+
+
+# ---------------------------------------------------------------------------
+# 4. A changed password: stage and status
+# ---------------------------------------------------------------------------
+
+KEEP_OLD = (
+    "Discs burned before the change open only with the OLD password. Keep "
+    "the old password card or share cards until a disc staged after the "
+    "change is burned and a restore from that disc has passed with the new "
+    "one."
+)
+CHANGED_AFTER_SPLIT = (
+    "The password of '{name}' was changed after it was split on {on}: the "
+    "share cards rebuild a password that no longer opens new discs. Split "
+    "the new password (lcsas password split --repo {name}) and hand out new "
+    "cards, or clear the record (lcsas password unsplit --repo {name}). If "
+    "the cards were made after the change, show that with K of them (lcsas "
+    "password split --repo {name} --record-existing --share-file CARD ...)."
+)
+STAGE_CHANGED = (
+    "The password of '{name}' changed since it was registered: password "
+    "cards and hints made before the change name the old one. If you have "
+    "not made new ones since the change, make them now (lcsas password "
+    "card --repo {name}). " + KEEP_OLD
+)
+STATUS_CHANGED = (
+    "WARNING: the password of '{name}' changed since its key file was "
+    "recorded, and no volume has been staged since: no disc staged after "
+    "the change exists yet. If you have not made a new password card since "
+    "the change, make one (lcsas password card --repo {name}). " + KEEP_OLD
+)
+
+
+def _changed_archive(root: Path) -> Archive:
+    """Each mirror's key file is ``key-now``.  photos (split, recorded
+    under its name, #571) and documents (not split; its table is named
+    papers) record ``key-old``: their passwords changed.  videos records
+    the key file its mirror holds, and letters records none."""
+    return archive(root, [
+        Repo("photos", SPLIT_2_OF_3, record=(2, 3, 4242), name_keyed=True,
+             recorded_key="key-old"),
+        Repo("documents", key="papers", recorded_key="key-old"),
+        Repo("videos", SPLIT_3_OF_5, record=(3, 5, 7),
+             recorded_key="key-now"),
+        Repo("letters", repo_id="letters-id"),
+    ])
+
+
+def _password_records(logged: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    return [(level, text) for level, text in logged
+            if "he password of '" in text]
+
+
+def _status_json(a: Archive, capsys: pytest.CaptureFixture[str]) -> Any:
+    capsys.readouterr()
+    assert a.run("status", "--json") == 0
+    return json.loads(capsys.readouterr().out)
+
+
+def _recorded_keys(a: Archive) -> dict[str, str]:
+    return dict(a.sql("SELECT name, encryption_key_id FROM repositories"))
+
+
+def test_status_says_which_passwords_changed(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    a = _changed_archive(tmp_path)
+    with said(caplog) as logged:
+        assert a.run("status") == 0
+    assert _password_records(logged) == [
+        ("WARNING", "WARNING: " + CHANGED_AFTER_SPLIT.format(
+            name="photos", on="2021-06-01") + " " + KEEP_OLD),
+        ("WARNING", STATUS_CHANGED.format(name="papers")),
+    ]
+    assert _status_json(a, capsys)["password_changed"] == [
+        {"repository": "photos", "split_on": "2021-06-01"},
+        {"repository": "papers", "split_on": None},
+    ]
+    # status records nothing.
+    assert _recorded_keys(a) == {
+        "photos": "key-old", "documents": "key-old", "videos": "key-now",
+        "letters": ""}
+
+
+def test_stage_refuses_a_changed_split_password(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    a = _changed_archive(tmp_path)
+    for flags in ([], ["--dry-run"], ["--allow-split-drift"]):
+        with said(caplog) as logged:
+            assert a.stage(*flags) == 1, flags
+        assert _password_records(logged) == [
+            ("WARNING", STAGE_CHANGED.format(name="papers")),
+            ("ERROR", CHANGED_AFTER_SPLIT.format(
+                name="photos", on="2021-06-01") + " " + KEEP_OLD
+             + " Nothing was staged."),
+        ], flags
+        assert _volumes(a) == 0
+        assert _recorded_keys(a)["documents"] == "key-old"
+
+
+def test_stage_warns_of_a_changed_ordinary_password_and_records_the_key(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    a = archive(tmp_path, [
+        Repo("photos", recorded_key="key-old"),
+        Repo("documents", key="papers", recorded_key="key-old", packs=0),
+        Repo("videos", recorded_key="key-now"),
+    ])
+    with said(caplog) as logged:
+        assert a.stage() == 0
+    assert _password_records(logged) == [
+        ("WARNING", STAGE_CHANGED.format(name="photos")),
+        ("WARNING", STAGE_CHANGED.format(name="papers")),
+    ]
+    # The stage staged a volume: each mirror's key file is recorded, and
+    # neither stage nor status says it again.
+    assert _recorded_keys(a) == {
+        "photos": "key-now", "documents": "key-now", "videos": "key-now"}
+    with said(caplog) as logged:
+        assert a.run("status") == 0
+    assert _password_records(logged) == []
+    assert _status_json(a, capsys)["password_changed"] == []
+
+
+def test_status_reads_no_retired_mirror(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pre-tag D4-2 (#427): a retired repository's password is not
+    reported, and nothing under its mirror is looked at.  The unit twin
+    of the integration test of this name."""
+    a = archive(tmp_path, [
+        Repo("photos", recorded_key="key-old", retired=True),
+        Repo("documents", recorded_key="key-old"),
+    ])
+    retired = str(a.mirror("photos"))
+    looked: list[str] = []
+    real_stat = os.stat
+
+    def stat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        if not isinstance(path, int) and os.fspath(path).startswith(retired):
+            looked.append(os.fspath(path))
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", stat)
+    with said(caplog) as logged:
+        assert a.run("status") == 0
+    doc = _status_json(a, capsys)
+    monkeypatch.undo()
+    assert _password_records(logged) == [
+        ("WARNING", STATUS_CHANGED.format(name="documents"))]
+    assert doc["password_changed"] == [
+        {"repository": "documents", "split_on": None}]
+    assert looked == []
+
+
+def test_status_says_nothing_of_a_mirror_that_is_away_or_does_not_answer(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A mirror whose ``keys/`` is not there says nothing.  Nor does a
+    stale mount (#427): every stat() under photos' mirror blocks for
+    20 s, and ``status`` still ends within its bound, reporting the
+    mirror that answers."""
+    import lcsas.cli.commands.status as status_mod
+
+    a = archive(tmp_path, [
+        Repo("photos", recorded_key="key-old"),
+        Repo("documents", recorded_key="key-old"),
+    ])
+    keys = a.mirror("documents") / "keys"
+    keys.rename(keys.with_name("keys.away"))
+    with said(caplog) as logged:
+        assert a.run("status") == 0
+    assert _password_records(logged) == [
+        ("WARNING", STATUS_CHANGED.format(name="photos"))]
+    keys.with_name("keys.away").rename(keys)
+
+    stale = str(a.mirror("photos"))
+    real_stat = os.stat
+
+    def hung_stat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        if not isinstance(path, int) and os.fspath(path).startswith(stale):
+            time.sleep(20)
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", hung_stat)
+    monkeypatch.setattr(status_mod, "MIRROR_PROBE_TIMEOUT_S", 1.0,
+                        raising=False)
+    start = time.monotonic()
+    with said(caplog) as logged:
+        assert a.run("status") == 0
+    doc = _status_json(a, capsys)
+    took = time.monotonic() - start
+    monkeypatch.undo()
+    # Two runs, each bounded by the probe's time limit (5 s at most).
+    assert took < 15, f"status waited {took:.0f} s on the mirror"
+    assert _password_records(logged) == [
+        ("WARNING", STATUS_CHANGED.format(name="documents"))]
+    assert doc["password_changed"] == [
+        {"repository": "documents", "split_on": None}]
+
+
+# ---------------------------------------------------------------------------
+# 5. Staged before a password split: status, burn, import-receipts
+# ---------------------------------------------------------------------------
+
+STAGED = "2020-01-01T00:00:00.000+00:00"
+HEAD = (
+    "Burn session {sid} ({label}) was staged before the password of "
+    "'photos' was split (2021-06-01): its discs do not show that split, so "
+    "an heir reading them would not know which share cards rebuild the "
+    "password."
+)
+NEVER_BURNED = (
+    HEAD + " Discard it and stage again: 'lcsas session abort {sid}', then "
+    "'lcsas stage --for-location Home'."
+)
+BURNED = (
+    HEAD + " That volume was burned before, so do not burn it again from "
+    "this session: {deprecate}stage the packs again with 'lcsas stage "
+    "--for-location {location}' and burn the new volumes. 'lcsas stage "
+    "--clean --session {sid}' removes this session's ISOs."
+)
+DEPRECATE = ("record its disc at Home as deprecated ('lcsas disc deprecate "
+             "{label} Home'), then ")
+
+
+def _late_records(logged: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    return [(level, text) for level, text in logged
+            if "was staged before the password" in text]
+
+
+def _receipt(a: Archive, sid: str, label: str, burn_date: str) -> Path:
+    """The receipt ``burn-iso --emit-receipt`` writes for the volume's
+    ISO, burned at Home on *burn_date*."""
+    ((sha, size),) = a.sql(
+        "SELECT iso_sha256, iso_size_bytes FROM session_volumes")
+    path = a.root / "incoming" / f"{label}_Home.json"
+    BurnReceipt(
+        volume_label=label, session_id=sid, location="Home",
+        device="/dev/sr0", burn_date=burn_date, iso_sha256=sha,
+        iso_size_bytes=size, verify_passed=True,
+    ).write(path)
+    return path
+
+
+@pytest.mark.parametrize("name_keyed", [False, True],
+                         ids=["record under the ID", "record under the name"])
+def test_a_session_staged_before_a_split(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str], name_keyed: bool,
+) -> None:
+    """One session, staged in 2020; photos' split is recorded at an
+    instant in 2021.  First its volume was never burned; then a receipt
+    says it was burned in 2022, at Home."""
+    a = archive(tmp_path, [
+        Repo("photos", SPLIT_2_OF_3, record=(2, 3, 4242),
+             name_keyed=name_keyed),
+        Repo("documents"),
+    ])
+    assert a.stage() == 0
+    ((sid,),) = a.sql("SELECT session_id FROM burn_sessions")
+    ((label,),) = a.sql("SELECT label FROM volumes")
+    entry = {"session_id": sid, "labels": [label], "repositories": ["photos"],
+             "split_on": "2021-06-01"}
+
+    # Staged after the split (now): nothing is said.
+    with said(caplog) as logged:
+        assert a.run("status") == 0
+    assert _late_records(logged) == []
+    assert _status_json(a, capsys)["staged_before_split"] == []
+
+    a.sql("UPDATE burn_sessions SET created_at = ?", (STAGED,))
+    never = NEVER_BURNED.format(sid=sid, label=label)
+    with said(caplog) as logged:
+        assert a.run("status") == 0
+    assert _late_records(logged) == [("WARNING", f"WARNING: {never}")]
+    assert _status_json(a, capsys)["staged_before_split"] == [entry]
+    with said(caplog) as logged:
+        assert a.run("burn", "--session", sid, "--location", "Home") == 1
+    assert _late_records(logged) == [("ERROR", f"{never} Nothing was burned.")]
+    with said(caplog) as logged:
+        assert a.run("burn", "--session", sid, "--location", "Home",
+                     "--dry-run") == 0
+    assert _late_records(logged) == [
+        ("WARNING", f"WARNING: {never} A burn refuses this session.")]
+
+    # burn-iso burned it all the same; its receipt arrives.
+    receipt = _receipt(a, sid, label, "2022-01-01T00:00:00+00:00")
+    with said(caplog) as logged:
+        assert a.run("catalog", "import-receipts", str(receipt)) == 0
+    at_home = BURNED.format(sid=sid, label=label, location="Home",
+                            deprecate=DEPRECATE.format(label=label))
+    assert _late_records(logged) == [("WARNING", f"WARNING: {at_home}")]
+    assert a.sql("SELECT status FROM volumes") == [("VERIFIED",)]
+
+    with said(caplog) as logged:
+        assert a.run("status") == 0
+    assert _late_records(logged) == [("WARNING", "WARNING: " + BURNED.format(
+        sid=sid, label=label, location="<location>", deprecate=""))]
+    assert _status_json(a, capsys)["staged_before_split"] == [entry]
+    with said(caplog) as logged:
+        assert a.run("burn", "--session", sid, "--location", "Bank") == 1
+    assert _late_records(logged) == [("ERROR", BURNED.format(
+        sid=sid, label=label, location="Bank", deprecate="")
+        + " Nothing was burned.")]
+    with said(caplog) as logged:
+        assert a.run("burn", "--session", sid, "--location", "Home",
+                     "--reburn") == 1
+    assert _late_records(logged) == [
+        ("ERROR", f"{at_home} Nothing was burned.")]
+
+
+@pytest.mark.parametrize("name_keyed", [False, True],
+                         ids=["record under the ID", "record under the name"])
+def test_a_disc_burned_before_the_split_is_not_warned_of(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, name_keyed: bool,
+) -> None:
+    """#1152: staged in 2020, burned in 2020, split in 2021: the disc is
+    like any disc burned before the split."""
+    a = archive(tmp_path, [
+        Repo("photos", SPLIT_2_OF_3, record=(2, 3, 4242),
+             name_keyed=name_keyed),
+        Repo("documents"),
+    ])
+    assert a.stage() == 0
+    a.sql("UPDATE burn_sessions SET created_at = ?", (STAGED,))
+    ((sid,),) = a.sql("SELECT session_id FROM burn_sessions")
+    ((label,),) = a.sql("SELECT label FROM volumes")
+    receipt = _receipt(a, sid, label, "2020-06-01T00:00:00+00:00")
+    with said(caplog) as logged:
+        assert a.run("catalog", "import-receipts", str(receipt)) == 0
+    assert _late_records(logged) == []
+    assert a.sql("SELECT status FROM volumes") == [("VERIFIED",)]
+
+
+# ---------------------------------------------------------------------------
+# 6. catalog rebuild: a split that is on no disc
+# ---------------------------------------------------------------------------
+
+REBUILT_NO_RECORD = (
+    "The rebuilt catalog records no password split for '{name}', but "
+    "lcsas.toml says its password is split {k}-of-{n}: no disc read carries "
+    "the record (the split was made after the newest of them), and 'lcsas "
+    "stage' refuses until it is recorded. If its share cards were handed "
+    "out, record that split again from one card, which makes no new "
+    "shares: lcsas --config ... password split --repo {name} "
+    "--record-existing --share-file <card>."
+)
+
+
+def test_catalog_rebuild_warns_of_each_split_no_disc_records(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The disc was staged while only photos was split.  documents and
+    videos were split after it: the rebuilt catalog has photos' record
+    alone, and the warnings come in the order of the table names
+    (documents, videos), not of the catalog IDs (videos, documents)."""
+    a = archive(tmp_path / "a", [
+        Repo("photos", SPLIT_2_OF_3, record=(2, 3, 4242)),
+        Repo("documents"), Repo("videos"),
+    ])
+    assert a.stage() == 0
+    disc = tmp_path / "disc"
+    shutil.copytree(a.disc(), disc)
+    text = a.cfg.read_text()
+    for name, split in (("documents", SPLIT_2_OF_3), ("videos", SPLIT_3_OF_5)):
+        head = f'[repos.{name}]\nmirror_path = "{a.mirror(name)}"\n'
+        assert head in text
+        text = text.replace(head, head + split)
+    a.cfg.write_text(text)
+
+    rebuilt = tmp_path / "rebuilt.db"
+    with said(caplog) as logged:
+        assert a.run("catalog", "rebuild", str(disc),
+                     "--output", str(rebuilt)) == 0
+    assert [(level, text) for level, text in logged
+            if "password split" in text] == [
+        ("WARNING", REBUILT_NO_RECORD.format(name="documents", k=2, n=3)),
+        ("WARNING", REBUILT_NO_RECORD.format(name="videos", k=3, n=5)),
+    ]
+    conn = sqlite3.connect(rebuilt)
+    try:
+        assert conn.execute("SELECT * FROM key_escrow").fetchall() == [
+            (PHOTOS, 2, 3, 4242, SPLIT_AT)]
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------------------
+# 7. password unsplit and password split --record-existing
+# ---------------------------------------------------------------------------
+
+HAS_A_SPLIT = (
+    "Repository 'photos' has a recorded 2-of-3 split (split ID 04242, on "
+    "{at}). Clearing it means burned discs will tell the heir the password "
+    "is NOT split. Its share cards are not touched."
+)
+CLEARED = (
+    "password unsplit: cleared the recorded 2-of-3 split of repository "
+    f"'photos' (id {PHOTOS}, split ID 04242, split on {{at}})."
+)
+UNSPLIT_NEXT = (
+    "NEXT STEP: make sure split is false for this repository in lcsas.toml "
+    "([repos.photos], else [defaults]), so the config and the catalog "
+    "agree.\n"
+)
+DIFFERENT_SPLIT = (
+    "The catalog records a different split of repository 'photos' (2-of-3, "
+    "split ID 04242, on {at}). If that split was abandoned, clear it with "
+    "'lcsas --config ... password unsplit --repo photos', then record these "
+    "cards. Nothing was recorded."
+)
+
+
+@pytest.mark.parametrize("at", [SPLIT_AT, MIDNIGHT],
+                         ids=["an instant", "midnight of a card's date"])
+@pytest.mark.parametrize("name_keyed", [False, True],
+                         ids=["record under the ID", "record under the name"])
+def test_the_lines_that_print_when_a_split_was_made(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str], at: str, name_keyed: bool,
+) -> None:
+    """``--record-existing`` with the card of another split, then
+    ``unsplit``: each prints the stored time of the recorded split as it
+    is stored."""
+    a = archive(tmp_path, [
+        Repo("photos", SPLIT_2_OF_3, record=(2, 3, 4242), split_at=at,
+             name_keyed=name_keyed),
+        Repo("documents"),
+    ])
+    card, _split_id = share_card(tmp_path, "2022-02-02")
+    with said(caplog) as logged:
+        assert a.run("password", "split", "--repo", "photos",
+                     "--record-existing", "--share-file", str(card)) == 1
+    assert [r for r in logged if r[0] == "ERROR"] == [
+        ("ERROR", DIFFERENT_SPLIT.format(at=at))]
+    assert a.sql("SELECT threshold, shares, slip39_id, split_at "
+                 "FROM key_escrow") == [(2, 3, 4242, at)]
+
+    capsys.readouterr()
+    with said(caplog) as logged:
+        rc, printed = stdout_of(a, "password", "unsplit", "--repo", "photos",
+                                "--yes")
+    assert rc == 0
+    (warned, audit) = logged
+    assert warned == ("WARNING", HAS_A_SPLIT.format(at=at))
+    assert audit[0] == "WARNING"
+    stamp, _, rest = audit[1].removeprefix("AUDIT ").partition(" ")
+    assert audit[1].startswith("AUDIT ") and len(stamp) == 25, audit[1]
+    assert rest == CLEARED.format(at=at)
+    assert printed.endswith(UNSPLIT_NEXT)
+    assert a.sql("SELECT COUNT(*) FROM key_escrow") == [(0,)]
+
+
+def test_record_existing_stores_midnight_of_the_cards_date(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Today's storage of a split recorded from a card: midnight UTC of
+    the date the card prints, under the catalog ID.  A row an earlier
+    build left under the word given to ``--repo`` (#571; here the
+    table's name, which is not the catalog name) is dropped.  #1159
+    changes what is stored (the card's day, and when it was recorded);
+    until then nothing may."""
+    a = archive(tmp_path, [
+        Repo("photos", SPLIT_2_OF_3, key="pictures"), Repo("documents"),
+    ])
+    a.sql("INSERT INTO key_escrow VALUES ('pictures', 2, 3, 1, ?)",
+          (SPLIT_AT,))
+    card, split_id = share_card(tmp_path, "2022-02-02", repo="pictures")
+    capsys.readouterr()
+    with said(caplog) as logged:
+        rc, printed = stdout_of(
+            a, "password", "split", "--repo", "pictures",
+            "--record-existing", "--share-file", str(card))
+    assert rc == 0
+    ((level, audit),) = logged
+    stamp, _, rest = audit.removeprefix("AUDIT ").partition(" ")
+    assert level == "WARNING" and audit.startswith("AUDIT ")
+    assert len(stamp) == 29, audit
+    assert rest == (
+        "password split --record-existing: recorded the existing 2-of-3 "
+        f"split of repository 'pictures' (split ID {split_id:05d}, split on "
+        "2022-02-02) from its cards. No shares were made.")
+    assert printed.endswith(
+        "Recorded the existing 2-of-3 split of repository 'pictures' (split "
+        f"ID {split_id:05d}). No shares were made: the cards already handed "
+        "out stay valid, and burned discs will name this split.\n")
+    stored = [(PHOTOS, 2, 3, split_id, "2022-02-02T00:00:00.000+00:00")]
+    assert a.sql("SELECT * FROM key_escrow") == stored
+
+    # The same card again: nothing to do, nothing rewritten.
+    with said(caplog, logging.INFO) as logged:
+        assert a.run("password", "split", "--repo", "pictures",
+                     "--record-existing", "--share-file", str(card)) == 0
+    assert logged[-1] == (
+        "INFO", "The catalog already records this 2-of-3 split (split ID "
+        f"{split_id:05d}) of repository 'pictures'. Nothing to do.")
+    assert a.sql("SELECT * FROM key_escrow") == stored
+
+    # The record and the config agree: the stage goes ahead.
+    with said(caplog) as logged:
+        assert a.stage() == 0
+    assert _drift_records(logged) == []
+
+
+@pytest.mark.parametrize("command", [
+    ("password", "unsplit", "--repo", "photos", "--yes"),
+    ("repo", "remove", "photos", "--force", "--yes"),
+], ids=["password unsplit", "repo remove"])
+def test_clearing_a_split_clears_the_row_under_the_name_too(
+    tmp_path: Path, command: tuple[str, ...],
+) -> None:
+    """#571, #573: a split is cleared under the catalog ID and under the
+    catalog name, where earlier builds kept it; but never the row under
+    the name when that name is another repository's catalog ID."""
+    a = archive(tmp_path, [
+        Repo("photos", SPLIT_2_OF_3, record=(2, 3, 4242)),
+        Repo("documents"),
+    ])
+    a.sql("INSERT INTO key_escrow VALUES ('photos', 2, 3, 1, ?)", (SPLIT_AT,))
+    assert a.run(*command) == 0
+    assert a.sql("SELECT repo_id FROM key_escrow") == []
+
+    # 'legacy' has the catalog ID "photos": its split is its own.
+    b = archive(tmp_path / "b", [
+        Repo("photos", SPLIT_2_OF_3, record=(2, 3, 4242)),
+        Repo("legacy", SPLIT_3_OF_5, repo_id="photos", record=(3, 5, 9)),
+    ])
+    assert b.run(*command) == 0
+    assert b.sql("SELECT * FROM key_escrow") == [
+        ("photos", 3, 5, 9, SPLIT_AT)]
+
+
+def test_ids_sort_unlike_names() -> None:
+    """What the order checks above rely on."""
+    assert sorted(IDS.values()) == [PHOTOS, VIDEOS, DOCUMENTS]
+    assert sorted(IDS) == ["documents", "photos", "videos"]
+
+
+if __name__ == "__main__":  # regenerate the golden pages
+    import tempfile
+
+    from lcsas.burn.orchestrator import BurnOrchestrator
+
+    # What tests/unit/conftest.py does for every unit test: no real
+    # xorriso or dvdisaster.
+    patches = pytest.MonkeyPatch()
+    patches.setattr("lcsas.burn.tool_versions.check_tool_versions",
+                    lambda xorriso, dvdisaster, *, apply_ecc: None)
+    patches.setattr(BurnOrchestrator, "_iso_pack_extents",
+                    lambda self, iso, vol_label, volume_id: None)
+    patches.setattr(BurnOrchestrator, "_check_ecc_added",
+                    lambda self, iso, data_bytes, vol_label: None)
+    patches.delenv("LCSAS_CONFIG", raising=False)
+    GOLDEN.mkdir(parents=True, exist_ok=True)
+    for golden_case in CASES:
+        with tempfile.TemporaryDirectory() as tmp:
+            patches.setenv("XDG_CONFIG_HOME", tmp)
+            for page_name, page_text in staged_texts(
+                    Path(tmp) / "archive", golden_case).items():
+                (GOLDEN / f"{golden_case}_{page_name}").write_bytes(
+                    page_text.encode("utf-8"))
+    patches.undo()
+    sys.exit(0)
