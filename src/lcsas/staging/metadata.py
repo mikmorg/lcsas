@@ -1382,8 +1382,8 @@ HOW TO RESTORE (manual)
    is harmless.  What is copied off a disc is read-only, so chmod makes
    it writable again before the next disc is copied:
        mkdir -p /tmp/cache/REPO_ID/data
-       for d in /tmp/vol*; do
-           cp -R "$d"/data/. /tmp/cache/REPO_ID/data/
+       for d in /tmp/vol*/data; do
+           cp -R "$d"/. /tmp/cache/REPO_ID/data/
            chmod -R u+w /tmp/cache/REPO_ID/data
        done
 
