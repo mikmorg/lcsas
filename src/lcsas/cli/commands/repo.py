@@ -27,9 +27,8 @@ logger = get_logger()
 
 def cmd_repo_add(args: argparse.Namespace) -> int:
     """Register a new repository."""
-    from lcsas.config.table_join import table_key_ids
     from lcsas.db.repos import register_repo
-    from lcsas.utils.fs import MIRROR_PROBE_TIMEOUT_S
+    from lcsas.utils.fs import read_repo_key_ids
     from lcsas.utils.labels import generate_uuid
 
     # #968: a mistyped or unmounted path registered silently.  Checked
@@ -47,9 +46,11 @@ def cmd_repo_add(args: argparse.Namespace) -> int:
         repo_id = generate_uuid()
         mirror = args.mirror_path.resolve()
 
-        # Auto-detect the key ID from the repository's keys/ dir, read
-        # once with a time bound (a stale mount answers nothing, #427).
-        key_ids = table_key_ids(mirror, MIRROR_PROBE_TIMEOUT_S) or []
+        # Auto-detect the key ID from the repository's keys/ dir.  An
+        # unreadable keys/ raises (as on master), never a blank key id:
+        # a blank one skips the #962 and copy checks below and the #956
+        # password-change check in stage for good.
+        key_ids = read_repo_key_ids(mirror)
         encryption_key_id = key_ids[0] if key_ids else ""
 
         # #962: a retired repository is not registered again: its id is on

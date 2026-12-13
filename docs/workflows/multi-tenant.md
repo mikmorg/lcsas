@@ -79,10 +79,13 @@ repository apart from two repositories. A copy (clone) of a repository's
 mirror registered as a second repository is not supported: a pack ID is
 unique across the catalog, so the second registration finds every pack
 already owned by the first and gets none. `repo add` refuses a mirror
-whose `keys/` holds the key file the catalog records for a repository
-(active or retired), even with `--force`: it names that repository, and
-`lcsas scan` (or a `[repos.<name>]` table named after it) joins a table
-with that mirror to it. Register each repository once;
+whose `keys/` holds the key file the catalog records for a repository,
+even with `--force`, and names that repository. For an active
+repository, `lcsas scan` (or a `[repos.<name>]` table named after it)
+joins a table with that mirror to it. For a retired one, `lcsas repo
+activate <catalog ID>` brings it back; a table named after a retired
+repository is never joined to it by that name alone. Register each
+repository once;
 if its mirror moves, keep its catalog row. A retired repository is
 brought back with `lcsas repo activate`, never with `repo add`; nothing
 yet updates a recorded mirror path, so put a moved mirror back at the path

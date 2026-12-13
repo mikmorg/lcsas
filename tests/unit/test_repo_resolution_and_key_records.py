@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -113,6 +114,29 @@ def test_repo_add_refuses_a_copy_of_an_active_repository(tmp_path, capsys):
                  str(copy)]) == 1
     assert ("Nothing was registered. Its table in lcsas.toml is "
             "[repos.pics].") in capsys.readouterr().out
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a mode-000 dir")
+def test_repo_add_refuses_a_mirror_whose_keys_cannot_be_read(
+        tmp_path, capsys):
+    """#1166 review: an unreadable keys/ is refused, as on master, and
+    never registered with a blank key id (which would skip the copy and
+    #962 checks, and stage's #956 password-change check for good)."""
+    db = tmp_path / "catalog.db"
+    mirror = tmp_path / "m1"
+    (mirror / "keys").mkdir(parents=True)
+    (mirror / "keys" / ("k" * 64)).write_text("{}")
+    (mirror / "keys").chmod(0)
+    try:
+        assert _repo_add(db, "photos", mirror) == 1
+    finally:
+        (mirror / "keys").chmod(0o755)
+    captured = capsys.readouterr()
+    assert (f"Cannot use {mirror.resolve() / 'keys'}: Permission denied."
+            in captured.out + captured.err)
+    conn = get_connection(db)
+    assert list_repos(conn) == []
+    conn.close()
 
 
 def test_resolve_names_raises_on_an_ambiguous_name():
