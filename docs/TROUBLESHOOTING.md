@@ -208,9 +208,16 @@ to manually assemble a rustic-format repository by hand:
    NEWEST data disc's `metadata/<id>/` into `$R/` (the newest disc
    knows the newest snapshots; `grep -H '^name=' /mnt/metadata/*/LCSAS_BACKUP_SET.txt`
    says which `<id>` is which backup set).
-3. For every data disc, mount it and copy `data/` into `$R/data/`
-   (or `cp -r` over the existing tree; both directories are
-   content-addressed so identical packs merge cleanly).
+3. For every data disc, mount it and merge its `data/` into `$R/data/`
+   (both trees are content-addressed, so identical packs merge
+   cleanly).  A disc's folders are read-only and `cp` copies that, so
+   make the copy writable again before the next disc adds to it:
+
+   ```sh
+   mkdir -p /tmp/manual-repo/data
+   cp -R /mnt/data/. /tmp/manual-repo/data/
+   chmod -R u+w /tmp/manual-repo/data
+   ```
 4. Run rustic-static from the META disc (`recovery/bin/<arch>/rustic-static`,
    or `tools/bin/rustic-static`) directly against `$R`:
 
