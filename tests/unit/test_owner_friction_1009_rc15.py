@@ -28,7 +28,6 @@ import pytest
 
 from lcsas.burn.next_step import split_after_stage, waiting_sessions
 from lcsas.cli.main import main
-from lcsas.config.settings import LCSASConfig, survivability_placeholder_problem
 from lcsas.db.connection import get_connection
 from lcsas.db.key_escrow import record_split
 from lcsas.db.schema import create_all
@@ -423,35 +422,6 @@ def test_repo_add_with_no_table_or_no_password_file_names_no_card(
 
 # -- EDIT ME left in the survivability text ----------------------------------
 
-def _survive(**kw: str) -> LCSASConfig:
-    return LCSASConfig(mirror_base_path=Path("/m"), staging_path=Path("/s"),
-                       db_path=Path("/d"), **kw)  # type: ignore[arg-type]
-
-
-@pytest.mark.parametrize(("kw", "said"), [
-    ({"archive_owner": "EDIT ME: your full name"},
-     "[survivability] archive_owner still says EDIT ME. It is printed"),
-    ({"technical_contact": "a name — edit me"},
-     "[survivability] technical_contact still says EDIT ME."),
-    ({"archive_owner": "EDIT ME", "archive_description": "Edit Me",
-      "technical_contact": "EDIT ME"},
-     "[survivability] archive_owner, archive_description and "
-     "technical_contact still say EDIT ME. They are printed"),
-])
-def test_a_placeholder_is_a_problem(kw, said):
-    problem = survivability_placeholder_problem(_survive(**kw))
-    assert problem is not None and problem.startswith(said), problem
-    assert "remove the key to leave it off" in problem
-
-
-@pytest.mark.parametrize("kw", [
-    {}, {"archive_owner": "Ann Example", "technical_contact": "Bob, 555"},
-    {"archive_owner": "", "technical_contact": ""},
-])
-def test_real_or_missing_text_is_not(kw):
-    assert survivability_placeholder_problem(_survive(**kw)) is None
-
-
 def _placeholder_config(tmp_path: Path) -> Path:
     for sub in ("mirror", "staging"):
         (tmp_path / sub).mkdir(exist_ok=True)
@@ -488,6 +458,29 @@ def test_commands_that_print_it_refuse(tmp_path, caplog, argv):
         assert main(["--config", str(cfg), *argv]) == 1
     assert ("[survivability] technical_contact still says EDIT ME"
             in _messages(caplog))
+    assert not (tmp_path / "META").exists()
+
+
+@pytest.mark.parametrize("hint", [
+    "EDIT ME: who holds the password",
+    "Sealed envelope with the family attorney (see my will)",
+])
+def test_meta_build_refuses_a_placeholder_hint(tmp_path, caplog, hint):
+    """#1154: the meta disc's START_HERE.txt prints the hint, so meta
+    build refuses a placeholder hint as password card does: no flag."""
+    cfg = _placeholder_config(tmp_path)
+    cfg.write_text(cfg.read_text()
+                   .replace("EDIT ME: a name and how to reach them", "Bob")
+                   .replace("Ask my sister", hint))
+    assert main(["init", "--catalog", str(tmp_path / "catalog.db")]) == 0
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        assert main(["--config", str(cfg), "meta", "build", "--output",
+                     str(tmp_path / "META")]) == 1
+    text = _messages(caplog)
+    assert "password_hints still holds a placeholder" in text
+    assert "It is printed on the meta disc" in text
+    assert text.rstrip().endswith("Nothing was built.")
     assert not (tmp_path / "META").exists()
 
 

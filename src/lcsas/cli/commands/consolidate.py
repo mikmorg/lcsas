@@ -181,22 +181,13 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
             logger.error("Nothing was staged.")
             return 1
 
-        # #960: consolidation discs carry the hint too.
-        from lcsas.config.settings import (
-            password_hint_problem,
-            survivability_placeholder_problem,
+        # #960, #1009: consolidation discs carry the owner text too.
+        from lcsas.config.owner_text import PrintedOn, require_owner_text
+        require_owner_text(
+            config, PrintedOn.DATA_DISC,
+            allow_no_password_hint=getattr(
+                args, "allow_no_password_hint", False),
         )
-        placeholder = survivability_placeholder_problem(config)
-        if placeholder is not None:  # #1009
-            logger.error("%s", placeholder)
-            logger.error("Nothing was staged.")
-            return 1
-        hint_problem = password_hint_problem(config)
-        if (hint_problem is not None
-                and not getattr(args, "allow_no_password_hint", False)):
-            logger.error("%s", hint_problem)
-            logger.error("Nothing was staged.")
-            return 1
 
         location = args.location or config.default_location
         if args.location:

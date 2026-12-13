@@ -788,8 +788,8 @@ class BurnOrchestrator:
                 commit=False,
             )
         if self._allow_no_password_hint:
-            from lcsas.config.settings import usable_password_hint
-            if not usable_password_hint(self._config):
+            from lcsas.config.owner_text import OwnerText
+            if not OwnerText.of(self._config).password_hints:
                 add_event(
                     self._conn,
                     volume.volume_id,

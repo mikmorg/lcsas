@@ -19,6 +19,7 @@ from lcsas.cli.common import (
     _log_no_config,
     _open_catalog,
     _resolve_db_path,
+    _typed_globals,
     estate_card_reminder,
 )
 from lcsas.log import get_logger, log_to_stderr
@@ -97,12 +98,9 @@ def cmd_key_card(args: argparse.Namespace) -> int:
         _log_no_config("password card")
         return 1
     # #1144: no card with the template's EDIT ME hint on it.
-    from lcsas.config.settings import password_card_hint_problem
+    from lcsas.config.owner_text import PrintedOn, require_owner_text
 
-    placeholder = password_card_hint_problem(config)
-    if placeholder is not None:
-        logger.error("%s", placeholder)
-        return 1
+    owner_text = require_owner_text(config, PrintedOn.PASSWORD_CARD)
 
     repo_name = args.repo
     if repo_name is None:
@@ -141,7 +139,8 @@ def cmd_key_card(args: argparse.Namespace) -> int:
     card = _recovery_card_text(
         repo=repo_name,
         key_file_name=repo_cfg.password_file.name,
-        storage_hints=config.key_storage_hints,
+        # #1160 decision 11: a hint of blanks prints the fill-in blank.
+        storage_hints=owner_text.password_hints,
         card_date=date.today().isoformat(),
         label_prefix=config.label_prefix,
         check_code=check_code,
@@ -1182,14 +1181,7 @@ def _split_not_recorded_message(
     import shlex
 
     name = args.repo
-    if config is not None and getattr(args, "config_source", None) == "--config":
-        globals_ = f" --config {shlex.quote(str(args.config))}"
-    elif config is not None:
-        globals_ = ""
-    else:
-        globals_ = " --config <your lcsas.toml>"
-    if getattr(args, "db", None):
-        globals_ += f" --catalog {shlex.quote(str(args.db))}"
+    globals_ = _typed_globals(args, config_loaded=config is not None)
     split, cfg_k, cfg_n = (config.repo_split(name) if config is not None
                            else (False, 0, 0))
     record = (

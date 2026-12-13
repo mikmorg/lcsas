@@ -52,23 +52,13 @@ def cmd_config_check(args: argparse.Namespace) -> int:
     ))
     _warn_repo_names(args, config)
     errors.extend(_config_check_repo_tables(args, config))
-    # #960: the hint goes on every disc; meet the problem here, not at
-    # the first stage.
-    from lcsas.config.settings import password_hint_problem
-    hint_problem = password_hint_problem(config)
-    if hint_problem is not None:
-        errors.append(hint_problem)
-    from lcsas.config.settings import survivability_placeholder_problem
-    placeholder = survivability_placeholder_problem(config)
-    if placeholder is not None:
-        errors.append(placeholder)
-    for key, value in (("archive_owner", config.archive_owner),
-                       ("technical_contact", config.technical_contact)):
-        if not value.strip():
-            logger.warning(
-                "[survivability] %s is not set: the discs and the estate "
-                "card leave it out.", key,
-            )
+    # #960, #1009: the owner text goes on every disc; meet each problem
+    # here, not at the first stage.
+    from lcsas.config.owner_text import owner_text_report
+    report = owner_text_report(config)
+    errors.extend(report.errors)
+    for warning in report.warnings:
+        logger.warning("%s", warning)
 
     if not errors:
         if not config.repositories:

@@ -251,13 +251,11 @@ def _card_config(tmp_path: Path, hint: str | None) -> Path:
     return cfg
 
 
-@pytest.mark.parametrize("hint", [
-    "EDIT ME: who holds the password, for example: Ask my sister Ann",
-    "edit me",
-    "Sealed envelope with the family attorney (see my will)",
-])
-def test_password_card_refuses_a_placeholder_hint(tmp_path, capsys, hint):
-    cfg = _card_config(tmp_path, hint)
+def test_password_card_refuses_a_placeholder_hint(tmp_path, capsys):
+    """The wiring: tests/unit/test_owner_text.py has every placeholder."""
+    cfg = _card_config(
+        tmp_path,
+        "EDIT ME: who holds the password, for example: Ask my sister Ann")
     out_file = tmp_path / "card.txt"
     assert main(["--config", str(cfg), "password", "card"]) == 1
     out = capsys.readouterr().out

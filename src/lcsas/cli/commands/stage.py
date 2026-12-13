@@ -272,25 +272,14 @@ def cmd_stage(args: argparse.Namespace) -> int:
                     "the session that --clean removes).", flag,
                 )
 
-        # #1009: no disc with the template's EDIT ME on it; no flag.
-        from lcsas.config.settings import (
-            password_hint_problem,
-            survivability_placeholder_problem,
+        # #1009, #960: no disc with a placeholder on it, nor without a
+        # password hint unless the owner says so.
+        from lcsas.config.owner_text import PrintedOn, require_owner_text
+        require_owner_text(
+            config, PrintedOn.DATA_DISC,
+            allow_no_password_hint=getattr(
+                args, "allow_no_password_hint", False),
         )
-        placeholder = survivability_placeholder_problem(config)
-        if placeholder is not None:
-            logger.error("%s Nothing was staged.", placeholder)
-            return 1
-        # #960: no disc without a password hint, unless the owner says so.
-        hint_problem = password_hint_problem(config)
-        if hint_problem is not None:
-            if not getattr(args, "allow_no_password_hint", False):
-                logger.error("%s", hint_problem)
-                return 1
-            logger.warning(
-                "Staging with no password hint (--allow-no-password-hint): "
-                "the discs say no hint was given."
-            )
 
         media_type = None
         if args.media:

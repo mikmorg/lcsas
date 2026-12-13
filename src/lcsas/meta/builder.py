@@ -2067,7 +2067,7 @@ class MetaVolumeBuilder:
         so a META disc is rebuilt only for a new LCSAS version.  What
         stays is archive-wide: where the owner keeps the password.
         """
-        from lcsas.config.settings import usable_password_hint
+        from lcsas.config.owner_text import OwnerText
         from lcsas.staging.metadata import wrap_text
 
         lines = [
@@ -2085,7 +2085,7 @@ class MetaVolumeBuilder:
             "a backup set added after it was made would be missing.",
             "",
         ]
-        hint = usable_password_hint(config)
+        hint = OwnerText.of(config).password_hints
         if hint:
             lines += [
                 "WHERE TO FIND THE PASSWORD(S)",
@@ -2126,6 +2126,7 @@ class MetaVolumeBuilder:
         (guarded by tests/unit/test_meta_builder.py), except the two
         files of the pointer, which are on the data disc it names.
         """
+        from lcsas.config.owner_text import OwnerText
         from lcsas.staging.metadata import wrap_text
 
         def wrapped(text: str, indent: str, first: str | None = None) -> str:
@@ -2161,8 +2162,10 @@ class MetaVolumeBuilder:
         key_hints_block = ""
         contact_block = ""
         if config is not None:
-            owner = config.archive_owner or "the person who created this archive"
-            description = config.archive_description or (
+            owner_text = OwnerText.of(config)
+            owner = (owner_text.archive_owner
+                     or "the person who created this archive")
+            description = owner_text.archive_description or (
                 "digital files backed up using LCSAS"
             )
             about_block = (
@@ -2174,16 +2177,17 @@ class MetaVolumeBuilder:
                 + wrapped(description, "  ", first="  Contents: ")
                 + "\n"
             )
-            if config.key_storage_hints:
+            # #1154: never a placeholder hint (EDIT ME, the example).
+            if owner_text.password_hints:
                 hints = wrapped("\n".join(
                     line.strip()
-                    for line in config.key_storage_hints.strip().splitlines()
+                    for line in owner_text.password_hints.strip().splitlines()
                 ), "      ")
                 key_hints_block = f"    Where to find the password:\n{hints}"
-            if config.technical_contact:
+            if owner_text.technical_contact:
                 contact_block = (
                     "  The archive owner suggested this technical contact:\n"
-                    + wrapped(config.technical_contact, "      ")
+                    + wrapped(owner_text.technical_contact, "      ")
                     + "\n"
                 )
 

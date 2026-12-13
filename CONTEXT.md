@@ -272,6 +272,26 @@ _Avoid_: recovery card, key card
 The printed card carrying one share. It is never kept with the discs.
 _Avoid_: key share card
 
+**Owner text**:
+What the owner writes in `[survivability]` for LCSAS to print on discs and
+cards: `archive_owner`, `archive_description`, `technical_contact` and the
+password hint. It is printed exactly as written, or left out; it is never
+printed as a placeholder. One module decides what each page may print and
+which owner text refuses it (`config/owner_text.py`).
+_Avoid_: survivability fields, survivability text
+
+**Password hint**:
+The owner's note, `password_hints` in lcsas.toml, of where a password is
+kept. It is printed on every data disc, the meta disc, the estate card and the
+password card, and it is how an heir finds the password. It is never the
+password itself.
+_Avoid_: key storage hints, key hint
+
+**Placeholder**:
+Owner text that still holds the template's `EDIT ME` (any case). For the
+password hint, the config docs' example text also counts. LCSAS never prints a
+placeholder, and refuses to make a disc or card that would carry one.
+
 ### People
 
 **Owner**:
