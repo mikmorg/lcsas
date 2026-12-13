@@ -290,8 +290,8 @@ def repo_markers(
 
     *conn* is the catalog, opened with ``sqlite3.Row`` rows (the split
     reader needs them).  A catalog without ``key_escrow`` or without a
-    ``name`` column is fine.  *config_names* maps repo_id to config key
-    (``config_names_by_repo_id`` or the burn's own join).
+    ``name`` column is fine.  *config_names* maps repo_id to table name
+    (the config join's ``config_names()``).
 
     Split: a catalog that can record splits (it has ``key_escrow``,
     schema v9+) decides alone.  A record gives ``K-of-N`` and the split
@@ -299,9 +299,10 @@ def repo_markers(
     password is split: no record means no share cards were made (the
     burn's drift guard), and the guard checks only the sets with packs
     on the volume, while every set gets a marker.  Only a catalog with
-    no ``key_escrow`` table (before v9) falls back to the config's split,
-    looked up by the config key, else the catalog name, else the id: the
-    key the drift guard uses.
+    no ``key_escrow`` table (before v9) falls back to the config's split:
+    its table's when the join gives it one, else ``[defaults]``, as the
+    drift guard does (never the table of another repository that shares
+    its catalog name, #1156).
 
     A repository whose id cannot be written into a marker is left out,
     with a warning: restore works without the marker.
@@ -321,9 +322,9 @@ def repo_markers(
         except sqlite3.DatabaseError:
             record = None
         config_split = (
-            config.repo_split(key or catalog_name or repo_id)
-            if config is not None and not records_known else None
-        )
+            config.repo_split(key) if key is not None
+            else (config.key_split, config.key_threshold, config.key_shares)
+        ) if config is not None and not records_known else None
         try:
             out[repo_id] = make_repo_marker(
                 repo_id,

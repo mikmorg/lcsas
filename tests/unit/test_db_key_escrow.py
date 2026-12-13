@@ -328,3 +328,12 @@ def test_rebuild_from_disc_catalog_without_key_escrow(tmp_path: Path):
             "SELECT name FROM repositories WHERE repo_id = 'family'"
         ).fetchone()
         assert repo["name"] == "Family"
+
+
+def test_drift_check_refuses_split_for_without_config_names(conn):
+    """A per-table resolver with no join to read it by would be ignored
+    in silence; the call is refused instead."""
+    with pytest.raises(TypeError, match="split_for needs config_names"):
+        detect_escrow_drift(conn, [], config_split=False, config_threshold=2,
+                            config_shares=3,
+                            split_for=lambda _key: (False, 2, 3))

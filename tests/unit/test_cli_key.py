@@ -539,9 +539,9 @@ class TestSplitRecordsState:
 
         import lcsas.cli.commands.key as key_mod
         from lcsas.config.settings import load_config
+        from lcsas.config.table_join import Reads, TableJoin
         from lcsas.db.connection import locked_connection
         from lcsas.db.key_escrow import get_split_for_repo
-        from lcsas.db.repos import resolve_repo
         from lcsas.keyshare import extract_mnemonic, share_identifier
 
         cfg = _config_file(tmp_path, split="true", split_threshold=2,
@@ -575,7 +575,7 @@ class TestSplitRecordsState:
             (out / "alpha-share-1-card.txt").read_text(encoding="utf-8")))
         config = load_config(cfg)
         with locked_connection(config.db_path) as conn:
-            repo = resolve_repo(conn, "alpha", None)
+            repo = TableJoin.of(conn, None, reads=Reads.NONE).find("alpha")
             assert repo is not None
             rec = get_split_for_repo(conn, repo.repo_id)
         assert rec is not None

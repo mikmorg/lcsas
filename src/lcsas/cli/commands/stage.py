@@ -7,7 +7,6 @@ import sqlite3
 from typing import TYPE_CHECKING, Any
 
 from lcsas.cli.common import (
-    _config_mirror,
     _load_config_opt,
     _log_no_config,
     _open_catalog,
@@ -145,8 +144,8 @@ def _collection_catalog_check(
     error, not a warning: staging four of five repositories would leave
     one silently off the collection's discs.
     """
+    from lcsas.config.table_join import Reads, TableJoin
     from lcsas.db.locations import UnknownLocationError, resolve_location
-    from lcsas.db.repos import resolve_repo
 
     where = f"collection '{collection.name}'"
     problems: list[str] = []
@@ -160,9 +159,10 @@ def _collection_catalog_check(
             f"{hint}. Add it with 'lcsas location add {collection.location}'."
         )
     repo_ids: list[str] = []
+    join = TableJoin.of(conn, config, reads=Reads.NONE)
     for name in collection.repos:
         try:
-            repo = resolve_repo(conn, name, _config_mirror(config, name))
+            repo = join.find(name)
         except ValueError as exc:
             problems.append(f"{where}: repository '{name}': {exc}")
             continue

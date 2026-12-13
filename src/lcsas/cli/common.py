@@ -451,20 +451,23 @@ def _unresolved_repo_warning(
     """The warning for a ``--repo`` *name* no catalog repository answers to.
 
     #997: a ``[repos.<name>]`` table whose key differs from the catalog
-    name joins its repository by the key file in its mirror
-    (:func:`lcsas.db.repos.join_config_tables`, #982) until ``scan``
-    records the mirror path.  Before that first ``scan`` (a catalog
-    rebuilt from discs has no mirror paths) it is registered all the
-    same: say to run ``scan``, not that it is unknown.
+    name joins its repository by the key file in its mirror (the config
+    join at ``Reads.KEY_FILES``, #982) until ``scan`` records the mirror
+    path.  Before that first ``scan`` (a catalog rebuilt from discs has
+    no mirror paths) it is registered all the same: say to run ``scan``,
+    not that it is unknown.  Every table's ``keys/`` is probed with a
+    time bound first, so a stale mount of another table cannot hang the
+    command (#427).
     """
-    mirror = _config_mirror(config, name)
-    if mirror is not None:
-        from lcsas.db.repos import join_config_tables
+    if config is not None and name in config.repositories:
+        from lcsas.config.table_join import Reads, TableJoin
+        from lcsas.utils.fs import MIRROR_PROBE_TIMEOUT_S
 
-        join = join_config_tables(conn, {name: mirror})
+        join = TableJoin.of(conn, config, reads=Reads.KEY_FILES,
+                            key_timeout=MIRROR_PROBE_TIMEOUT_S)
         if name in join.refused:
             return f"{join.refused[name]} Skipping '{name}'."
-        placed = join.placed.get(name)
+        placed = join.repository(name)
         if placed is not None:
             return (
                 f"repository '{name}' is the catalog repository "
@@ -473,9 +476,15 @@ def _unresolved_repo_warning(
                 f"[repos.{name}] to it yet: run 'lcsas scan' first. "
                 f"Skipping '{name}'."
             )
-        from lcsas.db.repos import list_repos
-
-        pathless = [r.name for r in list_repos(conn) if not r.mirror_path]
+        if name in join.unanswered:
+            return (
+                f"repository '{name}': the mirror "
+                f"{config.repositories[name].mirror_path} of [repos.{name}] "
+                f"did not answer, so its key files could not tell which "
+                f"catalog repository it is. Mount it, or wait for it, and "
+                f"run the command again. Skipping '{name}'."
+            )
+        pathless = [r.name for r in join.repositories if not r.mirror_path]
         if pathless:
             return (
                 f"repository '{name}' is not in the catalog by that name, "
@@ -495,19 +504,22 @@ def _resolve_repo_names_to_ids(
 ) -> list[str] | None:
     """Map owner-facing repository *names* to catalog repo_ids (UUIDs).
 
-    Each name goes through :func:`lcsas.db.repos.resolve_repo` (#687), with
-    its configured mirror path when *config* lists it.  Returns ``None``
-    when *names* is ``None`` (no filter).  Logs a warning for names that
-    don't map to any registered repository.  Raises ValueError when a name
-    matches more than one repository (#685).
+    Each name is found on the config join (:meth:`TableJoin.find`, #687,
+    #1156): a ``[repos.<name>]`` table name means its table's repository,
+    any other word a catalog name or ID.  Nothing but the catalog and
+    lcsas.toml is read (#427).  Returns ``None`` when *names* is ``None``
+    (no filter).  Logs a warning for names that don't map to any
+    registered repository.  Raises ValueError when a name matches more
+    than one repository (#685), or names a refused table.
     """
     if names is None:
         return None
-    from lcsas.db.repos import resolve_repo
+    from lcsas.config.table_join import Reads, TableJoin
 
+    join = TableJoin.of(conn, config, reads=Reads.NONE)
     ids: list[str] = []
     for n in names:
-        repo = resolve_repo(conn, n, _config_mirror(config, n))
+        repo = join.find(n)
         if repo is None:
             logger.warning("%s", _unresolved_repo_warning(conn, n, config))
         else:
@@ -582,14 +594,6 @@ def _typed_globals(args: argparse.Namespace) -> str:
     if getattr(args, "db", None):
         globals_ += f" --catalog {shlex.quote(str(args.db))}"
     return globals_
-
-
-def _config_mirror(config: LCSASConfig | None, name: str) -> Path | None:
-    """The mirror path ``[repos.<name>]`` configures, or None (#687)."""
-    if config is None:
-        return None
-    repo_cfg = config.repositories.get(name)
-    return repo_cfg.mirror_path if repo_cfg is not None else None
 
 
 def _size_text(n: int) -> str:
