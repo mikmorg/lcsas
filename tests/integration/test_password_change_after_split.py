@@ -29,7 +29,9 @@ from typing import Any
 
 import pytest
 
+from lcsas.utils.fs import is_dir_bounded
 from tests.integration.scratch_install import ScratchInstall, tree_digest
+from tests.unit.password_state_archive import looks_under
 
 pytestmark = [
     pytest.mark.integration,
@@ -530,11 +532,12 @@ def test_a_stage_that_stages_nothing_keeps_the_change_reported(
 
 def test_status_reads_no_retired_mirror(
     tmp_path: Path, caplog: pytest.LogCaptureFixture,
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Pre-tag D4-2: a retired repository is backed up no more, so `status`
     says nothing of its password and does not look at its mirror (an old
-    NAS mount that may no longer answer)."""
+    NAS mount that may no longer answer): not itself, and not from the
+    forked child in which the bounded probe of a mirror stats."""
     inst = _install(tmp_path / "x", split=False)
     _stage_and_burn(inst)
     _change_password(inst, "scratch-password-alpha-changed")
@@ -542,21 +545,16 @@ def test_status_reads_no_retired_mirror(
     assert doc == [{"repository": "alpha", "split_on": None}]
 
     assert inst.lcsas("repo", "retire", "alpha") == 0
-    mirror = str(inst.mirror("alpha"))
-    looked: list[str] = []
-    real_stat = os.stat
-
-    def stat(path: Any, *a: Any, **k: Any) -> os.stat_result:
-        if os.fspath(path).startswith(mirror):
-            looked.append(os.fspath(path))
-        return real_stat(path, *a, **k)
-
-    monkeypatch.setattr(os, "stat", stat)
-    text, doc = _status(inst, caplog, capsys)
-    monkeypatch.undo()
+    mirror = inst.mirror("alpha")
+    with looks_under(mirror, tmp_path / "looked") as looked:
+        text, doc = _status(inst, caplog, capsys)
+        assert looked() == []
+        # The control: when the bounded probe does look at the mirror,
+        # from its child, that is seen.
+        assert is_dir_bounded(mirror / "keys") is True
+        assert str(mirror / "keys") in looked()
     assert "password of 'alpha' changed" not in text
     assert doc == []
-    assert looked == []
 
 
 def test_status_does_not_hang_on_a_mirror_that_does_not_answer(

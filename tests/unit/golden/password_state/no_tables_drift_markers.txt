@@ -1,0 +1,18 @@
+metadata/3f2b8c1e-9a4d-4e7b-b6c2-0d5e7f1a2b3c/LCSAS_BACKUP_SET.txt
+# LCSAS backup set marker. Restore works without this file.
+format=1
+id=3f2b8c1e-9a4d-4e7b-b6c2-0d5e7f1a2b3c
+name=photos
+name_cmd=photos
+split=3-of-5
+split_id=04242
+
+metadata/a9c4e2d7-1b6f-4a83-9e5d-7c2b0f4e8a61/LCSAS_BACKUP_SET.txt
+# LCSAS backup set marker. Restore works without this file.
+format=1
+id=a9c4e2d7-1b6f-4a83-9e5d-7c2b0f4e8a61
+name=documents
+name_cmd=documents
+split=none
+split_id=
+

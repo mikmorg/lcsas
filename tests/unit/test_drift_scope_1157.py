@@ -19,6 +19,12 @@ repository B of the issue, which has no new packs.  NOTE for the fix:
 ``test_repo_marker.py::
 test_prepare_marks_a_set_with_no_recorded_split_as_not_split`` stages
 scenario A and expects it to go ahead; it must be rewritten with it.
+
+The last section runs the owner's own commands (``lcsas stage``, with
+``--dry-run`` and with ``--repo``) on an archive on disk, and asserts
+the whole refusal, byte for byte.  ``stage --repo photos`` is the
+issue's "they stage A only": videos is left out of the guard even when
+it has new packs.
 """
 from __future__ import annotations
 
@@ -36,6 +42,17 @@ from lcsas.config.settings import LCSASConfig, RepositoryConfig
 from lcsas.db.connection import get_memory_connection
 from lcsas.db.key_escrow import EscrowDriftError, record_split
 from lcsas.db.repos import register_repo
+from tests.unit.password_state_archive import (
+    SPLIT_2_OF_3,
+    Repo,
+    archive,
+    said,
+)
+from tests.unit.test_password_state_characterization import (
+    REFUSING,
+    UNCONFIGURED,
+    UNRECORDED,
+)
 from tests.unit.test_repo_marker import (
     DOCUMENTS,
     PHOTOS,
@@ -146,3 +163,73 @@ def test_the_guard_refuses_when_the_drifting_set_has_packs(
     msg = _drift_refusal(config, conn)
     assert msg is not None
     assert msg.startswith(DRIFT_PREFIX + says)
+
+
+# ---------------------------------------------------------------------------
+# The owner's commands
+# ---------------------------------------------------------------------------
+
+#: scenario -> (videos' table, videos' recorded split, the refusal).
+_SCENARIOS = {
+    "A": (SPLIT_2_OF_3, None, UNRECORDED.format(
+        name="videos", k=2, n=3, where="[repos.videos] or [defaults]")),
+    "B": ("", (2, 3, 777), UNCONFIGURED.format(
+        name="videos", rk=2, rn=3, at="2021-06-01T12:34:56.789+00:00",
+        where="[repos.videos] or [defaults]")),
+}
+
+
+def _cli_refusal(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, scenario: str,
+    *argv: str, videos_packs: int,
+) -> tuple[int, list[tuple[str, str]], int]:
+    """``lcsas stage *argv*`` on photos (split, recorded), documents
+    (plain) and videos in *scenario*: the exit code, what it logged about
+    drift, and how many volumes the catalog then has."""
+    table, record, _says = _SCENARIOS[scenario]
+    a = archive(tmp_path, [
+        Repo("photos", SPLIT_2_OF_3, record=(2, 3, 4242)),
+        Repo("documents"),
+        Repo("videos", table, record=record, packs=videos_packs),
+    ])
+    with said(caplog) as logged:
+        rc = a.stage(*argv)
+    drift = [(level, text) for level, text in logged
+             if text.startswith(("password split drift", "Refusing to stage"))]
+    return rc, drift, int(a.sql("SELECT COUNT(*) FROM volumes")[0][0])
+
+
+@XFAIL_1157
+@pytest.mark.parametrize("argv", [
+    pytest.param(([], 0), id="stage, videos has no new pack"),
+    pytest.param((["--dry-run"], 0), id="dry run, videos has no new pack"),
+    pytest.param((["--repo", "photos"], 1), id="stage --repo photos"),
+    pytest.param((["--repo", "photos", "--dry-run"], 1),
+                 id="dry run --repo photos"),
+])
+@pytest.mark.parametrize("scenario", list(_SCENARIOS))
+def test_stage_refuses_drift_in_a_set_it_does_not_stage(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, scenario: str,
+    argv: tuple[list[str], int],
+) -> None:
+    flags, videos_packs = argv
+    rc, drift, volumes = _cli_refusal(tmp_path, caplog, scenario, *flags,
+                                      videos_packs=videos_packs)
+    assert rc == 1, "stage went ahead"
+    assert drift == [("ERROR", _SCENARIOS[scenario][2]), ("ERROR", REFUSING)]
+    assert volumes == 0
+
+
+@pytest.mark.parametrize("flags", [[], ["--dry-run"]],
+                         ids=["stage", "dry run"])
+@pytest.mark.parametrize("scenario", list(_SCENARIOS))
+def test_stage_refuses_drift_in_a_set_it_stages(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, scenario: str,
+    flags: list[str],
+) -> None:
+    """Pinned today: with new packs for videos, and no ``--repo``."""
+    rc, drift, volumes = _cli_refusal(tmp_path, caplog, scenario, *flags,
+                                      videos_packs=1)
+    assert rc == 1
+    assert drift == [("ERROR", _SCENARIOS[scenario][2]), ("ERROR", REFUSING)]
+    assert volumes == 0
