@@ -14,10 +14,11 @@ runs it under ``python3 -I`` in a temporary folder with relative paths
 ``LCSAS_*`` variable.
 
 argparse lays out help and errors differently from Python 3.13, so the
-golden is for 3.11 and 3.12.  If you change this text on purpose,
-regenerate the golden in the same commit and say so in the PR::
+golden is for 3.11 and 3.12, and is regenerated only under one of them
+(the script refuses a newer Python).  If you change this text on
+purpose, regenerate the golden in the same commit and say so in the PR::
 
-    PYTHONPATH=src python3 tests/unit/test_python_reader_usage_golden.py \\
+    PYTHONPATH=src python3.12 tests/unit/test_python_reader_usage_golden.py \\
         > tests/unit/golden/python_reader_usage.txt
 """
 
@@ -115,4 +116,7 @@ def test_golden_covers_every_case() -> None:
 
 
 if __name__ == "__main__":
+    if sys.version_info >= (3, 13):
+        sys.exit("regenerate the golden under Python 3.11 or 3.12: "
+                 "argparse lays its text out differently from 3.13")
     sys.stdout.write(usage_dump())

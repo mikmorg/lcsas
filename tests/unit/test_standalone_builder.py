@@ -190,6 +190,27 @@ class TestInlineImports:
         src = "import struct\n\n\ndef f():\n    return struct\n"
         assert _inline_imports(src, "_aes_pure") == src
 
+    def test_lines_are_counted_as_python_counts_them(self):
+        # A form feed (a PEP 8 page break) and U+2028 in a string end a
+        # line for str.splitlines but not for ast: the removal must
+        # still land on the import's own line.
+        src = (
+            "# part one\x0c\n"
+            "\x0c\n"
+            "S = 'a b\x85c'\n"
+            "from lcsas.restore._aes_pure import aes_ctr as _ctr\n"
+            "x = 1\n"
+        )
+        out = _inline_imports(src, "_aes_fast")
+        assert out == (
+            "# part one\x0c\n"
+            "\x0c\n"
+            "S = 'a b\x85c'\n"
+            "_ctr = aes_ctr\n"
+            "x = 1\n"
+        )
+        compile(out, "<inlined>", "exec")
+
     @pytest.mark.parametrize(
         ("src", "words"),
         [

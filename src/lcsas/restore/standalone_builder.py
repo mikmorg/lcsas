@@ -24,6 +24,7 @@ The generated script supports CLI usage::
 from __future__ import annotations
 
 import ast
+import re
 import textwrap
 from pathlib import Path
 
@@ -54,6 +55,10 @@ def build_standalone() -> str:
     return _HEADER + "\n\n".join(bodies) + "\n\n" + _CLI_BLOCK
 
 
+#: One source line with its ending, as the tokenizer counts lines.
+_LINE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+\Z")
+
+
 def _inline_imports(source: str, module: str) -> str:
     """Return *source*, the text of the inlined *module*, with its
     imports of the earlier inlined modules removed.
@@ -75,7 +80,10 @@ def _inline_imports(source: str, module: str) -> str:
     if module not in INLINED:
         raise ValueError(f"{where}: {module} is not an inlined module")
     earlier = INLINED[:INLINED.index(module)]
-    lines = source.splitlines(keepends=True)
+    # Lines as ast numbers them: ended by \n, \r\n or \r only.
+    # (str.splitlines also breaks on form feed, \x85, U+2028 and
+    # others, which would shift every removal onto the wrong line.)
+    lines = _LINE.findall(source)
     tree = ast.parse(source)
 
     # Each import to remove -> its lines (first, last; 1-based) and the
