@@ -1,10 +1,9 @@
-"""Characterization tests for #1156: a config table reused by name.
+"""#1156: a config table reused by name.
 
-Each xfail test asserts the CORRECT behaviour and is marked
-``xfail(strict=True, raises=AssertionError)``: it fails today on its own
-assert, and turns into an XPASS failure when the fix lands.  The fixing
-PR removes the mark.  Any other exception (a setup slip, a changed
-signature) is a hard failure, never a quiet xfail.
+These were characterization tests (``xfail(strict=True)``) of the bug;
+the config join (:class:`lcsas.config.table_join.TableJoin`) fixed it,
+so the marks are gone and each test drives the join's interface.  The
+fixture and every assert are as they were.
 
 (a) The owner retires ``photos`` (``id-old``, mirror ``photos``), removes
 its table, adds ``photos-2`` (``id-new``, mirror ``photos-new``) and keeps
@@ -12,8 +11,8 @@ the config key: ``[repos.photos] mirror_path = photos-new``.  The table
 places on ``id-new`` by path (right); the retired row must not then take
 the same table by name.
 
-(b) ``join_config_tables`` places two tables on one repository when one
-matches by path and the other by name.
+(b) The old ``join_config_tables`` placed two tables on one repository
+when one matched by path and the other by name.
 
 The probes these come from are quoted in the issue.
 """
@@ -27,37 +26,35 @@ import pytest
 
 from lcsas.burn.orchestrator import password_changes
 from lcsas.config.mirrors import (
-    config_for_repo,
     mirror_path,
     mirror_paths,
     retired_mirror_line,
 )
 from lcsas.config.settings import LCSASConfig, RepositoryConfig
+from lcsas.config.table_join import Reads, TableJoin
 from lcsas.db.connection import get_memory_connection
 from lcsas.db.key_escrow import (
-    config_names_by_repo_id,
     record_split,
     recorded_splits_by_name,
 )
 from lcsas.db.models import Repository
 from lcsas.db.repos import (
-    ConfigJoin,
     get_repo,
-    join_config_tables,
     register_repo,
     set_repo_status,
 )
 from lcsas.db.schema import create_all
-from tests.unit.test_config_join import KEY_A, KEY_B, _mirror
 
-XFAIL_1156 = pytest.mark.xfail(
-    strict=True, raises=AssertionError,
-    reason="#1156: a retired repository joins a reused config table by name",
-)
-XFAIL_1156_TWO_TABLES = pytest.mark.xfail(
-    strict=True, raises=AssertionError,
-    reason="#1156: join_config_tables places two tables on one repository",
-)
+KEY_A = "a" * 64
+KEY_B = "b" * 64
+
+
+def _mirror(root: Path, name: str, *keys: str) -> Path:
+    mirror = root / name
+    (mirror / "keys").mkdir(parents=True)
+    for key in keys:
+        (mirror / "keys" / key).write_text("{}")
+    return mirror
 
 
 @dataclass
@@ -93,8 +90,9 @@ def reused(tmp_path: Path) -> Reused:
                   get_repo(conn, "id-old"))
 
 
-def _mirrors(r: Reused) -> dict[str, Path]:
-    return {k: c.mirror_path for k, c in r.config.repositories.items()}
+def _join(r: Reused, reads: Reads = Reads.PATHS) -> TableJoin:
+    """The join the burn makes (``Reads.PATHS``)."""
+    return TableJoin.of(r.conn, r.config, reads=reads)
 
 
 # ---------------------------------------------------------------------------
@@ -104,88 +102,81 @@ def _mirrors(r: Reused) -> dict[str, Path]:
 
 def test_the_table_joins_the_new_set(reused: Reused) -> None:
     """Control, right today: the reused key places on the new set."""
-    join = join_config_tables(reused.conn, _mirrors(reused))
-    assert {k: r.repo_id for k, r in join.placed.items()} == {
+    join = _join(reused, Reads.KEY_FILES)
+    assert {t: rid for rid, t in join.config_names().items()} == {
         "photos": "id-new"}
     assert join.refused == {}
-    assert config_names_by_repo_id(reused.conn, _mirrors(reused)).get(
+    assert _join(reused, Reads.NONE).config_names().get(
         "id-new") == "photos"
 
 
-@XFAIL_1156
-def test_config_for_repo_gives_the_retired_set_no_table(
+def test_the_join_gives_the_retired_set_no_table(
     reused: Reused,
 ) -> None:
-    cfg = config_for_repo(reused.config, "photos", str(reused.old_mirror))
-    # Today: the [repos.photos] table, whose mirror is photos-new.
+    cfg = _join(reused).table("id-old")
+    # Before the fix: the [repos.photos] table, whose mirror is photos-new.
     assert cfg is None or cfg.mirror_path != reused.new_mirror
 
 
-@XFAIL_1156
 def test_mirror_path_of_the_retired_set_is_not_the_new_mirror(
     reused: Reused,
 ) -> None:
-    assert mirror_path(reused.config, reused.old) != reused.new_mirror
+    assert mirror_path(_join(reused), reused.old) != reused.new_mirror
 
 
-@XFAIL_1156
 def test_mirror_paths_give_the_retired_set_not_the_new_mirror(
     reused: Reused,
 ) -> None:
-    """Every stage hands these to ``inject_metadata``: today
+    """Every stage hands these to ``inject_metadata``: before the fix
     ``metadata/id-old/`` on each new disc would hold photos-2's files."""
-    paths = mirror_paths(reused.conn, reused.config)
+    paths = mirror_paths(_join(reused))
     assert paths.get("id-new") == reused.new_mirror
     # The fix may fall back to the catalog's old path, or leave it out.
     assert paths.get("id-old") != reused.new_mirror
 
 
-@XFAIL_1156
 def test_config_names_do_not_map_the_retired_set_to_the_table(
     reused: Reused,
 ) -> None:
-    names = config_names_by_repo_id(reused.conn, _mirrors(reused))
+    names = _join(reused, Reads.NONE).config_names()
     assert names.get("id-old") != "photos"
 
 
-@XFAIL_1156
 def test_stage_preflight_reports_no_password_change_for_the_retired_set(
     reused: Reused,
 ) -> None:
-    """``_password_change_preflight``'s call: today it reports id-old with
-    photos-2's key, which a stage would then write into id-old's row."""
+    """``_password_change_preflight``'s call: before the fix it reported
+    id-old with photos-2's key, which a stage would then write into
+    id-old's row."""
     changes = password_changes(
-        reused.conn, mirror_paths(reused.conn, reused.config), {})
+        reused.conn, mirror_paths(_join(reused)), {})
     assert [c for c in changes if c.repo_id == "id-old"] == []
 
 
-@XFAIL_1156
 def test_the_retired_sets_split_is_not_handed_to_the_new_table(
     reused: Reused,
 ) -> None:
-    """Read by the estate card and the meta disc: today the new, unsplit
-    'photos' would be called split 2-of-3."""
+    """Read by the estate card and the meta disc: before the fix the new,
+    unsplit 'photos' would be called split 2-of-3."""
     record_split(reused.conn, "id-old", 2, 3, 1)
     assert "photos" not in recorded_splits_by_name(
-        reused.conn, _mirrors(reused))
+        reused.conn, _join(reused, Reads.NONE))
 
 
-@XFAIL_1156
 def test_retired_mirror_line_does_not_name_the_new_mirror(
     reused: Reused,
 ) -> None:
-    line = retired_mirror_line(reused.config, reused.old)
+    line = retired_mirror_line(_join(reused), reused.old)
     assert str(reused.new_mirror) not in line
 
 
-@XFAIL_1156
 def test_retired_mirror_line_does_not_advise_activating_by_the_reused_key(
     reused: Reused,
 ) -> None:
-    """``repo activate photos`` resolves with [repos.photos]'s mirror
-    first (``_cmd_repo_set_status``), so it finds id-new, "already
-    active".  A fix that only corrects the path keeps this one xfail."""
-    line = retired_mirror_line(reused.config, reused.old)
+    """``repo activate photos`` means the [repos.photos] table's
+    repository (#1160 decision 5), so it finds id-new, "already active":
+    the line names the retired set by its catalog ID."""
+    line = retired_mirror_line(_join(reused), reused.old)
     assert "repo activate photos'" not in line
 
 
@@ -194,25 +185,30 @@ def test_retired_mirror_line_does_not_advise_activating_by_the_reused_key(
 # ---------------------------------------------------------------------------
 
 
-def _path_and_name(tmp_path: Path) -> ConfigJoin:
+def _path_and_name(tmp_path: Path) -> TableJoin:
     conn = get_memory_connection()
     create_all(conn)
     register_repo(conn, "id-p", "photos", str(tmp_path / "photos"), "kold")
-    return join_config_tables(conn, {
-        "family": tmp_path / "photos",  # by path
-        "photos": tmp_path / "x",       # by name
-    })
+    tables = {"family": tmp_path / "photos",  # by path
+              "photos": tmp_path / "x"}       # by name
+    return TableJoin.of(conn, LCSASConfig(
+        mirror_base_path=tmp_path, staging_path=tmp_path / "staging",
+        db_path=tmp_path / "catalog.db",
+        repositories={k: RepositoryConfig(name=k, mirror_path=m)
+                      for k, m in tables.items()},
+    ), reads=Reads.KEY_FILES)
 
 
-@XFAIL_1156_TWO_TABLES
 def test_join_places_no_two_tables_on_one_repository(tmp_path: Path) -> None:
-    """Today both land on id-p: scan would register x's packs under it."""
+    """Before the fix both landed on id-p: scan would register x's packs
+    under it."""
     join = _path_and_name(tmp_path)
-    placed_ids = [r.repo_id for r in join.placed.values()]
-    assert len(placed_ids) == len(set(placed_ids)), join.placed
+    placed = {t: join.repository(t) for t in ("family", "photos")
+              if t not in join.refused}
+    placed_ids = [r.repo_id for r in placed.values() if r is not None]
+    assert len(placed_ids) == len(set(placed_ids)), placed
 
 
-@XFAIL_1156_TWO_TABLES
 def test_join_refuses_one_of_two_tables_on_one_repository(
     tmp_path: Path,
 ) -> None:
