@@ -1044,6 +1044,73 @@ class TestRebuildKeepsPasswordSplits:
         assert result.ok and result.splits_merged == 0
 
 
+class TestSplitRecordColumns:
+    """A rebuild copies every column of a split record (``key_escrow``)
+    that the disc catalog and the output catalog both have, so a column a
+    later schema adds travels through a rebuild with no edit to it."""
+
+    @staticmethod
+    def _rows(db: Path) -> list[tuple]:
+        conn = get_connection(db)
+        try:
+            return [tuple(r) for r in conn.execute(
+                "SELECT * FROM key_escrow ORDER BY repo_id")]
+        finally:
+            conn.close()
+
+    def test_every_column_survives_a_rebuild(self, tmp_path: Path) -> None:
+        disc = TestRebuildKeepsPasswordSplits._disc_with_split(
+            tmp_path, "d1", FRESH_MTIME,
+            (3, 5, 4242, "2026-10-01T10:00:00+00:00"),
+        )
+        result, output = merged(tmp_path, disc)
+        assert result.ok and result.splits_merged == 1
+        assert self._rows(output) == self._rows(disc / "catalog.db")
+
+    def test_a_column_both_catalogs_have_travels(self, tmp_path: Path) -> None:
+        """The output and one disc have an extra column: its value is
+        copied.  A disc without the column gives it the default."""
+        extra = ("ALTER TABLE key_escrow ADD COLUMN probe TEXT NOT NULL "
+                 "DEFAULT 'unset'")
+        master = tmp_path / "master.db"
+        conn = get_connection(master)
+        schema.create_all(conn)
+        conn.execute(extra)
+        conn.commit()
+        conn.close()
+
+        with_column = _build_disc(
+            tmp_path, "with", FRESH_MTIME,
+            [(_label(1), "uuid-1", "BURNED", VOLUME_CREATED_AT)],
+        )
+        _keep_mtime_write(with_column / "catalog.db", [
+            (extra, ()),
+            ("INSERT INTO key_escrow (repo_id, threshold, shares, slip39_id, "
+             "split_at, probe) VALUES ('repo1', 2, 3, 7, "
+             "'2026-02-01T00:00:00+00:00', 'carried')", ()),
+        ])
+        # The staler disc knows repo1 too, so its repo2 split is the one
+        # it decides.
+        without_column = _build_disc(
+            tmp_path, "without", STALE_MTIME,
+            [(_label(2), "uuid-2", "BURNED", VOLUME_CREATED_AT)],
+        )
+        _keep_mtime_write(without_column / "catalog.db", [(
+            "INSERT INTO key_escrow (repo_id, threshold, shares, slip39_id, "
+            "split_at) VALUES ('repo2', 3, 5, 9, '2026-01-15T00:00:00+00:00')",
+            (),
+        )])
+
+        result, output = merged(
+            tmp_path, with_column, without_column, into=master,
+        )
+        assert result.ok and result.splits_merged == 2
+        assert self._rows(output) == [
+            ("repo1", 2, 3, 7, "2026-02-01T00:00:00+00:00", "carried"),
+            ("repo2", 3, 5, 9, "2026-01-15T00:00:00+00:00", "unset"),
+        ]
+
+
 def test_repo_remove_drops_its_split_record(tmp_path: Path, capsys) -> None:
     """#573: `repo remove` no longer leaves the split record behind, under
     the repo_id or (splits recorded before #571) the name."""
