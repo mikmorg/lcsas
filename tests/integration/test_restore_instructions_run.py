@@ -78,6 +78,12 @@ def _share_a_data_folder(newer: Path, older: Path, *, stray: bool = True) -> str
     return folder
 
 
+def _names_on(discs: list[Path], folder: str) -> set[str]:
+    """The names of the files every disc holds in ``data/<folder>/``
+    (a disc of the set need not have that folder)."""
+    return {p.name for d in discs for p in (d / "data" / folder).glob("*")}
+
+
 def test_manual_steps_restore_a_two_disc_set(tmp_path: Path) -> None:
     """#1163: the same pack on two discs (vol1 and vol2) is copied twice
     by step 3; the copy off vol1 was read-only, so vol2's copy failed."""
@@ -128,8 +134,8 @@ def test_manual_steps_restore_a_two_disc_set(tmp_path: Path) -> None:
         subprocess.run(["chmod", "-R", "u+w", *map(str, vols)], check=False)
     assert run.returncode == 0, (script, run.stdout, run.stderr)
     cache = tmp / "cache" / inst.repo_id("alpha") / "data"
-    assert {p.name for p in (cache / shared).iterdir()} == {
-        p.name for v in vols for p in (v / "data" / shared).iterdir()}
+    assert {p.name for p in (cache / shared).iterdir()} == _names_on(
+        vols, shared)
     assert all(os.access(p, os.W_OK) for p in (cache, *cache.rglob("*")))
 
     expected = tree_digest(inst.data("alpha"))
@@ -313,7 +319,7 @@ def test_standard_tools_runbook_restores_a_two_disc_set(tmp_path: Path) -> None:
     # Step 2a merged every disc's files into the shared folder, and left
     # the merged tree writable for one more disc.
     data = tmp / "restore-repo" / "data"
-    on_discs = {p.name for d in discs for p in (d / "data" / shared).iterdir()}
+    on_discs = _names_on(discs, shared)
     assert {p.name for p in (data / shared).iterdir()} == on_discs
     assert len(on_discs) >= 2
     assert all(os.access(p, os.W_OK) for p in (data, *data.rglob("*")))
