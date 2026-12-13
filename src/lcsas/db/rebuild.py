@@ -564,6 +564,7 @@ def _merge_one_disc(
             if "key_escrow" in src_tables else 0
         )
 
+        _record_disc(source, counts, state)
         target.commit()
 
     except BaseException:
@@ -579,6 +580,21 @@ def _merge_one_disc(
         except sqlite3.Error as exc:  # pragma: no cover - defensive
             _logger.error("Could not detach %s: %s", source_db, exc)
 
+    _logger.info(
+        "  → %d repositories, %d volumes, %d packs, %d snapshots merged",
+        counts.get("repositories", 0),
+        counts.get("volumes", 0),
+        counts.get("packs", 0),
+        counts.get("snapshots", 0),
+    )
+
+
+def _record_disc(
+    source: _Source, counts: dict[str, int], state: _MergeState,
+) -> None:
+    """Fold one merged disc into *state*: its counts, how recent the
+    rebuilt catalog is, the newer-LCSAS warning and its own uuid."""
+    freshness = source.freshness
     result = state.result
     result.discs_processed += 1
     if not result.as_of:
@@ -606,14 +622,6 @@ def _merge_one_disc(
     result.session_volumes_merged += counts.get("session_volumes", 0)
     result.splits_merged += counts.get("key_escrow", 0)
     state.is_pruned_conflicts += counts.get("is_pruned_conflicts", 0)
-
-    _logger.info(
-        "  → %d repositories, %d volumes, %d packs, %d snapshots merged",
-        counts.get("repositories", 0),
-        counts.get("volumes", 0),
-        counts.get("packs", 0),
-        counts.get("snapshots", 0),
-    )
 
 
 def _merge_volumes(

@@ -174,14 +174,12 @@ Making a catalog from disc catalogs (`lcsas catalog rebuild`), when the
 master catalog is lost or stale. The result does not depend on the order the
 discs are given in. One module owns the merge (`_merge_disc_catalogs` in
 `db/rebuild.py`).
-_Avoid_: catalog restore, catalog recovery
 
 **Freshness**:
 How recent a catalog is: the newest timestamp in its rows. The file's
 modification time only breaks a tie. In a catalog rebuild the freshest
 catalog that lists a volume decides its status, and the freshest catalog that
 knows a repository decides its split record.
-_Avoid_: age
 
 **Label mark**:
 The highest label number any disc that was read knows. `stage` numbers new
