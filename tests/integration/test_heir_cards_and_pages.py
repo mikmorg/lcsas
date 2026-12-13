@@ -142,7 +142,7 @@ def test_cards_and_a_staged_data_disc(tmp_path: Path) -> None:
     assert combine in [line.strip() for line in start.splitlines()]
     assert next_at < start.index(combine)
     assert "SHARE_FORMAT.md on this disc" in _flat(start)
-    assert ("python3 /tmp/vol1/combine_shares.py ~/card1.txt ~/card2.txt "
+    assert ("python3 DISC/combine_shares.py ~/card1.txt ~/card2.txt "
             "> ~/password.txt") in instructions
     for name in ("combine_shares.py", "keyshare/", "SHARE_FORMAT.md"):
         assert re.search(rf"^  {re.escape(name)}\s", instructions, re.MULTILINE), name

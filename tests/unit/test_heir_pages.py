@@ -351,7 +351,7 @@ def test_restore_instructions_have_the_split_set_route(tmp_path: Path) -> None:
     the other manual steps."""
     text = _data_disc(tmp_path, "plain")["RESTORE_INSTRUCTIONS.txt"]
     manual = text.split("HOW TO RESTORE (manual)", 1)[1].split("\nDISC CONTENTS", 1)[0]
-    combine = ("       python3 /tmp/vol1/combine_shares.py ~/card1.txt ~/card2.txt "
+    combine = ("       python3 DISC/combine_shares.py ~/card1.txt ~/card2.txt "
                "> ~/password.txt")
     assert combine in manual.splitlines()
     assert manual.index(combine) < manual.index("       rustic restore latest ")

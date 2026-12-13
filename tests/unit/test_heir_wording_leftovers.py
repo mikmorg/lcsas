@@ -160,12 +160,11 @@ def test_restore_instructions_say_backup_set(tmp_path: Path) -> None:
     only where it is the technical object rustic reads."""
     HolographicInjector(tmp_path).write_restore_instructions()
     text = (tmp_path / "RESTORE_INSTRUCTIONS.txt").read_text(encoding="utf-8")
-    technical = {
-        "For zstd-compressed repositories, also install: pip install zstandard",
-    }
+    # (#1174: the one technical line, "For zstd-compressed repositories,
+    # also install: pip install zstandard", is gone: the Python reader
+    # carries its own zstd decoder.)
     bad = [ln.strip() for ln in text.splitlines()
-           if re.search(r"repositor(?:y|ies)", ln, re.IGNORECASE)
-           and ln.strip() not in technical]
+           if re.search(r"repositor(?:y|ies)", ln, re.IGNORECASE)]
     assert not bad, "\n".join(bad)
     flat = _flat(text)
     assert "REPO_ID is the backup set's id" in flat
