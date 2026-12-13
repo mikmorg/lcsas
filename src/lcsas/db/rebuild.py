@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -78,14 +80,14 @@ _FRESHNESS_COLUMNS = (
 )
 
 
-def _row_freshness(conn: sqlite3.Connection, schema: str = "main") -> float:
+def _row_freshness(conn: sqlite3.Connection) -> float:
     """Newest timestamp in the rows of a catalog (``-inf`` when none).
 
     A catalog older than v10 lacks some of the tables; those are skipped.
     """
     tables = {
         r[0] for r in conn.execute(
-            f"SELECT name FROM {schema}.sqlite_master WHERE type = 'table'"
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
         )
     }
     newest = float("-inf")
@@ -96,7 +98,7 @@ def _row_freshness(conn: sqlite3.Connection, schema: str = "main") -> float:
         # mix CURRENT_TIMESTAMP text, isoformat and other offsets.
         try:
             row = conn.execute(
-                f"SELECT MAX(julianday({column})) FROM {schema}.{table}"
+                f"SELECT MAX(julianday({column})) FROM {table}"
             ).fetchone()
         except sqlite3.Error:
             continue  # column missing in an old catalog
@@ -106,29 +108,6 @@ def _row_freshness(conn: sqlite3.Connection, schema: str = "main") -> float:
         if ts > newest:
             newest = ts
     return newest
-
-
-def _source_freshness(catalog_db: Path) -> Freshness:
-    """Freshness of a disc catalog (bigger = newer).
-
-    Ranked by the newest timestamp in the catalog's rows first; the file
-    mtime (preserved by Rock Ridge in the ISO image) only breaks a tie.
-    A catalog copied without keeping its mtime therefore cannot outrank
-    a catalog whose rows are newer (FMA-06, #686).
-    """
-    mtime = catalog_db.stat().st_mtime
-    try:
-        # Read-only and immutable (#963): never replays or removes a
-        # -wal or -journal file beside the source.
-        conn = sqlite3.connect(disc_catalog_uri(catalog_db), uri=True)
-        try:
-            rows = _row_freshness(conn)
-        finally:
-            conn.close()
-    except sqlite3.Error:
-        # Unreadable/corrupt source — the merge itself will report it.
-        rows = float("-inf")
-    return (rows, mtime)
 
 
 @dataclass
@@ -216,57 +195,144 @@ def _fill_blanked_snapshots(target: sqlite3.Connection, alias: str) -> None:
     )
 
 
+@dataclass
+class _MergeState:
+    """What a catalog rebuild has decided so far, beside the rows it wrote.
+
+    Each disc is merged into a copy of the state, and the copy is kept
+    only if the disc's rows are committed (#820): a disc whose merge
+    fails leaves no warning, count or freshness behind, whatever is
+    added here later.
+    """
+
+    result: RebuildResult = field(default_factory=RebuildResult)
+    # volume uuid -> freshness of the catalog that last set its status.
+    status_freshness: dict[str, Freshness] = field(default_factory=dict)
+    # repository key (key_escrow.repo_id: a repo_id, or a name for a
+    # split recorded before #571) -> freshness of the catalog that
+    # decided its split record (#686).
+    split_freshness: dict[str, Freshness] = field(default_factory=dict)
+    # #758: volumes the output catalog already had are not the rebuild's
+    # to mark as of unknown burn state.
+    known_uuids: set[str] = field(default_factory=set)
+    # #678: the uuid in the volume_info.json of each disc merged.
+    own_uuids: set[str] = field(default_factory=set)
+    # Packs where a staler catalog disagreed with the kept is_pruned.
+    is_pruned_conflicts: int = 0
+
+    @classmethod
+    def from_target(cls, conn: sqlite3.Connection) -> _MergeState:
+        """The state before any disc is merged into *conn*.
+
+        Volumes and split records already in the output catalog get a
+        freshness baseline from its own rows (the file mtime is useless
+        here — we just touched it via ensure_schema), so a genuinely
+        fresher disc can still update a stale pre-existing master.
+        """
+        state = cls()
+        state.known_uuids = {
+            row[0] for row in conn.execute("SELECT uuid FROM volumes")
+        }
+        baseline_rows = _row_freshness(conn)
+        if baseline_rows != float("-inf"):
+            # No mtime for the output catalog: it wins a tie with a disc
+            # whose rows are just as new (it was rebuilt from that disc, or
+            # the disc was staged from it).
+            baseline: Freshness = (baseline_rows, float("inf"))
+            for row in conn.execute("SELECT uuid FROM volumes"):
+                state.status_freshness[row[0]] = baseline
+            for row in conn.execute(
+                "SELECT repo_id, name FROM repositories"
+            ).fetchall():
+                state.split_freshness[row[0]] = baseline
+                state.split_freshness[row[1]] = baseline
+            for row in conn.execute("SELECT repo_id FROM key_escrow").fetchall():
+                state.split_freshness[row[0]] = baseline
+        return state
+
+
+def _merge_disc_catalogs(
+    target: sqlite3.Connection, sources: Iterable[_Source],
+) -> RebuildResult:
+    """Merge disc catalogs into *target*, freshest first, whatever order
+    they come in.
+
+    *target* is an open catalog at the current schema, on a connection
+    that reads SQLite URI file names (:func:`_open_output`); it may be
+    empty or hold a master catalog already.  *sources* are every disc
+    as :func:`_read_source` read it, in any order: a missing or refused
+    one is reported, never merged.
+
+    Each disc is merged in its own transaction into a copy of the merge
+    state.  A disc whose merge raises an Exception is rolled back, rows
+    and state, and the next disc is merged (#820); any other exception
+    is raised after the rollback, with the discs before it committed.
+    Then the volumes whose own disc was read, the newest burn session,
+    the volumes of unknown burn state and the label mark are settled.
+    Commits what the caller left open; does not close *target*.
+
+    The same sources in any order give the same rows, warnings, errors
+    and counts (FMA-06, #686).
+    """
+    ordered = sorted(sources, key=lambda source: source.merge_order)
+    # Commit anything the caller left open: a failed merge rolls back to
+    # the last commit, and must not take the caller's work with it.
+    target.commit()
+    state = _MergeState.from_target(target)
+    for source in ordered:
+        if source.missing:
+            _logger.warning(
+                "No catalog.db found at %s — skipping.", source.disc_path
+            )
+            state.result.discs_skipped += 1
+            state.result.errors.append(source.refusal)
+            continue
+        if source.refusal:
+            _logger.error("%s", source.refusal)
+            state.result.discs_skipped += 1
+            state.result.errors.append(source.refusal)
+            continue
+
+        _logger.info("Merging catalog from: %s", source.disc_path)
+        trial = copy.deepcopy(state)
+        try:
+            _merge_one_disc(target, source, trial)
+        except Exception as exc:
+            # #820: a damaged disc catalog (sqlite3.DatabaseError) or any
+            # other failure.  Its merge was rolled back and its trial
+            # state is dropped; the later discs are still merged, and the
+            # error makes 'lcsas catalog rebuild' end with exit code 1.
+            # #963: a newer disc's failure says "newer", not "damaged".
+            message = source.merge_failure(exc)
+            _logger.error("%s", message)
+            state.result.discs_skipped += 1
+            state.result.errors.append(message)
+            continue
+        state = trial
+
+    _finish(target, state, ordered)
+    return state.result
+
+
 def _merge_one_disc(
-    target: sqlite3.Connection,
-    source_db: Path,
-    *,
-    source_freshness: Freshness = (0.0, 0.0),
-    status_freshness: dict[str, Freshness] | None = None,
-    warnings: list[str] | None = None,
-    escrow_freshness: dict[str, Freshness] | None = None,
-) -> dict[str, int]:
-    """Attach *source_db* and merge its data into *target*.
+    target: sqlite3.Connection, source: _Source, state: _MergeState,
+) -> None:
+    """Attach *source*'s catalog and merge its data into *target*,
+    recording what it decided in *state*.
 
     Inserts with ON CONFLICT (natural key) DO NOTHING, so records are only added
-    when they do not already exist.  Volume-status conflicts are resolved
-    by recency (FMA-06): the freshest catalog that mentions a volume owns
-    its status — including downgrades to DEPRECATED/DESTROYED.
-
-    *status_freshness* maps volume uuid → freshness of the catalog that
-    last set its status; it is shared across all merges of one rebuild
-    run.  When the source is staler than that record, its status is
-    ignored — and if the stale status ranks *more alive* (the
-    resurrection hazard) a warning is appended to *warnings*.
-
-    *escrow_freshness* does the same for recorded password splits: it maps
-    a repository key (``key_escrow.repo_id``) to the freshness of the
-    catalog that decided its split record (#686).
-
-    Returns a dict mapping table name → rows inserted (plus the special
-    key ``is_pruned_conflicts``: packs where a staler source disagreed
-    with the kept ``is_pruned`` flag).
+    when they do not already exist.  Volume status and split records
+    follow the freshest catalog (:func:`_merge_volumes`,
+    :func:`_merge_split_records`).  Commits the disc's rows; on any
+    exception rolls them back and raises, and *state* (the caller's
+    trial copy) is to be dropped.
     """
     counts: dict[str, int] = {}
-    if status_freshness is None:
-        status_freshness = {}
-    if warnings is None:
-        warnings = []
-    if escrow_freshness is None:
-        escrow_freshness = {}
-
-    # #820: a disc whose merge fails must leave no trace: its rows are
-    # rolled back, and the freshness maps and warnings it touched are put
-    # back as they were, so the next disc merges as if it had never been
-    # read.
-    saved_status = dict(status_freshness)
-    saved_escrow = dict(escrow_freshness)
-    saved_warning_count = len(warnings)
+    freshness = source.freshness
+    source_db = source.catalog_db
 
     # Use a safe alias to avoid conflicts with other attached catalogs.
     alias = "src"
-    # Commit anything the caller left open: a failed merge rolls back to
-    # here, and must not take the caller's work with it.
-    target.commit()
     # #963: attached read-only and immutable.  A plain ATTACH opened the
     # source read-write, and SQLite then replayed a hot -journal or
     # checkpointed a -wal beside it: the rebuild changed a source.  The
@@ -331,11 +397,11 @@ def _merge_one_disc(
         )
         counts["locations"] = cur.rowcount
 
-        # 3. packs — keyed on sha256.  rebuild_catalog() merges discs
-        #    newest-first, so the row already in the target was written by
-        #    a fresher catalog and ON CONFLICT DO NOTHING keeps the freshest
-        #    view.  Count is_pruned disagreements from this (staler)
-        #    source so the rebuild can emit one summary warning.
+        # 3. packs — keyed on sha256.  Discs are merged newest-first, so
+        #    the row already in the target was written by a fresher
+        #    catalog and ON CONFLICT DO NOTHING keeps the freshest view.
+        #    Count is_pruned disagreements from this (staler) source so
+        #    the rebuild can emit one summary warning.
         row = target.execute(
             f"""
             SELECT COUNT(*)
@@ -358,65 +424,8 @@ def _merge_one_disc(
         )
         counts["packs"] = cur.rowcount
 
-        # 4. volumes — keyed on uuid.  Status conflicts are resolved by
-        #    RECENCY, not liveness rank: discs burned before a volume was
-        #    deprecated/destroyed carry catalogs that still record it as
-        #    VERIFIED, and rank-based merging silently resurrected such
-        #    volumes (FMA-06).
-        conflicts = target.execute(
-            f"""
-            SELECT volumes.volume_id, volumes.uuid, volumes.label,
-                   volumes.status, src_v.status
-            FROM volumes
-            JOIN {alias}.volumes src_v ON src_v.uuid = volumes.uuid
-            """
-        ).fetchall()
-        conflict_uuids = {row[1] for row in conflicts}
-
-        cur = target.execute(
-            f"""
-            INSERT INTO volumes
-                (label, uuid, media_type, capacity_bytes, used_bytes,
-                 location, status, created_at, closed_at, verified_at)
-            SELECT label, uuid, media_type, capacity_bytes, used_bytes,
-                   location, status, created_at, closed_at, verified_at
-            FROM {alias}.volumes
-            WHERE true
-            ON CONFLICT (uuid) DO NOTHING
-            """
-        )
-        counts["volumes"] = cur.rowcount
-
-        # Volumes this source introduced: it owns their status (until a
-        # fresher source says otherwise — cannot happen with newest-first
-        # ordering, but _merge_one_disc does not assume it).
-        for row in target.execute(f"SELECT uuid FROM {alias}.volumes"):
-            if row[0] not in conflict_uuids:
-                status_freshness[row[0]] = source_freshness
-
-        for volume_id, uuid_, label, tgt_status, src_status in conflicts:
-            last = status_freshness.get(uuid_)
-            if last is None or source_freshness > last:
-                # Freshest view so far — its status wins, downgrades to
-                # DEPRECATED/DESTROYED included.
-                if src_status != tgt_status:
-                    VolumeLifecycle(target).disc_catalog_status_adopted(
-                        volume_id, src_status,
-                    )
-                status_freshness[uuid_] = source_freshness
-            elif (
-                _STATUS_RANK.get(src_status, 0)
-                > _STATUS_RANK.get(tgt_status, 0)
-            ):
-                # Resurrection hazard: a stale catalog claims the volume
-                # is MORE alive than the freshest one records.  Keep the
-                # fresh status and warn loudly.
-                warnings.append(
-                    f"volume {label}: an older disc catalog records "
-                    f"{src_status} but a newer one records {tgt_status} — "
-                    f"keeping {tgt_status}. If you physically hold a disc of "
-                    f"this volume, verify it with 'lcsas verify {label} --disc'."
-                )
+        # 4. volumes — keyed on uuid, their status by recency.
+        counts["volumes"] = _merge_volumes(target, alias, freshness, state)
 
         # 5. snapshots — keyed on snapshot_id
         cur = target.execute(
@@ -549,64 +558,20 @@ def _merge_one_disc(
         else:
             counts["session_volumes"] = 0
 
-        # 9. key_escrow (KEY-08, #573) — the recorded password splits, keyed
-        #    on repo_id.  Every disc catalog carries them; dropping them made
-        #    the stage preflight refuse a rebuilt catalog ("the catalog
-        #    records no split") until the owner split the password again,
-        #    which supersedes the share cards already handed out.
-        #
-        #    The freshest catalog that knows a repository decides its split
-        #    record, the same rule as volume status (#686): a split that was
-        #    recorded on an older disc and cleared before a newer disc was
-        #    staged must stay cleared, so a newer catalog with NO row for the
-        #    repository removes the row an older one would bring back.  A
-        #    catalog "knows" a repository it lists (by repo_id or by name:
-        #    splits recorded before #571 are keyed by name) or holds a split
-        #    for.  A disc burned before the table existed decides nothing.
-        inserted = 0
-        if "key_escrow" in src_tables:
-            known: set[str] = set()
-            for repo_id, name in target.execute(
-                f"SELECT repo_id, name FROM {alias}.repositories"
-            ).fetchall():
-                known.update((repo_id, name))
-            known.update(
-                r[0] for r in target.execute(
-                    f"SELECT repo_id FROM {alias}.key_escrow"
-                ).fetchall()
-            )
-            for key in sorted(known):
-                last = escrow_freshness.get(key)
-                if last is not None and not source_freshness > last:
-                    continue
-                target.execute(
-                    "DELETE FROM key_escrow WHERE repo_id = ?", (key,)
-                )
-                cur = target.execute(
-                    f"""
-                    INSERT INTO key_escrow
-                        (repo_id, threshold, shares, slip39_id, split_at)
-                    SELECT repo_id, threshold, shares, slip39_id, split_at
-                    FROM {alias}.key_escrow WHERE repo_id = ?
-                    """,
-                    (key,),
-                )
-                inserted += max(cur.rowcount, 0)
-                escrow_freshness[key] = source_freshness
-        counts["key_escrow"] = inserted
+        # 9. key_escrow (KEY-08, #573) — the recorded password splits.
+        counts["key_escrow"] = (
+            _merge_split_records(target, alias, freshness, state)
+            if "key_escrow" in src_tables else 0
+        )
 
         target.commit()
 
     except BaseException:
         # #820: undo this disc's partial merge.  An open transaction also
         # keeps the attached file locked, so DETACH below would fail and
-        # every later disc would find "src" still attached.
+        # every later disc would find "src" still attached.  The caller
+        # drops *state*, the trial copy this disc wrote to.
         target.rollback()
-        status_freshness.clear()
-        status_freshness.update(saved_status)
-        escrow_freshness.clear()
-        escrow_freshness.update(saved_escrow)
-        del warnings[saved_warning_count:]
         raise
     finally:
         try:
@@ -614,7 +579,185 @@ def _merge_one_disc(
         except sqlite3.Error as exc:  # pragma: no cover - defensive
             _logger.error("Could not detach %s: %s", source_db, exc)
 
-    return counts
+    result = state.result
+    result.discs_processed += 1
+    if not result.as_of:
+        # Newest first: the first disc merged is the newest read.
+        stamp = freshness[0] if freshness[0] != float("-inf") else freshness[1]
+        result.as_of = datetime.fromtimestamp(stamp, UTC).date().isoformat()
+        result.newest_disc = disc_label(source.disc_path) or str(source.disc_path)
+    if source.newer:
+        result.warnings.append(
+            f"{source.name} was written by a newer LCSAS (schema "
+            f"v{source.version}). Every value in it fits this LCSAS and "
+            f"was merged, but a newer LCSAS may record more than this one "
+            f"reads: rebuild with that version if you have it."
+        )
+    own_uuid = _own_volume_uuid(source.disc_path)
+    if own_uuid is not None:
+        state.own_uuids.add(own_uuid)
+    result.repositories_merged += counts.get("repositories", 0)
+    result.volumes_merged += counts.get("volumes", 0)
+    result.packs_merged += counts.get("packs", 0)
+    result.snapshots_merged += counts.get("snapshots", 0)
+    result.locations_merged += counts.get("locations", 0)
+    result.events_merged += counts.get("volume_events", 0)
+    result.sessions_merged += counts.get("burn_sessions", 0)
+    result.session_volumes_merged += counts.get("session_volumes", 0)
+    result.splits_merged += counts.get("key_escrow", 0)
+    state.is_pruned_conflicts += counts.get("is_pruned_conflicts", 0)
+
+    _logger.info(
+        "  → %d repositories, %d volumes, %d packs, %d snapshots merged",
+        counts.get("repositories", 0),
+        counts.get("volumes", 0),
+        counts.get("packs", 0),
+        counts.get("snapshots", 0),
+    )
+
+
+def _merge_volumes(
+    target: sqlite3.Connection,
+    alias: str,
+    freshness: Freshness,
+    state: _MergeState,
+) -> int:
+    """Merge the attached catalog's volumes, keyed on uuid, and their
+    status.  Returns the number of volumes added.
+
+    Status conflicts are resolved by RECENCY, not liveness rank (FMA-06):
+    discs burned before a volume was deprecated/destroyed carry catalogs
+    that still record it as VERIFIED, and rank-based merging silently
+    resurrected such volumes.  The freshest catalog that lists a volume
+    owns its status (``state.status_freshness``), downgrades included.
+    A staler catalog that ranks the volume more alive (the resurrection
+    hazard) adds a warning to ``state.result``.
+    """
+    conflicts = target.execute(
+        f"""
+        SELECT volumes.volume_id, volumes.uuid, volumes.label,
+               volumes.status, src_v.status
+        FROM volumes
+        JOIN {alias}.volumes src_v ON src_v.uuid = volumes.uuid
+        """
+    ).fetchall()
+    conflict_uuids = {row[1] for row in conflicts}
+
+    cur = target.execute(
+        f"""
+        INSERT INTO volumes
+            (label, uuid, media_type, capacity_bytes, used_bytes,
+             location, status, created_at, closed_at, verified_at)
+        SELECT label, uuid, media_type, capacity_bytes, used_bytes,
+               location, status, created_at, closed_at, verified_at
+        FROM {alias}.volumes
+        WHERE true
+        ON CONFLICT (uuid) DO NOTHING
+        """
+    )
+    added = int(cur.rowcount)
+
+    status_freshness = state.status_freshness
+    # Volumes this source introduced: it owns their status (until a
+    # fresher source says otherwise — cannot happen with newest-first
+    # ordering, but this step does not assume it).
+    for row in target.execute(f"SELECT uuid FROM {alias}.volumes"):
+        if row[0] not in conflict_uuids:
+            status_freshness[row[0]] = freshness
+
+    for volume_id, uuid_, label, tgt_status, src_status in conflicts:
+        last = status_freshness.get(uuid_)
+        if last is None or freshness > last:
+            # Freshest view so far — its status wins, downgrades to
+            # DEPRECATED/DESTROYED included.
+            if src_status != tgt_status:
+                VolumeLifecycle(target).disc_catalog_status_adopted(
+                    volume_id, src_status,
+                )
+            status_freshness[uuid_] = freshness
+        elif (
+            _STATUS_RANK.get(src_status, 0)
+            > _STATUS_RANK.get(tgt_status, 0)
+        ):
+            # Resurrection hazard: a stale catalog claims the volume
+            # is MORE alive than the freshest one records.  Keep the
+            # fresh status and warn loudly.
+            state.result.warnings.append(
+                f"volume {label}: an older disc catalog records "
+                f"{src_status} but a newer one records {tgt_status} — "
+                f"keeping {tgt_status}. If you physically hold a disc of "
+                f"this volume, verify it with 'lcsas verify {label} --disc'."
+            )
+    return added
+
+
+def _merge_split_records(
+    target: sqlite3.Connection,
+    alias: str,
+    freshness: Freshness,
+    state: _MergeState,
+) -> int:
+    """Merge the attached catalog's split records (``key_escrow``, KEY-08,
+    #573), keyed on repo_id.  Returns the number of records written.
+
+    Every disc catalog carries them; dropping them made the stage
+    preflight refuse a rebuilt catalog ("the catalog records no split")
+    until the owner split the password again, which supersedes the share
+    cards already handed out.
+
+    The freshest catalog that knows a repository decides its split
+    record, the same rule as volume status (#686): a split that was
+    recorded on an older disc and cleared before a newer disc was staged
+    must stay cleared, so a newer catalog with NO row for the repository
+    removes the row an older one would bring back.  A catalog "knows" a
+    repository it lists (by repo_id or by name: splits recorded before
+    #571 are keyed by name) or holds a split for.  The caller skips a
+    disc burned before the table existed: it decides nothing.
+
+    Every column both catalogs' ``key_escrow`` have is copied, so a
+    column a later schema adds travels through a rebuild with no edit
+    here; a disc without it gives the column its default.
+    """
+    src_cols = {
+        str(r[1]) for r in target.execute(
+            f"PRAGMA {alias}.table_info(key_escrow)"
+        ).fetchall()
+    }
+    columns = ", ".join(
+        str(r[1]) for r in target.execute(
+            "PRAGMA main.table_info(key_escrow)"
+        ).fetchall()
+        if str(r[1]) in src_cols
+    )
+    known: set[str] = set()
+    for repo_id, name in target.execute(
+        f"SELECT repo_id, name FROM {alias}.repositories"
+    ).fetchall():
+        known.update((repo_id, name))
+    known.update(
+        r[0] for r in target.execute(
+            f"SELECT repo_id FROM {alias}.key_escrow"
+        ).fetchall()
+    )
+    inserted = 0
+    for key in sorted(known):
+        last = state.split_freshness.get(key)
+        if last is not None and not freshness > last:
+            continue
+        target.execute(
+            "DELETE FROM key_escrow WHERE repo_id = ?", (key,)
+        )
+        cur = target.execute(
+            f"""
+            INSERT INTO key_escrow ({columns})
+            SELECT {columns}
+            FROM {alias}.key_escrow WHERE repo_id = ?
+            """,
+            (key,),
+        )
+        inserted += max(cur.rowcount, 0)
+        state.split_freshness[key] = freshness
+    return inserted
 
 
 def _insert_keeping_ids(
@@ -768,13 +911,24 @@ class _Source:
     """One disc catalog as read before anything is merged (#963)."""
 
     disc_path: Path
-    catalog_db: Path
     freshness: Freshness
     version: int | None = None
     # label -> uuid of every volume the catalog lists.
     labels: dict[str, str] = field(default_factory=dict)
     # Why the disc is not merged; empty when it is.
     refusal: str = ""
+    # The disc has no catalog.db (its refusal says so).
+    missing: bool = False
+
+    @property
+    def catalog_db(self) -> Path:
+        return self.disc_path / "catalog.db"
+
+    @property
+    def merge_order(self) -> tuple[float, float, str]:
+        """Sort key: freshest first, the folder breaking a tie.  A disc
+        with no catalog.db sorts last."""
+        return (-self.freshness[0], -self.freshness[1], str(self.disc_path))
 
     @property
     def name(self) -> str:
@@ -822,16 +976,22 @@ def _unknown_values(conn: sqlite3.Connection) -> list[tuple[str, str, object]]:
     return unknown
 
 
-def _read_source(disc_path: Path, catalog_db: Path) -> _Source:
-    """Read one disc catalog read-only, before any merge (#963): its
+def _read_source(disc_path: Path) -> _Source:
+    """Read one disc's catalog read-only, before any merge (#963): its
     freshness, schema version and labels, and whether it can be merged.
 
-    A catalog that cannot be read, or that holds a value this LCSAS does
-    not know, gets a ``refusal``.  The wording says "newer" for a
-    catalog of a newer schema, never "damaged".
+    A disc with no ``catalog.db`` is ``missing``.  A catalog that cannot
+    be read, or that holds a value this LCSAS does not know, gets a
+    ``refusal``.  The wording says "newer" for a catalog of a newer
+    schema, never "damaged".
     """
-    source = _Source(disc_path, catalog_db,
-                     (float("-inf"), catalog_db.stat().st_mtime))
+    catalog_db = disc_path / "catalog.db"
+    if not catalog_db.is_file():
+        return _Source(
+            disc_path, (float("-inf"), float("-inf")),
+            refusal=f"No catalog.db at {disc_path}", missing=True,
+        )
+    source = _Source(disc_path, (float("-inf"), catalog_db.stat().st_mtime))
     try:
         conn = open_disc_catalog(catalog_db, allow_newer=True)
     except DiscCatalogError as exc:
@@ -1055,6 +1215,37 @@ def _mark_burn_unknown(
     conn.commit()
 
 
+def _finish(
+    target: sqlite3.Connection,
+    state: _MergeState,
+    sources: list[_Source],
+) -> None:
+    """The steps after every disc is merged, in this order: the is_pruned
+    summary, the volumes whose own disc was read (#678) and the newest
+    burn session (#1009), the volumes of unknown burn state (#758), and
+    the label mark over every catalog file that was found, refused and
+    failed ones included (#676, #957)."""
+    result = state.result
+    if state.is_pruned_conflicts:
+        result.warnings.append(
+            f"{state.is_pruned_conflicts} pack record(s) in staler disc catalogs "
+            "disagreed on is_pruned — kept the freshest catalog's view "
+            "(discs are merged newest-first)."
+        )
+
+    _promote_read_discs(target, state.own_uuids, result)
+    _mark_burn_unknown(target, state.known_uuids, result)
+
+    # #676: never reissue a label number that any disc carries.
+    from lcsas.db.label_mark import label_seq, merge_label_high_water
+    result.label_mark = merge_label_high_water(
+        target, [s.catalog_db for s in sources if not s.missing])
+    for (label,) in target.execute("SELECT label FROM volumes"):
+        if label_seq(str(label)) == result.label_mark:
+            result.label_mark_label = str(label)
+    target.commit()
+
+
 def _existing_labels(output_db: Path) -> dict[str, tuple[str, str]]:
     """label -> (uuid, where) of the volumes an existing output catalog
     holds, read without writing it."""
@@ -1136,17 +1327,11 @@ def rebuild_catalog(
     Returns:
         :class:`RebuildResult` with merge statistics, warnings, and errors.
     """
-    result = RebuildResult()
-
     # #963: read every source before anything is merged: its schema
     # version, whether every value fits this LCSAS, and its labels.  A
     # disc that cannot be merged is refused here, in words.
-    sources: dict[Path, _Source] = {}
-    for disc_path in disc_paths:
-        catalog_db = disc_path / "catalog.db"
-        if catalog_db.is_file():
-            sources[disc_path] = _read_source(disc_path, catalog_db)
-    readable = [s for s in sources.values() if not s.refusal]
+    sources = [_read_source(disc_path) for disc_path in disc_paths]
+    readable = [s for s in sources if not s.refusal]
 
     # #1093: the output may be a live master catalog that a cron 'scan' or
     # 'stage' writes, so the merge holds the catalog lock, from the label
@@ -1162,144 +1347,12 @@ def rebuild_catalog(
         if clashes:
             for message in clashes:
                 _logger.error("%s", message)
-            result.errors.extend(clashes)
-            result.discs_skipped = len(disc_paths)
-            return result
+            return RebuildResult(
+                discs_skipped=len(disc_paths), errors=list(clashes),
+            )
 
         conn = _open_output(output_db)
-
-        # Volumes already present in the output catalog get a freshness
-        # baseline from its own rows (the file mtime is useless here — we
-        # just touched it via ensure_schema), so a genuinely fresher disc
-        # can still update a stale pre-existing master.
-        status_freshness: dict[str, Freshness] = {}
-        escrow_freshness: dict[str, Freshness] = {}
-        # #758: volumes the output catalog already had are not the rebuild's
-        # to mark as of unknown burn state.
-        known_uuids = {row[0] for row in conn.execute("SELECT uuid FROM volumes")}
-        baseline_rows = _row_freshness(conn)
-        if baseline_rows != float("-inf"):
-            # No mtime for the output catalog: it wins a tie with a disc
-            # whose rows are just as new (it was rebuilt from that disc, or
-            # the disc was staged from it).
-            baseline: Freshness = (baseline_rows, float("inf"))
-            for row in conn.execute("SELECT uuid FROM volumes"):
-                status_freshness[row[0]] = baseline
-            for row in conn.execute(
-                "SELECT repo_id, name FROM repositories"
-            ).fetchall():
-                escrow_freshness[row[0]] = baseline
-                escrow_freshness[row[1]] = baseline
-            for row in conn.execute("SELECT repo_id FROM key_escrow").fetchall():
-                escrow_freshness[row[0]] = baseline
-
-        # Sort newest-first.  Path is a deterministic tie-breaker; discs with
-        # no catalog.db sort last (they only produce a skip error).
-        ordered: list[tuple[Path, Path | None, Freshness]] = []
-        for disc_path in disc_paths:
-            source = sources.get(disc_path)
-            if source is not None:
-                ordered.append((disc_path, source.catalog_db, source.freshness))
-            else:
-                ordered.append(
-                    (disc_path, None, (float("-inf"), float("-inf")))
-                )
-        ordered.sort(
-            key=lambda entry: (-entry[2][0], -entry[2][1], str(entry[0]))
-        )
-
-        is_pruned_conflicts = 0
-        own_uuids: set[str] = set()
-        for disc_path, source_db, freshness in ordered:
-            if source_db is None:
-                _logger.warning(
-                    "No catalog.db found at %s — skipping.", disc_path
-                )
-                result.discs_skipped += 1
-                result.errors.append(f"No catalog.db at {disc_path}")
-                continue
-
-            source = sources[disc_path]
-            if source.refusal:
-                _logger.error("%s", source.refusal)
-                result.discs_skipped += 1
-                result.errors.append(source.refusal)
-                continue
-
-            _logger.info("Merging catalog from: %s", disc_path)
-            try:
-                counts = _merge_one_disc(
-                    conn,
-                    source_db,
-                    source_freshness=freshness,
-                    status_freshness=status_freshness,
-                    warnings=result.warnings,
-                    escrow_freshness=escrow_freshness,
-                )
-            except Exception as exc:
-                # #820: a damaged disc catalog (sqlite3.DatabaseError) or any
-                # other failure.  Its merge was rolled back; the later discs
-                # are still merged, and the error makes 'lcsas catalog
-                # rebuild' end with exit code 1.  #963: a newer disc's
-                # failure says "newer", not "damaged".
-                message = source.merge_failure(exc)
-                _logger.error("%s", message)
-                result.discs_skipped += 1
-                result.errors.append(message)
-                continue
-
-            result.discs_processed += 1
-            if not result.as_of:
-                # Newest first: the first disc merged is the newest read.
-                stamp = freshness[0] if freshness[0] != float("-inf") else freshness[1]
-                result.as_of = datetime.fromtimestamp(stamp, UTC).date().isoformat()
-                result.newest_disc = disc_label(disc_path) or str(disc_path)
-            if source.newer:
-                result.warnings.append(
-                    f"{source.name} was written by a newer LCSAS (schema "
-                    f"v{source.version}). Every value in it fits this LCSAS and "
-                    f"was merged, but a newer LCSAS may record more than this one "
-                    f"reads: rebuild with that version if you have it."
-                )
-            own_uuid = _own_volume_uuid(disc_path)
-            if own_uuid is not None:
-                own_uuids.add(own_uuid)
-            result.repositories_merged += counts.get("repositories", 0)
-            result.volumes_merged += counts.get("volumes", 0)
-            result.packs_merged += counts.get("packs", 0)
-            result.snapshots_merged += counts.get("snapshots", 0)
-            result.locations_merged += counts.get("locations", 0)
-            result.events_merged += counts.get("volume_events", 0)
-            result.sessions_merged += counts.get("burn_sessions", 0)
-            result.session_volumes_merged += counts.get("session_volumes", 0)
-            result.splits_merged += counts.get("key_escrow", 0)
-            is_pruned_conflicts += counts.get("is_pruned_conflicts", 0)
-
-            _logger.info(
-                "  → %d repositories, %d volumes, %d packs, %d snapshots merged",
-                counts.get("repositories", 0),
-                counts.get("volumes", 0),
-                counts.get("packs", 0),
-                counts.get("snapshots", 0),
-            )
-
-        if is_pruned_conflicts:
-            result.warnings.append(
-                f"{is_pruned_conflicts} pack record(s) in staler disc catalogs "
-                "disagreed on is_pruned — kept the freshest catalog's view "
-                "(discs are merged newest-first)."
-            )
-
-        _promote_read_discs(conn, own_uuids, result)
-        _mark_burn_unknown(conn, known_uuids, result)
-
-        # #676: never reissue a label number that any disc carries.
-        from lcsas.db.label_mark import label_seq, merge_label_high_water
-        result.label_mark = merge_label_high_water(
-            conn, [db for _p, db, _f in ordered if db is not None])
-        for (label,) in conn.execute("SELECT label FROM volumes"):
-            if label_seq(str(label)) == result.label_mark:
-                result.label_mark_label = str(label)
-
-        conn.close()
-        return result
+        try:
+            return _merge_disc_catalogs(conn, sources)
+        finally:
+            conn.close()

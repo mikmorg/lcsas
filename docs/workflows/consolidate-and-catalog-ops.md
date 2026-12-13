@@ -626,7 +626,8 @@ rebuilds the master.
       Pre-existing master rows seed a freshness baseline (the newest
       timestamp in its rows) for their volumes and split records
       (`src/lcsas/db/rebuild.py`).
-   4. **Sort discs newest-first** by the source catalog's freshness
+   4. `_merge_disc_catalogs` merges the discs.  It **sorts them
+      newest-first** by the source catalog's freshness
       (FMA-06).  Freshness is the newest timestamp in the catalog's
       rows (volume created/closed/verified, disc burn and verify dates,
       event dates, burn sessions, password splits); the `catalog.db`
@@ -638,7 +639,8 @@ rebuilds the master.
       1. Skip discs lacking `catalog.db` and discs refused in step 1;
          record the skip in `RebuildResult.errors` and bump
          `discs_skipped`.
-      2. Call `_merge_one_disc(...)` (`src/lcsas/db/rebuild.py`).  This
+      2. Call `_merge_one_disc(...)` (`src/lcsas/db/rebuild.py`) on a
+         copy of the merge state, kept only if the disc commits.  This
          ATTACHes the source catalog read-only and immutable and runs
          `INSERT … ON CONFLICT (natural key) DO NOTHING` passes over
          `repositories` (keyed on `repo_id`), `locations` (`name`),
@@ -671,6 +673,9 @@ rebuilds the master.
          knows a repository decides its split record, so a split that
          was cleared before a newer disc was staged stays cleared
          (#686).  A disc from before the table existed decides nothing.
+         Every column both catalogs' `key_escrow` have is copied, so a
+         column a later schema adds survives a rebuild
+         (`_merge_split_records`).
       5. Tally per-table insert counts.
    6. Append a summary warning if staler discs disagreed on
       `is_pruned`.
@@ -802,12 +807,12 @@ rebuilds the master.
   retains the existing (newest-first) value without a word.
 - **Gap:** no test exercises the CLI handler `cmd_catalog_rebuild`
   end-to-end (only the underlying `rebuild_catalog` /
-  `_merge_one_disc` API).
+  `_merge_disc_catalogs` API).
 
 **Source refs:**
 - `build_parser()` (argparse) in `src/lcsas/cli/parser.py`
 - `cmd_catalog_rebuild` in `src/lcsas/cli/commands/catalog.py`
-- `rebuild_catalog` / `_read_source` / `_merge_one_disc` in
+- `rebuild_catalog` / `_read_source` / `_merge_disc_catalogs` in
   `src/lcsas/db/rebuild.py`
 - `open_disc_catalog` / `disc_catalog_uri` in
   `src/lcsas/db/disc_catalog.py`

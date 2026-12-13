@@ -1134,7 +1134,7 @@ class TestRebuildDamagedDisc:
         # Since #963 the damaged file is refused when it is read, before
         # any merge (the #820 rollback itself: TestRebuildRollbackReached).
         damaged = discs[1]
-        assert rebuild._read_source(damaged, damaged / "catalog.db").refusal
+        assert rebuild._read_source(damaged).refusal
 
         result = rebuild.rebuild_catalog(discs, output_db)
 
@@ -1330,7 +1330,7 @@ class TestRebuildRollbackReached:
             [(_label(1), "uuid-1", "VERIFIED", "2026-01-01 00:00:00")],
         )
         _add_disc_at_unknown_place(stale, "uuid-1", "2026-01-02")
-        assert not rebuild._read_source(stale, stale / "catalog.db").refusal
+        assert not rebuild._read_source(stale).refusal
 
         output = tmp_path / "master.db"
         result = rebuild.rebuild_catalog([stale, fresh], output)
