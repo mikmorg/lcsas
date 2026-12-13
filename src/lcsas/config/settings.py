@@ -775,23 +775,6 @@ def password_typing_warnings(path: Path, *, multi_line: bool = False) -> list[st
     return notes
 
 
-# #960: the example hint of load_config's docstring; an owner who copied
-# it has not written a hint of their own.
-_EXAMPLE_PASSWORD_HINT = "Sealed envelope with the family attorney (see my will)"
-
-
-def usable_password_hint(config: LCSASConfig) -> str:
-    """The ``[survivability] password_hints`` text, or "" when it is not
-    a real hint (#960): missing, empty, or a placeholder (it contains
-    ``EDIT ME``, any case, or is the example text of the config docs)."""
-    hint = (config.key_storage_hints or "").strip()
-    if not hint or "edit me" in hint.lower():
-        return ""
-    if " ".join(hint.split()) == _EXAMPLE_PASSWORD_HINT:
-        return ""
-    return config.key_storage_hints
-
-
 def validate_config(config: LCSASConfig) -> list[str]:
     """Validate an ``LCSASConfig`` and return a list of error strings.
 

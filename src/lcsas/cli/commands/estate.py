@@ -136,18 +136,19 @@ def _render_card(
     # The card text is frozen in main.py; imported here, not at the top,
     # because main.py imports this module.
     from lcsas.cli.main import _estate_card_text
-    from lcsas.config.settings import usable_password_hint
+    from lcsas.config.owner_text import OwnerText
     from lcsas.staging.metadata import split_view
 
     view = split_view(config, recorded=recorded)
     uniform = view.uniform if view is not None else None
     mixed = view is not None and uniform is None
+    owner_text = OwnerText.of(config)
     return _estate_card_text(
-        owner=config.archive_owner,
-        description=config.archive_description,
-        technical_contact=config.technical_contact,
+        owner=owner_text.archive_owner,
+        description=owner_text.archive_description,
+        technical_contact=owner_text.technical_contact,
         repositories=sorted(config.repositories),
-        key_storage_hints=usable_password_hint(config),
+        key_storage_hints=owner_text.password_hints,
         key_split=uniform is not None,
         key_threshold=uniform[0] if uniform else config.key_threshold,
         key_shares=uniform[1] if uniform else config.key_shares,

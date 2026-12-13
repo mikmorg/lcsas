@@ -11,6 +11,7 @@ that ``config check`` covers every page.
 
 from __future__ import annotations
 
+import ast
 import dataclasses
 import logging
 from pathlib import Path
@@ -26,6 +27,8 @@ from lcsas.config.owner_text import (
 )
 from lcsas.config.settings import LCSASConfig
 from lcsas.exceptions import ConfigError
+
+SRC = Path(__file__).resolve().parents[2] / "src" / "lcsas"
 
 _REAL = {
     "archive_owner": "Ann Example",
@@ -220,3 +223,69 @@ def test_config_check_warns_of_a_field_not_set(owner, contact, warned):
     assert owner_text_report(config).warnings == tuple(
         f"[survivability] {key} is not set: the discs and the estate card "
         "leave it out." for key in warned)
+
+
+# -- the pages: no placeholder reaches one ----------------------------------
+
+def test_no_page_prints_a_placeholder(tmp_path, monkeypatch):
+    """Every page that prints owner text, made from a config whose every
+    field is a placeholder: none of them shows it.  (The makers refuse
+    such a config; this is the pages' own guard, as on the meta disc's
+    START_HERE.txt before #1154.)"""
+    from tests.unit import test_owner_text_characterization as pages_of
+
+    monkeypatch.setitem(pages_of.PAGE_CONFIGS, "sentinel", {
+        "archive_owner": "EDIT ME SENTINEL owner",
+        "archive_description": "edit me SENTINEL description",
+        "technical_contact": "Edit Me SENTINEL contact",
+        "key_storage_hints": "EDIT ME SENTINEL hint",
+    })
+    for name, page in pages_of.pages(tmp_path, "sentinel").items():
+        assert "SENTINEL" not in page, name
+    example = tmp_path / "example"
+    example.mkdir()
+    monkeypatch.setitem(pages_of.PAGE_CONFIGS, "example", {
+        **pages_of.PAGE_CONFIGS["real"], "key_storage_hints": _EXAMPLE})
+    for name, page in pages_of.pages(example, "example").items():
+        assert "Sealed envelope" not in page, name
+
+
+# -- locality: only the owner text module reads the config's fields --------
+
+_FIELDS = {"archive_owner", "archive_description", "technical_contact",
+           "key_storage_hints"}
+#: The files that may read them off the config: the loader and the module.
+_READERS = {SRC / "config" / "settings.py", SRC / "config" / "owner_text.py"}
+#: Outside those, an owner field is read only off an OwnerText, which the
+#: pages name owner_text (the hint never: OwnerText calls it password_hints).
+_OWNER_TEXT_NAME = "owner_text"
+
+
+def _reads(path: Path) -> list[tuple[int, str, str]]:
+    """(line, field, what it is read off) for each read of a field."""
+    found = []
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Attribute) and node.attr in _FIELDS:
+            found.append((node.lineno, node.attr, ast.unparse(node.value)))
+    return found
+
+
+def test_only_the_owner_text_module_reads_the_fields():
+    """The #1154 class of bug: a page that reads the config's field
+    itself prints what the module would have left out."""
+    stray = [
+        f"{path.relative_to(SRC)}:{line}: {off}.{field}"
+        for path in sorted(SRC.rglob("*.py")) if path not in _READERS
+        for line, field, off in _reads(path)
+        if field == "key_storage_hints" or off != _OWNER_TEXT_NAME
+    ]
+    assert stray == []
+
+
+def test_the_locality_guard_is_not_vacuous():
+    module = {field for _, field, off in
+              _reads(SRC / "config" / "owner_text.py") if off == "config"}
+    assert module == _FIELDS
+    pages = {field for path in SRC.rglob("*.py") if path not in _READERS
+             for _, field, off in _reads(path) if off == _OWNER_TEXT_NAME}
+    assert pages == _FIELDS - {"key_storage_hints"}
