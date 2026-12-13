@@ -1075,8 +1075,10 @@ def test_catalog_rebuild_split_warning_follows_the_tables(
     with said(caplog) as logged:
         assert a.run("catalog", "rebuild", str(disc),
                      "--output", str(rebuilt)) == 0
-    # Every line that speaks of a split, however it is worded.
-    assert [(level, line) for level, line in logged if "split" in line] == [
+    # Every line that speaks of a split, however it is worded (not
+    # counting this test's own folder, whose name holds the word).
+    assert [(level, line) for level, line in logged
+            if "split" in line.replace(str(tmp_path), "")] == [
         ("WARNING", line) for line in rebuilt_case.says]
     conn = sqlite3.connect(rebuilt)
     try:
