@@ -18,7 +18,8 @@ from lcsas.cli.common import (
 from lcsas.log import get_logger
 
 if TYPE_CHECKING:
-    pass
+    from lcsas.config.settings import LCSASConfig
+    from lcsas.config.table_join import TableJoin
 
 logger = get_logger()
 
@@ -384,9 +385,8 @@ def _warn_unrecorded_splits(args: argparse.Namespace, output_db: Path) -> None:
     --record-existing`` records the existing split from one card.  Needs
     ``--config`` to know which repositories are split.
     """
-    from lcsas.cli.common import _config_mirror
+    from lcsas.config.table_join import Reads, TableJoin
     from lcsas.db.key_escrow import get_split_for_repo
-    from lcsas.db.repos import resolve_repo
 
     config = _load_config_opt(args)
     if config is None or not output_db.is_file():
@@ -398,10 +398,12 @@ def _warn_unrecorded_splits(args: argparse.Namespace, output_db: Path) -> None:
     conn = sqlite3.connect(output_db)
     conn.row_factory = sqlite3.Row
     try:
+        join = TableJoin.of(conn, config, reads=Reads.NONE)
         for name in split_repos:
             try:
-                repo = resolve_repo(conn, name, _config_mirror(config, name))
-            except ValueError:
+                repo = join.find(name)
+            except ValueError as exc:
+                _warn_refused_split_table(conn, join, config, name, exc)
                 continue
             if repo is None or get_split_for_repo(conn, repo.repo_id) is not None:
                 continue
@@ -420,6 +422,54 @@ def _warn_unrecorded_splits(args: argparse.Namespace, output_db: Path) -> None:
         return
     finally:
         conn.close()
+
+
+def _warn_refused_split_table(
+    conn: sqlite3.Connection, join: TableJoin, config: LCSASConfig,
+    name: str, refusal: ValueError,
+) -> None:
+    """:func:`_warn_unrecorded_splits` for a split table the config join
+    refuses.  One named after a single retired repository (#1160
+    decision 13) is joined first (a scan, while its key files are
+    unread, joins it to whichever repository they are, of any status;
+    ``repo activate`` if it is the retired one, as its line says); then,
+    once it is joined to that repository, its split is recorded by the
+    table's name, as the record reads K and N from that table.  If the
+    scan joins it to another repository, that one's own split (from its
+    own cards) is the one to record."""
+    from lcsas.config.table_join import SCAN_IF
+    from lcsas.db.key_escrow import get_split_for_repo
+
+    rows = join.named_rows(name)
+    if len(rows) != 1:
+        logger.warning(
+            "lcsas.toml says the password of [repos.%s] is split, but "
+            "whether the rebuilt catalog records that split is not "
+            "checked: %s", name, refusal)
+        return
+    repo = rows[0]
+    if get_split_for_repo(conn, repo.repo_id) is not None:
+        return
+    _, k, n = config.repo_split(name)
+    scan = SCAN_IF if join.named_scan(name) else ""
+    logger.warning(
+        "The rebuilt catalog records no password split for retired "
+        "repository '%s' (%s), but lcsas.toml says the password of "
+        "[repos.%s], the table with its name, is split %d-of-%d: no disc "
+        "read carries the record (the split was made after the newest of "
+        "them). A retired repository is never joined to a table by its "
+        "name alone, so the split cannot be recorded by that name. Join "
+        "the table first: %sif it is that retired repository, 'lcsas repo "
+        "activate %s' joins it to back it up again. If the table is then "
+        "joined to '%s' (%s) and its share cards were handed out, record "
+        "that split again from one of its cards, which makes no new "
+        "shares: lcsas --config ... password split --repo %s "
+        "--record-existing --share-file <card>. If the scan joins it to "
+        "another repository instead, that repository's own split, from "
+        "its own cards, is what to record if the catalog lacks it.",
+        repo.name, repo.repo_id, name, k, n, scan, repo.repo_id,
+        repo.name, repo.repo_id, name,
+    )
 
 
 def cmd_catalog_rebuild(args: argparse.Namespace) -> int:

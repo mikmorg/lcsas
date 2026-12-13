@@ -279,25 +279,19 @@ def _password_changes(
     from pathlib import Path
 
     from lcsas.burn.orchestrator import password_changes
-    from lcsas.config.mirrors import config_for_repo
-    from lcsas.db.repos import REPO_STATUS_RETIRED, list_repos, same_mirror_path
+    from lcsas.config.table_join import Reads, TableJoin
+    from lcsas.db.repos import REPO_STATUS_RETIRED
     from lcsas.utils.fs import is_dir_bounded
 
     mirrors: dict[str, Path] = {}
     names: dict[str, str] = {}
-    for repo in list_repos(conn):
+    # The config join, reading nothing: a resolve() would be a stat()
+    # of every mirror.
+    join = TableJoin.of(conn, config, reads=Reads.NONE)
+    for repo in join.repositories:
         if repo.status == REPO_STATUS_RETIRED:
             continue
-        cfg = None
-        if config is not None:
-            # The config_for_repo join, lexical only: its resolve() step
-            # is a stat() of every mirror.
-            cfg = next(
-                (c for c in config.repositories.values()
-                 if repo.mirror_path
-                 and same_mirror_path(c.mirror_path, repo.mirror_path)),
-                None,
-            ) or config_for_repo(config, repo.name, "")
+        cfg = join.table(repo.repo_id)
         if cfg is not None:
             path = cfg.mirror_path
             names[repo.repo_id] = cfg.name

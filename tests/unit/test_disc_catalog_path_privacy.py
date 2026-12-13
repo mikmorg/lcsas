@@ -16,11 +16,12 @@ from pathlib import Path
 
 import pytest
 
-from lcsas.config.mirrors import MirrorPathError, config_for_repo, mirror_path
+from lcsas.config.mirrors import MirrorPathError, mirror_path
 from lcsas.config.settings import LCSASConfig, RepositoryConfig
-from lcsas.db.connection import get_connection
+from lcsas.config.table_join import Reads, TableJoin
+from lcsas.db.connection import get_connection, get_memory_connection
 from lcsas.db.models import Repository
-from lcsas.db.repos import register_repo
+from lcsas.db.repos import get_repo, register_repo
 from lcsas.db.schema import create_all
 from lcsas.db.sessions import add_session_volume, create_session, recorded_path
 from lcsas.db.volumes import create_volume
@@ -102,9 +103,14 @@ def _config(tmp_path: Path, mirror: Path) -> LCSASConfig:
     )
 
 
-def _repo(path: str, name: str = "family") -> Repository:
-    return Repository(repo_id="r1", name=name, mirror_path=path,
-                      encryption_key_id="", created_at="")
+def _find(config: LCSASConfig | None, path: str) -> Path | None:
+    """:func:`mirror_path` of catalog repository 'family' at *path*, on
+    the config join the burn makes (``Reads.PATHS``)."""
+    conn = get_memory_connection()
+    create_all(conn)
+    register_repo(conn, "r1", "family", path)
+    repo: Repository = get_repo(conn, "r1")
+    return mirror_path(TableJoin.of(conn, config, reads=Reads.PATHS), repo)
 
 
 def test_mirror_path_config_first(tmp_path: Path) -> None:
@@ -112,12 +118,12 @@ def test_mirror_path_config_first(tmp_path: Path) -> None:
     new.mkdir(parents=True)
     config = _config(tmp_path, new)
     # Moved: the catalog's path is stale, the config's is used.
-    assert mirror_path(config, _repo("/gone/family")) == new
+    assert _find(config, "/gone/family") == new
     # Rebuilt from discs: no catalog path.
-    assert mirror_path(config, _repo("")) == new
+    assert _find(config, "") == new
     # No config: the catalog's path, or nothing.
-    assert mirror_path(None, _repo("/gone/family")) == Path("/gone/family")
-    assert mirror_path(None, _repo("")) is None
+    assert _find(None, "/gone/family") == Path("/gone/family")
+    assert _find(None, "") is None
 
 
 def test_mirror_path_refuses_naming_both(tmp_path: Path) -> None:
@@ -125,11 +131,11 @@ def test_mirror_path_refuses_naming_both(tmp_path: Path) -> None:
     old = tmp_path / "old"
     old.mkdir()
     with pytest.raises(MirrorPathError) as exc:
-        mirror_path(_config(tmp_path, gone), _repo(str(old)))
+        _find(_config(tmp_path, gone), str(old))
     assert str(gone) in str(exc.value) and str(old) in str(exc.value)
     assert "[repos.family] mirror_path" in str(exc.value)
     # Same path in both: no refusal; the caller says the mirror is missing.
-    assert mirror_path(_config(tmp_path, gone), _repo(str(gone))) == gone
+    assert _find(_config(tmp_path, gone), str(gone)) == gone
 
 
 def test_blank_catalog_path_never_joins_the_cwd(
@@ -144,5 +150,8 @@ def test_blank_catalog_path_never_joins_the_cwd(
         name="other", mirror_path=mirror)
     monkeypatch.chdir(mirror)
     assert os.getcwd() == str(mirror)
-    cfg = config_for_repo(config, "family", "")
+    conn = get_memory_connection()
+    create_all(conn)
+    register_repo(conn, "r1", "family", "")
+    cfg = TableJoin.of(conn, config, reads=Reads.PATHS).table("r1")
     assert cfg is not None and cfg.name == "family"

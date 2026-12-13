@@ -126,11 +126,10 @@ def card_catalog_facts(
                     for rs in retired_backup_sets(conn))
     # KEY-08 / #573: print the split actually performed, not the
     # config's K/N.
+    from lcsas.config.table_join import Reads, TableJoin
     from lcsas.db.key_escrow import recorded_splits_by_name
-    recorded = recorded_splits_by_name(conn, {
-        name: repo.mirror_path
-        for name, repo in config.repositories.items()
-    })
+    recorded = recorded_splits_by_name(
+        conn, TableJoin.of(conn, config, reads=Reads.NONE))
     return disc_count, recorded, retired
 
 

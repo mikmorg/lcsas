@@ -3,14 +3,11 @@
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from lcsas.cli.common import (
     _config_if_loadable,
-    _config_mirror,
     _confirm,
-    _load_config_opt,
     _open_catalog,
     _resolve_db_path,
     estate_card_reminder,
@@ -18,7 +15,12 @@ from lcsas.cli.common import (
 from lcsas.log import get_logger
 
 if TYPE_CHECKING:
-    from lcsas.config.settings import LCSASConfig
+    import sqlite3
+    from pathlib import Path
+
+    from lcsas.config.settings import LCSASConfig, RepositoryConfig
+    from lcsas.config.table_join import TableJoin
+    from lcsas.db.models import Repository
 
 logger = get_logger()
 
@@ -44,7 +46,10 @@ def cmd_repo_add(args: argparse.Namespace) -> int:
         repo_id = generate_uuid()
         mirror = args.mirror_path.resolve()
 
-        # Auto-detect the key ID from the repository's keys/ dir
+        # Auto-detect the key ID from the repository's keys/ dir.  An
+        # unreadable keys/ raises (as on master), never a blank key id:
+        # a blank one skips the #962 and copy checks below and the #956
+        # password-change check in stage for good.
         key_ids = read_repo_key_ids(mirror)
         encryption_key_id = key_ids[0] if key_ids else ""
 
@@ -54,12 +59,14 @@ def cmd_repo_add(args: argparse.Namespace) -> int:
         # the mirror's keys/, so a mirror holding that key is that
         # repository, wherever it now lives and whatever it is called (its
         # recorded mirror path stands in when either side has no key).
+        from lcsas.config.table_join import Reads, TableJoin
         from lcsas.db.repos import (
             REPO_STATUS_RETIRED,
             holds_recorded_key,
             list_repos,
             same_mirror_path,
         )
+
         existing_repos = list_repos(conn)
         for existing in existing_repos:
             if existing.status != REPO_STATUS_RETIRED:
@@ -69,13 +76,18 @@ def cmd_repo_add(args: argparse.Namespace) -> int:
             else:
                 same_repo = same_mirror_path(existing.mirror_path, mirror)
             if same_repo:
+                # #1156: the word --repo finds it by (its catalog ID when
+                # another repository's table has its name).
+                word = TableJoin.of(
+                    conn, _config_if_loadable(args), reads=Reads.NONE,
+                ).ref(existing.repo_id)
                 logger.error(
                     f"The mirror {mirror} is the retired repository "
                     f"'{existing.name}' (id: {existing.repo_id}, mirror: "
                     f"{existing.mirror_path}). Its packs are on discs under "
                     f"that id, so it is not registered again under a new "
                     f"one. Nothing was registered. To back it up again, run "
-                    f"`lcsas repo activate {existing.name}`; if its mirror "
+                    f"`lcsas repo activate {word}`; if its mirror "
                     f"has moved, put it back at {existing.mirror_path} "
                     f"first."
                 )
@@ -100,54 +112,91 @@ def cmd_repo_add(args: argparse.Namespace) -> int:
             )
             return 1
 
-        register_repo(
+        # #1166 review: nor is a registered repository registered again
+        # under a new id when its recorded mirror path is blank (a
+        # catalog rebuilt from discs) or elsewhere: a mirror holding its
+        # recorded key file is that repository (or a copy of it, which is
+        # not supported either: docs/workflows/multi-tenant.md).
+        held = [r for r in existing_repos
+                if r.status != REPO_STATUS_RETIRED
+                and holds_recorded_key(r, key_ids)]
+        if held:
+            _refuse_registered_key(args, conn, mirror, held)
+            return 1
+
+        repo = register_repo(
             conn,
             repo_id=repo_id,
             name=args.name,
             mirror_path=str(mirror),
             encryption_key_id=encryption_key_id,
         )
+        # Advisory only: a config that is absent or does not load says
+        # nothing below, and the registration stands.
+        config = _config_if_loadable(args)
+        join = (None if config is None else
+                TableJoin.of(conn, config, reads=Reads.PATHS))
     logger.info(f"Registered repository '{args.name}' (id: {repo_id})")
-    _warn_if_not_in_config(args, args.name, mirror)
-    # #1032 Q7: the estate card lists the backup sets.
-    _remind_password_card(args, args.name, mirror)
+    if join is not None and config is not None:
+        _warn_if_not_in_config(join, repo)
+        # #1032 Q7: the estate card lists the backup sets.
+        _remind_password_card(args, config, join.table(repo_id))
     logger.info(estate_card_reminder(args, f"so it names set {args.name}"))
     return 0
 
 
+def _refuse_registered_key(
+    args: argparse.Namespace, conn: sqlite3.Connection, mirror: Path,
+    held: list[Repository],
+) -> None:
+    """``repo add`` of a mirror holding the recorded key file of the
+    active repositories *held*: name them, and how a table is joined to
+    one (a scan by its key files, or a table named after it), unless a
+    table already is."""
+    from lcsas.config.table_join import Reads, TableJoin
+
+    join = TableJoin.of(conn, _config_if_loadable(args), reads=Reads.NONE)
+    each = " and ".join(
+        f"'{r.name}' (id: {r.repo_id}, mirror: "
+        f"{r.mirror_path or 'none recorded'})" for r in held)
+    tables = [cfg.name for r in held
+              if (cfg := join.table(r.repo_id)) is not None]
+    if len(held) == 1 and tables:
+        join_it = f" Its table in lcsas.toml is [repos.{tables[0]}]."
+    else:
+        word = join.ref(held[0].repo_id) if len(held) == 1 else "<its name>"
+        join_it = (f" To join a [repos.<name>] table with this mirror to "
+                   f"it, run 'lcsas scan' (it joins the table by its key "
+                   f"files), or name the table [repos.{word}].")
+    logger.error(
+        f"The mirror {mirror} holds the key file the catalog records for "
+        f"repository {each}, so it is that repository (or a copy of it), "
+        f"and it is not registered again under a new id. Nothing was "
+        f"registered.{join_it}"
+    )
+
+
 def _remind_password_card(
-    args: argparse.Namespace, name: str, mirror: Path,
+    args: argparse.Namespace, config: LCSASConfig, cfg: Any,
 ) -> None:
     """#1009: nothing said that a new repository's password needs a card.
-    Only when lcsas.toml has its table with a password_file: without
-    them both card commands refuse, and the warning above says what to
-    add first."""
+    Only when lcsas.toml has its table (*cfg*, from the config join)
+    with a password_file: without them both card commands refuse, and
+    the warning above says what to add first."""
     from lcsas.cli.common import password_card_reminder
-    from lcsas.config.mirrors import config_for_repo
 
-    config = _config_if_loadable(args)
-    cfg = None if config is None else config_for_repo(config, name, str(mirror))
-    if config is None or cfg is None or cfg.password_file is None:
+    if cfg is None or cfg.password_file is None:
         return
     split, _k, _n = config.repo_split(cfg.name)
     logger.info(password_card_reminder(args, cfg.name, split))
 
 
-def _warn_if_not_in_config(
-    args: argparse.Namespace, name: str, mirror: Path,
-) -> None:
+def _warn_if_not_in_config(join: TableJoin, repo: Repository) -> None:
     """#1009: a repository the config does not name is skipped by scan,
-    and stage stops on it; say so when it is registered.
-
-    Advisory only: a config that is absent or does not load says
-    nothing, and the registration stands.
-    """
+    and stage stops on it; say so when it is registered."""
     from lcsas.config.mirrors import missing_repo_table
 
-    config = _config_if_loadable(args)
-    if config is None:
-        return
-    gap = missing_repo_table(config, name, str(mirror))
+    gap = missing_repo_table(join, repo)
     if gap is None:
         return
     until = ("Until then 'lcsas scan' skips it, and 'lcsas stage' refuses "
@@ -161,59 +210,58 @@ def _warn_if_not_in_config(
 
 def cmd_repo_list(args: argparse.Namespace) -> int:
     """List registered repositories."""
+    from lcsas.config.table_join import Reads, TableJoin
     from lcsas.db.repos import list_repos
 
     with _open_catalog(args, mode="read") as conn:
         repos = list_repos(conn)
+        if not repos:
+            logger.info("No repositories registered.")
+            return 0
+        join = TableJoin.of(conn, _config_if_loadable(args), reads=Reads.NONE)
 
-    if not repos:
-        logger.info("No repositories registered.")
-        return 0
-
-    config = _config_if_loadable(args)
     for repo in repos:
         logger.info(
             f"  {repo.name:<20} {repo.status:<8} {repo.repo_id}  "
             f"{repo.mirror_path}"
         )
         # #701: the folders lcsas.toml says are backed up into it.
-        sources = _config_sources(config, repo)
+        sources = _config_sources(join, repo)
         if sources:
             logger.info(f"    sources: {', '.join(sources)}")
     return 0
 
 
-def _config_sources(config: LCSASConfig | None, repo: Any) -> tuple[str, ...]:
-    """The ``sources`` of the ``[repos.<name>]`` table for catalog *repo*.
-
-    Matched by mirror path first, then by name, as resolve_repo does.
-    """
-    if config is None:
-        return ()
-    from lcsas.db.repos import same_mirror_path
-
-    for rc in config.repositories.values():
-        if same_mirror_path(rc.mirror_path, repo.mirror_path):
-            return rc.sources
-    named = config.repositories.get(repo.name)
-    return named.sources if named is not None else ()
+def _config_sources(join: TableJoin, repo: Repository) -> tuple[str, ...]:
+    """The ``sources`` of the repository table of catalog *repo* (the
+    config join, :meth:`TableJoin.table`)."""
+    cfg = join.table(repo.repo_id)
+    return cfg.sources if cfg is not None else ()
 
 
 def _cmd_repo_set_status(
     args: argparse.Namespace, status: str
-) -> tuple[int, str | None, bool]:
+) -> tuple[int, Repository | None, bool, TableJoin | None]:
     """Shared implementation of `repo retire` / `repo activate` (#437).
 
     No confirmation prompt: unlike `repo remove --force`, which destroys
     pack and snapshot history, this only flips a flag and is reversible
     with the opposite verb.
 
-    Returns ``(exit_code, repo_name, changed)``; *repo_name* is None when
-    the repository could not be resolved, so callers can base follow-up
-    advice on its config name without re-opening the catalog.  *changed*
-    is False when the repository already had *status*.
+    Returns ``(exit_code, repo, changed, join)``; *repo* is None when the
+    repository could not be resolved, so callers can base follow-up
+    advice on it without resolving it again.  *changed* is False when
+    the repository already had *status*.  *join* is the config join
+    made before the status changed (None when the word was not found),
+    so ``repo retire`` can say which table it had while it was active.
+
+    The word is found on the config join (:meth:`TableJoin.find`): a
+    table name means its table's repository (#1160 decision 5), and a
+    table named after a retired repository is refused (decision 13), so
+    a retired repository is reached by its catalog ID.
     """
-    from lcsas.db.repos import set_repo_status
+    from lcsas.config.table_join import Reads, TableJoin
+    from lcsas.db.repos import REPO_STATUS_ACTIVE, set_repo_status
 
     db_path = _resolve_db_path(args)
     # _open_catalog's write mode (not mode="read"): a
@@ -221,30 +269,43 @@ def _cmd_repo_set_status(
     # the UPDATE — otherwise this would fail on exactly the catalogs that
     # most need retiring.
     with _open_catalog(args, db_path=db_path) as conn:
+        join = TableJoin.of(conn, _config_if_loadable(args), reads=Reads.NONE)
         try:
-            repo = _find_repo(
-                conn, args.repo_id,
-                _config_mirror(_config_if_loadable(args), args.repo_id),
-            )
+            repo = join.find(args.repo_id)
         except ValueError as exc:
             logger.error(str(exc))
-            return 1, None, False
+            return 1, None, False, None
         if repo is None:
             logger.error(f"Repository '{args.repo_id}' not found.")
-            return 1, None, False
+            return 1, None, False, None
         if repo.status == status:
             logger.info(
                 f"Repository '{repo.name}' ({repo.repo_id}) is already "
                 f"{status}."
             )
-            return 0, repo.name, False
-        set_repo_status(conn, repo.repo_id, status)
+            return 0, repo, False, join
+        # #1156 review: the table named by the word must not hold another
+        # repository's key files; and once active, the row is joined by
+        # its name to the table of that name, unless that table's mirror
+        # path places it on another row: that table must not hold
+        # another repository's key file either (#1166 review).  Checked
+        # before the status changes.
+        doubt = None
+        if status == REPO_STATUS_ACTIVE:
+            doubt = (join.mirror_doubt(args.repo_id, repo)
+                     or join.activation_doubt(repo))
+        if doubt is not None:
+            logger.error("%s Nothing was activated.", doubt)
+            return 1, None, False, None
+        repo = set_repo_status(conn, repo.repo_id, status)
 
     logger.info(f"Repository '{repo.name}' ({repo.repo_id}) is now {status}.")
-    return 0, repo.name, True
+    return 0, repo, True, join
 
 
-def _warn_if_still_in_config(args: argparse.Namespace, repo_name: str) -> None:
+def _warn_if_still_in_config(
+    repo: Repository, cfg: RepositoryConfig | None, refused: bool = False,
+) -> None:
     """Warn when a just-retired repository is still a live ``[repos.*]`` block.
 
     Retirement is a CATALOG fact; mirror-existence validation is a CONFIG
@@ -257,17 +318,18 @@ def _warn_if_still_in_config(args: argparse.Namespace, repo_name: str) -> None:
     still listed in lcsas.toml.  Close that loop here, where the owner
     actually is, rather than leaving it to be discovered mid-restore.
 
-    Advisory only: a config that is absent or unparseable must never turn
-    a successful retirement into a failure — the catalog write already
-    happened.
+    *cfg* is its table on the config join made before the retirement
+    (:meth:`TableJoin.table`), else the refused table that has its name
+    (:meth:`TableJoin.named_table`), never a table of another repository
+    that only shares its catalog name (#1156); None (no config, or one
+    that does not load) says nothing: a successful retirement is never
+    turned into a failure.  *refused*: the join refuses *cfg* now that
+    the repository is retired (decision 13: it had its name only).
     """
-    try:
-        config = _load_config_opt(args)
-    except Exception:  # noqa: BLE001 - advisory path, never fatal
+    if cfg is None:
         return
-    if config is None or repo_name not in getattr(config, "repositories", {}):
-        return
-    mirror = config.repositories[repo_name].mirror_path
+    repo_name, table = repo.name, cfg.name
+    mirror = cfg.mirror_path
     try:
         gone = not mirror.exists()
     except OSError:
@@ -279,7 +341,24 @@ def _warn_if_still_in_config(args: argparse.Namespace, repo_name: str) -> None:
             "catalog, not the config: until you remove that block, commands "
             "that read mirrors (scan, burn, verify, status) fail with "
             "'mirror_path does not exist'.",
-            repo_name, repo_name, mirror,
+            repo_name, table, mirror,
+        )
+        return
+    if refused:
+        scan = (f" If its mirror {mirror} holds the key files of "
+                f"'{repo_name}', 'lcsas scan' instead joins the block to it "
+                f"by them and records its mirror path."
+                if repo.encryption_key_id else "")
+        # Activating it again is the line before (its word).  No 'repo
+        # add' way out: the block was joined to this set by its name
+        # until now, so it is this set's (#1166 review).
+        logger.warning(
+            "Its [repos.%s] block has its name, but no mirror path or "
+            "catalog ID joins it to it, and a retired repository is never "
+            "joined to a table by its name alone, so 'lcsas stage' and "
+            "'lcsas meta build' refuse while the block is there.%s To keep "
+            "it retired, remove the block.",
+            table, scan,
         )
         return
     logger.info(
@@ -287,7 +366,7 @@ def _warn_if_still_in_config(args: argparse.Namespace, repo_name: str) -> None:
         "mirror. If you delete the mirror, remove that block too: commands "
         "that read mirrors (scan, burn, verify, status) fail with "
         "'mirror_path does not exist' while it names a mirror that is gone.",
-        repo_name,
+        table,
     )
 
 
@@ -296,25 +375,37 @@ def cmd_repo_retire(args: argparse.Namespace) -> int:
     (#437)."""
     from lcsas.db.repos import REPO_STATUS_RETIRED
 
-    rc, repo_name, changed = _cmd_repo_set_status(args, REPO_STATUS_RETIRED)
+    rc, repo, changed, join = _cmd_repo_set_status(args, REPO_STATUS_RETIRED)
     if rc == 0:
+        # #1156, decision 13: the word that finds it again once retired
+        # (its catalog ID when a table has its name), on the join as it
+        # is after the retirement; its table, on the join from before.
+        after = (join.with_status(repo.repo_id, REPO_STATUS_RETIRED)
+                 if repo is not None and join is not None else None)
+        word = (after.ref(repo.repo_id)
+                if repo is not None and after is not None else args.repo_id)
         logger.info(
             "Its packs, snapshots and discs are untouched: retirement "
             "records that it is no longer backed up, and a stage never "
             "burns it again. Re-enable with `lcsas repo activate %s`.",
-            repo_name or args.repo_id,
+            word,
         )
-        if repo_name:
+        if repo is not None:
+            repo_name = repo.name
             # #959: the sentence every later disc and the estate card print.
             from lcsas.db.repos import retired_backup_sets
             with _open_catalog(args, mode="read",
                                db_path=_resolve_db_path(args)) as conn:
                 for rs in retired_backup_sets(conn):
-                    if rs.name == repo_name:
+                    if rs.repo_id == repo.repo_id:
                         logger.info("Later discs and the estate card say: %s",
                                     rs.sentence())
-                        _warn_retired_lacking(conn, rs.repo_id, repo_name)
-            _warn_if_still_in_config(args, repo_name)
+                        _warn_retired_lacking(conn, rs.repo_id, word)
+            cfg = (join.table(repo.repo_id) or join.named_table(repo.repo_id)
+                   if join is not None else None)
+            _warn_if_still_in_config(
+                repo, cfg, refused=(after is not None and cfg is not None
+                                    and cfg.name in after.refused))
             # #1009, #1032 Q7: the estate card names the retired sets.
             if changed:
                 logger.info(estate_card_reminder(
@@ -369,22 +460,9 @@ def cmd_repo_activate(args: argparse.Namespace) -> int:
     """Mark a retired repository active again (#437)."""
     from lcsas.db.repos import REPO_STATUS_ACTIVE
 
-    rc, _repo_name, _changed = _cmd_repo_set_status(args, REPO_STATUS_ACTIVE)
+    rc, _repo, _changed, _join = _cmd_repo_set_status(
+        args, REPO_STATUS_ACTIVE)
     return rc
-
-
-def _find_repo(conn: Any, ref: str, mirror_path: Path | None = None) -> Any:
-    """The repository *ref* names: its name or its catalog ID (#581).
-
-    A thin wrapper over :func:`lcsas.db.repos.resolve_repo`, the one
-    resolver (#687): the configured mirror path of ``[repos.<ref>]`` first
-    when given, then the name, the catalog ID, and the name ignoring case.
-    Returns None when nothing matches; raises ValueError when a name is
-    ambiguous.
-    """
-    from lcsas.db.repos import resolve_repo
-
-    return resolve_repo(conn, ref, mirror_path)
 
 
 def _burned_volume_labels(conn: Any, repo_id: str) -> list[str]:
@@ -419,21 +497,26 @@ def cmd_repo_remove(args: argparse.Namespace) -> int:
     mirror is gone for good.  --force is for a repository whose packs are
     on no burned volume, such as one added by mistake.
     """
+    from lcsas.config.table_join import Reads, TableJoin
     from lcsas.db.packs import list_packs
     from lcsas.db.repos import delete_repo
     from lcsas.db.snapshots import delete_snapshots_for_repo
 
     with _open_catalog(args) as conn:
         try:
-            repo = _find_repo(
-                conn, args.repo_id,
-                _config_mirror(_config_if_loadable(args), args.repo_id),
+            join = TableJoin.of(
+                conn, _config_if_loadable(args), reads=Reads.NONE,
             )
+            repo = join.find(args.repo_id)
         except ValueError as exc:
             logger.error(str(exc))
             return 1
         if repo is None:
             logger.error(f"Repository '{args.repo_id}' not found.")
+            return 1
+        doubt = join.mirror_doubt(args.repo_id, repo)
+        if doubt is not None:
+            logger.error("%s Nothing was deleted.", doubt)
             return 1
 
         burned = _burned_volume_labels(conn, repo.repo_id)
