@@ -81,11 +81,11 @@ def test_repo_add_refuses_a_copy_of_an_active_repository(tmp_path, capsys):
     db = tmp_path / "catalog.db"
     original = tmp_path / "m1"
     (original / "keys").mkdir(parents=True)
-    (original / "keys" / ("k" * 64)).write_text("{}")
+    (original / "keys" / ("ce" * 32)).write_text("{}")
     assert _repo_add(db, "photos", original) == 0
     copy = tmp_path / "m2"
     (copy / "keys").mkdir(parents=True)
-    (copy / "keys" / ("k" * 64)).write_text("{}")
+    (copy / "keys" / ("ce" * 32)).write_text("{}")
     capsys.readouterr()
 
     assert _repo_add(db, "pictures", copy) == 1
@@ -125,7 +125,7 @@ def test_repo_add_refuses_a_mirror_whose_keys_cannot_be_read(
     db = tmp_path / "catalog.db"
     mirror = tmp_path / "m1"
     (mirror / "keys").mkdir(parents=True)
-    (mirror / "keys" / ("k" * 64)).write_text("{}")
+    (mirror / "keys" / ("ce" * 32)).write_text("{}")
     (mirror / "keys").chmod(0)
     try:
         assert _repo_add(db, "photos", mirror) == 1

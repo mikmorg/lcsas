@@ -30,6 +30,7 @@ from lcsas.staging.repo_marker import RepoMarker, write_repo_marker
 from lcsas.utils.fs import PYTHON_BYTECODE, copy_file, copy_tree, ensure_dir
 from lcsas.utils.pack_layout import (
     METADATA_SUBDIRS,
+    is_rustic_file,
     rustic_files,
     skip_not_rustic,
 )
@@ -68,6 +69,16 @@ def _os_reason(exc: OSError) -> str:
     return exc.strerror or str(exc)
 
 
+#: Why a mirror's metadata cannot go on a disc when its ``keys/`` holds
+#: no key file rustic reads (#1200).  It completes the sentence "its
+#: mirror ... : <answer>".
+KEYLESS_MIRROR = (
+    "its 'keys' folder holds no key file rustic reads (a file named by "
+    "a 64-character id), and without one no disc made from it could be "
+    "decrypted"
+)
+
+
 def mirror_metadata_problem(mirror: Path) -> str | None:
     """Why the repository metadata in *mirror* cannot be read, or None.
 
@@ -76,7 +87,8 @@ def mirror_metadata_problem(mirror: Path) -> str | None:
     (:meth:`HolographicInjector.inject_metadata` and the burn
     orchestrator's stage preflight).  Readable means the ``config`` file
     opens and ``index/``, ``snapshots/`` and ``keys/`` can be listed,
-    with at least one key file.  ``index/`` and ``snapshots/`` may be
+    with at least one key file rustic reads (#1200:
+    :data:`KEYLESS_MIRROR`).  ``index/`` and ``snapshots/`` may be
     empty: a repository that was created (``rustic init``) but never
     backed up has all four.  The answer completes the sentence "its
     mirror ... : <answer>".
@@ -105,8 +117,12 @@ def mirror_metadata_problem(mirror: Path) -> str | None:
             if not path.is_dir():
                 return f"it has no '{name}' folder"
             with os.scandir(path) as it:
-                if name == "keys" and not any(e.is_file() for e in it):
-                    return "its 'keys' folder holds no key file"
+                # #1200: only rustic's own key files go on a disc, so a
+                # keys/ holding none (a password file only, say) would
+                # stage a disc that nothing can decrypt.
+                if name == "keys" and not any(
+                        is_rustic_file(Path(e.path)) for e in it):
+                    return KEYLESS_MIRROR
         except OSError as exc:
             return f"its '{name}' folder cannot be read ({_os_reason(exc)})"
     return None
@@ -1041,16 +1057,18 @@ MIRROR_INDEX_CHANGED_HINT = (
 
 
 def metadata_file_names(repo_root: Path, sub: str) -> frozenset[str]:
-    """The names of the files in *repo_root*'s *sub* folder (``index``
-    or ``snapshots``; none when there is no such folder).  A hidden
-    file (a sync tool's temporary file, rsync's ``.name.XXXXXX``) is
-    not rustic's and is left out.  Raises OSError when the folder
-    cannot be listed."""
+    """The names of rustic's files in *repo_root*'s *sub* folder
+    (``index`` or ``snapshots``; none when there is no such folder):
+    those named by a 64-character id (#1200,
+    :func:`~lcsas.utils.pack_layout.is_rustic_file`).  Anything else is
+    not rustic's and is left out: a hidden file (a sync tool's
+    temporary file, rsync's ``.name.XXXXXX``), and a password or other
+    stray file, which must not reach a disc.  Raises OSError when the
+    folder cannot be listed."""
     folder = repo_root / sub
     if not folder.is_dir():
         return frozenset()
-    return frozenset(p.name for p in folder.iterdir()
-                     if p.is_file() and not p.name.startswith("."))
+    return frozenset(p.name for p in folder.iterdir() if is_rustic_file(p))
 
 
 def check_index_kept(
@@ -1200,9 +1218,12 @@ class HolographicInjector:
             index_names = (index_allow or {}).get(repo_id)
             if index_names is not None and "index" in dirs:
                 # #1177: exactly the index the snapshot check read; the
-                # folder is kept even when empty.
+                # folder is kept even when empty.  #1200: and only
+                # rustic's own files, whatever the list names; each
+                # other file in the mirror's index/ is warned of.
+                ours = {p.name for p in rustic_files(mirror_root / "index")}
                 _copy_named(mirror_root / "index", repo_meta_dir / "index",
-                            index_names)
+                            index_names & ours)
             for name in dirs:
                 if name == "index" and index_names is not None:
                     continue
@@ -1600,9 +1621,17 @@ first: that needs as much free space as the discs hold.
        cp -R DISC/data/. ~/lcsas-set/REPO_ID/data/
        chmod -R u+w ~/lcsas-set/REPO_ID/data
    If cp reports an error reading a disc, a pack it cut short may have
-   replaced the good copy from a disc copied before it.  Copy that disc
-   FIRST (or leave it out), then every other disc again: their good
-   copies then replace what it cut short.
+   replaced the good copy from a disc copied before it.  Copy every disc
+   that reports errors FIRST, then every other disc again: their good
+   copies then replace what it cut short.  Leave a disc out only if
+   another disc with the same label holds the same data: a pack only it
+   holds is lost otherwise.  If two discs with the same data are damaged
+   in different packs, no order works: repair one disc's image with
+   dvdisaster (dvdisaster -r -i IMAGE.iso: each disc carries its own
+   error correction), or restore with the Python reader instead (HOW TO
+   RESTORE (pure Python) above) with both discs mounted at once (two
+   drives, or images of them), each named with its own --mount-point:
+   when a copy of a pack is damaged, it reads the other disc's copy.
 
 5. Only if the password is split into share cards: rebuild it from the
    cards with the program on this disc, which needs only Python 3 (3.10

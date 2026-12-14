@@ -85,8 +85,10 @@ door (the wrapped keys) to attack offline at leisure.
 - **The password itself.** It is never written to any disc. From each
   mirror's `keys/`, `index/` and `snapshots/` folders a disc carries
   only rustic's own files, those named by a 64-character id (#1200), so
-  a password file kept there stays off the disc, and
-  `lcsas config check` refuses a `password_file` inside a mirror.
+  a password file kept there stays off the disc. `lcsas stage`,
+  `lcsas consolidate --execute` and `lcsas meta build` refuse to run
+  while a `password_file` is inside a mirror, and `lcsas config check`
+  reports it as an error.
 
   **Discs staged, and META discs built, by an LCSAS older than
   v1.0.0-rc16** carry every file those folders held: if a password file

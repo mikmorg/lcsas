@@ -75,9 +75,17 @@ backup set is one restic repository).  Then:
     #      If cp reports an error reading a disc, repair that disc
     #      (step 1) and run the loop again.  If it still reports errors,
     #      a pack it cut short may have replaced the good copy from a
-    #      disc listed before it: put that disc FIRST in the list (or
-    #      leave it out) and run the loop again, so every other disc's
-    #      copy is made after it.)
+    #      disc listed before it: put that disc FIRST in the list and
+    #      run the loop again, so every other disc's copy is made after
+    #      it.  Several such discs all go before every good disc.  Leave
+    #      a disc out only if another disc with the same label holds the
+    #      same data: a pack only it holds is lost otherwise.
+    #      If two discs with the same data are damaged in different
+    #      packs, no order works: repair one of them (step 1), or
+    #      restore with the Python reader (python_reader.py, on this
+    #      disc and on every data disc; see RESTORE.txt) with both discs
+    #      mounted at once, each named with its own --mount-point: when
+    #      a copy of a pack is damaged, it reads the other disc's copy.)
     for d in /mnt/disc1 /mnt/disc2 /mnt/disc3 ; do        # list ALL your discs
         cp -R "$d"/data/. "$REPO/data/"
         chmod -R u+w "$REPO/data"

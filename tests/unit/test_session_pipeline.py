@@ -81,7 +81,8 @@ def _make_config(tmp_path: Path, *, num_repos: int = 2,
         data_dir.mkdir(parents=True, exist_ok=True)
         for subdir in ["index", "snapshots", "keys"]:
             (repo_dir / subdir).mkdir(exist_ok=True)
-            (repo_dir / subdir / "dummy.json").write_text('{"test": true}')
+            # Named by a 64-character hex id, as rustic names them (#1200).
+            (repo_dir / subdir / ("de" * 32)).write_text('{"test": true}')
         (repo_dir / "config").write_text('{"version": 2}')
         repos[name] = RepositoryConfig(name=name, mirror_path=repo_dir)
 

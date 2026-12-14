@@ -59,7 +59,7 @@ from lcsas.meta.upstream import (
 from lcsas.meta.upstream import payload as upstream_payload
 from lcsas.utils.fs import PYTHON_BYTECODE, is_dir_bounded
 from lcsas.utils.hashing import sha256_file
-from lcsas.utils.pack_layout import rustic_files, skip_not_rustic
+from lcsas.utils.pack_layout import is_rustic_file, rustic_files, skip_not_rustic
 
 _logger = logging.getLogger(__name__)
 
@@ -620,6 +620,12 @@ class RepoMetadataResult:
     packs_on_discs: int = 0
 
 
+def _holds_a_key(keys: Path) -> bool:
+    """Whether *keys* is a folder holding a key file rustic reads: one
+    named by a 64-character id (#1200)."""
+    return keys.is_dir() and any(is_rustic_file(p) for p in keys.iterdir())
+
+
 def _raise_mirror_damage(
     set_name: str, damaged: set[str], catalog: Path | None,
 ) -> None:
@@ -880,11 +886,13 @@ class MetaVolumeBuilder:
         # Per-repo metadata keys (issue #367): each repository copied under
         # metadata/<repo>/ must carry its keys/ subtree — without a
         # repository's keys its packs cannot be decrypted, so a missing
-        # keys/ is restore-blocking, not a hedge.
+        # keys/ is restore-blocking, not a hedge.  #1200: a keys/ with no
+        # key file rustic reads (the mirror held only other files, which
+        # are not copied) is as missing.
         metadata_root = self._output / "metadata"
         if metadata_root.is_dir():
             for repo_dir in sorted(metadata_root.iterdir()):
-                if repo_dir.is_dir() and not (repo_dir / "keys").is_dir():
+                if repo_dir.is_dir() and not _holds_a_key(repo_dir / "keys"):
                     missing.append(f"metadata/{repo_dir.name}/keys")
         return missing
 
@@ -1692,6 +1700,16 @@ class MetaVolumeBuilder:
                     # #1200: only rustic's own files, as on the data
                     # discs, so a password file kept in keys/ stays off.
                     shutil.copytree(str(s), str(d), ignore=skip_not_rustic)
+                if sub == "keys" and s.is_dir() and not _holds_a_key(d):
+                    # #1200: the folder is there, with no key rustic
+                    # reads; missing_required_contents() fails the build.
+                    _logger.warning(
+                        "Meta disc: the mirror of repository '%s' (%s) has "
+                        "no key file rustic reads in keys/ (one named by a "
+                        "64-character id): without one this disc could not "
+                        "decrypt that repository.", repo_id, mp,
+                    )
+                    continue
                 if d.exists():
                     copied.append(sub)
             marker = markers.get(repo_id)

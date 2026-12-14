@@ -39,8 +39,11 @@ def is_rustic_file(path: Path) -> bool:
     64-character hex id.  Only these go on a disc (#1200): anything
     else there (a password file kept in ``keys/``, a ``.DS_Store``, an
     editor's backup, a folder) is not rustic's and is left out.  A link
-    named by an id counts, and its target is copied: rustic reads the
-    key or index through it."""
+    named by an id counts, and its target's content is copied as a plain
+    file: stock restic reads a key through such a link (rustic 0.11.2
+    does not: "No suitable key found"), and leaving it out could drop
+    the only key from every disc, where the copy is a plain file that
+    both read."""
     return RUSTIC_ID_RE.fullmatch(path.name) is not None and path.is_file()
 
 

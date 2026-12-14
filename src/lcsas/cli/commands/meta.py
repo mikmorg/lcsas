@@ -29,6 +29,9 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
         # hint at all, the page says nothing about where the password is.
         from lcsas.config.owner_text import PrintedOn, require_owner_text
         require_owner_text(config, PrintedOn.META_DISC)
+        # #1200: the build copies from every mirror onto the disc.
+        from lcsas.config.settings import refuse_password_files_in_mirrors
+        refuse_password_files_in_mirrors(config, "meta build")
 
     output = args.output.resolve()
     db_path: Path | None = None
@@ -171,8 +174,9 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
                 )
                 logger.error(
                     "  1. Mount/repair the mirror so its keys/ subtree is "
-                    "present, then rebuild — the fix that actually makes "
-                    "the disc restorable."
+                    "present and holds the repository's key files (named "
+                    "by a 64-character id), then rebuild — the fix that "
+                    "actually makes the disc restorable."
                 )
                 logger.error(
                     "  2. `--allow-missing-metadata` to accept the gap for "

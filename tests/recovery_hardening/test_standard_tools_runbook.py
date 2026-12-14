@@ -102,15 +102,24 @@ def test_runbook_says_where_a_disc_that_still_fails_goes() -> None:
     busybox cp all run alike (#1163), and it keeps the copy from the
     disc listed last.  A disc that cannot be repaired cut its copy of a
     pack short on every run of the loop, over the good copy taken from
-    a disc listed before it.  The runbook says to list such a disc
-    first, or leave it out.  (cp -n would keep the first copy instead:
-    the same trap, with the bad disc listed first.)"""
+    a disc listed before it.  The runbook says to list such discs
+    first; to leave one out only when a disc of the same label holds
+    the same data; and what to do when two copies are damaged in
+    different packs.  (cp -n would keep the first copy instead: the
+    same trap, with the bad disc listed first.)"""
     step2a = _TEXT.split("# 2a.", 1)[1].split("# 2b.", 1)[0]
     flat = _flat_comments(step2a)
     assert ("the copy from the disc listed LAST in the loop is the one "
             "kept") in flat
-    assert ("put that disc FIRST in the list (or leave it out) and run the "
-            "loop again") in flat
+    assert ("put that disc FIRST in the list and run the loop again, so "
+            "every other disc's copy is made after it.") in flat
+    assert "Several such discs all go before every good disc." in flat
+    # Leaving a disc out loses every pack only it holds (review of #1197).
+    assert ("Leave a disc out only if another disc with the same label "
+            "holds the same data") in flat
+    assert ("If two discs with the same data are damaged in different "
+            "packs, no order works") in flat
+    assert "python_reader.py" in flat
     assert 'cp -R "$d"/data/. "$REPO/data/"' in step2a
     assert "cp -n" not in _TEXT and "cp -rn" not in _TEXT
     assert "harmless" not in flat

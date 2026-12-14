@@ -916,6 +916,13 @@ catalog as it was beside it, for example
 `~/lcsas/catalog.db.v10-before-upgrade`, and says so. An older LCSAS can
 still open that copy; keep it until the new release has run for a while.
 
+Since v1.0.0-rc16, `lcsas stage`, `lcsas consolidate --execute` and
+`lcsas meta build` refuse to run while a `password_file` is inside a
+mirror (in its `keys/` folder, say), because they copy from the mirrors
+onto every disc; `lcsas config check` names each such file. Move the
+file out of the mirror and change `password_file` to its new place.
+`lcsas scan` and `lcsas restore` still run (#1200).
+
 Then build, check and make the ISO image, as in step 12 of the
 getting-started page. `make fetch-recovery` downloads the pinned tools
 that go on the disc the first time (about 600 MB) and only checks them

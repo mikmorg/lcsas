@@ -24,13 +24,19 @@ def test_repo_missing_keys_is_a_required_failure(tmp_path: Path) -> None:
     builder = _builder(out)
     # alpha carries its keys/, bravo does not.
     (out / "metadata" / "alpha" / "keys").mkdir(parents=True)
+    (out / "metadata" / "alpha" / "keys" / ("a1" * 32)).write_text("key\n")
     (out / "metadata" / "bravo" / "index").mkdir(parents=True)
+    # #1200: charlie's keys/ holds no key file rustic reads (one named by
+    # a 64-character id): as missing as bravo's.
+    (out / "metadata" / "charlie" / "keys").mkdir(parents=True)
+    (out / "metadata" / "charlie" / "keys" / "family.txt").write_text("pw\n")
 
     missing = builder.missing_required_contents()
     assert "metadata/bravo/keys" in missing, (
         f"a repo without keys/ must be a required-completeness failure; "
         f"missing={missing}"
     )
+    assert "metadata/charlie/keys" in missing
     assert "metadata/alpha/keys" not in missing
 
 
