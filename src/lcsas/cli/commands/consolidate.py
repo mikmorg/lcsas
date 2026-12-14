@@ -227,6 +227,7 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
         # VERIFIED until staging succeeded, so a failed stage changes
         # nothing.
         from lcsas.staging.builder import MissingPacksError
+        from lcsas.staging.metadata import MirrorIndexChangedError
 
         pack_shas = [p.sha256 for p in plan.active_packs]
         try:
@@ -235,6 +236,16 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
                 for_location=location,
                 pack_sha256s=pack_shas,
             )
+        except MirrorIndexChangedError as e:
+            # #1177: the stage's hint names 'lcsas stage', which does not
+            # consolidate.
+            logger.error("Staging failed: %s", e)
+            logger.error(
+                "The source volumes were not changed. When the backup or "
+                "prune has finished, run 'lcsas scan', then this 'lcsas "
+                "consolidate' command again."
+            )
+            return 1
         except (ValueError, OSError, MissingPacksError) as e:
             logger.error("Staging failed: %s", e)
             if isinstance(e, OSError) and "Insufficient disk space" in str(e):

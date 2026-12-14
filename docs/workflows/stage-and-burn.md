@@ -123,6 +123,13 @@ The end-to-end flow inside a single session:
      `MirrorUnavailableError` before anything is copied.  Only the snapshots whose packs
      are all on discs go into `snapshots/` (see "Snapshots on a disc"
      below).
+   - Only the index files the mirror held when `stage` chose the
+     snapshots for its discs are copied into `index/` (see "A backup or
+     prune during a stage" below). When one of them is no longer in the
+     mirror (a prune deleted it), the volume is refused with
+     `MirrorIndexChangedError` before its catalog row is written, and
+     removed as any refused volume is (`check_index_kept`,
+     `src/lcsas/staging/metadata.py`; #1177).
    - `create_volume` + `bulk_link_packs` + `update_used_bytes` register the
      volume in catalog with status `STAGING`.
    - `wal_checkpoint(TRUNCATE)` + `inject_catalog` flush the SQLite catalog
@@ -467,8 +474,40 @@ There is no override.  Staging a second location while the first
 location's session waits is not refused: that session holds every pack
 itself.  The same holds for collections that each hold every repository.
 
+**A backup or prune during a stage (#1177).**  rustic takes no lock, so
+nothing stops a scheduled `rustic backup` or `rustic forget --prune`
+while `lcsas stage` runs, and a stage of several BD volumes runs for
+hours. A prune writes the index again (new index files, the old ones
+deleted, in two steps), and a disc whose index does not match the
+snapshot check could point a snapshot it carries at packs on no disc.
+So:
+
+- Just before the check, `stage` takes the names of each mirror's index
+  files (and, for a repository it cannot check, its snapshot files,
+  first). Every disc of the session carries exactly those index files,
+  copied when its volume is staged, and none added later. A backup's
+  later snapshots are not on these discs (the check never saw them), so
+  its later index files are not needed.
+- When the index of a repository the check reads changes while it reads
+  it, the stage is refused before anything is created.
+- When a volume is staged after a prune deleted one of those index
+  files, that volume is refused; volumes staged before it are kept and
+  named, as after any failure.
+- A blob that the index files list in more than one pack (a prune that
+  has written its new index but not yet deleted the old one; two backups
+  that stored the same blob) may be read from any of them: the Python
+  reader takes the last index file in name order, tier 1 whichever its
+  sort finds. A snapshot that needs such a blob counts as complete only
+  when every pack that lists it is on a disc or in the session
+  (`_other_locations`, `src/lcsas/packs/snapshot_coverage.py`).
+
+The next step of both refusals is `lcsas scan` (it records the packs the
+prune deleted, which `stage` would otherwise refuse as lost), then
+`lcsas stage`. Schedule prunes so that they never run during a stage.
+
 A repository with no `password_file` cannot be checked: every snapshot
-file is copied, as before, and `lcsas stage` says so.  The check is fast
+file the mirror held when the stage began is copied, and `lcsas stage`
+says so.  The check is fast
 when the Python `zstandard` module is installed (the
 `docker/Dockerfile.host-a` image has it); without it LCSAS uses its own
 slower decoder.

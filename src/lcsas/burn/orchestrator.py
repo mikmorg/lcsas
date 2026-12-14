@@ -106,9 +106,13 @@ from lcsas.packs.snapshot_coverage import (
 from lcsas.staging.builder import MirrorUnavailableError, StagingBuilder
 from lcsas.staging.data_disc_contents import missing_data_disc_contents
 from lcsas.staging.metadata import (
+    MIRROR_INDEX_CHANGED_HINT,
     DiscMetadataSize,
     HolographicInjector,
+    MirrorIndexChangedError,
+    check_index_kept,
     measure_disc_metadata,
+    metadata_file_names,
     mirror_metadata_problem,
 )
 from lcsas.staging.repo_marker import repo_markers
@@ -643,6 +647,11 @@ class BurnOrchestrator:
         self._conn = conn
         # #657: set by stage() for the session being staged.
         self._snapshot_allow: dict[str, set[str]] | None = None
+        # #1177: set by stage(): each mirror's index file names, taken
+        # just before the snapshot check.  Only these index files are
+        # copied onto the discs, and all of them must be.  None: the
+        # whole index/ is copied (a volume staged outside stage()).
+        self._checked_index: dict[str, frozenset[str]] | None = None
         self._xorriso = xorriso
         self._dvdisaster = dvdisaster
         # FUP-01: injectable owner-interaction seam.  Defaults to the
@@ -777,7 +786,18 @@ class BurnOrchestrator:
             required_repos=required_repos,
             markers=markers,
             snapshot_allow=self._snapshot_allow,
+            index_allow=self._checked_index,
         )
+        # #1177: the copy must hold every index file the snapshot check
+        # read.  One that is gone was deleted by a prune, which wrote
+        # the index again for packs that may be on no disc.  Before any
+        # catalog write, as the mirror checks above.
+        if self._checked_index is not None:
+            check_index_kept(
+                staging_root, self._checked_index,
+                {r.repo_id: r.name for r in list_repos(self._conn)},
+                vol_label,
+            )
 
         # 3. Register volume in the catalog (atomic transaction)
         volume = create_volume(
@@ -1678,8 +1698,13 @@ class BurnOrchestrator:
         # (#813).
         session_packs = {p.sha256 for _packs, _b in volume_plans
                          for p in _packs}
+        # #1177: every volume carries exactly the index files the walk
+        # reads, so their names are taken first (the snapshot names
+        # before them, for a repository the walk does not filter).
+        checked_index, recorded_snaps = self._metadata_names()
         snapshot_needs, left_out, unchecked, source_gaps = (
             self._snapshot_coverage(session_packs))
+        self._refuse_index_changed(checked_index, snapshot_needs)
 
         # #946: refuse a stage whose discs would lack, for good, a
         # snapshot that only a waiting volume's packs keep off them.
@@ -1753,10 +1778,12 @@ class BurnOrchestrator:
             ensure_dir(session_dir)
             self._stage_volumes(
                 volume_plans, mt, session_id, session_dir, for_location,
-                snapshot_needs, manifests, iso_paths,
+                snapshot_needs, manifests, iso_paths, checked_index,
+                recorded_snaps,
             )
         except BaseException:
             self._snapshot_allow = None
+            self._checked_index = None
             self._after_failed_stage(
                 session_id, session_dir, manifests, len(volume_plans),
                 snapshot_needs, mt, key_before,
@@ -1787,6 +1814,8 @@ class BurnOrchestrator:
         snapshot_needs: dict[str, dict[str, frozenset[str]]],
         manifests: list[BurnManifest],
         iso_paths: list[Path],
+        checked_index: dict[str, frozenset[str]],
+        recorded_snaps: dict[str, frozenset[str]],
     ) -> None:
         """Stage each planned volume of a burn session (one :meth:`stage`).
 
@@ -1801,6 +1830,13 @@ class BurnOrchestrator:
         stage stops part-way, :meth:`_after_failed_stage` takes off the
         kept volumes the snapshots that need a volume that was never
         staged (#813).
+
+        *checked_index* is each mirror's index file names, taken before
+        the walk: every volume carries exactly these index files (#1177,
+        :func:`~lcsas.staging.metadata.check_index_kept`).  A repository
+        the walk did not filter (no entry in *snapshot_needs*) carries
+        the snapshot files of *recorded_snaps*, taken just before, so no
+        disc carries a snapshot made later without its index files.
         """
         # #676: above every label number ever issued, not only those of
         # the volumes still in the catalog.
@@ -1816,6 +1852,11 @@ class BurnOrchestrator:
         session_packs = {p.sha256 for packs, _b in volume_plans for p in packs}
         self._snapshot_allow = _complete_snapshots(snapshot_needs,
                                                    session_packs)
+        # #1177: and these, the names taken before the walk.
+        for repo_id, names in recorded_snaps.items():
+            if repo_id not in snapshot_needs:
+                self._snapshot_allow[repo_id] = set(names)
+        self._checked_index = checked_index
 
         for i, (selected_packs, total_bytes) in enumerate(volume_plans):
             vol_label = generate_volume_label(
@@ -1851,6 +1892,7 @@ class BurnOrchestrator:
             if manifest.iso_path:
                 iso_paths.append(manifest.iso_path)
         self._snapshot_allow = None
+        self._checked_index = None
 
     def _packs_copied(
         self, volume_plans: list[tuple[list[Pack], int]],
@@ -2147,6 +2189,69 @@ class BurnOrchestrator:
             _logger.warning(
                 "Volume %s was mastered again without %d snapshot(s) whose "
                 "packs are not all on the kept volumes.", label, len(extra),
+            )
+
+    def _metadata_names(
+        self,
+    ) -> tuple[dict[str, frozenset[str]], dict[str, frozenset[str]]]:
+        """#1177: each mirror's index file names and snapshot file names,
+        by repo_id.
+
+        Taken just before :meth:`_snapshot_coverage` walks the mirrors,
+        for every mirror (also one the walk cannot read: its metadata is
+        copied onto the discs all the same).  The snapshot names are
+        taken first: a backup writes its index files before its
+        snapshot file, so every snapshot named has its index files
+        named.  A mirror whose folders cannot be listed is left out,
+        with a warning (its metadata is then copied whole); the mirror
+        checks refuse an active repository's unreadable mirror.
+        """
+        index: dict[str, frozenset[str]] = {}
+        snaps: dict[str, frozenset[str]] = {}
+        for repo_id, mirror in sorted(self._get_mirror_paths().items()):
+            try:
+                snaps[repo_id] = metadata_file_names(mirror, "snapshots")
+                index[repo_id] = metadata_file_names(mirror, "index")
+            except OSError as exc:
+                snaps.pop(repo_id, None)
+                _logger.warning(
+                    "Could not list the index and snapshot files in the "
+                    "mirror %s (%s); its repository metadata is copied "
+                    "whole, unchecked for a prune during the stage.",
+                    mirror, exc,
+                )
+        return index, snaps
+
+    def _refuse_index_changed(
+        self,
+        checked_index: Mapping[str, frozenset[str]],
+        snapshot_needs: Mapping[str, object],
+    ) -> None:
+        """#1177: refuse the stage when the index of a mirror the walk
+        read changed while it was read.
+
+        The discs carry exactly the index files named before the walk,
+        so the walk must have read exactly those: a file added (a
+        backup, or a prune's new index) may hold what a snapshot it
+        judged complete needs; one deleted, what it read.  Before any
+        side effect.
+        """
+        from lcsas.db.repos import get_repo
+
+        after, _snaps = self._metadata_names()
+        changed = sorted(
+            get_repo(self._conn, repo_id).name
+            for repo_id in snapshot_needs
+            if repo_id in checked_index
+            and after.get(repo_id) != checked_index[repo_id]
+        )
+        if changed:
+            raise MirrorIndexChangedError(
+                "The mirror's index changed while stage chose the "
+                "snapshots for the discs (a backup or prune ran): "
+                + ", ".join(f"'{n}'" for n in changed)
+                + ". Nothing was staged.",
+                recovery_hint=MIRROR_INDEX_CHANGED_HINT,
             )
 
     def _snapshot_coverage(
