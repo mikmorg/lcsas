@@ -48,14 +48,22 @@ the catalog records intact so the volumes remain referenceable.
 The end-to-end flow inside a single session:
 
 0. **The catalog is not older than a burned disc** (#1180) — `stage()`
-   first reads the burn receipts in `<catalog folder>/receipts` and
-   refuses (`CatalogBehindDiscsError`, a dry run too) while one names a
-   label numbered above every label the catalog knows (its labels and
-   its label mark): the catalog was copied back from a backup made
-   before that disc was burned, and new volumes would get numbers
-   already burned.  The hint is the lost-catalog rebuild from the newest
-   disc, whose catalog carries the session's mark (#957).
-   `refuse_catalog_behind_receipts` in `src/lcsas/db/label_mark.py`.
+   first reads the burn receipts in `<catalog folder>/receipts` (the
+   folder of the catalog file it has open, `BurnOrchestrator.receipts_dir`,
+   where `burn` writes them) and refuses (`CatalogBehindDiscsError`, a dry
+   run too) while one names a label numbered above every label the
+   catalog knows (its labels and its label mark), or a disc read back
+   good whose volume the catalog still has `STAGING` or `BURNING` with no
+   disc recorded.  The first means the catalog was copied back from a
+   backup made before that volume was staged: new volumes would get
+   numbers already burned, and the hint is the lost-catalog rebuild from
+   the newest disc, whose catalog carries the session's mark (#957).  The
+   second means a backup taken between a stage and its burn, and the hint
+   is `catalog import-receipts`.  Both hints say to move the receipts out
+   only when they are another archive's (a receipt carries no mark of its
+   archive).  `lcsas stage` runs it before it scans, and `consolidate
+   --execute` before its prompt.  `refuse_catalog_behind_receipts` in
+   `src/lcsas/db/label_mark.py`.
 
    **Every active mirror readable** (owner decision Q6, rc14) — every
    disc carries every active repository's index, snapshot and key files,

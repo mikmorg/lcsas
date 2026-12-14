@@ -43,11 +43,13 @@ def _unreadable(db_path: Path | str, why: str) -> CatalogUnreadableError:
         f"The catalog at {db_path} is damaged or is not a catalog ({why}). "
         "Nothing was changed.",
         recovery_hint=(
-            f"Move it, and every file beside it whose name starts with "
-            f"{name}, into another folder. Then copy back a backup made "
-            "with 'lcsas catalog backup' if no disc was burned after it, "
-            "or rebuild the catalog from the discs: 'lcsas catalog rebuild "
-            f"--output {db_path} <disc folder> ...'."
+            f"Move {name}, {name}-wal and {name}-shm (those that are there) "
+            "into another folder. Then copy back a backup made with 'lcsas "
+            "catalog backup' and record the discs burned since it with "
+            "'lcsas catalog import-receipts', as 'The master catalog is "
+            "lost' in docs/guides/occasional-tasks.md says, or rebuild the "
+            "catalog from the discs: 'lcsas catalog rebuild --output "
+            f"{db_path} <disc folder> ...'."
         ),
     )
 

@@ -1243,6 +1243,25 @@ class BurnOrchestrator:
         return {r.repo_id for r in list_repos(self._conn)
                 if r.status != REPO_STATUS_RETIRED}
 
+    def receipts_dir(self) -> Path:
+        """``<catalog folder>/receipts``: where a burn keeps its durable
+        receipts and ``stage`` reads them (#1180).  The folder of the
+        catalog file this orchestrator has open, as ``catalog
+        import-receipts`` keeps its copies beside the catalog it opened
+        (``--catalog`` wins over the config); the config's catalog path
+        for a catalog that is not a file."""
+        from lcsas.db.backup import catalog_file
+
+        db_file = catalog_file(self._conn) or Path(self._config.db_path)
+        return db_file.parent / "receipts"
+
+    def refuse_catalog_behind_receipts(self) -> None:
+        """Refuse a stage on a catalog older than discs burned from it
+        (:func:`lcsas.db.label_mark.refuse_catalog_behind_receipts`,
+        #1180).  :meth:`stage` runs it first; ``lcsas stage`` and
+        ``consolidate --execute`` run it before they scan or ask."""
+        refuse_catalog_behind_receipts(self._conn, self.receipts_dir())
+
     def check_active_mirrors(self) -> None:
         """Owner decision Q6 (rc14): refuse the stage when the mirror of
         an active repository cannot be read.
@@ -1410,7 +1429,7 @@ class BurnOrchestrator:
         # burned since would number new volumes as discs already burned.
         # The burn receipts beside the catalog say so; refuse first (a
         # dry run too, as the real run would).
-        refuse_catalog_behind_receipts(self._conn, self._config.db_path)
+        self.refuse_catalog_behind_receipts()
 
         # Q6 (rc14): every disc carries every active repository's
         # metadata, so an active mirror that cannot be read stops the
@@ -2670,7 +2689,7 @@ class BurnOrchestrator:
         if verified:
             done = (f"The disc of {label} was burned and verified, and is "
                     f"recorded at {location} in the catalog")
-            receipt_dir = self._config.db_path.parent / "receipts"
+            receipt_dir = self.receipts_dir()
             hints = [
                 "This disc does not need burning again.",
                 f"Its burn receipt (the copy of this record that survives "
@@ -3681,7 +3700,7 @@ class BurnOrchestrator:
         ``lcsas catalog import-receipts <db dir>/receipts/*.json``
         replays onto a rebuilt master catalog.
         """
-        receipts_dir = self._config.db_path.parent / "receipts"
+        receipts_dir = self.receipts_dir()
         ensure_dir(receipts_dir)
 
         paths: list[Path] = []

@@ -653,27 +653,36 @@ miss the latest changes, which are kept in a second file beside it.
 
 ## The master catalog is lost
 
-A backup made with `lcsas catalog backup` can take its place only if no
-disc was burned after the backup. Then, while no `lcsas` command runs,
-move the old catalog aside with every file beside it whose name starts
-with `catalog.db`, and copy the backup in its place:
+A backup made with `lcsas catalog backup` can take its place if no
+volume was staged after the backup. While no `lcsas` command runs, move
+the old catalog aside with the two files SQLite keeps beside it, copy the
+backup in its place, and record the discs burned since the backup from
+their burn receipts:
 
 ```bash
 mkdir ~/lcsas/catalog-old
-mv ~/lcsas/catalog.db* ~/lcsas/catalog-old/
+mv ~/lcsas/catalog.db ~/lcsas/catalog-old/
+mv ~/lcsas/catalog.db-wal ~/lcsas/catalog.db-shm ~/lcsas/catalog-old/
 cp /media/$USER/USBSTICK/catalog-backup.db ~/lcsas/catalog.db
+lcsas catalog import-receipts ~/lcsas/receipts/*.json
 ```
 
-Move those files, do not leave them: SQLite keeps the latest changes in
-`catalog.db-wal` beside the catalog, and would apply that file to the
-backup. Then record again whatever you did after the backup, as step 3
-below says.
+The second `mv` says `cannot stat` for a file that is not there; that is
+fine. Move those files, do not leave them: SQLite keeps the latest
+changes in `catalog.db-wal` beside the catalog, and would apply that file
+to the backup. Leave the other files there, such as
+`catalog.db.estate-card`. The last line records each disc burned after
+the backup; a receipt already recorded is skipped. Then record again
+whatever else you did after the backup, as step 3 below says.
 
-If a disc was burned after the backup, or you have no backup, rebuild the
-catalog from the discs as below: the newest disc carries a newer copy of
-the catalog than the backup. A backup copied back by mistake is caught:
-`lcsas stage` refuses while a burn receipt in `~/lcsas/receipts` names a
-disc numbered above every disc the catalog knows.
+If `import-receipts` says that a volume's number is above every label in
+the catalog, a volume was staged after the backup, and the newest disc
+carries a newer copy of the catalog than the backup: rebuild the catalog
+from the discs as below. Do the same when you have no backup.
+`lcsas stage` checks the burn receipts in `~/lcsas/receipts` too: it
+refuses while one names a disc numbered above every disc the catalog
+knows, or a disc the catalog does not know was burned. It cannot see a
+volume that was staged after the backup and not burned yet.
 
 The master catalog is the file `~/lcsas/catalog.db`. If it is gone, any
 LCSAS command says `No catalog at ~/lcsas/catalog.db`. If it is damaged,
@@ -686,13 +695,14 @@ copy of the catalog as it was when that disc was made.
 
 1. If a file is still at `~/lcsas/catalog.db` (a damaged catalog, a
    backup that is out of date, or an empty one made by a mistaken
-   `lcsas init`), move it aside first and keep it, with every file beside
-   it whose name starts with `catalog.db` (its latest changes may be in
+   `lcsas init`), move it aside first and keep it, with `catalog.db-wal`
+   and `catalog.db-shm` when they are there (its latest changes may be in
    `catalog.db-wal`; moved together, the old catalog stays whole):
 
    ```bash
    mkdir ~/lcsas/catalog-before-rebuild
-   mv ~/lcsas/catalog.db* ~/lcsas/catalog-before-rebuild/
+   mv ~/lcsas/catalog.db ~/lcsas/catalog-before-rebuild/
+   mv ~/lcsas/catalog.db-wal ~/lcsas/catalog.db-shm ~/lcsas/catalog-before-rebuild/
    ```
 
    Then put the data disc with the highest number in the drive and rebuild:

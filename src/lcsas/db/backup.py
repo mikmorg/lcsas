@@ -166,16 +166,35 @@ def catalog_file(conn: sqlite3.Connection) -> Path | None:
     return None
 
 
-def _before_upgrade_path(db_file: Path, version: int) -> Path:
-    """``<catalog>.v<version>-before-upgrade``, or the same name with
-    ``.2``, ``.3``, ... when a copy from an earlier upgrade attempt is
-    already there: that one is never replaced."""
+def _before_upgrade_paths(db_file: Path, version: int) -> tuple[Path | None, Path]:
+    """The newest copy already saved before an upgrade from *version*
+    (None when there is none), and the name for a new one:
+    ``<catalog>.v<version>-before-upgrade``, then the same name with
+    ``.2``, ``.3``, ...  A copy already there is never replaced."""
     base = db_file.with_name(f"{db_file.name}.v{version}-before-upgrade")
+    newest: Path | None = None
     path, n = base, 1
     while path.exists() or path.is_symlink():
+        newest = path
         n += 1
         path = base.with_name(f"{base.name}.{n}")
-    return path
+    return newest, path
+
+
+def _same_bytes(a: Path, b: Path) -> bool:
+    """True when the files *a* and *b* hold the same bytes."""
+    try:
+        if a.stat().st_size != b.stat().st_size:
+            return False
+        with open(a, "rb") as fa, open(b, "rb") as fb:
+            while True:
+                chunk = fa.read(1 << 20)
+                if chunk != fb.read(1 << 20):
+                    return False
+                if not chunk:
+                    return True
+    except OSError:
+        return False
 
 
 def save_before_upgrade(
@@ -183,7 +202,9 @@ def save_before_upgrade(
 ) -> Path | None:
     """Copy the catalog of *conn*, at schema *version*, beside itself
     before it is upgraded to *target* (#1203).  Returns the copy, or None
-    for a catalog that is not a file.
+    for a catalog that is not a file.  When the newest copy already saved
+    from *version* holds the same bytes (an upgrade that failed, and
+    nothing changed since), that copy is returned and no new one is kept.
 
     The caller holds the catalog lock, as :func:`ensure_schema` runs
     under it.  An LCSAS older than the upgrade can still open the copy.
@@ -193,7 +214,7 @@ def save_before_upgrade(
     db_file = catalog_file(conn)
     if db_file is None:
         return None
-    dest = _before_upgrade_path(db_file, version)
+    newest, dest = _before_upgrade_paths(db_file, version)
     try:
         copy_catalog(conn, dest)
     except (OSError, sqlite3.Error, CatalogBackupError) as exc:
@@ -207,4 +228,12 @@ def save_before_upgrade(
                 "still opens the catalog."
             ),
         ) from exc
+    # A migration that fails on every run (an hourly cron) must not leave
+    # a new copy each time: when nothing changed since the newest copy,
+    # the two hold the same bytes (the backup API copies the same pages
+    # the same way), and the newest copy is kept instead.
+    if newest is not None and _same_bytes(newest, dest):
+        with contextlib.suppress(OSError):
+            dest.unlink()
+        return newest
     return dest

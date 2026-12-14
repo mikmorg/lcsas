@@ -199,8 +199,10 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
                 logger.error(_unknown_location_msg(exc))
                 return 1
 
-        # Q6 (rc14): an active repository's unreadable mirror refuses
-        # the stage; say so before the prompt, not after "yes".
+        # #1180, Q6 (rc14): a catalog older than discs burned from it,
+        # and an active repository's unreadable mirror, refuse the stage;
+        # say so before the prompt, not after "yes".
+        orch.refuse_catalog_behind_receipts()
         orch.check_active_mirrors()
 
         # Confirmation prompt before staging.  Not irreversible: 'lcsas
