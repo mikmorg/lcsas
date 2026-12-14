@@ -155,8 +155,8 @@ NOTES
   * If restic reports a wrong password, you rebuilt it from the wrong cards or
     the wrong K -- re-check step 3.  If it reports missing packs, you have not
     mounted every disc -- repeat step 2a for the missing ones.  If it
-    reports a damaged pack, a disc that cp could not read was listed after
-    a good one -- see step 2a.
+    reports a damaged pack, a disc that cp could not read may have been
+    listed after a good one -- see step 2a.
   * This is one of several recovery tiers.  See TIERS.txt for the full cascade
     and RESTORE.txt for the guided (LCSAS-tool) path.
 ================================================================================
