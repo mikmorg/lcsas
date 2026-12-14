@@ -2510,6 +2510,11 @@ class TestBundleMetadata:
         not_bundled = info["repo_metadata"]["not_bundled"]
         assert [e["repo_id"] for e in not_bundled] == ["gone"]
         assert not_bundled[0]["reason"]
+        # #1201: the building computer's paths stay off discs (#958);
+        # the log and the build summary name the mirror for the owner.
+        assert "mirror_path" not in not_bundled[0]
+        assert str(tmp_path / "no-such-mirror") not in (
+            out / "volume_info.json").read_text()
 
     def test_null_mirror_path_is_skipped_not_fatal(self, tmp_path: Path):
         """A NULL mirror_path column would raise TypeError in Path()."""

@@ -143,7 +143,8 @@ else is refused, and nothing in it is removed: the root
       build summary
       (`Rustic metadata bundled for N of M catalogued repo(s)`), and
       recorded on the disc under `volume_info.json` →
-      `repo_metadata.not_bundled`. Reachability is probed in a
+      `repo_metadata.not_bundled`, without the path: the building
+      computer's paths stay off discs (#958, #1201). Reachability is probed in a
       short-lived child process with a 5 s bound, so a stale NFS/CIFS
       mount costs five seconds instead of hanging the build (the
       catalog-side twin of #427). This stage also records, per

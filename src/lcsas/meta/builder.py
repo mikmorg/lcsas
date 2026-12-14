@@ -604,6 +604,8 @@ class RepoMetadataResult:
     """
 
     repo_id: str
+    # For the build's log and summary only: volume_info.json leaves it
+    # out, as no path of the building computer goes on a disc (#1201).
     mirror_path: str
     bundled: bool
     detail: str = ""
@@ -2138,6 +2140,9 @@ class MetaVolumeBuilder:
             # live repo's keys are absent and chose to master it anyway.
             # Recorded here so the *disc* carries that fact — years later
             # a restoring heir can tell an accepted gap from a defect.
+            # A not-bundled entry has no mirror path: the building
+            # computer's paths stay off discs (#958, #1201); the build's
+            # log and summary name it for the owner.
             "repo_metadata": {
                 "acknowledged": self._allow_missing_metadata,
                 "bundled": [
@@ -2147,7 +2152,6 @@ class MetaVolumeBuilder:
                 "not_bundled": [
                     {
                         "repo_id": r.repo_id,
-                        "mirror_path": r.mirror_path,
                         "reason": r.detail,
                         "retired": r.retired,
                         "packs_on_discs": r.packs_on_discs,

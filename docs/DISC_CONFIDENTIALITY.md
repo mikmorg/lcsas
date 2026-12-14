@@ -106,6 +106,11 @@ door (the wrapped keys) to attack offline at leisure.
 
   **Discs staged by an LCSAS older than v1.0.0-rc12** still carry those
   three paths in their disc catalog, in plaintext.
+- **The mirror path of a repository a META disc does not bundle**
+  (#1201). The META disc's `volume_info.json` names such a repository
+  under `repo_metadata.not_bundled` with its id and the reason, not its
+  mirror path; `meta build` prints the path for the owner. META discs
+  built by an LCSAS older than v1.0.0-rc16 carry that path.
 
 So the entire confidentiality of your *data* reduces to one question: can the
 attacker guess the password?
