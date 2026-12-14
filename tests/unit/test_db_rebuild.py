@@ -1112,6 +1112,72 @@ class TestSplitRecordColumns:
         ]
 
 
+class TestRebuildCarriesEventDiscs:
+    """#1183 (schema v12): ``volume_events.disc_id`` names the disc an
+    event is about by its number in its own catalog.  Two disc catalogs
+    may number different discs the same, and a rebuild keeps a disc's
+    number only when no other disc has it, so the event's disc travels
+    by the disc's uuid."""
+
+    @staticmethod
+    def _disc_with_checked_disc(base: Path, name: str, mtime: float,
+                                n: int) -> Path:
+        """A disc catalog holding volume *n*, its one disc at Home
+        (number 1 in this catalog) and a VERIFY_PASS naming that disc."""
+        disc = _build_disc(base, name, mtime, [
+            (_label(n), f"uuid-{n}", "VERIFIED", VOLUME_CREATED_AT)])
+        _keep_mtime_write(disc / "catalog.db", [
+            ("INSERT INTO locations (name) VALUES ('Home')", ()),
+            ("INSERT INTO volume_copies (id, volume_id, location, status, "
+             "burn_date, uuid) SELECT 1, volume_id, 'Home', 'ACTIVE', ?, ? "
+             "FROM volumes WHERE uuid = ?",
+             (f"2026-0{n}-01T00:00:00+00:00", f"disc-{n}", f"uuid-{n}")),
+            ("INSERT INTO volume_events (volume_id, event_type, event_date, "
+             "location, detail, disc_id) SELECT volume_id, 'VERIFY_PASS', "
+             "?, 'Home', ?, 1 FROM volumes WHERE uuid = ?",
+             (f"2026-0{n}-01T00:00:00+00:00", f"Post-burn {n}",
+              f"uuid-{n}")),
+        ])
+        return disc
+
+    @staticmethod
+    def _event_discs(db: Path) -> list[tuple[str, str | None]]:
+        """(event detail, uuid of the disc it names) of every check."""
+        conn = get_connection(db)
+        try:
+            return [(str(r[0]), r[1]) for r in conn.execute(
+                "SELECT e.detail, c.uuid FROM volume_events e "
+                "LEFT JOIN volume_copies c ON c.id = e.disc_id "
+                "WHERE e.event_type = 'VERIFY_PASS' ORDER BY e.detail")]
+        finally:
+            conn.close()
+
+    def test_an_event_names_its_own_disc_after_a_rebuild(
+        self, tmp_path: Path,
+    ) -> None:
+        one = self._disc_with_checked_disc(tmp_path, "d1", STALE_MTIME, 1)
+        two = self._disc_with_checked_disc(tmp_path, "d2", FRESH_MTIME, 2)
+        result, output = merged(tmp_path, one, two)
+        assert result.ok, result.errors
+        # Both discs were number 1; one of them is renumbered.
+        assert _scalar(output, "SELECT COUNT(DISTINCT id) FROM "
+                               "volume_copies") == 2
+        assert self._event_discs(output) == [
+            ("Post-burn 1", "disc-1"), ("Post-burn 2", "disc-2")]
+
+    def test_an_event_from_a_catalog_older_than_v12_names_no_disc(
+        self, tmp_path: Path,
+    ) -> None:
+        disc = self._disc_with_checked_disc(tmp_path, "d1", FRESH_MTIME, 1)
+        _keep_mtime_write(disc / "catalog.db", [
+            ("ALTER TABLE volume_events DROP COLUMN disc_id", ()),
+            ("UPDATE schema_version SET version = 11 WHERE version = 12", ()),
+        ])
+        result, output = merged(tmp_path, disc)
+        assert result.ok, result.errors
+        assert self._event_discs(output) == [("Post-burn 1", None)]
+
+
 def test_repo_remove_drops_its_split_record(tmp_path: Path, capsys) -> None:
     """#573: `repo remove` no longer leaves the split record behind, under
     the repo_id or (splits recorded before #571) the name."""

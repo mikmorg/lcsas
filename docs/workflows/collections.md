@@ -261,7 +261,13 @@ output of plain `lcsas status` is unchanged.
   warning: never burned, staging finished, ISO still in the staging
   area, and no failed verify.
 - `incomplete`, `ghosts`, `partial_sessions` and `needs_reburn` match
-  the other warnings of the text output. `ghosts` lists only volumes
+  the other warnings of the text output. An entry of `needs_reburn`
+  with `replacement_failed: true` is a burn whose new disc failed where
+  a disc of the volume stays in service: the disc there did not fail,
+  and the location's own `needs_reburn` does not list it for that
+  entry (#1207). A location can have both: an entry for a disc there
+  that failed, which the location lists, and one for a failed
+  replacement. `ghosts` lists only volumes
   that were never burned and whose ISO is gone: the ones `lcsas catalog
   reconcile --fix` deletes.
 - `burned_unrecorded` lists volumes that were burned but have no disc

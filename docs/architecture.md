@@ -201,10 +201,11 @@ session_volumes (
 volume_events (
     event_id     INTEGER PRIMARY KEY AUTOINCREMENT,
     volume_id    INTEGER REFERENCES volumes,
-    event_type   TEXT,               -- VERIFY_PASS, VERIFY_FAIL, ECC_REPAIR, LOCATION_MOVE, etc.
+    event_type   TEXT,               -- VERIFY_PASS, VERIFY_FAIL, CONDITION_CHECK, LOCATION_MOVE, etc.
     event_date   DATETIME,
     location     TEXT REFERENCES locations,
-    detail       TEXT
+    detail       TEXT,
+    disc_id      INTEGER             -- v12: the disc (volume_copies.id) it is about, when known
 )
 
 -- Recorded Shamir/SLIP-0039 password split per repository (KEY-08)
@@ -615,7 +616,7 @@ packages plus 5 top-level modules**:
 ```
 lcsas/
 ├── config/          # MediaType enum, TOML settings, repo definitions
-├── db/              # SQLite: schema (v11), connection, models, CRUD, queries
+├── db/              # SQLite: schema (v12), connection, models, CRUD, queries
 ├── utils/           # Hashing, filesystem ops, two-level hex layout, label generation
 ├── binpack/         # First-fit-decreasing volume packing
 ├── packs/           # Mirror scanner, pack-to-snapshot delta analysis

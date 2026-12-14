@@ -501,6 +501,27 @@ def restage_hint(location: str) -> str:
     )
 
 
+def replacement_hint(
+    conn: sqlite3.Connection, volume_id: int, location: str,
+) -> str:
+    """The next step after a burn whose new disc failed verification
+    while a disc of the volume stays in service at *location* (#1207).
+
+    That disc still holds the volume, so nothing is needed.  While the
+    session's ISO is in the staging area the burn can be tried again
+    (:func:`reburn_hint`); once it is gone, staging again would stage
+    nothing for *location*, so no step is named: a failing receipt
+    imported then (``receipt_import``) says so.  ``lcsas status`` lists
+    a failed replacement only while the ISO is there, so it always gets
+    the step to try again."""
+    from lcsas.db.sessions import retained_iso_session
+
+    if retained_iso_session(conn, volume_id) is None:
+        return (f"Nothing more is needed: the disc recorded at {location} "
+                f"still holds the volume.")
+    return "To try again: " + reburn_hint(conn, volume_id, location)
+
+
 def reburn_hint(
     conn: sqlite3.Connection, volume_id: int, location: str,
 ) -> str:

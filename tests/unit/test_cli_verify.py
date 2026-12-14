@@ -143,8 +143,10 @@ class TestCmdVerify:
         --location A`` and asserts:
 
           * the ECC verifier is called for the ``A`` volume only,
-          * a ``VERIFY_PASS`` event lands on the ``A`` volume only,
-          * the ``B`` volume receives no verify event.
+          * a ``CONDITION_CHECK`` event (an ISO image check, no disc's
+            verify result, #1183) lands on the ``A`` volume only, naming
+            the ISO by its file name (#1202),
+          * the ``B`` volume receives no event.
         """
         from lcsas.db.locations import ensure_location
         from lcsas.db.sessions import add_session_volume, create_session
@@ -203,23 +205,19 @@ class TestCmdVerify:
         # Only the A-located volume's ISO was verified.
         assert verified_paths == [iso_a]
 
-        # And only the A volume got a VERIFY_PASS event.
+        # And only the A volume got an event: a CONDITION_CHECK.
         conn = get_connection(db)
-        a_events = get_events_for_volume(
-            conn, vol_a.volume_id, "VERIFY_PASS",
-        )
-        b_events_pass = get_events_for_volume(
-            conn, vol_b.volume_id, "VERIFY_PASS",
-        )
-        b_events_fail = get_events_for_volume(
-            conn, vol_b.volume_id, "VERIFY_FAIL",
-        )
+        a_events = get_events_for_volume(conn, vol_a.volume_id)
+        b_events = get_events_for_volume(conn, vol_b.volume_id)
         conn.close()
 
-        assert len(a_events) == 1
-        assert "Batch ISO verify" in a_events[0].detail
-        assert b_events_pass == []
-        assert b_events_fail == []
+        assert [(e.event_type, e.location, e.disc_id, e.detail)
+                for e in a_events] == [
+            ("CONDITION_CHECK", None, None,
+             "ISO image check passed (batch, ECC): vol_a.iso; "
+             "no disc was read")]
+        assert str(tmp_path) not in a_events[0].detail
+        assert b_events == []
 
     def test_verify_not_implemented(self, capsys):
         result = main(["verify", "SOME_LABEL"])
@@ -1135,6 +1133,8 @@ def test_plain_verify_reads_the_disc(tmp_path, caplog):
     assert "No disc was read" not in caplog.text
     (ev,) = _events(db, ids["VOL_A"], "VERIFY_PASS")
     assert ev.detail == "Disc verify"
+    # #1183: the check names the disc read, and where it is kept.
+    assert ev.location == "Vault" and ev.disc_id is not None
 
 
 @pytest.mark.parametrize("media_status", ["NO_MEDIA", "BLANK", "UNKNOWN"])

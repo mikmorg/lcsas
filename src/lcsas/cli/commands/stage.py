@@ -431,7 +431,8 @@ def _report_snapshot_coverage(result: Any) -> None:
     for repo_name, reason in sorted(result.snapshots_unchecked.items()):
         logger.warning(
             "Repository '%s': could not check which snapshots are fully on "
-            "discs (%s); every snapshot was copied to these discs.",
+            "discs (%s); every snapshot in its mirror when this stage "
+            "began was copied to these discs.",
             repo_name, reason,
         )
     _report_source_gaps(getattr(result, "snapshot_source_gaps", {}))

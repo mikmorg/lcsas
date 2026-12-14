@@ -127,8 +127,14 @@ def test_migration_keeps_every_row(tmp_path: Path, name: str) -> None:
 
     _migrate(db)
 
-    assert _version(db) == 11
-    assert _rows(db) == before
+    assert _version(db) == CURRENT_SCHEMA_VERSION
+    after = _rows(db)
+    # v12 adds volume_events.disc_id last, NULL on every old event: the
+    # old events name no disc.
+    events = after.pop("volume_events")
+    assert [row[-1] for row in events] == [None] * len(events)
+    after["volume_events"] = [row[:-1] for row in events]
+    assert after == before
     assert _copies(db) == copies  # ids included
     conn = sqlite3.connect(db)
     try:
@@ -161,7 +167,8 @@ def test_migrating_twice_changes_nothing(tmp_path: Path) -> None:
     assert _copies(db, (*V10_COPY_COLUMNS, "uuid", "lost")) == first
     conn = sqlite3.connect(db)
     assert [r[0] for r in conn.execute(
-        "SELECT version FROM schema_version WHERE version >= 10")] == [10, 11]
+        "SELECT version FROM schema_version WHERE version >= 10")] == list(
+            range(10, CURRENT_SCHEMA_VERSION + 1))
     conn.close()
 
 
@@ -237,7 +244,7 @@ def test_owner_reads_an_unmigrated_v10_catalog(
             _migrate(db)  # what the first write does
         else:
             assert "META discs: none recorded." in caplog.text
-    assert _version(db) == 11
+    assert _version(db) == CURRENT_SCHEMA_VERSION
 
 
 # ---------------------------------------------------------------------
@@ -329,7 +336,8 @@ def test_the_first_write_says_the_catalog_was_upgraded(
     upgrade and names the copy saved first."""
     db = _unpack(V10_CATALOG, tmp_path / "catalog.db")
     saved = tmp_path / "catalog.db.v10-before-upgrade"
-    line = ("Upgrading the catalog from schema v10 to v11. An LCSAS older "
+    line = (f"Upgrading the catalog from schema v10 to "
+            f"v{CURRENT_SCHEMA_VERSION}. An LCSAS older "
             "than this build cannot open it afterwards. A copy of it as it "
             f"is now is saved at {saved}; an older LCSAS can still open "
             "that copy.")
@@ -343,5 +351,5 @@ def test_the_first_write_says_the_catalog_was_upgraded(
     assert main(["--catalog", str(db), "meta", "record", "--location",
                  "Home_Shelf"]) == 0
     assert "Upgrading the catalog" not in caplog.text
-    assert _version(db) == 11
+    assert _version(db) == CURRENT_SCHEMA_VERSION
     assert _version(saved) == 10

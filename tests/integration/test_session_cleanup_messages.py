@@ -142,8 +142,12 @@ def test_receipt_import_leaves_the_session_as_a_local_burn(
     assert _session_status(inst, session) == status
 
     durable = sorted((inst.db.parent / "receipts").glob("*.json"))
+    # #1207: a failing receipt is kept under its own name, with its burn
+    # date, so it never replaces a good disc's receipt.
+    failed = "" if passed else "_FAILED_2026-11-23T10-00-00.000000+00-00"
     assert [p.name for p in durable] == [
-        f"{session.replace(':', '-')}_{label}_Home_Shelf.json"], durable
+        f"{session.replace(':', '-')}_{label}_Home_Shelf{failed}.json"
+    ], durable
     kept = json.loads(durable[0].read_text())
     assert kept["volume_label"] == label
     assert kept["verify_passed"] is passed

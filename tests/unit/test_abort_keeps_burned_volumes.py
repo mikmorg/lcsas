@@ -34,7 +34,7 @@ from lcsas.db.queries import get_unarchived_packs
 from lcsas.db.repos import register_repo
 from lcsas.db.schema import create_all
 from lcsas.db.sessions import get_session
-from lcsas.db.volume_events import add_event
+from lcsas.db.volume_events import add_event, iso_check_detail
 from lcsas.db.volume_packs import get_pack_ids_for_volume
 from lcsas.db.volumes import get_volume_by_label
 from tests.unit.volume_status import force_status
@@ -281,15 +281,19 @@ def test_abort_refuses_staging_volume_with_passed_receipt(staged):
     assert get_volume_by_label(conn, manifest.volume_label) is not None
 
 
-@pytest.mark.parametrize("setup", ["none", "iso_verify", "failed_burn",
-                                   "failed_receipt"])
+@pytest.mark.parametrize("setup", ["none", "iso_verify", "iso_check",
+                                   "failed_burn", "failed_receipt"])
 def test_abort_still_deletes_never_burned_and_failed_volumes(staged, setup):
-    """No good disc recorded: an ISO verify (no location), a failed
-    post-burn verify (#483) and a failed receipt are not evidence."""
+    """No good disc recorded: an ISO verify (no location; a
+    CONDITION_CHECK since schema v12, #1183), a failed post-burn verify
+    (#483) and a failed receipt are not evidence."""
     orch, conn, result, manifest = staged
     vid = manifest.volume_id
     if setup == "iso_verify":
         add_event(conn, vid, "VERIFY_PASS", detail="ISO verify: x.iso")
+    elif setup == "iso_check":
+        add_event(conn, vid, "CONDITION_CHECK",
+                  detail=iso_check_detail(True, "ECC", "x.iso"))
     elif setup == "failed_burn":
         add_event(conn, vid, "VERIFY_FAIL", location="Home",
                   detail="Post-burn read-back failed")
