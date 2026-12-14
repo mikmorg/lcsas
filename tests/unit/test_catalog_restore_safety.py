@@ -19,6 +19,7 @@ when the copy fails.
 from __future__ import annotations
 
 import gzip
+import re
 import shutil
 import sqlite3
 import stat
@@ -147,7 +148,9 @@ def test_a_backup_put_back_after_later_burns_is_refused(restored):
     assert "Nothing was staged." in msg
     hint = err.value.recovery_hint
     assert "The master catalog is lost" in hint
-    assert f"lcsas catalog rebuild <newest disc folder> --output {db}" in hint
+    # The catalog's file as SQLite names it (absolute, maybe resolved).
+    assert re.search(r"lcsas catalog rebuild <newest disc folder> --output "
+                     r"\S*/catalog\.db'", hint), hint
 
 
 def test_the_rebuild_from_the_newest_disc_clears_the_refusal(

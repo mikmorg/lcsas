@@ -182,10 +182,15 @@ def refuse_catalog_behind_receipts(
     procedure for a lost catalog: a rebuild from the newest disc, whose
     catalog carries the session's mark (#957), clears it.
     """
+    from lcsas.db.backup import catalog_file
+
     receipts_dir = Path(db_path).parent / "receipts"
     behind = labels_above_mark(conn, receipts_dir)
     if not behind:
         return
+    # The file *conn* has open, when it is one: under --catalog it may
+    # differ from the config's path, beside which the receipts are kept.
+    db_path = catalog_file(conn) or Path(db_path)
     top = next_label_seq(conn, "") - 1
     shown = behind if len(behind) <= 5 else [*behind[:4], "...", behind[-1]]
     raise CatalogBehindDiscsError(
@@ -201,7 +206,7 @@ def refuse_catalog_behind_receipts(
             "the highest number instead, as 'The master catalog is lost' "
             "in docs/guides/occasional-tasks.md says: move "
             f"{db_path} and every file beside it whose name starts with "
-            f"{Path(db_path).name} into another folder, run 'lcsas catalog "
+            f"{db_path.name} into another folder, run 'lcsas catalog "
             f"rebuild <newest disc folder> --output {db_path}', then "
             "follow steps 2 to 4 there."
         ),

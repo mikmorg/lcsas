@@ -72,6 +72,15 @@ def _check_dest(db_path: Path, dest: Path, *, force: bool) -> None:
         )
 
 
+def _count(conn: sqlite3.Connection, table: str) -> int:
+    """The rows of *table*; 0 when the catalog has no such table (an old
+    or partial one: only the check decides whether a copy is good)."""
+    try:
+        return int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+    except sqlite3.OperationalError:
+        return 0
+
+
 def copy_catalog(src: sqlite3.Connection, dest: Path) -> tuple[int, int]:
     """Copy the open catalog *src* to *dest*: the copy at the heart of a
     backup.  Returns its count of volumes and of disc records.
@@ -102,9 +111,8 @@ def copy_catalog(src: sqlite3.Connection, dest: Path) -> tuple[int, int]:
                     f"The copy failed its check ({check[0] if check else 'no answer'}). "
                     f"Nothing was written at {dest}."
                 )
-            volumes = int(out.execute("SELECT COUNT(*) FROM volumes").fetchone()[0])
-            discs = int(out.execute(
-                "SELECT COUNT(*) FROM volume_copies").fetchone()[0])
+            volumes = _count(out, "volumes")
+            discs = _count(out, "volume_copies")
         finally:
             out.close()
         with open(tmp, "rb") as fh:
