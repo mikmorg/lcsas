@@ -22,6 +22,7 @@ from lcsas.config.settings import LCSASConfig
 from lcsas.db.models import Pack, Volume
 from lcsas.db.repos import RetiredSet
 from lcsas.db.snapshots import DISC_BLANKED_SNAPSHOT_COLUMNS
+from lcsas.exceptions import StagingError
 from lcsas.restore.standalone_builder import build_standalone
 from lcsas.staging.builder import MirrorUnavailableError
 from lcsas.staging.data_disc_contents import VOLUME_TYPE
@@ -973,6 +974,73 @@ def _blank_disc_columns(db: Path) -> None:
                 )
     finally:
         conn.close()
+
+
+# --- The index a volume carries is the one stage checked (#1177) ----------
+
+class MirrorIndexChangedError(StagingError):
+    """Index files that were in a mirror when ``stage`` checked its
+    snapshots are not in a volume's copy of the repository metadata: the
+    index was rewritten (a prune) while the stage ran (#1177)."""
+
+
+def index_file_names(repo_root: Path) -> frozenset[str]:
+    """The names of the files in *repo_root*'s ``index/`` folder (none
+    when there is no such folder).  Raises OSError when it cannot be
+    listed."""
+    index = repo_root / "index"
+    if not index.is_dir():
+        return frozenset()
+    return frozenset(p.name for p in index.iterdir() if p.is_file())
+
+
+def check_index_kept(
+    staging_root: Path,
+    checked: Mapping[str, frozenset[str]],
+    repo_names: Mapping[str, str],
+    label: str,
+) -> None:
+    """Refuse a volume whose copied index lacks a file stage checked.
+
+    *checked* maps each repo_id to the index file names its mirror held
+    just before ``stage`` worked out which snapshots go on the discs
+    (#657).  The file names are content hashes and rustic never rewrites
+    a file in place, so a name that is gone from the copy in
+    ``metadata/<repo_id>/index/`` means the index was rewritten after
+    that check: a prune.  The copied index could then map the carried
+    snapshots' blobs to new packs that are on no disc.  Index files that
+    were added (a backup) are not a reason to refuse.  A repository with
+    no ``metadata/<repo_id>/`` folder in the staging tree is skipped:
+    ``inject_metadata`` copied nothing for it.
+    """
+    gone: dict[str, list[str]] = {}
+    for repo_id, names in sorted(checked.items()):
+        repo_meta = staging_root / "metadata" / repo_id
+        if not repo_meta.is_dir():
+            continue
+        missing = sorted(names - index_file_names(repo_meta))
+        if missing:
+            gone[repo_id] = missing
+    if not gone:
+        return
+    parts = [
+        f"'{repo_names.get(repo_id, repo_id)}' ({len(missing)} file(s): "
+        + ", ".join(m[:12] for m in missing[:5])
+        + ("..." if len(missing) > 5 else "") + ")"
+        for repo_id, missing in gone.items()
+    ]
+    raise MirrorIndexChangedError(
+        f"Volume {label}: the mirror's index changed during the stage (a "
+        f"prune ran). Index files that were in the mirror when this stage "
+        f"chose the snapshots for its discs are gone: {'; '.join(parts)}. "
+        f"This disc's index could point those snapshots at packs that are "
+        f"on no disc. The volume was not staged.",
+        recovery_hint=(
+            "When the prune has finished, run 'lcsas stage' again, with "
+            "nothing writing to the mirror while it runs (a backup, prune "
+            "or sync)."
+        ),
+    )
 
 
 class HolographicInjector:

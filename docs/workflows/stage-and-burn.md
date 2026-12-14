@@ -123,6 +123,15 @@ The end-to-end flow inside a single session:
      `MirrorUnavailableError` before anything is copied.  Only the snapshots whose packs
      are all on discs go into `snapshots/` (see "Snapshots on a disc"
      below).
+   - The copied `index/` must still hold every index file the mirror
+     held when `stage` chose the snapshots for its discs (the names are
+     taken just before that check, for every mirror). A name that is gone
+     means the index was rewritten while staging, by a prune: the copy
+     could point the carried snapshots at packs on no disc. The volume
+     is then refused with `MirrorIndexChangedError` before its catalog
+     row is written, and removed as any refused volume is; added index
+     files (a backup) are allowed (`check_index_kept`,
+     `src/lcsas/staging/metadata.py`; #1177).
    - `create_volume` + `bulk_link_packs` + `update_used_bytes` register the
      volume in catalog with status `STAGING`.
    - `wal_checkpoint(TRUNCATE)` + `inject_catalog` flush the SQLite catalog

@@ -425,6 +425,10 @@ larger than the packs in it, because error-correction data is added up to
 a standard size: about 0.7, 4.7, 8.5 or 24 GB on a 25 GB disc. To wait
 instead until a disc is nearly full, use `lcsas stage --min-fill 90`: it
 leaves a last volume that is less than 90% full for the next time.
+While `stage` runs, run no `rustic backup`, `forget` or `prune` on the
+mirror (pause any scheduled job). A prune while staging changes the
+repository metadata the discs would carry, and `stage` then stops and
+asks you to run it again.
 
 **Burn the discs for home.**
 

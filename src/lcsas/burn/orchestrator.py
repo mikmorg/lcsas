@@ -108,6 +108,8 @@ from lcsas.staging.data_disc_contents import missing_data_disc_contents
 from lcsas.staging.metadata import (
     DiscMetadataSize,
     HolographicInjector,
+    check_index_kept,
+    index_file_names,
     measure_disc_metadata,
     mirror_metadata_problem,
 )
@@ -643,6 +645,10 @@ class BurnOrchestrator:
         self._conn = conn
         # #657: set by stage() for the session being staged.
         self._snapshot_allow: dict[str, set[str]] | None = None
+        # #1177: set by stage(): each mirror's index file names, taken
+        # just before the snapshot check.  None: no check (a volume
+        # staged outside stage()).
+        self._checked_index: dict[str, frozenset[str]] | None = None
         self._xorriso = xorriso
         self._dvdisaster = dvdisaster
         # FUP-01: injectable owner-interaction seam.  Defaults to the
@@ -778,6 +784,16 @@ class BurnOrchestrator:
             markers=markers,
             snapshot_allow=self._snapshot_allow,
         )
+        # #1177: the index just copied must still hold every file the
+        # snapshot check read.  A prune since then rewrote it, and the
+        # carried snapshots could need packs that are on no disc.  Before
+        # any catalog write, as the mirror checks above.
+        if self._checked_index is not None:
+            check_index_kept(
+                staging_root, self._checked_index,
+                {r.repo_id: r.name for r in list_repos(self._conn)},
+                vol_label,
+            )
 
         # 3. Register volume in the catalog (atomic transaction)
         volume = create_volume(
@@ -1678,6 +1694,9 @@ class BurnOrchestrator:
         # (#813).
         session_packs = {p.sha256 for _packs, _b in volume_plans
                          for p in _packs}
+        # #1177: each volume's copy of the index is checked against the
+        # index the walk reads, so its file names are taken first.
+        checked_index = self._index_names()
         snapshot_needs, left_out, unchecked, source_gaps = (
             self._snapshot_coverage(session_packs))
 
@@ -1753,10 +1772,11 @@ class BurnOrchestrator:
             ensure_dir(session_dir)
             self._stage_volumes(
                 volume_plans, mt, session_id, session_dir, for_location,
-                snapshot_needs, manifests, iso_paths,
+                snapshot_needs, manifests, iso_paths, checked_index,
             )
         except BaseException:
             self._snapshot_allow = None
+            self._checked_index = None
             self._after_failed_stage(
                 session_id, session_dir, manifests, len(volume_plans),
                 snapshot_needs, mt, key_before,
@@ -1787,6 +1807,7 @@ class BurnOrchestrator:
         snapshot_needs: dict[str, dict[str, frozenset[str]]],
         manifests: list[BurnManifest],
         iso_paths: list[Path],
+        checked_index: dict[str, frozenset[str]],
     ) -> None:
         """Stage each planned volume of a burn session (one :meth:`stage`).
 
@@ -1801,6 +1822,10 @@ class BurnOrchestrator:
         stage stops part-way, :meth:`_after_failed_stage` takes off the
         kept volumes the snapshots that need a volume that was never
         staged (#813).
+
+        *checked_index* is each mirror's index file names, taken before
+        the walk; every volume's copy of the index must still hold them
+        (#1177, :func:`~lcsas.staging.metadata.check_index_kept`).
         """
         # #676: above every label number ever issued, not only those of
         # the volumes still in the catalog.
@@ -1816,6 +1841,8 @@ class BurnOrchestrator:
         session_packs = {p.sha256 for packs, _b in volume_plans for p in packs}
         self._snapshot_allow = _complete_snapshots(snapshot_needs,
                                                    session_packs)
+        # #1177: and this, the index names taken before the walk.
+        self._checked_index = checked_index
 
         for i, (selected_packs, total_bytes) in enumerate(volume_plans):
             vol_label = generate_volume_label(
@@ -1851,6 +1878,7 @@ class BurnOrchestrator:
             if manifest.iso_path:
                 iso_paths.append(manifest.iso_path)
         self._snapshot_allow = None
+        self._checked_index = None
 
     def _packs_copied(
         self, volume_plans: list[tuple[list[Pack], int]],
@@ -2148,6 +2176,22 @@ class BurnOrchestrator:
                 "Volume %s was mastered again without %d snapshot(s) whose "
                 "packs are not all on the kept volumes.", label, len(extra),
             )
+
+    def _index_names(self) -> dict[str, frozenset[str]]:
+        """#1177: each mirror's index file names, by repo_id.
+
+        Taken just before :meth:`_snapshot_coverage` walks the mirrors,
+        for every mirror (also one the walk cannot read: its index is
+        copied onto the discs all the same).  A mirror whose ``index/``
+        cannot be listed is left out; the mirror checks refuse it.
+        """
+        names: dict[str, frozenset[str]] = {}
+        for repo_id, mirror in sorted(self._get_mirror_paths().items()):
+            try:
+                names[repo_id] = index_file_names(mirror)
+            except OSError:
+                continue
+        return names
 
     def _snapshot_coverage(
         self, session_packs: set[str],
