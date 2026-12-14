@@ -407,15 +407,6 @@ def _reburn_needs(conn: sqlite3.Connection) -> list[ReburnNeed]:
                                  n.disc_number or 0))
 
 
-def _volumes_needing_reburn(
-    conn: sqlite3.Connection,
-) -> list[tuple[str, str, bool]]:
-    """(label, location, disc recorded there) of :func:`_reburn_needs`,
-    once per location."""
-    return sorted({(n.label, n.location, n.has_disc)
-                   for n in _reburn_needs(conn)})
-
-
 #: How long ``status`` waits for a mirror's ``keys/`` to answer (#427): a
 #: stale NFS/CIFS mount blocks a stat() for the mount's timeout.  The
 #: meta build's probe bound (``lcsas.meta.builder._MIRROR_PROBE_TIMEOUT_S``).

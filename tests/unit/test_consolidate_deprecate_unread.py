@@ -204,14 +204,16 @@ def test_a_disc_whose_last_check_failed_is_refused(
 ):
     """#1179: status says NEW_0 needs a re-burn at Home; --deprecate
     must not retire the old discs onto it."""
-    from lcsas.cli.commands.status import _volumes_needing_reburn
+    from lcsas.cli.commands.status import _reburn_needs
 
     db, _sources, new = _archive(tmp_path)
     conn = get_connection(str(db))
     try:
         add_event(conn, new, event_type, location="Home", detail=detail,
                   event_date=_FAILED)
-        assert _volumes_needing_reburn(conn) == [("NEW_0", "Home", True)]
+        assert [(n.label, n.location, n.has_disc, n.replacement_failed)
+                for n in _reburn_needs(conn)] == [
+                    ("NEW_0", "Home", True, False)]
     finally:
         conn.close()
     asked = _answer(monkeypatch)
