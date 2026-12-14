@@ -409,8 +409,8 @@ def _unrecorded_burn_refusal(
         f"Refusing to clean or abort {what}: {listed}. A disc of "
         f"{'it' if one else 'each'} may exist (a catalog rebuilt from "
         f"discs records the newest discs like this), so "
-        f"{'it is' if one else 'they are'} never deleted, even with "
-        f"--force. Nothing was deleted. For each disc you hold, put it "
+        f"{'it is' if one else 'they are'} never deleted. Nothing was "
+        f"deleted. For each disc you hold, put it "
         f"in the drive and run 'lcsas verify {label} --disc --location "
         f"<where it is kept>', or import its burn receipt with 'lcsas "
         f"catalog import-receipts'. That records the disc; then run this "
@@ -522,8 +522,8 @@ def unfinished_stage_refusal(
         f"The stage of {which} did not finish: its staging folder has no "
         f"{SESSION_MANIFEST}. Its discs could name a snapshot whose packs "
         f"are on no disc. Nothing was burned. Remove the session with "
-        f"'lcsas session abort {ref}' (or 'lcsas stage --clean --session "
-        f"{ref} --force'){find}, then run 'lcsas stage' again."
+        f"'lcsas session abort {ref}'{find}, then run 'lcsas stage' "
+        f"again."
     )
 
 
@@ -2978,7 +2978,7 @@ class BurnOrchestrator:
         session_vols = get_session_volumes(self._conn, session_id)
 
         # A volume that was burned but whose disc is not recorded yet
-        # (a catalog rebuilt from discs) is never deleted, --force or
+        # (a catalog rebuilt from discs) is never deleted, aborting or
         # not.  Checked first: nothing is deleted when any is found.
         unrecorded = self._unrecorded_burned_session_volumes(session_id)
         if unrecorded:
@@ -3003,8 +3003,7 @@ class BurnOrchestrator:
                 f"no verified disc ({labels}) — never burned, or burned "
                 f"but post-burn verification failed. Cleaning now would "
                 f"permanently strand their packs as falsely 'archived'. "
-                f"{self._clean_refusal_step(session_id, session_vols)} "
-                f"Use --force to clean AND abort in one step."
+                f"{self._clean_refusal_step(session_id, session_vols)}"
             )
 
         if dry_run:
@@ -3048,9 +3047,8 @@ class BurnOrchestrator:
 
         if not force:
             return []
-        # #817: 'stage --clean --force' aborts the session as 'session
-        # abort' does, so a consolidation's sources go back to VERIFIED
-        # in both; nothing is left to finish them.
+        # #817: an abort ('session abort') returns a consolidation's
+        # sources to VERIFIED; nothing is left to finish them.
         from lcsas.consolidate.merger import release_consolidation_sources
 
         released = release_consolidation_sources(self._conn, session_id)

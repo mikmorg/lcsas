@@ -48,7 +48,7 @@ def consolidation_sources(
     """The CONSOLIDATING sources of *session_id*, as (volume_id, label).
 
     Read only: what :func:`release_consolidation_sources` would release
-    (``stage --clean --force --dry-run`` names them, #1085).
+    (``clean_session(force=True, dry_run=True)`` names them, #1085).
     """
     rows = conn.execute(
         """SELECT DISTINCT v.volume_id, v.label FROM volumes v

@@ -944,9 +944,9 @@ def _cmd_status(args: argparse.Namespace) -> int:
             "WARNING: the stage of burn session %s did not finish: its "
             "staging folder has no session.json. Do not burn it%s: its "
             "discs could name a snapshot whose packs are on no disc. "
-            "Remove it with 'lcsas session abort %s' (or 'lcsas stage "
-            "--clean --session %s --force'), then run 'lcsas stage' again.",
-            sid, f" ({', '.join(labels)})" if labels else "", sid, sid,
+            "Remove it with 'lcsas session abort %s', then run 'lcsas "
+            "stage' again.",
+            sid, f" ({', '.join(labels)})" if labels else "", sid,
         )
     if incomplete:
         logger.warning(

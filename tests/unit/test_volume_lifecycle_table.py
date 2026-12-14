@@ -805,10 +805,6 @@ EVENTS: dict[str, Event] = {
         "lcsas stage --clean --session S",
         lambda env: _main("--config", env.cfg, "stage", "--clean",
                           "--session", env.session_id)),
-    "stage --clean --force": Event(
-        "lcsas stage --clean --force --session S",
-        lambda env: _main("--config", env.cfg, "stage", "--clean",
-                          "--force", "--session", env.session_id)),
     "catalog reconcile --fix": Event(
         "lcsas catalog reconcile --fix --yes",
         lambda env: _main("--catalog", str(env.db), "catalog", "reconcile",
@@ -829,10 +825,10 @@ EVENTS: dict[str, Event] = {
         _rebuild_into_old_catalog),
 }
 
-# The commands that delete volumes.  ``session abort`` decides with the
-# same check as ``stage --clean --force`` (it calls it), so it stands for
-# both.  Each runs on the catalog as the event left it; only ``session
-# abort`` removes files (the ISO), so it runs last.
+# The commands that delete volumes.  ``session abort`` is the one that
+# aborts a session (``stage --clean --force`` was removed, #1208).  Each
+# runs on the catalog as the event left it; only ``session abort``
+# removes files (the ISO), so it runs last.
 DELETERS: dict[str, str] = {
     "reconcile": "catalog reconcile --fix",
     "reconcile-waiting": "catalog reconcile --fix --include-waiting",
@@ -2346,38 +2342,6 @@ TABLE: dict[str, list[dict[str, str]]] = {
           says=("Session <S> has 1 volume(s) with no verified disc (<L>) — never burned, or "
                 "burned but post-burn ver…"),
           deleted_by="reconcile-waiting abort-volume abort"),
-        R("BURNING, was BURNED", "BURNING",
-          rc="1",
-          says=("Refusing to clean or abort session <S>: <L> is BURNING, but it was BURNED when "
-                "a burn of it started…")),
-        R("BURNING + disc", "BURNING", "Home ACTIVE"),
-        R("BURNED, rebuilt", "BURNED",
-          rc="1",
-          says=("Refusing to clean or abort session <S>: <L> is BURNED, but no disc of it is "
-                "recorded. A disc of it …")),
-        R("BURNED + disc", "BURNED", "Home ACTIVE"),
-        R("VERIFIED + disc", "VERIFIED", "Home ACTIVE"),
-        R("VERIFIED", "VERIFIED"),
-        R("CONSOLIDATING + disc", "CONSOLIDATING", "Home ACTIVE"),
-        R("CONSOLIDATING", "CONSOLIDATING"),
-        R("DEPRECATED + disc", "DEPRECATED", "Home ACTIVE"),
-        R("DEPRECATED", "DEPRECATED"),
-        R("DEPRECATED, lost", "DEPRECATED", "Home DESTROYED"),
-        R("DESTROYED + disc", "DESTROYED", "Home ACTIVE"),
-        R("DESTROYED", "DESTROYED"),
-    ],
-    "stage --clean --force": [
-        R("STAGING", "deleted"),
-        R("STAGING, rebuilt", "STAGING",
-          rc="1",
-          says=("Refusing to clean or abort session <S>: <L> comes from a catalog rebuilt from "
-                "discs, and no disc it…")),
-        R("STAGING, burn evidence", "STAGING",
-          rc="1",
-          says=("Refusing to clean or abort session <S>: <L> is STAGING, but a disc of it passed "
-                "verification at Hom…")),
-        R("STAGING + disc", "STAGING", "Home ACTIVE"),
-        R("BURNING", "deleted"),
         R("BURNING, was BURNED", "BURNING",
           rc="1",
           says=("Refusing to clean or abort session <S>: <L> is BURNING, but it was BURNED when "

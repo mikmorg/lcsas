@@ -254,23 +254,21 @@ def cmd_stage(args: argparse.Namespace) -> int:
             try:
                 # #968: name the session cleaned, not "latest".
                 session_id = resolve_session_id(conn, session_ref)
-                # #1085: --dry-run shows what would be deleted.
-                orch.clean_session(session_id, force=args.force,
-                                   dry_run=dry_run)
+                # #1085: --dry-run shows what would be deleted.  #1208:
+                # never an abort; 'session abort' asks first.
+                orch.clean_session(session_id, dry_run=dry_run)
             except ValueError as e:
                 logger.error("%s", e)
                 return 1
             if not dry_run:
                 logger.info(f"Cleaned session: {session_id}")
             return 0
-        # #1085: these only mean something with --clean.
-        for flag, given in (("--session", args.session is not None),
-                            ("--force", args.force)):
-            if given:
-                logger.warning(
-                    "%s is ignored without --clean (it names or aborts "
-                    "the session that --clean removes).", flag,
-                )
+        # #1085: --session only means something with --clean.
+        if args.session is not None:
+            logger.warning(
+                "--session is ignored without --clean (it names the "
+                "session that --clean removes).",
+            )
 
         # #1009, #960: no disc with a placeholder on it, nor without a
         # password hint unless the owner says so.

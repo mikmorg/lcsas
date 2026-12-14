@@ -162,11 +162,11 @@ def test_recovery_docs_lcsas_invocations_exist_in_argparse_tree():
 
 
 def test_validator_accepts_root_flags_before_subcommand():
-    """`lcsas --catalog <catalog> burn --media MDISC100 ...` is a legal shape —
+    """`lcsas --catalog <catalog> burn --session latest ...` is a legal shape —
     --catalog is a root-parser flag consumed before the subcommand (regression:
     checkpoint A, 2026-06, from a since-reworded PHYSICAL_DISC_VALIDATION.txt
     line)."""
-    assert _validate(["--catalog", "<catalog>", "burn", "--media", "MDISC100", "..."]) == []
+    assert _validate(["--catalog", "<catalog>", "burn", "--session", "latest", "..."]) == []
     assert _validate(["--verbose", "status"]) == []
     # Phantom root flags are still caught.
     assert _validate(["--no-such-flag", "burn"])

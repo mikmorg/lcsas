@@ -578,7 +578,7 @@ def test_lcsas_cli_flags_in_recovery_docs_exist() -> None:
     generalizes the UX-03 ``meta build`` gate to every subcommand).
 
     Red-first catch: PHYSICAL_DISC_VALIDATION.txt quoted
-    ``lcsas burn --media ... --catalog <catalog>``, but ``--catalog`` is a
+    ``lcsas burn ... --catalog <catalog>``, but ``--catalog`` is a
     root-parser flag that argparse rejects after the subcommand.
     """
     # Walker self-checks against known shapes so a silent breakage of
@@ -587,7 +587,7 @@ def test_lcsas_cli_flags_in_recovery_docs_exist() -> None:
         "walker self-check: --catalog after the burn subcommand must be "
         "rejected (root flags are invalid post-subcommand)"
     )
-    assert not _lcsas_parser_walk(["--catalog", "x", "burn", "--media", "BD25"])
+    assert not _lcsas_parser_walk(["--catalog", "x", "burn", "--session", "latest"])
 
     problems = []
     for doc in _recovery_docs():

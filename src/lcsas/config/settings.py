@@ -865,7 +865,7 @@ def validate_config(config: LCSASConfig) -> list[str]:
                 f"Use a shorter prefix."
             )
         else:
-            # `stage --media` / `burn --media` can pick another medium, so
+            # `stage --media` and a collection can pick another medium, so
             # say up front which ones this prefix rules out.
             too_long = []
             for other in MediaType:

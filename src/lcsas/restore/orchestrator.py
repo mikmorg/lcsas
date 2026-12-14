@@ -471,7 +471,6 @@ def restore_from_disc(
     snapshot: str = "latest",
     cache_dir: Path | None = None,
     volume_dir: Path | None = None,
-    skip_verify: bool = False,
     prompt: Prompt | None = None,
     stdin_is_tty: Callable[[], bool] | None = None,
 ) -> int:
@@ -488,7 +487,7 @@ def restore_from_disc(
 
     *cache_dir* is the reader's pack cache: each disc's packs are copied
     there the first time the disc is read, so each disc is needed once.
-    *skip_verify* has no effect: the reader authenticates every blob.
+    The reader authenticates every blob, so there is no check to skip.
 
     No rustic is used: on a multi-disc archive the tree packs are on
     discs not yet read, so the packs cannot be planned before reading.
@@ -575,11 +574,6 @@ def restore_from_disc(
         )
         return 1
     logger.info("Found metadata for '%s' on disc.", repo_name)
-    if skip_verify:
-        logger.info(
-            "--skip-verify has no effect: the Python reader checks every "
-            "blob it reads."
-        )
 
     search = [disc_path]
     if volume_dir is not None:

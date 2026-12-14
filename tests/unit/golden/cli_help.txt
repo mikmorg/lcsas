@@ -186,19 +186,13 @@ options:
                         be burned per location. For scripts; see
                         docs/workflows/collections.md.
 ===== lcsas burn --help =====
-usage: lcsas burn [-h] [--media MEDIA] [--repo [REPO ...]] [--session SESSION]
-                  [--location LOCATION] [--create-location]
-                  [--allow-other-location] [--device DEVICE] [--no-prompt]
-                  [--reburn] [--dry-run] [--media-batch NAME]
+usage: lcsas burn [-h] [--session SESSION] [--location LOCATION]
+                  [--create-location] [--allow-other-location]
+                  [--device DEVICE] [--no-prompt] [--reburn] [--dry-run]
+                  [--media-batch NAME]
 
 options:
   -h, --help            show this help message and exit
-  --media MEDIA         Accepted but ignored: a burn session keeps the media
-                        type it was staged with (set it with `lcsas stage
-                        --media`).
-  --repo [REPO ...]     Accepted but ignored: a burn session burns every
-                        volume it was staged with (choose repositories with
-                        `lcsas stage --repo`).
   --session SESSION     The burn session to burn (its ID, as printed or as its
                         staging folder is named, or 'latest'). Default: the
                         one session waiting to be burned; with none or several
@@ -231,8 +225,8 @@ options:
 ===== lcsas stage --help =====
 usage: lcsas stage [-h] [--media MEDIA] [--for-location FOR_LOCATION]
                    [--repo [REPO ...]] [--collection NAME] [--min-fill PCT]
-                   [--max-volumes N] [--partial] [--clean] [--force]
-                   [--session SESSION] [--dry-run] [--allow-split-drift]
+                   [--max-volumes N] [--partial] [--clean] [--session SESSION]
+                   [--dry-run] [--allow-split-drift]
                    [--allow-no-password-hint] [--allow-low-redundancy]
 
 options:
@@ -259,11 +253,8 @@ options:
   --clean               After a burn: delete a burn session's ISO images and
                         staging folders; its volumes and discs stay in the
                         catalog. For a session never burned, 'lcsas session
-                        abort' (or --force here); for staging-area folders no
-                        session owns, 'lcsas staging clean'.
-  --force               With --clean: also abort a never-burned session,
-                        deleting its volumes and returning their packs to the
-                        unarchived pool. A burned volume is never deleted.
+                        abort'; for staging-area folders no session owns,
+                        'lcsas staging clean'.
   --session SESSION     Burn session ID for --clean, as printed or as its
                         staging folder is named (default: the latest).
   --dry-run, -n         Show staging plan without creating ISOs or catalog
@@ -680,7 +671,7 @@ options:
 usage: lcsas restore from-disc [-h] --password-file PASSWORD_FILE
                                [--repo REPO] [--snapshot SNAPSHOT]
                                [--volume-dir VOLUME_DIR] [--catalog CATALOG]
-                               [--cache-dir CACHE_DIR] [--skip-verify]
+                               [--cache-dir CACHE_DIR]
                                disc restore_folder
 
 Restore from a mounted or extracted LCSAS disc without any config file or live
@@ -713,8 +704,6 @@ options:
                         Pack cache directory: each disc's packs are copied
                         here the first time the disc is read, so each disc is
                         needed once.
-  --skip-verify         No effect: the Python reader checks every blob it
-                        reads.
 ===== lcsas consolidate --help =====
 usage: lcsas consolidate [-h] [--all] [--media-type TARGET_MEDIA] [--execute]
                          [--deprecate] [--yes] [--location LOCATION]

@@ -808,8 +808,8 @@ rebuilds the master.
   session's volumes are `BURNED` with no disc record until the owner
   runs `lcsas verify <label> --disc --location <where>` for each.
   Until then, `lcsas session abort` and `lcsas stage --clean` refuse
-  their burn session (a burned volume is never deleted, even with
-  `--force`), so it keeps its ISOs.
+  their burn session (a burned volume is never deleted), so it keeps
+  its ISOs.
 - Exit 0 if all discs merged; 1 if any disc was skipped or errored
   (master catalog still contains successfully-merged data), or if one
   label belongs to two volumes (nothing merged).
@@ -1015,8 +1015,8 @@ each event does from every start state is pinned by
 | `disc_back_in_service`        | a disc of a lost volume recorded or read again, or put back in service by `lcsas disc reinstate` (always `BURNED`: nothing read it, #1097) | `DEPRECATED → VERIFIED`/`BURNED`, outside the graph (#726, #752) |
 | `consolidation_started`       | `lcsas consolidate --execute`, just after staging succeeds | `VERIFIED → CONSOLIDATING`               |
 | `consolidation_finished`      | `lcsas consolidate --deprecate`                    | `VERIFIED`/`CONSOLIDATING → DEPRECATED`, and its discs in service deprecated (#1009); any other status, a pack relying on a disc that has not passed its check, or a location left without some of its packs (unless `--allow-fewer-locations`) is refused with a one-line reason, and no volume of the command changes (#905, #1178, #1179) |
-| `consolidation_abandoned`     | `lcsas session abort` or `stage --clean --force` of the consolidation's burn session (#817) | `CONSOLIDATING → VERIFIED` |
-| `never_burned_deleted`        | `lcsas session abort [--volume]`, `stage --clean --force`, `catalog reconcile --fix` | the volume is deleted when `may_delete` allows it |
+| `consolidation_abandoned`     | `lcsas session abort` of the consolidation's burn session (#817) | `CONSOLIDATING → VERIFIED` |
+| `never_burned_deleted`        | `lcsas session abort [--volume]`, `catalog reconcile --fix` | the volume is deleted when `may_delete` allows it |
 | `disc_catalog_status_adopted` | `lcsas catalog rebuild`                            | the freshest disc catalog's status (FMA-06), outside the graph, no note |
 | `own_disc_read_in_rebuild`    | `lcsas catalog rebuild`, reading the volume's own disc | `STAGING`/`BURNING → BURNED` (#678), no note |
 

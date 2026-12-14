@@ -4,8 +4,8 @@ Each disc carries the catalog as it was when the disc was staged, so it
 lists the volumes staged before it as STAGING with no events.  A volume
 whose own disc the rebuild did not read comes back looking never burned.
 The rebuild now notes it; ``session abort`` (session and ``--volume``),
-``stage --clean --force`` and ``catalog reconcile --fix`` refuse to
-delete it unless the owner says ``--never-burned``.  That flag never
+``stage --clean`` and ``catalog reconcile --fix`` refuse to delete it;
+``session abort`` deletes it when the owner says ``--never-burned``.  That flag never
 overrides the #737 refusal for a BURNED volume with no disc record.
 
 The discs are the staging trees the real orchestrator builds (they hold
@@ -148,7 +148,7 @@ def test_every_delete_path_refuses_the_unread_volume(two_sessions, caplog,
         assert _abort(env, "--volume", env["y"]) == 1
     elif how == "clean":
         assert main(["--config", str(env["cfg"]), "stage", "--clean",
-                     "--force", "--session", env["s1"]]) == 1
+                     "--session", env["s1"]]) == 1
     else:
         extra = ["--include-waiting"] if how == "reconcile-waiting" else []
         main(["--config", str(env["cfg"]), "catalog", "reconcile", "--fix",

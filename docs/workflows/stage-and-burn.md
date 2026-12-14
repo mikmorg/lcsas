@@ -181,8 +181,7 @@ The end-to-end flow inside a single session:
    volumes with snapshot files whose packs are on no disc, and no
    `session.json`. `lcsas burn` refuses such a session, and
    `lcsas burn-iso` refuses an ISO still in its staging folder. Run
-   `lcsas session abort <id>` (or `lcsas stage --clean --session <id>
-   --force`), then `lcsas stage` again.
+   `lcsas session abort <id>`, then `lcsas stage` again.
 7. **Burn (separate phase, `burn_session`)** — for each session-volume:
    - Transition `STAGING → BURNING` (`BurnOrchestrator.burn_session`).
    - `xorriso burn_iso` writes the ISO to `/dev/srN`
@@ -297,8 +296,8 @@ machines, or when staging in advance for an unattended burn.
    redundancy would be below 5 %, or its content exceeds the medium's
    usable bytes (#674). The percentage is recorded as a `NOTE` event on
    the volume. Not recommended.
-8. `--clean --session <id|latest>` (optionally `--force`) — clean up a staged
-   session rather than staging anything new (see "Cleaning a session" below).
+8. `--clean --session <id|latest>` — clean up a staged session rather than
+   staging anything new (see "Cleaning a session" below).
 9. Internally: `orch.stage(...)` → `_gather_packs_for_staging` →
    `planning.plan_volumes` → per-volume `_stage_single_volume`
    (`cmd_stage`, `BurnOrchestrator.stage`).
@@ -942,16 +941,19 @@ that was never burned has nothing to abort: the command cleans it, as
 the staging directory, marks the session `CLEANED` and prints its id
 (`cmd_stage`, `BurnOrchestrator.clean_session`). `lcsas burn --session
 <id> --dry-run` of a cleaned session marks each volume a real burn would
-stop on because its ISO is gone (#968). Add `--force` to also abort
-a never-burned session, deleting its volumes and returning their packs to the
-unarchived pool. Volumes that already reached `VERIFIED` keep their catalog
+stop on because its ISO is gone (#968). `stage --clean` refuses a session
+with a volume that has no verified disc; to delete such volumes and return
+their packs to the unarchived pool, abort the session with `lcsas session
+abort <id>`, which asks first (#1096). `stage --clean --force` did the same
+without asking; it was removed (#1208) and now fails, naming `lcsas session
+abort`. Volumes that already reached `VERIFIED` keep their catalog
 rows; the disc remains the source of truth. On a consolidation session,
-`--force` also returns the source volumes from `CONSOLIDATING` to `VERIFIED`,
-as `lcsas session abort` does (#817); a plain `--clean` leaves them
-`CONSOLIDATING` for `lcsas consolidate --deprecate`.
+`lcsas session abort` also returns the source volumes from `CONSOLIDATING`
+to `VERIFIED` (#817); `--clean` leaves them `CONSOLIDATING` for
+`lcsas consolidate --deprecate`.
 
-A volume that was burned but has no disc recorded is never deleted, even with
-`--force`. A catalog rebuilt from discs records the newest discs like this
+A volume that was burned but has no disc recorded is never deleted, by a
+clean or an abort. A catalog rebuilt from discs records the newest discs like this
 (`BURNED`, no disc). A `STAGING` volume counts too when its events record a
 good disc (a passed disc check at a location, a passed burn receipt, a disc
 move), and so does a `STAGING` or `BURNING` volume whose last burn, by an

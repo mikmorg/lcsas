@@ -18,6 +18,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from lcsas.cli.main import main
+from lcsas.db.connection import get_connection
 from lcsas.utils.fs import safe_remove_tree
 from tests.unit.test_stage_cli_checks import _fake_create_iso, _setup
 
@@ -55,7 +56,7 @@ def test_safe_remove_tree_leaves_a_hardlinked_mirror_file_alone(
     assert before[0] == 0o444
 
 
-def test_stage_clean_force_keeps_the_mirror_packs_read_only(
+def test_session_abort_keeps_the_mirror_packs_read_only(
     tmp_path: Path, caplog,
 ) -> None:
     cfg, _db = _setup(tmp_path)
@@ -73,8 +74,16 @@ def test_stage_clean_force_keeps_the_mirror_packs_read_only(
               if p.is_file() and p.name in {q.name for q in packs}]
     assert staged and all(p.stat().st_nlink > 1 for p in staged)
 
-    assert main(["--config", str(cfg), "stage", "--clean", "--force"]) == 0, \
-        caplog.text
+    # #1208: 'session abort', not 'stage --clean --force', deletes a
+    # session that was never burned.
+    conn = get_connection(tmp_path / "catalog.db")
+    try:
+        (sid,) = [str(r[0]) for r in conn.execute(
+            "SELECT session_id FROM burn_sessions")]
+    finally:
+        conn.close()
+    assert main(["--config", str(cfg), "session", "abort", "--yes",
+                 sid]) == 0, caplog.text
     assert list((tmp_path / "staging").iterdir()) == []
     assert [_facts(p) for p in packs] == before
     for p, (_mode, _ino, data) in zip(packs, before, strict=True):

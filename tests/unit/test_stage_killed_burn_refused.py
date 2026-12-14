@@ -80,14 +80,15 @@ def test_burn_refuses_a_session_whose_stage_was_killed(tmp_path, monkeypatch):
     assert "did not finish" in msg
     assert SESSION_MANIFEST in msg
     assert f"lcsas session abort {session_id}" in msg
-    assert f"lcsas stage --clean --session {session_id} --force" in msg
+    # #1208: one way to abort, the one that asks.
+    assert "stage --clean" not in msg
     assert "Nothing was burned" in msg
     assert [v.status for v in list_volumes(conn)] == ["STAGING"]
     assert conn.execute(
         "SELECT COUNT(*) FROM volume_copies").fetchone()[0] == 0
 
-    # The command the message names removes the session.
-    orch.clean_session(session_id, force=True)
+    # The command the message names ('session abort') removes the session.
+    orch.abort_session(session_id)
     assert list_volumes(conn) == []
     assert not session_dir.exists()
 

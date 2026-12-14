@@ -475,5 +475,4 @@ def cmd_restore_from_disc(args: argparse.Namespace) -> int:
         snapshot=args.snapshot,
         cache_dir=args.cache_dir,
         volume_dir=args.volume_dir,
-        skip_verify=args.skip_verify,
     )

@@ -260,26 +260,22 @@ def _statuses(db) -> dict[str, str]:
         conn.close()
 
 
-def test_stage_clean_force_returns_the_sources_to_verified(archive, caplog):
-    """#817: 'stage --clean --force' aborts the session as 'session abort'
-    does, so the sources go back to VERIFIED in both."""
+def test_stage_clean_force_is_refused_and_changes_nothing(archive, caplog):
+    """#1208: 'stage --clean --force' aborted the session without the
+    question 'session abort' asks.  It is refused (exit 2); 'session
+    abort' returns the sources to VERIFIED (#817, tested above)."""
     cfg, db = archive
     rc, _prompt = _consolidate(cfg)
     assert rc == 0, caplog.text
 
-    caplog.clear()
-    assert _clean(cfg, "--force") == 0, caplog.text
-    assert "OLD_0, OLD_1" in caplog.text
-    assert _statuses(db) == {"OLD_0": "VERIFIED", "OLD_1": "VERIFIED"}
-
-    # A second consolidation can then run again.
-    rc, _prompt = _consolidate(cfg)
-    assert rc == 0, caplog.text
+    assert _clean(cfg, "--force") == 2
+    statuses = _statuses(db)
+    assert statuses["OLD_0"] == statuses["OLD_1"] == "CONSOLIDATING"
+    assert len(statuses) == 3
 
 
 def test_refused_stage_clean_leaves_the_sources_consolidating(archive, caplog):
-    """Without --force the never-burned session is refused: nothing
-    changes."""
+    """The never-burned session is refused: nothing changes."""
     cfg, db = archive
     rc, _prompt = _consolidate(cfg)
     assert rc == 0, caplog.text
