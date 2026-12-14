@@ -355,7 +355,7 @@ def _listed_twice(tmp_path: Path, dup_name: str) -> tuple[Path, Path, str, str]:
         "id": blob, "type": "data", "offset": 0, "length": 60}]}]}).encode()
     (repo / "index" / dup_name).write_bytes(_encrypt_with_master(doc))
     pw = tmp_path / "pw"
-    pw.write_text(PASSWORD + "\n")
+    pw.write_bytes(PASSWORD + b"\n")
     return repo, pw, own, other
 
 
