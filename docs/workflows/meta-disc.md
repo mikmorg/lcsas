@@ -126,7 +126,16 @@ else is refused, and nothing in it is removed: the root
    7. `_bundle_metadata` — remove the `metadata/` an earlier build left
       in the output folder (#1075), then, if a catalog was provided, copy each
       repository's metadata (Rustic `config`, `keys`, `index`, and
-      `snapshots`) into `metadata/<repo_id>/`. This stage *does not* copy
+      `snapshots`) into `metadata/<repo_id>/`. Only the snapshots whose
+      packs are all on burned discs are copied (#1176), the rule the
+      data discs follow (#657): the build walks each mirror with the
+      set's `password_file` (`snapshot_coverage`), so before any burn
+      `snapshots/` is empty. With no config, no `password_file` or a
+      walk that fails, every snapshot is copied and a warning names
+      the set; a retired set with no `password_file` is copied whole
+      with no warning, as `stage` copies it. A tree that cannot be read
+      although its pack is on a burned disc stops the build with
+      `stage`'s damaged-mirror message (#947). This stage *does not* copy
       `catalog.db` — see the policy section. A repository whose
       `mirror_path` is unreachable is **skipped, not fatal** (a stale
       catalog row must not block a META disc) — but never silently (#435):
@@ -352,7 +361,7 @@ required-contents contract (`required_meta_paths`,
 | `recovery/bin/<target>/python/lib/ld-musl-<arch>.so.1` | `_bundle_upstream_binaries` | musl's loader for the Linux x86_64 / aarch64 CPython, so tier 3 runs on glibc hosts that lack musl (#714). Pinned in `recovery/UPSTREAM.sha256` (`musl/`, from an Alpine release). Required for those two targets. |
 | `recovery/MANIFEST.sha256` | computed by `_bundle_recovery_toolchain_artifacts` from the bundled files (#894) | SHA-256 of the bundled recovery source/scripts (audited by `lcsas meta verify`). |
 | `MANIFEST.sha256` (root) | `root_manifest`, the last step of `build()` (#1074) | SHA-256 of every file outside `recovery/` (audited by `lcsas meta verify --strict`). |
-| `metadata/<repo_id>/{config,keys,index,snapshots}` (optional) | `_bundle_metadata` | Per-repository Rustic state that *doesn't* go stale (keys decrypt any future pack). A repository whose mirror was unreachable at build time is absent here — and named in the build summary and in `volume_info.json` (#435), and fails the build outright if it is a live repository with packs on discs (#437). |
+| `metadata/<repo_id>/{config,keys,index,snapshots}` (optional) | `_bundle_metadata` | Per-repository Rustic state that *doesn't* go stale (keys decrypt any future pack). `snapshots/` holds only the snapshots whose packs are all on burned discs (#1176, as on the data discs, #657). A repository whose mirror was unreachable at build time is absent here — and named in the build summary and in `volume_info.json` (#435), and fails the build outright if it is a live repository with packs on discs (#437). |
 | `VOLUME_INFO.txt` | `_write_volume_info` | Plain-text twin of `volume_info.json` for heirs: this is the META disc, when it was built, the LCSAS version, and that it holds the tools but no catalog. |
 | `volume_info.json` | `_write_volume_info` | `type: "meta"` + bundled-tool inventory + tool versions + `repo_metadata` (repositories whose keys are / are not on this disc, each with its `retired` flag and `packs_on_discs` count, plus `acknowledged` — whether the build was waved through with `--allow-missing-metadata`). |
 | **NOT present:** `catalog.db` | — | Deliberately absent — see [Catalog policy](#catalog-policy-why-no-catalogdb-on-the-meta-disc). |

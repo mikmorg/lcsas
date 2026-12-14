@@ -13,7 +13,10 @@ goes on the META disc only when every pack it needs is on a durable
 The snapshot walk itself (``lcsas.packs.snapshot_coverage``) is tested
 with real repositories elsewhere; here it is replaced, and what the
 builder hands it (the burned packs, the password file) and does with
-its answer is checked.  The journey "META disc built after a backup
+its answer is checked: a tree of a burned pack that cannot be read
+stops the build as it stops ``stage`` (#947), and a retired set with
+no password file is copied whole with no warning, as ``stage`` copies
+it.  The journey "META disc built after a backup
 that is on no disc" runs it end to end through both restore scripts.
 """
 
@@ -32,6 +35,7 @@ from lcsas.db.connection import get_connection
 from lcsas.db.repos import register_repo
 from lcsas.db.schema import create_all
 from lcsas.meta.builder import MetaVolumeBuilder
+from lcsas.packs.mirror_damage import MirrorDamageError
 from lcsas.packs.snapshot_coverage import SnapshotCoverage
 
 REPO_ID = "3f9c2b71-8d4e-4a06-b5e1-7c0a9d2e6f48"
@@ -50,12 +54,15 @@ def _mirror(root: Path) -> Path:
     return root
 
 
-def _catalog(db: Path, mirror: Path, *, burned: bool = True) -> Path:
+def _catalog(db: Path, mirror: Path, *, burned: bool = True,
+             retired: bool = False) -> Path:
     """One backup set, a pack on a volume of status BURNED (or, with
     ``burned`` False, STAGING) and a pack on a STAGING volume."""
     conn = get_connection(db)
     create_all(conn)
     register_repo(conn, REPO_ID, "family", str(mirror))
+    if retired:
+        conn.execute("UPDATE repositories SET status = 'retired'")
     for n, (status, pack) in enumerate(
             (("BURNED" if burned else "STAGING", BURNED_PACK),
              ("STAGING", STAGED_PACK)), 1):
@@ -93,9 +100,11 @@ class _Walk:
     """Stands in for ``snapshot_coverage``: records what it was given,
     and answers ``complete`` (or raises ``error``)."""
 
-    def __init__(self, complete: set[str], error: Exception | None = None) -> None:
+    def __init__(self, complete: set[str], error: Exception | None = None,
+                 unreadable: set[str] | None = None) -> None:
         self.complete = complete
         self.error = error
+        self.unreadable = unreadable or set()
         self.calls: list[tuple[Path, Path, set[str]]] = []
 
     def __call__(self, mirror: Path, password_file: Path,
@@ -103,7 +112,8 @@ class _Walk:
         self.calls.append((mirror, password_file, set(held)))
         if self.error is not None:
             raise self.error
-        return SnapshotCoverage(complete=set(self.complete))
+        return SnapshotCoverage(complete=set(self.complete),
+                                unreadable_tree_packs=set(self.unreadable))
 
 
 @pytest.fixture
@@ -158,7 +168,7 @@ def test_every_snapshot_when_it_cannot_be_checked(
         setup, monkeypatch, caplog, why: str) -> None:
     """The META disc is never refused for this: with no way to tell which
     snapshots are on discs, every one is copied, as before #1176, and a
-    warning names the set and the reason."""
+    warning names the set (by name, then id) and the reason."""
     tmp_path, mirror, password, out = setup
     walk = _Walk({SNAPSHOTS[0]},
                  error=ValueError("bad index") if why == "walk fails" else None)
@@ -175,23 +185,93 @@ def test_every_snapshot_when_it_cannot_be_checked(
     assert len(walk.calls) == (1 if why == "walk fails" else 0)
     said = [r.getMessage() for r in caplog.records
             if "every snapshot of repository" in r.getMessage()]
-    assert len(said) == 1 and REPO_ID in said[0], caplog.text
-    if why == "walk fails":
-        assert "ValueError: bad index" in said[0]
+    assert len(said) == 1, caplog.text
+    assert f"'family' ({REPO_ID})" in said[0], said[0]
+    assert {
+        "no config": "because the build has no config",
+        "no password_file": "because [repos.family] has no password_file",
+        "password_file missing": "gone.pw is not a file",
+        "walk fails": "ValueError: bad index",
+    }[why] in said[0], said[0]
+
+
+def test_a_retired_set_with_no_password_file_is_copied_quietly(
+        setup, monkeypatch, caplog) -> None:
+    """As ``stage`` (#994): a retired set is never staged again and may
+    have lost its password_file, so its snapshots are copied whole and
+    no warning comes on every build."""
+    tmp_path, mirror, password, out = setup
+    walk = _Walk({SNAPSHOTS[0]})
+    monkeypatch.setattr(coverage_mod, "snapshot_coverage", walk)
+    db = _catalog(tmp_path / "catalog.db", mirror, retired=True)
+    with caplog.at_level(logging.WARNING, logger="lcsas.meta.builder"):
+        got = _bundle(out, db, _config(tmp_path, mirror, None))
+    assert got == sorted(SNAPSHOTS)
+    assert walk.calls == []
+    assert not [r for r in caplog.records
+                if "every snapshot" in r.getMessage()], caplog.text
+
+
+def test_a_retired_set_with_its_password_file_is_filtered(
+        setup, monkeypatch) -> None:
+    """With its password_file, a retired set is walked as ``stage``
+    walks it."""
+    tmp_path, mirror, password, out = setup
+    walk = _Walk({SNAPSHOTS[0]})
+    monkeypatch.setattr(coverage_mod, "snapshot_coverage", walk)
+    db = _catalog(tmp_path / "catalog.db", mirror, retired=True)
+    assert _bundle(out, db, _config(tmp_path, mirror, password)) == [SNAPSHOTS[0]]
+
+
+def test_a_damaged_mirror_stops_the_build(setup, monkeypatch) -> None:
+    """#947: a tree that cannot be read although its pack is on a burned
+    disc.  Which snapshots are on discs cannot be told, so the build
+    stops with stage's message, which names the pack and its disc."""
+    tmp_path, mirror, password, out = setup
+    walk = _Walk({SNAPSHOTS[0]}, unreadable={BURNED_PACK})
+    monkeypatch.setattr(coverage_mod, "snapshot_coverage", walk)
+    db = _catalog(tmp_path / "catalog.db", mirror)
+    builder = MetaVolumeBuilder(out, project_root=out.parent,
+                                catalog_db_path=db,
+                                config=_config(tmp_path, mirror, password))
+    with pytest.raises(MirrorDamageError) as err:
+        builder._bundle_metadata()
+    said = str(err.value)
+    assert "Mirror of 'family' is damaged" in said, said
+    assert BURNED_PACK in said and "LCSAS_TEST_TINY_2026_0001" in said, said
+
+
+def test_an_unreadable_tree_on_no_disc_is_not_damage(setup, monkeypatch) -> None:
+    """A tree whose pack is on no burned disc yet: its snapshot is not on
+    the discs, and is left off, as ``stage`` leaves it."""
+    tmp_path, mirror, password, out = setup
+    walk = _Walk({SNAPSHOTS[0]}, unreadable={STAGED_PACK})
+    monkeypatch.setattr(coverage_mod, "snapshot_coverage", walk)
+    db = _catalog(tmp_path / "catalog.db", mirror)
+    assert _bundle(out, db, _config(tmp_path, mirror, password)) == [SNAPSHOTS[0]]
 
 
 def test_a_catalog_without_volume_tables_copies_every_snapshot(
-        setup, monkeypatch) -> None:
+        setup, monkeypatch, caplog) -> None:
     """A hand-rolled catalog (repositories only) cannot say which packs
-    are on discs: nothing is filtered."""
+    are on discs: nothing is filtered, although the config gives the
+    set's password_file, and the warning says why."""
     tmp_path, mirror, password, out = setup
     walk = _Walk(set())
     monkeypatch.setattr(coverage_mod, "snapshot_coverage", walk)
     db = tmp_path / "catalog.db"
     conn = sqlite3.connect(db)
-    conn.execute("CREATE TABLE repositories (repo_id TEXT, mirror_path TEXT)")
-    conn.execute("INSERT INTO repositories VALUES (?, ?)", (REPO_ID, str(mirror)))
+    conn.execute("CREATE TABLE repositories "
+                 "(repo_id TEXT, mirror_path TEXT, name TEXT)")
+    conn.execute("INSERT INTO repositories VALUES (?, ?, 'family')",
+                 (REPO_ID, str(mirror)))
     conn.commit()
     conn.close()
-    assert _bundle(out, db, None) == sorted(SNAPSHOTS)
+    with caplog.at_level(logging.WARNING, logger="lcsas.meta.builder"):
+        got = _bundle(out, db, _config(tmp_path, mirror, password))
+    assert got == sorted(SNAPSHOTS)
     assert walk.calls == []
+    said = [r.getMessage() for r in caplog.records
+            if "every snapshot of repository" in r.getMessage()]
+    assert len(said) == 1, caplog.text
+    assert "the catalog does not say which packs are on discs" in said[0]

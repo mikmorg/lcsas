@@ -617,6 +617,28 @@ class RepoMetadataResult:
     packs_on_discs: int = 0
 
 
+def _raise_mirror_damage(
+    set_name: str, damaged: set[str], catalog: Path | None,
+) -> None:
+    """#1176: stop the META build on a damaged mirror, with the message
+    ``stage`` gives for it (#947): which packs, on which discs.  A tree
+    of a snapshot that is on the discs cannot be read in the mirror, so
+    which snapshots are on discs cannot be told; ``stage`` refuses the
+    same mirror, and the fix (copy the pack back from a disc) is the
+    same for both."""
+    from lcsas.packs.mirror_damage import (
+        MirrorDamageError,
+        damage_message,
+        discs_holding,
+    )
+
+    discs: dict[str, list[str]] = {sha: [] for sha in damaged}
+    if catalog is not None:
+        with read_catalog(catalog) as conn:
+            discs = discs_holding(conn, damaged)
+    raise MirrorDamageError(damage_message(set_name, discs, unreadable=True))
+
+
 class MetaVolumeBuilder:
     """Assembles the tree for a self-contained meta disc.
 
@@ -1507,7 +1529,12 @@ class MetaVolumeBuilder:
         left empty.  Working that out reads each snapshot's trees in the
         mirror with the backup set's password, so it needs the build's
         config.  With no config, no password file or a walk that fails,
-        every snapshot is copied, as before #1176, and a warning says so.
+        every snapshot is copied, as before #1176, and a warning says so;
+        for a retired set with no password file, as ``stage`` does, with
+        no warning (it is never staged again, #1020, and may have lost its
+        table).  A tree that cannot be read although its pack is on a
+        burned disc is a damaged mirror: the build stops with the message
+        ``stage`` gives for it (#947, :class:`MirrorDamageError`).
 
         A repo whose mirror is unreachable is skipped rather than fatal
         — a stale catalog row (a deregistered repo, a mirror offline at
@@ -1574,12 +1601,21 @@ class MetaVolumeBuilder:
             # #1176: the packs on burned discs, read now (the walk of
             # each mirror below runs with the catalog closed).
             held = self._read_held_packs(conn, [r[0] for r in rows])
-            password_files: dict[str, Path | None] = {}
-            if join is not None:
-                for repo_id, _path in rows:
-                    table = join.table(repo_id)
+            set_names = {rid: name for rid, _path, name in named}
+            # Each set's password_file, or why there is none.
+            password_files: dict[str, Path | str] = {}
+            for repo_id, _path in rows:
+                table = join.table(repo_id) if join is not None else None
+                if join is None:
+                    password_files[repo_id] = "the build has no config"
+                elif table is None:
                     password_files[repo_id] = (
-                        table.password_file if table is not None else None)
+                        "the config has no [repos.<name>] table for it")
+                elif table.password_file is None:
+                    password_files[repo_id] = (
+                        f"[repos.{table.name}] has no password_file")
+                else:
+                    password_files[repo_id] = table.password_file
 
         meta_root = self._output / "metadata"
         meta_root.mkdir(parents=True, exist_ok=True)
@@ -1626,8 +1662,10 @@ class MetaVolumeBuilder:
             allow: set[str] | None = None
             if (mp / "snapshots").is_dir():
                 allow = self._snapshots_on_discs(
-                    repo_id, mp, password_files.get(repo_id),
-                    held.get(repo_id) if held is not None else None)
+                    set_names.get(repo_id) or repo_id, repo_id, mp,
+                    password_files.get(repo_id, "the build has no config"),
+                    held.get(repo_id) if held is not None else None,
+                    retired=is_retired, catalog=src)
             copied: list[str] = []
             for sub in ("config", "keys", "index", "snapshots"):
                 s = mp / sub
@@ -1680,33 +1718,53 @@ class MetaVolumeBuilder:
 
     @staticmethod
     def _snapshots_on_discs(
-        repo_id: str, mirror: Path, password_file: Path | None,
-        held: set[str] | None,
+        set_name: str, repo_id: str, mirror: Path, password_file: Path | str,
+        held: set[str] | None, *, retired: bool = False,
+        catalog: Path | None = None,
     ) -> set[str] | None:
         """#1176: the snapshot IDs of *mirror* whose packs are all in
         *held* (on burned discs), or None when that cannot be worked
-        out: then every snapshot is copied, and a warning says why."""
+        out: then every snapshot is copied, and a warning says why.
+        *password_file* is the set's file, or why it has none.
+
+        As ``stage`` (#994): a retired set with no password file is
+        copied unfiltered with no warning.  As ``stage`` (#947): a tree
+        that cannot be read although its pack is on a burned disc means
+        the mirror is damaged, and :class:`MirrorDamageError` stops the
+        build, naming the discs that hold each pack (*catalog*)."""
+        set_label = (f"'{set_name}'" if set_name == repo_id
+                     else f"'{set_name}' ({repo_id})")
         why = ""
         if held is None:
             why = "the catalog does not say which packs are on discs"
-        elif password_file is None:
-            why = "the build has no config with its password_file"
+        elif isinstance(password_file, str):
+            why = password_file
         elif not password_file.is_file():
-            why = f"its password_file {password_file} cannot be read"
+            why = f"its password_file {password_file} is not a file"
+        if why and retired and held is not None:
+            _logger.info(
+                "Meta disc: every snapshot of retired repository %s is "
+                "copied (%s).", set_label, why)
+            return None
         if not why:
             from lcsas.packs.snapshot_coverage import snapshot_coverage
 
-            assert held is not None and password_file is not None
+            assert held is not None and isinstance(password_file, Path)
             try:
-                return set(snapshot_coverage(mirror, password_file, held).complete)
+                cov = snapshot_coverage(mirror, password_file, held)
             except Exception as exc:  # noqa: BLE001 - never block a meta disc
                 why = (f"its snapshots could not be checked "
                        f"({type(exc).__name__}: {exc})")
+            else:
+                damaged = cov.unreadable_tree_packs & held
+                if damaged:
+                    _raise_mirror_damage(set_name, damaged, catalog)
+                return set(cov.complete)
         _logger.warning(
-            "Meta disc: every snapshot of repository '%s' is copied, also "
+            "Meta disc: every snapshot of repository %s is copied, also "
             "any whose packs are on no burned disc yet, because %s.  The "
             "heir's newest data disc may then look older than this disc's "
-            "copy (#1176).", repo_id, why,
+            "copy (#1176).", set_label, why,
         )
         return None
 
