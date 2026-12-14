@@ -430,6 +430,8 @@ If it is on, any one of these works:
      The installer from python.org is signed.
 
 ────────────────────────────────────────────────────────────────────
+THE PASSWORD
+────────────────────────────────────────────────────────────────────
 
 The script asks for the password of the backup set you chose:
 
