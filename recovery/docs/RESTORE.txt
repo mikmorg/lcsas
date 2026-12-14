@@ -1403,13 +1403,24 @@ data discs:
 
     lcsas catalog rebuild --output master.db /mnt/disc1 /mnt/disc2 ...
 
-Name every disc you mean to read in that one command, the one with the
-highest number among them, and a master.db that is not there yet.  The
-rebuild refuses a file that already holds a catalog: to read one more
-disc later, move master.db away and run the command again with every
-disc.  It also refuses discs of two different archives (discs that
-share no backup set and no volume): it names each disc with its backup
-sets, so you can leave out the discs of the other archive.
+With one drive, put the disc with the highest number in it and name
+only that disc, with a master.db that is not there yet.  That disc
+carries the newest catalog, which lists every older disc.  The rebuild
+then lists the discs of the newest burn session that it has no record
+of; put each of them in the drive and record it with:
+
+    lcsas verify <label> --disc --location <where it is kept>
+
+With a drive for each disc, you may instead name every disc in the one
+command (each disc once).  Or copy catalog.db and volume_info.json from
+each disc into a folder of its own and name those folders.
+
+The rebuild refuses a file that already holds a catalog: to read a
+disc with a higher number found later, move master.db away and rebuild
+again from that disc.  It also refuses discs of two different archives
+(discs that share no backup set and no volume): it names each disc
+with its backup sets, so you can leave out the discs of the other
+archive.
 
 CAVEAT: disc catalogs are frozen at burn time, so a box of discs
 burned over several years contains CONFLICTING views of the archive.

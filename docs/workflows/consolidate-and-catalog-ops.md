@@ -681,7 +681,11 @@ run into a new file, rebuilds the master.
       newer LCSAS (schema vN): rebuild with that version or newer" and
       names the table and value, never "damaged".  A newer catalog
       whose values all fit is merged, with a warning.
-   2. **Three checks stop the rebuild before the output is written.**
+   2. **Four checks stop the rebuild before the output is written.**
+      - **One disc named twice** raises `RebuildRefusedError`
+        (`_refuse_duplicates`, before any source is read): one folder
+        twice, or two folders whose `volume_info.json` holds one uuid.
+        See *Optical-drive count* below.
       - **Discs of two archives (#1182)** raise `RebuildRefusedError`
         (`_refuse_other_archives`).  A catalog has no archive id, but
         every disc catalog of one archive lists the repositories and
@@ -690,7 +694,12 @@ run into a new file, rebuilds the master.
         volume uuid; `_archives` groups the readable discs by them, in
         folder order.  More than one group names each group's discs
         and backup sets (the heir's word, as the heir may run a
-        rebuild too).  A disc of another archive used to merge
+        rebuild too).  When two groups have backup sets of one name,
+        the message says instead that the discs look like one archive
+        whose catalog was started again (`lcsas init` after a lost
+        catalog: new ids, label numbers starting again), names the
+        labels that clash, and says to rebuild from one catalog's discs
+        and keep every disc.  A disc of another archive used to merge
         without a word: its repositories and volumes, its label mark
         and "as of" in the rebuilt catalog, and its records on the
         next discs staged from it.  There is no flag to merge two
@@ -855,9 +864,23 @@ run into a new file, rebuilds the master.
 - **Multi-repository** — repositories are merged on `repo_id`;
   multi-repository archives reconstruct cleanly even when individual
   discs carry only a subset of the repositories.
-- **Optical-drive count** — affects only how quickly the owner can
-  mount discs sequentially (or in parallel with multiple drives).
-  The rebuild itself is single-threaded
+- **Optical-drive count** — the rebuild reads every disc in one run
+  (#1181), so it decides how the discs are read.  With one drive, the
+  owner (or heir) rebuilds from the disc with the highest number alone:
+  its catalog lists every older disc, so the catalog is complete but
+  for the discs of its burn session that it lists in `needs_verify`
+  and `burn_unknown`, each recorded afterwards with `lcsas verify
+  <label> --disc --location <where it is kept>` (a burn-unknown
+  volume then becomes `VERIFIED` and leaves the list, #758).  With a
+  drive for each disc, every disc may be named in the one command; a
+  copy of each disc's `catalog.db` and `volume_info.json` in a folder
+  of its own does the same with one drive (without `volume_info.json`
+  the disc's own volume is not promoted, #678).  One folder named
+  twice, or two folders holding one disc (the same `volume_info.json`
+  uuid), is refused (`_refuse_duplicates`): with one drive the second
+  name read the same disc, and the disc meant was never read.  The
+  label line, the refusals' hints and RESTORE.txt give these steps
+  (`ONE_DRIVE_STEPS`).  The rebuild itself is single-threaded
   (`src/lcsas/db/rebuild.py`).
 - **Multi-copy** — each disc is merged by its `uuid` (schema v11;
   `(volume_id, location)` for a v10 disc catalog), so merging discs
@@ -907,7 +930,11 @@ run into a new file, rebuilds the master.
   old merge into the first output kept a lost volume `VERIFIED`; a
   disc of another archive is refused as the freshest disc and as the
   stalest, in every order; a disc staged before a repository was added
-  still merges through its shared volumes.
+  still merges through its shared volumes; a catalog started again is
+  named as that; one folder named twice, or one disc in two folders,
+  is refused; a copy of a disc's `catalog.db` and `volume_info.json`
+  reads as the disc; the label line names the discs read and the
+  one-drive steps; a failed disc's partial output says to move it.
 - `tests/unit/test_cli_catalog.py::TestCmdCatalogRebuild` — the
   command end to end: two discs, a second rebuild into the same output
   (refused, the file unchanged), two archives (refused, nothing

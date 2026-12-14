@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import os
 import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -153,6 +154,9 @@ class RebuildResult:
     # ``stage`` numbers new volumes after it.
     label_mark: int = 0
     label_mark_label: str = ""
+    # The discs merged, by label (their folder when the disc has no
+    # volume_info.json), in merge order: the label line names them.
+    discs_read: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
@@ -572,6 +576,8 @@ def _record_disc(
     freshness = source.freshness
     result = state.result
     result.discs_processed += 1
+    result.discs_read.append(
+        disc_label(source.disc_path) or str(source.disc_path))
     if not result.as_of:
         # Newest first: the first disc merged is the newest read.
         stamp = freshness[0] if freshness[0] != float("-inf") else freshness[1]
@@ -1093,6 +1099,50 @@ def _archives(sources: list[_Source]) -> list[list[_Source]]:
     return list(groups.values())
 
 
+def _refuse_duplicates(disc_paths: list[Path], output_db: Path) -> None:
+    """Raise :class:`RebuildRefusedError` when one disc is named twice:
+    one folder twice, or two folders holding the same disc (the uuid in
+    their ``volume_info.json``).
+
+    With one drive, the drive's folder named twice reads the disc in it
+    once, whatever disc the owner meant (#1181 review): the other disc
+    was never read and its volume came back of unknown burn state.
+    """
+    by_path: dict[Path, list[Path]] = {}
+    for disc_path in disc_paths:
+        by_path.setdefault(Path(disc_path).resolve(), []).append(
+            Path(disc_path))
+    found = [
+        f"{names[0]} is named {len(names)} times (a drive's folder named "
+        f"twice reads only the disc that is in the drive when the rebuild "
+        f"runs, so with one drive the other discs are not read)"
+        for names in by_path.values() if len(names) > 1
+    ]
+    by_uuid: dict[str, list[Path]] = {}
+    for resolved, names in by_path.items():
+        uuid_ = _own_volume_uuid(resolved)
+        if uuid_ is not None:
+            by_uuid.setdefault(uuid_, []).append(names[0])
+    for folders in by_uuid.values():
+        if len(folders) > 1:
+            label = disc_label(folders[0])
+            found.append(
+                f"{f'disc {label}' if label else 'one disc'} is in "
+                f"{' and '.join(str(f) for f in folders)} (copies of one "
+                f"disc carry one catalog: name one of them)"
+            )
+    if not found:
+        return
+    raise RebuildRefusedError(
+        f"One disc is named more than once: {'; '.join(found)}. Nothing "
+        f"was rebuilt.",
+        recovery_hint=(
+            f"Name each disc once. With one drive, "
+            f"{ONE_DRIVE_STEPS.format(output=output_db)}"
+        ),
+    )
+
+
 def _refuse_other_archives(sources: list[_Source]) -> None:
     """Raise :class:`RebuildRefusedError` when the discs are of more than
     one archive (#1182), naming each archive's discs and backup sets
@@ -1110,12 +1160,47 @@ def _refuse_other_archives(sources: list[_Source]) -> None:
     if len(groups) < 2:
         return
     described = []
+    seen_names: dict[str, int] = {}
+    seen_labels: dict[str, int] = {}
     for n, group in enumerate(groups, 1):
         names = sorted({name for s in group for name in s.repos.values()})
+        for name in names:
+            seen_names[name] = seen_names.get(name, 0) + 1
+        for label in {label for s in group for label in s.labels}:
+            seen_labels[label] = seen_labels.get(label, 0) + 1
         held = (f"backup sets: {', '.join(names)}" if names
                 else "no backup set")
         described.append(
             f"Archive {n}: {', '.join(s.name for s in group)} ({held})."
+        )
+    same_names = sorted(n for n, k in seen_names.items() if k > 1)
+    if same_names:
+        # A catalog started again ('lcsas init' after the catalog was
+        # lost, then 'repo add'): the same backup sets under new ids,
+        # and label numbers that start again.  One archive's two
+        # catalogs, not another archive.
+        same_labels = sorted(lb for lb, k in seen_labels.items() if k > 1)
+        labels = (
+            f", and the label(s) {', '.join(same_labels[:3])}"
+            f"{' ...' if len(same_labels) > 3 else ''} name a different "
+            f"volume in each" if same_labels else ""
+        )
+        raise RebuildRefusedError(
+            f"These discs look like one archive whose catalog was started "
+            f"again (with 'lcsas init' after the catalog was lost): their "
+            f"backup sets have the same names ({', '.join(same_names)}) "
+            f"but not the same ids{labels}. {' '.join(described)} One "
+            f"catalog cannot hold both, so nothing was rebuilt.",
+            recovery_hint=(
+                "Rebuild from the discs of one of those catalogs only, and "
+                "keep every disc of both: each restores on its own. The "
+                "discs burned since the catalog was started again carry the "
+                "newer one. LCSAS cannot join the two; the README ('The "
+                "master catalog is lost') says why a catalog is never "
+                "started again with 'lcsas init' once an archive has discs. "
+                "If they are of two different archives instead, rebuild with "
+                "only the discs of the archive this catalog is for."
+            ),
         )
     raise RebuildRefusedError(
         f"These discs are of {len(groups)} different archives: no backup "
@@ -1128,6 +1213,22 @@ def _refuse_other_archives(sources: list[_Source]) -> None:
             "is of. Keep a disc of another archive with that archive."
         ),
     )
+
+
+#: How to rebuild with one drive, and with a drive for each disc (#1181):
+#: the refusals and the label line give the same steps.  The rebuild from
+#: the disc with the highest number alone is complete but for where the
+#: discs of its burn session are kept, and those it lists for 'verify'.
+ONE_DRIVE_STEPS = (
+    "put the disc with the highest number in the drive, run 'lcsas "
+    "catalog rebuild <its folder> --output {output}', and for each disc it "
+    "lists as having no record of where it is kept or whether it was "
+    "burned, put that disc in the drive and run 'lcsas verify <label> "
+    "--disc --location <where it is kept>'. With a drive for each disc, "
+    "name every disc in that one command instead; or copy catalog.db and "
+    "volume_info.json of each disc into a folder of its own and name those "
+    "folders."
+)
 
 
 # Tables whose rows a disc catalog does not bring: the schema version, and
@@ -1203,8 +1304,7 @@ def _refuse_output_with_records(output_db: Path) -> None:
         conn.close()
     if not holding:
         return
-    held = (f"{volumes} volume(s) and {repos} "
-            f"{'repository' if repos == 1 else 'repositories'}"
+    held = (f"{volumes} volume(s) and {repos} backup set(s)"
             if volumes or repos else "a catalog's records")
     raise RebuildRefusedError(
         f"The catalog at {output_db} already holds {held}. A rebuild makes "
@@ -1213,13 +1313,18 @@ def _refuse_output_with_records(output_db: Path) -> None:
         f"the discs say, so discs read in two runs would give another "
         f"catalog than the same discs read in one. Nothing was rebuilt.",
         recovery_hint=(
-            f"Move {name}, {name}-wal and {name}-shm (those that are there) "
-            f"out of {folder} into another folder and keep them. Then "
-            f"rebuild in one command from every disc you mean to read, the "
-            f"one with the highest number among them: lcsas catalog rebuild "
-            f"<disc folder>... --output {output_db}. Whatever the old "
-            f"catalog recorded after its newest disc was staged must then "
-            f"be recorded again: the rebuild says what."
+            f"If this is the catalog you use, it needs no rebuild: record a "
+            f"disc you found with 'lcsas verify <label> --disc --location "
+            f"<where it is kept>'. To rebuild it, move {name}, {name}-wal "
+            f"and {name}-shm (those that are there) out of {folder} into "
+            f"another folder and keep them. Then "
+            f"{ONE_DRIVE_STEPS.format(output=output_db)} "
+            f"Whatever the old catalog recorded after that disc was staged "
+            f"must then be recorded again: burns recorded from receipts "
+            f"('lcsas catalog import-receipts --allow-unhashed "
+            f"{folder / 'receipts'}{os.sep}*.json'), discs destroyed, lost "
+            f"or moved (the rebuild's last lines give those commands), "
+            f"locations added and backup sets retired."
         ),
     )
 
@@ -1464,8 +1569,9 @@ def rebuild_catalog(
             raised and nothing was merged.
 
     Raises:
-        RebuildRefusedError: the output holds records, or the discs are
-            of more than one archive.  Nothing was written.
+        RebuildRefusedError: a disc is named twice, the output holds
+            records, or the discs are of more than one archive.  Nothing
+            was written.
 
     Returns:
         :class:`RebuildResult` with merge statistics, warnings, and errors.
@@ -1474,6 +1580,7 @@ def rebuild_catalog(
     # version, whether every value fits this LCSAS, its labels and its
     # repositories.  A disc that cannot be merged is refused here, in
     # words.
+    _refuse_duplicates(disc_paths, output_db)
     sources = [_read_source(disc_path) for disc_path in disc_paths]
     readable = [s for s in sources if not s.refusal]
     # #1182: discs of two archives: stop before the output is touched.

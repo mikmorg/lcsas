@@ -39,6 +39,19 @@ from tests.unit.test_db_rebuild import (
     merged,
 )
 
+#: The one-drive steps every refusal hint and the label line give, with
+#: the output still to fill in (#1181 review).
+ONE_DRIVE = (
+    "put the disc with the highest number in the drive, run 'lcsas "
+    "catalog rebuild <its folder> --output {output}', and for each disc it "
+    "lists as having no record of where it is kept or whether it was "
+    "burned, put that disc in the drive and run 'lcsas verify <label> "
+    "--disc --location <where it is kept>'. With a drive for each disc, "
+    "name every disc in that one command instead; or copy catalog.db and "
+    "volume_info.json of each disc into a folder of its own and name those "
+    "folders."
+)
+
 
 def _disc_of(base: Path, name: str, repos: list[str],
              volumes: list[tuple[str, str]]) -> Path:
@@ -91,22 +104,27 @@ def test_an_output_with_records_is_refused_and_left_as_it_was(
     # Not merged, not migrated, no copy made beside it (#1235).
     assert _files(folder) == before
     assert str(refused.value) == (
-        f"The catalog at {output} already holds 1 volume(s) and 1 "
-        f"repository. A rebuild makes a new catalog from discs alone. It "
-        f"does not read discs into a catalog that holds records: those "
-        f"records would stay beside what the discs say, so discs read in "
-        f"two runs would give another catalog than the same discs read in "
-        f"one. Nothing was rebuilt."
+        f"The catalog at {output} already holds 1 volume(s) and 1 backup "
+        f"set(s). A rebuild makes a new catalog from discs alone. It does "
+        f"not read discs into a catalog that holds records: those records "
+        f"would stay beside what the discs say, so discs read in two runs "
+        f"would give another catalog than the same discs read in one. "
+        f"Nothing was rebuilt."
     )
+    receipts = folder / "receipts"
     assert refused.value.recovery_hint == (
-        f"Move catalog.db, catalog.db-wal and catalog.db-shm (those that "
-        f"are there) out of {folder} into another folder and keep them. "
-        f"Then rebuild in one command from every disc you mean to read, the "
-        f"one with the highest number among them: lcsas catalog rebuild "
-        f"<disc folder>... --output {output}. Whatever the old catalog "
-        f"recorded after its newest disc was staged must then be recorded "
-        f"again: the rebuild says what."
-    )
+        f"If this is the catalog you use, it needs no rebuild: record a "
+        f"disc you found with 'lcsas verify <label> --disc --location "
+        f"<where it is kept>'. To rebuild it, move catalog.db, "
+        f"catalog.db-wal and catalog.db-shm (those that are there) out of "
+        f"{folder} into another folder and keep them. Then {ONE_DRIVE} "
+        f"Whatever the old catalog recorded after that disc was staged "
+        f"must then be recorded again: burns recorded from receipts "
+        f"('lcsas catalog import-receipts --allow-unhashed "
+        f"{receipts}{os.sep}*.json'), discs destroyed, lost or moved (the "
+        f"rebuild's last lines give those commands), locations added and "
+        f"backup sets retired."
+    ).replace("{output}", str(output))
 
 
 def test_an_output_holding_only_the_init_location_is_used(
@@ -311,3 +329,183 @@ def test_discs_joined_through_another_disc_are_one_archive(
     assert result.ok, result.errors
     assert result.volumes_merged == 3
     assert _status(output, "u1") == "VERIFIED"
+
+
+# -- #1181 review: one drive, duplicates, copies, a partial run ---------
+
+
+def _newest_session(base: Path) -> tuple[Path, Path]:
+    """Two discs of one burn session (the reviewer's exp1/exp2): disc
+    'a' is volume 2's, staged first; disc 'b' is volume 3's, staged
+    after it, so its catalog lists volume 2 as STAGING too."""
+    def disc(name: str, own: int) -> Path:
+        d = _disc_of(base, name, ["r1"], [(_label(1), "u1")])
+        rows = [(f"INSERT INTO volumes (label, uuid, media_type, "
+                 f"capacity_bytes, status, created_at) VALUES ('{_label(n)}', "
+                 f"'u{n}', 'BD25', 25000000000, 'STAGING', "
+                 f"'2026-0{n}-01 00:00:00')", ()) for n in range(2, own + 1)]
+        _keep_mtime_write(d / "catalog.db", rows)
+        _write_volume_info(d, _label(own), f"u{own}")
+        return d
+    return disc("a", 2), disc("b", 3)
+
+
+def _said(capsys: pytest.CaptureFixture[str]) -> str:
+    """What the command printed, its lines joined."""
+    return " ".join(capsys.readouterr().out.split())
+
+
+def test_the_one_drive_way_lists_every_disc_to_record(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """With one drive, the rebuild reads the disc with the highest
+    number alone.  Its catalog lists the older disc of its burn session,
+    so that volume comes back of unknown burn state, and the command
+    prints the verify line for it as for the disc read.  The label line
+    names the discs read by label and gives the one-drive steps, never
+    the drive's folder as if the old disc were still in it.  A second
+    rebuild into that catalog (master's stepwise way, exp2) is refused."""
+    from lcsas.cli.main import main
+
+    a, b = _newest_session(tmp_path)
+    output = tmp_path / "home" / "catalog.db"
+    output.parent.mkdir()
+
+    assert main(["catalog", "rebuild", str(b), "--output", str(output)]) == 0
+
+    said = _said(capsys)
+    for label in (_label(2), _label(3)):
+        assert (f"lcsas verify {label} --disc --location <where it is "
+                f"kept>") in said
+    assert (
+        f"Labels continue after number 0003 ({_label(3)}), the highest "
+        f"number any disc read here knows (discs read: {_label(3)}). If you "
+        f"hold a disc with a higher number, rebuild again from it before "
+        f"staging: move catalog.db, catalog.db-wal and catalog.db-shm "
+        f"(those that are there) out of {output.parent}, then "
+        f"{ONE_DRIVE.format(output=output)}"
+    ) in said
+    with pytest.raises(RebuildRefusedError):
+        rebuild_catalog([a], output)
+
+
+def test_one_folder_named_twice_is_refused(tmp_path: Path) -> None:
+    """exp1 [b, b]: with one drive, the drive's folder named twice read
+    one disc, and the other disc's volume came back of unknown burn
+    state."""
+    _a, b = _newest_session(tmp_path)
+    output = tmp_path / "out.db"
+    with pytest.raises(RebuildRefusedError) as refused:
+        rebuild_catalog([b, b], output)
+    assert str(refused.value) == (
+        f"One disc is named more than once: {b} is named 2 times (a "
+        f"drive's folder named twice reads only the disc that is in the "
+        f"drive when the rebuild runs, so with one drive the other discs "
+        f"are not read). Nothing was rebuilt."
+    )
+    assert refused.value.recovery_hint == (
+        f"Name each disc once. With one drive, "
+        f"{ONE_DRIVE.format(output=output)}"
+    )
+    assert not output.exists()
+
+
+def test_one_disc_in_two_folders_is_refused(tmp_path: Path) -> None:
+    import shutil
+
+    a, _b = _newest_session(tmp_path)
+    copy = tmp_path / "copy-of-a"
+    shutil.copytree(a, copy)
+    with pytest.raises(RebuildRefusedError) as refused:
+        rebuild_catalog([a, copy], tmp_path / "out.db")
+    assert str(refused.value) == (
+        f"One disc is named more than once: disc {_label(2)} is in {a} and "
+        f"{copy} (copies of one disc carry one catalog: name one of them). "
+        f"Nothing was rebuilt."
+    )
+
+
+def test_a_copy_of_a_disc_needs_its_volume_info(tmp_path: Path) -> None:
+    """exp5: a copy of the older disc's catalog.db alone does not show
+    which disc it is, so its volume stays of unknown burn state; with
+    volume_info.json beside it, the copy reads as the disc."""
+    import shutil
+
+    a, b = _newest_session(tmp_path)
+    bare = tmp_path / "bare-a"
+    bare.mkdir()
+    shutil.copy(a / "catalog.db", bare / "catalog.db")
+    whole = tmp_path / "whole-a"
+    whole.mkdir()
+    for name in ("catalog.db", "volume_info.json"):
+        shutil.copy(a / name, whole / name)
+
+    bare_result = rebuild_catalog([bare, b], tmp_path / "bare.db")
+    whole_result = rebuild_catalog([whole, b], tmp_path / "whole.db")
+
+    assert bare_result.needs_verify == [_label(3)]
+    assert bare_result.burn_unknown == [_label(2)]
+    assert whole_result.needs_verify == [_label(2), _label(3)]
+    assert whole_result.burn_unknown == []
+
+
+def test_a_catalog_started_again_is_named_as_that(tmp_path: Path) -> None:
+    """exp5: 'lcsas init' after the catalog was lost, the backup set
+    added again (a new id), a disc burned (label numbers start again).
+    Not another archive: the message says what it looks like."""
+    old = _disc_of(tmp_path, "old", ["r1"], [(_label(1), "u1")])
+    again = _disc_of(tmp_path, "again", ["r1-new"], [(_label(1), "n1")])
+    for disc in (old, again):
+        _keep_mtime_write(disc / "catalog.db", [
+            ("UPDATE repositories SET name = 'photos'", ())])
+    _write_volume_info(again, _label(1), "n1")
+    with pytest.raises(RebuildRefusedError) as refused:
+        rebuild_catalog([old, again], tmp_path / "out.db")
+    assert str(refused.value) == (
+        "These discs look like one archive whose catalog was started again "
+        "(with 'lcsas init' after the catalog was lost): their backup sets "
+        "have the same names (photos) but not the same ids, and the "
+        f"label(s) {_label(1)} name a different volume in each. "
+        f"Archive 1: disc {_label(1)} ({again}) (backup sets: photos). "
+        f"Archive 2: disc at {old} (backup sets: photos). One catalog "
+        "cannot hold both, so nothing was rebuilt."
+    )
+    assert refused.value.recovery_hint == (
+        "Rebuild from the discs of one of those catalogs only, and keep "
+        "every disc of both: each restores on its own. The discs burned "
+        "since the catalog was started again carry the newer one. LCSAS "
+        "cannot join the two; the README ('The master catalog is lost') "
+        "says why a catalog is never started again with 'lcsas init' once "
+        "an archive has discs. If they are of two different archives "
+        "instead, rebuild with only the discs of the archive this catalog "
+        "is for."
+    )
+
+
+def test_a_partial_rebuild_says_to_move_its_output(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """exp1: one good disc and one damaged: the good one is merged, the
+    command exits 1 and says the output must be moved before a re-run,
+    which it then refuses."""
+    from lcsas.cli.main import main
+
+    _a, b = _newest_session(tmp_path)
+    bad = tmp_path / "bad"
+    bad.mkdir()
+    (bad / "catalog.db").write_bytes(b"garbage" * 100)
+    output = tmp_path / "home" / "catalog.db"
+    output.parent.mkdir()
+
+    assert main(["catalog", "rebuild", str(b), str(bad),
+                 "--output", str(output)]) == 1
+
+    assert (
+        f"The catalog at {output} holds only what the other discs gave. To "
+        f"rebuild with a disc named above, move catalog.db, catalog.db-wal "
+        f"and catalog.db-shm (those that are there) out of {output.parent} "
+        f"(a partial rebuild: you may delete them instead), then run the "
+        f"rebuild again with every disc."
+    ) in _said(capsys)
+    with pytest.raises(RebuildRefusedError):
+        rebuild_catalog([b], output)

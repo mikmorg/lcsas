@@ -301,11 +301,14 @@ class TestCmdCatalogRebuild:
 
         out = " ".join(capsys.readouterr().out.split())
         assert (f"The catalog at {out_db} already holds 1 volume(s) and 1 "
-                f"repository.") in out
+                f"backup set(s).") in out
         assert "Nothing was rebuilt." in out
-        assert ("Move master.db, master.db-wal and master.db-shm (those "
+        assert ("If this is the catalog you use, it needs no rebuild: "
+                "record a disc you found with 'lcsas verify <label> --disc "
+                "--location <where it is kept>'.") in out
+        assert ("move master.db, master.db-wal and master.db-shm (those "
                 f"that are there) out of {tmp_path} into another folder") in out
-        assert (f"lcsas catalog rebuild <disc folder>... --output {out_db}"
+        assert (f"'lcsas catalog rebuild <its folder> --output {out_db}'"
                 in out)
         assert "Catalog rebuild complete" not in out
 
