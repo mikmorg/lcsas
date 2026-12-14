@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
-from typing import TYPE_CHECKING, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from lcsas import __version__
 from lcsas.cli.commands.burn import cmd_burn_iso, cmd_burn_session
@@ -70,7 +70,16 @@ class _LcsasArgumentParser(argparse.ArgumentParser):
     "unrecognized arguments: --config x.toml", which never says the flag
     belongs before the subcommand.  The exit stays argparse's (status 2,
     nothing run); only the message gains the hint.
+
+    No flag may be shortened (#1209): ``allow_abbrev`` is off, so
+    ``--y`` is not ``--yes`` and ``verify --media`` is not
+    ``--media-batch``.  A name has no alias (ADR 0005).  Subparsers are
+    made with this class, so every command gets the same default.
     """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        kwargs.setdefault("allow_abbrev", False)
+        super().__init__(*args, **kwargs)
 
     def error(self, message: str) -> NoReturn:
         if message.startswith("unrecognized arguments:"):
@@ -97,8 +106,43 @@ _RENAMED_FLAGS = {
     "--stale-copies": "--stale-discs",
     "--out": "--output",
 }
+# Flags removed before v1.0.0, per command: command -> {flag: line}.
+# Scoped, unlike _RENAMED_FLAGS: --media, --repo and --force are real
+# flags of other commands.  Each fails with exit 2 and its line, never
+# runs (ADR 0005).
+_REMOVED_FLAGS: dict[tuple[str, ...], dict[str, str]] = {
+    # #1210: accepted and ignored before.
+    ("burn",): {
+        "--media": "a burn session keeps the media type it was staged "
+                   "with; choose it with lcsas stage --media, or with "
+                   "the media_type of lcsas stage --collection",
+        "--repo": "a burn session burns every volume it was staged "
+                  "with; choose the repositories with lcsas stage --repo",
+    },
+    ("restore", "from-disc"): {
+        "--skip-verify": "the Python reader checks every blob it reads; "
+                         "there is no check to skip",
+    },
+    # #1208: it aborted the session without the question 'session
+    # abort' asks (#1096).
+    ("stage",): {
+        "--force": "to abort a session (delete its volumes not yet "
+                   "burned), use lcsas session abort ID (lcsas session "
+                   "list shows the IDs); add --dry-run to see what it "
+                   "would do first",
+    },
+}
 # Top-level options that take a value (the next token is not the command).
 _VALUE_OPTIONS = ("--config", "--catalog", "--lock-timeout")
+
+
+def _removed_flag(command: list[str], flag: str) -> str | None:
+    """The "was removed" line for *flag* given to *command*, else None."""
+    for cmd, flags in _REMOVED_FLAGS.items():
+        if tuple(command[:len(cmd)]) == cmd and flag in flags:
+            return (f"lcsas: lcsas {' '.join(cmd)} {flag} was removed: "
+                    f"{flags[flag]}")
+    return None
 
 
 def renamed_message(argv: list[str]) -> str | None:
@@ -107,7 +151,9 @@ def renamed_message(argv: list[str]) -> str | None:
     The old commands ``lcsas key`` and ``lcsas copy``, the old
     subcommand ``lcsas restore standalone`` and the old flags fail with
     exit 2 and this message, never run (#934, #1009).  Checked before
-    argparse so no alias exists.
+    argparse so no alias exists.  A flag removed from one command
+    (:data:`_REMOVED_FLAGS`, #1208, #1210) fails the same way, with a
+    "was removed" line that says what to do instead.
     """
     command: list[str] = []
     skip = False
@@ -120,6 +166,9 @@ def renamed_message(argv: list[str]) -> str | None:
         flag = tok.split("=", 1)[0]
         if flag in _RENAMED_FLAGS:
             return f"lcsas: {flag} was renamed: use {_RENAMED_FLAGS[flag]}"
+        removed = _removed_flag(command, flag) if flag.startswith("--") else None
+        if removed is not None:
+            return removed
         if tok in _VALUE_OPTIONS:
             skip = True
         elif not tok.startswith("-") and len(command) < 2:
@@ -344,14 +393,8 @@ def build_parser() -> argparse.ArgumentParser:
     # --- burn ---
     burn_p = subparsers.add_parser("burn", help="Burn staged ISOs to disc.")
     burn_p.set_defaults(func=cmd_burn_session)
-    burn_p.add_argument("--media", type=str, default=None,
-                        help="Accepted but ignored: a burn session keeps the "
-                             "media type it was staged with (set it with "
-                             "`lcsas stage --media`).")
-    burn_p.add_argument("--repo", type=str, default=None, nargs="*",
-                        help="Accepted but ignored: a burn session burns every "
-                             "volume it was staged with (choose repositories "
-                             "with `lcsas stage --repo`).")
+    # #1210: no --media or --repo; a session keeps what it was staged
+    # with (_REMOVED_FLAGS says so).
     burn_p.add_argument("--session", type=str, default=None,
                         help="The burn session to burn (its ID, as printed or "
                              "as its staging folder is named, or 'latest'). "
@@ -442,14 +485,11 @@ def build_parser() -> argparse.ArgumentParser:
                          help="After a burn: delete a burn session's ISO "
                               "images and staging folders; its volumes and "
                               "discs stay in the catalog. For a session "
-                              "never burned, 'lcsas session abort' (or "
-                              "--force here); for staging-area folders no "
-                              "session owns, 'lcsas staging clean'.")
-    stage_p.add_argument("--force", action="store_true",
-                         help="With --clean: also abort a never-burned "
-                              "session, deleting its volumes and returning "
-                              "their packs to the unarchived pool. A "
-                              "burned volume is never deleted.")
+                              "never burned, 'lcsas session abort'; for "
+                              "staging-area folders no session owns, "
+                              "'lcsas staging clean'.")
+    # #1208: no --force; 'session abort' is the one way to abort, and
+    # it asks first (_REMOVED_FLAGS says so).
     stage_p.add_argument("--session", type=str, default=None,
                          help="Burn session ID for --clean, as printed or "
                               "as its staging folder is named (default: "
@@ -912,10 +952,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Pack cache directory: each disc's packs are copied here the "
              "first time the disc is read, so each disc is needed once.",
     )
-    fromdisc_p.add_argument(
-        "--skip-verify", action="store_true", default=False,
-        help="No effect: the Python reader checks every blob it reads.",
-    )
+    # #1210: no --skip-verify; the reader checks every blob it reads.
 
     # --- consolidate ---
     cons_p = subparsers.add_parser("consolidate", help="Merge volumes into a larger one.")
@@ -1081,6 +1118,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--yes", action="store_true", default=False,
         help="Abort without asking (for scripts); then name the session by "
              "its ID, not 'latest'. Without a terminal, abort needs --yes.",
+    )
+    sess_abort_p.add_argument(
+        "--dry-run", "-n", action="store_true", default=False,
+        help="Show what the abort would delete (its volumes never burned, "
+             "their packs, ISO images and staging folder, and the volumes "
+             "a consolidation returns to VERIFIED), after every check that "
+             "would refuse it; delete nothing and ask nothing.",
     )
     sess_abort_p.add_argument(
         "--volume", type=str, default=None,

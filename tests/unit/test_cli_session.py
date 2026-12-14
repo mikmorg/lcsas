@@ -228,8 +228,9 @@ class TestCmdSessionAbort:
         assert not iso_path.exists()
         assert not session_dir.exists()
 
-    def test_stage_clean_unburned_refuses_then_force(self, tmp_path, capsys):
-        """`stage --clean` refuses on an unburned session; --force reclaims."""
+    def test_stage_clean_unburned_refuses_then_abort(self, tmp_path, capsys):
+        """`stage --clean` refuses on an unburned session; `session abort`
+        reclaims.  `stage --clean --force` is refused, naming it (#1208)."""
         from lcsas.db.connection import get_connection
         from lcsas.db.queries import get_unarchived_packs
 
@@ -246,6 +247,11 @@ class TestCmdSessionAbort:
 
         rc = main(["--config", cfg, "stage", "--clean", "--force",
                    "--session", "sess-abort-001"])
+        assert rc == 2
+        assert "lcsas session abort ID" in capsys.readouterr().err
+
+        rc = main(["--config", cfg, "session", "abort", "--yes",
+                   "sess-abort-001"])
         assert rc == 0
 
         conn = get_connection(db)

@@ -189,6 +189,76 @@ def test_abort_volume_asks_too(tmp_path, capsys, monkeypatch):
     assert _volumes(db) == 1
 
 
+def _add_to_session(db: str, label: str, status: str) -> None:
+    """Another volume of sess-abort-001, with *status*."""
+    from lcsas.db.sessions import add_session_volume
+    from lcsas.db.volumes import create_volume
+
+    conn = get_connection(db)
+    try:
+        vol = create_volume(
+            conn, label=label, uuid=f"uuid-{label}", media_type="TEST_TINY",
+            capacity_bytes=2_097_152, status=status,
+        )
+        add_session_volume(conn, "sess-abort-001", vol.volume_id,
+                           f"/nowhere/{label}.iso", iso_sha256="")
+    finally:
+        conn.close()
+
+
+def test_abort_question_names_only_the_volumes_it_deletes(
+    tmp_path, capsys, monkeypatch,
+):
+    """#1208 review: a partly burned session's verified volume stays, so
+    the question does not list it."""
+    cfg, db, iso = _session(tmp_path)
+    _add_to_session(db, "DONE_VOL", "VERIFIED")
+    capsys.readouterr()
+    monkeypatch.setattr("builtins.input", _no_terminal)
+    assert main(["--config", cfg, "session", "abort"]) == 1
+    out = _out(capsys)
+    assert "it deletes its volumes that were never burned (TEST_VOL " \
+        "(STAGING))" in out
+    assert "DONE_VOL" not in out
+    assert _volumes(db) == 2
+    assert iso.exists()
+
+
+def test_abort_refusal_comes_before_the_question(
+    tmp_path, capsys, monkeypatch,
+):
+    """A session the abort would refuse is refused without asking."""
+    cfg, db, iso = _session(tmp_path)
+    _add_to_session(db, "BURNED_VOL", "BURNED")  # no disc recorded
+    capsys.readouterr()
+    monkeypatch.setattr("builtins.input", _never_asked)
+    assert main(["--config", cfg, "session", "abort"]) == 1
+    out = _out(capsys)
+    assert "Refusing to clean or abort session sess-abort-001" in out
+    assert "This aborts burn session" not in out
+    assert _volumes(db) == 2
+    assert iso.exists()
+
+
+@pytest.mark.parametrize("extra", [[], ["--yes"], ["--volume", "TEST_VOL"]])
+def test_abort_dry_run_deletes_nothing_and_asks_nothing(
+    tmp_path, capsys, monkeypatch, extra,
+):
+    """#1208 review: the preview 'stage --clean --force --dry-run' gave
+    (#1085), on the command that aborts; 'latest' is fine, nothing goes."""
+    cfg, db, iso = _session(tmp_path)
+    capsys.readouterr()
+    monkeypatch.setattr("builtins.input", _never_asked)
+    assert main(["--config", cfg, "session", "abort", "--dry-run",
+                 *extra]) == 0
+    out = _out(capsys)
+    assert "[DRY RUN] Would delete volume TEST_VOL" in out
+    assert "2 pack(s) would return to the unarchived pool" in out
+    assert "Nothing was deleted" in out
+    assert _volumes(db) == 1
+    assert iso.exists()
+
+
 # -- parsing ------------------------------------------------------------------
 
 @pytest.mark.parametrize("argv,verbose", [

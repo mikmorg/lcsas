@@ -167,14 +167,14 @@ def test_session_abort_refuses_rebuilt_burned_volumes(rebuilt, caplog):
     _assert_untouched(rebuilt)
 
 
-@pytest.mark.parametrize("force", [False, True])
-def test_stage_clean_refuses_rebuilt_burned_volumes(rebuilt, caplog, force):
+def test_stage_clean_refuses_rebuilt_burned_volumes(rebuilt, caplog):
     caplog.clear()
     rc = main(["--config", str(rebuilt["cfg"]), "stage", "--clean",
-               "--session", rebuilt["session_id"],
-               *(["--force"] if force else [])])
+               "--session", rebuilt["session_id"]])
     assert rc == 1
-    assert "never deleted, even with --force" in caplog.text
+    # #1208: no --force to name; nothing deletes such a volume.
+    assert "never deleted. Nothing was deleted." in caplog.text
+    assert "--force" not in caplog.text
     _assert_untouched(rebuilt)
 
 

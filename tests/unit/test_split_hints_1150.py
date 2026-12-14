@@ -201,8 +201,9 @@ def test_clean_refusal_gives_the_split_fix(waiting, caplog):
     before = _clean(waiting, caplog)
     assert (f"Re-burn the session ('lcsas burn --session {sid}'), or abort "
             f"it ('lcsas session abort {sid}') to return the packs to the "
-            f"unarchived pool. Use --force to clean AND abort in one "
-            f"step.") in before
+            f"unarchived pool.") in before
+    # #1208: stage --clean has no --force to point at.
+    assert "--force" not in before
     _split(waiting, when=AFTER)
     after = _clean(waiting, caplog)
     assert "lcsas burn" not in after
@@ -210,8 +211,8 @@ def test_clean_refusal_gives_the_split_fix(waiting, caplog):
     assert (f"Burn session {sid} ({label}) {_LATE}: its discs do not show "
             f"that split") in after
     assert (f"Discard it and stage again: 'lcsas session abort {sid}', then "
-            f"'lcsas stage --for-location Home'. Use --force to clean AND "
-            f"abort in one step.") in after
+            f"'lcsas stage --for-location Home'.") in after
+    assert "--force" not in after
     # Nothing was cleaned.
     assert waiting["conn"].execute(
         "SELECT status FROM burn_sessions").fetchone()[0] != "CLEANED"

@@ -391,8 +391,9 @@ unless noted otherwise.
    the reader asks for each further disc, as `python_reader.py` does;
    with `--volume-dir`, or with no terminal, it does not ask.
    `--snapshot latest` (the default) restores the newest snapshot by
-   time; a full ID or a unique prefix names one.  `--skip-verify` has
-   no effect: the reader authenticates every blob.
+   time; a full ID or a unique prefix names one.  The reader
+   authenticates every blob, so `from-disc` has no `--skip-verify`
+   (#1210).
 
 **Expected outcome:** Files restored to `restore_folder`, log line
 identifying the snapshot ID and hostname

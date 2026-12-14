@@ -1115,7 +1115,7 @@ class TestCleanSession:
 
     def test_clean_session_refuses_burned_without_verified_copy(self, env):
         """A BURNED volume with no volume_copies row is never deleted by
-        clean, even with --force.  #369 deleted it under --force (a failed
+        clean, even with force=True.  #369 deleted it under --force (a failed
         verify before #483 left the volume BURNED with no disc row), but a
         catalog rebuilt from discs records the newest burned volumes the
         same way (#678), and for those a disc exists."""
@@ -1134,8 +1134,8 @@ class TestCleanSession:
             ).fetchone()[0] == 0
 
         for force in (False, True):
-            with pytest.raises(ValueError, match="never deleted, even with "
-                                                 "--force"):
+            with pytest.raises(ValueError, match=r"never deleted\. Nothing "
+                                                 r"was deleted\."):
                 orch.clean_session(result.session_id, force=force)
         for m in result.manifests:
             assert get_volume_by_id(conn, m.volume_id).status == "BURNED"
