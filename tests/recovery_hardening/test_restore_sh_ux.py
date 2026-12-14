@@ -434,6 +434,34 @@ def test_auto_recovery_from_meta_toplevel_no_args(tmp_path: Path) -> None:
     assert str(home / "restored") in args, args
 
 
+def test_auto_recovery_ignores_a_scripts_folder_beside_the_copy(tmp_path: Path) -> None:
+    """#1196: a META disc copy run where it is (~/lcsas-meta) with a
+    folder named scripts beside it (~/scripts): the recovery tree is the
+    copy's own recovery/, not the parent folder."""
+    meta = _make_meta_top(tmp_path)
+    (tmp_path / "scripts").mkdir()
+    target = tmp_path / "restored"
+
+    env = {
+        **os.environ,
+        "LCSAS_RELOCATED": "/fake/meta",
+        "LCSAS_ALLOW_NO_PACK_SEARCH": "1",
+        "LCSAS_MOUNT_DIRS": "",
+    }
+    res = subprocess.run(
+        ["sh", str(meta / "restore.sh"), "--restore-folder", str(target)],
+        capture_output=True, text=True, env=env, timeout=15,
+        input="stub-pw\n",
+    )
+    assert res.returncode == 0, (
+        f"rc={res.returncode}\nstdout:\n{res.stdout}\nstderr:\n{res.stderr}")
+    args = _stub_args(res.stdout)
+    assert args, f"stub binary did not run; stderr:\n{res.stderr}"
+    want = os.path.realpath(meta / "recovery" / "metadata" / "alpha")
+    assert any(os.path.realpath(a) == want for a in args), args
+    assert "lacks all recovery binaries" not in res.stderr
+
+
 # ── add_pack_search edge cases ────────────────────────────────────────
 
 

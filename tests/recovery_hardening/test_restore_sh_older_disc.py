@@ -115,12 +115,15 @@ def _run(archive: Archive, tmp: Path, discs: list[Path], *, stdin: str = "",
     )
 
 
-#: #1002: the older-disc question, when the copy in hand is the META disc's.
+#: #1002: the older-disc question, when the copy in hand is the META disc's;
+#: its S line warns that the copy may name a backup on no disc (#1229).
 QUESTION = (
     "\nIf you have a newer data disc, put it in now.\n"
     "ENTER: I put in another disc: look again.\n"
     "O then ENTER: I have no newer disc: restore the OLDER backup on this one.\n"
-    "S then ENTER: use the copy from the META disc.  Q then ENTER: quit.\n"
+    "S then ENTER: use the copy from the META disc.\n"
+    "  The META disc's copy may name a backup that is on no disc.\n"
+    "Q then ENTER: quit.\n"
     "ENTER, O, S or Q: ")
 #: #1002: said before the restore starts, after O.
 OLDER_BEFORE = ("You chose an older disc.  The backup restored next is the newest "

@@ -1375,7 +1375,9 @@ program, and it asks for each data disc it needs.
    A backup set that is not listed may have been retired: then
    DISC/metadata/RETIRED_SETS.txt has a line for it, id|label|date|name,
    and the label is the last disc that holds its files.  Start again
-   from step 1 with that disc as the newest data disc.
+   from step 1 with that disc as the newest data disc.  If you do not
+   have it, use the highest-numbered data disc you have that is listed
+   for it on the estate card.
 
 3. Save the password in a file, ~/password.txt, with nothing else in
    it.  If it is split into share cards, rebuild it from the cards as
@@ -1426,7 +1428,9 @@ first: that needs as much free space as the discs hold.
    A backup set that is not listed may have been retired: then
    DISC/metadata/RETIRED_SETS.txt has a line for it, id|label|date|name,
    and the label is the last disc that holds its files.  Start again
-   from step 1 with that disc as the newest data disc.
+   from step 1 with that disc as the newest data disc.  If you do not
+   have it, use the highest-numbered data disc you have that is listed
+   for it on the estate card.
 
 4. Copy the pack files of every disc, the newest one too, into the
    same folder: put in each data disc in turn, and run, for each one,

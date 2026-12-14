@@ -1383,8 +1383,10 @@ def test_disc_text_with_a_quote_is_never_run(fresh: _Wine, tmp_path: Path) -> No
     try:
         _map_drive(wine.prefix, "d", meta)
         _map_drive(wine.prefix, "e", odd)
+        # A disc with no label in reach is asked about since #1229 (the
+        # owner, 2026-12-14): the question is not what this test is for.
         run = _Run(wine, "D:\\recovery\\scripts\\restore.bat",
-                   {"LCSAS_NO_RELOCATE": "1"})
+                   {"LCSAS_NO_RELOCATE": "1", "LCSAS_NEWEST_DISC_PROMPT": "0"})
         try:
             seen = run.answer("Which one do you want to restore? [1]: ", "q")
         finally:

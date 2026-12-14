@@ -208,6 +208,14 @@ in this order.  Each one says how to answer.
      goes on with the disc that is in.  Q then ENTER stops (exit code
      65).  This is asked on a terminal only; LCSAS_NEWEST_DISC_PROMPT=0
      skips it.
+     A data disc that is in but has no label in its VOLUME_INFO.txt
+     is not taken for the newest, and its copy of a backup set is not
+     used when the META disc has one: restore.sh says it has no label
+     and asks for a labelled one.  Run off the META disc, that is the
+     question above for no data disc in; otherwise it is "Put in the
+     highest-numbered data disc you have, then press ENTER.", and
+     after the third ENTER with no labelled data disc in, the restore
+     goes on with the copies on the META disc.
      If the disc you put in may be an older one (it knows fewer
      backups of a set than the copy in hand), restore.sh says so and
      asks what to do: see "A WRONG OR MIXED-UP DISC".
@@ -233,7 +241,14 @@ in this order.  Each one says how to answer.
      ENTER takes ~/restored; or type the full path of a folder,
      starting with / or ~/.  Q then ENTER stops (exit code 65).  A
      folder inside the tools folder, or one it cannot restore into,
-     is refused, and it asks again.  Name the folder in advance with
+     is refused, and it asks again.  A folder in RAM (a live USB
+     stick's home folder, or a /tmp in RAM) is lost when the computer
+     is turned off: restore.sh says so and asks
+         Continue restoring into RAM anyway? [y/N]
+     y keeps it; any other answer asks for the folder again.  A
+     folder named with --restore-folder is asked about the same way,
+     before the password; there any answer but y stops (exit code
+     65).  Name the folder in advance with
      --restore-folder DIR and this question is not asked for the
      first set; with nobody to answer, ~/restored is used.  For a
      second backup set (see question 6) the folder offered is a NEW
@@ -387,6 +402,8 @@ and its password as usual:
 
   sh /mnt/restore.sh --list-snapshots
 
+It keeps the tools folder, so a restore that stopped can still be
+carried on with resume.sh (see THE TOOLS FOLDER).
 (restore.bat takes --list-snapshots too.)  By hand:
 
 Each backup set's keys, index and snapshots are in its own folder,
@@ -977,7 +994,9 @@ data disc in reach.  Two things can go wrong, and the script says so:
         If you have a newer data disc, put it in now.
         ENTER: I put in another disc: look again.
         O then ENTER: I have no newer disc: restore the OLDER backup on this one.
-        S then ENTER: use the copy from the META disc.  Q then ENTER: quit.
+        S then ENTER: use the copy from the META disc.
+          The META disc's copy may name a backup that is on no disc.
+        Q then ENTER: quit.
 
     ENTER looks again.  With the same disc still in, the script says
     so and asks again; the third ENTER in a row with the same disc
@@ -993,9 +1012,12 @@ data disc in reach.  Two things can go wrong, and the script says so:
     one read from a disc it names):
     the newest backup, whose data may be on discs you are then asked
     for (type s at a disc you do not have; see A DISC IS MISSING OR
-    WILL NOT READ).  The script cannot tell an older disc from a newer
-    one from which the owner removed a backup, so it asks.  With
-    nobody to answer, the disc is used.
+    WILL NOT READ).  The META disc's copy may name a backup that is on
+    no disc, as its S line says.  If that backup's files are on no
+    disc either, the restore asks for a disc that does not exist, as
+    for S at the newest data disc question.  The script cannot tell an
+    older disc from a newer one from which the owner removed a backup,
+    so it asks.  With nobody to answer, the disc is used.
   * A disc of ANOTHER LCSAS archive (none of its backup sets is this
     archive's): it is refused, its backup sets are not listed and its
     catalog is not used.  Take it out and put in a disc of this

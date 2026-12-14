@@ -68,6 +68,8 @@
 # there too.  It is removed after a restore that succeeds, or that
 # finishes with items not restored (exit 4) unless a disc was not there,
 # and kept after any other exit, so `sh <tools>/resume.sh` can carry on.
+# --list-snapshots restores nothing and keeps it, so a stopped restore
+# can still be carried on (#1193).
 
 set -eu
 
@@ -186,22 +188,71 @@ host_triple() {
 # exercisable on hosts that have findmnt.  Used for the restore target
 # (BOOT-05) and for the tools folder (a live USB's $HOME is RAM).
 target_fstype() {
+    target_mount_col "$1" FSTYPE
+}
+
+# target_mount_col DIR COLUMN: the SOURCE, FSTYPE or OPTIONS of the
+# filesystem holding DIR, as findmnt names them (the columns 1, 3 and 4
+# of /proc/mounts); empty when undetectable.  Never returns non-zero.
+target_mount_col() {
     if [ -z "${LCSAS_PROC_MOUNTS:-}" ] && command -v findmnt >/dev/null 2>&1; then
-        findmnt -n -o FSTYPE --target "$1" 2>/dev/null || true
+        findmnt -n -o "$2" --target "$1" 2>/dev/null || true
         return 0
     fi
     _tft_table="${LCSAS_PROC_MOUNTS:-/proc/mounts}"
     [ -r "$_tft_table" ] || return 0
+    case "$2" in
+        SOURCE) _tft_col=1 ;;
+        FSTYPE) _tft_col=3 ;;
+        *)      _tft_col=4 ;;
+    esac
     # Longest-prefix match of the target's canonical path against the
     # mount-point column; same-length later entries win (overmounts
     # append to the table).
-    awk -v p="$(cd "$1" 2>/dev/null && pwd -P)" '
+    awk -v p="$(cd "$1" 2>/dev/null && pwd -P)" -v c="$_tft_col" '
         {
             pre = ($2 == "/") ? "/" : $2 "/"
             if (p != "" && (p == $2 || index(p, pre) == 1) &&
-                length($2) >= l) { l = length($2); t = $3 }
+                length($2) >= l) { l = length($2); t = $c }
         }
         END { print t }' "$_tft_table" 2>/dev/null || true
+    return 0
+}
+
+# ram_fstype DIR: the type of the filesystem holding DIR when what is
+# written there is kept in RAM, else nothing (#1195).  That is tmpfs or
+# ramfs, and the root of a live USB session, which findmnt calls
+# overlay (or aufs), not tmpfs: one whose upperdir= is on a tmpfs
+# (Debian, Fedora: under /run); Ubuntu's, whose source is /cow, when its
+# upperdir= is not to be seen from the session; and an older Fedora's
+# /dev/mapper/live-rw.  An overlay whose upper layer is on a disk (a
+# container's, or a live stick's with persistence, which Ubuntu names
+# /cow too) is not in RAM.  Never returns non-zero.
+ram_fstype() {
+    _rft_t="$(target_fstype "$1")"
+    case "$_rft_t" in
+        tmpfs|ramfs) printf '%s\n' "$_rft_t"; return 0 ;;
+    esac
+    _rft_src="$(target_mount_col "$1" SOURCE)"
+    if [ "$_rft_src" = /dev/mapper/live-rw ]; then
+        printf '%s\n' "${_rft_t:-live-rw}"
+        return 0
+    fi
+    case "$_rft_t" in
+        overlay|overlayfs|aufs) ;;
+        *) return 0 ;;
+    esac
+    _rft_up="$(target_mount_col "$1" OPTIONS | tr ',' '\n' \
+               | sed -n 's/^upperdir=//p' | sed -n 1p)"
+    if [ -n "$_rft_up" ] && [ -d "$_rft_up" ]; then
+        case "$(target_fstype "$_rft_up")" in
+            tmpfs|ramfs) printf '%s\n' "$_rft_t" ;;
+        esac
+        return 0
+    fi
+    case "$_rft_src" in
+        /cow|cow) printf '%s\n' "$_rft_t" ;;
+    esac
     return 0
 }
 
@@ -699,15 +750,13 @@ relocate_to_ram() {
     unset _bin_kb _meta_md _meta_kb _meta_set _reuse _copy_ok
 
     # A live USB stick keeps $HOME (and /tmp) in RAM.
-    case "$(target_fstype "$ramdir")" in
-        tmpfs|ramfs)
-            cat >&2 <<EOF
+    if [ -n "$(ram_fstype "$ramdir")" ]; then
+        cat >&2 <<EOF
 [lcsas-restore] note: $ramdir is in RAM (normal on a live USB stick).
                 It is lost when this computer is turned off, so a
                 stopped restore can be carried on only until then.
 EOF
-            ;;
-    esac
+    fi
 
     LCSAS_RELOCATED="$orig_mount"
     LCSAS_TOOLS_DIR="$ramdir"
@@ -723,13 +772,19 @@ EOF
 # var (set by hand or by a test harness); otherwise leave empty.
 META_DISC="${LCSAS_RELOCATED:-${LCSAS_META_DISC:-}}"
 
-# When invoked as $RECOVERY/scripts/restore.sh, RECOVERY is parent dir.
 # When invoked as $META/restore.sh (top-level), RECOVERY is $META/recovery.
+# When invoked as $RECOVERY/scripts/restore.sh, RECOVERY is parent dir.
+# The disc's own layout is tried first (#1196): the test for the second
+# was always true where a folder named scripts sat beside the folder
+# that holds restore.sh (~/scripts beside ~/lcsas-meta, say), and the
+# parent folder was taken for the recovery tree.
 AUTO_RECOVERY=""
-if [ -d "$SCRIPT_DIR/../scripts" ] && [ "$SCRIPT_DIR" != "$SCRIPT_DIR/../scripts" ]; then
-    AUTO_RECOVERY="$(cd "$SCRIPT_DIR/.." && pwd -P)"
-elif [ -d "$SCRIPT_DIR/recovery/scripts" ]; then
+if [ -d "$SCRIPT_DIR/recovery/scripts" ]; then
     AUTO_RECOVERY="$SCRIPT_DIR/recovery"
+else
+    case "$SCRIPT_DIR" in
+        */scripts) AUTO_RECOVERY="$(cd "$SCRIPT_DIR/.." && pwd -P)" ;;
+    esac
 fi
 
 RECOVERY=""
@@ -882,8 +937,8 @@ FLAGS AND ENVIRONMENT VARIABLES:
   LCSAS_ALLOW_TMPFS_RESTORE_FOLDER
                           1 → skip the 'Continue restoring into RAM
                           anyway?' prompt when the restore folder sits on
-                          a RAM-backed filesystem (tmpfs/ramfs).  The
-                          warning still prints.
+                          a RAM-backed filesystem (tmpfs/ramfs, or a live
+                          USB session's root).  The warning still prints.
   LCSAS_FORBID_TMPFS_RESTORE_FOLDER
                           1 → refuse a RAM-backed restore folder outright,
                           even with no TTY attached.  For automation
@@ -1464,7 +1519,19 @@ _restore_exit_handler() {
     # questions leaves nothing to carry on, and with no tier that can
     # run here (NO_METHOD) resume.sh could not carry on either.
     if [ -n "${TOOLS:-}" ] && [ -f "$TOOLS/$TOOLS_MARK" ]; then
-        if [ "$rc" -eq 0 ] || [ "${RESTORE_DONE:-0}" = 1 ]; then
+        if [ "${LIST_SNAPSHOTS:-0}" = 1 ]; then
+            # --list-snapshots restores nothing (#1193): the folder is
+            # kept, as restore.bat keeps it (only one with nothing in it
+            # goes).  It was removed after a listing that worked, and
+            # with it a stopped restore's pack cache and resume.sh.
+            if [ -f "$TOOLS/resume.sh" ] || [ -d "$TOOLS/recovery" ] \
+               || [ -d "$TOOLS/pack-cache" ]; then
+                printf '[restore.sh] the tools copied from the disc stay in %s for the next run\n' \
+                       "$TOOLS" >&2
+            else
+                tools_dir_remove "$TOOLS"
+            fi
+        elif [ "$rc" -eq 0 ] || [ "${RESTORE_DONE:-0}" = 1 ]; then
             cd / 2>/dev/null
             tools_dir_remove "$TOOLS"
             _eh_tools="$TOOLS"
@@ -2185,9 +2252,15 @@ fi
 # in it at all), so "latest" meant the META disc's latest.  A data disc
 # already in may be an older one too.  So, before the backup set menu,
 # the script asks for the highest-numbered data disc (owner, rc14 Q7a):
-# - run off the META disc with no data disc in yet: put it in (below);
+# - run off the META disc with no labelled data disc in yet: put it in
+#   (below); one in with no label is said at the first ENTER;
 # - with a labelled data disc in: its label is shown, ENTER keeps it, a
-#   higher one put in is taken (highest_disc_question).
+#   higher one put in is taken (highest_disc_question);
+# - not run off the META disc, with a data disc in that has no label:
+#   said, and the highest-numbered data disc asked for (the same
+#   question).
+# Owner, 2026-12-14 (#1229): a data disc in with no label was not asked
+# about, and the restore went on with the copies on the META disc.
 # Only when someone can answer: on a terminal (see is_interactive),
 # never for a pipe or a script; LCSAS_NEWEST_DISC_PROMPT=0 skips it, and
 # so do the next set's run and a resumed one (they set it).  POSIX sh
@@ -2212,7 +2285,11 @@ newest_disc_wanted() {
     [ "${LCSAS_NEWEST_DISC_PROMPT:-1}" != 0 ] || return 1
     [ "$META_HERE" = 1 ] || return 1
     is_interactive || return 1
-    [ -z "$(data_discs)" ]
+    # No LABELLED data disc in (#1229 review): a folder with metadata/
+    # and no label must not cost the reader the box's take-the-META-
+    # disc-out steps.
+    top_disc
+    [ -z "$TOP_LABEL" ]
 }
 # top_disc: TOP_LABEL, the label of the newest data disc in now, and
 # TOP_DIR, where it is; TOP_LABEL is empty with no data disc in, or none
@@ -2243,16 +2320,18 @@ say_no_data_disc() {
         printf '    sudo mount /dev/sr0 /mnt\n' >&2
     fi
 }
-# highest_disc_wanted: the question with a data disc in (rc14 Q10).
+# highest_disc_wanted: the question with a data disc in (rc14 Q10),
+# with a label or without one (owner, 2026-12-14).
 highest_disc_wanted() {
     [ "${LCSAS_NEWEST_DISC_PROMPT:-1}" != 0 ] || return 1
     is_interactive || return 1
-    top_disc
-    [ -n "$TOP_LABEL" ]
+    [ -n "$(data_discs)" ]
 }
-# highest_disc_question: a labelled data disc is in (rc14 Q10).  Its
-# label is shown, and ENTER with it still in keeps it.  A disc put in
-# that is not lower-numbered than every disc shown so far is taken.  A
+# highest_disc_question: a data disc is in (rc14 Q10).  Its label is
+# shown, and ENTER with it still in keeps it.  One with no label is said
+# to have none, and the highest-numbered data disc is asked for (owner,
+# 2026-12-14).  A disc put in that is not lower-numbered than every disc
+# shown so far is taken.  A
 # lower-numbered one is said, and the question is asked again about it
 # (ENTER then keeps it).  No labelled data disc in at an ENTER: said,
 # and asked for again.  The third ENTER goes on with the disc that is
@@ -2264,6 +2343,10 @@ highest_disc_question() {
     _hd_high="$_hd_lab"
     _hd_n=0
     _hd_eof=0
+    if [ -z "$_hd_lab" ]; then
+        printf '\n' >&2
+        say_no_data_disc
+    fi
     while :; do
         if [ -n "$_hd_lab" ]; then
             printf '\nThe disc in the drive is %s.\n' "$_hd_lab" >&2
@@ -2271,7 +2354,8 @@ highest_disc_question() {
             printf 'If %s is the highest, press ENTER.\n' "$_hd_lab" >&2
             printf 'Otherwise put in the higher one, then press ENTER. ' >&2
         else
-            printf 'Put in the highest-numbered data disc you have, then press ENTER. ' >&2
+            # A blank line first, as restore.bat's :newest_in_ask.
+            printf '\nPut in the highest-numbered data disc you have, then press ENTER. ' >&2
         fi
         _hd_ans=""
         if [ "$_hd_eof" = 1 ] || ! IFS= read -r _hd_ans; then
@@ -2531,11 +2615,16 @@ if [ "${LCSAS_RESUME:-0}" != 1 ]; then
         [ -n "$_od_top" ] || break
         _od_dir="${_od_top#*"$TAB"}"
         _od_lab="$(disc_label "$_od_dir")"
+        # A data disc with no label: its copy is not used (it ranks below
+        # the META disc's, below), so nothing to ask (#1229 review), as
+        # restore.bat's :older_check, which needs NEWEST_ROOT.
+        [ -n "$_od_lab" ] || break
         _od_list="$(older_sets "$_od_dir" "$_od_lab")"
         [ -n "$_od_list" ] || break
         printf '\n' >&2
         # _od_use: what S keeps, in the words of the lines above it.
         _od_use=""
+        _od_meta=0
         while IFS="$TAB" read -r _od_id _od_n _od_m _od_from; do
             [ -n "$_od_id" ] || continue
             _od_b=backups
@@ -2544,6 +2633,7 @@ if [ "${LCSAS_RESUME:-0}" != 1 ]; then
                 _od_where="the copy read from the disc labelled $_od_from"
             else
                 _od_where="the copy from the META disc"
+                _od_meta=1
             fi
             case "$_od_use" in
                 ''|"$_od_where") _od_use="$_od_where" ;;
@@ -2578,14 +2668,18 @@ ODEOF
             printf '\nIf you have a newer data disc, put it in now.\n' >&2
             printf 'ENTER: I put in another disc: look again.\n' >&2
             printf 'O then ENTER: I have no newer disc: restore the OLDER backup on this one.\n' >&2
-            if [ "$_od_use" = "the copy from the META disc" ]; then
-                printf 'S then ENTER: use the copy from the META disc.  Q then ENTER: quit.\n' >&2
-            else
-                # S keeps the copy in hand, which is not always the META
-                # disc's: the line says which, as the lines above do.
-                printf 'S then ENTER: use %s.\n' "$_od_use" >&2
-                printf 'Q then ENTER: quit.\n' >&2
+            # S keeps the copy in hand, which is not always the META
+            # disc's: the line says which, as the lines above do.
+            printf 'S then ENTER: use %s.\n' "$_od_use" >&2
+            if [ "$_od_meta" = 1 ]; then
+                # Owner 2026-12-14 (#1229): a META disc made before #1176
+                # knows backups made after the newest data disc, whose
+                # files may be on no disc; and a backup that added no
+                # files is on the META disc and on no data disc.  Said
+                # whenever a copy S keeps is the META disc's.
+                printf "  The META disc's copy may name a backup that is on no disc.\n" >&2
             fi
+            printf 'Q then ENTER: quit.\n' >&2
             printf 'ENTER, O, S or Q: ' >&2
             _od_ans=""
             if [ "$_od_eof" = 1 ] || ! IFS= read -r _od_ans; then
@@ -2661,7 +2755,7 @@ ODEOF
         done
         [ "$_od_go" = look ] || break
     done
-    unset _od_top _od_dir _od_lab _od_list _od_ans _od_go _od_now _od_use
+    unset _od_top _od_dir _od_lab _od_list _od_ans _od_go _od_now _od_use _od_meta
 fi
 
 # The newest data disc mounted now refreshes the tools folder's copy of
@@ -2766,6 +2860,14 @@ _dc_list="$(disc_copies)"
 while IFS= read -r _dc_line; do
     [ -n "$_dc_line" ] || continue
     _dc_key="${_dc_line%%"$TAB"*}"
+    # A data disc with no label ranks below the META disc's copy (#1229
+    # review), as in restore.bat, which takes the copy beside it first:
+    # nothing says how old that disc is, and after the newest data disc
+    # question the restore says it goes on with the META disc's copies.
+    case "$_dc_key" in
+        2*) [ -n "$(disc_label "${_dc_line#*"$TAB"}")" ] \
+                || _dc_key="0${_key_none}000000" ;;
+    esac
     for cand in "${_dc_line#*"$TAB"}/metadata"/*; do
         [ -d "$cand" ] || continue
         add_repo_candidate "$cand" "${_dc_key%??????}"
@@ -3443,6 +3545,26 @@ if [ -n "${LCSAS_PACK_CACHE_DIR:-}" ] && [ -n "$catalog_pick" ]; then
     fi
 fi
 
+# ram_warning FOLDER FSTYPE [ASKED]: the box that says FOLDER is in RAM
+# (BOOT-05).  ASKED: at the folder question, where another folder is
+# asked for next: the box does not tell how to run the script again.
+ram_warning() {
+    {
+        printf '==========================================================\n'
+        printf '  WARNING: the restore target\n'
+        printf '      %s\n' "$1"
+        printf '  is on a RAM-backed filesystem (%s).  Restored files\n' "$2"
+        printf '  WILL BE LOST when this computer powers off or reboots.\n'
+        if [ -z "${3:-}" ]; then
+            printf '  Choose a real disk instead, e.g.:\n'
+            printf '      sh restore.sh --restore-folder /media/<your-usb-drive>/restored\n'
+        fi
+        printf '==========================================================\n'
+    } >&2
+}
+# RAM_OK_DIR: a folder in RAM the reader said yes to at ask_folder.
+RAM_OK_DIR=""
+
 # ── The restore folder (#926) ─────────────────────────────────────
 #
 # ask_folder QUESTION DEFAULT QUIT: ask for a folder until the answer is
@@ -3479,6 +3601,26 @@ ask_folder() {
             printf 'Cannot restore into %s: %s.\n' "$ASK_DIR" "$_af_why" >&2
             printf 'Choose another folder.\n' >&2
             continue
+        fi
+        # #1195: a folder in RAM is said here, where another can be
+        # typed, not after the password.  (LCSAS_ALLOW_ and
+        # LCSAS_FORBID_TMPFS_RESTORE_FOLDER are for runs with nobody to
+        # ask: the guard below.)
+        _af_ram=""
+        [ -z "$_af_probe" ] || _af_ram="$(ram_fstype "$_af_probe")"
+        if [ -n "$_af_ram" ] \
+           && [ "${LCSAS_ALLOW_TMPFS_RESTORE_FOLDER:-0}" != 1 ] \
+           && [ "${LCSAS_FORBID_TMPFS_RESTORE_FOLDER:-0}" != 1 ]; then
+            ram_warning "$ASK_DIR" "$_af_ram" asked
+            printf 'Continue restoring into RAM anyway? [y/N] ' >&2
+            _af_ans=""
+            IFS= read -r _af_ans || _af_ans=""
+            case "$_af_ans" in
+                y|Y) RAM_OK_DIR="$ASK_DIR" ;;
+                *)
+                    printf 'Choose another folder.\n' >&2
+                    continue ;;
+            esac
         fi
         return 0
     done
@@ -3804,6 +3946,59 @@ if [ -d "$RESTORE_FOLDER" ] \
 fi
 unset _tg_other
 mkdir -p "$RESTORE_FOLDER"
+
+# ── RAM-backed-target guard [BOOT-05] ─────────────────────────────
+#
+# On many mainstream distros (Fedora, Arch, openSUSE) and on nearly
+# every live-USB session, /tmp -- and a live system's home directory
+# -- is in RAM: a tmpfs, or the overlay a live system's root is
+# (ram_fstype, #1195).  The default restore folder was
+# /tmp/restored up to rc10, and is ~/restored since #926; on a live
+# system both are in RAM, so an heir who accepts it gets a "successful"
+# restore that evaporates at poweroff.  Warn loudly; when a human is
+# reachable (TTY), default to aborting.  Non-interactive automation
+# keeps working (warn-and-continue) unless LCSAS_FORBID_TMPFS_RESTORE_FOLDER=1.
+# It runs before the password and the share cards (#1195; it ran after
+# them, and N meant typing them all again).  A folder typed at
+# ask_folder was asked about there (RAM_OK_DIR).  --list-snapshots
+# restores nothing, so it is not asked.
+
+_tgt_fstype=""
+if [ "$LIST_SNAPSHOTS" != 1 ] && [ "$RESTORE_FOLDER" != "$RAM_OK_DIR" ]; then
+    _tgt_fstype="$(ram_fstype "$RESTORE_FOLDER")"
+fi
+if [ -n "$_tgt_fstype" ]; then
+    ram_warning "$RESTORE_FOLDER" "$_tgt_fstype"
+    if [ "${LCSAS_FORBID_TMPFS_RESTORE_FOLDER:-0}" = "1" ]; then
+        printf 'aborting: LCSAS_FORBID_TMPFS_RESTORE_FOLDER=1 forbids RAM-backed targets.\n' >&2
+        exit 1
+    fi
+    _tmpfs_ans=""
+    if [ "${LCSAS_ALLOW_TMPFS_RESTORE_FOLDER:-0}" = "1" ]; then
+        printf '[restore.sh] LCSAS_ALLOW_TMPFS_RESTORE_FOLDER=1 -- continuing into RAM.\n' >&2
+    elif [ -t 0 ]; then
+        printf 'Continue restoring into RAM anyway? [y/N] ' >&2
+        IFS= read -r _tmpfs_ans || _tmpfs_ans=""
+    elif ( exec </dev/tty ) 2>/dev/null; then
+        # stdin is redirected but a controlling terminal exists --
+        # a human is still reachable; prompt there.
+        printf 'Continue restoring into RAM anyway? [y/N] ' >&2
+        IFS= read -r _tmpfs_ans </dev/tty || _tmpfs_ans=""
+    else
+        printf '[restore.sh] no TTY -- continuing into the RAM-backed target.\n' >&2
+        printf '[restore.sh] set LCSAS_FORBID_TMPFS_RESTORE_FOLDER=1 to make this fatal.\n' >&2
+        _tmpfs_ans="y"
+    fi
+    if [ "${LCSAS_ALLOW_TMPFS_RESTORE_FOLDER:-0}" != "1" ]; then
+        case "$_tmpfs_ans" in
+            y|Y) ;;
+            *)
+                # The reader said no: a quit at a question (C5).
+                printf 'aborted: pick a directory on a real disk and re-run.\n' >&2
+                exit "$EXIT_USER_ABORT" ;;
+        esac
+    fi
+fi
 if [ ! -s "$MARKER" ] || ! grep -qxF -- "$SET_ID" "$MARKER" 2>/dev/null; then
     printf '%s\n' "$SET_ID" >> "$MARKER" 2>/dev/null || true
 fi
@@ -4447,69 +4642,11 @@ if [ "$LIST_SNAPSHOTS" = 1 ]; then
             _ls_rc=1
         fi
     fi
-    [ "$_ls_rc" -ne 0 ] || RESTORE_DONE=1
+    # The tools folder stays as it was (#1193; the exit handler).
     exit "$_ls_rc"
 fi
 
 mkdir -p "$RESTORE_FOLDER"
-
-# ── RAM-backed-target guard [BOOT-05] ─────────────────────────────
-#
-# On many mainstream distros (Fedora, Arch, openSUSE) and on nearly
-# every live-USB session, /tmp -- and a live system's home directory
-# -- is a RAM-backed tmpfs.  The default restore folder was
-# /tmp/restored up to rc10, and is ~/restored since #926; on a live
-# system both are in RAM, so an heir who accepts it gets a "successful"
-# restore that evaporates at poweroff.  Warn loudly; when a human is
-# reachable (TTY), default to aborting.  Non-interactive automation
-# keeps working (warn-and-continue) unless LCSAS_FORBID_TMPFS_RESTORE_FOLDER=1.
-
-# (target_fstype is defined near the top, before relocation uses it.)
-
-_tgt_fstype="$(target_fstype "$RESTORE_FOLDER")"
-case "$_tgt_fstype" in
-tmpfs|ramfs)
-    {
-        printf '==========================================================\n'
-        printf '  WARNING: the restore target\n'
-        printf '      %s\n' "$RESTORE_FOLDER"
-        printf '  is on a RAM-backed filesystem (%s).  Restored files\n' "$_tgt_fstype"
-        printf '  WILL BE LOST when this computer powers off or reboots.\n'
-        printf '  Choose a real disk instead, e.g.:\n'
-        printf '      sh restore.sh --restore-folder /media/<your-usb-drive>/restored\n'
-        printf '==========================================================\n'
-    } >&2
-    if [ "${LCSAS_FORBID_TMPFS_RESTORE_FOLDER:-0}" = "1" ]; then
-        printf 'aborting: LCSAS_FORBID_TMPFS_RESTORE_FOLDER=1 forbids RAM-backed targets.\n' >&2
-        exit 1
-    fi
-    _tmpfs_ans=""
-    if [ "${LCSAS_ALLOW_TMPFS_RESTORE_FOLDER:-0}" = "1" ]; then
-        printf '[restore.sh] LCSAS_ALLOW_TMPFS_RESTORE_FOLDER=1 -- continuing into RAM.\n' >&2
-    elif [ -t 0 ]; then
-        printf 'Continue restoring into RAM anyway? [y/N] ' >&2
-        IFS= read -r _tmpfs_ans || _tmpfs_ans=""
-    elif ( exec </dev/tty ) 2>/dev/null; then
-        # stdin is redirected but a controlling terminal exists --
-        # a human is still reachable; prompt there.
-        printf 'Continue restoring into RAM anyway? [y/N] ' >&2
-        IFS= read -r _tmpfs_ans </dev/tty || _tmpfs_ans=""
-    else
-        printf '[restore.sh] no TTY -- continuing into the RAM-backed target.\n' >&2
-        printf '[restore.sh] set LCSAS_FORBID_TMPFS_RESTORE_FOLDER=1 to make this fatal.\n' >&2
-        _tmpfs_ans="y"
-    fi
-    if [ "${LCSAS_ALLOW_TMPFS_RESTORE_FOLDER:-0}" != "1" ]; then
-        case "$_tmpfs_ans" in
-            y|Y) ;;
-            *)
-                # The reader said no: a quit at a question (C5).
-                printf 'aborted: pick a directory on a real disk and re-run.\n' >&2
-                exit "$EXIT_USER_ABORT" ;;
-        esac
-    fi
-    ;;
-esac
 
 # ── Auto-discover other mounted discs for multi-disc restore ──────
 #
@@ -5067,8 +5204,25 @@ try_tier() {
                     break
                 fi
                 printf 'That password was not accepted for %s.\n' "$SET_NAME" >&2
+                _tt_old="$PWFILE"
                 [ -n "$PWFILE_TMP" ] || new_pwfile
                 ask_typed
+                if [ "$PWFILE" != "$_tt_old" ]; then
+                    # #1194: the password came from the reader's own
+                    # file, and the one typed is in a new temporary file:
+                    # the program is given that one.  It went on reading
+                    # the old file, and refused every right password.
+                    _tt_prev=""
+                    for _tt_arg do
+                        shift
+                        if [ "$_tt_prev" = --password-file ]; then
+                            set -- "$@" "$PWFILE"
+                        else
+                            set -- "$@" "$_tt_arg"
+                        fi
+                        _tt_prev="$_tt_arg"
+                    done
+                fi
             done
             [ "$_tt_kind" != python ] || tier3_replay ;;
         *)

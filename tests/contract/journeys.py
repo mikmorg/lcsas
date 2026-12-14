@@ -486,6 +486,11 @@ class Journey(_PerScript):
     #: Another drive holds a folder named data and nothing of LCSAS, as
     #: a second partition, a USB disk or a share may (#1175).
     plain_data_in_reach: bool = False
+    #: Another drive holds a data disc with no label: folders named data
+    #: and metadata, and no label in a VOLUME_INFO.txt or a
+    #: volume_info.json (#1229: what both scripts still count as a data
+    #: disc after #1175).
+    unlabelled_in_reach: bool = False
     #: A data disc in the drive when the script starts (an
     #: :class:`Insert` ``which``), so the newest data disc question is
     #: asked about it (rc14 Q10); None: the drive is empty.
@@ -1236,6 +1241,16 @@ def rebuild_password(archive: Archive, item: Rebuilt) -> str:
     return proc.stdout.decode()
 
 
+def _unlabelled_disc(root: Path) -> None:
+    """A data disc with no label at ``root`` (:attr:`Journey.unlabelled_in_reach`):
+    a folder named data and one named metadata, as on every data disc,
+    and no VOLUME_INFO.txt or volume_info.json.  Its metadata holds no
+    backup set, so neither script takes it for another archive's."""
+    (root / "data").mkdir(parents=True, exist_ok=True)
+    (root / "data" / "notes.txt").write_text("no label\n")
+    (root / "metadata").mkdir(exist_ok=True)
+
+
 # ── restore.sh under a pseudoterminal ───────────────────────────────
 
 
@@ -1297,6 +1312,9 @@ def run_journey_sh(journey: Journey, archive: Archive, work: Path,
         # Another drive that holds only a folder named data (#1175).
         (mount / "drive3" / "data").mkdir(parents=True)
         (mount / "drive3" / "data" / "notes.txt").write_text("not a disc\n")
+    if journey.unlabelled_in_reach:
+        # Another drive that holds a data disc with no label (#1229).
+        _unlabelled_disc(mount / "drive4")
 
     def eject() -> None:
         if in_drive:
@@ -1459,6 +1477,11 @@ def run_journey_bat(journey: Journey, archive: Archive, wine: Any,
         (plain / "data").mkdir(parents=True, exist_ok=True)
         (plain / "data" / "notes.txt").write_text("not a disc\r\n")
         _map_drive(wine.prefix, "f", plain)
+    if journey.unlabelled_in_reach:
+        # Another drive, G:, holds a data disc with no label (#1229).
+        unlabelled = wine.prefix / "_unlabelled_drive"
+        _unlabelled_disc(unlabelled)
+        _map_drive(wine.prefix, "g", unlabelled)
 
     def leg(cmd: str | list[str], env: dict[str, str], typed_: tuple[Typed, ...],
             quit_at: int | None, skip_at: int | None = None) -> JourneyResult:
@@ -1613,12 +1636,15 @@ _RETIRED_SENTENCE = r"\s+".join(
      "LABEL": r"(?P=retired_label)"}.get(w, re.escape(w))
     for w in _RETIRED_WORDS.split())
 
-#: #1002: the older-disc question, the same four lines in both scripts.
+#: #1002: the older-disc question, the same lines in both scripts; the
+#: S line's warning since the owner's decision of 2026-12-14 (#1229).
 _OLDER_QUESTION = (
     r"If you have a newer data disc, put it in now\.\s+"
     r"ENTER: I put in another disc: look again\.\s+"
     r"O then ENTER: I have no newer disc: restore the OLDER backup on this one\.\s+"
-    r"S then ENTER: use the copy from the META disc\.\s+Q then ENTER: quit\.")
+    r"S then ENTER: use the copy from the META disc\.\s+"
+    r"The META disc's copy may name a backup that is on no disc\.\s+"
+    r"Q then ENTER: quit\.")
 #: #1002: after O, said before the restore starts and in the closing banner.
 _OLDER_BEFORE = (r"You chose an older disc\.\s+The backup restored next is the newest "
                  r"on THIS\s+disc; a later disc holds a newer one\.")
@@ -2218,6 +2244,25 @@ JOURNEYS: tuple[Journey, ...] = (
                       restored=PHOTOS, tools_folder="removed",
                       never_says=(r"drives searched for discs:[^\r\n]*F:",)),
     ),
+    # The owner, 2026-12-14 (#1229): a data disc with no label in reach.
+    # Both scripts counted it as a data disc that is in, and asked no
+    # question about the newest data disc (it has no label to show):
+    # the restore went on with the copies on the META disc.  Now it is
+    # as none: the newest data disc is asked for, and the first ENTER
+    # says that the disc in has no label; the newest put in is taken.
+    Journey(
+        name="a data disc with no label in reach: the newest is asked for",
+        archive="one set",
+        unlabelled_in_reach=True,
+        typed=("", NEWEST, Password(PHOTOS)),
+        expect=Expect(exit=ScriptExit.OK,
+                      asked=("newest data disc", "newest data disc", "folder",
+                             "password"),
+                      restored=PHOTOS, tools_folder="removed",
+                      says=(r"has no (?:LCSAS )?label in (?:a|its) VOLUME_INFO\.txt",
+                            r"(?:Found the data disc labelled|newest data disc:) "
+                            r"LCSAS_\w+")),
+    ),
     # #1176: the META disc built after a backup that is on no disc yet
     # (made after the last burn, as between burns it always is).  It
     # carries only the backups on burned discs, as the data discs do, so
@@ -2384,13 +2429,16 @@ JOURNEYS: tuple[Journey, ...] = (
             typed=(NEWEST, Pick(PHOTOS), Password(PHOTOS), "n"))},
     ),
     # #966 item 5: --list-snapshots lists the set's snapshots, with
-    # their dates, and restores nothing.
+    # their dates, and restores nothing.  #1193: so both scripts keep
+    # the tools folder (restore.sh removed it, and with it a stopped
+    # restore's pack cache and resume.sh).
     Journey(
         name="--list-snapshots",
         archive="one set",
         args=("--list-snapshots",),
         typed=(NEWEST, Password(PHOTOS)),
         expect=Expect(exit=ScriptExit.OK, asked=("newest data disc", "password"),
+                      tools_folder="kept",
                       says=(r"ID +TIME +PATH", r"\n[0-9a-f]{8}  20\d\d-")),
     ),
     # #966 item 5: --snapshot naming no snapshot of the set is said as

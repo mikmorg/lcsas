@@ -186,6 +186,44 @@ def test_failure_keeps_the_tools_folder_and_writes_resume_sh(tmp_path: Path) -> 
     assert (copied / "index" / "index-from-meta").is_file()
 
 
+def test_list_snapshots_leaves_a_stopped_restore_to_carry_on(tmp_path: Path) -> None:
+    """#1193: --list-snapshots after a stopped restore (RESTORE.txt sends
+    the reader to it for a backup's date and ID) restores nothing, so it
+    keeps the tools folder: the pack cache and resume.sh
+    stay, and resume.sh still carries the restore on.  A listing that
+    worked removed the folder; restore.bat's keeps it."""
+    recovery = _meta_disc(tmp_path / "disc")
+    tools = tmp_path / "tools"
+    target = tmp_path / "out"
+    env = _env(tmp_path, LCSAS_TOOLS_DIR=str(tools))
+    stopped = _run(recovery, target, {**env, "STUB_RC": "75"})
+    assert stopped.returncode == 75, stopped.stderr
+    assert (tools / "resume.sh").is_file(), stopped.stderr
+    (tools / "pack-cache").mkdir(exist_ok=True)
+    (tools / "pack-cache" / "cached-pack").write_text("pack")
+
+    listed = subprocess.run(
+        ["sh", str(RESTORE_SH), "--list-snapshots", str(recovery)],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env,
+        timeout=30,
+    )
+    assert listed.returncode == 0, listed.stderr
+    assert f"The snapshots of {SET_NAME}" in listed.stderr, listed.stderr
+    assert "--list-snapshots" in [ln[5:] for ln in listed.stdout.splitlines()
+                                  if ln.startswith("ARG: ")], listed.stdout
+    assert (tools / "resume.sh").is_file(), listed.stderr
+    assert (tools / "pack-cache" / "cached-pack").read_text() == "pack"
+    assert f"the tools copied from the disc stay in {tools} for the next run" \
+        in listed.stderr, listed.stderr
+    assert "Stopped before the restore" not in listed.stderr
+
+    resumed = subprocess.run(["sh", str(tools / "resume.sh")], stdin=subprocess.DEVNULL,
+                             capture_output=True, text=True, env=env, timeout=30)
+    assert resumed.returncode == 0, resumed.stderr
+    assert (target / "restored.txt").is_file()
+    assert not tools.exists(), "the restore finished: the tools folder goes"
+
+
 def test_set_metadata_from_a_data_disc_replaces_the_older_copy(tmp_path: Path) -> None:
     """C2 for the set being restored: its index/ and snapshots/ in the
     tools folder come from the data disc it was read from (the older
@@ -204,6 +242,10 @@ def test_set_metadata_from_a_data_disc_replaces_the_older_copy(tmp_path: Path) -
         (data / sub).mkdir(parents=True)
         (data / sub / f"{sub}-new").write_text("new")
     (data.parent.parent / "data").mkdir()
+    # Labelled: a data disc with no label ranks below the copy in hand
+    # (#1229 review).
+    (data.parent.parent / "VOLUME_INFO.txt").write_text(
+        "ABOUT THIS DISC\n\n  Label:         LCSAS_TEST_TINY_2026_0002\n")
 
     res = _run(recovery, tmp_path / "out", _env(
         tmp_path, LCSAS_TOOLS_DIR=str(tools), LCSAS_MOUNT_DIRS=str(media), STUB_RC="1",

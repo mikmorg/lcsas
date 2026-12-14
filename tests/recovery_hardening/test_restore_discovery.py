@@ -308,13 +308,23 @@ def test_pack_search_finds_disc_mounted_at_mount_dir_itself(
 # ── Holographic copies across discs (#533) ───────────────────────────
 
 
+def _label(disc: Path, label: str) -> None:
+    """Give a data disc its label, as VOLUME_INFO.txt says it: a data
+    disc with no label ranks below the META disc's copy (#1229 review)."""
+    (disc / "VOLUME_INFO.txt").write_text(
+        f"ABOUT THIS DISC\n\n  Label:         {label}\n")
+
+
 def _mount_data_discs(mount_parent: Path, tenants_per_disc: list[list[str]]) -> list[Path]:
     """Data discs under *mount_parent*, each carrying metadata/<tenant>/
-    for the given tenants (as every LCSAS data disc does)."""
+    for the given tenants (as every LCSAS data disc does).  The first
+    has the highest label, so its copy is the one used."""
     discs = []
+    n = len(tenants_per_disc)
     for i, tenants in enumerate(tenants_per_disc, start=1):
         disc = mount_parent / f"LCSAS_TEST_TINY_2026_000{i}"
         (disc / "data").mkdir(parents=True)
+        _label(disc, f"LCSAS_TEST_TINY_2026_000{n + 1 - i}")
         for tenant in tenants:
             _make_repo_skeleton(disc / "metadata", tenant)
         discs.append(disc)
@@ -413,6 +423,7 @@ def test_live_meta_disc_in_a_mount_dir_comes_after_the_data_discs(
     _meta_disc(meta, [SET_ID, OTHER_ID])
     disc = media / "LCSAS_TEST_TINY_2026_0001"
     (disc / "data").mkdir(parents=True)
+    _label(disc, "LCSAS_TEST_TINY_2026_0001")
     _make_repo_skeleton(disc / "metadata", SET_ID)
     copy = tmp_path / "copy" / "recovery"
     copy.mkdir(parents=True)

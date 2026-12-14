@@ -199,7 +199,14 @@ Enter with that disc still in keeps it.  Put in a higher one, then
 press Enter, and the script takes it.  If you put in a lower-numbered
 disc, the script says so and asks again about that disc: Enter then
 keeps it.  After the third Enter it goes on with the disc that is in.
-Q then Enter stops (exit code 65).
+Q then Enter stops (exit code 65).  A data disc that is in but has no
+label in its VOLUME_INFO.txt is not taken for the newest, and its copy
+of a backup set is not used when the META disc has one: the script
+asks for your newest data disc as when no data disc is in (above), and
+says at the first Enter that the disc in has no label.  Run from the
+META disc itself (the copy to this computer failed), it asks for the
+highest-numbered data disc instead; after the third Enter with no
+labelled data disc in, it goes on with the copies on the META disc.
 
 If the disc you put in may be an older one (it knows fewer backups
 of a set than the copy in hand), the script says so and asks what to
@@ -398,6 +405,32 @@ the antivirus's quarantine UI.  The binary's SHA-256 is recorded in
 recovery\MANIFEST.sha256 on the disc; you can check it by hand:
 
     certutil -hashfile recovery\bin\x86_64-pc-windows-gnu\lcsas-restore.exe SHA256
+
+On Windows 11 a block with no "Run anyway" may be Smart App Control:
+see the next section.
+
+────────────────────────────────────────────────────────────────────
+SMART APP CONTROL (Windows 11)
+────────────────────────────────────────────────────────────────────
+
+Windows 11 has a setting, Smart App Control, that blocks programs
+that are not signed and that Microsoft does not know.  The recovery
+programs (lcsas-restore.exe, lcsas-shares.exe, lcsas-ecc.exe) are not
+signed, so with it on Windows may block them and offer no way to run
+them anyway.  To see whether it is on: open Windows Security, then
+App and browser control, then the Smart App Control settings.
+
+If it is on, any one of these works:
+
+  1. Use another computer.  Windows 10 has no Smart App Control.  A
+     Mac or a Linux computer runs restore.sh (see RESTORE.txt on the
+     disc).
+  2. Turn Smart App Control off, then run restore.bat again.  Windows
+     may not let you turn it on again afterwards.
+  3. Use the Python reader, which runs none of these programs: see
+     "MANUAL PYTHON RESTORE" below (for a password split into share
+     cards, combine_shares.py: see "SHARE CARDS (SPLIT PASSWORDS)").
+     The installer from python.org is signed.
 
 ────────────────────────────────────────────────────────────────────
 THE PASSWORD
@@ -632,7 +665,9 @@ It then asks, and each key means one thing:
      If you have a newer data disc, put it in now.
      ENTER: I put in another disc: look again.
      O then ENTER: I have no newer disc: restore the OLDER backup on this one.
-     S then ENTER: use the copy from the META disc.  Q then ENTER: quit.
+     S then ENTER: use the copy from the META disc.
+       The META disc's copy may name a backup that is on no disc.
+     Q then ENTER: quit.
 
 ENTER looks again; with the same disc still in, the script says so
 and asks again.  The script cannot tell ENTER from the end of its
@@ -643,12 +678,14 @@ uses the disc, and so its older backup: the restore says so before
 it starts and in the frame at its end ("This was an OLDER backup
 (disc ...)."), and so does a restore carried on later, or the next
 backup set restored from the same tools folder.  S then ENTER uses
-the copy in hand (the newest backup).  A disc of ANOTHER LCSAS
-archive, none of whose backup sets is this archive's, is refused: its
-sets are not listed.  A disc whose sets were all retired (the META
-disc's metadata\RETIRED_SETS.txt names them) is this archive's: it
-is used, and the script says which disc each retired set is restored
-from.
+the copy in hand (the newest backup).  The META disc's copy may name
+a backup that is on no disc, as its S line says: if that backup's
+files are on no disc either, the restore asks for a disc that does
+not exist.  A disc of ANOTHER LCSAS archive, none of whose backup
+sets is this archive's, is refused: its sets are not listed.  A disc
+whose sets were all retired (the META disc's
+metadata\RETIRED_SETS.txt names them) is this archive's: it is used,
+and the script says which disc each retired set is restored from.
 See RESTORE.txt, "A WRONG OR MIXED-UP DISC".
 
 ────────────────────────────────────────────────────────────────────

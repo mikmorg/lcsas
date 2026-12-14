@@ -203,6 +203,12 @@ def _env(tmp_path: Path, **extra: str) -> dict[str, str]:
     # LCSAS_NEWEST_DISC_PROMPT.
     if "LCSAS_RELOCATED" not in extra and "LCSAS_NEWEST_DISC_PROMPT" not in extra:
         env["LCSAS_NEWEST_DISC_PROMPT"] = "0"
+    # The folder questions here are answered on a pipe: on a computer
+    # whose /tmp is in RAM, the question about a folder in RAM (#1195)
+    # would take the next line.  It has tests of its own
+    # (test_restore_sh_tmpfs_target_warns.py).
+    env.setdefault("LCSAS_ALLOW_TMPFS_RESTORE_FOLDER", "1")
+    env.pop("LCSAS_FORBID_TMPFS_RESTORE_FOLDER", None)
     return env
 
 
@@ -742,18 +748,14 @@ def test_with_a_data_disc_in_its_label_is_shown_and_enter_keeps_it(
     assert f"/{TINY}0002/metadata/{DOCS_ID} " in _runs(tmp_path)[0], res.stderr
 
 
-@pytest.mark.parametrize("case", ["pipe", "off", "prompt-off", "unlabelled"])
+@pytest.mark.parametrize("case", ["pipe", "off", "prompt-off"])
 def test_the_data_disc_question_is_asked_only_when_it_can_be(
         tmp_path: Path, case: str) -> None:
     """Not for a pipe or with LCSAS_INTERACTIVE=off (nobody to answer),
-    not with LCSAS_NEWEST_DISC_PROMPT=0 (resume.sh, the next set's run),
-    and not for a disc with no label: as before rc14, the disc in is
-    used."""
+    and not with LCSAS_NEWEST_DISC_PROMPT=0 (resume.sh, the next set's
+    run): as before rc14, the disc in is used."""
     meta, recovery = _single_drive(tmp_path)
-    if case == "unlabelled":
-        _set(_data_disc(tmp_path / "media", "PLAIN", None), DOCS_ID, DOCS, tag="plain")
-    else:
-        _put_in(tmp_path, _shelf_discs(tmp_path, "0002")["0002"])
+    _put_in(tmp_path, _shelf_discs(tmp_path, "0002")["0002"])
     extra = {"LCSAS_INTERACTIVE": "on", "LCSAS_RELOCATED": str(meta)}
     if case == "pipe":
         del extra["LCSAS_INTERACTIVE"]
@@ -766,6 +768,97 @@ def test_the_data_disc_question_is_asked_only_when_it_can_be(
     assert res.returncode == 0, res.stderr
     assert "The disc in the drive is" not in res.stderr, res.stderr
     assert "NEWEST data disc" not in res.stderr, res.stderr
+
+
+def _no_label_disc(tmp_path: Path) -> Path:
+    """A data disc in, with the DOCS set and no label (#1229)."""
+    plain = _data_disc(tmp_path / "media", "PLAIN", None)
+    _set(plain, DOCS_ID, DOCS, tag="plain")
+    return plain
+
+
+_NO_LABEL = ("The disc at {} has no label in a VOLUME_INFO.txt, so\n"
+             "it is not an LCSAS data disc.  Put in a data disc.\n")
+_HIGHEST_NONE = "\nPut in the highest-numbered data disc you have, then press ENTER. "
+
+
+def test_run_off_the_meta_disc_a_disc_with_no_label_gets_the_box(tmp_path: Path) -> None:
+    """Owner 2026-12-14 (#1229): a data disc in with no label was taken
+    for a data disc that is in, so nothing was asked.  Run off the META
+    disc it is as none: the box that says to take the META disc out (its
+    eject and mount steps, S), and the first ENTER says the disc in has
+    no label.  Its copy is not used: S takes the META disc's, as
+    restore.bat does."""
+    meta, recovery = _single_drive(tmp_path)
+    plain = _no_label_disc(tmp_path)
+    res = _run(recovery, tmp_path / "out",
+               _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_RELOCATED=str(meta),
+                    LCSAS_PASSWORD=GOOD_PW, LCSAS_BACKUP_SET=DOCS_ID),
+               stdin="\ns\n")
+    assert res.returncode == 0, res.stderr
+    assert "put in your NEWEST data disc" in res.stderr, res.stderr
+    assert _NO_LABEL.format(plain) in res.stderr, res.stderr
+    assert "Skipped: using the copies on the META disc." in res.stderr
+    assert "Put in the highest-numbered data disc you have" not in res.stderr
+    assert "The disc in the drive is" not in res.stderr
+    assert f"repo={plain}/" not in _runs(tmp_path)[0], res.stderr
+
+
+def _run_on_the_meta_disc(tmp_path: Path, stdin: str) -> subprocess.CompletedProcess[str]:
+    """restore.sh run where the META disc is (read-only, not relocated),
+    a data disc with no label in another drive."""
+    meta, recovery = _single_drive(tmp_path)
+    if os.geteuid() == 0:
+        pytest.skip("root writes to a 0555 folder")
+    meta.chmod(0o555)
+    try:
+        return _run(recovery, tmp_path / "out",
+                    _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_NEWEST_DISC_PROMPT="1",
+                         LCSAS_PASSWORD=GOOD_PW, LCSAS_BACKUP_SET=DOCS_ID),
+                    stdin=stdin)
+    finally:
+        meta.chmod(0o755)
+
+
+def test_on_the_meta_disc_a_disc_with_no_label_asks_for_the_highest(tmp_path: Path) -> None:
+    """Owner 2026-12-14 (#1229): run where the META disc is, a data disc
+    in another drive with no label is said to have none, and the
+    highest-numbered data disc is asked for, as restore.bat does.  The
+    end of the input counts as ENTER; the third goes on with the copies
+    on the META disc, as it says: the disc's copy ranks below them."""
+    plain = _no_label_disc(tmp_path)
+    res = _run_on_the_meta_disc(tmp_path, "")
+    assert res.returncode == 0, res.stderr
+    assert "\n" + _NO_LABEL.format(plain) + _HIGHEST_NONE in res.stderr, res.stderr
+    assert res.stderr.count("Put in the highest-numbered data disc you have") == 3
+    assert ("No data disc after three tries: the restore goes on with the\n"
+            "copies on the META disc, and asks for the discs it needs.\n") in res.stderr
+    assert "The disc in the drive is" not in res.stderr
+    assert f"repo={plain}/" not in _runs(tmp_path)[0], res.stderr
+    assert f"repo={tmp_path}/meta/metadata/{DOCS_ID} " in _runs(tmp_path)[0], res.stderr
+
+
+def test_on_the_meta_disc_q_at_the_question_for_the_highest_quits(tmp_path: Path) -> None:
+    """The same question: Q quits it (65), and nothing runs."""
+    _no_label_disc(tmp_path)
+    res = _run_on_the_meta_disc(tmp_path, "q\n")
+    assert res.returncode == 65, res.stderr
+    assert _HIGHEST_NONE in res.stderr
+    assert "Stopped at your request." in res.stderr
+    assert not _runs(tmp_path)
+
+
+def test_a_disc_with_no_label_ranks_below_the_meta_copy(tmp_path: Path) -> None:
+    """#1229 review: with nobody to answer, a data disc with no label in
+    is not used: its copy ranks below the META disc's, as in
+    restore.bat.  A labelled one still ranks above it."""
+    meta, recovery = _single_drive(tmp_path)
+    plain = _no_label_disc(tmp_path)
+    res = _run(recovery, tmp_path / "out",
+               _env(tmp_path, LCSAS_PASSWORD=GOOD_PW, LCSAS_BACKUP_SET=DOCS_ID,
+                    STUB_RC="1"))
+    assert f"repo={plain}/" not in _runs(tmp_path)[0], res.stderr
+    assert f"repo={tmp_path}/meta/metadata/{DOCS_ID} " in _runs(tmp_path)[0], res.stderr
 
 
 @pytest.mark.parametrize(("answer", "rc"), [("q\n", 65), ("Q\n", 65), ("", 0)])
