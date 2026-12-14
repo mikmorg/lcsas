@@ -217,8 +217,6 @@ class _MergeState:
     """
 
     result: RebuildResult = field(default_factory=RebuildResult)
-    # volume uuid -> freshness of the catalog that last set its status.
-    status_freshness: dict[str, Freshness] = field(default_factory=dict)
     # repository key (key_escrow.repo_id: a repo_id, or a name for a
     # split recorded before #571) -> freshness of the catalog that
     # decided its split record (#686).
@@ -617,8 +615,8 @@ def _merge_volumes(
     Status conflicts are resolved by RECENCY, not liveness rank (FMA-06):
     discs burned before a volume was deprecated/destroyed carry catalogs
     that still record it as VERIFIED, and rank-based merging silently
-    resurrected such volumes.  The freshest catalog that lists a volume
-    owns its status (``state.status_freshness``), downgrades included.
+    resurrected such volumes.  Sources come newest first, so the first
+    catalog that lists a volume owns its status, downgrades included.
     A staler catalog that ranks the volume more alive (the resurrection
     hazard) adds a warning to ``state.result``.
     """
@@ -630,7 +628,6 @@ def _merge_volumes(
         JOIN {alias}.volumes src_v ON src_v.uuid = volumes.uuid
         """
     ).fetchall()
-    conflict_uuids = {row[1] for row in conflicts}
 
     cur = target.execute(
         f"""
@@ -646,31 +643,13 @@ def _merge_volumes(
     )
     added = int(cur.rowcount)
 
-    status_freshness = state.status_freshness
-    # Volumes this source introduced: it owns their status (until a
-    # fresher source says otherwise — cannot happen with newest-first
-    # ordering, but this step does not assume it).
-    for row in target.execute(f"SELECT uuid FROM {alias}.volumes"):
-        if row[0] not in conflict_uuids:
-            status_freshness[row[0]] = freshness
-
-    for volume_id, uuid_, label, tgt_status, src_status in conflicts:
-        last = status_freshness.get(uuid_)
-        if last is None or freshness > last:
-            # Freshest view so far — its status wins, downgrades to
-            # DEPRECATED/DESTROYED included.
-            if src_status != tgt_status:
-                VolumeLifecycle(target).disc_catalog_status_adopted(
-                    volume_id, src_status,
-                )
-            status_freshness[uuid_] = freshness
-        elif (
-            _STATUS_RANK.get(src_status, 0)
-            > _STATUS_RANK.get(tgt_status, 0)
-        ):
-            # Resurrection hazard: a stale catalog claims the volume
-            # is MORE alive than the freshest one records.  Keep the
-            # fresh status and warn loudly.
+    # Sources are read newest first into an output that holds no
+    # volumes (#1181), so the first source that lists a volume is the
+    # freshest one and its status stays.  A later, staler catalog that
+    # ranks the volume more alive is the resurrection hazard (FMA-06):
+    # keep the fresh status and warn loudly.
+    for _volume_id, _uuid, label, tgt_status, src_status in conflicts:
+        if _STATUS_RANK.get(src_status, 0) > _STATUS_RANK.get(tgt_status, 0):
             state.result.warnings.append(
                 f"volume {label}: an older disc catalog records "
                 f"{src_status} but a newer one records {tgt_status} — "

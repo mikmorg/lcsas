@@ -1062,8 +1062,7 @@ status was added by the v4→v5 migration in the same module.  The
 volume-wide `DESTROYED` status left the graph (#907): no command wrote
 it.  It stays in the CHECK constraint, with no migration, because the
 tier-1 reader filters on it (`TIER1_REQUIRED_VOLUME_STATUS`) and an old
-catalog, or one rebuilt from an old disc catalog
-(`disc_catalog_status_adopted`), may hold it; readers still treat such a
+catalog, or one rebuilt from an old disc catalog, may hold it; readers still treat such a
 volume as out of service, and no status change of it is allowed.
 
 **Which event makes each change.**  Every `VolumeLifecycle` event, the
@@ -1090,7 +1089,6 @@ each event does from every start state is pinned by
 | `consolidation_finished`      | `lcsas consolidate --deprecate`                    | `VERIFIED`/`CONSOLIDATING → DEPRECATED`, and its discs in service deprecated (#1009); any other status, a pack relying on a disc that has not passed its check, or a location left without some of its packs (unless `--allow-fewer-locations`) is refused with a one-line reason, and no volume of the command changes (#905, #1178, #1179) |
 | `consolidation_abandoned`     | `lcsas session abort` of the consolidation's burn session (#817) | `CONSOLIDATING → VERIFIED` |
 | `never_burned_deleted`        | `lcsas session abort [--volume]`, `catalog reconcile --fix` | the volume is deleted when `may_delete` allows it |
-| `disc_catalog_status_adopted` | `lcsas catalog rebuild`                            | the freshest disc catalog's status (FMA-06), outside the graph, no note |
 | `own_disc_read_in_rebuild`    | `lcsas catalog rebuild`, reading the volume's own disc | `STAGING`/`BURNING → BURNED` (#678), no note |
 
 A check of the ISO image (`lcsas verify <label> --iso`, `lcsas verify --all --iso`)
