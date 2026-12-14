@@ -510,7 +510,10 @@ def replacement_hint(
     That disc still holds the volume, so nothing is needed.  While the
     session's ISO is in the staging area the burn can be tried again
     (:func:`reburn_hint`); once it is gone, staging again would stage
-    nothing for *location*, so no step is named."""
+    nothing for *location*, so no step is named: a failing receipt
+    imported then (``receipt_import``) says so.  ``lcsas status`` lists
+    a failed replacement only while the ISO is there, so it always gets
+    the step to try again."""
     from lcsas.db.sessions import retained_iso_session
 
     if retained_iso_session(conn, volume_id) is None:

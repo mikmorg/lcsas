@@ -217,9 +217,9 @@ class ReburnNeed(NamedTuple):
     #: The failed disc's number, when it names one and another disc of
     #: the volume is in service there too.
     disc_number: int | None = None
-    #: The newest failure there is a re-burn whose new disc failed and
+    #: Not a failure of a disc there: a burn whose new disc failed and
     #: was not recorded, while a disc of the volume stays in service
-    #: there (#1207): that disc did not fail.
+    #: there (#1207).  A place can have this entry and a real failure.
     replacement_failed: bool = False
 
 
@@ -247,10 +247,14 @@ def _reburn_needs(conn: sqlite3.Connection) -> list[ReburnNeed]:
       location either, or once every disc of the volume in service has
       passed since.
     - A burn whose new disc failed while a disc of the volume is in
-      service there (``VERIFY_FAIL_REBURN`` newest there, #1207) says
-      nothing about that disc: it is listed as a failed replacement
-      while the burn session's ISO is in the staging area, to burn it
-      again, and not at all once it is gone.
+      service there (a ``VERIFY_FAIL_REBURN``, and the read-back's
+      ``VERIFY_FAIL`` of the same date: ``failed_replacement_sql``, the
+      test ``why_disc_not_passed`` uses) says nothing about that disc
+      (#1207): it is left out of the rules above, so an earlier failure
+      there stays the result.  It is listed on its own, as a failed
+      replacement, while the burn session's ISO is in the staging area,
+      to burn it again, until a disc of the volume there passes a check
+      since; not at all once the ISO is gone.
 
     Once the remedy is done -- the volume's packs were staged again for
     that location (``stage --for-location``) or are on another disc there
@@ -259,7 +263,11 @@ def _reburn_needs(conn: sqlite3.Connection) -> list[ReburnNeed]:
     """
     from lcsas.db.queries import get_unarchived_or_missing_at_location
     from lcsas.db.sessions import retained_iso_session
-    from lcsas.db.volume_events import has_disc_column, is_legacy_iso_check
+    from lcsas.db.volume_events import (
+        failed_replacement_sql,
+        has_disc_column,
+        is_legacy_iso_check,
+    )
 
     named = "e.disc_id" if has_disc_column(conn) else "NULL"
     discs: dict[int, tuple[int, str, str]] = {
@@ -285,9 +293,13 @@ def _reburn_needs(conn: sqlite3.Connection) -> list[ReburnNeed]:
     # A failure with no location and no disc, where the volume has discs
     # in service at several places (or none): (its order, label).
     unknown: dict[int, tuple[int, str]] = {}
+    # The newest failed replacement burn at each place where a disc of
+    # the volume is in service (#1207): (its order, label).
+    replacements: dict[tuple[int, str], tuple[int, str]] = {}
     for seq, row in enumerate(conn.execute(
         f"""SELECT e.volume_id, e.location, e.event_type, e.detail,
-                  {named} AS disc_id, v.label
+                  {named} AS disc_id, v.label,
+                  {failed_replacement_sql("e")} AS replacement
            FROM volume_events e JOIN volumes v USING (volume_id)
            WHERE e.event_type IN ('VERIFY_PASS', 'VERIFY_FAIL',
                                   'VERIFY_FAIL_REBURN')
@@ -302,6 +314,11 @@ def _reburn_needs(conn: sqlite3.Connection) -> list[ReburnNeed]:
             by_disc[int(disc_id)] = (event_type, label)
             if event_type == passed:
                 disc_passed[int(disc_id)] = seq
+            continue
+        if (event_type != passed and row["replacement"]
+                and loc is not None and (vid, loc) in in_service):
+            # #1207: about a disc never recorded, not the one there.
+            replacements[(vid, loc)] = (seq, label)
             continue
         if loc is None and len(places.get(vid, ())) == 1:
             (loc,) = places[vid]
@@ -344,17 +361,18 @@ def _reburn_needs(conn: sqlite3.Connection) -> list[ReburnNeed]:
             }
         return bool(packs) and not packs & missing_at[loc]
 
-    found: dict[tuple[str, str, int | None], ReburnNeed] = {}
+    found: dict[tuple[str, str, int | None, bool], ReburnNeed] = {}
     for disc_id, (event_type, label) in by_disc.items():
         if event_type == passed:
             continue
         vid, loc, status = discs[disc_id]
         if status == "ACTIVE":
             number = disc_id if in_service[(vid, loc)] > 1 else None
-            found[(label, loc, number)] = ReburnNeed(label, loc, True, number)
+            found[(label, loc, number, False)] = ReburnNeed(
+                label, loc, True, number)
         elif (vid, loc) not in in_service and not remedied(vid, loc):
             # The failed disc is out of service and nothing replaced it.
-            found.setdefault((label, loc, None),
+            found.setdefault((label, loc, None, False),
                              ReburnNeed(label, loc, False))
     for (vid, loc), (event_type, label, seq) in by_place.items():
         if event_type == passed:
@@ -362,23 +380,31 @@ def _reburn_needs(conn: sqlite3.Connection) -> list[ReburnNeed]:
         if loc != UNKNOWN_LOCATION and all_passed_since(vid, seq, loc):
             continue
         if loc == UNKNOWN_LOCATION:
-            found[(label, loc, None)] = ReburnNeed(label, loc, False)
+            found[(label, loc, None, False)] = ReburnNeed(label, loc, False)
             continue
         has_disc = (vid, loc) in in_service
         if not has_disc and remedied(vid, loc):
             continue
-        replaced = has_disc and event_type == "VERIFY_FAIL_REBURN"
-        if replaced and retained_iso_session(conn, vid) is None:
-            # #1207: nothing to burn again, and the disc there is not
-            # in doubt.
-            continue
-        need = ReburnNeed(label, loc, has_disc, replacement_failed=replaced)
+        need = ReburnNeed(label, loc, has_disc)
         # A failed disc named above says more than this.
-        known = found.get((label, loc, None))
+        known = found.get((label, loc, None, False))
         if known is None or (need.has_disc and not known.has_disc):
-            found[(label, loc, None)] = need
+            found[(label, loc, None, False)] = need
+    for (vid, loc), (seq, label) in replacements.items():
+        # #1207: shown while there is an ISO to burn again, until a disc
+        # of the volume there (the one kept, or a new one) passes.
+        if retained_iso_session(conn, vid) is None:
+            continue
+        if place_passed.get((vid, loc), -1) > seq or any(
+                disc_passed.get(d, -1) > seq
+                for d, (v, at, status) in discs.items()
+                if v == vid and at == loc and status == "ACTIVE"):
+            continue
+        found[(label, loc, None, True)] = ReburnNeed(
+            label, loc, True, replacement_failed=True)
     return sorted(found.values(),
-                  key=lambda n: (n.label, n.location, n.disc_number or 0))
+                  key=lambda n: (n.label, n.location, n.replacement_failed,
+                                 n.disc_number or 0))
 
 
 def _volumes_needing_reburn(
@@ -473,8 +499,7 @@ def _status_json(
     burned_unrecorded: list[str],
     burn_unknown: list[str],
     partial_sessions: list[str],
-    needs_reburn: list[tuple[str, str, bool]],
-    replaced: frozenset[tuple[str, str]] = frozenset(),
+    needs_reburn: list[ReburnNeed],
     single_disc_packs: int,
     stale_count: int,
     older_than_days: int,
@@ -543,12 +568,16 @@ def _status_json(
             "session_id": None if row is None else str(row["session_id"]),
         })
     reburn = []
-    for label, loc, has_disc in needs_reburn:
+    # One entry per place, and one more for a failed replacement burn
+    # there (#1207): the disc there did not fail, so the location's own
+    # list leaves it out; a real failure there is listed as well.
+    for label, loc, has_disc, replacement in sorted(
+            {(n.label, n.location, n.has_disc, n.replacement_failed)
+             for n in needs_reburn}):
         known = loc != UNKNOWN_LOCATION
-        # #1207: a failed replacement burn; the disc there did not fail.
-        replacement = (label, loc) in replaced
-        if known and not replacement:
-            at(loc)["needs_reburn"].append(label)
+        names = at(loc)["needs_reburn"] if known else []
+        if known and not replacement and label not in names:
+            names.append(label)
         reburn.append({"label": label, "location": loc if known else None,
                        "disc_at_location": has_disc,
                        "replacement_failed": replacement})
@@ -861,13 +890,14 @@ def _cmd_status(args: argparse.Namespace) -> int:
                 )
             )
         # #1207: a re-burn whose new disc failed: the step to try again.
+        retry_hints: dict[tuple[str, str], str] = {}
         for need in reburn_needs:
             if need.replacement_failed:
                 vid = int(conn.execute(
                     "SELECT volume_id FROM volumes WHERE label = ?",
                     (need.label,),
                 ).fetchone()[0])
-                reburn_hints[(need.label, need.location)] = (
+                retry_hints[(need.label, need.location)] = (
                     replacement_hint(conn, vid, need.location))
         unburned = get_ghost_volumes(conn, older_than_hours=0)
         # #751: a volume with no disc record that was burned is not a
@@ -1020,10 +1050,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
                 burned_unrecorded=[label for label, _ in burned_unrecorded],
                 burn_unknown=burn_unknown,
                 partial_sessions=[s.session_id for s in partial_sessions],
-                needs_reburn=needs_reburn,
-                replaced=frozenset((n.label, n.location)
-                                   for n in reburn_needs
-                                   if n.replacement_failed),
+                needs_reburn=reburn_needs,
                 single_disc_packs=len(single_disc_packs),
                 stale_count=stale_count,
                 older_than_days=args.older_than_days,
@@ -1163,7 +1190,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
     # re-burn" with their step.
     if summary["staged"] > 0 and not (
         with_iso or ghost_labels or incomplete or burn_unknown
-        or staged_but_burned or reburn_hints or killed or running
+        or staged_but_burned or reburn_hints or retry_hints or killed
+        or running
     ):
         logger.warning(
             "WARNING: %d pack(s) are staged on volumes that were never "
@@ -1197,7 +1225,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
                 "failed verification and was not recorded; the disc "
                 "recorded there is unchanged. %s This is shown while the "
                 "ISO is in the staging area.",
-                label, loc, reburn_hints[(label, loc)],
+                label, loc, retry_hints[(label, loc)],
             )
         elif has_disc:
             which = ("its disc there" if need.disc_number is None

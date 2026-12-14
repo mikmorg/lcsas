@@ -55,7 +55,9 @@ FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "catalogs"
 def _catalog(tmp_path: Path, status: str = "VERIFIED",
              discs: tuple[str, ...] = ("Home",)) -> tuple[Path, int]:
     """A catalog with volume LABEL, its staged ISO in the staging area
-    and a disc at each of *discs*."""
+    and a disc in service at each of *discs*: two at one place both stay
+    in service (a second disc recorded there replaces the first, so the
+    first is put back, as the owner would with ``disc reinstate``)."""
     tmp_path.mkdir(parents=True, exist_ok=True)
     db = tmp_path / "catalog.db"
     conn = get_connection(db)
@@ -75,6 +77,7 @@ def _catalog(tmp_path: Path, status: str = "VERIFIED",
             add_volume_copy(conn, vol.volume_id, where,
                             burn_date=f"2026-01-0{n}T00:00:00+00:00",
                             last_verified_at=f"2026-01-0{n}T00:00:00+00:00")
+        conn.execute("UPDATE volume_copies SET status = 'ACTIVE'")
         conn.commit()
     finally:
         conn.close()
@@ -337,6 +340,193 @@ def test_a_failed_replacement_burn_is_no_failure_of_the_disc_there(
     finally:
         conn.close()
     assert _needs(db) == []
+
+
+def _failed_replacement(db: Path, vid: int) -> None:
+    """The two events of a burn whose new disc failed its read-back at
+    Home while a disc is in service there (#1207), as the burn writes
+    them: no disc named, one date."""
+    conn = get_connection(db)
+    try:
+        for kind in ("VERIFY_FAIL", "VERIFY_FAIL_REBURN"):
+            add_event(conn, vid, kind, location="Home", detail="re-burn",
+                      event_date="2026-03-01T10:00:00.123+00:00")
+    finally:
+        conn.close()
+
+
+def _status(db: Path, capsys: pytest.CaptureFixture[str],
+            *args: str) -> str:
+    capsys.readouterr()
+    assert main(["--catalog", str(db), "status", *args]) == 0
+    out = capsys.readouterr()
+    return out.out + out.err
+
+
+@pytest.mark.parametrize("where", ["Home", None])
+def test_a_failed_replacement_burn_does_not_hide_an_earlier_failure(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], where: str | None,
+) -> None:
+    """#1207: a failure of the disc at Home recorded before schema v12
+    (no disc named; at Home, or with no location and Home the one place
+    with a disc), then a burn whose new disc failed there.  The failure
+    stays: status lists it beside the failed replacement while the ISO
+    is in the staging area, and alone once it is gone, as
+    ``why_disc_not_passed`` says."""
+    import json
+
+    db, vid = _catalog(tmp_path)
+    conn = get_connection(db)
+    try:
+        add_event(conn, vid, "VERIFY_FAIL", location=where,
+                  detail="Disc verify",
+                  event_date="2026-02-01T00:00:00+00:00")
+    finally:
+        conn.close()
+    _failed_replacement(db, vid)
+    failed = ReburnNeed(LABEL, "Home", True)
+    assert _needs(db) == [
+        failed, ReburnNeed(LABEL, "Home", True, replacement_failed=True)]
+    assert _why(db, vid) == ["its last check failed"]
+    text = _status(db, capsys)
+    assert (f"WARNING: {LABEL} needs re-burn at Home: its disc there "
+            f"failed verification.") in text
+    assert (f"WARNING: {LABEL}: a new disc burned to replace its disc at "
+            f"Home failed verification") in text
+    doc = json.loads(_status(db, capsys, "--json"))
+    assert doc["locations"]["Home"]["needs_reburn"] == [LABEL]
+
+    (tmp_path / "staging" / f"{LABEL}.iso").unlink()
+    assert _needs(db) == [failed]
+    assert _why(db, vid) == ["its last check failed"]
+    text = _status(db, capsys)
+    assert f"{LABEL} needs re-burn at Home: its disc there failed" in text
+    assert "a new disc burned to replace" not in text
+
+
+def test_status_json_keeps_a_disc_failure_beside_a_failed_replacement(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#1207: two discs at Home, one failed by name, then a burn whose
+    new disc failed there.  ``status --json`` lists the disc's failure
+    and the failed replacement as two entries, and Home needs a re-burn,
+    as the text says."""
+    import json
+
+    db, vid = _catalog(tmp_path, discs=("Home", "Home"))
+    conn = get_connection(db)
+    try:
+        bad, good = get_copies_for_volume(conn, vid)
+        add_event(conn, vid, "VERIFY_FAIL", location="Home",
+                  detail="Disc verify", disc_id=bad.id,
+                  event_date="2026-02-01T00:00:00+00:00")
+    finally:
+        conn.close()
+    _failed_replacement(db, vid)
+    assert _needs(db) == [
+        ReburnNeed(LABEL, "Home", True, disc_number=bad.id),
+        ReburnNeed(LABEL, "Home", True, replacement_failed=True)]
+    assert _why(db, vid) == ["its last check failed", None]
+    text = _status(db, capsys)
+    assert (f"{LABEL} needs re-burn at Home: its disc number {bad.id} "
+            f"there failed verification.") in text
+    assert "a new disc burned to replace its disc at Home" in text
+    doc = json.loads(_status(db, capsys, "--json"))
+    assert doc["needs_reburn"] == [
+        {"label": LABEL, "location": "Home", "disc_at_location": True,
+         "replacement_failed": False},
+        {"label": LABEL, "location": "Home", "disc_at_location": True,
+         "replacement_failed": True}]
+    assert doc["locations"]["Home"]["needs_reburn"] == [LABEL]
+
+
+# Steps of the table below: ("fail" | "pass", location, disc (index into
+# the discs, or None: no disc named), day); a pass that names its disc
+# stamps it, as a read of it does.  ("replace", day): the two events of
+# a failed replacement burn at Home.  ("deprecate", disc): it goes.
+Step = tuple[Any, ...]
+
+
+@pytest.mark.parametrize(("discs", "steps", "needs", "why"), [
+    pytest.param(  # A disc's own failure, then a failed replacement.
+        ("Home",),
+        [("fail", "Home", 0, 1), ("replace", 2)],
+        [ReburnNeed(LABEL, "Home", True),
+         ReburnNeed(LABEL, "Home", True, replacement_failed=True)],
+        ["its last check failed"], id="named-failure-then-replacement"),
+    pytest.param(  # A failed replacement, then a failure of the disc.
+        ("Home",),
+        [("replace", 1), ("fail", "Home", 0, 2)],
+        [ReburnNeed(LABEL, "Home", True),
+         ReburnNeed(LABEL, "Home", True, replacement_failed=True)],
+        ["its last check failed"], id="replacement-then-named-failure"),
+    pytest.param(  # The pass of a disc that came since clears it.
+        ("Home",),
+        [("replace", 1), ("pass", "Home", 0, 2)],
+        [], [None], id="replacement-then-pass"),
+    pytest.param(  # No location; the other disc went, this one passed.
+        ("Home", "Bank"),
+        [("fail", None, None, 1), ("deprecate", 1),
+         ("pass", "Home", 0, 2)],
+        [], [None], id="no-location-other-disc-gone"),
+    pytest.param(  # At Home, no disc named: one of two discs passed.
+        ("Home", "Home"),
+        [("fail", "Home", None, 1), ("pass", "Home", 0, 2)],
+        [ReburnNeed(LABEL, "Home", True)],
+        [None, "its last check failed"], id="location-one-of-two-passed"),
+    pytest.param(  # ... and then both.
+        ("Home", "Home"),
+        [("fail", "Home", None, 1), ("pass", "Home", 0, 2),
+         ("pass", "Home", 1, 3)],
+        [], [None, None], id="location-both-passed"),
+    pytest.param(  # A pass at another place does not clear it.
+        ("Home", "Bank"),
+        [("fail", "Home", None, 1), ("pass", "Bank", 1, 2)],
+        [ReburnNeed(LABEL, "Home", True)],
+        ["its last check failed", None], id="location-other-place-passed"),
+    pytest.param(  # A pass there that names no disc clears status; it
+        # stamps no disc, so 'consolidate --deprecate' stays strict.
+        ("Home",),
+        [("fail", "Home", None, 1), ("pass", "Home", None, 2)],
+        [], ["its last check failed"], id="location-pass-names-no-disc"),
+])
+def test_which_failures_status_lists(
+    tmp_path: Path, discs: tuple[str, ...], steps: list[Step],
+    needs: list[ReburnNeed], why: list[str | None],
+) -> None:
+    """#1183, #1207: what ``_reburn_needs`` lists after each history,
+    and what ``why_disc_not_passed`` says of each disc in service (the
+    staged ISO is kept)."""
+    db, vid = _catalog(tmp_path, discs=discs)
+    conn = get_connection(db)
+    try:
+        ids = [d.id for d in get_copies_for_volume(conn, vid,
+                                                   active_only=False)]
+        for step in steps:
+            if step[0] == "replace":
+                for kind in ("VERIFY_FAIL", "VERIFY_FAIL_REBURN"):
+                    add_event(conn, vid, kind, location="Home",
+                              detail="re-burn",
+                              event_date=f"2026-03-0{step[1]}T10:00:00+00:00")
+                continue
+            if step[0] == "deprecate":
+                conn.execute("UPDATE volume_copies SET status = "
+                             "'DEPRECATED' WHERE id = ?", (ids[step[1]],))
+                conn.commit()
+                continue
+            kind, where, disc, day = step
+            date = f"2026-03-0{day}T12:00:00+00:00"
+            named = None if disc is None else ids[disc]
+            add_event(conn, vid, f"VERIFY_{kind.upper()}", location=where,
+                      detail="Disc verify", event_date=date, disc_id=named)
+            if kind == "pass" and named is not None:
+                conn.execute("UPDATE volume_copies SET last_verified_at = ? "
+                             "WHERE id = ?", (date, named))
+                conn.commit()
+    finally:
+        conn.close()
+    assert _needs(db) == needs
+    assert _why(db, vid) == why
 
 
 def test_an_old_failure_with_no_location_waits_for_every_disc(
