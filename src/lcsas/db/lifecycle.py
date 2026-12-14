@@ -418,9 +418,9 @@ class DeprecationShortfall:
     #: for a volume with no disc recorded at all.
     to_verify: list[tuple[str, str | None, str]] = field(
         default_factory=list)
-    #: Location of an in-service disc of the volume -> how many of its
+    #: Location of an in-service disc of the volume -> the IDs of its
     #: packs no other in-service disc there holds.
-    fewer_locations: dict[str, int] = field(default_factory=dict)
+    fewer_locations: dict[str, list[int]] = field(default_factory=dict)
     #: The other volumes that hold those packs, by ID.
     successors: list[int] = field(default_factory=list)
 
@@ -513,8 +513,8 @@ def deprecation_shortfall(
                             for d in get_copies_for_volume(conn, volume_id)}):
         for pack_id in packs:
             if not held(pack_id, location):
-                result.fewer_locations[location] = (
-                    result.fewer_locations.get(location, 0) + 1)
+                result.fewer_locations.setdefault(location, []).append(
+                    pack_id)
                 successors.update(v for v in holders.get(pack_id, ())
                                   if v in discs)
     result.unread_packs = len(unread)
@@ -557,8 +557,8 @@ def _fewer_locations_text(
     there first, or the flag that allows it."""
     from lcsas.db.sessions import retained_iso_session
 
-    where = ", ".join(f"{n} at {loc}"
-                      for loc, n in short.fewer_locations.items())
+    where = ", ".join(f"{len(packs)} at {loc}"
+                      for loc, packs in short.fewer_locations.items())
     locations = list(short.fewer_locations)
     commands = []
     for vid in short.successors:
@@ -1061,12 +1061,12 @@ class VolumeLifecycle:
             raise DeprecationRefusedError(
                 _fewer_locations_text(self._conn, vol.label, short))
         _update_status(self._conn, volume_id, STATUS_DEPRECATED, commit=False)
-        for location, count in short.fewer_locations.items():
+        for location, packs in short.fewer_locations.items():
             add_event(
                 self._conn, volume_id, "NOTE", location=location,
                 detail=(f"Deprecated with --allow-fewer-locations: no other "
-                        f"disc in service at {location} holds {count} of "
-                        f"its pack(s)"),
+                        f"disc in service at {location} holds {len(packs)} "
+                        f"of its pack(s)"),
                 commit=False,
             )
         from lcsas.db.volume_copies import (

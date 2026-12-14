@@ -355,9 +355,13 @@ def why_disc_not_passed(
       the caller cannot be undone.  A pass after the failure stamps the
       disc again, so ``lcsas verify <label> --disc`` clears it.  When
       verify events name their disc, only this clause changes.
+    - It was not put back in service (``disc reinstate``) since that
+      stamp: a deprecated or destroyed disc keeps its stamp when it is
+      reinstated, but nothing read it then (#1178).
     """
     if disc.last_verified_at is None:
         return "never read back"
+    reinstated = f"disc at {disc.location} put back in service"
     row = conn.execute(
         """SELECT julianday(?) IS NULL,
                   EXISTS (
@@ -370,20 +374,33 @@ def why_disc_not_passed(
                              OR (e.location IS NULL
                                  AND COALESCE(e.detail, '') NOT LIKE ?
                                  AND COALESCE(e.detail, '') NOT LIKE ?
-                                 AND COALESCE(e.detail, '') NOT LIKE ?)))""",
+                                 AND COALESCE(e.detail, '') NOT LIKE ?))),
+                  EXISTS (
+                      SELECT 1 FROM volume_events e
+                      WHERE e.volume_id = ? AND e.event_type = 'NOTE'
+                        AND e.location = ?
+                        AND substr(e.detail, 1, ?) = ?
+                        AND (instr(e.detail, '; disc number ') = 0
+                             OR e.detail LIKE ?)
+                        AND julianday(e.event_date) > julianday(?))""",
         (disc.last_verified_at, disc.volume_id, disc.last_verified_at,
-         disc.location, *(f"{d}%" for d in _ISO_CHECK_DETAILS)),
+         disc.location, *(f"{d}%" for d in _ISO_CHECK_DETAILS),
+         disc.volume_id, disc.location, len(reinstated), reinstated,
+         f"%; disc number {disc.id}", disc.last_verified_at),
     ).fetchone()
     if row[0]:
         return "the date of its last check cannot be read"
     if row[1]:
         return "its last check failed"
+    if row[2]:
+        return "put back in service since its last check"
     return None
 
 
 def disc_has_passed(conn: sqlite3.Connection, disc: VolumeCopy) -> bool:
     """True when *disc* was read back after its burn and no check since
-    failed (:func:`why_disc_not_passed`)."""
+    failed, nor was it put back in service since
+    (:func:`why_disc_not_passed`)."""
     return why_disc_not_passed(conn, disc) is None
 
 

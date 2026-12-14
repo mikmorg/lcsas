@@ -374,9 +374,9 @@ def test_allow_fewer_locations_says_so_and_records_it(
 
     assert _deprecate(db, "--allow-fewer-locations") == 0
     assert len(asked) == 1
-    assert ("With --allow-fewer-locations: afterwards no disc in service at "
-            "these locations holds these of their packs: 4 at Offsite. The "
-            "new volumes hold them at other locations.") in caplog.text
+    assert ("With --allow-fewer-locations: afterwards Offsite holds 4 of "
+            "their pack(s) on no disc in service; the new volumes hold them "
+            "at other locations.") in caplog.text
     assert _state(db) == (["DEPRECATED", "DEPRECATED"], {"DEPRECATED"})
     conn = get_connection(str(db))
     try:
@@ -413,6 +413,39 @@ def test_the_new_disc_at_that_location_must_have_passed(tmp_path):
         conn.close()
     assert short.to_verify == [("NEW_0", "Offsite", "never read back")]
     assert short.fewer_locations == {}
+
+
+def test_a_disc_put_back_in_service_is_read_back_first(tmp_path,
+                                                         monkeypatch,
+                                                         caplog):
+    """db-logic-1: a disc of the new volume destroyed and then reinstated
+    keeps its old stamp, but nothing read it since."""
+    from lcsas.db.volume_copies import destroy_copy, reinstate_copy
+
+    db, _sources, new = _archive(tmp_path)
+    conn = get_connection(str(db))
+    try:
+        destroy_copy(conn, new, "Home")
+        reinstate_copy(conn, new, "Home")
+        [disc] = get_copies_for_volume(conn, new)
+        assert disc.last_verified_at is not None
+    finally:
+        conn.close()
+    _answer(monkeypatch)
+    caplog.clear()
+    assert _deprecate(db, "--yes") == 1
+    assert _error(caplog) == (
+        "Cannot deprecate volume SRC_0: 2 of its pack(s) rely on discs of "
+        "other volumes that have not passed a check since they were "
+        "burned: NEW_0 at Home (put back in service since its last check). "
+        "Read each back first: 'lcsas verify NEW_0 --disc --location "
+        "Home'. Nothing was deprecated.")
+    conn = get_connection(str(db))
+    try:
+        assert touch_last_verified(conn, new, "Home")
+    finally:
+        conn.close()
+    assert _deprecate(db, "--yes") == 0
 
 
 def test_the_refusal_is_an_lcsas_error(tmp_path):

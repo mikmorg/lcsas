@@ -328,13 +328,13 @@ def _deprecate(conn: Any, merger: Any, args: argparse.Namespace) -> int:
     # A refusal comes before the question, not after "yes" (#677): try
     # it, and roll the try back.  Each source is checked as the real run
     # sees it, after the ones before it were deprecated.
-    fewer: dict[str, int] = {}
+    fewer: dict[str, set[int]] = {}
     try:
         lifecycle = VolumeLifecycle(conn)
         for vid in args.volume_ids:
-            for location, count in deprecation_shortfall(
+            for location, packs in deprecation_shortfall(
                     conn, vid).fewer_locations.items():
-                fewer[location] = fewer.get(location, 0) + count
+                fewer.setdefault(location, set()).update(packs)
             lifecycle.consolidation_finished(
                 vid, allow_fewer_locations=allow_fewer)
     except ValueError as e:
@@ -361,11 +361,11 @@ def _deprecate(conn: Any, merger: Any, args: argparse.Namespace) -> int:
         # Only with --allow-fewer-locations (#1178): say what each
         # location will no longer hold.
         logger.warning(
-            "With --allow-fewer-locations: afterwards no disc in service "
-            "at these locations holds these of their packs: %s. The new "
-            "volumes hold them at other locations.",
-            ", ".join(f"{count} at {location}"
-                      for location, count in sorted(fewer.items())),
+            "With --allow-fewer-locations: afterwards %s of their pack(s) "
+            "on no disc in service; the new volumes hold them at other "
+            "locations.",
+            " and ".join(f"{location} holds {len(packs)}"
+                         for location, packs in sorted(fewer.items())),
         )
     asked = _ask_yes(args, "Nothing was deprecated.")
     if asked is not None:

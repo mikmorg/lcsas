@@ -111,7 +111,9 @@ packs will require, without touching any state.
       query with `pruned=True` lists the pruned packs left behind
       (`src/lcsas/consolidate/merger.py`,
       `src/lcsas/db/queries.py`).
-   3. Sum `size_bytes`; call `estimate_volumes_needed` with target
+   3. Sum `size_bytes`.  With a config, count the volumes with the
+      stage's own bin-packing (`plan_volumes` of the `BurnOrchestrator`,
+      #862); without one, call `estimate_volumes_needed` with target
       capacity, the metadata reserve, and the target media's ECC
       overhead percentage
       (`src/lcsas/consolidate/merger.py`).
@@ -299,9 +301,11 @@ source has a disc (#1178, #1179).
   set, by the burn's own read-back, a passing receipt or `verify
   --disc`) with no `VERIFY_FAIL`/`VERIFY_FAIL_REBURN` since that could
   be about it (one at its location, or one with no location that is not
-  an ISO image check).  A disc from a `burn-iso --no-verify` receipt, a
+  an ISO image check), nor put back in service by `lcsas disc
+  reinstate` since.  A disc from a `burn-iso --no-verify` receipt, a
   disc whose last check failed (the disc `lcsas status` says needs a
-  re-burn), and a volume with no disc recorded do not count
+  re-burn), a reinstated disc not read since, and a volume with no disc
+  recorded do not count
   (`why_disc_not_passed` in `src/lcsas/db/volume_copies.py`, #1178,
   #1179).  The refusal names each such disc and the `lcsas verify
   <label> --disc --location <loc>` to run; a passing check stamps the
@@ -404,9 +408,10 @@ source has a disc (#1178, #1179).
   question, `--yes`, the refusal before the question, and the discs
   at two locations deprecated with the volume (#1009).
 - `tests/unit/test_consolidate_deprecate_unread.py` — a new disc never
-  read back, one whose last check failed, a volume with no disc
-  recorded, and a location left without the packs, each refused before
-  the question; `--allow-fewer-locations` (#1178, #1179).
+  read back, one whose last check failed, one put back in service, a
+  volume with no disc recorded, and a location left without the packs,
+  each refused before the question; `--allow-fewer-locations` (#1178,
+  #1179).
 
 **Source refs:**
 - `cmd_consolidate` (`--deprecate` branch) in `src/lcsas/cli/commands/consolidate.py`
