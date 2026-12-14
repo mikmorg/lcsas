@@ -128,7 +128,13 @@ def test_migration_keeps_every_row(tmp_path: Path, name: str) -> None:
     _migrate(db)
 
     assert _version(db) == CURRENT_SCHEMA_VERSION
-    assert _rows(db) == before
+    after = _rows(db)
+    # v12 adds volume_events.disc_id last, NULL on every old event: the
+    # old events name no disc.
+    events = after.pop("volume_events")
+    assert [row[-1] for row in events] == [None] * len(events)
+    after["volume_events"] = [row[:-1] for row in events]
+    assert after == before
     assert _copies(db) == copies  # ids included
     conn = sqlite3.connect(db)
     try:
