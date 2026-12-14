@@ -397,18 +397,21 @@ This means:
   The newest volume has the latest year in its label, then the highest
   number. A disc burned later to replace a damaged disc of an old volume
   carries that old volume's catalog, so go by the label, not the burn date.
-* No catalog merging is required — simply adopt the newest ``catalog.db``
-  as the master catalog.
-
-Procedure:
-
-1. Insert any LCSAS data disc (ideally a disc of the newest volume available)
-2. Copy ``catalog.db`` from the disc to a local path
-3. This catalog already knows every volume and pack created up to and
-   including that volume — no additional merge step is needed
-4. If you only have discs of older volumes, the catalog will be missing
-   records for volumes made *after* that volume, but all prior
-   data is fully described
+* An heir's restore reads the newest disc catalog directly, from the disc;
+  it needs no master catalog.
+* An owner who lost the master catalog rebuilds it with
+  ``lcsas catalog rebuild`` from the newest disc (owner steps:
+  ``docs/guides/occasional-tasks.md``, "The master catalog is lost"), and
+  never copies a disc's ``catalog.db`` into place. That copy was made
+  before its own volume was burned: the volume is still ``STAGING`` with
+  no disc recorded, so once its staged ISO image is gone,
+  ``lcsas catalog reconcile --fix`` would take it for a ghost, delete it
+  and send its packs to be burned again. The rebuild marks such a volume
+  burned when its own disc was read, and otherwise as burn state unknown
+  (``VolumeLifecycle.burn_unknown()``), which ``reconcile --fix`` never
+  deletes; it also keeps the highest label mark it reads.
+* With only discs of older volumes, the rebuilt catalog lacks the volumes
+  made after them, but all earlier data is fully described.
 
 A disc catalog has its snapshots' source folders, tags and descriptions
 blank (#733). The next `lcsas scan` writes paths and tags again from

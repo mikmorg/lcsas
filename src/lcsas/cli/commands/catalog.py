@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sqlite3
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -622,9 +623,22 @@ def cmd_catalog_backup(args: argparse.Namespace) -> int:
         "record(s), %.1f MB).",
         db_path, made.dest, made.volumes, made.discs, made.size_bytes / 1e6,
     )
+    # #1205: a -wal left beside the catalog would be applied to the
+    # backup put in its place.  #1180: the discs burned after the backup
+    # are recorded from their receipts; a backup older than a staged
+    # volume is replaced by a rebuild from the newest disc.
+    name = db_path.name
     logger.info(
-        "To use it, copy it back over the catalog while nothing else uses "
-        "the catalog. Anything recorded after this backup must then be "
-        "recorded again."
+        "To use it, while no LCSAS command runs: move %s, %s-wal and "
+        "%s-shm (those that are there) out of %s into another folder (a "
+        "%s-wal left there would be applied to the backup), copy the "
+        "backup to %s, then record the discs burned since it: lcsas catalog "
+        "import-receipts %s%s*.json. If that says a volume's number is "
+        "above every label in the catalog, the backup is older than a "
+        "staged volume: rebuild the catalog from the newest disc instead "
+        "(lcsas catalog rebuild). Anything else recorded after this backup "
+        "must then be recorded again.",
+        name, name, name, db_path.parent, name, db_path,
+        db_path.parent / "receipts", os.sep,
     )
     return 0

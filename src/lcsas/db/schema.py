@@ -490,6 +490,34 @@ def _is_readonly(conn: sqlite3.Connection) -> bool:
     return False
 
 
+def _save_before_upgrade(conn: sqlite3.Connection, version: int) -> None:
+    """Copy an older writable catalog beside itself, then say so, before
+    it is upgraded (#1203).
+
+    The upgrade is one way: an LCSAS older than this build refuses the
+    result (#969).  So the catalog as it was is saved first, under the
+    catalog lock the caller holds, and the owner is told where, before
+    anything changes.  A catalog this build refuses to migrate (too old,
+    or wedged) is refused here first, so it gets no copy.  When the copy
+    cannot be made, :class:`~lcsas.db.backup.CatalogBackupError` is
+    raised and the catalog is not touched.
+    """
+    from lcsas.db.backup import save_before_upgrade
+
+    _refuse_wedged(conn)
+    refuse_too_old(conn)
+    saved = save_before_upgrade(conn, version, CURRENT_SCHEMA_VERSION)
+    kept = (f" A copy of it as it is now is saved at {saved}; an older "
+            "LCSAS can still open that copy." if saved is not None else "")
+    # #969: the owner learns the catalog moves on, and that an older
+    # LCSAS (an older install, an older drill kit) refuses it afterwards.
+    _logger.warning(
+        "Upgrading the catalog from schema v%d to v%d. An LCSAS older "
+        "than this build cannot open it afterwards.%s",
+        version, CURRENT_SCHEMA_VERSION, kept,
+    )
+
+
 def ensure_schema(conn: sqlite3.Connection) -> int:
     """Create-or-migrate the catalog schema; refuse future schemas.
 
@@ -500,6 +528,11 @@ def ensure_schema(conn: sqlite3.Connection) -> int:
     disc catalogs are opened from read-only ISO9660 mounts and must
     never be migrated in place; reader code tolerates
     old shapes (compat mode).
+
+    The caller holds the catalog lock exclusive: an older catalog file is
+    copied beside itself before it is migrated
+    (``<catalog>.v<old>-before-upgrade``, :func:`_save_before_upgrade`,
+    #1203), and is not migrated when that copy fails.
     """
     version = get_schema_version(conn)
     if version > CURRENT_SCHEMA_VERSION:
@@ -516,16 +549,9 @@ def ensure_schema(conn: sqlite3.Connection) -> int:
                 version, CURRENT_SCHEMA_VERSION,
             )
         return version
-    create_all(conn)  # runs migrate() on the writable catalog
     if 0 < version < CURRENT_SCHEMA_VERSION:
-        # #969: the owner learns the catalog moved on, and that an older
-        # LCSAS (an older install, an older drill kit) now refuses it.
-        _logger.warning(
-            "Catalog upgraded to schema v%d (was v%d). An LCSAS older than "
-            "this build can no longer open it; a copy saved before the "
-            "upgrade (lcsas catalog backup) still can.",
-            CURRENT_SCHEMA_VERSION, version,
-        )
+        _save_before_upgrade(conn, version)
+    create_all(conn)  # runs migrate() on the writable catalog
     # #1094: a catalog from before the label mark (#676) gets one from its
     # labels.  Not a schema change: the header field only.
     from lcsas.db.label_mark import seed_label_high_water

@@ -16,14 +16,21 @@ it finds (``db/rebuild.py``).
 Tier 1 ranks the catalogs it finds by the mark (#950), so the field is
 part of the frozen catalog contract (``TIER1_LABEL_MARK_PRAGMA`` in
 ``db/schema.py``, #961): it holds the label mark and nothing else.
+
+A catalog copied back from a backup has the mark of the day the backup
+was taken.  The burn receipts beside the catalog name the discs burned
+since, so ``stage`` refuses a catalog that is older than one of them
+(:func:`refuse_catalog_behind_receipts`, #1180).
 """
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from pathlib import Path
 
 from lcsas.db.disc_catalog import disc_catalog_uri
+from lcsas.exceptions import CatalogError
 
 
 def label_seq(label: str) -> int | None:
@@ -127,3 +134,127 @@ def merge_label_high_water(
         conn.execute(f"PRAGMA user_version = {int(mark)}")
         conn.commit()
     return mark
+
+
+class CatalogBehindDiscsError(CatalogError):
+    """The catalog is older than a disc burned from it (#1180): a burn
+    receipt beside it names a label number above every number it knows
+    (a stage would issue that number again), or a disc whose volume the
+    catalog still has waiting, with no disc recorded."""
+
+
+def _shown(labels: list[str]) -> str:
+    shown = labels if len(labels) <= 5 else [*labels[:4], "...", labels[-1]]
+    return ", ".join(shown)
+
+
+def receipts_ahead_of_catalog(
+    conn: sqlite3.Connection, receipts_dir: Path,
+) -> tuple[list[str], list[str]]:
+    """What the burn receipts in *receipts_dir* know that the catalog of
+    *conn* does not (#1180), each list of labels lowest number first:
+
+    - labels numbered above every label number the catalog knows.  The
+      mark is raised when a volume is staged, before any disc of it is
+      burned, so a receipt of a disc burned from this catalog is never
+      numbered above it.  One that is shows the catalog went back: it was
+      copied back from a backup taken before that volume was staged.
+    - labels of a disc that was burned and read back good, whose volume
+      the catalog still has waiting to be burned (``STAGING`` or
+      ``BURNING``) with no disc recorded at all.  A burn records the disc
+      before it writes the receipt, so this shows a backup taken between
+      the volume's stage and its burn.  A failed read-back (the volume
+      waits again for a new disc) is not counted.
+
+    A receipt file that cannot be read is passed over.
+    """
+    from lcsas.burn.receipt import InvalidReceiptError, read_receipt
+
+    top = next_label_seq(conn, "") - 1
+    above: set[str] = set()
+    unrecorded: set[str] = set()
+    for path in sorted(receipts_dir.glob("*.json")):
+        try:
+            receipt = read_receipt(path)
+        except InvalidReceiptError:
+            continue
+        label = receipt.volume_label
+        seq = label_seq(label)
+        if seq is not None and seq > top:
+            above.add(label)
+        elif receipt.verify_passed is True and conn.execute(
+            "SELECT 1 FROM volumes v WHERE v.label = ? "
+            "AND v.status IN ('STAGING', 'BURNING') AND NOT EXISTS ("
+            "SELECT 1 FROM volume_copies c WHERE c.volume_id = v.volume_id)",
+            (label,),
+        ).fetchone() is not None:
+            unrecorded.add(label)
+
+    def order(labels: set[str]) -> list[str]:
+        return sorted(labels, key=lambda lb: (label_seq(lb) or 0, lb))
+
+    return order(above), order(unrecorded)
+
+
+def refuse_catalog_behind_receipts(
+    conn: sqlite3.Connection, receipts_dir: Path,
+) -> None:
+    """Raise :class:`CatalogBehindDiscsError` when the burn receipts in
+    *receipts_dir* (beside the catalog, where ``lcsas burn`` keeps them)
+    show the catalog is older than discs burned from it
+    (:func:`receipts_ahead_of_catalog`, #1180).
+
+    ``stage`` calls it before it numbers a volume: a catalog copied back
+    from a backup would give new volumes numbers already burned, so the
+    heir's "the highest number is the newest disc" would point at an
+    older disc; and it would not know discs burned after the backup.  A
+    receipt carries no mark of its archive, so the refusal also says what
+    to do when the receipts are another archive's.
+    """
+    from lcsas.db.backup import catalog_file
+
+    above, unrecorded = receipts_ahead_of_catalog(conn, receipts_dir)
+    if not above and not unrecorded:
+        return
+    db_path = catalog_file(conn) or receipts_dir.parent / "catalog.db"
+    name = db_path.name
+    foreign = (
+        f"Only if those receipts are not from this archive (another "
+        f"archive's catalog kept in {db_path.parent}), move them out of "
+        f"{receipts_dir} instead; never move them when this catalog was "
+        "copied back from a backup."
+    )
+    if above:
+        top = next_label_seq(conn, "") - 1
+        raise CatalogBehindDiscsError(
+            f"The catalog at {db_path} is older than discs burned from it: "
+            f"the burn receipts in {receipts_dir} name {_shown(above)}, "
+            "numbered above every label the catalog knows (its highest "
+            f"number is {top}). It was probably copied back from a backup "
+            "made before those volumes were staged. A stage now would give "
+            "new volumes numbers already burned. Nothing was staged.",
+            recovery_hint=(
+                "That backup is out of date: the newest disc carries a newer "
+                "copy of the catalog. Rebuild the catalog from the disc with "
+                "the highest number instead, as 'The master catalog is lost' "
+                f"in docs/guides/occasional-tasks.md says: move {name}, "
+                f"{name}-wal and {name}-shm out of {db_path.parent} into "
+                "another folder, run 'lcsas catalog rebuild <newest disc "
+                f"folder> --output {db_path}', then follow steps 2 to 4 "
+                f"there. {foreign}"
+            ),
+        )
+    raise CatalogBehindDiscsError(
+        f"The catalog at {db_path} does not know that discs of "
+        f"{_shown(unrecorded)} were burned: their burn receipts in "
+        f"{receipts_dir} say so, but the catalog still has those volumes "
+        "waiting to be burned, with no disc recorded. It was probably "
+        "copied back from a backup made between their stage and their "
+        "burn. Nothing was staged.",
+        recovery_hint=(
+            "Record those discs from their receipts: 'lcsas catalog "
+            f"import-receipts {receipts_dir}{os.sep}*.json' (a receipt "
+            "already recorded is skipped), then run the stage again. "
+            f"{foreign}"
+        ),
+    )

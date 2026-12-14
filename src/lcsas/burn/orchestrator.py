@@ -51,7 +51,12 @@ from lcsas.db.key_escrow import (
     get_split_for_repo,
     recorded_splits,
 )
-from lcsas.db.label_mark import label_seq, next_label_seq, raise_label_high_water
+from lcsas.db.label_mark import (
+    label_seq,
+    next_label_seq,
+    raise_label_high_water,
+    refuse_catalog_behind_receipts,
+)
 from lcsas.db.lifecycle import Refusal, VolumeLifecycle
 from lcsas.db.locations import ensure_location
 from lcsas.db.models import Pack, SessionVolume
@@ -1247,6 +1252,25 @@ class BurnOrchestrator:
         return {r.repo_id for r in list_repos(self._conn)
                 if r.status != REPO_STATUS_RETIRED}
 
+    def receipts_dir(self) -> Path:
+        """``<catalog folder>/receipts``: where a burn keeps its durable
+        receipts and ``stage`` reads them (#1180).  The folder of the
+        catalog file this orchestrator has open, as ``catalog
+        import-receipts`` keeps its copies beside the catalog it opened
+        (``--catalog`` wins over the config); the config's catalog path
+        for a catalog that is not a file."""
+        from lcsas.db.backup import catalog_file
+
+        db_file = catalog_file(self._conn) or Path(self._config.db_path)
+        return db_file.parent / "receipts"
+
+    def refuse_catalog_behind_receipts(self) -> None:
+        """Refuse a stage on a catalog older than discs burned from it
+        (:func:`lcsas.db.label_mark.refuse_catalog_behind_receipts`,
+        #1180).  :meth:`stage` runs it first; ``lcsas stage`` and
+        ``consolidate --execute`` run it before they scan or ask."""
+        refuse_catalog_behind_receipts(self._conn, self.receipts_dir())
+
     def check_active_mirrors(self) -> None:
         """Owner decision Q6 (rc14): refuse the stage when the mirror of
         an active repository cannot be read.
@@ -1409,6 +1433,12 @@ class BurnOrchestrator:
         mt = media_type or self._config.default_media_type
         if max_volumes is not None and max_volumes < 1:
             raise ValueError(f"max_volumes must be 1 or more, not {max_volumes}")
+
+        # #1180: a catalog copied back from a backup older than a disc
+        # burned since would number new volumes as discs already burned.
+        # The burn receipts beside the catalog say so; refuse first (a
+        # dry run too, as the real run would).
+        self.refuse_catalog_behind_receipts()
 
         # Q6 (rc14): every disc carries every active repository's
         # metadata, so an active mirror that cannot be read stops the
@@ -2679,7 +2709,7 @@ class BurnOrchestrator:
         if verified:
             done = (f"The disc of {label} was burned and verified, and is "
                     f"recorded at {location} in the catalog")
-            receipt_dir = self._config.db_path.parent / "receipts"
+            receipt_dir = self.receipts_dir()
             hints = [
                 "This disc does not need burning again.",
                 f"Its burn receipt (the copy of this record that survives "
@@ -3690,7 +3720,7 @@ class BurnOrchestrator:
         ``lcsas catalog import-receipts <db dir>/receipts/*.json``
         replays onto a rebuilt master catalog.
         """
-        receipts_dir = self._config.db_path.parent / "receipts"
+        receipts_dir = self.receipts_dir()
         ensure_dir(receipts_dir)
 
         paths: list[Path] = []

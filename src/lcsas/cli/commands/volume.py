@@ -154,7 +154,7 @@ def cmd_volume_impact(args: argparse.Namespace) -> int:
     from lcsas.db.volumes import get_volume_by_label
 
     config = _load_config_opt(args)
-    with _open_catalog(args, config, mode="unlocked-migrate") as conn:
+    with _open_catalog(args, config, mode="read") as conn:
         vol = get_volume_by_label(conn, args.volume_label)
         if vol is None:
             logger.error(f"Volume '{args.volume_label}' not found.")

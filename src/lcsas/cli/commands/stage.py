@@ -322,6 +322,9 @@ def cmd_stage(args: argparse.Namespace) -> int:
         sessions_before = _session_ids(conn)
         from lcsas.db.key_escrow import EscrowDriftError
         try:
+            # #1180: a catalog older than discs burned from it stops the
+            # stage before the scan; stage() checks again for the API.
+            orch.refuse_catalog_behind_receipts()
             # Q6 (rc14): an active repository's unreadable mirror stops
             # the stage before the catalog is touched; stage() checks
             # again for the API (consolidate --execute).

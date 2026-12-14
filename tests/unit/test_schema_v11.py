@@ -325,12 +325,16 @@ def test_the_first_write_says_the_catalog_was_upgraded(
 ) -> None:
     """#969: one line when a write migrates the catalog, naming both
     versions and that an older LCSAS can no longer open it; a read and
-    a later write say nothing of it."""
+    a later write say nothing of it.  #1203: the line comes before the
+    upgrade and names the copy saved first."""
     db = _unpack(V10_CATALOG, tmp_path / "catalog.db")
-    line = ("Catalog upgraded to schema v11 (was v10). An LCSAS older than "
-            "this build can no longer open it")
+    saved = tmp_path / "catalog.db.v10-before-upgrade"
+    line = ("Upgrading the catalog from schema v10 to v11. An LCSAS older "
+            "than this build cannot open it afterwards. A copy of it as it "
+            f"is now is saved at {saved}; an older LCSAS can still open "
+            "that copy.")
     assert main(["--catalog", str(db), "status"]) == 0
-    assert "Catalog upgraded" not in caplog.text
+    assert "Upgrading the catalog" not in caplog.text
     caplog.clear()
     assert main(["--catalog", str(db), "meta", "record", "--location",
                  "Home_Shelf"]) == 0
@@ -338,5 +342,6 @@ def test_the_first_write_says_the_catalog_was_upgraded(
     caplog.clear()
     assert main(["--catalog", str(db), "meta", "record", "--location",
                  "Home_Shelf"]) == 0
-    assert "Catalog upgraded" not in caplog.text
+    assert "Upgrading the catalog" not in caplog.text
     assert _version(db) == 11
+    assert _version(saved) == 10
