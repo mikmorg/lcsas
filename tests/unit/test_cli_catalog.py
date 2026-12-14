@@ -304,8 +304,8 @@ class TestCmdCatalogRebuild:
                 f"backup set(s).") in out
         assert "Nothing was rebuilt." in out
         assert ("If this is the catalog you use, it needs no rebuild: "
-                "record a disc you found with 'lcsas verify <label> --disc "
-                "--location <where it is kept>'.") in out
+                f"record a disc you found with 'lcsas --catalog {out_db} "
+                "verify <label> --disc --location <where it is kept>'.") in out
         assert ("move master.db, master.db-wal and master.db-shm (those "
                 f"that are there) out of {tmp_path} into another folder") in out
         assert (f"'lcsas catalog rebuild <its folder> --output {out_db}'"

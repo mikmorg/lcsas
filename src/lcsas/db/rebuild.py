@@ -1162,7 +1162,7 @@ def _refuse_other_archives(sources: list[_Source]) -> None:
     described = []
     seen_names: dict[str, int] = {}
     seen_labels: dict[str, int] = {}
-    for n, group in enumerate(groups, 1):
+    for group in groups:
         names = sorted({name for s in group for name in s.repos.values()})
         for name in names:
             seen_names[name] = seen_names.get(name, 0) + 1
@@ -1171,7 +1171,7 @@ def _refuse_other_archives(sources: list[_Source]) -> None:
         held = (f"backup sets: {', '.join(names)}" if names
                 else "no backup set")
         described.append(
-            f"Archive {n}: {', '.join(s.name for s in group)} ({held})."
+            f"{', '.join(s.name for s in group)} ({held})."
         )
     same_names = sorted(n for n, k in seen_names.items() if k > 1)
     if same_names:
@@ -1185,28 +1185,32 @@ def _refuse_other_archives(sources: list[_Source]) -> None:
             f"{' ...' if len(same_labels) > 3 else ''} name a different "
             f"volume in each" if same_labels else ""
         )
+        catalogs = " ".join(
+            f"Catalog {n}: {d}" for n, d in enumerate(described, 1))
         raise RebuildRefusedError(
-            f"These discs look like one archive whose catalog was started "
-            f"again (with 'lcsas init' after the catalog was lost): their "
-            f"backup sets have the same names ({', '.join(same_names)}) "
-            f"but not the same ids{labels}. {' '.join(described)} One "
-            f"catalog cannot hold both, so nothing was rebuilt.",
+            f"These discs are of {len(groups)} catalogs whose backup sets "
+            f"have the same names ({', '.join(same_names)}) but not the "
+            f"same ids{labels}: either one archive whose catalog was "
+            f"started again (with 'lcsas init' after the catalog was "
+            f"lost), or archives that each have a backup set of that name. "
+            f"{catalogs} One catalog cannot hold them all, so nothing was "
+            f"rebuilt.",
             recovery_hint=(
                 "Rebuild from the discs of one of those catalogs only, and "
-                "keep every disc of both: each restores on its own. The "
+                "keep every disc of each: each restores on its own. The "
                 "discs burned since the catalog was started again carry the "
                 "newer one. LCSAS cannot join the two; the README ('The "
                 "master catalog is lost') says why a catalog is never "
                 "started again with 'lcsas init' once an archive has discs. "
-                "If they are of two different archives instead, rebuild with "
+                "If they are of different archives instead, rebuild with "
                 "only the discs of the archive this catalog is for."
             ),
         )
     raise RebuildRefusedError(
         f"These discs are of {len(groups)} different archives: no backup "
         f"set and no volume is listed by discs of two of them. "
-        f"{' '.join(described)} A catalog is of one archive, so nothing "
-        f"was rebuilt.",
+        + " ".join(f"Archive {n}: {d}" for n, d in enumerate(described, 1))
+        + " A catalog is of one archive, so nothing was rebuilt.",
         recovery_hint=(
             "Rebuild again with only the discs of the archive this catalog "
             "is for: the backup sets named show which archive each disc "
@@ -1223,8 +1227,9 @@ ONE_DRIVE_STEPS = (
     "put the disc with the highest number in the drive, run 'lcsas "
     "catalog rebuild <its folder> --output {output}', and for each disc it "
     "lists as having no record of where it is kept or whether it was "
-    "burned, put that disc in the drive and run 'lcsas verify <label> "
-    "--disc --location <where it is kept>'. With a drive for each disc, "
+    "burned, put that disc in the drive and run 'lcsas --catalog {output} "
+    "verify <label> --disc --location <where it is kept>'. With a drive "
+    "for each disc, "
     "name every disc in that one command instead; or copy catalog.db and "
     "volume_info.json of each disc into a folder of its own and name those "
     "folders."
@@ -1314,16 +1319,17 @@ def _refuse_output_with_records(output_db: Path) -> None:
         f"catalog than the same discs read in one. Nothing was rebuilt.",
         recovery_hint=(
             f"If this is the catalog you use, it needs no rebuild: record a "
-            f"disc you found with 'lcsas verify <label> --disc --location "
-            f"<where it is kept>'. To rebuild it, move {name}, {name}-wal "
-            f"and {name}-shm (those that are there) out of {folder} into "
-            f"another folder and keep them. Then "
-            f"{ONE_DRIVE_STEPS.format(output=output_db)} "
+            f"disc you found with 'lcsas --catalog {output_db} verify "
+            f"<label> --disc --location <where it is kept>'. To rebuild "
+            f"it, move {name}, {name}-wal and {name}-shm (those that are "
+            f"there) out of {folder} into another folder and keep them. "
+            f"Then {ONE_DRIVE_STEPS.format(output=output_db)} "
             f"Whatever the old catalog recorded after that disc was staged "
             f"must then be recorded again: burns recorded from receipts "
-            f"('lcsas catalog import-receipts --allow-unhashed "
-            f"{folder / 'receipts'}{os.sep}*.json'), discs destroyed, lost "
-            f"or moved (the rebuild's last lines give those commands), "
+            f"('lcsas --catalog {output_db} catalog import-receipts "
+            f"--allow-unhashed {folder / 'receipts'}{os.sep}*.json'), "
+            f"discs destroyed, lost or moved (the rebuild's last lines give "
+            f"those commands), "
             f"locations added and backup sets retired."
         ),
     )

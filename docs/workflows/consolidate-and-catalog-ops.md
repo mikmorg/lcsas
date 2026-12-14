@@ -695,11 +695,12 @@ run into a new file, rebuilds the master.
         folder order.  More than one group names each group's discs
         and backup sets (the heir's word, as the heir may run a
         rebuild too).  When two groups have backup sets of one name,
-        the message says instead that the discs look like one archive
-        whose catalog was started again (`lcsas init` after a lost
-        catalog: new ids, label numbers starting again), names the
-        labels that clash, and says to rebuild from one catalog's discs
-        and keep every disc.  A disc of another archive used to merge
+        the message says instead that the discs are of two catalogs:
+        either one archive whose catalog was started again (`lcsas
+        init` after a lost catalog: new ids, label numbers starting
+        again) or two archives with a backup set of that name.  It
+        names the labels that clash, and says to rebuild from one
+        catalog's discs and keep every disc.  A disc of another archive used to merge
         without a word: its repositories and volumes, its label mark
         and "as of" in the rebuilt catalog, and its records on the
         next discs staged from it.  There is no flag to merge two
@@ -804,11 +805,13 @@ run into a new file, rebuilds the master.
 4. Log a per-table summary (discs processed/skipped; repositories,
    volumes, packs, snapshots merged), where label numbers continue, and
    any `RebuildResult.warnings` (`cmd_catalog_rebuild`).  The label
-   line also says how to read a disc with a higher number: move the
-   rebuilt catalog aside and rebuild again from every disc in one
-   command, printed with the folders read and `<its folder>` (#1181).  List the volumes in `needs_verify`, with
-   `lcsas verify <label> --disc --location <where it is kept>` for
-   each.  That command checks the disc in the drive, records it at that
+   line names the discs read by label (`RebuildResult.discs_read`) and
+   says how to read a disc with a higher number: move the rebuilt
+   catalog aside and rebuild again from it, with the one-drive steps
+   (`ONE_DRIVE_STEPS`), never the folders read (#1181).  List the
+   volumes in `needs_verify`, with `lcsas --catalog <output> verify
+   <label> --disc --location <where it is kept>` for each (`--catalog`
+   is a top-level option, before the subcommand).  That command checks the disc in the drive, records it at that
    location (an ACTIVE disc record) and marks the volume `VERIFIED`.
    List the volumes in `burn_unknown` with the same command.
    `session abort`, `stage --clean` and `catalog reconcile --fix`
@@ -869,8 +872,9 @@ run into a new file, rebuilds the master.
   owner (or heir) rebuilds from the disc with the highest number alone:
   its catalog lists every older disc, so the catalog is complete but
   for the discs of its burn session that it lists in `needs_verify`
-  and `burn_unknown`, each recorded afterwards with `lcsas verify
-  <label> --disc --location <where it is kept>` (a burn-unknown
+  and `burn_unknown`, each recorded afterwards with `lcsas --catalog
+  <output> verify <label> --disc --location <where it is kept>` (the
+  rebuilt catalog need not be the config's; a burn-unknown
   volume then becomes `VERIFIED` and leaves the list, #758).  With a
   drive for each disc, every disc may be named in the one command; a
   copy of each disc's `catalog.db` and `volume_info.json` in a folder

@@ -45,8 +45,9 @@ ONE_DRIVE = (
     "put the disc with the highest number in the drive, run 'lcsas "
     "catalog rebuild <its folder> --output {output}', and for each disc it "
     "lists as having no record of where it is kept or whether it was "
-    "burned, put that disc in the drive and run 'lcsas verify <label> "
-    "--disc --location <where it is kept>'. With a drive for each disc, "
+    "burned, put that disc in the drive and run 'lcsas --catalog {output} "
+    "verify <label> --disc --location <where it is kept>'. With a drive "
+    "for each disc, "
     "name every disc in that one command instead; or copy catalog.db and "
     "volume_info.json of each disc into a folder of its own and name those "
     "folders."
@@ -114,14 +115,15 @@ def test_an_output_with_records_is_refused_and_left_as_it_was(
     receipts = folder / "receipts"
     assert refused.value.recovery_hint == (
         f"If this is the catalog you use, it needs no rebuild: record a "
-        f"disc you found with 'lcsas verify <label> --disc --location "
-        f"<where it is kept>'. To rebuild it, move catalog.db, "
-        f"catalog.db-wal and catalog.db-shm (those that are there) out of "
-        f"{folder} into another folder and keep them. Then {ONE_DRIVE} "
-        f"Whatever the old catalog recorded after that disc was staged "
-        f"must then be recorded again: burns recorded from receipts "
-        f"('lcsas catalog import-receipts --allow-unhashed "
-        f"{receipts}{os.sep}*.json'), discs destroyed, lost or moved (the "
+        f"disc you found with 'lcsas --catalog {output} verify <label> "
+        f"--disc --location <where it is kept>'. To rebuild it, move "
+        f"catalog.db, catalog.db-wal and catalog.db-shm (those that are "
+        f"there) out of {folder} into another folder and keep them. Then "
+        f"{ONE_DRIVE} Whatever the old catalog recorded after that disc was "
+        f"staged must then be recorded again: burns recorded from receipts "
+        f"('lcsas --catalog {output} catalog import-receipts "
+        f"--allow-unhashed {receipts}{os.sep}*.json'), discs destroyed, "
+        f"lost or moved (the "
         f"rebuild's last lines give those commands), locations added and "
         f"backup sets retired."
     ).replace("{output}", str(output))
@@ -375,8 +377,8 @@ def test_the_one_drive_way_lists_every_disc_to_record(
 
     said = _said(capsys)
     for label in (_label(2), _label(3)):
-        assert (f"lcsas verify {label} --disc --location <where it is "
-                f"kept>") in said
+        assert (f"lcsas --catalog {output} verify {label} --disc "
+                f"--location <where it is kept>") in said
     assert (
         f"Labels continue after number 0003 ({_label(3)}), the highest "
         f"number any disc read here knows (discs read: {_label(3)}). If you "
@@ -452,7 +454,8 @@ def test_a_copy_of_a_disc_needs_its_volume_info(tmp_path: Path) -> None:
 def test_a_catalog_started_again_is_named_as_that(tmp_path: Path) -> None:
     """exp5: 'lcsas init' after the catalog was lost, the backup set
     added again (a new id), a disc burned (label numbers start again).
-    Not another archive: the message says what it looks like."""
+    Two archives with a backup set of one name look the same, so the
+    message names both cases."""
     old = _disc_of(tmp_path, "old", ["r1"], [(_label(1), "u1")])
     again = _disc_of(tmp_path, "again", ["r1-new"], [(_label(1), "n1")])
     for disc in (old, again):
@@ -462,21 +465,22 @@ def test_a_catalog_started_again_is_named_as_that(tmp_path: Path) -> None:
     with pytest.raises(RebuildRefusedError) as refused:
         rebuild_catalog([old, again], tmp_path / "out.db")
     assert str(refused.value) == (
-        "These discs look like one archive whose catalog was started again "
-        "(with 'lcsas init' after the catalog was lost): their backup sets "
-        "have the same names (photos) but not the same ids, and the "
-        f"label(s) {_label(1)} name a different volume in each. "
-        f"Archive 1: disc {_label(1)} ({again}) (backup sets: photos). "
-        f"Archive 2: disc at {old} (backup sets: photos). One catalog "
-        "cannot hold both, so nothing was rebuilt."
+        "These discs are of 2 catalogs whose backup sets have the same "
+        f"names (photos) but not the same ids, and the label(s) {_label(1)} "
+        "name a different volume in each: either one archive whose catalog "
+        "was started again (with 'lcsas init' after the catalog was lost), "
+        "or archives that each have a backup set of that name. "
+        f"Catalog 1: disc {_label(1)} ({again}) (backup sets: photos). "
+        f"Catalog 2: disc at {old} (backup sets: photos). One catalog "
+        "cannot hold them all, so nothing was rebuilt."
     )
     assert refused.value.recovery_hint == (
         "Rebuild from the discs of one of those catalogs only, and keep "
-        "every disc of both: each restores on its own. The discs burned "
+        "every disc of each: each restores on its own. The discs burned "
         "since the catalog was started again carry the newer one. LCSAS "
         "cannot join the two; the README ('The master catalog is lost') "
         "says why a catalog is never started again with 'lcsas init' once "
-        "an archive has discs. If they are of two different archives "
+        "an archive has discs. If they are of different archives "
         "instead, rebuild with only the discs of the archive this catalog "
         "is for."
     )

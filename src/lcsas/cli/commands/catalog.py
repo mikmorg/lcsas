@@ -548,13 +548,12 @@ def cmd_catalog_rebuild(args: argparse.Namespace) -> int:
             len(result.needs_verify), ", ".join(result.needs_verify),
         )
         logger.warning(
-            "For each disc of them you hold, put it in the drive and run "
-            "(against the rebuilt catalog, --catalog %s):", output_db,
+            "For each disc of them you hold, put it in the drive and run:"
         )
         for label in result.needs_verify:
             logger.warning(
-                "  lcsas verify %s --disc --location <where it is kept>",
-                label,
+                "  lcsas --catalog %s verify %s --disc --location <where "
+                "it is kept>", shlex.quote(str(output_db)), label,
             )
         logger.warning(
             "That records the disc at its location and marks the volume "
@@ -572,13 +571,12 @@ def cmd_catalog_rebuild(args: argparse.Namespace) -> int:
         )
         logger.warning(
             "For each disc of them you hold, put it in the drive and run "
-            "(against the rebuilt catalog, --catalog %s), or import its "
-            "burn receipt:", output_db,
+            "(or import its burn receipt):"
         )
         for label in result.burn_unknown:
             logger.warning(
-                "  lcsas verify %s --disc --location <where it is kept>",
-                label,
+                "  lcsas --catalog %s verify %s --disc --location <where "
+                "it is kept>", shlex.quote(str(output_db)), label,
             )
         logger.warning(
             "'lcsas session abort', 'lcsas stage --clean' and 'lcsas "

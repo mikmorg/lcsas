@@ -165,7 +165,8 @@ def test_rebuild_marks_read_discs_burned_and_lists_them(discs, tmp_path, caplog)
 
     # The output names the volumes and the command for each.
     for label in labels_b:
-        assert f"lcsas verify {label} --disc --location" in caplog.text
+        assert (f"lcsas --catalog {out} verify {label} --disc --location"
+                in caplog.text)
     (listing,) = [line for line in caplog.text.splitlines()
                   if "were marked BURNED" in line]
     assert label_a not in listing
