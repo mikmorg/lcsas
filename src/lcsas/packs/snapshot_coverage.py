@@ -15,9 +15,14 @@ mirror.  Only tree blobs are read.
 The same walk answers "which packs does snapshot S need" for ``restore
 plan``, ``restore exec`` and ``volume impact --snapshots``
 (:func:`packs_for_snapshot`, #948).
+
+It also records what each snapshot is a backup of (its computer and
+folders), so ``stage`` can warn when the newest snapshot is not the only
+recent backup of the set (:func:`latest_source_gap`, #1191).
 """
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -26,7 +31,11 @@ from lcsas.restore.restic_fallback import (
     IntegrityError,
     NoKeyUnlockedError,
     PurePythonRestorer,
+    SnapshotMeta,
+    other_sources,
     quiet_log,
+    snapshot_source,
+    time_sort_key,
 )
 from lcsas.rustic.types import RestorePlan
 
@@ -57,6 +66,10 @@ class SnapshotCoverage:
     # #947: the packs (by the index) of the trees that could not be read.
     # When one of them is on a burned disc, the mirror is damaged.
     unreadable_tree_packs: set[str] = field(default_factory=set)
+    # #1191: per snapshot ID, what it is a backup of: (hostname, sorted
+    # paths), the reader's ``snapshot_source`` (a container ID is "").
+    sources: dict[str, tuple[str, tuple[str, ...]]] = field(
+        default_factory=dict)
 
 
 def snapshot_coverage(
@@ -89,6 +102,7 @@ def snapshot_coverage(
                     result.unreadable_tree_packs.add(loc.pack_id)
         result.missing[snap.snapshot_id] = missing
         result.times[snap.snapshot_id] = snap.time
+        result.sources[snap.snapshot_id] = snapshot_source(snap)
         if missing:
             result.left_out.append(LeftOutSnapshot(
                 snapshot_id=snap.snapshot_id, time=snap.time,
@@ -97,6 +111,68 @@ def snapshot_coverage(
         else:
             result.complete.add(snap.snapshot_id)
     return result
+
+
+# ── Backups the heir's "latest" leaves out (#1191) ──────────────
+
+@dataclass(frozen=True)
+class SourceSnapshot:
+    """The newest snapshot of one source: what it backed up, and when.
+    ``hostname`` is "" when the computer need not be named."""
+
+    snapshot_id: str
+    time: str
+    hostname: str
+    paths: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class SourceGap:
+    """#1191: the snapshot "latest" picks, and the snapshots of other
+    folders (or computers) made within ``SAME_RUN_SECONDS`` (the reader's constant) before
+    it, newest first, which a restore of "latest" does not bring back."""
+
+    latest: SourceSnapshot
+    others: tuple[SourceSnapshot, ...]
+
+
+def latest_source_gap(
+    cov: SnapshotCoverage, carried: Collection[str],
+) -> SourceGap | None:
+    """#1191: does the newest of the snapshots *carried* (those the
+    discs hold) leave out a recent backup of other folders?
+
+    The heir's default restore takes one snapshot, the newest.  A backup
+    run that made one snapshot per folder or per computer (two ``rustic
+    backup`` commands, or a profile with two snapshot entries) then
+    restores only the folders backed up last.  The grouping is the
+    Python reader's own (``other_sources``): by folders, within
+    ``SAME_RUN_SECONDS`` (the reader's constant), the computer only where two computers
+    backed up the same folders, a Docker container ID as no name, and
+    a snapshot of fewer of the newest snapshot's folders left out.
+    None when there is no such snapshot, or when the coverage did not
+    record sources.
+    """
+    snaps = [
+        SnapshotMeta(snapshot_id=sid, time=cov.times.get(sid, ""), tree="",
+                     paths=list(cov.sources[sid][1]),
+                     hostname=cov.sources[sid][0])
+        for sid in sorted(carried) if sid in cov.sources
+    ]
+    if not snaps:
+        return None
+    snaps.sort(key=lambda s: time_sort_key(s.time))
+    latest = snaps[-1]
+    others = other_sources(snaps, latest)
+    if not others:
+        return None
+
+    def entry(snap: SnapshotMeta, host: str) -> SourceSnapshot:
+        return SourceSnapshot(snap.snapshot_id, snap.time, host,
+                              tuple(snap.paths))
+
+    return SourceGap(latest=entry(latest, latest.hostname),
+                     others=tuple(entry(s, h) for s, h in others))
 
 
 # ── Which packs does one snapshot need (#948) ────────────────────

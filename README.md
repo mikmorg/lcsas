@@ -297,10 +297,13 @@ Make the cards now, before the first `lcsas stage`: see
 
 Run this each month. Rustic's CDC (content-defined chunking) means only changed data produces new packs — even if files were moved or renamed.
 
+**One snapshot per backup.** Back up all the folders of a repository with one `rustic backup` command, as below, so each run makes one snapshot. The heir's default restore takes the newest snapshot only: two commands (or a rustic profile with two `[[backup.snapshots]]` entries) would leave every folder but the last one out, and `lcsas stage` warns when it sees that. See [One snapshot per backup](docs/workflows/backup-and-scan.md#one-snapshot-per-backup).
+
 ```bash
 # ── Step 1: Back up source directories into their Rustic mirrors ──
 
-# Family: two directories, one encrypted repository
+# Family: two directories, one encrypted repository, ONE command (one
+# snapshot): never one command per directory
 rustic backup \
   --repo /mnt/mirror/family \
   --password-file /root/passwords/family.txt \
@@ -904,7 +907,11 @@ volume in full. They also run as the invoking user, so nothing is left
 root-owned, and pin the container cwd to `LCSAS_ROOT` so relative paths
 resolve somewhere predictable. Override with `LCSAS_IMAGE`, `LCSAS_ROOT`,
 `LCSAS_CONFIG`, `LCSAS_SRC` (rustic-c source mounts, read-only) and
-`LCSAS_EXTRA` (lcsas restore targets).
+`LCSAS_EXTRA` (lcsas restore targets). `rustic-c` also gives its container
+this host's name (`--hostname`; override with `LCSAS_HOSTNAME`), so each
+snapshot records the same computer rather than a new container ID per run.
+Back up every folder of a repository in one `rustic-c ... backup` command,
+as in the example: see [One snapshot per backup](docs/workflows/backup-and-scan.md#one-snapshot-per-backup).
 
 `[paths].catalog` may point anywhere under `LCSAS_ROOT`; every command
 honours it, and `LCSAS_CONFIG` is injected automatically.

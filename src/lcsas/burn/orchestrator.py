@@ -92,7 +92,12 @@ from lcsas.iso.xorriso import (
     SubprocessXorrisoRunner,
     XorrisoRunner,
 )
-from lcsas.packs.snapshot_coverage import LeftOutSnapshot, snapshot_coverage
+from lcsas.packs.snapshot_coverage import (
+    LeftOutSnapshot,
+    SourceGap,
+    latest_source_gap,
+    snapshot_coverage,
+)
 from lcsas.staging.builder import MirrorUnavailableError, StagingBuilder
 from lcsas.staging.data_disc_contents import missing_data_disc_contents
 from lcsas.staging.metadata import (
@@ -573,6 +578,10 @@ class StageResult:
     # Only with allow_unverified_repo_format, or a retired repository:
     # otherwise stage refuses (#994, #1082).
     snapshots_unchecked: dict[str, str] = field(default_factory=dict)
+    # #1191: per repository name, the newest snapshot on these discs and
+    # the other sources (folders, computers) backed up within a day of
+    # it, which the heir's default restore ("latest") leaves out.
+    snapshot_source_gaps: dict[str, SourceGap] = field(default_factory=dict)
     # #701: the last planned volume, left out because it filled less of
     # its pack space than the minimum fill.  When it was the only
     # volume, nothing is staged: session_id is "" and manifests is empty.
@@ -1619,8 +1628,8 @@ class BurnOrchestrator:
         # (#813).
         session_packs = {p.sha256 for _packs, _b in volume_plans
                          for p in _packs}
-        snapshot_needs, left_out, unchecked = self._snapshot_coverage(
-            session_packs)
+        snapshot_needs, left_out, unchecked, source_gaps = (
+            self._snapshot_coverage(session_packs))
 
         # #946: refuse a stage whose discs would lack, for good, a
         # snapshot that only a waiting volume's packs keep off them.
@@ -1715,6 +1724,7 @@ class BurnOrchestrator:
             iso_paths=iso_paths,
             snapshots_left_out=left_out,
             snapshots_unchecked=unchecked,
+            snapshot_source_gaps=source_gaps,
         )
 
     def _stage_volumes(
@@ -2092,7 +2102,8 @@ class BurnOrchestrator:
     def _snapshot_coverage(
         self, session_packs: set[str],
     ) -> tuple[dict[str, dict[str, frozenset[str]]],
-               dict[str, list[LeftOutSnapshot]], dict[str, str]]:
+               dict[str, list[LeftOutSnapshot]], dict[str, str],
+               dict[str, SourceGap]]:
         """#657: which snapshot files may go on this session's discs.
 
         For every repository with a mirror, walk its snapshots once with
@@ -2101,7 +2112,10 @@ class BurnOrchestrator:
         id -> those packs, left out by repo name, unchecked by repo name
         with the reason)``.  A snapshot is left out when *session_packs*
         do not hold all its needed packs; :meth:`_stage_volumes` decides
-        per volume (#813).  A repository that cannot be checked (no
+        per volume (#813).  Fourth, by repo name: #1191, the newest
+        snapshot these discs carry and the other sources backed up
+        within a day of it (:func:`latest_source_gap`), from the same
+        walk.  A repository that cannot be checked (no
         password_file, or the walk fails) would not be filtered — every
         snapshot copied — so it is refused (#994 no password_file, #1082
         the walk raised; :class:`UncheckedSnapshotsError`) unless
@@ -2115,6 +2129,7 @@ class BurnOrchestrator:
         needs: dict[str, dict[str, frozenset[str]]] = {}
         left_out: dict[str, list[LeftOutSnapshot]] = {}
         unchecked: dict[str, str] = {}
+        source_gaps: dict[str, SourceGap] = {}
         join = self._join()
         for repo_id, mirror in sorted(self._get_mirror_paths(join).items()):
             repo = get_repo(self._conn, repo_id)
@@ -2180,7 +2195,12 @@ class BurnOrchestrator:
             ]
             if rest:
                 left_out[repo.name] = rest
-        return needs, left_out, unchecked
+            gap = latest_source_gap(cov, [
+                sid for sid, need in cov.missing.items()
+                if need <= session_packs])
+            if gap is not None:
+                source_gaps[repo.name] = gap
+        return needs, left_out, unchecked, source_gaps
 
     def _refuse_waiting_gap(
         self,

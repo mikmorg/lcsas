@@ -254,3 +254,177 @@ def test_a_rerun_fills_a_read_only_folder(tmp_path: Path) -> None:
     finally:
         if (target / "ro").exists():
             (target / "ro").chmod(0o755)
+
+
+# ---------------------------------------------------------------------------
+# #1192: a hardlinked file an earlier run restored is kept.  On FAT or
+# exFAT (no hardlinks) the second name was restored as a copy; a resume
+# removed that copy before it knew a link could be made, and had to read
+# the data from the discs again.  Tier 1 (tree.c) checks first.
+# ---------------------------------------------------------------------------
+
+_SAME = b"one file, two names\n"
+_HARDLINKED = {"inode": 7, "links": 2, "device_id": 1}
+
+
+def _hardlinked_repo(tmp_path: Path) -> tuple[Path, Path]:
+    """A repository whose h1 and h2 are one file (one blob, in a pack
+    of its own: the tree is in another); returns it and the path of the
+    data pack."""
+    layout: dict[str, list[str]] = {}
+    repo = build_repo(tmp_path, {"h1": _SAME, "h2": _SAME}, layout=layout,
+                      pack_per_blob=True,
+                      file_fields={"h1": _HARDLINKED, "h2": _HARDLINKED})
+    assert layout["h1"] == layout["h2"] != layout[""]
+    (pack,) = layout["h1"]
+    return repo, repo / "data" / pack[:2] / pack
+
+
+def _run(repo: Path, target: Path, mp: pytest.MonkeyPatch, *,
+         link_fails: bool,
+         calls: list[tuple[str, str]] | None = None,
+         ) -> tuple[fb.PurePythonRestorer, int]:
+    """Restore *repo* into *target*; return the restorer and how many
+    data blobs it read.  *link_fails*: as on FAT, os.link raises EPERM.
+    *calls*, when given, gets ("link", name) and ("unlink", name) for
+    each os.link and os.unlink (Path.unlink calls it), by file name."""
+    reads = collections.Counter[str]()
+    real = fb.PurePythonRestorer._decode_blob
+
+    def spy(self: fb.PurePythonRestorer, blob_id: str, loc: Any,
+            plaintext: bytes) -> bytes:
+        if loc.blob_type == "data":
+            reads[blob_id] += 1
+        return real(self, blob_id, loc, plaintext)
+
+    mp.setattr(fb.PurePythonRestorer, "_decode_blob", spy)
+    real_link = _no_link if link_fails else os.link
+    real_unlink = os.unlink
+
+    def link(src: Any, dst: Any, *args: Any, **kwargs: Any) -> None:
+        if calls is not None:
+            calls.append(("link", Path(dst).name))
+        real_link(src, dst, *args, **kwargs)
+
+    def unlink(path: Any, *args: Any, **kwargs: Any) -> None:
+        if calls is not None:
+            calls.append(("unlink", Path(path).name))
+        real_unlink(path, *args, **kwargs)
+
+    mp.setattr(os, "link", link)
+    mp.setattr(os, "unlink", unlink)
+    restorer = fb.PurePythonRestorer(repo, password=PASSWORD,
+                                     interactive=False)
+    restorer.restore(target)
+    return restorer, sum(reads.values())
+
+
+def _no_link(src: Any, dst: Any, *args: Any, **kwargs: Any) -> None:
+    """os.link on FAT or exFAT."""
+    raise PermissionError(1, "Operation not permitted", str(dst))
+
+
+def _touching_h1_h2(calls: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The os.link calls, and the os.unlink calls of h1 or h2."""
+    return [c for c in calls if c[0] == "link" or c[1] in ("h1", "h2")]
+
+
+def _partials(folder: Path) -> list[str]:
+    return sorted(p.name for p in folder.iterdir()
+                  if p.name.endswith(".partial"))
+
+
+def test_a_hardlink_copy_is_kept_when_links_fail(tmp_path: Path) -> None:
+    """The review's case: run 1 restores h2 as a copy; the pack is then
+    out of reach.  Run 2 keeps both files and reads nothing."""
+    repo, pack = _hardlinked_repo(tmp_path)
+    target = tmp_path / "out"
+    with pytest.MonkeyPatch.context() as mp:
+        first, _reads = _run(repo, target, mp, link_fails=True)
+    assert first.failures == 0
+    h1, h2 = target / "h1", target / "h2"
+    assert not os.path.samefile(h1, h2)
+    pack.rename(tmp_path / "away")
+    calls: list[tuple[str, str]] = []
+    with pytest.MonkeyPatch.context() as mp:
+        second, reads = _run(repo, target, mp, link_fails=True, calls=calls)
+    # Kept as it is: no link is even tried, nothing is removed.
+    assert _touching_h1_h2(calls) == []
+    assert second.failures == 0
+    assert reads == 0
+    assert second._resumed == 2
+    assert h1.read_bytes() == _SAME
+    assert h2.read_bytes() == _SAME
+    assert not (target / "RESTORE_FAILURES.txt").exists()
+    assert _partials(target) == []
+
+
+def test_a_hardlink_an_earlier_run_made_is_kept(tmp_path: Path) -> None:
+    repo, _pack = _hardlinked_repo(tmp_path)
+    target = tmp_path / "out"
+    with pytest.MonkeyPatch.context() as mp:
+        first, _reads = _run(repo, target, mp, link_fails=False)
+    assert first.failures == 0
+    h1, h2 = target / "h1", target / "h2"
+    assert os.path.samefile(h1, h2)
+    inode = os.lstat(h2).st_ino
+    calls: list[tuple[str, str]] = []
+    with pytest.MonkeyPatch.context() as mp:
+        second, reads = _run(repo, target, mp, link_fails=False,
+                             calls=calls)
+    assert second.failures == 0
+    assert reads == 0
+    # Kept, not removed and linked again (as before #1192).
+    assert _touching_h1_h2(calls) == []
+    assert second._resumed == 2
+    assert os.lstat(h2).st_ino == inode
+    assert os.path.samefile(h1, h2)
+
+
+def test_another_file_at_a_hardlink_name_is_replaced_by_the_link(
+    tmp_path: Path,
+) -> None:
+    """Not this snapshot's file: it is replaced, but only once the link
+    exists (made under the partial name, then renamed)."""
+    repo, _pack = _hardlinked_repo(tmp_path)
+    target = tmp_path / "out"
+    with pytest.MonkeyPatch.context() as mp:
+        _run(repo, target, mp, link_fails=False)
+    h1, h2 = target / "h1", target / "h2"
+    h2.unlink()
+    h2.write_bytes(b"another file\n")
+    calls: list[tuple[str, str]] = []
+    with pytest.MonkeyPatch.context() as mp:
+        second, reads = _run(repo, target, mp, link_fails=False,
+                             calls=calls)
+    assert second.failures == 0
+    assert reads == 0  # h1 kept; h2 is a link of it
+    # The link is made under the partial name and renamed onto h2: h2
+    # is never removed, so it is never missing (before #1192 it was
+    # unlinked, then linked).
+    partial = fb._partial_name("h2")
+    assert ("unlink", "h2") not in calls
+    assert ("link", "h2") not in calls
+    assert ("link", partial) in calls
+    assert os.path.samefile(h1, h2)
+    assert h2.read_bytes() == _SAME
+    assert _partials(target) == []
+
+
+def test_a_link_that_cannot_be_made_leaves_the_name_as_it_was(
+    tmp_path: Path,
+) -> None:
+    """#1192: nothing is removed before the new link exists."""
+    restorer = fb.PurePythonRestorer(tmp_path, password=PASSWORD,
+                                     interactive=False)
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    src.write_bytes(b"new\n")
+    dst.write_bytes(b"old\n")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(os, "link", _no_link)
+        assert not restorer._link_into_place(src, dst)
+    assert dst.read_bytes() == b"old\n"
+    assert _partials(tmp_path) == []
+    assert restorer._link_into_place(src, dst)
+    assert os.path.samefile(src, dst)
+    assert _partials(tmp_path) == []

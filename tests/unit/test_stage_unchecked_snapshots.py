@@ -100,5 +100,5 @@ def test_a_retired_repository_is_not_refused(tmp_path, monkeypatch) -> None:
     """As for #994: a retired repository is never staged again (#1020)."""
     orch, conn, _x = _raising_env(tmp_path, monkeypatch, allow=False)
     conn.execute("UPDATE repositories SET status = 'retired'")
-    _needs, _left, unchecked = orch._snapshot_coverage(set())
+    _needs, _left, unchecked, _gaps = orch._snapshot_coverage(set())
     assert list(unchecked) == ["Family"]

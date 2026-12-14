@@ -94,6 +94,38 @@ ECC, and burn.
 - `src/lcsas/rustic/types.py`: `BackupResult` · `SnapshotInfo`.
 - `src/lcsas/packs/scanner.py`: `_PACK_NAME_RE` (pack-name regex).
 
+### One snapshot per backup
+
+Each backup run must make **one snapshot per repository**, holding every
+folder of that repository: one `rustic backup` command with all the paths,
+as in the README's monthly cycle (`rustic backup ... /srv/family1
+/srv/family2`). The heir's default restore takes one snapshot, the newest
+of the repository ("latest"; tiers 1, 2 and 3 alike), so a run that makes
+two snapshots — two `rustic backup` commands, or a rustic profile with two
+`[[backup.snapshots]]` entries — gives the heir only the folder backed up
+last, and the restore still says it is complete.
+
+`lcsas stage` checks this with the snapshot walk it already makes
+(`latest_source_gap`, `src/lcsas/packs/snapshot_coverage.py`, using the
+Python reader's `other_sources`): it groups the snapshots its discs carry
+by their folders (sorted paths), and when another group has a snapshot
+made within a day before the newest, it prints a `WARNING` naming that
+group's paths. A group whose folders are all in the newest snapshot (an
+older backup, before a folder was added) is not named. The hostname splits
+a group only when two computers backed up the same folders within that
+day, and a hostname that is a Docker container ID (12 hex digits) counts
+as none. It warns and stages anyway: the discs carry those snapshots too,
+and a restore that names one with `--snapshot` brings it back. The Python
+reader (tier 3) says the same after a restore of "latest", by the same
+rule, and that `--list-snapshots` lists them (#1191).
+
+`docker/rustic-c` gives its container this host's name (`--hostname`,
+override with `LCSAS_HOSTNAME`), so every snapshot it writes records the
+same computer; without it each run recorded a new container ID.
+
+To back up two computers, use one repository per computer, or accept that
+the heir must restore each computer's snapshot by its ID.
+
 ---
 
 ## 2. `lcsas scan` — full scan across all configured repositories
