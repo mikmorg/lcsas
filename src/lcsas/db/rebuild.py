@@ -1095,7 +1095,8 @@ def _archives(sources: list[_Source]) -> list[list[_Source]]:
 
 def _refuse_other_archives(sources: list[_Source]) -> None:
     """Raise :class:`RebuildRefusedError` when the discs are of more than
-    one archive (#1182), naming each archive's discs and repositories.
+    one archive (#1182), naming each archive's discs and backup sets
+    (repositories: the heir may run a rebuild too, RESTORE.txt).
 
     The catalog has no archive identity, so a disc of another archive
     used to merge without a word: the rebuilt catalog held both
@@ -1111,19 +1112,19 @@ def _refuse_other_archives(sources: list[_Source]) -> None:
     described = []
     for n, group in enumerate(groups, 1):
         names = sorted({name for s in group for name in s.repos.values()})
-        held = (f"repositories: {', '.join(names)}" if names
-                else "no repository")
+        held = (f"backup sets: {', '.join(names)}" if names
+                else "no backup set")
         described.append(
             f"Archive {n}: {', '.join(s.name for s in group)} ({held})."
         )
     raise RebuildRefusedError(
-        f"These discs are of {len(groups)} different archives: no "
-        f"repository and no volume is listed by discs of two of them. "
+        f"These discs are of {len(groups)} different archives: no backup "
+        f"set and no volume is listed by discs of two of them. "
         f"{' '.join(described)} A catalog is of one archive, so nothing "
         f"was rebuilt.",
         recovery_hint=(
             "Rebuild again with only the discs of the archive this catalog "
-            "is for: the repositories named show which archive each disc "
+            "is for: the backup sets named show which archive each disc "
             "is of. Keep a disc of another archive with that archive."
         ),
     )
@@ -1444,7 +1445,7 @@ def rebuild_catalog(
     - Discs of more than one archive (no repository and no volume
       shared, :func:`_archives`) raise :class:`RebuildRefusedError`
       before the output is touched, naming each archive's discs and
-      repositories (#1182).
+      backup sets (#1182).
     - Two volumes with one label and different uuids stop the rebuild
       before the output is touched; the error names the discs of both.
     - :attr:`RebuildResult.as_of` and :attr:`RebuildResult.newest_disc`

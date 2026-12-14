@@ -689,7 +689,8 @@ run into a new file, rebuilds the master.
         among them, so discs of one archive share a `repo_id` or a
         volume uuid; `_archives` groups the readable discs by them, in
         folder order.  More than one group names each group's discs
-        and repositories.  A disc of another archive used to merge
+        and backup sets (the heir's word, as the heir may run a
+        rebuild too).  A disc of another archive used to merge
         without a word: its repositories and volumes, its label mark
         and "as of" in the rebuilt catalog, and its records on the
         next discs staged from it.  There is no flag to merge two
@@ -697,8 +698,9 @@ run into a new file, rebuilds the master.
         separate archives (`CONTEXT.md`), and a catalog is of one.
       - **An output that already holds records (#1181)** raises
         `RebuildRefusedError` under the catalog lock
-        (`_refuse_output_with_records`, read-only, so a refused
-        catalog is not migrated); so does a `-wal` or `-journal` left
+        (`_refuse_output_with_records`, which only reads the catalog,
+        before any migration, so a refused catalog is not migrated);
+        so does a `-wal` or `-journal` left
         beside an output that is not there, which SQLite would apply
         to the new catalog.  Merged into a catalog that holds records,
         the rows already there were kept (discs by uuid, the rest by
@@ -897,7 +899,8 @@ run into a new file, rebuilds the master.
   emitted.  This replaces the old liveness-rank behavior that could
   silently resurrect destroyed records.
 - `tests/unit/test_rebuild_one_run.py` (#1181, #1182): an output
-  holding records is refused and left byte-identical (not migrated);
+  holding records (and no WAL waiting) is refused and left
+  byte-identical (not migrated);
   one holding only `init`'s location is used; a leftover `-wal` is
   refused; the stepwise way the refusal and the label line give (move
   aside, every disc in one run) gives the one-shot catalog, where the

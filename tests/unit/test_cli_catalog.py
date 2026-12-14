@@ -314,7 +314,7 @@ class TestCmdCatalogRebuild:
     ):
         """#1182: two discs that share no repository and no volume are of
         two archives: refused before the output is written, each disc
-        named with its repositories."""
+        named with its backup sets."""
         ours = tmp_path / "ours"
         theirs = tmp_path / "theirs"
         _build_fake_disc_for_rebuild(
@@ -343,10 +343,10 @@ class TestCmdCatalogRebuild:
         assert not out_db.exists()
         out = " ".join(capsys.readouterr().out.split())
         assert (
-            "These discs are of 2 different archives: no repository and no "
+            "These discs are of 2 different archives: no backup set and no "
             "volume is listed by discs of two of them. "
-            f"Archive 1: disc at {ours} (repositories: family). "
-            f"Archive 2: disc at {theirs} (repositories: taxes). "
+            f"Archive 1: disc at {ours} (backup sets: family). "
+            f"Archive 2: disc at {theirs} (backup sets: taxes). "
             "A catalog is of one archive, so nothing was rebuilt."
         ) in out
         assert "Rebuild again with only the discs of the archive" in out

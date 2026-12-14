@@ -721,8 +721,8 @@ copy of the catalog as it was when that disc was made.
    rebuild refuses a catalog file that already holds records. To read a
    disc you find later, move the rebuilt catalog aside as above and run the
    command again with every disc (the rebuild prints that command). It
-   also refuses discs of two archives, naming each disc and its
-   repositories: leave out the discs of the other archive.
+   also refuses discs of two archives, naming each disc and its backup
+   sets (repositories): leave out the discs of the other archive.
 
 2. Record the discs of the newest burn session. The copy on a disc was made
    just before that disc was burned, so it does not know where the discs

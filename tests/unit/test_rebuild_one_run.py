@@ -264,10 +264,10 @@ def test_a_disc_of_another_archive_is_refused_in_every_order(
         os.utime(disc / "catalog.db", (mtime, mtime))
     _write_volume_info(b, _label(41), "b-41")
     want = (
-        "These discs are of 2 different archives: no repository and no "
+        "These discs are of 2 different archives: no backup set and no "
         "volume is listed by discs of two of them. "
-        f"Archive 1: disc at {a1}, disc at {a2} (repositories: photos-set). "
-        f"Archive 2: disc {_label(41)} ({b}) (repositories: taxes-set). "
+        f"Archive 1: disc at {a1}, disc at {a2} (backup sets: photos-set). "
+        f"Archive 2: disc {_label(41)} ({b}) (backup sets: taxes-set). "
         "A catalog is of one archive, so nothing was rebuilt."
     )
     for n, order in enumerate(itertools.permutations([a1, a2, b])):
@@ -277,7 +277,7 @@ def test_a_disc_of_another_archive_is_refused_in_every_order(
         assert str(refused.value) == want
         assert refused.value.recovery_hint == (
             "Rebuild again with only the discs of the archive this catalog "
-            "is for: the repositories named show which archive each disc "
+            "is for: the backup sets named show which archive each disc "
             "is of. Keep a disc of another archive with that archive."
         )
         assert not output.exists()
