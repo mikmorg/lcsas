@@ -101,8 +101,9 @@ def test_the_retired_advice_says_the_table_and_its_ways_out(
         "[repos.photos] table, if that table is this repository; if it is "
         "another, one under a name no other table uses, once "
         "[repos.photos] is joined to that other repository: if it is a "
-        "repository the catalog does not have yet, register its mirror "
-        f"with 'lcsas repo add <new name> {mirror}')")
+        "repository the catalog does not have yet, rename the table to "
+        "[repos.<new name>], a name no catalog repository has, and "
+        f"register it with 'lcsas repo add <new name> {mirror}')")
     assert retired_mirror_line(join, old) == (
         f"The [repos.photos] table has its name, with the mirror {mirror}, "
         "but is not joined to it: a retired repository is joined to a "
@@ -111,9 +112,10 @@ def test_the_retired_advice_says_the_table_and_its_ways_out(
         "there, keep that table (with its password_file), run 'lcsas repo "
         "activate id-old', run 'lcsas stage' and burn it, then run 'lcsas "
         f"repo retire id-old' and remove the table. If {mirror} is a "
-        "repository the catalog does not have yet, register it with "
-        f"'lcsas repo add <new name> {mirror}' (the table can keep its "
-        "name). To keep it retired, remove the [repos.photos] table; while "
+        "repository the catalog does not have yet, rename the table to "
+        "[repos.<new name>], a name no catalog repository has, and "
+        f"register it with 'lcsas repo add <new name> {mirror}'. To keep "
+        "it retired, remove the [repos.photos] table; while "
         "it is there, 'lcsas stage' refuses.")
 
 
@@ -146,8 +148,9 @@ def test_the_refusal_before_key_files_are_read(
         "scan' joins the table to it by them; run it first. If "
         "[repos.photos] is that retired repository, run 'lcsas repo "
         "activate id-old' to back it up again. If it is a repository the "
-        "catalog does not have yet, register it with 'lcsas repo add <new "
-        f"name> {mirror}' (the table can keep its name). To keep it "
+        "catalog does not have yet, rename the table to [repos.<new "
+        "name>], a name no catalog repository has, and register it with "
+        f"'lcsas repo add <new name> {mirror}'. To keep it "
         "retired, remove the [repos.photos] table. Nothing was done for "
         "[repos.photos].")
 
@@ -166,9 +169,10 @@ def test_the_refusal_once_key_files_are_read(tmp_path: Path) -> None:
         f"mirror path for it. Its mirror {mirror} holds none of its key "
         "files either. If [repos.photos] is that retired repository, run "
         "'lcsas repo activate id-old' to back it up again. If it is a "
-        "repository the catalog does not have yet, register it with "
-        f"'lcsas repo add <new name> {mirror}' (the table can keep its "
-        "name). To keep it retired, remove the [repos.photos] table. "
+        "repository the catalog does not have yet, rename the table to "
+        "[repos.<new name>], a name no catalog repository has, and "
+        f"register it with 'lcsas repo add <new name> {mirror}'. To keep "
+        "it retired, remove the [repos.photos] table. "
         "Nothing was done for [repos.photos].")
 
 

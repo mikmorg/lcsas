@@ -36,9 +36,10 @@ re-keyed mirror of the retired repository looks just like a new
 repository's: first ``lcsas scan``, while the key files are unread and
 any catalog row records one (it joins the table by them to whichever
 repository they are, of any status); ``lcsas repo activate <catalog
-ID>`` if the table is that retired repository; ``lcsas repo add <new
-name> <mirror>`` if it is a repository the catalog does not have yet;
-removing the table to keep it retired.  Only what is *said* about a retired
+ID>`` if the table is that retired repository; renaming the table and
+``lcsas repo add <new name> <mirror>`` if it is a repository the catalog
+does not have yet (:func:`new_set_step`); removing the table to keep it
+retired.  Only what is *said* about a retired
 set may look up that table (:meth:`TableJoin.named_table`), never what
 is placed or written.
 
@@ -317,9 +318,8 @@ class TableJoin:
                 "For each table named after a retired repository, as its "
                 f"line above says: {scan}if it is that retired repository, "
                 "run 'lcsas repo activate <catalog ID>' to back it up "
-                "again; if it is a repository the catalog does not have "
-                "yet, register it with 'lcsas repo add <new name> "
-                "<mirror>'; to keep it retired, remove the table.")
+                f"again; {NEW_SET_IF}, {new_set_step('<mirror>')}; to "
+                "keep it retired, remove the table.")
         return " ".join(steps) + " Then run the command again."
 
     # -- repository table -> catalog repository -------------------------
@@ -385,6 +385,28 @@ class TableJoin:
         """The table names neither placed nor refused, sorted."""
         return tuple(sorted(t for t in self._tables
                             if t not in self._placed and t not in self.refused))
+
+    def backup_sets(self) -> tuple[str, ...]:
+        """The table names of the backup sets the heir is told are on the
+        discs, sorted: each table placed on a catalog repository that is
+        not retired (#1184, #1185).  A table no step places (never
+        registered with ``repo add``), a refused one and a retired
+        repository's kept table are none: a retired repository is named
+        only among the retired sets."""
+        return tuple(sorted(t for t, (repo, _e) in self._placed.items()
+                            if repo.status != REPO_STATUS_RETIRED))
+
+    def heir_config(self, config: LCSASConfig) -> LCSASConfig:
+        """*config* with only the repository tables of
+        :meth:`backup_sets`: what every page an heir reads that lists the
+        backup sets (a data disc's START_HERE.txt, PASSWORD_INFO.txt and
+        CONFIG_SUMMARY.txt, the estate card) is given, never the raw
+        lcsas.toml tables.  *config* is the config this join was made
+        of."""
+        from dataclasses import replace
+
+        return replace(config, repositories={
+            t: config.repositories[t] for t in self.backup_sets()})
 
     def key_file_doubt(
         self, ref: str, repo: Repository, key_ids: Collection[str] | None,
@@ -835,9 +857,8 @@ class _Placement:
         )
 
     def _new_set_exit(self, table: str) -> str:
-        return (f" I{NEW_SET_IF[1:]}, register it with 'lcsas repo "
-                f"add <new name> {self.tables[table].mirror_path}' (the "
-                f"table can keep its name).")
+        return (f" I{NEW_SET_IF[1:]}, "
+                f"{new_set_step(str(self.tables[table].mirror_path))}.")
 
     def _retired_rows_sentence(
         self, table: str, repos: tuple[Repository, ...], scan: bool,
@@ -863,6 +884,20 @@ class _Placement:
 #: table named after it, never registered twice (``repo add`` refuses a
 #: mirror holding a registered repository's key file).
 NEW_SET_IF = "if it is a repository the catalog does not have yet"
+
+
+def new_set_step(mirror: str) -> str:
+    """What to run for :data:`NEW_SET_IF`, for a table whose name the
+    join refuses (#1186): a new table name first, then ``repo add`` under
+    it.  ``repo add`` refuses a name any catalog repository has, of any
+    status, and the discs and the estate card name a backup set by its
+    table name: a table that kept the old name would be joined to the
+    new repository by its mirror path, and two backup sets would have
+    one name.  *mirror* is how the mirror is named ("/m", or
+    "<mirror>")."""
+    return (f"rename the table to [repos.<new name>], a name no catalog "
+            f"repository has, and register it with 'lcsas repo add <new "
+            f"name> {mirror}'")
 
 #: The scan, first, in a list of ways out (the stage hint, the rebuild
 #: warning): offered while the key files are unread and some catalog
@@ -951,6 +986,7 @@ __all__ = [
     "TableJoin",
     "TableRefusedError",
     "change_note",
+    "new_set_step",
     "scan_sentence",
     "table_key_ids",
 ]

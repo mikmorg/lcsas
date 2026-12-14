@@ -861,14 +861,20 @@ class BurnOrchestrator:
             injector.write_share_combiner()
             if not media_type.is_test:
                 injector.write_lcsas_source()
+            # #1184, #1185: the backup sets these pages list are the
+            # config join's (a table placed on an active catalog
+            # repository), never the raw lcsas.toml tables: a table never
+            # registered with 'repo add' is on no disc, and a retired
+            # repository's kept table is named only among the retired.
+            sets_config = join.heir_config(self._config)
             injector.write_start_here(
-                self._config, escrow_override=escrow_kn, recorded=recorded,
+                sets_config, escrow_override=escrow_kn, recorded=recorded,
                 retired=retired,
             )
             injector.write_key_info(
-                self._config, escrow_override=escrow_kn, recorded=recorded
+                sets_config, escrow_override=escrow_kn, recorded=recorded
             )
-            injector.write_config_summary(self._config)
+            injector.write_config_summary(sets_config)
             injector.write_disc_care(self._config)
             # #969: the staged tree is checked against the stated list
             # of what a data disc carries before it is mastered.

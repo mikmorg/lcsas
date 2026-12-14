@@ -251,7 +251,7 @@ getting-started page. If it prints 0, the word list `/usr/share/dict/words`
 is missing (on Debian and Ubuntu, the package `wamerican`); install it and
 start again.
 
-Add it to the end of the config, check the config, and register it:
+Add it to the end of the config, register it, and check the config:
 
 ```bash
 cat >> ~/.config/lcsas/lcsas.toml <<EOF
@@ -261,10 +261,14 @@ mirror_path   = "$HOME/lcsas/mirror/photos"
 password_file = "$HOME/lcsas/passwords/photos.txt"
 sources       = ["$HOME/Pictures"]
 EOF
-lcsas config check
 lcsas repo add photos ~/lcsas/mirror/photos
+lcsas config check
 lcsas repo list
 ```
+
+`config check` must say `Configuration is valid.` A table that was never
+registered with `lcsas repo add` is an error there: `lcsas scan` skips it,
+so no disc would hold it.
 
 `password_hints` in the config is printed on every disc and card, for all
 repositories. If the new password is kept by someone else, change it now,

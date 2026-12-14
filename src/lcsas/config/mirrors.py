@@ -139,8 +139,13 @@ def _named_table_line(
     said as a condition (first a scan, which joins the table to
     whichever catalog repository its key files are, while they are
     unread; activating it; ``repo add`` of a repository the catalog does
-    not have yet; removing the table)."""
-    from lcsas.config.table_join import NEW_SET_IF, change_note, scan_sentence
+    not have yet, under a new table name (#1186); removing the table)."""
+    from lcsas.config.table_join import (
+        NEW_SET_IF,
+        change_note,
+        new_set_step,
+        scan_sentence,
+    )
 
     mirror = cfg.mirror_path
     there = _has_data(mirror)
@@ -166,8 +171,7 @@ def _named_table_line(
                    f"of it from there, keep that table (with its "
                    f"password_file), {cycle}.")
         new_set = NEW_SET_IF.replace("if it is", f"If {mirror} is", 1)
-        out.append(f"{new_set}, register it with 'lcsas repo add <new "
-                   f"name> {mirror}' (the table can keep its name).")
+        out.append(f"{new_set}, {new_set_step(str(mirror))}.")
     out.append(f"To keep it retired, remove the [repos.{cfg.name}] table; "
                f"while it is there, 'lcsas stage' refuses.")
     return " ".join(out)
@@ -180,10 +184,11 @@ def retired_table_step(join: TableJoin, repo: Repository) -> str:
     13), a table with that mirror: that one if it is the repository,
     else a new one, once the refused one is joined to its own (first a
     scan, while its key files are unread; ``repo add`` of a repository
-    the catalog does not have yet); which it is is never guessed; or,
+    the catalog does not have yet, under a new table name, #1186); which
+    it is is never guessed; or,
     when another repository's table has that name (#1156), add one
     under a name no other table uses."""
-    from lcsas.config.table_join import NEW_SET_IF
+    from lcsas.config.table_join import NEW_SET_IF, new_set_step
 
     cfg = join.table(repo.repo_id)
     if cfg is not None:
@@ -199,8 +204,7 @@ def retired_table_step(join: TableJoin, repo: Repository) -> str:
                 f"table is this repository; if it is another, one under a "
                 f"name no other table uses, once [repos.{named.name}] is "
                 f"joined to that other repository: {scan}{NEW_SET_IF}, "
-                f"register its mirror with 'lcsas repo add <new name> "
-                f"{named.mirror_path}')")
+                f"{new_set_step(str(named.mirror_path))})")
     if join.ref(repo.repo_id) != repo.name:
         return ("add a [repos.<name>] table for it under a name no other "
                 "table uses (with that mirror_path and its password_file)")

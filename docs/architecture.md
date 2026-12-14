@@ -260,8 +260,11 @@ key_escrow (
 > files are unread and a catalog repository records one (it joins the
 > table by them to whichever repository they are, of any status), `lcsas
 > repo activate <catalog ID>` if the table is that retired repository,
-> `lcsas repo add <new name> <mirror>` if it is a repository the catalog
-> does not have yet, and removing the table to keep it retired. `repo
+> renaming the table to `[repos.<new name>]` and `lcsas repo add <new
+> name> <mirror>` if it is a repository the catalog does not have yet (a
+> table that kept the retired name would be joined to the new repository
+> by its mirror path, and the discs would name two backup sets alike,
+> #1186), and removing the table to keep it retired. `repo
 > add` refuses a mirror holding the key file the catalog records for a
 > repository, retired or active: that is the repository (or a copy of
 > it), never a new one.

@@ -46,15 +46,20 @@ def cmd_estate_card(args: argparse.Namespace) -> int:
     disc_count: int | None = None
     recorded: dict[str, tuple[int, int]] = {}
     retired: tuple[str, ...] = ()
+    # No catalog yet: no table is joined to anything, and the card names
+    # the tables of lcsas.toml, as it always did.
+    sets_config = config
     db_path = _resolve_db_path(args, config)
     if db_path.exists():
         # #684: ensure_schema may migrate the catalog, so it runs under
         # the catalog lock like every other writer.
         with _open_catalog(args, db_path=db_path) as conn:
             disc_count, recorded, retired = card_catalog_facts(conn, config)
+            sets_config = card_sets_config(conn, config)
 
-    card = _render_card(config, disc_count=disc_count, recorded=recorded,
-                        retired=retired, card_date=date.today().isoformat())
+    card = _render_card(sets_config, disc_count=disc_count,
+                        recorded=recorded, retired=retired,
+                        card_date=date.today().isoformat())
 
     if args.output is not None:
         args.output.write_text(card, encoding="utf-8")
@@ -71,9 +76,23 @@ def cmd_estate_card(args: argparse.Namespace) -> int:
         # printed card is out of date.
         _record_card_printed(
             db_path, date.today().isoformat(),
-            _fingerprint(config, recorded, retired),
+            _fingerprint(sets_config, recorded, retired),
         )
     return 0
+
+
+def card_sets_config(
+    conn: sqlite3.Connection, config: LCSASConfig,
+) -> LCSASConfig:
+    """*config* with only the repository tables of the backup sets the
+    discs hold, by the config join (:meth:`TableJoin.heir_config`,
+    #1184, #1185): the card lists no table that was never registered
+    with 'repo add', and names a retired repository only among the
+    retired sets.  The join reads nothing but the catalog and lcsas.toml
+    (``status`` calls this too, #427)."""
+    from lcsas.config.table_join import Reads, TableJoin
+
+    return TableJoin.of(conn, config, reads=Reads.NONE).heir_config(config)
 
 
 def card_catalog_facts(
@@ -215,7 +234,7 @@ def estate_card_out_of_date(
     """
     try:
         disc_count, recorded, retired = card_catalog_facts(conn, config)
-        now = _fingerprint(config, recorded, retired)
+        now = _fingerprint(card_sets_config(conn, config), recorded, retired)
     except (sqlite3.Error, ValueError) as e:
         logger.debug("Estate card check skipped: %s", e)
         return None
