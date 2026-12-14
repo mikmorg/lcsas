@@ -54,7 +54,7 @@ from lcsas.db.key_escrow import (
 from lcsas.db.label_mark import label_seq, next_label_seq, raise_label_high_water
 from lcsas.db.lifecycle import Refusal, VolumeLifecycle
 from lcsas.db.locations import ensure_location
-from lcsas.db.models import Pack, SessionVolume
+from lcsas.db.models import Pack, SessionVolume, Volume
 from lcsas.db.queries import (
     DURABLE_VOLUME_STATUSES,
     get_unarchived_or_missing_at_location,
@@ -598,6 +598,20 @@ class AbortSummary:
     labels: list[str] = field(default_factory=list)
     # Consolidation sources returned to VERIFIED (#677, #817).
     sources_released: list[str] = field(default_factory=list)
+
+
+@dataclass
+class AbortPlan:
+    """What an abort of a burn session would do (:meth:`BurnOrchestrator.abort_plan`)."""
+
+    session_id: str
+    #: The session's status and when it was staged.
+    status: str
+    staged_at: str
+    #: (label, status) of each volume it would delete: never burned.
+    volumes: list[tuple[str, str]]
+    #: Consolidation sources it would return to VERIFIED (#817).
+    sources: list[str]
 
 
 class BurnOrchestrator:
@@ -2977,25 +2991,8 @@ class BurnOrchestrator:
         session_id = resolve_session_id(self._conn, session_ref)
         session_vols = get_session_volumes(self._conn, session_id)
 
-        # A volume that was burned but whose disc is not recorded yet
-        # (a catalog rebuilt from discs) is never deleted, aborting or
-        # not.  Checked first: nothing is deleted when any is found.
-        unrecorded = self._unrecorded_burned_session_volumes(session_id)
-        if unrecorded:
-            raise ValueError(
-                _unrecorded_burn_refusal(f"session {session_id}", unrecorded)
-            )
-        # #758: checked next, also before anything is deleted.
-        unknown = self._burn_unknown_session_volumes(session_id)
-        if unknown and not never_burned:
-            raise ValueError(_burn_unknown_refusal(
-                f"session {session_id}", unknown,
-                f"lcsas session abort {session_id}",
-            ))
-
-        strandable = self._strandable_session_volumes(
-            session_id, never_burned=never_burned,
-        )
+        strandable = self._delete_checks(session_id,
+                                         never_burned=never_burned)
         if strandable and not force:
             labels = ", ".join(label for _vid, label in strandable)
             raise ValueError(
@@ -3058,6 +3055,61 @@ class BurnOrchestrator:
                 len(released), ", ".join(released),
             )
         return released
+
+    def _delete_checks(
+        self, session_id: str, *, never_burned: bool,
+    ) -> list[tuple[int, str]]:
+        """The refusals before a clean or an abort deletes anything; then
+        the session's volumes an abort deletes
+        (:meth:`_strandable_session_volumes`)."""
+        # A volume that was burned but whose disc is not recorded yet
+        # (a catalog rebuilt from discs) is never deleted, aborting or
+        # not.  Checked first: nothing is deleted when any is found.
+        unrecorded = self._unrecorded_burned_session_volumes(session_id)
+        if unrecorded:
+            raise ValueError(
+                _unrecorded_burn_refusal(f"session {session_id}", unrecorded)
+            )
+        # #758: checked next, also before anything is deleted.
+        unknown = self._burn_unknown_session_volumes(session_id)
+        if unknown and not never_burned:
+            raise ValueError(_burn_unknown_refusal(
+                f"session {session_id}", unknown,
+                f"lcsas session abort {session_id}",
+            ))
+        return self._strandable_session_volumes(
+            session_id, never_burned=never_burned,
+        )
+
+    def abort_plan(
+        self, session_ref: str = "latest", *, never_burned: bool = False,
+    ) -> AbortPlan:
+        """What :meth:`abort_session` would delete, after the refusals it
+        would raise (ValueError), changing nothing: for the question
+        ``session abort`` asks."""
+        from lcsas.consolidate.merger import consolidation_sources
+        from lcsas.db.sessions import get_session
+
+        session_id = resolve_session_id(self._conn, session_ref)
+        session = get_session(self._conn, session_id)
+        strandable = self._delete_checks(session_id,
+                                         never_burned=never_burned)
+        statuses = {
+            int(r[0]): str(r[1]) for r in self._conn.execute(
+                "SELECT v.volume_id, v.status FROM session_volumes sv "
+                "JOIN volumes v USING (volume_id) WHERE sv.session_id = ?",
+                (session_id,),
+            )
+        }
+        return AbortPlan(
+            session_id=session_id,
+            status=session.status,
+            staged_at=session.created_at[:19] if session.created_at else "",
+            volumes=[(label, statuses.get(vid, "")) for vid, label
+                     in sorted(strandable, key=lambda v: v[1])],
+            sources=[label for _vid, label in
+                     consolidation_sources(self._conn, session_id)],
+        )
 
     def _clean_preview(
         self,
@@ -3152,33 +3204,49 @@ class BurnOrchestrator:
         )
         return summary
 
+    def abortable_volume(
+        self, label: str, *, never_burned: bool = False,
+    ) -> Volume:
+        """The volume :meth:`abort_volume` would delete, or the ValueError
+        it would refuse with; changes nothing."""
+        from lcsas.db.volumes import get_volume_by_label
+
+        vol = get_volume_by_label(self._conn, label)
+        if vol is None:
+            raise ValueError(f"Volume '{label}' not found in catalog.")
+        refusal = VolumeLifecycle(self._conn).may_delete(
+            vol.volume_id, never_burned=never_burned)
+        if refusal is not None:
+            raise ValueError(_abort_volume_refusal(label, refusal))
+        return vol
+
     def abort_volume(
         self, label: str, *, never_burned: bool = False,
+        dry_run: bool = False,
     ) -> AbortSummary:
         """Delete a single stranded never-burned volume by label.
 
         Covers volumes with no burn session (crash-window strandings from old
         catalogs).  Refuses anything not in STAGING/BURNING, a volume
         with burn evidence, and one a catalog rebuild left with no record
-        of whether it was burned unless *never_burned* (#758).
+        of whether it was burned unless *never_burned* (#758).  With
+        *dry_run*, says what it would delete and changes nothing.
         """
-        from lcsas.db.volumes import get_volume_by_label
         from lcsas.log import get_logger
         logger = get_logger()
 
-        vol = get_volume_by_label(self._conn, label)
-        if vol is None:
-            raise ValueError(f"Volume '{label}' not found in catalog.")
-        lifecycle = VolumeLifecycle(self._conn)
-        refusal = lifecycle.may_delete(vol.volume_id,
-                                       never_burned=never_burned)
-        if refusal is not None:
-            raise ValueError(_abort_volume_refusal(label, refusal))
-
+        vol = self.abortable_volume(label, never_burned=never_burned)
         summary = self._reclaim_summary([vol.volume_id])
         summary.labels = [label]
-        lifecycle.never_burned_deleted(vol.volume_id,
-                                       never_burned=never_burned)
+        if dry_run:
+            logger.info(
+                "[DRY RUN] Would delete volume %s (%s); %d pack(s) would "
+                "return to the unarchived pool. Nothing was deleted.",
+                label, vol.status, summary.packs_reclaimed,
+            )
+            return summary
+        VolumeLifecycle(self._conn).never_burned_deleted(
+            vol.volume_id, never_burned=never_burned)
 
         logger.info(
             "Aborted volume %s: reclaimed %d pack(s), %s bytes returned "

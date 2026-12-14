@@ -80,7 +80,8 @@ def test_the_full_names_still_parse() -> None:
 
 _BURN_MEDIA = ("lcsas: lcsas burn --media was removed: a burn session keeps "
                "the media type it was staged with; choose it with lcsas "
-               "stage --media")
+               "stage --media, or with the media_type of lcsas stage "
+               "--collection")
 _BURN_REPO = ("lcsas: lcsas burn --repo was removed: a burn session burns "
               "every volume it was staged with; choose the repositories "
               "with lcsas stage --repo")
@@ -88,8 +89,9 @@ _SKIP_VERIFY = ("lcsas: lcsas restore from-disc --skip-verify was removed: "
                 "the Python reader checks every blob it reads; there is no "
                 "check to skip")
 _STAGE_FORCE = ("lcsas: lcsas stage --force was removed: to abort a session "
-                "that was never burned, use lcsas session abort ID (lcsas "
-                "session list shows the IDs)")
+                "(delete its volumes not yet burned), use lcsas session "
+                "abort ID (lcsas session list shows the IDs); add --dry-run "
+                "to see what it would do first")
 
 
 @pytest.mark.parametrize(

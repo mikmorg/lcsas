@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-import sqlite3
+from typing import TYPE_CHECKING
 
 from lcsas.cli.common import (
     _confirm,
@@ -12,6 +12,9 @@ from lcsas.cli.common import (
     _open_catalog,
 )
 from lcsas.log import get_logger
+
+if TYPE_CHECKING:
+    from lcsas.burn.orchestrator import BurnOrchestrator
 
 logger = get_logger()
 
@@ -69,7 +72,8 @@ def cmd_session_abort(args: argparse.Namespace) -> int:
         _log_no_config("session abort")
         return 1
     yes = getattr(args, "yes", False)
-    if yes and not args.volume and args.ref == "latest":
+    dry_run = getattr(args, "dry_run", False)
+    if yes and not dry_run and not args.volume and args.ref == "latest":
         # #1096: a script must name what it deletes; the latest session
         # may be one staged or being burned elsewhere.
         logger.error(
@@ -80,22 +84,30 @@ def cmd_session_abort(args: argparse.Namespace) -> int:
         return 1
 
     with _open_catalog(args, config) as conn:
-        if not yes:
-            try:
-                answer = _confirm_abort(conn, args)
-            except ValueError as e:
-                logger.error("%s", e)
-                return 1
-            if isinstance(answer, int):
-                return answer
-            args.ref = answer
         orch = BurnOrchestrator(
             config, conn,
             SubprocessXorrisoRunner(tmpdir=config.staging_path),
             SubprocessDVDisasterRunner(tmpdir=config.staging_path),
         )
+        never_burned = getattr(args, "never_burned", False)
         try:
-            never_burned = getattr(args, "never_burned", False)
+            if dry_run:
+                # #1237 review: the preview #1085 gave 'stage --clean
+                # --force --dry-run' (#1208): every refusal is checked,
+                # then what would go is said; nothing changes, no question.
+                if args.volume:
+                    orch.abort_volume(args.volume, never_burned=never_burned,
+                                      dry_run=True)
+                else:
+                    orch.clean_session(args.ref, force=True,
+                                       never_burned=never_burned,
+                                       dry_run=True)
+                return 0
+            if not yes:
+                answer = _confirm_abort(orch, args, never_burned=never_burned)
+                if isinstance(answer, int):
+                    return answer
+                args.ref = answer
             if args.volume:
                 orch.abort_volume(args.volume, never_burned=never_burned)
             else:
@@ -109,43 +121,46 @@ def cmd_session_abort(args: argparse.Namespace) -> int:
     return 0
 
 
-def _confirm_abort(conn: sqlite3.Connection, args: argparse.Namespace) -> str | int:
+def _confirm_abort(
+    orch: BurnOrchestrator, args: argparse.Namespace, *, never_burned: bool,
+) -> str | int:
     """Say what ``session abort`` deletes and ask first (#1096).
 
     It deletes volumes and their ISOs, and a disc burned from one of
     those ISOs on another computer could then not be recorded, so it
-    asks, as ``catalog reconcile --fix`` does.  Returns the session ID
-    to abort (``'latest'`` resolved, so what was shown is what goes), or
-    the exit code: 0 when the owner cancels, 1 with no terminal.
+    asks, as ``catalog reconcile --fix`` does.  The refusals the abort
+    would raise come first (ValueError), and only the volumes it really
+    deletes are named (#1237 review).  Returns the session ID to abort
+    (``'latest'`` resolved, so what was shown is what goes), or the exit
+    code: 0 when the owner cancels, 1 with no terminal.
     """
-    from lcsas.db.sessions import get_session, resolve_session_id
-
     if args.volume:
-        row = conn.execute(
-            "SELECT status FROM volumes WHERE label = ?", (args.volume,),
-        ).fetchone()
-        if row is None:
-            raise ValueError(f"Volume '{args.volume}' not found in catalog.")
-        what = (f"This deletes volume {args.volume} ({row[0]}) and its ISO "
-                "image, and returns its packs to the unarchived pool.")
+        vol = orch.abortable_volume(args.volume, never_burned=never_burned)
+        what = (f"This deletes volume {args.volume} ({vol.status}) and its "
+                "ISO image, and returns its packs to the unarchived pool.")
         session_id = str(args.ref)
     else:
-        session_id = resolve_session_id(conn, args.ref)
-        session = get_session(conn, session_id)
-        labels = [
-            f"{r[0]} ({r[1]})" for r in conn.execute(
-                "SELECT v.label, v.status FROM session_volumes sv "
-                "JOIN volumes v USING (volume_id) WHERE sv.session_id = ? "
-                "ORDER BY v.label", (session_id,),
+        plan = orch.abort_plan(args.ref, never_burned=never_burned)
+        session_id = plan.session_id
+        if plan.volumes:
+            listed = ", ".join(f"{label} ({status})"
+                               for label, status in plan.volumes)
+            deletes = (
+                f"it deletes its volumes that were never burned ({listed}) "
+                "and their ISO images, and returns their packs to the "
+                "unarchived pool."
             )
-        ]
-        what = (
-            f"This aborts burn session {session_id} ({session.status}, "
-            f"staged {session.created_at[:19]}): it deletes its volumes "
-            f"that were never burned ({', '.join(labels) or 'none'}) and "
-            "their ISO images, and returns their packs to the unarchived "
-            "pool."
-        )
+        else:
+            deletes = (
+                "no volume of it is left that was never burned, so it "
+                "deletes no volume; it removes its ISO images and staging "
+                "folder."
+            )
+        what = (f"This aborts burn session {session_id} ({plan.status}, "
+                f"staged {plan.staged_at}): {deletes}")
+        if plan.sources:
+            what += (" The volumes it was consolidating go back to "
+                     f"VERIFIED: {', '.join(plan.sources)}.")
     logger.warning(
         "%s A disc burned from one of these ISO images (on another "
         "computer, say) could then no longer be recorded.", what,
@@ -159,7 +174,8 @@ def _confirm_abort(conn: sqlite3.Connection, args: argparse.Namespace) -> str | 
         logger.error(
             "No terminal available for confirmation (redirected input). "
             "Nothing was deleted. Run it from a terminal, or add --yes and "
-            "name the session by its ID to abort it without asking."
+            "name the session by its ID to abort it without asking "
+            "(--dry-run shows what it would do)."
         )
         return 1
     return session_id

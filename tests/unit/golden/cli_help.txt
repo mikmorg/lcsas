@@ -831,7 +831,8 @@ options:
   --status STATUS  Filter by status (STAGED, PARTIAL, COMPLETE, CLEANED). An
                    aborted burn session is recorded as CLEANED.
 ===== lcsas session abort --help =====
-usage: lcsas session abort [-h] [--yes] [--volume VOLUME] [--never-burned]
+usage: lcsas session abort [-h] [--yes] [--dry-run] [--volume VOLUME]
+                           [--never-burned]
                            [ref]
 
 positional arguments:
@@ -843,6 +844,10 @@ options:
   --yes            Abort without asking (for scripts); then name the session
                    by its ID, not 'latest'. Without a terminal, abort needs
                    --yes.
+  --dry-run, -n    Show what the abort would delete (its volumes never burned,
+                   their packs, ISO images and staging folder, and the volumes
+                   a consolidation returns to VERIFIED), after every check
+                   that would refuse it; delete nothing and ask nothing.
   --volume VOLUME  Abort a single stranded STAGING volume by label instead of
                    a whole session (for volumes with no session).
   --never-burned   Confirm that no disc was ever burned of the volumes a

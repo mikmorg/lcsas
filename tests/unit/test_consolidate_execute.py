@@ -220,6 +220,39 @@ def test_session_abort_returns_the_sources_to_verified(archive, caplog,
     assert rc == 0, caplog.text
 
 
+def test_session_abort_says_the_sources_return_to_verified(
+    archive, caplog, monkeypatch,
+):
+    """#1208 review: the question and the dry run both name the volumes a
+    consolidation's abort returns to VERIFIED; the dry run changes
+    nothing and asks nothing."""
+    cfg, db = archive
+    rc, _prompt = _consolidate(cfg)
+    assert rc == 0, caplog.text
+    before = _statuses(db)
+
+    def no_terminal(_p: str = "") -> str:
+        raise EOFError
+
+    caplog.clear()
+    monkeypatch.setattr("builtins.input", no_terminal)
+    assert main(["--config", cfg, "session", "abort", "latest"]) == 1
+    assert ("The volumes it was consolidating go back to VERIFIED: "
+            "OLD_0, OLD_1.") in caplog.text
+
+    def never_asked(_p: str = "") -> str:
+        raise AssertionError("must not ask")
+
+    caplog.clear()
+    monkeypatch.setattr("builtins.input", never_asked)
+    assert main(["--config", cfg, "session", "abort", "latest",
+                 "--dry-run"]) == 0, caplog.text
+    assert ("[DRY RUN] Would return 2 consolidation source volume(s) to "
+            "VERIFIED: OLD_0, OLD_1") in caplog.text
+    assert "[DRY RUN] Would delete volume" in caplog.text
+    assert _statuses(db) == before
+
+
 def test_aborting_another_session_leaves_the_sources_alone(archive, caplog):
     """Only the consolidation's own session releases its sources."""
     cfg, db = archive

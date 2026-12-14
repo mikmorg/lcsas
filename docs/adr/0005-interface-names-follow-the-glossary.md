@@ -55,3 +55,8 @@ lifetime.
   leave a password unsplit without the owner knowing.
 - The #933 check fails on any retired name in heir-facing text, so old
   names cannot creep back into the manuals.
+- A shortened flag is an alias too: the `lcsas` command line takes no
+  prefix of a flag (argparse's `allow_abbrev` is off, #1209), so `--y`
+  is not `--yes`. The tier-3 Python reader on the discs keeps argparse's
+  default, because discs already burned carry it and every documented
+  call to it spells its flags in full.

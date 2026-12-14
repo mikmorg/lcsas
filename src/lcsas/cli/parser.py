@@ -114,7 +114,8 @@ _REMOVED_FLAGS: dict[tuple[str, ...], dict[str, str]] = {
     # #1210: accepted and ignored before.
     ("burn",): {
         "--media": "a burn session keeps the media type it was staged "
-                   "with; choose it with lcsas stage --media",
+                   "with; choose it with lcsas stage --media, or with "
+                   "the media_type of lcsas stage --collection",
         "--repo": "a burn session burns every volume it was staged "
                   "with; choose the repositories with lcsas stage --repo",
     },
@@ -125,8 +126,10 @@ _REMOVED_FLAGS: dict[tuple[str, ...], dict[str, str]] = {
     # #1208: it aborted the session without the question 'session
     # abort' asks (#1096).
     ("stage",): {
-        "--force": "to abort a session that was never burned, use lcsas "
-                   "session abort ID (lcsas session list shows the IDs)",
+        "--force": "to abort a session (delete its volumes not yet "
+                   "burned), use lcsas session abort ID (lcsas session "
+                   "list shows the IDs); add --dry-run to see what it "
+                   "would do first",
     },
 }
 # Top-level options that take a value (the next token is not the command).
@@ -1115,6 +1118,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--yes", action="store_true", default=False,
         help="Abort without asking (for scripts); then name the session by "
              "its ID, not 'latest'. Without a terminal, abort needs --yes.",
+    )
+    sess_abort_p.add_argument(
+        "--dry-run", "-n", action="store_true", default=False,
+        help="Show what the abort would delete (its volumes never burned, "
+             "their packs, ISO images and staging folder, and the volumes "
+             "a consolidation returns to VERIFIED), after every check that "
+             "would refuse it; delete nothing and ask nothing.",
     )
     sess_abort_p.add_argument(
         "--volume", type=str, default=None,

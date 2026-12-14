@@ -927,9 +927,14 @@ The pipeline is interrupt-safe in three places:
 to resume against. To discard a never-burned session entirely (deleting its
 volumes and returning their packs to the unarchived pool), use
 `lcsas session abort [<id|latest>]` (`cmd_session_abort`); the aborted
-burn session is recorded as `CLEANED`. It first names the session, its
-volumes and their status and asks for `yes` (#1096): a disc burned from
+burn session is recorded as `CLEANED`. It first runs the checks that
+would refuse it, then names the session, the volumes it deletes (those
+never burned) with their status, and the volumes a consolidation session
+returns to `VERIFIED`, and asks for `yes` (#1096): a disc burned from
 one of its ISO images on another computer could no longer be recorded.
+`lcsas session abort <id> --dry-run` runs the same checks and says what
+the abort would delete (volumes, their pack counts, ISO images, staging
+folder) and return to `VERIFIED`, then deletes nothing and asks nothing.
 Without a terminal it needs `--yes`, and `--yes` needs the session ID
 (not `latest`, which may be a session being burned). A session with no volume left
 that was never burned has nothing to abort: the command cleans it, as
@@ -944,9 +949,9 @@ the staging directory, marks the session `CLEANED` and prints its id
 stop on because its ISO is gone (#968). `stage --clean` refuses a session
 with a volume that has no verified disc; to delete such volumes and return
 their packs to the unarchived pool, abort the session with `lcsas session
-abort <id>`, which asks first (#1096). `stage --clean --force` did the same
-without asking; it was removed (#1208) and now fails, naming `lcsas session
-abort`. Volumes that already reached `VERIFIED` keep their catalog
+abort <id>`, which asks first (#1096); add `--dry-run` to see what it would
+delete. `stage --clean --force` did the same without asking; it was removed
+(#1208) and now fails, naming `lcsas session abort`. Volumes that already reached `VERIFIED` keep their catalog
 rows; the disc remains the source of truth. On a consolidation session,
 `lcsas session abort` also returns the source volumes from `CONSOLIDATING`
 to `VERIFIED` (#817); `--clean` leaves them `CONSOLIDATING` for

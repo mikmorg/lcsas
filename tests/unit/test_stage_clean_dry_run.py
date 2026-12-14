@@ -52,9 +52,10 @@ def _state(tmp_path: Path) -> tuple[list[str], list[tuple[str, int]]]:
 
 
 _FORCE_REFUSED = (
-    "lcsas: lcsas stage --force was removed: to abort a session that was "
-    "never burned, use lcsas session abort ID (lcsas session list shows "
-    "the IDs)"
+    "lcsas: lcsas stage --force was removed: to abort a session (delete "
+    "its volumes not yet burned), use lcsas session abort ID (lcsas "
+    "session list shows the IDs); add --dry-run to see what it would do "
+    "first"
 )
 
 
