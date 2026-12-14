@@ -31,6 +31,8 @@ from lcsas.restore.restic_fallback import (
     IntegrityError,
     NoKeyUnlockedError,
     PurePythonRestorer,
+    SnapshotMeta,
+    other_sources,
     quiet_log,
     snapshot_source,
     time_sort_key,
@@ -65,7 +67,7 @@ class SnapshotCoverage:
     # When one of them is on a burned disc, the mirror is damaged.
     unreadable_tree_packs: set[str] = field(default_factory=set)
     # #1191: per snapshot ID, what it is a backup of: (hostname, sorted
-    # paths), the reader's ``snapshot_source``.
+    # paths), the reader's ``snapshot_source`` (a container ID is "").
     sources: dict[str, tuple[str, tuple[str, ...]]] = field(
         default_factory=dict)
 
@@ -113,14 +115,10 @@ def snapshot_coverage(
 
 # ── Backups the heir's "latest" leaves out (#1191) ──────────────
 
-#: Two backups of other sources this close in time are taken as one
-#: backup run: the newest snapshot alone does not hold it all.
-SAME_RUN_SECONDS = 24 * 3600
-
-
 @dataclass(frozen=True)
 class SourceSnapshot:
-    """The newest snapshot of one source: what it backed up, and when."""
+    """The newest snapshot of one source: what it backed up, and when.
+    ``hostname`` is "" when the computer need not be named."""
 
     snapshot_id: str
     time: str
@@ -130,9 +128,9 @@ class SourceSnapshot:
 
 @dataclass(frozen=True)
 class SourceGap:
-    """#1191: the snapshot "latest" picks, and the other sources backed
-    up within :data:`SAME_RUN_SECONDS` of it, newest first, which a
-    restore of "latest" does not bring back."""
+    """#1191: the snapshot "latest" picks, and the snapshots of other
+    folders (or computers) made within ``SAME_RUN_SECONDS`` (the reader's constant) before
+    it, newest first, which a restore of "latest" does not bring back."""
 
     latest: SourceSnapshot
     others: tuple[SourceSnapshot, ...]
@@ -142,46 +140,39 @@ def latest_source_gap(
     cov: SnapshotCoverage, carried: Collection[str],
 ) -> SourceGap | None:
     """#1191: does the newest of the snapshots *carried* (those the
-    discs hold) leave out a recent backup of another source?
+    discs hold) leave out a recent backup of other folders?
 
     The heir's default restore takes one snapshot, the newest.  A backup
     run that made one snapshot per folder or per computer (two ``rustic
     backup`` commands, or a profile with two snapshot entries) then
-    restores only the folder backed up last.  The snapshots are grouped
-    by (hostname, paths); every other group whose newest snapshot is
-    within :data:`SAME_RUN_SECONDS` of the newest snapshot is named.  A
-    time that does not parse is counted as recent.  None when there is
-    no such group, or when the coverage did not record sources.
+    restores only the folders backed up last.  The grouping is the
+    Python reader's own (``other_sources``): by folders, within
+    ``SAME_RUN_SECONDS`` (the reader's constant), the computer only where two computers
+    backed up the same folders, a Docker container ID as no name, and
+    a snapshot of fewer of the newest snapshot's folders left out.
+    None when there is no such snapshot, or when the coverage did not
+    record sources.
     """
-    snaps = sorted(
-        (sid for sid in carried if sid in cov.sources),
-        key=lambda sid: (time_sort_key(cov.times.get(sid, "")), sid),
-    )
+    snaps = [
+        SnapshotMeta(snapshot_id=sid, time=cov.times.get(sid, ""), tree="",
+                     paths=list(cov.sources[sid][1]),
+                     hostname=cov.sources[sid][0])
+        for sid in sorted(carried) if sid in cov.sources
+    ]
     if not snaps:
         return None
-
-    def entry(sid: str) -> SourceSnapshot:
-        host, paths = cov.sources[sid]
-        return SourceSnapshot(sid, cov.times.get(sid, ""), host, paths)
-
+    snaps.sort(key=lambda s: time_sort_key(s.time))
     latest = snaps[-1]
-    mine = cov.sources[latest]
-    newest: dict[tuple[str, tuple[str, ...]], str] = {}
-    for sid in snaps:  # oldest first: each group's newest stays
-        if cov.sources[sid] != mine:
-            newest[cov.sources[sid]] = sid
-    parsed, at = time_sort_key(cov.times.get(latest, ""))
-    others = []
-    for sid in reversed(snaps):
-        if newest.get(cov.sources[sid]) != sid:
-            continue
-        ok, when = time_sort_key(cov.times.get(sid, ""))
-        if parsed and ok and at - when > SAME_RUN_SECONDS:
-            continue
-        others.append(entry(sid))
+    others = other_sources(snaps, latest)
     if not others:
         return None
-    return SourceGap(latest=entry(latest), others=tuple(others))
+
+    def entry(snap: SnapshotMeta, host: str) -> SourceSnapshot:
+        return SourceSnapshot(snap.snapshot_id, snap.time, host,
+                              tuple(snap.paths))
+
+    return SourceGap(latest=entry(latest, latest.hostname),
+                     others=tuple(entry(s, h) for s, h in others))
 
 
 # ── Which packs does one snapshot need (#948) ────────────────────

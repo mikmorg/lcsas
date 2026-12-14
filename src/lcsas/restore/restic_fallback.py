@@ -58,7 +58,7 @@ import stat
 import struct
 import sys
 import time
-from collections.abc import Callable, Collection, Generator, Iterator
+from collections.abc import Callable, Collection, Generator, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -1785,37 +1785,34 @@ class PurePythonRestorer:
         return snap
 
     def _say_other_sources(self, snap: SnapshotMeta) -> None:
-        """#1191: "latest" restores one snapshot: the newest of the whole
-        backup set.  When the set also holds backups of other folders or
-        of another computer (another ``snapshot_source``), say which and
-        how to restore one of them.  What is restored does not change."""
+        """#1191: "latest" restores one snapshot, the newest of the whole
+        backup set.  When the set also has snapshots of other folders
+        (or of another computer) made within a day of it
+        (:func:`other_sources`), say which and how to restore one.  What
+        is restored does not change.  Said after the restore ends,
+        whether everything was restored or not, so each line is kept
+        within 80 columns with the log's prefix."""
         assert self._snapshots is not None
-        mine = snapshot_source(snap)
-        newest: dict[tuple[str, tuple[str, ...]], SnapshotMeta] = {}
-        for other in self._snapshots:  # oldest first: the newest stays
-            key = snapshot_source(other)
-            if key != mine:
-                newest[key] = other
-        if not newest:
+        others = other_sources(self._snapshots, snap)
+        if not others:
             return
-        others = sorted(newest.items(),
-                        key=lambda kv: _snapshot_sort_key(kv[1]),
-                        reverse=True)
         n = len(others)
-        _log(f"Note: this backup set also holds backups of {n} other "
-             f"source{'' if n == 1 else 's'} (other folders or another")
-        _log("      computer).  Only the newest backup was restored, so "
-             "these were not:")
-        for (host, paths), other in others[:_OTHER_SOURCES_SHOWN]:
-            where = ", ".join(paths) or "(no folders recorded)"
-            if host and host != mine[0]:
-                where += f" on computer {host}"
-            _log(f"        {where}  (newest {backup_date(other.time)})")
+        what = ("other folders or computers" if any(h for _s, h in others)
+                else "other folders")
+        _log("Note: a restore takes one snapshot, the newest.  This backup")
+        _log(f"      set also has {n} snapshot{'' if n == 1 else 's'} of "
+             f"{what},")
+        _log("      made within a day of it:")
+        for other, host in others[:_OTHER_SOURCES_SHOWN]:
+            where = ", ".join(_visible(p) for p in
+                              snapshot_source(other)[1]) or "(no folders)"
+            if host:
+                where += f" on computer {_visible(host)}"
+            _log(f"        {where}  ({_visible(backup_date(other.time))})")
         if n > _OTHER_SOURCES_SHOWN:
             _log(f"        and {n - _OTHER_SOURCES_SHOWN} more")
-        _log("      --list-snapshots lists every backup; to restore one, "
-             "run the restore")
-        _log("      again with --snapshot ID.")
+        _log("      --list-snapshots lists every snapshot; to restore one,")
+        _log("      run again with --snapshot ID.")
 
     def _choose_instead_of_latest(self, snap: SnapshotMeta) -> None:
         """#1064, #662: a snapshot file could not be read, and it may be
@@ -3263,18 +3260,77 @@ def backup_date(when: str) -> str:
     return when or "(no date recorded)"
 
 
-#: #1191: the other sources a "latest" restore names, at most.
+#: #1191: the other snapshots a "latest" restore names, at most.
 _OTHER_SOURCES_SHOWN = 5
+
+#: #1191: a snapshot of other folders made this close to the newest
+#: snapshot is taken as part of the same backup run, which the newest
+#: snapshot alone does not hold.  The one window: ``lcsas stage``
+#: (``lcsas.packs.snapshot_coverage``) uses this constant too.
+SAME_RUN_SECONDS = 24 * 3600
+
+#: #1191: a Docker container ID, the hostname rustic records when it
+#: runs in a container started without --hostname: a new one each run.
+_CONTAINER_ID = re.compile(r"[0-9a-f]{12}")
 
 
 def snapshot_source(snap: SnapshotMeta) -> tuple[str, tuple[str, ...]]:
     """#1191: what a snapshot is a backup of: the computer's name and
-    the folders backed up (sorted).  "latest" restores the newest
-    snapshot of one source only.  A damaged field counts as empty.
-    ``lcsas stage`` groups snapshots by the same key."""
+    the folders backed up (sorted).  A damaged field counts as empty,
+    and so does a hostname that is a Docker container ID."""
     host = snap.hostname if isinstance(snap.hostname, str) else ""
+    if _CONTAINER_ID.fullmatch(host):
+        host = ""
     paths = snap.paths if isinstance(snap.paths, list) else []
     return host, tuple(sorted(str(p) for p in paths))
+
+
+def other_sources(
+    snapshots: Sequence[SnapshotMeta], latest: SnapshotMeta,
+) -> list[tuple[SnapshotMeta, str]]:
+    """#1191: "latest" restores one snapshot, *latest*.  The snapshots
+    of *snapshots* that hold other folders, backed up within
+    :data:`SAME_RUN_SECONDS` before it: the newest of each, newest
+    first, each with the computer to name ("" when none is needed).
+
+    Snapshots are grouped by their folders (sorted paths).  The
+    computer's name splits a group only when two computers have
+    snapshots of the same folders in the window; a Docker container ID
+    is no name (see :func:`snapshot_source`).  A snapshot whose folders
+    are all in *latest*'s, from the same computer or one with no name,
+    is left out: an earlier backup before a folder was added.  A time
+    that does not parse counts as within the window.
+    """
+    ok, at = time_sort_key(latest.time)
+
+    def recent(snap: SnapshotMeta) -> bool:
+        parsed, when = time_sort_key(snap.time)
+        return not (ok and parsed) or 0 <= at - when <= SAME_RUN_SECONDS
+
+    window = [s for s in snapshots if s is latest or recent(s)]
+    hosts: dict[tuple[str, ...], set[str]] = {}
+    for snap in window:
+        host, paths = snapshot_source(snap)
+        if host:
+            hosts.setdefault(paths, set()).add(host)
+
+    def group(snap: SnapshotMeta) -> tuple[str, tuple[str, ...]]:
+        host, paths = snapshot_source(snap)
+        return (host if len(hosts.get(paths, ())) > 1 else ""), paths
+
+    mine = group(latest)
+    my_host, my_paths = snapshot_source(latest)
+    newest: dict[tuple[str, tuple[str, ...]], SnapshotMeta] = {}
+    for snap in sorted(window, key=_snapshot_sort_key):
+        key = group(snap)
+        host, paths = snapshot_source(snap)
+        if key == mine or (set(paths) <= set(my_paths)
+                           and host in ("", my_host)):
+            continue
+        newest[key] = snap  # oldest first: the newest stays
+    found = sorted(newest.items(), key=lambda kv: _snapshot_sort_key(kv[1]),
+                   reverse=True)
+    return [(snap, key[0]) for key, snap in found]
 
 
 def _snapshot_sort_key(snap: SnapshotMeta) -> tuple[int, float]:

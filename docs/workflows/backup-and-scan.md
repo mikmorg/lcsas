@@ -106,15 +106,22 @@ two snapshots — two `rustic backup` commands, or a rustic profile with two
 last, and the restore still says it is complete.
 
 `lcsas stage` checks this with the snapshot walk it already makes
-(`latest_source_gap`, `src/lcsas/packs/snapshot_coverage.py`): it groups
-the snapshots its discs carry by (hostname, paths), and when another group
-has a snapshot within a day of the newest, it prints a `WARNING` naming
-that group's paths. It warns and stages anyway: the discs carry those
-snapshots too, and a restore that names one with `--snapshot` brings it
-back.
-The Python reader (tier 3) also says, after a restore of "latest", which
-other folders or computers the backup set holds backups of, and that
-`--list-snapshots` lists them (#1191).
+(`latest_source_gap`, `src/lcsas/packs/snapshot_coverage.py`, using the
+Python reader's `other_sources`): it groups the snapshots its discs carry
+by their folders (sorted paths), and when another group has a snapshot
+made within a day before the newest, it prints a `WARNING` naming that
+group's paths. A group whose folders are all in the newest snapshot (an
+older backup, before a folder was added) is not named. The hostname splits
+a group only when two computers backed up the same folders within that
+day, and a hostname that is a Docker container ID (12 hex digits) counts
+as none. It warns and stages anyway: the discs carry those snapshots too,
+and a restore that names one with `--snapshot` brings it back. The Python
+reader (tier 3) says the same after a restore of "latest", by the same
+rule, and that `--list-snapshots` lists them (#1191).
+
+`docker/rustic-c` gives its container this host's name (`--hostname`,
+override with `LCSAS_HOSTNAME`), so every snapshot it writes records the
+same computer; without it each run recorded a new container ID.
 
 To back up two computers, use one repository per computer, or accept that
 the heir must restore each computer's snapshot by its ID.

@@ -440,25 +440,28 @@ def _report_source_gaps(gaps: Any) -> None:
     """#1191: a backup run that made one snapshot per folder or per
     computer.  The heir's default restore takes the newest snapshot
     only, so it would leave the other folders out.  A warning, not a
-    refusal: the discs carry every snapshot, and a restore that names
-    one brings it back."""
+    refusal: the discs carry those snapshots too, and a restore that
+    names one brings it back.  Paths and hostnames come from the
+    snapshots, so control characters are shown as escapes."""
+    from lcsas.restore._disc_search import _visible
 
     def source(s: Any) -> str:
-        paths = ", ".join(s.paths) or "(no paths recorded)"
-        return f"{s.hostname}: {paths}" if s.hostname else paths
+        paths = ", ".join(_visible(p) for p in s.paths) or "(no paths recorded)"
+        return f"{_visible(s.hostname)}: {paths}" if s.hostname else paths
 
     for repo_name, gap in sorted(gaps.items()):
         logger.warning(
-            "WARNING: Repository '%s': the newest snapshot is not the only "
-            "recent backup.  The heir's default restore (\"latest\") brings "
-            "back the newest snapshot ONLY:", repo_name,
+            "WARNING: Repository '%s': snapshots of other folders were made "
+            "within a day of the newest snapshot.  The heir's default "
+            "restore (\"latest\") brings back the newest snapshot ONLY:",
+            repo_name,
         )
         logger.warning("  %s  %s  %s", gap.latest.snapshot_id[:8],
-                       gap.latest.time, source(gap.latest))
-        logger.warning("  and NOT these, backed up within a day of it:")
+                       _visible(gap.latest.time), source(gap.latest))
+        logger.warning("  and NOT these snapshots of other folders:")
         for other in gap.others:
             logger.warning("  %s  %s  %s", other.snapshot_id[:8],
-                           other.time, source(other))
+                           _visible(other.time), source(other))
         logger.warning(
             "  Back up all the folders of a repository in ONE snapshot: one "
             "'rustic backup' command with every path (docs/workflows/"

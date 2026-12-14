@@ -18,6 +18,12 @@
 #   LCSAS_IMAGE  container image                     (default: lcsas:host-a)
 #   LCSAS_ROOT   rw mount: mirror + staging area     (default: /srv/lcsas)
 #   LCSAS_SRC    space-separated read-only source paths (default: /srv/data)
+#   LCSAS_HOSTNAME  the hostname rustic records in each snapshot
+#                (default: this host's own name, uname -n)
+#
+# The container gets this host's name (--hostname): without it each run
+# is a new container ID, and every snapshot looks like another computer's
+# to rustic's grouping and to LCSAS (#1191).
 #
 # LCSAS_ROOT is a single mount on purpose.  staging/builder.py hardlinks packs
 # out of the mirror, and utils/fs.py silently falls back to a full copy on
@@ -30,7 +36,7 @@ IMAGE="${LCSAS_IMAGE:-lcsas:host-a}"
 ROOT="${LCSAS_ROOT:-/srv/lcsas}"
 
 if [ "$#" -eq 0 ]; then
-    sed -n '3,25p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,32p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
 fi
 
@@ -62,6 +68,9 @@ fi
 # -w pins the container cwd to $ROOT so relative paths resolve somewhere
 # predictable rather than against the container's default working directory.
 args+=( -u "$(id -u):$(id -g)" -v "$ROOT:$ROOT" -w "$ROOT" )
+
+# A stable hostname: the one rustic writes into every snapshot (see above).
+args+=( --hostname "${LCSAS_HOSTNAME:-$(uname -n)}" )
 
 read -r -a src_paths <<< "${LCSAS_SRC:-/srv/data}"
 for path in "${src_paths[@]}"; do
