@@ -68,7 +68,8 @@
 # there too.  It is removed after a restore that succeeds, or that
 # finishes with items not restored (exit 4) unless a disc was not there,
 # and kept after any other exit, so `sh <tools>/resume.sh` can carry on.
-# --list-snapshots restores nothing and leaves it as it found it (#1193).
+# --list-snapshots restores nothing and keeps it, so a stopped restore
+# can still be carried on (#1193).
 
 set -eu
 
@@ -221,10 +222,12 @@ target_mount_col() {
 # ram_fstype DIR: the type of the filesystem holding DIR when what is
 # written there is kept in RAM, else nothing (#1195).  That is tmpfs or
 # ramfs, and the root of a live USB session, which findmnt calls
-# overlay (or aufs), not tmpfs: Ubuntu's (its source is /cow), Debian's
-# and Fedora's (its upperdir= is on a tmpfs, under /run), and an older
-# Fedora's /dev/mapper/live-rw.  An overlay whose upper layer is on a
-# disk, as a container's is, is not in RAM.  Never returns non-zero.
+# overlay (or aufs), not tmpfs: one whose upperdir= is on a tmpfs
+# (Debian, Fedora: under /run); Ubuntu's, whose source is /cow, when its
+# upperdir= is not to be seen from the session; and an older Fedora's
+# /dev/mapper/live-rw.  An overlay whose upper layer is on a disk (a
+# container's, or a live stick's with persistence, which Ubuntu names
+# /cow too) is not in RAM.  Never returns non-zero.
 ram_fstype() {
     _rft_t="$(target_fstype "$1")"
     case "$_rft_t" in
@@ -239,16 +242,17 @@ ram_fstype() {
         overlay|overlayfs|aufs) ;;
         *) return 0 ;;
     esac
-    case "$_rft_src" in
-        /cow|cow) printf '%s\n' "$_rft_t"; return 0 ;;
-    esac
     _rft_up="$(target_mount_col "$1" OPTIONS | tr ',' '\n' \
                | sed -n 's/^upperdir=//p' | sed -n 1p)"
     if [ -n "$_rft_up" ] && [ -d "$_rft_up" ]; then
         case "$(target_fstype "$_rft_up")" in
             tmpfs|ramfs) printf '%s\n' "$_rft_t" ;;
         esac
+        return 0
     fi
+    case "$_rft_src" in
+        /cow|cow) printf '%s\n' "$_rft_t" ;;
+    esac
     return 0
 }
 
@@ -1516,10 +1520,10 @@ _restore_exit_handler() {
     # run here (NO_METHOD) resume.sh could not carry on either.
     if [ -n "${TOOLS:-}" ] && [ -f "$TOOLS/$TOOLS_MARK" ]; then
         if [ "${LIST_SNAPSHOTS:-0}" = 1 ]; then
-            # --list-snapshots restores nothing (#1193): the folder stays
-            # as the listing found it, as restore.bat leaves it.  It was
-            # removed after a listing that worked, and with it a stopped
-            # restore's pack cache and resume.sh.
+            # --list-snapshots restores nothing (#1193): the folder is
+            # kept, as restore.bat keeps it (only one with nothing in it
+            # goes).  It was removed after a listing that worked, and
+            # with it a stopped restore's pack cache and resume.sh.
             if [ -f "$TOOLS/resume.sh" ] || [ -d "$TOOLS/recovery" ] \
                || [ -d "$TOOLS/pack-cache" ]; then
                 printf '[restore.sh] the tools copied from the disc stay in %s for the next run\n' \
@@ -2248,12 +2252,15 @@ fi
 # in it at all), so "latest" meant the META disc's latest.  A data disc
 # already in may be an older one too.  So, before the backup set menu,
 # the script asks for the highest-numbered data disc (owner, rc14 Q7a):
-# - run off the META disc with no data disc in yet: put it in (below);
+# - run off the META disc with no labelled data disc in yet: put it in
+#   (below); one in with no label is said at the first ENTER;
 # - with a labelled data disc in: its label is shown, ENTER keeps it, a
 #   higher one put in is taken (highest_disc_question);
-# - with a data disc in that has no label: said, and the highest-numbered
-#   data disc asked for (the same question; owner, 2026-12-14: it was
-#   not asked, and the restore went on with the copies on the META disc).
+# - not run off the META disc, with a data disc in that has no label:
+#   said, and the highest-numbered data disc asked for (the same
+#   question).
+# Owner, 2026-12-14 (#1229): a data disc in with no label was not asked
+# about, and the restore went on with the copies on the META disc.
 # Only when someone can answer: on a terminal (see is_interactive),
 # never for a pipe or a script; LCSAS_NEWEST_DISC_PROMPT=0 skips it, and
 # so do the next set's run and a resumed one (they set it).  POSIX sh
@@ -2278,7 +2285,11 @@ newest_disc_wanted() {
     [ "${LCSAS_NEWEST_DISC_PROMPT:-1}" != 0 ] || return 1
     [ "$META_HERE" = 1 ] || return 1
     is_interactive || return 1
-    [ -z "$(data_discs)" ]
+    # No LABELLED data disc in (#1229 review): a folder with metadata/
+    # and no label must not cost the reader the box's take-the-META-
+    # disc-out steps.
+    top_disc
+    [ -z "$TOP_LABEL" ]
 }
 # top_disc: TOP_LABEL, the label of the newest data disc in now, and
 # TOP_DIR, where it is; TOP_LABEL is empty with no data disc in, or none
@@ -2343,7 +2354,8 @@ highest_disc_question() {
             printf 'If %s is the highest, press ENTER.\n' "$_hd_lab" >&2
             printf 'Otherwise put in the higher one, then press ENTER. ' >&2
         else
-            printf 'Put in the highest-numbered data disc you have, then press ENTER. ' >&2
+            # A blank line first, as restore.bat's :newest_in_ask.
+            printf '\nPut in the highest-numbered data disc you have, then press ENTER. ' >&2
         fi
         _hd_ans=""
         if [ "$_hd_eof" = 1 ] || ! IFS= read -r _hd_ans; then
@@ -2603,11 +2615,16 @@ if [ "${LCSAS_RESUME:-0}" != 1 ]; then
         [ -n "$_od_top" ] || break
         _od_dir="${_od_top#*"$TAB"}"
         _od_lab="$(disc_label "$_od_dir")"
+        # A data disc with no label: its copy is not used (it ranks below
+        # the META disc's, below), so nothing to ask (#1229 review), as
+        # restore.bat's :older_check, which needs NEWEST_ROOT.
+        [ -n "$_od_lab" ] || break
         _od_list="$(older_sets "$_od_dir" "$_od_lab")"
         [ -n "$_od_list" ] || break
         printf '\n' >&2
         # _od_use: what S keeps, in the words of the lines above it.
         _od_use=""
+        _od_meta=0
         while IFS="$TAB" read -r _od_id _od_n _od_m _od_from; do
             [ -n "$_od_id" ] || continue
             _od_b=backups
@@ -2616,6 +2633,7 @@ if [ "${LCSAS_RESUME:-0}" != 1 ]; then
                 _od_where="the copy read from the disc labelled $_od_from"
             else
                 _od_where="the copy from the META disc"
+                _od_meta=1
             fi
             case "$_od_use" in
                 ''|"$_od_where") _od_use="$_od_where" ;;
@@ -2653,12 +2671,13 @@ ODEOF
             # S keeps the copy in hand, which is not always the META
             # disc's: the line says which, as the lines above do.
             printf 'S then ENTER: use %s.\n' "$_od_use" >&2
-            if [ "$_od_use" = "the copy from the META disc" ]; then
+            if [ "$_od_meta" = 1 ]; then
                 # Owner 2026-12-14 (#1229): a META disc made before #1176
                 # knows backups made after the newest data disc, whose
                 # files may be on no disc; and a backup that added no
-                # files is on the META disc and on no data disc.
-                printf '  That copy may name a backup that is on no disc.\n' >&2
+                # files is on the META disc and on no data disc.  Said
+                # whenever a copy S keeps is the META disc's.
+                printf "  The META disc's copy may name a backup that is on no disc.\n" >&2
             fi
             printf 'Q then ENTER: quit.\n' >&2
             printf 'ENTER, O, S or Q: ' >&2
@@ -2736,7 +2755,7 @@ ODEOF
         done
         [ "$_od_go" = look ] || break
     done
-    unset _od_top _od_dir _od_lab _od_list _od_ans _od_go _od_now _od_use
+    unset _od_top _od_dir _od_lab _od_list _od_ans _od_go _od_now _od_use _od_meta
 fi
 
 # The newest data disc mounted now refreshes the tools folder's copy of
@@ -2841,6 +2860,14 @@ _dc_list="$(disc_copies)"
 while IFS= read -r _dc_line; do
     [ -n "$_dc_line" ] || continue
     _dc_key="${_dc_line%%"$TAB"*}"
+    # A data disc with no label ranks below the META disc's copy (#1229
+    # review), as in restore.bat, which takes the copy beside it first:
+    # nothing says how old that disc is, and after the newest data disc
+    # question the restore says it goes on with the META disc's copies.
+    case "$_dc_key" in
+        2*) [ -n "$(disc_label "${_dc_line#*"$TAB"}")" ] \
+                || _dc_key="0${_key_none}000000" ;;
+    esac
     for cand in "${_dc_line#*"$TAB"}/metadata"/*; do
         [ -d "$cand" ] || continue
         add_repo_candidate "$cand" "${_dc_key%??????}"
@@ -3518,7 +3545,9 @@ if [ -n "${LCSAS_PACK_CACHE_DIR:-}" ] && [ -n "$catalog_pick" ]; then
     fi
 fi
 
-# ram_warning FOLDER FSTYPE: the box that says FOLDER is in RAM (BOOT-05).
+# ram_warning FOLDER FSTYPE [ASKED]: the box that says FOLDER is in RAM
+# (BOOT-05).  ASKED: at the folder question, where another folder is
+# asked for next: the box does not tell how to run the script again.
 ram_warning() {
     {
         printf '==========================================================\n'
@@ -3526,8 +3555,10 @@ ram_warning() {
         printf '      %s\n' "$1"
         printf '  is on a RAM-backed filesystem (%s).  Restored files\n' "$2"
         printf '  WILL BE LOST when this computer powers off or reboots.\n'
-        printf '  Choose a real disk instead, e.g.:\n'
-        printf '      sh restore.sh --restore-folder /media/<your-usb-drive>/restored\n'
+        if [ -z "${3:-}" ]; then
+            printf '  Choose a real disk instead, e.g.:\n'
+            printf '      sh restore.sh --restore-folder /media/<your-usb-drive>/restored\n'
+        fi
         printf '==========================================================\n'
     } >&2
 }
@@ -3580,7 +3611,7 @@ ask_folder() {
         if [ -n "$_af_ram" ] \
            && [ "${LCSAS_ALLOW_TMPFS_RESTORE_FOLDER:-0}" != 1 ] \
            && [ "${LCSAS_FORBID_TMPFS_RESTORE_FOLDER:-0}" != 1 ]; then
-            ram_warning "$ASK_DIR" "$_af_ram"
+            ram_warning "$ASK_DIR" "$_af_ram" asked
             printf 'Continue restoring into RAM anyway? [y/N] ' >&2
             _af_ans=""
             IFS= read -r _af_ans || _af_ans=""

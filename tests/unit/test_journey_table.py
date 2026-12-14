@@ -86,13 +86,13 @@ def test_find_prompt_reads_the_older_disc_question_in_both_scripts() -> None:
     scripts, and is not taken for the newest data disc question."""
     sh = ("ENTER, S or Q: \r\n"
           "S then ENTER: use the copy from the META disc.\r\n"
-          "  That copy may name a backup that is on no disc.\r\n"
+          "  The META disc's copy may name a backup that is on no disc.\r\n"
           "Q then ENTER: quit.\r\n"
           "ENTER, O, S or Q: ")
     assert _keys(sh, "sh") == ["newest data disc", "fewer backups"]
     bat = ("Newest data disc: \r\n"
            " S then ENTER: use the copy from the META disc.\r\n"
-           "   That copy may name a backup that is on no disc.\r\n"
+           "   The META disc's copy may name a backup that is on no disc.\r\n"
            " Q then ENTER: quit.\r\n"
            "ENTER, O, S or Q: ")
     assert _keys(bat, "bat") == ["newest data disc", "fewer backups"]

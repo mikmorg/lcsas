@@ -209,10 +209,12 @@ in this order.  Each one says how to answer.
      65).  This is asked on a terminal only; LCSAS_NEWEST_DISC_PROMPT=0
      skips it.
      A data disc that is in but has no label in its VOLUME_INFO.txt
-     is said to have none, and the highest-numbered data disc is
-     asked for the same way ("Put in the highest-numbered data disc
-     you have, then press ENTER.").  After the third ENTER with no
-     labelled data disc in, the restore goes on without one.
+     is not used: restore.sh says it has none and asks for a labelled
+     one.  Run off the META disc, that is the question above for no
+     data disc in; otherwise it is "Put in the highest-numbered data
+     disc you have, then press ENTER.", and after the third ENTER with
+     no labelled data disc in, the restore goes on with the copies on
+     the META disc.
      If the disc you put in may be an older one (it knows fewer
      backups of a set than the copy in hand), restore.sh says so and
      asks what to do: see "A WRONG OR MIXED-UP DISC".
@@ -399,8 +401,8 @@ and its password as usual:
 
   sh /mnt/restore.sh --list-snapshots
 
-It leaves the tools folder as it found it, so a restore that stopped
-can still be carried on with resume.sh (see THE TOOLS FOLDER).
+It keeps the tools folder, so a restore that stopped can still be
+carried on with resume.sh (see THE TOOLS FOLDER).
 (restore.bat takes --list-snapshots too.)  By hand:
 
 Each backup set's keys, index and snapshots are in its own folder,
@@ -992,7 +994,7 @@ data disc in reach.  Two things can go wrong, and the script says so:
         ENTER: I put in another disc: look again.
         O then ENTER: I have no newer disc: restore the OLDER backup on this one.
         S then ENTER: use the copy from the META disc.
-          That copy may name a backup that is on no disc.
+          The META disc's copy may name a backup that is on no disc.
         Q then ENTER: quit.
 
     ENTER looks again.  With the same disc still in, the script says

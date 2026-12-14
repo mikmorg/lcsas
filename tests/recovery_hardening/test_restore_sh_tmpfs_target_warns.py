@@ -313,12 +313,25 @@ def _live_tables(base: Path) -> dict[str, tuple[str, bool]]:
     upper.mkdir(parents=True, exist_ok=True)
     disk_upper = base / "disk-upper"
     disk_upper.mkdir(exist_ok=True)
+    persist = base / "persist"
+    (persist / "upper").mkdir(parents=True, exist_ok=True)
     lower = "lowerdir=/run/live/rootfs/filesystem.squashfs"
     return {
         # Ubuntu (casper): the root is an overlay whose source is /cow;
         # its upper layer is in RAM, under a path the session cannot see.
         "ubuntu": ("/cow / overlay rw,relatime,lowerdir=/minimal.squashfs,"
                    "upperdir=/cow/upper,workdir=/cow/work 0 0\n", True),
+        # A stick with persistence: the overlay is named /cow too, but its
+        # upper layer, to be seen, is on the stick's own partition.
+        "ubuntu-persistent": (
+            "/cow / overlay rw,relatime,lowerdir=/minimal.squashfs,"
+            f"upperdir={persist}/upper,workdir={persist}/work 0 0\n"
+            f"/dev/sdb3 {persist} ext4 rw,relatime 0 0\n", False),
+        # Fedora with a persistent overlay: upperdir= on the stick.
+        "fedora-persistent": (
+            f"LiveOS_rootfs / overlay rw,relatime,{lower},upperdir={persist}/upper,"
+            f"workdir={persist}/work 0 0\n"
+            f"/dev/sdb1 {persist} ext4 rw,relatime 0 0\n", False),
         # Debian live-boot and Fedora: upperdir= is on a tmpfs.
         "debian": (f"overlay / overlay rw,noatime,{lower},upperdir={upper},"
                    f"workdir={base}/run-live/work 0 0\n"
@@ -331,13 +344,15 @@ def _live_tables(base: Path) -> dict[str, tuple[str, bool]]:
     }
 
 
-@pytest.mark.parametrize("system", ["ubuntu", "debian", "fedora-dm", "container"])
+@pytest.mark.parametrize("system", ["ubuntu", "ubuntu-persistent", "debian", "fedora-dm",
+                                    "fedora-persistent", "container"])
 def test_a_live_usb_root_is_in_ram(tmp_path: Path, system: str) -> None:
     """#1195: on a live USB session the home folder is on the root,
     which findmnt calls overlay, not tmpfs; what is written there is
     gone at power-off all the same.  The relocation note and this guard
     knew tmpfs and ramfs only, so a restore into /home/ubuntu/restored
-    on Ubuntu's live USB said nothing."""
+    on Ubuntu's live USB said nothing.  A stick with persistence keeps
+    its upper layer on a disk: it is not in RAM (#1229 review)."""
     base = Path(os.path.realpath(tmp_path))
     table, in_ram = _live_tables(base)[system]
     res = _run_with_mounts(tmp_path, table,

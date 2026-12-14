@@ -189,7 +189,7 @@ def test_failure_keeps_the_tools_folder_and_writes_resume_sh(tmp_path: Path) -> 
 def test_list_snapshots_leaves_a_stopped_restore_to_carry_on(tmp_path: Path) -> None:
     """#1193: --list-snapshots after a stopped restore (RESTORE.txt sends
     the reader to it for a backup's date and ID) restores nothing, so it
-    leaves the tools folder as it found it: the pack cache and resume.sh
+    keeps the tools folder: the pack cache and resume.sh
     stay, and resume.sh still carries the restore on.  A listing that
     worked removed the folder; restore.bat's keeps it."""
     recovery = _meta_disc(tmp_path / "disc")
@@ -242,6 +242,10 @@ def test_set_metadata_from_a_data_disc_replaces_the_older_copy(tmp_path: Path) -
         (data / sub).mkdir(parents=True)
         (data / sub / f"{sub}-new").write_text("new")
     (data.parent.parent / "data").mkdir()
+    # Labelled: a data disc with no label ranks below the copy in hand
+    # (#1229 review).
+    (data.parent.parent / "VOLUME_INFO.txt").write_text(
+        "ABOUT THIS DISC\n\n  Label:         LCSAS_TEST_TINY_2026_0002\n")
 
     res = _run(recovery, tmp_path / "out", _env(
         tmp_path, LCSAS_TOOLS_DIR=str(tools), LCSAS_MOUNT_DIRS=str(media), STUB_RC="1",

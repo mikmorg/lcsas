@@ -200,10 +200,12 @@ press Enter, and the script takes it.  If you put in a lower-numbered
 disc, the script says so and asks again about that disc: Enter then
 keeps it.  After the third Enter it goes on with the disc that is in.
 Q then Enter stops (exit code 65).  A data disc that is in but has no
-label in its VOLUME_INFO.txt is said to have none, and the
-highest-numbered data disc is asked for the same way; after the third
-Enter with no labelled data disc in, the script goes on with the
-copies on the META disc.
+label in its VOLUME_INFO.txt is not used: the script asks for your
+newest data disc as when no data disc is in (above), and says at the
+first Enter that the disc in has no label.  Run from the META disc
+itself (the copy to this computer failed), it asks for the
+highest-numbered data disc instead; after the third Enter with no
+labelled data disc in, it goes on with the copies on the META disc.
 
 If the disc you put in may be an older one (it knows fewer backups
 of a set than the copy in hand), the script says so and asks what to
@@ -663,7 +665,7 @@ It then asks, and each key means one thing:
      ENTER: I put in another disc: look again.
      O then ENTER: I have no newer disc: restore the OLDER backup on this one.
      S then ENTER: use the copy from the META disc.
-       That copy may name a backup that is on no disc.
+       The META disc's copy may name a backup that is on no disc.
      Q then ENTER: quit.
 
 ENTER looks again; with the same disc still in, the script says so

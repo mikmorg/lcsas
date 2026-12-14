@@ -1373,6 +1373,11 @@ def test_restore_bat_keeps_the_older_choice_in_the_tools_folder():
     assert 'if not "!OS_FROM!"=="!OC_FROM!" set "OC_MIXED=1"' in one
     assert 'set "OC_USE=the copies named above"' in code
     assert "echo  S then ENTER: use !OC_USE!." in code
+    # #1229 (owner, 2026-12-14; review): the warning whenever a copy S
+    # keeps is the META disc's, the mixed line too.
+    assert 'if not defined OS_FROM set "OC_META=1"' in one
+    assert "if not defined OC_META goto :older_ask_q" in code
+    assert "echo    The META disc's copy may name a backup that is on no disc." in code
 
 
 def test_restore_bat_s_after_the_disc_came_out_reads_the_drives_again():

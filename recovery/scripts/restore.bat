@@ -622,10 +622,12 @@ REM   is in.  cmd cannot tell an empty answer from the end of its input,
 REM   so with no input the first empty answer keeps the disc that is in,
 REM   as before rc14.  Up to rc13 the newest of the discs in was taken
 REM   with no question.
-REM - A data disc in that has no label (:newest_in too): said, and the
-REM   highest-numbered data disc asked for, as restore.sh does (owner,
-REM   2026-12-14).  It was not asked, and the restore went on with the
-REM   copies on the META disc.
+REM - No labelled data disc in, but one with no label: the box below, as
+REM   for none (it is said at the first ENTER), so the steps to take the
+REM   META disc out are shown.  Run from the META disc itself (the copy
+REM   failed), :newest_in: said, and the highest-numbered data disc asked
+REM   for, as restore.sh does.  Owner, 2026-12-14 (#1229): it was not
+REM   asked, and the restore went on with the copies on the META disc.
 REM Then the tools folder's metadata\ gets, for each backup set on that
 REM disc, its snapshots\ and index\ from that disc ONLY, keys\ from both,
 REM and its LCSAS_BACKUP_SET.txt; a set only on the META disc keeps the
@@ -655,7 +657,8 @@ call :read_label "%DISC_ROOT_S%"
 if defined RL_LABEL goto :newest_done
 :meta_known
 call :find_newest
-if defined DATA_SEEN goto :newest_in
+if defined NEWEST_ROOT goto :newest_in
+if defined STAYING_ON_DISC if defined DATA_SEEN goto :newest_in
 if "%LCSAS_NEWEST_DISC_PROMPT%"=="0" goto :newest_done
 REM Without lcsas-restore.exe no data disc can be read (#631): do not ask
 REM the reader to swap discs first; the banner below says what is wrong.
@@ -3140,6 +3143,7 @@ set "OC_ANY="
 set "OC_LIST="
 set "OC_FROM="
 set "OC_MIXED="
+set "OC_META="
 set "OC_EMPTY=0"
 set "OC_NONE=0"
 set "OC_LABEL=!NEWEST_LABEL!"
@@ -3159,13 +3163,7 @@ if defined OC_MIXED goto :older_ask_mixed
 if defined OC_FROM goto :older_ask_from
 set "OC_USE=the copy from the META disc"
 echo  S then ENTER: use the copy from the META disc.
-REM Owner 2026-12-14 (#1229), as restore.sh: a META disc made before
-REM #1176 knows backups made after the newest data disc, whose files
-REM may be on no disc; and a backup that added no files is on the META
-REM disc and on no data disc.
-echo    That copy may name a backup that is on no disc.
-echo  Q then ENTER: quit.
-goto :older_ask_answer
+goto :older_ask_meta
 :older_ask_mixed
 set "OC_USE=the copies named above"
 goto :older_ask_use
@@ -3173,6 +3171,15 @@ goto :older_ask_use
 set "OC_USE=the copy read from the disc labelled !OC_FROM!"
 :older_ask_use
 echo  S then ENTER: use !OC_USE!.
+REM Owner 2026-12-14 (#1229), as restore.sh: a META disc made before
+REM #1176 knows backups made after the newest data disc, whose files
+REM may be on no disc; and a backup that added no files is on the META
+REM disc and on no data disc.  Said whenever a copy S keeps is the META
+REM disc's (OC_META).
+if not defined OC_META goto :older_ask_q
+:older_ask_meta
+echo    The META disc's copy may name a backup that is on no disc.
+:older_ask_q
 echo  Q then ENTER: quit.
 :older_ask_answer
 set "OC_ANS="
@@ -3284,6 +3291,7 @@ REM What S keeps, for its line (#1002): OC_FROM, the first set's copy;
 REM OC_MIXED when another set's came from elsewhere.
 if not defined OC_ANY set "OC_FROM=!OS_FROM!"
 if not "!OS_FROM!"=="!OC_FROM!" set "OC_MIXED=1"
+if not defined OS_FROM set "OC_META=1"
 set "OC_ANY=1"
 set "OC_LIST=!OC_LIST! %~1"
 goto :eof

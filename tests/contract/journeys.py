@@ -227,13 +227,6 @@ PROMPTS: tuple[Phrase, ...] = (
     Phrase("highest data disc",
            sh=r"Otherwise put in the higher one, then press ENTER\. ",
            bat=r"Otherwise put in the higher one, then press ENTER\.\r?\nNewest data disc: "),
-    # The owner, 2026-12-14 (#1229): a data disc is in that has no label,
-    # so none is named; the highest-numbered one is asked for.  (As
-    # above, restore.bat's match starts before "Newest data disc: ".)
-    Phrase("highest data disc, none named",
-           sh=r"Put in the highest-numbered data disc you have, then press ENTER\. ",
-           bat=(r"Put in the highest-numbered data disc you have, then press ENTER\."
-                r"\r?\nNewest data disc: ")),
     # #952: the disc put in knows fewer backups of a set than the copy in
     # hand (the META disc's, or one read from a newer disc).
     # ENTER looks again, O restores this disc's older backup, S keeps
@@ -1650,7 +1643,8 @@ _OLDER_QUESTION = (
     r"ENTER: I put in another disc: look again\.\s+"
     r"O then ENTER: I have no newer disc: restore the OLDER backup on this one\.\s+"
     r"S then ENTER: use the copy from the META disc\.\s+"
-    r"That copy may name a backup that is on no disc\.\s+Q then ENTER: quit\.")
+    r"The META disc's copy may name a backup that is on no disc\.\s+"
+    r"Q then ENTER: quit\.")
 #: #1002: after O, said before the restore starts and in the closing banner.
 _OLDER_BEFORE = (r"You chose an older disc\.\s+The backup restored next is the newest "
                  r"on THIS\s+disc; a later disc holds a newer one\.")
@@ -2253,16 +2247,17 @@ JOURNEYS: tuple[Journey, ...] = (
     # The owner, 2026-12-14 (#1229): a data disc with no label in reach.
     # Both scripts counted it as a data disc that is in, and asked no
     # question about the newest data disc (it has no label to show):
-    # the restore went on with the copies on the META disc.  Now both
-    # say that it has no label and ask for the highest-numbered data
-    # disc; the newest put in is taken.
+    # the restore went on with the copies on the META disc.  Now it is
+    # as none: the newest data disc is asked for, and the first ENTER
+    # says that the disc in has no label; the newest put in is taken.
     Journey(
-        name="a data disc with no label in reach: the highest is asked for",
+        name="a data disc with no label in reach: the newest is asked for",
         archive="one set",
         unlabelled_in_reach=True,
-        typed=(NEWEST, Password(PHOTOS)),
+        typed=("", NEWEST, Password(PHOTOS)),
         expect=Expect(exit=ScriptExit.OK,
-                      asked=("highest data disc, none named", "folder", "password"),
+                      asked=("newest data disc", "newest data disc", "folder",
+                             "password"),
                       restored=PHOTOS, tools_folder="removed",
                       says=(r"has no (?:LCSAS )?label in (?:a|its) VOLUME_INFO\.txt",
                             r"(?:Found the data disc labelled|newest data disc:) "

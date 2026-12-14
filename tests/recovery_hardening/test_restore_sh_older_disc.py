@@ -122,7 +122,7 @@ QUESTION = (
     "ENTER: I put in another disc: look again.\n"
     "O then ENTER: I have no newer disc: restore the OLDER backup on this one.\n"
     "S then ENTER: use the copy from the META disc.\n"
-    "  That copy may name a backup that is on no disc.\n"
+    "  The META disc's copy may name a backup that is on no disc.\n"
     "Q then ENTER: quit.\n"
     "ENTER, O, S or Q: ")
 #: #1002: said before the restore starts, after O.
