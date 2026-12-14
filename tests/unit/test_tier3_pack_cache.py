@@ -183,7 +183,9 @@ def test_only_this_repositorys_packs_are_copied(
     shutil.move(str(repo / "data"), str(disc / "data"))
     (repo / "data").mkdir()
     other = "cd" * 32
-    (disc / "data" / "cd").mkdir()
+    # exist_ok: this repository's own pack lands in data/cd/ one time in
+    # 256 (its id is random).
+    (disc / "data" / "cd").mkdir(exist_ok=True)
     (disc / "data" / "cd" / other).write_bytes(b"another repository's pack")
     cache = tmp_path / "cache"
     restorer = fb.PurePythonRestorer(

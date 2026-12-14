@@ -532,8 +532,16 @@ def test_a_failure_after_the_disc_left_is_not_its_own(tmp_path):
     try:
         move_volume_copy(conn, new, "Home", "Offsite")
         conn.commit()
+        # Dated a second after the move: written straight after it, the
+        # failure can share the move's millisecond, and a failure at the
+        # move's own instant still counts as the disc's (the window ends
+        # at the move, inclusive).
+        (moved_at,) = conn.execute(
+            "SELECT strftime('%Y-%m-%dT%H:%M:%f+00:00', event_date, '+1 second')"
+            " FROM volume_events WHERE volume_id = ?"
+            " AND event_type = 'LOCATION_MOVE'", (new,)).fetchone()
         add_event(conn, new, "VERIFY_FAIL", location="Home",
-                  detail="Batch disc verify")
+                  detail="Batch disc verify", event_date=moved_at)
         [disc] = get_copies_for_volume(conn, new)
         assert disc_has_passed(conn, disc)
     finally:
