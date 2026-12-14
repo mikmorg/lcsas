@@ -2597,14 +2597,17 @@ ODEOF
             printf '\nIf you have a newer data disc, put it in now.\n' >&2
             printf 'ENTER: I put in another disc: look again.\n' >&2
             printf 'O then ENTER: I have no newer disc: restore the OLDER backup on this one.\n' >&2
+            # S keeps the copy in hand, which is not always the META
+            # disc's: the line says which, as the lines above do.
+            printf 'S then ENTER: use %s.\n' "$_od_use" >&2
             if [ "$_od_use" = "the copy from the META disc" ]; then
-                printf 'S then ENTER: use the copy from the META disc.  Q then ENTER: quit.\n' >&2
-            else
-                # S keeps the copy in hand, which is not always the META
-                # disc's: the line says which, as the lines above do.
-                printf 'S then ENTER: use %s.\n' "$_od_use" >&2
-                printf 'Q then ENTER: quit.\n' >&2
+                # Owner 2026-12-14 (#1229): a META disc made before #1176
+                # knows backups made after the newest data disc, whose
+                # files may be on no disc; and a backup that added no
+                # files is on the META disc and on no data disc.
+                printf '  That copy may name a backup that is on no disc.\n' >&2
             fi
+            printf 'Q then ENTER: quit.\n' >&2
             printf 'ENTER, O, S or Q: ' >&2
             _od_ans=""
             if [ "$_od_eof" = 1 ] || ! IFS= read -r _od_ans; then

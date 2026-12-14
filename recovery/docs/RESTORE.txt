@@ -979,7 +979,9 @@ data disc in reach.  Two things can go wrong, and the script says so:
         If you have a newer data disc, put it in now.
         ENTER: I put in another disc: look again.
         O then ENTER: I have no newer disc: restore the OLDER backup on this one.
-        S then ENTER: use the copy from the META disc.  Q then ENTER: quit.
+        S then ENTER: use the copy from the META disc.
+          That copy may name a backup that is on no disc.
+        Q then ENTER: quit.
 
     ENTER looks again.  With the same disc still in, the script says
     so and asks again; the third ENTER in a row with the same disc
@@ -995,9 +997,12 @@ data disc in reach.  Two things can go wrong, and the script says so:
     one read from a disc it names):
     the newest backup, whose data may be on discs you are then asked
     for (type s at a disc you do not have; see A DISC IS MISSING OR
-    WILL NOT READ).  The script cannot tell an older disc from a newer
-    one from which the owner removed a backup, so it asks.  With
-    nobody to answer, the disc is used.
+    WILL NOT READ).  The META disc's copy may name a backup that is on
+    no disc, as its S line says.  If that backup's files are on no
+    disc either, the restore asks for a disc that does not exist, as
+    for S at the newest data disc question.  The script cannot tell an
+    older disc from a newer one from which the owner removed a backup,
+    so it asks.  With nobody to answer, the disc is used.
   * A disc of ANOTHER LCSAS archive (none of its backup sets is this
     archive's): it is refused, its backup sets are not listed and its
     catalog is not used.  Take it out and put in a disc of this

@@ -632,7 +632,9 @@ It then asks, and each key means one thing:
      If you have a newer data disc, put it in now.
      ENTER: I put in another disc: look again.
      O then ENTER: I have no newer disc: restore the OLDER backup on this one.
-     S then ENTER: use the copy from the META disc.  Q then ENTER: quit.
+     S then ENTER: use the copy from the META disc.
+       That copy may name a backup that is on no disc.
+     Q then ENTER: quit.
 
 ENTER looks again; with the same disc still in, the script says so
 and asks again.  The script cannot tell ENTER from the end of its
@@ -643,12 +645,14 @@ uses the disc, and so its older backup: the restore says so before
 it starts and in the frame at its end ("This was an OLDER backup
 (disc ...)."), and so does a restore carried on later, or the next
 backup set restored from the same tools folder.  S then ENTER uses
-the copy in hand (the newest backup).  A disc of ANOTHER LCSAS
-archive, none of whose backup sets is this archive's, is refused: its
-sets are not listed.  A disc whose sets were all retired (the META
-disc's metadata\RETIRED_SETS.txt names them) is this archive's: it
-is used, and the script says which disc each retired set is restored
-from.
+the copy in hand (the newest backup).  The META disc's copy may name
+a backup that is on no disc, as its S line says: if that backup's
+files are on no disc either, the restore asks for a disc that does
+not exist.  A disc of ANOTHER LCSAS archive, none of whose backup
+sets is this archive's, is refused: its sets are not listed.  A disc
+whose sets were all retired (the META disc's
+metadata\RETIRED_SETS.txt names them) is this archive's: it is used,
+and the script says which disc each retired set is restored from.
 See RESTORE.txt, "A WRONG OR MIXED-UP DISC".
 
 ────────────────────────────────────────────────────────────────────

@@ -1613,12 +1613,14 @@ _RETIRED_SENTENCE = r"\s+".join(
      "LABEL": r"(?P=retired_label)"}.get(w, re.escape(w))
     for w in _RETIRED_WORDS.split())
 
-#: #1002: the older-disc question, the same four lines in both scripts.
+#: #1002: the older-disc question, the same lines in both scripts; the
+#: S line's warning since the owner's decision of 2026-12-14 (#1229).
 _OLDER_QUESTION = (
     r"If you have a newer data disc, put it in now\.\s+"
     r"ENTER: I put in another disc: look again\.\s+"
     r"O then ENTER: I have no newer disc: restore the OLDER backup on this one\.\s+"
-    r"S then ENTER: use the copy from the META disc\.\s+Q then ENTER: quit\.")
+    r"S then ENTER: use the copy from the META disc\.\s+"
+    r"That copy may name a backup that is on no disc\.\s+Q then ENTER: quit\.")
 #: #1002: after O, said before the restore starts and in the closing banner.
 _OLDER_BEFORE = (r"You chose an older disc\.\s+The backup restored next is the newest "
                  r"on THIS\s+disc; a later disc holds a newer one\.")

@@ -3150,7 +3150,13 @@ REM named above" when the sets' copies came from different places.
 if defined OC_MIXED goto :older_ask_mixed
 if defined OC_FROM goto :older_ask_from
 set "OC_USE=the copy from the META disc"
-echo  S then ENTER: use the copy from the META disc.  Q then ENTER: quit.
+echo  S then ENTER: use the copy from the META disc.
+REM Owner 2026-12-14 (#1229), as restore.sh: a META disc made before
+REM #1176 knows backups made after the newest data disc, whose files
+REM may be on no disc; and a backup that added no files is on the META
+REM disc and on no data disc.
+echo    That copy may name a backup that is on no disc.
+echo  Q then ENTER: quit.
 goto :older_ask_answer
 :older_ask_mixed
 set "OC_USE=the copies named above"
