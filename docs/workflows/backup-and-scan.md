@@ -113,6 +113,8 @@ catalogued yet?" command.
 - Each repository in the config must already exist in the catalog (run
   `lcsas repo add <name> <mirror_path>` first); unregistered repositories are
   warned and skipped (`cmd_scan`, "not registered in the catalog" branch).
+  `lcsas config check` reports such a table as an error, naming the `repo
+  add` to run (#1184); no disc lists it.
 - For snapshot persistence: `password_file` must be set per repository and
   `rustic >= 0.9.0` must be on PATH (both checked inside the snapshot
   block of `cmd_scan`).

@@ -163,13 +163,20 @@ def _name_clash(
     files; None when there is none (#1186).  The discs and the estate
     card name a backup set by its table name, so the two would share
     one name: the table kept after a retired repository's name, its
-    mirror now a new repository's, is the way in."""
+    mirror now a new repository's, is the way in.  A retired repository
+    is named by its catalog name (RETIRED_SETS.txt, the retired lists);
+    an active one with a table of its own by that table's name, so it is
+    no clash."""
+    from lcsas.db.repos import REPO_STATUS_RETIRED
+
     if join.evidence(table) not in ("mirror path", "key file"):
         return None
     if repo.name == table:
         return None
     others = [r for r in join.repositories
-              if r.name == table and r.repo_id != repo.repo_id]
+              if r.name == table and r.repo_id != repo.repo_id
+              and (r.status == REPO_STATUS_RETIRED
+                   or join.table(r.repo_id) is None)]
     return others[0] if others else None
 
 
