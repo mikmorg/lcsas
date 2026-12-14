@@ -145,6 +145,14 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
     for r in receipts:
         if r.verify_passed:
             logger.info(f"  {r.volume_label} → {r.pack_count} packs")
+        elif r.disc_kept:
+            # #1207: a re-burn whose new disc failed; the disc recorded
+            # there before is unchanged.
+            logger.error(
+                f"  {r.volume_label} → VERIFY FAILED — the new disc was "
+                f"not recorded; the disc recorded at {location} before is "
+                f"unchanged"
+            )
         else:
             logger.error(
                 f"  {r.volume_label} → VERIFY FAILED — no disc recorded; "
@@ -154,15 +162,24 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
     if failed:
         # BURN-05: the session stays PARTIAL; re-burning at the same
         # location records the disc normally once verification passes.
+        # #1207: a failed re-burn leaves the session as it was, and its
+        # re-run needs --reburn again (the disc there is verified).
+        partial = any(not r.disc_kept for r in failed)
+        reburn = any(r.disc_kept for r in failed)
         logger.error(
-            "%d volume(s) failed verification — session %s is PARTIAL. "
+            "%d volume(s) failed verification%s. "
             "Inspect the disc/drive and re-run: "
-            "lcsas burn --session %s --location %s%s",
-            len(failed), failed[0].session_id,
+            "lcsas burn --session %s --location %s%s%s%s",
+            len(failed),
+            f" — session {failed[0].session_id} is PARTIAL" if partial
+            else "",
             failed[0].session_id, location,
+            " --reburn" if reburn else "",
             # #1090: the re-run needs the same confirmation.
             " --allow-other-location"
             if getattr(args, "allow_other_location", False) else "",
+            " (with --reburn it burns every volume of the session again)"
+            if reburn else "",
         )
         return 1
     # BURN-06: ISOs persist so the same session can be burned at more

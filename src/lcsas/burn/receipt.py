@@ -19,6 +19,7 @@ named as ``lcsas burn`` names its own (:func:`durable_receipt_name`).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from dataclasses import dataclass, field
@@ -71,6 +72,10 @@ class BurnReceipt:
     pack_ids: list[int] | None = field(default=None)
     #: ``burn-iso`` only.
     burn_iso: BurnIsoCheck | None = None
+    #: Not in the file: ``lcsas burn`` sets it when the disc failed its
+    #: read-back and a disc of the volume already recorded at the
+    #: location stays in service (a re-burn failed, #1207).
+    disc_kept: bool = field(default=False, compare=False)
 
     def to_json(self) -> dict[str, Any]:
         """The receipt file's JSON object.
@@ -106,15 +111,40 @@ class BurnReceipt:
         _write_json(self.to_json(), path)
 
 
-def durable_receipt_name(session_id: str, label: str, location: str) -> str:
+def durable_receipt_name(
+    session_id: str, label: str, location: str,
+    *, failed_burn_date: str | None = None,
+) -> str:
     """The name of a receipt kept beside the master catalog, in
     ``<catalog dir>/receipts`` (BURN-08): ``lcsas burn`` writes it, and
     ``catalog import-receipts`` keeps an imported receipt under it (#968).
 
     The session's ``:`` become ``-``, as in its staging folder's name.
+
+    A receipt whose disc failed its read-back is named with
+    *failed_burn_date*, its burn date: ``..._FAILED_<burn date>.json``
+    (#1207).  So it never replaces the receipt of a disc that passed
+    there (a ``burn --reburn`` whose new disc failed), and each failed
+    attempt keeps its own file.  ``import-receipts`` takes any name.
     """
-    return (f"{session_id.replace(':', '-')}_{label}_"
-            f"{file_name_part(location)}.json")
+    base = (f"{session_id.replace(':', '-')}_{label}_"
+            f"{file_name_part(location)}")
+    if failed_burn_date is not None:
+        stamp = file_name_part(failed_burn_date.replace(":", "-")) or "undated"
+        base += f"_FAILED_{stamp}"
+    return f"{base}.json"
+
+
+def durable_name_of(
+    session_id: str, label: str, location: str,
+    verify_passed: bool | None, burn_date: str,
+) -> str:
+    """:func:`durable_receipt_name` of a receipt: with its burn date when
+    its disc failed its read-back (``verify_passed`` false)."""
+    return durable_receipt_name(
+        session_id, label, location,
+        failed_burn_date=burn_date if verify_passed is False else None,
+    )
 
 
 def receipt_now() -> str:
@@ -189,12 +219,23 @@ def overwrite_refusal(
 
 
 def _write_json(data: object, path: Path) -> None:
-    """Write *data* as an indented JSON file at *path* (fsynced)."""
+    """Write *data* as an indented JSON file at *path* (fsynced).
+
+    Written to ``<name>.tmp`` beside it and renamed into place (#1207):
+    a power cut while a receipt is written again leaves the old file
+    whole, never an empty one."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
-        f.flush()
-        os.fsync(f.fileno())
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+        raise
 
 
 # ---------------------------------------------------------------------------

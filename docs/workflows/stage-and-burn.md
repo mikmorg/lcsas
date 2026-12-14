@@ -212,10 +212,20 @@ The end-to-end flow inside a single session:
      VERIFIED`; on fail, emit a `VERIFY_FAIL` event and return the volume
      to `STAGING` (#483), so its packs are unarchived again and the next
      `lcsas stage` offers them.  A failed disc is not recorded
-     (BURN-05) and the session ends `PARTIAL`.
+     (BURN-05) and the session ends `PARTIAL`.  A re-burn (`--reburn`)
+     whose new disc fails, where a disc of the volume is already in
+     service at that location, leaves that disc as it is: it is no
+     failure of that disc, the session does not become `PARTIAL` for it,
+     and the message says `The new disc was not recorded; the disc of it
+     already recorded at <location> is unchanged and still in service`
+     with the command to try again, `--reburn` included (#1207).
    - `add_volume_copy` records the location + burn timestamp.
    - Emit a `BurnReceipt` JSON (`src/lcsas/burn/receipt.py`) to
-     `<session_dir>/receipts/`.
+     `<session_dir>/receipts/`, and a copy beside the catalog,
+     `<catalog dir>/receipts/<session>_<label>_<location>.json`; a
+     receipt of a failed burn is named
+     `<session>_<label>_<location>_FAILED_<burn date>.json`, so it never
+     replaces the receipt of a good disc of the volume there (#1207).
    - On success, delete the ISO file to reclaim space in the staging area.
 8. **Finalize session** — `update_session_status(... "COMPLETE")` on success,
    `PARTIAL` if any volume failed mid-session

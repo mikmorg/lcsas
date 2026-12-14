@@ -788,7 +788,9 @@ options:
   --mark-verified       Manually mark the volume as verified (remote
                         workflow). Needs --location when the volume has no
                         disc recorded.
-  --mark-failed         Record a verification failure without checking media.
+  --mark-failed         Record that a disc of the volume failed a check done
+                        elsewhere, without reading it. Needs --location when
+                        the volume has discs in service at more than one.
   --detail DETAIL       Detail text for --mark-verified/--mark-failed event.
   --all                 Verify all BURNED/VERIFIED volumes in one run: re-read
                         each disc in service, one at a time (it asks for
@@ -801,7 +803,8 @@ options:
                         none of the volume is recorded at it (required with
                         --disc and with --mark-verified on a volume with no
                         disc recorded); with --mark-verified, record its disc
-                        at this location.
+                        at this location; with --mark-failed, the disc there
+                        failed.
   --allow-other-location
                         With --mark-verified or --disc --location: record a
                         volume's first disc at a location other than the one
@@ -817,9 +820,9 @@ options:
                         of that disc (also of a disc recorded before), when
                         the check passes.
   --disc-number N       Which disc, when the volume has several discs in
-                        service (with --disc) at that location ('lcsas
-                        location discs LOCATION' lists them with their disc
-                        numbers).
+                        service (with --disc or --mark-failed) at that
+                        location ('lcsas location discs LOCATION' lists them
+                        with their disc numbers).
 ===== lcsas session --help =====
 usage: lcsas session [-h] {list,abort} ...
 

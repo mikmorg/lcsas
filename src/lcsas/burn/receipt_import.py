@@ -42,7 +42,7 @@ from typing import TYPE_CHECKING
 from lcsas.burn.receipt import (
     InvalidReceiptError,
     ReceiptFile,
-    durable_receipt_name,
+    durable_name_of,
     read_receipt,
 )
 from lcsas.log import get_logger
@@ -228,8 +228,9 @@ class ReceiptImport:
                  options: ImportOptions | None = None) -> None:
         self._conn = conn
         self._options = options or ImportOptions()
-        # (volume_id, receipt file, receipt, failed) of each import.
-        self._recorded: list[tuple[int, Path, ReceiptFile, bool]] = []
+        # (volume_id, receipt file, receipt, failed, a disc of the volume
+        # stays in service at the receipt's location) of each import.
+        self._recorded: list[tuple[int, Path, ReceiptFile, bool, bool]] = []
         # #1152: the volume labels of the receipts refused.
         self._refused: set[str] = set()
 
@@ -252,7 +253,7 @@ class ReceiptImport:
     def _import(
         self, receipt_file: str | Path, receipt: ReceiptFile,
     ) -> Imported:
-        from lcsas.burn.next_step import reburn_hint
+        from lcsas.burn.next_step import reburn_hint, replacement_hint
         from lcsas.db.first_disc import (
             needs_first_disc,
             stage_unfinished,
@@ -517,6 +518,9 @@ class ReceiptImport:
 
         event_detail = f"Offline burn receipt: {name}"
         lifecycle = VolumeLifecycle(conn)
+        # #1207: a failed re-burn leaves the disc in service there as it is.
+        disc_kept = verify_failed and old_copy is not None and (
+            old_copy.status == "ACTIVE")
         if verify_failed:
             # #483: no disc is recorded; a BURNING volume's first disc
             # failing returns it to the status before its burn, so its
@@ -530,12 +534,21 @@ class ReceiptImport:
                 # burn), as a passing receipt's disc is stamped.
                 burn_date=_receipt_verified_at(burn_date),
             )
-            logger.warning(
-                f"Receipt '{receipt_file}': the disc for '{label}' "
-                f"FAILED verification at {location}.  No disc was "
-                "recorded; that location still needs this volume.  "
-                + reburn_hint(conn, vol.volume_id, location)
-            )
+            if disc_kept:
+                logger.warning(
+                    f"Receipt '{receipt_file}': the new disc for '{label}' "
+                    f"FAILED verification at {location} and was not "
+                    f"recorded.  The disc of it already recorded at "
+                    f"{location} is unchanged and still in service.  "
+                    + replacement_hint(conn, vol.volume_id, location)
+                )
+            else:
+                logger.warning(
+                    f"Receipt '{receipt_file}': the disc for '{label}' "
+                    f"FAILED verification at {location}.  No disc was "
+                    "recorded; that location still needs this volume.  "
+                    + reburn_hint(conn, vol.volume_id, location)
+                )
         elif verify_passed:
             lifecycle.passing_receipt_imported(
                 vol.volume_id, first_disc=first_disc, location=location,
@@ -571,7 +584,7 @@ class ReceiptImport:
         )
         conn.commit()
         self._recorded.append((vol.volume_id, Path(receipt_file), receipt,
-                               verify_failed))
+                               verify_failed, disc_kept))
         return Imported.FAILED_DISC if verify_failed else Imported.DISC
 
     def finish(self, receipts_dir: Path) -> None:
@@ -579,14 +592,18 @@ class ReceiptImport:
         not (#968).
 
         - The burn session's status: PARTIAL when a disc of it failed
-          verification in this import, else COMPLETE once every volume of
-          it has a disc in service (a session with receipts still to come
-          stays STAGED).  A CLEANED session stays CLEANED.
+          verification in this import and left its location with no disc
+          of the volume (a failed re-burn there does not, #1207), else
+          COMPLETE once every volume of it has a disc in service (a
+          session with receipts still to come stays STAGED).  A CLEANED
+          session stays CLEANED.
         - A durable copy of each imported receipt in *receipts_dir* (the
           catalog's ``receipts`` folder), named as the local burn names
-          its own, so ``catalog import-receipts <catalog dir>/receipts/
-          *.json`` replays it onto a rebuilt catalog.  A receipt imported
-          from there is not copied onto itself.
+          its own (a failed disc's with its burn date, so it never
+          replaces a good disc's, #1207), so ``catalog import-receipts
+          <catalog dir>/receipts/*.json`` replays it onto a rebuilt
+          catalog.  A receipt imported from there is not copied onto
+          itself.
 
         #1152: then a WARNING for the discs recorded here that ``burn``
         would have refused: burned after a password split from a session
@@ -600,12 +617,13 @@ class ReceiptImport:
         failed_in: dict[str, bool] = {}
         # (session, location) -> [(label, burn date)] of the discs recorded.
         discs_from: dict[tuple[str, str], list[tuple[str, str]]] = {}
-        for volume_id, source, receipt, failed in self._recorded:
+        for volume_id, source, receipt, failed, kept in self._recorded:
             session_id = receipt_session(conn, volume_id,
                                          receipt.raw.get("session_id"))
             if session_id is None:
                 continue
-            failed_in[session_id] = failed_in.get(session_id, False) or failed
+            failed_in[session_id] = (failed_in.get(session_id, False)
+                                     or (failed and not kept))
             if not failed:
                 # A failed disc is not recorded; its message already
                 # gives the split's fix (reburn_hint).
@@ -613,8 +631,9 @@ class ReceiptImport:
                     (session_id, receipt.location), [],
                 ).append((receipt.volume_label, receipt.burn_date))
 
-            target = receipts_dir / durable_receipt_name(
+            target = receipts_dir / durable_name_of(
                 session_id, receipt.volume_label, receipt.location,
+                receipt.verify_passed, receipt.burn_date,
             )
             if target.exists() and target.resolve() == source.resolve():
                 continue

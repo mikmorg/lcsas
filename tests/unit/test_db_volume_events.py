@@ -161,3 +161,41 @@ class TestGetLatestEvent:
         assert get_latest_event(memory_db, vol.volume_id) is None
 
 
+class TestEventDiscs:
+    def test_with_disc(self, memory_db):
+        """#1183: an event names the disc it is about; one written before
+        its disc was recorded is given it afterwards."""
+        from lcsas.db.locations import ensure_location
+        from lcsas.db.volume_copies import add_volume_copy
+        from lcsas.db.volume_events import name_the_disc
+
+        ensure_location(memory_db, "Home_Shelf")
+        vol = create_volume(
+            memory_db, label="EV_DISC", uuid=generate_uuid(),
+            media_type="BD25", capacity_bytes=25_000_000_000,
+        )
+        check = add_event(memory_db, vol.volume_id, "VERIFY_PASS",
+                          location="Home_Shelf", detail="Post-burn")
+        assert check.disc_id is None
+        disc = add_volume_copy(memory_db, vol.volume_id, "Home_Shelf")
+        name_the_disc(memory_db, check.event_id, disc.id)
+        assert get_event(memory_db, check.event_id).disc_id == disc.id
+        move = add_event(memory_db, vol.volume_id, "LOCATION_MOVE",
+                         location="Home_Shelf", detail="moved",
+                         disc_id=disc.id)
+        assert get_event(memory_db, move.event_id).disc_id == disc.id
+
+    def test_iso_checks(self):
+        """#1183, #1202: what an ISO image check records, and the ISO
+        checks written before schema v12."""
+        from lcsas.db.volume_events import (
+            is_legacy_iso_check,
+            iso_check_detail,
+        )
+
+        assert iso_check_detail(False, "SHA-256", "V.iso") == (
+            "ISO image check FAILED (SHA-256): V.iso; no disc was read")
+        assert is_legacy_iso_check(None, "ISO verify: /st/V.iso")
+        assert is_legacy_iso_check(None, "Batch SHA-256 verify: /st/V.iso")
+        assert not is_legacy_iso_check("Home", "ISO verify: /st/V.iso")
+        assert not is_legacy_iso_check(None, "Disc verify")

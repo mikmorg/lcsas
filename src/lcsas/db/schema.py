@@ -9,7 +9,7 @@ from lcsas.exceptions import LcsasError
 
 _logger = logging.getLogger(__name__)
 
-CURRENT_SCHEMA_VERSION = 11
+CURRENT_SCHEMA_VERSION = 12
 
 # The oldest catalog schema this build migrates (#822).  The steps from
 # v2-v4 were removed: the v4->v5 step renamed ``volumes`` to
@@ -66,14 +66,15 @@ class WedgedMigrationError(RuntimeError):
 # over the committed disc catalog of each release (tests/fixtures/catalogs/)
 # and over synthetic next-version ones.
 #
-# How a new version is made and rolled out (v11 was, #969): CURRENT_SCHEMA_
-# VERSION goes up by one, the new DDL goes into create_all() and a
+# How a new version is made and rolled out (v11 was, #969; v12, #1183):
+# CURRENT_SCHEMA_VERSION goes up by one, the new DDL goes into create_all() and a
 # `current < N` step into migrate() that changes the catalog and appends the
 # row N (older rows are kept); the frozen surface stays as it is, and that
 # release's disc catalog joins tests/fixtures/catalogs/ (until then
 # test_catalogs_across_releases.py migrates the last release's catalog).  Old
 # META discs keep reading the new data discs, because nothing they read has
-# changed: v11 changed volume_copies and added meta_discs, neither read.
+# changed: v11 changed volume_copies and added meta_discs, v12 added
+# volume_events.disc_id, none of them read.
 TIER1_FROZEN_SURFACE: dict[str, tuple[str, ...]] = {
     "schema_version": ("version",),
     "packs": ("pack_id", "sha256", "size_bytes", "repo_id"),
@@ -289,6 +290,21 @@ CREATE TABLE IF NOT EXISTS session_volumes (
 );
 """
 
+# ``disc_id`` (schema v12, #1183): the disc number (``volume_copies.id``)
+# of the disc an event is about, when one is known: a disc check (burn,
+# ``verify``, a receipt), a disc's fate note, a move.  NULL on every event
+# written before v12, and on a check of a disc that was not recorded (a
+# burn whose read-back failed).  Added by ADD COLUMN, so it comes last,
+# and it has no FOREIGN KEY: a table that refers to volume_copies would
+# make the next rebuild of volume_copies (the v11 step's way) point it at
+# the renamed copy (#822), and ``catalog rebuild`` maps it through each
+# disc's uuid itself.
+#
+# Event types no command writes: ``ECC_REPAIR`` (meant for a repair of a
+# disc's sectors, which no command records) stays a valid value, as
+# dropping it would rebuild the table and refuse catalogs that hold it.
+# ``CONDITION_CHECK`` is an ISO image check (``verify --iso``) since
+# v12: it never counts as a disc's verify result.
 SQL_CREATE_VOLUME_EVENTS = """
 CREATE TABLE IF NOT EXISTS volume_events (
     event_id    INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -300,6 +316,7 @@ CREATE TABLE IF NOT EXISTS volume_events (
     event_date  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     location    TEXT,
     detail      TEXT NOT NULL DEFAULT '',
+    disc_id     INTEGER,
     FOREIGN KEY (volume_id) REFERENCES volumes (volume_id) ON DELETE CASCADE,
     FOREIGN KEY (location)  REFERENCES locations (name)
 );
@@ -766,6 +783,39 @@ def migrate(conn: sqlite3.Connection) -> int:
             fk_off = True
             _migrate_v10_to_v11(conn, cursor)
             fk_off = False
+
+        # v11 → v12: volume_events.disc_id, the disc an event is about
+        # (#1183, owner decision 2026-12-14).  Nullable plain ADD COLUMN,
+        # no table rebuild and no data movement: every older event keeps
+        # NULL, which the readers take as "the disc is not named" and
+        # match as before (by location).  No restore tier reads
+        # volume_events, so v≤11 disc catalogs are unaffected, and
+        # rebuild.py merges the column only from a catalog that has it.
+        if current < 12:
+            cursor.execute("BEGIN IMMEDIATE")
+            tables = {
+                r[0] for r in cursor.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
+            }
+            if "volume_events" not in tables:
+                # Partial legacy catalogs and migration-unit fixtures.
+                cursor.execute(SQL_CREATE_VOLUME_EVENTS)
+            else:
+                cols = {
+                    r[1] for r in cursor.execute(
+                        "PRAGMA table_info(volume_events)"
+                    ).fetchall()
+                }
+                if "disc_id" not in cols:
+                    cursor.execute(
+                        "ALTER TABLE volume_events ADD COLUMN disc_id INTEGER"
+                    )
+            cursor.execute(
+                "INSERT INTO schema_version (version) VALUES (?)",
+                (12,),
+            )
+            cursor.execute("COMMIT")
     except BaseException:
         # A failed step must leave the catalog exactly as it was before
         # the step: roll back the open block and restore FK enforcement.

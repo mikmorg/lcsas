@@ -24,7 +24,11 @@ from pathlib import Path
 
 import pytest
 
+from lcsas.db.schema import CURRENT_SCHEMA_VERSION
 from tests.integration.scratch_install import ScratchInstall
+
+#: A schema version only a later LCSAS writes.
+NEXT_VERSION = CURRENT_SCHEMA_VERSION + 1
 
 pytestmark = [
     pytest.mark.integration,
@@ -112,7 +116,7 @@ def _validate(inst: ScratchInstall, disc: Path,
     return rc, caplog.text
 
 
-def _make_newer(catalog: Path, *, version: int = 12,
+def _make_newer(catalog: Path, *, version: int = NEXT_VERSION,
                 widen: tuple[str, str, str] | None = None) -> None:
     """Make *catalog* look written by a later LCSAS (schema *version*).
 
@@ -226,7 +230,7 @@ def test_rebuild_refuses_a_newer_disc_with_an_unknown_status(
              and "newer LCSAS" in ln]
     assert lines, log
     line = lines[-1]
-    assert "schema v12" in line
+    assert f"schema v{NEXT_VERSION}" in line
     assert "LOST" in line and "volumes" in line
     assert "damaged" not in line
 
@@ -252,7 +256,7 @@ def test_rebuild_refuses_a_newer_disc_with_an_unknown_event_type(
              and "newer LCSAS" in ln]
     assert lines, log
     line = lines[-1]
-    assert "schema v12" in line and "FUTURE_EVENT" in line
+    assert f"schema v{NEXT_VERSION}" in line and "FUTURE_EVENT" in line
     assert "damaged" not in log
 
 

@@ -40,7 +40,7 @@ from lcsas.burn.planning import (  # DiscMetadataTooLargeError: re-exported
     DiscMetadataTooLargeError as DiscMetadataTooLargeError,
 )
 from lcsas.burn.planning import PlannedVolume, UnderfilledVolume
-from lcsas.burn.receipt import BurnReceipt, durable_receipt_name
+from lcsas.burn.receipt import BurnReceipt, durable_name_of
 from lcsas.burn.tool_versions import ToolPreflight
 from lcsas.config.media import MediaType
 from lcsas.config.settings import LCSASConfig, RepositoryConfig
@@ -639,6 +639,9 @@ class BurnOrchestrator:
         # injection pattern used for xorriso/dvdisaster: reads N bytes
         # from a device and returns the hex SHA-256.
         self._device_reader = device_reader
+        # The VERIFY_PASS the last post-burn read-back wrote, which the
+        # disc it recorded then names (#1183; _verify_burned_disc).
+        self._check_event_id: int | None = None
         # KEY-08 escape hatch: skip the split drift abort (logged as a
         # volume event on each staged volume).  For multi-config edge cases.
         self._allow_escrow_drift = allow_escrow_drift
@@ -2323,8 +2326,10 @@ class BurnOrchestrator:
         left it out (plain stage holds back the finished ones,
         ``--for-location`` every one staged for that location).
         """
+        from lcsas.db.volume_events import legacy_iso_check_sql
+
         rows = self._conn.execute(
-            """SELECT p.sha256, v.label, v.location,
+            f"""SELECT p.sha256, v.label, v.location,
                       (SELECT sv.session_id FROM session_volumes sv
                        JOIN burn_sessions bs USING (session_id)
                        WHERE sv.volume_id = v.volume_id
@@ -2338,6 +2343,7 @@ class BurnOrchestrator:
                      SELECT 1 FROM volume_events e
                      WHERE e.volume_id = v.volume_id
                        AND e.event_type = 'VERIFY_FAIL'
+                       AND NOT {legacy_iso_check_sql("e")}
                  )"""
         ).fetchall()
         return {
@@ -2487,6 +2493,7 @@ class BurnOrchestrator:
             # must leave the volume as recorded; *step* names what failed.
             recorded = False
             step = "burning"
+            disc_kept = False
 
             try:
                 # Burn
@@ -2510,6 +2517,7 @@ class BurnOrchestrator:
                 # VERIFIED.
                 verify_passed = True
                 verified_at: str | None = None
+                self._check_event_id = None
                 if not skip_burn:
                     verify_passed = self._verify_burned_disc(
                         sv, vol.label, device, location, iso_path,
@@ -2527,6 +2535,7 @@ class BurnOrchestrator:
                         iso_sha256=sv.iso_sha256 or None,
                         iso_size_bytes=sv.iso_size_bytes,
                         verified_at=verified_at,
+                        check_event_id=self._check_event_id,
                     )
                 else:
                     # A never-burned volume goes back to STAGING (#483):
@@ -2542,14 +2551,10 @@ class BurnOrchestrator:
                     # `stage --for-location` would never re-stage these
                     # packs — a phantom disc in the catalog forever. The
                     # VERIFY_FAIL event carries the location for the
-                    # audit trail.
-                    _logger.error(
-                        "Burn at %s FAILED verification for %s. NO disc "
-                        "was recorded — this location still needs this "
-                        "volume. Inspect the disc/drive and re-run: "
-                        "lcsas burn --session %s --location %s",
-                        location, vol.label, session_id, location,
-                    )
+                    # audit trail.  #1207: a disc already in service
+                    # there (a re-burn) stays as it was.
+                    disc_kept = self._disc_kept_after_failed_burn(
+                        sv.volume_id, vol.label, session_id, location)
                 self._conn.commit()
                 recorded = True
 
@@ -2570,6 +2575,7 @@ class BurnOrchestrator:
                     pack_count=len(pack_ids),
                     pack_ids=pack_ids,
                     iso_size_bytes=sv.iso_size_bytes,
+                    disc_kept=not verify_passed and disc_kept,
                 )
                 receipts.append(receipt)
 
@@ -2591,6 +2597,7 @@ class BurnOrchestrator:
                         location=location, device=device, iso_path=iso_path,
                         verified=verify_passed, step=step, exc=original_exc,
                         more_to_burn=idx < total, receipts=receipts,
+                        disc_kept=disc_kept,
                     )
                     if isinstance(original_exc, Exception):
                         raise stopped from original_exc
@@ -2636,8 +2643,11 @@ class BurnOrchestrator:
         # Update burn session status — any failed verify leaves the burn
         # session PARTIAL so it can never masquerade as a completed set of
         # discs; re-running the burn at the same location is the way to
-        # retry.  [BURN-05]
-        any_failed = any(not r.verify_passed for r in receipts)
+        # retry.  [BURN-05]  A failed re-burn that left the disc already
+        # recorded there in service does not (#1207): the location still
+        # has its disc of that volume.
+        any_failed = any(not r.verify_passed and not r.disc_kept
+                         for r in receipts)
         update_session_status(
             self._conn, session_id, "PARTIAL" if any_failed else "COMPLETE",
         )
@@ -2686,18 +2696,22 @@ class BurnOrchestrator:
         exc: BaseException,
         more_to_burn: bool,
         receipts: list[BurnReceipt],
+        disc_kept: bool = False,
     ) -> BurnError:
         """A burn stopped after its outcome was committed (#1115).
 
         The volume stays as recorded (VERIFIED with its disc, or as a
         failed verification left it): no cleanup.  The session's status
         is set as the end of :meth:`burn_session` would for the discs
-        burned so far: PARTIAL if one failed verification or volumes are
-        left to burn, else COMPLETE (a re-run that finds nothing to burn
-        does not set it).  Returns the error to raise: what is recorded,
-        which step failed and with what, and what to run.
+        burned so far: PARTIAL if one failed verification and left its
+        location with no disc of the volume (*disc_kept* false, #1207)
+        or volumes are left to burn, else COMPLETE (a re-run that finds
+        nothing to burn does not set it).  Returns the error to raise:
+        what is recorded, which step failed and with what, and what to
+        run.
         """
-        failed = not verified or any(not r.verify_passed for r in receipts)
+        failed = (not verified and not disc_kept) or any(
+            not r.verify_passed and not r.disc_kept for r in receipts)
         status = "PARTIAL" if failed or more_to_burn else "COMPLETE"
         try:
             self._conn.rollback()
@@ -2719,6 +2733,11 @@ class BurnOrchestrator:
                 f"{receipt_dir}{os.sep} --location {location} --session "
                 f"{session_id}",
             ]
+        elif disc_kept:
+            done = (f"The new disc of {label} failed verification and is "
+                    f"not recorded; the disc of it recorded at {location} "
+                    f"is unchanged")
+            hints = []
         else:
             done = (f"The disc of {label} failed verification; as "
                     f"recorded, no disc of it is at {location}")
@@ -2732,6 +2751,44 @@ class BurnOrchestrator:
             f"{done}. Then {step} failed: {reason}",
             recovery_hint=" ".join(hints),
         )
+
+    def _disc_kept_after_failed_burn(
+        self, volume_id: int, label: str, session_id: str, location: str,
+    ) -> bool:
+        """Say that the disc burned for *location* failed its read-back,
+        and what to run; True when a disc of the volume is still in
+        service there (a re-burn failed, #1207).
+
+        No disc was recorded for the new disc (BURN-05).  A disc already
+        recorded at *location* is unchanged, so the location does not
+        need the volume; the command to try again then needs ``--reburn``
+        when that disc passed its check (``burn --session`` skips the
+        volume otherwise, #814)."""
+        from lcsas.db.volume_copies import (
+            discs_of_volume_at,
+            has_verified_disc_at,
+        )
+
+        retry = f"lcsas burn --session {session_id} --location {location}"
+        if not discs_of_volume_at(self._conn, volume_id, location,
+                                  ("ACTIVE",)):
+            _logger.error(
+                "Burn at %s FAILED verification for %s. NO disc "
+                "was recorded — this location still needs this "
+                "volume. Inspect the disc/drive and re-run: %s",
+                location, label, retry,
+            )
+            return False
+        if has_verified_disc_at(self._conn, volume_id, location):
+            retry += " --reburn"
+        _logger.error(
+            "Burn at %s FAILED verification for %s. The new disc was not "
+            "recorded; the disc of it already recorded at %s is "
+            "unchanged and still in service. Inspect the disc/drive and, "
+            "to try again: %s",
+            location, label, location, retry,
+        )
+        return True
 
     def _burn_preflight(
         self, session_id: str, session_vols: list[SessionVolume],
@@ -2859,7 +2916,9 @@ class BurnOrchestrator:
         ``burn-iso`` and ``verify`` run them.
 
         Records VERIFY_PASS/VERIFY_FAIL events with ``commit=False``
-        (the caller owns the transaction), dated *event_date* when given:
+        (the caller owns the transaction; the pass's event id is kept in
+        ``_check_event_id`` for the disc it records, #1183), dated
+        *event_date* when given:
         the burn passes the disc's burn date, the ``burn_date`` of its
         receipt, so a replayed receipt is seen as imported (#727).  Returns True only when every
         applicable step passed.
@@ -2918,13 +2977,13 @@ class BurnOrchestrator:
         if found is Found.NO_HASH_READ_FAILED:
             return fail("Post-burn read-back failed")
         if found is Found.NO_HASH_READ_OK:
-            add_event(
+            self._check_event_id = add_event(
                 self._conn, sv.volume_id, "VERIFY_PASS",
                 location=location,
                 event_date=event_date,
                 detail="Post-burn read-back (no hash on record)",
                 commit=False,
-            )
+            ).event_id
             return True
         if found is Found.NO_SIZE:
             _logger.warning(
@@ -2949,14 +3008,14 @@ class BurnOrchestrator:
                 f"got {device_hash[:8]}.."
             )
 
-        add_event(
+        self._check_event_id = add_event(
             self._conn, sv.volume_id, "VERIFY_PASS",
             location=location,
             event_date=event_date,
             detail=("Post-burn read-back + device hash match "
                     f"({device_hash[:8]}..)"),
             commit=False,
-        )
+        ).event_id
         return True
 
     def clean_session(
@@ -3553,9 +3612,10 @@ class BurnOrchestrator:
         labels per burn session.
         """
         from lcsas.db.sessions import staged_iso_present, staging_incomplete
+        from lcsas.db.volume_events import legacy_iso_check_sql
 
         rows = self._conn.execute(
-            """SELECT v.volume_id, v.label,
+            f"""SELECT v.volume_id, v.label,
                       (SELECT sv.session_id FROM session_volumes sv
                        JOIN burn_sessions bs USING (session_id)
                        WHERE sv.volume_id = v.volume_id
@@ -3567,6 +3627,7 @@ class BurnOrchestrator:
                      SELECT 1 FROM volume_events e
                      WHERE e.volume_id = v.volume_id
                        AND e.event_type = 'VERIFY_FAIL'
+                       AND NOT {legacy_iso_check_sql("e")}
                  )
                ORDER BY v.label"""
         ).fetchall()
@@ -3725,9 +3786,12 @@ class BurnOrchestrator:
 
         paths: list[Path] = []
         for receipt in receipts:
-            # Same ':' sanitization as the session staging dir name.
-            receipt_path = receipts_dir / durable_receipt_name(
+            # Same ':' sanitization as the session staging dir name.  A
+            # failed disc's receipt is named with its burn date, so it
+            # never replaces a good disc's (#1207).
+            receipt_path = receipts_dir / durable_name_of(
                 receipt.session_id or "", receipt.volume_label, location,
+                receipt.verify_passed, receipt.burn_date,
             )
             receipt.write(receipt_path)
             _logger.info(

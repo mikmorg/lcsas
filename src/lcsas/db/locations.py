@@ -280,6 +280,7 @@ def merge_location(conn: sqlite3.Connection, old: str, into: str) -> int:
     """
     import json
 
+    from lcsas.db.volume_events import add_event
     from lcsas.utils.timestamps import utc_now
 
     if old == into:
@@ -308,13 +309,12 @@ def merge_location(conn: sqlite3.Connection, old: str, into: str) -> int:
                 "|| char(10) WHERE id = ?",
                 (old, now, disc_id),
             )
-            conn.execute(
-                "INSERT INTO volume_events (volume_id, event_type, "
-                "event_date, location, detail) VALUES (?, 'LOCATION_MOVE', "
-                "?, ?, ?)",
-                (volume_id, now, into, json.dumps({
+            add_event(
+                conn, volume_id, "LOCATION_MOVE", location=into,
+                detail=json.dumps({
                     "from_location": old, "to_location": into,
-                    "disc_number": disc_id, "merged": True})),
+                    "disc_number": disc_id, "merged": True}),
+                event_date=now, disc_id=disc_id, commit=False,
             )
         conn.execute("DELETE FROM locations WHERE name = ?", (old,))
         conn.commit()

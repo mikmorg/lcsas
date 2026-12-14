@@ -241,8 +241,9 @@ def test_a_disc_whose_last_check_failed_is_refused(
 
 
 def test_a_failed_disc_check_with_no_location_counts(tmp_path):
-    """'lcsas verify NEW_0 --disc' and '--mark-failed' record no location
-    (#1183): such a failure counts against every disc of the volume."""
+    """Before schema v12 'lcsas verify NEW_0 --disc' and '--mark-failed'
+    recorded no location: such a failure (it names no disc either)
+    counts against every disc of the volume (#1183)."""
     db, _sources, new = _archive(tmp_path)
     conn = get_connection(str(db))
     try:

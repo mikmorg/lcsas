@@ -214,9 +214,10 @@ def _burn_evidence(conn: sqlite3.Connection, volume_id: int) -> str | None:
     failed verification (#483), cannot carry count:
 
     - ``VERIFY_PASS`` at a location: a disc was read back at that
-      location.  An ISO verify records no location, so it does not
-      count.  ``lcsas verify <label> --disc`` without ``--location``
-      records none either; its default detail "Disc verify" counts.
+      location.  An ISO image check is a ``CONDITION_CHECK`` since
+      schema v12 (before, a VERIFY_PASS with no location), so it does
+      not count.  Before v12 ``lcsas verify <label> --disc`` recorded no
+      location either (#1183); its default detail "Disc verify" counts.
     - ``BURN_RECEIPT_IMPORTED``, unless its receipt says the disc
       failed verification (``verify_passed`` false).
     - ``LOCATION_MOVE``: a recorded disc was moved.
@@ -681,17 +682,22 @@ class VolumeLifecycle:
         iso_sha256: str | None,
         iso_size_bytes: int | None,
         verified_at: str | None,
+        check_event_id: int | None = None,
     ) -> Volume:
         """The disc was burned and read back: the volume becomes VERIFIED
         and closed (unless it was a re-burn), and the disc is recorded at
-        *location* (which puts a lost volume back in service, #726)."""
+        *location* (which puts a lost volume back in service, #726).
+        *check_event_id*, the ``VERIFY_PASS`` of its read-back (written
+        before the disc was recorded), is given the disc's number
+        (#1183)."""
         from lcsas.db.volume_copies import add_volume_copy
+        from lcsas.db.volume_events import name_the_disc
 
         if not burn.reburn:
             _update_status(self._conn, burn.volume_id, STATUS_VERIFIED,
                           commit=False)
             mark_closed(self._conn, burn.volume_id, commit=False)
-        add_volume_copy(
+        disc = add_volume_copy(
             self._conn,
             volume_id=burn.volume_id,
             location=location,
@@ -702,6 +708,8 @@ class VolumeLifecycle:
             verified=True,
             commit=False,
         )
+        if check_event_id is not None:
+            name_the_disc(self._conn, check_event_id, disc.id)
         return get_volume_by_id(self._conn, burn.volume_id)
 
     def burn_failed(
@@ -710,7 +718,9 @@ class VolumeLifecycle:
         """The burned disc failed its read-back.  No disc is recorded
         (BURN-05).  A never-burned volume goes back to STAGING (#483); a
         re-burned one keeps its status and gets a ``VERIFY_FAIL_REBURN``
-        event; a BURNED one stays BURNED (#810)."""
+        event; a BURNED one stays BURNED (#810).  The event names no
+        disc: the disc that failed was not recorded, and a disc already
+        in service at *location* is unchanged (#1207)."""
         if burn.marked_burning:
             _update_status(self._conn, burn.volume_id, STATUS_STAGING,
                           commit=False)
@@ -756,13 +766,15 @@ class VolumeLifecycle:
         record_disc: bool,
         detail: str,
         media_batch: str = "",
+        disc_id: int | None = None,
     ) -> Volume:
         """The owner says a disc of the volume passed a check done
         elsewhere (``verify --mark-verified``): STAGING or BURNED becomes
         VERIFIED.  With *record_disc* the disc is recorded at *location*
         with the staged ISO's hash (``last_verified_at`` stays NULL:
         nothing here read it).  The volume is closed and a
-        ``VERIFY_PASS`` event written.  Commits."""
+        ``VERIFY_PASS`` event written, naming the disc recorded, or
+        *disc_id* (#1183).  Commits."""
         from lcsas.db.locations import ensure_location
         from lcsas.db.sessions import get_staged_iso
         from lcsas.db.volume_copies import add_volume_copy
@@ -774,26 +786,28 @@ class VolumeLifecycle:
         if record_disc and location:
             ensure_location(self._conn, location, commit=False)
             staged = get_staged_iso(self._conn, volume_id)
-            add_volume_copy(
+            disc_id = add_volume_copy(
                 self._conn, volume_id, location,
                 notes="Recorded by verify --mark-verified",
                 iso_sha256=staged[0] if staged else None,
                 iso_size_bytes=staged[1] if staged else None,
                 media_serial=media_batch,
                 commit=False,
-            )
+            ).id
         if vol.closed_at is None:
             mark_closed(self._conn, volume_id, commit=False)
         add_event(
             self._conn, volume_id, "VERIFY_PASS",
             location=location,
             detail=detail,
+            disc_id=disc_id,
         )
         return get_volume_by_id(self._conn, volume_id)
 
-    # A check of the staged ISO image (``lcsas verify <label>``, ``verify
-    # --all``) is no event: VERIFIED means a disc of the volume was read
-    # back (#906, CONTEXT.md "Verified volume").
+    # A check of the staged ISO image (``lcsas verify <label> --iso``,
+    # ``verify --all --iso``) changes no status: VERIFIED means a disc of
+    # the volume was read back (#906, CONTEXT.md "Verified volume").  It
+    # is a CONDITION_CHECK event, never a disc's verify result (#1183).
 
     def disc_check_passed(
         self, volume_id: int, *, disc_recorded: bool = False,
@@ -833,8 +847,10 @@ class VolumeLifecycle:
     ) -> Volume:
         """A receipt says a disc of the volume was burned and read back at
         *location*.  Its first disc makes the volume VERIFIED and closed.
-        A ``VERIFY_PASS`` event is written and the disc recorded."""
+        A ``VERIFY_PASS`` event is written and the disc recorded; the
+        event names the disc (#1183)."""
         from lcsas.db.volume_copies import add_volume_copy
+        from lcsas.db.volume_events import name_the_disc
 
         if first_disc:
             if get_volume_by_id(self._conn, volume_id).status == STATUS_STAGING:
@@ -846,9 +862,9 @@ class VolumeLifecycle:
         # One VERIFY_PASS per passing disc, as the direct burn writes:
         # `lcsas status` reads the newest verify result at each location
         # (#671).
-        add_event(self._conn, volume_id, "VERIFY_PASS",
-                  location=location, detail=detail, commit=False)
-        add_volume_copy(
+        check = add_event(self._conn, volume_id, "VERIFY_PASS",
+                          location=location, detail=detail, commit=False)
+        disc = add_volume_copy(
             self._conn,
             volume_id=volume_id,
             location=location,
@@ -859,6 +875,7 @@ class VolumeLifecycle:
             media_serial=media_batch,
             commit=False,
         )
+        name_the_disc(self._conn, check.event_id, disc.id)
         return get_volume_by_id(self._conn, volume_id)
 
     def unverified_receipt_imported(

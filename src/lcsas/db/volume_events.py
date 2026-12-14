@@ -9,6 +9,12 @@ from lcsas.utils.timestamps import utc_now
 
 
 def _row_to_event(row: sqlite3.Row) -> VolumeEvent:
+    # disc_id is absent on catalogs older than v12 (a read-only command
+    # never migrates, #1096).
+    try:
+        disc_id = row["disc_id"]
+    except (IndexError, KeyError):
+        disc_id = None
     return VolumeEvent(
         event_id=row["event_id"],
         volume_id=row["volume_id"],
@@ -16,10 +22,25 @@ def _row_to_event(row: sqlite3.Row) -> VolumeEvent:
         event_date=row["event_date"],
         location=row["location"],
         detail=row["detail"],
+        disc_id=int(disc_id) if disc_id is not None else None,
     )
 
 
-# Valid event types — must match the CHECK constraint in schema.py
+def has_disc_column(conn: sqlite3.Connection, schema: str = "main") -> bool:
+    """True when the catalog's volume_events has ``disc_id`` (schema v12,
+    #1183).  A read-only command (``status``, ``volume impact``) runs on
+    an older catalog as it is, so every reader of the column asks first."""
+    return any(
+        str(r[1]) == "disc_id"
+        for r in conn.execute(f"PRAGMA {schema}.table_info(volume_events)")
+    )
+
+
+# Valid event types — must match the CHECK constraint in schema.py.
+# ECC_REPAIR is written by no command and read by none: it stays valid so
+# a catalog that holds it is still read (dropping it would rebuild the
+# table).  CONDITION_CHECK is an ISO image check (``verify --iso``) since
+# schema v12 (#1183); it is never a disc's verify result.
 VALID_EVENT_TYPES = frozenset({
     "VERIFY_PASS",
     "VERIFY_FAIL",
@@ -40,6 +61,7 @@ def add_event(
     detail: str = "",
     *,
     event_date: str | None = None,
+    disc_id: int | None = None,
     commit: bool = True,
 ) -> VolumeEvent:
     """Record a lifecycle event for a volume.
@@ -54,11 +76,19 @@ def add_event(
     location:
         Optional location associated with this event.
     detail:
-        Free-text detail (e.g. JSON with failed pack list).
+        Free-text detail (e.g. JSON with failed pack list).  No path of
+        this computer goes in it: the events are copied onto every disc
+        (#958, #1202).
     event_date:
         ISO datetime string; defaults to now.  Stored in UTC ISO-8601
         (#730): a value with another offset or none (a receipt's burn
         date) is rewritten; one that does not parse is kept as given.
+    disc_id:
+        The disc number of the disc the event is about, when one is
+        known (schema v12, #1183).  Given wherever the disc is known: a
+        disc check, a disc's fate note, a move.  Not written on a
+        catalog older than v12 (a unit-test fixture; every command that
+        writes migrates the catalog first).
     """
     if event_type not in VALID_EVENT_TYPES:
         raise ValueError(
@@ -72,14 +102,75 @@ def add_event(
 
         event_date = to_utc_iso(event_date) or event_date
 
-    cursor = conn.execute(
-        """INSERT INTO volume_events (volume_id, event_type, event_date, location, detail)
-           VALUES (?, ?, ?, ?, ?)""",
-        (volume_id, event_type, event_date, location, detail),
-    )
+    if disc_id is not None and has_disc_column(conn):
+        cursor = conn.execute(
+            """INSERT INTO volume_events
+                   (volume_id, event_type, event_date, location, detail,
+                    disc_id)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (volume_id, event_type, event_date, location, detail, disc_id),
+        )
+    else:
+        cursor = conn.execute(
+            """INSERT INTO volume_events (volume_id, event_type, event_date, location, detail)
+               VALUES (?, ?, ?, ?, ?)""",
+            (volume_id, event_type, event_date, location, detail),
+        )
     if commit:
         conn.commit()
     return get_event(conn, cursor.lastrowid)  # type: ignore[arg-type]
+
+
+def name_the_disc(
+    conn: sqlite3.Connection, event_id: int, disc_id: int,
+) -> None:
+    """Name the disc of an event written before its disc was recorded: a
+    burn's or a receipt's read-back, written before the disc row that
+    its pass makes (#1183).  Shares the caller's transaction."""
+    if has_disc_column(conn):
+        conn.execute(
+            "UPDATE volume_events SET disc_id = ? WHERE event_id = ?",
+            (disc_id, event_id),
+        )
+
+
+# ---------------------------------------------------------------------
+# ISO image checks (#1183, #1202)
+# ---------------------------------------------------------------------
+#
+# A check of an ISO image in the staging area (``verify --iso``, ``verify
+# --all --iso``) says nothing about a disc (#906, #1005).  Since schema
+# v12 it is a CONDITION_CHECK event, whose detail says whether it passed
+# and names the ISO file by its name only (#1202: the events go onto
+# every disc).  Before v12 it was a VERIFY_PASS or VERIFY_FAIL with no
+# location and one of these details, the full path after it; the readers
+# of disc results leave those out.
+
+#: The details an ISO image check wrote before schema v12.
+LEGACY_ISO_CHECK_DETAILS = ("ISO verify:", "Batch ISO verify:",
+                            "Batch SHA-256 verify:")
+
+
+def legacy_iso_check_sql(alias: str) -> str:
+    """SQL true for an event of *alias* that is an ISO image check
+    written before schema v12 (:data:`LEGACY_ISO_CHECK_DETAILS`)."""
+    likes = " OR ".join(
+        f"COALESCE({alias}.detail, '') LIKE '{d}%'"
+        for d in LEGACY_ISO_CHECK_DETAILS)
+    return f"({alias}.location IS NULL AND ({likes}))"
+
+
+def is_legacy_iso_check(location: str | None, detail: str | None) -> bool:
+    """Python twin of :func:`legacy_iso_check_sql`."""
+    return location is None and (detail or "").startswith(
+        LEGACY_ISO_CHECK_DETAILS)
+
+
+def iso_check_detail(passed: bool, how: str, iso_name: str) -> str:
+    """The detail of a CONDITION_CHECK for an ISO image check: whether it
+    passed, how it was checked (*how*), and the ISO's file name."""
+    return (f"ISO image check {'passed' if passed else 'FAILED'} ({how}): "
+            f"{iso_name}; no disc was read")
 
 
 def get_event(conn: sqlite3.Connection, event_id: int) -> VolumeEvent:

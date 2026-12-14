@@ -265,6 +265,8 @@ def _mark_verified(
         vol.volume_id, location=location, record_disc=not active,
         detail=detail or "Manual verification (remote)",
         media_batch=media_batch,
+        # #1183: the one disc in service is the one the owner vouches for.
+        disc_id=active[0].id if len(active) == 1 else None,
     )
     logger.info(f"Volume {vol.label}: status {vol.status} → VERIFIED")
     if not active and location:
@@ -273,6 +275,65 @@ def _mark_verified(
         logger.info(f"Volume {vol.label}: media batch {media_batch} recorded "
                     f"on the disc at {batch_at}")
     return 0
+
+
+def _mark_failed_disc(
+    conn: sqlite3.Connection, vol: Any, args: argparse.Namespace,
+) -> tuple[str | None, int | None] | None:
+    """Where the disc ``verify --mark-failed`` records as failed is kept,
+    and its disc number, as a disc check resolves them (#1183); None,
+    logged, when the owner must say which disc.
+
+    ``--location`` names the place; without it, the one place where the
+    volume has discs in service.  At that place, ``--disc-number`` or the
+    one disc in service there.  A volume with no disc in service gets a
+    failure with no location, as before."""
+    from lcsas.db.locations import UnknownLocationError, resolve_location
+    from lcsas.db.volume_copies import (
+        DiscChoiceError,
+        discs_of_volume_at,
+        get_copies_for_volume,
+        select_disc,
+    )
+
+    location: str | None = args.location
+    disc_number: int | None = getattr(args, "disc_number", None)
+    if location is None:
+        held = sorted({c.location
+                       for c in get_copies_for_volume(conn, vol.volume_id)})
+        if len(held) > 1:
+            logger.error(
+                f"Volume {vol.label} has discs in service at "
+                f"{', '.join(held)}.  Give --location to say which disc "
+                f"failed.  Nothing was recorded.")
+            return None
+        if not held:
+            if disc_number is not None:
+                logger.error(
+                    f"Volume {vol.label} has no disc in service.  "
+                    f"Nothing was recorded.")
+                return None
+            return None, None
+        location = held[0]
+    else:
+        try:
+            resolve_location(conn, location)
+        except UnknownLocationError as exc:
+            logger.error(_unknown_location_msg(exc) + "  Nothing was recorded.")
+            return None
+    here = discs_of_volume_at(conn, vol.volume_id, location, ("ACTIVE",))
+    if disc_number is None and len(here) <= 1:
+        return location, here[0].id if here else None
+    try:
+        disc = select_disc(
+            conn, vol.volume_id, location, disc_number,
+            prefer=(("ACTIVE",),),
+            none_message=f"No disc of {vol.label} is in service at {location}",
+        )
+    except DiscChoiceError as exc:
+        logger.error(f"{str(exc).rstrip('.')}. Nothing was recorded.")
+        return None
+    return location, disc.id
 
 
 def _location_filter_refusal(
@@ -335,7 +396,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
     - All volumes: --all to verify every BURNED/VERIFIED volume
     """
     from lcsas.db.lifecycle import VolumeLifecycle
-    from lcsas.db.volume_events import add_event
+    from lcsas.db.volume_events import add_event, iso_check_detail
     from lcsas.db.volumes import get_volume_by_label
 
     config = _load_config_opt(args)
@@ -392,11 +453,23 @@ def cmd_verify(args: argparse.Namespace) -> int:
             return _mark_verified(conn, vol.label, args, media_batch)
 
         if args.mark_failed:
+            # #1183: the failure names its disc, as a disc check does.
+            failed_disc = _mark_failed_disc(conn, vol, args)
+            if failed_disc is None:
+                return 1
+            fail_at, fail_disc = failed_disc
             add_event(
-                conn, vol.volume_id, "VERIFY_FAIL",
+                conn, vol.volume_id, "VERIFY_FAIL", location=fail_at,
                 detail=args.detail or "Manual failure report",
+                disc_id=fail_disc,
             )
-            logger.info(f"Volume {vol.label}: VERIFY_FAIL event recorded")
+            which = ""
+            if fail_at is not None:
+                which = f" for its disc at {fail_at}"
+                if fail_disc is not None:
+                    which += f" (disc number {fail_disc})"
+            logger.info(f"Volume {vol.label}: VERIFY_FAIL event recorded"
+                        f"{which}")
             return 0
 
         # --- Physical verification ---
@@ -421,6 +494,11 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
         passed = True
         recorded_disc = False
+        # #1183: where the disc read is kept, and its disc number when
+        # known; the event names both.
+        stamp_location: str | None = None
+        checked_disc: int | None = None
+        iso_how = ""
         read_disc = f"lcsas verify {vol.label} [--location NAME]"
         check_iso = f"lcsas verify {vol.label} --iso"
 
@@ -506,6 +584,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
                     except DiscChoiceError as exc:
                         logger.error(f"{str(exc).rstrip('.')}. Nothing was read.")
                         return 1
+                checked_disc = (stamp_disc if stamp_disc is not None
+                                else here[0].id if len(here) == 1 else None)
             # #1080: a volume whose stage did not finish is not made
             # VERIFIED by a disc check either (#665).  The location and the
             # ISO hash are not checked here: this check reads the disc and
@@ -542,7 +622,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
                 if record_location:
                     # Uncommitted: the add_event() below commits the
                     # disc record atomically with the VERIFY_PASS event.
-                    add_volume_copy(
+                    checked_disc = add_volume_copy(
                         conn, vol.volume_id, stamp_location,
                         notes=(
                             "recorded by 'lcsas verify'; the burn "
@@ -551,7 +631,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
                         last_verified_at=utc_now(),
                         media_serial=media_batch,
                         commit=False,
-                    )
+                    ).id
                     recorded_disc = True
                     logger.info(
                         f"  Recorded the disc of {vol.label} at {stamp_location}"
@@ -605,6 +685,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
                         "no dvdisaster or lcsas-ecc on PATH"
                     )
                 ok = ecc_runner.verify_iso(iso_path)
+                iso_how = "ECC"
                 logger.info(f"  ECC verify: {'PASS' if ok else 'FAIL'}")
             except (FileNotFoundError, RuntimeError) as e:
                 # No usable ECC tool — fall back to SHA-256.
@@ -623,14 +704,27 @@ def cmd_verify(args: argparse.Namespace) -> int:
                     logger.error(_no_disc_read(read_disc))
                     return 1
                 ok = verify_iso_sha256(iso_path, expected)
+                iso_how = "SHA-256"
                 logger.info(f"  SHA-256 verify: {'PASS' if ok else 'FAIL'}")
             if not ok:
                 passed = False
 
-        # Record event
-        event_type = "VERIFY_PASS" if passed else "VERIFY_FAIL"
-        detail = args.detail or ("Disc verify" if reads_disc else f"ISO verify: {iso_path}")
-        add_event(conn, vol.volume_id, event_type, detail=detail)
+        # Record event.  #1183: a disc check names the disc read and
+        # where it is kept; an ISO image check is a CONDITION_CHECK,
+        # never a disc's verify result, and names the ISO by its file
+        # name only (#1202: the events go onto every disc).
+        if reads_disc:
+            add_event(conn, vol.volume_id,
+                      "VERIFY_PASS" if passed else "VERIFY_FAIL",
+                      location=stamp_location,
+                      detail=args.detail or "Disc verify",
+                      disc_id=checked_disc)
+        else:
+            assert iso_path is not None
+            detail = iso_check_detail(passed, iso_how, iso_path.name)
+            if args.detail:
+                detail += f"; {args.detail}"
+            add_event(conn, vol.volume_id, "CONDITION_CHECK", detail=detail)
 
         # A passing disc check may promote the volume to VERIFIED: a
         # BURNED one, or (#678) a STAGING/BURNING one whose disc this
@@ -661,7 +755,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
 def _verify_all(conn: sqlite3.Connection, args: argparse.Namespace, config: Any) -> int:
     """Verify all BURNED/VERIFIED volumes in one run, optionally at a location."""
     from lcsas.db.volume_copies import get_copies_for_volume
-    from lcsas.db.volume_events import add_event
+    from lcsas.db.volume_events import add_event, iso_check_detail
     from lcsas.db.volumes import list_volumes
 
     vols_burned = list_volumes(conn, status_filter="BURNED")
@@ -735,7 +829,7 @@ def _verify_all(conn: sqlite3.Connection, args: argparse.Namespace, config: Any)
         if ecc_available:
             assert ecc_runner is not None  # mypy hint
             ok = ecc_runner.verify_iso(iso_path)
-            verify_kind = "Batch ISO verify"
+            verify_kind = "ECC"
         else:
             # SHA-256 fallback path.  No recorded hash → skip (don't
             # silently pass: integrity is unknown).
@@ -747,9 +841,12 @@ def _verify_all(conn: sqlite3.Connection, args: argparse.Namespace, config: Any)
                 )
                 continue
             ok = verify_iso_sha256(iso_path, expected)
-            verify_kind = "Batch SHA-256 verify"
-        event_type = "VERIFY_PASS" if ok else "VERIFY_FAIL"
-        add_event(conn, vol.volume_id, event_type, detail=f"{verify_kind}: {iso_path}")
+            verify_kind = "SHA-256"
+        # #1183: an ISO image check, never a disc's verify result; #1202:
+        # the ISO's file name only.
+        add_event(conn, vol.volume_id, "CONDITION_CHECK",
+                  detail=iso_check_detail(ok, f"batch, {verify_kind}",
+                                          iso_path.name))
 
         if ok:
             # A passing ISO check leaves a BURNED volume BURNED: VERIFIED
@@ -835,7 +932,8 @@ def _verify_all_disc(
             touch_last_verified(conn, row["volume_id"], location,
                                 disc_number=row["id"], commit=False)
             add_event(conn, row["volume_id"], "VERIFY_PASS",
-                      location=location, detail="Batch disc verify")
+                      location=location, detail="Batch disc verify",
+                      disc_id=row["id"])
             logger.info(f"  Stamped last_verified_at on the disc at {location}")
             # The lifecycle reads the status afresh: an earlier disc of
             # the same volume may already have promoted it in this run.
@@ -850,7 +948,7 @@ def _verify_all_disc(
             if outcome == "UNREADABLE":
                 detail += ": the disc's Volume ID could not be read"
             add_event(conn, row["volume_id"], "VERIFY_FAIL",
-                      location=location, detail=detail)
+                      location=location, detail=detail, disc_id=row["id"])
             results.append((label, location, outcome))
         elif outcome == "NO_DISC":
             # #1084: nothing could be read, so nothing is recorded, but the

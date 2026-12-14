@@ -2063,6 +2063,47 @@ class TestFailedBurnNextStep:
         assert "VOL_GOOD needs re-burn at Vault" in out
         assert "needs re-burn at Offsite" not in out
 
+    def test_a_failed_replacement_keeps_the_disc_there(
+        self, staged_env, caplog,
+    ):
+        """#1207: a failing receipt for a location where a disc of the
+        volume is in service: that disc is unchanged, the warning says
+        so (no "still needs this volume"), the session is not PARTIAL,
+        and its copy beside the catalog does not replace the good disc's
+        receipt."""
+        tmp_path, cfg, db = staged_env
+        passed = _good("VOL_NEW", "Bank_Box")
+        assert _run(cfg, _receipt(tmp_path, "pass.json", passed)) == 0
+        caplog.clear()
+        failed = dict(passed, verify_passed=False,
+                      burn_date="2026-04-20T12:00:00+00:00")
+        assert _run(cfg, _receipt(tmp_path, "fail.json", failed)) == 0
+        assert ("the new disc for 'VOL_NEW' FAILED verification at "
+                "Bank_Box and was not recorded.  The disc of it already "
+                "recorded at Bank_Box is unchanged and still in service.  "
+                "Nothing more is needed: the disc recorded at Bank_Box "
+                "still holds the volume.") in caplog.text
+        assert "still needs this volume" not in caplog.text
+        assert _status(db, "VOL_NEW") == "VERIFIED"
+        conn = get_connection(db)
+        try:
+            assert conn.execute(
+                "SELECT status FROM burn_sessions WHERE session_id = "
+                "'sess-1'").fetchone()[0] == "COMPLETE"
+            vol = get_volume_by_label(conn, "VOL_NEW")
+            assert vol is not None
+            [disc] = get_copies_for_volume(conn, vol.volume_id)
+            assert disc.location == "Bank_Box"
+        finally:
+            conn.close()
+        kept = {p.name: json.loads(p.read_text())["verify_passed"]
+                for p in (db.parent / "receipts").glob("*.json")}
+        assert kept == {
+            "sess-1_VOL_NEW_Bank_Box.json": True,
+            "sess-1_VOL_NEW_Bank_Box_FAILED_2026-04-20T12-00-00+00-00.json":
+                False,
+        }
+
     def test_failing_receipt_is_dated_at_its_burn(self, env):
         """#1233: a failed burn and the good re-burn, both imported later:
         the failure is dated at its burn, before the good disc's check,
