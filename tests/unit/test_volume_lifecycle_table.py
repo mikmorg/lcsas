@@ -2654,10 +2654,13 @@ def test_status_write_sites_are_the_ones_the_table_was_written_for():
     #1097 added ``disc reinstate``'s ``disc_back_in_service`` (1 call).
     #1009 added ``consolidate --deprecate``'s trial of
     ``consolidation_finished`` before it asks, rolled back (1 call).
+    #1242 removed ``disc_catalog_status_adopted`` (1 call, 1 status
+    write): a rebuild reads its sources newest first into an output
+    with no volumes, so no later source can take a status over.
     A new one needs rows that reach it."""
     counts = Counter(site.kind for site in status_write_sites())
-    assert counts == {"lifecycle event": 27, "_update_status": 17,
-                      "_delete_volume": 2, "status write": 9}
+    assert counts == {"lifecycle event": 26, "_update_status": 17,
+                      "_delete_volume": 2, "status write": 8}
 
 
 def test_every_status_write_is_reached_by_a_row(table):
