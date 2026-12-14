@@ -156,6 +156,9 @@ class VolumeEvent:
     event_date: str
     location: str | None
     detail: str
+    #: The disc number of the disc the event is about (schema v12,
+    #: #1183); None when no disc is named.
+    disc_id: int | None = None
 
 
 @dataclass(frozen=True)

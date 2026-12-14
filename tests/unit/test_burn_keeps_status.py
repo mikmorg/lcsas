@@ -434,3 +434,38 @@ def test_reburn_hint_names_reburn_where_a_verified_disc_is_recorded(two):
         f"'lcsas burn --session {sid} --location Home --reburn'.")
     assert reburn_hint(two["conn"], vid, "Bank").endswith(
         f"'lcsas burn --session {sid} --location Bank'.")
+
+
+def test_a_failed_reburn_keeps_the_disc_and_its_receipt(one, caplog):
+    """#1207: ``burn --reburn`` whose new disc fails its read-back leaves
+    the disc already recorded there as it was: the session is not
+    PARTIAL for it, the message says the disc there is unchanged and
+    names the re-run with ``--reburn``, the good disc's receipt is kept
+    beside the failing one, and status says a replacement failed."""
+    from lcsas.cli.commands.status import ReburnNeed, _reburn_needs
+
+    [first] = _burn(one)
+    assert first.verify_passed
+    discs = get_copies_for_volume(one["conn"], one["volume_id"])
+    one["bad"].add(one["label"])
+    caplog.clear()
+
+    [again] = _burn(one, reburn=True)
+
+    assert again.verify_passed is False and again.disc_kept
+    assert get_copies_for_volume(one["conn"], one["volume_id"]) == discs
+    assert _status(one) == "VERIFIED"
+    assert get_session(one["conn"], one["session_id"]).status == "COMPLETE"
+    assert "NO disc was recorded" not in caplog.text
+    assert ("The new disc was not recorded; the disc of it already "
+            "recorded at Home is unchanged and still in service. Inspect "
+            "the disc/drive and, to try again: lcsas burn --session "
+            f"{one['session_id']} --location Home --reburn") in caplog.text
+    session_part = one["session_id"].replace(":", "-")
+    names = sorted(
+        p.name for p in (Path(one["db"]).parent / "receipts").glob("*.json"))
+    assert len(names) == 2, names
+    assert names[0] == f"{session_part}_{one['label']}_Home.json"
+    assert names[1].startswith(f"{session_part}_{one['label']}_Home_FAILED_")
+    assert _reburn_needs(one["conn"]) == [
+        ReburnNeed(one["label"], "Home", True, replacement_failed=True)]

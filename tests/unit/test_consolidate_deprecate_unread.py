@@ -195,24 +195,25 @@ def test_a_volume_with_no_disc_recorded_is_refused(tmp_path, monkeypatch,
 
 
 @pytest.mark.parametrize("event_type, detail", [
-    # What the yearly 'verify --all --disc --location Home' writes.
+    # What the yearly 'verify --all --disc --location Home' wrote before
+    # schema v12 (it names the disc since).
     ("VERIFY_FAIL", "Batch disc verify"),
-    # A 'burn --reburn' at Home whose read-back failed.
-    ("VERIFY_FAIL_REBURN", "Post-burn read-back failed on re-burn attempt"),
 ])
 def test_a_disc_whose_last_check_failed_is_refused(
     tmp_path, monkeypatch, caplog, event_type, detail,
 ):
     """#1179: status says NEW_0 needs a re-burn at Home; --deprecate
     must not retire the old discs onto it."""
-    from lcsas.cli.commands.status import _volumes_needing_reburn
+    from lcsas.cli.commands.status import _reburn_needs
 
     db, _sources, new = _archive(tmp_path)
     conn = get_connection(str(db))
     try:
         add_event(conn, new, event_type, location="Home", detail=detail,
                   event_date=_FAILED)
-        assert _volumes_needing_reburn(conn) == [("NEW_0", "Home", True)]
+        assert [(n.label, n.location, n.has_disc, n.replacement_failed)
+                for n in _reburn_needs(conn)] == [
+                    ("NEW_0", "Home", True, False)]
     finally:
         conn.close()
     asked = _answer(monkeypatch)
@@ -240,9 +241,40 @@ def test_a_disc_whose_last_check_failed_is_refused(
     assert _deprecate(db, "--yes") == 0
 
 
+@pytest.mark.parametrize("kinds", [
+    # A 'burn --reburn' at Home whose read-back failed: the read-back's
+    # failure and the re-burn's, of the same date.
+    ("VERIFY_FAIL", "VERIFY_FAIL_REBURN"),
+    # A failing receipt imported for Home, where the disc is recorded.
+    ("VERIFY_FAIL_REBURN",),
+])
+def test_a_failed_replacement_burn_does_not_count(
+    tmp_path, monkeypatch, kinds,
+):
+    """#1207: a burn whose new disc failed at Home, while NEW_0's disc
+    there stays in service, says nothing about that disc: it is not a
+    failed burn of it (the new disc was never recorded), so --deprecate
+    counts it as passed.  Before, this was refused as "its last check
+    failed" while status said the disc there was unchanged."""
+    db, _sources, new = _archive(tmp_path)
+    conn = get_connection(str(db))
+    try:
+        for kind in kinds:
+            add_event(conn, new, kind, location="Home",
+                      detail="Post-burn read-back failed",
+                      event_date=_FAILED)
+        [disc] = get_copies_for_volume(conn, new)
+        assert why_disc_not_passed(conn, disc) is None
+    finally:
+        conn.close()
+    _answer(monkeypatch)
+    assert _deprecate(db, "--yes") == 0
+
+
 def test_a_failed_disc_check_with_no_location_counts(tmp_path):
-    """'lcsas verify NEW_0 --disc' and '--mark-failed' record no location
-    (#1183): such a failure counts against every disc of the volume."""
+    """Before schema v12 'lcsas verify NEW_0 --disc' and '--mark-failed'
+    recorded no location: such a failure (it names no disc either)
+    counts against every disc of the volume (#1183)."""
     db, _sources, new = _archive(tmp_path)
     conn = get_connection(str(db))
     try:
@@ -532,8 +564,16 @@ def test_a_failure_after_the_disc_left_is_not_its_own(tmp_path):
     try:
         move_volume_copy(conn, new, "Home", "Offsite")
         conn.commit()
+        # Dated a second after the move: written straight after it, the
+        # failure can share the move's millisecond, and a failure at the
+        # move's own instant still counts as the disc's (the window ends
+        # at the move, inclusive).
+        (moved_at,) = conn.execute(
+            "SELECT strftime('%Y-%m-%dT%H:%M:%f+00:00', event_date, '+1 second')"
+            " FROM volume_events WHERE volume_id = ?"
+            " AND event_type = 'LOCATION_MOVE'", (new,)).fetchone()
         add_event(conn, new, "VERIFY_FAIL", location="Home",
-                  detail="Batch disc verify")
+                  detail="Batch disc verify", event_date=moved_at)
         [disc] = get_copies_for_volume(conn, new)
         assert disc_has_passed(conn, disc)
     finally:

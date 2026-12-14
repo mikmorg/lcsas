@@ -53,6 +53,7 @@ from pathlib import Path
 
 import pytest
 
+from lcsas.db.schema import CURRENT_SCHEMA_VERSION
 from tests.contract.disc_catalog import named_discs
 
 pytestmark = pytest.mark.skipif(
@@ -65,7 +66,7 @@ FIXTURES = ROOT / "tests" / "fixtures" / "catalogs"
 COMMITTED_TIER1 = ROOT / "recovery" / "bin" / "x86_64" / "lcsas-restore"
 
 #: Rebuild's words for a disc it refuses because the catalog is newer.
-NEWER = "written by a newer LCSAS (schema v12)"
+NEWER = "written by a newer LCSAS (schema v13)"
 
 
 @dataclass(frozen=True)
@@ -81,13 +82,13 @@ class Expect:
 KINDS: dict[str, Expect] = {
     "": Expect(10),
     "migrated": Expect(10),
-    "next-row": Expect(12),
-    "next-columns": Expect(12),
-    "next-table-index": Expect(12),
-    "next-media-type": Expect(12),
-    "next-volume-status": Expect(12, "volumes.status holds 'SHELVED'"),
-    "next-disc-status": Expect(12, "volume_copies.status holds 'LENT'"),
-    "next-event-type": Expect(12, "volume_events.event_type holds 'RELABELLED'"),
+    "next-row": Expect(13),
+    "next-columns": Expect(13),
+    "next-table-index": Expect(13),
+    "next-media-type": Expect(13),
+    "next-volume-status": Expect(13, "volumes.status holds 'SHELVED'"),
+    "next-disc-status": Expect(13, "volume_copies.status holds 'LENT'"),
+    "next-event-type": Expect(13, "volume_events.event_type holds 'RELABELLED'"),
 }
 
 
@@ -323,7 +324,7 @@ def test_catalog_rebuild_reads_the_disc(
     if want.refused_for is None:
         assert rc == 0, caplog.text
         assert _labels(out) == info["labels"], caplog.text
-        if want.version > 11:
+        if want.version > CURRENT_SCHEMA_VERSION:
             assert "written by a newer LCSAS" in caplog.text, caplog.text
     else:
         assert rc != 0, caplog.text
@@ -337,7 +338,7 @@ def test_catalog_rebuild_reads_the_disc(
 
 def _migrated(name: str, dst: Path) -> Path:
     """The release's catalog as this LCSAS migrates it on first write
-    (schema v11, #969), then given a second disc of its first volume at
+    (schema v12), then given a second disc of its first volume at
     that volume's location and a META disc: what a disc staged after the
     owner upgraded carries."""
     from lcsas.db.connection import get_connection
@@ -348,7 +349,7 @@ def _migrated(name: str, dst: Path) -> Path:
     _unpack(name, dst)
     conn = get_connection(dst)
     try:
-        assert ensure_schema(conn) == 11
+        assert ensure_schema(conn) == CURRENT_SCHEMA_VERSION
         vid, loc = conn.execute(
             "SELECT volume_id, location FROM volume_copies ORDER BY id"
         ).fetchone()
@@ -391,7 +392,8 @@ def test_the_kept_v10_catalog_is_v10(tmp_path: Path) -> None:
 def test_readers_name_the_disc_after_migration(
     tmp_path: Path, reader: str, name: str, release: str,
 ) -> None:
-    """Both readers read a release's catalog migrated to v11, with two
+    """Both readers read a release's catalog migrated to this LCSAS's
+    schema, with two
     discs of one volume at one location and a META disc recorded."""
     info = _info(release)
     catalog = _migrated(name, tmp_path / "catalog.db")
@@ -399,7 +401,8 @@ def test_readers_name_the_disc_after_migration(
     output = res.stdout + res.stderr
     assert named_discs(output) == _first_disc(info), output
     if reader == "tier1":
-        assert "[catalog] schema v11\n" in res.stderr, res.stderr
+        assert f"[catalog] schema v{CURRENT_SCHEMA_VERSION}\n" in res.stderr, (
+            res.stderr)
 
 
 @pytest.mark.parametrize(("name", "release"), RELEASE_CATALOGS)

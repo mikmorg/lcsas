@@ -21,8 +21,12 @@ from pathlib import Path
 import pytest
 
 from lcsas.burn.orchestrator import SESSION_MANIFEST
+from lcsas.db.schema import CURRENT_SCHEMA_VERSION
 from lcsas.iso.xorriso import SubprocessXorrisoRunner
 from tests.integration.scratch_install import ScratchInstall
+
+#: A schema version only a later LCSAS writes.
+NEXT_VERSION = CURRENT_SCHEMA_VERSION + 1
 
 pytestmark = [
     pytest.mark.integration,
@@ -175,13 +179,15 @@ def test_read_only_commands_say_the_master_is_newer(
 ) -> None:
     inst = _scanned(tmp_path / "x")
     conn = sqlite3.connect(inst.db)
-    conn.execute("INSERT INTO schema_version (version) VALUES (12)")
+    conn.execute("INSERT INTO schema_version (version) VALUES (?)",
+                 (NEXT_VERSION,))
     conn.commit()
     conn.close()
     for argv in (("status",), ("repo", "list"), ("session", "list")):
         rc, out = _run(inst, caplog, *argv)
         assert rc == 0, (argv, out)
-        notes = [line for line in out.splitlines() if "v12" in line]
+        notes = [line for line in out.splitlines()
+                 if f"v{NEXT_VERSION}" in line]
         assert len(notes) == 1, (argv, out)
         assert "newer" in notes[0]
 

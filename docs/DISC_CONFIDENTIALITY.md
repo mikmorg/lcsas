@@ -103,9 +103,15 @@ door (the wrapped keys) to attack offline at leisure.
   the config's `[repos.<name>] mirror_path` is where a mirror is, and
   on a catalog rebuilt from discs the next `lcsas scan` writes each
   mirror path again from the config.
+  An ISO image check (`lcsas verify LABEL --iso`, `verify --all --iso`)
+  names the ISO in its volume event by its file name only (#1202).
+  Before schema v12 it wrote the ISO's full path there (`ISO verify:
+  <path>`); the disc catalog cuts such a path to its file name.
 
   **Discs staged by an LCSAS older than v1.0.0-rc12** still carry those
-  three paths in their disc catalog, in plaintext.
+  three paths in their disc catalog, in plaintext; discs staged before
+  schema v12 may also carry the full path of an ISO checked with
+  `verify --iso` in a volume event.
 
 So the entire confidentiality of your *data* reduces to one question: can the
 attacker guess the password?

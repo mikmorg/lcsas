@@ -730,7 +730,7 @@ run into a new file, rebuilds the master.
         volume the same; the merge used to keep one and drop the other
         without a word.
    3. Open (or create) `output_db` and run `ensure_schema` to install
-      the current (v11) schema; it is then reopened on a connection
+      the current (v12) schema; it is then reopened on a connection
       that reads URI file names, so sources attach read-only.
       The output holds no records (step 2), so every row comes from
       the discs (`src/lcsas/db/rebuild.py`).
@@ -889,7 +889,10 @@ run into a new file, rebuilds the master.
 - **Multi-copy** — each disc is merged by its `uuid` (schema v11;
   `(volume_id, location)` for a v10 disc catalog), so merging discs
   from multiple locations coalesces all known discs of each volume,
-  two discs at one location included.
+  two discs at one location included.  A volume event's disc
+  (`volume_events.disc_id`, schema v12) follows its disc by that
+  `uuid`, as a disc may get another number in the rebuilt catalog; an
+  event from a catalog older than v12 names no disc (#1183).
 - **Storage stage** — the discs → the master catalog.  The output is a
   fresh master catalog usable to drive future scan/burn/restore.
 

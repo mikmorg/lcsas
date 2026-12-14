@@ -380,7 +380,9 @@ B.
   verification in the import, and `COMPLETE` once every volume of it has
   a disc in service; one still waiting for receipts stays `STAGED`, and
   a `CLEANED` one stays `CLEANED`. Each imported receipt is also copied
-  to `<catalog dir>/receipts/<session>_<label>_<location>.json`, the name
+  to `<catalog dir>/receipts/<session>_<label>_<location>.json` (a
+  failing one to `..._<location>_FAILED_<burn date>.json`, so it never
+  replaces a good disc's receipt, #1207), the name
   the local burn gives its own, with the session filled in, so the
   documented replay of that folder covers remote burns too. A receipt
   imported from that folder is not copied onto itself.
@@ -522,9 +524,19 @@ the command exits non-zero (#669).
         imported after a later good disc's receipt is older than that
         disc's check, so `consolidate --deprecate` counts the good disc
         as passed.
+        When a disc of the volume is already in service at that
+        location, the failure is the new disc's, which was not recorded
+        (#1207): the warning says `The disc of it already recorded at
+        <location> is unchanged and still in service.  To try again:`
+        and the next step, the burn session does not become `PARTIAL`
+        for it, and `lcsas status` says a replacement burn failed there
+        (while the session's ISO is in the staging area), not that the
+        disc there failed; `consolidate --deprecate` does not count it
+        against that disc either.
       An already-`VERIFIED` volume keeps its status. Every passing
-      receipt writes a `VERIFY_PASS` event, as the direct burn does, so
-      `lcsas status` sees the newest verify result at each location.
+      receipt writes a `VERIFY_PASS` event, as the direct burn does,
+      naming the disc it recorded (schema v12, #1183), so
+      `lcsas status` sees the newest verify result of each disc.
    12. Unless the verify failed, add a `volume_copies` row for this
       `(volume_id, location)` pair, stamping the burn date, `iso_sha256`,
       and `iso_size_bytes` from the receipt.  For a receipt with

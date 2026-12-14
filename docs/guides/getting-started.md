@@ -425,6 +425,21 @@ larger than the packs in it, because error-correction data is added up to
 a standard size: about 0.7, 4.7, 8.5 or 24 GB on a 25 GB disc. To wait
 instead until a disc is nearly full, use `lcsas stage --min-fill 90`: it
 leaves a last volume that is less than 90% full for the next time.
+rustic takes no lock, so nothing stops a backup or a prune while `stage`
+runs. If you run them from cron, schedule `rustic forget --prune` so that
+it never overlaps `lcsas stage`. Each disc carries the index and snapshot
+files the mirror held when `stage` began, so a backup made during a stage
+goes on a later disc. What `stage` catches:
+
+- a prune that deletes one of those index files before a volume is
+  staged: that volume is refused, and the volumes staged before it are
+  kept;
+- a backup or prune that changes the index while `stage` checks which
+  snapshots go on the discs (at the start): the stage is refused. This
+  check needs the repository's `password_file`; a repository without one
+  is not checked this way.
+
+Then wait for rustic to finish, run `lcsas scan`, then `lcsas stage`.
 
 **Burn the discs for home.**
 

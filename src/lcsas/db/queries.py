@@ -830,8 +830,13 @@ def get_unarchived_or_missing_at_location(
     same data.  ``session abort`` or ``catalog reconcile --fix`` releases
     them.  A volume whose disc failed verification (a VERIFY_FAIL event)
     does not hold them back: as before, its packs are staged again
-    (BURN-05, #483).
+    (BURN-05, #483).  A failed check of its ISO image is no disc failure
+    and keeps holding them (#1183; since schema v12 such a check is a
+    CONDITION_CHECK, before it was a VERIFY_FAIL with an ``ISO verify:``
+    detail).
     """
+    from lcsas.db.volume_events import legacy_iso_check_sql
+
     rows = conn.execute(
         f"""SELECT p.* FROM packs p
            WHERE p.is_pruned = 0
@@ -846,6 +851,7 @@ def get_unarchived_or_missing_at_location(
                        SELECT 1 FROM volume_events e
                        WHERE e.volume_id = v.volume_id
                          AND e.event_type = 'VERIFY_FAIL'
+                         AND NOT {legacy_iso_check_sql("e")}
                    )
              )
            ORDER BY julianday(p.created_at), p.pack_id""",

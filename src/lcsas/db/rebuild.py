@@ -462,16 +462,32 @@ def _merge_one_disc(
         #     natural triple (enforced by the unique index below at write
         #     time; here we guard with NOT EXISTS since the live schema's
         #     PK is the surrogate event_id).
+        #     #1183 (schema v12): an event's disc_id is the disc's number
+        #     in its own catalog; discs keep their numbers in the rebuilt
+        #     one only when no other disc has it (_merge_discs), so it is
+        #     carried by the disc's uuid (discs are merged before events).
+        #     A source older than v12 names no disc.
         if "volume_events" in src_tables:
+            from lcsas.db.volume_events import has_disc_column
+
+            if has_disc_column(target, alias):
+                disc_join = (f"LEFT JOIN {alias}.volume_copies sd "
+                             f"ON sd.id = se.disc_id "
+                             f"LEFT JOIN volume_copies td ON td.uuid = sd.uuid")
+                disc_expr = "td.id"
+            else:
+                disc_join, disc_expr = "", "NULL"
             cur = target.execute(
                 f"""
                 INSERT INTO volume_events
-                    (volume_id, event_type, event_date, location, detail)
+                    (volume_id, event_type, event_date, location, detail,
+                     disc_id)
                 SELECT v.volume_id, se.event_type, se.event_date,
-                       se.location, se.detail
+                       se.location, se.detail, {disc_expr}
                 FROM {alias}.volume_events se
                 JOIN {alias}.volumes sv ON sv.volume_id = se.volume_id
                 JOIN volumes v ON v.uuid = sv.uuid
+                {disc_join}
                 WHERE NOT EXISTS (
                     SELECT 1 FROM volume_events te
                     WHERE te.volume_id  = v.volume_id
@@ -1355,6 +1371,8 @@ def _promote_read_discs(
     records that a burn of it failed its check, so the disc that was
     read may be that failed disc.
     """
+    from lcsas.db.volume_events import legacy_iso_check_sql
+
     for uuid_ in sorted(own_uuids):
         row = conn.execute(
             "SELECT volume_id, label, status FROM volumes WHERE uuid = ?",
@@ -1364,8 +1382,9 @@ def _promote_read_discs(
             continue
         volume_id, label = row[0], row[1]
         failed = conn.execute(
-            "SELECT 1 FROM volume_events WHERE volume_id = ? "
-            "AND event_type = 'VERIFY_FAIL' LIMIT 1",
+            "SELECT 1 FROM volume_events e WHERE e.volume_id = ? "
+            "AND e.event_type = 'VERIFY_FAIL' "
+            f"AND NOT {legacy_iso_check_sql('e')} LIMIT 1",
             (volume_id,),
         ).fetchone()
         if failed is not None:

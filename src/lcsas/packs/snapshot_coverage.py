@@ -83,6 +83,13 @@ def snapshot_coverage(
         held_packs: Pack IDs that are on durable volumes or in the
             session being staged.
 
+    #1177: a blob that the index files list in more than one pack (a
+    prune that has written its new index but not yet deleted the old
+    one, or two backups that stored the same blob) may be read from any
+    of them: tier 3 takes the last index file in name order, tier 1
+    whichever its sort finds first.  So a snapshot that needs such a
+    blob needs every pack that lists it (:func:`_other_locations`).
+
     Raises whatever the reader raises when the repository cannot be
     opened (wrong password, unreadable index); the caller decides.
     """
@@ -92,9 +99,19 @@ def snapshot_coverage(
     )
     result = SnapshotCoverage()
     with quiet_log():
-        per_snapshot = restorer.missing_packs_by_snapshot(held_packs)
+        restorer._ensure_loaded()
+        others = _other_locations(restorer)
+        # A pack the reader locates a listed-twice blob in is walked as
+        # not held, so every snapshot that uses it says so; its other
+        # locations are added below.
+        per_snapshot = restorer.missing_packs_by_snapshot(
+            set(held_packs) - others.keys())
     index = restorer._blob_index or {}
-    for snap, missing in per_snapshot:
+    for snap, walked in per_snapshot:
+        missing = frozenset(
+            {m for m in walked if m not in held_packs}
+            | {o for m in walked for o in others.get(m, ())
+               if o not in held_packs})
         for m in missing:
             if m.startswith("?tree:"):
                 loc = index.get(m[len("?tree:"):])
@@ -111,6 +128,30 @@ def snapshot_coverage(
         else:
             result.complete.add(snap.snapshot_id)
     return result
+
+
+def _other_locations(restorer: PurePythonRestorer) -> dict[str, set[str]]:
+    """#1177: for each pack that the reader's index locates a blob in,
+    the other packs that the index files also list that blob in.
+
+    The reader keeps one location per blob.  Every index file is read
+    again (its ``packs`` list, as the readers read it), superseded or
+    not, so no location a reader could pick is missed.  Empty in the
+    usual case: rustic stores a blob once.
+    """
+    index = restorer._blob_index or {}
+    others: dict[str, set[str]] = {}
+    for path in sorted((restorer.repo_path / "index").iterdir()):
+        if not path.is_file():
+            continue
+        doc = restorer._read_json_file(path)
+        for pack in doc.get("packs") or []:
+            pack_id = pack["id"]
+            for blob in pack.get("blobs") or []:
+                loc = index.get(blob["id"])
+                if loc is not None and loc.pack_id != pack_id:
+                    others.setdefault(loc.pack_id, set()).add(pack_id)
+    return others
 
 
 # ── Backups the heir's "latest" leaves out (#1191) ──────────────

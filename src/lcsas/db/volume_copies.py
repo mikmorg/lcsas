@@ -320,13 +320,6 @@ def has_verified_disc_at(
     )
 
 
-#: The details an ISO image check writes on its VERIFY_PASS/VERIFY_FAIL
-#: event (``lcsas verify --iso``, ``verify --all`` without ``--disc``):
-#: such an event says nothing about a disc (#906, #1005).
-_ISO_CHECK_DETAILS = ("ISO verify:", "Batch ISO verify:",
-                      "Batch SHA-256 verify:")
-
-
 def why_disc_not_passed(
     conn: sqlite3.Connection, disc: VolumeCopy,
 ) -> str | None:
@@ -347,23 +340,36 @@ def why_disc_not_passed(
       ``verify --disc --location`` that records a disc stamps it a few
       milliseconds before the recorded burn date.
     - No ``VERIFY_FAIL`` or ``VERIFY_FAIL_REBURN`` of the volume newer
-      than that stamp could be about this disc.  Until verify events
-      name a disc, that is one at the disc's location, or one with no
-      location that is not an ISO image check (``verify --disc`` and
-      ``--mark-failed`` record none, #1183): the rule
-      ``lcsas status`` uses for "needs re-burn", made strict because
-      the caller cannot be undone.  A pass after the failure stamps the
-      disc again, so ``lcsas verify <label> --disc`` clears it.  When
-      verify events name their disc, only this clause changes.
+      than that stamp could be about this disc.  An event that names a
+      disc (``disc_id``, schema v12, #1183) is about that disc alone.
+      One that names none (every event written before v12, and a burn
+      whose read-back failed, whose disc was not recorded) could be
+      about this disc when it is at the disc's location, or has no
+      location and is not an ISO image check (before v12, ``verify
+      --disc`` and ``--mark-failed`` recorded none): the rule ``lcsas
+      status`` uses for "needs re-burn", made strict because the caller
+      cannot be undone.  A burn whose new disc failed while a disc was
+      already recorded (``VERIFY_FAIL_REBURN``, and the read-back's
+      ``VERIFY_FAIL`` of the same date) is about that new disc, never
+      recorded, and does not count (#1207).  A pass after the failure stamps the disc
+      again, so ``lcsas verify <label> --disc`` clears it.
     - It was not put back in service (``disc reinstate``) since that
       stamp: a deprecated or destroyed disc keeps its stamp when it is
-      reinstated, but nothing read it then (#1178).
+      reinstated, but nothing read it then (#1178).  The note names the
+      disc since v12; before, its location and text did.
 
     A disc moved since its stamp (``lcsas location move``, a
     ``LOCATION_MOVE`` event naming this disc number, or none) carries
     the failures and reinstatements of the place it came from, dated
-    before the move, as well as those of where it is now (#1233).
+    before the move, as well as those of where it is now (#1233).  An
+    event that names the disc counts wherever it was.
     """
+    from lcsas.db.volume_events import (
+        LEGACY_ISO_CHECK_DETAILS,
+        failed_replacement_sql,
+        has_disc_column,
+    )
+
     if disc.last_verified_at is None:
         return "never read back"
     stamp = disc.last_verified_at
@@ -390,11 +396,13 @@ def why_disc_not_passed(
         if number is not None and number != disc.id:
             continue  # another disc of the volume moved
         windows.append((str(move["from_location"]), str(event_date)))
+    # NULL on a catalog older than v12: every event names no disc.
+    named = "e.disc_id" if has_disc_column(conn) else "NULL"
     failed = reinstated = False
     for location, until in windows:
         note = f"disc at {location} put back in service"
         row = conn.execute(
-            """SELECT EXISTS (
+            f"""SELECT EXISTS (
                       SELECT 1 FROM volume_events e
                       WHERE e.volume_id = ?
                         AND e.event_type IN ('VERIFY_FAIL',
@@ -402,24 +410,33 @@ def why_disc_not_passed(
                         AND julianday(e.event_date) > julianday(?)
                         AND (? IS NULL
                              OR julianday(e.event_date) <= julianday(?))
-                        AND (e.location = ?
-                             OR (e.location IS NULL
-                                 AND COALESCE(e.detail, '') NOT LIKE ?
-                                 AND COALESCE(e.detail, '') NOT LIKE ?
-                                 AND COALESCE(e.detail, '') NOT LIKE ?))),
+                        AND ({named} = ?
+                             OR ({named} IS NULL
+                                 AND NOT {failed_replacement_sql("e")}
+                                 AND (e.location = ?
+                                      OR (e.location IS NULL
+                                          AND COALESCE(e.detail, '')
+                                              NOT LIKE ?
+                                          AND COALESCE(e.detail, '')
+                                              NOT LIKE ?
+                                          AND COALESCE(e.detail, '')
+                                              NOT LIKE ?))))),
                   EXISTS (
                       SELECT 1 FROM volume_events e
                       WHERE e.volume_id = ? AND e.event_type = 'NOTE'
-                        AND e.location = ?
-                        AND substr(e.detail, 1, ?) = ?
-                        AND (instr(e.detail, '; disc number ') = 0
-                             OR e.detail LIKE ?)
+                        AND (({named} = ?
+                               AND e.detail LIKE 'disc at % put back in service%')
+                             OR ({named} IS NULL
+                                 AND e.location = ?
+                                 AND substr(e.detail, 1, ?) = ?
+                                 AND (instr(e.detail, '; disc number ') = 0
+                                      OR e.detail LIKE ?)))
                         AND julianday(e.event_date) > julianday(?)
                         AND (? IS NULL
                              OR julianday(e.event_date) <= julianday(?)))""",
-            (disc.volume_id, stamp, until, until, location,
-             *(f"{d}%" for d in _ISO_CHECK_DETAILS),
-             disc.volume_id, location, len(note), note,
+            (disc.volume_id, stamp, until, until, disc.id, location,
+             *(f"{d}%" for d in LEGACY_ISO_CHECK_DETAILS),
+             disc.volume_id, disc.id, location, len(note), note,
              f"%; disc number {disc.id}", stamp, until, until),
         ).fetchone()
         failed = failed or bool(row[0])
@@ -579,11 +596,9 @@ def move_volume_copy(
         {"from_location": from_location, "to_location": to_location,
          "disc_number": disc.id}
     )
-    conn.execute(
-        """INSERT INTO volume_events (volume_id, event_type, event_date, location, detail)
-           VALUES (?, ?, ?, ?, ?)""",
-        (volume_id, "LOCATION_MOVE", now, to_location, detail),
-    )
+    from lcsas.db.volume_events import add_event
+    add_event(conn, volume_id, "LOCATION_MOVE", location=to_location,
+              detail=detail, event_date=now, disc_id=disc.id, commit=False)
     conn.commit()
     return disc
 
@@ -717,6 +732,7 @@ def _record_disc_fate(
         location=disc.location,
         detail=(f"{_disc_fate_prefix(disc.location)}{fate}"
                 f"{_disc_number_tag(conn, disc)}"),
+        disc_id=disc.id,
         commit=False,
     )
 
@@ -1086,6 +1102,7 @@ def reinstate_copy(
         location=location,
         detail=(f"disc at {location} put back in service (it was {was})"
                 f"{_disc_number_tag(conn, disc)}"),
+        disc_id=disc.id,
         commit=False,
     )
     revived = VolumeLifecycle(conn).disc_back_in_service(
