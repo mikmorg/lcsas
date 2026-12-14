@@ -1436,12 +1436,16 @@ first: that needs as much free space as the discs hold.
    same folder: put in each data disc in turn, and run, for each one,
    with DISC the folder it opened in.  On a disc the packs are in
    data/<first 2 characters>/<name>; keep that layout.  A pack on two
-   discs is the same file, so copying it twice is harmless.  What is
-   copied off a disc is read-only, so chmod makes it writable again
-   before the next disc is copied:
+   discs is the same file, and the copy from the disc copied last is
+   the one kept.  What is copied off a disc is read-only, so chmod
+   makes it writable again before the next disc is copied:
        mkdir -p ~/lcsas-set/REPO_ID/data
        cp -R DISC/data/. ~/lcsas-set/REPO_ID/data/
        chmod -R u+w ~/lcsas-set/REPO_ID/data
+   If cp reports an error reading a disc, a pack it cut short may have
+   replaced the good copy from a disc copied before it.  Copy that disc
+   FIRST (or leave it out), then every other disc again: their good
+   copies then replace what it cut short.
 
 5. Only if the password is split into share cards: rebuild it from the
    cards with the program on this disc, which needs only Python 3 (3.10

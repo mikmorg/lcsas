@@ -89,3 +89,28 @@ def test_compat_gate_exists() -> None:
         "the stock-restic compat gate is missing -- the runbook makes an "
         "unverified promise."
     )
+
+
+def _flat_comments(text: str) -> str:
+    """*text* with the comment marks and line breaks taken out."""
+    return " ".join(word for ln in text.splitlines()
+                    for word in ln.strip().lstrip("#").split())
+
+
+def test_runbook_says_where_a_disc_that_still_fails_goes() -> None:
+    """#1197: step 2a copies with cp -R, the form GNU, BSD/macOS and
+    busybox cp all run alike (#1163), and it keeps the copy from the
+    disc listed last.  A disc that cannot be repaired cut its copy of a
+    pack short on every run of the loop, over the good copy taken from
+    a disc listed before it.  The runbook says to list such a disc
+    first, or leave it out.  (cp -n would keep the first copy instead:
+    the same trap, with the bad disc listed first.)"""
+    step2a = _TEXT.split("# 2a.", 1)[1].split("# 2b.", 1)[0]
+    flat = _flat_comments(step2a)
+    assert ("the copy from the disc listed LAST in the loop is the one "
+            "kept") in flat
+    assert ("put that disc FIRST in the list (or leave it out) and run the "
+            "loop again") in flat
+    assert 'cp -R "$d"/data/. "$REPO/data/"' in step2a
+    assert "cp -n" not in _TEXT and "cp -rn" not in _TEXT
+    assert "harmless" not in flat

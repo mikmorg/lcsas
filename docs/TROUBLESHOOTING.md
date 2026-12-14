@@ -209,15 +209,23 @@ to manually assemble a rustic-format repository by hand:
    knows the newest snapshots; `grep -H '^name=' /mnt/metadata/*/LCSAS_BACKUP_SET.txt`
    says which `<id>` is which backup set).
 3. For every data disc, mount it and merge its `data/` into `$R/data/`
-   (both trees are content-addressed, so identical packs merge
-   cleanly).  A disc's folders are read-only and `cp` copies that, so
-   make the copy writable again before the next disc adds to it:
+   (both trees are content-addressed: a pack on two discs is the same
+   file, and the copy from the disc merged last is the one kept).  A
+   disc's folders are read-only and `cp` copies that, so make the copy
+   writable again before the next disc adds to it:
 
    ```sh
    mkdir -p /tmp/manual-repo/data
    cp -R /mnt/data/. /tmp/manual-repo/data/
    chmod -R u+w /tmp/manual-repo/data
    ```
+
+   If `cp` reports an error reading a disc, a pack it cut short may
+   have replaced the good copy from a disc merged before it (#1197).
+   Repair the disc's image first if you can (step 1 of
+   `recovery/docs/RESTORE_STANDARD_TOOLS.txt`); if it still fails,
+   merge that disc FIRST (or leave it out), then every other disc
+   again: their good copies then replace what it cut short.
 4. Run rustic-static from the META disc (`recovery/bin/<arch>/rustic-static`,
    or `tools/bin/rustic-static`) directly against `$R`:
 

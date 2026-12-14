@@ -172,6 +172,25 @@ def test_restore_instructions_say_backup_set(tmp_path: Path) -> None:
     assert "PASSWORD_INFO.txt Which password each backup set needs" in flat
 
 
+def test_restore_instructions_say_where_a_disc_that_fails_goes(
+        tmp_path: Path) -> None:
+    """#1197: the manual steps copy the packs with cp -R, which keeps
+    the copy from the disc copied last.  "copying it twice is harmless"
+    was untrue for a disc cp could not read: its copy cut short replaced
+    a good one.  The page says to copy such a disc first, or not at
+    all."""
+    HolographicInjector(tmp_path).write_restore_instructions()
+    flat = _flat((tmp_path / "RESTORE_INSTRUCTIONS.txt").read_text(
+        encoding="utf-8"))
+    assert "harmless" not in flat
+    assert ("A pack on two discs is the same file, and the copy from the "
+            "disc copied last is the one kept.") in flat
+    assert ("If cp reports an error reading a disc, a pack it cut short "
+            "may have replaced the good copy from a disc copied before it. "
+            "Copy that disc FIRST (or leave it out), then every other disc "
+            "again: their good copies then replace what it cut short.") in flat
+
+
 # ── The retired-set sentence in both scripts ────────────────────────
 
 
