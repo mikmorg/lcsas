@@ -413,8 +413,9 @@ def _add_event(env: Env, event_type: str, location: str | None,
 
 
 def seed_replica(env: Env) -> None:
-    """A second VERIFIED volume holding the same packs, its disc at Bank:
-    the packs survive the volume being deprecated."""
+    """A second VERIFIED volume holding the same packs, its discs at Home
+    and Bank read back: the packs survive the volume being deprecated,
+    at Home too, where the volume's own disc is (#1178)."""
     cur = env.conn.execute(
         "INSERT INTO volumes (label, uuid, media_type, capacity_bytes, "
         "location, status, created_at, closed_at, verified_at) VALUES "
@@ -424,10 +425,11 @@ def seed_replica(env: Env) -> None:
         "INSERT INTO volume_packs (volume_id, pack_id) SELECT ?, pack_id "
         "FROM volume_packs WHERE volume_id = ?",
         (cur.lastrowid, env.volume_id))
-    env.conn.execute(
-        "INSERT INTO volume_copies (volume_id, location, burn_date, "
-        "last_verified_at) VALUES (?, 'Bank', ?, ?)",
-        (cur.lastrowid, _ts(_DAY_AGO), _ts(_DAY_AGO)))
+    for where in ("Home", "Bank"):
+        env.conn.execute(
+            "INSERT INTO volume_copies (volume_id, location, burn_date, "
+            "last_verified_at) VALUES (?, ?, ?, ?)",
+            (cur.lastrowid, where, _ts(_DAY_AGO), _ts(_DAY_AGO)))
     env.conn.commit()
 
 

@@ -169,6 +169,15 @@ class TestCmdConsolidate:
                 for pack in get_packs_for_volume(conn, src):
                     replica_pack_ids.append(pack.pack_id)
             bulk_link_packs(conn, replica.volume_id, replica_pack_ids)
+            # #1178: its disc was read back (a disc never read back, or
+            # no disc recorded, does not count).
+            from lcsas.db.locations import ensure_location
+            from lcsas.db.volume_copies import add_volume_copy
+            from lcsas.utils.timestamps import utc_now
+
+            ensure_location(conn, "Home", commit=False)
+            add_volume_copy(conn, replica.volume_id, "Home",
+                            last_verified_at=utc_now(), commit=False)
             conn.commit()
         finally:
             conn.close()
@@ -397,14 +406,20 @@ class TestConsolidateParser:
         assert args.execute is True
 
 
-def _replicate(db, vol_ids: list[int]) -> None:
-    """A VERIFIED REPLICA volume holding every pack of *vol_ids*, so the
-    deprecation safety check passes for them."""
+def _replicate(db, vol_ids: list[int],
+               locations: tuple[str, ...] = ("Home",)) -> None:
+    """A VERIFIED REPLICA volume holding every pack of *vol_ids*, with a
+    disc read back at each of *locations*, so the deprecation safety
+    check passes for them (#1178: a disc that was never read back does
+    not count, nor does a location the replica has no disc at)."""
     from lcsas.db.connection import get_connection
+    from lcsas.db.locations import ensure_location
     from lcsas.db.queries import get_packs_for_volume
+    from lcsas.db.volume_copies import add_volume_copy
     from lcsas.db.volume_packs import bulk_link_packs
     from lcsas.db.volumes import create_volume
     from lcsas.utils.labels import generate_uuid
+    from lcsas.utils.timestamps import utc_now
 
     conn = get_connection(str(db))
     try:
@@ -416,6 +431,10 @@ def _replicate(db, vol_ids: list[int]) -> None:
         bulk_link_packs(conn, replica.volume_id, [
             p.pack_id for vid in vol_ids
             for p in get_packs_for_volume(conn, vid)])
+        for location in locations:
+            ensure_location(conn, location, commit=False)
+            add_volume_copy(conn, replica.volume_id, location,
+                            last_verified_at=utc_now(), commit=False)
         conn.commit()
     finally:
         conn.close()

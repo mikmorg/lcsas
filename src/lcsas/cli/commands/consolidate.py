@@ -270,6 +270,24 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
             source_labels,
             session.session_id,
         )
+        # #1178: deprecating the sources retires their discs at every
+        # location; a location the new volumes have no disc at would be
+        # left without these packs, which --deprecate refuses.
+        from lcsas.db.volume_copies import get_copies_for_volume
+
+        elsewhere = sorted({
+            c.location for vid in args.volume_ids
+            for c in get_copies_for_volume(conn, vid)} - {location})
+        if elsewhere:
+            logger.info(
+                "The source volumes also have discs at %s. Before "
+                "deprecating them, burn the new volumes there too (%s), or "
+                "deprecate with --allow-fewer-locations to keep these packs "
+                "at fewer locations.",
+                ", ".join(elsewhere),
+                ", ".join(burn_command(session.session_id, loc)
+                          for loc in elsewhere),
+            )
 
     return 0
 
@@ -298,18 +316,27 @@ def _deprecate(conn: Any, merger: Any, args: argparse.Namespace) -> int:
     says what it does and asks first (#1009).  The source volumes become
     DEPRECATED and their discs in service deprecated discs
     (``VolumeLifecycle.consolidation_finished``).  A refusal (a status
-    that is never deprecated, or packs on no other volume) is one line,
-    and no volume changes (#905)."""
-    from lcsas.db.lifecycle import VolumeLifecycle
+    that is never deprecated, packs on no other volume, packs relying on
+    a disc that has not passed its check, or a location left without
+    some of their packs, #1178, #1179) is one line, and no volume
+    changes (#905)."""
+    from lcsas.db.lifecycle import VolumeLifecycle, deprecation_shortfall
     from lcsas.db.volume_copies import get_copies_for_volume
     from lcsas.db.volumes import get_volume_by_id
 
+    allow_fewer = getattr(args, "allow_fewer_locations", False)
     # A refusal comes before the question, not after "yes" (#677): try
-    # it, and roll the try back.
+    # it, and roll the try back.  Each source is checked as the real run
+    # sees it, after the ones before it were deprecated.
+    fewer: dict[str, int] = {}
     try:
         lifecycle = VolumeLifecycle(conn)
         for vid in args.volume_ids:
-            lifecycle.consolidation_finished(vid)
+            for location, count in deprecation_shortfall(
+                    conn, vid).fewer_locations.items():
+                fewer[location] = fewer.get(location, 0) + count
+            lifecycle.consolidation_finished(
+                vid, allow_fewer_locations=allow_fewer)
     except ValueError as e:
         conn.rollback()
         logger.error("%s Nothing was deprecated.", e)
@@ -330,11 +357,22 @@ def _deprecate(conn: Any, merger: Any, args: argparse.Namespace) -> int:
          f"{', '.join(discs)}." if discs else "No disc of them is in "
                                               "service."),
     )
+    if fewer:
+        # Only with --allow-fewer-locations (#1178): say what each
+        # location will no longer hold.
+        logger.warning(
+            "With --allow-fewer-locations: afterwards no disc in service "
+            "at these locations holds these of their packs: %s. The new "
+            "volumes hold them at other locations.",
+            ", ".join(f"{count} at {location}"
+                      for location, count in sorted(fewer.items())),
+        )
     asked = _ask_yes(args, "Nothing was deprecated.")
     if asked is not None:
         return asked
     try:
-        merger.deprecate_sources(args.volume_ids)
+        merger.deprecate_sources(args.volume_ids,
+                                 allow_fewer_locations=allow_fewer)
     except ValueError as e:
         logger.error("%s Nothing was deprecated.", e)
         return 1

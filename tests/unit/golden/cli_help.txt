@@ -718,7 +718,7 @@ options:
 ===== lcsas consolidate --help =====
 usage: lcsas consolidate [-h] [--all] [--media-type TARGET_MEDIA] [--execute]
                          [--deprecate] [--yes] [--location LOCATION]
-                         [--allow-no-password-hint]
+                         [--allow-no-password-hint] [--allow-fewer-locations]
                          [VOLUME ...]
 
 positional arguments:
@@ -739,7 +739,10 @@ options:
                         burn`.
   --deprecate           Once the new volumes are burned and their discs
                         verified: mark the source volumes DEPRECATED and their
-                        discs in service deprecated. Cannot be undone; asks
+                        discs in service deprecated. Refused while a disc
+                        holding their packs was never read back or failed its
+                        last check, or while a location where they have a disc
+                        has no disc of the new volumes. Cannot be undone; asks
                         you to type 'yes' first.
   --yes                 With --execute or --deprecate: do not ask (for
                         scripts). Without a terminal they need --yes.
@@ -750,6 +753,11 @@ options:
                         With --execute: stage even though [survivability]
                         password_hints is missing, empty or a placeholder.
                         Recorded as a volume event.
+  --allow-fewer-locations
+                        With --deprecate: deprecate even though a location
+                        where a source volume has a disc would then hold some
+                        of its packs on no disc (the new volumes have no disc
+                        there). Recorded as a volume event.
 ===== lcsas verify --help =====
 usage: lcsas verify [-h] [--iso [PATH] | --disc] [--device DEVICE]
                     [--mark-verified] [--mark-failed] [--detail DETAIL]

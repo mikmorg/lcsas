@@ -28,10 +28,12 @@ from tests.unit.test_cli_consolidate import (
 @pytest.fixture
 def archive(tmp_path):
     """Two VERIFIED source volumes, each with a disc at Home and at Bank,
-    and a REPLICA volume holding all their packs."""
+    and a REPLICA volume holding all their packs, its discs at Home and
+    at Bank read back."""
     db = tmp_path / "test.db"
     vol_ids = _seed_db_with_volumes(db, num_volumes=2, packs_per_volume=1)
-    _replicate(db, vol_ids)
+    # Its discs read back at both places (#1178).
+    _replicate(db, vol_ids, locations=("Home", "Bank"))
     conn = get_connection(str(db))
     try:
         ensure_location(conn, "Home")
@@ -166,7 +168,8 @@ def test_a_refusal_comes_before_the_question(tmp_path, monkeypatch, caplog):
     assert "This deprecates" not in caplog.text
     assert "Nothing was deprecated." in caplog.text
     assert _statuses(db, vol_ids) == ["VERIFIED", "VERIFIED"]
-    assert _discs(db) == {("SRC_VOL_0", "Home"): "ACTIVE"}
+    assert _discs(db) == {("SRC_VOL_0", "Home"): "ACTIVE",
+                          ("REPLICA_VOL", "Home"): "ACTIVE"}
 
 
 def test_a_volume_with_no_disc_in_service_says_so(tmp_path, monkeypatch, caplog):
@@ -199,7 +202,8 @@ def test_lifecycle_deprecates_only_discs_in_service(tmp_path):
         VolumeLifecycle(conn).consolidation_finished(vol_ids[0])
         conn.commit()
         got = dict(conn.execute(
-            "SELECT location, status FROM volume_copies"))
+            "SELECT location, status FROM volume_copies WHERE volume_id = ?",
+            (vol_ids[0],)))
     finally:
         conn.close()
     assert got == {"Home": "DEPRECATED", "Bank": "DESTROYED"}

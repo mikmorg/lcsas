@@ -143,6 +143,14 @@ class TestVolumeMerger:
         p = register_pack(memory_db, sha256="full_cons_pack", size_bytes=100, repo_id="_test")
         bulk_link_packs(memory_db, vol.volume_id, [p.pack_id])
         bulk_link_packs(memory_db, vol2.volume_id, [p.pack_id])
+        # #1178: the copy counts once its disc was read back.
+        from lcsas.db.locations import ensure_location
+        from lcsas.db.volume_copies import add_volume_copy
+        from lcsas.utils.timestamps import utc_now
+
+        ensure_location(memory_db, "Home")
+        add_volume_copy(memory_db, vol2.volume_id, "Home",
+                        last_verified_at=utc_now())
 
         merger = VolumeMerger(memory_db)
         merger.mark_sources_consolidating([vol.volume_id])

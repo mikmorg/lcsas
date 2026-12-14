@@ -778,7 +778,16 @@ lcsas status
 `--deprecate` prints the plan again, with the default media type; that
 line does not matter here. It then names the old volumes and their discs,
 says that this cannot be undone, and asks you to type `yes` (`--yes` skips
-the question, for scripts). `status` shows the old volumes as `DEPRECATED`,
+the question, for scripts).
+
+It refuses, and changes nothing, while a disc of a new volume that holds
+their packs was never read back (a `burn-iso --no-verify` receipt) or
+failed its last check: it names each such disc and the
+`lcsas verify LABEL --disc --location LOCATION` to run first. It also
+refuses while a location where an old volume has a disc has no disc of
+the new volumes: burn the session there too, as above. To keep those
+packs at fewer locations on purpose, add `--allow-fewer-locations`; the
+question then says how many packs each location will no longer hold. `status` shows the old volumes as `DEPRECATED`,
 and their discs are recorded as deprecated discs, no longer in service.
 They may be kept or destroyed. Record each one you destroy with `lcsas disc destroy`, as in
 [A disc is damaged, destroyed or lost](#a-disc-is-damaged-destroyed-or-lost).
@@ -814,7 +823,10 @@ lcsas status
 
 With `--deprecate`, `--all` takes every `CONSOLIDATING` volume: the old
 volumes the `--execute` step marked, not the new ones. It refuses, and
-changes nothing, while a pack of an old volume is on no new disc yet.
+changes nothing, while a pack of an old volume is on no new disc yet, or
+only on new discs that were not read back or failed their last check, or
+while a location where an old volume has a disc has no new disc, as in
+[Consolidate old volumes](#consolidate-old-volumes).
 
 What `--all` does not re-burn:
 
