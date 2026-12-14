@@ -23,16 +23,16 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from lcsas.burn import orchestrator
 from lcsas.burn.operator import NullOperatorPrompt
 from lcsas.db.sessions import get_session_volumes, list_sessions
 from lcsas.db.volumes import list_volumes
 from lcsas.exceptions import StagingError
-from lcsas.packs.snapshot_coverage import SnapshotCoverage, snapshot_coverage
+from lcsas.packs.snapshot_coverage import snapshot_coverage
 from lcsas.staging.builder import StagingBuilder
 from lcsas.staging.metadata import (
     MIRROR_INDEX_CHANGED_HINT,
@@ -52,6 +52,7 @@ from tests.unit.test_stage_failure_cleanup import (
     _assert_nothing_left,
     _single_env,
 )
+from tests.unit.test_stage_partial_snapshots import _env as partial_snapshots_env
 from tests.unit.tier3_repo_builder import PASSWORD, build_repo
 
 OLD, NEW, ADDED = "a1" * 32, "b2" * 32, "c3" * 32
@@ -250,30 +251,27 @@ class TestOneVolume:
         """A repository the check reads: a backup that adds an index
         file while it reads may hold what a snapshot it judged complete
         needs.  Refused before anything is created."""
-        orch, config, conn, packs, xorriso, mirror = _one_volume(tmp_path)
-        pw = tmp_path / "family.pw"
-        pw.write_text("synthetic\n")
-        repo = config.repositories["family"]
-        orch._config = replace(config, repositories={
-            "family": replace(repo, password_file=pw)})
+        # #813's environment: a password_file, the format check and the
+        # snapshot walk faked.
+        orch, conn, xorriso = partial_snapshots_env(tmp_path, monkeypatch)
+        mirror = orch._config.repositories["family"].mirror_path
+        checked = orchestrator.snapshot_coverage  # the environment's fake
 
         def walk(mirror_path, password_file, held):
             _backup(mirror)
-            return SnapshotCoverage()
+            return checked(mirror_path, password_file, held)
 
         monkeypatch.setattr("lcsas.burn.orchestrator.snapshot_coverage",
                             walk)
-        monkeypatch.setattr(
-            "lcsas.burn.format_preflight.check_repo_recoverable",
-            lambda *a, **k: None,
-        )
         with pytest.raises(MirrorIndexChangedError,
                            match="while stage chose the snapshots") as exc:
             orch.stage()
-        assert "'Family Photos'" in str(exc.value)
+        assert "'Family'" in str(exc.value)
         assert "Nothing was staged." in str(exc.value)
         xorriso.create_iso.assert_not_called()
-        _assert_nothing_left(config, conn, packs)
+        assert list_volumes(conn) == []
+        assert list_sessions(conn) == []
+        assert list(orch._config.staging_path.iterdir()) == []
 
 
 class TestTwoRepositories:
