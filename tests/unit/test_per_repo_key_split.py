@@ -457,6 +457,8 @@ def test_estate_card_cli_mixed_archive_uses_the_record(tmp_path: Path) -> None:
     conn = get_connection(db)
     ensure_schema(conn)
     register_repo(conn, "uuid-photos", "photos", str(tmp_path / "p"))
+    # #1184: the card lists the sets the catalog holds.
+    register_repo(conn, "uuid-documents", "documents", str(tmp_path / "d"))
     record_split(conn, "uuid-photos", 3, 4, 1)
     conn.commit()
     conn.close()

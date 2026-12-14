@@ -1467,6 +1467,13 @@ class TestPerRepoKeySplit:
         documents = RepositoryConfig(
             name="documents", mirror_path=base.mirror_base_path / "documents",
         )
+        # #1184: the disc pages list the sets the catalog holds, so
+        # documents is registered, as 'repo add' does, with a readable
+        # mirror (every active repository's metadata goes on each disc).
+        (documents.mirror_path / "data").mkdir(parents=True)
+        _readable_metadata(documents.mirror_path)
+        register_repo(orch_env["conn"], "documents", "documents",
+                      str(documents.mirror_path))
         cfg = dataclasses.replace(
             base, key_split=False,
             repositories={"family": family, "documents": documents},

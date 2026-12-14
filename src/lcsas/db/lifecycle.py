@@ -1175,8 +1175,8 @@ class VolumeLifecycle:
         self, volume_id: int, *, never_burned: bool = False,
     ) -> Refusal | None:
         """Whether a never-burned volume may be deleted, so its packs go
-        back to the unarchived pool (``session abort``, ``stage --clean
-        --force``, ``catalog reconcile --fix``).
+        back to the unarchived pool (``session abort``, ``catalog
+        reconcile --fix``).
 
         Only a STAGING or BURNING volume with no disc recorded and no burn
         evidence may; one a catalog rebuild left with no record of whether

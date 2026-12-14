@@ -263,9 +263,10 @@ def test_a_table_naming_only_a_retired_repository(tmp_path: Path) -> None:
             "joined to, 'lcsas scan' joins the table to it by them; run it "
             "first. If [repos.photos] is that retired repository, run "
             "'lcsas repo activate id-r' to back it up again. If it is a "
-            "repository the catalog does not have yet, register it with "
-            f"'lcsas repo add <new name> {mirror}' (the table can keep its "
-            "name). To keep it retired, remove the [repos.photos] table. "
+            "repository the catalog does not have yet, rename the table to "
+            "[repos.<new name>], a name no catalog repository has, and "
+            f"register it with 'lcsas repo add <new name> {mirror}'. To "
+            "keep it retired, remove the [repos.photos] table. "
             "Nothing was done for [repos.photos].")}
     join = TableJoin.of(conn, cfg, reads=Reads.KEY_FILES)
     assert placed(join) == {"photos": "id-r"}
@@ -295,9 +296,10 @@ def test_a_retired_name_with_no_key_match_is_refused_at_key_files(
         "none of its key files either. If [repos.photos] is that retired "
         "repository (its mirror moved and its password changed), run "
         "'lcsas repo activate id-r' to back it up again. If it is a "
-        "repository the catalog does not have yet, register it with "
-        f"'lcsas repo add <new name> {mirror}' (the table can keep its "
-        "name). To keep it retired, remove the [repos.photos] table. "
+        "repository the catalog does not have yet, rename the table to "
+        "[repos.<new name>], a name no catalog repository has, and "
+        f"register it with 'lcsas repo add <new name> {mirror}'. To keep "
+        "it retired, remove the [repos.photos] table. "
         "Nothing was done for [repos.photos].")
 
 
@@ -319,9 +321,10 @@ def test_a_retired_name_whose_mirror_holds_no_key_file_says_no_change(
         f"mirror path for it. Its mirror {mirror} holds none of its key "
         "files either. If [repos.photos] is that retired repository, run "
         "'lcsas repo activate id-r' to back it up again. If it is a "
-        "repository the catalog does not have yet, register it with "
-        f"'lcsas repo add <new name> {mirror}' (the table can keep its "
-        "name). To keep it retired, remove the [repos.photos] table. "
+        "repository the catalog does not have yet, rename the table to "
+        "[repos.<new name>], a name no catalog repository has, and "
+        f"register it with 'lcsas repo add <new name> {mirror}'. To keep "
+        "it retired, remove the [repos.photos] table. "
         "Nothing was done for [repos.photos].")
     assert join.named_change("photos") == ""
 
@@ -362,8 +365,9 @@ def test_a_retired_row_with_no_key_file_gets_no_scan_advice(
         "files, never by its name alone, and the catalog records no "
         "mirror path for it. If [repos.photos] is that retired repository, "
         "run 'lcsas repo activate id-r' to back it up again. If it is a "
-        "repository the catalog does not have yet, register it with "
-        "'lcsas repo add <new name> /m/p' (the table can keep its name). "
+        "repository the catalog does not have yet, rename the table to "
+        "[repos.<new name>], a name no catalog repository has, and "
+        "register it with 'lcsas repo add <new name> /m/p'. "
         "To keep it retired, remove the [repos.photos] table. Nothing was "
         "done for [repos.photos].")
 
@@ -411,8 +415,9 @@ def test_two_retired_rows_of_one_name_refuse_the_table(
         "catalog ID or its key files, never by its name alone. If "
         "[repos.photos] is one of them, run 'lcsas repo activate' with "
         "its catalog ID to back it up again. If it is a repository the "
-        "catalog does not have yet, register it with 'lcsas repo add <new "
-        "name> /m/p' (the table can keep its name). To keep them retired, "
+        "catalog does not have yet, rename the table to [repos.<new "
+        "name>], a name no catalog repository has, and register it with "
+        "'lcsas repo add <new name> /m/p'. To keep them retired, "
         "remove the [repos.photos] table. Nothing was done for "
         "[repos.photos].")}
     # Its name is two rows': it names neither, even for advice.
@@ -787,8 +792,10 @@ _RETIRED_HINT = (
     "For each table named after a retired repository, as its line above "
     "says: {scan}if it is that retired repository, run 'lcsas repo "
     "activate <catalog ID>' to back it up again; if it is a repository "
-    "the catalog does not have yet, register it with 'lcsas repo add "
-    "<new name> <mirror>'; to keep it retired, remove the table.")
+    "the catalog does not have yet, rename the table to [repos.<new "
+    "name>], a name no catalog repository has, and register it with "
+    "'lcsas repo add <new name> <mirror>'; to keep it retired, remove the "
+    "table.")
 _SCAN = ("first, if its mirror holds the key files of a catalog repository "
          "no other table is joined to, 'lcsas scan' joins the table to it "
          "by them; ")

@@ -92,7 +92,10 @@ def test_stage_clean_prints_the_session_id(
 ) -> None:
     inst = _staged(tmp_path / "x")
     (session,) = inst.sessions()
-    rc, out = _run(inst, caplog, "stage", "--clean", "--force")
+    # #1208: stage --clean no longer aborts (no --force); clean a burned
+    # session, named as 'latest'.
+    inst.mark_burned(session)
+    rc, out = _run(inst, caplog, "stage", "--clean")
     assert rc == 0, out
     assert "Cleaned session: latest" not in out, out
     assert session in out.splitlines()[-1], out

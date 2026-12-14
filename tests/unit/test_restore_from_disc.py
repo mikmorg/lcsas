@@ -38,7 +38,6 @@ def _make_disc_args(**kwargs) -> argparse.Namespace:
         "volume_dir": None,
         "catalog": None,
         "cache_dir": None,
-        "skip_verify": True,
     }
     defaults.update(kwargs)
     return argparse.Namespace(**defaults)
@@ -150,13 +149,13 @@ class TestFromDiscParser:
             "--snapshot", "abc123def",
             "--volume-dir", "/media/vols",
             "--cache-dir", "/tmp/cache",
-            "--skip-verify",
         ])
         assert args.repo == "family"
         assert args.snapshot == "abc123def"
         assert args.volume_dir == Path("/media/vols")
         assert args.cache_dir == Path("/tmp/cache")
-        assert args.skip_verify is True
+        # #1210: from-disc has no --skip-verify (it did nothing).
+        assert not hasattr(args, "skip_verify")
 
 
 # ---------------------------------------------------------------------------

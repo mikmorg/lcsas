@@ -58,10 +58,10 @@ class TestCLIParsing:
 
     def test_burn_with_options(self):
         args = self.parser.parse_args([
-            "burn", "--session", "latest", "--media", "TEST_TINY"
+            "burn", "--session", "latest", "--media-batch", "LOT-A"
         ])
         assert args.command == "burn"
-        assert args.media == "TEST_TINY"
+        assert args.media_batch == "LOT-A"
         assert args.session == "latest"
 
     def test_restore_plan(self):

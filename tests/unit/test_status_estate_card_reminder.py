@@ -81,18 +81,48 @@ def test_card_printed_to_stdout_counts_too(tmp_path, capsys):
     assert "estate card" not in "\n".join(_status(cfg, capsys))
 
 
+def _register(tmp_path: Path, *names: str) -> None:
+    """``repo add`` of each of *names*, at its config's mirror."""
+    from lcsas.db.repos import register_repo
+
+    conn = get_connection(tmp_path / "catalog.db")
+    for name in names:
+        register_repo(conn, f"repo-{name}", name,
+                      str(tmp_path / f"mirror-{name}"))
+    conn.commit()
+    conn.close()
+
+
 def test_a_new_backup_set_makes_the_card_out_of_date(tmp_path, capsys):
     cfg = _archive(tmp_path)
+    _register(tmp_path, "alpha")
     _print_card(cfg, tmp_path)
     printed = json.loads((tmp_path / "catalog.db.estate-card").read_text())
-    # A backup set added to lcsas.toml: the card names the sets.
+    # A backup set added to lcsas.toml and registered: the card names
+    # the sets.
     _write_config(tmp_path, split=False, repos=("alpha", "beta"))
+    _register(tmp_path, "beta")
     lines = _status(cfg, capsys)
     assert lines[-2].startswith(
         f"The estate card printed on {printed['printed']} is out of date")
     assert lines[-1] == REMINDER.format(cfg=cfg)
     _print_card(cfg, tmp_path)
     assert "estate card" not in "\n".join(_status(cfg, capsys))
+
+
+def test_a_table_never_registered_is_not_on_the_card(tmp_path, capsys):
+    """#1184: a [repos.beta] table that was never registered with 'repo
+    add' is on no disc, so the card does not name it, and adding it does
+    not make the printed card out of date ('config check' names it)."""
+    cfg = _archive(tmp_path)
+    _register(tmp_path, "alpha")
+    _print_card(cfg, tmp_path)
+    _write_config(tmp_path, split=False, repos=("alpha", "beta"))
+    assert "estate card" not in "\n".join(_status(cfg, capsys))
+    _print_card(cfg, tmp_path)
+    card = (tmp_path / "estate-card.txt").read_text(encoding="utf-8")
+    assert "  Backup sets : alpha\n" in card
+    assert "beta" not in card
 
 
 def test_a_recorded_split_makes_the_card_out_of_date(tmp_path, capsys):
