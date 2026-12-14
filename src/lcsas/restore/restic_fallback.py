@@ -85,6 +85,13 @@ from lcsas.restore._disc_search import (
     RestoreAbortedError as RestoreAbortedError,
 )
 
+
+def visible_text(text: str) -> str:
+    """*text* with control characters shown as escapes, as the reader
+    prints names from a snapshot (#781).  Public for the owner side,
+    which prints snapshot paths and hostnames too (#1191)."""
+    return _visible(text)
+
 # ── Progress reporting tunables ──────────────────────────────────
 #
 # Tier-3 restore is slow (a few MB/s at best).  An heir watching a quiet

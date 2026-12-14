@@ -443,7 +443,7 @@ def _report_source_gaps(gaps: Any) -> None:
     refusal: the discs carry those snapshots too, and a restore that
     names one brings it back.  Paths and hostnames come from the
     snapshots, so control characters are shown as escapes."""
-    from lcsas.restore._disc_search import _visible
+    from lcsas.restore.restic_fallback import visible_text as _visible
 
     def source(s: Any) -> str:
         paths = ", ".join(_visible(p) for p in s.paths) or "(no paths recorded)"
