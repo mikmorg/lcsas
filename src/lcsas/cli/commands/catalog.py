@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shlex
 import sqlite3
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -506,14 +507,22 @@ def cmd_catalog_rebuild(args: argparse.Namespace) -> int:
 
     # #957: a disc knows the last label number of its own burn session,
     # not of sessions staged after it.  Say where numbering continues, so
-    # an owner holding a newer disc reads it before staging.
+    # an owner holding a newer disc reads it before staging.  #1181: a
+    # rebuild refuses an output that holds records, so the newer disc is
+    # read in a new rebuild of every disc, once this one is moved aside.
     if result.label_mark:
         seen = (f" ({result.label_mark_label})"
                 if result.label_mark_label else "")
+        name = output_db.name
         logger.info(
             "Labels continue after number %04d%s, the highest number any "
             "disc read here knows. If you hold a disc with a higher number, "
-            "read it too before staging.", result.label_mark, seen,
+            "rebuild again with it before staging: move %s, %s-wal and "
+            "%s-shm (those that are there) out of %s, then read every disc "
+            "in one command: lcsas catalog rebuild %s <its folder> --output "
+            "%s", result.label_mark, seen, name, name, name,
+            output_db.parent, " ".join(shlex.quote(str(d)) for d in disc_dirs),
+            shlex.quote(str(output_db)),
         )
 
     # FMA-06: mixed-age disc boxes carry conflicting catalog views; the
@@ -635,10 +644,11 @@ def cmd_catalog_backup(args: argparse.Namespace) -> int:
         "backup to %s, then record the discs burned since it: lcsas catalog "
         "import-receipts %s%s*.json. If that says a volume's number is "
         "above every label in the catalog, the backup is older than a "
-        "staged volume: rebuild the catalog from the newest disc instead "
-        "(lcsas catalog rebuild). Anything else recorded after this backup "
-        "must then be recorded again.",
+        "staged volume: move it out again and rebuild the catalog from the "
+        "newest disc instead (lcsas catalog rebuild <newest disc folder> "
+        "--output %s). Anything else recorded after this backup must then "
+        "be recorded again.",
         name, name, name, db_path.parent, name, db_path,
-        db_path.parent / "receipts", os.sep,
+        db_path.parent / "receipts", os.sep, db_path,
     )
     return 0

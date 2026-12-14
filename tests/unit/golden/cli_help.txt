@@ -602,8 +602,8 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
   --output OUTPUT, -o OUTPUT
-                        Path for the rebuilt master catalog (created or merged
-                        into).
+                        Path for the rebuilt master catalog: a new file, or
+                        one that holds no catalog records.
 ===== lcsas catalog backup --help =====
 usage: lcsas catalog backup [-h] [--force] dest
 

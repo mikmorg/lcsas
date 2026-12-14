@@ -834,7 +834,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--output", "-o",
         type=Path,
         required=True,
-        help="Path for the rebuilt master catalog (created or merged into).",
+        help="Path for the rebuilt master catalog: a new file, or one "
+             "that holds no catalog records.",
     )
 
     cat_backup_p = cat_sub.add_parser(
