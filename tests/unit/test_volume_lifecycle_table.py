@@ -604,17 +604,6 @@ def _rebuild(env: Env, *, own_disc: bool) -> int:
     return rc
 
 
-def _rebuild_into_old_catalog(env: Env) -> int:
-    """The catalog as it was when the volume was staged (its own disc's
-    copy) is brought up to date from a newer disc."""
-    later = _later_disc(env)
-    out = env.root / "old.db"
-    shutil.copy(_own_disc(env) / "catalog.db", out)
-    rc = _main("catalog", "rebuild", "--output", str(out), str(later))
-    _adopt(env, out)
-    return rc
-
-
 def _watch_label(env: Env, orch: Any) -> None:
     """Observe the first volume *orch* masters (the one the stage events
     make, and which may not survive)."""
@@ -820,9 +809,6 @@ EVENTS: dict[str, Event] = {
     "catalog rebuilt from discs, without its own disc": Event(
         "lcsas catalog rebuild --output NEW <a later disc>",
         lambda env: _rebuild(env, own_disc=False)),
-    "an old catalog is brought up to date from a later disc": Event(
-        "lcsas catalog rebuild --output OLD <a later disc>",
-        _rebuild_into_old_catalog),
 }
 
 # The commands that delete volumes.  ``session abort`` is the one that
@@ -2432,28 +2418,6 @@ TABLE: dict[str, list[dict[str, str]]] = {
         R("STAGING + disc", "STAGING", "Home ACTIVE"),
         R("BURNING", "BURNING",
           events="NOTE Catalog rebuild: burn state unknown"),
-        R("BURNING, was BURNED", "BURNING"),
-        R("BURNING + disc", "BURNING", "Home ACTIVE"),
-        R("BURNED, rebuilt", "BURNED"),
-        R("BURNED + disc", "BURNED", "Home ACTIVE"),
-        R("VERIFIED + disc", "VERIFIED", "Home ACTIVE"),
-        R("VERIFIED", "VERIFIED"),
-        R("CONSOLIDATING + disc", "CONSOLIDATING", "Home ACTIVE"),
-        R("CONSOLIDATING", "CONSOLIDATING"),
-        R("DEPRECATED + disc", "DEPRECATED", "Home ACTIVE"),
-        R("DEPRECATED", "DEPRECATED"),
-        R("DEPRECATED, lost", "DEPRECATED", "Home DESTROYED"),
-        R("DESTROYED + disc", "DESTROYED", "Home ACTIVE"),
-        R("DESTROYED", "DESTROYED"),
-    ],
-    "an old catalog is brought up to date from a later disc": [
-        R("STAGING", "STAGING",
-          deleted_by="abort-volume abort"),
-        R("STAGING, rebuilt", "STAGING"),
-        R("STAGING, burn evidence", "STAGING"),
-        R("STAGING + disc", "STAGING", "Home ACTIVE"),
-        R("BURNING", "BURNING",
-          deleted_by="abort-volume abort"),
         R("BURNING, was BURNED", "BURNING"),
         R("BURNING + disc", "BURNING", "Home ACTIVE"),
         R("BURNED, rebuilt", "BURNED"),

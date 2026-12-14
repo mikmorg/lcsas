@@ -1137,9 +1137,9 @@ _NOT_RECORDS = frozenset({"schema_version", "locations", "sqlite_sequence"})
 def _refuse_output_with_records(output_db: Path) -> None:
     """Raise :class:`RebuildRefusedError` when *output_db* already holds a
     catalog's records, or when a ``-wal`` or ``-journal`` file of a
-    catalog that was moved away is beside it (#1181).  Read without
-    writing it; a file SQLite cannot read is left to :func:`_open_output`
-    to report.
+    catalog that was moved away is beside it (#1181).  Only read, before
+    any migration; a file SQLite cannot read is left to
+    :func:`_open_output` to report.
 
     A rebuild makes a catalog from discs alone.  Merged into a catalog
     that holds records, its rows were kept beside the discs' (disc
@@ -1169,8 +1169,12 @@ def _refuse_output_with_records(output_db: Path) -> None:
             )
         return
     try:
+        # mode=rw, not ro: a read-only connection leaves an empty -wal and
+        # -shm beside a WAL catalog when it closes; this one only reads,
+        # and removes them as the last connection.  It never creates the
+        # file.
         conn = sqlite3.connect(
-            sqlite_file_uri(output_db.resolve(), "mode=ro"), uri=True,
+            sqlite_file_uri(output_db.resolve(), "mode=rw"), uri=True,
         )
     except sqlite3.Error:
         return

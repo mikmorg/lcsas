@@ -22,9 +22,11 @@ import sqlite3
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from lcsas.cli.main import main
 from lcsas.db.connection import get_connection
-from lcsas.db.rebuild import rebuild_catalog
+from lcsas.db.rebuild import RebuildRefusedError, rebuild_catalog
 from lcsas.db.repos import register_repo
 from lcsas.db.schema import create_all
 from lcsas.db.snapshots import (
@@ -231,7 +233,8 @@ def test_rebuild_fills_blanked_rows_from_an_older_disc(tmp_path: Path) -> None:
 
 
 def test_rebuild_keeps_values_already_in_the_output(tmp_path: Path) -> None:
-    """A filled row in the output catalog is never overwritten by a disc."""
+    """A filled row in the output catalog is never overwritten by a disc:
+    a rebuild into a catalog that holds records is refused (#1181)."""
     master = _master(tmp_path, tmp_path / "mirror")
     old_disc = tmp_path / "old_disc"
     copy_file(master, old_disc / "catalog.db")
@@ -242,5 +245,6 @@ def test_rebuild_keeps_values_already_in_the_output(tmp_path: Path) -> None:
                  "WHERE snapshot_id = 's1'")
     conn.commit()
     conn.close()
-    assert rebuild_catalog([old_disc], rebuilt).ok
+    with pytest.raises(RebuildRefusedError):
+        rebuild_catalog([old_disc], rebuilt)
     assert json.loads(_rows(rebuilt)["s1"][2]) == ["/kept"]

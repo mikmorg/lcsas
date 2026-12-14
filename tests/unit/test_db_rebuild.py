@@ -102,8 +102,9 @@ def merged(
 ) -> tuple[rebuild.RebuildResult, Path]:
     """Rebuild a catalog from *discs* in every order they can be given.
 
-    Each order rebuilds into a fresh copy of the catalog *into*, or into
-    a new catalog.  Every order must give the same tables and the same
+    Each order rebuilds into a fresh copy of the catalog *into* (one
+    that holds no records but locations: a rebuild refuses any other,
+    #1181), or into a new catalog.  Every order must give the same tables and the same
     result (counts, warnings, errors, as-of date, label mark): a catalog
     rebuild does not depend on the order of its discs (FMA-06, #686).
     Returns the result and the catalog of the first order (the order
@@ -173,8 +174,9 @@ class TestRebuildMerge:
         target_conn.close()
 
     def test_merge_packs_deduplicates_by_sha256(self, tmp_path):
-        """Packs are merged with natural-key deduplication (INSERT OR IGNORE)."""
-        target_db = tmp_path / "target.db"
+        """Packs are merged with natural-key deduplication: a pack two
+        discs list is one pack."""
+        target_db = _disc_catalog(tmp_path, "disc0")
         target_conn = get_connection(target_db)
         schema.create_all(target_conn)
 
@@ -211,11 +213,11 @@ class TestRebuildMerge:
         source_conn.commit()
         source_conn.close()
 
-        # Merge into the catalog that already holds the pack.
-        result, output = merged(tmp_path, source_db.parent, into=target_db)
+        # Both discs list the pack.
+        result, output = merged(tmp_path, target_db.parent, source_db.parent)
 
-        # Pack should not be duplicated (INSERT OR IGNORE)
-        assert result.packs_merged == 0
+        # The pack is merged once, from the disc merged first.
+        assert result.packs_merged == 1
         count = _scalar(
             output, "SELECT COUNT(*) FROM packs WHERE sha256 = ?", (pack_sha,)
         )
@@ -263,9 +265,11 @@ class TestRebuildMerge:
         disc2_cat = disc2_dir / "catalog.db"
         disc2_conn = get_connection(disc2_cat)
         schema.create_all(disc2_conn)
-        disc2_conn.execute(
+        # A later disc of the archive lists every repository (#1182).
+        disc2_conn.executemany(
             "INSERT INTO repositories (repo_id, name, mirror_path) VALUES (?, ?, ?)",
-            ("repo2", "Repo 2", "/mnt/mirror2"),
+            [("repo1", "Repo 1", "/mnt/mirror1"),
+             ("repo2", "Repo 2", "/mnt/mirror2")],
         )
         disc2_conn.execute(
             "INSERT INTO volumes (label, uuid, media_type, capacity_bytes, status) "
@@ -309,20 +313,9 @@ class TestRebuildMerge:
 
     def test_merge_snapshots(self, tmp_path):
         """Test step 5: snapshots are merged correctly."""
-        target_db = tmp_path / "target.db"
-        target_conn = get_connection(target_db)
-        schema.create_all(target_conn)
-
         source_db = _disc_catalog(tmp_path, "disc")
         source_conn = get_connection(source_db)
         schema.create_all(source_conn)
-
-        # Create repo first
-        target_conn.execute(
-            "INSERT INTO repositories (repo_id, name, mirror_path) VALUES (?, ?, ?)",
-            ("repo1", "Test", "/mnt/mirror"),
-        )
-        target_conn.commit()
 
         source_conn.execute(
             "INSERT INTO repositories (repo_id, name, mirror_path) VALUES (?, ?, ?)",
@@ -342,8 +335,7 @@ class TestRebuildMerge:
         source_conn.close()
 
         # Merge
-        target_conn.close()
-        result, output = merged(tmp_path, source_db.parent, into=target_db)
+        result, output = merged(tmp_path, source_db.parent)
         target_conn = get_connection(output)
 
         # Verify snapshot was merged
@@ -359,21 +351,11 @@ class TestRebuildMerge:
         target_conn.close()
 
     def test_merge_volume_packs_with_id_translation(self, tmp_path):
-        """Test step 6: volume_packs with ID translation across DBs."""
-        target_db = tmp_path / "target.db"
-        target_conn = get_connection(target_db)
-        schema.create_all(target_conn)
-
+        """Test step 6: volume_packs with ID translation across DBs: the
+        disc's volume and pack ids are not the rebuilt catalog's."""
         source_db = _disc_catalog(tmp_path, "disc")
         source_conn = get_connection(source_db)
         schema.create_all(source_conn)
-
-        # Setup repos in both
-        target_conn.execute(
-            "INSERT INTO repositories (repo_id, name, mirror_path) VALUES (?, ?, ?)",
-            ("repo1", "Test", "/mnt/mirror"),
-        )
-        target_conn.commit()
 
         source_conn.execute(
             "INSERT INTO repositories (repo_id, name, mirror_path) VALUES (?, ?, ?)",
@@ -381,15 +363,17 @@ class TestRebuildMerge:
         )
         source_conn.commit()
 
-        # Add volume with pack in source
+        # Add volume with pack in source, with ids a new catalog would
+        # not give them.
         source_conn.execute(
-            "INSERT INTO volumes (label, uuid, media_type, capacity_bytes, status) "
-            "VALUES (?, ?, ?, ?, ?)",
-            ("VOL001", "uuid-001", "BD25", 25000000000, "VERIFIED"),
+            "INSERT INTO volumes (volume_id, label, uuid, media_type, "
+            "capacity_bytes, status) VALUES (?, ?, ?, ?, ?, ?)",
+            (77, "VOL001", "uuid-001", "BD25", 25000000000, "VERIFIED"),
         )
         source_conn.execute(
-            "INSERT INTO packs (sha256, size_bytes, repo_id) VALUES (?, ?, ?)",
-            ("a" * 64, 5000, "repo1"),
+            "INSERT INTO packs (pack_id, sha256, size_bytes, repo_id) "
+            "VALUES (?, ?, ?, ?)",
+            (55, "a" * 64, 5000, "repo1"),
         )
         # Get auto-incremented IDs
         src_vol_id = source_conn.execute(
@@ -408,8 +392,7 @@ class TestRebuildMerge:
         source_conn.close()
 
         # Merge
-        target_conn.close()
-        result, output = merged(tmp_path, source_db.parent, into=target_db)
+        result, output = merged(tmp_path, source_db.parent)
         target_conn = get_connection(output)
 
         # Verify volume_packs was created with correct ID translation
@@ -1416,13 +1399,8 @@ class TestRebuildRollbackReached:
         self, tmp_path: Path,
     ) -> None:
         """The failed disc is the freshest and touched a volume and a
-        split record the master already had.  Its freshness for them is
-        rolled back with its rows, so a staler disc that is still newer
-        than the master decides both."""
-        master = _build_disc(
-            tmp_path, "master", STALE_MTIME,
-            [(_label(1), "uuid-1", "VERIFIED", "2026-01-01 00:00:00")],
-        )
+        split record a staler disc also has.  Its freshness for them is
+        rolled back with its rows, so the staler disc decides both."""
         failing = _build_disc(
             tmp_path, "failing", STALE_MTIME,
             [(_label(1), "uuid-1", "DESTROYED", "2026-01-01 00:00:00"),
@@ -1449,7 +1427,7 @@ class TestRebuildRollbackReached:
             (),
         )])
 
-        output = master / "catalog.db"
+        output = tmp_path / "rebuilt.db"
         result = rebuild.rebuild_catalog([failing, middle], output)
 
         assert (result.discs_processed, result.discs_skipped) == (1, 1)
@@ -1462,99 +1440,6 @@ class TestRebuildRollbackReached:
         assert _scalar(
             output, "SELECT COUNT(*) FROM volumes WHERE uuid = ?", ("uuid-3",),
         ) == 0
-
-
-class TestRebuildIntoMaster:
-    """A rebuild into an existing master catalog: its rows set a baseline
-    of (newest row, +inf), so only a strictly newer disc overrides it."""
-
-    def test_master_newer_status_beats_a_staler_disc(
-        self, tmp_path: Path,
-    ) -> None:
-        master = _build_disc(
-            tmp_path, "master", STALE_MTIME,
-            [(_label(1), "uuid-1", "DESTROYED", "2026-03-01 00:00:00")],
-        )
-        disc = _build_disc(
-            tmp_path, "disc", FRESH_MTIME,
-            [(_label(1), "uuid-1", "VERIFIED", "2026-01-01 00:00:00")],
-        )
-        output = master / "catalog.db"
-        result = rebuild.rebuild_catalog([disc], output)
-        assert result.ok
-        assert _status(output, "uuid-1") == "DESTROYED"
-        assert result.warnings == [
-            _resurrection(_label(1), "VERIFIED", "DESTROYED"),
-        ]
-
-    def test_equal_rows_do_not_override_the_master(
-        self, tmp_path: Path,
-    ) -> None:
-        master = _build_disc(
-            tmp_path, "master", STALE_MTIME,
-            [(_label(1), "uuid-1", "VERIFIED", "2026-02-01 00:00:00")],
-        )
-        disc = _build_disc(
-            tmp_path, "disc", FRESH_MTIME,
-            [(_label(1), "uuid-1", "DESTROYED", "2026-02-01 00:00:00")],
-        )
-        output = master / "catalog.db"
-        result = rebuild.rebuild_catalog([disc], output)
-        assert result.ok
-        assert _status(output, "uuid-1") == "VERIFIED"
-        assert result.warnings == []
-
-    def test_a_strictly_fresher_disc_overrides_the_master(
-        self, tmp_path: Path,
-    ) -> None:
-        master = _build_disc(
-            tmp_path, "master", STALE_MTIME,
-            [(_label(1), "uuid-1", "VERIFIED", "2026-02-01 00:00:00")],
-        )
-        disc = _build_disc(
-            tmp_path, "disc", STALE_MTIME,
-            [(_label(1), "uuid-1", "DESTROYED", "2026-02-01 00:00:00"),
-             (_label(2), "uuid-2", "VERIFIED", "2026-02-02 00:00:00")],
-        )
-        output = master / "catalog.db"
-        result = rebuild.rebuild_catalog([disc], output)
-        assert result.ok
-        assert _status(output, "uuid-1") == "DESTROYED"
-        assert result.warnings == []
-
-    def test_master_without_a_split_stays_cleared(
-        self, tmp_path: Path,
-    ) -> None:
-        """The master knows repo1 through newer rows and records no split:
-        an older disc's split does not come back."""
-        master = _build_disc(
-            tmp_path, "master", STALE_MTIME,
-            [(_label(2), "uuid-2", "VERIFIED", "2026-03-01 00:00:00")],
-        )
-        disc = TestRebuildKeepsPasswordSplits._disc_with_split(
-            tmp_path, "d1", FRESH_MTIME,
-            (2, 3, 7, "2026-02-01T00:00:00+00:00"),
-        )
-        output = master / "catalog.db"
-        result = rebuild.rebuild_catalog([disc], output)
-        assert result.ok and result.splits_merged == 0
-        assert _split(output) is None
-
-    def test_a_newer_disc_split_reaches_the_master(
-        self, tmp_path: Path,
-    ) -> None:
-        master = _build_disc(
-            tmp_path, "master", STALE_MTIME,
-            [(_label(2), "uuid-2", "VERIFIED", "2026-03-01 00:00:00")],
-        )
-        disc = TestRebuildKeepsPasswordSplits._disc_with_split(
-            tmp_path, "d1", STALE_MTIME,
-            (2, 3, 7, "2026-04-01T00:00:00+00:00"),
-        )
-        output = master / "catalog.db"
-        result = rebuild.rebuild_catalog([disc], output)
-        assert result.ok and result.splits_merged == 1
-        assert _split(output) == (2, 3, 7)
 
 
 def test_every_message_in_order(tmp_path: Path, caplog) -> None:

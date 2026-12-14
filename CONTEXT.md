@@ -199,8 +199,11 @@ _Avoid_: holographic catalog, on-disc catalog
 **Catalog rebuild**:
 Making a catalog from disc catalogs (`lcsas catalog rebuild`), when the
 master catalog is lost or stale. The result does not depend on the order the
-discs are given in. One module owns the merge (`_merge_disc_catalogs` in
-`db/rebuild.py`).
+discs are given in. It is always a new catalog, read from every disc in one
+run: a catalog that holds records is refused, so discs read in one run or in
+several give the same catalog. The discs must be of one archive: discs that
+share no repository and no volume are refused. One module owns the merge
+(`_merge_disc_catalogs` in `db/rebuild.py`).
 
 **Freshness**:
 How recent a catalog is: the newest timestamp in its rows. The file's

@@ -717,7 +717,12 @@ copy of the catalog as it was when that disc was made.
 
    It prints what it found, and then what it could not know. More than one
    disc may be named in one command; the newest disc is the one that
-   matters.
+   matters. Name every disc you mean to read in that one command: the
+   rebuild refuses a catalog file that already holds records. To read a
+   disc you find later, move the rebuilt catalog aside as above and run the
+   command again with every disc (the rebuild prints that command). It
+   also refuses discs of two archives, naming each disc and its
+   repositories: leave out the discs of the other archive.
 
 2. Record the discs of the newest burn session. The copy on a disc was made
    just before that disc was burned, so it does not know where the discs
