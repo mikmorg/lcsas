@@ -27,7 +27,7 @@ from lcsas.log import get_logger, log_to_stderr
 if TYPE_CHECKING:
     from lcsas.config.settings import LCSASConfig
     from lcsas.config.table_join import TableJoin
-    from lcsas.db.models import Repository
+    from lcsas.db.models import KeyEscrow, Repository
 
 logger = get_logger()
 
@@ -125,16 +125,25 @@ def cmd_key_card(args: argparse.Namespace) -> int:
         return 1
 
     check_code: str | None = None
-    if not args.no_check_code:
-        pw_file = repo_cfg.password_file
-        if not pw_file.exists():
-            logger.error(
-                "Password file does not exist: %s (use --no-check-code to "
-                "render a card without a transcription check).", pw_file,
-            )
-            return 1
-        password = _read_password_file(pw_file)
-        check_code = _check_code(password)
+    pw_file = repo_cfg.password_file
+    if not args.no_check_code and not pw_file.exists():
+        logger.error(
+            "Password file does not exist: %s (use --no-check-code to "
+            "render a card without a transcription check).", pw_file,
+        )
+        return 1
+    # Said on stderr: with no --output the card itself is on stdout.
+    with log_to_stderr():
+        _say_card_split(args, config, repo_name)
+        if pw_file.exists():
+            password = _read_password_file(pw_file)
+            # #1213: what the heir cannot type back, and whether the
+            # password opens the repository, before the card certifies it.
+            _say_password_typing(repo_name, pw_file)
+            _check_card_password(args, repo_name, repo_cfg.mirror_path,
+                                 pw_file, password)
+            if not args.no_check_code:
+                check_code = _check_code(password)
 
     card = _recovery_card_text(
         repo=repo_name,
@@ -157,6 +166,121 @@ def cmd_key_card(args: argparse.Namespace) -> int:
     else:
         print(card, end="")
     return 0
+
+
+def _say_password_typing(repo: str, pw_file: Path) -> None:
+    """#1213: the #968 warnings ``config check`` gives, for the password
+    a card is made for: a second line, and what a person cannot type
+    back from paper (a byte-order mark, a space at either end, a tab, a
+    letter outside ASCII)."""
+    from lcsas.config.settings import (
+        password_file_lines_warning,
+        password_typing_warnings,
+    )
+
+    note = password_file_lines_warning(pw_file)
+    if note is not None:
+        logger.warning("repository '%s': %s", repo, note)
+    for typing_note in password_typing_warnings(
+            pw_file, multi_line=note is not None):
+        logger.warning("repository '%s': %s", repo, typing_note)
+
+
+def _check_card_password(
+    args: argparse.Namespace, repo: str, mirror: Path, pw_file: Path,
+    password: bytes,
+) -> None:
+    """#1213: a password card only for a password that opens the
+    repository.  Raises :class:`PasswordRefusedError` when the mirror's
+    key files reject it, or cannot be read; warns, and lets the card be
+    made, when the mirror's keys/ is not there to check against.
+    ``--no-verify-repo`` skips the check."""
+    from lcsas.exceptions import PasswordRefusedError
+    from lcsas.restore.restic_fallback import (
+        IntegrityError,
+        NoKeyUnlockedError,
+        try_keys,
+    )
+
+    if getattr(args, "no_verify_repo", False):
+        logger.warning(
+            "Skipping the check that the password in %s opens repository "
+            "'%s' (--no-verify-repo).", pw_file, repo,
+        )
+        return
+    keys_dir = mirror / "keys"
+    try:
+        present = keys_dir.is_dir() and any(
+            p.is_file() for p in keys_dir.iterdir())
+    except OSError:
+        present = False
+    if not present:
+        logger.warning(
+            "The password in %s was NOT checked against repository '%s': "
+            "%s holds no key file. Once the mirror is there, check it: "
+            "lcsas%s password verify --repo %s --password-file %s",
+            pw_file, repo, keys_dir, _typed_globals(args), repo, pw_file,
+        )
+        return
+    skip = ("To make the card without this check, add --no-verify-repo. "
+            "No card was printed.")
+    try:
+        try_keys(keys_dir, password)
+    except NoKeyUnlockedError as e:
+        if not e.rejected:
+            damaged = "; ".join(why for _, why in e.corrupt)
+            raise PasswordRefusedError(
+                f"Cannot check the password in {pw_file} against repository "
+                f"'{repo}': every key file under {keys_dir} is unreadable or "
+                f"corrupt ({damaged}). Repair the mirror's keys/. {skip}"
+            ) from None
+        raise PasswordRefusedError(
+            f"The password in {pw_file} does NOT open repository '{repo}' "
+            f"({len(e.rejected)} key file(s) checked under {keys_dir}), so the "
+            f"discs would not open with a card of it. password_file under "
+            f"[repos.{repo}] in lcsas.toml must name the file of the "
+            f"password that opens it now. Check a file with: lcsas"
+            f"{_typed_globals(args)} password verify --repo {repo} "
+            f"--password-file <file>. {skip}"
+        ) from None
+    except IntegrityError as e:
+        raise PasswordRefusedError(
+            f"Cannot check the password in {pw_file} against repository "
+            f"'{repo}': {e}. {skip}"
+        ) from None
+
+
+def _say_card_split(
+    args: argparse.Namespace, config: LCSASConfig, repo: str,
+) -> None:
+    """#1212: a password card for a backup set whose split the catalog
+    records says so.  The discs send the heir to its share cards, and a
+    password card is a whole copy of the password.  Silent when there is
+    no catalog, or it cannot be read."""
+    from lcsas.config.table_join import Reads, TableJoin
+    from lcsas.db.key_escrow import get_split_for_repo
+    from lcsas.exceptions import LcsasError
+
+    db_path = _resolve_db_path(args, config)
+    if not db_path.exists():
+        return
+    try:
+        with _open_catalog(args, config, mode="read", db_path=db_path) as conn:
+            found = TableJoin.of(conn, config, reads=Reads.NONE).find(repo)
+            record = (get_split_for_repo(conn, found.repo_id)
+                      if found is not None else None)
+    except (LcsasError, sqlite3.Error, ValueError, OSError) as e:
+        logger.debug("No split check for the password card: %s", e)
+        return
+    if record is None:
+        return
+    logger.warning(
+        "The catalog records a %d-of-%d split of repository '%s' (split ID "
+        "%05d): its discs tell the heir to rebuild the password from share "
+        "cards. A password card holds the whole password: keep it as safe "
+        "as all of the share cards together.",
+        record.threshold, record.shares, repo, record.slip39_id,
+    )
 
 
 def _verify_password_unlocks_repo(
@@ -362,7 +486,7 @@ def _warn_if_weak_password(password: bytes) -> None:
 
 def _check_split_repo_registered(
     args: argparse.Namespace, config: LCSASConfig
-) -> tuple[TableJoin, Repository]:
+) -> tuple[TableJoin, Repository, KeyEscrow | None]:
     """Refuse a split whose repository is not in the catalog (#571).
 
     ``password split`` records the split under the catalog repo_id that
@@ -373,9 +497,11 @@ def _check_split_repo_registered(
     when the repository is not registered in it, so the caller can stop
     before any share exists.  Returns the config join and the row, for
     the key-file check once the password is read
-    (:func:`_split_key_doubt`).
+    (:func:`_split_key_doubt`), and the split the catalog already records
+    for it, if any (#1211).
     """
     from lcsas.config.table_join import Reads, TableJoin, TableRefusedError
+    from lcsas.db.key_escrow import get_split_for_repo
     from lcsas.exceptions import (
         CatalogError,
         CatalogLockTimeout,
@@ -390,6 +516,8 @@ def _check_split_repo_registered(
         with _open_catalog(args, mode="write-existing", db_path=db_path) as conn:
             join = TableJoin.of(conn, config, reads=Reads.NONE)
             repo = join.find(name)
+            recorded = (get_split_for_repo(conn, repo.repo_id)
+                        if repo is not None else None)
     except CatalogLockTimeout:
         raise  # main() names the holder; nothing was written
     except CatalogUnreadableError as e:  # a damaged file: there, not missing
@@ -427,7 +555,7 @@ def _check_split_repo_registered(
             f"{db_path}. Register it first with 'lcsas --config ... repo add "
             f"{name} {mirror}', then split again. No shares were written."
         )
-    return join, repo
+    return join, repo, recorded
 
 
 def _split_key_doubt(
@@ -454,6 +582,21 @@ def _unopenable_catalog(db_path: Path, exc: BaseException) -> str:
     )
 
 
+def _password_changed(recorded_key: str, mirror_path: Path | None) -> bool:
+    """True when the key file recorded for a repository is no longer in
+    its mirror at *mirror_path*: its password was changed since.  The
+    test ``stage`` makes (#956)."""
+    from lcsas.utils.fs import read_repo_key_ids
+
+    if mirror_path is None or not recorded_key:
+        return False
+    try:
+        keys = read_repo_key_ids(mirror_path)
+    except OSError:
+        return False
+    return bool(keys) and recorded_key not in keys
+
+
 def _say_old_discs_need_old_password(
     name: str, recorded_key: str, mirror_path: Path | None,
 ) -> None:
@@ -465,19 +608,65 @@ def _say_old_discs_need_old_password(
     file its password opens; after that, nothing shows the change.
     """
     from lcsas.burn.orchestrator import KEEP_OLD_PASSWORD
-    from lcsas.utils.fs import read_repo_key_ids
 
-    if mirror_path is None or not recorded_key:
-        return
-    try:
-        keys = read_repo_key_ids(mirror_path)
-    except OSError:
-        return
-    if keys and recorded_key not in keys:
+    if _password_changed(recorded_key, mirror_path):
         logger.warning(
             "The password of '%s' changed since its key file was recorded. "
             "%s", name, KEEP_OLD_PASSWORD,
         )
+
+
+def _confirm_replacing_split(
+    args: argparse.Namespace, repo: Repository, old: KeyEscrow,
+    mirror_path: Path | None,
+) -> bool:
+    """#1211: before a new split replaces the split the catalog records
+    for *repo*, say what that does to the share cards handed out, and ask.
+
+    True when the split may go on, False when the owner does not type
+    'yes'.  Raises :class:`PasswordRefusedError` when there is no
+    terminal to ask on and no ``--yes``.  After a
+    password change (the recorded key file is gone from the mirror,
+    #956) it does not ask: the old cards rebuild a password that no
+    longer opens the mirror, ``stage`` refuses until the new password is
+    split, and its refusal names this command.
+    """
+    from lcsas.exceptions import PasswordRefusedError
+
+    was = (f"a {old.threshold}-of-{old.shares} split of repository "
+           f"'{repo.name}' (split ID {old.slip39_id:05d}, split on "
+           f"{old.split_at[:10]})")
+    if _password_changed(repo.encryption_key_id, mirror_path):
+        logger.warning(
+            "The catalog records %s, made before the password changed. This "
+            "new split replaces that record: give every share holder a new "
+            "card.", was,
+        )
+        return True
+    logger.warning(
+        "The catalog already records %s. A new split replaces that record: "
+        "discs staged from now on name the new split ID, and the new share "
+        "cards cannot be combined with the old ones, so give every share "
+        "holder a new card. The old cards still rebuild a password that "
+        "opens the repository: take them back and destroy them once every "
+        "share holder has a new one. A new split cannot replace one lost "
+        "card of the old split: see \"A SHARE CARD IS LOST\" in "
+        "docs/ESTATE_PLANNING.md.", was,
+    )
+    if getattr(args, "yes", False):
+        return True
+    try:
+        confirmed = _confirm(
+            "Type 'yes' to make a new split and replace the recorded one, "
+            "or anything else to cancel: "
+        )
+    except (EOFError, OSError):
+        raise PasswordRefusedError(
+            "No terminal available for confirmation (redirected input). No "
+            "shares were written. Run it from a terminal, or add --yes to "
+            "replace the recorded split without asking."
+        ) from None
+    return confirmed
 
 
 def _table_mirror(join: TableJoin, repo_id: str) -> Path | None:
@@ -627,6 +816,7 @@ def _record_existing_split(args: argparse.Namespace) -> int:
         KeyShareError,
         check_share,
         decode_master_secret,
+        decode_share_text,
         extract_mnemonic,
         recover_secret,
         share_identifier,
@@ -691,7 +881,9 @@ def _record_existing_split(args: argparse.Namespace) -> int:
         if not card.is_file():
             logger.error("Share file does not exist: %s", card)
             return 1
-        text = card.read_text(encoding="utf-8")
+        # #1220: UTF-16 (PowerShell's `>`) and non-text bytes are read
+        # as the combiners read them (#967).
+        text = decode_share_text(card.read_bytes())
         try:
             mnemonic = extract_mnemonic(text, source=str(card))
         except KeyShareError as e:
@@ -973,7 +1165,7 @@ def cmd_key_split(args: argparse.Namespace) -> int:
     # The split is recorded under the repository's catalog repo_id.  Check
     # it is registered before any share exists (#571): a split the catalog
     # cannot record would have to be done again, with new share cards.
-    registered: tuple[TableJoin, Repository] | None = None
+    registered: tuple[TableJoin, Repository, KeyEscrow | None] | None = None
     if config is not None:
         try:
             registered = _check_split_repo_registered(args, config)
@@ -1037,7 +1229,7 @@ def cmd_key_split(args: argparse.Namespace) -> int:
     # #1156 review: the key file the password opens must not say the
     # table is another repository than the one the split is recorded on.
     if registered is not None:
-        join, repo = registered
+        join, repo, _ = registered
         doubt = _split_key_doubt(join, args.repo, repo, key_file,
                                  not args.no_verify_repo)
         if doubt is not None:
@@ -1049,6 +1241,16 @@ def cmd_key_split(args: argparse.Namespace) -> int:
     if err is not None:
         logger.error("SPLIT FAILED VERIFICATION: %s. Nothing written.", err)
         return 1
+
+    # #1211: a split the catalog already records is replaced only once
+    # the owner has been told what that does to the cards handed out.
+    replaced = registered[2] if registered is not None else None
+    if registered is not None and replaced is not None:
+        join, repo, _ = registered
+        if not _confirm_replacing_split(
+                args, repo, replaced, _table_mirror(join, repo.repo_id)):
+            logger.info("Canceled: no shares were written.")
+            return 0
 
     split_date = date.today().isoformat()
     try:
@@ -1120,12 +1322,17 @@ def cmd_key_split(args: argparse.Namespace) -> int:
             from lcsas.utils.timestamps import utc_now
             logger.warning(
                 "AUDIT %s password split: recorded a %d-of-%d split of "
-                "repository '%s' (id %s, split ID %05d), %s.",
+                "repository '%s' (id %s, split ID %05d), %s.%s",
                 utc_now(), threshold,
                 shares, args.repo, repo_id, split_id,
                 f"made against key file {key_file}" if key_file is not None
                 else "key file not checked (--no-verify-repo): a later "
                 "password change cannot be told from this split",
+                "" if replaced is None else
+                f" It replaces the {replaced.threshold}-of-"
+                f"{replaced.shares} split recorded on "
+                f"{replaced.split_at[:10]} (split ID "
+                f"{replaced.slip39_id:05d}).",
             )
     else:
         not_recorded = (
@@ -1142,12 +1349,15 @@ def cmd_key_split(args: argparse.Namespace) -> int:
         "  Each share and its plain-language card is mode 0600.\n"
         f"  Give the {shares} shares to separate share holders."
     )
-    print(
-        f"NEXT STEP: set split = true (and split_threshold = {threshold}, "
-        f"split_shares = {shares}) under [repos.{args.repo}] in lcsas.toml, or "
-        "under [defaults] if every repository is split, so burned discs "
-        "print share instructions."
-    )
+    # #1220: only when lcsas.toml does not say it already.
+    if config is None or config.repo_split(args.repo) != (
+            True, threshold, shares):
+        print(
+            f"NEXT STEP: set split = true (and split_threshold = {threshold}, "
+            f"split_shares = {shares}) under [repos.{args.repo}] in "
+            "lcsas.toml, or under [defaults] if every repository is split, "
+            "so burned discs print share instructions."
+        )
     print(
         "SECURITY: the password was never printed. Store shares apart; any "
         f"{threshold} of {shares} reconstruct it, fewer reveal nothing.",
@@ -1420,8 +1630,10 @@ def cmd_key_verify(args: argparse.Namespace) -> int:
     from lcsas.keyshare import (
         KeyShareError,
         decode_master_secret,
+        decode_share_text,
         extract_mnemonic,
         recover_secret,
+        share_identifier,
     )
 
     config = _load_config_opt(args)
@@ -1456,9 +1668,10 @@ def cmd_key_verify(args: argparse.Namespace) -> int:
                 logger.error("Share file does not exist: %s", sf)
                 return 1
             try:
+                # #1220: read as the combiners read a card (#967).
                 mnemonics.append(
                     extract_mnemonic(
-                        sf.read_text(encoding="utf-8"), source=str(sf)
+                        decode_share_text(sf.read_bytes()), source=str(sf)
                     )
                 )
             except KeyShareError as e:
@@ -1485,6 +1698,9 @@ def cmd_key_verify(args: argparse.Namespace) -> int:
         logger.error("%s", err)
         return 1
 
+    if n_shares:
+        # #1211: cards of a split other than the one the discs name.
+        _say_other_split(args, config, share_identifier(mnemonics[0]))
     n_keys = sum(1 for p in keys_dir.iterdir() if p.is_file())
     # #1003: say what was checked.  The mirror holds today's key files.
     checked = (
@@ -1499,3 +1715,48 @@ def cmd_key_verify(args: argparse.Namespace) -> int:
     else:
         print(f"OK: the password unlocks '{args.repo}' {checked}")
     return 0
+
+
+def _say_other_split(
+    args: argparse.Namespace, config: LCSASConfig, split_id: int,
+) -> None:
+    """#1211: warn when the cards ``password verify`` was given are of
+    another split than the one the catalog records for ``--repo``: discs
+    staged since name the recorded split ID, and cards of two splits do
+    not combine.  Silent when there is no catalog, it cannot be read, or
+    it records no split."""
+    import shlex
+
+    from lcsas.config.table_join import Reads, TableJoin
+    from lcsas.db.key_escrow import get_split_for_repo
+    from lcsas.exceptions import LcsasError
+
+    db_path = _resolve_db_path(args, config)
+    if not db_path.exists():
+        return
+    try:
+        with _open_catalog(args, config, mode="read", db_path=db_path) as conn:
+            repo = TableJoin.of(conn, config, reads=Reads.NONE).find(args.repo)
+            record = (get_split_for_repo(conn, repo.repo_id)
+                      if repo is not None else None)
+    except (LcsasError, sqlite3.Error, ValueError, OSError) as e:
+        logger.debug("No split ID check: %s", e)
+        return
+    if record is None or record.slip39_id == split_id:
+        return
+    globals_ = _typed_globals(args)
+    name = shlex.quote(args.repo)
+    logger.warning(
+        "These cards are of split %05d, but the catalog records split %05d "
+        "of repository '%s' (%d-of-%d, split on %s): discs staged since "
+        "then name split ID %05d, and cards of two splits cannot be combined. "
+        "Make sure every share holder has a card of split %05d. If no card "
+        "of split %05d was handed out, record the split of these cards "
+        "instead, leaving split = true in lcsas.toml: lcsas%s password "
+        "unsplit --repo %s, then lcsas%s password split --repo %s "
+        "--record-existing --share-file %s",
+        split_id, record.slip39_id, args.repo, record.threshold,
+        record.shares, record.split_at[:10], record.slip39_id,
+        record.slip39_id, record.slip39_id, globals_, name, globals_, name,
+        shlex.quote(str(args.share_files[0])),
+    )

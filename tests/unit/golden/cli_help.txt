@@ -1029,6 +1029,7 @@ usage: lcsas password split [-h] --repo REPO [--threshold THRESHOLD]
                             [--shares SHARES] [--password-file PASSWORD_FILE]
                             [--output DIR] [--no-verify-repo]
                             [--record-existing] [--share-file SHARE_FILES]
+                            [--yes]
 
 options:
   -h, --help            show this help message and exit
@@ -1056,6 +1057,8 @@ options:
                         With --record-existing: a share card of that split
                         (repeatable). With K cards the password is also
                         checked against the repository.
+  --yes                 Do not ask before a new split replaces the split the
+                        catalog already records for the repository.
 ===== lcsas password verify --help =====
 usage: lcsas password verify [-h] --repo REPO [--share-file SHARE_FILES]
                              [--password-file PASSWORD_FILE]
@@ -1095,8 +1098,8 @@ options:
   --yes        Do not ask for confirmation.
 ===== lcsas password card --help =====
 usage: lcsas password card [-h] [--repo REPO] [--output FILE]
-                           [--no-check-code] [--check PASSWORD_FILE]
-                           [--code CODE]
+                           [--no-check-code] [--no-verify-repo]
+                           [--check PASSWORD_FILE] [--code CODE]
 
 options:
   -h, --help            show this help message and exit
@@ -1111,6 +1114,9 @@ options:
                         ~16 bits of an oracle (negligible against a high-
                         entropy password) and lets an heir confirm they typed
                         the password correctly.
+  --no-verify-repo      Do not check that the password in password_file opens
+                        the repository's key files: the card is then made even
+                        when it does not.
   --check PASSWORD_FILE
                         Check mode: recompute the check code from a typed-in
                         password file and print MATCH/MISMATCH against the

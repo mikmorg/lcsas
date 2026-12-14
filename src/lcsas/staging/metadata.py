@@ -333,6 +333,8 @@ def split_view(
     config: LCSASConfig,
     escrow_override: tuple[int, int] | None = None,
     recorded: Mapping[str, tuple[int, int]] | None = None,
+    *,
+    record_wins: bool = False,
 ) -> SplitView | None:
     """The archive's password splits, or None when no password is split.
 
@@ -340,6 +342,11 @@ def split_view(
     ``[repos.<name>]`` table, else ``[defaults]``).  Its K/N come from
     *recorded* (the catalog's split records by repository name: KEY-08, the
     split actually performed), else the config.
+
+    *record_wins* (the estate card, #1160 decision 7, #1212): a
+    repository table is split exactly when *recorded* has its split, with
+    that K/N, whatever the config says.  For a catalog that can record
+    splits only; a config with no repository table is unchanged.
 
     *escrow_override* is one recorded K/N for the whole archive (the
     burn passes the first record among the volume's repositories).  It
@@ -358,6 +365,10 @@ def split_view(
     fallback = escrow_override if len(config.repositories) == 1 else None
     by_repo: dict[str, tuple[int, int]] = {}
     for name in sorted(config.repositories):
+        if record_wins:
+            if name in recorded:
+                by_repo[name] = recorded[name]
+            continue
         split, k, n = config.repo_split(name)
         if split:
             by_repo[name] = recorded.get(name) or fallback or (k, n)

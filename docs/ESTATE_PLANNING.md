@@ -103,7 +103,10 @@ theft.
   Register the repository with `lcsas repo add` first. If the catalog does
   not list the repository, or cannot be opened (damaged, or written by a
   newer LCSAS), `password split` stops before it writes any share. A split
-  needs at least 2 shares.
+  needs at least 2 shares. When the catalog already records a split of the
+  repository, `password split` says which one and asks for `yes` before it
+  makes a new one (`--yes` in a script): the new cards replace every card
+  of that split (#1211). See "A SHARE CARD IS LOST" below.
 
 - [ ] **Mark the password as split** so the discs print share instructions —
   set `split = true` (and your `split_threshold` / `split_shares`) in
@@ -278,6 +281,39 @@ The annual READINESS drill (`docs/development/recovery/READINESS_CHECKLIST.txt` 
 "PASSWORD REDUNDANCY") runs that same `lcsas password verify` so a silent
 rotation drift is caught within a year, not at restore time. It is part
 of the [owner schedule](workflows/verify-and-audit.md#owner-schedule).
+
+#### A SHARE CARD IS LOST
+
+A share card is lost, destroyed, or its share holder dies or can no longer
+keep it. The cards that are left still work: any K of them rebuild the
+password. What is gone is the margin: with a 2-of-3 split and one card
+gone, both cards that are left are needed.
+
+No command makes a second copy of one card. A new split makes a whole new
+set of cards, and cards of two splits cannot be combined with each other.
+Choose one:
+
+1. **Keep the split as it is.** Do this only when the card is known to be
+   destroyed, and the cards that are left are enough. Nothing changes on
+   the discs. Note in your estate notes which card is gone. A card that
+   may be in a stranger's hands brings the finder one card closer to K:
+   choose 2.
+2. **Split again and replace every card.**
+   - Split the same password into a new, empty folder:
+     `lcsas --config ... password split --repo R --output NEW_FOLDER`.
+     It names the split the catalog records and asks for `yes` (#1211).
+   - Give every share holder a new card, including those whose old card is
+     not lost. Cards of the old split do not combine with the new ones.
+   - Check two of the new cards:
+     `lcsas --config ... password verify --repo R --share-file CARD1 --share-file CARD2`.
+     It prints `OK:`. Given cards of another split than the one the
+     catalog records, it warns.
+   - Take back and destroy every old card. They still rebuild the
+     password, so a stray old card is as sensitive as a new one.
+   - Print the estate card again (`lcsas --config ... estate card --output
+     FILE`).
+   - Stage and burn a disc soon (see "Getting such a disc" under ROTATION
+     above). Until then the newest disc still names the old split ID.
 
 ### 3. Letter to Heirs
 
