@@ -210,7 +210,7 @@ def test_a_retired_name_gets_no_scan_when_every_keyed_row_has_a_table(
 
 
 def test_the_card_lists_a_table_at_a_symlink_of_the_mirror(
-    tmp_path: Path,
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
 ) -> None:
     """'repo add' records the resolved mirror path; a table named unlike
     the catalog name reaches it through a symlink.  Before the first
@@ -239,6 +239,16 @@ def test_the_card_lists_a_table_at_a_symlink_of_the_mirror(
     rc, card = stdout_of(a, "estate", "card")
     assert rc == 0
     assert "  Backup sets : pics\n" in card
+    # 'status' joins at Reads.NONE (#427): the card just printed is
+    # current, before the first scan and after it (which records the
+    # table's own mirror path).
+    for step in ((), ("scan",)):
+        if step:
+            assert a.run(*step) == 0
+        caplog.clear()
+        with caplog.at_level(logging.INFO):
+            assert a.run("status") == 0
+        assert "estate card" not in caplog.text
 
 
 def test_config_check_refuses_two_backup_sets_of_one_name(

@@ -195,9 +195,10 @@ def retired_table_step(join: TableJoin, repo: Repository) -> str:
         return f"keep its [repos.{cfg.name}] table (with its password_file)"
     named = join.named_table(repo.repo_id)
     if named is not None:
-        scan = ("first, if its mirror holds the key files of a catalog "
-                "repository no other table is joined to, 'lcsas scan' "
-                "joins it to that one by them; "
+        scan = (f"first, if the mirror of [repos.{named.name}] holds the "
+                f"key files of a catalog repository no other table is "
+                f"joined to, 'lcsas scan' joins [repos.{named.name}] to "
+                f"that one by them; "
                 if join.named_scan(named.name) else "")
         return (f"give it a table with that mirror_path and its "
                 f"password_file ([repos.{named.name}] itself, if that "
