@@ -921,7 +921,10 @@ Since v1.0.0-rc16, `lcsas stage`, `lcsas consolidate --execute` and
 mirror (in its `keys/` folder, say), because they copy from the mirrors
 onto every disc; `lcsas config check` names each such file. Move the
 file out of the mirror and change `password_file` to its new place.
-`lcsas scan` and `lcsas restore` still run (#1200).
+`lcsas scan` and `lcsas restore` still run (#1200). If a password file
+was in a mirror and a session staged by an earlier release still waits
+to be burned, its discs may carry that file: abort it with
+`lcsas session abort ID` and stage it again before you burn.
 
 Then build, check and make the ISO image, as in step 12 of the
 getting-started page. `make fetch-recovery` downloads the pinned tools

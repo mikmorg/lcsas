@@ -1627,7 +1627,7 @@ first: that needs as much free space as the discs hold.
    another disc with the same label holds the same data: a pack only it
    holds is lost otherwise.  If two discs with the same data are damaged
    in different packs, no order works: repair one disc's image with
-   dvdisaster (dvdisaster -r -i IMAGE.iso: each disc carries its own
+   dvdisaster (dvdisaster -i IMAGE.iso -f: each disc carries its own
    error correction), or restore with the Python reader instead (HOW TO
    RESTORE (pure Python) above) with both discs mounted at once (two
    drives, or images of them), each named with its own --mount-point:

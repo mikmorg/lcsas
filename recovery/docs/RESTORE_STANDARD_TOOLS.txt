@@ -33,7 +33,7 @@ Every disc is written as an RS03 error-correction image (dvdisaster's format),
 so a scratched disc can usually still be read.  Repair the disc image with
 EITHER tool -- use whichever you can run:
 
-  dvdisaster:  dvdisaster -r -i disc.iso        the format LCSAS writes; the
+  dvdisaster:  dvdisaster -i disc.iso -f        the format LCSAS writes; the
                                                 tool is still in most distros
                                                 (upstream is dormant but forks
                                                 exist)
