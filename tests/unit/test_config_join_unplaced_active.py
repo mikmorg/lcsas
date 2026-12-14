@@ -10,9 +10,9 @@ id-new's key file.  #1160 decision 13: the table is refused, so no
 activate photos`` is refused; ``repo activate id-old`` is refused too,
 before the status changes, as the table's key files say it is id-new.
 The scan joins the table by its key file, so every refusal offers it
-first (any catalog row records a key file, and they are unread); ``repo
-add`` is offered only for a repository the catalog does not have yet,
-and ``repo add`` of the new set's mirror is refused (its key file is
+first (a catalog row no table is joined to records a key file, and they
+are unread); ``repo add`` is offered only for a repository the catalog
+does not have yet, and ``repo add`` of the new set's mirror is refused (its key file is
 photos-2's): it would register photos-2 a second time.
 
 State pD: the retired 'photos' records mirror X; the table points at a
@@ -75,8 +75,9 @@ def _scan(mirror: Path) -> str:
 def _new_set(mirror: Path) -> str:
     """The way out for a repository the catalog does not have yet."""
     return (" If it is a repository the catalog does not have yet, "
-            f"register it with 'lcsas repo add <new name> {mirror}' (the "
-            "table can keep its name).")
+            "rename the table to [repos.<new name>], a name no catalog "
+            "repository has, and register it with 'lcsas repo add <new "
+            f"name> {mirror}'.")
 
 
 def _refused(mirror: Path) -> str:
@@ -101,9 +102,10 @@ _HINT = (
     "repository no other table is joined to, 'lcsas scan' joins the "
     "table to it by them; if it is that retired repository, run 'lcsas "
     "repo activate <catalog ID>' to back it up again; if it is a "
-    "repository the catalog does not have yet, register it with 'lcsas "
-    "repo add <new name> <mirror>'; to keep it retired, remove the "
-    "table. Then run the command again.")
+    "repository the catalog does not have yet, rename the table to "
+    "[repos.<new name>], a name no catalog repository has, and register "
+    "it with 'lcsas repo add <new name> <mirror>'; to keep it retired, "
+    "remove the table. Then run the command again.")
 #: The same once its key files were read: no scan.
 _HINT_READ = _HINT.replace(
     "first, if its mirror holds the key files of a catalog repository no "
@@ -160,9 +162,10 @@ def test_before_its_key_files_are_read_the_table_is_refused(
         "disc of it from there, keep that table (with its password_file), "
         "run 'lcsas repo activate id-old', run 'lcsas stage' and burn it, "
         f"then run 'lcsas repo retire id-old' and remove the table. If "
-        f"{mirror} is a repository the catalog does not have yet, register "
-        f"it with 'lcsas repo add <new name> {mirror}' (the table can keep "
-        "its name). To keep it retired, remove the [repos.photos] table; "
+        f"{mirror} is a repository the catalog does not have yet, rename "
+        "the table to [repos.<new name>], a name no catalog repository "
+        f"has, and register it with 'lcsas repo add <new name> {mirror}'. "
+        "To keep it retired, remove the [repos.photos] table; "
         "while it is there, 'lcsas stage' refuses.")
 
 

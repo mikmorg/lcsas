@@ -19,6 +19,7 @@ from lcsas.log import get_logger
 
 if TYPE_CHECKING:
     from lcsas.config.settings import LCSASConfig
+    from lcsas.config.table_join import Reads
 
 logger = get_logger()
 
@@ -46,15 +47,24 @@ def cmd_estate_card(args: argparse.Namespace) -> int:
     disc_count: int | None = None
     recorded: dict[str, tuple[int, int]] = {}
     retired: tuple[str, ...] = ()
+    # No catalog yet: no table is joined to anything, and the card names
+    # the tables of lcsas.toml, as it always did.
+    sets_config = status_config = config
     db_path = _resolve_db_path(args, config)
     if db_path.exists():
         # #684: ensure_schema may migrate the catalog, so it runs under
         # the catalog lock like every other writer.
         with _open_catalog(args, db_path=db_path) as conn:
             disc_count, recorded, retired = card_catalog_facts(conn, config)
+            # The stage's join depth, so the card lists what the discs do;
+            # and the join 'status' makes, to compare with (#427).
+            from lcsas.config.table_join import Reads
+            sets_config = card_sets_config(conn, config, reads=Reads.PATHS)
+            status_config = card_sets_config(conn, config, reads=Reads.NONE)
 
-    card = _render_card(config, disc_count=disc_count, recorded=recorded,
-                        retired=retired, card_date=date.today().isoformat())
+    card = _render_card(sets_config, disc_count=disc_count,
+                        recorded=recorded, retired=retired,
+                        card_date=date.today().isoformat())
 
     if args.output is not None:
         args.output.write_text(card, encoding="utf-8")
@@ -71,9 +81,32 @@ def cmd_estate_card(args: argparse.Namespace) -> int:
         # printed card is out of date.
         _record_card_printed(
             db_path, date.today().isoformat(),
-            _fingerprint(config, recorded, retired),
+            _fingerprint(sets_config, recorded, retired),
+            _fingerprint(status_config, recorded, retired),
         )
     return 0
+
+
+def card_sets_config(
+    conn: sqlite3.Connection, config: LCSASConfig, *, reads: Reads,
+) -> LCSASConfig:
+    """*config* with only the repository tables of the backup sets the
+    discs hold, by the config join (:meth:`TableJoin.heir_config`,
+    #1184, #1185): the card lists no table that was never registered
+    with 'repo add', and names a retired repository only among the
+    retired sets.
+
+    ``estate card`` joins at ``Reads.PATHS``, as ``stage`` does, so the
+    card and the discs list the same sets: a table at a symlink of the
+    mirror path ``repo add`` recorded (``resolve()``d) is joined only
+    once paths are resolved.  ``status`` joins at ``Reads.NONE`` (#427:
+    it reads no mirror); the two agree from the first ``scan`` (or
+    ``stage``), which records the table's own mirror path.  Until then
+    the card records both fingerprints, and ``status`` takes either as
+    current (:func:`estate_card_out_of_date`)."""
+    from lcsas.config.table_join import TableJoin
+
+    return TableJoin.of(conn, config, reads=reads).heir_config(config)
 
 
 def card_catalog_facts(
@@ -185,15 +218,24 @@ def card_record_path(db_path: Path) -> Path:
     return db_path.with_name(db_path.name + ".estate-card")
 
 
-def _record_card_printed(db_path: Path, card_date: str, fingerprint: str) -> None:
+def _record_card_printed(
+    db_path: Path, card_date: str, fingerprint: str,
+    status_fingerprint: str | None = None,
+) -> None:
     """Write the record atomically.  A failure only warns: the card was
-    printed, and 'status' then reminds once too often."""
+    printed, and 'status' then reminds once too often.
+
+    *status_fingerprint*, the card's fingerprint by the join 'status'
+    makes (``Reads.NONE``), is recorded only when it differs from
+    *fingerprint* (``Reads.PATHS``): a table at a symlink of its catalog
+    mirror path, before the first scan."""
     path = card_record_path(db_path)
     tmp = path.with_name(path.name + ".tmp")
+    record = {"printed": card_date, "fingerprint": fingerprint}
+    if status_fingerprint is not None and status_fingerprint != fingerprint:
+        record["status_fingerprint"] = status_fingerprint
     try:
-        tmp.write_text(json.dumps({"printed": card_date,
-                                   "fingerprint": fingerprint}) + "\n",
-                       encoding="utf-8")
+        tmp.write_text(json.dumps(record) + "\n", encoding="utf-8")
         os.replace(tmp, path)
     except OSError as e:
         logger.warning(
@@ -213,21 +255,26 @@ def estate_card_out_of_date(
     record, it reminds only once a disc is burned (a card printed before
     the first burn, or by an LCSAS that kept no record, counts as none).
     """
+    from lcsas.config.table_join import Reads
+
     try:
         disc_count, recorded, retired = card_catalog_facts(conn, config)
-        now = _fingerprint(config, recorded, retired)
+        now = _fingerprint(card_sets_config(conn, config, reads=Reads.NONE),
+                           recorded, retired)
     except (sqlite3.Error, ValueError) as e:
         logger.debug("Estate card check skipped: %s", e)
         return None
     try:
         record = json.loads(card_record_path(db_path).read_text(encoding="utf-8"))
         printed, before = str(record["printed"]), str(record["fingerprint"])
+        # The same card by the join 'status' makes, when it differed.
+        before_status = str(record.get("status_fingerprint", before))
     except (OSError, ValueError, KeyError, TypeError):
         if disc_count is None:
             return None
         return ("No printed estate card is on record for this catalog: the "
                 "heir starts from it.")
-    if before == now:
+    if now in (before, before_status):
         return None
     return (f"The estate card printed on {printed} is out of date: a backup "
             "set, a password split, a retired set or the archive details in "
