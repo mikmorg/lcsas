@@ -54,6 +54,15 @@ class InputError(LcsasError, ValueError):
     """
 
 
+class DeprecationRefusedError(LcsasError, ValueError):
+    """A volume is not deprecated, with the one-line reason for the owner
+    (``consolidate --deprecate``, #905, #1178, #1179).
+
+    A ValueError too, as the status graph's refusals were, so the callers
+    that catch ValueError keep doing so.
+    """
+
+
 class StagingError(LcsasError):
     """Error assembling a volume's tree in the staging area."""
 

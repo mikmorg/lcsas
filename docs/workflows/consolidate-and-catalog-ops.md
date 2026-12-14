@@ -85,7 +85,8 @@ packs will require, without touching any state.
 
 **Steps:**
 1. Parse `volume_ids` (positional labels or IDs) or `--all`, and
-   `--media-type` (default `MDISC100`) from the CLI (`build_parser()`).
+   `--media-type` (default: the config's `media_type`; `MDISC100` with
+   no config, #1009) from the CLI (`build_parser()`).
    Exactly one of labels and `--all` is given. `--all` (#1097) takes
    every `VERIFIED` volume, oldest first, to re-burn the whole archive
    onto fresh discs; it leaves out, and names, every volume holding a
@@ -110,7 +111,9 @@ packs will require, without touching any state.
       query with `pruned=True` lists the pruned packs left behind
       (`src/lcsas/consolidate/merger.py`,
       `src/lcsas/db/queries.py`).
-   3. Sum `size_bytes`; call `estimate_volumes_needed` with target
+   3. Sum `size_bytes`.  With a config, count the volumes with the
+      stage's own bin-packing (`plan_volumes` of the `BurnOrchestrator`,
+      #862); without one, call `estimate_volumes_needed` with target
       capacity, the metadata reserve, and the target media's ECC
       overhead percentage
       (`src/lcsas/consolidate/merger.py`).
@@ -144,9 +147,9 @@ packs will require, without touching any state.
 - **Optical-drive count** — irrelevant for the plan-only step
   (no I/O).
 - **Multi-copy** — the plan looks at *catalog* membership, not at
-  which discs exist.  An owner with discs at
-  multiple locations should consult `volume_copies` separately
-  before deprecating.
+  which discs exist.  `--deprecate` checks the discs: it refuses while
+  a location where a source volume has a disc has no disc of the new
+  volumes holding its packs (#1178; see below).
 - **Storage stage** — the master catalog and the mirror only (reads
   the master catalog + Rustic mirror — no disc access).
 
@@ -215,7 +218,11 @@ post-verification step.
    records a `NOTE` event on it naming the new burn session
    (`src/lcsas/consolidate/merger.py`).  Then log the staged session ID
    and the remaining manual steps (`burn`, verify,
-   `consolidate --deprecate`), and how to cancel.
+   `consolidate --deprecate`), and how to cancel.  When the sources also
+   have discs in service at other locations than the one staged for,
+   name those locations and the `lcsas burn --session <id> --location
+   <loc>` for each: `--deprecate` refuses until the new volumes have a
+   disc there, or is given `--allow-fewer-locations` (#1178).
 
 **Cancelling:** `lcsas session abort <session>` on the consolidation's
 burn session deletes its never-burned volumes as for any session, then
@@ -274,7 +281,9 @@ called from `cmd_session_abort`).
 verified**, deprecate the original source volumes by transitioning them
 `CONSOLIDATING → DEPRECATED` (or, if `--execute` was never used,
 `VERIFIED → DEPRECATED`).  This is the final, safe step of the
-two-phase consolidation.
+two-phase consolidation: it retires the sources' discs only onto discs
+that were read back and did not fail since, at every location where a
+source has a disc (#1178, #1179).
 
 **Prerequisites:**
 - `--deprecate` and `--execute` are mutually exclusive
@@ -285,8 +294,40 @@ two-phase consolidation.
   (#1097).
 - For each source volume, every active pack must already exist on at
   least one other `BURNED`/`VERIFIED` volume — otherwise the
-  deprecation safety check raises `ValueError`
+  deprecation safety check refuses
   (`check_deprecation_safe` in `src/lcsas/db/volumes.py`).
+- Every active pack must be on a disc of such a volume that has
+  **passed** its check: read back after its burn (`last_verified_at`
+  set, by the burn's own read-back, a passing receipt or `verify
+  --disc`) with no `VERIFY_FAIL`/`VERIFY_FAIL_REBURN` since that could
+  be about it (one at its location, or at a location it was moved from
+  by `lcsas location move` before that move, or one with no location
+  that is not an ISO image check), nor put back in service by `lcsas
+  disc reinstate` since (#1233).  A failing receipt's event is dated at
+  its burn date, as the direct burn's (#727, #1233).  A disc from a `burn-iso --no-verify` receipt, a
+  disc whose last check failed (the disc `lcsas status` says needs a
+  re-burn), a reinstated disc not read since, and a volume with no disc
+  recorded do not count
+  (`why_disc_not_passed` in `src/lcsas/db/volume_copies.py`, #1178,
+  #1179).  The refusal names each such disc and the `lcsas verify
+  <label> --disc --location <loc>` to run (with `--disc-number <n>`
+  when another disc of that volume is in service there); a passing check
+  stamps the disc again and clears it.  For a disc whose last check
+  failed it also names `lcsas disc deprecate <label> <loc>`, for when it
+  fails again, then a re-burn.
+- At each location where a source has a disc in service, every active
+  pack must be on such a disc kept **there** too.  Otherwise that
+  location would no longer hold those packs: refused, naming the
+  `lcsas burn --session <id> --location <loc>` that burns the new
+  volume there while its ISO is still in the staging area (or the
+  password-split fix `burn` would ask for first, #1147), unless
+  `--allow-fewer-locations` is given (#1178).  That can be undone:
+  once the sources are deprecated, `lcsas stage --for-location <loc>`
+  counts those packs as missing there and stages them, and a burn puts
+  them back.  Before, it stages nothing: the `CONSOLIDATING` sources
+  still count as holding them.  The refusal, the question and the
+  `NOTE` name this follow-up and say to keep the old discs at that
+  location until it is burned.
 - Sources are in `VERIFIED` or `CONSOLIDATING` — the only legal
   predecessors of `DEPRECATED`
   (`_TRANSITIONS` in `src/lcsas/db/lifecycle.py`).  A never-burned
@@ -309,14 +350,24 @@ two-phase consolidation.
    (`src/lcsas/db/lifecycle.py`), which:
    1. Validates the transition (`VERIFIED` or `CONSOLIDATING` →
       `DEPRECATED` are the only legal ones — `_TRANSITIONS`); any other
-      status raises `ValueError` with a one-line reason for the owner
-      (#905).
-   2. Runs `check_deprecation_safe` (`src/lcsas/db/volumes.py`) inside
-      a SAVEPOINT to find packs that would become unreplicated; if any
-      exist, ROLLBACK and raise.
-   3. Writes the status change.
-   4. Inserts a `NOTE` event into `volume_events` with detail
-      `"Status changed: <prev> → DEPRECATED"`.
+      status raises `DeprecationRefusedError` (a `ValueError`) with a
+      one-line reason for the owner (#905).
+   2. Reads `deprecation_shortfall` (`src/lcsas/db/lifecycle.py`) and
+      refuses, in this order: packs on no other in-service volume
+      (`check_deprecation_safe`); packs that rely on discs that have not
+      passed their check; a location where the volume has a disc that
+      would no longer hold some of its packs, unless
+      `--allow-fewer-locations` (#1178, #1179).  Nothing is written.
+   3. Runs `check_deprecation_safe` (`src/lcsas/db/volumes.py`) again
+      inside a SAVEPOINT to find packs that would become unreplicated; if
+      any exist, ROLLBACK and raise.
+   4. Writes the status change and inserts a `NOTE` event into
+      `volume_events` with detail `"Status changed: <prev> → DEPRECATED"`.
+      With `--allow-fewer-locations`, a `NOTE` per location left without
+      some of its packs, at that location: `"Deprecated with
+      --allow-fewer-locations: no other disc in service at <loc> holds
+      <n> of its pack(s); 'lcsas stage --for-location <loc>' and a burn
+      put them back"`.
    5. Marks every `ACTIVE` disc of the volume `DEPRECATED` (a deprecated
       disc: "taken out of service ... because its volume has been
       deprecated", `CONTEXT.md`), with a `NOTE` per disc, `"disc at <loc>
@@ -344,8 +395,12 @@ two-phase consolidation.
   (`v.status NOT IN ('DEPRECATED', 'DESTROYED')` —
   `src/lcsas/db/queries.py`).
 - Exit code 0 on success.  Exit 1 with a one-line reason ending
-  "Nothing was deprecated." if the status check or the safety check
-  refuses one of the sources (#905); no source changes.
+  "Nothing was deprecated." if the status check or a safety check
+  refuses one of the sources (#905, #1178, #1179), before the question;
+  no source changes.  With `--allow-fewer-locations`, the question also
+  says how many of their packs each location will no longer hold on any
+  disc in service, and that `lcsas stage --for-location <loc>` and a
+  burn put them back; keep the old discs there until then.
 
 **Variant axes that apply:**
 - **Media type** — irrelevant.
@@ -353,7 +408,9 @@ two-phase consolidation.
   on this volume and another repository's volume still counts as replicated.
 - **Optical-drive count** — irrelevant.
 - **Multi-copy** — `consolidation_finished` deprecates the volume's
-  discs at every location in the same transaction (#1009).  Volumes
+  discs at every location in the same transaction (#1009), so the new
+  volumes must have a disc that passed at each of those locations first,
+  or `--allow-fewer-locations` is given (#1178).  Volumes
   deprecated by an older LCSAS may still have `ACTIVE` discs; `lcsas
   disc deprecate <volume_label> <location>` records each one.
 - **Storage stage** — none (master catalog only).
@@ -365,12 +422,21 @@ two-phase consolidation.
 - `tests/unit/test_consolidate_deprecate_discs.py` — the CLI's
   question, `--yes`, the refusal before the question, and the discs
   at two locations deprecated with the volume (#1009).
+- `tests/unit/test_consolidate_deprecate_unread.py` — a new disc never
+  read back, one whose last check failed, one put back in service, a
+  volume with no disc recorded, and a location left without the packs,
+  each refused before the question; `--allow-fewer-locations` and the
+  `stage --for-location` that undoes it; a failed or reinstated disc
+  moved to another location; a failing receipt dated at its burn; two
+  discs of a volume at one location (#1178, #1179, #1233).
 
 **Source refs:**
 - `cmd_consolidate` (`--deprecate` branch) in `src/lcsas/cli/commands/consolidate.py`
 - `src/lcsas/consolidate/merger.py` — `deprecate_sources`
-- `src/lcsas/db/lifecycle.py` (status update with audit + safety);
-  `check_deprecation_safe` in `src/lcsas/db/volumes.py`
+- `src/lcsas/db/lifecycle.py` (status update with audit + safety,
+  `deprecation_shortfall`); `check_deprecation_safe` in
+  `src/lcsas/db/volumes.py`; `why_disc_not_passed` in
+  `src/lcsas/db/volume_copies.py`
 - `src/lcsas/db/volume_copies.py` (per-location lifecycle)
 
 ---
@@ -948,7 +1014,7 @@ each event does from every start state is pinned by
 | `last_disc_lost`              | `lcsas disc deprecate`/`destroy [--lost]` of the last in-service disc | `→ DEPRECATED` plus an `auto-deprecated:` note, outside the graph (ADR 0003) |
 | `disc_back_in_service`        | a disc of a lost volume recorded or read again, or put back in service by `lcsas disc reinstate` (always `BURNED`: nothing read it, #1097) | `DEPRECATED → VERIFIED`/`BURNED`, outside the graph (#726, #752) |
 | `consolidation_started`       | `lcsas consolidate --execute`, just after staging succeeds | `VERIFIED → CONSOLIDATING`               |
-| `consolidation_finished`      | `lcsas consolidate --deprecate`                    | `VERIFIED`/`CONSOLIDATING → DEPRECATED`, and its discs in service deprecated (#1009); any other status is refused with a one-line reason, and no volume of the command changes (#905) |
+| `consolidation_finished`      | `lcsas consolidate --deprecate`                    | `VERIFIED`/`CONSOLIDATING → DEPRECATED`, and its discs in service deprecated (#1009); any other status, a pack relying on a disc that has not passed its check, or a location left without some of its packs (unless `--allow-fewer-locations`) is refused with a one-line reason, and no volume of the command changes (#905, #1178, #1179) |
 | `consolidation_abandoned`     | `lcsas session abort` or `stage --clean --force` of the consolidation's burn session (#817) | `CONSOLIDATING → VERIFIED` |
 | `never_burned_deleted`        | `lcsas session abort [--volume]`, `stage --clean --force`, `catalog reconcile --fix` | the volume is deleted when `may_delete` allows it |
 | `disc_catalog_status_adopted` | `lcsas catalog rebuild`                            | the freshest disc catalog's status (FMA-06), outside the graph, no note |
@@ -1008,7 +1074,7 @@ Python layer as `VALID_EVENT_TYPES` (`src/lcsas/db/volume_events.py`).
 | --------------------------------------------- | ------------------------------ | ------------------------------------------- |
 | `consolidate --execute`                       | `NOTE` ×2 (per source volume)  | `"Status changed: VERIFIED → CONSOLIDATING"` and `"consolidation: packs staged into burn session <id>"` |
 | `session abort` of that burn session          | `NOTE` (per source volume)     | `"Status changed: CONSOLIDATING → VERIFIED"` |
-| `consolidate --deprecate` (success)           | `NOTE` (per source volume), then `NOTE` (per disc in service) | `"Status changed: <prev> → DEPRECATED"`, then `"disc at <loc> recorded as deprecated (its volume was deprecated by consolidation)"` |
+| `consolidate --deprecate` (success)           | `NOTE` (per source volume), then `NOTE` (per disc in service) | `"Status changed: <prev> → DEPRECATED"`, then `"disc at <loc> recorded as deprecated (its volume was deprecated by consolidation)"`; with `--allow-fewer-locations`, between them a `NOTE` per location left without some of its packs: `"Deprecated with --allow-fewer-locations: no other disc in service at <loc> holds <n> of its pack(s); 'lcsas stage --for-location <loc>' and a burn put them back"` |
 | `disc deprecate` / `disc destroy [--lost]`    | `NOTE` (per disc)              | `"disc at <loc> recorded as deprecated (out of service)"` / `"… as destroyed"` / `"… as lost (whereabouts unknown)"` |
 | last in-service disc recorded gone            | `NOTE` (lost volume)           | `"auto-deprecated: last in-service disc <deprecated\|destroyed\|lost> at <loc>"` |
 | `catalog import-receipts` (verify pass/fail)  | `VERIFY_PASS` / `VERIFY_FAIL` / `VERIFY_FAIL_REBURN` + `BURN_RECEIPT_IMPORTED` | receipt filename; JSON provenance (iso_sha256, burn_date, session_id, device, pack_ids, verify_passed) |

@@ -778,9 +778,29 @@ lcsas status
 `--deprecate` prints the plan again, with the default media type; that
 line does not matter here. It then names the old volumes and their discs,
 says that this cannot be undone, and asks you to type `yes` (`--yes` skips
-the question, for scripts). `status` shows the old volumes as `DEPRECATED`,
+the question, for scripts).
+
+It refuses, and changes nothing, while a disc of a new volume that holds
+their packs was never read back (a `burn-iso --no-verify` receipt) or
+failed its last check: it names each such disc and the
+`lcsas verify LABEL --disc --location LOCATION` to run first. A disc
+that fails that check again is bad: record it with
+`lcsas disc deprecate LABEL LOCATION`, and burn it again as
+`lcsas status` says.
+
+It also refuses while a location where an old volume has a disc has no
+disc of the new volumes: burn the session there too, as above. To go
+ahead without that disc, add `--allow-fewer-locations`; the question then
+says how many packs each location will no longer hold on any disc in
+service. This can be undone: afterwards `lcsas stage --for-location
+LOCATION`, then a burn, puts those packs back on a new disc there. Keep
+the old discs at that location until that disc is burned.
+
+`status` shows the old volumes as `DEPRECATED`,
 and their discs are recorded as deprecated discs, no longer in service.
-They may be kept or destroyed. Record each one you destroy with `lcsas disc destroy`, as in
+They may be kept or destroyed, except at a location the deprecation left
+without some of their packs (above): keep those until a new disc there
+holds them. Record each one you destroy with `lcsas disc destroy`, as in
 [A disc is damaged, destroyed or lost](#a-disc-is-damaged-destroyed-or-lost).
 
 To give up after `--execute` and before burning, run
@@ -814,7 +834,10 @@ lcsas status
 
 With `--deprecate`, `--all` takes every `CONSOLIDATING` volume: the old
 volumes the `--execute` step marked, not the new ones. It refuses, and
-changes nothing, while a pack of an old volume is on no new disc yet.
+changes nothing, while a pack of an old volume is on no new disc yet, or
+only on new discs that were not read back or failed their last check, or
+while a location where an old volume has a disc has no new disc, as in
+[Consolidate old volumes](#consolidate-old-volumes).
 
 What `--all` does not re-burn:
 

@@ -21,6 +21,7 @@ from lcsas.db.repos import register_repo, set_repo_status
 from lcsas.db.volume_copies import add_volume_copy
 from lcsas.db.volume_packs import bulk_link_packs
 from lcsas.db.volumes import create_volume
+from lcsas.utils.timestamps import utc_now
 from tests.unit.test_consolidate_execute import _fake_create_iso
 from tests.unit.test_consolidate_execute import archive as archive  # noqa: F401 - fixture
 from tests.unit.volume_status import force_status
@@ -115,9 +116,11 @@ def test_deprecate_all_takes_only_consolidating_volumes(archive, caplog):  # noq
     conn = get_connection(db)
     new = conn.execute(
         "SELECT volume_id FROM volumes WHERE label LIKE 'NEW%'").fetchone()[0]
-    # Burned and verified: a disc of the new volume in service.
+    # Burned and verified: a disc of the new volume in service, read
+    # back (#1178).
     force_status(conn, new, "VERIFIED")
-    add_volume_copy(conn, new, "Home", commit=False)
+    add_volume_copy(conn, new, "Home", last_verified_at=utc_now(),
+                    commit=False)
     conn.commit()
     conn.close()
 

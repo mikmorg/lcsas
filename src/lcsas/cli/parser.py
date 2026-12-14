@@ -942,8 +942,12 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Once the new volumes are burned and their "
                              "discs verified: mark the source volumes "
                              "DEPRECATED and their discs in service "
-                             "deprecated. Cannot be undone; asks you to "
-                             "type 'yes' first.")
+                             "deprecated. Refused while a disc holding "
+                             "their packs was never read back or failed "
+                             "its last check, or while a location where "
+                             "they have a disc has no disc of the new "
+                             "volumes. Cannot be undone; asks you to type "
+                             "'yes' first.")
     cons_p.add_argument("--yes", action="store_true", default=False,
                         help="With --execute or --deprecate: do not ask "
                              "(for scripts). Without a terminal they need "
@@ -959,6 +963,13 @@ def build_parser() -> argparse.ArgumentParser:
                              "[survivability] password_hints is missing, "
                              "empty or a placeholder. Recorded as a volume "
                              "event.")
+    cons_p.add_argument("--allow-fewer-locations", action="store_true",
+                        default=False,
+                        help="With --deprecate: deprecate even though a "
+                             "location where a source volume has a disc "
+                             "would then hold some of its packs on no disc "
+                             "(the new volumes have no disc there). "
+                             "Recorded as a volume event.")
 
     # --- verify ---
     verify_p = subparsers.add_parser(

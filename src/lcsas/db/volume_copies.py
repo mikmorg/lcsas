@@ -320,6 +320,124 @@ def has_verified_disc_at(
     )
 
 
+#: The details an ISO image check writes on its VERIFY_PASS/VERIFY_FAIL
+#: event (``lcsas verify --iso``, ``verify --all`` without ``--disc``):
+#: such an event says nothing about a disc (#906, #1005).
+_ISO_CHECK_DETAILS = ("ISO verify:", "Batch ISO verify:",
+                      "Batch SHA-256 verify:")
+
+
+def why_disc_not_passed(
+    conn: sqlite3.Connection, disc: VolumeCopy,
+) -> str | None:
+    """Why *disc* does not count as a disc that passed its check, as a
+    few words for the owner; None when it does.  The one place that
+    answers "has this disc passed?" (#1178, #1179).
+
+    A disc has passed when it was read back after it was burned and no
+    check since failed:
+
+    - Its ``last_verified_at`` is set.  Only a read of that disc writes
+      it: the burn's own read-back, a receipt whose disc was read back,
+      ``verify --disc`` (alone or batch).  ``verify --mark-verified``,
+      ``burn-iso --no-verify`` and a disc recorded with no read leave it
+      NULL, and a new disc row never takes the stamp of the disc it
+      replaces, so the stamp on the row is a read of this disc after
+      its burn.  It is not compared with ``burn_date``: the
+      ``verify --disc --location`` that records a disc stamps it a few
+      milliseconds before the recorded burn date.
+    - No ``VERIFY_FAIL`` or ``VERIFY_FAIL_REBURN`` of the volume newer
+      than that stamp could be about this disc.  Until verify events
+      name a disc, that is one at the disc's location, or one with no
+      location that is not an ISO image check (``verify --disc`` and
+      ``--mark-failed`` record none, #1183): the rule
+      ``lcsas status`` uses for "needs re-burn", made strict because
+      the caller cannot be undone.  A pass after the failure stamps the
+      disc again, so ``lcsas verify <label> --disc`` clears it.  When
+      verify events name their disc, only this clause changes.
+    - It was not put back in service (``disc reinstate``) since that
+      stamp: a deprecated or destroyed disc keeps its stamp when it is
+      reinstated, but nothing read it then (#1178).
+
+    A disc moved since its stamp (``lcsas location move``, a
+    ``LOCATION_MOVE`` event naming this disc number, or none) carries
+    the failures and reinstatements of the place it came from, dated
+    before the move, as well as those of where it is now (#1233).
+    """
+    if disc.last_verified_at is None:
+        return "never read back"
+    stamp = disc.last_verified_at
+    if conn.execute("SELECT julianday(?) IS NULL", (stamp,)).fetchone()[0]:
+        return "the date of its last check cannot be read"
+    # Where the disc was since the stamp: where it is now, and where each
+    # move since took it from, until that move (#1233: 'location move'
+    # keeps the row and its stamp, so a failure or a reinstatement at the
+    # place it came from is about it too).
+    windows: list[tuple[str, str | None]] = [(disc.location, None)]
+    for event_date, detail in conn.execute(
+        """SELECT event_date, detail FROM volume_events
+           WHERE volume_id = ? AND event_type = 'LOCATION_MOVE'
+             AND julianday(event_date) > julianday(?)""",
+        (disc.volume_id, stamp),
+    ):
+        try:
+            move = json.loads(detail or "")
+        except ValueError:
+            continue
+        if not isinstance(move, dict) or not move.get("from_location"):
+            continue
+        number = move.get("disc_number")
+        if number is not None and number != disc.id:
+            continue  # another disc of the volume moved
+        windows.append((str(move["from_location"]), str(event_date)))
+    failed = reinstated = False
+    for location, until in windows:
+        note = f"disc at {location} put back in service"
+        row = conn.execute(
+            """SELECT EXISTS (
+                      SELECT 1 FROM volume_events e
+                      WHERE e.volume_id = ?
+                        AND e.event_type IN ('VERIFY_FAIL',
+                                             'VERIFY_FAIL_REBURN')
+                        AND julianday(e.event_date) > julianday(?)
+                        AND (? IS NULL
+                             OR julianday(e.event_date) <= julianday(?))
+                        AND (e.location = ?
+                             OR (e.location IS NULL
+                                 AND COALESCE(e.detail, '') NOT LIKE ?
+                                 AND COALESCE(e.detail, '') NOT LIKE ?
+                                 AND COALESCE(e.detail, '') NOT LIKE ?))),
+                  EXISTS (
+                      SELECT 1 FROM volume_events e
+                      WHERE e.volume_id = ? AND e.event_type = 'NOTE'
+                        AND e.location = ?
+                        AND substr(e.detail, 1, ?) = ?
+                        AND (instr(e.detail, '; disc number ') = 0
+                             OR e.detail LIKE ?)
+                        AND julianday(e.event_date) > julianday(?)
+                        AND (? IS NULL
+                             OR julianday(e.event_date) <= julianday(?)))""",
+            (disc.volume_id, stamp, until, until, location,
+             *(f"{d}%" for d in _ISO_CHECK_DETAILS),
+             disc.volume_id, location, len(note), note,
+             f"%; disc number {disc.id}", stamp, until, until),
+        ).fetchone()
+        failed = failed or bool(row[0])
+        reinstated = reinstated or bool(row[1])
+    if failed:
+        return "its last check failed"
+    if reinstated:
+        return "put back in service since its last check"
+    return None
+
+
+def disc_has_passed(conn: sqlite3.Connection, disc: VolumeCopy) -> bool:
+    """True when *disc* was read back after its burn and no check since
+    failed, nor was it put back in service since
+    (:func:`why_disc_not_passed`)."""
+    return why_disc_not_passed(conn, disc) is None
+
+
 def get_disc_retired_at(
     conn: sqlite3.Connection,
     volume_id: int,

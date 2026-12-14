@@ -154,6 +154,8 @@ class VolumeMerger:
     def deprecate_sources(
         self,
         source_volume_ids: list[int],
+        *,
+        allow_fewer_locations: bool = False,
     ) -> None:
         """Mark source volumes as DEPRECATED after successful consolidation.
 
@@ -164,11 +166,14 @@ class VolumeMerger:
 
         All or nothing: when one volume is refused (``ValueError``, its
         one-line reason), none is deprecated (#905).
+        *allow_fewer_locations* is ``consolidate --deprecate
+        --allow-fewer-locations`` (#1178).
         """
         lifecycle = VolumeLifecycle(self._conn)
         try:
             for vid in source_volume_ids:
-                lifecycle.consolidation_finished(vid)
+                lifecycle.consolidation_finished(
+                    vid, allow_fewer_locations=allow_fewer_locations)
         except ValueError:
             self._conn.rollback()
             raise

@@ -282,6 +282,16 @@ def test_prune_then_scan_consolidate_and_restore(
     inst.mark_burned(s3)
     (merged,) = [lb for lb in inst.labels() if lb not in sources]
     assert _in_service(inst)[merged] == live
+    # mark_burned reads no disc back; --deprecate needs the new disc read
+    # back (#1178), as 'lcsas verify <label> --disc' records it.
+    from lcsas.db.volume_copies import touch_last_verified
+
+    with inst.orchestrator() as orch:
+        (merged_id,) = orch._conn.execute(
+            "SELECT volume_id FROM volumes WHERE label = ?", (merged,)
+        ).fetchone()
+        assert touch_last_verified(orch._conn, merged_id,
+                                   orch._config.default_location)
 
     rc, out = _run(inst, caplog, "consolidate", *sources, "--media-type",
                    "TEST_TINY", "--deprecate", "--yes")
