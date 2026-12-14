@@ -137,6 +137,14 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
             if media_batch:
                 _record_media_batch(conn, session_id, location,
                                     media_batch, started)
+        # #1207: burning such a volume there again needs --reburn when its
+        # disc there is verified (#814), as the burn's own message says.
+        from lcsas.db.volume_copies import has_verified_disc_at
+
+        reburn = any(
+            r.disc_kept and r.volume_id is not None
+            and has_verified_disc_at(conn, r.volume_id, location)
+            for r in receipts)
 
     if not receipts:
         # #814: every volume already has a verified disc there.
@@ -165,7 +173,6 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
         # #1207: a failed re-burn leaves the session as it was, and its
         # re-run needs --reburn again (the disc there is verified).
         partial = any(not r.disc_kept for r in failed)
-        reburn = any(r.disc_kept for r in failed)
         logger.error(
             "%d volume(s) failed verification%s. "
             "Inspect the disc/drive and re-run: "

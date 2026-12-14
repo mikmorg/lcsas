@@ -714,17 +714,23 @@ class VolumeLifecycle:
 
     def burn_failed(
         self, burn: Burn, *, location: str, burn_date: str,
+        disc_kept: bool = False,
     ) -> Volume:
         """The burned disc failed its read-back.  No disc is recorded
         (BURN-05).  A never-burned volume goes back to STAGING (#483); a
-        re-burned one keeps its status and gets a ``VERIFY_FAIL_REBURN``
-        event; a BURNED one stays BURNED (#810).  The event names no
-        disc: the disc that failed was not recorded, and a disc already
-        in service at *location* is unchanged (#1207)."""
+        re-burned one keeps its status, a BURNED one stays BURNED (#810).
+
+        A re-burn, or a burn where a disc of the volume is in service at
+        *location* (*disc_kept*), also gets a ``VERIFY_FAIL_REBURN``
+        event: the disc that failed is a new one, never recorded, and
+        the disc in service there is unchanged (#1207).  That event, and
+        the read-back's VERIFY_FAIL of the same date, say nothing about
+        the recorded disc (``status``, :func:`~lcsas.db.volume_copies.
+        why_disc_not_passed`).  The event names no disc."""
         if burn.marked_burning:
             _update_status(self._conn, burn.volume_id, STATUS_STAGING,
                           commit=False)
-        elif burn.reburn:
+        if burn.reburn or disc_kept:
             add_event(
                 self._conn, burn.volume_id, "VERIFY_FAIL_REBURN",
                 location=location,

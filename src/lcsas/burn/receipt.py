@@ -236,6 +236,14 @@ def _write_json(data: object, path: Path) -> None:
         with contextlib.suppress(OSError):
             tmp.unlink()
         raise
+    # The rename itself is durable once its folder is synced (POSIX);
+    # best effort: Windows cannot open a folder for it.
+    with contextlib.suppress(OSError, AttributeError):
+        fd = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
 
 
 # ---------------------------------------------------------------------------

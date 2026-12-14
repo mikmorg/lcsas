@@ -2543,18 +2543,20 @@ class BurnOrchestrator:
                     # DURABLE_VOLUME_STATUSES) with no verified disc behind
                     # them.  A re-burned volume keeps its status, a BURNED
                     # one stays BURNED (#810).
-                    lifecycle.burn_failed(
-                        burn, location=location, burn_date=burn_date,
-                    )
                     # BURN-05: a failed disc is not recorded. Recording one
                     # would satisfy the ACTIVE-disc location queries and
                     # `stage --for-location` would never re-stage these
                     # packs — a phantom disc in the catalog forever. The
                     # VERIFY_FAIL event carries the location for the
                     # audit trail.  #1207: a disc already in service
-                    # there (a re-burn) stays as it was.
+                    # there stays as it was, and the failure is recorded
+                    # as the new disc's (VERIFY_FAIL_REBURN).
                     disc_kept = self._disc_kept_after_failed_burn(
                         sv.volume_id, vol.label, session_id, location)
+                    lifecycle.burn_failed(
+                        burn, location=location, burn_date=burn_date,
+                        disc_kept=disc_kept,
+                    )
                 self._conn.commit()
                 recorded = True
 

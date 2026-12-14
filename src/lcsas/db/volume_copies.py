@@ -348,7 +348,10 @@ def why_disc_not_passed(
       location and is not an ISO image check (before v12, ``verify
       --disc`` and ``--mark-failed`` recorded none): the rule ``lcsas
       status`` uses for "needs re-burn", made strict because the caller
-      cannot be undone.  A pass after the failure stamps the disc
+      cannot be undone.  A burn whose new disc failed while a disc was
+      already recorded (``VERIFY_FAIL_REBURN``, and the read-back's
+      ``VERIFY_FAIL`` of the same date) is about that new disc, never
+      recorded, and does not count (#1207).  A pass after the failure stamps the disc
       again, so ``lcsas verify <label> --disc`` clears it.
     - It was not put back in service (``disc reinstate``) since that
       stamp: a deprecated or destroyed disc keeps its stamp when it is
@@ -363,6 +366,7 @@ def why_disc_not_passed(
     """
     from lcsas.db.volume_events import (
         LEGACY_ISO_CHECK_DETAILS,
+        failed_replacement_sql,
         has_disc_column,
     )
 
@@ -408,6 +412,7 @@ def why_disc_not_passed(
                              OR julianday(e.event_date) <= julianday(?))
                         AND ({named} = ?
                              OR ({named} IS NULL
+                                 AND NOT {failed_replacement_sql("e")}
                                  AND (e.location = ?
                                       OR (e.location IS NULL
                                           AND COALESCE(e.detail, '')

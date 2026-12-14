@@ -1136,7 +1136,8 @@ TABLE: dict[str, list[dict[str, str]]] = {
           says=("Burn at Home FAILED verification for <L>. NO disc was recorded — this location "
                 "still needs this vol…")),
         R("STAGING + disc", "STAGING", "Home ACTIVE",
-          events="NOTE STAGING → BURNING, VERIFY_FAIL@Home, NOTE BURNING → STAGING",
+          events=("NOTE STAGING → BURNING, VERIFY_FAIL@Home, NOTE BURNING → STAGING, "
+                  "VERIFY_FAIL_REBURN@Home"),
           says=("Burn at Home FAILED verification for <L>. The new disc was not recorded; the disc "
                 "of it already rec…")),
         R("BURNING", "STAGING",
@@ -1157,7 +1158,7 @@ TABLE: dict[str, list[dict[str, str]]] = {
           says=("Burn at Home FAILED verification for <L>. NO disc was recorded — this location "
                 "still needs this vol…")),
         R("BURNED + disc", "BURNED", "Home ACTIVE",
-          events="VERIFY_FAIL@Home",
+          events="VERIFY_FAIL@Home, VERIFY_FAIL_REBURN@Home",
           says=("Burn at Home FAILED verification for <L>. The new disc was not recorded; the disc "
                 "of it already rec…")),
         R("VERIFIED + disc", "VERIFIED", "Home ACTIVE"),

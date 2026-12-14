@@ -528,9 +528,11 @@ the command exits non-zero (#669).
         location, the failure is the new disc's, which was not recorded
         (#1207): the warning says `The disc of it already recorded at
         <location> is unchanged and still in service.  To try again:`
-        and the command, the burn session does not become `PARTIAL` for
-        it, and `lcsas status` says a replacement burn failed there, not
-        that the disc there failed.
+        and the next step, the burn session does not become `PARTIAL`
+        for it, and `lcsas status` says a replacement burn failed there
+        (while the session's ISO is in the staging area), not that the
+        disc there failed; `consolidate --deprecate` does not count it
+        against that disc either.
       An already-`VERIFIED` volume keeps its status. Every passing
       receipt writes a `VERIFY_PASS` event, as the direct burn does,
       naming the disc it recorded (schema v12, #1183), so

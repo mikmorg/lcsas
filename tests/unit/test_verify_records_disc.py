@@ -275,13 +275,23 @@ def test_a_pass_of_another_disc_there_does_not_clear_a_failure(
     assert _why(db, vid) == ["its last check failed", None]
 
 
+@pytest.mark.parametrize("kinds", [
+    # 'burn --reburn', or a burn where a disc is in service there.
+    ("VERIFY_FAIL", "VERIFY_FAIL_REBURN"),
+    # A failing receipt where a disc is recorded.
+    ("VERIFY_FAIL_REBURN",),
+])
 def test_a_failed_replacement_burn_is_no_failure_of_the_disc_there(
     tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    kinds: tuple[str, ...],
 ) -> None:
-    """#1207: the events a re-burn whose new disc failed writes (no disc
-    named) after the disc there passed: status says a replacement
-    failed, not that the disc there needs a re-burn; a later pass of
-    that disc clears it."""
+    """#1207: the events of a burn whose new disc failed (no disc named)
+    after the disc there passed: status says a replacement failed, not
+    that the disc there needs a re-burn, and only while the ISO is in
+    the staging area (``--json`` says so too); the disc there still
+    counts as passed; a later pass of that disc clears it."""
+    import json
+
     db, vid = _catalog(tmp_path)
     conn = get_connection(db)
     try:
@@ -289,13 +299,15 @@ def test_a_failed_replacement_burn_is_no_failure_of_the_disc_there(
         add_event(conn, vid, "VERIFY_PASS", location="Home",
                   detail="Post-burn", disc_id=disc.id,
                   event_date="2026-01-01T00:00:00+00:00")
-        for kind in ("VERIFY_FAIL", "VERIFY_FAIL_REBURN"):
+        for kind in kinds:
             add_event(conn, vid, kind, location="Home", detail="re-burn",
                       event_date="2026-03-01T00:00:00+00:00")
     finally:
         conn.close()
     assert _needs(db) == [
         ReburnNeed(LABEL, "Home", True, replacement_failed=True)]
+    assert _why(db, vid) == [None]
+    capsys.readouterr()
     assert main(["--catalog", str(db), "status"]) == 0
     out = capsys.readouterr()
     text = out.out + out.err
@@ -303,8 +315,19 @@ def test_a_failed_replacement_burn_is_no_failure_of_the_disc_there(
             f"Home failed verification and was not recorded; the disc "
             f"recorded there is unchanged. To try again: Its ISO is still "
             f"in the staging area: burn it again with 'lcsas burn "
-            f"--session s1 --location Home --reburn'.") in text
+            f"--session s1 --location Home --reburn'. This is shown while "
+            f"the ISO is in the staging area.") in text
     assert "needs re-burn at Home" not in text
+    assert main(["--catalog", str(db), "status", "--json"]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["needs_reburn"] == [
+        {"label": LABEL, "location": "Home", "disc_at_location": True,
+         "replacement_failed": True}]
+    assert doc["locations"]["Home"]["needs_reburn"] == []
+
+    # Once the ISO is gone there is nothing to burn again.
+    (tmp_path / "staging" / f"{LABEL}.iso").unlink()
+    assert _needs(db) == []
 
     conn = get_connection(db)
     try:
@@ -314,6 +337,33 @@ def test_a_failed_replacement_burn_is_no_failure_of_the_disc_there(
     finally:
         conn.close()
     assert _needs(db) == []
+
+
+def test_an_old_failure_with_no_location_waits_for_every_disc(
+    tmp_path: Path,
+) -> None:
+    """#1183: a failure recorded with no location before schema v12, for
+    a volume with discs at two places, is cleared by a pass of both
+    discs, not by a pass of one of them; ``disc deprecate``'s check
+    agrees."""
+    db, vid = _catalog(tmp_path, discs=("Home", "Bank"))
+    conn = get_connection(db)
+    try:
+        home, bank = get_copies_for_volume(conn, vid)
+        add_event(conn, vid, "VERIFY_FAIL", detail="Disc verify",
+                  event_date="2026-02-01T00:00:00+00:00")
+        unknown = [ReburnNeed(LABEL, "<unknown>", False)]
+        assert _reburn_needs(conn) == unknown
+        add_event(conn, vid, "VERIFY_PASS", location="Home",
+                  detail="Batch disc verify", disc_id=home.id,
+                  event_date="2026-03-01T00:00:00+00:00")
+        assert _reburn_needs(conn) == unknown
+        add_event(conn, vid, "VERIFY_PASS", location="Bank",
+                  detail="Batch disc verify", disc_id=bank.id,
+                  event_date="2026-03-02T00:00:00+00:00")
+        assert _reburn_needs(conn) == []
+    finally:
+        conn.close()
 
 
 def test_mark_failed_names_the_disc(tmp_path: Path, caplog) -> None:
@@ -334,6 +384,14 @@ def test_mark_failed_names_the_disc(tmp_path: Path, caplog) -> None:
     assert _verify(db2, LABEL, "--mark-failed", "--location", "Bank") == 0
     assert _checks(db2, vid2) == [("VERIFY_FAIL", "Bank", 2)]
     assert _needs(db2) == [ReburnNeed(LABEL, "Bank", True)]
+
+    # A place where the volume has no disc in service is refused.
+    caplog.clear()
+    assert _verify(db, LABEL, "--mark-failed", "--location", "Bank") == 1
+    assert (f"Volume {LABEL} has no disc in service at Bank; it has discs "
+            f"in service at Home.  Give the --location of the disc that "
+            f"failed.  Nothing was recorded.") in caplog.text
+    assert _checks(db, vid) == [("VERIFY_FAIL", "Home", 1)]
 
 
 # ---------------------------------------------------------------------

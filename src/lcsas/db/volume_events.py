@@ -160,6 +160,23 @@ def legacy_iso_check_sql(alias: str) -> str:
     return f"({alias}.location IS NULL AND ({likes}))"
 
 
+def failed_replacement_sql(alias: str) -> str:
+    """SQL true for an event of *alias* (one naming no disc) about a new
+    disc that failed its read-back and was not recorded, while the
+    volume already had a disc recorded (#1207): a ``VERIFY_FAIL_REBURN``,
+    or the read-back's ``VERIFY_FAIL`` the burn wrote with it (same
+    volume, location and date).  It says nothing about a disc that is
+    recorded."""
+    return (
+        f"({alias}.event_type = 'VERIFY_FAIL_REBURN' OR EXISTS ("
+        f"SELECT 1 FROM volume_events r "
+        f"WHERE r.volume_id = {alias}.volume_id "
+        f"AND r.event_type = 'VERIFY_FAIL_REBURN' "
+        f"AND r.location IS {alias}.location "
+        f"AND julianday(r.event_date) = julianday({alias}.event_date)))"
+    )
+
+
 def is_legacy_iso_check(location: str | None, detail: str | None) -> bool:
     """Python twin of :func:`legacy_iso_check_sql`."""
     return location is None and (detail or "").startswith(

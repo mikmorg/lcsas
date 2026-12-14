@@ -284,10 +284,11 @@ def _mark_failed_disc(
     and its disc number, as a disc check resolves them (#1183); None,
     logged, when the owner must say which disc.
 
-    ``--location`` names the place; without it, the one place where the
-    volume has discs in service.  At that place, ``--disc-number`` or the
-    one disc in service there.  A volume with no disc in service gets a
-    failure with no location, as before."""
+    ``--location`` names the place, one where the volume has discs in
+    service; without it, the one place where it has.  At that place,
+    ``--disc-number`` or the one disc in service there.  A volume with
+    no disc in service gets a failure at ``--location`` naming no disc,
+    or with no location, as before."""
     from lcsas.db.locations import UnknownLocationError, resolve_location
     from lcsas.db.volume_copies import (
         DiscChoiceError,
@@ -320,6 +321,15 @@ def _mark_failed_disc(
             resolve_location(conn, location)
         except UnknownLocationError as exc:
             logger.error(_unknown_location_msg(exc) + "  Nothing was recorded.")
+            return None
+        held = sorted({c.location
+                       for c in get_copies_for_volume(conn, vol.volume_id)})
+        if held and location not in held:
+            logger.error(
+                f"Volume {vol.label} has no disc in service at {location}; "
+                f"it has discs in service at {', '.join(held)}.  Give "
+                f"the --location of the disc that failed.  Nothing was "
+                f"recorded.")
             return None
     here = discs_of_volume_at(conn, vol.volume_id, location, ("ACTIVE",))
     if disc_number is None and len(here) <= 1:
