@@ -723,13 +723,19 @@ EOF
 # var (set by hand or by a test harness); otherwise leave empty.
 META_DISC="${LCSAS_RELOCATED:-${LCSAS_META_DISC:-}}"
 
-# When invoked as $RECOVERY/scripts/restore.sh, RECOVERY is parent dir.
 # When invoked as $META/restore.sh (top-level), RECOVERY is $META/recovery.
+# When invoked as $RECOVERY/scripts/restore.sh, RECOVERY is parent dir.
+# The disc's own layout is tried first (#1196): the test for the second
+# was always true where a folder named scripts sat beside the folder
+# that holds restore.sh (~/scripts beside ~/lcsas-meta, say), and the
+# parent folder was taken for the recovery tree.
 AUTO_RECOVERY=""
-if [ -d "$SCRIPT_DIR/../scripts" ] && [ "$SCRIPT_DIR" != "$SCRIPT_DIR/../scripts" ]; then
-    AUTO_RECOVERY="$(cd "$SCRIPT_DIR/.." && pwd -P)"
-elif [ -d "$SCRIPT_DIR/recovery/scripts" ]; then
+if [ -d "$SCRIPT_DIR/recovery/scripts" ]; then
     AUTO_RECOVERY="$SCRIPT_DIR/recovery"
+else
+    case "$SCRIPT_DIR" in
+        */scripts) AUTO_RECOVERY="$(cd "$SCRIPT_DIR/.." && pwd -P)" ;;
+    esac
 fi
 
 RECOVERY=""
