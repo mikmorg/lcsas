@@ -784,7 +784,10 @@ def test_the_data_disc_question_is_asked_for_a_disc_with_no_label(tmp_path: Path
     assert ("No data disc after three tries: the restore goes on with the\n"
             "copies on the META disc, and asks for the discs it needs.\n") in res.stderr
     assert "The disc in the drive is" not in res.stderr
-    assert _runs(tmp_path)
+    # Then the disc in is used, as before the question was asked: its
+    # copy ranks above the META disc's (disc_copies).  restore.bat uses
+    # the META disc's copy there (#1229: an open question).
+    assert f"repo={plain}/metadata/{DOCS_ID} " in _runs(tmp_path)[0], res.stderr
 
 
 def test_the_data_disc_question_with_no_label_takes_a_labelled_disc(
