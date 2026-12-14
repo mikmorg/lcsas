@@ -154,11 +154,13 @@ jobs:
       - name: Lifecycle reach check (without --cov)
         # test_every_status_write_is_reached_by_a_row traces the status
         # writes itself, so it skips when coverage's tracer is on (#1102).
-        # Here it runs on its own.  Measured: 585 passed / 0 skipped.
+        # Here it runs on its own.  Measured: 567 passed / 0 skipped
+        # (#1242 removed the rows of a rebuild into an existing catalog,
+        # which is refused now; 585 before).
         run: |
           pytest tests/unit/test_volume_lifecycle_table.py -q \
             --junitxml=/tmp/lifecycle.xml
-          python3 scripts/ci_min_passed.py /tmp/lifecycle.xml --min-passed 580 --max-skipped 0
+          python3 scripts/ci_min_passed.py /tmp/lifecycle.xml --min-passed 562 --max-skipped 0
 
       - name: Python coverage floors (unit suite)
         # #1102: no CI job measured Python coverage, so the tier-3 reader
