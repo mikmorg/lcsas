@@ -5086,8 +5086,25 @@ try_tier() {
                     break
                 fi
                 printf 'That password was not accepted for %s.\n' "$SET_NAME" >&2
+                _tt_old="$PWFILE"
                 [ -n "$PWFILE_TMP" ] || new_pwfile
                 ask_typed
+                if [ "$PWFILE" != "$_tt_old" ]; then
+                    # #1194: the password came from the reader's own
+                    # file, and the one typed is in a new temporary file:
+                    # the program is given that one.  It went on reading
+                    # the old file, and refused every right password.
+                    _tt_prev=""
+                    for _tt_arg do
+                        shift
+                        if [ "$_tt_prev" = --password-file ]; then
+                            set -- "$@" "$PWFILE"
+                        else
+                            set -- "$@" "$_tt_arg"
+                        fi
+                        _tt_prev="$_tt_arg"
+                    done
+                fi
             done
             [ "$_tt_kind" != python ] || tier3_replay ;;
         *)

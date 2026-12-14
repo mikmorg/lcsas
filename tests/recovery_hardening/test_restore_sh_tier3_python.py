@@ -90,7 +90,8 @@ def _broken_host_pythons(stub_dir: Path) -> None:
         p.chmod(0o755)
 
 
-def _run(recovery: Path, tmp_path: Path, stub_dir: Path,
+def _run(recovery: Path, tmp_path: Path, stub_dir: Path, *,
+         typed: str = "stub-password\n",
          **extra: str) -> subprocess.CompletedProcess[str]:
     env = {
         **os.environ,
@@ -106,7 +107,7 @@ def _run(recovery: Path, tmp_path: Path, stub_dir: Path,
     return subprocess.run(
         ["sh", str(RESTORE_SH), "--restore-folder", str(tmp_path / "restored"),
          str(recovery)],
-        input="stub-password\n", capture_output=True, text=True,
+        input=typed, capture_output=True, text=True,
         env=env, timeout=30,
     )
 
@@ -216,6 +217,52 @@ def test_tier3_exit_75_is_a_stop_not_a_failure(tmp_path: Path) -> None:
     assert "captured stderr" not in res.stderr, res.stderr
     assert (tools / "resume.sh").is_file()
     assert f"sh {tools}/resume.sh" in res.stderr, res.stderr
+
+
+def test_tier3_takes_the_password_typed_after_a_wrong_password_file(
+        tmp_path: Path) -> None:
+    """#1194: only tier 3 can run here, so nothing checks the password
+    from LCSAS_PASSWORD_FILE before it; the file holds a wrong one.  Tier
+    3 exits 77, the password is asked for, and the right one typed opens
+    the set: tier 3 is run again with the file it was typed into.  It
+    was run with the reader's file again, and refused every password."""
+    recovery = _fixture(tmp_path, None)
+    stub_dir = tmp_path / "stubbin"
+    stub_dir.mkdir()
+    log = tmp_path / "pwfiles.log"
+    stub = stub_dir / "python3"
+    stub.write_text(textwrap.dedent(f"""\
+        #!/bin/sh
+        case "$1" in -c) exit 0 ;; esac
+        pw=""
+        prev=""
+        for a in "$@"; do
+            [ "$prev" = --password-file ] && pw="$a"
+            prev="$a"
+        done
+        printf '%s\\n' "$pw" >> '{log}'
+        [ "$(cat "$pw")" = right ] && exit 0
+        echo 'wrong password: no key opened the repository' >&2
+        exit 77
+    """))
+    stub.chmod(0o755)
+    own = tmp_path / "password.txt"
+    own.write_text("wrong\n")
+
+    res = _run(recovery, tmp_path, stub_dir,
+               LCSAS_PASSWORD_FILE=str(own), LCSAS_INTERACTIVE="on",
+               LCSAS_ALLOW_TMPFS_RESTORE_FOLDER="1",
+               LCSAS_TOOLS_DIR=str(tmp_path / "tools"),
+               typed="right\n")
+
+    assert res.returncode == 0, (
+        f"rc={res.returncode}\nstdout:{res.stdout}\nstderr:{res.stderr}")
+    used = log.read_text().splitlines()
+    assert len(used) == 2, used
+    assert used[0] == str(own), used
+    assert used[1] != str(own), used
+    assert res.stderr.count("That password was not accepted for") == 1, res.stderr
+    assert own.read_text() == "wrong\n", "the reader's own file is never written"
 
 
 # ── #714 step 2: the musl loader the disc carries ─────────────────────
