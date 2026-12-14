@@ -46,6 +46,7 @@ def cmd_estate_card(args: argparse.Namespace) -> int:
 
     disc_count: int | None = None
     recorded: dict[str, tuple[int, int]] = {}
+    card_recorded: dict[str, tuple[int, int]] = {}
     retired: tuple[str, ...] = ()
     record_wins = False
     drift: list[str] = []
@@ -65,12 +66,19 @@ def cmd_estate_card(args: argparse.Namespace) -> int:
             drift = split_drift(conn, config) if record_wins else []
             # The stage's join depth, so the card lists what the discs do;
             # and the join 'status' makes, to compare with (#427).
-            from lcsas.config.table_join import Reads
+            from lcsas.config.table_join import Reads, TableJoin
             sets_config = card_sets_config(conn, config, reads=Reads.PATHS)
             status_config = card_sets_config(conn, config, reads=Reads.NONE)
+            # The records by the card's own join (#1212): with the record
+            # winning, a table the PATHS join places and the NONE join
+            # does not (a symlink of the mirror path, before the first
+            # scan) must still find its repository's record.
+            from lcsas.db.key_escrow import recorded_splits_by_name
+            card_recorded = recorded_splits_by_name(
+                conn, TableJoin.of(conn, config, reads=Reads.PATHS))
 
     card = _render_card(sets_config, disc_count=disc_count,
-                        recorded=recorded, retired=retired,
+                        recorded=card_recorded, retired=retired,
                         card_date=date.today().isoformat(),
                         record_wins=record_wins)
 
@@ -89,7 +97,7 @@ def cmd_estate_card(args: argparse.Namespace) -> int:
         # printed card is out of date.
         _record_card_printed(
             db_path, date.today().isoformat(),
-            _fingerprint(sets_config, recorded, retired, record_wins),
+            _fingerprint(sets_config, card_recorded, retired, record_wins),
             _fingerprint(status_config, recorded, retired, record_wins),
         )
     if drift:
