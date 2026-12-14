@@ -629,7 +629,7 @@ def cmd_catalog_backup(args: argparse.Namespace) -> int:
     # volume is replaced by a rebuild from the newest disc.
     name = db_path.name
     logger.info(
-        "To use it, while no lcsas command runs: move %s, %s-wal and "
+        "To use it, while no LCSAS command runs: move %s, %s-wal and "
         "%s-shm (those that are there) out of %s into another folder (a "
         "%s-wal left there would be applied to the backup), copy the "
         "backup to %s, then record the discs burned since it: lcsas catalog "
