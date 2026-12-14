@@ -355,8 +355,10 @@ def _verify_password_unlocks_repo(
             f"{KEEP_OLD_PASSWORD}"
         )
     except IntegrityError as e:
-        return (f"cannot check the password for repository '{repo}': {e}"
-                + (f".{card_skip}" if card is not None else ""))
+        if card is None:
+            return f"cannot check the password for repository '{repo}': {e}"
+        return (f"cannot check the password for repository '{repo}': "
+                f"{str(e).rstrip('.')}.{card_skip}")
     return None
 
 
