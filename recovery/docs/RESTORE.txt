@@ -209,12 +209,13 @@ in this order.  Each one says how to answer.
      65).  This is asked on a terminal only; LCSAS_NEWEST_DISC_PROMPT=0
      skips it.
      A data disc that is in but has no label in its VOLUME_INFO.txt
-     is not used: restore.sh says it has none and asks for a labelled
-     one.  Run off the META disc, that is the question above for no
-     data disc in; otherwise it is "Put in the highest-numbered data
-     disc you have, then press ENTER.", and after the third ENTER with
-     no labelled data disc in, the restore goes on with the copies on
-     the META disc.
+     is not taken for the newest, and its copy of a backup set is not
+     used when the META disc has one: restore.sh says it has no label
+     and asks for a labelled one.  Run off the META disc, that is the
+     question above for no data disc in; otherwise it is "Put in the
+     highest-numbered data disc you have, then press ENTER.", and
+     after the third ENTER with no labelled data disc in, the restore
+     goes on with the copies on the META disc.
      If the disc you put in may be an older one (it knows fewer
      backups of a set than the copy in hand), restore.sh says so and
      asks what to do: see "A WRONG OR MIXED-UP DISC".
