@@ -1057,8 +1057,9 @@ options:
                         With --record-existing: a share card of that split
                         (repeatable). With K cards the password is also
                         checked against the repository.
-  --yes                 Do not ask before a new split replaces the split the
-                        catalog already records for the repository.
+  --yes                 Replace the split the catalog already records for the
+                        repository without asking (for scripts). Without a
+                        terminal, replacing it needs --yes.
 ===== lcsas password verify --help =====
 usage: lcsas password verify [-h] --repo REPO [--share-file SHARE_FILES]
                              [--password-file PASSWORD_FILE]

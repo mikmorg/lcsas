@@ -2,14 +2,18 @@
 
 - #1211: a second ``password split`` of a repository whose split the
   catalog records says what that does to the cards handed out and asks
-  first (``--yes`` on a script); after a password change it does not
-  ask.  ``password verify`` warns when the cards are of another split
-  than the recorded one.
+  first (``--yes`` on a script), after a password change too.
+  ``password verify`` warns when the cards are of another split than
+  the recorded one.
 - #1212: the estate card shows the split the catalog records (#1160
   decision 7) and warns, on stderr, where lcsas.toml disagrees; a
   password card for a set whose split is recorded says so.
 - #1213: ``password card`` checks the password against the repository
   and prints the can-it-be-typed warnings (#968) first.
+- The PR #1244 review: a split after a ``--no-verify-repo`` split asks;
+  the estate card's drift warning prints commands that run as printed;
+  a card refused by a key file names the key files that could not be
+  read (#481).
 - #1220 (security-5): ``password verify`` and ``--record-existing`` read
   a UTF-16 card as the combiners do.
 
@@ -21,6 +25,7 @@ from __future__ import annotations
 
 import io
 import re
+import shlex
 import sqlite3
 from pathlib import Path
 
@@ -155,33 +160,66 @@ def test_a_confirmed_second_split_replaces_the_record(
         rf"\(split ID {first:05d}\)\.", out), out
 
 
-def test_after_a_password_change_the_new_split_does_not_ask(
-    tmp_path: Path, capsys,
-) -> None:
-    """Rotation (ESTATE_PLANNING.md ROTATION, occasional-tasks.md): the
-    recorded key file is gone from the mirror, ``stage`` refuses until
-    the new password is split, and its refusal names ``password split``:
-    that command runs as printed, with no question."""
-    cfg = _config(tmp_path)
-    assert _split(cfg, tmp_path / "s1") == 0
-    first = _split_id(_share_card_files(tmp_path / "s1")[0])
+def _change_password(tmp_path: Path, new: bytes) -> None:
+    """Rotation (ESTATE_PLANNING.md ROTATION): the new key file in, the
+    old one out, and password_file holding the new password."""
     keys = tmp_path / "mirror" / "keys"
     for old in keys.iterdir():
         old.unlink()
-    new = b"a new password for alpha"
     _make_key_file(keys, new, name="key1")
     _write_pw_file(tmp_path / "alpha.pw", pw=new)
+
+
+def test_after_a_password_change_the_new_split_still_asks(
+    tmp_path: Path, capsys,
+) -> None:
+    """Rotation: the recorded key file is gone from the mirror.  The
+    split still asks (PR #1244 review): a gone key file does not prove
+    that the cards handed out are of an old password."""
+    cfg = _config(tmp_path)
+    assert _split(cfg, tmp_path / "s1") == 0
+    first = _split_id(_share_card_files(tmp_path / "s1")[0])
+    _change_password(tmp_path, b"a new password for alpha")
     capsys.readouterr()
 
-    assert _split(cfg, tmp_path / "s2") == 0
+    assert _split(cfg, tmp_path / "s2") == 1
     out = capsys.readouterr().out
-    assert (f"The catalog records a 2-of-3 split of repository 'alpha' "
-            f"(split ID {first:05d}, split on ") in out
-    assert ("made before the password changed. This new split replaces "
-            "that record: give every share holder a new card.") in out
-    assert "Type 'yes'" not in out
-    second = _split_id(_share_card_files(tmp_path / "s2")[0])
+    assert (f"The catalog already records a 2-of-3 split of repository "
+            f"'alpha' (split ID {first:05d}, split on ") in out
+    assert ("The key file recorded for the repository is no longer in the "
+            "mirror: its password was changed, or that key file was "
+            "removed.") in out
+    assert ("Keep the old cards until a disc staged after the new split is "
+            "burned and a restore from it has passed") in out
+    assert "made before the password changed" not in out
+    assert "No terminal available for confirmation" in out
+    assert _recorded(tmp_path)[0][2] == first
+
+    assert _split(cfg, tmp_path / "s3", "--yes") == 0
+    second = _split_id(_share_card_files(tmp_path / "s3")[0])
     assert _recorded(tmp_path) == [(2, 3, second)]
+
+
+def test_a_split_after_an_unchecked_split_asks(tmp_path: Path, capsys) -> None:
+    """The review's s1.py: a ``--no-verify-repo`` split after a password
+    change leaves the old key file recorded.  The next split must not
+    take that for a password change and replace the cards just handed
+    out without a word (#1211)."""
+    cfg = _config(tmp_path)
+    assert _split(cfg, tmp_path / "s1") == 0
+    _change_password(tmp_path, b"new password long enough 12345")
+    assert _split(cfg, tmp_path / "s2", "--no-verify-repo", "--yes") == 0
+    handed_out = _split_id(_share_card_files(tmp_path / "s2")[0])
+    capsys.readouterr()
+
+    assert _split(cfg, tmp_path / "s3") == 1
+    out = capsys.readouterr().out
+    assert (f"The catalog already records a 2-of-3 split of repository "
+            f"'alpha' (split ID {handed_out:05d}, split on ") in out
+    assert "No terminal available for confirmation" in out
+    assert _recorded(tmp_path) == [(2, 3, handed_out)]
+    assert not (tmp_path / "s3").exists() or not _share_card_files(
+        tmp_path / "s3")
 
 
 def test_the_split_names_its_next_step_only_when_the_config_lacks_it(
@@ -294,12 +332,26 @@ def test_an_estate_card_printed_before_the_config_edit_shows_the_split(
     assert ("Print the estate card again once lcsas.toml and the catalog "
             "agree.") in err
     assert "password split drift" not in out
+    # The review's s2.py: a command the owner can run as printed.
+    typed = f"lcsas --config {shlex.quote(str(cfg))}"
+    assert f"run '{typed} password unsplit --repo alpha'" in err
+    assert "lcsas --config ..." not in err
 
     # After the edit: the same card, and nothing to warn of.
     cfg.write_text(cfg.read_text().replace(HINTS, SPLIT_2_OF_3 + HINTS))
     again, err = _estate_card(cfg, capsys)
     assert again == out
     assert "password split drift" not in err
+
+    # Another K/N in lcsas.toml: the record still wins, and the command
+    # names the repository.
+    cfg.write_text(cfg.read_text().replace(
+        SPLIT_2_OF_3, "split = true\nsplit_threshold = 3\nsplit_shares = 5\n"))
+    again, err = _estate_card(cfg, capsys)
+    assert again == out
+    assert (f"Re-run '{typed} password split --repo alpha' or fix "
+            "split_threshold/split_shares under [repos.alpha] or "
+            "[defaults].") in err
 
 
 def test_an_estate_card_for_a_split_never_made_shows_none(
@@ -311,6 +363,10 @@ def test_an_estate_card_for_a_split_never_made_shows_none(
     assert ("password split drift for repository 'alpha': lcsas.toml says "
             "split=true 2-of-3 but the catalog records no split for this "
             "repository.") in err
+    typed = f"lcsas --config {shlex.quote(str(cfg))}"
+    assert (f"'{typed} password split --repo alpha --record-existing "
+            "--share-file <card>'") in err
+    assert f"run '{typed} password split --repo alpha' or set" in err
 
 
 def test_a_password_card_names_the_recorded_split(
@@ -347,11 +403,13 @@ def test_a_card_whose_password_does_not_open_the_repository_is_refused(
     out_file = tmp_path / "card.txt"
     assert _card(cfg, "--output", str(out_file)) == 1
     out = capsys.readouterr().out
-    assert (f"The password in {tmp_path / 'alpha.pw'} does NOT open "
+    assert (f"The password in {tmp_path / 'alpha.pw'} does NOT unlock "
             "repository 'alpha' (1 key file(s) checked under "
-            f"{tmp_path / 'mirror' / 'keys'}), so the discs would not open "
-            "with a card of it.") in out
-    assert "password verify --repo alpha --password-file <file>." in out
+            f"{tmp_path / 'mirror' / 'keys'}). A card of it would not open "
+            "the discs.") in out
+    assert "could not be read" not in out
+    assert (f"lcsas --config {cfg} password verify --repo alpha "
+            "--password-file <file>.") in out
     assert ("To make the card without this check, add --no-verify-repo. No "
             "card was printed.") in out
     assert "Unexpected error" not in out
@@ -390,8 +448,29 @@ def test_a_card_whose_key_files_cannot_be_read_is_refused(
     (keys / "key0").write_text("not a key file")
     assert _card(cfg) == 1
     out = capsys.readouterr().out
-    assert (f"Cannot check the password in {tmp_path / 'alpha.pw'} against "
-            "repository 'alpha': every key file under") in out
+    assert ("cannot check the password for repository 'alpha': every key "
+            f"file under {keys} is unreadable or corrupt") in out
+    assert "Repair the mirror's keys/." in out
+    assert "No card was printed." in out
+    assert "LCSAS PASSWORD CARD" not in out
+
+
+def test_a_card_refused_beside_an_unreadable_key_file_says_to_repair_it(
+    tmp_path: Path, capsys,
+) -> None:
+    """#481 through the card (PR #1244 review): one key file rejects the
+    password and one cannot be read.  The one that cannot be read may be
+    the one the password opens, so the owner is sent to keys/ first, not
+    off to find another password."""
+    cfg = _config(tmp_path, keys_password=b"the password of today")
+    (tmp_path / "mirror" / "keys" / "key9").write_text("not a key file")
+    assert _card(cfg) == 1
+    out = capsys.readouterr().out
+    assert (f"The password in {tmp_path / 'alpha.pw'} does NOT unlock "
+            "repository 'alpha' (1 key file(s) checked under ") in out
+    assert "1 more could not be read, so were not checked: " in out
+    assert ("Repair the mirror's keys/ first: the key file this password "
+            "opens may be one that could not be read.") in out
     assert "LCSAS PASSWORD CARD" not in out
 
 

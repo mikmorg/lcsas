@@ -1387,8 +1387,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     key_split.add_argument(
         "--yes", action="store_true",
-        help="Do not ask before a new split replaces the split the catalog "
-             "already records for the repository.",
+        help="Replace the split the catalog already records for the "
+             "repository without asking (for scripts). Without a terminal, "
+             "replacing it needs --yes.",
     )
 
     key_verify = key_sub.add_parser(

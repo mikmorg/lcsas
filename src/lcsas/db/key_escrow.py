@@ -219,6 +219,7 @@ def detect_escrow_drift(
     config_shares: int,
     split_for: Callable[[str], tuple[bool, int, int]] | None = None,
     config_names: Mapping[str, str] | None = None,
+    commands: str | None = None,
 ) -> str | None:
     """Return an actionable drift message, or None if config and records agree.
 
@@ -239,7 +240,15 @@ def detect_escrow_drift(
       be told to find a single password that was superseded by the split).
 
     A repository with neither a record nor ``split`` is consistent (no split).
+
+    *commands*: the ``--config``/``--catalog`` the owner typed
+    (``_typed_globals``).  Given, every command in the message is one the
+    owner can run as printed, with ``--repo`` naming the repository's
+    table (#1244 review: the estate card).  None keeps the text ``stage``
+    prints, ``lcsas --config ...``, pinned by the C2 characterization.
     """
+    import shlex
+
     if split_for is not None and config_names is None:
         raise TypeError("detect_escrow_drift: split_for needs config_names "
                         "(the config join's config_names())")
@@ -254,6 +263,10 @@ def detect_escrow_drift(
         )
         where = (f"[repos.{key or name}] or [defaults]" if split_for
                  else "[defaults]")
+        lcsas = "lcsas --config ..." if commands is None else f"lcsas{commands}"
+        word = name if commands is None else shlex.quote(key or name)
+        resplit = ("lcsas password split" if commands is None
+                   else f"{lcsas} password split --repo {word}")
         if split:
             if record is None:
                 return (
@@ -264,11 +277,11 @@ def detect_escrow_drift(
                     f"made. If the cards of a split were handed out (a "
                     f"catalog rebuilt from discs has no record of a split "
                     f"made after its newest disc), record that split again "
-                    f"from one card, which makes no new shares: 'lcsas "
-                    f"--config ... password split --repo {name} "
+                    f"from one card, which makes no new shares: '{lcsas} "
+                    f"password split --repo {word} "
                     f"--record-existing --share-file <card>'. If no cards "
-                    f"were made, run 'lcsas --config ... password split "
-                    f"--repo {name}' or set split=false under {where}."
+                    f"were made, run '{lcsas} password split "
+                    f"--repo {word}' or set split=false under {where}."
                 )
             if (record.threshold, record.shares) != (threshold, shares):
                 return (
@@ -276,7 +289,7 @@ def detect_escrow_drift(
                     f"split=true {threshold}-of-{shares} but "
                     f"the catalog records a {record.threshold}-of-"
                     f"{record.shares} split on {record.split_at}. Discs would "
-                    f"print wrong instructions. Re-run 'lcsas password split' or fix "
+                    f"print wrong instructions. Re-run '{resplit}' or fix "
                     f"split_threshold/split_shares under {where}."
                 )
         else:
@@ -289,7 +302,7 @@ def detect_escrow_drift(
                     f"single password that was superseded by that split. Set "
                     f"split=true (split_threshold={record.threshold}, "
                     f"split_shares={record.shares}) under {where}, or, if the "
-                    f"split was abandoned, run 'lcsas --config ... password "
-                    f"unsplit --repo {name}' to clear the recorded split."
+                    f"split was abandoned, run '{lcsas} password "
+                    f"unsplit --repo {word}' to clear the recorded split."
                 )
     return None

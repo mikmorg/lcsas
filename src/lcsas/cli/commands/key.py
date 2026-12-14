@@ -196,11 +196,6 @@ def _check_card_password(
     made, when the mirror's keys/ is not there to check against.
     ``--no-verify-repo`` skips the check."""
     from lcsas.exceptions import PasswordRefusedError
-    from lcsas.restore.restic_fallback import (
-        IntegrityError,
-        NoKeyUnlockedError,
-        try_keys,
-    )
 
     if getattr(args, "no_verify_repo", False):
         logger.warning(
@@ -222,32 +217,12 @@ def _check_card_password(
             pw_file, repo, keys_dir, _typed_globals(args), repo, pw_file,
         )
         return
-    skip = ("To make the card without this check, add --no-verify-repo. "
-            "No card was printed.")
-    try:
-        try_keys(keys_dir, password)
-    except NoKeyUnlockedError as e:
-        if not e.rejected:
-            damaged = "; ".join(why for _, why in e.corrupt)
-            raise PasswordRefusedError(
-                f"Cannot check the password in {pw_file} against repository "
-                f"'{repo}': every key file under {keys_dir} is unreadable or "
-                f"corrupt ({damaged}). Repair the mirror's keys/. {skip}"
-            ) from None
-        raise PasswordRefusedError(
-            f"The password in {pw_file} does NOT open repository '{repo}' "
-            f"({len(e.rejected)} key file(s) checked under {keys_dir}), so the "
-            f"discs would not open with a card of it. password_file under "
-            f"[repos.{repo}] in lcsas.toml must name the file of the "
-            f"password that opens it now. Check a file with: lcsas"
-            f"{_typed_globals(args)} password verify --repo {repo} "
-            f"--password-file <file>. {skip}"
-        ) from None
-    except IntegrityError as e:
-        raise PasswordRefusedError(
-            f"Cannot check the password in {pw_file} against repository "
-            f"'{repo}': {e}. {skip}"
-        ) from None
+    err = _verify_password_unlocks_repo(
+        keys_dir, password, repo, for_split=False,
+        source=f"The password in {pw_file}", card=_typed_globals(args),
+    )
+    if err is not None:
+        raise PasswordRefusedError(err)
 
 
 def _say_card_split(
@@ -285,7 +260,7 @@ def _say_card_split(
 
 def _verify_password_unlocks_repo(
     keys_dir: Path, password: bytes, repo: str, *, for_split: bool = True,
-    source: str = "the password in this file",
+    source: str = "the password in this file", card: str | None = None,
 ) -> str | None:
     """Authenticate *password* against a repo's ``keys/`` directory.
 
@@ -297,6 +272,9 @@ def _verify_password_unlocks_repo(
     instead that a password which does not open the repository is most
     often the one from before a password change (#956).  *source* names
     the password checked: a file's, or the one the shares rebuild (#968).
+    *card*, for ``password card`` (#1213), is the ``--config``/
+    ``--catalog`` the owner typed: the error then says what to fix in
+    lcsas.toml and names the card's own ``--no-verify-repo``.
     """
     from lcsas.restore.restic_fallback import (
         IntegrityError,
@@ -304,7 +282,12 @@ def _verify_password_unlocks_repo(
         try_keys,
     )
 
+    card_skip = (" To make the card without this check, add "
+                 "--no-verify-repo. No card was printed.")
+
     def skip(dangerous: str) -> str:
+        if card is not None:
+            return card_skip
         return f" Pass --no-verify-repo to skip ({dangerous})." if for_split else ""
 
     if not keys_dir.is_dir():
@@ -344,6 +327,20 @@ def _verify_password_unlocks_repo(
                 f"{len(e.corrupt)} more could not be read, so were not "
                 f"checked: {damaged}. "
             )
+        if card is not None:
+            # #1244 review: a key file that could not be read may be the
+            # one this password opens: repair first, before looking for
+            # another password (#481).
+            repair = ("Repair the mirror's keys/ first: the key file this "
+                      "password opens may be one that could not be read. "
+                      if e.corrupt else "")
+            return msg + (
+                f"{repair}A card of it would not open the discs. "
+                f"password_file under [repos.{repo}] in lcsas.toml must "
+                f"name the file of the password that opens the repository "
+                f"now. Check a file with: lcsas{card} password verify "
+                f"--repo {repo} --password-file <file>.{card_skip}"
+            )
         if for_split:
             return msg + (
                 "You were about to split a wrong password. If you really "
@@ -358,7 +355,8 @@ def _verify_password_unlocks_repo(
             f"{KEEP_OLD_PASSWORD}"
         )
     except IntegrityError as e:
-        return f"cannot check the password for repository '{repo}': {e}"
+        return (f"cannot check the password for repository '{repo}': {e}"
+                + (f".{card_skip}" if card is not None else ""))
     return None
 
 
@@ -625,11 +623,11 @@ def _confirm_replacing_split(
 
     True when the split may go on, False when the owner does not type
     'yes'.  Raises :class:`PasswordRefusedError` when there is no
-    terminal to ask on and no ``--yes``.  After a
-    password change (the recorded key file is gone from the mirror,
-    #956) it does not ask: the old cards rebuild a password that no
-    longer opens the mirror, ``stage`` refuses until the new password is
-    split, and its refusal names this command.
+    terminal to ask on and no ``--yes``.  It asks after a password change
+    too (#1244 review): ``encryption_key_id`` is not the key file of the
+    recorded split after a ``--no-verify-repo`` split, so a recorded key
+    file gone from the mirror does not prove that the cards handed out
+    are of an old password.  It only changes what is said.
     """
     from lcsas.exceptions import PasswordRefusedError
 
@@ -638,21 +636,29 @@ def _confirm_replacing_split(
            f"{old.split_at[:10]})")
     if _password_changed(repo.encryption_key_id, mirror_path):
         logger.warning(
-            "The catalog records %s, made before the password changed. This "
-            "new split replaces that record: give every share holder a new "
-            "card.", was,
+            "The catalog already records %s. The key file recorded for "
+            "the repository is no longer in the mirror: its password was "
+            "changed, or that key file was removed. A new split replaces "
+            "the recorded one: discs staged from now on name the new split "
+            "ID, and the new share cards cannot be combined with the old "
+            "ones, so give every share holder a new card. Keep the old "
+            "cards until a disc staged after the new split is burned and a "
+            "restore from it has passed: older discs may open only with "
+            "the old password. See ROTATION in docs/ESTATE_PLANNING.md.",
+            was,
         )
-        return True
-    logger.warning(
-        "The catalog already records %s. A new split replaces that record: "
-        "discs staged from now on name the new split ID, and the new share "
-        "cards cannot be combined with the old ones, so give every share "
-        "holder a new card. The old cards still rebuild a password that "
-        "opens the repository: take them back and destroy them once every "
-        "share holder has a new one. A new split cannot replace one lost "
-        "card of the old split: see \"A SHARE CARD IS LOST\" in "
-        "docs/ESTATE_PLANNING.md.", was,
-    )
+    else:
+        logger.warning(
+            "The catalog already records %s. A new split replaces that "
+            "record: discs staged from now on name the new split ID, and "
+            "the new share cards cannot be combined with the old ones, so "
+            "give every share holder a new card. The old cards still "
+            "rebuild a password that opens the repository: keep them until "
+            "a disc staged after the new split is burned and a restore "
+            "from it has passed, then take them back and destroy them. A "
+            "new split cannot replace one lost card of the old split: see "
+            "\"A SHARE CARD IS LOST\" in docs/ESTATE_PLANNING.md.", was,
+        )
     if getattr(args, "yes", False):
         return True
     try:

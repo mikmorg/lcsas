@@ -14,7 +14,13 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from lcsas.cli.common import _load_config_opt, _log_no_config, _open_catalog, _resolve_db_path
+from lcsas.cli.common import (
+    _load_config_opt,
+    _log_no_config,
+    _open_catalog,
+    _resolve_db_path,
+    _typed_globals,
+)
 from lcsas.log import get_logger
 
 if TYPE_CHECKING:
@@ -63,7 +69,8 @@ def cmd_estate_card(args: argparse.Namespace) -> int:
             # catalog records, and says where lcsas.toml disagrees.
             from lcsas.db.key_escrow import can_record_splits
             record_wins = can_record_splits(conn)
-            drift = split_drift(conn, config) if record_wins else []
+            drift = (split_drift(conn, config, _typed_globals(args))
+                     if record_wins else [])
             # The stage's join depth, so the card lists what the discs do;
             # and the join 'status' makes, to compare with (#427).
             from lcsas.config.table_join import Reads, TableJoin
@@ -112,12 +119,16 @@ def cmd_estate_card(args: argparse.Namespace) -> int:
     return 0
 
 
-def split_drift(conn: sqlite3.Connection, config: LCSASConfig) -> list[str]:
+def split_drift(
+    conn: sqlite3.Connection, config: LCSASConfig, commands: str,
+) -> list[str]:
     """The split drift sentence of each active repository whose split in
     lcsas.toml disagrees with the catalog's record: the sentence
     ``stage`` refuses with (#1157, every active repository), which the
-    estate card prints as a warning (#1160 decision 7, #1212).  Empty
-    when the join cannot be made: the card's own join has said why."""
+    estate card prints as a warning (#1160 decision 7, #1212), with
+    commands the owner can run as printed (*commands*: the typed
+    ``--config``/``--catalog``).  Empty when the join cannot be made:
+    the card's own join has said why."""
     from lcsas.config.table_join import Reads, TableJoin
     from lcsas.db.key_escrow import detect_escrow_drift
     from lcsas.db.repos import REPO_STATUS_RETIRED
@@ -136,6 +147,7 @@ def split_drift(conn: sqlite3.Connection, config: LCSASConfig) -> list[str]:
                 config_shares=config.key_shares,
                 split_for=config.repo_split,
                 config_names=names,
+                commands=commands,
             )
             if message is not None:
                 out.append(message)

@@ -513,9 +513,10 @@ disc and the old password.
    lcsas password verify --repo family --share-file ~/lcsas/cards/family-shares-2/family-share-1-card.txt --share-file ~/lcsas/cards/family-shares-2/family-share-2-card.txt
    ```
 
-   Print the new cards and hand them out. **Do not take the old cards back
-   yet.** Each share card shows a split ID, which tells the new cards from
-   the old. (For a split password, `lcsas stage` makes no disc until the
+   The split names the split the catalog records for the old password and
+   asks before it replaces it: type `yes`. Print the new cards and hand
+   them out. **Do not take the old cards back yet.** Each share card shows
+   a split ID, which tells the new cards from the old. (For a split password, `lcsas stage` makes no disc until the
    new password has been split, because a new disc must not send an heir
    to the old cards.)
 

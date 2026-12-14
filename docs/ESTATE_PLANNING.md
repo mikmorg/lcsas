@@ -245,7 +245,8 @@ Procedure after any password change:
    `password split` will not write into a folder that already holds
    `R-share-*` files: move the old cards into a dated subfolder first, or
    pass `--output` with an empty folder (#683). Cards of two splits never
-   combine with each other.
+   combine with each other. It names the split the catalog records and
+   asks for `yes` before it replaces it (`--yes` in a script).
 2. **Redistribute** the new cards to the same share holders and places.
 3. **Keep the superseded cards** (and an old password card) until a disc
    staged after the change is burned and a restore from that disc has passed
@@ -304,16 +305,19 @@ Choose one:
      It names the split the catalog records and asks for `yes` (#1211).
    - Give every share holder a new card, including those whose old card is
      not lost. Cards of the old split do not combine with the new ones.
-   - Check two of the new cards:
-     `lcsas --config ... password verify --repo R --share-file CARD1 --share-file CARD2`.
-     It prints `OK:`. Given cards of another split than the one the
-     catalog records, it warns.
-   - Take back and destroy every old card. They still rebuild the
-     password, so a stray old card is as sensitive as a new one.
+   - Check any K of the new cards (K is how many the split needs):
+     `lcsas --config ... password verify --repo R --share-file CARD1 --share-file CARD2`
+     (one `--share-file` per card). It prints `OK:`. Given cards of
+     another split than the one the catalog records, it warns.
    - Print the estate card again (`lcsas --config ... estate card --output
      FILE`).
-   - Stage and burn a disc soon (see "Getting such a disc" under ROTATION
-     above). Until then the newest disc still names the old split ID.
+   - **Keep the old cards** until a disc staged after the new split is
+     burned and a restore from it has passed, as ROTATION step 3 says
+     ("Getting such a disc", "Testing it"). Until then the newest disc
+     still names the old split ID, and the heir is told to take the cards
+     whose split ID the disc shows.
+   - **Then take back and destroy every old card.** They still rebuild the
+     password, so a stray old card is as sensitive as a new one.
 
 ### 3. Letter to Heirs
 
