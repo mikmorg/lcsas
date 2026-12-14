@@ -371,7 +371,8 @@ def test_restore_instructions_say_where_a_retired_set_is(tmp_path: Path) -> None
     is not in that disc's metadata/, so the newest-disc steps would not
     list it.  Both routes point at metadata/RETIRED_SETS.txt, in the
     field order that file has, and at its label as the disc to start
-    from."""
+    from, or, without that disc, at the highest-numbered one the estate
+    card lists for the set."""
     from lcsas.staging.metadata import render_retired_sets_file
 
     text = _data_disc(tmp_path, "plain")["RESTORE_INSTRUCTIONS.txt"]
@@ -386,6 +387,10 @@ def test_restore_instructions_say_where_a_retired_set_is(tmp_path: Path) -> None
                 "files.") in flat, heading
         assert ("Start again from step 1 with that disc as the newest "
                 "data disc.") in flat, heading
+        # Owner 2026-12-14 (#1229): RESTORE.txt's rule (#959) when that
+        # disc is not at hand, in its words.
+        assert ("If you do not have it, use the highest-numbered data disc "
+                "you have that is listed for it on the estate card.") in flat, heading
 
 
 def test_every_data_disc_gets_the_combiner_and_the_format_page(tmp_path: Path) -> None:
