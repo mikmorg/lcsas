@@ -905,6 +905,16 @@ def validate_config(config: LCSASConfig) -> list[str]:
             for typing_note in password_typing_warnings(
                     repo.password_file, multi_line=note is not None):
                 _logger.warning("repository '%s': %s", name, typing_note)
+            mirror = _mirror_holding(repo.password_file, config)
+            if mirror is not None:
+                errors.append(
+                    f"repository '{name}': password_file is inside the "
+                    f"mirror of repository '{mirror}': {repo.password_file}. "
+                    f"'lcsas stage' and 'lcsas meta build' copy from the "
+                    f"mirrors onto every disc, and the password must never "
+                    f"be on one. Move the file out of the mirror and change "
+                    f"password_file to its new place."
+                )
 
     # Check for critical path overlaps that could cause data loss during cleanup.
     # The staging area must not hold, or sit inside, a repository mirror:
@@ -955,6 +965,27 @@ def validate_config(config: LCSASConfig) -> list[str]:
         pass
 
     return errors
+
+
+def _mirror_holding(password_file: Path, config: LCSASConfig) -> str | None:
+    """The name of the repository whose mirror holds *password_file*, or
+    None.
+
+    #1200: ``stage`` and ``meta build`` copy a mirror's metadata onto
+    every disc, and a password file kept in it (``<mirror>/keys/``: the
+    folder's name invites it) went on every disc in plaintext.  They now
+    copy only rustic's own files; this check keeps the password out of
+    every mirror to begin with.  A path that cannot be resolved is left
+    to the other checks.
+    """
+    try:
+        pw = password_file.resolve()
+        for name, repo in sorted(config.repositories.items()):
+            if repo.mirror_path.resolve() in pw.parents:
+                return name
+    except (OSError, RuntimeError):
+        return None
+    return None
 
 
 def _is_writable(path: Path) -> bool:

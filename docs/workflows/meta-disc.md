@@ -135,7 +135,11 @@ else is refused, and nothing in it is removed: the root
       the set; a retired set with no `password_file` is copied whole
       with no warning, as `stage` copies it. A tree that cannot be read
       although its pack is on a burned disc stops the build with
-      `stage`'s damaged-mirror message (#947). This stage *does not* copy
+      `stage`'s damaged-mirror message (#947). From `keys/`, `index/`
+      and `snapshots/` only rustic's own files are copied, those named
+      by a 64-character id, as on the data discs (#1200): a password
+      file kept in `keys/` stays off the disc, and a warning names each
+      file left out. This stage *does not* copy
       `catalog.db` — see the policy section. A repository whose
       `mirror_path` is unreachable is **skipped, not fatal** (a stale
       catalog row must not block a META disc) — but never silently (#435):

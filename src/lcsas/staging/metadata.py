@@ -27,7 +27,11 @@ from lcsas.staging.builder import MirrorUnavailableError
 from lcsas.staging.data_disc_contents import VOLUME_TYPE
 from lcsas.staging.repo_marker import RepoMarker, write_repo_marker
 from lcsas.utils.fs import PYTHON_BYTECODE, copy_file, copy_tree, ensure_dir
-from lcsas.utils.pack_layout import METADATA_SUBDIRS
+from lcsas.utils.pack_layout import (
+    METADATA_SUBDIRS,
+    rustic_files,
+    skip_not_rustic,
+)
 from lcsas.utils.timestamps import parse_utc
 
 # restore.standalone_builder is a stdlib-only leaf that generates the tier-3 reader
@@ -1022,6 +1026,12 @@ class HolographicInjector:
         A repository with nothing to copy (a retired repository whose
         mirror is gone) gets no ``metadata/<repo_id>/`` folder at all, so
         no folder on the disc is empty.
+
+        From ``keys/``, ``index/`` and ``snapshots/`` only rustic's own
+        files are copied, those named by a 64-character id (#1200,
+        :func:`~lcsas.utils.pack_layout.is_rustic_file`).  A password
+        file kept in ``keys/`` would otherwise go on every disc in
+        plaintext; each file left out is named in a warning.
         """
         required = required_repos or set()
         # Checked for every required repository before anything is
@@ -1058,11 +1068,14 @@ class HolographicInjector:
                     # exist.  Keep the folder even when empty, so a
                     # reader says "no snapshots" rather than "no folder".
                     ensure_dir(repo_meta_dir / name)
-                    for snap in sorted((mirror_root / name).iterdir()):
-                        if snap.is_file() and snap.name in allow:
+                    for snap in rustic_files(mirror_root / name):
+                        if snap.name in allow:
                             copy_file(snap, repo_meta_dir / name / snap.name)
                     continue
-                copy_tree(mirror_root / name, repo_meta_dir / name)
+                # #1200: only rustic's own files, so a password file
+                # kept in keys/ never reaches a disc.
+                copy_tree(mirror_root / name, repo_meta_dir / name,
+                          ignore=skip_not_rustic)
             for name in files:
                 copy_file(mirror_root / name, repo_meta_dir / name)
 

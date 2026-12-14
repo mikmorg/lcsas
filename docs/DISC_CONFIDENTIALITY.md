@@ -82,7 +82,15 @@ door (the wrapped keys) to attack offline at leisure.
 - **Your actual file contents.** Pack data is encrypted with AES-256 and
   authenticated (Poly1305 / HMAC-SHA-256); the audited crypto is sound. The
   packs are useless without the repository password.
-- **The password itself.** It is never written to any disc.
+- **The password itself.** It is never written to any disc. From each
+  mirror's `keys/`, `index/` and `snapshots/` folders a disc carries
+  only rustic's own files, those named by a 64-character id (#1200), so
+  a password file kept there stays off the disc, and
+  `lcsas config check` refuses a `password_file` inside a mirror.
+
+  **Discs staged, and META discs built, by an LCSAS older than
+  v1.0.0-rc16** carry every file those folders held: if a password file
+  was kept there, it is on those discs in plaintext (§4).
 - **The snapshots' source folders, tags and descriptions** (#733). They are
   only inside rustic's own snapshot files (`metadata/<repo>/snapshots/`),
   which are encrypted under the repository password. The disc catalog has

@@ -10,6 +10,7 @@ import shutil
 import signal
 import stat
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 _logger = logging.getLogger(__name__)
@@ -69,8 +70,14 @@ def dir_size_bytes(path: Path) -> int:
     return total
 
 
-def copy_tree(src: Path, dst: Path) -> None:
+def copy_tree(
+    src: Path, dst: Path,
+    ignore: Callable[[str, list[str]], set[str]] | None = None,
+) -> None:
     """Copy an entire directory tree. Overwrites dst if it exists.
+
+    *ignore* is passed to ``shutil.copytree``: given a folder and the
+    names in it, it returns the names to leave out.
 
     Uses a three-step sequence (copy to temp → move old to backup → move temp
     to dst → delete backup). A crash between the move steps can leave dst absent
@@ -84,7 +91,7 @@ def copy_tree(src: Path, dst: Path) -> None:
     if tmp_dst.exists():
         _make_writable(tmp_dst)
         shutil.rmtree(tmp_dst)
-    shutil.copytree(str(src), str(tmp_dst))
+    shutil.copytree(str(src), str(tmp_dst), ignore=ignore)
     # Swap: rename dst → .copy_old, then tmp → dst, then delete .copy_old.
     # Crash window: dst is absent between the first and second rename.
     if dst.exists():

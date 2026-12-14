@@ -59,6 +59,7 @@ from lcsas.meta.upstream import (
 from lcsas.meta.upstream import payload as upstream_payload
 from lcsas.utils.fs import PYTHON_BYTECODE, is_dir_bounded
 from lcsas.utils.hashing import sha256_file
+from lcsas.utils.pack_layout import rustic_files, skip_not_rustic
 
 _logger = logging.getLogger(__name__)
 
@@ -1549,6 +1550,11 @@ class MetaVolumeBuilder:
         backup set marker, ``LCSAS_BACKUP_SET.txt`` (rc6 C1): the same file,
         from the same renderer, as on the data discs.
 
+        From ``keys/``, ``index/`` and ``snapshots/`` only rustic's own
+        files are copied, those named by a 64-character id, as on the
+        data discs (#1200): a password file kept in ``keys/`` stays off
+        the disc, and a warning names it.
+
         A ``metadata/`` an earlier build left in the output folder is
         removed first, as the other bundling steps clear theirs (#1075):
         the copies below skip what is already there, so a rebuild kept
@@ -1677,13 +1683,15 @@ class MetaVolumeBuilder:
                     # #1176: as on the data discs (#657), the folder is
                     # kept even when no snapshot is on a burned disc yet.
                     d.mkdir()
-                    for snap in sorted(s.iterdir()):
-                        if snap.is_file() and snap.name in allow:
+                    for snap in rustic_files(s):
+                        if snap.name in allow:
                             shutil.copy2(str(snap), str(d / snap.name))
                 elif s.is_file() and not d.exists():
                     shutil.copy2(str(s), str(d))
                 elif s.is_dir() and not d.exists():
-                    shutil.copytree(str(s), str(d))
+                    # #1200: only rustic's own files, as on the data
+                    # discs, so a password file kept in keys/ stays off.
+                    shutil.copytree(str(s), str(d), ignore=skip_not_rustic)
                 if d.exists():
                     copied.append(sub)
             marker = markers.get(repo_id)
