@@ -403,8 +403,32 @@ recovery\MANIFEST.sha256 on the disc; you can check it by hand:
 
     certutil -hashfile recovery\bin\x86_64-pc-windows-gnu\lcsas-restore.exe SHA256
 
+On Windows 11 a block with no "Run anyway" may be Smart App Control:
+see the next section.
+
 ────────────────────────────────────────────────────────────────────
-THE PASSWORD
+SMART APP CONTROL (Windows 11)
+────────────────────────────────────────────────────────────────────
+
+Windows 11 has a setting, Smart App Control, that blocks programs
+that are not signed and that Microsoft does not know.  The recovery
+programs (lcsas-restore.exe, lcsas-shares.exe, lcsas-ecc.exe) are not
+signed, so with it on Windows may block them and offer no way to run
+them anyway.  To see whether it is on: open Windows Security, then
+App and browser control, then the Smart App Control settings.
+
+If it is on, any one of these works:
+
+  1. Use another computer.  Windows 10 has no Smart App Control.  A
+     Mac or a Linux computer runs restore.sh (see RESTORE.txt on the
+     disc).
+  2. Turn Smart App Control off, then run restore.bat again.  Windows
+     may not let you turn it on again afterwards.
+  3. Use the Python reader, which runs none of these programs: see
+     "MANUAL PYTHON RESTORE" below (for a password split into share
+     cards, combine_shares.py: see "SHARE CARDS (SPLIT PASSWORDS)").
+     The installer from python.org is signed.
+
 ────────────────────────────────────────────────────────────────────
 
 The script asks for the password of the backup set you chose:
