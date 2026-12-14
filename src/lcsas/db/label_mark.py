@@ -16,6 +16,11 @@ it finds (``db/rebuild.py``).
 Tier 1 ranks the catalogs it finds by the mark (#950), so the field is
 part of the frozen catalog contract (``TIER1_LABEL_MARK_PRAGMA`` in
 ``db/schema.py``, #961): it holds the label mark and nothing else.
+
+A catalog copied back from a backup has the mark of the day the backup
+was taken.  The burn receipts beside the catalog name the discs burned
+since, so ``stage`` refuses a catalog that is older than one of them
+(:func:`refuse_catalog_behind_receipts`, #1180).
 """
 
 from __future__ import annotations
@@ -24,6 +29,7 @@ import sqlite3
 from pathlib import Path
 
 from lcsas.db.disc_catalog import disc_catalog_uri
+from lcsas.exceptions import CatalogError
 
 
 def label_seq(label: str) -> int | None:
@@ -127,3 +133,76 @@ def merge_label_high_water(
         conn.execute(f"PRAGMA user_version = {int(mark)}")
         conn.commit()
     return mark
+
+
+class CatalogBehindDiscsError(CatalogError):
+    """The catalog is older than a disc burned from it: a burn receipt
+    beside it names a label number above every number it knows (#1180).
+    A stage would issue that number again."""
+
+
+def labels_above_mark(
+    conn: sqlite3.Connection, receipts_dir: Path,
+) -> list[str]:
+    """The labels named by burn receipts in *receipts_dir* whose number is
+    above every label number the catalog of *conn* knows, lowest first.
+
+    The mark is raised when a volume is staged, before any disc of it is
+    burned, so no receipt of a disc burned from this catalog can be
+    numbered above it.  One that is shows the catalog went back: it was
+    copied back from a backup taken before that disc was burned (#1180).
+    A receipt file that cannot be read is passed over.
+    """
+    from lcsas.burn.receipt import InvalidReceiptError, read_receipt
+
+    top = next_label_seq(conn, "") - 1
+    found: set[str] = set()
+    for path in sorted(receipts_dir.glob("*.json")):
+        try:
+            label = read_receipt(path).volume_label
+        except InvalidReceiptError:
+            continue
+        seq = label_seq(label)
+        if seq is not None and seq > top:
+            found.add(label)
+    return sorted(found, key=lambda label: (label_seq(label) or 0, label))
+
+
+def refuse_catalog_behind_receipts(
+    conn: sqlite3.Connection, db_path: Path,
+) -> None:
+    """Raise :class:`CatalogBehindDiscsError` when a burn receipt in
+    ``<catalog folder>/receipts``, where ``lcsas burn`` keeps them, names
+    a label numbered above every label the catalog knows (#1180).
+
+    ``stage`` calls it before it numbers a volume: the catalog was copied
+    back from a backup made before that disc was burned, and new volumes
+    would get numbers already burned, so the heir's "the highest number is
+    the newest disc" would point at an older disc.  The remedy is the
+    procedure for a lost catalog: a rebuild from the newest disc, whose
+    catalog carries the session's mark (#957), clears it.
+    """
+    receipts_dir = Path(db_path).parent / "receipts"
+    behind = labels_above_mark(conn, receipts_dir)
+    if not behind:
+        return
+    top = next_label_seq(conn, "") - 1
+    shown = behind if len(behind) <= 5 else [*behind[:4], "...", behind[-1]]
+    raise CatalogBehindDiscsError(
+        f"The catalog at {db_path} is older than discs burned from it: the "
+        f"burn receipts in {receipts_dir} name {', '.join(shown)}, numbered "
+        f"above every label the catalog knows (its highest number is "
+        f"{top}). It was probably copied back from a backup made before "
+        "those discs were burned. A stage now would give new volumes "
+        "numbers already burned. Nothing was staged.",
+        recovery_hint=(
+            "That backup is out of date: the newest disc carries a newer "
+            "copy of the catalog. Rebuild the catalog from the disc with "
+            "the highest number instead, as 'The master catalog is lost' "
+            "in docs/guides/occasional-tasks.md says: move "
+            f"{db_path} and every file beside it whose name starts with "
+            f"{Path(db_path).name} into another folder, run 'lcsas catalog "
+            f"rebuild <newest disc folder> --output {db_path}', then "
+            "follow steps 2 to 4 there."
+        ),
+    )

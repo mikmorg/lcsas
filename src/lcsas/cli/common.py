@@ -366,7 +366,7 @@ def _refuse_too_old_or_close(conn: sqlite3.Connection) -> None:
 
 
 _CatalogMode = Literal[
-    "create", "write", "write-existing", "read", "unlocked-migrate", "unlocked",
+    "create", "write", "write-existing", "read", "unlocked",
 ]
 
 
@@ -398,9 +398,11 @@ def _open_catalog(
     ``read``
         No lock.  The catalog is not migrated
         (:func:`_open_existing_catalog`).
-    ``unlocked-migrate``, ``unlocked``
-        No lock; migrated or not.  Only ``volume impact`` and ``session
-        list`` open it this way, as they did before this helper existed.
+    ``unlocked``
+        As ``read``.  Only ``session list`` opens it this way, as it did
+        before this helper existed.  No command migrates the catalog
+        without the lock: ``volume impact`` did, and now reads (#1214),
+        since an upgrade first copies the catalog under the lock (#1203).
 
     ``create`` refuses too while an ``archive.db`` (the catalog's default
     name before rc11, #934) sits beside the missing path: that is an
@@ -426,10 +428,7 @@ def _open_catalog(
     # _open_existing_catalog refuses a catalog too old to read (#968).
     conn = _open_existing_catalog(db_path)
     try:
-        if mode == "unlocked-migrate":
-            ensure_schema(conn)
-        else:
-            _note_newer_catalog(conn, db_path)
+        _note_newer_catalog(conn, db_path)
         yield conn
     finally:
         conn.close()

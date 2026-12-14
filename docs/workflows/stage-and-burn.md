@@ -47,7 +47,17 @@ the catalog records intact so the volumes remain referenceable.
 
 The end-to-end flow inside a single session:
 
-0. **Every active mirror readable** (owner decision Q6, rc14) — every
+0. **The catalog is not older than a burned disc** (#1180) — `stage()`
+   first reads the burn receipts in `<catalog folder>/receipts` and
+   refuses (`CatalogBehindDiscsError`, a dry run too) while one names a
+   label numbered above every label the catalog knows (its labels and
+   its label mark): the catalog was copied back from a backup made
+   before that disc was burned, and new volumes would get numbers
+   already burned.  The hint is the lost-catalog rebuild from the newest
+   disc, whose catalog carries the session's mark (#957).
+   `refuse_catalog_behind_receipts` in `src/lcsas/db/label_mark.py`.
+
+   **Every active mirror readable** (owner decision Q6, rc14) — every
    disc carries every active repository's index, snapshot and key files,
    so `BurnOrchestrator.check_active_mirrors` refuses the stage
    (`UnreadableMirrorError`) when the mirror of any repository that is

@@ -367,6 +367,11 @@ class _TwiceIssued:
         shutil.move(rebuilt, inst.db)
         inst.backup("alpha", "third.bin", size=5000)
         assert inst.lcsas("scan") == 0
+        # #1180: disc 0002's burn receipt beside the catalog stops the
+        # stage.  With the receipts lost too, nothing on this machine
+        # knows 0002: the rebuild's check is the last guard.
+        assert inst.lcsas("stage") == 1
+        shutil.rmtree(inst.db.parent / "receipts")
         assert inst.lcsas("stage") == 0
         session = _session_dir(inst)
         (new_tree,) = [t for t in session.iterdir()

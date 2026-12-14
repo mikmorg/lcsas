@@ -51,7 +51,12 @@ from lcsas.db.key_escrow import (
     get_split_for_repo,
     recorded_splits,
 )
-from lcsas.db.label_mark import label_seq, next_label_seq, raise_label_high_water
+from lcsas.db.label_mark import (
+    label_seq,
+    next_label_seq,
+    raise_label_high_water,
+    refuse_catalog_behind_receipts,
+)
 from lcsas.db.lifecycle import Refusal, VolumeLifecycle
 from lcsas.db.locations import ensure_location
 from lcsas.db.models import Pack, SessionVolume
@@ -1400,6 +1405,12 @@ class BurnOrchestrator:
         mt = media_type or self._config.default_media_type
         if max_volumes is not None and max_volumes < 1:
             raise ValueError(f"max_volumes must be 1 or more, not {max_volumes}")
+
+        # #1180: a catalog copied back from a backup older than a disc
+        # burned since would number new volumes as discs already burned.
+        # The burn receipts beside the catalog say so; refuse first (a
+        # dry run too, as the real run would).
+        refuse_catalog_behind_receipts(self._conn, self._config.db_path)
 
         # Q6 (rc14): every disc carries every active repository's
         # metadata, so an active mirror that cannot be read stops the

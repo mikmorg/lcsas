@@ -72,6 +72,57 @@ def _check_dest(db_path: Path, dest: Path, *, force: bool) -> None:
         )
 
 
+def copy_catalog(src: sqlite3.Connection, dest: Path) -> tuple[int, int]:
+    """Copy the open catalog *src* to *dest*: the copy at the heart of a
+    backup.  Returns its count of volumes and of disc records.
+
+    The caller holds the catalog lock (shared for ``catalog backup``,
+    exclusive for the copy :func:`~lcsas.db.schema.ensure_schema` makes
+    before an upgrade, #1203).  The copy goes to a temporary 0600 file in
+    *dest*'s folder, is checked and switched out of WAL mode, and is then
+    renamed onto *dest*, which it replaces.  Raises
+    :class:`CatalogBackupError` when the check fails and ``OSError`` or
+    ``sqlite3.Error`` when the copy cannot be written; nothing is then
+    left at *dest* or beside it.
+    """
+    fd, tmp_name = tempfile.mkstemp(
+        dir=dest.parent, prefix=f".{dest.name}.", suffix=".tmp",
+    )
+    os.close(fd)  # mkstemp made it 0600; SQLite writes it from here
+    tmp = Path(tmp_name)
+    try:
+        out = sqlite3.connect(str(tmp))
+        try:
+            src.backup(out)
+            # One self-contained file: no -wal beside the copy.
+            out.execute("PRAGMA journal_mode=DELETE")
+            check = out.execute("PRAGMA quick_check").fetchone()
+            if check is None or check[0] != "ok":
+                raise CatalogBackupError(
+                    f"The copy failed its check ({check[0] if check else 'no answer'}). "
+                    f"Nothing was written at {dest}."
+                )
+            volumes = int(out.execute("SELECT COUNT(*) FROM volumes").fetchone()[0])
+            discs = int(out.execute(
+                "SELECT COUNT(*) FROM volume_copies").fetchone()[0])
+        finally:
+            out.close()
+        with open(tmp, "rb") as fh:
+            os.fsync(fh.fileno())
+        os.replace(tmp, dest)
+        with contextlib.suppress(OSError):
+            dir_fd = os.open(dest.parent, os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+        raise
+    return volumes, discs
+
+
 def backup_catalog(
     db_path: Path,
     dest: Path,
@@ -92,41 +143,60 @@ def backup_catalog(
     dest = Path(dest)
     _check_dest(db_path, dest, force=force)
 
-    fd, tmp_name = tempfile.mkstemp(
-        dir=dest.parent, prefix=f".{dest.name}.", suffix=".tmp",
-    )
-    os.close(fd)  # mkstemp made it 0600; SQLite writes it from here
-    tmp = Path(tmp_name)
-    try:
-        with locked_connection(db_path, exclusive=False, timeout=timeout) as src:
-            out = sqlite3.connect(str(tmp))
-            try:
-                src.backup(out)
-                # One self-contained file: no -wal beside the backup.
-                out.execute("PRAGMA journal_mode=DELETE")
-                check = out.execute("PRAGMA quick_check").fetchone()
-                if check is None or check[0] != "ok":
-                    raise CatalogBackupError(
-                        f"The copy failed its check ({check[0] if check else 'no answer'}). "
-                        f"Nothing was written at {dest}."
-                    )
-                volumes = int(out.execute("SELECT COUNT(*) FROM volumes").fetchone()[0])
-                discs = int(out.execute(
-                    "SELECT COUNT(*) FROM volume_copies").fetchone()[0])
-            finally:
-                out.close()
-        with open(tmp, "rb") as fh:
-            os.fsync(fh.fileno())
-        os.replace(tmp, dest)
-        with contextlib.suppress(OSError):
-            dir_fd = os.open(dest.parent, os.O_RDONLY)
-            try:
-                os.fsync(dir_fd)
-            finally:
-                os.close(dir_fd)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            tmp.unlink()
-        raise
+    with locked_connection(db_path, exclusive=False, timeout=timeout) as src:
+        volumes, discs = copy_catalog(src, dest)
     return CatalogBackup(dest=dest, size_bytes=dest.stat().st_size,
                          volumes=volumes, discs=discs)
+
+
+def catalog_file(conn: sqlite3.Connection) -> Path | None:
+    """The file of *conn*'s main database, or None for an in-memory or
+    temporary one."""
+    for row in conn.execute("PRAGMA database_list"):
+        if row[1] == "main":
+            return Path(row[2]) if row[2] else None
+    return None
+
+
+def _before_upgrade_path(db_file: Path, version: int) -> Path:
+    """``<catalog>.v<version>-before-upgrade``, or the same name with
+    ``.2``, ``.3``, ... when a copy from an earlier upgrade attempt is
+    already there: that one is never replaced."""
+    base = db_file.with_name(f"{db_file.name}.v{version}-before-upgrade")
+    path, n = base, 1
+    while path.exists() or path.is_symlink():
+        n += 1
+        path = base.with_name(f"{base.name}.{n}")
+    return path
+
+
+def save_before_upgrade(
+    conn: sqlite3.Connection, version: int, target: int,
+) -> Path | None:
+    """Copy the catalog of *conn*, at schema *version*, beside itself
+    before it is upgraded to *target* (#1203).  Returns the copy, or None
+    for a catalog that is not a file.
+
+    The caller holds the catalog lock, as :func:`ensure_schema` runs
+    under it.  An LCSAS older than the upgrade can still open the copy.
+    Raises :class:`CatalogBackupError` when the copy cannot be made: the
+    caller then must not upgrade.
+    """
+    db_file = catalog_file(conn)
+    if db_file is None:
+        return None
+    dest = _before_upgrade_path(db_file, version)
+    try:
+        copy_catalog(conn, dest)
+    except (OSError, sqlite3.Error, CatalogBackupError) as exc:
+        raise CatalogBackupError(
+            f"Could not save a copy of the catalog at {db_file} before "
+            f"upgrading it from schema v{version} to v{target}: {exc}. "
+            f"Nothing was changed: the catalog is still v{version}.",
+            recovery_hint=(
+                f"Make room or fix the permissions in {db_file.parent}, "
+                "then run the command again. Until then an older LCSAS "
+                "still opens the catalog."
+            ),
+        ) from exc
+    return dest

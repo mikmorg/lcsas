@@ -286,7 +286,23 @@ class ReceiptImport:
 
         vol = get_volume_by_label(conn, label)
         if vol is None:
-            logger.warning(f"Volume '{label}' not found, skipping.")
+            from lcsas.db.label_mark import label_seq, next_label_seq
+
+            seq = label_seq(label)
+            if seq is not None and seq >= next_label_seq(conn, ""):
+                # #1180: numbered above every label this catalog knows,
+                # so the catalog is older than the disc: one copied back
+                # from a backup made before the disc was burned.
+                logger.warning(
+                    f"Volume '{label}' not found, skipping. Its number is "
+                    "above every label in this catalog, so the catalog is "
+                    "older than that disc (copied back from a backup?). "
+                    "Rebuild the catalog from the disc with the highest "
+                    "number first, as 'The master catalog is lost' in "
+                    "docs/guides/occasional-tasks.md says, then import the "
+                    "receipts again.")
+            else:
+                logger.warning(f"Volume '{label}' not found, skipping.")
             return Imported.REFUSED
 
         # #666: a receipt imported before changes nothing.  In particular

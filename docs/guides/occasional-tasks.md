@@ -653,10 +653,27 @@ miss the latest changes, which are kept in a second file beside it.
 
 ## The master catalog is lost
 
-If you have a backup made with `lcsas catalog backup`, copy it back to
-`~/lcsas/catalog.db` while no `lcsas` command runs, then record again
-whatever you did after the backup, as step 3 below says. Without one,
-rebuild the catalog from the discs as below.
+A backup made with `lcsas catalog backup` can take its place only if no
+disc was burned after the backup. Then, while no `lcsas` command runs,
+move the old catalog aside with every file beside it whose name starts
+with `catalog.db`, and copy the backup in its place:
+
+```bash
+mkdir ~/lcsas/catalog-old
+mv ~/lcsas/catalog.db* ~/lcsas/catalog-old/
+cp /media/$USER/USBSTICK/catalog-backup.db ~/lcsas/catalog.db
+```
+
+Move those files, do not leave them: SQLite keeps the latest changes in
+`catalog.db-wal` beside the catalog, and would apply that file to the
+backup. Then record again whatever you did after the backup, as step 3
+below says.
+
+If a disc was burned after the backup, or you have no backup, rebuild the
+catalog from the discs as below: the newest disc carries a newer copy of
+the catalog than the backup. A backup copied back by mistake is caught:
+`lcsas stage` refuses while a burn receipt in `~/lcsas/receipts` names a
+disc numbered above every disc the catalog knows.
 
 The master catalog is the file `~/lcsas/catalog.db`. If it is gone, any
 LCSAS command says `No catalog at ~/lcsas/catalog.db`. If it is damaged,
@@ -667,11 +684,15 @@ then get new repository IDs and burn everything again beside the discs you
 have. Rebuild the catalog from the discs instead: every data disc carries a
 copy of the catalog as it was when that disc was made.
 
-1. If a file is still at `~/lcsas/catalog.db` (a damaged catalog, or an
-   empty one made by a mistaken `lcsas init`), rename it first and keep it:
+1. If a file is still at `~/lcsas/catalog.db` (a damaged catalog, a
+   backup that is out of date, or an empty one made by a mistaken
+   `lcsas init`), move it aside first and keep it, with every file beside
+   it whose name starts with `catalog.db` (its latest changes may be in
+   `catalog.db-wal`; moved together, the old catalog stays whole):
 
    ```bash
-   mv ~/lcsas/catalog.db ~/lcsas/catalog.db.old
+   mkdir ~/lcsas/catalog-before-rebuild
+   mv ~/lcsas/catalog.db* ~/lcsas/catalog-before-rebuild/
    ```
 
    Then put the data disc with the highest number in the drive and rebuild:
@@ -873,6 +894,13 @@ git checkout v1.0.1
 ~/lcsas-venv/bin/pip install -e ".[zstd]"
 lcsas --version
 ```
+
+When a release changes the catalog's format, the first command that
+writes the catalog (a cron `lcsas scan` too) upgrades it, and an older
+LCSAS can no longer open it. Before it changes anything it saves the
+catalog as it was beside it, for example
+`~/lcsas/catalog.db.v10-before-upgrade`, and says so. An older LCSAS can
+still open that copy; keep it until the new release has run for a while.
 
 Then build, check and make the ISO image, as in step 12 of the
 getting-started page. `make fetch-recovery` downloads the pinned tools

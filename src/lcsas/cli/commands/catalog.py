@@ -622,9 +622,16 @@ def cmd_catalog_backup(args: argparse.Namespace) -> int:
         "record(s), %.1f MB).",
         db_path, made.dest, made.volumes, made.discs, made.size_bytes / 1e6,
     )
+    # #1205: a -wal left beside the catalog would be applied to the
+    # backup put in its place.  #1180: a backup older than a burned disc
+    # would number new volumes as discs already burned.
     logger.info(
-        "To use it, copy it back over the catalog while nothing else uses "
-        "the catalog. Anything recorded after this backup must then be "
-        "recorded again."
+        "To use it, while no lcsas command runs, move %s and every file "
+        "beside it whose name starts with %s into another folder (a %s-wal "
+        "left there would be applied to the backup), then copy the backup "
+        "to %s. Use it only if no disc was burned after it; otherwise "
+        "rebuild the catalog from the newest disc (lcsas catalog rebuild). "
+        "Anything else recorded after this backup must then be recorded "
+        "again.", db_path, db_path.name, db_path.name, db_path,
     )
     return 0

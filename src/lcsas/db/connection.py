@@ -32,14 +32,22 @@ def set_lock_holder_label(label: str) -> None:
 
 
 def _unreadable(db_path: Path | str, why: str) -> CatalogUnreadableError:
-    """The refusal for a catalog file SQLite cannot read (#968)."""
+    """The refusal for a catalog file SQLite cannot read (#968).
+
+    The hint moves the catalog aside with the files SQLite keeps beside it
+    first: a ``-wal`` left there would be applied to whatever is put in
+    its place, a backup included (#1205).
+    """
+    name = Path(db_path).name
     return CatalogUnreadableError(
         f"The catalog at {db_path} is damaged or is not a catalog ({why}). "
         "Nothing was changed.",
         recovery_hint=(
-            "Restore the file from a backup copy, or rebuild the catalog "
-            "from the discs: 'lcsas catalog rebuild --output <new catalog> "
-            "<disc folder> ...', then point [paths] catalog at the new file."
+            f"Move it, and every file beside it whose name starts with "
+            f"{name}, into another folder. Then copy back a backup made "
+            "with 'lcsas catalog backup' if no disc was burned after it, "
+            "or rebuild the catalog from the discs: 'lcsas catalog rebuild "
+            f"--output {db_path} <disc folder> ...'."
         ),
     )
 
