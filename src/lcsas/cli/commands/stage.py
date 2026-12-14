@@ -433,3 +433,36 @@ def _report_snapshot_coverage(result: Any) -> None:
             "discs (%s); every snapshot was copied to these discs.",
             repo_name, reason,
         )
+    _report_source_gaps(getattr(result, "snapshot_source_gaps", {}))
+
+
+def _report_source_gaps(gaps: Any) -> None:
+    """#1191: a backup run that made one snapshot per folder or per
+    computer.  The heir's default restore takes the newest snapshot
+    only, so it would leave the other folders out.  A warning, not a
+    refusal: the discs carry every snapshot, and a restore that names
+    one brings it back."""
+
+    def source(s: Any) -> str:
+        paths = ", ".join(s.paths) or "(no paths recorded)"
+        return f"{s.hostname}: {paths}" if s.hostname else paths
+
+    for repo_name, gap in sorted(gaps.items()):
+        logger.warning(
+            "WARNING: Repository '%s': the newest snapshot is not the only "
+            "recent backup.  The heir's default restore (\"latest\") brings "
+            "back the newest snapshot ONLY:", repo_name,
+        )
+        logger.warning("  %s  %s  %s", gap.latest.snapshot_id[:8],
+                       gap.latest.time, source(gap.latest))
+        logger.warning("  and NOT these, backed up within a day of it:")
+        for other in gap.others:
+            logger.warning("  %s  %s  %s", other.snapshot_id[:8],
+                           other.time, source(other))
+        logger.warning(
+            "  Back up all the folders of a repository in ONE snapshot: one "
+            "'rustic backup' command with every path (docs/workflows/"
+            "backup-and-scan.md, \"One snapshot per backup\").  These discs "
+            "are staged anyway; the heir can still restore the others by "
+            "giving their snapshot ID."
+        )

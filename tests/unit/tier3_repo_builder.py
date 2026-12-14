@@ -77,6 +77,8 @@ def build_repo(
     layout: dict[str, list[str]] | None = None,
     index_per_pack: bool = False,
     dir_modes: dict[str, int] | None = None,
+    file_fields: dict[str, dict[str, object]] | None = None,
+    snapshots: list[dict[str, object]] | None = None,
 ) -> Path:
     """Write a repository holding one snapshot of *tree*; return its path.
 
@@ -88,7 +90,11 @@ def build_repo(
     each of its blobs, in order (a file's content blobs, a folder's tree
     blob).  With *index_per_pack* each pack gets an index file of its
     own, named ``index-<pack id>`` in *layout*.  *dir_modes* gives a
-    folder (by its path) a mode other than 0o755.
+    folder (by its path) a mode other than 0o755.  *file_fields* adds
+    fields to a file's node, by its path (``inode``, ``links``,
+    ``device_id`` for a hardlink, #1192).  *snapshots*, when given,
+    are the snapshot documents written instead of the one default
+    snapshot, each with the tree of *tree* unless it names one (#1191).
     """
     repo = tmp_path / name
     repo.mkdir()
@@ -150,6 +156,7 @@ def build_repo(
                 "mtime": "2026-01-15T10:00:00.000000000Z",
                 "size": size,
                 "content": [b.id() for b in blobs],
+                **(file_fields or {}).get(path, {}),
             })
         doc = json.dumps({"nodes": nodes}).encode()
         tid = hashlib.sha256(doc).hexdigest()
@@ -186,10 +193,13 @@ def build_repo(
                 layout[f"index-{entry['id']}"] = [name]
     else:
         write_doc("index", {"packs": index_packs})
-    write_doc("snapshots", {
-        "time": "2026-01-15T10:30:00.000000000Z", "tree": root,
-        "paths": ["/home/test"], "hostname": "testhost",
-    })
+    if snapshots is None:
+        write_doc("snapshots", {
+            "time": "2026-01-15T10:30:00.000000000Z", "tree": root,
+            "paths": ["/home/test"], "hostname": "testhost",
+        })
+    for snap in snapshots or []:
+        write_doc("snapshots", {"tree": root, **snap})
     (repo / "config").write_bytes(_encrypt_with_master(json.dumps(
         {"version": 2, "id": "tier3-test", "chunker_polynomial": "3DA3358B4DC173"},
     ).encode()))

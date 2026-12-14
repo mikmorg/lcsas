@@ -94,6 +94,31 @@ ECC, and burn.
 - `src/lcsas/rustic/types.py`: `BackupResult` · `SnapshotInfo`.
 - `src/lcsas/packs/scanner.py`: `_PACK_NAME_RE` (pack-name regex).
 
+### One snapshot per backup
+
+Each backup run must make **one snapshot per repository**, holding every
+folder of that repository: one `rustic backup` command with all the paths,
+as in the README's monthly cycle (`rustic backup ... /srv/family1
+/srv/family2`). The heir's default restore takes one snapshot, the newest
+of the repository ("latest"; tiers 1, 2 and 3 alike), so a run that makes
+two snapshots — two `rustic backup` commands, or a rustic profile with two
+`[[backup.snapshots]]` entries — gives the heir only the folder backed up
+last, and the restore still says it is complete.
+
+`lcsas stage` checks this with the snapshot walk it already makes
+(`latest_source_gap`, `src/lcsas/packs/snapshot_coverage.py`): it groups
+the snapshots its discs carry by (hostname, paths), and when another group
+has a snapshot within a day of the newest, it prints a `WARNING` naming
+that group's paths. It warns and stages anyway: the discs carry those
+snapshots too, and a restore that names one with `--snapshot` brings it
+back.
+The Python reader (tier 3) also says, after a restore of "latest", which
+other folders or computers the backup set holds backups of, and that
+`--list-snapshots` lists them (#1191).
+
+To back up two computers, use one repository per computer, or accept that
+the heir must restore each computer's snapshot by its ID.
+
 ---
 
 ## 2. `lcsas scan` — full scan across all configured repositories

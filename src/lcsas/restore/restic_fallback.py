@@ -713,6 +713,16 @@ def _entry_kind(path: Path | str) -> str | None:
     return "other"
 
 
+def _same_file(a: Path, b: Path) -> bool:
+    """#1192: are *a* and *b* one regular file (one inode), neither of
+    them a link?  A hardlink an earlier run made is kept."""
+    try:
+        sa, sb = os.lstat(a), os.lstat(b)
+    except (OSError, ValueError):
+        return False
+    return stat.S_ISREG(sb.st_mode) and os.path.samestat(sa, sb)
+
+
 #: #1058: the name earlier releases wrote a file under until it was
 #: complete; one left behind is removed.
 _OLD_PARTIAL_SUFFIX = ".lcsas-partial"
@@ -1770,7 +1780,42 @@ class PurePythonRestorer:
         if not self._failures:
             _log(f"The backup of {date} is restored.")
             _log("Restore complete.")
+        if snapshot_id is None:
+            self._say_other_sources(snap)
         return snap
+
+    def _say_other_sources(self, snap: SnapshotMeta) -> None:
+        """#1191: "latest" restores one snapshot: the newest of the whole
+        backup set.  When the set also holds backups of other folders or
+        of another computer (another ``snapshot_source``), say which and
+        how to restore one of them.  What is restored does not change."""
+        assert self._snapshots is not None
+        mine = snapshot_source(snap)
+        newest: dict[tuple[str, tuple[str, ...]], SnapshotMeta] = {}
+        for other in self._snapshots:  # oldest first: the newest stays
+            key = snapshot_source(other)
+            if key != mine:
+                newest[key] = other
+        if not newest:
+            return
+        others = sorted(newest.items(),
+                        key=lambda kv: _snapshot_sort_key(kv[1]),
+                        reverse=True)
+        n = len(others)
+        _log(f"Note: this backup set also holds backups of {n} other "
+             f"source{'' if n == 1 else 's'} (other folders or another")
+        _log("      computer).  Only the newest backup was restored, so "
+             "these were not:")
+        for (host, paths), other in others[:_OTHER_SOURCES_SHOWN]:
+            where = ", ".join(paths) or "(no folders recorded)"
+            if host and host != mine[0]:
+                where += f" on computer {host}"
+            _log(f"        {where}  (newest {backup_date(other.time)})")
+        if n > _OTHER_SOURCES_SHOWN:
+            _log(f"        and {n - _OTHER_SOURCES_SHOWN} more")
+        _log("      --list-snapshots lists every backup; to restore one, "
+             "run the restore")
+        _log("      again with --snapshot ID.")
 
     def _choose_instead_of_latest(self, snap: SnapshotMeta) -> None:
         """#1064, #662: a snapshot file could not be read, and it may be
@@ -2456,34 +2501,42 @@ class PurePythonRestorer:
                     # keys it; "device" is a device file's number.
                     hl_key = (device_id, inode)
 
-                    # Hardlink dedup: if inode already restored, link it
-                    if inode and links > 1 and hl_key in hardlink_map:
+                    # Hardlink dedup: if inode already restored, link it.
+                    # #1192: as tier 1 (tree.c), a file an earlier run
+                    # finished is kept before any link is tried: on FAT
+                    # or exFAT, which have no hardlinks, it is a copy,
+                    # and removing it would mean reading its data from
+                    # the discs again.
+                    if (inode and links > 1 and hl_key in hardlink_map
+                            and not (self._resume
+                                     and _already_restored(node, node_path))):
                         src = hardlink_map[hl_key]
-                        try:
-                            node_path.parent.mkdir(parents=True, exist_ok=True)
-                            # An older file of this name is replaced
-                            # (os.link never overwrites).
-                            node_path.unlink(missing_ok=True)
-                            os.link(src, node_path)
+                        if _same_file(src, node_path):
+                            # Already this link (an earlier run made it).
                             self._item_done(_node_size(node))
                             made.setdefault(folded, []).append(safe_name)
                             continue
-                        except OSError:
-                            # Cross-device or permission issue — fall
-                            # through to normal restore
-                            _log(
-                                f"Hardlink {self._shown(node_path)} → {self._shown(src)} failed, "
-                                f"copying instead"
-                            )
+                        if self._link_into_place(src, node_path):
+                            self._item_done(_node_size(node))
+                            made.setdefault(folded, []).append(safe_name)
+                            continue
+                        # Cross-device or permission issue, or no
+                        # hardlinks here: fall through to a copy.
+                        _log(
+                            f"Hardlink {self._shown(node_path)} → {self._shown(src)} failed, "
+                            f"copying instead"
+                        )
 
+                    # (A file an earlier run finished is kept here.)
                     self._restore_file(node, node_path)
                     # (_restore_file counts it for the progress line.)
                     self._files_done += 1
                     made.setdefault(folded, []).append(safe_name)
 
                     # Register as hardlink source for future occurrences
+                    # (the first name stays the source, as in tier 1).
                     if inode and links > 1:
-                        hardlink_map[hl_key] = node_path
+                        hardlink_map.setdefault(hl_key, node_path)
 
                 elif node_type == "dir":
                     node_path.mkdir(exist_ok=True)
@@ -2544,6 +2597,34 @@ class PurePythonRestorer:
                     continue
                 self._record_failure(node_path, "", exc)
                 continue
+
+    def _link_into_place(self, src: Path, path: Path) -> bool:
+        """#1192: make *path* a hardlink of *src*.  The link is made under
+        the partial name (``_partial_name``) and renamed onto *path*, so
+        a file already at *path* is replaced only once the link exists.
+        False when the link cannot be made: *path* is then as it was."""
+        tmp = path.with_name(_partial_name(path.name))
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if _entry_kind(tmp) in ("file", "link"):
+                tmp.unlink()
+            os.link(src, tmp)
+        except OSError:
+            return False
+        try:
+            if os.name == "nt":
+                _clear_read_only(path)
+            os.replace(tmp, path)
+        except OSError:
+            with contextlib.suppress(OSError):
+                tmp.unlink()
+            return False
+        # POSIX rename does nothing when both names are already links
+        # of one file: the partial name is then left.
+        if _entry_kind(tmp) == "file":
+            with contextlib.suppress(OSError):
+                tmp.unlink()
+        return True
 
     def _restore_symlink(self, node: dict[str, Any], path: Path) -> bool:
         """#782: make the link with its stored target (raw bytes when
@@ -3180,6 +3261,20 @@ def backup_date(when: str) -> str:
     if _BACKUP_DATE.match(when):
         return f"{when[:10]} {when[11:16]}"
     return when or "(no date recorded)"
+
+
+#: #1191: the other sources a "latest" restore names, at most.
+_OTHER_SOURCES_SHOWN = 5
+
+
+def snapshot_source(snap: SnapshotMeta) -> tuple[str, tuple[str, ...]]:
+    """#1191: what a snapshot is a backup of: the computer's name and
+    the folders backed up (sorted).  "latest" restores the newest
+    snapshot of one source only.  A damaged field counts as empty.
+    ``lcsas stage`` groups snapshots by the same key."""
+    host = snap.hostname if isinstance(snap.hostname, str) else ""
+    paths = snap.paths if isinstance(snap.paths, list) else []
+    return host, tuple(sorted(str(p) for p in paths))
 
 
 def _snapshot_sort_key(snap: SnapshotMeta) -> tuple[int, float]:
