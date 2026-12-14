@@ -34,8 +34,8 @@ nothing, and ``--repo`` with its name is refused with its sentence.  The
 sentence offers every way out, each as a condition, as a moved or
 re-keyed mirror of the retired repository looks just like a new
 repository's: first ``lcsas scan``, while the key files are unread and
-any catalog row records one (it joins the table by them to whichever
-repository they are, of any status); ``lcsas repo activate <catalog
+a catalog row no table is joined to records one (it joins the table by
+them to whichever repository they are, of any status); ``lcsas repo activate <catalog
 ID>`` if the table is that retired repository; renaming the table and
 ``lcsas repo add <new name> <mirror>`` if it is a repository the catalog
 does not have yet (:func:`new_set_step`); removing the table to keep it
@@ -175,7 +175,8 @@ class _Named:
 
     rows: tuple[Repository, ...]
     #: Its sentence offers a scan first: the key files were not read,
-    #: and some catalog row records a key file the scan may find.
+    #: and some catalog row no table holds records a key file the scan
+    #: may find.
     scan: bool
     #: How it may still be its one retired row (a key of :data:`_CHANGE`).
     change: str = ""
@@ -363,9 +364,9 @@ class TableJoin:
     def named_scan(self, table: str) -> bool:
         """The refusal of *table*, a table named after a retired
         repository, offers a scan first: its key files were not read,
-        and some catalog row (of any status) records a key file, so the
-        scan may join it to that repository (False for any other
-        table)."""
+        and some catalog row (of any status) that no table is joined to
+        records a key file, so the scan may join it to that repository
+        (False for any other table)."""
         named = self._named.get(table)
         return named is not None and named.scan
 
@@ -613,8 +614,10 @@ class _Placement:
             # row whose key file its mirror holds, of any status (state
             # pA: the active set the table is), so it is offered first
             # whenever it may, never only for the retired row's own key.
+            # It may only when such a row has no table yet: one another
+            # table holds is a clash at the key-file step, never a join.
             scan = (self.reads < Reads.KEY_FILES
-                    and any(r.encryption_key_id for r in self.rows))
+                    and scan_may_join(self.rows, holder))
             change = (self._change(table, repos[0])
                       if len(repos) == 1 else "")
             named[table] = _Named(repos, scan, change)
@@ -886,7 +889,7 @@ class _Placement:
 NEW_SET_IF = "if it is a repository the catalog does not have yet"
 
 
-def new_set_step(mirror: str) -> str:
+def new_set_step(mirror: str, table: str | None = None) -> str:
     """What to run for :data:`NEW_SET_IF`, for a table whose name the
     join refuses (#1186): a new table name first, then ``repo add`` under
     it.  ``repo add`` refuses a name any catalog repository has, of any
@@ -894,8 +897,10 @@ def new_set_step(mirror: str) -> str:
     table name: a table that kept the old name would be joined to the
     new repository by its mirror path, and two backup sets would have
     one name.  *mirror* is how the mirror is named ("/m", or
-    "<mirror>")."""
-    return (f"rename the table to [repos.<new name>], a name no catalog "
+    "<mirror>"); *table*, when given, names the table to rename (else
+    "the table")."""
+    which = f"[repos.{table}]" if table is not None else "the table"
+    return (f"rename {which} to [repos.<new name>], a name no catalog "
             f"repository has, and register it with 'lcsas repo add <new "
             f"name> {mirror}'")
 
@@ -906,6 +911,17 @@ SCAN_IF = ("if its mirror holds the key files of a catalog repository "
            "no other table is joined to, 'lcsas scan' joins the table to "
            "it by them; ")
 SCAN_FIRST = "first, " + SCAN_IF
+
+
+def scan_may_join(
+    rows: Iterable[Repository], holders: Collection[str],
+) -> bool:
+    """Whether ``lcsas scan`` may join a table by its key files to one of
+    *rows*: some row records a key file and has no table joined to it
+    (*holders*: the catalog IDs that have one).  A row another table
+    holds is a clash at the key-file step, never a join."""
+    return any(r.encryption_key_id and r.repo_id not in holders
+               for r in rows)
 
 
 def scan_sentence(mirror: str) -> str:
@@ -987,6 +1003,7 @@ __all__ = [
     "TableRefusedError",
     "change_note",
     "new_set_step",
+    "scan_may_join",
     "scan_sentence",
     "table_key_ids",
 ]

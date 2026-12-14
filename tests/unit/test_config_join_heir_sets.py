@@ -20,7 +20,7 @@ import pytest
 
 from lcsas.config.settings import LCSASConfig, RepositoryConfig
 from lcsas.config.table_join import Reads, TableJoin
-from lcsas.db.connection import get_memory_connection
+from lcsas.db.connection import get_connection, get_memory_connection
 from lcsas.db.repos import register_repo, set_repo_status
 from lcsas.db.schema import create_all
 from tests.unit.password_state_archive import Archive, Repo, archive, stdout_of
@@ -141,12 +141,16 @@ def test_config_check_names_a_table_never_registered(
     assert "Configuration is valid." in caplog.text
 
 
-def test_config_check_offers_the_scan_when_a_key_file_is_recorded(
+def test_config_check_offers_the_scan_for_a_tableless_keyed_repository(
     tmp_path: Path, caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A table renamed in a catalog rebuilt from discs is joined by its key
-    files only at the scan: the scan is offered first."""
-    a = archive(tmp_path, [Repo("documents", recorded_key="key-now")])
+    files only at the scan: while a catalog repository that has no table
+    records a key file ('videos' here), the scan is offered first."""
+    a = archive(tmp_path, [
+        Repo("documents", recorded_key="key-now"),
+        Repo("videos", table=None, recorded_key="key-old", packs=0),
+    ])
     mirror = _with_unregistered_table(a, "newset")
     caplog.clear()
     with caplog.at_level(logging.INFO):
@@ -158,6 +162,83 @@ def test_config_check_offers_the_scan_when_a_key_file_is_recorded(
         "repository the catalog does not have yet, register it with "
         f"'lcsas repo add newset {mirror}'."
     ) in caplog.text
+
+
+def test_config_check_offers_no_scan_for_a_new_mirror(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The common case: every catalog repository has its table (and
+    records its key file, as 'repo add' does), and a new mirror's 'repo
+    add' was forgotten.  No scan could join the table: none is offered."""
+    a = archive(tmp_path, [Repo("documents", recorded_key="key-now")])
+    mirror = _with_unregistered_table(a, "newset")
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        assert a.run("config", "check") == 1
+    assert (
+        "[repos.newset]: no catalog repository is joined to it (none has "
+        f"its mirror path {mirror}, its name or its catalog ID), so 'lcsas "
+        "scan' and 'lcsas stage' leave it out: no disc holds its backups "
+        "or lists it. If it is a repository the catalog does not have yet, "
+        f"register it with 'lcsas repo add newset {mirror}'.\n"
+    ) in caplog.text
+    assert "run it first" not in caplog.text
+
+
+def test_a_retired_name_gets_no_scan_when_every_keyed_row_has_a_table(
+    tmp_path: Path,
+) -> None:
+    """The refusal of a table named after a retired repository offers the
+    scan only while it may join the table: a keyed row another table
+    already holds is a clash at the key-file step, never a join."""
+    conn = get_memory_connection()
+    create_all(conn)
+    register_repo(conn, "id-r", "photos", "", "")
+    set_repo_status(conn, "id-r", "retired")
+    register_repo(conn, "id-d", "docs", "/m/docs", "k" * 64)
+    config = _config(tmp_path, photos="/m/p", docs="/m/docs")
+    join = TableJoin.of(conn, config, reads=Reads.PATHS)
+    assert join.config_names() == {"id-d": "docs"}
+    assert not join.named_scan("photos")
+    assert "run it first" not in join.refused["photos"]
+    # Once docs has no table, the scan may join [repos.photos] to it.
+    join = TableJoin.of(conn, _config(tmp_path, photos="/m/p"),
+                        reads=Reads.PATHS)
+    assert join.named_scan("photos")
+    assert "'lcsas scan' joins the table to it by them; run it first." in (
+        join.refused["photos"])
+
+
+def test_the_card_lists_a_table_at_a_symlink_of_the_mirror(
+    tmp_path: Path,
+) -> None:
+    """'repo add' records the resolved mirror path; a table named unlike
+    the catalog name reaches it through a symlink.  Before the first
+    scan only a join that resolves paths places it: the card joins as
+    the stage does, so it lists the set the discs list."""
+    from lcsas.cli.commands.estate import card_sets_config
+
+    a = archive(tmp_path, [Repo("photos", table=None, packs=0)])
+    link = tmp_path / "link-to-photos"
+    link.symlink_to(a.mirror("photos"), target_is_directory=True)
+    a.cfg.write_text(a.cfg.read_text()
+                     + f'[repos.pics]\nmirror_path = "{link}"\n')
+    from lcsas.config.settings import load_config
+
+    config = load_config(a.cfg)
+    conn = get_connection(a.db)
+    try:
+        assert TableJoin.of(conn, config,
+                            reads=Reads.NONE).backup_sets() == ()
+        assert TableJoin.of(conn, config,
+                            reads=Reads.PATHS).backup_sets() == ("pics",)
+        assert list(card_sets_config(conn, config, reads=Reads.PATHS)
+                    .repositories) == ["pics"]
+    finally:
+        conn.close()
+    rc, card = stdout_of(a, "estate", "card")
+    assert rc == 0
+    assert "  Backup sets : pics\n" in card
 
 
 def test_config_check_refuses_two_backup_sets_of_one_name(

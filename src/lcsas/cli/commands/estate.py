@@ -19,6 +19,7 @@ from lcsas.log import get_logger
 
 if TYPE_CHECKING:
     from lcsas.config.settings import LCSASConfig
+    from lcsas.config.table_join import Reads
 
 logger = get_logger()
 
@@ -55,7 +56,9 @@ def cmd_estate_card(args: argparse.Namespace) -> int:
         # the catalog lock like every other writer.
         with _open_catalog(args, db_path=db_path) as conn:
             disc_count, recorded, retired = card_catalog_facts(conn, config)
-            sets_config = card_sets_config(conn, config)
+            # The stage's join depth, so the card lists what the discs do.
+            from lcsas.config.table_join import Reads
+            sets_config = card_sets_config(conn, config, reads=Reads.PATHS)
 
     card = _render_card(sets_config, disc_count=disc_count,
                         recorded=recorded, retired=retired,
@@ -82,17 +85,24 @@ def cmd_estate_card(args: argparse.Namespace) -> int:
 
 
 def card_sets_config(
-    conn: sqlite3.Connection, config: LCSASConfig,
+    conn: sqlite3.Connection, config: LCSASConfig, *, reads: Reads,
 ) -> LCSASConfig:
     """*config* with only the repository tables of the backup sets the
     discs hold, by the config join (:meth:`TableJoin.heir_config`,
     #1184, #1185): the card lists no table that was never registered
     with 'repo add', and names a retired repository only among the
-    retired sets.  The join reads nothing but the catalog and lcsas.toml
-    (``status`` calls this too, #427)."""
-    from lcsas.config.table_join import Reads, TableJoin
+    retired sets.
 
-    return TableJoin.of(conn, config, reads=Reads.NONE).heir_config(config)
+    ``estate card`` joins at ``Reads.PATHS``, as ``stage`` does, so the
+    card and the discs list the same sets: a table at a symlink of the
+    mirror path ``repo add`` recorded (``resolve()``d) is joined only
+    once paths are resolved.  ``status`` joins at ``Reads.NONE`` (#427:
+    it reads no mirror); the two agree from the first ``scan`` (or
+    ``stage``), which records the table's own mirror path.  Before it,
+    in that one case, ``status`` may call a printed card out of date."""
+    from lcsas.config.table_join import TableJoin
+
+    return TableJoin.of(conn, config, reads=reads).heir_config(config)
 
 
 def card_catalog_facts(
@@ -232,9 +242,12 @@ def estate_card_out_of_date(
     record, it reminds only once a disc is burned (a card printed before
     the first burn, or by an LCSAS that kept no record, counts as none).
     """
+    from lcsas.config.table_join import Reads
+
     try:
         disc_count, recorded, retired = card_catalog_facts(conn, config)
-        now = _fingerprint(card_sets_config(conn, config), recorded, retired)
+        now = _fingerprint(card_sets_config(conn, config, reads=Reads.NONE),
+                           recorded, retired)
     except (sqlite3.Error, ValueError) as e:
         logger.debug("Estate card check skipped: %s", e)
         return None

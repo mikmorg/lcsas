@@ -159,8 +159,9 @@ def _name_clash(
     join: TableJoin, table: str, repo: Repository,
 ) -> Repository | None:
     """Another catalog repository whose catalog name is *table*, the
-    name of the table joined to *repo* by its mirror path or its key
-    files; None when there is none (#1186).  The discs and the estate
+    name of the table joined to *repo* by its mirror path; None when
+    there is none (#1186).  (The key-file step runs only in ``scan``,
+    which then records the table's mirror path.)  The discs and the estate
     card name a backup set by its table name, so the two would share
     one name: the table kept after a retired repository's name, its
     mirror now a new repository's, is the way in.  A retired repository
@@ -169,7 +170,7 @@ def _name_clash(
     no clash."""
     from lcsas.db.repos import REPO_STATUS_RETIRED
 
-    if join.evidence(table) not in ("mirror path", "key file"):
+    if join.evidence(table) != "mirror path":
         return None
     if repo.name == table:
         return None
@@ -185,13 +186,16 @@ def _unplaced_table_error(join: TableJoin, table: str, mirror: str) -> str:
     joined to: it was never registered with ``repo add`` (#1184).  Scan
     skips it, so no disc holds it.  The table name is free for ``repo
     add``: a catalog name or ID equal to it would have placed or refused
-    the table.  The scan is offered first while some catalog repository
-    records a key file: a table renamed in a catalog rebuilt from discs
-    is joined by its key files only at the scan."""
-    from lcsas.config.table_join import NEW_SET_IF, scan_sentence
+    the table.  The scan is offered first only while a catalog repository
+    that no table is joined to records a key file
+    (:func:`~lcsas.config.table_join.scan_may_join`): a table renamed in a
+    catalog rebuilt from discs is joined by its key files only at the
+    scan.  A new mirror whose ``repo add`` was forgotten gets none."""
+    from lcsas.config.table_join import NEW_SET_IF, scan_may_join, scan_sentence
 
+    holders = set(join.config_names())
     scan = (f" {scan_sentence(f'its mirror {mirror}')}"
-            if any(r.encryption_key_id for r in join.repositories) else "")
+            if scan_may_join(join.repositories, holders) else "")
     return (
         f"[repos.{table}]: no catalog repository is joined to it (none has "
         f"its mirror path {mirror}, its name or its catalog ID), so 'lcsas "

@@ -97,13 +97,14 @@ def test_the_retired_advice_says_the_table_and_its_ways_out(
     join = TableJoin.of(conn, config, reads=reads)
     old = get_repo(conn, "id-old")
     assert retired_table_step(join, old) == (
-        "give it a table with that mirror_path and its password_file (the "
-        "[repos.photos] table, if that table is this repository; if it is "
-        "another, one under a name no other table uses, once "
-        "[repos.photos] is joined to that other repository: if it is a "
-        "repository the catalog does not have yet, rename the table to "
-        "[repos.<new name>], a name no catalog repository has, and "
-        f"register it with 'lcsas repo add <new name> {mirror}')")
+        "give it a table with that mirror_path and its password_file "
+        "([repos.photos] itself, if that table is this repository; if "
+        "[repos.photos] is another repository, a new table under a name no "
+        "other table uses, once [repos.photos] is joined to that other "
+        "one: if that other one is a repository the catalog does not have "
+        "yet, rename [repos.photos] to [repos.<new name>], a name no "
+        "catalog repository has, and register it with 'lcsas repo add <new "
+        f"name> {mirror}')")
     assert retired_mirror_line(join, old) == (
         f"The [repos.photos] table has its name, with the mirror {mirror}, "
         "but is not joined to it: a retired repository is joined to a "

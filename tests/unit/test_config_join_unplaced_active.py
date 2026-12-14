@@ -10,9 +10,9 @@ id-new's key file.  #1160 decision 13: the table is refused, so no
 activate photos`` is refused; ``repo activate id-old`` is refused too,
 before the status changes, as the table's key files say it is id-new.
 The scan joins the table by its key file, so every refusal offers it
-first (any catalog row records a key file, and they are unread); ``repo
-add`` is offered only for a repository the catalog does not have yet,
-and ``repo add`` of the new set's mirror is refused (its key file is
+first (a catalog row no table is joined to records a key file, and they
+are unread); ``repo add`` is offered only for a repository the catalog
+does not have yet, and ``repo add`` of the new set's mirror is refused (its key file is
 photos-2's): it would register photos-2 a second time.
 
 State pD: the retired 'photos' records mirror X; the table points at a
