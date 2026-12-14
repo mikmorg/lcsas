@@ -2,19 +2,28 @@
 
 ``stage`` works out once, before the burn session exists, which snapshots
 go on the discs (#657), from the mirror's index as it is then.  Each
-volume copies the mirror's ``index/`` later, when it is staged: minutes
+volume copies the mirror's metadata later, when it is staged: minutes
 later for one volume, hours for the last of a BD session.  A ``rustic
-forget --prune`` in between rewrites the index (new files, the old ones
-deleted), and the copy could map the carried snapshots' blobs to packs
-on no disc.  The index file names are taken just before the snapshot
-check, and each volume's copy must still hold every one of them; added
-files (a backup) are allowed.  A refused volume is removed as any volume
-refused before its catalog row is: with no finished volume, nothing of
-the stage is left.
+forget --prune`` in between rewrites the index (new files first, the old
+ones deleted after), and the copy could map the carried snapshots' blobs
+to packs on no disc.
+
+So the index file names are taken just before the snapshot check, and
+each volume carries exactly those files: one that is gone refuses the
+volume, one added later is not copied.  An index that changes while the
+check reads it refuses the stage before anything is created.  A
+repository the check cannot read carries the snapshot files named before
+the stage, so never a snapshot without its index.  A refused volume is
+removed as any volume refused before its catalog row is: with no
+finished volume, nothing of the stage is left.  A blob listed in two
+packs counts as on discs only when both are (``snapshot_coverage``).
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -23,20 +32,27 @@ from lcsas.burn.operator import NullOperatorPrompt
 from lcsas.db.sessions import get_session_volumes, list_sessions
 from lcsas.db.volumes import list_volumes
 from lcsas.exceptions import StagingError
+from lcsas.packs.snapshot_coverage import SnapshotCoverage, snapshot_coverage
 from lcsas.staging.builder import StagingBuilder
 from lcsas.staging.metadata import (
+    MIRROR_INDEX_CHANGED_HINT,
     MirrorIndexChangedError,
     check_index_kept,
-    index_file_names,
+    metadata_file_names,
 )
 from tests.unit.test_burn_orchestrator import (
     _make_orch,
     multi_vol_env,  # noqa: F401  (fixture)
 )
+from tests.unit.test_consolidate_execute import _consolidate, _statuses
+from tests.unit.test_consolidate_execute import archive as archive  # noqa: F401
+from tests.unit.test_restic_fallback import _encrypt_with_master
+from tests.unit.test_session_pipeline import env  # noqa: F401  (fixture)
 from tests.unit.test_stage_failure_cleanup import (
     _assert_nothing_left,
     _single_env,
 )
+from tests.unit.tier3_repo_builder import PASSWORD, build_repo
 
 OLD, NEW, ADDED = "a1" * 32, "b2" * 32, "c3" * 32
 
@@ -45,15 +61,26 @@ def _index(mirror: Path) -> Path:
     return mirror / "index"
 
 
+def _staged(tree: Path, sub: str, repo_id: str | None = None) -> set[str]:
+    dirs = [p for p in (tree / "metadata").iterdir() if p.is_dir()]
+    [repo_dir] = [d for d in dirs if repo_id in (None, d.name)]
+    return {p.name for p in (repo_dir / sub).iterdir()}
+
+
 def _staged_index(tree: Path) -> set[str]:
-    [repo_dir] = [p for p in (tree / "metadata").iterdir() if p.is_dir()]
-    return {p.name for p in (repo_dir / "index").iterdir()}
+    return _staged(tree, "index")
+
+
+def _prune_half(mirror: Path) -> None:
+    """The first half of 'rustic forget --prune': the index is written
+    again under a new name; the old file is not deleted yet."""
+    (_index(mirror) / NEW).write_bytes(b"rewritten index")
 
 
 def _prune(mirror: Path) -> None:
     """What 'rustic forget --prune' does to index/: the index is written
     again under a new name and the old file is deleted."""
-    (_index(mirror) / NEW).write_bytes(b"rewritten index")
+    _prune_half(mirror)
     (_index(mirror) / OLD).unlink()
 
 
@@ -111,7 +138,10 @@ class TestCheckIndexKept:
                                "during the stage (a prune ran).")
         assert "'Family' (1 file(s): " + OLD[:12] + ")" in text
         assert "The volume was not staged." in text
-        assert "run 'lcsas stage' again" in exc.value.recovery_hint
+        assert exc.value.recovery_hint == MIRROR_INDEX_CHANGED_HINT
+        assert MIRROR_INDEX_CHANGED_HINT == (
+            "When the backup or prune has finished, run 'lcsas scan', "
+            "then 'lcsas stage'.")
 
     def test_a_repository_with_nothing_copied_is_skipped(self, tmp_path):
         tree = _tree(tmp_path, "r1", {OLD})
@@ -126,14 +156,15 @@ class TestCheckIndexKept:
             check_index_kept(tree, {"r1": frozenset({OLD})}, {},
                              "TEST_0001")
 
-    def test_index_file_names(self, tmp_path):
-        assert index_file_names(tmp_path) == frozenset()
+    def test_metadata_file_names(self, tmp_path):
+        assert metadata_file_names(tmp_path, "index") == frozenset()
         (tmp_path / "index" / "sub").mkdir(parents=True)
         (tmp_path / "index" / OLD).write_bytes(b"x")
+        (tmp_path / "index" / "dummy.json").write_bytes(b"x")
         # A sync tool's temporary file is renamed later: not a prune.
         (tmp_path / "index" / f".{NEW}.Xy12Ab").write_bytes(b"x")
-        (tmp_path / "index" / "dummy.json").write_bytes(b"x")
-        assert index_file_names(tmp_path) == frozenset({OLD})
+        assert metadata_file_names(tmp_path, "index") == frozenset(
+            {OLD, "dummy.json"})
 
 
 # -- through stage() --------------------------------------------------------------
@@ -171,7 +202,8 @@ class TestOneVolume:
         self, tmp_path, monkeypatch,
     ):
         """The names are taken before the check reads the index: one
-        taken after it would already be the rewritten index."""
+        taken after it would already be the rewritten index.  (This
+        repository is not checked, so the volume refuses it.)"""
         orch, config, conn, packs, _x, mirror = _one_volume(tmp_path)
         real = orch._snapshot_coverage
 
@@ -184,13 +216,100 @@ class TestOneVolume:
             orch.stage()
         _assert_nothing_left(config, conn, packs)
 
-    def test_a_backup_while_staging_is_not_refused(
+    def test_a_backup_while_staging_is_not_refused_nor_carried(
         self, tmp_path, monkeypatch,
     ):
+        """Its snapshot is not on this disc, so neither is its index:
+        the snapshot names were taken with the index names."""
         orch, _config, _conn, _packs, _x, mirror = _one_volume(tmp_path)
-        _on_stage_packs(monkeypatch, 1, lambda: _backup(mirror))
+        before = {p.name for p in (mirror / "snapshots").iterdir()}
+
+        def backup() -> None:
+            _backup(mirror)
+            (mirror / "snapshots" / ("d4" * 32)).write_bytes(b"snapshot")
+
+        _on_stage_packs(monkeypatch, 1, backup)
         [manifest] = orch.stage().manifests
-        assert _staged_index(manifest.staging_path) == {OLD, ADDED}
+        assert _staged_index(manifest.staging_path) == {OLD}
+        assert _staged(manifest.staging_path, "snapshots") == before
+
+    def test_a_half_done_prune_puts_only_the_checked_index_on_the_disc(
+        self, tmp_path, monkeypatch,
+    ):
+        """The new index is written, the old one not yet deleted: the
+        disc carries the old one alone, never both (a reader may take
+        either location of a blob listed twice)."""
+        orch, _config, _conn, _packs, _x, mirror = _one_volume(tmp_path)
+        _on_stage_packs(monkeypatch, 1, lambda: _prune_half(mirror))
+        [manifest] = orch.stage().manifests
+        assert _staged_index(manifest.staging_path) == {OLD}
+
+    def test_an_index_that_changes_during_the_check_refuses_the_stage(
+        self, tmp_path, monkeypatch,
+    ):
+        """A repository the check reads: a backup that adds an index
+        file while it reads may hold what a snapshot it judged complete
+        needs.  Refused before anything is created."""
+        orch, config, conn, packs, xorriso, mirror = _one_volume(tmp_path)
+        pw = tmp_path / "family.pw"
+        pw.write_text("synthetic\n")
+        repo = config.repositories["family"]
+        orch._config = replace(config, repositories={
+            "family": replace(repo, password_file=pw)})
+
+        def walk(mirror_path, password_file, held):
+            _backup(mirror)
+            return SnapshotCoverage()
+
+        monkeypatch.setattr("lcsas.burn.orchestrator.snapshot_coverage",
+                            walk)
+        monkeypatch.setattr(
+            "lcsas.burn.format_preflight.check_repo_recoverable",
+            lambda *a, **k: None,
+        )
+        with pytest.raises(MirrorIndexChangedError,
+                           match="while stage chose the snapshots") as exc:
+            orch.stage()
+        assert "'Family Photos'" in str(exc.value)
+        assert "Nothing was staged." in str(exc.value)
+        xorriso.create_iso.assert_not_called()
+        _assert_nothing_left(config, conn, packs)
+
+
+class TestTwoRepositories:
+    def test_only_the_pruned_repository_is_named(
+        self, env, monkeypatch,  # noqa: F811
+    ):
+        orch, config, conn = env["orch"], env["config"], env["conn"]
+        mirrors = {n: r.mirror_path for n, r in config.repositories.items()}
+        for m in mirrors.values():
+            (_index(m) / OLD).write_bytes(b"index")
+
+        def writes() -> None:
+            _backup(mirrors["family"])
+            _prune(mirrors["personal"])
+
+        _on_stage_packs(monkeypatch, 1, writes)
+        with pytest.raises(MirrorIndexChangedError) as exc:
+            orch.stage()
+        text = str(exc.value)
+        assert "'Personal' (1 file(s): " + OLD[:12] + ")" in text
+        assert "'Family'" not in text
+        assert list_volumes(conn) == []
+        assert list_sessions(conn) == []
+
+    def test_a_backup_of_one_repository_stages_both(
+        self, env, monkeypatch,  # noqa: F811
+    ):
+        orch, config = env["orch"], env["config"]
+        mirrors = {n: r.mirror_path for n, r in config.repositories.items()}
+        for m in mirrors.values():
+            (_index(m) / OLD).write_bytes(b"index")
+        _on_stage_packs(monkeypatch, 1, lambda: _backup(mirrors["family"]))
+        [manifest] = orch.stage().manifests
+        for name in mirrors:
+            assert OLD in _staged(manifest.staging_path, "index", name)
+            assert ADDED not in _staged(manifest.staging_path, "index", name)
 
 
 class TestLaterVolume:
@@ -199,12 +318,12 @@ class TestLaterVolume:
     ):
         """A prune while volume 2 is staged: volume 1 carries the index
         the check read, so it and its session stay, and are named."""
-        env = multi_vol_env
-        conn, config = env["conn"], env["config"]
+        mv = multi_vol_env
+        conn, config = mv["conn"], mv["config"]
         mirror = config.repositories["family"].mirror_path
         (_index(mirror) / OLD).write_bytes(b"index")
         _on_stage_packs(monkeypatch, 2, lambda: _prune(mirror))
-        orch = _make_orch(env, NullOperatorPrompt())
+        orch = _make_orch(mv, NullOperatorPrompt())
         with pytest.raises(MirrorIndexChangedError) as exc:
             orch.stage()
 
@@ -220,3 +339,70 @@ class TestLaterVolume:
         assert len(list(session_dir.glob("*.iso"))) == 1
         assert "Staging stopped after 1 of 3 volume(s)" in caplog.text
         assert f"lcsas session abort {session.session_id}" in caplog.text
+
+
+# -- a blob listed in two packs (snapshot_coverage) --------------------------------
+
+def _listed_twice(tmp_path: Path, dup_name: str) -> tuple[Path, Path, str, str]:
+    """A repository whose file blob is also listed, by a second index
+    file named *dup_name*, in pack OTHER (as after the first half of a
+    prune that repacked it).  Returns (repo, password file, its own
+    pack, OTHER)."""
+    layout: dict[str, list[str]] = {}
+    repo = build_repo(tmp_path, {"a.txt": b"hello, discs"}, layout=layout)
+    [own] = layout["a.txt"]
+    blob = hashlib.sha256(b"hello, discs").hexdigest()
+    other = "e5" * 32
+    doc = json.dumps({"packs": [{"id": other, "blobs": [{
+        "id": blob, "type": "data", "offset": 0, "length": 60}]}]}).encode()
+    (repo / "index" / dup_name).write_bytes(_encrypt_with_master(doc))
+    pw = tmp_path / "pw"
+    pw.write_text(PASSWORD + "\n")
+    return repo, pw, own, other
+
+
+@pytest.mark.parametrize("dup_name", ["0" * 64, "f" * 64],
+                         ids=["read-first", "read-last"])
+def test_a_snapshot_needs_every_pack_that_lists_its_blob(tmp_path, dup_name):
+    """Tier 3 takes the last index file's location, tier 1 any: so the
+    snapshot is complete only when both packs are held, whichever index
+    file sorts last."""
+    repo, pw, own, other = _listed_twice(tmp_path, dup_name)
+    assert _all_packs(repo) == {own}
+    cov = snapshot_coverage(repo, pw, {own})
+    [(snap, missing)] = cov.missing.items()
+    assert missing == {other}
+    assert snap not in cov.complete
+    cov = snapshot_coverage(repo, pw, {own, other})
+    assert cov.missing[snap] == frozenset()
+
+
+def _all_packs(repo: Path) -> set[str]:
+    return {p.name for p in (repo / "data").rglob("*") if p.is_file()}
+
+
+# -- consolidate ------------------------------------------------------------------
+
+def test_consolidate_names_its_own_next_step(archive, caplog, monkeypatch):  # noqa: F811
+    """'lcsas stage' would not consolidate: the refusal under consolidate
+    names consolidate, and says the sources are unchanged."""
+    cfg, db = archive
+
+    def refused(self, **_kw):
+        raise MirrorIndexChangedError(
+            "Volume X: the mirror's index changed during the stage (a "
+            "prune ran).", recovery_hint=MIRROR_INDEX_CHANGED_HINT)
+
+    monkeypatch.setattr("lcsas.burn.orchestrator.BurnOrchestrator.stage",
+                        refused)
+    rc, _prompt = _consolidate(cfg)
+    assert rc == 1
+    assert "Staging failed: Volume X: the mirror's index changed" \
+        in caplog.text
+    assert ("The source volumes were not changed. When the backup or prune "
+            "has finished, run 'lcsas scan', then this 'lcsas consolidate' "
+            "command again.") in caplog.text
+    assert "Unexpected error" not in caplog.text
+    assert "then 'lcsas stage'" not in caplog.text
+    st = _statuses(db)
+    assert st["OLD_0"] == st["OLD_1"] == "VERIFIED"

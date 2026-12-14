@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
 import shutil
 import sqlite3
 import textwrap
@@ -980,25 +979,31 @@ def _blank_disc_columns(db: Path) -> None:
 # --- The index a volume carries is the one stage checked (#1177) ----------
 
 class MirrorIndexChangedError(StagingError):
-    """Index files that were in a mirror when ``stage`` checked its
-    snapshots are not in a volume's copy of the repository metadata: the
-    index was rewritten (a prune) while the stage ran (#1177)."""
+    """A mirror's index changed while ``stage`` ran (#1177): a backup or
+    prune wrote to it while the snapshots were chosen, or a prune
+    deleted index files a volume must carry."""
 
 
-_INDEX_NAME_RE = re.compile(r"^[0-9a-f]{64}$")
+#: The next step after :class:`MirrorIndexChangedError`.  A prune may
+#: have deleted packs the catalog still lists as not on a disc; 'lcsas
+#: scan' records them as pruned, or 'stage' would refuse them as lost.
+MIRROR_INDEX_CHANGED_HINT = (
+    "When the backup or prune has finished, run 'lcsas scan', then "
+    "'lcsas stage'."
+)
 
 
-def index_file_names(repo_root: Path) -> frozenset[str]:
-    """The names of the index files in *repo_root*'s ``index/`` folder
-    (none when there is no such folder).  Only rustic's names, the
-    SHA-256 of the file: a sync tool's temporary file there (rsync's
-    ``.name.XXXXXX``) is renamed later, and is not a sign of a prune.
-    Raises OSError when the folder cannot be listed."""
-    index = repo_root / "index"
-    if not index.is_dir():
+def metadata_file_names(repo_root: Path, sub: str) -> frozenset[str]:
+    """The names of the files in *repo_root*'s *sub* folder (``index``
+    or ``snapshots``; none when there is no such folder).  A hidden
+    file (a sync tool's temporary file, rsync's ``.name.XXXXXX``) is
+    not rustic's and is left out.  Raises OSError when the folder
+    cannot be listed."""
+    folder = repo_root / sub
+    if not folder.is_dir():
         return frozenset()
-    return frozenset(p.name for p in index.iterdir()
-                     if p.is_file() and _INDEX_NAME_RE.match(p.name))
+    return frozenset(p.name for p in folder.iterdir()
+                     if p.is_file() and not p.name.startswith("."))
 
 
 def check_index_kept(
@@ -1011,21 +1016,21 @@ def check_index_kept(
 
     *checked* maps each repo_id to the index file names its mirror held
     just before ``stage`` worked out which snapshots go on the discs
-    (#657).  The file names are content hashes and rustic never rewrites
-    a file in place, so a name that is gone from the copy in
-    ``metadata/<repo_id>/index/`` means the index was rewritten after
-    that check: a prune.  The copied index could then map the carried
-    snapshots' blobs to new packs that are on no disc.  Index files that
-    were added (a backup) are not a reason to refuse.  A repository with
-    no ``metadata/<repo_id>/`` folder in the staging tree is skipped:
-    ``inject_metadata`` copied nothing for it.
+    (#657); ``inject_metadata(index_allow=...)`` copied only those.  The
+    file names are content hashes and rustic never rewrites a file in
+    place, so a name missing from the copy in
+    ``metadata/<repo_id>/index/`` was deleted from the mirror after that
+    check: by a prune, which wrote the index again for packs that may be
+    on no disc.  A repository with no ``metadata/<repo_id>/`` folder in
+    the staging tree is skipped: ``inject_metadata`` copied nothing for
+    it.
     """
     gone: dict[str, list[str]] = {}
     for repo_id, names in sorted(checked.items()):
         repo_meta = staging_root / "metadata" / repo_id
         if not repo_meta.is_dir():
             continue
-        missing = sorted(names - index_file_names(repo_meta))
+        missing = sorted(names - metadata_file_names(repo_meta, "index"))
         if missing:
             gone[repo_id] = missing
     if not gone:
@@ -1040,14 +1045,21 @@ def check_index_kept(
         f"Volume {label}: the mirror's index changed during the stage (a "
         f"prune ran). Index files that were in the mirror when this stage "
         f"chose the snapshots for its discs are gone: {'; '.join(parts)}. "
-        f"This disc's index could point those snapshots at packs that are "
-        f"on no disc. The volume was not staged.",
-        recovery_hint=(
-            "When the prune has finished, run 'lcsas stage' again, with "
-            "nothing writing to the mirror while it runs (a backup, prune "
-            "or sync)."
-        ),
+        f"Without them this disc could not restore the snapshots it "
+        f"would carry. The volume was not staged.",
+        recovery_hint=MIRROR_INDEX_CHANGED_HINT,
     )
+
+
+def _copy_named(src: Path, dst: Path, names: frozenset[str]) -> None:
+    """Copy the files *names* from folder *src* to folder *dst*.  A file
+    that is not there (deleted, by a prune) is left out."""
+    ensure_dir(dst)
+    for name in sorted(names):
+        try:
+            copy_file(src / name, dst / name)
+        except FileNotFoundError:
+            continue
 
 
 class HolographicInjector:
@@ -1070,6 +1082,7 @@ class HolographicInjector:
         required_repos: set[str] | None = None,
         markers: Mapping[str, RepoMarker] | None = None,
         snapshot_allow: Mapping[str, set[str]] | None = None,
+        index_allow: Mapping[str, frozenset[str]] | None = None,
     ) -> None:
         """Copy repository metadata from each mirror into the staging tree.
 
@@ -1093,6 +1106,11 @@ class HolographicInjector:
                 snapshot files named in its set are copied: the snapshots
                 whose packs are all on discs (or on this burn session's
                 discs).  A repository not listed gets every snapshot file.
+            index_allow: #1177 — for a repository listed here, only the
+                index files named in its set are copied: those the
+                snapshot check read.  One no longer in the mirror is
+                left out (:func:`check_index_kept` then refuses the
+                volume).  A repository not listed gets every index file.
 
         A repository with nothing to copy (a retired repository whose
         mirror is gone) gets no ``metadata/<repo_id>/`` folder at all, so
@@ -1126,7 +1144,15 @@ class HolographicInjector:
                 continue  # nothing to copy: no empty folder on the disc
             ensure_dir(repo_meta_dir)
             allow = (snapshot_allow or {}).get(repo_id)
+            index_names = (index_allow or {}).get(repo_id)
+            if index_names is not None and "index" in dirs:
+                # #1177: exactly the index the snapshot check read; the
+                # folder is kept even when empty.
+                _copy_named(mirror_root / "index", repo_meta_dir / "index",
+                            index_names)
             for name in dirs:
+                if name == "index" and index_names is not None:
+                    continue
                 if name == "snapshots" and allow is not None:
                     # #657: a snapshot whose packs are not all on discs
                     # would make "latest" ask for a disc that does not
