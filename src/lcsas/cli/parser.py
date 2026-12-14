@@ -1044,7 +1044,10 @@ def build_parser() -> argparse.ArgumentParser:
                                "workflow). Needs --location when the volume "
                                "has no disc recorded.")
     verify_p.add_argument("--mark-failed", action="store_true", default=False,
-                          help="Record a verification failure without checking media.")
+                          help="Record that a disc of the volume failed a "
+                               "check done elsewhere, without reading it. "
+                               "Needs --location when the volume has discs "
+                               "in service at more than one.")
     verify_p.add_argument("--detail", default="",
                           help="Detail text for --mark-verified/--mark-failed event.")
     verify_p.add_argument("--all", action="store_true", default=False, dest="verify_all",
@@ -1062,7 +1065,8 @@ def build_parser() -> argparse.ArgumentParser:
                                "is recorded at it (required with --disc and "
                                "with --mark-verified on a volume with no disc "
                                "recorded); with --mark-verified, record its "
-                               "disc at this location.")
+                               "disc at this location; with --mark-failed, "
+                               "the disc there failed.")
     verify_p.add_argument(
         "--allow-other-location", action="store_true", default=False,
         help="With --mark-verified or --disc --location: record a volume's "
@@ -1087,7 +1091,7 @@ def build_parser() -> argparse.ArgumentParser:
              "that disc (also of a disc recorded before), when the check "
              "passes.",
     )
-    _add_disc_number(verify_p, "in service (with --disc)")
+    _add_disc_number(verify_p, "in service (with --disc or --mark-failed)")
 
     # --- session ---
     session_p = subparsers.add_parser("session", help="Manage burn sessions.")

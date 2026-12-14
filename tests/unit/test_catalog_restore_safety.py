@@ -51,7 +51,7 @@ from lcsas.db.connection import get_connection
 from lcsas.db.label_mark import next_label_seq, raise_label_high_water
 from lcsas.db.locations import ensure_location
 from lcsas.db.repos import register_repo
-from lcsas.db.schema import ensure_schema
+from lcsas.db.schema import CURRENT_SCHEMA_VERSION, ensure_schema
 from lcsas.db.volume_copies import add_volume_copy
 from lcsas.db.volumes import create_volume
 from lcsas.exceptions import CatalogError
@@ -464,9 +464,10 @@ def _upgrade(db: Path) -> int:
 def test_upgrade_saves_the_catalog_first(tmp_path: Path):
     db = _v10(tmp_path)
     before = _labels(db)
-    assert _upgrade(db) == 11
+    assert _upgrade(db) == CURRENT_SCHEMA_VERSION
     saved = tmp_path / "catalog.db.v10-before-upgrade"
-    assert _version(saved) == 10 and _version(db) == 11
+    assert _version(saved) == 10
+    assert _version(db) == CURRENT_SCHEMA_VERSION
     assert _labels(saved) == before
     assert stat.S_IMODE(saved.stat().st_mode) == 0o600
     conn = sqlite3.connect(saved)
@@ -531,7 +532,7 @@ def test_no_upgrade_when_the_copy_fails(
     assert main(["--catalog", str(db), "meta", "record", "--location",
                  "Home_Shelf"]) == 1
     assert (f"Could not save a copy of the catalog at {db} before upgrading "
-            "it from schema v10 to v11") in caplog.text
+            f"it from schema v10 to v{CURRENT_SCHEMA_VERSION}") in caplog.text
     assert "Upgrading the catalog" not in caplog.text
     assert _version(db) == 10
     assert not list(tmp_path.glob("*before-upgrade*"))

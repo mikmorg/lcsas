@@ -195,24 +195,25 @@ def test_a_volume_with_no_disc_recorded_is_refused(tmp_path, monkeypatch,
 
 
 @pytest.mark.parametrize("event_type, detail", [
-    # What the yearly 'verify --all --disc --location Home' writes.
+    # What the yearly 'verify --all --disc --location Home' wrote before
+    # schema v12 (it names the disc since).
     ("VERIFY_FAIL", "Batch disc verify"),
-    # A 'burn --reburn' at Home whose read-back failed.
-    ("VERIFY_FAIL_REBURN", "Post-burn read-back failed on re-burn attempt"),
 ])
 def test_a_disc_whose_last_check_failed_is_refused(
     tmp_path, monkeypatch, caplog, event_type, detail,
 ):
     """#1179: status says NEW_0 needs a re-burn at Home; --deprecate
     must not retire the old discs onto it."""
-    from lcsas.cli.commands.status import _volumes_needing_reburn
+    from lcsas.cli.commands.status import _reburn_needs
 
     db, _sources, new = _archive(tmp_path)
     conn = get_connection(str(db))
     try:
         add_event(conn, new, event_type, location="Home", detail=detail,
                   event_date=_FAILED)
-        assert _volumes_needing_reburn(conn) == [("NEW_0", "Home", True)]
+        assert [(n.label, n.location, n.has_disc, n.replacement_failed)
+                for n in _reburn_needs(conn)] == [
+                    ("NEW_0", "Home", True, False)]
     finally:
         conn.close()
     asked = _answer(monkeypatch)
@@ -240,9 +241,40 @@ def test_a_disc_whose_last_check_failed_is_refused(
     assert _deprecate(db, "--yes") == 0
 
 
+@pytest.mark.parametrize("kinds", [
+    # A 'burn --reburn' at Home whose read-back failed: the read-back's
+    # failure and the re-burn's, of the same date.
+    ("VERIFY_FAIL", "VERIFY_FAIL_REBURN"),
+    # A failing receipt imported for Home, where the disc is recorded.
+    ("VERIFY_FAIL_REBURN",),
+])
+def test_a_failed_replacement_burn_does_not_count(
+    tmp_path, monkeypatch, kinds,
+):
+    """#1207: a burn whose new disc failed at Home, while NEW_0's disc
+    there stays in service, says nothing about that disc: it is not a
+    failed burn of it (the new disc was never recorded), so --deprecate
+    counts it as passed.  Before, this was refused as "its last check
+    failed" while status said the disc there was unchanged."""
+    db, _sources, new = _archive(tmp_path)
+    conn = get_connection(str(db))
+    try:
+        for kind in kinds:
+            add_event(conn, new, kind, location="Home",
+                      detail="Post-burn read-back failed",
+                      event_date=_FAILED)
+        [disc] = get_copies_for_volume(conn, new)
+        assert why_disc_not_passed(conn, disc) is None
+    finally:
+        conn.close()
+    _answer(monkeypatch)
+    assert _deprecate(db, "--yes") == 0
+
+
 def test_a_failed_disc_check_with_no_location_counts(tmp_path):
-    """'lcsas verify NEW_0 --disc' and '--mark-failed' record no location
-    (#1183): such a failure counts against every disc of the volume."""
+    """Before schema v12 'lcsas verify NEW_0 --disc' and '--mark-failed'
+    recorded no location: such a failure (it names no disc either)
+    counts against every disc of the volume (#1183)."""
     db, _sources, new = _archive(tmp_path)
     conn = get_connection(str(db))
     try:

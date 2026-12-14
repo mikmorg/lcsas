@@ -917,6 +917,32 @@ DISC_BLANKED_PATH_COLUMNS: tuple[tuple[str, str], ...] = (
 )
 
 
+def _iso_check_details_to_names(conn: sqlite3.Connection) -> None:
+    """Cut the ISO path in the detail of each ISO image check written
+    before schema v12 (#1202) to the ISO's file name.
+
+    ``lcsas verify --iso`` recorded ``ISO verify: <full path>`` (and
+    ``verify --all`` ``Batch ISO verify: <path>`` or ``Batch SHA-256
+    verify: <path>``), the staging folder of this computer, in an event
+    every later disc catalog carries.  Since v12 the event names the file
+    only (:func:`~lcsas.db.volume_events.iso_check_detail`).  The master
+    keeps the old text, as it keeps the other paths (#958)."""
+    from lcsas.db.volume_events import LEGACY_ISO_CHECK_DETAILS
+
+    for prefix in LEGACY_ISO_CHECK_DETAILS:
+        for event_id, detail in conn.execute(
+            "SELECT event_id, detail FROM volume_events "
+            "WHERE substr(detail, 1, ?) = ?", (len(prefix), prefix),
+        ).fetchall():
+            path = str(detail)[len(prefix):].strip()
+            name = path.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+            if name != path:
+                conn.execute(
+                    "UPDATE volume_events SET detail = ? WHERE event_id = ?",
+                    (f"{prefix} {name}", event_id),
+                )
+
+
 def _blank_disc_columns(db: Path) -> None:
     """Blank the private columns in the disc catalog *db* (#733, #958).
 
@@ -959,6 +985,8 @@ def _blank_disc_columns(db: Path) -> None:
                 f"UPDATE {table} SET {assignments}",
                 [value for _, value in cols],
             )
+        if "detail" in columns("volume_events"):
+            _iso_check_details_to_names(conn)
         conn.commit()
         conn.execute("VACUUM")
         for table, cols in blanks:
@@ -972,6 +1000,21 @@ def _blank_disc_columns(db: Path) -> None:
                     f"{left} {table} row(s) in {db} still carry "
                     f"{', '.join(col for col, _ in cols)} after blanking"
                 )
+        if "detail" in columns("volume_events"):
+            from lcsas.db.volume_events import LEGACY_ISO_CHECK_DETAILS
+
+            for prefix in LEGACY_ISO_CHECK_DETAILS:
+                (left,) = conn.execute(
+                    "SELECT COUNT(*) FROM volume_events "
+                    "WHERE substr(detail, 1, ?) = ? "
+                    "AND (instr(detail, '/') > 0 OR instr(detail, ?) > 0)",
+                    (len(prefix), prefix, "\\"),
+                ).fetchone()
+                if left:
+                    raise RuntimeError(
+                        f"{left} volume_events row(s) in {db} still carry "
+                        f"an ISO path after it was cut to its file name"
+                    )
     finally:
         conn.close()
 
