@@ -411,18 +411,21 @@ class DeprecationShortfall:
     #: How many of its packs are on no other in-service volume
     #: (``check_deprecation_safe``, the shared replica rule).
     at_risk: int = 0
-    #: How many of its packs are held only by discs that have not passed
-    #: (:func:`~lcsas.db.volume_copies.why_disc_not_passed`).
-    unread_packs: int = 0
-    #: Those discs: (label, location, why), sorted.  The location is None
-    #: for a volume with no disc recorded at all.
-    to_verify: list[tuple[str, str | None, str]] = field(
+    #: How many of its packs are on no disc of another volume that passed
+    #: (:func:`~lcsas.db.volume_copies.why_disc_not_passed`), anywhere.
+    unsafe_packs: int = 0
+    #: The discs to read back first: (label, location, why, disc number),
+    #: sorted.  The location is None for a volume with no disc recorded
+    #: at all; the disc number is given only when another disc of that
+    #: volume is in service at that location too.
+    to_verify: list[tuple[str, str | None, str, int | None]] = field(
         default_factory=list)
     #: Location of an in-service disc of the volume -> the IDs of its
     #: packs no other in-service disc there holds.
     fewer_locations: dict[str, list[int]] = field(default_factory=dict)
-    #: The other volumes that hold those packs, by ID.
-    successors: list[int] = field(default_factory=list)
+    #: Location -> the other volumes that hold the packs it would lose,
+    #: by ID.
+    successors: dict[str, list[int]] = field(default_factory=dict)
 
 
 def deprecation_shortfall(
@@ -437,8 +440,8 @@ def deprecation_shortfall(
 
     - every pack must be on a disc of one of them that passed its check
       (:func:`~lcsas.db.volume_copies.why_disc_not_passed`): a disc
-      never read back, one whose last check failed, and a volume with no
-      disc recorded do not count;
+      never read back, one whose last check failed, one put back in
+      service since, and a volume with no disc recorded do not count;
     - at each location where the volume has a disc in service, every
       pack must be on such a disc kept there too.  A pack there only on
       discs that have not passed needs them verified; a pack on no other
@@ -470,41 +473,43 @@ def deprecation_shortfall(
              AND v.status IN ('BURNED', 'VERIFIED')""", (volume_id,)):
         holders.setdefault(int(pack_id), set()).add(int(vid))
         labels[int(vid)] = str(label)
-    # Each holder's discs in service, with why each has not passed.
-    discs: dict[int, list[tuple[str, str | None]]] = {}
+    # Each holder's discs in service: (location, why it has not passed,
+    # disc number when another of its discs is in service there too).
+    discs: dict[int, list[tuple[str, str | None, int | None]]] = {}
     for vid in sorted(labels):
         recorded = get_copies_for_volume(conn, vid, active_only=False)
         in_service = [d for d in recorded if d.status == "ACTIVE"]
         if recorded and not in_service:
             continue  # a lost volume holds nothing
-        discs[vid] = [(d.location, why_disc_not_passed(conn, d))
+        where = [d.location for d in in_service]
+        discs[vid] = [(d.location, why_disc_not_passed(conn, d),
+                       d.id if where.count(d.location) > 1 else None)
                       for d in in_service]
-    to_verify: set[tuple[str, str | None, str]] = set()
-    unread: set[int] = set()
-    successors: set[int] = set()
+    to_verify: set[tuple[str, str | None, str, int | None]] = set()
+    unsafe: set[int] = set()
+    successors: dict[str, set[int]] = {}
 
     def held(pack_id: int, location: str | None) -> bool:
         """Whether a disc of another volume holds the pack (at
         *location*, or anywhere).  When none that passed does, the discs
         that have not passed go on the list."""
-        found = [(vid, loc, why) for vid in holders.get(pack_id, ())
-                 if vid in discs for loc, why in discs[vid]
+        found = [(vid, loc, why, number)
+                 for vid in holders.get(pack_id, ()) if vid in discs
+                 for loc, why, number in discs[vid]
                  if location is None or loc == location]
-        if any(why is None for _vid, _loc, why in found):
+        if any(why is None for _v, _l, why, _n in found):
             return True
+        if location is None:
+            unsafe.add(pack_id)
         if found:
-            unread.add(pack_id)
-            to_verify.update((labels[vid], loc, str(why))
-                             for vid, loc, why in found)
+            to_verify.update((labels[vid], loc, str(why), number)
+                             for vid, loc, why, number in found)
         elif location is None:
             # Volumes with no disc recorded hold it, if any do.
-            nodisc = [vid for vid in holders.get(pack_id, ())
-                      if vid in discs and not discs[vid]]
-            if nodisc:
-                unread.add(pack_id)
-                to_verify.update((labels[vid], None,
-                                  "no disc of it is recorded")
-                                 for vid in nodisc)
+            to_verify.update((labels[vid], None,
+                              "no disc of it is recorded", None)
+                             for vid in holders.get(pack_id, ())
+                             if vid in discs and not discs[vid])
         return bool(found)
 
     for pack_id in packs:
@@ -515,38 +520,68 @@ def deprecation_shortfall(
             if not held(pack_id, location):
                 result.fewer_locations.setdefault(location, []).append(
                     pack_id)
-                successors.update(v for v in holders.get(pack_id, ())
-                                  if v in discs)
-    result.unread_packs = len(unread)
-    result.to_verify = sorted(to_verify, key=lambda t: (t[0], t[1] or "", t[2]))
-    result.successors = sorted(successors)
+                successors.setdefault(location, set()).update(
+                    v for v in holders.get(pack_id, ()) if v in discs)
+    result.unsafe_packs = len(unsafe & set(holders))
+    result.to_verify = sorted(
+        to_verify, key=lambda t: (t[0], t[1] or "", t[3] or 0, t[2]))
+    result.successors = {loc: sorted(vids)
+                         for loc, vids in successors.items()}
     return result
 
 
+def _disc_args(location: str | None, number: int | None) -> str:
+    """``--location L [--disc-number N]`` for a command naming a disc."""
+    return (f"--location {location or 'NAME'}"
+            + (f" --disc-number {number}" if number is not None else ""))
+
+
 def _verify_first_text(label: str, short: DeprecationShortfall) -> str:
-    """The refusal for a volume whose packs are held only by discs that
-    have not passed: it names each disc and the check to run."""
+    """The refusal for a volume whose packs rely on discs that have not
+    passed: it names each disc and the check to run, and what to do
+    with a disc that fails again (#1233)."""
     seen = []
     commands = []
-    for disc_label, location, why in short.to_verify:
+    bad = []
+    for disc_label, location, why, number in short.to_verify:
         where = f" at {location}" if location else ""
+        if number is not None:
+            where += f", disc number {number}"
         seen.append(f"{disc_label}{where} ({why})")
-        command = (f"'lcsas verify {disc_label} --disc --location "
-                   f"{location or 'NAME'}'")
+        command = (f"'lcsas verify {disc_label} --disc "
+                   f"{_disc_args(location, number)}'")
         if command not in commands:
             commands.append(command)
-    text = (
-        f"Cannot deprecate volume {label}: {short.unread_packs} of its "
-        f"pack(s) rely on discs of other volumes that have not passed a "
-        f"check since they were burned: {', '.join(seen)}. Read each back "
-        f"first: {', '.join(commands)}"
-    )
-    if any(location is None for _l, location, _w in short.to_verify):
+        if why == "its last check failed" and location is not None:
+            tail = f" --disc-number {number}" if number is not None else ""
+            bad.append(f"'lcsas disc deprecate {disc_label} {location}"
+                       f"{tail}'")
+    text = (f"Cannot deprecate volume {label}: discs of other volumes that "
+            f"hold its packs have not passed a check since they were "
+            f"burned: {', '.join(seen)}.")
+    if short.unsafe_packs:
+        text += (f" {short.unsafe_packs} of its pack(s) are on no other "
+                 f"disc that passed.")
+    text += f" Read each back first: {', '.join(commands)}"
+    if any(location is None for _l, location, _w, _n in short.to_verify):
         text += " (NAME: where that disc is kept; a passing check records it)"
-    if any(why == "its last check failed" for *_x, why in short.to_verify):
-        text += ("; if a disc fails again, 'lcsas status' says how to "
-                 "replace it")
+    if bad:
+        text += (f". A disc that fails again is bad: record it with "
+                 f"{', '.join(bad)}, then burn it again ('lcsas status' "
+                 f"says how)")
     return text + "."
+
+
+def stage_back_text(locations: list[str]) -> str:
+    """How packs a location no longer holds after ``consolidate
+    --deprecate --allow-fewer-locations`` are put back there (#1233):
+    with the sources deprecated, ``stage --for-location`` counts them as
+    missing there.  Before, it stages nothing (the CONSOLIDATING sources
+    still count as holding them)."""
+    commands = ", ".join(f"'lcsas stage --for-location {loc}'"
+                         for loc in locations)
+    return (f"{commands} and a burn put them back afterwards; keep the old "
+            f"discs there until then")
 
 
 def _fewer_locations_text(
@@ -554,37 +589,42 @@ def _fewer_locations_text(
 ) -> str:
     """The refusal for a volume whose deprecation would leave a location
     where it has a disc with none of some of its packs: what to burn
-    there first, or the flag that allows it."""
+    there first, or the flag that allows it and how to undo it."""
+    from lcsas.burn.next_step import split_after_stage_text, split_refusals
     from lcsas.db.sessions import retained_iso_session
 
     where = ", ".join(f"{len(packs)} at {loc}"
                       for loc, packs in short.fewer_locations.items())
-    locations = list(short.fewer_locations)
-    commands = []
-    for vid in short.successors:
-        session = retained_iso_session(conn, vid)
-        if session is None:
-            continue
-        for location in locations:
-            command = (f"'lcsas burn --session {session} --location "
-                       f"{location}'")
-            if command not in commands:
-                commands.append(command)
+    steps: list[str] = []
+    for location, vids in short.successors.items():
+        for vid in vids:
+            session = retained_iso_session(conn, vid)
+            if session is None:
+                continue
+            # #1147: never a burn that 'burn' refuses (staged before a
+            # password split): its fix instead, as reburn_hint gives.
+            # Not --reburn: the volume has no disc in service there (a
+            # disc there would be in to_verify, not here).
+            refused = split_refusals(conn, session, location, reburn=False)
+            step = (" ".join(split_after_stage_text(f) for f in refused)
+                    if refused else
+                    f"'lcsas burn --session {session} --location "
+                    f"{location}'")
+            if step not in steps:
+                steps.append(step)
     text = (
         f"Cannot deprecate volume {label}: no other disc in service at the "
         f"same location holds some of its packs ({where}), so retiring its "
         f"disc(s) there would leave that location without them. "
     )
-    if commands:
-        text += (f"Burn the new volume(s) there first: "
-                 f"{', '.join(commands)}; or, to keep those packs at fewer "
-                 f"locations, run it again with --allow-fewer-locations.")
+    if steps:
+        text += f"Burn the new volume(s) there first: {', '.join(steps)}. "
     else:
         text += ("No ISO image of the volume(s) holding them is left in "
-                 "the staging area to burn a disc there from; to keep "
-                 "those packs at fewer locations, run it again with "
-                 "--allow-fewer-locations.")
-    return text
+                 "the staging area to burn a disc there from. ")
+    return text + (
+        f"Or run it again with --allow-fewer-locations: "
+        f"{stage_back_text(list(short.fewer_locations))}.")
 
 
 class VolumeLifecycle:
@@ -862,13 +902,18 @@ class VolumeLifecycle:
         first_disc: bool,
         location: str,
         detail: str,
+        burn_date: str | None = None,
     ) -> Volume:
         """A receipt says the disc burned at *location* failed its
         read-back.  No disc is recorded.  For the volume's first disc
         (none recorded), a BURNING volume goes back to the status it had
         before its burn and a ``VERIFY_FAIL`` event is written (#483); a
         BURNED one stays BURNED (#810).  Otherwise the event is
-        ``VERIFY_FAIL_REBURN``."""
+        ``VERIFY_FAIL_REBURN``.  The event is dated *burn_date*, when the
+        read-back failed, as the direct burn dates it (#727), and as a
+        passing receipt's disc is stamped (#1233): a failure imported
+        after a later good disc's receipt is then older than that disc's
+        check, not newer.  None dates it now."""
         from lcsas.db.volume_copies import get_copies_for_volume
 
         if first_disc and not get_copies_for_volume(self._conn, volume_id):
@@ -879,10 +924,12 @@ class VolumeLifecycle:
                     commit=False,
                 )
             add_event(self._conn, volume_id, "VERIFY_FAIL",
-                      location=location, detail=detail, commit=False)
+                      location=location, detail=detail,
+                      event_date=burn_date, commit=False)
         else:
             add_event(self._conn, volume_id, "VERIFY_FAIL_REBURN",
-                      location=location, detail=detail, commit=False)
+                      location=location, detail=detail,
+                      event_date=burn_date, commit=False)
         return get_volume_by_id(self._conn, volume_id)
 
     # -----------------------------------------------------------------
@@ -1066,7 +1113,8 @@ class VolumeLifecycle:
                 self._conn, volume_id, "NOTE", location=location,
                 detail=(f"Deprecated with --allow-fewer-locations: no other "
                         f"disc in service at {location} holds {len(packs)} "
-                        f"of its pack(s)"),
+                        f"of its pack(s); 'lcsas stage --for-location "
+                        f"{location}' and a burn put them back"),
                 commit=False,
             )
         from lcsas.db.volume_copies import (

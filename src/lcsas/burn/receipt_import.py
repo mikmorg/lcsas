@@ -134,8 +134,10 @@ def receipt_already_imported(
     direct burn records the disc with the receipt's burn date, and dates
     its verify events (pass or fail) with it, so its receipt matches the
     disc record, or the verify event when the disc failed or a later
-    burn at the location replaced the record.  An import dates its own
-    events with the import time, so only the burn matches them.
+    burn at the location replaced the record.  An import dates a
+    failing receipt's verify event with the receipt's burn date too
+    (#1233), so a second import of that receipt matches it here; it
+    dates the rest of its events with the import time.
     """
     from lcsas.db.volume_events import get_events_for_volume
     from lcsas.utils.timestamps import same_instant
@@ -507,6 +509,10 @@ class ReceiptImport:
             lifecycle.failing_receipt_imported(
                 vol.volume_id, first_disc=first_disc, location=location,
                 detail=event_detail,
+                # #1233: dated when the read-back failed, the receipt's
+                # burn date (burn-iso reads the disc straight after the
+                # burn), as a passing receipt's disc is stamped.
+                burn_date=_receipt_verified_at(burn_date),
             )
             logger.warning(
                 f"Receipt '{receipt_file}': the disc for '{label}' "

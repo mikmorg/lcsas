@@ -2063,6 +2063,35 @@ class TestFailedBurnNextStep:
         assert "VOL_GOOD needs re-burn at Vault" in out
         assert "needs re-burn at Offsite" not in out
 
+    def test_failing_receipt_is_dated_at_its_burn(self, env):
+        """#1233: a failed burn and the good re-burn, both imported later:
+        the failure is dated at its burn, before the good disc's check,
+        so that disc counts as passed (consolidate --deprecate); a second
+        import of the failing receipt is seen as done."""
+        from lcsas.db.volume_copies import why_disc_not_passed
+
+        tmp_path, cfg, db = env
+        failed = dict(_good("VOL_GOOD", "Vault"), verify_passed=False)
+        assert _run(cfg, _receipt(tmp_path, "fail.json", failed)) == 0
+        passed = dict(_good("VOL_GOOD", "Vault"),
+                      burn_date="2026-04-15T12:00:00+00:00")
+        assert _run(cfg, _receipt(tmp_path, "pass.json", passed)) == 0
+        assert _run(cfg, _receipt(tmp_path, "again.json", failed)) == 0
+        conn = get_connection(db)
+        try:
+            vol = get_volume_by_label(conn, "VOL_GOOD")
+            assert vol is not None
+            fails = [str(r[0]) for r in conn.execute(
+                "SELECT event_date FROM volume_events WHERE volume_id = ? "
+                "AND event_type IN ('VERIFY_FAIL', 'VERIFY_FAIL_REBURN')",
+                (vol.volume_id,))]
+            assert fails == [failed["burn_date"]]
+            [disc] = [d for d in get_copies_for_volume(conn, vol.volume_id)
+                      if d.location == "Vault"]
+            assert why_disc_not_passed(conn, disc) is None
+        finally:
+            conn.close()
+
 
 class TestIncompleteStaging:
     """#665: a volume whose staging never finished (no ISO hash recorded)

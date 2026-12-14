@@ -320,7 +320,11 @@ def _deprecate(conn: Any, merger: Any, args: argparse.Namespace) -> int:
     a disc that has not passed its check, or a location left without
     some of their packs, #1178, #1179) is one line, and no volume
     changes (#905)."""
-    from lcsas.db.lifecycle import VolumeLifecycle, deprecation_shortfall
+    from lcsas.db.lifecycle import (
+        VolumeLifecycle,
+        deprecation_shortfall,
+        stage_back_text,
+    )
     from lcsas.db.volume_copies import get_copies_for_volume
     from lcsas.db.volumes import get_volume_by_id
 
@@ -361,11 +365,12 @@ def _deprecate(conn: Any, merger: Any, args: argparse.Namespace) -> int:
         # Only with --allow-fewer-locations (#1178): say what each
         # location will no longer hold.
         logger.warning(
-            "With --allow-fewer-locations: afterwards %s of their pack(s) "
-            "on no disc in service; the new volumes hold them at other "
-            "locations.",
-            " and ".join(f"{location} holds {len(packs)}"
+            "With --allow-fewer-locations: %s of their packs on any disc "
+            "in service; the new volumes hold them at other locations. "
+            "%s.",
+            " and ".join(f"{location} will no longer hold {len(packs)}"
                          for location, packs in sorted(fewer.items())),
+            stage_back_text(sorted(fewer)),
         )
     asked = _ask_yes(args, "Nothing was deprecated.")
     if asked is not None:

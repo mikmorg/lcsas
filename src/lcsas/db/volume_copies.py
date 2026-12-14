@@ -358,18 +358,50 @@ def why_disc_not_passed(
     - It was not put back in service (``disc reinstate``) since that
       stamp: a deprecated or destroyed disc keeps its stamp when it is
       reinstated, but nothing read it then (#1178).
+
+    A disc moved since its stamp (``lcsas location move``, a
+    ``LOCATION_MOVE`` event naming this disc number, or none) carries
+    the failures and reinstatements of the place it came from, dated
+    before the move, as well as those of where it is now (#1233).
     """
     if disc.last_verified_at is None:
         return "never read back"
-    reinstated = f"disc at {disc.location} put back in service"
-    row = conn.execute(
-        """SELECT julianday(?) IS NULL,
-                  EXISTS (
+    stamp = disc.last_verified_at
+    if conn.execute("SELECT julianday(?) IS NULL", (stamp,)).fetchone()[0]:
+        return "the date of its last check cannot be read"
+    # Where the disc was since the stamp: where it is now, and where each
+    # move since took it from, until that move (#1233: 'location move'
+    # keeps the row and its stamp, so a failure or a reinstatement at the
+    # place it came from is about it too).
+    windows: list[tuple[str, str | None]] = [(disc.location, None)]
+    for event_date, detail in conn.execute(
+        """SELECT event_date, detail FROM volume_events
+           WHERE volume_id = ? AND event_type = 'LOCATION_MOVE'
+             AND julianday(event_date) > julianday(?)""",
+        (disc.volume_id, stamp),
+    ):
+        try:
+            move = json.loads(detail or "")
+        except ValueError:
+            continue
+        if not isinstance(move, dict) or not move.get("from_location"):
+            continue
+        number = move.get("disc_number")
+        if number is not None and number != disc.id:
+            continue  # another disc of the volume moved
+        windows.append((str(move["from_location"]), str(event_date)))
+    failed = reinstated = False
+    for location, until in windows:
+        note = f"disc at {location} put back in service"
+        row = conn.execute(
+            """SELECT EXISTS (
                       SELECT 1 FROM volume_events e
                       WHERE e.volume_id = ?
                         AND e.event_type IN ('VERIFY_FAIL',
                                              'VERIFY_FAIL_REBURN')
                         AND julianday(e.event_date) > julianday(?)
+                        AND (? IS NULL
+                             OR julianday(e.event_date) <= julianday(?))
                         AND (e.location = ?
                              OR (e.location IS NULL
                                  AND COALESCE(e.detail, '') NOT LIKE ?
@@ -382,17 +414,19 @@ def why_disc_not_passed(
                         AND substr(e.detail, 1, ?) = ?
                         AND (instr(e.detail, '; disc number ') = 0
                              OR e.detail LIKE ?)
-                        AND julianday(e.event_date) > julianday(?))""",
-        (disc.last_verified_at, disc.volume_id, disc.last_verified_at,
-         disc.location, *(f"{d}%" for d in _ISO_CHECK_DETAILS),
-         disc.volume_id, disc.location, len(reinstated), reinstated,
-         f"%; disc number {disc.id}", disc.last_verified_at),
-    ).fetchone()
-    if row[0]:
-        return "the date of its last check cannot be read"
-    if row[1]:
+                        AND julianday(e.event_date) > julianday(?)
+                        AND (? IS NULL
+                             OR julianday(e.event_date) <= julianday(?)))""",
+            (disc.volume_id, stamp, until, until, location,
+             *(f"{d}%" for d in _ISO_CHECK_DETAILS),
+             disc.volume_id, location, len(note), note,
+             f"%; disc number {disc.id}", stamp, until, until),
+        ).fetchone()
+        failed = failed or bool(row[0])
+        reinstated = reinstated or bool(row[1])
+    if failed:
         return "its last check failed"
-    if row[2]:
+    if reinstated:
         return "put back in service since its last check"
     return None
 

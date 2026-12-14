@@ -300,22 +300,34 @@ source has a disc (#1178, #1179).
   **passed** its check: read back after its burn (`last_verified_at`
   set, by the burn's own read-back, a passing receipt or `verify
   --disc`) with no `VERIFY_FAIL`/`VERIFY_FAIL_REBURN` since that could
-  be about it (one at its location, or one with no location that is not
-  an ISO image check), nor put back in service by `lcsas disc
-  reinstate` since.  A disc from a `burn-iso --no-verify` receipt, a
+  be about it (one at its location, or at a location it was moved from
+  by `lcsas location move` before that move, or one with no location
+  that is not an ISO image check), nor put back in service by `lcsas
+  disc reinstate` since (#1233).  A failing receipt's event is dated at
+  its burn date, as the direct burn's (#727, #1233).  A disc from a `burn-iso --no-verify` receipt, a
   disc whose last check failed (the disc `lcsas status` says needs a
   re-burn), a reinstated disc not read since, and a volume with no disc
   recorded do not count
   (`why_disc_not_passed` in `src/lcsas/db/volume_copies.py`, #1178,
   #1179).  The refusal names each such disc and the `lcsas verify
-  <label> --disc --location <loc>` to run; a passing check stamps the
-  disc again and clears it.
+  <label> --disc --location <loc>` to run (with `--disc-number <n>`
+  when another disc of that volume is in service there); a passing check
+  stamps the disc again and clears it.  For a disc whose last check
+  failed it also names `lcsas disc deprecate <label> <loc>`, for when it
+  fails again, then a re-burn.
 - At each location where a source has a disc in service, every active
   pack must be on such a disc kept **there** too.  Otherwise that
   location would no longer hold those packs: refused, naming the
   `lcsas burn --session <id> --location <loc>` that burns the new
-  volume there while its ISO is still in the staging area, unless
-  `--allow-fewer-locations` is given (#1178).
+  volume there while its ISO is still in the staging area (or the
+  password-split fix `burn` would ask for first, #1147), unless
+  `--allow-fewer-locations` is given (#1178).  That can be undone:
+  once the sources are deprecated, `lcsas stage --for-location <loc>`
+  counts those packs as missing there and stages them, and a burn puts
+  them back.  Before, it stages nothing: the `CONSOLIDATING` sources
+  still count as holding them.  The refusal, the question and the
+  `NOTE` name this follow-up and say to keep the old discs at that
+  location until it is burned.
 - Sources are in `VERIFIED` or `CONSOLIDATING` — the only legal
   predecessors of `DEPRECATED`
   (`_TRANSITIONS` in `src/lcsas/db/lifecycle.py`).  A never-burned
@@ -354,7 +366,8 @@ source has a disc (#1178, #1179).
       With `--allow-fewer-locations`, a `NOTE` per location left without
       some of its packs, at that location: `"Deprecated with
       --allow-fewer-locations: no other disc in service at <loc> holds
-      <n> of its pack(s)"`.
+      <n> of its pack(s); 'lcsas stage --for-location <loc>' and a burn
+      put them back"`.
    5. Marks every `ACTIVE` disc of the volume `DEPRECATED` (a deprecated
       disc: "taken out of service ... because its volume has been
       deprecated", `CONTEXT.md`), with a `NOTE` per disc, `"disc at <loc>
@@ -385,7 +398,9 @@ source has a disc (#1178, #1179).
   "Nothing was deprecated." if the status check or a safety check
   refuses one of the sources (#905, #1178, #1179), before the question;
   no source changes.  With `--allow-fewer-locations`, the question also
-  says how many of their packs each location will no longer hold.
+  says how many of their packs each location will no longer hold on any
+  disc in service, and that `lcsas stage --for-location <loc>` and a
+  burn put them back; keep the old discs there until then.
 
 **Variant axes that apply:**
 - **Media type** — irrelevant.
@@ -410,8 +425,10 @@ source has a disc (#1178, #1179).
 - `tests/unit/test_consolidate_deprecate_unread.py` — a new disc never
   read back, one whose last check failed, one put back in service, a
   volume with no disc recorded, and a location left without the packs,
-  each refused before the question; `--allow-fewer-locations` (#1178,
-  #1179).
+  each refused before the question; `--allow-fewer-locations` and the
+  `stage --for-location` that undoes it; a failed or reinstated disc
+  moved to another location; a failing receipt dated at its burn; two
+  discs of a volume at one location (#1178, #1179, #1233).
 
 **Source refs:**
 - `cmd_consolidate` (`--deprecate` branch) in `src/lcsas/cli/commands/consolidate.py`
@@ -1057,7 +1074,7 @@ Python layer as `VALID_EVENT_TYPES` (`src/lcsas/db/volume_events.py`).
 | --------------------------------------------- | ------------------------------ | ------------------------------------------- |
 | `consolidate --execute`                       | `NOTE` ×2 (per source volume)  | `"Status changed: VERIFIED → CONSOLIDATING"` and `"consolidation: packs staged into burn session <id>"` |
 | `session abort` of that burn session          | `NOTE` (per source volume)     | `"Status changed: CONSOLIDATING → VERIFIED"` |
-| `consolidate --deprecate` (success)           | `NOTE` (per source volume), then `NOTE` (per disc in service) | `"Status changed: <prev> → DEPRECATED"`, then `"disc at <loc> recorded as deprecated (its volume was deprecated by consolidation)"`; with `--allow-fewer-locations`, between them a `NOTE` per location left without some of its packs: `"Deprecated with --allow-fewer-locations: no other disc in service at <loc> holds <n> of its pack(s)"` |
+| `consolidate --deprecate` (success)           | `NOTE` (per source volume), then `NOTE` (per disc in service) | `"Status changed: <prev> → DEPRECATED"`, then `"disc at <loc> recorded as deprecated (its volume was deprecated by consolidation)"`; with `--allow-fewer-locations`, between them a `NOTE` per location left without some of its packs: `"Deprecated with --allow-fewer-locations: no other disc in service at <loc> holds <n> of its pack(s); 'lcsas stage --for-location <loc>' and a burn put them back"` |
 | `disc deprecate` / `disc destroy [--lost]`    | `NOTE` (per disc)              | `"disc at <loc> recorded as deprecated (out of service)"` / `"… as destroyed"` / `"… as lost (whereabouts unknown)"` |
 | last in-service disc recorded gone            | `NOTE` (lost volume)           | `"auto-deprecated: last in-service disc <deprecated\|destroyed\|lost> at <loc>"` |
 | `catalog import-receipts` (verify pass/fail)  | `VERIFY_PASS` / `VERIFY_FAIL` / `VERIFY_FAIL_REBURN` + `BURN_RECEIPT_IMPORTED` | receipt filename; JSON provenance (iso_sha256, burn_date, session_id, device, pack_ids, verify_passed) |

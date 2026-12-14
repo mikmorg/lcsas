@@ -154,11 +154,11 @@ def test_a_disc_from_a_no_verify_receipt_is_refused_before_the_question(
     assert asked == []
     assert "This deprecates" not in caplog.text
     assert _error(caplog) == (
-        "Cannot deprecate volume SRC_0: 2 of its pack(s) rely on discs of "
-        "other volumes that have not passed a check since they were "
-        "burned: NEW_0 at Home (never read back). Read each back first: "
-        "'lcsas verify NEW_0 --disc --location Home'. Nothing was "
-        "deprecated.")
+        "Cannot deprecate volume SRC_0: discs of other volumes that hold "
+        "its packs have not passed a check since they were burned: "
+        "NEW_0 at Home (never read back). 2 of its pack(s) are on no "
+        "other disc that passed. Read each back first: 'lcsas verify "
+        "NEW_0 --disc --location Home'. Nothing was deprecated.")
     assert _state(db) == _UNCHANGED
 
 
@@ -185,12 +185,12 @@ def test_a_volume_with_no_disc_recorded_is_refused(tmp_path, monkeypatch,
     caplog.clear()
     assert _deprecate(db, "--yes") == 1
     assert _error(caplog) == (
-        "Cannot deprecate volume SRC_0: 2 of its pack(s) rely on discs of "
-        "other volumes that have not passed a check since they were "
-        "burned: NEW_0 (no disc of it is recorded). Read each back first: "
-        "'lcsas verify NEW_0 --disc --location NAME' (NAME: where that "
-        "disc is kept; a passing check records it). Nothing was "
-        "deprecated.")
+        "Cannot deprecate volume SRC_0: discs of other volumes that hold "
+        "its packs have not passed a check since they were burned: "
+        "NEW_0 (no disc of it is recorded). 2 of its pack(s) are on no "
+        "other disc that passed. Read each back first: 'lcsas verify "
+        "NEW_0 --disc --location NAME' (NAME: where that disc is kept; a "
+        "passing check records it). Nothing was deprecated.")
     assert _state(db) == _UNCHANGED
 
 
@@ -221,12 +221,13 @@ def test_a_disc_whose_last_check_failed_is_refused(
     assert _deprecate(db) == 1
     assert asked == []
     assert _error(caplog) == (
-        "Cannot deprecate volume SRC_0: 2 of its pack(s) rely on discs of "
-        "other volumes that have not passed a check since they were "
-        "burned: NEW_0 at Home (its last check failed). Read each back "
-        "first: 'lcsas verify NEW_0 --disc --location Home'; if a disc "
-        "fails again, 'lcsas status' says how to replace it. Nothing was "
-        "deprecated.")
+        "Cannot deprecate volume SRC_0: discs of other volumes that hold "
+        "its packs have not passed a check since they were burned: "
+        "NEW_0 at Home (its last check failed). 2 of its pack(s) are on "
+        "no other disc that passed. Read each back first: 'lcsas verify "
+        "NEW_0 --disc --location Home'. A disc that fails again is bad: "
+        "record it with 'lcsas disc deprecate NEW_0 Home', then burn it "
+        "again ('lcsas status' says how). Nothing was deprecated.")
     assert _state(db) == _UNCHANGED
 
     # The disc passes when checked again: the stamp is newer than the
@@ -320,6 +321,11 @@ _FEWER = (
     "Cannot deprecate volume SRC_0: no other disc in service at the same "
     "location holds some of its packs (2 at Offsite), so retiring its "
     "disc(s) there would leave that location without them. ")
+#: #1233: the flag's way back is named too.
+_OR_FLAG = (
+    "Or run it again with --allow-fewer-locations: 'lcsas stage "
+    "--for-location Offsite' and a burn put them back afterwards; keep the "
+    "old discs there until then. Nothing was deprecated.")
 
 
 def test_a_location_left_without_the_packs_is_refused(
@@ -335,9 +341,7 @@ def test_a_location_left_without_the_packs_is_refused(
     assert asked == []
     assert _error(caplog) == _FEWER + (
         "No ISO image of the volume(s) holding them is left in the staging "
-        "area to burn a disc there from; to keep those packs at fewer "
-        "locations, run it again with --allow-fewer-locations. Nothing was "
-        "deprecated.")
+        "area to burn a disc there from. " + _OR_FLAG)
     assert _state(db) == _UNCHANGED
 
 
@@ -360,9 +364,7 @@ def test_the_refusal_names_the_burn_while_the_iso_is_kept(
     assert _deprecate(db, "--yes") == 1
     assert _error(caplog) == _FEWER + (
         "Burn the new volume(s) there first: 'lcsas burn --session S-CONS "
-        "--location Offsite'; or, to keep those packs at fewer locations, "
-        "run it again with --allow-fewer-locations. Nothing was "
-        "deprecated.")
+        "--location Offsite'. " + _OR_FLAG)
 
 
 def test_allow_fewer_locations_says_so_and_records_it(
@@ -374,9 +376,11 @@ def test_allow_fewer_locations_says_so_and_records_it(
 
     assert _deprecate(db, "--allow-fewer-locations") == 0
     assert len(asked) == 1
-    assert ("With --allow-fewer-locations: afterwards Offsite holds 4 of "
-            "their pack(s) on no disc in service; the new volumes hold them "
-            "at other locations.") in caplog.text
+    assert ("With --allow-fewer-locations: Offsite will no longer hold 4 "
+            "of their packs on any disc in service; the new volumes hold "
+            "them at other locations. 'lcsas stage --for-location Offsite' "
+            "and a burn put them back afterwards; keep the old discs there "
+            "until then.") in caplog.text
     assert _state(db) == (["DEPRECATED", "DEPRECATED"], {"DEPRECATED"})
     conn = get_connection(str(db))
     try:
@@ -388,7 +392,8 @@ def test_allow_fewer_locations_says_so_and_records_it(
     assert notes == [
         (vid, "Offsite", "Deprecated with --allow-fewer-locations: no "
                          "other disc in service at Offsite holds 2 of its "
-                         "pack(s)")
+                         "pack(s); 'lcsas stage --for-location Offsite' "
+                         "and a burn put them back")
         for vid in sources]
 
 
@@ -411,7 +416,10 @@ def test_the_new_disc_at_that_location_must_have_passed(tmp_path):
         short = deprecation_shortfall(conn, sources[0])
     finally:
         conn.close()
-    assert short.to_verify == [("NEW_0", "Offsite", "never read back")]
+    assert short.to_verify == [("NEW_0", "Offsite", "never read back",
+                                None)]
+    # Safe on the disc at Home: no pack is on no disc that passed.
+    assert short.unsafe_packs == 0
     assert short.fewer_locations == {}
 
 
@@ -435,11 +443,12 @@ def test_a_disc_put_back_in_service_is_read_back_first(tmp_path,
     caplog.clear()
     assert _deprecate(db, "--yes") == 1
     assert _error(caplog) == (
-        "Cannot deprecate volume SRC_0: 2 of its pack(s) rely on discs of "
-        "other volumes that have not passed a check since they were "
-        "burned: NEW_0 at Home (put back in service since its last check). "
-        "Read each back first: 'lcsas verify NEW_0 --disc --location "
-        "Home'. Nothing was deprecated.")
+        "Cannot deprecate volume SRC_0: discs of other volumes that hold "
+        "its packs have not passed a check since they were burned: "
+        "NEW_0 at Home (put back in service since its last check). 2 of "
+        "its pack(s) are on no other disc that passed. Read each back "
+        "first: 'lcsas verify NEW_0 --disc --location Home'. Nothing was "
+        "deprecated.")
     conn = get_connection(str(db))
     try:
         assert touch_last_verified(conn, new, "Home")
@@ -459,6 +468,192 @@ def test_the_refusal_is_an_lcsas_error(tmp_path):
         conn.close()
     assert isinstance(raised.value, LcsasError)
     assert isinstance(raised.value, ValueError)
+
+
+# -- review of #1233 ----------------------------------------------------------
+
+def test_a_failed_disc_moved_elsewhere_still_failed(tmp_path, monkeypatch,
+                                                    caplog):
+    """'location move' keeps the disc row and its stamp: a failure at the
+    place it came from is still its failure."""
+    from lcsas.db.volume_copies import move_volume_copy
+
+    db, _sources, new = _archive(tmp_path, sources_at=("Offsite",),
+                                 new_at=("Home",))
+    conn = get_connection(str(db))
+    try:
+        add_event(conn, new, "VERIFY_FAIL", location="Home",
+                  detail="Batch disc verify", event_date=_FAILED)
+        move_volume_copy(conn, new, "Home", "Offsite")
+        conn.commit()
+        [disc] = get_copies_for_volume(conn, new)
+        assert disc.location == "Offsite"
+        assert why_disc_not_passed(conn, disc) == "its last check failed"
+    finally:
+        conn.close()
+    _answer(monkeypatch)
+    caplog.clear()
+    assert _deprecate(db, "--yes") == 1
+    assert "NEW_0 at Offsite (its last check failed)" in _error(caplog)
+    assert _state(db) == _UNCHANGED
+
+
+def test_a_reinstated_disc_moved_elsewhere_is_still_unread(tmp_path):
+    from lcsas.db.volume_copies import (
+        deprecate_copy,
+        move_volume_copy,
+        reinstate_copy,
+    )
+
+    db, _sources, new = _archive(tmp_path, sources_at=("Offsite",),
+                                 new_at=("Home",))
+    conn = get_connection(str(db))
+    try:
+        deprecate_copy(conn, new, "Home")
+        conn.commit()
+        reinstate_copy(conn, new, "Home")
+        move_volume_copy(conn, new, "Home", "Offsite")
+        conn.commit()
+        [disc] = get_copies_for_volume(conn, new)
+        assert why_disc_not_passed(conn, disc) == (
+            "put back in service since its last check")
+    finally:
+        conn.close()
+
+
+def test_a_failure_after_the_disc_left_is_not_its_own(tmp_path):
+    """A failure at the old place dated after the move is about another
+    disc there, not this one."""
+    from lcsas.db.volume_copies import move_volume_copy
+
+    db, _sources, new = _archive(tmp_path, sources_at=("Offsite",),
+                                 new_at=("Home",))
+    conn = get_connection(str(db))
+    try:
+        move_volume_copy(conn, new, "Home", "Offsite")
+        conn.commit()
+        add_event(conn, new, "VERIFY_FAIL", location="Home",
+                  detail="Batch disc verify")
+        [disc] = get_copies_for_volume(conn, new)
+        assert disc_has_passed(conn, disc)
+    finally:
+        conn.close()
+
+
+def test_a_failing_receipt_is_dated_at_its_burn(tmp_path):
+    """A failed burn, then a good re-burn; both receipts imported later:
+    the failure is older than the good disc's check (#1233), as for a
+    direct burn (#727)."""
+    from lcsas.burn.receipt_import import _receipt_verified_at
+
+    failed_burn = "2026-12-09T10:00:00.000+00:00"
+    good_burn = "2026-12-10T10:00:00.000+00:00"
+    db, sources, new = _archive(tmp_path, new_at=(), new_status="STAGING")
+    conn = get_connection(str(db))
+    try:
+        lifecycle = VolumeLifecycle(conn)
+        lifecycle.failing_receipt_imported(
+            new, first_disc=True, location="Home",
+            detail="Offline burn receipt: failed.json",
+            burn_date=_receipt_verified_at(failed_burn))
+        lifecycle.passing_receipt_imported(
+            new, first_disc=True, location="Home", burn_date=good_burn,
+            iso_sha256=None, iso_size_bytes=None,
+            verified_at=_receipt_verified_at(good_burn),
+            detail="Offline burn receipt: good.json")
+        conn.commit()
+        [date] = [str(r[0]) for r in conn.execute(
+            "SELECT event_date FROM volume_events WHERE volume_id = ? "
+            "AND event_type = 'VERIFY_FAIL'", (new,))]
+        assert date == failed_burn
+        [disc] = get_copies_for_volume(conn, new)
+        assert disc_has_passed(conn, disc)
+        assert deprecation_shortfall(conn, sources[0]).to_verify == []
+    finally:
+        conn.close()
+
+
+def test_a_failed_disc_at_another_location_names_the_way_out(
+    tmp_path, monkeypatch, caplog,
+):
+    """The packs are safe on the disc at Home, so no pack count is
+    claimed; the failed disc at Offsite is read again, or recorded bad
+    and burned again."""
+    db, _sources, new = _archive(tmp_path, sources_at=("Home", "Offsite"),
+                                 new_at=("Home", "Offsite"))
+    conn = get_connection(str(db))
+    try:
+        add_event(conn, new, "VERIFY_FAIL", location="Offsite",
+                  detail="Batch disc verify", event_date=_FAILED)
+    finally:
+        conn.close()
+    _answer(monkeypatch)
+    caplog.clear()
+    assert _deprecate(db, "--yes", "--allow-fewer-locations") == 1
+    assert _error(caplog) == (
+        "Cannot deprecate volume SRC_0: discs of other volumes that hold "
+        "its packs have not passed a check since they were burned: NEW_0 "
+        "at Offsite (its last check failed). Read each back first: 'lcsas "
+        "verify NEW_0 --disc --location Offsite'. A disc that fails again "
+        "is bad: record it with 'lcsas disc deprecate NEW_0 Offsite', then "
+        "burn it again ('lcsas status' says how). Nothing was deprecated.")
+    # Recorded bad: Offsite no longer holds them, which the flag allows.
+    assert main(["--catalog", str(db), "disc", "deprecate", "NEW_0",
+                 "Offsite", "--yes"]) == 0
+    assert _deprecate(db, "--yes", "--allow-fewer-locations") == 0
+
+
+def test_two_discs_at_one_place_are_told_apart(tmp_path):
+    db, sources, new = _archive(tmp_path)
+    conn = get_connection(str(db))
+    try:
+        cur = conn.execute(
+            "INSERT INTO volume_copies (volume_id, location, burn_date) "
+            "VALUES (?, 'Home', ?)", (new, _FAILED))
+        conn.commit()
+        unread = int(cur.lastrowid or 0)
+        short = deprecation_shortfall(conn, sources[0])
+    finally:
+        conn.close()
+    # The other disc at Home passed: the packs are held there.
+    assert short.to_verify == []
+    conn = get_connection(str(db))
+    try:
+        conn.execute("UPDATE volume_copies SET last_verified_at = NULL "
+                     "WHERE volume_id = ?", (new,))
+        conn.commit()
+        short = deprecation_shortfall(conn, sources[0])
+    finally:
+        conn.close()
+    assert ("NEW_0", "Home", "never read back", unread) in short.to_verify
+    from lcsas.db.lifecycle import _verify_first_text
+
+    assert (f"'lcsas verify NEW_0 --disc --location Home --disc-number "
+            f"{unread}'") in _verify_first_text("SRC_0", short)
+
+
+def test_stage_for_location_puts_the_packs_back_after_the_flag(
+    tmp_path, monkeypatch,
+):
+    """What the flag's messages promise: before the deprecation the
+    CONSOLIDATING or VERIFIED sources still hold the packs at Offsite;
+    after it, 'stage --for-location Offsite' takes them."""
+    from lcsas.db.queries import get_unarchived_or_missing_at_location
+
+    db, _sources, _new = _archive(tmp_path, sources_at=("Home", "Offsite"))
+    conn = get_connection(str(db))
+    try:
+        assert get_unarchived_or_missing_at_location(conn, "Offsite") == []
+    finally:
+        conn.close()
+    _answer(monkeypatch)
+    assert _deprecate(db, "--yes", "--allow-fewer-locations") == 0
+    conn = get_connection(str(db))
+    try:
+        assert len(get_unarchived_or_missing_at_location(
+            conn, "Offsite")) == 4
+    finally:
+        conn.close()
 
 
 # -- consolidate --execute names the other locations -------------------------

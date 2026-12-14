@@ -515,7 +515,13 @@ the command exits non-zero (#669).
         area, `lcsas burn --session <id> --location <location>`; once it
         is gone, `lcsas stage --for-location <location>` and burn the
         new volume. A volume that already has a disc gets a
-        `VERIFY_FAIL_REBURN` event instead.
+        `VERIFY_FAIL_REBURN` event instead. Either event is dated at the
+        receipt's `burn_date` (in UTC; the import time if it is missing,
+        unreadable or in the future), when `burn-iso` read the disc
+        back, as the direct burn dates it (#727, #1233): a failure
+        imported after a later good disc's receipt is older than that
+        disc's check, so `consolidate --deprecate` counts the good disc
+        as passed.
       An already-`VERIFIED` volume keeps its status. Every passing
       receipt writes a `VERIFY_PASS` event, as the direct burn does, so
       `lcsas status` sees the newest verify result at each location.
