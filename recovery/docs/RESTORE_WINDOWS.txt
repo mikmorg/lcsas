@@ -199,7 +199,11 @@ Enter with that disc still in keeps it.  Put in a higher one, then
 press Enter, and the script takes it.  If you put in a lower-numbered
 disc, the script says so and asks again about that disc: Enter then
 keeps it.  After the third Enter it goes on with the disc that is in.
-Q then Enter stops (exit code 65).
+Q then Enter stops (exit code 65).  A data disc that is in but has no
+label in its VOLUME_INFO.txt is said to have none, and the
+highest-numbered data disc is asked for the same way; after the third
+Enter with no labelled data disc in, the script goes on with the
+copies on the META disc.
 
 If the disc you put in may be an older one (it knows fewer backups
 of a set than the copy in hand), the script says so and asks what to

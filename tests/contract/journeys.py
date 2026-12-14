@@ -227,6 +227,13 @@ PROMPTS: tuple[Phrase, ...] = (
     Phrase("highest data disc",
            sh=r"Otherwise put in the higher one, then press ENTER\. ",
            bat=r"Otherwise put in the higher one, then press ENTER\.\r?\nNewest data disc: "),
+    # The owner, 2026-12-14 (#1229): a data disc is in that has no label,
+    # so none is named; the highest-numbered one is asked for.  (As
+    # above, restore.bat's match starts before "Newest data disc: ".)
+    Phrase("highest data disc, none named",
+           sh=r"Put in the highest-numbered data disc you have, then press ENTER\. ",
+           bat=(r"Put in the highest-numbered data disc you have, then press ENTER\."
+                r"\r?\nNewest data disc: ")),
     # #952: the disc put in knows fewer backups of a set than the copy in
     # hand (the META disc's, or one read from a newer disc).
     # ENTER looks again, O restores this disc's older backup, S keeps
@@ -486,6 +493,11 @@ class Journey(_PerScript):
     #: Another drive holds a folder named data and nothing of LCSAS, as
     #: a second partition, a USB disk or a share may (#1175).
     plain_data_in_reach: bool = False
+    #: Another drive holds a data disc with no label: folders named data
+    #: and metadata, and no label in a VOLUME_INFO.txt or a
+    #: volume_info.json (#1229: what both scripts still count as a data
+    #: disc after #1175).
+    unlabelled_in_reach: bool = False
     #: A data disc in the drive when the script starts (an
     #: :class:`Insert` ``which``), so the newest data disc question is
     #: asked about it (rc14 Q10); None: the drive is empty.
@@ -1236,6 +1248,16 @@ def rebuild_password(archive: Archive, item: Rebuilt) -> str:
     return proc.stdout.decode()
 
 
+def _unlabelled_disc(root: Path) -> None:
+    """A data disc with no label at ``root`` (:attr:`Journey.unlabelled_in_reach`):
+    a folder named data and one named metadata, as on every data disc,
+    and no VOLUME_INFO.txt or volume_info.json.  Its metadata holds no
+    backup set, so neither script takes it for another archive's."""
+    (root / "data").mkdir(parents=True, exist_ok=True)
+    (root / "data" / "notes.txt").write_text("no label\n")
+    (root / "metadata").mkdir(exist_ok=True)
+
+
 # ── restore.sh under a pseudoterminal ───────────────────────────────
 
 
@@ -1297,6 +1319,9 @@ def run_journey_sh(journey: Journey, archive: Archive, work: Path,
         # Another drive that holds only a folder named data (#1175).
         (mount / "drive3" / "data").mkdir(parents=True)
         (mount / "drive3" / "data" / "notes.txt").write_text("not a disc\n")
+    if journey.unlabelled_in_reach:
+        # Another drive that holds a data disc with no label (#1229).
+        _unlabelled_disc(mount / "drive4")
 
     def eject() -> None:
         if in_drive:
@@ -1459,6 +1484,11 @@ def run_journey_bat(journey: Journey, archive: Archive, wine: Any,
         (plain / "data").mkdir(parents=True, exist_ok=True)
         (plain / "data" / "notes.txt").write_text("not a disc\r\n")
         _map_drive(wine.prefix, "f", plain)
+    if journey.unlabelled_in_reach:
+        # Another drive, G:, holds a data disc with no label (#1229).
+        unlabelled = wine.prefix / "_unlabelled_drive"
+        _unlabelled_disc(unlabelled)
+        _map_drive(wine.prefix, "g", unlabelled)
 
     def leg(cmd: str | list[str], env: dict[str, str], typed_: tuple[Typed, ...],
             quit_at: int | None, skip_at: int | None = None) -> JourneyResult:
@@ -2219,6 +2249,24 @@ JOURNEYS: tuple[Journey, ...] = (
                       asked=("newest data disc", "folder", "password"),
                       restored=PHOTOS, tools_folder="removed",
                       never_says=(r"drives searched for discs:[^\r\n]*F:",)),
+    ),
+    # The owner, 2026-12-14 (#1229): a data disc with no label in reach.
+    # Both scripts counted it as a data disc that is in, and asked no
+    # question about the newest data disc (it has no label to show):
+    # the restore went on with the copies on the META disc.  Now both
+    # say that it has no label and ask for the highest-numbered data
+    # disc; the newest put in is taken.
+    Journey(
+        name="a data disc with no label in reach: the highest is asked for",
+        archive="one set",
+        unlabelled_in_reach=True,
+        typed=(NEWEST, Password(PHOTOS)),
+        expect=Expect(exit=ScriptExit.OK,
+                      asked=("highest data disc, none named", "folder", "password"),
+                      restored=PHOTOS, tools_folder="removed",
+                      says=(r"has no (?:LCSAS )?label in (?:a|its) VOLUME_INFO\.txt",
+                            r"(?:Found the data disc labelled|newest data disc:) "
+                            r"LCSAS_\w+")),
     ),
     # #1176: the META disc built after a backup that is on no disc yet
     # (made after the last burn, as between burns it always is).  It

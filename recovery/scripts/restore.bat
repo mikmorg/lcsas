@@ -622,6 +622,10 @@ REM   is in.  cmd cannot tell an empty answer from the end of its input,
 REM   so with no input the first empty answer keeps the disc that is in,
 REM   as before rc14.  Up to rc13 the newest of the discs in was taken
 REM   with no question.
+REM - A data disc in that has no label (:newest_in too): said, and the
+REM   highest-numbered data disc asked for, as restore.sh does (owner,
+REM   2026-12-14).  It was not asked, and the restore went on with the
+REM   copies on the META disc.
 REM Then the tools folder's metadata\ gets, for each backup set on that
 REM disc, its snapshots\ and index\ from that disc ONLY, keys\ from both,
 REM and its LCSAS_BACKUP_SET.txt; a set only on the META disc keeps the
@@ -700,18 +704,22 @@ goto :newest_done
 echo  Using the copies on the META disc.
 goto :newest_done
 :newest_in
-REM A data disc is in (rc14 Q7a, Q10; see above).  One with no label, or
+REM A data disc is in (rc14 Q7a, Q10; see above).  With
 REM LCSAS_NEWEST_DISC_PROMPT=0, or no lcsas-restore.exe: no question.
-if not defined NEWEST_ROOT goto :newest_found
+REM One with no label is said, and the question asked (see above).
 if "%LCSAS_NEWEST_DISC_PROMPT%"=="0" goto :newest_found
 if not exist "%RECOVERY%\bin\%ARCH%\lcsas-restore.exe" goto :newest_found
 REM NI_LABEL: the disc the question names (nothing: none is in).  NI_HIGH,
-REM NI_Y, NI_S: the highest-numbered disc shown so far.  NI_N: ENTERs.
+REM NI_Y, NI_S: the highest-numbered disc shown so far (-1 when none has
+REM a label: :find_newest sets them so).  NI_N: ENTERs.
 set "NI_LABEL=!NEWEST_LABEL!"
 set "NI_HIGH=!NEWEST_LABEL!"
 set "NI_Y=%NEWEST_Y%"
 set "NI_S=%NEWEST_S%"
 set "NI_N=0"
+if defined NEWEST_ROOT goto :newest_in_ask
+echo.
+goto :newest_in_unlabelled
 :newest_in_ask
 echo.
 if not defined NI_LABEL goto :newest_in_empty

@@ -208,6 +208,12 @@ in this order.  Each one says how to answer.
      goes on with the disc that is in.  Q then ENTER stops (exit code
      65).  This is asked on a terminal only; LCSAS_NEWEST_DISC_PROMPT=0
      skips it.
+     A data disc that is in but has no label in its VOLUME_INFO.txt
+     is said to have none, and the highest-numbered data disc is
+     asked for the same way ("Put in the highest-numbered data disc
+     you have, then press ENTER.").  After the third ENTER with no
+     labelled data disc in, the restore goes on with the copies on
+     the META disc.
      If the disc you put in may be an older one (it knows fewer
      backups of a set than the copy in hand), restore.sh says so and
      asks what to do: see "A WRONG OR MIXED-UP DISC".

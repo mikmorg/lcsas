@@ -2206,7 +2206,10 @@ fi
 # the script asks for the highest-numbered data disc (owner, rc14 Q7a):
 # - run off the META disc with no data disc in yet: put it in (below);
 # - with a labelled data disc in: its label is shown, ENTER keeps it, a
-#   higher one put in is taken (highest_disc_question).
+#   higher one put in is taken (highest_disc_question);
+# - with a data disc in that has no label: said, and the highest-numbered
+#   data disc asked for (the same question; owner, 2026-12-14: it was
+#   not asked, and the restore went on with the copies on the META disc).
 # Only when someone can answer: on a terminal (see is_interactive),
 # never for a pipe or a script; LCSAS_NEWEST_DISC_PROMPT=0 skips it, and
 # so do the next set's run and a resumed one (they set it).  POSIX sh
@@ -2262,16 +2265,18 @@ say_no_data_disc() {
         printf '    sudo mount /dev/sr0 /mnt\n' >&2
     fi
 }
-# highest_disc_wanted: the question with a data disc in (rc14 Q10).
+# highest_disc_wanted: the question with a data disc in (rc14 Q10),
+# with a label or without one (owner, 2026-12-14).
 highest_disc_wanted() {
     [ "${LCSAS_NEWEST_DISC_PROMPT:-1}" != 0 ] || return 1
     is_interactive || return 1
-    top_disc
-    [ -n "$TOP_LABEL" ]
+    [ -n "$(data_discs)" ]
 }
-# highest_disc_question: a labelled data disc is in (rc14 Q10).  Its
-# label is shown, and ENTER with it still in keeps it.  A disc put in
-# that is not lower-numbered than every disc shown so far is taken.  A
+# highest_disc_question: a data disc is in (rc14 Q10).  Its label is
+# shown, and ENTER with it still in keeps it.  One with no label is said
+# to have none, and the highest-numbered data disc is asked for (owner,
+# 2026-12-14).  A disc put in that is not lower-numbered than every disc
+# shown so far is taken.  A
 # lower-numbered one is said, and the question is asked again about it
 # (ENTER then keeps it).  No labelled data disc in at an ENTER: said,
 # and asked for again.  The third ENTER goes on with the disc that is
@@ -2283,6 +2288,10 @@ highest_disc_question() {
     _hd_high="$_hd_lab"
     _hd_n=0
     _hd_eof=0
+    if [ -z "$_hd_lab" ]; then
+        printf '\n' >&2
+        say_no_data_disc
+    fi
     while :; do
         if [ -n "$_hd_lab" ]; then
             printf '\nThe disc in the drive is %s.\n' "$_hd_lab" >&2

@@ -742,18 +742,14 @@ def test_with_a_data_disc_in_its_label_is_shown_and_enter_keeps_it(
     assert f"/{TINY}0002/metadata/{DOCS_ID} " in _runs(tmp_path)[0], res.stderr
 
 
-@pytest.mark.parametrize("case", ["pipe", "off", "prompt-off", "unlabelled"])
+@pytest.mark.parametrize("case", ["pipe", "off", "prompt-off"])
 def test_the_data_disc_question_is_asked_only_when_it_can_be(
         tmp_path: Path, case: str) -> None:
     """Not for a pipe or with LCSAS_INTERACTIVE=off (nobody to answer),
-    not with LCSAS_NEWEST_DISC_PROMPT=0 (resume.sh, the next set's run),
-    and not for a disc with no label: as before rc14, the disc in is
-    used."""
+    and not with LCSAS_NEWEST_DISC_PROMPT=0 (resume.sh, the next set's
+    run): as before rc14, the disc in is used."""
     meta, recovery = _single_drive(tmp_path)
-    if case == "unlabelled":
-        _set(_data_disc(tmp_path / "media", "PLAIN", None), DOCS_ID, DOCS, tag="plain")
-    else:
-        _put_in(tmp_path, _shelf_discs(tmp_path, "0002")["0002"])
+    _put_in(tmp_path, _shelf_discs(tmp_path, "0002")["0002"])
     extra = {"LCSAS_INTERACTIVE": "on", "LCSAS_RELOCATED": str(meta)}
     if case == "pipe":
         del extra["LCSAS_INTERACTIVE"]
@@ -766,6 +762,64 @@ def test_the_data_disc_question_is_asked_only_when_it_can_be(
     assert res.returncode == 0, res.stderr
     assert "The disc in the drive is" not in res.stderr, res.stderr
     assert "NEWEST data disc" not in res.stderr, res.stderr
+
+
+def test_the_data_disc_question_is_asked_for_a_disc_with_no_label(tmp_path: Path) -> None:
+    """Owner 2026-12-14 (#1229): a data disc in with no label is said to
+    have none, and the highest-numbered data disc is asked for, as
+    restore.bat does.  It was not asked: the disc in was used.  The end
+    of the input counts as ENTER, and the third goes on as before."""
+    meta, recovery = _single_drive(tmp_path)
+    plain = _data_disc(tmp_path / "media", "PLAIN", None)
+    _set(plain, DOCS_ID, DOCS, tag="plain")
+    res = _run(recovery, tmp_path / "out",
+               _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_RELOCATED=str(meta),
+                    LCSAS_PASSWORD=GOOD_PW, LCSAS_BACKUP_SET=DOCS_ID))
+    assert res.returncode == 0, res.stderr
+    assert (f"The disc at {plain} has no label in a VOLUME_INFO.txt, so\n"
+            "it is not an LCSAS data disc.  Put in a data disc.\n"
+            "Put in the highest-numbered data disc you have, then press ENTER. "
+            ) in res.stderr, res.stderr
+    assert res.stderr.count("Put in the highest-numbered data disc you have") == 3
+    assert ("No data disc after three tries: the restore goes on with the\n"
+            "copies on the META disc, and asks for the discs it needs.\n") in res.stderr
+    assert "The disc in the drive is" not in res.stderr
+    assert _runs(tmp_path)
+
+
+def test_the_data_disc_question_with_no_label_takes_a_labelled_disc(
+        tmp_path: Path) -> None:
+    """The same question: the disc with no label out, a labelled data
+    disc put in is taken (no disc shown so far had a number to be lower
+    than)."""
+    meta, recovery = _single_drive(tmp_path)
+    _set(_data_disc(tmp_path / "media", "PLAIN", None), DOCS_ID, DOCS, tag="plain")
+    env = _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_RELOCATED=str(meta),
+               LCSAS_PASSWORD=GOOD_PW, LCSAS_BACKUP_SET=DOCS_ID)
+    s = _Session([str(RESTORE_SH), "--restore-folder", str(tmp_path / "out"),
+                  str(recovery)], env)
+    s.expect("Put in the highest-numbered data disc you have, then press ENTER. ")
+    _put_in(tmp_path, _shelf_discs(tmp_path, "0002")["0002"])
+    s.send("\n")
+    s.expect(f"Found the data disc labelled {TINY}0002")
+    rc = s.finish()
+    assert rc == 0, s.text
+    assert s.text.count("Put in the highest-numbered data disc you have") == 1, s.text
+    assert f"/{TINY}0002/metadata/{DOCS_ID} " in _runs(tmp_path)[0], s.text
+
+
+def test_the_data_disc_question_with_no_label_q_quits(tmp_path: Path) -> None:
+    """The same question: Q quits it (65), and nothing runs."""
+    meta, recovery = _single_drive(tmp_path)
+    _set(_data_disc(tmp_path / "media", "PLAIN", None), DOCS_ID, DOCS, tag="plain")
+    res = _run(recovery, tmp_path / "out",
+               _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_RELOCATED=str(meta),
+                    LCSAS_PASSWORD=GOOD_PW, LCSAS_BACKUP_SET=DOCS_ID),
+               stdin="q\n")
+    assert res.returncode == 65, res.stderr
+    assert "Put in the highest-numbered data disc you have" in res.stderr
+    assert "Stopped at your request." in res.stderr
+    assert not _runs(tmp_path)
 
 
 @pytest.mark.parametrize(("answer", "rc"), [("q\n", 65), ("Q\n", 65), ("", 0)])
