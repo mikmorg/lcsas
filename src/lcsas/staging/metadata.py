@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import sqlite3
 import textwrap
@@ -984,14 +985,20 @@ class MirrorIndexChangedError(StagingError):
     index was rewritten (a prune) while the stage ran (#1177)."""
 
 
+_INDEX_NAME_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
 def index_file_names(repo_root: Path) -> frozenset[str]:
-    """The names of the files in *repo_root*'s ``index/`` folder (none
-    when there is no such folder).  Raises OSError when it cannot be
-    listed."""
+    """The names of the index files in *repo_root*'s ``index/`` folder
+    (none when there is no such folder).  Only rustic's names, the
+    SHA-256 of the file: a sync tool's temporary file there (rsync's
+    ``.name.XXXXXX``) is renamed later, and is not a sign of a prune.
+    Raises OSError when the folder cannot be listed."""
     index = repo_root / "index"
     if not index.is_dir():
         return frozenset()
-    return frozenset(p.name for p in index.iterdir() if p.is_file())
+    return frozenset(p.name for p in index.iterdir()
+                     if p.is_file() and _INDEX_NAME_RE.match(p.name))
 
 
 def check_index_kept(
