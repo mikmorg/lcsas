@@ -58,9 +58,14 @@ to prepare the stick) and a USB stick of 8 GB or more.
          sudo mkdir -p /mnt
          sudo mount -o ro /dev/sr0 /mnt
 
-  6. Run the restore (in a terminal):
+  6. Plug in a USB disk with room for the restored files: the live
+     system's own folders are in RAM, and what is in them is lost
+     when the computer is turned off.  The disk opens as a folder
+     under /media/ubuntu, named as the disk is named (the file
+     manager shows the name).  Run the restore (in a terminal) into a
+     folder on it; here the disk is named USB-DISK:
 
-         sh /mnt/recovery/scripts/restore.sh --restore-folder /home/ubuntu/restored
+         sh /mnt/recovery/scripts/restore.sh --restore-folder /media/ubuntu/USB-DISK/restored
 
      It copies its tools to the folder lcsas-tools in your
      home folder, so the META disc can come out of the drive.  Then
@@ -68,15 +73,12 @@ to prepare the stick) and a USB stick of 8 GB or more.
      password, and walks you through inserting data discs.  From
      here, RESTORE.txt on this disc is the full manual.
 
-  7. Restored files land in /home/ubuntu/restored, which lives in
-     RAM on a live system.  Copy them to a real disk (USB drive,
-     internal disk) before powering off, or pass a path on a
-     mounted disk as the target instead.  Best practice on a
-     live-USB system: plug in an external drive and restore
-     directly to a directory on it, not the live system's home
-     folder -- restore.sh detects a RAM-backed target and asks for
-     confirmation before continuing.  The tools folder is in RAM too,
-     with the copies of the discs read so far: a restore that stops
+  7. Restored files land in the folder you named.  A folder in the
+     live system's home folder (/home/ubuntu) is in RAM: restore.sh
+     says so and asks for confirmation before continuing, and files
+     restored there must be copied to a real disk (USB drive,
+     internal disk) before powering off.  The tools folder is in RAM
+     too, with the copies of the discs read so far: a restore that stops
      can be carried on (sh ~/lcsas-tools/resume.sh) only
      until the computer is turned off.  RESTORE.txt, "THE TOOLS
      FOLDER", shows how to keep the copies of the discs on a USB

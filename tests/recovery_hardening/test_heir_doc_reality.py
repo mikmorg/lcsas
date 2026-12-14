@@ -155,7 +155,8 @@ def test_windows_doc_does_not_claim_a_manifest_the_exe_lacks() -> None:
 
 def test_recover_txt_does_not_restore_into_tmp() -> None:
     """/tmp is RAM on a live USB stick and on many distros; restore.sh
-    then asks "Continue restoring into RAM anyway?" after the password."""
+    then asks "Continue restoring into RAM anyway?" (before the password
+    since #1195)."""
     for lineno, line in enumerate(RECOVER.read_text(encoding="utf-8").splitlines(), 1):
         assert not re.search(r"restore\.sh\b.*\s/tmp/restored\b", line), (
             f"RESTORE.txt:{lineno}: restore into ~/restored, not /tmp: {line}"

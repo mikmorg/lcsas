@@ -239,7 +239,14 @@ in this order.  Each one says how to answer.
      ENTER takes ~/restored; or type the full path of a folder,
      starting with / or ~/.  Q then ENTER stops (exit code 65).  A
      folder inside the tools folder, or one it cannot restore into,
-     is refused, and it asks again.  Name the folder in advance with
+     is refused, and it asks again.  A folder in RAM (a live USB
+     stick's home folder, or a /tmp in RAM) is lost when the computer
+     is turned off: restore.sh says so and asks
+         Continue restoring into RAM anyway? [y/N]
+     y keeps it; any other answer asks for the folder again.  A
+     folder named with --restore-folder is asked about the same way,
+     before the password; there any answer but y stops (exit code
+     65).  Name the folder in advance with
      --restore-folder DIR and this question is not asked for the
      first set; with nobody to answer, ~/restored is used.  For a
      second backup set (see question 6) the folder offered is a NEW

@@ -647,7 +647,8 @@ LCSAS_ALLOW_TMPFS_RESTORE_FOLDER
   Read by:  restore.sh only
   What:     1 → skip the interactive "Continue restoring into RAM
             anyway? [y/N]" confirmation when the target directory sits
-            on a RAM-backed filesystem (tmpfs/ramfs).  The warning
+            on a RAM-backed filesystem (tmpfs/ramfs, or the root of a
+            live USB session: an overlay over RAM).  The warning
             banner still prints to stderr.
   Why:      Opt-IN.  The prompt protects a human heir from restoring
             into memory ("restore complete" → poweroff → everything
@@ -658,8 +659,9 @@ LCSAS_FORBID_TMPFS_RESTORE_FOLDER
   Default:  0  (opt-in / default OFF)
   Since:    2026-06 audit (BOOT-05)
   Read by:  restore.sh only
-  What:     1 → refuse to restore into a RAM-backed (tmpfs/ramfs)
-            target directory even when no TTY is attached.  The
+  What:     1 → refuse to restore into a RAM-backed (tmpfs/ramfs,
+            or a live USB session's root) target directory even when
+            no TTY is attached.  The
             default non-interactive behavior is warn-and-continue so
             existing automation (blind drills, test harnesses) that
             legitimately restores to tmp paths keeps working.

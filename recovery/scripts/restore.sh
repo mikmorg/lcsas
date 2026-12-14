@@ -187,22 +187,68 @@ host_triple() {
 # exercisable on hosts that have findmnt.  Used for the restore target
 # (BOOT-05) and for the tools folder (a live USB's $HOME is RAM).
 target_fstype() {
+    target_mount_col "$1" FSTYPE
+}
+
+# target_mount_col DIR COLUMN: the SOURCE, FSTYPE or OPTIONS of the
+# filesystem holding DIR, as findmnt names them (the columns 1, 3 and 4
+# of /proc/mounts); empty when undetectable.  Never returns non-zero.
+target_mount_col() {
     if [ -z "${LCSAS_PROC_MOUNTS:-}" ] && command -v findmnt >/dev/null 2>&1; then
-        findmnt -n -o FSTYPE --target "$1" 2>/dev/null || true
+        findmnt -n -o "$2" --target "$1" 2>/dev/null || true
         return 0
     fi
     _tft_table="${LCSAS_PROC_MOUNTS:-/proc/mounts}"
     [ -r "$_tft_table" ] || return 0
+    case "$2" in
+        SOURCE) _tft_col=1 ;;
+        FSTYPE) _tft_col=3 ;;
+        *)      _tft_col=4 ;;
+    esac
     # Longest-prefix match of the target's canonical path against the
     # mount-point column; same-length later entries win (overmounts
     # append to the table).
-    awk -v p="$(cd "$1" 2>/dev/null && pwd -P)" '
+    awk -v p="$(cd "$1" 2>/dev/null && pwd -P)" -v c="$_tft_col" '
         {
             pre = ($2 == "/") ? "/" : $2 "/"
             if (p != "" && (p == $2 || index(p, pre) == 1) &&
-                length($2) >= l) { l = length($2); t = $3 }
+                length($2) >= l) { l = length($2); t = $c }
         }
         END { print t }' "$_tft_table" 2>/dev/null || true
+    return 0
+}
+
+# ram_fstype DIR: the type of the filesystem holding DIR when what is
+# written there is kept in RAM, else nothing (#1195).  That is tmpfs or
+# ramfs, and the root of a live USB session, which findmnt calls
+# overlay (or aufs), not tmpfs: Ubuntu's (its source is /cow), Debian's
+# and Fedora's (its upperdir= is on a tmpfs, under /run), and an older
+# Fedora's /dev/mapper/live-rw.  An overlay whose upper layer is on a
+# disk, as a container's is, is not in RAM.  Never returns non-zero.
+ram_fstype() {
+    _rft_t="$(target_fstype "$1")"
+    case "$_rft_t" in
+        tmpfs|ramfs) printf '%s\n' "$_rft_t"; return 0 ;;
+    esac
+    _rft_src="$(target_mount_col "$1" SOURCE)"
+    if [ "$_rft_src" = /dev/mapper/live-rw ]; then
+        printf '%s\n' "${_rft_t:-live-rw}"
+        return 0
+    fi
+    case "$_rft_t" in
+        overlay|overlayfs|aufs) ;;
+        *) return 0 ;;
+    esac
+    case "$_rft_src" in
+        /cow|cow) printf '%s\n' "$_rft_t"; return 0 ;;
+    esac
+    _rft_up="$(target_mount_col "$1" OPTIONS | tr ',' '\n' \
+               | sed -n 's/^upperdir=//p' | sed -n 1p)"
+    if [ -n "$_rft_up" ] && [ -d "$_rft_up" ]; then
+        case "$(target_fstype "$_rft_up")" in
+            tmpfs|ramfs) printf '%s\n' "$_rft_t" ;;
+        esac
+    fi
     return 0
 }
 
@@ -700,15 +746,13 @@ relocate_to_ram() {
     unset _bin_kb _meta_md _meta_kb _meta_set _reuse _copy_ok
 
     # A live USB stick keeps $HOME (and /tmp) in RAM.
-    case "$(target_fstype "$ramdir")" in
-        tmpfs|ramfs)
-            cat >&2 <<EOF
+    if [ -n "$(ram_fstype "$ramdir")" ]; then
+        cat >&2 <<EOF
 [lcsas-restore] note: $ramdir is in RAM (normal on a live USB stick).
                 It is lost when this computer is turned off, so a
                 stopped restore can be carried on only until then.
 EOF
-            ;;
-    esac
+    fi
 
     LCSAS_RELOCATED="$orig_mount"
     LCSAS_TOOLS_DIR="$ramdir"
@@ -889,8 +933,8 @@ FLAGS AND ENVIRONMENT VARIABLES:
   LCSAS_ALLOW_TMPFS_RESTORE_FOLDER
                           1 → skip the 'Continue restoring into RAM
                           anyway?' prompt when the restore folder sits on
-                          a RAM-backed filesystem (tmpfs/ramfs).  The
-                          warning still prints.
+                          a RAM-backed filesystem (tmpfs/ramfs, or a live
+                          USB session's root).  The warning still prints.
   LCSAS_FORBID_TMPFS_RESTORE_FOLDER
                           1 → refuse a RAM-backed restore folder outright,
                           even with no TTY attached.  For automation
@@ -3474,6 +3518,22 @@ if [ -n "${LCSAS_PACK_CACHE_DIR:-}" ] && [ -n "$catalog_pick" ]; then
     fi
 fi
 
+# ram_warning FOLDER FSTYPE: the box that says FOLDER is in RAM (BOOT-05).
+ram_warning() {
+    {
+        printf '==========================================================\n'
+        printf '  WARNING: the restore target\n'
+        printf '      %s\n' "$1"
+        printf '  is on a RAM-backed filesystem (%s).  Restored files\n' "$2"
+        printf '  WILL BE LOST when this computer powers off or reboots.\n'
+        printf '  Choose a real disk instead, e.g.:\n'
+        printf '      sh restore.sh --restore-folder /media/<your-usb-drive>/restored\n'
+        printf '==========================================================\n'
+    } >&2
+}
+# RAM_OK_DIR: a folder in RAM the reader said yes to at ask_folder.
+RAM_OK_DIR=""
+
 # ── The restore folder (#926) ─────────────────────────────────────
 #
 # ask_folder QUESTION DEFAULT QUIT: ask for a folder until the answer is
@@ -3510,6 +3570,26 @@ ask_folder() {
             printf 'Cannot restore into %s: %s.\n' "$ASK_DIR" "$_af_why" >&2
             printf 'Choose another folder.\n' >&2
             continue
+        fi
+        # #1195: a folder in RAM is said here, where another can be
+        # typed, not after the password.  (LCSAS_ALLOW_ and
+        # LCSAS_FORBID_TMPFS_RESTORE_FOLDER are for runs with nobody to
+        # ask: the guard below.)
+        _af_ram=""
+        [ -z "$_af_probe" ] || _af_ram="$(ram_fstype "$_af_probe")"
+        if [ -n "$_af_ram" ] \
+           && [ "${LCSAS_ALLOW_TMPFS_RESTORE_FOLDER:-0}" != 1 ] \
+           && [ "${LCSAS_FORBID_TMPFS_RESTORE_FOLDER:-0}" != 1 ]; then
+            ram_warning "$ASK_DIR" "$_af_ram"
+            printf 'Continue restoring into RAM anyway? [y/N] ' >&2
+            _af_ans=""
+            IFS= read -r _af_ans || _af_ans=""
+            case "$_af_ans" in
+                y|Y) RAM_OK_DIR="$ASK_DIR" ;;
+                *)
+                    printf 'Choose another folder.\n' >&2
+                    continue ;;
+            esac
         fi
         return 0
     done
@@ -3835,6 +3915,59 @@ if [ -d "$RESTORE_FOLDER" ] \
 fi
 unset _tg_other
 mkdir -p "$RESTORE_FOLDER"
+
+# ── RAM-backed-target guard [BOOT-05] ─────────────────────────────
+#
+# On many mainstream distros (Fedora, Arch, openSUSE) and on nearly
+# every live-USB session, /tmp -- and a live system's home directory
+# -- is in RAM: a tmpfs, or the overlay a live system's root is
+# (ram_fstype, #1195).  The default restore folder was
+# /tmp/restored up to rc10, and is ~/restored since #926; on a live
+# system both are in RAM, so an heir who accepts it gets a "successful"
+# restore that evaporates at poweroff.  Warn loudly; when a human is
+# reachable (TTY), default to aborting.  Non-interactive automation
+# keeps working (warn-and-continue) unless LCSAS_FORBID_TMPFS_RESTORE_FOLDER=1.
+# It runs before the password and the share cards (#1195; it ran after
+# them, and N meant typing them all again).  A folder typed at
+# ask_folder was asked about there (RAM_OK_DIR).  --list-snapshots
+# restores nothing, so it is not asked.
+
+_tgt_fstype=""
+if [ "$LIST_SNAPSHOTS" != 1 ] && [ "$RESTORE_FOLDER" != "$RAM_OK_DIR" ]; then
+    _tgt_fstype="$(ram_fstype "$RESTORE_FOLDER")"
+fi
+if [ -n "$_tgt_fstype" ]; then
+    ram_warning "$RESTORE_FOLDER" "$_tgt_fstype"
+    if [ "${LCSAS_FORBID_TMPFS_RESTORE_FOLDER:-0}" = "1" ]; then
+        printf 'aborting: LCSAS_FORBID_TMPFS_RESTORE_FOLDER=1 forbids RAM-backed targets.\n' >&2
+        exit 1
+    fi
+    _tmpfs_ans=""
+    if [ "${LCSAS_ALLOW_TMPFS_RESTORE_FOLDER:-0}" = "1" ]; then
+        printf '[restore.sh] LCSAS_ALLOW_TMPFS_RESTORE_FOLDER=1 -- continuing into RAM.\n' >&2
+    elif [ -t 0 ]; then
+        printf 'Continue restoring into RAM anyway? [y/N] ' >&2
+        IFS= read -r _tmpfs_ans || _tmpfs_ans=""
+    elif ( exec </dev/tty ) 2>/dev/null; then
+        # stdin is redirected but a controlling terminal exists --
+        # a human is still reachable; prompt there.
+        printf 'Continue restoring into RAM anyway? [y/N] ' >&2
+        IFS= read -r _tmpfs_ans </dev/tty || _tmpfs_ans=""
+    else
+        printf '[restore.sh] no TTY -- continuing into the RAM-backed target.\n' >&2
+        printf '[restore.sh] set LCSAS_FORBID_TMPFS_RESTORE_FOLDER=1 to make this fatal.\n' >&2
+        _tmpfs_ans="y"
+    fi
+    if [ "${LCSAS_ALLOW_TMPFS_RESTORE_FOLDER:-0}" != "1" ]; then
+        case "$_tmpfs_ans" in
+            y|Y) ;;
+            *)
+                # The reader said no: a quit at a question (C5).
+                printf 'aborted: pick a directory on a real disk and re-run.\n' >&2
+                exit "$EXIT_USER_ABORT" ;;
+        esac
+    fi
+fi
 if [ ! -s "$MARKER" ] || ! grep -qxF -- "$SET_ID" "$MARKER" 2>/dev/null; then
     printf '%s\n' "$SET_ID" >> "$MARKER" 2>/dev/null || true
 fi
@@ -4483,64 +4616,6 @@ if [ "$LIST_SNAPSHOTS" = 1 ]; then
 fi
 
 mkdir -p "$RESTORE_FOLDER"
-
-# ── RAM-backed-target guard [BOOT-05] ─────────────────────────────
-#
-# On many mainstream distros (Fedora, Arch, openSUSE) and on nearly
-# every live-USB session, /tmp -- and a live system's home directory
-# -- is a RAM-backed tmpfs.  The default restore folder was
-# /tmp/restored up to rc10, and is ~/restored since #926; on a live
-# system both are in RAM, so an heir who accepts it gets a "successful"
-# restore that evaporates at poweroff.  Warn loudly; when a human is
-# reachable (TTY), default to aborting.  Non-interactive automation
-# keeps working (warn-and-continue) unless LCSAS_FORBID_TMPFS_RESTORE_FOLDER=1.
-
-# (target_fstype is defined near the top, before relocation uses it.)
-
-_tgt_fstype="$(target_fstype "$RESTORE_FOLDER")"
-case "$_tgt_fstype" in
-tmpfs|ramfs)
-    {
-        printf '==========================================================\n'
-        printf '  WARNING: the restore target\n'
-        printf '      %s\n' "$RESTORE_FOLDER"
-        printf '  is on a RAM-backed filesystem (%s).  Restored files\n' "$_tgt_fstype"
-        printf '  WILL BE LOST when this computer powers off or reboots.\n'
-        printf '  Choose a real disk instead, e.g.:\n'
-        printf '      sh restore.sh --restore-folder /media/<your-usb-drive>/restored\n'
-        printf '==========================================================\n'
-    } >&2
-    if [ "${LCSAS_FORBID_TMPFS_RESTORE_FOLDER:-0}" = "1" ]; then
-        printf 'aborting: LCSAS_FORBID_TMPFS_RESTORE_FOLDER=1 forbids RAM-backed targets.\n' >&2
-        exit 1
-    fi
-    _tmpfs_ans=""
-    if [ "${LCSAS_ALLOW_TMPFS_RESTORE_FOLDER:-0}" = "1" ]; then
-        printf '[restore.sh] LCSAS_ALLOW_TMPFS_RESTORE_FOLDER=1 -- continuing into RAM.\n' >&2
-    elif [ -t 0 ]; then
-        printf 'Continue restoring into RAM anyway? [y/N] ' >&2
-        IFS= read -r _tmpfs_ans || _tmpfs_ans=""
-    elif ( exec </dev/tty ) 2>/dev/null; then
-        # stdin is redirected but a controlling terminal exists --
-        # a human is still reachable; prompt there.
-        printf 'Continue restoring into RAM anyway? [y/N] ' >&2
-        IFS= read -r _tmpfs_ans </dev/tty || _tmpfs_ans=""
-    else
-        printf '[restore.sh] no TTY -- continuing into the RAM-backed target.\n' >&2
-        printf '[restore.sh] set LCSAS_FORBID_TMPFS_RESTORE_FOLDER=1 to make this fatal.\n' >&2
-        _tmpfs_ans="y"
-    fi
-    if [ "${LCSAS_ALLOW_TMPFS_RESTORE_FOLDER:-0}" != "1" ]; then
-        case "$_tmpfs_ans" in
-            y|Y) ;;
-            *)
-                # The reader said no: a quit at a question (C5).
-                printf 'aborted: pick a directory on a real disk and re-run.\n' >&2
-                exit "$EXIT_USER_ABORT" ;;
-        esac
-    fi
-    ;;
-esac
 
 # ── Auto-discover other mounted discs for multi-disc restore ──────
 #

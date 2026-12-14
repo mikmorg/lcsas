@@ -26,6 +26,8 @@ import subprocess
 import textwrap
 from pathlib import Path
 
+import pytest
+
 from .conftest import _scaled_timeout
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -281,3 +283,118 @@ def test_proc_mounts_fallback(tmp_path: Path) -> None:
         f"rc={res.returncode}.\nstderr:\n{res.stderr}"
     )
     assert _stub_args(res.stdout), "tier 1 must still run"
+
+
+# ── #1195: a live USB session's root, before the password, ask_folder ──
+
+
+def _run_with_mounts(tmp_path: Path, table: str, *extra_args: str,
+                     stdin: str | None = None,
+                     **extra_env: str) -> subprocess.CompletedProcess[str]:
+    """restore.sh with LCSAS_PROC_MOUNTS set to *table* (the awk path)."""
+    recovery = _recovery_fixture(tmp_path)
+    mounts = tmp_path / "proc_mounts"
+    mounts.write_text(table)
+    env = _env(None)
+    env["LCSAS_PROC_MOUNTS"] = str(mounts)
+    env.update(extra_env)
+    return subprocess.run(
+        ["sh", str(RESTORE_SH), *extra_args, str(recovery)],
+        input=stdin, stdin=None if stdin is not None else subprocess.DEVNULL,
+        capture_output=True, text=True, env=env, timeout=_scaled_timeout(30),
+        start_new_session=True,
+    )
+
+
+def _live_tables(base: Path) -> dict[str, tuple[str, bool]]:
+    """Mount tables (as in /proc/mounts) for live USB sessions and for a
+    container, each with whether the restore folder is in RAM there."""
+    upper = base / "run-live" / "rw"
+    upper.mkdir(parents=True, exist_ok=True)
+    disk_upper = base / "disk-upper"
+    disk_upper.mkdir(exist_ok=True)
+    lower = "lowerdir=/run/live/rootfs/filesystem.squashfs"
+    return {
+        # Ubuntu (casper): the root is an overlay whose source is /cow;
+        # its upper layer is in RAM, under a path the session cannot see.
+        "ubuntu": ("/cow / overlay rw,relatime,lowerdir=/minimal.squashfs,"
+                   "upperdir=/cow/upper,workdir=/cow/work 0 0\n", True),
+        # Debian live-boot and Fedora: upperdir= is on a tmpfs.
+        "debian": (f"overlay / overlay rw,noatime,{lower},upperdir={upper},"
+                   f"workdir={base}/run-live/work 0 0\n"
+                   f"tmpfs {base / 'run-live'} tmpfs rw,nosuid,nodev 0 0\n", True),
+        # An older Fedora live image: a device-mapper snapshot in RAM.
+        "fedora-dm": ("/dev/mapper/live-rw / ext4 rw,relatime 0 0\n", True),
+        # A container's overlay keeps its upper layer on a disk.
+        "container": (f"overlay / overlay rw,relatime,{lower},upperdir={disk_upper},"
+                      f"workdir={base}/disk-work 0 0\n", False),
+    }
+
+
+@pytest.mark.parametrize("system", ["ubuntu", "debian", "fedora-dm", "container"])
+def test_a_live_usb_root_is_in_ram(tmp_path: Path, system: str) -> None:
+    """#1195: on a live USB session the home folder is on the root,
+    which findmnt calls overlay, not tmpfs; what is written there is
+    gone at power-off all the same.  The relocation note and this guard
+    knew tmpfs and ramfs only, so a restore into /home/ubuntu/restored
+    on Ubuntu's live USB said nothing."""
+    base = Path(os.path.realpath(tmp_path))
+    table, in_ram = _live_tables(base)[system]
+    res = _run_with_mounts(tmp_path, table,
+                           "--restore-folder", str(tmp_path / "restored"))
+    assert res.returncode == 0, res.stderr
+    assert _stub_args(res.stdout), "tier 1 must still run"
+    assert (WARNING_SNIPPET in res.stderr) is in_ram, res.stderr
+
+
+def test_the_guard_comes_before_the_password(tmp_path: Path) -> None:
+    """#1195: the guard ran after the password and the share cards, and
+    N ended the run: they were typed again at the next run.  It now
+    runs first, so N ends the run before the password is asked."""
+    recovery = _recovery_fixture(tmp_path)
+    stubs = tmp_path / "stubs"
+    _install_findmnt_stub(stubs, "tmpfs")
+    env = _env(stubs)
+    del env["LCSAS_PASSWORD"]
+    master, slave = pty.openpty()
+    try:
+        proc = subprocess.Popen(
+            ["sh", str(RESTORE_SH), "--restore-folder", str(tmp_path / "restored"),
+             str(recovery)],
+            stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=env, text=True,
+        )
+        os.close(slave)
+        os.write(master, b"n\n")
+        out, err = proc.communicate(timeout=_scaled_timeout(30))
+    finally:
+        os.close(master)
+    assert proc.returncode == 65, err
+    assert PROMPT_SNIPPET in err, err
+    assert "Type the password for" not in err, err
+    assert "ARG: " not in out
+
+
+@pytest.mark.parametrize("answer", ["n", "y"])
+def test_a_folder_typed_in_ram_is_asked_about_at_once(tmp_path: Path, answer: str) -> None:
+    """#1195: the folder typed at "Restore to which folder?" is checked
+    there, where another one can be typed: N asks for the folder again,
+    Y keeps it, and the guard does not ask a second time."""
+    base = Path(os.path.realpath(tmp_path))
+    (base / "ram").mkdir()
+    (base / "disk").mkdir()
+    (base / "home").mkdir()
+    table = f"/dev/vda1 / ext4 rw 0 0\ntmpfs {base / 'ram'} tmpfs rw 0 0\n"
+    ram, disk = base / "ram" / "restored", base / "disk" / "restored"
+    typed = f"{ram}\nn\n{disk}\n" if answer == "n" else f"{ram}\ny\n"
+    res = _run_with_mounts(tmp_path, table, stdin=typed,
+                           LCSAS_INTERACTIVE="on", HOME=str(base / "home"))
+    assert res.returncode == 0, res.stderr
+    assert res.stderr.count(WARNING_SNIPPET) == 1, res.stderr
+    assert res.stderr.count(PROMPT_SNIPPET) == 1, res.stderr
+    chosen = disk if answer == "n" else ram
+    assert f"[restore.sh] restore folder: {chosen}\n" in res.stderr, res.stderr
+    assert str(chosen) in _stub_args(res.stdout), res.stdout
+    if answer == "n":
+        assert "Choose another folder.\n" in res.stderr
+        assert res.stderr.count("Restore to which folder?") == 2, res.stderr

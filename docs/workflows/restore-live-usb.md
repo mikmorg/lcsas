@@ -58,10 +58,13 @@ on the dead machine (internal or USB).
    sudo mount -o ro /dev/sr0 /mnt
    ```
 
-6. Run the restore:
+6. Plug in a USB disk with room for the restored files (the live
+   system's own folders are in RAM) and run the restore into a folder
+   on it. The desktop mounts it under `/media/ubuntu/`, named as the
+   disk is named; here it is `USB-DISK`:
 
    ```sh
-   sh /mnt/recovery/scripts/restore.sh --restore-folder /home/ubuntu/restored
+   sh /mnt/recovery/scripts/restore.sh --restore-folder /media/ubuntu/USB-DISK/restored
    ```
 
    The script copies its tools to `~/lcsas-tools` so the
@@ -82,14 +85,13 @@ on the dead machine (internal or USB).
    desktop mounts it, cannot run programs, and `restore.sh` then falls
    back to a temporary folder in RAM. Put the tools folder only on a
    disk formatted for Linux, such as ext4.
-7. **Copy the restored files to a real disk before powering off** — a
-   live system's home directory lives in RAM. Either copy out of
-   `/home/ubuntu/restored`, or pass a path on a mounted disk as the
-   target instead (mind tmpfs capacity for large restores). Best
-   practice in a live-USB session: restore directly to a plugged-in
-   external drive, not the live system's home folder — `restore.sh`
-   detects a RAM-backed (tmpfs) target and asks for confirmation
-   before continuing.
+7. **A folder in RAM is lost at power-off** — a live system's home
+   directory (`/home/ubuntu`) lives in RAM. `restore.sh` detects a
+   RAM-backed target (a tmpfs, or the overlay a live session's root
+   is: Ubuntu's, Debian's, Fedora's) and asks for confirmation before
+   the password, or again for the folder when it asked for one. Files
+   restored there must be copied to a real disk before powering off
+   (and must fit in RAM).
 
 ## Why this works decades out
 
