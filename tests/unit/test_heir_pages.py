@@ -351,7 +351,7 @@ def test_restore_instructions_have_the_split_set_route(tmp_path: Path) -> None:
     the other manual steps."""
     text = _data_disc(tmp_path, "plain")["RESTORE_INSTRUCTIONS.txt"]
     manual = text.split("HOW TO RESTORE (manual)", 1)[1].split("\nDISC CONTENTS", 1)[0]
-    combine = ("       python3 /tmp/vol1/combine_shares.py ~/card1.txt ~/card2.txt "
+    combine = ("       python3 DISC/combine_shares.py ~/card1.txt ~/card2.txt "
                "> ~/password.txt")
     assert combine in manual.splitlines()
     assert manual.index(combine) < manual.index("       rustic restore latest ")
@@ -364,6 +364,28 @@ def test_restore_instructions_have_the_split_set_route(tmp_path: Path) -> None:
     for name in ("combine_shares.py", "keyshare/", "SHARE_FORMAT.md"):
         assert re.search(rf"^  {re.escape(name)}\s", contents, re.MULTILINE), name
     assert "SLIP-0039" not in text.split("HOW TO RESTORE (with the META disc)")[0]
+
+
+def test_restore_instructions_say_where_a_retired_set_is(tmp_path: Path) -> None:
+    """#1174 review: a set retired before the newest data disc was made
+    is not in that disc's metadata/, so the newest-disc steps would not
+    list it.  Both routes point at metadata/RETIRED_SETS.txt, in the
+    field order that file has, and at its label as the disc to start
+    from."""
+    from lcsas.staging.metadata import render_retired_sets_file
+
+    text = _data_disc(tmp_path, "plain")["RESTORE_INSTRUCTIONS.txt"]
+    fields = "id|label|date|name"
+    assert f"#   {fields}\n" in render_retired_sets_file([])
+    for heading in ("HOW TO RESTORE (pure Python", "HOW TO RESTORE (manual)"):
+        section = text.split(heading, 1)[1].split("\nHOW TO RESTORE ", 1)[0]
+        flat = " ".join(section.split("\nDISC CONTENTS", 1)[0].split())
+        assert ("A backup set that is not listed may have been retired: "
+                "then DISC/metadata/RETIRED_SETS.txt has a line for it, "
+                f"{fields}, and the label is the last disc that holds its "
+                "files.") in flat, heading
+        assert ("Start again from step 1 with that disc as the newest "
+                "data disc.") in flat, heading
 
 
 def test_every_data_disc_gets_the_combiner_and_the_format_page(tmp_path: Path) -> None:

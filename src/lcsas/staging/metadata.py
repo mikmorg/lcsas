@@ -1304,8 +1304,8 @@ WHAT YOU NEED TO RESTORE
    it with combine_shares.py on this disc: see step 5 of "HOW TO RESTORE
    (manual)" below.
 3. The LCSAS META disc (contains all required tools), OR:
+   - Python 3.10 or newer, for python_reader.py on this disc, OR
    - rustic (https://rustic.cli.rs/) or restic (https://restic.net/)
-   - Python 3.10+ and the LCSAS source code
 
 HOW TO RESTORE (with the META disc)
 -----------------------------------
@@ -1347,62 +1347,108 @@ LCSAS_PASSWORD_FILE=/path/to/password.txt before invoking restore.sh.
 HOW TO RESTORE (pure Python — no native binaries needed)
 ---------------------------------------------------------
 
-If no rustic/restic binary works (wrong architecture, missing libs):
+With no META disc, the Python reader on this disc (python_reader.py)
+restores with nothing but Python 3.10 or newer, which most Linux
+computers have (python3 --version says which).  It needs no other
+program, and it asks for each data disc it needs.
 
-  1. Extract the ISO images as described below.
-  2. Assemble a cache directory, /tmp/cache/REPO_ID (copy metadata +
-     packs — see manual steps).
-  3. Run the Python reader included on this disc:
+1. Put in your NEWEST data disc: the latest year in its label, then
+   the highest number.  Each disc knows only the backups made before it
+   was burned, so an older disc restores an older backup, and nothing
+   says so.  Most computers open the disc by themselves, at
+   /media/$USER/ and its label (on some, /run/media/$USER/; on a Mac,
+   /Volumes/): DISC in these steps stands for that folder.  If it does
+   not open, mount it and use /mnt for DISC:
+       sudo mount /dev/sr0 /mnt
 
-       python3 python_reader.py --repo /tmp/cache/REPO_ID \\
-           --password-file /path/to/password.txt --restore-folder /path/to/output
+2. Copy the backup set's folder and the reader from that disc to this
+   computer, so the disc can come out of the drive.  Each folder in
+   metadata/ is one backup set, named by its id: REPO_ID in these steps
+   is the backup set's id.  The first command lists them, with the name
+   from the LCSAS_BACKUP_SET.txt file in each folder:
+       grep -H '^name=' DISC/metadata/*/LCSAS_BACKUP_SET.txt
+       mkdir -p ~/lcsas-set
+       cp -R DISC/metadata/REPO_ID DISC/python_reader.py ~/lcsas-set/
+       chmod -R u+w ~/lcsas-set
+   Keep the id as the folder's name: the reader takes the backup set's
+   id from it.
+   A backup set that is not listed may have been retired: then
+   DISC/metadata/RETIRED_SETS.txt has a line for it, id|label|date|name,
+   and the label is the last disc that holds its files.  Start again
+   from step 1 with that disc as the newest data disc.
 
-  This script requires only Python 3.10+ standard library.
-  For zstd-compressed repositories, also install: pip install zstandard
+3. Save the password in a file, ~/password.txt, with nothing else in
+   it.  If it is split into share cards, rebuild it from the cards as
+   step 5 of the manual steps below says.
+
+4. Run the reader:
+       python3 ~/lcsas-set/python_reader.py --repo ~/lcsas-set/REPO_ID \\
+           --password-file ~/password.txt --restore-folder ~/restored \\
+           --mount-point /media/$USER
+   (Use the folder the disc opened in, without its label, for
+   --mount-point: /run/media/$USER, /Volumes on a Mac, or /mnt.)  It
+   restores the newest backup on that disc into ~/restored.  When it
+   needs a disc that is not in the drive, it names it and waits: take
+   the disc out, put in the one it names, wait until it has opened
+   (mounted by hand: sudo umount /mnt, then mount the next disc), and
+   press ENTER.  q then ENTER stops; the same command carries on where
+   it stopped.
 
 HOW TO RESTORE (manual)
 ------------------------
 
-1. Extract the ISO images (multiple options — use whichever works):
-       # Option A: mount directly (requires root)
-       sudo mount -o loop,ro VOLUME.iso /mnt/disc
-       # Option B: use 7z
-       7z x VOLUME.iso -o/tmp/vol1/
-       # Option C: use xorriso
-       xorriso -indev VOLUME.iso -osirrox on -extract / /tmp/vol1/
+With rustic or restic instead of the Python reader.  They read the
+packs from one folder, so the packs of every disc are copied into it
+first: that needs as much free space as the discs hold.
+
+1. Put in your NEWEST data disc: the latest year in its label, then
+   the highest number.  DISC stands for the folder it opens in, as in
+   "HOW TO RESTORE (pure Python)" above; if it does not open, mount it
+   and use /mnt for DISC:
+       sudo mount /dev/sr0 /mnt
+   For a disc image (an .iso file) instead of a disc, extract it into
+   a folder of its own and use that folder for DISC:
+       xorriso -osirrox on -indev IMAGE.iso -extract / ~/disc1
 
 2. Inspect catalog:
-       sqlite3 /tmp/vol1/catalog.db "SELECT label FROM volumes"
+       sqlite3 DISC/catalog.db "SELECT label FROM volumes"
 
-3. Copy the pack files of every disc into one cache folder,
-   /tmp/cache/REPO_ID: REPO_ID is the backup set's id (step 4 says
-   which), and the Python reader takes it from the folder's name.  On
-   a disc the packs are in data/<first 2 characters>/<name>; keep that
-   layout.  A pack on two discs is the same file, so copying it twice
-   is harmless.  What is copied off a disc is read-only, so chmod makes
-   it writable again before the next disc is copied:
-       mkdir -p /tmp/cache/REPO_ID/data
-       for d in /tmp/vol*/data; do
-           cp -R "$d"/. /tmp/cache/REPO_ID/data/
-           chmod -R u+w /tmp/cache/REPO_ID/data
-       done
-
-4. Copy metadata (index, snapshots, keys, config) from any disc.
-   Each folder in metadata/ is one backup set, named by its id.  The
+3. Copy the backup set's folder (index, snapshots, keys, config) from
+   the NEWEST data disc only: each disc knows only the backups made
+   before it was burned, so the folder from an older disc restores an
+   older backup, and nothing says so.  Each folder in metadata/ is one
+   backup set, named by its id.  REPO_ID is the backup set's id.  The
    LCSAS_BACKUP_SET.txt file in the folder gives the backup set's name:
-       grep -H '^name=' /tmp/vol1/metadata/*/LCSAS_BACKUP_SET.txt
-       cp -r /tmp/vol1/metadata/REPO_ID/* /tmp/cache/REPO_ID/
+       grep -H '^name=' DISC/metadata/*/LCSAS_BACKUP_SET.txt
+       mkdir -p ~/lcsas-set
+       cp -R DISC/metadata/REPO_ID ~/lcsas-set/
+       chmod -R u+w ~/lcsas-set/REPO_ID
+   A backup set that is not listed may have been retired: then
+   DISC/metadata/RETIRED_SETS.txt has a line for it, id|label|date|name,
+   and the label is the last disc that holds its files.  Start again
+   from step 1 with that disc as the newest data disc.
+
+4. Copy the pack files of every disc, the newest one too, into the
+   same folder: put in each data disc in turn, and run, for each one,
+   with DISC the folder it opened in.  On a disc the packs are in
+   data/<first 2 characters>/<name>; keep that layout.  A pack on two
+   discs is the same file, so copying it twice is harmless.  What is
+   copied off a disc is read-only, so chmod makes it writable again
+   before the next disc is copied:
+       mkdir -p ~/lcsas-set/REPO_ID/data
+       cp -R DISC/data/. ~/lcsas-set/REPO_ID/data/
+       chmod -R u+w ~/lcsas-set/REPO_ID/data
 
 5. Only if the password is split into share cards: rebuild it from the
    cards with the program on this disc, which needs only Python 3 (3.10
    or newer).  Put the words of each card in a text file of its own
    (PASSWORD_INFO.txt on this disc says how many cards are needed), give
    each file by its full path, and save the password it prints:
-       python3 /tmp/vol1/combine_shares.py ~/card1.txt ~/card2.txt > ~/password.txt
+       python3 DISC/combine_shares.py ~/card1.txt ~/card2.txt > ~/password.txt
    SHARE_FORMAT.md on this disc describes the share cards.
 
 6. Restore (~/password.txt is a file that holds the password):
-       rustic restore latest /output -r /tmp/cache/REPO_ID --password-file ~/password.txt
+       rustic restore latest ~/restored -r ~/lcsas-set/REPO_ID --password-file ~/password.txt
 
 DISC CONTENTS
 --------------

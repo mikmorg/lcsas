@@ -125,17 +125,18 @@ on any OS so that `python_reader.py` can run against it.
 
 1. Insert the optical disc, or copy the ISO to local storage.
 2. Mount or extract the disc using whatever the host OS provides
-   (the "HOW TO RESTORE (manual)" section of the on-disc
-   `RESTORE_INSTRUCTIONS.txt`, written by
-   `write_restore_instructions()`):
+   (the on-disc `RESTORE_INSTRUCTIONS.txt`, written by
+   `write_restore_instructions()`, uses the folder a disc opens in, or
+   `sudo mount /dev/sr0 /mnt`, and extracts a disc image with
+   `xorriso`):
    - Linux: `sudo mount -o loop,ro VOLUME.iso /mnt/disc`
    - macOS: `hdiutil attach VOLUME.iso` (auto-mounts read-only).
    - Windows: right-click the `.iso` → *Mount*, or insert physical
      disc — Explorer assigns a drive letter.
-   - Anywhere with `7z`: `7z x VOLUME.iso -o/tmp/vol1/`
-     (option B in the same instructions text).
-   - Anywhere with `xorriso`: `xorriso -indev VOLUME.iso -osirrox on
-     -extract / /tmp/vol1/` (option C in the same instructions text).
+   - Anywhere with `7z`: `7z x VOLUME.iso -o/tmp/vol1/`.
+   - Anywhere with `xorriso`: `xorriso -osirrox on -indev VOLUME.iso
+     -extract / /tmp/vol1/` (step 1 of "HOW TO RESTORE (manual)" in the
+     same instructions text).
 3. Confirm the mount/extract is complete by listing the root and
    checking for `python_reader.py`, `catalog.db`, and
    `metadata/` (the "DISC CONTENTS" listing in
@@ -213,10 +214,13 @@ disc — no LCSAS install, no rustic, no network.
    `src/lcsas/restore/restic_fallback.py`), so
    the on-disc tree can be linked verbatim. Linking (instead of
    copying) the on-disc `data/` keeps the cache footprint near zero.
-2. Run the restorer from the disc using the host's `python3`
-   (the "pure Python" section of the on-disc
-   `RESTORE_INSTRUCTIONS.txt`, written by
-   `write_restore_instructions()`):
+2. Run the restorer from the disc using the host's `python3`.  (The
+   "pure Python" section of the on-disc `RESTORE_INSTRUCTIONS.txt`,
+   written by `write_restore_instructions()`, gives the disc-swap form
+   instead, #1174: only the newest data disc's `metadata/<id>/` is
+   copied, to `~/lcsas-set/<id>`, and `--mount-point /media/$USER`
+   names the folder the discs open in, so the reader asks for each
+   disc it needs.)
 
    ```
    python3 DISC/python_reader.py \

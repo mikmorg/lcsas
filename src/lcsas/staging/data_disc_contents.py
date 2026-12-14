@@ -21,9 +21,10 @@ What each recogniser keys on (:data:`RECOGNISED_BY`):
   ``volume_info.json``).  Its label is the first ``  Label:`` line of
   ``VOLUME_INFO.txt``, else ``volume_info.json``'s ``"label"``.  A
   backup set on it is ``metadata/<id>/`` with ``keys/`` and ``index/``.
-* ``restore.bat``: a drive with a ``data\\`` folder, or with a
-  ``volume_info.json`` and no ``recovery\\scripts\\restore.bat``.  Its
-  label is read as restore.sh reads it.
+* ``restore.bat``: a drive with a ``data\\`` and a ``metadata\\``
+  folder, or with a ``volume_info.json`` and no
+  ``recovery\\scripts\\restore.bat``.  A ``data\\`` folder alone is not
+  a data disc (#1175).  Its label is read as restore.sh reads it.
 * tier 1 (``disc_locator.c``): ``volume_info.json``'s ``"label"`` names
   the disc (``"type": "meta"`` without a label is the META disc); its
   packs are searched under ``data/``.
@@ -93,7 +94,7 @@ META_ONLY: tuple[str, ...] = (
 #: module.  The words are in the module docstring.
 RECOGNISED_BY: dict[str, tuple[str, ...]] = {
     "restore.sh": (METADATA_DIR, VOLUME_INFO_TXT, VOLUME_INFO_JSON),
-    "restore.bat": (DATA_DIR, VOLUME_INFO_TXT, VOLUME_INFO_JSON),
+    "restore.bat": (DATA_DIR, METADATA_DIR, VOLUME_INFO_TXT, VOLUME_INFO_JSON),
     "disc_locator.c": (VOLUME_INFO_JSON, DATA_DIR),
 }
 

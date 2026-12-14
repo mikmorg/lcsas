@@ -1369,8 +1369,9 @@ REM  * A restore that carries on: the letters the stopped run searched.
 REM    A drive that is empty now is not seen below (`if exist X:\` is
 REM    false), and it is where the next disc goes (#609).
 REM  * Every other letter that holds a data disc at launch: one with a
-REM    data\ folder, or with a volume_info.json and no
-REM    recovery\scripts\restore.bat (that is a META disc).
+REM    data\ folder and a metadata\ folder, or with a volume_info.json
+REM    and no recovery\scripts\restore.bat (that is a META disc).  A
+REM    data\ folder alone is not a data disc (#1175): see :consider_disc.
 REM
 REM The letters go unquoted: "D:\" would end in \" and the program would
 REM read it as a quote and swallow the rest of the line.
@@ -1390,7 +1391,7 @@ if defined RESUME_LETTERS for %%L in (%RESUME_LETTERS%) do if not defined _SEEN_
 set "PACK_SEARCH_ARGS="
 for %%L in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do (
     set "ADD_L="
-    if exist "%%L:\data\" set "ADD_L=1"
+    if exist "%%L:\data\" if exist "%%L:\metadata\" set "ADD_L=1"
     if exist "%%L:\volume_info.json" if not exist "%%L:\recovery\scripts\restore.bat" set "ADD_L=1"
     if defined _SEEN_%%L set "ADD_L="
     if defined ADD_L set "DISC_LETTERS=!DISC_LETTERS! %%L:\"
@@ -2913,10 +2914,14 @@ goto :eof
 
 :consider_disc
 REM %1 = a drive letter.  A data disc, as for tier 1's search list below:
-REM a data\ folder, or a volume_info.json and no
-REM recovery\scripts\restore.bat (that is a META disc).
+REM a data\ folder and a metadata\ folder, or a volume_info.json and no
+REM recovery\scripts\restore.bat (that is a META disc).  A data\ folder
+REM alone is not one (#1175): a second partition, USB disk or share with
+REM a folder named Data counted as a data disc with no label, and the
+REM newest data disc was then not asked for.  restore.sh, too, takes a
+REM folder for a disc only when it holds metadata/.
 set "CD_DATA="
-if exist "%1:\data\" set "CD_DATA=1"
+if exist "%1:\data\" if exist "%1:\metadata\" set "CD_DATA=1"
 if exist "%1:\volume_info.json" if not exist "%1:\recovery\scripts\restore.bat" set "CD_DATA=1"
 if not defined CD_DATA goto :eof
 REM A disc of another archive (#952): FOREIGN_ROOT = the first one.

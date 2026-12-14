@@ -483,6 +483,9 @@ class Journey(_PerScript):
     then: Leg | None = None
     #: A second drive holds the disc of another archive (#952).
     foreign_in_reach: bool = False
+    #: Another drive holds a folder named data and nothing of LCSAS, as
+    #: a second partition, a USB disk or a share may (#1175).
+    plain_data_in_reach: bool = False
     #: A data disc in the drive when the script starts (an
     #: :class:`Insert` ``which``), so the newest data disc question is
     #: asked about it (rc14 Q10); None: the drive is empty.
@@ -770,7 +773,16 @@ class SessionsSpec:
     #: ``late``, and only the session-2 discs hold it.  What the owner
     #: commands printed is in :attr:`Archive.said` (:data:`LATE_STEPS`).
     late: str | None = None
+    #: #1176: after the second burn, one more backup of each set (every
+    #: file changed) that is not staged, so it is on no disc; then the
+    #: META disc is built, with the owner's config as ``lcsas meta
+    #: build`` has it.  So the mirror knows three backups, and the META
+    #: disc, like the second disc, only the two on burned discs.
+    unburned_after: bool = False
 
+
+#: #1176: the archive of :attr:`SessionsSpec.unburned_after`.
+UNBURNED_AFTER = "two sessions, a backup after the last burn"
 
 SESSIONS: dict[str, SessionsSpec] = {
     "two sessions": SessionsSpec(("documents",)),
@@ -779,6 +791,7 @@ SESSIONS: dict[str, SessionsSpec] = {
     "a retired set's disc": SessionsSpec(("documents",), retired="photos"),
     "a set added after the META disc": SessionsSpec(("documents", "pictures"),
                                                     late="letters"),
+    UNBURNED_AFTER: SessionsSpec(("documents",), unburned_after=True),
 }
 
 #: The steps of a ``late`` archive whose output :attr:`Archive.said`
@@ -813,14 +826,32 @@ def build_sessions(spec: SessionsSpec, workdir: Path) -> Archive:
         assert inst.lcsas("scan") == 0
         assert inst.lcsas("stage") == 0
         inst.mark_burned(inst.sessions()[-1])
+    if spec.unburned_after:
+        for name in spec.names:
+            (inst.data(name) / "f2.bin").write_bytes(os.urandom(9000))
+            inst.backup(name, "f1.bin")
     discs: dict[str, Path] = {}
     for label, tree in sorted(inst.disc_trees().items()):
         discs[label] = workdir / "discs" / label
         shutil.copytree(tree, discs[label])
     meta = workdir / "meta" / "LCSAS_META"
     meta.parent.mkdir()
-    MetaVolumeBuilder(meta, catalog_db_path=inst.db,
+    config = None
+    if spec.unburned_after:
+        from lcsas.config.settings import load_config
+        config = load_config(inst.config)
+    MetaVolumeBuilder(meta, catalog_db_path=inst.db, config=config,
                       allow_no_dvdisaster_source=True).build()
+    if spec.unburned_after:
+        # The META disc knows the backups of the newest disc, not the
+        # one that is on no disc (#1176).
+        newest = sorted(discs)[-1]
+        for name in spec.names:
+            on_meta = {p.name for p in (meta / "metadata" / inst.repo_id(name)
+                                        / "snapshots").iterdir()}
+            assert on_meta == inst.disc_snapshots(newest, name), name
+            assert len(on_meta) == 2, (name, on_meta)
+            assert on_meta < inst.mirror_snapshots(name), name
     sets: dict[str, ArchiveSet] = {}
     for name in spec.names:
         repo_id = inst.repo_id(name)
@@ -1262,6 +1293,10 @@ def run_journey_sh(journey: Journey, archive: Archive, work: Path,
         # A second drive that holds the other archive's disc all along.
         (mount / "drive2").parent.mkdir(parents=True, exist_ok=True)
         os.rename(shelf / next(iter(archive.foreign)), mount / "drive2")
+    if journey.plain_data_in_reach:
+        # Another drive that holds only a folder named data (#1175).
+        (mount / "drive3" / "data").mkdir(parents=True)
+        (mount / "drive3" / "data" / "notes.txt").write_text("not a disc\n")
 
     def eject() -> None:
         if in_drive:
@@ -1418,6 +1453,12 @@ def run_journey_bat(journey: Journey, archive: Archive, wine: Any,
     if journey.foreign_in_reach:
         # A second drive, E:, holds the other archive's disc all along.
         _map_drive(wine.prefix, "e", archive.disc("foreign"))
+    if journey.plain_data_in_reach:
+        # Another drive, F:, holds only a folder named data (#1175).
+        plain = wine.prefix / "_plain_data_drive"
+        (plain / "data").mkdir(parents=True, exist_ok=True)
+        (plain / "data" / "notes.txt").write_text("not a disc\r\n")
+        _map_drive(wine.prefix, "f", plain)
 
     def leg(cmd: str | list[str], env: dict[str, str], typed_: tuple[Typed, ...],
             quit_at: int | None, skip_at: int | None = None) -> JourneyResult:
@@ -2161,6 +2202,37 @@ JOURNEYS: tuple[Journey, ...] = (
                       restored=DOC, tools_folder="removed",
                       says=(r"The disc labelled OTHER_\w+ belongs to a\s+different "
                             r"LCSAS archive",)),
+    ),
+    # #1175: a drive that holds a folder named data and nothing of
+    # LCSAS (a second partition, a USB disk, a share) is not a data
+    # disc, so the newest data disc is still asked for.  restore.bat
+    # took it for a data disc with no label, asked nothing and restored
+    # from the META disc's copy; it also searched that drive for packs.
+    Journey(
+        name="a drive with a plain data folder in reach",
+        archive="one set",
+        plain_data_in_reach=True,
+        typed=(NEWEST, Password(PHOTOS)),
+        expect=Expect(exit=ScriptExit.OK,
+                      asked=("newest data disc", "folder", "password"),
+                      restored=PHOTOS, tools_folder="removed",
+                      never_says=(r"drives searched for discs:[^\r\n]*F:",)),
+    ),
+    # #1176: the META disc built after a backup that is on no disc yet
+    # (made after the last burn, as between burns it always is).  It
+    # carries only the backups on burned discs, as the data discs do, so
+    # the newest data disc is not called an older one (it was: "This
+    # disc carries 2 backups of 'documents'; the copy from the META disc
+    # knows 3."), and the newest backup on it is restored.
+    Journey(
+        name="META disc built after a backup that is on no disc",
+        archive=UNBURNED_AFTER,
+        typed=(NEWEST, Password(DOC)),
+        expect=Expect(exit=ScriptExit.OK,
+                      asked=("newest data disc", "folder", "password"),
+                      restored=DOC, tools_folder="removed",
+                      never_says=(r"[Cc]arries \d+ backups? of",
+                                  r"OLDER backup", r"You chose an older disc")),
     ),
     # #992: a disc whose every set is retired is this archive's, not
     # another's: the META disc names the retired set (RETIRED_SETS.txt).
