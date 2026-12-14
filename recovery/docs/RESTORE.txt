@@ -387,6 +387,8 @@ and its password as usual:
 
   sh /mnt/restore.sh --list-snapshots
 
+It leaves the tools folder as it found it, so a restore that stopped
+can still be carried on with resume.sh (see THE TOOLS FOLDER).
 (restore.bat takes --list-snapshots too.)  By hand:
 
 Each backup set's keys, index and snapshots are in its own folder,

@@ -2384,13 +2384,16 @@ JOURNEYS: tuple[Journey, ...] = (
             typed=(NEWEST, Pick(PHOTOS), Password(PHOTOS), "n"))},
     ),
     # #966 item 5: --list-snapshots lists the set's snapshots, with
-    # their dates, and restores nothing.
+    # their dates, and restores nothing.  #1193: so both scripts keep
+    # the tools folder (restore.sh removed it, and with it a stopped
+    # restore's pack cache and resume.sh).
     Journey(
         name="--list-snapshots",
         archive="one set",
         args=("--list-snapshots",),
         typed=(NEWEST, Password(PHOTOS)),
         expect=Expect(exit=ScriptExit.OK, asked=("newest data disc", "password"),
+                      tools_folder="kept",
                       says=(r"ID +TIME +PATH", r"\n[0-9a-f]{8}  20\d\d-")),
     ),
     # #966 item 5: --snapshot naming no snapshot of the set is said as

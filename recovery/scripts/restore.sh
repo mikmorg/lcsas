@@ -68,6 +68,7 @@
 # there too.  It is removed after a restore that succeeds, or that
 # finishes with items not restored (exit 4) unless a disc was not there,
 # and kept after any other exit, so `sh <tools>/resume.sh` can carry on.
+# --list-snapshots restores nothing and leaves it as it found it (#1193).
 
 set -eu
 
@@ -1470,7 +1471,19 @@ _restore_exit_handler() {
     # questions leaves nothing to carry on, and with no tier that can
     # run here (NO_METHOD) resume.sh could not carry on either.
     if [ -n "${TOOLS:-}" ] && [ -f "$TOOLS/$TOOLS_MARK" ]; then
-        if [ "$rc" -eq 0 ] || [ "${RESTORE_DONE:-0}" = 1 ]; then
+        if [ "${LIST_SNAPSHOTS:-0}" = 1 ]; then
+            # --list-snapshots restores nothing (#1193): the folder stays
+            # as the listing found it, as restore.bat leaves it.  It was
+            # removed after a listing that worked, and with it a stopped
+            # restore's pack cache and resume.sh.
+            if [ -f "$TOOLS/resume.sh" ] || [ -d "$TOOLS/recovery" ] \
+               || [ -d "$TOOLS/pack-cache" ]; then
+                printf '[restore.sh] the tools copied from the disc stay in %s for the next run\n' \
+                       "$TOOLS" >&2
+            else
+                tools_dir_remove "$TOOLS"
+            fi
+        elif [ "$rc" -eq 0 ] || [ "${RESTORE_DONE:-0}" = 1 ]; then
             cd / 2>/dev/null
             tools_dir_remove "$TOOLS"
             _eh_tools="$TOOLS"
@@ -4453,7 +4466,7 @@ if [ "$LIST_SNAPSHOTS" = 1 ]; then
             _ls_rc=1
         fi
     fi
-    [ "$_ls_rc" -ne 0 ] || RESTORE_DONE=1
+    # The tools folder stays as it was (#1193; the exit handler).
     exit "$_ls_rc"
 fi
 
