@@ -506,11 +506,14 @@ def test_a_link_to_nothing_is_not_a_pack(tmp_path: Path) -> None:
     assert "TIER3_RAN" in res.stdout and "STUB rustic RESTORED" not in res.stdout
 
 
-def test_the_box_names_at_most_8_discs(tmp_path: Path) -> None:
-    """Packs on 11 discs not in a drive: 8 labels, then how many more,
-    as tier 1 names at most 8 discs; the box keeps its width."""
+@pytest.mark.parametrize(("n_ghosts", "more"), [
+    (10, "and 3 more discs"), (8, "and 1 more disc "),
+])
+def test_the_box_names_at_most_8_discs(tmp_path: Path, n_ghosts: int, more: str) -> None:
+    """Packs on 11 (or 9) discs not in a drive: 8 labels, then how many
+    more, as tier 1 names at most 8 discs; the box keeps its width."""
     ghosts = {}
-    for n in range(3, 13):
+    for n in range(3, 3 + n_ghosts):
         sha = _sha(f"ghost {n}".encode())
         ghosts[sha] = f"{sha}|12|LCSAS_CD700_2026_{n:04d}"
     fx = _fixture(tmp_path, mounted=(1,), extra=ghosts)
@@ -519,7 +522,7 @@ def test_the_box_names_at_most_8_discs(tmp_path: Path) -> None:
     box = res.stderr.split("+---")[1].split("\n+---")[0].splitlines()[1:]
     names = [row for row in box if row.startswith("|   LCSAS_CD700_")]
     assert len(names) == 8, box
-    assert "|   and 3 more discs" in "\n".join(box), box
+    assert f"|   {more}" in "\n".join(box), box
     assert {len(row) for row in box} == {60}, box
 
 
@@ -533,6 +536,7 @@ def test_no_tier_3_the_box_says_the_restore_stops(tmp_path: Path) -> None:
     assert "| stops: no other restore program here can read this set.  |" in res.stderr
     assert "Python reader (tier 3), which asks for" not in res.stderr
     assert "Rustic or restic is here, but tiers 2 and 2b were skipped" in res.stderr
+    assert "LCSAS_ALLOW_PYTHON_TIER=0." in res.stderr
     assert "needs ONE of" not in res.stderr
     assert "STUB rustic RESTORED" not in res.stdout
 
