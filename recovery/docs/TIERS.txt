@@ -74,11 +74,16 @@ LIST").  restore.sh uses it to put the set together before tier 2:
   1. It takes the list from the set's folder, else from the newest
      data disc in a drive.  Only a list whose first line is exactly
      "# lcsas-pack-list 1 complete=yes" and that names at least one
-     pack is used; config, keys/, index/, snapshots/ and the list
-     are copied from the same folder into <tools>/tier2-repo/<id>/
-     (the list speaks for the snapshots beside it).  When that folder
-     is not the one the run announced, it says so ("the pack list is
-     in ..."), and the announced folder's keys are added.
+     pack is used; config, keys/, index/ and the list are copied
+     from the same folder into <tools>/tier2-repo/<id>/ (the list
+     speaks for the snapshots beside it, through that index), and
+     snapshots/ from the set's folder, so tiers 2 and 2b restore the
+     snapshot the run announced.  When the list's folder is not the
+     set's, it is used only if it holds every snapshot of the set's
+     folder; otherwise tiers 2 and 2b are skipped ("the pack list in
+     ... does not cover its snapshot ...").  When it is used, the run
+     says so ("the pack list is in ..."), and the set's keys are
+     added.
   2. When every listed pack is in the pack cache or on a disc in a
      drive, <tools>/tier2-repo/<id>/data is a link to them (one link,
      or one for each pack): nothing is copied.
