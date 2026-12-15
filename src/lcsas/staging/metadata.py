@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import sqlite3
 import textwrap
@@ -181,9 +182,10 @@ TEXT_FILES_BYTES = 64 * 1024
 REPO_MARKER_BYTES = 4096
 #: #1231: each repository's LCSAS_PACKS.txt holds a line for each of its
 #: packs on a disc: 64 hex digits, the size, a disc label (about 25
-#: characters), the separators and the newline come to about 110 bytes;
-#: rounded up, so a pack on two discs fits too.
-PACK_LIST_BYTES_PER_PACK = 128
+#: characters, longer with a long label_prefix), the separators and the
+#: newline come to about 110 bytes; 160, so a pack on two discs or under
+#: a long label fits too.
+PACK_LIST_BYTES_PER_PACK = 160
 #: Its comment lines (about 1,100 bytes), with room for the last sector.
 PACK_LIST_HEADER_BYTES = 2048
 
@@ -919,15 +921,20 @@ class PackList:
     packs: dict[str, tuple[int, list[str]]]
 
 
-def _pack_list_field(value: str, what: str) -> str:
-    """*value*, checked as one field of a pack list line: not empty, and
-    no "|", space or control character, which would split the line
-    another way in sh, awk or cmd."""
-    if not value or any(c == "|" or c.isspace() or not c.isprintable()
-                        for c in value):
+_PACK_ID = re.compile(r"[0-9a-f]{64}")
+_DISC_LABEL = re.compile(r"[A-Z0-9_]+")
+
+
+def _pack_list_field(value: str, what: str, pattern: re.Pattern[str]) -> str:
+    """*value*, checked as one field of a pack list line against the
+    pattern FORMAT.txt states for it (a pack id: 64 lowercase hex
+    digits; a disc label: A-Z, 0-9 and "_"), so no field holds a "|",
+    a space or a control character that would split the line another
+    way in sh, awk or cmd."""
+    if not pattern.fullmatch(value):
         raise StagingError(
-            f"Cannot write {PACK_LIST}: the {what} {value!r} is empty or "
-            "holds a '|', a space or a control character.")
+            f"Cannot write {PACK_LIST}: the {what} {value!r} is not of the "
+            f"form {pattern.pattern}.")
     return value
 
 
@@ -949,12 +956,16 @@ def render_pack_list(
              _PACK_LIST_HEADER]
     for sha256 in sorted(packs):
         size, labels = packs[sha256]
-        names = sorted({_pack_list_field(lab, "disc label")
+        names = sorted({_pack_list_field(lab, "disc label", _DISC_LABEL)
                         for lab in labels})
         if not names:
             continue
-        lines.append(f"{_pack_list_field(sha256, 'pack id')}|{int(size)}|"
-                     f"{' '.join(names)}\n")
+        if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+            raise StagingError(
+                f"Cannot write {PACK_LIST}: the size {size!r} of pack "
+                f"{sha256} is not a whole number of bytes.")
+        lines.append(f"{_pack_list_field(sha256, 'pack id', _PACK_ID)}|"
+                     f"{size}|{' '.join(names)}\n")
     return "".join(lines)
 
 

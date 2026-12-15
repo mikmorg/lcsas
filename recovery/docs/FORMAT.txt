@@ -266,66 +266,6 @@ VOLUME LAYOUT (LCSAS data disc)
   files of that set under data/ from every disc.  The set's
   LCSAS_PACKS.txt names those packs and the discs that hold them.
 
-PACK LIST (metadata/<repo_id>/LCSAS_PACKS.txt)
-
-  Plain text (ASCII, LF line endings, a newline after the last line),
-  written on every data disc since rc16 (#1231) for each backup set
-  the disc describes.  It is how a restore program that reads no
-  catalog (no SQLite) and holds no key learns which packs a set needs
-  and on which discs they are: restore.sh and restore.bat assemble a
-  repository folder from it for tiers 2 and 2b.  Older discs have no
-  such file.
-
-  The first line that is not blank is exactly one of:
-
-      # lcsas-pack-list 1 complete=yes
-      # lcsas-pack-list 1 complete=no
-
-  1 is the format.  complete=yes: every snapshot in this disc's
-  metadata/<repo_id>/snapshots/ needs only packs listed here (see
-  "What it lists" below).  complete=no: that could not be checked.
-  restore.sh and restore.bat run tiers 2 and 2b from the list only
-  when it says complete=yes; on complete=no, on any other first line,
-  or with no such file, they skip those tiers and say why.
-
-  Lines that start with "#" are comments (the first line too).  Every
-  other line is one pack, three fields separated by "|":
-
-      <sha256>|<size>|<label>[ <label>...]
-
-    sha256  the pack's file name, 64 hex digits: data/<first two
-            characters>/<sha256> on a disc
-    size    the pack's size in bytes, in decimal
-    labels  the discs that hold it, separated by one space, sorted;
-            any one of them will do
-
-  The lines are sorted by sha256.  No field holds "|", a space or a
-  control character (labels are made of A-Z, 0-9 and "_"), so a POSIX
-  sh "IFS='|' read", awk -F'|' and cmd's
-  for /f "eol=# tokens=1-3 delims=|" split a line alike.
-
-  What it lists: the set's packs on durable volumes (status BURNED,
-  VERIFIED or CONSOLIDATING: the discs that exist; not STAGING or
-  BURNING, which are not discs yet, nor DEPRECATED or DESTROYED), by
-  the labels of those volumes, and the packs of the burn session the
-  disc was staged in, by their planned labels: so each disc of a
-  session also names the discs staged after it, which its own
-  catalog.db does not know.  A pack that the set's index (the one
-  this disc carries) no longer lists, because a prune took it out of
-  the set, is left out.  When the stage read the set's index (it had
-  the set's password_file), the list says complete=yes: a folder that
-  holds every pack listed holds every pack that each snapshot in this
-  disc's snapshots/ needs (#657: a disc then carries only snapshots
-  whose packs are all on discs).  When it could not, the list says
-  complete=no and keeps every pack on a disc; the snapshots were not
-  checked either, and one may need a pack on no disc yet.
-  A stage that stops part-way masters its kept discs again, their
-  lists naming only durable volumes and the volumes it kept.
-  No line after the comments: none of the set's packs is on a disc.
-
-  A disc is not burned without this file for each set it describes
-  (src/lcsas/staging/data_disc_contents.py).
-
   How much fits: each medium type keeps a fixed share of its
   capacity for the RS03 ECC data.  Of the rest, each disc keeps room
   for its metadata: the larger of the configured metadata_reserve_mb
@@ -338,7 +278,79 @@ PACK LIST (metadata/<repo_id>/LCSAS_PACKS.txt)
   LCSAS source are on the separate META disc (label LCSAS_META), not
   on data discs.  A META disc built from the catalog also carries
   metadata/<repo_id>/ for each backup set whose mirror it could read,
-  and metadata/RETIRED_SETS.txt, but no data/ and no catalog.db.
+  and metadata/RETIRED_SETS.txt, but no data/, no catalog.db and no
+  LCSAS_PACKS.txt.
+
+PACK LIST (metadata/<repo_id>/LCSAS_PACKS.txt)
+
+  Plain text (ASCII, LF line endings, a newline after the last line),
+  written on every data disc since rc16 (#1231) for each backup set
+  the disc describes.  It is how a restore program that reads no
+  catalog (no SQLite) and holds no key can learn which packs a set
+  needs and on which discs they are, and so assemble a repository
+  folder for a stock restic or rustic.  Older discs have no such
+  file.  The META disc's metadata/<repo_id>/ folders carry none
+  either: take the list from a data disc (the newest one, below).
+
+  The first line that is not blank is exactly one of:
+
+      # lcsas-pack-list 1 complete=yes
+      # lcsas-pack-list 1 complete=no
+
+  1 is the format.  complete=yes: every snapshot in this disc's
+  metadata/<repo_id>/snapshots/ needs only packs listed here (see
+  "What it lists" below).  complete=no: that could not be checked.
+  A restore script that reads the list runs a stock restic or rustic
+  from it only when it says complete=yes; on complete=no, on any other
+  first line, or with no such file, it does not, and says why.
+
+  Lines that start with "#" are comments (the first line too).  Every
+  other line is one pack, three fields separated by "|":
+
+      <sha256>|<size>|<label>[ <label>...]
+
+    sha256  the pack's file name, 64 lowercase hex digits
+            ([0-9a-f]{64}): data/<first two characters>/<sha256> on
+            a disc
+    size    the pack's size in bytes, a decimal integer
+    labels  the discs that hold it ([A-Z0-9_]+ each), separated by
+            one space, sorted; any one of them will do
+
+  The lines are sorted by sha256.  No field holds "|", a space or a
+  control character, so a POSIX sh "IFS='|' read", awk -F'|' and
+  cmd's for /f "eol=# tokens=1-3 delims=|" split a line alike.
+
+  What it lists: the packs on durable volumes (status BURNED,
+  VERIFIED or CONSOLIDATING: the discs that exist; not STAGING or
+  BURNING, which are not discs yet, nor DEPRECATED or DESTROYED), by
+  the labels of those volumes, and the packs of the burn session the
+  disc was staged in, by their planned labels: so each disc of a
+  session also names the discs staged after it, which its own
+  catalog.db does not know.  When the stage read the set's index (it
+  had the set's password_file), the list holds exactly the packs that
+  index lists among those, whichever set the catalog files each pack
+  under (a pack two sets share is filed under one), and says
+  complete=yes: a folder that holds every pack listed holds every
+  pack that each snapshot in this disc's snapshots/ needs (#657: a
+  disc then carries only snapshots whose packs are all on discs).  A
+  pack a prune took out of the set is left out.  When the stage could
+  not read the index, the list holds the set's own packs on discs and
+  says complete=no; the snapshots were not checked either, and one
+  may need a pack on no disc yet.
+  No line after the comments: none of the set's packs is on a disc.
+
+  A planned label may never exist.  A stage that stops part-way
+  masters its kept discs again, their lists naming only durable
+  volumes and the volumes it kept.  But when a session is aborted
+  after some of its discs were burned ('lcsas session abort', which
+  warns), the burned discs' lists still name the volumes the abort
+  deleted, and those labels are never used again (#676).  A restore
+  that asks for such a disc can go on without it: the packs it would
+  have held go on a later disc.  The newest disc's list is the one to
+  trust.
+
+  A disc is not burned without this file for each set it describes
+  (src/lcsas/staging/data_disc_contents.py).
 
 SNAPSHOT FILE
 

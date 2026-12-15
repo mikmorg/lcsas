@@ -1990,10 +1990,15 @@ class BurnOrchestrator:
         (``_session_packs``; this volume's own packs at least, by
         *vol_label*).  So the list on each disc of a session names the
         discs staged after it too, which its disc catalog does not know.
-        A repository whose index the #657 walk read keeps only the packs
-        that index lists: a pack a prune took out of the set is on a
-        disc, but no snapshot needs it, and a restore that waited for it
-        could wait for a disc that is gone.
+
+        A repository whose index the #657 walk read (its list says
+        complete=yes) gets exactly the packs that index lists among
+        those, whichever repository the catalog files each under: a
+        pack two repositories share is filed under the first, and its
+        snapshots in the other need it all the same.  A pack a prune
+        took out of the set is on a disc, but no snapshot needs it, and
+        a restore that waited for it could wait for a disc that is
+        gone.  A repository not walked gets its own packs.
         """
         session: dict[str, tuple[Pack, list[str]]] = {
             sha: (pack, list(labels))
@@ -2004,17 +2009,24 @@ class BurnOrchestrator:
             if vol_label not in labels:
                 labels.append(vol_label)
 
+        every: dict[str, tuple[int, list[str]]] | None = None
         lists: dict[str, dict[str, tuple[int, list[str]]]] = {}
         for repo_id in mirror_paths:
-            found = archived_pack_labels(self._conn, repo_id)
-            for sha, (pack, labels) in session.items():
-                if pack.repo_id != repo_id:
-                    continue
+            index = self._index_packs.get(repo_id)
+            if index is None:
+                found = archived_pack_labels(self._conn, repo_id)
+                mine = {sha: v for sha, v in session.items()
+                        if v[0].repo_id == repo_id}
+            else:
+                if every is None:
+                    every = archived_pack_labels(self._conn, None)
+                found = {sha: (size, list(labels))
+                         for sha, (size, labels) in every.items()
+                         if sha in index}
+                mine = {sha: v for sha, v in session.items() if sha in index}
+            for sha, (pack, labels) in mine.items():
                 _size, have = found.setdefault(sha, (pack.size_bytes, []))
                 have.extend(lab for lab in labels if lab not in have)
-            index = self._index_packs.get(repo_id)
-            if index is not None:
-                found = {sha: v for sha, v in found.items() if sha in index}
             lists[repo_id] = found
         return lists
 
@@ -2306,27 +2318,29 @@ class BurnOrchestrator:
         }
         for volume_id, iso_path, label in rows:
             staging_root = session_dir / str(label)
-            extra = [
-                snap
-                for repo_id, keep in allow.items()
-                for snap in _snapshot_files(staging_root, repo_id)
-                if snap.name not in keep
-            ]
-            lists = [
-                path for path in sorted(
-                    (staging_root / "metadata").glob(f"*/{PACK_LIST}"))
-                if any(lab not in discs
-                       for _size, labels in read_pack_list(path).packs.values()
-                       for lab in labels)
-            ]
-            if not extra and not lists:
-                continue
             iso_output = Path(iso_path)
-            update_session_volume_iso(
-                self._conn, session_id=session_id, volume_id=volume_id,
-                iso_path=str(iso_output), iso_sha256="", iso_size_bytes=None,
-            )
             try:
+                extra = [
+                    snap
+                    for repo_id, keep in allow.items()
+                    for snap in _snapshot_files(staging_root, repo_id)
+                    if snap.name not in keep
+                ]
+                lists = [
+                    path for path in sorted(
+                        (staging_root / "metadata").glob(f"*/{PACK_LIST}"))
+                    if any(lab not in discs
+                           for _size, labels
+                           in read_pack_list(path).packs.values()
+                           for lab in labels)
+                ]
+                if not extra and not lists:
+                    continue
+                update_session_volume_iso(
+                    self._conn, session_id=session_id, volume_id=volume_id,
+                    iso_path=str(iso_output), iso_sha256="",
+                    iso_size_bytes=None,
+                )
                 iso_output.unlink(missing_ok=True)
                 for snap in extra:
                     snap.unlink()
@@ -2342,11 +2356,10 @@ class BurnOrchestrator:
                 with contextlib.suppress(OSError):
                     unfinished_iso_path(iso_output).unlink(missing_ok=True)
                 _logger.error(
-                    "Volume %s carried %d snapshot(s) whose packs are not "
-                    "all on the kept volumes, or pack lists naming volumes "
-                    "that were never staged, and could not be mastered "
-                    "again without them (%s); it was removed.",
-                    label, len(extra), exc,
+                    "Volume %s could not be mastered again without the "
+                    "snapshots whose packs are not all on the kept volumes "
+                    "and the volumes never staged in its pack lists (%s); "
+                    "it was removed.", label, exc,
                 )
                 return True
             _logger.warning(
@@ -3600,10 +3613,14 @@ class BurnOrchestrator:
         )
         summary = self._reclaim_summary([vid for vid, _label in strandable])
         summary.labels = [label for _vid, label in strandable]
+        lists_warning = self._burned_siblings_warning(
+            [vid for vid, _label in strandable])
 
         summary.sources_released = self.clean_session(
             session_id, force=True, never_burned=never_burned,
         )
+        if lists_warning:
+            logger.warning(lists_warning)
 
         if not strandable:
             # #968: no volume of it was left unburned, so the abort
@@ -3627,6 +3644,50 @@ class BurnOrchestrator:
             f"{summary.bytes_reclaimed:,}",
         )
         return summary
+
+    def _burned_siblings_warning(self, volume_ids: Sequence[int]) -> str:
+        """#1231: what to tell the owner when an abort deletes
+        *volume_ids* while volumes staged in the same burn session were
+        burned; "" when none were.
+
+        Each disc of a burn session carries pack lists (LCSAS_PACKS.txt)
+        that name every volume of the session by its planned label.  The
+        deleted volumes' labels are never issued again (#676), so the
+        burned discs name discs that will never exist.  The abort is not
+        refused: a restore that asks for such a disc can go on without
+        it, and the newest disc's list is the one to trust.  Read before
+        the volumes are deleted."""
+        if not volume_ids:
+            return ""
+        ids = ",".join("?" * len(volume_ids))
+        deleted = [str(r[0]) for r in self._conn.execute(
+            f"SELECT label FROM volumes WHERE volume_id IN ({ids}) "
+            "ORDER BY label", list(volume_ids))]
+        durable = ",".join("?" * len(DURABLE_VOLUME_STATUSES))
+        burned = [str(r[0]) for r in self._conn.execute(
+            f"""SELECT DISTINCT v.label FROM session_volumes sv
+                JOIN volumes v USING (volume_id)
+                WHERE sv.session_id IN (
+                      SELECT session_id FROM session_volumes
+                      WHERE volume_id IN ({ids}))
+                  AND sv.volume_id NOT IN ({ids})
+                  AND (v.status IN ({durable})
+                       OR EXISTS (SELECT 1 FROM volume_copies vc
+                                  WHERE vc.volume_id = v.volume_id))
+                ORDER BY v.label""",
+            [*volume_ids, *volume_ids, *DURABLE_VOLUME_STATUSES])]
+        if not burned:
+            return ""
+        return (
+            f"Burned volume(s) of the same burn session: "
+            f"{', '.join(burned)}. The pack lists (LCSAS_PACKS.txt) on "
+            f"their discs name {', '.join(deleted)}, which will now never "
+            f"exist (a label is never used twice). A restore that asks "
+            f"for {'that disc' if len(deleted) == 1 else 'those discs'} "
+            f"can go on without it: the packs it would have held go on "
+            f"a later disc, and the newest disc's list is the one to "
+            f"trust."
+        )
 
     def abortable_volume(
         self, label: str, *, never_burned: bool = False,
@@ -3669,8 +3730,11 @@ class BurnOrchestrator:
                 label, vol.status, summary.packs_reclaimed,
             )
             return summary
+        lists_warning = self._burned_siblings_warning([vol.volume_id])
         VolumeLifecycle(self._conn).never_burned_deleted(
             vol.volume_id, never_burned=never_burned)
+        if lists_warning:
+            logger.warning(lists_warning)
 
         logger.info(
             "Aborted volume %s: reclaimed %d pack(s), %s bytes returned "

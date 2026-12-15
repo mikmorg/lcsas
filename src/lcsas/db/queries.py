@@ -993,10 +993,12 @@ def get_archived_pack_ids(conn: sqlite3.Connection, repo_id: str) -> set[str]:
 
 
 def archived_pack_labels(
-    conn: sqlite3.Connection, repo_id: str,
+    conn: sqlite3.Connection, repo_id: str | None,
 ) -> dict[str, tuple[int, list[str]]]:
     """#1231: each pack of a repository that is on a durable volume, with
-    its size and the labels of those volumes.
+    its size and the labels of those volumes; with *repo_id* None, of
+    every repository (a pack two repositories share is filed under the
+    first that had it, packs.sha256 being unique).
 
     ``{sha256: (size_bytes, labels)}``, the labels sorted.  The packs are
     those of :func:`get_archived_pack_ids` (the packs #657 counts as on
@@ -1011,9 +1013,9 @@ def archived_pack_labels(
            FROM packs p
            JOIN volume_packs vp ON vp.pack_id = p.pack_id
            JOIN volumes v ON v.volume_id = vp.volume_id
-           WHERE p.repo_id = ?
+           WHERE (? IS NULL OR p.repo_id = ?)
              AND v.status IN {_DURABLE_SQL}""",
-        (repo_id,),
+        (repo_id, repo_id),
     ).fetchall()
     found: dict[str, tuple[int, list[str]]] = {}
     for sha256, size, label in rows:

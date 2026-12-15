@@ -50,6 +50,10 @@ from lcsas.staging.metadata import (
     read_pack_list,
     render_pack_list,
 )
+from tests.unit.test_burn_orchestrator import (
+    multi_vol_env,  # noqa: F401  (fixture)
+)
+from tests.unit.test_consolidate_execute import archive  # noqa: F401  (fixture)
 from tests.unit.test_restic_fallback import _encrypt_with_master
 from tests.unit.test_session_pipeline import (
     _make_config,
@@ -158,6 +162,26 @@ def test_relabelling_keeps_the_marker(tmp_path: Path) -> None:
 def test_a_label_that_would_split_the_line_is_refused(label: str) -> None:
     with pytest.raises(StagingError, match="LCSAS_PACKS.txt"):
         render_pack_list({A: (1, [label])}, complete=True)
+
+
+@pytest.mark.parametrize("label", ["lower_case", "DASH-ED", "DOT.TED"])
+def test_a_label_outside_the_stated_pattern_is_refused(label: str) -> None:
+    with pytest.raises(StagingError, match="A-Z0-9_"):
+        render_pack_list({A: (1, [label])}, complete=True)
+
+
+@pytest.mark.parametrize("sha", ["AA" * 32, "aa" * 31, "aa" * 32 + "a",
+                                 "zz" * 32])
+def test_a_pack_id_outside_the_stated_pattern_is_refused(sha: str) -> None:
+    with pytest.raises(StagingError, match="pack id"):
+        render_pack_list({sha: (1, ["L_0001"])}, complete=True)
+
+
+@pytest.mark.parametrize("size", [-1, 1.5, "10", True])
+def test_a_size_that_is_not_a_whole_number_is_refused(size: object) -> None:
+    with pytest.raises(StagingError, match="whole number"):
+        render_pack_list({A: (size, ["L_0001"])},  # type: ignore[dict-item]
+                         complete=True)
 
 
 def test_the_file_is_required_in_every_set() -> None:
@@ -458,3 +482,230 @@ def test_a_kept_volume_that_cannot_be_mastered_again_leaves_the_lists(
     assert _parse(text) == {own: (600_000, [first])}
     assert _disc_snapshots(tree) == {OLD, FIRST}
     assert (session_dir / f"{first}.iso").read_bytes() == b"remastered"
+
+
+# ── The invariant, on a real stage ──────────────────────────────────
+
+
+def _walked_env(tmp_path: Path):
+    """A stage over two backup sets.  family is a real repository (the
+    tier-3 builder: one pack per blob, one snapshot) with its
+    password_file, so the stage walks it.  personal is a fake mirror
+    with no password_file, not walked (allow_unverified_repo_format).
+
+    In the catalog: family's first pack is on a VERIFIED volume, beside
+    a pruned family pack its index no longer lists; family's second
+    pack is filed under personal (packs.sha256 is unique, so a pack two
+    sets share is filed under the first) and sits in personal's mirror
+    too.  The rest are unarchived."""
+    import shutil
+    from dataclasses import replace
+
+    from lcsas.db.connection import get_connection
+
+    config = _make_config(tmp_path, num_repos=2, media=MediaType.TEST_TINY)
+    mirror = config.mirror_base_path
+    shutil.rmtree(mirror / "family")
+    layout: dict[str, list[str]] = {}
+    family = build_repo(mirror, {"a.txt": b"alpha " * 200,
+                                 "b.txt": b"bravo " * 200,
+                                 "c.txt": b"charlie " * 200},
+                        name="family", pack_per_blob=True, layout=layout)
+    pw = tmp_path / "family.pw"
+    pw.write_bytes(PASSWORD + b"\n")
+    config = replace(config, repositories={
+        **config.repositories,
+        "family": replace(config.repositories["family"], password_file=pw),
+    })
+    disk = get_connection(config.db_path)
+    create_all(disk)
+    disk.close()
+
+    conn = get_memory_connection()
+    create_all(conn)
+    for name in config.repositories:
+        register_repo(conn, name, name.title(),
+                      str(config.repositories[name].mirror_path))
+    [durable] = layout["a.txt"]
+    [shared] = layout["b.txt"]
+    files = {p.name: p for p in (family / "data").rglob("*") if p.is_file()}
+    for sha, path in sorted(files.items()):
+        size = path.stat().st_size
+        if sha == shared:
+            register_pack(conn, sha, size, "personal")
+            to = mirror / "personal" / "data" / sha[:2]
+            to.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, to / sha)
+        else:
+            register_pack(conn, sha, size, "family")
+    pruned = register_pack(conn, "ee" * 32, 10, "family")
+    conn.execute("UPDATE packs SET is_pruned = 1 WHERE pack_id = ?",
+                 (pruned.pack_id,))
+    on_disc = [conn.execute("SELECT pack_id FROM packs WHERE sha256 = ?",
+                            (durable,)).fetchone()[0], pruned.pack_id]
+    vol = create_volume(conn, label="TEST_OLD_0001", uuid="uuid-old-0001",
+                        media_type="TEST_TINY", capacity_bytes=2_097_152,
+                        status="VERIFIED")
+    bulk_link_packs(conn, vol.volume_id, on_disc)
+    conn.commit()
+
+    xorriso = MagicMock()
+
+    def _fake_create_iso(source_dir, output_iso, volume_label, **kwargs):
+        Path(output_iso).write_bytes(b"\x00" * 1024)
+        return Path(output_iso)
+
+    xorriso.create_iso.side_effect = _fake_create_iso
+    _wire_drive_identity(xorriso)
+    orch = BurnOrchestrator(config, conn, xorriso, MagicMock(),
+                            device_reader=_zeros_device_reader,
+                            prompt=NullOperatorPrompt())
+    return orch, family, pw, set(files), durable, shared
+
+
+def test_a_walked_set_lists_every_pack_its_snapshots_need(
+        tmp_path: Path) -> None:
+    """complete=yes holds: each snapshot the disc carries for the set
+    needs only listed packs, among them the one the catalog files under
+    the other set (N1); the pruned pack is left out; the durable pack
+    is named by its volume.  The set not walked says complete=no and
+    lists its own packs."""
+    orch, family, pw, packs, durable, shared = _walked_env(tmp_path)
+    [m] = orch.stage().manifests
+    meta = m.staging_path / "metadata"
+
+    text = (meta / "family" / PACK_LIST).read_text(encoding="ascii")
+    assert text.startswith("# lcsas-pack-list 1 complete=yes\n")
+    listed = _parse(text)
+    needs = snapshot_coverage(family, pw, set()).missing
+    staged = {p.name for p in (meta / "family" / "snapshots").iterdir()}
+    assert staged and staged <= set(needs)
+    for sid in staged:
+        assert needs[sid] <= set(listed), sid
+    assert set(listed) == packs
+    assert "ee" * 32 not in listed
+    assert listed[durable][1] == ["TEST_OLD_0001"]
+    assert listed[shared][1] == [m.volume_label]
+    for sha in packs - {durable}:
+        assert listed[sha][1] == [m.volume_label], sha
+
+    other = (meta / "personal" / PACK_LIST).read_text(encoding="ascii")
+    assert other.startswith("# lcsas-pack-list 1 complete=no\n")
+    assert set(_parse(other)) == {shared}
+
+
+def test_a_pack_on_a_consolidating_volume_and_its_successor(
+        archive, caplog) -> None:  # noqa: F811
+    """Consolidation stages the sources' packs again: on the new disc
+    each names its source (CONSOLIDATING, a disc that exists) and the
+    new volume."""
+    from lcsas.db.connection import get_connection
+    from tests.unit.test_consolidate_execute import _consolidate
+
+    cfg, db = archive
+    rc, _prompt = _consolidate(cfg, "--location", "Vault")
+    assert rc == 0, caplog.text
+    conn = get_connection(db)
+    try:
+        on = {str(r[0]): str(r[1]) for r in conn.execute(
+            "SELECT p.sha256, v.label FROM packs p "
+            "JOIN volume_packs vp USING (pack_id) "
+            "JOIN volumes v USING (volume_id) "
+            "WHERE v.label IN ('OLD_0', 'OLD_1')")}
+        [new] = [str(r[0]) for r in conn.execute(
+            "SELECT label FROM volumes "
+            "WHERE label NOT IN ('OLD_0', 'OLD_1')")]
+    finally:
+        conn.close()
+    [path] = Path(db).parent.joinpath("staging").rglob(
+        f"{new}/metadata/test/{PACK_LIST}")
+    listed = _parse(path.read_text(encoding="ascii"))
+    assert listed == {sha: (listed[sha][0], sorted([old, new]))
+                      for sha, old in on.items()}
+
+
+def test_lists_alone_make_a_kept_volume_master_again(tmp_path: Path) -> None:
+    """No set was walked (no snapshot filter), but the stage stops at
+    the second volume: the first is mastered again, its lists naming
+    no volume never staged."""
+    orch, conn, _config, _packs = _orch(tmp_path, num_packs=3,
+                                        pack_size=800_000)
+    calls: list[str] = []
+
+    def master(source_dir, output_iso, volume_label, **kwargs):
+        calls.append(volume_label)
+        if len(calls) == 2:
+            raise RuntimeError("xorriso failed")
+        Path(output_iso).write_bytes(b"\x00" * 1024)
+        return Path(output_iso)
+
+    orch._xorriso.create_iso.side_effect = master
+    with pytest.raises(RuntimeError, match="xorriso failed"):
+        orch.stage()
+    assert calls == [calls[0], calls[1], calls[0]]
+    [kept] = list_volumes(conn)
+    session_dir = next(p for p in orch._config.staging_path.iterdir()
+                       if p.is_dir())
+    own = {str(r[0]) for r in conn.execute(
+        "SELECT p.sha256 FROM volume_packs JOIN packs p USING (pack_id)")}
+    for repo in ("family", "personal"):
+        listed = _parse((session_dir / kept.label / "metadata" / repo
+                         / PACK_LIST).read_text(encoding="ascii"))
+        assert set(listed) <= own
+        assert all(labels == [kept.label] for _s, labels in listed.values())
+
+
+def test_an_abort_after_a_partial_burn_warns(multi_vol_env, caplog) -> None:  # noqa: F811
+    """The first disc of the session is burned, the second fails; the
+    abort deletes the second.  The first disc's lists name it, and its
+    label never comes back (#676): the abort is not refused, but says
+    so."""
+    import logging
+
+    from tests.unit.test_burn_orchestrator import (
+        FakeOperatorPrompt,
+        _make_orch,
+    )
+
+    orch = _make_orch(multi_vol_env, FakeOperatorPrompt())
+    result = orch.stage()
+    first, second = (m.volume_label for m in result.manifests[:2])
+    calls = {"n": 0}
+
+    def _burn(iso_path, device="/dev/sr0"):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise RuntimeError("simulated burn failure on disc 2")
+
+    multi_vol_env["xorriso"].burn_iso = MagicMock(side_effect=_burn)
+    _wire_drive_identity(multi_vol_env["xorriso"])
+    with pytest.raises(RuntimeError, match="disc 2"):
+        orch.burn_session(result.session_id, "Home_Shelf",
+                          skip_burn=False, interactive=True)
+    listed = _parse((result.manifests[0].staging_path / "metadata"
+                     / "family" / PACK_LIST).read_text(encoding="ascii"))
+    assert any(second in labels for _s, labels in listed.values())
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="lcsas"):
+        summary = orch.abort_session(result.session_id)
+    assert second in summary.labels
+    [warning] = [r.getMessage() for r in caplog.records
+                 if r.levelno == logging.WARNING
+                 and "LCSAS_PACKS.txt" in r.getMessage()]
+    assert warning.startswith(f"Burned volume(s) of the same burn session: "
+                              f"{first}.")
+    assert second in warning
+    assert "newest disc's list" in warning
+
+
+def test_an_abort_with_nothing_burned_says_nothing_of_lists(
+        tmp_path: Path, caplog) -> None:
+    import logging
+
+    orch, _conn, _config, _packs = _orch(tmp_path, num_packs=3,
+                                         pack_size=800_000)
+    result = orch.stage()
+    with caplog.at_level(logging.WARNING, logger="lcsas"):
+        orch.abort_session(result.session_id)
+    assert "LCSAS_PACKS.txt" not in caplog.text

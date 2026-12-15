@@ -17,12 +17,13 @@ from pathlib import Path
 
 from lcsas.db.models import Volume
 from lcsas.staging.data_disc_contents import (
+    PACK_LIST,
     VOLUME_INFO_JSON,
     VOLUME_TYPE,
     missing_data_disc_contents,
     required_data_disc_paths,
 )
-from lcsas.staging.metadata import HolographicInjector
+from lcsas.staging.metadata import HolographicInjector, render_pack_list
 
 
 def write_volume_info(root: Path, label: str, *, typed: bool = True) -> None:
@@ -46,8 +47,9 @@ def write_volume_info(root: Path, label: str, *, typed: bool = True) -> None:
 
 
 def fill_from_list(root: Path, set_ids: Iterable[str]) -> None:
-    """Every entry of the stated list that *root* lacks: a folder, or a
-    one-line placeholder file.  What is already there is kept."""
+    """Every entry of the stated list that *root* lacks: a folder, a
+    valid empty pack list (#1231: complete=yes, no pack), or a one-line
+    placeholder file.  What is already there is kept."""
     ids = list(set_ids)
     for rel in required_data_disc_paths(ids, test_media=True):
         path = root / rel.rstrip("/")
@@ -55,7 +57,9 @@ def fill_from_list(root: Path, set_ids: Iterable[str]) -> None:
             path.mkdir(parents=True, exist_ok=True)
         elif not path.exists():
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("placeholder\n", encoding="utf-8")
+            path.write_text(
+                render_pack_list({}, complete=True) if path.name == PACK_LIST
+                else "placeholder\n", encoding="utf-8", newline="\n")
     assert missing_data_disc_contents(root, ids, test_media=True) == []
 
 
