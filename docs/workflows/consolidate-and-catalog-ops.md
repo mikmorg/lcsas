@@ -640,8 +640,8 @@ catalog and physical reality (FMA-01).  Two independent checks:
 **Purpose:**  Reconstruct the master catalog from the disc catalogs of
 one or more mounted discs.  This is the rebuild path for when the
 master catalog is lost or corrupted — every disc carries its own
-disc catalog, so re-merging any sufficiently recent set of them
-rebuilds the master.
+disc catalog, so reading any sufficiently recent set of them, in one
+run into a new file, rebuilds the master.
 
 `--output` is **required**.
 
@@ -655,8 +655,9 @@ rebuilds the master.
 - `--config` is optional.  With it, the rebuild also names each
   repository that lcsas.toml says is split but that no disc read
   records a split for (see step 4).
-- Write access to the `--output` catalog path (created if missing, or
-  merged into if it already exists — `src/lcsas/db/rebuild.py`).
+- Write access to the `--output` catalog path, which holds no
+  catalog's records yet: a new file, or a catalog holding nothing but
+  the locations `lcsas init` registers (#1181, step 3.2).
 - SQLite ≥ 3.33.0 is *not* strictly required (the implementation
   uses explicit loops instead of `UPDATE...FROM` —
   `src/lcsas/db/rebuild.py`).
@@ -680,18 +681,59 @@ rebuilds the master.
       newer LCSAS (schema vN): rebuild with that version or newer" and
       names the table and value, never "damaged".  A newer catalog
       whose values all fit is merged, with a warning.
-   2. **Two volumes with one label stop the rebuild (#957, #963).**  If
-      one label belongs to two uuids across the sources (or the
-      existing output), nothing is merged: the error names the discs
-      that list each uuid.  This happens when a catalog rebuilt without
-      its newest disc numbered a later volume the same; the merge used
-      to keep one and drop the other without a word.
+   2. **Four checks stop the rebuild before the output is written.**
+      - **One disc named twice** raises `RebuildRefusedError`
+        (`_refuse_duplicates`, before any source is read): one folder
+        twice, or two folders whose `volume_info.json` holds one uuid.
+        See *Optical-drive count* below.
+      - **Discs of two archives (#1182)** raise `RebuildRefusedError`
+        (`_refuse_other_archives`).  A catalog has no archive id, but
+        every disc catalog of one archive lists the repositories and
+        volumes of the catalog it was copied from, its own volume
+        among them, so discs of one archive share a `repo_id` or a
+        volume uuid; `_archives` groups the readable discs by them, in
+        folder order.  More than one group names each group's discs
+        and backup sets (the heir's word, as the heir may run a
+        rebuild too).  When two groups have backup sets of one name,
+        the message says instead that the discs are of two catalogs:
+        either one archive whose catalog was started again (`lcsas
+        init` after a lost catalog: new ids, label numbers starting
+        again) or two archives with a backup set of that name.  It
+        names the labels that clash, and says to rebuild from one
+        catalog's discs and keep every disc.  A disc of another archive used to merge
+        without a word: its repositories and volumes, its label mark
+        and "as of" in the rebuilt catalog, and its records on the
+        next discs staged from it.  There is no flag to merge two
+        archives: owners who need privacy from each other keep
+        separate archives (`CONTEXT.md`), and a catalog is of one.
+      - **An output that already holds records (#1181)** raises
+        `RebuildRefusedError` under the catalog lock
+        (`_refuse_output_with_records`, which only reads the catalog,
+        before any migration, so a refused catalog is not migrated);
+        so does a `-wal` or `-journal` left
+        beside an output that is not there, which SQLite would apply
+        to the new catalog.  Merged into a catalog that holds records,
+        the rows already there were kept (discs by uuid, the rest by
+        natural key) and one freshness baseline for the whole file
+        outranked every disc once the owner had recorded anything, so
+        a disc read in a second run gave another catalog than the same
+        discs read in one: stale discs in service, a lost volume kept
+        `VERIFIED`, one disc recorded twice.  Refused, the two ways
+        are one way: move the file aside, read every disc in one run.
+        Re-reading the discs a catalog was rebuilt from is not
+        possible: the catalog does not record them, and their folders
+        change as discs go in and out of the drive.
+      - **Two volumes with one label (#957, #963).**  If one label
+        belongs to two uuids across the sources, nothing is merged:
+        the error names the discs that list each uuid.  This happens
+        when a catalog rebuilt without its newest disc numbered a later
+        volume the same; the merge used to keep one and drop the other
+        without a word.
    3. Open (or create) `output_db` and run `ensure_schema` to install
       the current (v12) schema; it is then reopened on a connection
       that reads URI file names, so sources attach read-only.
-      Pre-existing master rows seed a freshness baseline (the newest
-      timestamp in its rows) for their volumes and split records
-      (`src/lcsas/db/rebuild.py`).
+      The output holds no records (step 2), so every row comes from
+      the discs (`src/lcsas/db/rebuild.py`).
    4. `_merge_disc_catalogs` merges the discs.  It **sorts them
       newest-first** by the source catalog's freshness
       (FMA-06).  Freshness is the newest timestamp in the catalog's
@@ -754,18 +796,22 @@ rebuilds the master.
       select its packs again.  It is listed in
       `RebuildResult.needs_verify`.  A volume with a `VERIFY_FAIL` event
       is left as it is, with a warning.
-   8. A volume the output catalog did not have before the rebuild that
-      is still `STAGING`/`BURNING` with no disc record and no burn
-      evidence gets a `NOTE` starting "Catalog rebuild: burn state
-      unknown" and is listed in `RebuildResult.burn_unknown` (#758).
+   8. A volume that is still `STAGING`/`BURNING` with no disc record
+      and no burn evidence gets a `NOTE` starting "Catalog rebuild: burn
+      state unknown" and is listed in `RebuildResult.burn_unknown` (#758).
       A disc catalog lists the volumes staged before its disc, so such
       a volume's own disc may exist; it was just not read.  Then return
       a `RebuildResult` (`src/lcsas/db/rebuild.py`).
 4. Log a per-table summary (discs processed/skipped; repositories,
-   volumes, packs, snapshots merged) and any `RebuildResult.warnings`
-   (`cmd_catalog_rebuild`).  List the volumes in `needs_verify`, with
-   `lcsas verify <label> --disc --location <where it is kept>` for
-   each.  That command checks the disc in the drive, records it at that
+   volumes, packs, snapshots merged), where label numbers continue, and
+   any `RebuildResult.warnings` (`cmd_catalog_rebuild`).  The label
+   line names the discs read by label (`RebuildResult.discs_read`) and
+   says how to read a disc with a higher number: move the rebuilt
+   catalog aside and rebuild again from it, with the one-drive steps
+   (`ONE_DRIVE_STEPS`), never the folders read (#1181).  List the
+   volumes in `needs_verify`, with `lcsas --catalog <output> verify
+   <label> --disc --location <where it is kept>` for each (`--catalog`
+   is a top-level option, before the subcommand).  That command checks the disc in the drive, records it at that
    location (an ACTIVE disc record) and marks the volume `VERIFIED`.
    List the volumes in `burn_unknown` with the same command.
    `session abort`, `stage --clean` and `catalog reconcile --fix`
@@ -812,7 +858,8 @@ rebuilds the master.
   its ISOs.
 - Exit 0 if all discs merged; 1 if any disc was skipped or errored
   (master catalog still contains successfully-merged data), or if one
-  label belongs to two volumes (nothing merged).
+  label belongs to two volumes, the discs are of two archives, or the
+  output already holds records (nothing written).
 - Every source folder is byte-identical afterwards, sidecars included.
 
 **Variant axes that apply:**
@@ -820,9 +867,24 @@ rebuilds the master.
 - **Multi-repository** — repositories are merged on `repo_id`;
   multi-repository archives reconstruct cleanly even when individual
   discs carry only a subset of the repositories.
-- **Optical-drive count** — affects only how quickly the owner can
-  mount discs sequentially (or in parallel with multiple drives).
-  The rebuild itself is single-threaded
+- **Optical-drive count** — the rebuild reads every disc in one run
+  (#1181), so it decides how the discs are read.  With one drive, the
+  owner (or heir) rebuilds from the disc with the highest number alone:
+  its catalog lists every older disc, so the catalog is complete but
+  for the discs of its burn session that it lists in `needs_verify`
+  and `burn_unknown`, each recorded afterwards with `lcsas --catalog
+  <output> verify <label> --disc --location <where it is kept>` (the
+  rebuilt catalog need not be the config's; a burn-unknown
+  volume then becomes `VERIFIED` and leaves the list, #758).  With a
+  drive for each disc, every disc may be named in the one command; a
+  copy of each disc's `catalog.db` and `volume_info.json` in a folder
+  of its own does the same with one drive (without `volume_info.json`
+  the disc's own volume is not promoted, #678).  One folder named
+  twice, or two folders holding one disc (the same `volume_info.json`
+  uuid), is refused (`_refuse_duplicates`): with one drive the second
+  name read the same disc, and the disc meant was never read.  The
+  label line, the refusals' hints and RESTORE.txt give these steps
+  (`ONE_DRIVE_STEPS`).  The rebuild itself is single-threaded
   (`src/lcsas/db/rebuild.py`).
 - **Multi-copy** — each disc is merged by its `uuid` (schema v11;
   `(volume_id, location)` for a v10 disc catalog), so merging discs
@@ -847,10 +909,6 @@ rebuilds the master.
 - `tests/unit/test_db_rebuild.py::test_known_values_are_the_schema_checks`
   (the accepted values are the schema's CHECK lists).
 - `tests/unit/test_db_rebuild.py::TestRebuildMerge::test_merge_simple_volumes`
-- `…::test_merge_status_conflict_prefers_higher_quality`
-  (BURNED ← VERIFIED upgrade).
-- `…::test_merge_status_conflict_keeps_better_status`
-  (VERIFIED is not downgraded to BURNED).
 - `…::test_merge_packs_deduplicates_by_sha256`
 - `…::test_rebuild_catalog_skip_missing_disc`
 - `…::test_rebuild_catalog_processes_multiple_discs`
@@ -870,18 +928,33 @@ rebuilds the master.
   merge (FMA-06): the fresh DESTROYED status is kept and a warning is
   emitted.  This replaces the old liveness-rank behavior that could
   silently resurrect destroyed records.
-- **Gap:** no test covers merging when the target catalog already
-  contains rows the source disagrees with on *non-status* columns
-  (e.g. `repositories.name` drift) — `ON CONFLICT DO NOTHING`
-  retains the existing (newest-first) value without a word.
-- **Gap:** the CLI handler `cmd_catalog_rebuild` is driven end to end
-  only for a damaged disc (`TestRebuildDamagedDisc`); every other test
-  goes through `rebuild_catalog`, in every order of its discs.
+- `tests/unit/test_rebuild_one_run.py` (#1181, #1182): an output
+  holding records (and no WAL waiting) is refused and left
+  byte-identical (not migrated);
+  one holding only `init`'s location is used; a leftover `-wal` is
+  refused; the stepwise way the refusal and the label line give (move
+  aside, every disc in one run) gives the one-shot catalog, where the
+  old merge into the first output kept a lost volume `VERIFIED`; a
+  disc of another archive is refused as the freshest disc and as the
+  stalest, in every order; a disc staged before a repository was added
+  still merges through its shared volumes; a catalog started again is
+  named as that; one folder named twice, or one disc in two folders,
+  is refused; a copy of a disc's `catalog.db` and `volume_info.json`
+  reads as the disc; the label line names the discs read and the
+  one-drive steps; a failed disc's partial output says to move it.
+- `tests/unit/test_cli_catalog.py::TestCmdCatalogRebuild` — the
+  command end to end: two discs, a second rebuild into the same output
+  (refused, the file unchanged), two archives (refused, nothing
+  written), a disc without `catalog.db`.
+- **Gap:** no test covers discs that disagree on *non-status* columns
+  (e.g. `repositories.name` drift) — `ON CONFLICT DO NOTHING` keeps
+  the freshest disc's value without a word.
 
 **Source refs:**
 - `build_parser()` (argparse) in `src/lcsas/cli/parser.py`
 - `cmd_catalog_rebuild` in `src/lcsas/cli/commands/catalog.py`
-- `rebuild_catalog` / `_read_source` / `_merge_disc_catalogs` in
+- `rebuild_catalog` / `_read_source` / `_refuse_other_archives` /
+  `_refuse_output_with_records` / `_merge_disc_catalogs` in
   `src/lcsas/db/rebuild.py`
 - `open_disc_catalog` / `disc_catalog_uri` in
   `src/lcsas/db/disc_catalog.py`
@@ -992,8 +1065,7 @@ status was added by the v4→v5 migration in the same module.  The
 volume-wide `DESTROYED` status left the graph (#907): no command wrote
 it.  It stays in the CHECK constraint, with no migration, because the
 tier-1 reader filters on it (`TIER1_REQUIRED_VOLUME_STATUS`) and an old
-catalog, or one rebuilt from an old disc catalog
-(`disc_catalog_status_adopted`), may hold it; readers still treat such a
+catalog, or one rebuilt from an old disc catalog, may hold it; readers still treat such a
 volume as out of service, and no status change of it is allowed.
 
 **Which event makes each change.**  Every `VolumeLifecycle` event, the
@@ -1020,7 +1092,6 @@ each event does from every start state is pinned by
 | `consolidation_finished`      | `lcsas consolidate --deprecate`                    | `VERIFIED`/`CONSOLIDATING → DEPRECATED`, and its discs in service deprecated (#1009); any other status, a pack relying on a disc that has not passed its check, or a location left without some of its packs (unless `--allow-fewer-locations`) is refused with a one-line reason, and no volume of the command changes (#905, #1178, #1179) |
 | `consolidation_abandoned`     | `lcsas session abort` of the consolidation's burn session (#817) | `CONSOLIDATING → VERIFIED` |
 | `never_burned_deleted`        | `lcsas session abort [--volume]`, `catalog reconcile --fix` | the volume is deleted when `may_delete` allows it |
-| `disc_catalog_status_adopted` | `lcsas catalog rebuild`                            | the freshest disc catalog's status (FMA-06), outside the graph, no note |
 | `own_disc_read_in_rebuild`    | `lcsas catalog rebuild`, reading the volume's own disc | `STAGING`/`BURNING → BURNED` (#678), no note |
 
 A check of the ISO image (`lcsas verify <label> --iso`, `lcsas verify --all --iso`)
