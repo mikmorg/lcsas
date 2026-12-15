@@ -877,9 +877,11 @@ class TestSplitRecordedUnderRepoId:
         db = tmp_path / "catalog.db"
         with locked_connection(db) as conn:
             record_split(conn, "alpha", 2, 5, 1)  # as builds before #571 did
+        # #1211: a recorded split, so the new split asks first: --yes.
         assert main([
             "--config", str(cfg),
             "password", "split", "--repo", "alpha", "--output", str(tmp_path / "s"),
+            "--yes",
         ]) == 0
         with locked_connection(db) as conn:
             (repo_id,) = [

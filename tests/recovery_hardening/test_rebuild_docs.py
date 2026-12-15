@@ -15,6 +15,7 @@ zero runtime cost and survive in environments with no optical hardware.
 The behavioural coverage lives in tests/unit/test_db_rebuild.py.
 """
 
+import re
 from pathlib import Path
 
 import pytest
@@ -75,9 +76,13 @@ def test_rebuild_section_explains_resurrection_warning():
         "The mixed-age rebuild section of RESTORE.txt does not show the "
         "stale-VERIFIED vs newer-DESTROYED conflict the warning reports."
     )
-    assert "lcsas verify" in window and "--disc" in window, (
+    # The command names the rebuilt catalog first: 'lcsas --catalog
+    # master.db verify <label> --disc ...' (#1242).
+    assert re.search(r"lcsas (--catalog \S+ )?verify", window) and (
+        "--disc" in window), (
         "The mixed-age rebuild section of RESTORE.txt does not tell the "
-        "operator to check a warned disc with 'lcsas verify <label> --disc'."
+        "operator to check a warned disc with "
+        "'lcsas --catalog master.db verify <label> --disc'."
     )
 
 

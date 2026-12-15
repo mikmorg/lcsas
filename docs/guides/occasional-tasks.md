@@ -505,11 +505,17 @@ disc and the old password.
    lcsas password card --repo family --output ~/lcsas/cards/family-password-card-2.txt
    ```
 
-   For share cards, split the new password into a new, empty folder, and
-   check two of the new cards:
+   For share cards, split the new password into a new, empty folder:
 
    ```bash
    lcsas password split --repo family --output ~/lcsas/cards/family-shares-2
+   ```
+
+   The split names the split the catalog records for the old password and
+   asks before it replaces it: type `yes`. Then check two of the new cards
+   (any K, for a K-of-N split):
+
+   ```bash
    lcsas password verify --repo family --share-file ~/lcsas/cards/family-shares-2/family-share-1-card.txt --share-file ~/lcsas/cards/family-shares-2/family-share-2-card.txt
    ```
 
@@ -715,9 +721,20 @@ copy of the catalog as it was when that disc was made.
    lcsas catalog rebuild /media/$USER/ARCHIVE_BD25_2026_0005 --output ~/lcsas/catalog.db
    ```
 
-   It prints what it found, and then what it could not know. More than one
-   disc may be named in one command; the newest disc is the one that
-   matters.
+   It prints what it found, and then what it could not know. The newest
+   disc is the one that matters: its catalog lists every older disc. The
+   discs of its burn session that the rebuild lists (no record of where
+   they are kept, or of whether they were burned) are recorded in step 2.
+   With a drive for each disc, more than one disc may be named in the one
+   command, each once; with one drive, read only the newest disc, or copy
+   `catalog.db` and `volume_info.json` of each disc into a folder of its
+   own and name those folders.
+
+   The rebuild refuses a catalog file that already holds records. To read
+   a disc with a higher number found later, move the rebuilt catalog aside
+   as above and rebuild from that disc (the rebuild prints those steps).
+   It also refuses discs of two archives, naming each disc and its backup
+   sets (repositories): leave out the discs of the other archive.
 
 2. Record the discs of the newest burn session. The copy on a disc was made
    just before that disc was burned, so it does not know where the discs
@@ -731,6 +748,10 @@ copy of the catalog as it was when that disc was made.
    lcsas verify ARCHIVE_BD25_2026_0005 --location Offsite_Safe
    lcsas verify ARCHIVE_BD25_2026_0005 --location Bank_Box
    ```
+
+   Do the same, with its own label, for every other disc the rebuild lists:
+   a volume of that burn session staged before the newest disc, whose disc
+   was not read, comes back with no record of whether it was burned.
 
 3. Record again whatever you did after that newest disc was staged. The
    rebuilt catalog cannot know it: a disc deprecated, destroyed or lost

@@ -83,9 +83,11 @@ def _change_password(inst: ScratchInstall, new: str) -> str:
     return fresh
 
 
-def _split(inst: ScratchInstall, out: Path) -> None:
+def _split(inst: ScratchInstall, out: Path, *extra: str) -> None:
+    """A split of alpha; a second one replaces the recorded split, so it
+    asks first (#1211) and is given ``--yes`` here."""
     assert inst.lcsas("password", "split", "--repo", "alpha", "-k", "2",
-                      "-n", "3", "--output", str(out)) == 0
+                      "-n", "3", "--output", str(out), *extra) == 0
 
 
 def _stage_and_burn(inst: ScratchInstall) -> str:
@@ -134,7 +136,7 @@ def test_stage_refuses_until_the_new_password_is_split(
 
     # The new password split: staged, and the new cards open the new disc.
     cards = inst.root / "cards2"
-    _split(inst, cards)
+    _split(inst, cards, "--yes")
     (row,) = inst.query("SELECT encryption_key_id FROM repositories")
     assert row[0] == new_key
     caplog.clear()
@@ -322,7 +324,7 @@ def test_refusal_and_new_split_say_keep_the_old_cards(
 
     caplog.clear()
     with caplog.at_level(logging.INFO):
-        _split(inst, inst.root / "cards2")
+        _split(inst, inst.root / "cards2", "--yes")
     assert _KEEP_OLD in caplog.text
 
 

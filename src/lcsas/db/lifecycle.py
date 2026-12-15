@@ -1216,20 +1216,11 @@ class VolumeLifecycle:
     # Catalog rebuild
     # -----------------------------------------------------------------
 
-    def disc_catalog_status_adopted(self, volume_id: int, status: str) -> None:
-        """A catalog rebuild takes the volume's status from the freshest
-        disc catalog that lists it, downgrades included.  No note: the
-        rebuilt catalog's newest timestamp is its freshness."""
-        self._conn.execute(
-            "UPDATE volumes SET status = ? WHERE volume_id = ?",
-            (status, volume_id),
-        )
-
     def own_disc_read_in_rebuild(self, volume_id: int) -> None:
         """A catalog rebuild read the volume's own disc: a STAGING or
         BURNING volume becomes BURNED (#678; its disc is not recorded,
-        and ``verify --disc --location`` records it).  No note, as
-        :meth:`disc_catalog_status_adopted`."""
+        and ``verify --disc --location`` records it).  No note: the
+        rebuilt catalog's newest timestamp is its freshness."""
         self._conn.execute(
             "UPDATE volumes SET status = 'BURNED' WHERE volume_id = ?",
             (volume_id,),

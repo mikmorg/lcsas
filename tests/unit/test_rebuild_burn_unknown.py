@@ -24,7 +24,7 @@ import pytest
 
 from lcsas.cli.main import main
 from lcsas.db.connection import get_connection
-from lcsas.db.rebuild import rebuild_catalog
+from lcsas.db.rebuild import RebuildRefusedError, rebuild_catalog
 from lcsas.db.repos import register_repo
 from lcsas.db.schema import create_all
 from lcsas.db.volumes import get_volume_by_label
@@ -125,9 +125,10 @@ def test_rebuild_marks_and_lists_the_unread_volume(two_sessions, caplog):
     assert note.startswith("Catalog rebuild: burn state unknown")
     assert _notes(env["db"], env["x"]) == []
 
-    # Rebuilt again into the same output: listed once, noted once.
-    result = rebuild_catalog([env["x_tree"]], env["db"])
-    assert result.burn_unknown == []
+    # Rebuilt again into the same output: refused (#1181), and the note
+    # is still there once.
+    with pytest.raises(RebuildRefusedError, match="already holds"):
+        rebuild_catalog([env["x_tree"]], env["db"])
     assert len(_notes(env["db"], env["y"])) == 1
 
 
@@ -283,9 +284,9 @@ def test_never_burned_never_overrides_the_737_refusal(
     assert _labels(db) == before
 
 
-def test_volume_the_output_catalog_had_is_not_marked(tmp_path):
-    """Rebuilding into a catalog that already knows a waiting volume
-    leaves that volume as it was: its own catalog knows it."""
+def test_a_rebuild_into_the_master_catalog_is_refused(tmp_path):
+    """#1181: a rebuild into the master catalog, which knows a waiting
+    volume, is refused and leaves the catalog as it was."""
     config = _config(tmp_path)
     conn = get_connection(config.db_path)
     create_all(conn)
@@ -300,16 +301,19 @@ def test_volume_the_output_catalog_had_is_not_marked(tmp_path):
     conn.close()
     (y,) = [m.volume_label for m in s1.manifests]
     (x,) = [m.volume_label for m in s2.manifests]
-    result = rebuild_catalog([s2.staging_dir / x], config.db_path)
-    assert result.ok
-    assert result.burn_unknown == []
+    before = config.db_path.read_bytes()
+    with pytest.raises(RebuildRefusedError, match="already holds 2 volume"):
+        rebuild_catalog([s2.staging_dir / x], config.db_path)
+    assert config.db_path.read_bytes() == before
     assert _notes(config.db_path, y) == []
 
 
 def test_a_later_rebuild_still_takes_a_fresher_disc(tmp_path):
-    """The note must not make the rebuilt catalog look newer than its
-    discs: rebuilt again with a fresher disc, the volume takes that
-    disc's view (here: burned and verified at Home)."""
+    """After a rebuild that noted a volume's burn state as unknown, the
+    owner finds a fresher disc and reads it the way the rebuild says
+    (#1181): the noted catalog moved aside, every disc in one command.
+    The volume takes that disc's view (here: burned and verified at
+    Home), as a rebuild of both discs at once gives it."""
     config = _config(tmp_path)
     conn = get_connection(config.db_path)
     create_all(conn)
@@ -334,7 +338,12 @@ def test_a_later_rebuild_still_takes_a_fresher_disc(tmp_path):
     assert _labels(db)[y] == "STAGING"
     assert len(_notes(db, y)) == 1
 
-    result = rebuild_catalog([s3.staging_dir / z], db)
+    aside = tmp_path / "aside"
+    aside.mkdir()
+    for side in (db, Path(f"{db}-wal"), Path(f"{db}-shm")):
+        if side.exists():
+            side.rename(aside / side.name)
+    result = rebuild_catalog([s2.staging_dir / x, s3.staging_dir / z], db)
     assert result.ok
     assert not any(y in w for w in result.warnings), result.warnings
     assert _labels(db)[y] == "VERIFIED"

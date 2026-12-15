@@ -834,7 +834,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--output", "-o",
         type=Path,
         required=True,
-        help="Path for the rebuilt master catalog (created or merged into).",
+        help="Path for the rebuilt master catalog: a new file, or one "
+             "that holds no catalog records.",
     )
 
     cat_backup_p = cat_sub.add_parser(
@@ -1385,6 +1386,12 @@ def build_parser() -> argparse.ArgumentParser:
              "(repeatable). With K cards the password is also checked "
              "against the repository.",
     )
+    key_split.add_argument(
+        "--yes", action="store_true",
+        help="Replace the split the catalog already records for the "
+             "repository without asking (for scripts). Without a terminal, "
+             "replacing it needs --yes.",
+    )
 
     key_verify = key_sub.add_parser(
         "verify",
@@ -1469,6 +1476,12 @@ def build_parser() -> argparse.ArgumentParser:
              "4 hex chars of SHA-256(password); it leaks ~16 bits of an "
              "oracle (negligible against a high-entropy password) and lets "
              "an heir confirm they typed the password correctly.",
+    )
+    key_card.add_argument(
+        "--no-verify-repo", action="store_true",
+        help="Do not check that the password in password_file opens the "
+             "repository's key files: the card is then made even when it "
+             "does not.",
     )
     key_card.add_argument(
         "--check", type=Path, default=None, metavar="PASSWORD_FILE",

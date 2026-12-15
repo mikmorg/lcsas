@@ -262,8 +262,8 @@ class Case:
     defaults: str = ""
     #: The config and the records disagree: staged with
     #: --allow-split-drift.  #1160 decision 7 changes these pages (the
-    #: record will win on every page); the cases with no drift must
-    #: never move.
+    #: record will win on every page; on the estate card it does since
+    #: #1212); the cases with no drift must never move.
     drift: bool = False
 
 
@@ -390,9 +390,9 @@ def test_what_the_golden_pages_say() -> None:
     assert "  videos: any 3 of 5 share cards rebuild its password\n" in card
     assert "  documents: an ordinary password (not split)\n" in card
 
-    # Today, with drift allowed, the pages follow the config for whether
-    # a set is split, and the record for its K and N; a set with no
-    # record of its own keeps its config K/N in a config with several
+    # Today, with drift allowed, the disc pages follow the config for
+    # whether a set is split, and the record for its K and N; a set with
+    # no record of its own keeps its config K/N in a config with several
     # tables (#626), and borrows another set's record in a config with
     # one table or none.  Decision 7 (#1160) replaces this.
     info = page("drift", "PASSWORD_INFO.txt")
@@ -400,11 +400,17 @@ def test_what_the_golden_pages_say() -> None:
     assert "      videos : any 2 of 3 share cards\n" in info
     assert "Every other backup set (documents) has an ordinary password." in info
     assert "ANY 3 of them" in page("no_tables_drift", "PASSWORD_INFO.txt")
+    assert "ANY 3 of them" in page("one_table_drift", "PASSWORD_INFO.txt")
+    # The estate card already follows decision 7 (#1212): each table's
+    # set is split exactly as the catalog records it.  With no table at
+    # all it still shows [defaults].
+    card = page("drift", "estate_card.txt")
+    assert "  documents: any 2 of 4 share cards rebuild its password\n" in card
+    assert "  photos: any 3 of 5 share cards rebuild its password\n" in card
+    assert "  videos: an ordinary password (not split)\n" in card
     assert "Any 2 of 3 share cards" in page("no_tables_drift",
                                             "estate_card.txt")
-    assert "ANY 3 of them" in page("one_table_drift", "PASSWORD_INFO.txt")
-    assert "Any 2 of 3 share cards" in page("one_table_drift",
-                                            "estate_card.txt")
+    assert "share card" not in page("one_table_drift", "estate_card.txt")
 
 
 def test_the_estate_card_before_there_is_a_catalog(tmp_path: Path) -> None:
