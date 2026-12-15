@@ -701,11 +701,13 @@ restore.sh drives the swaps for them:
 
   - It reads the list (first line exactly "# lcsas-pack-list 1
     complete=yes") from the set's folder or the newest data disc in a
-    drive, and copies that folder's config, keys/, index/,
-    snapshots/ and the list into <tools>/tier2-repo/<id>/.  The list
-    and the snapshots are always taken from the same folder; when it
-    is not the folder the run announced, restore.sh says so and adds
-    that folder's keys.
+    drive, and copies that folder's config, keys/, index/ and the
+    list into <tools>/tier2-repo/<id>/, with the set's own snapshots/
+    (the ones the run announced).  The list and the index are always
+    taken from the same folder; when it is not the set's folder, it
+    is used only if it holds every snapshot of the set's folder (else
+    tiers 2 and 2b are skipped, with the reason), and restore.sh says
+    so and adds the set's keys.
   - It looks for each listed pack in the pack cache, in
     <tools>/tier2-repo/packs and on each data disc in a drive (only
     names of 64 hex digits count: a .part file, or a link to nothing,

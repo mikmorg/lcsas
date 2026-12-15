@@ -3298,11 +3298,14 @@ t2_list_state() {
 
 # t2_list_find: the pack list tiers 2 and 2b go by, for the chosen set
 # ($REPO): T2_LIST (the file) and T2_META (its folder, whose config,
-# keys/, index/ and snapshots/ go with it: the list speaks for the
-# snapshots beside it, not for another disc's).  The set's own folder
+# keys/ and index/ go with it: the list speaks for the snapshots beside
+# it, through that index, not for another disc's).  The set's own folder
 # first, then each data disc in a drive, newest first; the first list
-# found decides.  1 when there is none they may use, with the reason in
-# words in T2_LIST_WHY.
+# found decides.  A list in another folder than $REPO is used only when
+# that folder holds every snapshot of $REPO (t2_covers): tiers 2 and 2b
+# restore $REPO's snapshots, the ones the run named, so the list must
+# speak for each of them.  1 when there is none they may use, with the
+# reason in words in T2_LIST_WHY.
 t2_list_find() {
     T2_LIST=""; T2_META=""; T2_LIST_WHY=""
     _tl_id="${REPO##*/}"
@@ -3327,6 +3330,10 @@ t2_list_find() {
         fi
         case "$(t2_list_state < "$_tl_dir/LCSAS_PACKS.txt")" in
             ok)
+                if ! t2_covers "$_tl_dir"; then
+                    T2_LIST_WHY="the pack list in $_tl_dir does not cover its snapshot $T2_UNCOVERED (a newer data disc may carry one that does)"
+                    return 1
+                fi
                 T2_LIST="$_tl_dir/LCSAS_PACKS.txt"; T2_META="$_tl_dir"
                 return 0 ;;
             empty)
@@ -3345,6 +3352,24 @@ t2_list_find() {
         T2_LIST_WHY="no data disc is in a drive (the pack list is on the data discs)"
     fi
     return 1
+}
+
+# t2_covers DIR: 0 when DIR is $REPO, or DIR/snapshots/ holds every
+# snapshot file of $REPO/snapshots/ (they are named by their content);
+# else 1, with the first one missing in T2_UNCOVERED.  A complete pack
+# list speaks for the snapshots beside it (FORMAT.txt, "PACK LIST"), so
+# it speaks for every snapshot of $REPO only then.
+t2_covers() {
+    T2_UNCOVERED=""
+    [ "$1" != "$REPO" ] || return 0
+    for _tc_f in "$REPO/snapshots"/*; do
+        [ -e "$_tc_f" ] || continue
+        if [ ! -f "$1/snapshots/${_tc_f##*/}" ]; then
+            T2_UNCOVERED="${_tc_f##*/}"
+            return 1
+        fi
+    done
+    return 0
 }
 
 # t2_hasher: T2_HASH, the command that prints a file's SHA-256 (sha256sum,
@@ -3569,11 +3594,15 @@ t2_assemble() {
     rm_tree "$T2_REPO" || true
     mkdir -p "$T2_REPO"
     # The list goes with them: the disc it is on may be taken out at the
-    # disc prompt.
+    # disc prompt.  snapshots/ is $REPO's: tiers 2 and 2b restore the
+    # snapshot the run named (t2_list_find checked that the list's folder
+    # holds each of them, so its index has what they need).
     for _ta_e in config keys index snapshots LCSAS_PACKS.txt; do
-        if ! cp -R "$T2_META/$_ta_e" "$T2_REPO/" 2>/dev/null; then
+        _ta_from="$T2_META"
+        [ "$_ta_e" != snapshots ] || _ta_from="$REPO"
+        if ! cp -R "$_ta_from/$_ta_e" "$T2_REPO/" 2>/dev/null; then
             printf '[tier 2] skipped: could not copy %s of the backup set from %s\n' \
-                   "$_ta_e" "$T2_META" >&2
+                   "$_ta_e" "$_ta_from" >&2
             return 1
         fi
     done
@@ -3581,11 +3610,13 @@ t2_assemble() {
     # keys added below would then be refused.
     make_writable "$T2_REPO"
     if [ "$T2_META" != "$REPO" ]; then
-        # The list speaks for the index and snapshots beside it, so they
-        # come from its folder; the keys of the folder in use are added
-        # (keys are only ever added), so the password checked still opens it.
+        # The list speaks for the snapshots beside it through the index
+        # beside it, so the index comes from its folder; the snapshots
+        # are $REPO's (each of them is there too, t2_covers); the keys of
+        # the folder in use are added (keys are only ever added), so the
+        # password checked still opens it.
         printf '[tier 2] the pack list is in %s: tiers 2 and 2b read the\n' "$T2_META" >&2
-        printf '         backup set'"'"'s index and snapshots from there, not from %s\n' \
+        printf '         backup set'"'"'s index from there, not from %s\n' \
                "$REPO" >&2
         [ ! -d "$REPO/keys" ] || cp -R "$REPO/keys/." "$T2_REPO/keys/" 2>/dev/null || true
         make_writable "$T2_REPO"

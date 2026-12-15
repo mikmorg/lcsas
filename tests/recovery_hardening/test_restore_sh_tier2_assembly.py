@@ -685,6 +685,64 @@ def test_a_bad_row_makes_the_list_unknown(tmp_path: Path) -> None:
     assert "TIER3_RAN" in res.stdout
 
 
+#: A snapshot the set's folder holds (the run names it) and the older
+#: data disc with the pack list does not, and one only that disc holds.
+SNAP_NEW = "b" * 64
+SNAP_DISC_ONLY = "c" * 64
+
+
+def _list_on_the_older_disc(fx: Fixture, *, disc1_snaps: tuple[str, ...]) -> None:
+    """The newer data disc (disc2) carries no pack list and a snapshot
+    SNAP_NEW the META copy has too, so the set's folder holds it however
+    the run picks that folder; the older disc (disc1) keeps its complete
+    list, with the snapshots in ``disc1_snaps`` added beside it."""
+    for meta in (fx.recovery / "metadata" / "alpha",
+                 fx.mounts / "disc2" / "metadata" / "alpha"):
+        (meta / "snapshots" / SNAP_NEW).write_bytes(b"newer snapshot")
+    (fx.mounts / "disc2" / "metadata" / "alpha" / "LCSAS_PACKS.txt").unlink()
+    for snap in disc1_snaps:
+        (fx.mounts / "disc1" / "metadata" / "alpha" / "snapshots" / snap).write_bytes(
+            snap.encode())
+
+
+def test_a_list_that_does_not_cover_the_set_s_snapshots_skips(tmp_path: Path) -> None:
+    """The only pack list is on an older disc that lacks a snapshot of
+    the set's folder: it cannot speak for that snapshot, so tiers 2 and
+    2b are skipped with the reason (S2 of the PR 3 review), and tier 3
+    restores."""
+    fx = _fixture(tmp_path)
+    _list_on_the_older_disc(fx, disc1_snaps=())
+    res = _run(fx)
+    assert res.returncode == 0, res.stderr
+    assert "[tier 2] skipped: tiers 2 and 2b cannot read this backup set:" in res.stderr
+    assert f"does not cover its snapshot {SNAP_NEW}" in res.stderr, res.stderr
+    assert "TIER3_RAN" in res.stdout and "STUB rustic" not in res.stdout
+    assert not _repo(fx).exists(), "tier2-repo was put together"
+
+
+def test_a_list_that_covers_them_restores_the_set_s_snapshots(tmp_path: Path) -> None:
+    """The older disc's list holds every snapshot of the set's folder
+    (and one more): tier 2 restores, reading the list's index and the
+    set's own snapshots, so it restores the snapshot the run named and
+    never one only that disc holds."""
+    fx = _fixture(tmp_path)
+    _list_on_the_older_disc(fx, disc1_snaps=(SNAP_NEW, SNAP_DISC_ONLY))
+    disc1_index = fx.mounts / "disc1" / "metadata" / "alpha" / "index"
+    (disc1_index / ("d" * 64)).write_bytes(b"the list's index")
+    _exe(fx.recovery / "bin" / HOST_TARGET / "rustic-static",
+         _STUB.format(kind="rustic").replace(
+             "echo \"STUB rustic RESTORED\"",
+             'cp -RP "$repo" "$STUB_COPY"; echo "STUB rustic RESTORED"'))
+    res = _run(fx, STUB_COPY=str(tmp_path / "seen"))
+    assert res.returncode == 0, res.stderr
+    assert "STUB rustic RESTORED" in res.stdout, res.stdout + res.stderr
+    assert "[tier 2] the pack list is in" in res.stderr, res.stderr
+    seen = tmp_path / "seen"
+    assert {p.name for p in (seen / "snapshots").iterdir()} == {"0" * 64, SNAP_NEW}
+    assert ({p.name for p in (seen / "index").iterdir()}
+            == {p.name for p in disc1_index.iterdir()})
+
+
 def test_no_data_disc_in_a_drive(tmp_path: Path) -> None:
     fx = _fixture(tmp_path, mounted=())
     res = _run(fx, LCSAS_ALLOW_NO_PACK_SEARCH="1")
