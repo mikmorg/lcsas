@@ -157,20 +157,23 @@ of the above, and only that (owner, #1231): it never copies a pack
 and never asks for a disc.
   1. The list as in step 1 above: the set's folder, else a data disc
      in a drive; only "# lcsas-pack-list 1 complete=yes" with at
-     least one pack.
+     least one pack, and, from a data disc, only when that disc's
+     folder holds every snapshot of the set's folder.
   2. It runs only when ONE place already holds every listed pack, as
      data\<xx>\<id>: the pack cache (LCSAS_PACK_CACHE_DIR, else the
      tools folder's pack-cache, which holds the discs tier 1 has
      read), or one data disc in a drive.  Packs from two places are
      never mixed.
-  3. config, keys\, index\ and snapshots\ are copied from the list's
-     folder into <tools>\tier2-repo\<id>\, and data\ there is a
-     junction (mklink /J, no administrator needed) to that place's
-     data\.  rustic-static.exe restores from it with --no-cache.
+  3. config, keys\ and index\ are copied from the list's folder, and
+     snapshots\ from the set's folder (the snapshot the run named),
+     into <tools>\tier2-repo\<id>\, and data\ there is a junction
+     (mklink /J, no administrator needed) to that place's data\.
+     rustic-static.exe restores from it with --no-cache.
   4. The junction is removed as soon as rustic-static.exe has run,
      with rmdir and no /s (the link only, never the packs it points
-     to), and at the start of every run.  While tier2-repo is still
-     there, the tools folder is not deleted.
+     to), at the start of every run, and before the tools folder
+     goes.  While a tier2-repo is still there, in the tools folder or
+     in its in-place\ folder, the tools folder is not deleted.
 So on Windows a set spread over several data discs, with no pack
 cache that holds all of it, has no tier 2: restore.bat says so
 ("rustic-static.exe cannot restore this backup set either ... On
@@ -180,7 +183,8 @@ tests/recovery_hardening/test_restore_bat_tier2_junction_wine.py.
 
   * tier 1 exits 0: done.
   * tier 1 exits 77 (wrong password), 75 (q at the disc prompt), 74
-    (disk full) or 4 (finished without some items): as before, never
+    (disk full) or 4 (finished without some items), or is stopped
+    with Ctrl-C (-1073741510, restore.sh's 130): as before, never
     tier 2.
   * any other exit, or a crash, for a set read from the discs: tier 2
     when one place holds the whole set (above).  Otherwise, or when
@@ -190,14 +194,15 @@ tests/recovery_hardening/test_restore_bat_tier2_junction_wine.py.
   * any other exit, for a set with its own data\: try tier 2.
   * no lcsas-restore.exe at all (antivirus quarantined it, say), for
     a set read from the discs: tier 2 when one place holds the whole
-    set (when that tier 2 fails, "no working recovery method" and
-    exit 1, as for a set with its own data\).  Otherwise stop at
-    once, before the folder and the
+    set (not for --list-snapshots: only lcsas-restore.exe lists
+    them).  Otherwise stop at once, before the folder and the
     password, with exit 64 and a message that the program is missing
     and may have been removed by antivirus (#631).  Restore the .exe
     (RESTORE_WINDOWS.txt, "SMARTSCREEN WARNING") and start again from
-    the META disc, or use the Python reader.  For a set with its own
-    data\: try tier 2.
+    the META disc, or use the Python reader.  When tier 2 runs and
+    does not restore the set, or the set cannot be put together for
+    it, the same stop and exit 64, saying rustic-static.exe was tried.
+    For a set with its own data\: try tier 2.
   * tier 2 says the password is wrong: stop with 77, as tier 1.
 
 TIER 2b: STOCK RESTIC / RUSTIC (INDEPENDENT AUDITED READER)

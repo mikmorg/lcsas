@@ -19,7 +19,9 @@ Its arguments go to rustic-static.argv.  The runs do not relocate
 (LCSAS_NO_RELOCATE=1: wine cannot end a batch at (goto)), so the tools
 folder is C:\lcsas-tools-N\in-place, which the script deletes with
 rmdir /s at the end: the junction must be gone by then, and the place
-it pointed to must still hold every pack.
+it pointed to must still hold every pack.  One test runs the relocated
+copy instead, started as the relaunch line starts it (LCSAS_RELOCATED),
+and then the rest of that line, which deletes the tools folder.
 
 The tests that need a junction skip when wine's cmd makes none (a
 module probe runs mklink /J by itself first); the others need wine and
@@ -226,20 +228,22 @@ class _Meta:
     repo: Path
 
 
-def _meta(work: Path, rig: _Rig, *, tier1_rc: int | None) -> _Meta:
+def _meta(work: Path, rig: _Rig, *, tier1_rc: int | None, t2_rc: int = 0,
+          probe: str | None = None) -> _Meta:
     """The META disc: restore.bat, the set alpha (no pack list, as on a
-    META disc), the stub as rustic-static.exe (exit 0, says NEXT_TIER_RAN,
-    probes the first pack under its --repository) and, unless
-    ``tier1_rc`` is None, the stub as lcsas-restore.exe exiting with it."""
+    META disc), the stub as rustic-static.exe (exit ``t2_rc``, says
+    NEXT_TIER_RAN, probes ``probe`` under its --repository, the first
+    pack by default) and, unless ``tier1_rc`` is None, the stub as
+    lcsas-restore.exe exiting with it."""
     root = work / "meta"
     scripts = root / "recovery" / "scripts"
     scripts.mkdir(parents=True)
     shutil.copy2(RESTORE_BAT, scripts / "restore.bat")
     bindir = root / "recovery" / "bin" / TRIPLE
     bindir.mkdir(parents=True)
-    _bat_place(rig.wine.stub, bindir / "rustic-static.exe", 0, (NEXT_TIER_RAN,))
+    _bat_place(rig.wine.stub, bindir / "rustic-static.exe", t2_rc, (NEXT_TIER_RAN,))
     (bindir / "rustic-static.probe").write_text(
-        f"data\\{PACKS[0][:2]}\\{PACKS[0]}\n")
+        (probe or f"data\\{PACKS[0][:2]}\\{PACKS[0]}") + "\n")
     if tier1_rc is not None:
         _bat_place(rig.wine.stub, bindir / "lcsas-restore.exe", tier1_rc)
     repo = root / "metadata" / SET
@@ -256,7 +260,8 @@ class _Ran:
 
 
 def _run(rig: _Rig, meta: _Meta, drives: dict[str, Path],
-         env_extra: dict[str, str] | None = None) -> _Ran:
+         env_extra: dict[str, str] | None = None, *,
+         args: tuple[str, ...] = (), tools_name: str | None = None) -> _Ran:
     """restore.bat from E: (the META disc), the other drives mapped, the
     folder question answered E:\\restored, as the script contract runs it."""
     wine = rig.wine
@@ -265,7 +270,7 @@ def _run(rig: _Rig, meta: _Meta, drives: dict[str, Path],
     for letter, path in drives.items():
         _map_drive(wine.prefix, letter, path)
     wine.runs += 1
-    name = f"lcsas-tools-t2-{wine.runs}"
+    name = tools_name or f"lcsas-tools-t2-{wine.runs}"
     env = {
         **wine.env,
         "LCSAS_NO_RELOCATE": "1",
@@ -283,7 +288,7 @@ def _run(rig: _Rig, meta: _Meta, drives: dict[str, Path],
         env.pop(var, None)
     env.update(env_extra or {})
     res = subprocess.run(
-        ["wine", "cmd", "/c", "E:\\recovery\\scripts\\restore.bat"],
+        ["wine", "cmd", "/c", "E:\\recovery\\scripts\\restore.bat", *args],
         input="E:\\restored\n", env=env, capture_output=True, text=True,
         errors="replace", timeout=180)
     argv_file = meta.bindir / "rustic-static.argv"
@@ -490,3 +495,221 @@ def test_a_junction_an_earlier_run_left_is_removed_not_followed(
     assert ran.rc == 0, f"rc={ran.rc}\n{out}"
     assert "Restore complete." in out, out
     _tier2_folder_gone(rig, ran)
+
+
+# ── Review of PR 3 (#1231): snapshots, Ctrl-C, no tier 1, long paths ──
+
+
+#: A snapshot the set's folder holds (the run names it) and one only the
+#: data disc with the pack list holds.
+SNAP_NEW = "s-new"
+SNAP_DISC_ONLY = "s-disc-only"
+TRIED = "rustic-static.exe was tried instead, and did not restore"
+
+
+def _disc_with_list(tmp_path: Path, snaps: tuple[str, ...]) -> Path:
+    """Data disc F: every pack, the set's folder with a complete pack
+    list and the snapshot s1 plus ``snaps``."""
+    disc = _data_disc(tmp_path / "disc_f", (0, 1, 2, 3))
+    folder = disc / "metadata" / SET
+    _set_folder(folder, "k-disc")
+    for snap in snaps:
+        (folder / "snapshots" / snap).write_text("snapshot\n")
+    _write_list(folder, _list())
+    return disc
+
+
+def test_a_list_that_lacks_a_snapshot_of_the_set_is_not_used(
+        rig: _Rig, tmp_path: Path) -> None:
+    """The set's folder on the META disc has a snapshot (SNAP_NEW) the
+    data disc's folder, where the pack list is, does not: that list does
+    not speak for it, so rustic-static.exe does not run, and with
+    lcsas-restore.exe missing the run stops with 64, saying why."""
+    meta = _meta(tmp_path, rig, tier1_rc=None)
+    (meta.repo / "snapshots" / SNAP_NEW).write_text("newer snapshot\n")
+    disc = _disc_with_list(tmp_path, ())
+    ran = _run(rig, meta, {"f": disc})
+    out = ran.out
+    assert ran.rc == 64, f"rc={ran.rc}\n{out}"
+    assert CANNOT in out, out
+    assert (f"the pack list in F:\\metadata\\{SET} does not cover its snapshot "
+            f"{SNAP_NEW}") in out, out
+    for never in ("[tier 2]", NEXT_TIER_RAN, SPREAD):
+        assert never not in out, f"{never!r}\n{out}"
+    assert ran.argv == [], ran.argv
+
+
+def test_a_list_that_holds_them_all_restores_the_set_s_own_snapshots(
+        rig: _Rig, tmp_path: Path) -> None:
+    """The data disc's folder holds every snapshot of the set's folder,
+    and one more: tier 2 runs, with the set's snapshots, not the disc's.
+    The stub probes the snapshot only the disc holds and must not find
+    it under --repository."""
+    _needs_junction(rig)
+    meta = _meta(tmp_path, rig, tier1_rc=None, probe=f"snapshots\\{SNAP_DISC_ONLY}")
+    (meta.repo / "snapshots" / SNAP_NEW).write_text("newer snapshot\n")
+    disc = _disc_with_list(tmp_path, (SNAP_NEW, SNAP_DISC_ONLY))
+    ran = _run(rig, meta, {"f": disc})
+    out = ran.out
+    assert ran.rc == 0, f"rc={ran.rc}\n{out}"
+    assert "[tier 2] reading the packs in F:\\data" in out, out
+    assert NEXT_TIER_RAN in out, out
+    assert "STUB_PROBE_MISSING" in out and PROBE_OK not in out, (
+        f"tier 2 saw the disc's own snapshot\n{out}")
+    assert _packs_intact(disc, (0, 1, 2, 3)) == []
+    _tier2_folder_gone(rig, ran)
+
+
+def test_ctrl_c_in_tier1_never_starts_tier2(rig: _Rig, tmp_path: Path) -> None:
+    """Tier 1 stopped with Ctrl-C (0xC000013A, cmd's -1073741510): the
+    reader stopped it, as restore.sh's 130.  One place holds the set, but
+    tier 2 does not start: tier 1's stop, and the run can carry on."""
+    meta = _meta(tmp_path, rig, tier1_rc=-1073741510)
+    _write_list(meta.repo, _list())
+    disc = _data_disc(tmp_path / "disc_f", (0, 1, 2, 3))
+    ran = _run(rig, meta, {"f": disc})
+    out = ran.out
+    assert ran.rc != 0, out
+    assert "The restore stopped before it finished (code -1073741510)." in out, out
+    assert "It was stopped with Ctrl-C." in out, out
+    for never in ("[tier 2]", NEXT_TIER_RAN, "trying tier 2", CANNOT):
+        assert never not in out, f"{never!r}\n{out}"
+    assert ran.argv == [], ran.argv
+
+
+def test_tier2_that_did_not_restore_with_tier1_missing_stops_with_64(
+        rig: _Rig, tmp_path: Path) -> None:
+    """lcsas-restore.exe missing, one place holds the set, and
+    rustic-static.exe fails (exit 1), or, where wine's cmd makes no
+    junction, the set cannot be put together: the run stops as when no
+    place held it, exit 64 with the quarantine advice and "was tried",
+    never "no working recovery method" (which names a missing
+    rustic-static.exe)."""
+    meta = _meta(tmp_path, rig, tier1_rc=None, t2_rc=1)
+    _write_list(meta.repo, _list())
+    disc = _data_disc(tmp_path / "disc_f", (0, 1, 2, 3))
+    ran = _run(rig, meta, {"f": disc})
+    out = ran.out
+    assert ran.rc == 64, f"rc={ran.rc}\n{out}"
+    assert "ERROR: the restore program is missing:" in out, out
+    assert TRIED in out, out
+    assert "no working recovery method" not in out, out
+    assert out.count(CANNOT) <= 1, out
+    if rig.no_junction:
+        assert "a junction to F:\\data could not be made" in out, out
+    else:
+        assert "[tier 2] failed with exit code 1." in out, out
+    assert _packs_intact(disc, (0, 1, 2, 3)) == []
+    assert _no_tier2_folder(ran) == [] or rig.no_unlink, _no_tier2_folder(ran)
+
+
+def test_list_snapshots_with_tier1_missing_still_stops_with_64(
+        rig: _Rig, tmp_path: Path) -> None:
+    """--list-snapshots: only lcsas-restore.exe lists the snapshots, so
+    with it missing the run stops with 64 as before rc16, although one
+    place holds every pack of the set."""
+    meta = _meta(tmp_path, rig, tier1_rc=None)
+    _write_list(meta.repo, _list())
+    disc = _data_disc(tmp_path / "disc_f", (0, 1, 2, 3))
+    ran = _run(rig, meta, {"f": disc}, args=("--list-snapshots",))
+    out = ran.out
+    assert ran.rc == 64, f"rc={ran.rc}\n{out}"
+    assert "ERROR: the restore program is missing:" in out, out
+    for never in ("[tier 2]", NEXT_TIER_RAN, "rustic-static.exe restores this"):
+        assert never not in out, f"{never!r}\n{out}"
+
+
+def test_a_path_too_long_for_windows_is_said_as_such(rig: _Rig, tmp_path: Path) -> None:
+    """A tools folder so deep that the path of a pack under tier2-repo
+    would be 260 characters or more: the set is not put together, and
+    the reason names the length (not "a junction could not be made")."""
+    meta = _meta(tmp_path, rig, tier1_rc=None)
+    _write_list(meta.repo, _list())
+    disc = _data_disc(tmp_path / "disc_f", (0, 1, 2, 3))
+    name = f"lcsas-tools-t2-long-{rig.wine.runs + 1}-" + "x" * 160
+    ran = _run(rig, meta, {"f": disc}, tools_name=name)
+    out = ran.out
+    assert ran.rc == 64, f"rc={ran.rc}\n{out}"
+    assert "would be longer than Windows allows (260 characters)" in out, out
+    assert "could not be made" not in out, out
+    assert ran.argv == [], ran.argv
+
+
+def test_a_relocated_run_leaves_no_junction_for_the_relaunch_line(
+        rig: _Rig, tmp_path: Path) -> None:
+    """The relocated copy (LCSAS_RELOCATED set, as the relaunch line sets
+    it) in a tools folder where earlier runs left a junction in
+    tier2-repo\\ and in in-place\\tier2-repo\\.  It removes both by
+    themselves; at its end it writes .done, and the relaunch line, run
+    as wine can run it (without its "(goto) 2>nul & "), deletes the tools
+    folder with rmdir /s.  The folders the junctions pointed to must be
+    whole.  Where wine's rmdir cannot remove a junction, the copy must
+    keep the tools folder (no .done): an xfail then, never a delete."""
+    _needs_junction(rig)
+    wine = rig.wine
+    meta = _meta(tmp_path, rig, tier1_rc=0)
+    wine.runs += 1
+    name = f"lcsas-tools-t2-reloc-{wine.runs}"
+    tools = wine.prefix / "drive_c" / name
+    scripts = tools / "recovery" / "scripts"
+    scripts.mkdir(parents=True)
+    shutil.copy2(RESTORE_BAT, scripts / "restore.bat")
+    bindir = tools / "recovery" / "bin" / TRIPLE
+    bindir.mkdir(parents=True)
+    shutil.copy2(wine.stub, bindir / "lcsas-restore.exe")  # no .rc: exit 0
+    shutil.copytree(meta.repo, tools / "metadata" / SET)
+    (tools / ".lcsas-tools").write_text("made by the test\r\n")
+    canaries = {}
+    for where in ("tier2-repo", "in-place\\tier2-repo"):
+        canary = wine.prefix / "drive_c" / f"canary-{wine.runs}-{len(canaries)}"
+        _put_packs(canary, (0, 1, 2, 3))
+        canaries[where] = canary
+        link = f"C:\\{name}\\{where}\\{SET}\\data"
+        (tools / where.replace("\\", "/") / SET).mkdir(parents=True)
+        res = subprocess.run(
+            ["wine", "cmd", "/c",
+             f"mklink /J {link} C:\\{canary.name}\\data >nul"
+             f" & if exist {link}\\{PACKS[0][:2]} echo PLANTED"],
+            env=wine.env, capture_output=True, text=True, errors="replace",
+            timeout=120)
+        assert "PLANTED" in res.stdout, res.stdout + res.stderr
+    # The relaunch line of the copy on the disc, as wine can run it.
+    relaunch = next(ln for ln in RESTORE_BAT.read_text().splitlines()
+                    if ln.startswith("(goto) 2>nul & cd /d %SystemDrive%\\ & "
+                                     'set "LCSAS_RELOCATED='))
+    relaunch = relaunch[len("(goto) 2>nul & "):].replace("%~d0", "E:").replace(" %* ", " ")
+    replay = wine.prefix / "drive_c" / f"relaunch-{wine.runs}.bat"
+    replay.write_bytes(("@echo off\r\nsetlocal EnableDelayedExpansion\r\n"
+                        f'set "TOOLS=C:\\{name}"\r\n{relaunch}\r\n').encode())
+    _harden_prefix_drives(wine.prefix)
+    _map_drive(wine.prefix, "e", meta.root)
+    env = {
+        **wine.env,
+        "LCSAS_PLATFORM": TRIPLE,
+        "LCSAS_NEWEST_DISC_PROMPT": "0",
+        "LCSAS_TOOLS_DIR": f"C:\\{name}",
+        "LCSAS_BACKUP_SET": SET,
+        "LCSAS_PASSWORD": PASSWORD,
+        "LCSAS_INTERACTIVE": "off",
+        "LCSAS_SKIP_SPACE_CHECK": "1",
+    }
+    for var in ("LCSAS_NO_RELOCATE", "LCSAS_PASSWORD_FILE", "LCSAS_SHARES_DIR",
+                "LCSAS_ANOTHER_SET", "LCSAS_FORCE_NONEMPTY_RESTORE_FOLDER",
+                "LCSAS_PACK_CACHE_DIR", "LCSAS_TIER_FALLBACK", "LCSAS_RELOCATED"):
+        env.pop(var, None)
+    res = subprocess.run(
+        ["wine", "cmd", "/c", f"C:\\{replay.name}"],
+        input=f"C:\\restored-{wine.runs}\n", env=env, capture_output=True,
+        text=True, errors="replace", timeout=180)
+    out = res.stdout + res.stderr
+    # First what matters most: nothing was deleted through a junction.
+    for where, canary in canaries.items():
+        assert _packs_intact(canary, (0, 1, 2, 3)) == [], (
+            f"a delete went through the junction in {where}\n{out}")
+    assert "Restore complete." in out, f"rc={res.returncode}\n{out}"
+    if rig.no_unlink:
+        assert tools.is_dir() and not (tools / ".done").exists(), (
+            f"the tools folder went although a junction was left in it\n{out}")
+        pytest.xfail(rig.no_unlink)
+    assert not tools.exists(), (
+        f"the relaunch line did not delete the tools folder\n{out}")

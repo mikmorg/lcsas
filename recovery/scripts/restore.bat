@@ -1196,9 +1196,18 @@ REM program; say so now, before the folder and the password, and stop.
 REM Not inside the tier-1 step below: that runs only when the program
 REM is there.  A set with its own data\ still goes on to tier 2, and so
 REM since rc16 does a set whose packs are all in one place already, the
-REM pack cache or one data disc in a drive (:t2_place, #1231).
+REM pack cache or one data disc in a drive (:t2_place, #1231).  Not
+REM for --list-snapshots: only lcsas-restore.exe lists them, so that
+REM stops here with 64 as before rc16.  T2_PLACE and T2_TRIED start
+REM empty for each backup set: tier 2 below uses a place found here or
+REM after tier 1, and :tier1_missing says whether tier 2 was tried.
+set "T2_PLACE="
+set "T2_WHY="
+set "T2_SPREAD="
+set "T2_TRIED="
 if exist "%RECOVERY%\bin\%ARCH%\lcsas-restore.exe" goto :tier1_present
 if exist "%REPO%\data\" goto :tier1_present
+if defined LIST_SNAPSHOTS goto :tier1_missing
 call :t2_place
 if not defined T2_PLACE goto :tier1_missing
 echo lcsas-restore.exe is missing, so rustic-static.exe restores this
@@ -2224,6 +2233,9 @@ if exist "%BIN%" (
     REM which holds the discs tier 1 has read, or one data disc in a
     REM drive.  T1_RC keeps tier 1's code for the stop text, should
     REM tier 2 fail too.
+    REM Ctrl-C (0xC000013A): the reader stopped it, as restore.sh's
+    REM 130.  Never tier 2: tier 1's stop, and the run can carry on.
+    if "!RC!"=="-1073741510" goto :tier1_stopped
     call :is_crash !RC!
     set "T1_RC=!RC!"
     call :t2_after_t1
@@ -2247,15 +2259,16 @@ set "T2_ARGS="
 set "T2_BUILT="
 if not exist "%BIN%" goto :t2_none
 if exist "%REPO%\data\" goto :t2_run
-call :t2_place
+REM The place the banner or :t2_after_t1 found for this set, if any.
+if not defined T2_PLACE call :t2_place
 if not defined T2_PLACE goto :t2_unplaced
 call :t2_build
 if defined T2_BUILT goto :t2_built
-call :t2_say_why
+REM With tier 1 missing, :tier1_missing says why (below).
+if defined T1_RC call :t2_say_why
 goto :t2_not_run
 :t2_unplaced
-REM Not when tier 1 failed: :t2_after_t1 said why there already.
-if not defined T1_RC call :t2_say_why
+REM :t2_after_t1 (tier 1 failed) or :tier1_missing (no tier 1) says why.
 goto :t2_not_run
 :t2_built
 set "T2_REPO=!T2_BUILT!"
@@ -2288,11 +2301,15 @@ goto :wrong_password
 :t2_failed
 echo [tier 2] failed with exit code !RC!.
 :t2_not_run
-REM A backup set read from the discs that tier 1 failed on, and tier 2
-REM did not restore either: tier 1's stop, with tier 1's code, as before
-REM rc16.  The restored files stay, and the run can carry on.
-if not defined T1_RC goto :t2_none
+REM A backup set read from the discs that tier 2 did not restore.  Tier
+REM 1 failed on it: tier 1's stop, with tier 1's code, as before rc16;
+REM the restored files stay, and the run can carry on.  Tier 1 missing:
+REM :tier1_missing, exit 64, as when no place held the set (never "no
+REM working recovery method": that names a missing rustic-static.exe).
 if exist "%REPO%\data\" goto :t2_none
+del /f /q "%PWFILE%" >nul 2>nul
+set "T2_TRIED=1"
+if not defined T1_RC goto :tier1_missing
 set "RC=!T1_RC!"
 if defined IS_CRASH goto :tier1_crashed
 goto :tier1_stopped
@@ -2409,9 +2426,14 @@ REM Tier 2's folder goes first, its junction by itself (:t2_clear).  Should
 REM it still be there, nothing below deletes the folder that holds it
 REM with rmdir /s: no .done, and in-place\ stays.  rmdir /s does not go
 REM through a junction on Windows; this holds whatever cmd does.
-call :t2_clear "%TOOLS%"
+REM TOOLS is TOOLS_TOP (relocated) or TOOLS_TOP\in-place: both are
+REM cleared and checked, since an earlier run of the other kind may have
+REM left one, and .done (relocated) deletes all of TOOLS_TOP.
+call :t2_clear "%TOOLS_TOP%"
+call :t2_clear "%TOOLS_TOP%\in-place"
 set "T2_LEFT="
-if exist "%TOOLS%\tier2-repo\" set "T2_LEFT=1"
+if exist "%TOOLS_TOP%\tier2-repo\" set "T2_LEFT=1"
+if exist "%TOOLS_TOP%\in-place\tier2-repo\" set "T2_LEFT=1"
 if not defined LCSAS_RELOCATED goto :all_done_in_place
 if defined T2_LEFT goto :all_done_t2_left
 (2>nul > "%TOOLS%\.done" echo.) 2>nul
@@ -3656,17 +3678,25 @@ goto :eof
 
 :copy_spare
 REM %~1 = a path under the recovery folder, of a program the restore can
-REM do without (rustic-static.exe, tier 2).  As :copy_one, but a copy
-REM that fails or comes out a different size is deleted, and the copy
-REM as a whole stays good (COPY_BAD is left alone).
+REM do without (rustic-static.exe, tier 2; about 20 MB, so a few seconds
+REM from a Blu-ray and up to about half a minute from a slow CD drive).
+REM As :copy_one, but the copy is made under a .part name and takes the
+REM program's name only when it is whole (its size is the disc's): a
+REM copy cut short, or one antivirus holds, never counts as the program
+REM (:t2_place looks only for the name).  A copy that fails is deleted
+REM if it can be, and the copy as a whole stays good (COPY_BAD is left
+REM alone).
 if not exist "%SRC_ROOT%\%~1" goto :eof
 echo                   recovery\%~1
+set "CS_DEST=%TOOLS%\recovery\%~1"
 set "CS_BAD="
-copy /Y "%SRC_ROOT%\%~1" "%TOOLS%\recovery\%~1" >nul 2>nul
+del /f /q "%CS_DEST%" "%CS_DEST%.part" >nul 2>nul
+copy /Y "%SRC_ROOT%\%~1" "%CS_DEST%.part" >nul 2>nul
 if errorlevel 1 set "CS_BAD=1"
-for %%S in ("%SRC_ROOT%\%~1") do for %%D in ("%TOOLS%\recovery\%~1") do if not "%%~zS"=="%%~zD" set "CS_BAD=1"
-if not defined CS_BAD goto :eof
-del /f /q "%TOOLS%\recovery\%~1" >nul 2>nul
+for %%S in ("%SRC_ROOT%\%~1") do for %%D in ("%CS_DEST%.part") do if not "%%~zS"=="%%~zD" set "CS_BAD=1"
+if not defined CS_BAD ren "%CS_DEST%.part" "%~nx1" >nul 2>nul
+if not defined CS_BAD if exist "%CS_DEST%" goto :eof
+del /f /q "%CS_DEST%.part" >nul 2>nul
 echo                   ^(could not be copied: the restore goes on without it^)
 goto :eof
 
@@ -3837,9 +3867,11 @@ echo [check-disc] from this disc anyway: what cannot be read is listed in RESTOR
 pause
 exit /b 5
 
-REM Reached only via `goto` from the banner, when lcsas-restore.exe is
+REM Reached via `goto` from the banner, when lcsas-restore.exe is
 REM missing and the backup set has no data\ of its own (#631): before
-REM the folder and the password, so nothing was written.  The relocated
+REM the folder and the password, so nothing was written.  Since rc16
+REM also from :t2_not_run, when rustic-static.exe was tried for such a
+REM set and did not restore it (T2_TRIED).  The relocated
 REM copy has no lcsas-restore.exe either (:copy_one skips a file that is
 REM missing on the disc), so the reader starts again from the META
 REM disc once the program is back, not from "Resume LCSAS restore.bat".
@@ -3857,9 +3889,15 @@ echo    !TM_EXE!
 echo.
 echo  Antivirus software may have removed it ^(put it in
 echo  "quarantine"^).  Only that program can ask for the data discs one
+if defined T2_TRIED goto :tier1_missing_tried
 echo  by one, so nothing was restored.  rustic-static.exe can restore a
 echo  backup set only when the pack cache, or one data disc in a drive,
 echo  already holds every pack of it.
+goto :tier1_missing_why
+:tier1_missing_tried
+echo  by one.  rustic-static.exe was tried instead, and did not restore
+echo  this backup set.
+:tier1_missing_why
 call :t2_say_why
 echo.
 echo  Restore it from your antivirus program's quarantine list, or
@@ -3988,6 +4026,7 @@ echo.
 echo ============================================================
 echo  The restore stopped before it finished ^(code %RC%^).
 if "%RC%"=="75" echo  You stopped it at the disc box.
+if "%RC%"=="-1073741510" echo  It was stopped with Ctrl-C.
 if "%RC%"=="74" echo  The disk is full.  Free some space ^(or restore to a bigger
 if "%RC%"=="74" echo  disk^), then carry on as below.
 echo.
@@ -4052,6 +4091,8 @@ REM then in T2_WHY the reason in words when there is one worth saying
 REM (T2_SPREAD when the list is good but no one place holds it all).
 REM Also T2_LIST (the list), T2_META (its folder: the snapshots it speaks
 REM for), T2_ID (the set's folder name) and T2_ONE (its first pack).
+REM A list in another folder than REPO is used only when that folder
+REM holds every snapshot of REPO (:t2_covers), as in restore.sh.
 REM The list: the set's own folder first, then each data disc in a drive
 REM (as at "Where tier 1 looks for discs"); the first one found decides.
 REM The places: the pack cache, then each data disc in a drive, each
@@ -4076,6 +4117,8 @@ if not defined T2_META goto :eof
 set "T2_LIST=%T2_META%\LCSAS_PACKS.txt"
 call :t2_list_check
 if not defined T2_OK goto :eof
+call :t2_covers
+if defined T2_UNCOVERED goto :eof
 set "T2_TRY=%LCSAS_PACK_CACHE_DIR%"
 if not defined LCSAS_PACK_CACHE_DIR set "T2_TRY=%TOOLS%\pack-cache"
 if "%T2_TRY:~-1%"=="\" set "T2_TRY=%T2_TRY:~0,-1%"
@@ -4091,6 +4134,21 @@ goto :eof
 :t2_place_drive
 set "T2_TRY=%~1:"
 call :t2_place_try
+goto :eof
+
+REM :t2_covers -- T2_UNCOVERED: the first snapshot of REPO\snapshots that
+REM T2_META\snapshots does not hold (they are named by their content),
+REM with the reason in T2_WHY; nothing when T2_META is REPO or holds
+REM them all.  rustic-static.exe restores REPO's snapshots, the ones the
+REM run named, and a complete list speaks only for the snapshots beside it.
+:t2_covers
+set "T2_UNCOVERED="
+if /i "%T2_META%"=="%REPO%" goto :eof
+for /f "delims=" %%S in ('dir /a-d /b "%REPO%\snapshots" 2^>nul ^<nul') do (
+    if not defined T2_UNCOVERED if not exist "%T2_META%\snapshots\%%S" set "T2_UNCOVERED=%%S"
+)
+if not defined T2_UNCOVERED goto :eof
+set "T2_WHY=the pack list in %T2_META% does not cover its snapshot !T2_UNCOVERED! (a newer data disc may carry one that does)"
 goto :eof
 
 REM :t2_list_check -- T2_OK when T2_LIST is a list tier 2 may go by: its
@@ -4140,9 +4198,13 @@ goto :eof
 
 REM :t2_build -- T2_BUILT = TOOLS\tier2-repo\<id>, the set put together
 REM for rustic-static (see above), or nothing, with the reason in T2_WHY.
-REM Keys are named by their content, so the keys of the folder in use
-REM (REPO, whose password was checked) are added when the list's folder
-REM is another one, as restore.sh does.  The junction is checked by a
+REM config, keys\ and index\ come from the list's folder (its index is
+REM what the complete list was checked against), snapshots\ from REPO:
+REM rustic-static.exe restores the snapshot the run named (:t2_covers
+REM checked the list's folder holds each of them).  Keys are named by
+REM their content, so the keys of the folder in use (REPO, whose password
+REM was checked) are added when the list's folder is another one, as
+REM restore.sh does.  The junction is checked by a
 REM pack read through it: a junction must point to a folder on a drive
 REM of this computer, so one to a network folder fails here.
 :t2_build
@@ -4156,21 +4218,27 @@ mkdir "%T2_DIR%" 2>nul
 if not exist "%T2_DIR%\" goto :t2_build_failed
 copy /Y "%T2_META%\config" "%T2_DIR%\config" >nul 2>nul
 attrib -r "%T2_DIR%\config" >nul 2>nul <nul
-for %%E in (keys index snapshots) do xcopy /e /i /q /y "%T2_META%\%%E" "%T2_DIR%\%%E" >nul 2>nul <nul
+for %%E in (keys index) do xcopy /e /i /q /y "%T2_META%\%%E" "%T2_DIR%\%%E" >nul 2>nul <nul
+xcopy /e /i /q /y "%REPO%\snapshots" "%T2_DIR%\snapshots" >nul 2>nul <nul
 REM One test per line: wine's cmd cannot parse "if /i not ... if ...".
 set "T2_OTHER="
 if /i not "%T2_META%"=="%REPO%" set "T2_OTHER=1"
 if defined T2_OTHER if exist "%REPO%\keys\" xcopy /e /i /q /y /r /c "%REPO%\keys" "%T2_DIR%\keys" >nul 2>nul <nul
-set "T2_WHY=its config, keys, index or snapshots could not be copied from %T2_META%"
+set "T2_WHY=its config, keys, index or snapshots could not be copied to %T2_DIR%"
 if not exist "%T2_DIR%\config" goto :t2_build_failed
 if not exist "%T2_DIR%\keys\" goto :t2_build_failed
 if not exist "%T2_DIR%\index\" goto :t2_build_failed
 if not exist "%T2_DIR%\snapshots\" goto :t2_build_failed
 if defined T2_OTHER echo [lcsas-restore] the pack list is in !T2_META!: rustic-static.exe reads the
-if defined T2_OTHER echo                 backup set's index and snapshots from there.
+if defined T2_OTHER echo                 backup set's index from there.
+REM A path of 260 characters or more is too long for cmd's "if exist"
+REM (and for many Windows programs): the check below would fail on it.
+set "T2_PROBE=%T2_DIR%\data\!T2_ONE:~0,2!\!T2_ONE!"
+set "T2_WHY=the path of a pack in %T2_DIR% would be longer than Windows allows (260 characters): set LCSAS_TOOLS_DIR to a short folder, such as C:\lcsas-tools, and start again"
+if not "!T2_PROBE:~259,1!"=="" goto :t2_build_failed
 mklink /J "%T2_DIR%\data" "%T2_PLACE%\data" >nul 2>nul <nul
 set "T2_WHY=a junction to %T2_PLACE%\data could not be made in %T2_DIR%"
-if not exist "%T2_DIR%\data\!T2_ONE:~0,2!\!T2_ONE!" goto :t2_build_failed
+if not exist "!T2_PROBE!" goto :t2_build_failed
 set "T2_WHY="
 set "T2_BUILT=%T2_DIR%"
 goto :eof

@@ -406,7 +406,9 @@ jobs:
         # #1099: and fails on more than MAX_SKIPPED skips.
         # The named tests are the restore paths the suite exists for
         # (tiers 1, 2, 2b and 3, restore.sh, restore.bat under wine); each
-        # PASSED in run 48104776901.
+        # PASSED in run 48104776901, but the two restore.bat tier-2 junction
+        # tests (#1231, rc16), required so that a wine with no junctions
+        # fails here instead of skipping them.
         run: |
           python3 scripts/ci_min_passed.py /tmp/hardening.xml --min-passed "$FLOOR" --max-skipped "$MAX_SKIPPED" \
             --require tests/recovery_hardening/test_tier1_unit.py::test_fixture_verbose_full_restore \
@@ -422,7 +424,9 @@ jobs:
             --require tests/recovery_hardening/test_tier1_xattrs.py::test_xattr_compiled_in_restores_multiple_user_xattrs \
             --require tests/recovery_hardening/test_tier1_windows_names_wine.py::test_long_path_prefix_helper \
             --require tests/recovery_hardening/test_upstream_rustic_shipped.py::test_shipped_musl_rustic_static_restores_as_tier_2 \
-            --require tests/recovery_hardening/test_upstream_rustic_shipped.py::test_shipped_windows_rustic_exe_restores
+            --require tests/recovery_hardening/test_upstream_rustic_shipped.py::test_shipped_windows_rustic_exe_restores \
+            --require tests/recovery_hardening/test_restore_bat_tier2_junction_wine.py::test_one_disc_holds_the_set_and_tier1_is_missing \
+            --require tests/recovery_hardening/test_restore_bat_tier2_junction_wine.py::test_a_junction_an_earlier_run_left_is_removed_not_followed
 
       - name: Standard-tools runbook drill (stock restic)
         # #1100: test_restore_instructions_run.py's RESTORE_STANDARD_TOOLS.txt

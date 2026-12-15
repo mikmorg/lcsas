@@ -487,8 +487,11 @@ def test_restore_bat_relocation_copies_only_this_platform():
     assert 'call :copy_spare "bin\\%ARCH%\\rustic-static.exe"' in code, code
     assert not [ln for ln in code if "T2_EXE" in ln]
     spare = _label_body(content, ":copy_spare")
-    assert 'copy /Y "%SRC_ROOT%\\%~1" "%TOOLS%\\recovery\\%~1" >nul 2>nul' in spare, spare
-    assert 'del /f /q "%TOOLS%\\recovery\\%~1" >nul 2>nul' in spare, spare
+    # Copied under a .part name, which takes the program's name only
+    # when the copy is whole: a copy cut short never counts as it.
+    assert 'copy /Y "%SRC_ROOT%\\%~1" "%CS_DEST%.part" >nul 2>nul' in spare, spare
+    assert 'if not defined CS_BAD ren "%CS_DEST%.part" "%~nx1" >nul 2>nul' in spare, spare
+    assert 'del /f /q "%CS_DEST%.part" >nul 2>nul' in spare, spare
     assert not [ln for ln in spare if "COPY_BAD" in ln], spare
     # The progress lines name what is copied.
     sub = _label_body(content, ":copy_one")
@@ -1081,16 +1084,21 @@ def test_restore_bat_tier1_missing_stops_a_set_read_from_the_discs():
     content = RESTORE_BAT.read_text()
     code = _code(content)
     # Since rc16 (#1231) a set whose packs are all in one place goes on
-    # to tier 2 too (:t2_place), after a line that says so.
+    # to tier 2 too (:t2_place), after a line that says so; not for
+    # --list-snapshots, which only lcsas-restore.exe can do (64 still).
     guard = [
         'if exist "%RECOVERY%\\bin\\%ARCH%\\lcsas-restore.exe" goto :tier1_present',
         'if exist "%REPO%\\data\\" goto :tier1_present',
+        "if defined LIST_SNAPSHOTS goto :tier1_missing",
         "call :t2_place",
         "if not defined T2_PLACE goto :tier1_missing",
     ]
     at = code.index(guard[0])
-    assert code[at:at + 4] == guard, code[at:at + 4]
-    assert code.index(":tier1_present") - at == 7, code[at:at + 8]
+    assert code[at:at + 5] == guard, code[at:at + 5]
+    assert code.index(":tier1_present") - at == 8, code[at:at + 9]
+    # The tier-2 state starts empty for each set.
+    assert code[at - 4:at] == ['set "T2_PLACE="', 'set "T2_WHY="',
+                               'set "T2_SPREAD="', 'set "T2_TRIED="'], code[at - 4:at]
     assert code.index(":repo_selected") < at < code.index(":ask_target")
     save = next(i for i, ln in enumerate(code) if ln.endswith("call :save_resume"))
     assert at < code.index(":pw_next") and at < save
@@ -1523,8 +1531,28 @@ def test_restore_bat_tier2_reads_a_set_from_one_place_through_a_junction():
     assert cache < drives, place
     # The junction, checked by a pack read through it.
     assert 'mklink /J "%T2_DIR%\\data" "%T2_PLACE%\\data" >nul 2>nul <nul' in subs
-    assert ('if not exist "%T2_DIR%\\data\\!T2_ONE:~0,2!\\!T2_ONE!" '
-            'goto :t2_build_failed') in subs
+    assert 'set "T2_PROBE=%T2_DIR%\\data\\!T2_ONE:~0,2!\\!T2_ONE!"' in subs
+    assert 'if not exist "!T2_PROBE!" goto :t2_build_failed' in subs
+    # A path too long for cmd is said as such, before the junction.
+    build = _label_body(content, ":t2_build")
+    long_at = build.index('if not "!T2_PROBE:~259,1!"=="" goto :t2_build_failed')
+    assert "longer than Windows allows" in build[long_at - 1], build[long_at - 1]
+    assert long_at < next(i for i, ln in enumerate(build) if ln.startswith("mklink /J"))
+    # The list's folder gives config, keys and index; the snapshots are
+    # REPO's (the ones the run named), and the list's folder must hold
+    # each of them (:t2_covers, before any place is tried).
+    assert ('for %%E in (keys index) do xcopy /e /i /q /y "%T2_META%\\%%E" '
+            '"%T2_DIR%\\%%E" >nul 2>nul <nul') in build
+    assert 'xcopy /e /i /q /y "%REPO%\\snapshots" "%T2_DIR%\\snapshots" >nul 2>nul <nul' in build
+    assert not [ln for ln in build if "%T2_META%\\snapshots" in ln], build
+    place = _label_body(content, ":t2_place")
+    covers_at = place.index("call :t2_covers")
+    assert place[covers_at + 1] == "if defined T2_UNCOVERED goto :eof"
+    assert covers_at < place.index('set "T2_TRY=%LCSAS_PACK_CACHE_DIR%"')
+    covers = _label_body(content, ":t2_covers")
+    assert 'if /i "%T2_META%"=="%REPO%" goto :eof' in covers
+    assert any('if not exist "%T2_META%\\snapshots\\%%S" set "T2_UNCOVERED=%%S"' in ln
+               for ln in covers), covers
     # Nothing copied from a data folder, nothing asked.
     assert not [ln for ln in subs if ln.startswith(("copy", "xcopy", "for"))
                 and "copy" in ln and "\\data" in ln]
@@ -1546,9 +1574,23 @@ def test_restore_bat_tier2_reads_a_set_from_one_place_through_a_junction():
     # 1's stop as before; the codes 77, 75, 74 and 4 never reach it.
     block = code[code.index('set "BIN=%RECOVERY%\\bin\\%ARCH%\\lcsas-restore.exe"'):start]
     after = block.index("call :t2_after_t1")
+    # Ctrl-C (0xC000013A) is a stop, as restore.sh's 130: never tier 2.
     for rc in ("if !RC! equ 77 (", "if !RC! equ 75 goto :tier1_stopped",
-               "if !RC! equ 74 goto :tier1_stopped", "if !RC! equ 4 ("):
+               "if !RC! equ 74 goto :tier1_stopped", "if !RC! equ 4 (",
+               'if "!RC!"=="-1073741510" goto :tier1_stopped'):
         assert block.index(rc) < after, rc
+    # A tier 2 the place was found for, with no tier 1 here, that did
+    # not restore the set: :tier1_missing (64), never "no working
+    # recovery method" (that names a missing rustic-static.exe).
+    not_run = section.index(":t2_not_run")
+    assert section[not_run + 1:not_run + 5] == [
+        'if exist "%REPO%\\data\\" goto :t2_none',
+        'del /f /q "%PWFILE%" >nul 2>nul',
+        'set "T2_TRIED=1"',
+        "if not defined T1_RC goto :tier1_missing"], section[not_run:not_run + 5]
+    # The place found at the banner or after tier 1 is used, not looked
+    # for again.
+    assert "if not defined T2_PLACE call :t2_place" in section
     assert block[after + 1:after + 3] == [
         'if "!T2_AFTER!"=="crashed" goto :tier1_crashed',
         'if "!T2_AFTER!"=="stopped" goto :tier1_stopped'], block[after:after + 3]
@@ -1585,9 +1627,15 @@ def test_restore_bat_never_deletes_through_the_tier2_junction():
     # Before an earlier copy is cleared away.
     cleared = code.index(":tools_cleared")
     assert code[cleared + 1] == 'call :t2_clear "%TOOLS%"'
-    # Before the tools folder goes.
+    # Before the tools folder goes: both folders a run may use, whatever
+    # this run is (an earlier run of the other kind may have left one).
     done = _label_body(content, ":restore_done")
-    clear_at = done.index('call :t2_clear "%TOOLS%"')
+    clear_at = done.index('call :t2_clear "%TOOLS_TOP%"')
+    assert done[clear_at + 1:clear_at + 5] == [
+        'call :t2_clear "%TOOLS_TOP%\\in-place"',
+        'set "T2_LEFT="',
+        'if exist "%TOOLS_TOP%\\tier2-repo\\" set "T2_LEFT=1"',
+        'if exist "%TOOLS_TOP%\\in-place\\tier2-repo\\" set "T2_LEFT=1"'], done[clear_at:]
     write = done.index('(2>nul > "%TOOLS%\\.done" echo.) 2>nul')
     assert clear_at < write and done[write - 1] == "if defined T2_LEFT goto :all_done_t2_left"
     in_place = [ln for ln in done if 'rmdir /s /q "!TOOLS!"' in ln]

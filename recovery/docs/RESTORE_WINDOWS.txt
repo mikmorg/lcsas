@@ -116,9 +116,12 @@ and runs that copy.  From then on nothing on the META disc is in
 use, so it can come out of the drive.  The copy is small, about
 25 MB: the three restore programs for Windows (lcsas-restore.exe,
 lcsas-shares.exe, lcsas-ecc.exe), rustic-static.exe (a second
-program that reads the same backup, about 20 MB; see "TIER 2 ON
-WINDOWS" below), this guide, and the index of each backup set (the
-metadata folder).  The script names each file as it copies it:
+program that reads the same backup, about 20 MB, which takes a few
+seconds to copy from a Blu-ray and up to about half a minute from a
+slow CD drive; see "TIER 2 ON WINDOWS" below), this guide, and the
+index of each backup set (the metadata folder).  If rustic-static.exe
+cannot be copied (antivirus may hold it), the script says so and
+goes on without it.  The script names each file as it copies it:
 
      [lcsas-restore] copying the restore programs for this computer to
                      C:\Users\<you>\AppData\Local\lcsas-tools
@@ -922,8 +925,10 @@ CASE E.  "ERROR: the restore program is missing" (exit code 64).
          this backup set" and goes on.  Otherwise it stops before it
          asks for the folder and the password, and the line
          "rustic-static.exe cannot restore this backup set either"
-         says why.  Without lcsas-restore.exe, use the Python reader
-         (CASE C (c) above).
+         says why.  When rustic-static.exe ran and did not restore
+         the set, the same message says so, after the folder and the
+         password, also with exit code 64.  Without
+         lcsas-restore.exe, use the Python reader (CASE C (c) above).
 
 CASE F.  The restore completes but some files appear truncated.
          File a bug report with the SHA-256 of the affected file
@@ -941,7 +946,12 @@ TIER 2 ON WINDOWS (rustic-static.exe, since rc16)
          folder LCSAS_PACK_CACHE_DIR names, or one data disc in a
          drive.  The list of those packs is LCSAS_PACKS.txt, on every
          data disc made since rc16; a disc made before has none, and
-         then rustic-static.exe does not run.  restore.bat copies no
+         then rustic-static.exe does not run.  It restores the backup
+         the run named; a list on a data disc is used only when that
+         disc holds that backup too (a list on an older disc does not
+         know a newer backup, and restore.bat then says so).  When you
+         stop lcsas-restore.exe with Ctrl-C, rustic-static.exe does
+         not start: carry on as the message says.  restore.bat copies no
          pack and asks for no disc for it: a backup set spread over
          several data discs, with no pack cache that holds all of
          it, has no tier 2 on Windows, and restore.bat says so.
@@ -949,12 +959,13 @@ TIER 2 ON WINDOWS (rustic-static.exe, since rc16)
          tier2-repo\<set>\, where data\ is a junction (a link to a
          folder) to the place that holds the packs, and removes the
          junction as soon as rustic-static.exe has run.  If you find
-         a tier2-repo folder in the tools folder after a window was
-         closed, run restore.bat again (it removes it first), or
-         delete the data junction inside it on its own (rmdir, with
-         no /s) before you delete anything else: a program that
-         deletes a folder through a junction would delete the packs
-         it points to.
+         a tier2-repo folder in the tools folder (or in its in-place
+         folder) after a window was closed, run restore.bat again (it
+         removes it first, and keeps the tools folder while it
+         cannot), or delete the data junction inside it on its own
+         (rmdir, with no /s) before you delete anything else: a
+         program that deletes a folder through a junction would
+         delete the packs it points to.
 
 ────────────────────────────────────────────────────────────────────
 PRIVACY / SECURITY
