@@ -295,7 +295,9 @@ def test_items_the_target_refuses_are_listed(
     #1059 does not name (here a folder this user may not write to,
     EACCES) is listed and the restore goes on, exit 4.  Tier 1 stopped
     the whole restore at the first such file ("tree restore failed",
-    exit 1); tier 3 already went on.  The restore folder holds an
+    exit 1); tier 3 already went on, with the error's Python class and
+    message as the reason; both now give tier 1's words, with the
+    system's text for the error.  The restore folder holds an
     earlier restore's sub/, which can be written; RESTORE_FAILURES.txt
     cannot be (the lines on the screen say what was not restored)."""
     repo = build_repo(tmp_path, {"a.txt": b"A", "new": {"n.txt": b"N"},
@@ -312,11 +314,12 @@ def test_items_the_target_refuses_are_listed(
     assert (target / "sub" / "s.txt").read_bytes() == b"S"
     assert not (target / "a.txt").exists()
     assert not (target / "new").exists()
-    if reader == "tier1":
-        assert (f"NOT RESTORED: {target}/a.txt (the file could not be "
-                "written: Permission denied)") in res.stderr
-        assert (f"NOT RESTORED: {target}/new/ (the folder could not be "
-                "made: Permission denied)") in res.stderr
+    # The same words in both readers (tier 3 gave the error's Python
+    # class and message before).
+    assert (f"NOT RESTORED: {target}/a.txt (the file could not be "
+            "written: Permission denied)") in res.stderr
+    assert (f"NOT RESTORED: {target}/new/ (the folder could not be "
+            "made: Permission denied)") in res.stderr
 
 
 # ── #1241 ────────────────────────────────────────────────────────────

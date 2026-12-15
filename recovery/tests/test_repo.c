@@ -456,6 +456,7 @@ test_two_packs_1241(void)
     unsigned char *enc = NULL;
     size_t n = 0;
     lcsas_disc_locator l;
+    lcsas_catalog *cat = NULL;
     const char *search[1];
     FILE *log = NULL;
     int rc;
@@ -626,7 +627,49 @@ test_two_packs_1241(void)
     if (log) fclose(log);
     lcsas_disc_locator_free(&l);
 
+    /* (10) The low pack in no catalog (a pack a prune removed), the
+     * high one on disc L1072_A; neither in a drive.  Only the high
+     * pack's disc is asked for, by its label: an 's' there skips that
+     * disc, and does not stop all asking (a box naming no disc would
+     * have).  The file is listed with the pack asked for. */
+    snprintf(path, sizeof path, "%s/cat.db", tmp);
+    cat = catalog_1072(path, P1241_HI, 0);
+    lcsas_disc_locator_init(&l, search, 1, cat, 1);
+    lcsas_disc_locator_set_auto_mount(&l, 0);
+    rc = read_any_1241(repo, &mk, &ix, loc, &l, "s\n", pa, &bad, &log);
+    if (!cat || rc != LCSAS_REPO_ERR_NOT_FOUND || bad != next
+            || l.stop_asking || l.n_skipped != 1 || !l.last_miss_skipped
+            || l.misses != 1
+            || lines_with_1072(log, "is required for the next file") != 1
+            || lines_with_1072(log, L1072_A) < 1
+            || lines_with_1072(log, "pack not found") != 0) {
+        fprintf(stderr, "FAIL: 1241 (10) a pack in no catalog: rc %d\n",
+                rc);
+        fails++;
+    }
+    if (log) fclose(log);
+    lcsas_disc_locator_free(&l);
+
+    /* (11) The low pack damaged on a disc in a drive, the high one
+     * nowhere (no catalog in use): the damaged copy is read once, not
+     * again when the discs are asked for; the high pack's disc is asked
+     * for (a box naming no disc); 's'.  Damaged, the low pack named. */
+    put_copy_1072(disc, P1241_LO, enc, n, (long)(n / 2), NULL);
+    lcsas_disc_locator_init(&l, search, 1, NULL, 1);
+    lcsas_disc_locator_set_auto_mount(&l, 0);
+    rc = read_any_1241(repo, &mk, &ix, loc, &l, "s\n", pa, &bad, &log);
+    if (rc != LCSAS_REPO_ERR_DAMAGED || bad != loc || l.misses != 1
+            || lines_with_1072(log, "is damaged") != 1
+            || lines_with_1072(log, "pack not found") != 0) {
+        fprintf(stderr, "FAIL: 1241 (11) a damaged copy read twice: rc %d\n",
+                rc);
+        fails++;
+    }
+    if (log) fclose(log);
+    lcsas_disc_locator_free(&l);
+
 done:
+    if (cat) lcsas_catalog_close(cat);
     free(enc);
     lcsas_blob_index_free(&ix);
     rm_tmp_dir(tmp);
@@ -773,6 +816,19 @@ test_other_sources_1191(void)
                      N1191_TAIL, "one day");
     }
     {
+        /* Times are cut to microseconds, as tier 3's: 1 day and 900 ns
+         * is one day, in the window. */
+        const char *d[] = {
+            "\"time\":\"2026-11-30T02:00:41Z\","
+            "\"paths\":[\"/data/family1\"],\"hostname\":\"host-a\"",
+            "\"time\":\"2026-12-01T02:00:41.0000009Z\","
+            "\"paths\":[\"/data/family2\"],\"hostname\":\"host-a\"",
+            NULL };
+        note_1191(d, N1191_HEAD("1 snapshot", "other folders")
+                     N1191 "        /data/family1  (2026-11-30 02:00)\n"
+                     N1191_TAIL, "microseconds");
+    }
+    {
         /* docker/rustic-c without --hostname: container IDs, the same
          * folders; and a container ID next to a computer's name. */
         const char *d[] = {
@@ -800,11 +856,10 @@ test_other_sources_1191(void)
         note_1191(d, "", "folder added");
     }
     {
-        /* An element of "paths" that is not a string, or holds an
-         * escape that does not decode, is no folder here: the same
-         * folders, nothing said.  (Tier 3 takes a number's text as a
-         * folder, and says nothing either: the older snapshot's folders
-         * are all in the newest.) */
+        /* An element of "paths" that is not a string (tier 3 the
+         * same), or holds an escape that does not decode (tier 3 cannot
+         * read that snapshot), is no folder: the same folders, nothing
+         * said. */
         const char *d[] = {
             "\"time\":\"2026-12-01T01:00:00Z\","
             "\"paths\":[\"/data/family2\"],\"hostname\":\"host-a\"",

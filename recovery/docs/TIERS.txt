@@ -455,16 +455,25 @@ and ends with exit 4; a folder is listed once and nothing in it is
 tried.  Before, tier 1 stopped the walk at the first such file with
 exit 1 ("tree restore failed"), so a cause that stays (a file Defender
 blocks) stopped every rerun at the same file.  Tier 3 already listed
-it, with the error's Python class and message as the reason.
+it, with the error's Python class and message as the reason; it now
+gives the same words as tier 1.  A folder or other item at the path
+where a file is written before it is complete (.lcsas-<16 hex>.partial)
+lists the file with the reason and that name, in both tiers.
 
 A blob the index lists in more than one pack (after a prune that
 repacked, or a backup that wrote the blob again) is read from any of
 them (#1241).  Both tiers try its packs in pack id order, each once,
 and go on to the next when one is not found, damaged or unreadable.
 At a terminal every pack is first looked for in the drives, and a disc
-is asked for only when none is there.  When none serves, the item is
-listed with the worst failure (damaged, then unreadable, then not
-found) and that pack.  Before, each tier read one pack (tier 1 the one
+is asked for only when none is there: for the packs the disc catalog
+places on a disc, by their discs; a pack it places on no disc (a pack
+a prune removed, or no catalog yet) only when it places none of them,
+and then only the first, since S at a box that names no disc stops all
+asking.  A copy found damaged or unreadable is not read again.  When
+none serves, the item is listed with the worst failure (damaged, then
+unreadable, then not found; of packs not found, the one asked for) and
+that pack.  At most 16 packs of a blob are tried.  Before, each tier
+read one pack (tier 1 the one
 its unstable sort left first, tier 3 the last index file's), and
 listed the file as "pack not found" when that pack was not on the
 discs, even when another one was.

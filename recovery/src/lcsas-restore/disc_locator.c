@@ -2212,3 +2212,16 @@ lcsas_disc_locate_pack(lcsas_disc_locator *l,
         print_still_not_found(l);
     }
 }
+
+int
+lcsas_disc_locator_names_disc(lcsas_disc_locator *l,
+                              const unsigned char pack_id[32])
+{
+    lcsas_catalog_volume vols[8];
+    int all_skipped;
+    char hex[65];
+
+    lcsas_hex_encode(pack_id, 32, hex);
+    hex[64] = '\0';
+    return offered_discs(l, hex, vols, &all_skipped) >= 0;
+}

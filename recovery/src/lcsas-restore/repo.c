@@ -1301,23 +1301,25 @@ paths_within(const lcsas_snapshot *a, const lcsas_snapshot *b)
 }
 
 /* #1191: is `s` within LCSAS_SAME_RUN_SECONDS before `latest`?  A time
- * that does not parse counts as within. */
+ * that does not parse counts as within.  Times are cut to whole
+ * microseconds, as tier 3's datetimes are, so both readers agree at the
+ * one-day edge. */
 static int
 same_run(const lcsas_snapshot *s, const lcsas_snapshot *latest)
 {
     long long d = 0, ws = 0;
-    long dn = 0, wn = 0;
-    if (lcsas_parse_iso8601_utc(latest->time, &d, &dn) != 0
-            || lcsas_parse_iso8601_utc(s->time, &ws, &wn) != 0)
+    long du = 0, wu = 0;
+    if (lcsas_parse_iso8601_utc(latest->time, &d, &du) != 0
+            || lcsas_parse_iso8601_utc(s->time, &ws, &wu) != 0)
         return 1;
     d -= ws;
-    dn -= wn;
-    if (dn < 0) {
+    du = du / 1000L - wu / 1000L;
+    if (du < 0) {
         d--;
-        dn += 1000000000L;
+        du += 1000000L;
     }
     return d >= 0 && (d < LCSAS_SAME_RUN_SECONDS
-                      || (d == LCSAS_SAME_RUN_SECONDS && dn == 0));
+                      || (d == LCSAS_SAME_RUN_SECONDS && du == 0));
 }
 
 #define NOTE_WINDOW 1   /* within the window */
@@ -1719,6 +1721,18 @@ read_fail_rank(int rc)
     return 1;
 }
 
+/* #1241: 1 when the try of a blob's entry ends the search: it served,
+ * or it failed for another reason than its pack (out of memory, a blob
+ * too big), or the reader answered 'q'. */
+static int
+read_settles(int r, const struct lcsas_disc_locator *l)
+{
+    return r == 0
+        || (r != LCSAS_REPO_ERR_NOT_FOUND && r != LCSAS_REPO_ERR_DAMAGED
+            && r != LCSAS_REPO_ERR_UNREADABLE)
+        || (l != NULL && l->reader_quit);
+}
+
 int
 lcsas_repo_read_blob_any(const char *repo_path,
                          const lcsas_master_key *mk,
@@ -1728,57 +1742,85 @@ lcsas_repo_read_blob_any(const char *repo_path,
                          unsigned char **out, size_t *out_len,
                          const lcsas_blob_loc **failed)
 {
-    const lcsas_blob_loc *c;
-    int rounds = 1, round, rc = 0, skipped = 0;
+    const lcsas_blob_loc *locs[LCSAS_BLOB_LOCS_MAX];
+    int res[LCSAS_BLOB_LOCS_MAX];      /* each entry's failure */
+    int skp[LCSAS_BLOB_LOCS_MAX];      /* ... because its disc was skipped */
+    int named[LCSAS_BLOB_LOCS_MAX];    /* the catalog names its disc */
+    size_t n = 0, k, worst = 0;
+    int rc = 0, any_named = 0, asked_unnamed = 0;
     int asks = extra_locator != NULL ? extra_locator->interactive : 0;
+    int rounds = asks && !extra_locator->stop_asking ? 2 : 1;
+    const lcsas_blob_loc *c;
 
     *failed = loc;
     if (lcsas_blob_index_next(ix, loc) == NULL) {
         return lcsas_repo_read_blob(repo_path, mk, loc, extra_locator,
                                     out, out_len);
     }
-    /* Round 1 looks in the drives only; round 2 asks for the discs. */
-    if (asks && !extra_locator->stop_asking) rounds = 2;
+    for (c = loc; c != NULL && n < LCSAS_BLOB_LOCS_MAX;
+         c = lcsas_blob_index_next(ix, c))
+        locs[n++] = c;
     g_quiet_miss = 1;
-    for (round = 0; round < rounds; round++) {
-        int worst = 0;
-        if (asks) extra_locator->interactive = round == rounds - 1 ? asks : 0;
-        for (c = loc; c != NULL; c = lcsas_blob_index_next(ix, c)) {
-            int r = lcsas_repo_read_blob(repo_path, mk, c, extra_locator,
-                                         out, out_len);
-            if (r == 0) {
-                rc = 0;
-                goto done;
-            }
-            if ((r != LCSAS_REPO_ERR_NOT_FOUND
-                     && r != LCSAS_REPO_ERR_DAMAGED
-                     && r != LCSAS_REPO_ERR_UNREADABLE)
-                    || (extra_locator != NULL && extra_locator->reader_quit)) {
-                /* Out of memory, a blob too big, or 'q' at the prompt. */
-                *failed = c;
-                rc = r;
-                goto done;
-            }
-            if (worst == 0 || read_fail_rank(r) > read_fail_rank(worst)) {
-                worst = r;
-                *failed = c;
-                skipped = extra_locator != NULL
-                          && extra_locator->last_miss_skipped;
-            }
+    /* Round 1: every pack, looked for in the drives only. */
+    if (asks) extra_locator->interactive = rounds == 1 ? asks : 0;
+    for (k = 0; k < n; k++) {
+        rc = lcsas_repo_read_blob(repo_path, mk, locs[k], extra_locator,
+                                  out, out_len);
+        if (read_settles(rc, extra_locator)) {
+            *failed = locs[k];
+            goto done;
         }
-        rc = worst;
+        res[k] = rc;
+        skp[k] = extra_locator != NULL && extra_locator->last_miss_skipped;
+        named[k] = 0;
+    }
+    /* Round 2, at a terminal: the discs of the packs no drive held.  A
+     * copy found damaged or unreadable is not read again.  Packs the
+     * catalog places on a disc are asked for first, each by its discs;
+     * a pack it places on none (a pack a prune removed, or no catalog
+     * yet) only when it places none of them, and then only the first:
+     * an 's' at a box that names no disc stops all asking, so it must
+     * not cost the disc of another pack of the blob. */
+    if (rounds == 2) {
+        extra_locator->interactive = asks;
+        for (k = 0; k < n; k++) {
+            named[k] = res[k] == LCSAS_REPO_ERR_NOT_FOUND
+                && lcsas_disc_locator_names_disc(extra_locator,
+                                                 locs[k]->pack_id);
+            if (named[k]) any_named = 1;
+        }
+        for (k = 0; k < n; k++) {
+            if (res[k] != LCSAS_REPO_ERR_NOT_FOUND) continue;
+            if (any_named ? !named[k] : asked_unnamed) continue;
+            asked_unnamed = 1;
+            rc = lcsas_repo_read_blob(repo_path, mk, locs[k], extra_locator,
+                                      out, out_len);
+            if (read_settles(rc, extra_locator)) {
+                *failed = locs[k];
+                goto done;
+            }
+            res[k] = rc;
+            skp[k] = extra_locator->last_miss_skipped;
+        }
+    }
+    /* None served: the worst failure, the first entry with it; of
+     * packs not found, one whose disc the catalog names (the one the
+     * reader was asked for). */
+    for (k = 1; k < n; k++) {
+        int a = read_fail_rank(res[k]), b = read_fail_rank(res[worst]);
+        if (a > b || (a == b && named[k] && !named[worst])) worst = k;
+    }
+    rc = res[worst];
+    *failed = locs[worst];
+    if (extra_locator != NULL) extra_locator->last_miss_skipped = skp[worst];
+    if (rc == LCSAS_REPO_ERR_NOT_FOUND && !skp[worst]) {
+        char hex[LCSAS_HEX_BLOB_ID_LEN + 1];
+        lcsas_hex_encode(locs[worst]->pack_id, LCSAS_BLOB_ID_LEN, hex);
+        hex[LCSAS_HEX_BLOB_ID_LEN] = '\0';
+        fprintf(stderr, "pack not found: %s\n", hex);
     }
 done:
     g_quiet_miss = 0;
     if (asks) extra_locator->interactive = asks;
-    if (rc != 0 && extra_locator != NULL && !extra_locator->reader_quit)
-        extra_locator->last_miss_skipped = skipped;
-    if (rc == LCSAS_REPO_ERR_NOT_FOUND && !skipped
-            && !(extra_locator != NULL && extra_locator->reader_quit)) {
-        char hex[LCSAS_HEX_BLOB_ID_LEN + 1];
-        lcsas_hex_encode((*failed)->pack_id, LCSAS_BLOB_ID_LEN, hex);
-        hex[LCSAS_HEX_BLOB_ID_LEN] = '\0';
-        fprintf(stderr, "pack not found: %s\n", hex);
-    }
     return rc;
 }

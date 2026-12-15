@@ -504,6 +504,15 @@ to do:
     with .lcsas- follows the colon, a folder of that name is where the
     restore writes a file before it is complete: move that folder away
     and run the same restore again.
+  * "the item already there with this name cannot be removed" or (on
+    Windows) "a link or junction with this name is already there",
+    then a colon and a name that starts with .lcsas-: something an
+    earlier restore or another program left in the folder you
+    restored into sits where the restore writes a file before it is
+    complete, and the restore may not remove it.  Remove that
+    leftover (the name after the colon, in the same folder as the
+    file listed), then run the same restore again into the same
+    folder.  The files already restored are skipped.
   * "pack not found: <id>": the data disc that holds this part of the
     backup was not in a drive, and the restore could not ask for it
     (it asks only on a terminal).  Insert that disc and run the same

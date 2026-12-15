@@ -807,6 +807,13 @@ RESTORE FOLDER NOTES
     restore finishes everything else (exit code 4).  Run the same restore
     again into the same folder: the files already restored are
     skipped.  If the same files fail again, restore to another drive.
+    A reason that ends in a colon and a name starting with .lcsas-
+    ("a folder with this name is already there", "a link or junction
+    with this name is already there", "the item already there with
+    this name cannot be removed") means a leftover of that name sits
+    in the folder of the file listed, where the restore writes the
+    file before it is complete.  Delete that leftover, then run the
+    same restore again into the same folder.
 
   * Symlinks in the original archive are NOT restored on Windows.
     Creating Windows symlinks requires the SeCreateSymbolicLink

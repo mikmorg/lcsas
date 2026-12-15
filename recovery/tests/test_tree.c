@@ -2649,15 +2649,15 @@ static void test_1079_read_file_too_big(void)
 static void test_1187_target_errors(void)
 {
     char *target;
-    char ro[512], p[512];
+    char ro[512], p[520];
     lcsas_master_key mk;
     lcsas_blob_index ix;
     int rc;
     if (geteuid() == 0) return;   /* root writes into a 0555 folder */
     target = mktarget();
-    sprintf(ro, "%s/ro", target);
+    snprintf(ro, sizeof ro, "%s/ro", target);
     mkdir(ro, 0755);
-    sprintf(p, "%s/sub", ro);
+    snprintf(p, sizeof p, "%s/sub", ro);
     mkdir(p, 0755);
     chmod(ro, 0555);
     g_blobs[0] = "{\"nodes\":[" FILE_NODE("a", 2) ","

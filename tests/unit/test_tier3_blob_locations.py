@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from lcsas.restore import restic_fallback as fb
+from tests.contract.disc_catalog import Vol, named_discs, write_catalog
 
 from .tier3_repo_builder import PASSWORD, build_repo
 
@@ -168,6 +169,51 @@ def test_a_skip_at_the_prompt_lists_the_file(tmp_path: Path) -> None:
     assert restorer.failures == 1
     assert _rows(target) == [("b", f"pack not found: {first}")]
     assert restorer._search.stop_asking
+
+
+def test_a_pack_in_no_catalog_is_not_asked_for(tmp_path: Path) -> None:
+    """The first pack is in no catalog (a pack a prune removed), the
+    second is on disc DISC_B_0002; neither is in a drive.  Only the
+    second pack's disc is asked for, by its label.  An 's' at a box that
+    names no disc would have stopped all asking for the rest of the
+    restore; an 's' for DISC_B_0002 skips that disc only.  The file is
+    listed with the pack asked for (tier 1 the same)."""
+    repo, first, second = _twins(tmp_path)
+    _pack(repo, first).unlink()
+    _pack(repo, second).unlink()
+    cat = tmp_path / "catalog.db"
+    write_catalog(cat, [second], (Vol("DISC_B_0002"),))
+    asked: list[str] = []
+    target = tmp_path / "out"
+    restorer = _restore(repo, target, interactive=True, catalog_path=cat,
+                        prompt_in=lambda: "s\n", prompt_out=asked.append)
+    said = "".join(asked)
+    assert said.count("is required for the next file") == 1, said
+    assert named_discs(said) == ("DISC_B_0002",)
+    assert not restorer._search.stop_asking
+    assert restorer._search.skipped_labels == ["DISC_B_0002"]
+    assert _rows(target) == [("b", f"pack not found: {second}")]
+
+
+def test_a_damaged_copy_is_read_once(tmp_path: Path) -> None:
+    """The first pack is damaged in a drive, the second nowhere (no
+    catalog): the damaged copy is not read again when the discs are
+    asked for; the second pack's disc is asked for; 's'.  Listed as
+    damaged, with the first pack."""
+    repo, first, second = _twins(tmp_path)
+    data = bytearray(_pack(repo, first).read_bytes())
+    data[20] ^= 0xFF
+    _pack(repo, first).write_bytes(bytes(data))
+    _pack(repo, second).unlink()
+    asked: list[str] = []
+    target = tmp_path / "out"
+    restorer = _restore(repo, target, interactive=True,
+                        prompt_in=lambda: "s\n", prompt_out=asked.append)
+    said = "".join(asked)
+    assert said.count("is damaged") == 1, said
+    assert said.count("is required for the next file") == 1, said
+    assert restorer.failures == 1
+    assert _rows(target) == [("b", f"pack damaged: {first}")]
 
 
 def test_one_pack_listed_twice_is_one_location(tmp_path: Path) -> None:

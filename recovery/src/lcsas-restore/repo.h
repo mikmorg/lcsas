@@ -255,18 +255,24 @@ int lcsas_repo_read_blob(const char *repo_path,
 /*
  * #1241 -- lcsas_repo_read_blob of the blob whose first entry is `loc`
  * (lcsas_blob_index_find's), trying its entries in other packs in turn
- * (lcsas_blob_index_next) while a pack is not found, damaged or
- * unreadable.  With a locator that asks for discs, every pack is first
- * looked for without asking, so no disc is asked for while another pack
- * of the blob is in a drive; then they are asked for in the same order.
- * The Python reader does the same (restic_fallback.py, _read_blob).
+ * (lcsas_blob_index_next; the first LCSAS_BLOB_LOCS_MAX) while a pack
+ * is not found, damaged or unreadable.  With a locator that asks for
+ * discs, every pack is first looked for without asking, so no disc is
+ * asked for while another pack of the blob is in a drive.  Then the
+ * packs no drive held are asked for, in the same order: those the
+ * catalog places on a disc; a pack it places on none only when it
+ * places none of them, and only the first such pack (an 's' at a box
+ * that names no disc stops all asking).  A copy found damaged or
+ * unreadable is not read again.  The Python reader does the same
+ * (restic_fallback.py, _read_blob_any).
  *
  * Returns what lcsas_repo_read_blob returns.  When no entry serves, the
- * failure is the worst one of the last round (damaged, then unreadable,
- * then not found; the first entry with it), and *failed is its entry:
- * its pack is the one to name.  "pack not found: <id>" is printed for
- * that pack only.
+ * failure is the worst one (damaged, then unreadable, then not found;
+ * the first entry with it), and *failed is its entry: its pack is the
+ * one to name.  "pack not found: <id>" is printed for that pack only,
+ * and not when its disc was skipped.
  */
+#define LCSAS_BLOB_LOCS_MAX 16
 int lcsas_repo_read_blob_any(const char *repo_path,
                              const lcsas_master_key *mk,
                              const lcsas_blob_index *ix,

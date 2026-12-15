@@ -1218,6 +1218,13 @@ class DiscSearch:
                 f"WARNING: the catalog {shown} is damaged or cut short, or "
                 "this program cannot read it; not using it.")
 
+    def names_a_disc(self, pack_id: str) -> bool:
+        """#1241: True when the catalog in use places *pack_id* on a disc
+        (skipped or not), so a prompt for it names a disc.  Tier 1:
+        lcsas_disc_locator_names_disc."""
+        cat_result = self._lookup_volume_labels(pack_id)
+        return cat_result is not None and bool(cat_result[0])
+
     def _lookup_volume_labels(
         self, pack_id: str, *, refresh: bool = True,
     ) -> tuple[list[str], str] | None:
