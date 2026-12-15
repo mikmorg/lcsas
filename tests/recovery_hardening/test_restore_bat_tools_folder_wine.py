@@ -275,9 +275,10 @@ def fx(tmp_path: Path):
     win.mkdir(parents=True)
     for prog in PROGRAMS:
         shutil.copy2(WIN_BIN / prog, win / prog)
-    # What a Windows restore never runs: tier 2 (no set here holds its
-    # own data\), restic, the Python of tier 3.
-    (win / "rustic-static.exe").write_bytes(b"MZ not copied")
+    # Tier 2: copied since rc16, whatever the sets (#1231: it may read a
+    # set from the pack cache or a data disc).  What a Windows restore
+    # never runs: restic, the Python of tier 3.
+    (win / "rustic-static.exe").write_bytes(b"MZ tier 2")
     (win / "restic.exe").write_bytes(b"MZ not copied")
     (win / "python").mkdir()
     (win / "python" / "python.exe").write_bytes(b"MZ not copied")
@@ -500,13 +501,15 @@ def test_stop_and_carry_on_from_the_tools_folder(fx: _Fixture) -> None:
     assert f"copied recovery files to {tools_win}\r\n" in out, out
     bin_dir = tools / "recovery" / "bin"
     assert [p.name for p in bin_dir.iterdir()] == [TRIPLE], _files(tools)
-    assert sorted(p.name for p in (bin_dir / TRIPLE).iterdir()) == sorted(PROGRAMS), (
-        _files(tools))
+    assert sorted(p.name for p in (bin_dir / TRIPLE).iterdir()) == sorted(
+        (*PROGRAMS, "rustic-static.exe")), _files(tools)
     for prog in PROGRAMS:
         assert (bin_dir / TRIPLE / prog).read_bytes() == (WIN_BIN / prog).read_bytes()
         assert f"recovery\\bin\\{TRIPLE}\\{prog}" in out, out
+    assert (bin_dir / TRIPLE / "rustic-static.exe").read_bytes() == b"MZ tier 2"
+    assert f"recovery\\bin\\{TRIPLE}\\rustic-static.exe" in out, out
     for other in ("x86_64-unknown-linux-musl", "aarch64-apple-darwin",
-                  "x86_64-windows", "rustic-static.exe", "restic.exe", "python.exe"):
+                  "x86_64-windows", "restic.exe", "python.exe"):
         assert other not in out, f"{other} named in the copy:\n{out}"
     assert (tools / "recovery" / "docs" / "RESTORE_WINDOWS.txt").read_bytes() == (
         GUIDE.read_bytes())

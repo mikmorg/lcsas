@@ -332,8 +332,10 @@ function Assert-OnlyThisPlatform {
     if (($dirs -join ',') -ne 'x86_64-pc-windows-gnu') {
         $Problems.Add("tools folder recovery\bin holds: $($dirs -join ', ') (want x86_64-pc-windows-gnu only)")
     }
+    # rustic-static.exe (tier 2) goes too since rc16, when the disc has it
+    # (#1231: tier 2 may read a set from the pack cache or a data disc).
     $progs = @(Get-ChildItem -LiteralPath (Join-Path $bin 'x86_64-pc-windows-gnu') -File -ErrorAction SilentlyContinue |
-               ForEach-Object { $_.Name } | Sort-Object)
+               ForEach-Object { $_.Name } | Where-Object { $_ -ne 'rustic-static.exe' } | Sort-Object)
     if (($progs -join ',') -ne 'lcsas-ecc.exe,lcsas-restore.exe,lcsas-shares.exe') {
         $Problems.Add("tools folder programs: $($progs -join ', ')")
     }

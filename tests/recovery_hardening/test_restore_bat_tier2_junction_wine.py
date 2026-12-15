@@ -1,0 +1,454 @@
+r"""restore.bat's tier 2 on LCSAS discs, the small junction version (#1231).
+
+Owner decision 3 on #1231: restore.bat runs rustic-static.exe for a
+backup set read from the discs only when ONE place already holds every
+pack of the set's pack list (metadata\<id>\LCSAS_PACKS.txt, first line
+"# lcsas-pack-list 1 complete=yes"): the pack cache, or one data disc in
+a drive.  It then puts the set together in <tools>\tier2-repo\<id>, data\
+there a junction (mklink /J) to that place's data\, runs rustic-static
+with --no-cache, and removes the junction by itself (rmdir with no /s).
+It copies no pack and asks for no disc: a set spread over several discs
+with no full pack cache has no tier 2 on Windows, and the script says so.
+
+Each run here is restore.bat under wine with the stub .exe of the
+script contract (tests/contract/script_contract.py) as lcsas-restore.exe
+and rustic-static.exe.  The stub rustic-static.exe opens a pack under
+its --repository while it runs (its .probe file) and says
+STUB_PROBE_OK when it can: proof that it read through the junction.
+Its arguments go to rustic-static.argv.  The runs do not relocate
+(LCSAS_NO_RELOCATE=1: wine cannot end a batch at (goto)), so the tools
+folder is C:\lcsas-tools-N\in-place, which the script deletes with
+rmdir /s at the end: the junction must be gone by then, and the place
+it pointed to must still hold every pack.
+
+The tests that need a junction skip when wine's cmd makes none (a
+module probe runs mklink /J by itself first); the others need wine and
+a Windows C compiler for the stub (mingw or zig), as the script
+contract does.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import shutil
+import subprocess
+import tempfile
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+from lcsas.staging.metadata import render_pack_list
+from tests.contract.script_contract import (
+    NEXT_TIER_RAN,
+    NoStub,
+    WineRig,
+    _bat_place,
+    build_stub_exe,
+)
+from tests.recovery_hardening._wine_helpers import (
+    stop_and_remove_prefix,
+    stop_wineserver,
+)
+from tests.recovery_hardening.test_restore_bat_wine_smoke import (
+    _harden_prefix_drives,
+    _init_prefix,
+    _map_drive,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+RESTORE_BAT = REPO_ROOT / "recovery" / "scripts" / "restore.bat"
+TRIPLE = "x86_64-pc-windows-gnu"
+SET = "alpha"
+PASSWORD = "pw"
+LABEL_A = "LCSAS_TEST_2026_0001"
+LABEL_B = "LCSAS_TEST_2026_0002"
+#: Four invented packs (their names are their SHA-256, as on a disc).
+PACK_DATA = tuple(f"pack {n} of set alpha\n".encode() * 50 for n in range(4))
+PACKS = tuple(hashlib.sha256(d).hexdigest() for d in PACK_DATA)
+MARK_NO = "# lcsas-pack-list 1 complete=no"
+PROBE_OK = "STUB_PROBE_OK"
+SPREAD = "On Windows a backup set spread over several data discs,"
+CANNOT = "rustic-static.exe cannot restore this backup set either"
+
+pytestmark = pytest.mark.integration
+
+
+# ── The rig: a wine prefix, the stub, whether junctions work ─────────
+
+
+@dataclass
+class _Rig:
+    wine: WineRig
+    #: None when wine's cmd makes a junction that reads through; else why not.
+    no_junction: str | None
+
+
+def _junction_probe(rig: WineRig) -> str | None:
+    """Make a junction with wine's cmd, by itself, and read a file through
+    it.  None when that works; else what happened."""
+    base = rig.prefix / "drive_c" / "junction-probe"
+    (base / "target").mkdir(parents=True, exist_ok=True)
+    (base / "target" / "canary.txt").write_text("canary\n")
+    res = subprocess.run(
+        ["wine", "cmd", "/c",
+         r"mklink /J C:\junction-probe\link C:\junction-probe\target >nul"
+         r" & if exist C:\junction-probe\link\canary.txt echo JUNCTION_OK"],
+        env=rig.env, capture_output=True, text=True, errors="replace", timeout=120)
+    if "JUNCTION_OK" in res.stdout:
+        return None
+    return ("wine's cmd made no junction that reads through (mklink /J, exit "
+            f"{res.returncode}): {(res.stdout + res.stderr).strip()[:300]}")
+
+
+@pytest.fixture(scope="module")
+def rig(tmp_path_factory: pytest.TempPathFactory) -> Iterator[_Rig]:
+    """One wine prefix and one stub .exe for the module."""
+    if not shutil.which("wine"):
+        pytest.skip("restore.bat's tier 2 runs need wine")
+    base = tmp_path_factory.mktemp("bat-tier2")
+    try:
+        stub = build_stub_exe(base / "stub" / "stub.exe")
+    except NoStub as exc:
+        pytest.skip(str(exc))
+    # The same bounded wineboot probe as the other restore.bat suites
+    # (#390): a wedged wineboot skips, it does not grind.
+    with tempfile.TemporaryDirectory() as probe:
+        env = {**os.environ, "WINEDEBUG": "-all", "WINEPREFIX": probe,
+               "DISPLAY": ""}
+        try:
+            subprocess.run(["wine", "wineboot", "--init"], env=env,
+                           capture_output=True, timeout=90)
+        except subprocess.TimeoutExpired:
+            pytest.skip("wineboot did not initialise a prefix within 90s (#390)")
+        except OSError:
+            pytest.skip("wine is not runnable on this host")
+        finally:
+            stop_wineserver(probe)
+    prefix = base / "wineprefix"
+    wine = WineRig(prefix=prefix, env=_init_prefix(prefix), stub=stub)
+    try:
+        yield _Rig(wine=wine, no_junction=_junction_probe(wine))
+    finally:
+        stop_and_remove_prefix(prefix)
+
+
+def _needs_junction(rig: _Rig) -> None:
+    if rig.no_junction:
+        pytest.skip(rig.no_junction)
+
+
+# ── The discs ───────────────────────────────────────────────────────
+
+
+def _set_folder(folder: Path, key: str) -> None:
+    """A backup set's metadata as a disc holds it: config, keys\\,
+    index\\, snapshots\\ (one invented file each)."""
+    (folder / "keys").mkdir(parents=True, exist_ok=True)
+    (folder / "keys" / key).write_text("key\n")
+    (folder / "index").mkdir(exist_ok=True)
+    (folder / "index" / "i1").write_text("index\n")
+    (folder / "snapshots").mkdir(exist_ok=True)
+    (folder / "snapshots" / "s1").write_text("snapshot\n")
+    (folder / "config").write_text("config\n")
+
+
+def _list(complete: bool = True, packs: tuple[str, ...] = PACKS) -> str:
+    """LCSAS_PACKS.txt as the stage writes it (every pack on LABEL_A)."""
+    return render_pack_list(
+        {p: (len(PACK_DATA[PACKS.index(p)]), [LABEL_A]) for p in packs},
+        complete=complete)
+
+
+def _write_list(folder: Path, text: str) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "LCSAS_PACKS.txt").write_text(text, newline="\n")
+
+
+def _put_packs(root: Path, which: tuple[int, ...]) -> None:
+    """data\\<xx>\\<sha256> under ``root``, as on a disc and in the cache."""
+    for n in which:
+        dst = root / "data" / PACKS[n][:2]
+        dst.mkdir(parents=True, exist_ok=True)
+        (dst / PACKS[n]).write_bytes(PACK_DATA[n])
+
+
+def _data_disc(path: Path, which: tuple[int, ...]) -> Path:
+    """A data disc in a drive: data\\ with the packs ``which``, and a
+    metadata\\ folder (restore.bat takes a drive with both for one)."""
+    _put_packs(path, which)
+    (path / "metadata").mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _packs_intact(root: Path, which: tuple[int, ...]) -> list[str]:
+    """The packs ``which`` that are no longer under ``root``, as written."""
+    gone = []
+    for n in which:
+        f = root / "data" / PACKS[n][:2] / PACKS[n]
+        if not f.is_file() or f.read_bytes() != PACK_DATA[n]:
+            gone.append(PACKS[n])
+    return gone
+
+
+@dataclass
+class _Meta:
+    root: Path
+    bindir: Path
+    repo: Path
+
+
+def _meta(work: Path, rig: _Rig, *, tier1_rc: int | None) -> _Meta:
+    """The META disc: restore.bat, the set alpha (no pack list, as on a
+    META disc), the stub as rustic-static.exe (exit 0, says NEXT_TIER_RAN,
+    probes the first pack under its --repository) and, unless
+    ``tier1_rc`` is None, the stub as lcsas-restore.exe exiting with it."""
+    root = work / "meta"
+    scripts = root / "recovery" / "scripts"
+    scripts.mkdir(parents=True)
+    shutil.copy2(RESTORE_BAT, scripts / "restore.bat")
+    bindir = root / "recovery" / "bin" / TRIPLE
+    bindir.mkdir(parents=True)
+    _bat_place(rig.wine.stub, bindir / "rustic-static.exe", 0, (NEXT_TIER_RAN,))
+    (bindir / "rustic-static.probe").write_text(
+        f"data\\{PACKS[0][:2]}\\{PACKS[0]}\n")
+    if tier1_rc is not None:
+        _bat_place(rig.wine.stub, bindir / "lcsas-restore.exe", tier1_rc)
+    repo = root / "metadata" / SET
+    _set_folder(repo, "k-meta")
+    return _Meta(root=root, bindir=bindir, repo=repo)
+
+
+@dataclass
+class _Ran:
+    rc: int
+    out: str
+    tools: Path
+    argv: list[list[str]]
+
+
+def _run(rig: _Rig, meta: _Meta, drives: dict[str, Path],
+         env_extra: dict[str, str] | None = None) -> _Ran:
+    """restore.bat from E: (the META disc), the other drives mapped, the
+    folder question answered E:\\restored, as the script contract runs it."""
+    wine = rig.wine
+    _harden_prefix_drives(wine.prefix)
+    _map_drive(wine.prefix, "e", meta.root)
+    for letter, path in drives.items():
+        _map_drive(wine.prefix, letter, path)
+    wine.runs += 1
+    name = f"lcsas-tools-t2-{wine.runs}"
+    env = {
+        **wine.env,
+        "LCSAS_NO_RELOCATE": "1",
+        "LCSAS_PLATFORM": TRIPLE,
+        "LCSAS_NEWEST_DISC_PROMPT": "0",
+        "LCSAS_TOOLS_DIR": f"C:\\{name}",
+        "LCSAS_BACKUP_SET": SET,
+        "LCSAS_PASSWORD": PASSWORD,
+        "LCSAS_INTERACTIVE": "off",
+        "LCSAS_SKIP_SPACE_CHECK": "1",
+    }
+    for var in ("LCSAS_PASSWORD_FILE", "LCSAS_SHARES_DIR", "LCSAS_ANOTHER_SET",
+                "LCSAS_FORCE_NONEMPTY_RESTORE_FOLDER", "LCSAS_PACK_CACHE_DIR",
+                "LCSAS_TIER_FALLBACK", "LCSAS_RELOCATED"):
+        env.pop(var, None)
+    env.update(env_extra or {})
+    res = subprocess.run(
+        ["wine", "cmd", "/c", "E:\\recovery\\scripts\\restore.bat"],
+        input="E:\\restored\n", env=env, capture_output=True, text=True,
+        errors="replace", timeout=180)
+    argv_file = meta.bindir / "rustic-static.argv"
+    calls: list[list[str]] = []
+    if argv_file.is_file():
+        call: list[str] = []
+        for line in argv_file.read_text(errors="replace").splitlines():
+            if line == "--":
+                calls.append(call)
+                call = []
+            else:
+                call.append(line)
+    return _Ran(rc=res.returncode, out=res.stdout + res.stderr,
+                tools=wine.prefix / "drive_c" / name, argv=calls)
+
+
+def _no_tier2_folder(ran: _Ran) -> list[Path]:
+    """Every tier2-repo folder left under the tools folder."""
+    if not ran.tools.exists():
+        return []
+    return [p for p in ran.tools.rglob("tier2-repo")]
+
+
+def _ran_through_the_junction(ran: _Ran) -> None:
+    out = ran.out
+    assert "[tier 2] running" in out, out
+    assert PROBE_OK in out, f"rustic-static could not read a pack through the junction\n{out}"
+    assert NEXT_TIER_RAN in out, out
+    assert ran.rc == 0, f"rc={ran.rc}\n{out}"
+    assert "Restore complete." in out, out
+    assert len(ran.argv) == 1, ran.argv
+    args = ran.argv[0]
+    assert "--no-cache" in args, args
+    repo = args[args.index("--repository") + 1]
+    assert repo.lower().endswith(f"\\in-place\\tier2-repo\\{SET}"), repo
+    assert args[args.index("--no-cache") + 1:args.index("--no-cache") + 3] == [
+        "restore", "latest"], args
+
+
+# ── The tests ───────────────────────────────────────────────────────
+
+
+def test_one_disc_holds_the_set_and_tier1_is_missing(rig: _Rig, tmp_path: Path) -> None:
+    """lcsas-restore.exe missing (antivirus), the set's pack list complete,
+    and the one data disc in a drive holds every pack: rustic-static.exe
+    restores the set from that disc through the junction (it said exit
+    64 before rc16).  Afterwards the junction is gone and the disc still
+    holds every pack: the end of the run deleted in-place\\ with rmdir /s."""
+    _needs_junction(rig)
+    meta = _meta(tmp_path, rig, tier1_rc=None)
+    _write_list(meta.repo, _list())
+    disc = _data_disc(tmp_path / "disc_f", (0, 1, 2, 3))
+    ran = _run(rig, meta, {"f": disc})
+    out = ran.out
+    assert "lcsas-restore.exe is missing, so rustic-static.exe restores this" in out, out
+    assert "every pack it needs is in F:\\data." in out, out
+    assert "[tier 2] reading the packs in F:\\data" in out, out
+    assert "the restore program is missing" not in out, out
+    _ran_through_the_junction(ran)
+    assert _packs_intact(disc, (0, 1, 2, 3)) == [], "the disc lost packs"
+    assert _no_tier2_folder(ran) == [], _no_tier2_folder(ran)
+
+
+def test_the_pack_cache_holds_the_set_after_tier1_failed(rig: _Rig, tmp_path: Path) -> None:
+    """Tier 1 fails (exit 1) on a set read from the discs; the pack cache
+    the reader named (LCSAS_PACK_CACHE_DIR) holds every pack, and the
+    pack list is on the data disc in a drive only (which holds one pack):
+    tier 2 runs from the cache, not the disc (places are never mixed),
+    with the index and snapshots of the list's folder.  The reader's own
+    cache is left whole."""
+    _needs_junction(rig)
+    meta = _meta(tmp_path, rig, tier1_rc=1)
+    disc = _data_disc(tmp_path / "disc_f", (0,))
+    _set_folder(disc / "metadata" / SET, "k-disc")
+    _write_list(disc / "metadata" / SET, _list())
+    cache_name = f"cache-{rig.wine.runs + 1}"
+    cache = rig.wine.prefix / "drive_c" / cache_name
+    _put_packs(cache, (0, 1, 2, 3))
+    ran = _run(rig, meta, {"f": disc},
+               {"LCSAS_PACK_CACHE_DIR": f"C:\\{cache_name}"})
+    out = ran.out
+    assert "[tier 1] failed with exit code 1; trying tier 2..." in out, out
+    assert f"the pack list is in F:\\metadata\\{SET}" in out, out
+    assert f"[tier 2] reading the packs in C:\\{cache_name}\\data" in out, out
+    _ran_through_the_junction(ran)
+    assert _packs_intact(cache, (0, 1, 2, 3)) == [], "the pack cache lost packs"
+    assert _packs_intact(disc, (0,)) == [], "the disc lost its pack"
+    assert _no_tier2_folder(ran) == [], _no_tier2_folder(ran)
+
+
+@pytest.mark.parametrize("tier1", ["missing", "fails"])
+def test_a_set_spread_over_two_discs_has_no_tier2(
+        rig: _Rig, tmp_path: Path, tier1: str) -> None:
+    """Two data discs in drives hold half the packs each, and there is no
+    pack cache that holds them all: no tier 2 on Windows (no copies, no
+    disc prompts), and the script says so in plain words.  Tier 1
+    missing: exit 64 before the folder question.  Tier 1 failing: tier
+    1's stop, exit 1, as before rc16."""
+    meta = _meta(tmp_path, rig, tier1_rc=None if tier1 == "missing" else 1)
+    _write_list(meta.repo, _list())
+    disc_f = _data_disc(tmp_path / "disc_f", (0, 1))
+    disc_g = _data_disc(tmp_path / "disc_g", (2, 3))
+    ran = _run(rig, meta, {"f": disc_f, "g": disc_g})
+    out = ran.out
+    assert CANNOT in out, out
+    assert "no one place holds all of its packs" in out, out
+    assert SPREAD in out, out
+    for never in ("[tier 2]", NEXT_TIER_RAN, PROBE_OK, "trying tier 2"):
+        assert never not in out, f"{never!r}\n{out}"
+    assert ran.argv == [], ran.argv
+    if tier1 == "missing":
+        assert ran.rc == 64, f"rc={ran.rc}\n{out}"
+        assert "ERROR: the restore program is missing:" in out, out
+        assert "Restore to which folder?" not in out, out
+    else:
+        assert ran.rc == 1, f"rc={ran.rc}\n{out}"
+        assert "The restore stopped before it finished (code 1)." in out, out
+    assert _packs_intact(disc_f, (0, 1)) == [] and _packs_intact(disc_g, (2, 3)) == []
+
+
+_NO_USE = {
+    # name: (the list's text, or None for none; the reason said, or None)
+    "no list": (None, None),
+    "complete=no": (_list(complete=False), "its pack list is not complete"),
+    "no pack": (_list(packs=()), "its pack list names no pack on a disc"),
+    "another format": ("# lcsas-pack-list 2 complete=yes\n"
+                       + "".join(f"{p}|{len(PACK_DATA[i])}|{LABEL_B}\n"
+                                 for i, p in enumerate(PACKS)),
+                       "its pack list is not in a format this script knows"),
+    "a bad row": (_list() + "not-a-pack-id|12|LCSAS_TEST_2026_0001\n",
+                  "its pack list is not in a format this script knows"),
+}
+
+
+@pytest.mark.parametrize("case", list(_NO_USE))
+def test_a_list_tier2_may_not_go_by_skips_it(
+        rig: _Rig, tmp_path: Path, case: str) -> None:
+    """The one data disc in a drive holds every pack, but the set's pack
+    list is missing (a disc made before rc16), says complete=no, names no
+    pack, or is of another format: tier 2 does not run, and with
+    lcsas-restore.exe missing the run stops with 64 as before rc16, with
+    the reason when there is a list."""
+    text, why = _NO_USE[case]
+    meta = _meta(tmp_path, rig, tier1_rc=None)
+    if text is not None:
+        _write_list(meta.repo, text)
+    disc = _data_disc(tmp_path / "disc_f", (0, 1, 2, 3))
+    ran = _run(rig, meta, {"f": disc})
+    out = ran.out
+    assert ran.rc == 64, f"rc={ran.rc}\n{out}"
+    assert "ERROR: the restore program is missing:" in out, out
+    for never in ("[tier 2]", NEXT_TIER_RAN, PROBE_OK, SPREAD):
+        assert never not in out, f"{never!r}\n{out}"
+    assert ran.argv == [], ran.argv
+    if why is None:
+        assert CANNOT not in out, out
+    else:
+        assert CANNOT in out and why in out, out
+
+
+def test_a_junction_an_earlier_run_left_is_removed_not_followed(
+        rig: _Rig, tmp_path: Path) -> None:
+    """A window closed while tier 2 ran leaves <tools>\\in-place\\
+    tier2-repo\\<id>\\data, a junction.  The next run removes it by itself
+    at its start, before anything else; its end deletes in-place\\ with
+    rmdir /s.  What the junction pointed to (here a folder of the
+    reader's) must still be whole, and the junction gone."""
+    _needs_junction(rig)
+    meta = _meta(tmp_path, rig, tier1_rc=0)
+    wine = rig.wine
+    name = f"lcsas-tools-t2-{wine.runs + 1}"
+    tools = wine.prefix / "drive_c" / name
+    (tools / "in-place" / "tier2-repo" / SET / "keys").mkdir(parents=True)
+    (tools / "in-place" / "tier2-repo" / SET / "keys" / "k").write_text("k\n")
+    (tools / ".lcsas-tools").write_text("made by the test\r\n")
+    canary = wine.prefix / "drive_c" / f"canary-{wine.runs + 1}"
+    _put_packs(canary, (0, 1, 2, 3))
+    res = subprocess.run(
+        ["wine", "cmd", "/c",
+         f"mklink /J C:\\{name}\\in-place\\tier2-repo\\{SET}\\data C:\\{canary.name}\\data"
+         f" >nul & if exist C:\\{name}\\in-place\\tier2-repo\\{SET}\\data\\{PACKS[0][:2]}"
+         " echo PLANTED"],
+        env=wine.env, capture_output=True, text=True, errors="replace", timeout=120)
+    assert "PLANTED" in res.stdout, res.stdout + res.stderr
+    ran = _run(rig, meta, {})
+    assert ran.tools == tools
+    out = ran.out
+    # First what matters most: nothing was deleted through the junction.
+    assert _packs_intact(canary, (0, 1, 2, 3)) == [], (
+        f"a delete went through the junction\n{out}")
+    assert ran.rc == 0, f"rc={ran.rc}\n{out}"
+    assert "Restore complete." in out, out
+    assert _no_tier2_folder(ran) == [], (
+        f"the junction an earlier run left is still there\n{out}")
