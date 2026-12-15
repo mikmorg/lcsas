@@ -25,8 +25,8 @@ and then the rest of that line, which deletes the tools folder.
 
 The tests that need a junction skip when wine's cmd makes none (a
 module probe runs mklink /J by itself first): wine 10 (the lab's) says
-"Failed to open" for the link it has just made, so there only
-windows-e2e can show them.  The others need wine and a Windows C
+"Failed to open" for the link it has just made, and so does CI's
+wine 9, so only windows-e2e's tier-2 junction leg shows them (#1253).  The others need wine and a Windows C
 compiler for the stub (mingw or zig), as the script contract does.
 Every wine command runs in the prefix's drive_c, a folder wine can
 open as its working directory.
