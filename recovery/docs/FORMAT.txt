@@ -345,8 +345,8 @@ PACK LIST (metadata/<repo_id>/LCSAS_PACKS.txt)
   A planned label may never exist.  A stage that stops part-way
   masters its kept discs again, their lists naming only durable
   volumes and the volumes it kept.  But when a session is aborted
-  after some of its discs were burned ('lcsas session abort' and
-  'lcsas catalog reconcile --fix' warn first), the burned discs'
+  after some of its discs were burned ('lcsas session abort' warns
+  first, as does a catalog reconcile), the burned discs'
   lists still name the volumes deleted, and those labels are never
   used again (#676).  The packs those volumes held reach a disc again
   only when a later stage is burned; that disc's list names where
