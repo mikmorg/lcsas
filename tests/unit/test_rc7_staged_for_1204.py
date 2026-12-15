@@ -332,8 +332,21 @@ def _status_and_stage(env, caplog) -> tuple[str, str]:
     stage = _messages(caplog)
     assert _counts(env["db"]) == before
     assert (f"Burn session {env['sid']} ({env['label']}) {HEAD}" in stage)
-    assert "Then stage again. Nothing was staged." in stage
+    assert "Nothing was staged." in stage
     return status, stage
+
+
+def _plain_burn(env, caplog, *extra: str) -> str:
+    """The text of ``burn --dry-run`` with no --location (refused)."""
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="lcsas"):
+        assert main(["--config", str(env["cfg"]), "burn", *extra,
+                     "--dry-run"]) == 1
+    text = _messages(caplog)
+    assert f"Burn session {env['sid']} ({env['label']}) {HEAD}" in text
+    assert "Nothing was burned." in text
+    assert "(the discs would be recorded there)" not in text
+    return text
 
 
 def test_iso_gone_names_reconcile_not_a_burn(rc7, caplog):
@@ -349,6 +362,7 @@ def test_iso_gone_names_reconcile_not_a_burn(rc7, caplog):
             f"lcsas{g} catalog reconcile --fix deletes its volumes from the "
             "catalog and returns the packs to the unarchived pool.") in stage
     assert "burn --session" not in stage
+    assert "Then stage again. Nothing was staged." in stage
 
 
 @pytest.mark.parametrize("how", ["killed", "incomplete"])
@@ -367,6 +381,7 @@ def test_unfinished_stage_names_abort_not_a_burn(rc7, caplog, how):
     assert ("Its stage did not finish, so do not burn it: discard the "
             f"session (lcsas{g} session abort {rc7['sid']}).") in stage
     assert "burn --session" not in stage
+    assert "Then stage again. Nothing was staged." in stage
 
 
 def test_a_burned_unrecorded_disc_names_verify(rc7, caplog):
@@ -385,6 +400,14 @@ def test_a_burned_unrecorded_disc_names_verify(rc7, caplog):
             f"(lcsas{g} catalog import-receipts <receipt files>).") in stage
     assert "session abort" not in stage
     assert "burn --session" not in stage
+    assert "Then stage again. Nothing was staged." in stage
+    # Plain burn names the same step, never a burn (review of #1247).
+    for extra in ((), ("--session", rc7["sid"])):
+        burn = _plain_burn(rc7, caplog, *extra)
+        assert (f"lcsas{g} verify {rc7['label']} --disc --location <where "
+                "it is kept>") in burn
+        assert "Name the location when you burn them" not in burn
+        assert "burn --session" not in burn
 
 
 def test_staged_before_a_split_no_line_names_a_burn(rc7, caplog):
@@ -397,8 +420,14 @@ def test_staged_before_a_split_no_line_names_a_burn(rc7, caplog):
                  split_at="2026-11-10T00:00:00.000+00:00")
     conn.close()
     status, stage = _status_and_stage(rc7, caplog)
-    for text in (status, stage):
+    burns = [_plain_burn(rc7, caplog, *extra)
+             for extra in ((), ("--session", rc7["sid"]))]
+    for text in (status, stage, *burns):
         assert "was staged before the password of 'fam' was split" in text
         assert f"burn --session {rc7['sid']}" not in text
         assert "Name the location when you burn them" not in text
     assert "(for a location not known)" in status
+    # The split's fix already says to stage again: not said twice.
+    assert "Then stage again." not in stage
+    assert stage.rstrip().endswith(
+        "then 'lcsas stage --for-location <location>'. Nothing was staged.")

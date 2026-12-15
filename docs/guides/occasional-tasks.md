@@ -963,19 +963,22 @@ A burn receipt names its location itself, so
 `lcsas catalog import-receipts` records those discs where the receipt
 says. Until then, `lcsas stage --for-location` and
 `lcsas stage --collection` refuse to stage the session's packs again,
-and say what to do first. It is what `lcsas status` says for those
-volumes:
+and `lcsas burn` without `--location` refuses to burn it. Both say what
+to do first, as `lcsas status` does for those volumes:
 
+- a disc of it was burned but is not recorded: record each disc with
+  `lcsas verify <label> --disc --location <where it is kept>`, or import
+  its receipt;
+- its stage did not finish: `lcsas session abort ID`;
 - the session waits to be burned: burn it as above, import its
   receipts, or, only when no disc of it was burned, discard it with
   `lcsas session abort ID`;
+- it was staged before a password was split: discard it with
+  `lcsas session abort ID` and stage again, as for any session staged
+  before a split;
 - its ISO images are gone: import the receipts of discs burned on
   another computer; otherwise `lcsas catalog reconcile --fix` deletes
-  the volumes;
-- its stage did not finish: `lcsas session abort ID`;
-- a disc of it was burned but is not recorded: record each disc with
-  `lcsas verify <label> --disc --location <where it is kept>`, or import
-  its receipt.
+  the volumes.
 
 Then build, check and make the ISO image, as in step 12 of the
 getting-started page. `make fetch-recovery` downloads the pinned tools

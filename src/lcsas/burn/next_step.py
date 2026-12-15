@@ -121,51 +121,89 @@ def _staged_for_unknown_cases(
 def _staged_for_unknown_step(
     conn: sqlite3.Connection, session_id: str, case: str,
     labels: list[str], every: bool, globals_: str,
-) -> str:
-    """The step ``stage`` names for *labels* of a session staged by rc7
-    or older, in *case* (#1204); "it" is the session when *every* label
-    of it is in that case."""
+) -> tuple[str, bool]:
+    """The step ``stage`` (and ``burn``) names for *labels* of a session
+    staged by rc7 or older, in *case* (#1204), and whether that step
+    already says to stage again (a split's fix, #1150).
+
+    When *every* label of the session is in *case*, the step speaks of
+    the session ("it"); otherwise it starts "For LABELS:" and speaks of
+    them: "it" for one volume, "they" for several."""
     g = globals_
     names = ", ".join(labels)
+    one = every or len(labels) == 1
+    it, its, they = ("it", "its", "it") if one else ("them", "their", "they")
+    lead = "" if every else f"For {names}: "
     receipts = f"lcsas{g} catalog import-receipts <receipt files>"
     if case == _BURNED:
         label = labels[0] if len(labels) == 1 else "<label>"
+        disc = "a disc of it" if one else "discs of them"
         return (
-            f"{'A disc of it' if every else f'A disc of {names}'} may have "
+            f"{lead}{disc if lead else disc.capitalize()} may have "
             f"been burned, but none is recorded: for each disc you hold, "
             f"run lcsas{g} verify {label} --disc --location <where it is "
             f"kept>, or import its burn receipt ({receipts})."
-        )
+        ), False
     if case == _UNFINISHED:
         return (
-            f"{'Its stage' if every else f'The staging of {names}'} did "
-            f"not finish, so do not burn {'it' if every else 'them'}: "
-            f"discard the session (lcsas{g} session abort {session_id})."
-        )
+            f"{lead}{'its' if one else 'their'} stage did not finish, so do "
+            f"not burn {it}: discard the session (lcsas{g} session abort "
+            f"{session_id})."
+            if lead else
+            f"Its stage did not finish, so do not burn it: discard the "
+            f"session (lcsas{g} session abort {session_id})."
+        ), False
     if case == _GONE:
+        head = (f"{lead}{its} ISO images are gone" if lead
+                else "Its ISO images are gone")
         return (
-            f"{'Its ISO images are' if every else f'The ISO images of {names} are'} "
-            f"gone, so {'it' if every else 'they'} cannot be burned: if "
-            f"the discs were burned on another computer, import their "
-            f"receipts ({receipts}); otherwise lcsas{g} catalog reconcile "
-            f"--fix deletes {'its volumes' if every else 'them'} from the "
-            f"catalog and returns the packs to the unarchived pool."
-        )
+            f"{head}, so {they} cannot be burned: if the discs were burned "
+            f"on another computer, import their receipts ({receipts}); "
+            f"otherwise lcsas{g} catalog reconcile --fix deletes "
+            f"{'its volumes' if every else it} from the catalog and returns "
+            f"the packs to the unarchived pool."
+        ), False
     refused = split_refusals(conn, session_id, ANY_LOCATION, reburn=False)
     if refused:
         # #1150: never a burn that 'burn' refuses: the split's fix.
-        return " ".join(split_after_stage_text(f) for f in refused)
-    lead = "" if every else f"For {names}: "
-    it = "it" if every else "the session"
+        return " ".join(split_after_stage_text(f) for f in refused), True
+    session = "it" if every else "the session"
     return (
-        f"{lead}First burn {'it' if every else 'them'}, naming the "
-        f"location {'its' if every else 'their'} discs are for "
-        f"(lcsas{g} burn --session {session_id} --location <location>); "
-        f"or, if {'its' if every else 'their'} discs were burned on another "
-        f"computer, import their receipts ({receipts}); or, only if no "
-        f"disc of {it} was burned, discard {it} (lcsas{g} session abort "
-        f"{session_id})."
-    )
+        f"{lead}{'first' if lead else 'First'} burn {it}, naming the "
+        f"location {its} discs are for (lcsas{g} burn --session "
+        f"{session_id} --location <location>); or, if {its} discs were "
+        f"burned on another computer, import their receipts ({receipts}); "
+        f"or, only if no disc of {session} was burned, discard {session} "
+        f"(lcsas{g} session abort {session_id})."
+    ), False
+
+
+#: The order ``status`` lists the cases in (#1204).
+_CASE_ORDER = (_BURNED, _UNFINISHED, _WAITING, _GONE)
+
+
+def staged_for_unknown_burn_refusal(
+    conn: sqlite3.Connection, session_id: str, labels: list[str],
+    globals_: str = "",
+) -> str:
+    """What ``burn`` without ``--location`` refuses with for volumes
+    staged by rc7 or older (#1204): the step ``status`` and ``stage``
+    name for them.  Waiting to be burned, it is to name the location;
+    staged before a password split, the split's fix (#1150); a disc
+    burned but not recorded, or a stage that did not finish, or ISO
+    images gone, that step."""
+    cases = _staged_for_unknown_cases(conn, session_id, labels)
+    if set(cases) == {_WAITING} and not split_refusals(
+            conn, session_id, ANY_LOCATION, reburn=False):
+        return staged_for_unknown_burn_text(conn, session_id, labels,
+                                            globals_) + "."
+    every = len(cases) == 1
+    parts = [staged_for_unknown_head(conn, session_id, labels)]
+    for case in _CASE_ORDER:
+        if case in cases:
+            parts.append(_staged_for_unknown_step(
+                conn, session_id, case, cases[case], every, globals_)[0])
+    return " ".join(parts)
 
 
 def staged_for_unknown_stage_text(
@@ -176,9 +214,10 @@ def staged_for_unknown_stage_text(
     while a session staged by rc7 or older holds packs it would stage
     again (#1204).  *sessions* maps each such session to the labels of
     its volumes that hold them.  The step for each is the one ``status``
-    names for it: burn it, record its discs, discard it, or delete the
+    names for it: record its discs, discard it, burn it, or delete the
     volumes whose ISOs are gone."""
     parts = []
+    restages = False
     for session_id, labels in sorted(sessions.items()):
         parts.append(
             f"{staged_for_unknown_head(conn, session_id, labels)} Staging "
@@ -187,11 +226,14 @@ def staged_for_unknown_stage_text(
         )
         cases = _staged_for_unknown_cases(conn, session_id, labels)
         every = len(cases) == 1
-        for case in (_BURNED, _UNFINISHED, _GONE, _WAITING):
+        for case in _CASE_ORDER:
             if case in cases:
-                parts.append(_staged_for_unknown_step(
-                    conn, session_id, case, cases[case], every, globals_))
-    return " ".join(parts) + " Then stage again. Nothing was staged."
+                text, restages = _staged_for_unknown_step(
+                    conn, session_id, case, cases[case], every, globals_)
+                parts.append(text)
+    # A split's fix ends by staging again: not said twice.
+    then = "" if restages else " Then stage again."
+    return " ".join(parts) + then + " Nothing was staged."
 
 
 def waiting_sessions(conn: sqlite3.Connection) -> list[WaitingSession]:

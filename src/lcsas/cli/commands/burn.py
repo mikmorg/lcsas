@@ -277,7 +277,7 @@ def _burn_location(
     is refused (never the recorded default), and with it the discs are
     recorded there.
     """
-    from lcsas.burn.next_step import staged_for_unknown_burn_text
+    from lcsas.burn.next_step import staged_for_unknown_burn_refusal
     from lcsas.db.first_disc import staged_elsewhere, staged_for_unknown
     from lcsas.db.first_disc import staged_for as staged_for_of
     from lcsas.db.sessions import get_session_volumes
@@ -289,7 +289,9 @@ def _burn_location(
     first = [vol for vol in vols if staged_for_of(conn, vol) is not None]
     staged_for = sorted({vol.location for vol in first})
     if args.location is None and unknown:
-        logger.error("%s. Nothing was burned.", staged_for_unknown_burn_text(
+        # #1150: the step status and stage name for them (a split's
+        # fix, a disc to record, ...), never a burn 'burn' refuses.
+        logger.error("%s Nothing was burned.", staged_for_unknown_burn_refusal(
             conn, session_id, sorted(unknown), _typed_globals(args)))
         return None
     if args.location is None:

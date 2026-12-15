@@ -773,9 +773,14 @@ pack selection (selection is fixed at stage time).
    - `lcsas status` shows `(for a location not known)` and a warning
      naming `lcsas burn --session ID --location <location>`; in `--json`
      its `staged_for` is null and it is listed in `staged_for_unknown`.
-   - `lcsas burn` without `--location` refuses it; with `--location` it
-     records the discs there, as does a receipt (`catalog
-     import-receipts`) or `verify --disc --location`: the location
+   - `lcsas burn` without `--location` refuses it, naming the step
+     `status` names (`staged_for_unknown_burn_refusal`): the location
+     when it waits, else the split's fix, the disc to record, the abort
+     or the reconcile.  With `--location` it records the discs there
+     (a session staged before a split is still refused by #1150; one
+     with a disc burned but not recorded is burned as for any volume),
+     as does a receipt (`catalog import-receipts`) or
+     `verify --disc --location`: the location
      check of #669/#1090 (`staged_elsewhere`) has nothing to compare,
      also for such a volume `BURNED` with no verified disc yet.
    - It holds no packs back for any location
