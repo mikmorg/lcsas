@@ -65,7 +65,7 @@ The orchestrator runs a two-tier cascade:
 | Tier | What runs                                              | When on Windows |
 |------|--------------------------------------------------------|-----------------|
 | 1    | `bin\<triple>\lcsas-restore.exe`                       | Always first    |
-| 2    | `bin\<triple>\rustic-static.exe` (cross-check)         | After a tier-1 failure, only for a backup set whose folder holds its own `data\`; with no `lcsas-restore.exe` at all, for any set (below) |
+| 2    | `bin\<triple>\rustic-static.exe` (cross-check)         | After a tier-1 failure, or with no `lcsas-restore.exe`: for a backup set whose folder holds its own `data\`, or (rc16, #1231) whose packs are all in one place already (below) |
 
 A backup set read from the discs (the normal layout: `metadata\<id>\` on
 each disc, packs in each disc's `data\`) has no `data\` in its folder.
@@ -78,8 +78,27 @@ questions: `:tier1_missing` says the program is missing and may have
 been removed by antivirus, points to `RESTORE_WINDOWS.txt` and exits 64,
 as C5 ("never run tier 2 against a metadata-only set") wants (#631; up
 to rc9 the check sat inside the tier-1 step and the script went to tier
-2). A set with its own `data\` still goes to tier 2. There is no tier 3
-in the .bat:
+2). A set with its own `data\` still goes to tier 2.
+
+Since rc16 (#1231, the owner's "small junction version") both stops
+give way to tier 2 when ONE place already holds every pack of the set's
+pack list (`metadata\<id>\LCSAS_PACKS.txt`, first line exactly
+`# lcsas-pack-list 1 complete=yes`, at least one pack; from the set's
+folder, else a data disc in a drive): the pack cache
+(`LCSAS_PACK_CACHE_DIR`, else `<tools>\pack-cache`, which holds the discs
+tier 1 has read), or one data disc in a drive (`:t2_place`; places are
+never mixed). `:t2_build` copies `config`, `keys\`, `index\` and
+`snapshots\` from the list's folder into `<tools>\tier2-repo\<id>\` and
+makes `data\` there a junction (`mklink /J`, no admin) to that place's
+`data\`; `rustic-static.exe` restores from it with `--no-cache`. No pack
+is copied and no disc is asked for, so a set spread over several discs
+with no full pack cache has no tier 2 on Windows, and `:t2_say_why` says
+so. The junction is removed by `:t2_clear` (plain `rmdir`, then the
+copied items by name; never `rmdir /s` on `tier2-repo` or a set folder in
+it) after tier 2 runs, at the start of every run and before the tools
+folder goes; while `tier2-repo` is still there no `.done` is written and
+`in-place\` stays. When tier 2 fails too, the stop is tier 1's, with
+tier 1's code. There is no tier 3 in the .bat:
 the Python reader ships on the disc, but `restore.bat` does not launch
 it (it would need a Python install the host may not have); heirs who
 need it run `python_reader.py` by hand (see
@@ -129,7 +148,7 @@ layout) or several.
 - The password, or enough of the set's share cards.
 - No admin rights, no installer, no toolchain.
 - Free space on the drive that holds `%LOCALAPPDATA%` (usually C:) for
-  the tools folder: a few MB for the programs and the backup sets'
+  the tools folder: about 25 MB for the programs and the backup sets'
   metadata, plus the pack cache, which grows to about the size of the
   data discs read. `restore.bat` checks the space before the password
   (#660): the folder and the pack cache each need about the chosen
@@ -193,11 +212,13 @@ layout) or several.
      copy's `lcsas-restore.exe` is byte-identical to the disc's. It
      writes `.lcsas-tools` first, then copies, naming each file on
      screen (`:copy_one`, #612): the three programs of
-     `bin\<triple>\`, plus `rustic-static.exe` only when a set on the
-     disc holds its own `data\`; `docs\RESTORE_WINDOWS.txt`; each
+     `bin\<triple>\` and `rustic-static.exe` (since rc16, #1231: tier 2
+     may read a set from the pack cache or a data disc);
+     `docs\RESTORE_WINDOWS.txt`; each
      `metadata\<id>\` (`xcopy`); a `catalog.db` beside `bin\` if there
      is one; `archive.txt`; and `restore.bat` last, so a copy cut short
-     is never taken for a whole one. That is a few MB. Up to rc5 the
+     is never taken for a whole one. That is about 25 MB (rustic-static.exe
+     about 20 of it). Up to rc5 the
      relocation copied the whole `recovery\bin` with `robocopy` or
      `xcopy`, 744 MB and 17,063 files for six kinds of computer, with
      nothing on screen, into a random `%TEMP%` folder that every run
@@ -422,7 +443,9 @@ layout) or several.
       then exit 77 from top level (`:wrong_password`; an `exit /b`
       inside a bracketed block does not reach `cmd /c`, #384).
     - 75 (`q` at the disc box), 74 (the disk is full) and any other
-      exit for a set with no `data\`: `:tier1_stopped` prints `The
+      exit for a set with no `data\` (that other exit goes to tier 2
+      instead when one place holds all of the set's packs, rc16,
+      #1231): `:tier1_stopped` prints `The
       restore stopped before it finished (code N).`, where the files
       are, and how to carry on, then exits with that code (tier 1's 2
       as 1). The tools folder stays.
@@ -717,7 +740,7 @@ owner's #627 decisions):
 | Catalog copy with no labelled data disc | the last `catalog.db` by drive letter | the freshest file by mtime (tier 1 takes a newer one either way) |
 | Tools folder reuse | the same `restore.bat` from the same META disc (`created_at`) | the same build from any META disc of the archive (a set id in common) |
 | Tools folder marker | `.lcsas-tools` | `.lcsas-tools` |
-| Tier cascade | after a tier-1 failure, tier 2 only for a set with its own `data\`; with no `lcsas-restore.exe`, a set read from the discs stops with 64; no tier 3 | `LCSAS_TIER_FALLBACK=1` walks tiers 2, 2b and 3 |
+| Tier cascade | after a tier-1 failure, tier 2 for a set with its own `data\` or with all its packs in one place (a junction, no copies, no disc prompts); with no `lcsas-restore.exe`, any other set read from the discs stops with 64; no tier 3 | `LCSAS_TIER_FALLBACK=1` walks tiers 2, 2b and 3 |
 
 ## Test coverage and gaps
 

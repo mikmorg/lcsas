@@ -113,11 +113,12 @@ a folder on this computer, the tools folder:
      (usually C:\Users\<you>\AppData\Local\lcsas-tools)
 
 and runs that copy.  From then on nothing on the META disc is in
-use, so it can come out of the drive.  The copy is small, a few MB:
-the three restore programs for Windows (lcsas-restore.exe,
-lcsas-shares.exe, lcsas-ecc.exe), this guide, and the index of
-each backup set (the metadata folder).  The script names each file
-as it copies it:
+use, so it can come out of the drive.  The copy is small, about
+25 MB: the three restore programs for Windows (lcsas-restore.exe,
+lcsas-shares.exe, lcsas-ecc.exe), rustic-static.exe (a second
+program that reads the same backup, about 20 MB; see "TIER 2 ON
+WINDOWS" below), this guide, and the index of each backup set (the
+metadata folder).  The script names each file as it copies it:
 
      [lcsas-restore] copying the restore programs for this computer to
                      C:\Users\<you>\AppData\Local\lcsas-tools
@@ -912,10 +913,17 @@ CASE E.  "ERROR: the restore program is missing" (exit code 64).
          may have removed it: restore it from the antivirus
          program's quarantine list, or allow it (see "SMARTSCREEN
          WARNING" above), then run restore.bat again from the META
-         disc.  Only that program can read a backup set from the
-         discs, so restore.bat stops before it asks for the folder
-         and the password.  Without it, use the Python reader (CASE
-         C (c) above).
+         disc.  Only that program can ask for the data discs one by
+         one.  rustic-static.exe (tier 2) can restore a backup set
+         read from the discs only when the pack cache, or one data
+         disc in a drive, already holds every pack of the set (since
+         rc16; see "TIER 2 ON WINDOWS" below): restore.bat then says
+         "lcsas-restore.exe is missing, so rustic-static.exe restores
+         this backup set" and goes on.  Otherwise it stops before it
+         asks for the folder and the password, and the line
+         "rustic-static.exe cannot restore this backup set either"
+         says why.  Without lcsas-restore.exe, use the Python reader
+         (CASE C (c) above).
 
 CASE F.  The restore completes but some files appear truncated.
          File a bug report with the SHA-256 of the affected file
@@ -923,6 +931,30 @@ CASE F.  The restore completes but some files appear truncated.
          every blob is authenticated and checked against its
          SHA-256 hash before being written.  A truncation almost
          certainly means a bug in the tool.
+
+TIER 2 ON WINDOWS (rustic-static.exe, since rc16)
+         When lcsas-restore.exe fails (or is missing), restore.bat
+         tries rustic-static.exe, a second program that reads the
+         same backup, but only when ONE place already holds every
+         pack the backup set needs: the pack cache in the tools
+         folder (the discs lcsas-restore.exe has read so far), the
+         folder LCSAS_PACK_CACHE_DIR names, or one data disc in a
+         drive.  The list of those packs is LCSAS_PACKS.txt, on every
+         data disc made since rc16; a disc made before has none, and
+         then rustic-static.exe does not run.  restore.bat copies no
+         pack and asks for no disc for it: a backup set spread over
+         several data discs, with no pack cache that holds all of
+         it, has no tier 2 on Windows, and restore.bat says so.
+         It puts the set together in the tools folder, in
+         tier2-repo\<set>\, where data\ is a junction (a link to a
+         folder) to the place that holds the packs, and removes the
+         junction as soon as rustic-static.exe has run.  If you find
+         a tier2-repo folder in the tools folder after a window was
+         closed, run restore.bat again (it removes it first), or
+         delete the data junction inside it on its own (rmdir, with
+         no /s) before you delete anything else: a program that
+         deletes a folder through a junction would delete the packs
+         it points to.
 
 ────────────────────────────────────────────────────────────────────
 PRIVACY / SECURITY

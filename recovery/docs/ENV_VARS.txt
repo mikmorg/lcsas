@@ -538,9 +538,12 @@ LCSAS_TIER_FALLBACK
             failed tier 2b to tier 3.
   Windows:  restore.bat does not read it.  It always tries tier 2
             after a tier-1 failure, but only for a backup set whose
-            folder holds its own data\ (rustic-static cannot ask for
-            discs), and never after exit 75 or 77.  A set read from
-            the discs stops after tier 1 and keeps the tools folder.
+            folder holds its own data\, or (since rc16, #1231) whose
+            packs are all in one place already, the pack cache or one
+            data disc in a drive (rustic-static cannot ask for discs;
+            TIERS.txt, "ON WINDOWS"), and never after exit 75 or 77.
+            Any other set read from the discs stops after tier 1 and
+            keeps the tools folder.
             When lcsas-restore.exe crashed (a Windows error code such
             as -1073741819, #1069), such a set stops with exit 1 and a
             box that points to MANUAL PYTHON RESTORE in
@@ -549,7 +552,8 @@ LCSAS_TIER_FALLBACK
             the folder and the password, with exit 64 and a message
             that names the program and points to RESTORE_WINDOWS.txt
             (since rc10, #631; up to rc9 it went to tier 2, which
-            failed).  A set with its own data\ still goes to tier 2.
+            failed).  A set with its own data\, or with all of its
+            packs in one place, still goes to tier 2.
             restore.bat has no tier 3.
   Why:      Opt-IN.  The default (tier 1 only, its exit code returned)
             preserves the bare-minimum restore story: tier 1 IS the
