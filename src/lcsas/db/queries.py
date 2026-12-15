@@ -833,8 +833,11 @@ def get_unarchived_or_missing_at_location(
     (BURN-05, #483).  A failed check of its ISO image is no disc failure
     and keeps holding them (#1183; since schema v12 such a check is a
     CONDITION_CHECK, before it was a VERIFY_FAIL with an ``ISO verify:``
-    detail).
+    detail).  A volume staged by LCSAS v1.0.0-rc7 or older is staged for
+    no known location (#1204), so it holds nothing back here; ``stage``
+    then refuses its packs (``_refuse_staged_for_unknown``).
     """
+    from lcsas.db.first_disc import STAGED_FOR_UNKNOWN_SQL
     from lcsas.db.volume_events import legacy_iso_check_sql
 
     rows = conn.execute(
@@ -847,6 +850,7 @@ def get_unarchived_or_missing_at_location(
                  JOIN volumes v ON v.volume_id = vp.volume_id
                  WHERE v.location = ?
                    AND v.status IN ('STAGING', 'BURNING')
+                   AND NOT {STAGED_FOR_UNKNOWN_SQL}
                    AND NOT EXISTS (
                        SELECT 1 FROM volume_events e
                        WHERE e.volume_id = v.volume_id
