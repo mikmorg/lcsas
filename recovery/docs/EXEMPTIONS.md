@@ -89,6 +89,8 @@ main.c:708   INTRACTABLE   "  (exit 74)
 main.c:742   INTRACTABLE   main exit 74 after the tree walk stopped on a full target (LCSAS_TREE_DISK_FULL); needs a filesystem-full target - integration-only (test_tier1_target_full.py)
 main.c:748   INTRACTABLE   "
 main.c:749   INTRACTABLE   "
+main.c:771   INTRACTABLE   main 'tree restore failed' (exit 1): since #1187 a target error or a pack read failure is listed (exit 4), so only an internal failure in the tree walk (out of memory) reaches it, and no end-to-end test of the binary runs out of memory there
+main.c:772   INTRACTABLE   "
 
 # poly1305.c
 poly1305.c:146   INTRACTABLE   Final-clamp non-underflow branch: fires when h >= 2^130-5 after accumulation; ~5/2^130 for random messages; requires a chosen-message attack on the MAC accumulator
@@ -104,6 +106,7 @@ repo.c:262   DEFERRED   "
 repo.c:283   VOLATILE   keys-dir name-sort swap body; runs only when readdir returns the fixture's key files out of order, which varies with the filesystem's directory-hash seed (one CI runner covers it, another doesn't) - env-dependent, allowed either way
 repo.c:284   VOLATILE   "
 repo.c:285   VOLATILE   "
+repo.c:414   DEFENSIVE     blob_id_qsort_cmp offset tie-break (#1241): needs one pack whose index lists the same blob twice, which rustic never writes; kept so the order is fixed whatever qsort does
 repo.c:519   DEFENSIVE   strip_v2_prefix 0-byte-plaintext return; decrypt rejects <33B input so pt_len>=1 always -> provably unreachable
 repo.c:520   DEFENSIVE   "
 repo.c:521   DEFENSIVE   "
@@ -153,6 +156,7 @@ tree.c:1390   INTRACTABLE   restore_file_node ENOSPC/EDQUOT from the ftruncate t
 tree.c:1394   INTRACTABLE   "  (LCSAS_TREE_DISK_FULL, exit 74)
 tree.c:1395   INTRACTABLE   "
 tree.c:1576   DEFENSIVE   decode_link_target: the second lcsas_b64_decode over the same input returns a length other than the sizing pass's; the decoder is deterministic
+tree.c:2016   INTRACTABLE   tree_restore_recurse 'file restore failed (strerror)': since #1187 a target error or a pack read failure is listed, so only an internal failure (out of memory) reaches it; the fault-inject sweep does not reach it with errno set
 tree.c:2029   INTRACTABLE   tree_restore_recurse ENOSPC/EDQUOT classifier on mkdir_p fail (#221); a non-ENOSPC mkdir failure is tested, the fs-full branch is integration-only
 tree.c:2033   INTRACTABLE   "  (LCSAS_TREE_DISK_FULL, exit 74)
 tree.c:2034   INTRACTABLE   "

@@ -158,7 +158,9 @@ def test_large_index_moves_packs_to_more_volumes(tmp_path, monkeypatch):
     # meta_discs table and the disc uuid index, and with 600,000 a
     # TEST_TINY disc kept 203,146 bytes, less than one of these packs
     # takes on the disc (205,824).  With 580,000 it keeps 225,674.
-    _big_index(config, 580_000)
+    # 560,000 since #1241/#1187 (tier 3 grew by 8,192 bytes on the
+    # disc, and 580,000 left less than one pack's room).
+    _big_index(config, 560_000)
     plans = orch.plan_volumes(get_unarchived_packs(conn),
                               MediaType.TEST_TINY)
     assert len(plans) > before
