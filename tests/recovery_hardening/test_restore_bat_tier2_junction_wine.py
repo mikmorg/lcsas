@@ -24,9 +24,12 @@ copy instead, started as the relaunch line starts it (LCSAS_RELOCATED),
 and then the rest of that line, which deletes the tools folder.
 
 The tests that need a junction skip when wine's cmd makes none (a
-module probe runs mklink /J by itself first); the others need wine and
-a Windows C compiler for the stub (mingw or zig), as the script
-contract does.
+module probe runs mklink /J by itself first): wine 10 (the lab's) says
+"Failed to open" for the link it has just made, so there only
+windows-e2e can show them.  The others need wine and a Windows C
+compiler for the stub (mingw or zig), as the script contract does.
+Every wine command runs in the prefix's drive_c, a folder wine can
+open as its working directory.
 """
 
 from __future__ import annotations
@@ -109,7 +112,8 @@ def _junction_probe(rig: WineRig, base: Path) -> tuple[str | None, str | None]:
             ["wine", "cmd", "/c",
              r"mklink /J C:\junction-probe\link P:\data >nul"
              r" & if exist C:\junction-probe\link\canary.txt echo JUNCTION_OK"],
-            env=rig.env, capture_output=True, text=True, errors="replace", timeout=120)
+            env=rig.env, cwd=rig.prefix / "drive_c", capture_output=True, text=True,
+            errors="replace", timeout=120)
         if "JUNCTION_OK" not in made.stdout:
             return ("wine's cmd made no junction to another drive that reads "
                     f"through (mklink /J, exit {made.returncode}): "
@@ -118,7 +122,8 @@ def _junction_probe(rig: WineRig, base: Path) -> tuple[str | None, str | None]:
             ["wine", "cmd", "/c",
              r"rmdir C:\junction-probe\link"
              r" & if not exist C:\junction-probe\link\ echo UNLINK_OK"],
-            env=rig.env, capture_output=True, text=True, errors="replace", timeout=120)
+            env=rig.env, cwd=rig.prefix / "drive_c", capture_output=True, text=True,
+            errors="replace", timeout=120)
         if not (target / "data" / "canary.txt").is_file():
             # Never xfail this: a plain rmdir went through the junction.
             pytest.fail("wine's rmdir (no /s) deleted what a junction points to")
@@ -289,8 +294,8 @@ def _run(rig: _Rig, meta: _Meta, drives: dict[str, Path],
     env.update(env_extra or {})
     res = subprocess.run(
         ["wine", "cmd", "/c", "E:\\recovery\\scripts\\restore.bat", *args],
-        input="E:\\restored\n", env=env, capture_output=True, text=True,
-        errors="replace", timeout=180)
+        input="E:\\restored\n", env=env, cwd=wine.prefix / "drive_c",
+        capture_output=True, text=True, errors="replace", timeout=180)
     argv_file = meta.bindir / "rustic-static.argv"
     calls: list[list[str]] = []
     if argv_file.is_file():
@@ -484,7 +489,8 @@ def test_a_junction_an_earlier_run_left_is_removed_not_followed(
          f"mklink /J C:\\{name}\\in-place\\tier2-repo\\{SET}\\data C:\\{canary.name}\\data"
          f" >nul & if exist C:\\{name}\\in-place\\tier2-repo\\{SET}\\data\\{PACKS[0][:2]}"
          " echo PLANTED"],
-        env=wine.env, capture_output=True, text=True, errors="replace", timeout=120)
+        env=wine.env, cwd=wine.prefix / "drive_c", capture_output=True, text=True,
+        errors="replace", timeout=120)
     assert "PLANTED" in res.stdout, res.stdout + res.stderr
     ran = _run(rig, meta, {})
     assert ran.tools == tools
@@ -700,8 +706,8 @@ def test_a_relocated_run_leaves_no_junction_for_the_relaunch_line(
             ["wine", "cmd", "/c",
              f"mklink /J {link} C:\\{canary.name}\\data >nul"
              f" & if exist {link}\\{PACKS[0][:2]} echo PLANTED"],
-            env=wine.env, capture_output=True, text=True, errors="replace",
-            timeout=120)
+            env=wine.env, cwd=wine.prefix / "drive_c", capture_output=True,
+            text=True, errors="replace", timeout=120)
         assert "PLANTED" in res.stdout, res.stdout + res.stderr
     # The relaunch line of the copy on the disc, as wine can run it.
     relaunch = next(ln for ln in RESTORE_BAT.read_text().splitlines()
@@ -729,8 +735,8 @@ def test_a_relocated_run_leaves_no_junction_for_the_relaunch_line(
         env.pop(var, None)
     res = subprocess.run(
         ["wine", "cmd", "/c", f"C:\\{replay.name}"],
-        input=f"C:\\restored-{wine.runs}\n", env=env, capture_output=True,
-        text=True, errors="replace", timeout=180)
+        input=f"C:\\restored-{wine.runs}\n", env=env, cwd=wine.prefix / "drive_c",
+        capture_output=True, text=True, errors="replace", timeout=180)
     out = res.stdout + res.stderr
     # First what matters most: nothing was deleted through a junction.
     for where, canary in canaries.items():

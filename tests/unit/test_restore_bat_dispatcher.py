@@ -556,8 +556,10 @@ def test_restore_bat_reuses_or_replaces_the_tools_folder():
     for ln in whole:
         for name in ('"%TOOLS%"', '"!TOOLS!"', '"%TOOLS_TOP%"', '"!TOOLS_TOP!"'):
             if f"rmdir /s /q {name}" in ln:
+                # Since rc16 (#1231) only while no tier-2 junction is
+                # left in it (T2_LEFT).
                 assert ln.startswith("(goto) 2>nul") or ln == (
-                    'if /i "!TOOLS!"=="!TOOLS_TOP!\\in-place" '
+                    'if not defined T2_LEFT if /i "!TOOLS!"=="!TOOLS_TOP!\\in-place" '
                     'rmdir /s /q "!TOOLS!" 2>nul'), ln
     # A folder that is not the restore's own is refused (see
     # test_restore_bat_tools_folder_must_be_its_own).
@@ -906,7 +908,8 @@ def test_restore_bat_runs_that_do_not_relocate_use_in_place():
     # Pre-tag review D2-7: whether the folder was there is noted first;
     # it is claimed again only when it holds other files (D3-2).
     assert done[i + 3:i + 9] == [
-        'if /i "!TOOLS!"=="!TOOLS_TOP!\\in-place" rmdir /s /q "!TOOLS!" 2>nul',
+        'if not defined T2_LEFT if /i "!TOOLS!"=="!TOOLS_TOP!\\in-place" '
+        'rmdir /s /q "!TOOLS!" 2>nul',
         'del /f /q "!TOOLS_TOP!\\.lcsas-tools" >nul 2>nul',
         'rmdir "!TOOLS_TOP!" >nul 2>nul',
         'set "TT_FULL="',
@@ -1525,6 +1528,9 @@ def test_restore_bat_tier2_reads_a_set_from_one_place_through_a_junction():
     assert ('for /f "usebackq eol=# tokens=1-3 delims=|" %%P in ("%T2_LIST%") do ('
             in subs)
     assert 'if "%T2_N%"=="0" goto :eof' in subs
+    # The id is 64 characters by the "#" after it (the same wine quirk).
+    assert 'set "T2_ROW=%%P#"' in subs
+    assert 'if not "!T2_ROW:~64,1!"=="#" set "T2_BAD=1"' in subs
     # The places: the pack cache before the data discs, each on its own.
     place = _label_body(content, ":t2_place")
     cache = place.index('set "T2_TRY=%LCSAS_PACK_CACHE_DIR%"')
@@ -1540,8 +1546,10 @@ def test_restore_bat_tier2_reads_a_set_from_one_place_through_a_junction():
     # anything is made; then a copied snapshot and index file, not only
     # their folders (xcopy /i makes those whatever happens).
     build = _label_body(content, ":t2_build")
-    assert 'set "T2_LONG=%T2_DIR%\\snapshots\\%T2_ONE%"' in build
-    long_at = build.index('if not "!T2_LONG:~259,1!"=="" goto :t2_build_failed')
+    # Followed by 300 "#": wine gives the whole value for an offset past
+    # the end, where cmd gives nothing, so the end is never tested.
+    assert 'set "T2_LONG=%T2_DIR%\\snapshots\\%T2_ONE%!T2_H!!T2_H!!T2_H!"' in build
+    long_at = build.index('if not "!T2_LONG:~259,1!"=="#" goto :t2_build_failed')
     assert "longer than Windows allows" in build[long_at - 1], build[long_at - 1]
     assert long_at < next(i for i, ln in enumerate(build) if ln.startswith("mkdir"))
     for want in ('if defined T2_SNAP1 if not exist "%T2_DIR%\\snapshots\\!T2_SNAP1!" '

@@ -4193,7 +4193,10 @@ REM first line (for /f skips blank ones) is the complete=yes marker, and
 REM every other line that does not start with # is one pack,
 REM "sha256|size|labels", with at least one.  Else the reason in T2_WHY.
 REM The marker is compared through a variable: a "=" typed into an if
-REM line is a separator to cmd.
+REM line is a separator to cmd.  The id is 64 characters when the
+REM character after it, at offset 64, is the "#" put there: wine gives
+REM the whole value for !V:~64! (or !V:~64,1!) of a value no longer than
+REM 64, where cmd gives nothing, so an end is never tested directly.
 :t2_list_check
 set "T2_FIRST="
 for /f "usebackq delims=" %%A in ("%T2_LIST%") do if not defined T2_FIRST set "T2_FIRST=%%A"
@@ -4206,10 +4209,9 @@ if not "!T2_FIRST!"=="!T2_MARK!" goto :eof
 set "T2_N=0"
 set "T2_BAD="
 for /f "usebackq eol=# tokens=1-3 delims=|" %%P in ("%T2_LIST%") do (
-    set "T2_ROW=%%P"
+    set "T2_ROW=%%P#"
     if "%%R"=="" set "T2_BAD=1"
-    if "!T2_ROW:~63,1!"=="" set "T2_BAD=1"
-    if not "!T2_ROW:~64!"=="" set "T2_BAD=1"
+    if not "!T2_ROW:~64,1!"=="#" set "T2_BAD=1"
     if not defined T2_ONE set "T2_ONE=%%P"
     set /a T2_N+=1
 )
@@ -4253,10 +4255,15 @@ set "T2_DIR=%TOOLS%\tier2-repo\%T2_ID%"
 REM The longest path it makes is a snapshot's, T2_DIR\snapshots\<64>
 REM (a pack's, T2_DIR\data\xx\<64>, is 2 shorter).  At 260 characters
 REM or more cmd's "if exist" (and many programs) fail on it, and xcopy
-REM /i still makes the folders, so it is checked before anything.
-set "T2_LONG=%T2_DIR%\snapshots\%T2_ONE%"
+REM /i still makes the folders, so it is checked before anything.  The
+REM path is followed by 300 "#": the character at offset 259 is "#"
+REM unless the path is that long (wine gives the whole value for an
+REM offset past the end, where cmd gives nothing).
+set "T2_H=##########"
+set "T2_H=!T2_H!!T2_H!!T2_H!!T2_H!!T2_H!!T2_H!!T2_H!!T2_H!!T2_H!!T2_H!"
+set "T2_LONG=%T2_DIR%\snapshots\%T2_ONE%!T2_H!!T2_H!!T2_H!"
 set "T2_WHY=the path of a file in %T2_DIR% would be longer than Windows allows (260 characters): set LCSAS_TOOLS_DIR to a short folder, such as C:\lcsas-tools, and start again"
-if not "!T2_LONG:~259,1!"=="" goto :t2_build_failed
+if not "!T2_LONG:~259,1!"=="#" goto :t2_build_failed
 set "T2_WHY=it cannot be put together in %TOOLS%\tier2-repo"
 if exist "%T2_DIR%\" goto :t2_build_failed
 mkdir "%T2_DIR%" 2>nul

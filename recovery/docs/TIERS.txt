@@ -178,8 +178,9 @@ and never asks for a disc.
      in its in-place\ folder, the tools folder is not deleted.
 So on Windows a set spread over several data discs, with no pack
 cache that holds all of it, has no tier 2: restore.bat says so
-("rustic-static.exe cannot restore this backup set either ... On
-Windows a backup set spread over several data discs ...").  Pinned
+("rustic-static.exe cannot restore this backup set either", then the
+reason, then "On Windows a backup set spread over several data
+discs").  Pinned
 under wine by
 tests/recovery_hardening/test_restore_bat_tier2_junction_wine.py.
 
