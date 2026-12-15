@@ -743,6 +743,28 @@ def test_a_list_that_covers_them_restores_the_set_s_snapshots(tmp_path: Path) ->
             == {p.name for p in disc1_index.iterdir()})
 
 
+def test_a_later_disc_s_list_that_covers_them_is_used(tmp_path: Path) -> None:
+    """The newest disc (a third one, no pack list) has the snapshot
+    SNAP_NEW, so the set's folder has it; the next disc's list lacks it,
+    and the oldest disc's list holds it: that list is used (the search
+    goes on past a list that does not cover the set), and tier 2
+    restores."""
+    fx = _fixture(tmp_path)
+    disc3 = fx.mounts / "disc3"
+    shutil.copytree(fx.recovery / "metadata" / "alpha", disc3 / "metadata" / "alpha")
+    (disc3 / "VOLUME_INFO.txt").write_text("  Label:  LCSAS_CD700_2026_0003\n")
+    (disc3 / "data").mkdir()
+    for meta in (fx.recovery / "metadata" / "alpha", disc3 / "metadata" / "alpha",
+                 fx.mounts / "disc1" / "metadata" / "alpha"):
+        (meta / "snapshots" / SNAP_NEW).write_bytes(b"newer snapshot")
+    res = _run(fx)
+    assert res.returncode == 0, res.stderr
+    assert "STUB rustic RESTORED" in res.stdout, res.stdout + res.stderr
+    assert f"[tier 2] the pack list is in {fx.mounts}/disc1/metadata/alpha" in res.stderr, (
+        res.stderr)
+    assert "does not cover its snapshot" not in res.stderr, res.stderr
+
+
 def test_no_data_disc_in_a_drive(tmp_path: Path) -> None:
     fx = _fixture(tmp_path, mounted=())
     res = _run(fx, LCSAS_ALLOW_NO_PACK_SEARCH="1")

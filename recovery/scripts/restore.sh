@@ -3304,7 +3304,8 @@ t2_list_state() {
 # found decides.  A list in another folder than $REPO is used only when
 # that folder holds every snapshot of $REPO (t2_covers): tiers 2 and 2b
 # restore $REPO's snapshots, the ones the run named, so the list must
-# speak for each of them.  1 when there is none they may use, with the
+# speak for each of them; a complete list that does not is passed over
+# for the next disc's.  1 when there is none they may use, with the
 # reason in words in T2_LIST_WHY.
 t2_list_find() {
     T2_LIST=""; T2_META=""; T2_LIST_WHY=""
@@ -3315,6 +3316,7 @@ t2_list_find() {
        && [ ! -f "$REPO/LCSAS_PACKS.txt" ]; then
         _tl_old=1
     fi
+    _tl_uncovered=""
     _tl_dirs="$REPO"
     _tl_discs="$(data_discs | cut -f2)"
     _tl_ifs="$IFS"; IFS=$NL
@@ -3331,8 +3333,11 @@ t2_list_find() {
         case "$(t2_list_state < "$_tl_dir/LCSAS_PACKS.txt")" in
             ok)
                 if ! t2_covers "$_tl_dir"; then
-                    T2_LIST_WHY="the pack list in $_tl_dir does not cover its snapshot $T2_UNCOVERED (a newer data disc may carry one that does)"
-                    return 1
+                    # The first such list is the one named, should no
+                    # later disc's cover the set.
+                    [ -n "$_tl_uncovered" ] \
+                        || _tl_uncovered="the pack list in $_tl_dir does not cover its snapshot $T2_UNCOVERED (a newer data disc may carry one that does)"
+                    IFS=$NL; continue
                 fi
                 T2_LIST="$_tl_dir/LCSAS_PACKS.txt"; T2_META="$_tl_dir"
                 return 0 ;;
@@ -3346,7 +3351,9 @@ t2_list_find() {
         return 1
     done
     IFS="$_tl_ifs"
-    if [ -n "$_tl_old" ]; then
+    if [ -n "$_tl_uncovered" ]; then
+        T2_LIST_WHY="$_tl_uncovered"
+    elif [ -n "$_tl_old" ]; then
         T2_LIST_WHY="the data discs were written before rc16 and carry no pack list"
     else
         T2_LIST_WHY="no data disc is in a drive (the pack list is on the data discs)"

@@ -80,8 +80,9 @@ LIST").  restore.sh uses it to put the set together before tier 2:
      snapshots/ from the set's folder, so tiers 2 and 2b restore the
      snapshot the run announced.  When the list's folder is not the
      set's, it is used only if it holds every snapshot of the set's
-     folder; otherwise tiers 2 and 2b are skipped ("the pack list in
-     ... does not cover its snapshot ...").  When it is used, the run
+     folder; otherwise the next data disc's list is tried, and when
+     none does, tiers 2 and 2b are skipped ("the pack list in ...
+     does not cover its snapshot ...").  When it is used, the run
      says so ("the pack list is in ..."), and the set's keys are
      added.
   2. When every listed pack is in the pack cache or on a disc in a
