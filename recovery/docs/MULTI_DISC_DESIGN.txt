@@ -700,22 +700,31 @@ restore.sh drives the swaps for them:
 
   - It reads the list (first line exactly "# lcsas-pack-list 1
     complete=yes") from the set's folder or the newest data disc in a
-    drive, and copies that folder's config, keys/, index/ and
-    snapshots/ into <tools>/tier2-repo/<id>/.  The list and the
-    snapshots are always taken from the same folder.
+    drive, and copies that folder's config, keys/, index/,
+    snapshots/ and the list into <tools>/tier2-repo/<id>/.  The list
+    and the snapshots are always taken from the same folder; when it
+    is not the folder the run announced, restore.sh says so and adds
+    that folder's keys.
   - It looks for each listed pack in the pack cache, in
     <tools>/tier2-repo/packs and on each data disc in a drive (only
-    names of 64 hex digits count: a .part file never does).
+    names of 64 hex digits count: a .part file, or a link to nothing,
+    never does).
   - All found: data/ is a link (or a link for each pack).  Some not
     found: the free space for the copies is checked, the packs on the
     discs in a drive are copied into the pack cache (SHA-256 checked
     through a .part file), and the discs that hold the rest are asked
     for with tier 1's framed prompt (the box is the same, word for
     word, so the restore drivers and the reader see one prompt).  The
-    box's s line says the restore goes on with tier 3; a line above
-    the box says a disc that was never made can be skipped with s.
-    ENTER looks again, q stops with exit 75 and the copies stay for
-    resume.sh, s (or no one at the terminal) skips tiers 2 and 2b.
+    box's s line says the restore goes on with tier 3 (or, when
+    tier 3 cannot run here, that it stops); a line above the box says
+    a disc that was never made can be skipped with s.  ENTER looks
+    again, q stops with exit 75 and the copies stay for resume.sh, s
+    (or no one at the terminal) skips tiers 2 and 2b.
+  - A copy that does not match its name is deleted, and the pack is
+    not taken from that disc (by its label) again, as at tier 1; the
+    box then leaves that disc out for it.  When every disc that holds
+    a pack gave a damaged copy, tiers 2 and 2b are skipped.  A pack
+    that cannot be read is tried again after the next ENTER.
   - rustic never starts until every listed pack is there.
 
 restore.bat does not do this yet: on Windows tier 2 still runs only

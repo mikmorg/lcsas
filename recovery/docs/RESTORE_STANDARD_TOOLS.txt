@@ -109,8 +109,9 @@ backup set is one restic repository).  Then:
     #     "# lcsas-pack-list 1 complete=yes"; with "complete=no" the
     #     list may leave packs out.  A label can name a disc that was
     #     never made (a burn session stopped part-way); its packs are
-    #     on no other disc.  This prints each missing pack and where it
-    #     is; nothing printed means none is missing:
+    #     on no disc yet: on a later disc, once one is made.  This
+    #     prints each missing pack and where it is; nothing printed
+    #     means none is missing:
     grep -v '^#' /mnt/disc1/metadata/$R/LCSAS_PACKS.txt |
     while IFS='|' read -r id size labels; do
         [ -n "$id" ] || continue
