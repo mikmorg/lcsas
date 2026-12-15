@@ -1267,16 +1267,21 @@ class TestMidStageCompensation:
     staying stranded as falsely 'archived' on a phantom STAGING volume."""
 
     def test_iso_failure_midstage_reclaims_packs(self, multi_vol_env):
-        """xorriso failure on volume 2 of 2: volume 2 compensated away."""
+        """xorriso failure on volume 2 of 2: volume 2 compensated away.
+
+        Only volume 2's mastering fails: volume 1 is mastered again after
+        the failure (#1231: its pack list must stop naming volume 2), and
+        that second mastering succeeds."""
         conn = multi_vol_env["conn"]
         orch = multi_vol_env["orch"]
         xorriso = multi_vol_env["xorriso"]
 
-        calls = {"n": 0}
+        labels: list[str] = []
 
         def _fail_second(source_dir, output_iso, volume_label, **kwargs):
-            calls["n"] += 1
-            if calls["n"] >= 2:
+            if volume_label not in labels:
+                labels.append(volume_label)
+            if labels.index(volume_label) >= 1:
                 raise RuntimeError("xorriso exploded")
             Path(output_iso).write_bytes(b"\x00" * 1024)
             return Path(output_iso)
