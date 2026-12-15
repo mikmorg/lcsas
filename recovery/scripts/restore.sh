@@ -51,10 +51,13 @@
 #   5    --check-disc: no ECC data lcsas-ecc can use: the image has none,
 #        or its ECC data is too damaged to trust (#1139).  Nothing was
 #        changed (lcsas-ecc verify's own code for that is 2; #887)
-#   64   no recovery binary available at any tier (issue #225)
+#   64   no recovery binary available at any tier (issue #225), or none
+#        that can read the chosen set: rustic or restic is here, but the
+#        set has no pack list they may use and tier 3 cannot run (#1231)
 #   65   the reader stopped at a question this script asked
 #   74   the disk is full; free some space, then carry on with resume.sh
-#   75   the reader typed q at the disc prompt of tier 1 (#615) or tier 3
+#   75   the reader typed q at the disc prompt of tier 1 (#615), of tier
+#        3, or the one this script shows for tiers 2 and 2b (#1231)
 #   77   a repository key rejected the password (any tier, #805), or the
 #        reader stopped at the password or share card prompt
 #   129, 130, 143  the terminal closed, Ctrl-C, killed with TERM

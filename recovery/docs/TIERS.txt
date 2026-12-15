@@ -781,13 +781,11 @@ for tiers 2 and 2b (rc16, #1231): the packs copied so far stay in the
 pack cache for resume.sh.
 restore.bat runs no tier 3, so it has no such case.
 
-restore.sh exit status, where it differs from the tier that ran (the
-full list is in RESTORE.txt, "EXIT CODES"):
-  64  no tier can run here, or none that can read the chosen set:
-      rustic or restic is here, but the set has no pack list they
-      may use and tier 3 cannot run (rc16, #1231)
-  75  stopped at a disc prompt: tier 1's, tier 3's, or the one
-      restore.sh shows for tiers 2 and 2b (rc16, #1231)
+restore.sh's own exit codes are listed in RESTORE.txt, "EXIT CODES".
+Since rc16 (#1231) its 64 also covers rustic or restic here that
+cannot read the chosen set (no pack list they may use) with no tier 3,
+and its 75 also covers q at the disc prompt it shows for tiers 2
+and 2b.
 
 Tier 1 exit status, in full:
   0   restored (or, with --list-snapshots, listed); special files or
