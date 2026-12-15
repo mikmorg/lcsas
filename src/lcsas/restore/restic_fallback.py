@@ -2321,24 +2321,31 @@ class PurePythonRestorer:
 
     def _read_blob_any(self, blob_id: str, locs: list[BlobLocation]) -> bytes:
         """#1241: the blob from the first of its locations (by pack id;
-        the first ``_BLOB_LOCS_MAX``) whose pack is found and serves it.
-        Every pack is first looked for without asking for a disc, so no
-        disc is asked for while another pack of the blob is in a drive.
-        Then, at a terminal, the packs no drive held are asked for in the
-        same order: those the catalog places on a disc; a pack it places
-        on none (a pack a prune removed, or no catalog yet) only when it
-        places none of them, and only the first, since an 's' at a box
-        that names no disc stops all asking.  A copy found damaged or
-        unreadable is not read again.  When none serves, the worst
-        failure is raised (damaged, then unreadable, then not found; the
-        first location with it).  Tier 1 does the same (repo.c,
-        lcsas_repo_read_blob_any)."""
+        the first ``_BLOB_LOCS_MAX``, and a line says so when there are
+        more) whose pack is found and serves it.  Every pack is first
+        looked for without asking for a disc, so no disc is asked for
+        while another pack of the blob is in a drive.  Then, at a
+        terminal, discs are asked for in the same order: for each pack
+        the catalog places on a disc, by its discs (for a pack whose copy
+        was damaged or unreadable, another copy, as for a blob in one
+        pack; that copy's damage is not said again); a pack it places on
+        none (a pack a prune removed, or no catalog yet) only when it
+        places none of them, and only the first such pack not found,
+        since an 's' at a box that names no disc stops all asking.  Last,
+        the packs not asked for are looked for once more in the drives.
+        When none serves, the worst failure is raised (damaged, then
+        unreadable, then not found; of packs not found, one that was
+        asked for; else the first location with it).  Tier 1 does the
+        same (repo.c, lcsas_repo_read_blob_any)."""
         search = self._search
-        locs = locs[:_BLOB_LOCS_MAX]
+        if len(locs) > _BLOB_LOCS_MAX:
+            _log(f"the index lists a blob in more than {_BLOB_LOCS_MAX} "
+                 f"packs; the first {_BLOB_LOCS_MAX} are tried.")
+            locs = locs[:_BLOB_LOCS_MAX]
         asks = search.interactive
         rounds = 2 if asks and not search.stop_asking else 1
         failures: list[BaseException] = []
-        named = [False] * len(locs)
+        asked = [False] * len(locs)
         try:
             search.interactive = asks and rounds == 1
             for loc in locs:
@@ -2348,27 +2355,43 @@ class PurePythonRestorer:
                     failures.append(exc)
             if rounds == 2:
                 search.interactive = True
-                ask = [_failure_rank(exc) == 1 for exc in failures]
-                named = [a and search.names_a_disc(loc.pack_id)
-                         for a, loc in zip(ask, locs, strict=True)]
+                named = [search.names_a_disc(loc.pack_id) for loc in locs]
+                missing = [_failure_rank(exc) == 1 for exc in failures]
                 if any(named):
-                    ask = named
-                elif True in ask:
-                    first = ask.index(True)
-                    ask = [k == first for k in range(len(ask))]
+                    asked = named
+                elif True in missing:
+                    first = missing.index(True)
+                    asked = [k == first for k in range(len(locs))]
                 for k, loc in enumerate(locs):
-                    if not ask[k]:
+                    if not asked[k]:
                         continue
+                    search.quiet_set_aside = isinstance(
+                        failures[k], IntegrityError)
                     try:
                         return self._read_blob_at(blob_id, loc)
                     except (IntegrityError, OSError) as exc:
                         failures[k] = exc
+                    finally:
+                        search.quiet_set_aside = False
+                # The packs not asked for, once more in the drives only:
+                # a disc may have gone in at the prompt.
+                search.interactive = False
+                stop_asking = search.stop_asking
+                search.stop_asking = False
+                try:
+                    for k, loc in enumerate(locs):
+                        if asked[k] or _failure_rank(failures[k]) != 1:
+                            continue
+                        try:
+                            return self._read_blob_at(blob_id, loc)
+                        except (IntegrityError, OSError) as exc:
+                            failures[k] = exc
+                finally:
+                    search.stop_asking = stop_asking
         finally:
             search.interactive = asks
-        # Of packs not found, one whose disc the catalog names (the one
-        # the reader was asked for).
         worst = max(range(len(failures)),
-                    key=lambda k: (_failure_rank(failures[k]), named[k], -k))
+                    key=lambda k: (_failure_rank(failures[k]), asked[k], -k))
         raise failures[worst]
 
     def _read_blob_at(self, blob_id: str, loc: BlobLocation) -> bytes:

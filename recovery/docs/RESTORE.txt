@@ -562,8 +562,9 @@ to do:
     restore write this item into the folder you restored into.  After
     the colon is the computer's own reason, such as Permission denied
     (a folder you may not write to; on Windows, often an anti-virus
-    program that held or blocked the file) or Input/output error (a
-    failing drive or network share).  It is often a passing problem: run the same
+    program that held or blocked the file).  Those words are the
+    system's own message, and they can differ from one computer to
+    another.  It is often a passing problem: run the same
     restore again, into the same folder, from the META disc.  The
     files already restored are skipped.  If the same items fail again,
     restore into a folder on another drive.  Nothing is left at the

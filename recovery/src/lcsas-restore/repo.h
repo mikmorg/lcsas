@@ -255,22 +255,26 @@ int lcsas_repo_read_blob(const char *repo_path,
 /*
  * #1241 -- lcsas_repo_read_blob of the blob whose first entry is `loc`
  * (lcsas_blob_index_find's), trying its entries in other packs in turn
- * (lcsas_blob_index_next; the first LCSAS_BLOB_LOCS_MAX) while a pack
- * is not found, damaged or unreadable.  With a locator that asks for
- * discs, every pack is first looked for without asking, so no disc is
- * asked for while another pack of the blob is in a drive.  Then the
- * packs no drive held are asked for, in the same order: those the
- * catalog places on a disc; a pack it places on none only when it
- * places none of them, and only the first such pack (an 's' at a box
- * that names no disc stops all asking).  A copy found damaged or
- * unreadable is not read again.  The Python reader does the same
- * (restic_fallback.py, _read_blob_any).
+ * (lcsas_blob_index_next; the first LCSAS_BLOB_LOCS_MAX, and a line says
+ * so when there are more) while a pack is not found, damaged or
+ * unreadable.  With a locator that asks for discs, every pack is first
+ * looked for without asking, so no disc is asked for while another pack
+ * of the blob is in a drive.  Then discs are asked for, in the same
+ * order: for each pack the catalog places on a disc, by its discs (for
+ * a pack whose copy was damaged or unreadable, another copy, as for a
+ * blob in one pack; that copy's damage is not said again); a pack it
+ * places on none only when it places none of them, and only the first
+ * such pack not found (an 's' at a box that names no disc stops all
+ * asking).  Last, the packs not asked for are looked for once more in
+ * the drives.  The Python reader does the same (restic_fallback.py,
+ * _read_blob_any).
  *
  * Returns what lcsas_repo_read_blob returns.  When no entry serves, the
  * failure is the worst one (damaged, then unreadable, then not found;
- * the first entry with it), and *failed is its entry: its pack is the
- * one to name.  "pack not found: <id>" is printed for that pack only,
- * and not when its disc was skipped.
+ * of packs not found, one that was asked for; else the first entry
+ * with it), and *failed is its entry: its pack is the one to name.
+ * "pack not found: <id>" is printed for that pack only, and not when
+ * its disc was skipped.
  */
 #define LCSAS_BLOB_LOCS_MAX 16
 int lcsas_repo_read_blob_any(const char *repo_path,

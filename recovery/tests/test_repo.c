@@ -653,12 +653,14 @@ test_two_packs_1241(void)
     /* (11) The low pack damaged on a disc in a drive, the high one
      * nowhere (no catalog in use): the damaged copy is read once, not
      * again when the discs are asked for; the high pack's disc is asked
-     * for (a box naming no disc); 's'.  Damaged, the low pack named. */
+     * for (a box naming no disc); 's', which, as for a blob in one
+     * pack, stops all asking.  Damaged, the low pack named. */
     put_copy_1072(disc, P1241_LO, enc, n, (long)(n / 2), NULL);
     lcsas_disc_locator_init(&l, search, 1, NULL, 1);
     lcsas_disc_locator_set_auto_mount(&l, 0);
     rc = read_any_1241(repo, &mk, &ix, loc, &l, "s\n", pa, &bad, &log);
     if (rc != LCSAS_REPO_ERR_DAMAGED || bad != loc || l.misses != 1
+            || !l.stop_asking
             || lines_with_1072(log, "is damaged") != 1
             || lines_with_1072(log, "pack not found") != 0) {
         fprintf(stderr, "FAIL: 1241 (11) a damaged copy read twice: rc %d\n",
@@ -668,9 +670,87 @@ test_two_packs_1241(void)
     if (log) fclose(log);
     lcsas_disc_locator_free(&l);
 
+    /* (12) The high pack's copy on disc L1072_A (in a drive) damaged;
+     * the catalog places that pack on L1072_A and L1072_B.  The low
+     * pack in no catalog and in no drive.  L1072_B is asked for by its
+     * label, as for a blob in one pack (#1072); the low pack gets no
+     * box naming no disc, so 's' does not stop all asking.  The
+     * damaged copy is said once. */
+    snprintf(path, sizeof path, "rm -rf '%s'", disc);
+    (void)system(path);
+    put_copy_1072(disc, P1241_HI, enc, n, (long)(n / 2), L1072_A);
+    if (cat) lcsas_catalog_close(cat);
+    snprintf(path, sizeof path, "%s/cat.db", tmp);
+    cat = catalog_1072(path, P1241_HI, 1);
+    lcsas_disc_locator_init(&l, search, 1, cat, 1);
+    lcsas_disc_locator_set_auto_mount(&l, 0);
+    rc = read_any_1241(repo, &mk, &ix, loc, &l, "s\n", pa, &bad, &log);
+    if (!cat || rc != LCSAS_REPO_ERR_DAMAGED || bad != next
+            || l.stop_asking || l.n_skipped != 1 || l.misses != 1
+            || strcmp(l.skipped_labels[0], L1072_B) != 0
+            || lines_with_1072(log, "is required for the next file") != 1
+            || lines_with_1072(log, "is damaged") != 1
+            || lines_with_1072(log, "pack not found") != 0) {
+        fprintf(stderr, "FAIL: 1241 (12) another copy of a damaged pack: "
+                        "rc %d\n", rc);
+        fails++;
+    }
+    if (log) fclose(log);
+    lcsas_disc_locator_free(&l);
+
 done:
     if (cat) lcsas_catalog_close(cat);
     free(enc);
+    lcsas_blob_index_free(&ix);
+    rm_tmp_dir(tmp);
+}
+
+/* #1241: a blob the index lists in 17 packs, none there: the first 16
+ * are tried, and a line says so; the first pack is named. */
+static void
+test_many_packs_1241(void)
+{
+    char tmp[] = "/tmp/lcsas_1241_many_XXXXXX";
+    char repo[200], pack[65], first[65], bid[65];
+    lcsas_master_key mk;
+    lcsas_blob_index ix;
+    const lcsas_blob_loc *loc, *bad = NULL;
+    unsigned char id[32];
+    FILE *log = NULL;
+    int i, rc, ok = 1;
+
+    memset(&mk, 0, sizeof mk);
+    lcsas_blob_index_init(&ix);
+    if (mkdtemp(tmp) == NULL) {
+        fprintf(stderr, "FAIL: 1241 many mkdtemp\n"); fails++;
+        return;
+    }
+    memset(id, 0x5a, 32);
+    lcsas_hex_encode(id, 32, bid);
+    bid[64] = '\0';
+    snprintf(repo, sizeof repo, "%s/repo", tmp);
+    mkdir(repo, 0700);
+    for (i = 0; i < 17 && ok; i++) {
+        sprintf(pack, "%02x%s", i, P1241_LO + 2);
+        if (i == 0) strcpy(first, pack);
+        ok = index_1241(repo, (char)('a' + i), pack, bid, 40, &mk) == 0;
+    }
+    if (!ok || lcsas_repo_load_index(repo, &mk, &ix) != 0
+            || (loc = lcsas_blob_index_find(&ix, id)) == NULL) {
+        fprintf(stderr, "FAIL: 1241 many setup\n"); fails++;
+    } else {
+        rc = read_any_1241(repo, &mk, &ix, loc, NULL, NULL, "", &bad, &log);
+        if (rc != LCSAS_REPO_ERR_NOT_FOUND || bad != loc
+                || lines_with_1072(log, "the index lists a blob in more "
+                                   "than 16 packs; the first 16 are "
+                                   "tried.") != 1
+                || lines_with_1072(log, "pack not found") != 1
+                || lines_with_1072(log, first) != 1) {
+            fprintf(stderr, "FAIL: 1241 many packs: rc %d\n", rc);
+            fails++;
+        }
+        if (log) fclose(log);
+    }
     lcsas_blob_index_free(&ix);
     rm_tmp_dir(tmp);
 }
@@ -3259,6 +3339,7 @@ main(void)
      * unchanged. */
     test_copy_retry_1072();
     test_two_packs_1241();
+    test_many_packs_1241();
     test_other_sources_1191();
 
     if (fails == 0) printf("test_repo: OK\n");

@@ -565,6 +565,9 @@ class DiscSearch:
         # how many packs were not found because of an 's'.
         self.skipped_labels: list[str] = []
         self.stop_asking = False
+        # #1241: the reader reads again a pack whose copy it found
+        # damaged before, to ask for another copy: not said again.
+        self.quiet_set_aside = False
         self.skipped_misses = 0
 
     # ── Interface ────────────────────────────────────────────────
@@ -1693,9 +1696,11 @@ class DiscSearch:
         label = self._disc_label(root) if root is not None else None
         if label and label not in self._damaged_labels:
             self._damaged_labels.append(label)
-        # Tier 1's words (repo.c, lcsas_repo_read_blob).
-        self._prompt_out(f"[lcsas-restore] the copy at {pack_path} is "
-                         "damaged; looking for another copy.\n")
+        # Tier 1's words (repo.c, lcsas_repo_read_blob); #1241: not
+        # again for a copy the reader found damaged before.
+        if not self.quiet_set_aside:
+            self._prompt_out(f"[lcsas-restore] the copy at {pack_path} is "
+                             "damaged; looking for another copy.\n")
 
     def pack_was_unreadable(self, pack_id: str) -> bool:
         """Was a copy of *pack_id* found but not readable this run (#909)?"""
