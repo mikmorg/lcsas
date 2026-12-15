@@ -248,7 +248,8 @@ output of plain `lcsas status` is unchanged.
   "password_changed": [],
   "lost_discs": [],
   "meta_discs": [{"burn_date": "2026-11-12T09:30:00+00:00", "disc_number": 1, "location": "Home_Shelf", "lcsas_version": "1.0.0"}],
-  "staged_before_split": []
+  "staged_before_split": [],
+  "unregistered_tables": []
 }
 ```
 
@@ -319,6 +320,16 @@ output of plain `lcsas status` is unchanged.
   newest split; for it, `lcsas session abort ID` comes first, since
   `stage --clean` refuses the session while a volume of it was never
   burned, and the abort removes all its ISOs.
+- `unregistered_tables` lists each `[repos.<name>]` table that no
+  catalog repository is joined to, as `{"table": NAME, "mirror_path":
+  PATH}` (#1184): it was never registered with `lcsas repo add`, so no
+  scan or stage takes it and no disc holds it. The text output says the
+  same, with the `lcsas repo add NAME PATH` to run, and does not say
+  "Nothing waits to be staged or burned" while one is listed. A table
+  whose mirror is a symlink of a registered mirror is not listed: the
+  mirror paths are resolved first, each with a time bound, and a table
+  whose mirror (or a registered one) did not answer in time is not
+  listed either.
 - `format` is 1. It changes only when a field changes meaning or is
   removed. New fields can appear without a change.
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from lcsas.cli.common import (
     _load_config_opt,
@@ -12,6 +12,9 @@ from lcsas.cli.common import (
     _validate_config_or_exit,
 )
 from lcsas.log import get_logger
+
+if TYPE_CHECKING:
+    from lcsas.config.table_join import TableJoin
 
 logger = get_logger()
 
@@ -46,6 +49,9 @@ def cmd_scan(args: argparse.Namespace) -> int:
         total_scanned = 0
         repos_scanned = 0
         repos_unregistered: list[str] = []
+        # #958: tables that may be a catalog repository rebuilt from
+        # discs (no mirror path): renamed, never 'repo add'ed.
+        repos_rename: list[str] = []
         snapshot_failures: list[str] = []
         repos_damaged: list[str] = []
         # #1089: a scan that could not see the whole mirror, or a prune
@@ -73,6 +79,18 @@ def cmd_scan(args: argparse.Namespace) -> int:
         # clash with another one changes nothing.
         join = TableJoin.of(conn, config, reads=Reads.KEY_FILES)
         repos_refused: list[str] = []
+        # #1184: a table never registered with 'repo add' named after
+        # --repo is refused before anything is scanned: scanning nothing
+        # and exiting 0 hid it, as a typo did (#516).
+        if repo_filter:
+            unplaced = [t for t in join.unplaced_tables() if t in repo_filter]
+            if unplaced:
+                rebuilt = _rebuilt_rows(join)
+                for table in unplaced:
+                    logger.error("%s", _rename_sentence(table, rebuilt)
+                                 if rebuilt else join.unplaced_sentence(table))
+                logger.error("Nothing was scanned.")
+                return 1
 
         for repo_name, repo_cfg in config.repositories.items():
             if repo_filter and repo_name not in repo_filter:
@@ -99,21 +117,10 @@ def cmd_scan(args: argparse.Namespace) -> int:
                 # so a table name that differs from the catalog name finds
                 # nothing by path or name, and nothing by key id either
                 # here.  'repo add' would register the set twice.
-                placed_ids = set(join.config_names())
-                unplaced = [r.name for r in join.repositories
-                            if not r.mirror_path
-                            and r.repo_id not in placed_ids]
-                if unplaced:
-                    logger.warning(
-                        f"repository '{repo_name}' is not in the catalog by "
-                        f"that name, and the catalog has no mirror path for "
-                        f"{', '.join(repr(n) for n in unplaced)} (a catalog "
-                        f"rebuilt from discs), nor a key id that is in this "
-                        f"mirror's keys/. If [repos.{repo_name}] is one "
-                        f"of them, rename the [repos.{repo_name}] table to "
-                        f"its catalog name and scan again; do not 'repo add' "
-                        f"it. Skipping."
-                    )
+                rebuilt = _rebuilt_rows(join)
+                if rebuilt:
+                    logger.warning("%s", _rename_sentence(repo_name, rebuilt))
+                    repos_rename.append(repo_name)
                 else:
                     logger.warning(
                         f"repository '{repo_name}' not registered in the "
@@ -345,6 +352,20 @@ def cmd_scan(args: argparse.Namespace) -> int:
         gaps = [] if repo_filter else missing_repo_tables(
             TableJoin.of(conn, config, reads=Reads.PATHS))
 
+    # #1184: a table no catalog repository is joined to is in no scan
+    # and on no disc: said at the end, where it is read, with the command
+    # to run, and the exit code says so too (no "Next: stage" line).
+    # Each is one of repos_unregistered.  A --repo scan names no other
+    # table (one it names was refused above), so it says nothing, as for
+    # the gaps.
+    # A table that may be a repository rebuilt from discs gets the
+    # rename of its warning above, never 'repo add' (#958).
+    unplaced = [] if repo_filter else [
+        f"[repos.{t}] was not scanned, and no disc holds its backups: "
+        f"rename the table as said above, then scan again."
+        if t in repos_rename else join.unplaced_sentence(t)
+        for t in join.unplaced_tables()]
+
     # Count what was scanned, not what is configured (#516).
     skipped = ""
     if repos_unregistered:
@@ -365,6 +386,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
                f"{summary['archived']} archived, "
                f"{summary['staged']} staged, "
                f"{summary['unarchived']} unarchived")
+    for sentence in unplaced:
+        logger.error("%s", sentence)
     if repos_damaged:
         # #947: scan found a problem the owner must act on.
         logger.error(
@@ -380,7 +403,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
             ", ".join(f"[repos.{n}]" for n in repos_refused),
         )
         return 1
-    if snapshot_failures:
+    if snapshot_failures or unplaced:
         return 1
     if repos_incomplete or repos_prune_refused:
         # #1089 (owner 2026-12-08): exit 75, EX_TEMPFAIL, and no "Next:
@@ -418,6 +441,29 @@ def cmd_scan(args: argparse.Namespace) -> int:
             "with 'lcsas stage', then burn."
         )
     return 0
+
+
+def _rebuilt_rows(join: TableJoin) -> list[str]:
+    """The catalog names of the repositories with no mirror path that no
+    table is joined to (a catalog rebuilt from discs, #958)."""
+    placed_ids = set(join.config_names())
+    return [r.name for r in join.repositories
+            if not r.mirror_path and r.repo_id not in placed_ids]
+
+
+def _rename_sentence(table: str, rebuilt: list[str]) -> str:
+    """#958: a table name that differs from the catalog name finds
+    nothing by path or name in a catalog rebuilt from discs, and nothing
+    by key id either here.  'repo add' would register the set twice."""
+    return (
+        f"repository '{table}' is not in the catalog by that name, and the "
+        f"catalog has no mirror path for "
+        f"{', '.join(repr(n) for n in rebuilt)} (a catalog rebuilt from "
+        f"discs), nor a key id that is in this mirror's keys/. If "
+        f"[repos.{table}] is one of them, rename the [repos.{table}] table "
+        f"to its catalog name and scan again; do not 'repo add' it. "
+        f"Skipping."
+    )
 
 
 def _live_packs(repo_name: str, repo_cfg: Any) -> set[str] | None:

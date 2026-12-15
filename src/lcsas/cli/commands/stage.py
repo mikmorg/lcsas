@@ -317,6 +317,16 @@ def cmd_stage(args: argparse.Namespace) -> int:
                 logger.error(str(e))
                 return 1
 
+        # #1184: a table never registered with 'repo add' is on no disc.
+        # Said, with the command to run, and the registered sets are
+        # staged all the same (a collection that names it was refused
+        # above).  The join stage itself makes (Reads.PATHS), so a table
+        # at a symlink of a registered mirror is not named.
+        from lcsas.config.table_join import Reads, TableJoin
+        join = TableJoin.of(conn, config, reads=Reads.PATHS)
+        for table in join.unplaced_tables():
+            logger.warning("WARNING: %s", join.unplaced_sentence(table))
+
         sessions_before = _session_ids(conn)
         from lcsas.db.key_escrow import EscrowDriftError
         try:

@@ -463,7 +463,7 @@ def _unresolved_repo_warning(
         from lcsas.utils.fs import MIRROR_PROBE_TIMEOUT_S
 
         join = TableJoin.of(conn, config, reads=Reads.KEY_FILES,
-                            key_timeout=MIRROR_PROBE_TIMEOUT_S)
+                            probe_timeout=MIRROR_PROBE_TIMEOUT_S)
         if name in join.refused:
             return f"{join.refused[name]} Skipping '{name}'."
         placed = join.repository(name)

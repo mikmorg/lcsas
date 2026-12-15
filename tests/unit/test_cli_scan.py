@@ -195,7 +195,9 @@ class TestCmdScan:
 
         result = main(["--config", str(config_path), "--catalog", str(db_path),
                        "scan", "--no-snapshots"])
-        assert result == 0
+        # #1184: and the scan exits 1, naming the 'repo add' to run
+        # (tests/unit/test_unregistered_table_1184.py).
+        assert result == 1
         out = capsys.readouterr().out
         assert "across 1 repository(ies) (1 skipped, not registered: beta)" in out
 

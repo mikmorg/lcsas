@@ -188,30 +188,6 @@ def _name_clash(
     return others[0] if others else None
 
 
-def _unplaced_table_error(join: TableJoin, table: str, mirror: str) -> str:
-    """``config check``'s error for a table no catalog repository is
-    joined to: it was never registered with ``repo add`` (#1184).  Scan
-    skips it, so no disc holds it.  The table name is free for ``repo
-    add``: a catalog name or ID equal to it would have placed or refused
-    the table.  The scan is offered first only while a catalog repository
-    that no table is joined to records a key file
-    (:func:`~lcsas.config.table_join.scan_may_join`): a table renamed in a
-    catalog rebuilt from discs is joined by its key files only at the
-    scan.  A new mirror whose ``repo add`` was forgotten gets none."""
-    from lcsas.config.table_join import NEW_SET_IF, scan_may_join, scan_sentence
-
-    holders = set(join.config_names())
-    scan = (f" {scan_sentence(f'its mirror {mirror}')}"
-            if scan_may_join(join.repositories, holders) else "")
-    return (
-        f"[repos.{table}]: no catalog repository is joined to it (none has "
-        f"its mirror path {mirror}, its name or its catalog ID), so 'lcsas "
-        f"scan' and 'lcsas stage' leave it out: no disc holds its backups "
-        f"or lists it.{scan} I{NEW_SET_IF[1:]}, register it with 'lcsas "
-        f"repo add {table} {mirror}'."
-    )
-
-
 def _config_check_repo_tables(
     args: argparse.Namespace, config: LCSASConfig,
 ) -> list[str]:
@@ -240,9 +216,7 @@ def _config_check_repo_tables(
         return []  # a damaged catalog: other checks report it
     gaps = missing_repo_tables(join)
     errors: list[str] = [join.refused[t] for t in sorted(join.refused)]
-    errors += [_unplaced_table_error(
-                   join, t, str(config.repositories[t].mirror_path))
-               for t in join.unplaced_tables()]
+    errors += [join.unplaced_sentence(t) for t in join.unplaced_tables()]
     for table in sorted(config.repositories):
         repo = join.repository(table) if table not in join.refused else None
         other = (_name_clash(join, table, repo) if repo is not None
