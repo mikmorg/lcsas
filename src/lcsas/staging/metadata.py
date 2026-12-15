@@ -9,10 +9,11 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import sqlite3
 import textwrap
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -25,7 +26,7 @@ from lcsas.db.snapshots import DISC_BLANKED_SNAPSHOT_COLUMNS
 from lcsas.exceptions import StagingError
 from lcsas.restore.standalone_builder import build_standalone
 from lcsas.staging.builder import MirrorUnavailableError
-from lcsas.staging.data_disc_contents import VOLUME_TYPE
+from lcsas.staging.data_disc_contents import PACK_LIST, VOLUME_TYPE
 from lcsas.staging.repo_marker import RepoMarker, write_repo_marker
 from lcsas.utils.fs import PYTHON_BYTECODE, copy_file, copy_tree, ensure_dir
 from lcsas.utils.pack_layout import (
@@ -179,6 +180,14 @@ VOLUME_INFO_BYTES_PER_PACK = 80
 TEXT_FILES_BYTES = 64 * 1024
 #: Each repository's LCSAS_BACKUP_SET.txt.
 REPO_MARKER_BYTES = 4096
+#: #1231: each repository's LCSAS_PACKS.txt holds a line for each of its
+#: packs on a disc: 64 hex digits, the size, a disc label (about 25
+#: characters, longer with a long label_prefix), the separators and the
+#: newline come to about 110 bytes; 160, so a pack on two discs or under
+#: a long label fits too.
+PACK_LIST_BYTES_PER_PACK = 160
+#: Its comment lines (about 1,100 bytes), with room for the last sector.
+PACK_LIST_HEADER_BYTES = 2048
 
 
 def iso_file_bytes(size: int) -> int:
@@ -297,7 +306,8 @@ def measure_disc_metadata(
     if mirror_paths:
         repositories += ISO_DIR_BYTES  # metadata/
     for mirror in mirror_paths.values():
-        repo = ISO_DIR_BYTES + iso_file_bytes(REPO_MARKER_BYTES)
+        repo = (ISO_DIR_BYTES + iso_file_bytes(REPO_MARKER_BYTES)
+                + iso_file_bytes(PACK_LIST_HEADER_BYTES))
         found = False
         for name in _METADATA_DIRS:
             if (mirror / name).is_dir():
@@ -310,6 +320,14 @@ def measure_disc_metadata(
                 repo += iso_file_bytes(path.stat().st_size)
         if found:
             repositories += repo
+    if mirror_paths:
+        # #1231: the pack lists name every pack on a disc, of every
+        # repository.  An upper bound: the packs in the catalog (those
+        # this stage puts on discs are among them, and counted again).
+        catalog_packs = int(
+            conn.execute("SELECT COUNT(*) FROM packs").fetchone()[0])
+        repositories += ((catalog_packs + pack_count)
+                         * PACK_LIST_BYTES_PER_PACK)
 
     tools = iso_file_bytes(len(build_standalone().encode("utf-8")))
     # #1001: combine_shares.py, keyshare/ and SHARE_FORMAT.md, on every disc.
@@ -865,6 +883,138 @@ def write_retired_sets_file(metadata_dir: Path,
         os.fsync(f.fileno())
 
 
+#: #1231: the first line of every pack list, then " complete=yes" or
+#: " complete=no".  The 1 is the format; a reader that finds another
+#: first line does not trust the list.
+PACK_LIST_MARKER = "# lcsas-pack-list 1"
+
+_PACK_LIST_HEADER = """\
+# LCSAS_PACKS.txt: the packs of this backup set that are on data discs
+# (#1231), as they stood when this disc was prepared.  A restore program
+# that cannot read the disc catalog (catalog.db) learns from this file
+# which packs of the set are on discs and which discs hold them.
+# The first line says whether the list is complete: complete=yes when
+# every snapshot in snapshots/ needs only packs listed here;
+# complete=no when that could not be checked (the set's password was
+# not at hand when the disc was prepared).
+# One line for each pack, three fields separated by "|":
+#   sha256|size|labels
+# sha256  the pack's file name: data/<its first two characters>/<sha256>
+#         on a disc
+# size    its size in bytes
+# labels  the discs that hold it, separated by one space; any of them
+#         will do
+# Lines that start with "#" are comments.  With no line after them, no
+# pack of this set is on a disc yet.
+"""
+
+
+@dataclass(frozen=True)
+class PackList:
+    """A pack list as read back (:func:`read_pack_list`).
+
+    *complete*: the first line says ``complete=yes``.  *packs*:
+    ``{sha256: (size_bytes, labels)}``.
+    """
+
+    complete: bool
+    packs: dict[str, tuple[int, list[str]]]
+
+
+_PACK_ID = re.compile(r"[0-9a-f]{64}")
+_DISC_LABEL = re.compile(r"[A-Z0-9_]+")
+
+
+def _pack_list_field(value: str, what: str, pattern: re.Pattern[str]) -> str:
+    """*value*, checked as one field of a pack list line against the
+    pattern FORMAT.txt states for it (a pack id: 64 lowercase hex
+    digits; a disc label: A-Z, 0-9 and "_"), so no field holds a "|",
+    a space or a control character that would split the line another
+    way in sh, awk or cmd."""
+    if not pattern.fullmatch(value):
+        raise StagingError(
+            f"Cannot write {PACK_LIST}: the {what} {value!r} is not of the "
+            f"form {pattern.pattern}.")
+    return value
+
+
+def render_pack_list(
+    packs: Mapping[str, tuple[int, Sequence[str]]], *, complete: bool,
+) -> str:
+    """metadata/<repo_id>/LCSAS_PACKS.txt (#1231).
+
+    The first line is ``# lcsas-pack-list 1 complete=yes`` (or
+    ``=no``): *complete* only when every snapshot the disc carries for
+    the set needs only packs of *packs* (the stage walked the set's
+    index).  Comment lines follow, then one ``sha256|size|label[
+    label...]`` line per pack of *packs* (``{sha256: (size_bytes,
+    labels)}``), in sha256 order, the labels sorted and each named
+    once.  A pack with no label is left out: it is on no disc.  Every
+    line ends with a newline, so a POSIX sh ``read`` loop sees the last
+    one."""
+    lines = [f"{PACK_LIST_MARKER} complete={'yes' if complete else 'no'}\n",
+             _PACK_LIST_HEADER]
+    for sha256 in sorted(packs):
+        size, labels = packs[sha256]
+        names = sorted({_pack_list_field(lab, "disc label", _DISC_LABEL)
+                        for lab in labels})
+        if not names:
+            continue
+        if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+            raise StagingError(
+                f"Cannot write {PACK_LIST}: the size {size!r} of pack "
+                f"{sha256} is not a whole number of bytes.")
+        lines.append(f"{_pack_list_field(sha256, 'pack id', _PACK_ID)}|"
+                     f"{size}|{' '.join(names)}\n")
+    return "".join(lines)
+
+
+def read_pack_list(path: Path) -> PackList:
+    """The pack list (:func:`render_pack_list`) at *path*.  Lines that
+    start with "#" are comments; the first line that is not blank
+    gives *complete* (False unless it is exactly the
+    ``complete=yes`` marker)."""
+    complete: bool | None = None
+    packs: dict[str, tuple[int, list[str]]] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        if complete is None:
+            complete = line == f"{PACK_LIST_MARKER} complete=yes"
+        if line.startswith("#"):
+            continue
+        sha256, size, labels = line.split("|")
+        packs[sha256] = (int(size), labels.split(" "))
+    return PackList(complete=bool(complete), packs=packs)
+
+
+def write_pack_list_file(
+    path: Path, packs: Mapping[str, tuple[int, Sequence[str]]], *,
+    complete: bool,
+) -> None:
+    """Write :func:`render_pack_list` of *packs* at *path*, fsync'd."""
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(render_pack_list(packs, complete=complete))
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def keep_pack_list_labels(path: Path, keep: Collection[str]) -> bool:
+    """Rewrite the pack list at *path* naming only the discs in *keep*
+    (#1231: a stage that stopped part-way never made some of the discs
+    its kept volumes' lists name, #813).  A pack left with no disc is
+    dropped; the list stays as complete as it was (the snapshots that
+    needed it are taken off the disc too).  True when the file
+    changed."""
+    before = read_pack_list(path)
+    after = {sha: (size, [lab for lab in labels if lab in keep])
+             for sha, (size, labels) in before.packs.items()}
+    if after == before.packs:
+        return False
+    write_pack_list_file(path, after, complete=before.complete)
+    return True
+
+
 def _password_note(config: LCSASConfig) -> list[str]:
     """PASSWORD_INFO.txt's NOTE on how the repositories' passwords relate.
 
@@ -1389,6 +1539,21 @@ class HolographicInjector:
         retired."""
         write_retired_sets_file(self._metadata_dir, retired)
 
+    def write_pack_lists(
+        self, packs: Mapping[str, Mapping[str, tuple[int, Sequence[str]]]],
+        complete: Collection[str],
+    ) -> None:
+        """Write metadata/<repo_id>/LCSAS_PACKS.txt (#1231) for each
+        repository in *packs* (``{repo_id: {sha256: (size_bytes,
+        labels)}}``) whose metadata folder this disc carries, marked
+        ``complete=yes`` for the repo_ids in *complete*; see
+        :func:`render_pack_list`."""
+        for repo_id in sorted(packs):
+            repo_meta_dir = self._metadata_dir / repo_id
+            if repo_meta_dir.is_dir():
+                write_pack_list_file(repo_meta_dir / PACK_LIST, packs[repo_id],
+                                     complete=repo_id in complete)
+
     def write_lcsas_source(self) -> None:
         """Copy the LCSAS restore subpackage source onto the disc.
 
@@ -1661,7 +1826,9 @@ DISC CONTENTS
   data/                     Pack files (encrypted, each named by its SHA-256)
   metadata/                 Each backup set's index, snapshot, and key
                             files: one folder per backup set, and an
-                            LCSAS_BACKUP_SET.txt in each gives its name
+                            LCSAS_BACKUP_SET.txt in each gives its name;
+                            LCSAS_PACKS.txt lists its packs and the
+                            discs that hold them
   catalog.db                Disc catalog (SQLite), as of this disc's burn
   VOLUME_INFO.txt           This disc's label and contents, in plain text
   volume_info.json          Machine-readable volume identity and manifest

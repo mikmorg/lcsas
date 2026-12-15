@@ -108,13 +108,16 @@ def cmd_session_abort(args: argparse.Namespace) -> int:
                 if isinstance(answer, int):
                     return answer
                 args.ref = answer
+            # #1231: the question showed the pack-list warning already.
             if args.volume:
-                orch.abort_volume(args.volume, never_burned=never_burned)
+                orch.abort_volume(args.volume, never_burned=never_burned,
+                                  warned=not yes)
             else:
                 # #677: a consolidation session's sources go back to
                 # VERIFIED inside abort_session (clean_session, #817), and
                 # it logs their labels.
-                orch.abort_session(args.ref, never_burned=never_burned)
+                orch.abort_session(args.ref, never_burned=never_burned,
+                                   warned=not yes)
         except ValueError as e:
             logger.error("%s", e)
             return 1
@@ -138,6 +141,7 @@ def _confirm_abort(
         vol = orch.abortable_volume(args.volume, never_burned=never_burned)
         what = (f"This deletes volume {args.volume} ({vol.status}) and its "
                 "ISO image, and returns its packs to the unarchived pool.")
+        lists_warning = orch.burned_siblings_warning([vol.volume_id])
         session_id = str(args.ref)
     else:
         plan = orch.abort_plan(args.ref, never_burned=never_burned)
@@ -161,10 +165,14 @@ def _confirm_abort(
         if plan.sources:
             what += (" The volumes it was consolidating go back to "
                      f"VERIFIED: {', '.join(plan.sources)}.")
+        lists_warning = plan.lists_warning
     logger.warning(
         "%s A disc burned from one of these ISO images (on another "
         "computer, say) could then no longer be recorded.", what,
     )
+    if lists_warning:
+        # #1231: burned discs of the same session name these volumes.
+        logger.warning("%s", lists_warning)
     try:
         if not _confirm("Type 'yes' to abort it, or anything else to "
                         "cancel: "):

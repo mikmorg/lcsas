@@ -174,7 +174,9 @@ class StagingBuilder:
         │       ├── index/
         │       ├── snapshots/
         │       ├── keys/
-        │       └── config
+        │       ├── config
+        │       ├── LCSAS_BACKUP_SET.txt  # its name and split
+        │       └── LCSAS_PACKS.txt       # its packs on discs (#1231)
         ├── catalog.db             # Disc catalog (SQLite)
         └── volume_info.json       # Self-describing volume metadata
     """

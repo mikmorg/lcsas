@@ -29,6 +29,11 @@ What each recogniser keys on (:data:`RECOGNISED_BY`):
   the disc (``"type": "meta"`` without a label is the META disc); its
   packs are searched under ``data/``.
 
+Each backup set's ``LCSAS_PACKS.txt`` (#1231, :data:`PACK_LIST`) is
+required from rc16: a restore script that runs tiers 2 and 2b from
+the discs finds a set's packs by it.  Discs burned before have none,
+and such a script cannot use those tiers for a set without it.
+
 Old data discs are already burned and their ``volume_info.json`` has no
 ``"type"`` key: no recogniser may need it.  It only says, in the same
 place as on the META disc (``"type": "meta"``), which kind of disc a
@@ -56,6 +61,11 @@ RETIRED_SETS = f"{METADATA_DIR}/RETIRED_SETS.txt"
 #: A backup set's marker: its name and split.  Optional: a restore works
 #: without it, so it is not required.
 SET_MARKER = "LCSAS_BACKUP_SET.txt"
+#: A backup set's pack list (#1231): each of its packs on a disc, with
+#: its size and the labels of the discs that hold it.  Required: a
+#: restore script running tiers 2 and 2b learns from it alone which
+#: packs the set needs, with no SQLite and no key.
+PACK_LIST = "LCSAS_PACKS.txt"
 
 #: Files at the root of every data disc.
 ROOT_FILES: tuple[str, ...] = (
@@ -81,7 +91,7 @@ SOURCE_DIR = "lcsas_src"
 #: (owner decision Q6, rc14).  ``index/`` and ``snapshots/`` may be
 #: empty.
 SET_DIRS: tuple[str, ...] = ("keys", "index", "snapshots")
-SET_FILES: tuple[str, ...] = ("config",)
+SET_FILES: tuple[str, ...] = ("config", PACK_LIST)
 
 #: Never on a data disc: the files every recogniser takes for the META
 #: disc (tier 1's ``meta_disc_is_live`` probes the first).

@@ -69,6 +69,7 @@ def test_the_check_names_what_is_missing_and_meta_only_files(
     assert missing_data_disc_contents(disc, ["s1"]) == ["missing lcsas_src/"]
     (disc / "catalog.db").unlink()
     (disc / "metadata" / "s1" / "keys").rmdir()
+    (disc / "metadata" / "s1" / "LCSAS_PACKS.txt").unlink()  # #1231
     sentinel = disc / META_ONLY[0]
     sentinel.parent.mkdir(parents=True)
     sentinel.write_text("#!/bin/sh\n")
@@ -76,6 +77,7 @@ def test_the_check_names_what_is_missing_and_meta_only_files(
     assert "missing catalog.db" in got
     assert "missing metadata/s1/keys/" in got
     assert "missing metadata/s2/config" in got
+    assert "missing metadata/s1/LCSAS_PACKS.txt" in got
     assert any(p.startswith(f"{META_ONLY[0]} is a META disc file")
                for p in got), got
 
