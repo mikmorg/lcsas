@@ -1158,9 +1158,9 @@ EXIT CODES
           RESTORE_FAILURES.txt
     64 -- no recovery program on this META disc can run on this
           computer, or none that can read this backup set: rustic or
-          restic is here, but the set has no pack list they may use
-          (data discs written before rc16) and tier 3 cannot run
-          (see below)
+          restic is here, but no pack list they may use is at hand
+          (for example, data discs written before rc16, or none in a
+          drive) and tier 3 cannot run (see below)
     65 -- you stopped at a question restore.sh asked (the newest
           data disc, the backup set, the overwrite warning for a
           folder that is not empty, or "Continue restoring into RAM
@@ -1190,7 +1190,10 @@ read the chosen set: its folder holds its own data/, or a data disc in
 a drive carries its complete pack list.  When they are here but
 cannot, the message says "no restore program here can read this
 backup set" and gives the reason; put in the newest data disc, or
-make tier 3 work here.
+make tier 3 work here.  When rustic or restic could read the set but
+tiers 2 and 2b are skipped once the run is under way (a disc not in a
+drive with no one to put it in, s at the disc prompt, too little free
+space) and no tier 3 runs, restore.sh exits 1, not 64.
 This is most likely on a corrupted META disc (all binaries lost to
 bit-rot) or a wrong-arch host (e.g. an aarch64 META disc used on
 an x86_64 machine when LCSAS_PLATFORM was not overridden).

@@ -3382,13 +3382,15 @@ t2_row() {
 # ($T2_DIR/.bad, "id<TAB>label" lines), so another disc may still hold
 # it; one that could not be read holds back that file only until the
 # next ENTER at the prompt ($T2_DIR/.unread, "id<TAB>path"), when a
-# cleaned disc may read.  Paths go to awk through ENVIRON: -v would
+# cleaned disc may read.  A damaged copy off a disc with no label holds
+# back that file for the whole run ($T2_DIR/.damaged, "id<TAB>path").  Paths go to awk through ENVIRON: -v would
 # take the backslashes in them for escapes.
 t2_scan() {
     _ts_src="$T2_DIR/.sources"
     : > "$_ts_src"
     : >> "$T2_DIR/.bad"
     : >> "$T2_DIR/.unread"
+    : >> "$T2_DIR/.damaged"
     _ts_roots="${LCSAS_PACK_CACHE_DIR:-}$NL$T2_DIR/packs$NL$(data_discs | cut -f2)"
     _ts_ifs="$IFS"; IFS=$NL
     for _ts_root in $_ts_roots; do
@@ -3412,8 +3414,8 @@ t2_scan() {
     IFS="$_ts_ifs"
     if ! awk -F'\t' '
         FILENAME == ARGV[1] { bad[$1 "\t" $2] = 1; next }
-        FILENAME == ARGV[2] { unread[$1 "\t" $2] = 1; next }
-        FILENAME == ARGV[3] {
+        FILENAME == ARGV[2] || FILENAME == ARGV[3] { unread[$1 "\t" $2] = 1; next }
+        FILENAME == ARGV[4] {
             if ($4 != "" && (($1 "\t" $4) in bad)) next
             if (($1 "\t" $3) in unread) next
             if (!($1 in at)) { root[$1] = $2; at[$1] = $3 }
@@ -3426,7 +3428,8 @@ t2_scan() {
             for (i = 1; i <= n; i++)
                 if (!((f[1] "\t" l[i]) in bad)) left = left (left == "" ? "" : " ") l[i]
             printf "%s\t%s\t%s\t%s\t%s\t%s\n", f[1], f[2], f[3], root[f[1]], at[f[1]], left
-        }' "$T2_DIR/.bad" "$T2_DIR/.unread" "$_ts_src" "$T2_LIST" > "$1" 2>/dev/null; then
+        }' "$T2_DIR/.bad" "$T2_DIR/.unread" "$T2_DIR/.damaged" "$_ts_src" "$T2_LIST" \
+            > "$1" 2>/dev/null; then
         rm -f "$_ts_src"
         return 1
     fi
@@ -3463,10 +3466,12 @@ t2_link() {
 # .part file, its SHA-256 checked against its name when a tool for it
 # is here ($T2_HASH), then renamed.  A copy that does not match is
 # deleted, never kept, and the pack is not taken from that disc again
-# (.bad, see t2_scan); one that cannot be read is tried again after the
+# (.bad, see t2_scan; off a disc with no label, that file is not used
+# again: .damaged); one that cannot be read is tried again after the
 # next ENTER (.unread).
 t2_copy() {
     _tc_dest="$2"
+    _tc_lroot=""; _tc_label=""
     while IFS="$TAB" read -r _tc_id _tc_size _tc_labels _tc_root _tc_path _tc_left; do
         # A tab is white space to read: the empty root and path of a
         # pack not found collapse, and its "left" labels land in
@@ -3478,7 +3483,9 @@ t2_copy() {
         _tc_dir="$_tc_dest/data/$(printf '%.2s' "$_tc_id")"
         mkdir -p "$_tc_dir" 2>/dev/null || true
         _tc_part="$_tc_dir/$_tc_id.part"
-        _tc_label="$(disc_label "$_tc_root")"
+        if [ "$_tc_root" != "$_tc_lroot" ]; then
+            _tc_lroot="$_tc_root"; _tc_label="$(disc_label "$_tc_root")"
+        fi
         rm -f "$_tc_part"
         if ! cp "$_tc_path" "$_tc_part" 2>/dev/null; then
             rm -f "$_tc_part"
@@ -3495,7 +3502,7 @@ t2_copy() {
                 if [ -n "$_tc_label" ]; then
                     printf '%s\t%s\n' "$_tc_id" "$_tc_label" >> "$T2_DIR/.bad"
                 else
-                    printf '%s\t%s\n' "$_tc_id" "$_tc_path" >> "$T2_DIR/.unread"
+                    printf '%s\t%s\n' "$_tc_id" "$_tc_path" >> "$T2_DIR/.damaged"
                 fi
                 printf '[tier 2] a pack copied from the disc %s is damaged (its SHA-256 does\n' \
                        "${_tc_label:-in $_tc_root}" >&2
@@ -3570,6 +3577,9 @@ t2_assemble() {
             return 1
         fi
     done
+    # Writable first: keys/ copied off a disc can be read-only, and the
+    # keys added below would then be refused.
+    make_writable "$T2_REPO"
     if [ "$T2_META" != "$REPO" ]; then
         # The list speaks for the index and snapshots beside it, so they
         # come from its folder; the keys of the folder in use are added
@@ -3578,9 +3588,9 @@ t2_assemble() {
         printf '         backup set'"'"'s index and snapshots from there, not from %s\n' \
                "$REPO" >&2
         [ ! -d "$REPO/keys" ] || cp -R "$REPO/keys/." "$T2_REPO/keys/" 2>/dev/null || true
+        make_writable "$T2_REPO"
     fi
     T2_LIST="$T2_REPO/LCSAS_PACKS.txt"
-    make_writable "$T2_REPO"
     t2_hasher
     # The pack cache gets only copies whose SHA-256 was checked: tiers 1
     # and 3 trust what is in it.
@@ -3590,7 +3600,7 @@ t2_assemble() {
         _ta_dest="$T2_DIR/packs"
     fi
     _ta_plan="$T2_DIR/.plan"
-    rm -f "$T2_DIR/.bad" "$T2_DIR/.unread"
+    rm -f "$T2_DIR/.bad" "$T2_DIR/.unread" "$T2_DIR/.damaged"
     t2_scan "$_ta_plan" || { t2_unread; return 1; }
     # Every pack in the cache or on a disc in a drive: read in place.
     if ! awk -F'\t' '$4 == "" { exit 1 }' "$_ta_plan"; then
@@ -3657,7 +3667,7 @@ t2_assemble() {
         done
     fi
     t2_link "$_ta_plan"
-    rm -f "$_ta_plan" "$T2_DIR/.bad" "$T2_DIR/.unread"
+    rm -f "$_ta_plan" "$T2_DIR/.bad" "$T2_DIR/.unread" "$T2_DIR/.damaged"
     printf '[tier 2] the backup set is put together in %s\n' "$T2_REPO" >&2
     return 0
 }
@@ -3699,7 +3709,9 @@ t2_ask() {
             [ "$_tq_i" -gt "$T2_ASK_MAX" ] || t2_row "$_tq_l"
         done
         IFS="$_tq_ifs"
-        if [ "$_tq_i" -gt "$T2_ASK_MAX" ]; then
+        if [ "$_tq_i" -eq $(( T2_ASK_MAX + 1 )) ]; then
+            t2_row "and 1 more disc"
+        elif [ "$_tq_i" -gt "$T2_ASK_MAX" ]; then
             t2_row "and $(( _tq_i - T2_ASK_MAX )) more discs"
         fi
         printf '|                                                          |\n'
@@ -5725,9 +5737,6 @@ tier_ended() {
 # TERM or a closed terminal (130, 143, 129): those stopped it on purpose.
 say_crashed() {
     case "$TIER_RC" in 129|130|143) return 0 ;; esac
-    # With no tier 1 the next tiers were tried already (#1231): the
-    # variable would change nothing.
-    [ "${T1_RAN:-0}" = 1 ] || return 0
     [ "$TIER_RC" -ge 128 ] || return 0
     TIER_CRASHED=1
     printf '\n[tier %s] %s stopped with exit code %s (%s).\n' \
@@ -6155,13 +6164,19 @@ if [ "${T2_SKIPPED:-0}" = 1 ]; then
     # #1231: rustic or restic is here, but could not read the set, and
     # tier 3 cannot run.  Not the "needs ONE of" text below: the
     # programs are here.
+    if [ "${LCSAS_ALLOW_PYTHON_TIER:-1}" = "1" ]; then
+        _nm_t3="The Python tier (tier 3) needs Python 3.10 or newer that
+runs on this computer (the bundled one or python3 on PATH) and
+python_reader.py."
+    else
+        _nm_t3="The Python tier (tier 3) is turned off here:
+LCSAS_ALLOW_PYTHON_TIER=$LCSAS_ALLOW_PYTHON_TIER."
+    fi
     cat >&2 <<EOF
 ERROR: no recovery method available.
 
 Rustic or restic is here, but tiers 2 and 2b were skipped (the reason
-is above).  The Python tier (tier 3) needs Python 3.10 or newer that
-runs on this computer (the bundled one or python3 on PATH) and
-python_reader.py.
+is above).  $_nm_t3
 
 See $RECOVERY/docs/RESTORE.txt for manual restore instructions, and
 $RECOVERY/docs/RESTORE_STANDARD_TOOLS.txt for restoring with rustic
