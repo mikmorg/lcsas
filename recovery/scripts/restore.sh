@@ -834,8 +834,12 @@ SCRATCHED / DAMAGED DISC?
   image for damage and, if any is found, offers to REPAIR it using the
   ~15% parity that was burned alongside your data.  No externally
   installed dvdisaster or ddrescue is required -- the repair tool ships
-  on this META disc.  (Image a damaged optical disc first with, e.g.,
-  'dd if=/dev/sr0 of=disc.iso conv=noerror,sync bs=2048'.)
+  on this META disc.  It takes an image file, not the drive: image the
+  damaged disc first, e.g.
+  'dd if=/dev/sr0 of=USBDISK/disc.iso conv=noerror,sync bs=2048',
+  where USBDISK is the folder of a disk with free space of twice the
+  disc's size (not /tmp, which may be in RAM).  See RESTORE.txt,
+  "REPAIRING A DAMAGED DISC".
 
 QUICK START:
   1. Insert the disc labelled LCSAS_META into your drive.
@@ -1054,14 +1058,43 @@ done
 #
 # Exit codes, from the wrapped tool's:
 #   0   disc clean, or damage fully repaired
-#   1   damage remained uncorrectable after fix (or heir declined fix)
-#   3   usage / I-O error (missing image, no lcsas-ecc binary)
+#   1   damage remained after fix: every position lcsas-ecc could
+#       repair and check is written into the image (perhaps none); the
+#       rest are uncorrectable (#1188).  Or the heir declined the fix
+#   3   usage / I-O error (missing image, a drive or folder named
+#       instead of an image, no lcsas-ecc binary, a repair lcsas-ecc
+#       refused to write)
 #   5   no RS03 ECC data lcsas-ecc can use: none in the image, or
 #       data too damaged to trust (a damaged header no parity confirms,
 #       a grown or cut image; #1139).  lcsas-ecc verify exits 2 for
 #       both, which is this script's usage error, so it is reported as
 #       5 (#887)
 if [ -n "$CHECK_DISC_IMG" ]; then
+    # #1190: lcsas-ecc reads an image file.  Named the drive (/dev/sr0)
+    # or the mounted disc, say so, and how to make the image, rather
+    # than "image not found".
+    if [ -b "$CHECK_DISC_IMG" ] || [ -c "$CHECK_DISC_IMG" ] \
+       || [ -d "$CHECK_DISC_IMG" ]; then
+        cd_drive=/dev/sr0
+        if [ -d "$CHECK_DISC_IMG" ]; then
+            printf 'restore.sh: --check-disc: %s is a folder, not an image file of the disc.\n' \
+                   "$CHECK_DISC_IMG" >&2
+        else
+            cd_drive="$CHECK_DISC_IMG"
+            printf 'restore.sh: --check-disc: %s is the drive itself, not an image file of the disc.\n' \
+                   "$CHECK_DISC_IMG" >&2
+        fi
+        printf 'Make an image of the disc first, on a disk with free space of twice the\n' >&2
+        printf "disc's size (not /tmp, which may be in RAM), for example:\n" >&2
+        printf '  dd if=%s of=USBDISK/disc.iso conv=noerror,sync bs=2048\n' \
+               "$cd_drive" >&2
+        printf '  sh restore.sh --check-disc USBDISK/disc.iso\n' >&2
+        printf "where USBDISK is your USB disk's folder: /media/\$USER/<name> on most\n" >&2
+        printf "Linux systems, /run/media/\$USER/<name> on Fedora, /Volumes/<name> on a\n" >&2
+        printf "Mac (where the drive is /dev/diskN: 'diskutil list' names it).\n" >&2
+        printf 'See RESTORE.txt, "REPAIRING A DAMAGED DISC".\n' >&2
+        exit 3
+    fi
     if [ ! -f "$CHECK_DISC_IMG" ]; then
         printf 'restore.sh: --check-disc: image not found: %s\n' \
                "$CHECK_DISC_IMG" >&2
@@ -1202,9 +1235,18 @@ if [ -n "$CHECK_DISC_IMG" ]; then
                    "$CHECK_DISC_IMG" >&2
             exit 0 ;;
         1)
-            printf '[check-disc] damage exceeded the available ECC parity; ' >&2
-            printf 'some sectors are uncorrectable.\n' >&2
-            printf 'Try another disc with the same label if one exists.\n' >&2
+            # #1188: lcsas-ecc wrote every position it could repair and
+            # check against the CRCs into the image (perhaps none), left
+            # the rest as they were, and said above how many sectors.
+            printf '[check-disc] some of the damage is more than the ECC parity can repair,\n' >&2
+            printf '[check-disc] or cannot be checked: those sectors are uncorrectable.\n' >&2
+            printf '[check-disc] lcsas-ecc repaired in %s what it could repair and check\n' \
+                   "$CHECK_DISC_IMG" >&2
+            printf '[check-disc] (it said above how many sectors, if any), and left the rest\n' >&2
+            printf '[check-disc] as it was.  Use another disc with the same label.  Without one,\n' >&2
+            printf '[check-disc] mount the image and restore what can be read from it: what\n' >&2
+            printf '[check-disc] cannot be read is listed in RESTORE_FAILURES.txt (RESTORE.txt,\n' >&2
+            printf '[check-disc] "REPAIRING A DAMAGED DISC").\n' >&2
             exit 1 ;;
         *)
             printf '[check-disc] repair failed (exit %d).\n' "$cd_fix_rc" >&2

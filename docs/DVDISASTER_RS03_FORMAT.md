@@ -428,17 +428,30 @@ lcsas-ecc verify <image> [--map M]   # dvdisaster equivalent: dvdisaster -i imag
 ```
 
 Reads all sectors, computes CRC-32, compares against stored CRCs.
-Reports number of good/bad/missing sectors and whether the ECC can
-repair the damage.
+Reports the number of damaged sectors, by kind (data, CRC, parity).
+A parity sector of zeros counts as damaged (#1189): `dd
+conv=noerror,sync` and ddrescue write zeros for a sector the drive
+could not read, and no CRC covers parity, so without this each one
+met the decoder as an unknown error at two roots.  A data sector whose
+CRC sector is damaged is checked through its codeword's syndromes; when
+they cannot place the damage, the all-zero data sectors are tried as
+erasures, and one counts as damaged only if the decoder rebuilds it
+differently (a sector of zeros can be right).  The syndromes are
+believed only with two roots spare over the erasures: with none, the
+decoder "succeeds" whatever is wrong and changes nothing it was not
+told about; with two, it finds any one damaged sector nothing flagged.
+With fewer spare, every data sector the damaged CRC sector covered
+stays counted as damaged.  This is a verdict for the count; `fix` does
+not rely on it (§5.2).
 
 `lcsas-ecc` exit codes (see `main.c`):
 
 | Exit | Meaning |
 |------|---------|
 | 0 | clean (`verify`); fully repaired (`fix`) |
-| 1 | damage found (`verify`); damage left uncorrectable (`fix`) |
+| 1 | damage found (`verify`); damage left that it cannot repair or check (`fix`: every position it could repair and check is written, perhaps none) |
 | 2 | no RS03 layout it can trust: not an augmented image, or RS03 data it found but refused (§5) |
-| 3 | usage or I/O error |
+| 3 | usage or I/O error; `fix`: a repaired copy that does not verify outside the positions it left alone (nothing written) |
 
 These are `lcsas-ecc`'s own codes; `restore.sh --check-disc` and
 `restore.bat --check-disc` report its 2 as their exit 5, since 2 is
@@ -455,15 +468,56 @@ lcsas-ecc fix <image> [--map M] [--out F]   # dvdisaster equivalent: dvdisaster 
 
 Reads all sectors (including damaged ones), applies Reed-Solomon
 erasure correction to reconstruct missing/bad sectors, and writes the
-repaired image back in place (or to `--out F`).  `lcsas-ecc` repairs
-atomically — it refuses to write a partially repaired image if any
-codeword remains uncorrectable (exit 1).  The repaired image is
-written to `<image>.part` (or `F.part`), flushed to disk and only then
-renamed over the target, so it needs free space for one more copy of
-the image; if writing fails, the original image is left as it was
-(exit 3).  `lcsas-ecc` streams the image a few codeword positions at a
-time with 64-bit file offsets, so it handles images of any medium on
-every target, 32-bit ones included.
+repaired image back in place (or to `--out F`).
+
+A codeword position with more damage than its parity can repair does
+not stop the repair of the others (#1188).  Past its parity the decoder
+can return another codeword and report success; with exactly `nroots`
+erasures it always does.  So a decoded position is written only when
+checks the decode did not produce confirm it:
+
+- **(D)** every data sector matches its CRC-32 slot in the CRC sector of
+  the position before (the chain-back, §3.3), and that CRC sector is
+  trusted: repaired in this run, or else carrying a valid CrcBlock (in
+  an image with none, found good by verify);
+- **(C)** the rebuilt CRC sector is the right one: it carries a valid
+  CrcBlock.  In an image where no CRC sector carries one (augmented by
+  `lcsas-ecc` before #1066, or with its whole CRC layer damaged), every
+  slot must be the CRC-32 of the data sector it stands for at the next
+  position (as the image holds it, or as that position's own decode
+  rebuilds it where one is flagged), and the rest of the sector zeros or
+  a valid CrcBlock.
+
+(D) and (C) confirm `ndata` layers of the codeword, each against a
+CRC-32 this decode did not produce.  Two different codewords agree in
+at most `ndata - 1` layers (they differ in at least `nroots + 1`), so a
+confirmed codeword is the true one, short of a CRC-32 matching a sector
+it does not belong to.  The proof assumes the drive returns each sector
+from its own address.  A position that cannot be checked yet waits;
+when a pass repairs anything, the waiting positions are tried again
+(the last CRC sector holds the slots of position 0).  A position that
+fails, or is never checked, is left exactly as the image held it: fewer
+repairs, never a wrong byte.  When nothing can anchor (D), every CRC
+sector lost say, nothing is written.
+
+The repaired copy is then verified again, as a consistency check (it
+cannot see a wrong decode, which is a valid codeword): a sector it
+flags outside the positions left alone stops the whole repair, nothing
+is written, and `fix` exits 3.  When some positions failed, `fix` prints
+`PARTLY REPAIRED: <image> -- N sector(s) reconstructed, M still
+damaged`, replaces the image as a full repair does (every sector it
+changed is confirmed, every other byte is as it was), and exits 1.
+When no position could be repaired it writes nothing, prints
+`NOT REPAIRED: <image> -- 0 sector(s) reconstructed, M still damaged`,
+and exits 1.  On stderr it says how many of the failed positions were
+past the parity, could not be checked, or were refuted by the CRCs.
+
+The repaired image is written to `<image>.part` (or `F.part`), flushed
+to disk and only then renamed over the target, so it needs free space
+for one more copy of the image; if writing fails, the original image
+is left as it was (exit 3).  `lcsas-ecc` streams the image a few
+codeword positions at a time with 64-bit file offsets, so it handles
+images of any medium on every target, 32-bit ones included.
 
 **Read-error map (`--map M`, #1067).**  An image made with GNU
 ddrescue comes with a mapfile listing the byte ranges the drive could
@@ -474,7 +528,10 @@ parity root, where an unknown error costs two.  The gain is in the
 sectors nothing else checks — parity sectors, and data sectors whose
 CRC sector is damaged; a data sector the CRC layer verifies, or a CRC
 sector whose CrcBlock passes, is good whatever the map says (so a
-stale map costs nothing).  The mapfile is parsed strictly to the
+stale map costs nothing).  Since #1189 a sector of zeros, which is
+what dd and ddrescue write for one they could not read, is an erasure
+there without a map as well, so the map adds most where the drive
+returned garbage rather than an error.  The mapfile is parsed strictly to the
 format in ddrescue's manual ("Mapfile structure"): comments, the
 status line (the pass is optional, as before ddrescue 1.21), then
 blocks that start at 0 and are contiguous, numbers as C integer

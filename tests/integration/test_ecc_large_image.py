@@ -145,7 +145,10 @@ def test_image_past_4gib(case: str, tools: dict[str, Path],
 
         r = run("verify", img)
         assert r.returncode == 1, r.stdout + r.stderr
-        assert "-- 1 damaged data sector(s)" in r.stdout, r.stdout
+        # "-- 1 damaged sector(s): 1 data, ..." since #1189; the
+        # committed armv7 and Windows bins say "1 damaged data sector(s)"
+        # until they are rebuilt from this source.
+        assert "-- 1 damaged " in r.stdout, r.stdout
 
         # fix verifies the repaired copy itself before it replaces the
         # image (a pass less under qemu than a verify of our own).

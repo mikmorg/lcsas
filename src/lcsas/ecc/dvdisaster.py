@@ -387,9 +387,12 @@ class LcsasEccRunner(SubprocessRunnerBase):
 
     ``lcsas-ecc`` exit-code contract (see recovery/src/lcsas-ecc/main.c):
       0  success (verify: no damage; fix/augment: succeeded / no repair needed)
-      1  damage found (verify) / uncorrectable codewords remain (fix)
+      1  damage found (verify) / damage remains (fix: every position it
+         could repair and check against the CRCs is written, the rest are
+         left as they were; with none, nothing is written, #1188)
       2  no RS03 ECC header (not an augmented image)
-      3  usage / I/O / structural / encode error
+      3  usage / I/O / structural / encode error; fix: a repaired copy that
+         does not verify where it was repaired (nothing written)
     """
 
     def __init__(
@@ -484,10 +487,14 @@ class LcsasEccRunner(SubprocessRunnerBase):
         """Repair the image in place using its embedded RS03 parity.
 
         Returns True iff the image is intact after the repair attempt.
-        ``lcsas-ecc fix`` repairs atomically (it refuses to write a
-        partial repair when damage exceeds RS03 capacity), so its exit
-        code is an authoritative success signal — unlike dvdisaster ``-f``
-        we do not need a re-verify round trip.
+        ``lcsas-ecc fix`` exits 0 only when every damaged codeword
+        position was rebuilt and checked against the CRCs on the disc, and
+        the copy verifies clean, so its exit code is an authoritative
+        success signal — unlike dvdisaster ``-f`` we do not need a
+        re-verify round trip.  Where it cannot repair or check some
+        positions it still writes the ones it can (#1188) and exits 1: the
+        image may be better than before, but is not intact, so this
+        returns False.
         """
         if not iso_path.exists():
             raise FileNotFoundError(f"ISO file not found: {iso_path}")
@@ -503,7 +510,8 @@ class LcsasEccRunner(SubprocessRunnerBase):
             if result.returncode != 0:
                 _logger.info(
                     "lcsas-ecc fix could not fully repair %s "
-                    "(damage exceeds RS03 capacity)",
+                    "(damage exceeds RS03 capacity, or cannot be checked, "
+                    "in places; what it could repair and check is written)",
                     iso_path.name,
                 )
             return result.returncode == 0

@@ -42,7 +42,10 @@ def test_fault_inject_sweep_no_crashes() -> None:
     # test_disc_locator cases took it past the old 900 s.  The #1072
     # copy-retry tests made it 21-26 min, with runs past 30 (2026-12-10),
     # so 2700 s.  After #1121 and #1133 it ran 25-42 min on CI, with one
-    # timeout at 2700 s that passed on a re-run: 3600 s.  The limit stays
+    # timeout at 2700 s that passed on a re-run: 3600 s.  #1188's test_ecc
+    # cases with #1241's test_repo cases took it past 3600 s, so the
+    # runner now sweeps the binaries that write no fixed path several runs
+    # at a time (run_fault_inject.py CONCURRENT_SAFE).  The limit stays
     # inside the job's own (opt-in-gates.yml).
     max_n = os.environ.get("LCSAS_FAULT_INJECT_MAX_N", "100")
     res = subprocess.run(

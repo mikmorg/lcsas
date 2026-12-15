@@ -1295,6 +1295,13 @@ If the disc itself is unreadable (cracks, scratches, drive errors):
      a. Make an image of the scratched disc.  Use any imaging tool;
         the free, open-source ImgBurn (Read mode: Disc -> Image) is a
         common choice on Windows.  Save it as, e.g., C:\temp\disc.iso.
+        An image is as big as the disc (about 25 GB for a 25 GB
+        Blu-ray disc, 100 GB for a 100 GB one), and the repair writes
+        a second copy next to it before it replaces the first: the
+        disk that holds the image needs free space of twice the disc's
+        size.  On a USB disk formatted FAT32, which cannot hold a file
+        over 4 GB, use another disk.  restore.bat --check-disc takes
+        the image file, not the drive letter of the disc.
 
      b. From a CMD prompt at the META disc root, run the bundled
         helper, which scans the image and offers to repair it in
@@ -1308,8 +1315,17 @@ If the disc itself is unreadable (cracks, scratches, drive errors):
          -- <arch> is your machine's dir under recovery\bin\, normally
          x86_64-pc-windows-gnu.)
 
-     If damage exceeds the parity, lcsas-ecc reports it and refuses a
-     partial repair rather than returning a silently-broken image.
+     The parity is spread over the disc in small groups of sectors,
+     and each group can lose only so many.  Where a group has lost
+     more, lcsas-ecc still repairs every other group.  It writes a
+     group back only when the parity rebuilds it and the disc's own
+     checksums agree with what it rebuilt; a group it cannot repair,
+     or cannot check because the checksums for it are lost too, is
+     left as it was.  It then says how many sectors it repaired
+     (perhaps none) and how many are still damaged, and exits 1.  Use
+     another disc with the same label if you have one.  Without one,
+     go on to step 3 with the image: the restore reads what it can,
+     and lists what it could not in RESTORE_FAILURES.txt.
      The repair writes the repaired image next to the old one (as
      disc.iso.part) and only then replaces it, so it needs free space
      for one more copy of the image.  If the space runs out, the

@@ -829,20 +829,32 @@ REPAIRING A DAMAGED DISC
 
 If the disc returns I/O errors:
 
+  Before you start, find room for the image.  An image of a disc is
+  as big as the disc (about 25 GB for a 25 GB Blu-ray disc, 100 GB
+  for a 100 GB one), and the repair writes a second copy next to it
+  before it replaces the first: you need free space of twice the
+  disc's size.  Put the image on a real disk, such as the USB disk
+  that will hold the pack cache, formatted exFAT, NTFS or ext4 (FAT32
+  cannot hold a file over 4 GB).  Not in /tmp: on a live USB, and on
+  many desktops, /tmp is in RAM.  The examples below use
+  /media/$USER/USBDISK; put your disk's folder in its place (on
+  Fedora it is under /run/media/$USER, on a Mac under /Volumes).
+
   1. Make a best-effort image of the scratched disc.  No special tool
      is required -- plain dd skips over unreadable sectors and pads
      them with zeros so the image stays the right size for ECC repair:
 
-         dd if=/dev/sr0 of=/tmp/disc.iso conv=noerror,sync bs=2048
+         dd if=/dev/sr0 of=/media/$USER/USBDISK/disc.iso conv=noerror,sync bs=2048
 
      If you happen to have GNU ddrescue installed it does a better job
      on a badly-scratched disc (multiple passes, logged progress):
 
-         ddrescue -b 2048 /dev/sr0 /tmp/disc.iso /tmp/disc.map
+         ddrescue -b 2048 /dev/sr0 /media/$USER/USBDISK/disc.iso \
+             /media/$USER/USBDISK/disc.map
 
      ddrescue is NOT required and is NOT bundled -- dd is enough.
-     Keep /tmp/disc.map: it is ddrescue's list of the sectors it could
-     not read, and step 2 can use it.
+     Keep disc.map: it is ddrescue's list of the sectors it could not
+     read, and step 2 can use it.
 
   2. Repair the image with the BUNDLED in-house ECC tool.  Every disc
      is augmented with DVDisaster RS03 parity (~15% of capacity), and
@@ -851,11 +863,12 @@ If the disc returns I/O errors:
      easiest path is the one-shot helper, which scans the image and
      offers to repair it:
 
-         sh /mnt/restore.sh --check-disc /tmp/disc.iso
+         sh /mnt/restore.sh --check-disc /media/$USER/USBDISK/disc.iso
 
-     (Or call the tool directly:
-         /mnt/recovery/bin/<arch>/lcsas-ecc verify /tmp/disc.iso
-         /mnt/recovery/bin/<arch>/lcsas-ecc fix    /tmp/disc.iso
+     It takes the image file, not the drive: given /dev/sr0 it says
+     so.  (Or call the tool directly:
+         /mnt/recovery/bin/<arch>/lcsas-ecc verify /media/$USER/USBDISK/disc.iso
+         /mnt/recovery/bin/<arch>/lcsas-ecc fix    /media/$USER/USBDISK/disc.iso
       -- where <arch> is your machine's target dir under recovery/bin/.
       lcsas-ecc verify exits 2 when it finds no ECC data it can use:
       none in the image, or ECC data too damaged to trust;
@@ -864,23 +877,35 @@ If the disc returns I/O errors:
      ADVANCED, only if you made the image with ddrescue: give
      lcsas-ecc ddrescue's map as well, by calling the tool directly:
 
-         /mnt/recovery/bin/<arch>/lcsas-ecc fix /tmp/disc.iso \
-             --map /tmp/disc.map
+         /mnt/recovery/bin/<arch>/lcsas-ecc fix /media/$USER/USBDISK/disc.iso \
+             --map /media/$USER/USBDISK/disc.map
 
      The map tells lcsas-ecc which sectors could not be read, so they
      count as known losses rather than unknown errors; known losses
-     cost half as much parity, so a disc too damaged to repair without
-     the map may repair with it.  (restore.sh --check-disc does not
-     take a map.)  lcsas-ecc refuses a file that is not exactly a
-     ddrescue map, and says why; the image is not touched.
+     cost half as much parity.  lcsas-ecc already counts a sector of
+     zeros, which is what dd and ddrescue write for one they could not
+     read, as a known loss where nothing else checks it, so the map
+     matters most when the drive returned garbage rather than an
+     error.  (restore.sh --check-disc does not take a map.)  lcsas-ecc
+     refuses a file that is not exactly a ddrescue map, and says why;
+     the image is not touched.
 
      With the default 15% redundancy, roughly 13-15% of unreadable
      sectors can be repaired.  Higher configured redundancy raises
      this proportionally (augmented mode may exceed the configured
-     figure, so treat 13-15% as a conservative floor).  If damage
-     exceeds the parity, lcsas-ecc says so and refuses a partial
-     repair rather than handing back a silently-broken image.  Treat
-     ANY read error as a signal to re-burn -- do not wait.
+     figure, so treat 13-15% as a conservative floor).  The parity is
+     spread over the disc in small groups of sectors, and each group
+     can lose only so many.  Where a group has lost more, lcsas-ecc
+     still repairs every other group.  It writes a group back only
+     when the parity rebuilds it and the disc's own checksums agree
+     with what it rebuilt; a group it cannot repair, or cannot check
+     because the checksums for it are lost too, is left as it was.
+     It then says how many sectors it repaired (perhaps none) and how
+     many are still damaged, and exits 1.  Use another disc with the
+     same label if you have one.  Without one, go on to step 3 with
+     the image: the restore reads what it can, and lists what it
+     could not in RESTORE_FAILURES.txt.  Treat ANY read error as a
+     signal to re-burn -- do not wait.
 
      The repair writes the repaired image next to the old one (as
      disc.iso.part) and only then replaces it, so it needs free space

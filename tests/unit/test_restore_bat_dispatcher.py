@@ -1199,6 +1199,26 @@ def test_restore_bat_check_disc_no_ecc_exits_from_top_level():
     assert _label_body(content, ":check_disc_no_ecc")[-1] == "exit /b 5"
 
 
+def test_restore_bat_check_disc_drive_and_part_repair_words():
+    """#1190: a drive letter or a folder named for the image is refused
+    as one (before lcsas-ecc.exe runs), not left to "could not read the
+    image".  #1188: lcsas-ecc.exe fix's exit 1 now means it wrote every
+    position it could repair and check into the image, perhaps none;
+    the heir is told that, and to use another disc or restore from the
+    image."""
+    code = "\n".join(_code(RESTORE_BAT.read_text()))
+    guard = code.index('if exist "!CHECK_IMG!\\*" (')
+    assert guard < code.index('"!ECC_BIN!" verify "!CHECK_IMG!"')
+    assert "is a drive or a folder, not an image file" in code[guard:]
+    part = code[code.index("if !FRC! equ 1 ("):]
+    part = part[:part.index("exit /b 1")]
+    for words in ("uncorrectable",
+                  "lcsas-ecc repaired in !CHECK_IMG! what it could repair",
+                  "another disc with the same label",
+                  "RESTORE_FAILURES.txt"):
+        assert words in part, words
+
+
 def test_restore_bat_missing_disc_stop_exits_from_top_level():
     """#887: tier 1's exit 4 with a "pack not found" row keeps the tools
     folder and exits 4 from :restore_discs_missing (run under wine in
