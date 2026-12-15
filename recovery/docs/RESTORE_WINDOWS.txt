@@ -800,6 +800,14 @@ RESTORE FOLDER NOTES
     name") and the restore finishes everything else (exit code 4).
     Restore to an NTFS drive (your C: drive is one) to get them.
 
+  * A file Windows would not let the restore write (an anti-virus
+    program held or blocked it, or a network drive refused it) is
+    listed in RESTORE_FAILURES.txt ("the file could not be written",
+    then the reason Windows gave, such as Permission denied), and the
+    restore finishes everything else (exit code 4).  Run the same restore
+    again into the same folder: the files already restored are
+    skipped.  If the same files fail again, restore to another drive.
+
   * Symlinks in the original archive are NOT restored on Windows.
     Creating Windows symlinks requires the SeCreateSymbolicLink
     privilege which we do not request.  The corresponding restored

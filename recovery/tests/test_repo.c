@@ -355,6 +355,516 @@ catalog_1072(const char *path, const char *hex, int two)
     return ok ? lcsas_catalog_open(path) : NULL;
 }
 
+/* ---- #1241: a blob the index lists in two packs --------------------
+ *
+ * After a prune that repacked, or a backup that wrote a blob again, the
+ * index lists one blob in more than one pack.  Its entries are tried in
+ * pack id order (whatever order readdir gives the index files), each
+ * pack once, and the next is tried when a pack is not found, damaged or
+ * unreadable.  No disc is asked for while another pack of the blob is
+ * in a drive.  The Python reader does the same. */
+
+#define P1241_LO \
+    "1241000000000000000000000000000000000000000000000000000000001241"
+#define P1241_HI \
+    "a241000000000000000000000000000000000000000000000000000000001241"
+
+/* Write <repo>/index/<64 x name_ch> listing blob `bid` (hex) at offset
+ * 0, `len` bytes, in pack `pack`.  Returns 0 on success. */
+static int
+index_1241(const char *repo, char name_ch, const char *pack,
+           const char *bid, size_t len, const lcsas_master_key *mk)
+{
+    char doc[512], name[65], p[1200];
+    unsigned char iv[16];
+    memset(name, name_ch, 64);
+    name[64] = '\0';
+    sprintf(doc, "{\"packs\":[{\"id\":\"%s\",\"blobs\":[{\"id\":\"%s\","
+                 "\"type\":\"data\",\"offset\":0,\"length\":%lu}]}]}",
+            pack, bid, (unsigned long)len);
+    memset(iv, 0, 16);
+    iv[0] = 0x12;
+    iv[1] = (unsigned char)name_ch;
+    snprintf(p, sizeof p, "%s/index", repo);
+    mkdir(p, 0700);
+    snprintf(p, sizeof p, "%s/index/%s", repo, name);
+    return enc_write(mk, iv, (const unsigned char *)doc, strlen(doc), p);
+}
+
+/* read_1072 for lcsas_repo_read_blob_any: the blob whose first entry is
+ * `loc`, *bad the entry it failed with. */
+static int
+read_any_1241(const char *repo, const lcsas_master_key *mk,
+              const lcsas_blob_index *ix, const lcsas_blob_loc *loc,
+              lcsas_disc_locator *l, const char *answer, const char *want,
+              const lcsas_blob_loc **bad, FILE **log)
+{
+    unsigned char *blob = NULL;
+    size_t blob_len = 0;
+    int saved;
+    int rc;
+    int pfd[2];
+    FILE *in = NULL;
+
+    if (answer != NULL && pipe(pfd) == 0) {
+        size_t alen = strlen(answer);
+        if (write(pfd[1], answer, alen) != (ssize_t)alen) {
+            /* A short write ends the input early: an abort. */
+        }
+        close(pfd[1]);
+        in = fdopen(pfd[0], "r");
+        if (!in) close(pfd[0]);
+    }
+    if (l != NULL) {
+        l->prompt_in = in;
+        l->prompt_out = stderr;
+    }
+    *log = tmpfile();
+    fflush(stderr);
+    saved = dup(2);
+    if (*log && saved >= 0) dup2(fileno(*log), 2);
+    alarm(20);
+    rc = lcsas_repo_read_blob_any(repo, mk, ix, loc, l, &blob, &blob_len,
+                                  bad);
+    alarm(0);
+    fflush(stderr);
+    if (saved >= 0) {
+        dup2(saved, 2);
+        close(saved);
+    }
+    if (in) fclose(in);
+    if (rc == 0 && (blob_len != strlen(want)
+                    || memcmp(blob, want, blob_len) != 0)) {
+        fprintf(stderr, "FAIL: 1241 the blob read is not the one written\n");
+        fails++;
+    }
+    free(blob);
+    return rc;
+}
+
+static void
+test_two_packs_1241(void)
+{
+    char tmp[] = "/tmp/lcsas_1241_packs_XXXXXX";
+    char repo[200], disc[200], path[1400];
+    static const char pa[] = "lcsas #1241 a blob the index lists in two packs";
+    char bid[65];
+    lcsas_master_key mk;
+    lcsas_blob_index ix;
+    const lcsas_blob_loc *loc = NULL, *next = NULL, *bad = NULL;
+    unsigned char id[32], iv[16], lo[32], hi[32];
+    unsigned char *enc = NULL;
+    size_t n = 0;
+    lcsas_disc_locator l;
+    const char *search[1];
+    FILE *log = NULL;
+    int rc;
+
+    memset(&mk, 0, sizeof mk);
+    lcsas_blob_index_init(&ix);
+    if (mkdtemp(tmp) == NULL) {
+        fprintf(stderr, "FAIL: 1241 mkdtemp\n"); fails++;
+        return;
+    }
+    snprintf(path, sizeof path, "%s/blob.bin", tmp);
+    memset(iv, 0, 16); iv[0] = 0x41;
+    if (enc_write(&mk, iv, (const unsigned char *)pa, sizeof pa - 1, path)
+            == 0)
+        (void)lcsas_read_file(path, &enc, &n);
+    lcsas_sha256(pa, sizeof pa - 1, id);
+    lcsas_hex_encode(id, 32, bid);
+    bid[64] = '\0';
+    lcsas_hex_decode(P1241_LO, 32, lo);
+    lcsas_hex_decode(P1241_HI, 32, hi);
+    snprintf(repo, sizeof repo, "%s/repo", tmp);   mkdir(repo, 0700);
+    snprintf(disc, sizeof disc, "%s/disc", tmp);
+    /* Three index files: the high pack, the low one, the high one again
+     * (a pack listed twice is one entry to try). */
+    if (!enc || index_1241(repo, 'a', P1241_HI, bid, n, &mk) != 0
+            || index_1241(repo, 'b', P1241_LO, bid, n, &mk) != 0
+            || index_1241(repo, 'c', P1241_HI, bid, n, &mk) != 0
+            || lcsas_repo_load_index(repo, &mk, &ix) != 0) {
+        fprintf(stderr, "FAIL: 1241 setup\n"); fails++;
+        goto done;
+    }
+
+    /* (1) The first entry is the lower pack id, the next the other. */
+    loc = lcsas_blob_index_find(&ix, id);
+    next = loc ? lcsas_blob_index_next(&ix, loc) : NULL;
+    if (ix.count != 3 || !loc || memcmp(loc->pack_id, lo, 32) != 0
+            || !next || memcmp(next->pack_id, hi, 32) != 0
+            || lcsas_blob_index_next(&ix, next) != NULL) {
+        fprintf(stderr, "FAIL: 1241 (1) the entries in pack order\n");
+        fails++;
+        goto done;
+    }
+
+    /* (2) The low pack is not there, the high one is: read from it,
+     * and no "pack not found" said. */
+    put_copy_1072(repo, P1241_HI, enc, n, -1, NULL);
+    rc = read_any_1241(repo, &mk, &ix, loc, NULL, NULL, pa, &bad, &log);
+    if (rc != 0 || lines_with_1072(log, "pack not found") != 0) {
+        fprintf(stderr, "FAIL: 1241 (2) the second pack: rc %d\n", rc);
+        fails++;
+    }
+    if (log) fclose(log);
+
+    /* (3) Only the low pack there: read from it. */
+    snprintf(path, sizeof path, "%s/data/a2/%s", repo, P1241_HI);
+    unlink(path);
+    put_copy_1072(repo, P1241_LO, enc, n, -1, NULL);
+    rc = read_any_1241(repo, &mk, &ix, loc, NULL, NULL, pa, &bad, &log);
+    if (rc != 0) {
+        fprintf(stderr, "FAIL: 1241 (3) the first pack: rc %d\n", rc);
+        fails++;
+    }
+    if (log) fclose(log);
+
+    /* (4) Neither: not found, the first pack named, once. */
+    snprintf(path, sizeof path, "%s/data/12/%s", repo, P1241_LO);
+    unlink(path);
+    rc = read_any_1241(repo, &mk, &ix, loc, NULL, NULL, pa, &bad, &log);
+    if (rc != LCSAS_REPO_ERR_NOT_FOUND || bad != loc
+            || lines_with_1072(log, "pack not found: " P1241_LO) != 1
+            || lines_with_1072(log, "pack not found") != 1) {
+        fprintf(stderr, "FAIL: 1241 (4) no pack: rc %d\n", rc);
+        fails++;
+    }
+    if (log) fclose(log);
+
+    /* (5) The high pack damaged, the low one not there: damaged (a copy
+     * read says more than none found), the high pack named. */
+    put_copy_1072(repo, P1241_HI, enc, n, (long)(n / 2), NULL);
+    rc = read_any_1241(repo, &mk, &ix, loc, NULL, NULL, pa, &bad, &log);
+    if (rc != LCSAS_REPO_ERR_DAMAGED || bad != next
+            || lines_with_1072(log, "pack not found") != 0) {
+        fprintf(stderr, "FAIL: 1241 (5) damaged: rc %d\n", rc);
+        fails++;
+    }
+    if (log) fclose(log);
+
+    /* (5b) The low pack there but not readable (not as root): not
+     * readable; with the high pack damaged as well: damaged. */
+    if (geteuid() != 0) {
+        snprintf(path, sizeof path, "%s/data/a2/%s", repo, P1241_HI);
+        unlink(path);
+        put_copy_1072(repo, P1241_LO, enc, n, -1, NULL);
+        snprintf(path, sizeof path, "%s/data/12/%s", repo, P1241_LO);
+        chmod(path, 0);
+        rc = read_any_1241(repo, &mk, &ix, loc, NULL, NULL, pa, &bad, &log);
+        if (rc != LCSAS_REPO_ERR_UNREADABLE || bad != loc) {
+            fprintf(stderr, "FAIL: 1241 (5b) not readable: rc %d\n", rc);
+            fails++;
+        }
+        if (log) fclose(log);
+        put_copy_1072(repo, P1241_HI, enc, n, (long)(n / 2), NULL);
+        rc = read_any_1241(repo, &mk, &ix, loc, NULL, NULL, pa, &bad, &log);
+        if (rc != LCSAS_REPO_ERR_DAMAGED || bad != next) {
+            fprintf(stderr, "FAIL: 1241 (5b) damaged over not readable: "
+                            "rc %d\n", rc);
+            fails++;
+        }
+        if (log) fclose(log);
+        chmod(path, 0600);
+    }
+
+    /* (6) The low pack damaged, the high one there: read. */
+    put_copy_1072(repo, P1241_LO, enc, n, (long)(n / 2), NULL);
+    put_copy_1072(repo, P1241_HI, enc, n, -1, NULL);
+    rc = read_any_1241(repo, &mk, &ix, loc, NULL, NULL, pa, &bad, &log);
+    if (rc != 0) {
+        fprintf(stderr, "FAIL: 1241 (6) past a damaged pack: rc %d\n", rc);
+        fails++;
+    }
+    if (log) fclose(log);
+    snprintf(path, sizeof path, "rm -rf '%s/data'", repo);
+    (void)system(path);
+
+    /* (7) At a terminal: the high pack on a disc in a drive, the low
+     * one nowhere.  Read with no disc asked for ('q' would stop). */
+    put_copy_1072(disc, P1241_HI, enc, n, -1, NULL);
+    search[0] = disc;
+    lcsas_disc_locator_init(&l, search, 1, NULL, 1);
+    lcsas_disc_locator_set_auto_mount(&l, 0);
+    rc = read_any_1241(repo, &mk, &ix, loc, &l, "q\n", pa, &bad, &log);
+    if (rc != 0 || l.misses != 0 || l.reader_quit || l.interactive != 1
+            || lines_with_1072(log, "is required for the next file") != 0) {
+        fprintf(stderr, "FAIL: 1241 (7) asked for a disc: rc %d\n", rc);
+        fails++;
+    }
+    if (log) fclose(log);
+    lcsas_disc_locator_free(&l);
+
+    /* (8) Neither in a drive: then the discs are asked for, the first
+     * pack's first; 'q' stops, and no "pack not found" is said. */
+    snprintf(path, sizeof path, "rm -rf '%s'", disc);
+    (void)system(path);
+    lcsas_disc_locator_init(&l, search, 1, NULL, 1);
+    lcsas_disc_locator_set_auto_mount(&l, 0);
+    rc = read_any_1241(repo, &mk, &ix, loc, &l, "q\n", pa, &bad, &log);
+    if (rc != LCSAS_REPO_ERR_NOT_FOUND || !l.reader_quit || bad != loc
+            || l.interactive != 1 || l.misses != 1
+            || lines_with_1072(log, "is required for the next file") != 1
+            || lines_with_1072(log, "pack not found") != 0) {
+        fprintf(stderr, "FAIL: 1241 (8) the prompt, then 'q': rc %d\n", rc);
+        fails++;
+    }
+    if (log) fclose(log);
+    lcsas_disc_locator_free(&l);
+
+    /* (9) 's' at the prompt (no catalog: no disc is asked for again):
+     * not found because of the skip, listed without a bare line. */
+    lcsas_disc_locator_init(&l, search, 1, NULL, 1);
+    lcsas_disc_locator_set_auto_mount(&l, 0);
+    rc = read_any_1241(repo, &mk, &ix, loc, &l, "s\n", pa, &bad, &log);
+    if (rc != LCSAS_REPO_ERR_NOT_FOUND || !l.last_miss_skipped
+            || !l.stop_asking || bad != loc || l.misses != 1
+            || lines_with_1072(log, "pack not found") != 0) {
+        fprintf(stderr, "FAIL: 1241 (9) 's' at the prompt: rc %d\n", rc);
+        fails++;
+    }
+    if (log) fclose(log);
+    lcsas_disc_locator_free(&l);
+
+done:
+    free(enc);
+    lcsas_blob_index_free(&ix);
+    rm_tmp_dir(tmp);
+}
+
+/* ---- #1191: what "latest" leaves out --------------------------------
+ *
+ * The note tier 3 prints after a restore of "latest", word for word
+ * (tests/unit/test_tier3_other_sources.py has the same cases), from
+ * snapshot files loaded with lcsas_repo_load_snapshots. */
+
+#define N1191 "[lcsas-restore] "
+#define N1191_HEAD(n, what) \
+    N1191 "Note: a restore takes one snapshot, the newest.  This backup\n" \
+    N1191 "      set also has " n " of " what ",\n" \
+    N1191 "      made within a day of it:\n"
+#define N1191_TAIL \
+    N1191 "      --list-snapshots lists every snapshot; to restore one,\n" \
+    N1191 "      run again with --snapshot ID.\n"
+#define F1191_1 "\"time\":\"2026-12-01T02:00:00Z\"," \
+                "\"paths\":[\"/data/family1\"],\"hostname\":\"host-a\""
+#define F1191_2 "\"time\":\"2026-12-01T02:00:41Z\"," \
+                "\"paths\":[\"/data/family2\"],\"hostname\":\"host-a\""
+
+static char g_note[4096];
+
+/* Write each snapshot document of `docs` (NULL-ended; the fields less
+ * "tree") with the zero key, load them, and put what
+ * lcsas_snapshot_say_other_sources says for the newest in g_note.  The
+ * note is checked against `want`. */
+static void
+note_1191(const char *const *docs, const char *want, const char *tag)
+{
+    char tmp[] = "/tmp/lcsas_1191_snaps_XXXXXX";
+    char p[1200], name[65], doc[1024];
+    lcsas_master_key mk;
+    lcsas_snapshot_list l;
+    unsigned char iv[16];
+    FILE *f = NULL;
+    size_t i, got;
+    int ok = 1;
+
+    memset(&mk, 0, sizeof mk);
+    g_note[0] = '\0';
+    lcsas_snapshot_list_init(&l);
+    if (mkdtemp(tmp) == NULL) {
+        fprintf(stderr, "FAIL: 1191 %s mkdtemp\n", tag); fails++;
+        return;
+    }
+    snprintf(p, sizeof p, "%s/snapshots", tmp);
+    mkdir(p, 0700);
+    for (i = 0; docs[i] && ok; i++) {
+        sprintf(name, "%064lu", (unsigned long)(i + 1));
+        sprintf(doc, "{\"tree\":\"%064d\",%s}", 0, docs[i]);
+        memset(iv, 0, 16);
+        iv[0] = 0x19;
+        iv[1] = (unsigned char)i;
+        snprintf(p, sizeof p, "%s/snapshots/%s", tmp, name);
+        if (enc_write(&mk, iv, (const unsigned char *)doc, strlen(doc), p)
+                != 0)
+            ok = 0;
+    }
+    if (ok && lcsas_repo_load_snapshots(tmp, &mk, &l) == 0
+            && (f = tmpfile()) != NULL) {
+        lcsas_snapshot_say_other_sources(&l, lcsas_snapshot_latest(&l), f);
+        rewind(f);
+        got = fread(g_note, 1, sizeof g_note - 1, f);
+        g_note[got] = '\0';
+        fclose(f);
+    } else {
+        ok = 0;
+    }
+    if (!ok || strcmp(g_note, want) != 0) {
+        fprintf(stderr, "FAIL: 1191 %s: the note is\n%s\nwant\n%s\n", tag,
+                g_note, want);
+        fails++;
+    }
+    lcsas_snapshot_list_free(&l);
+    rm_tmp_dir(tmp);
+}
+
+static void
+test_other_sources_1191(void)
+{
+    {
+        /* The review's case: two snapshots of other folders, 41 s
+         * apart, after an hour-older run of the same two.  Neither a
+         * computer nor a second line: one snapshot of each group. */
+        const char *d[] = {
+            "\"time\":\"2026-12-01T01:00:00Z\","
+            "\"paths\":[\"/data/family1\"],\"hostname\":\"host-a\"",
+            "\"time\":\"2026-12-01T01:00:41Z\","
+            "\"paths\":[\"/data/family2\"],\"hostname\":\"host-a\"",
+            F1191_1, F1191_2, NULL };
+        note_1191(d, N1191_HEAD("1 snapshot", "other folders")
+                     N1191 "        /data/family1  (2026-12-01 02:00)\n"
+                     N1191_TAIL, "review");
+    }
+    {
+        /* Two computers back up the same folders: named; newest
+         * first.  Twelve letters that are not all hex are a name. */
+        const char *d[] = {
+            "\"time\":\"2026-12-01T01:00:00Z\","
+            "\"paths\":[\"/data/family2\"],\"hostname\":\"workstation1\"",
+            F1191_1, F1191_2, NULL };
+        note_1191(d, N1191_HEAD("2 snapshots",
+                                "other folders or computers")
+                     N1191 "        /data/family1  (2026-12-01 02:00)\n"
+                     N1191 "        /data/family2 on computer workstation1  "
+                     "(2026-12-01 01:00)\n"
+                     N1191_TAIL, "two computers");
+    }
+    {
+        /* The same folders in another order are one group (sorted
+         * when loaded): its newest said, its folders in byte order. */
+        const char *d[] = {
+            "\"time\":\"2026-12-01T01:00:00Z\",\"paths\":[\"/b\",\"/a\"],"
+            "\"hostname\":\"host-a\"",
+            "\"time\":\"2026-12-01T01:30:00Z\",\"paths\":[\"/a\",\"/b\"],"
+            "\"hostname\":\"host-a\"",
+            "\"time\":\"2026-12-01T02:00:41Z\",\"paths\":[\"/z\"],"
+            "\"hostname\":\"host-a\"",
+            NULL };
+        note_1191(d, N1191_HEAD("1 snapshot", "other folders")
+                     N1191 "        /a, /b  (2026-12-01 01:30)\n"
+                     N1191_TAIL, "reordered");
+    }
+    {
+        /* Other folders, one day and 1 ns before: not in the window. */
+        const char *d[] = {
+            "\"time\":\"2026-11-30T02:00:40.999999999Z\","
+            "\"paths\":[\"/data/family1\"],\"hostname\":\"host-a\"",
+            F1191_2, NULL };
+        note_1191(d, "", "older than a day");
+    }
+    {
+        /* Exactly one day before: in the window. */
+        const char *d[] = {
+            "\"time\":\"2026-11-30T02:00:41Z\","
+            "\"paths\":[\"/data/family1\"],\"hostname\":\"host-a\"",
+            F1191_2, NULL };
+        note_1191(d, N1191_HEAD("1 snapshot", "other folders")
+                     N1191 "        /data/family1  (2026-11-30 02:00)\n"
+                     N1191_TAIL, "one day");
+    }
+    {
+        /* docker/rustic-c without --hostname: container IDs, the same
+         * folders; and a container ID next to a computer's name. */
+        const char *d[] = {
+            "\"time\":\"2026-12-01T01:00:00Z\","
+            "\"paths\":[\"/data/family2\"],\"hostname\":\"3f2a9c0d1e2f\"",
+            "\"time\":\"2026-12-01T02:00:41Z\","
+            "\"paths\":[\"/data/family2\"],\"hostname\":\"9b8c7d6e5f4a\"",
+            NULL };
+        const char *e[] = {
+            "\"time\":\"2026-12-01T01:00:00Z\","
+            "\"paths\":[\"/data/family2\"],\"hostname\":\"3f2a9c0d1e2f\"",
+            F1191_2, NULL };
+        note_1191(d, "", "container ids");
+        note_1191(e, "", "container id and name");
+    }
+    {
+        /* A folder added since: the older snapshot's folders are all
+         * in the newest. */
+        const char *d[] = {
+            "\"time\":\"2026-12-01T01:00:00Z\","
+            "\"paths\":[\"/data/family1\"],\"hostname\":\"host-a\"",
+            "\"time\":\"2026-12-01T02:00:41Z\",\"paths\":[\"/data/family2\","
+            "\"/data/family1\"],\"hostname\":\"host-a\"",
+            NULL };
+        note_1191(d, "", "folder added");
+    }
+    {
+        /* An element of "paths" that is not a string, or holds an
+         * escape that does not decode, is no folder here: the same
+         * folders, nothing said.  (Tier 3 takes a number's text as a
+         * folder, and says nothing either: the older snapshot's folders
+         * are all in the newest.) */
+        const char *d[] = {
+            "\"time\":\"2026-12-01T01:00:00Z\","
+            "\"paths\":[\"/data/family2\"],\"hostname\":\"host-a\"",
+            "\"time\":\"2026-12-01T02:00:41Z\",\"paths\":[\"/data/family2\","
+            "7,[\"/n\"],\"/\\q\"],\"hostname\":\"host-a\"",
+            NULL };
+        note_1191(d, "", "not a string");
+    }
+    {
+        /* A time that does not parse counts as within the window; no
+         * folders, from another computer. */
+        const char *d[] = {
+            "\"time\":\"1999-13-45T99:99:99Z\",\"paths\":[\"/x\"]",
+            "\"time\":\"2026-12-01T01:00:00Z\",\"hostname\":\"host-b\"",
+            "\"time\":\"2026-12-01T01:30:00Z\",\"paths\":[\"\"],"
+            "\"hostname\":\"host-c\"",
+            F1191_2, NULL };
+        note_1191(d, N1191_HEAD("3 snapshots", "other folders")
+                     N1191 "        (no folders)  (2026-12-01 01:30)\n"
+                     N1191 "        (no folders)  (2026-12-01 01:00)\n"
+                     N1191 "        /x  (1999-13-45 99:99)\n"
+                     N1191_TAIL, "no time, no folders");
+    }
+    {
+        /* At most five, then how many more; names made visible. */
+        const char *d[] = {
+            "\"time\":\"2026-12-01T01:01:00Z\",\"paths\":[\"/f1\"]",
+            "\"time\":\"2026-12-01T01:02:00Z\",\"paths\":[\"/f2\"]",
+            "\"time\":\"2026-12-01T01:03:00Z\",\"paths\":[\"/f3\"]",
+            "\"time\":\"2026-12-01T01:04:00Z\",\"paths\":[\"/f4\"]",
+            "\"time\":\"2026-12-01T01:05:00Z\",\"paths\":[\"/f5\",\"/f\\u0007\"]",
+            "\"time\":\"2026-12-01T01:06:00Z\",\"paths\":[\"/s\"],"
+            "\"hostname\":\"h\\u001bx\"",
+            "\"time\":\"2026-12-01T01:07:00Z\",\"paths\":[\"/s\"],"
+            "\"hostname\":\"k\"",
+            F1191_2, NULL };
+        /* In two parts: C89 takes string literals of 509 bytes. */
+        char want[1024];
+        strcpy(want, N1191_HEAD("7 snapshots", "other folders or computers")
+                     N1191 "        /s on computer k  (2026-12-01 01:07)\n"
+                     N1191 "        /s on computer h\\x1bx  "
+                     "(2026-12-01 01:06)\n");
+        strcat(want, N1191 "        /f\\x07, /f5  (2026-12-01 01:05)\n"
+                     N1191 "        /f4  (2026-12-01 01:04)\n"
+                     N1191 "        /f3  (2026-12-01 01:03)\n"
+                     N1191 "        and 2 more\n"
+                     N1191_TAIL);
+        note_1191(d, want, "five and more");
+    }
+    {
+        /* One snapshot: nothing to say; nor with none. */
+        const char *d[] = { F1191_2, NULL };
+        lcsas_snapshot_list none;
+        note_1191(d, "", "one snapshot");
+        lcsas_snapshot_list_init(&none);
+        lcsas_snapshot_say_other_sources(&none, -1, stderr);
+        lcsas_snapshot_list_free(&none);
+    }
+}
+
 static void
 test_copy_retry_1072(void)
 {
@@ -2693,6 +3203,8 @@ main(void)
     /* #1072: after #909, so the fault sweep's first-100 window is
      * unchanged. */
     test_copy_retry_1072();
+    test_two_packs_1241();
+    test_other_sources_1191();
 
     if (fails == 0) printf("test_repo: OK\n");
     return fails ? 1 : 0;

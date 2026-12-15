@@ -274,7 +274,8 @@ $(BUILD)/test_repo: $(TESTDIR)/test_repo.c \
 
 # test_tree: tree-walk depth cap + path-length guard (T1C-04).  Links
 # tree.c with its non-repo helpers; the test file stubs out tree.c's
-# only two repo.c dependencies so no encrypted fixture is needed.
+# only two repo.c dependencies (lcsas_blob_index_find and
+# lcsas_repo_read_blob_any) so no encrypted fixture is needed.
 $(BUILD)/test_tree: $(TESTDIR)/test_tree.c \
 		$(BUILD)/tree.o $(BUILD)/path.o $(BUILD)/json_q.o \
 		$(BUILD)/hex.o $(BUILD)/lcsas_io.o $(BUILD)/b64.o \
@@ -1088,7 +1089,7 @@ fuzz-keyshare: $(FUZZ_BUILD)/fuzz_slip39_mnemonic
 # ── fuzz_tree_restore ────────────────────────────────────────────
 # Drives the full recursive tree-walker (tree.c) over crafted tree
 # blobs (T1C-04).  Link seam: the harness stubs out tree.c's only two
-# repo.c dependencies (lcsas_blob_index_find + lcsas_repo_read_blob),
+# repo.c dependencies (lcsas_blob_index_find + lcsas_repo_read_blob_any),
 # so we link tree.c with its non-repo helpers only.
 FUZZ_TREE_SRCS = \
     $(SRCDIR)/tree.c \

@@ -1564,6 +1564,9 @@ class PurePythonRestorer:
 
         self._master_key: MasterKey | None = None
         self._blob_index: dict[str, BlobLocation] | None = None
+        # #1241: every location of a blob the index lists in more than
+        # one pack, in the order they are tried (see _merge_index).
+        self._blob_more: dict[str, list[BlobLocation]] = {}
         # Tree blobs kept from the count pass for the restore pass
         # (#602); emptied when restore() returns.
         self._tree_cache: dict[str, bytes] = {}
@@ -2037,6 +2040,7 @@ class PurePythonRestorer:
             raise FileNotFoundError(f"Index directory not found: {index_dir}")
 
         self._blob_index = {}
+        self._blob_more = {}
         supersedes: set[str] = set()
         index_data: list[tuple[str, list[tuple[str, BlobLocation]]]] = []
         skipped = 0
@@ -2105,14 +2109,62 @@ class PurePythonRestorer:
         for i, (idx_name, recs) in enumerate(index_data):
             index_data[i] = (idx_name, [])  # #1077: freed as it is merged
             if idx_name not in supersedes:
-                self._blob_index.update(recs)
+                self._merge_index(recs)
             del recs
+        self._order_locations()
 
         if skipped:
             _log(f"{skipped} index file(s) failed authentication and were "
                  "skipped")
         _log(f"Loaded index: {len(self._blob_index)} blobs "
              f"across {files} index files.")
+
+    def _merge_index(self, recs: list[tuple[str, BlobLocation]]) -> None:
+        """Add one index file's entries to the blob index.
+
+        The last entry of a blob stays the one in ``_blob_index`` (what
+        ``lcsas stage`` reads).  #1241: a blob listed more than once
+        (after a prune that repacked, or a backup that wrote it again)
+        also gets every entry in ``_blob_more``; when none is listed
+        twice (the usual case) the dict is updated at C speed."""
+        index = self._blob_index
+        assert index is not None
+        ids = [blob_id for blob_id, _loc in recs]
+        if index.keys().isdisjoint(ids):
+            before = len(index)
+            index.update(recs)
+            if len(index) - before == len(recs):
+                return
+            # Listed twice in this one file.
+            mine: dict[str, list[BlobLocation]] = {}
+            for blob_id, loc in recs:
+                mine.setdefault(blob_id, []).append(loc)
+            for blob_id, locs in mine.items():
+                if len(locs) > 1:
+                    self._blob_more[blob_id] = locs
+            return
+        for blob_id, loc in recs:
+            old = index.get(blob_id)
+            if old is not None:
+                self._blob_more.setdefault(blob_id, [old]).append(loc)
+            index[blob_id] = loc
+
+    def _order_locations(self) -> None:
+        """#1241: the locations of a blob listed more than once, in the
+        order they are tried: by pack id, then offset, one per pack
+        (tier 1: blob_id_qsort_cmp, lcsas_blob_index_next).  A blob left
+        with one pack is dropped from ``_blob_more``."""
+        for blob_id in list(self._blob_more):
+            locs = sorted(self._blob_more[blob_id],
+                          key=lambda loc: (loc.pack_id, loc.offset))
+            one: list[BlobLocation] = []
+            for loc in locs:
+                if not one or one[-1].pack_id != loc.pack_id:
+                    one.append(loc)
+            if len(one) > 1:
+                self._blob_more[blob_id] = one
+            else:
+                del self._blob_more[blob_id]
 
     def _load_snapshots(self) -> None:
         """Read and decrypt all snapshot files.
@@ -2219,13 +2271,57 @@ class PurePythonRestorer:
                 f"blob not in index: {blob_id}",
             )
 
-        loc = self._blob_index[blob_id]
         if not self._index_packs_set:
-            # Only this repository's packs are copied into the cache.
+            # Only this repository's packs are copied into the cache
+            # (#1241: every pack a blob is listed in).
             self._search.set_index_packs(
-                b.pack_id for b in self._blob_index.values()
-            )
+                b.pack_id
+                for part in (self._blob_index.values(),
+                             *self._blob_more.values())
+                for b in part)
             self._index_packs_set = True
+        locs = self._blob_more.get(blob_id)
+        if locs is None:
+            return self._read_blob_at(blob_id, self._blob_index[blob_id])
+        return self._read_blob_any(blob_id, locs)
+
+    def _read_blob_any(self, blob_id: str, locs: list[BlobLocation]) -> bytes:
+        """#1241: the blob from the first of its locations (by pack id)
+        whose pack is found and serves it.  Every pack is first looked
+        for without asking for a disc, so no disc is asked for while
+        another pack of the blob is in a drive; then, at a terminal, they
+        are asked for in the same order.  When none serves, the worst
+        failure of the last round is raised (damaged, then unreadable,
+        then not found; the first location with it).  Tier 1 does the
+        same (repo.c, lcsas_repo_read_blob_any)."""
+        search = self._search
+        asks = search.interactive
+        rounds = 2 if asks and not search.stop_asking else 1
+        worst: tuple[int, BaseException] | None = None
+        try:
+            for round_no in range(rounds):
+                search.interactive = asks and round_no == rounds - 1
+                worst = None
+                for loc in locs:
+                    try:
+                        return self._read_blob_at(blob_id, loc)
+                    except (IntegrityError, OSError) as exc:
+                        rank = 1
+                        if isinstance(exc, IntegrityError):
+                            rank = 3
+                        elif str(getattr(exc, _REASON_ATTR, "")).startswith(
+                                "pack unreadable"):
+                            rank = 2
+                        if worst is None or rank > worst[0]:
+                            worst = (rank, exc)
+        finally:
+            search.interactive = asks
+        assert worst is not None
+        raise worst[1]
+
+    def _read_blob_at(self, blob_id: str, loc: BlobLocation) -> bytes:
+        """Read the blob *blob_id* at *loc*: one pack, every copy of it
+        (#1072), with the reason a failure is listed with."""
         try:
             # #1072: a copy whose bytes fail authentication is set aside
             # and another copy is read; when none is left, the first

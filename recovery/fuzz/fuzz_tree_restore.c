@@ -7,9 +7,10 @@
  * walker over crafted tree blobs without needing a real encrypted repo.
  *
  * Link seam (no source refactor): tree.c's only dependencies on repo.c
- * are lcsas_blob_index_find and lcsas_repo_read_blob.  We compile
+ * are lcsas_blob_index_find and lcsas_repo_read_blob_any (#1241), which
+ * here calls the lcsas_repo_read_blob stub.  We compile
  * tree.c + path.c + json_q.c + hex.c + lcsas_io.c + b64.c + sha256.c and provide
- * stub definitions of those two functions here:
+ * stub definitions of those functions here:
  *
  *   - lcsas_blob_index_find: returns a static dummy lcsas_blob_loc so
  *     every hex blob id "resolves".
@@ -86,6 +87,22 @@ lcsas_repo_read_blob(const char *repo_path,
     }
     g_call_count++;
     return 0;
+}
+
+/* #1241: tree.c reads every blob through this; one entry per blob. */
+int
+lcsas_repo_read_blob_any(const char *repo_path,
+                         const lcsas_master_key *mk,
+                         const lcsas_blob_index *ix,
+                         const lcsas_blob_loc *loc,
+                         struct lcsas_disc_locator *extra_locator,
+                         unsigned char **out, size_t *out_len,
+                         const lcsas_blob_loc **failed)
+{
+    (void)ix;
+    *failed = loc;
+    return lcsas_repo_read_blob(repo_path, mk, loc, extra_locator,
+                                out, out_len);
 }
 
 /* ── recursive rmdir of the per-run target ──────────────────────── */

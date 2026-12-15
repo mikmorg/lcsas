@@ -115,9 +115,11 @@ older backup, before a folder was added) is not named. The hostname splits
 a group only when two computers backed up the same folders within that
 day, and a hostname that is a Docker container ID (12 hex digits) counts
 as none. It warns and stages anyway: the discs carry those snapshots too,
-and a restore that names one with `--snapshot` brings it back. The Python
-reader (tier 3) says the same after a restore of "latest", by the same
-rule, and that `--list-snapshots` lists them (#1191).
+and a restore that names one with `--snapshot` brings it back. Both disc
+readers say the same after a restore of "latest", by the same rule and in
+the same words, and that `--list-snapshots` lists them (#1191): the Python
+reader (tier 3, `_say_other_sources`) and the C reader (tier 1,
+`lcsas_snapshot_say_other_sources` in `recovery/src/lcsas-restore/repo.c`).
 
 `docker/rustic-c` gives its container this host's name (`--hostname`,
 override with `LCSAS_HOSTNAME`), so every snapshot it writes records the

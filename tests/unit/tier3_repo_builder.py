@@ -79,6 +79,7 @@ def build_repo(
     dir_modes: dict[str, int] | None = None,
     file_fields: dict[str, dict[str, object]] | None = None,
     snapshots: list[dict[str, object]] | None = None,
+    twin_packs: bool = False,
 ) -> Path:
     """Write a repository holding one snapshot of *tree*; return its path.
 
@@ -95,6 +96,10 @@ def build_repo(
     ``device_id`` for a hardlink, #1192).  *snapshots*, when given,
     are the snapshot documents written instead of the one default
     snapshot, each with the tree of *tree* unless it names one (#1191).
+    With *twin_packs* every pack is also stored under a second id (the
+    SHA-256 of its bytes and b"twin"), listed in an index file of its
+    own, so the index lists every blob in two packs (#1241); *layout*
+    then maps ``twin-<pack id>`` to ``[<twin id>]``.
     """
     repo = tmp_path / name
     repo.mkdir()
@@ -186,6 +191,16 @@ def build_repo(
         (d / name).write_bytes(_encrypt_with_master(raw))
         return name
 
+    if twin_packs:
+        twins: list[dict[str, object]] = []
+        for (pack, entries), pack_id in zip(packs, pack_ids, strict=True):
+            twin = hashlib.sha256(bytes(pack) + b"twin").hexdigest()
+            (repo / "data" / twin[:2]).mkdir(parents=True, exist_ok=True)
+            (repo / "data" / twin[:2] / twin).write_bytes(bytes(pack))
+            twins.append({"id": twin, "blobs": entries})
+            if layout is not None:
+                layout[f"twin-{pack_id}"] = [twin]
+        write_doc("index", {"packs": twins})
     if index_per_pack:
         for entry in index_packs:
             name = write_doc("index", {"packs": [entry]})

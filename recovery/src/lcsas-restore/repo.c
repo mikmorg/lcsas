@@ -13,6 +13,7 @@
 #include "zstd_dec.h"
 
 #include "disc_locator.h"
+#include "tree.h"   /* lcsas_fput_visible (#1191) */
 #include "posix_compat.h"
 
 #include <errno.h>
@@ -404,7 +405,14 @@ blob_id_qsort_cmp(const void *a, const void *b)
 {
     const lcsas_blob_loc *la = (const lcsas_blob_loc *)a;
     const lcsas_blob_loc *lb = (const lcsas_blob_loc *)b;
-    return memcmp(la->id, lb->id, LCSAS_BLOB_ID_LEN);
+    int c = memcmp(la->id, lb->id, LCSAS_BLOB_ID_LEN);
+    /* #1241: the entries of one blob in pack id order, then offset, so
+     * the order they are tried in does not hang on readdir or on
+     * qsort, which is not stable.  Tier 3 sorts them the same way. */
+    if (c == 0) c = memcmp(la->pack_id, lb->pack_id, LCSAS_BLOB_ID_LEN);
+    if (c == 0 && la->offset != lb->offset)
+        c = la->offset < lb->offset ? -1 : 1;
+    return c;
 }
 
 /* Comparator for bsearch: key is the raw id bytes, item is a
@@ -434,11 +442,33 @@ const lcsas_blob_loc *
 lcsas_blob_index_find(const lcsas_blob_index *ix,
                       const unsigned char id[LCSAS_BLOB_ID_LEN])
 {
+    const lcsas_blob_loc *hit;
     if (ix->count == 0) return NULL;
-    return (const lcsas_blob_loc *)bsearch(
+    hit = (const lcsas_blob_loc *)bsearch(
         id, ix->entries, ix->count,
         sizeof(lcsas_blob_loc), blob_id_bsearch_cmp
     );
+    /* #1241: bsearch lands on any of the blob's entries; the first. */
+    while (hit && hit > ix->entries
+           && memcmp(hit[-1].id, id, LCSAS_BLOB_ID_LEN) == 0) {
+        hit--;
+    }
+    return hit;
+}
+
+const lcsas_blob_loc *
+lcsas_blob_index_next(const lcsas_blob_index *ix, const lcsas_blob_loc *loc)
+{
+    const lcsas_blob_loc *end = ix->entries + ix->count;
+    const lcsas_blob_loc *n = loc + 1;
+    /* The same pack again (two index files that list one entry) is not
+     * tried twice. */
+    while (n < end && memcmp(n->id, loc->id, LCSAS_BLOB_ID_LEN) == 0
+           && memcmp(n->pack_id, loc->pack_id, LCSAS_BLOB_ID_LEN) == 0) {
+        n++;
+    }
+    if (n < end && memcmp(n->id, loc->id, LCSAS_BLOB_ID_LEN) == 0) return n;
+    return NULL;
 }
 
 /* Reason a decrypt_repo_file call returned NULL.  Callers that must
@@ -875,6 +905,8 @@ lcsas_snapshot_list_init(lcsas_snapshot_list *l)
 void
 lcsas_snapshot_list_free(lcsas_snapshot_list *l)
 {
+    size_t i;
+    for (i = 0; i < l->count; i++) free(l->items[i].source);
     free(l->items);
     l->items = NULL; l->count = l->cap = 0;
 }
@@ -945,7 +977,86 @@ snap_time_qsort_cmp(const void *a, const void *b)
 {
     const lcsas_snapshot *sa = (const lcsas_snapshot *)a;
     const lcsas_snapshot *sb = (const lcsas_snapshot *)b;
-    return lcsas_snapshot_time_cmp(sa->time, sb->time);
+    int c = lcsas_snapshot_time_cmp(sa->time, sb->time);
+    /* #1191: equal times in file-name order, as tier 3's stable sort of
+     * the names leaves them (qsort is not stable), so both readers take
+     * the same snapshot as "latest". */
+    return c != 0 ? c : strcmp(sa->file_name, sb->file_name);
+}
+
+/* #1191: reverse the `n` bytes at `p`. */
+static void
+reverse_bytes(char *p, size_t n)
+{
+    while (n > 1) {
+        char t = p[0];
+        p[0] = p[n - 1];
+        p[n - 1] = t;
+        p++;
+        n -= 2;
+    }
+}
+
+/* #1191: the snapshot's source (lcsas_snapshot.source): its "hostname"
+ * (none when it is a Docker container ID: twelve of 0-9 a-f) and the
+ * strings of its "paths", sorted by their bytes, as tier 3's
+ * snapshot_source.  Each string is decoded into the end of the block
+ * and rotated into its place.  Returns 0, or -1 when out of memory. */
+static int
+snapshot_source(const char *src, const lcsas_json_tok *toks, long ntoks,
+                lcsas_snapshot *snap)
+{
+    long host_i = lcsas_json_obj_get(src, toks, 0, "hostname");
+    long paths_i = lcsas_json_obj_get(src, toks, 0, "paths");
+    size_t cap = 1, used, k;
+    long t, n;
+
+    if (host_i >= 0 && toks[host_i].type == LCSAS_JSON_STRING)
+        cap += (size_t)toks[host_i].size;
+    if (paths_i >= 0 && toks[paths_i].type != LCSAS_JSON_ARRAY) paths_i = -1;
+    for (t = paths_i + 1; paths_i >= 0 && t < ntoks
+             && toks[t].start < toks[paths_i].end; t++) {
+        if (toks[t].parent == paths_i && toks[t].type == LCSAS_JSON_STRING)
+            cap += (size_t)toks[t].size + 1;
+    }
+    snap->source = (char *)malloc(cap);
+    if (!snap->source) return -1;
+    n = -1;
+    if (host_i >= 0 && toks[host_i].type == LCSAS_JSON_STRING)
+        n = lcsas_json_decode_string(src, &toks[host_i], snap->source, cap);
+    if (n == 12) {
+        for (k = 0; k < 12; k++) {
+            char c = snap->source[k];
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) break;
+        }
+        if (k == 12) n = 0;
+    }
+    if (n < 0) n = 0;
+    snap->source[n] = '\0';
+    used = (size_t)n + 1;
+    for (t = paths_i + 1; paths_i >= 0 && t < ntoks
+             && toks[t].start < toks[paths_i].end; t++) {
+        size_t at = (size_t)n + 1, len;
+        long m;
+        if (toks[t].parent != paths_i || toks[t].type != LCSAS_JSON_STRING)
+            continue;
+        m = lcsas_json_decode_string(src, &toks[t], snap->source + used,
+                                     cap - used);
+        if (m < 0) continue;   /* an escape that does not decode */
+        len = strlen(snap->source + used) + 1;
+        /* The first folder after it in byte order is where it goes. */
+        for (k = 0; k < snap->n_paths; k++) {
+            if (strcmp(snap->source + at, snap->source + used) > 0) break;
+            at += strlen(snap->source + at) + 1;
+        }
+        /* Rotate [at, used) and the new string: three reversals. */
+        reverse_bytes(snap->source + at, used - at);
+        reverse_bytes(snap->source + used, len);
+        reverse_bytes(snap->source + at, used + len - at);
+        used += len;
+        snap->n_paths++;
+    }
+    return 0;
 }
 
 /* #1008: the counts of the snapshot's "summary" object (rustic writes
@@ -1090,7 +1201,13 @@ lcsas_repo_load_snapshots(const char *repo_path,
         }
 
         snapshot_summary((char *)plain, toks, &snap);
-        snap_list_push(out, &snap);
+        if (snapshot_source((char *)plain, toks, ntoks, &snap) != 0
+                || snap_list_push(out, &snap) != 0) {
+            /* #1191: out of memory (a snapshot dropped silently before). */
+            free(snap.source);
+            free(plain); free(toks); closedir(d);
+            return -1;
+        }
         free(plain);
         free(toks);
     }
@@ -1136,6 +1253,177 @@ lcsas_snapshot_find(const lcsas_snapshot_list *l, const char *id)
     }
     if (multi) return -1;
     return match;
+}
+
+/* #1191: a snapshot's computer ("" when none) and its first folder
+ * (the others follow it, each after the NUL of the one before). */
+static const char *
+snap_host(const lcsas_snapshot *s)
+{
+    return s->source ? s->source : "";
+}
+
+static const char *
+snap_paths(const lcsas_snapshot *s)
+{
+    return s->source ? s->source + strlen(s->source) + 1 : "";
+}
+
+/* #1191: 1 when a and b back up the same folders. */
+static int
+same_paths(const lcsas_snapshot *a, const lcsas_snapshot *b)
+{
+    const char *p = snap_paths(a), *q = snap_paths(b);
+    size_t k;
+    if (a->n_paths != b->n_paths) return 0;
+    for (k = 0; k < a->n_paths; k++) {
+        if (strcmp(p, q) != 0) return 0;
+        p += strlen(p) + 1;
+        q += strlen(q) + 1;
+    }
+    return 1;
+}
+
+/* #1191: 1 when every folder of a is one of b's. */
+static int
+paths_within(const lcsas_snapshot *a, const lcsas_snapshot *b)
+{
+    const char *p = snap_paths(a);
+    size_t k, j;
+    for (k = 0; k < a->n_paths; k++, p += strlen(p) + 1) {
+        const char *q = snap_paths(b);
+        for (j = 0; j < b->n_paths; j++, q += strlen(q) + 1) {
+            if (strcmp(p, q) == 0) break;
+        }
+        if (j == b->n_paths) return 0;
+    }
+    return 1;
+}
+
+/* #1191: is `s` within LCSAS_SAME_RUN_SECONDS before `latest`?  A time
+ * that does not parse counts as within. */
+static int
+same_run(const lcsas_snapshot *s, const lcsas_snapshot *latest)
+{
+    long long d = 0, ws = 0;
+    long dn = 0, wn = 0;
+    if (lcsas_parse_iso8601_utc(latest->time, &d, &dn) != 0
+            || lcsas_parse_iso8601_utc(s->time, &ws, &wn) != 0)
+        return 1;
+    d -= ws;
+    dn -= wn;
+    if (dn < 0) {
+        d--;
+        dn += 1000000000L;
+    }
+    return d >= 0 && (d < LCSAS_SAME_RUN_SECONDS
+                      || (d == LCSAS_SAME_RUN_SECONDS && dn == 0));
+}
+
+#define NOTE_WINDOW 1   /* within the window */
+#define NOTE_SPLIT  2   /* two computers back up its folders: named */
+#define NOTE_SAID   4   /* the newest of its group: said */
+
+/* #1191: are a and b (in the window) in one group? */
+static int
+same_group(const lcsas_snapshot *a, const lcsas_snapshot *b)
+{
+    return same_paths(a, b)
+        && (!(a->note & NOTE_SPLIT)
+            || strcmp(snap_host(a), snap_host(b)) == 0);
+}
+
+void
+lcsas_snapshot_say_other_sources(lcsas_snapshot_list *l, long latest,
+                                 FILE *o)
+{
+    const lcsas_snapshot *me;
+    size_t i, j, n = 0, shown = 0;
+    int named = 0;
+
+    if (latest < 0 || (size_t)latest >= l->count) return;
+    me = &l->items[latest];
+    for (i = 0; i < l->count; i++) {
+        l->items[i].note = same_run(&l->items[i], me) ? NOTE_WINDOW : 0;
+    }
+    /* A group's computer is named only when two computers have
+     * snapshots of the same folders in the window. */
+    for (i = 0; i < l->count; i++) {
+        const char *first = NULL;
+        if (!(l->items[i].note & NOTE_WINDOW)) continue;
+        for (j = 0; j < l->count; j++) {
+            const char *h = snap_host(&l->items[j]);
+            if (!(l->items[j].note & NOTE_WINDOW) || !*h
+                    || !same_paths(&l->items[i], &l->items[j]))
+                continue;
+            if (!first) first = h;
+            else if (strcmp(first, h) != 0) {
+                l->items[i].note |= NOTE_SPLIT;
+                break;
+            }
+        }
+    }
+    /* Left out: the newest snapshot's group, and a snapshot of only
+     * the newest one's folders from its computer or none; then the
+     * newest of each group is said. */
+    for (i = 0; i < l->count; i++) {
+        const lcsas_snapshot *s = &l->items[i];
+        const char *h = snap_host(s);
+        if (!(s->note & NOTE_WINDOW) || same_group(s, me)
+                || (paths_within(s, me)
+                    && (!*h || strcmp(h, snap_host(me)) == 0)))
+            continue;
+        l->items[i].note |= NOTE_SAID;
+        for (j = 0; j < i; j++) {
+            if ((l->items[j].note & NOTE_SAID)
+                    && same_group(&l->items[j], s))
+                l->items[j].note &= (unsigned char)~NOTE_SAID;
+        }
+    }
+    for (i = 0; i < l->count; i++) {
+        if (!(l->items[i].note & NOTE_SAID)) continue;
+        n++;
+        if ((l->items[i].note & NOTE_SPLIT) && *snap_host(&l->items[i]))
+            named = 1;
+    }
+    if (n == 0) return;
+    fprintf(o, "[lcsas-restore] Note: a restore takes one snapshot, the "
+               "newest.  This backup\n"
+               "[lcsas-restore]       set also has %lu snapshot%s of %s,\n"
+               "[lcsas-restore]       made within a day of it:\n",
+            (unsigned long)n, n == 1 ? "" : "s",
+            named ? "other folders or computers" : "other folders");
+    for (i = l->count; i-- > 0 && shown < 5;) {
+        const lcsas_snapshot *s = &l->items[i];
+        const char *p = snap_paths(s);
+        char date[64];
+        size_t k;
+        if (!(s->note & NOTE_SAID)) continue;
+        shown++;
+        fputs("[lcsas-restore]         ", o);
+        /* Tier 3: ", ".join(paths) or "(no folders)". */
+        if (s->n_paths == 0 || (s->n_paths == 1 && !*p))
+            fputs("(no folders)", o);
+        else for (k = 0; k < s->n_paths; k++) {
+            if (k) fputs(", ", o);
+            lcsas_fput_visible(o, p, strlen(p));
+            p += strlen(p) + 1;
+        }
+        if ((s->note & NOTE_SPLIT) && *snap_host(s)) {
+            fputs(" on computer ", o);
+            lcsas_fput_visible(o, snap_host(s), strlen(snap_host(s)));
+        }
+        lcsas_snapshot_date_text(s->time, date, sizeof date);
+        fputs("  (", o);
+        lcsas_fput_visible(o, date, strlen(date));
+        fputs(")\n", o);
+    }
+    if (n > 5)
+        fprintf(o, "[lcsas-restore]         and %lu more\n",
+                (unsigned long)(n - 5));
+    fputs("[lcsas-restore]       --list-snapshots lists every snapshot; "
+          "to restore one,\n"
+          "[lcsas-restore]       run again with --snapshot ID.\n", o);
 }
 
 /*
@@ -1306,6 +1594,11 @@ read_blob_at(const char *path, const char *hex,
     return rc;
 }
 
+/* #1241: 1 while lcsas_repo_read_blob_any tries the packs of a blob
+ * the index lists in more than one: a pack not found is not named
+ * here, but once, by lcsas_repo_read_blob_any, for the one it reports. */
+static int g_quiet_miss = 0;
+
 int
 lcsas_repo_read_blob(const char *repo_path,
                      const lcsas_master_key *mk,
@@ -1371,8 +1664,10 @@ lcsas_repo_read_blob(const char *repo_path,
             /* #1008: not for a disc the reader answered 's' for (the end
              * of the restore counts those), nor after 'q' (the restore
              * stops). */
-            if (extra_locator == NULL || (!extra_locator->last_miss_skipped
-                                          && !extra_locator->reader_quit))
+            if (!g_quiet_miss
+                    && (extra_locator == NULL
+                        || (!extra_locator->last_miss_skipped
+                            && !extra_locator->reader_quit)))
                 fprintf(stderr, "pack not found: %s\n", hex);
             rc = LCSAS_REPO_ERR_NOT_FOUND;
             break;
@@ -1410,5 +1705,80 @@ lcsas_repo_read_blob(const char *repo_path,
         damaged = 1;
     }
     if (extra_locator != NULL) lcsas_disc_locator_clear_rejected(extra_locator);
+    return rc;
+}
+
+/* #1241: how much a failure of lcsas_repo_read_blob says: a copy that
+ * was read and failed, one that was found and could not be read, no
+ * copy found. */
+static int
+read_fail_rank(int rc)
+{
+    if (rc == LCSAS_REPO_ERR_DAMAGED) return 3;
+    if (rc == LCSAS_REPO_ERR_UNREADABLE) return 2;
+    return 1;
+}
+
+int
+lcsas_repo_read_blob_any(const char *repo_path,
+                         const lcsas_master_key *mk,
+                         const lcsas_blob_index *ix,
+                         const lcsas_blob_loc *loc,
+                         struct lcsas_disc_locator *extra_locator,
+                         unsigned char **out, size_t *out_len,
+                         const lcsas_blob_loc **failed)
+{
+    const lcsas_blob_loc *c;
+    int rounds = 1, round, rc = 0, skipped = 0;
+    int asks = extra_locator != NULL ? extra_locator->interactive : 0;
+
+    *failed = loc;
+    if (lcsas_blob_index_next(ix, loc) == NULL) {
+        return lcsas_repo_read_blob(repo_path, mk, loc, extra_locator,
+                                    out, out_len);
+    }
+    /* Round 1 looks in the drives only; round 2 asks for the discs. */
+    if (asks && !extra_locator->stop_asking) rounds = 2;
+    g_quiet_miss = 1;
+    for (round = 0; round < rounds; round++) {
+        int worst = 0;
+        if (asks) extra_locator->interactive = round == rounds - 1 ? asks : 0;
+        for (c = loc; c != NULL; c = lcsas_blob_index_next(ix, c)) {
+            int r = lcsas_repo_read_blob(repo_path, mk, c, extra_locator,
+                                         out, out_len);
+            if (r == 0) {
+                rc = 0;
+                goto done;
+            }
+            if ((r != LCSAS_REPO_ERR_NOT_FOUND
+                     && r != LCSAS_REPO_ERR_DAMAGED
+                     && r != LCSAS_REPO_ERR_UNREADABLE)
+                    || (extra_locator != NULL && extra_locator->reader_quit)) {
+                /* Out of memory, a blob too big, or 'q' at the prompt. */
+                *failed = c;
+                rc = r;
+                goto done;
+            }
+            if (worst == 0 || read_fail_rank(r) > read_fail_rank(worst)) {
+                worst = r;
+                *failed = c;
+                skipped = extra_locator != NULL
+                          && extra_locator->last_miss_skipped;
+            }
+        }
+        rc = worst;
+    }
+done:
+    g_quiet_miss = 0;
+    if (asks) extra_locator->interactive = asks;
+    if (rc != 0 && extra_locator != NULL && !extra_locator->reader_quit)
+        extra_locator->last_miss_skipped = skipped;
+    if (rc == LCSAS_REPO_ERR_NOT_FOUND && !skipped
+            && !(extra_locator != NULL && extra_locator->reader_quit)) {
+        char hex[LCSAS_HEX_BLOB_ID_LEN + 1];
+        lcsas_hex_encode((*failed)->pack_id, LCSAS_BLOB_ID_LEN, hex);
+        hex[LCSAS_HEX_BLOB_ID_LEN] = '\0';
+        fprintf(stderr, "pack not found: %s\n", hex);
+    }
     return rc;
 }
