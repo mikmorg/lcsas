@@ -990,3 +990,36 @@ def get_archived_pack_ids(conn: sqlite3.Connection, repo_id: str) -> set[str]:
         (repo_id,),
     ).fetchall()
     return {r[0] for r in rows}
+
+
+def archived_pack_labels(
+    conn: sqlite3.Connection, repo_id: str,
+) -> dict[str, tuple[int, list[str]]]:
+    """#1231: each pack of a repository that is on a durable volume, with
+    its size and the labels of those volumes.
+
+    ``{sha256: (size_bytes, labels)}``, the labels sorted.  The packs are
+    those of :func:`get_archived_pack_ids` (the packs #657 counts as on
+    discs); the labels are those of the durable volumes that link each
+    one.  A STAGING or BURNING volume is not a disc yet, a DEPRECATED one
+    was replaced by consolidation (or lost), and a DESTROYED one is gone:
+    none of them is named.  Pruned packs are included, as there; the
+    caller leaves out those the set's index no longer lists.
+    """
+    rows = conn.execute(
+        f"""SELECT p.sha256, p.size_bytes, v.label
+           FROM packs p
+           JOIN volume_packs vp ON vp.pack_id = p.pack_id
+           JOIN volumes v ON v.volume_id = vp.volume_id
+           WHERE p.repo_id = ?
+             AND v.status IN {_DURABLE_SQL}""",
+        (repo_id,),
+    ).fetchall()
+    found: dict[str, tuple[int, list[str]]] = {}
+    for sha256, size, label in rows:
+        _size, labels = found.setdefault(sha256, (int(size), []))
+        if label not in labels:
+            labels.append(label)
+    for _size, labels in found.values():
+        labels.sort()
+    return found

@@ -62,6 +62,7 @@ from lcsas.db.locations import ensure_location
 from lcsas.db.models import Pack, SessionVolume, Volume
 from lcsas.db.queries import (
     DURABLE_VOLUME_STATUSES,
+    archived_pack_labels,
     get_unarchived_or_missing_at_location,
     get_unarchived_packs,
 )
@@ -104,7 +105,10 @@ from lcsas.packs.snapshot_coverage import (
     snapshot_coverage,
 )
 from lcsas.staging.builder import MirrorUnavailableError, StagingBuilder
-from lcsas.staging.data_disc_contents import missing_data_disc_contents
+from lcsas.staging.data_disc_contents import (
+    PACK_LIST,
+    missing_data_disc_contents,
+)
 from lcsas.staging.metadata import (
     KEYLESS_MIRROR,
     MIRROR_INDEX_CHANGED_HINT,
@@ -112,9 +116,11 @@ from lcsas.staging.metadata import (
     HolographicInjector,
     MirrorIndexChangedError,
     check_index_kept,
+    keep_pack_list_labels,
     measure_disc_metadata,
     metadata_file_names,
     mirror_metadata_problem,
+    read_pack_list,
 )
 from lcsas.staging.repo_marker import repo_markers
 from lcsas.utils.fs import dir_size_bytes, ensure_dir, safe_remove_tree
@@ -678,6 +684,13 @@ class BurnOrchestrator:
         # copied onto the discs, and all of them must be.  None: the
         # whole index/ is copied (a volume staged outside stage()).
         self._checked_index: dict[str, frozenset[str]] | None = None
+        # #1231: set by stage(): the pack IDs each repository's index
+        # lists (from the #657 walk; a repository it did not walk has
+        # none), and each pack of the burn session with its planned
+        # labels.  Each disc's LCSAS_PACKS.txt is made from them
+        # (_pack_lists).
+        self._index_packs: dict[str, frozenset[str]] = {}
+        self._session_packs: dict[str, tuple[Pack, list[str]]] | None = None
         self._xorriso = xorriso
         self._dvdisaster = dvdisaster
         # FUP-01: injectable owner-interaction seam.  Defaults to the
@@ -827,6 +840,11 @@ class BurnOrchestrator:
                 {r.repo_id: r.name for r in list_repos(self._conn)},
                 vol_label,
             )
+        # #1231: each set's pack list, which the data disc check below
+        # requires.  Written before the volume is registered: the labels
+        # of this session's volumes are the planned ones.
+        injector.write_pack_lists(
+            self._pack_lists(mirror_paths, selected_packs, vol_label))
 
         # 3. Register volume in the catalog (atomic transaction)
         volume = create_volume(
@@ -1828,6 +1846,8 @@ class BurnOrchestrator:
         except BaseException:
             self._snapshot_allow = None
             self._checked_index = None
+            self._session_packs = None
+            self._index_packs = {}
             self._after_failed_stage(
                 session_id, session_dir, manifests, len(volume_plans),
                 snapshot_needs, mt, key_before,
@@ -1902,10 +1922,21 @@ class BurnOrchestrator:
                 self._snapshot_allow[repo_id] = set(names)
         self._checked_index = checked_index
 
+        # #1231: every volume's label, planned now, so the pack list on
+        # each disc of the session names the discs staged after it too.
+        labels = [
+            generate_volume_label(
+                self._config.label_prefix, mt.label_name, seq + i)
+            for i in range(len(volume_plans))
+        ]
+        self._session_packs = {}
+        for (packs, _b), label in zip(volume_plans, labels, strict=True):
+            for p in packs:
+                _p, on = self._session_packs.setdefault(p.sha256, (p, []))
+                on.append(label)
+
         for i, (selected_packs, total_bytes) in enumerate(volume_plans):
-            vol_label = generate_volume_label(
-                self._config.label_prefix, mt.label_name, seq + i,
-            )
+            vol_label = labels[i]
             vol_uuid = generate_uuid()
 
             staging_root = session_dir / vol_label
@@ -1937,6 +1968,51 @@ class BurnOrchestrator:
                 iso_paths.append(manifest.iso_path)
         self._snapshot_allow = None
         self._checked_index = None
+        self._session_packs = None
+        self._index_packs = {}
+
+    def _pack_lists(
+        self,
+        mirror_paths: Mapping[str, Path],
+        selected_packs: list[Pack],
+        vol_label: str,
+    ) -> dict[str, dict[str, tuple[int, list[str]]]]:
+        """#1231: what each repository's LCSAS_PACKS.txt on this disc
+        lists, by repo_id: ``{sha256: (size_bytes, labels)}``.
+
+        The packs on durable volumes (:func:`archived_pack_labels`: the
+        packs #657 counts as on discs, by the labels of those volumes)
+        and the packs of this burn session, by their planned labels
+        (``_session_packs``; this volume's own packs at least, by
+        *vol_label*).  So the list on each disc of a session names the
+        discs staged after it too, which its disc catalog does not know.
+        A repository whose index the #657 walk read keeps only the packs
+        that index lists: a pack a prune took out of the set is on a
+        disc, but no snapshot needs it, and a restore that waited for it
+        could wait for a disc that is gone.
+        """
+        session: dict[str, tuple[Pack, list[str]]] = {
+            sha: (pack, list(labels))
+            for sha, (pack, labels) in (self._session_packs or {}).items()
+        }
+        for p in selected_packs:
+            _p, labels = session.setdefault(p.sha256, (p, []))
+            if vol_label not in labels:
+                labels.append(vol_label)
+
+        lists: dict[str, dict[str, tuple[int, list[str]]]] = {}
+        for repo_id in mirror_paths:
+            found = archived_pack_labels(self._conn, repo_id)
+            for sha, (pack, labels) in session.items():
+                if pack.repo_id != repo_id:
+                    continue
+                _size, have = found.setdefault(sha, (pack.size_bytes, []))
+                have.extend(lab for lab in labels if lab not in have)
+            index = self._index_packs.get(repo_id)
+            if index is not None:
+                found = {sha: v for sha, v in found.items() if sha in index}
+            lists[repo_id] = found
+        return lists
 
     def _packs_copied(
         self, volume_plans: list[tuple[list[Pack], int]],
@@ -2162,22 +2238,24 @@ class BurnOrchestrator:
         media_type: MediaType,
     ) -> None:
         """Take off the kept volumes of a stopped stage the snapshots they
-        cannot restore (#813).
+        cannot restore (#813), and the discs never made from their pack
+        lists (#1231).
 
         The volumes were staged with every snapshot the whole planned
         session completes (#657).  When the stage stops part-way, a
         snapshot that needs a volume that was never staged would be
-        "latest" on those discs and could not be restored.  For each kept
-        volume carrying such a snapshot file: its recorded ISO hash is
-        blanked first (an interrupted re-master is then refused by the
-        burn, #665), the snapshot files are removed from its staging
-        tree, and the ISO is mastered again.  A volume that cannot be
-        mastered again is deleted, as a failed volume is.  A repository
-        that was not filtered (no entry in *snapshot_needs*) is left as
-        it is.
+        "latest" on those discs and could not be restored.  Their pack
+        lists (LCSAS_PACKS.txt) name the planned volumes too, and a
+        restore would wait for a disc that does not exist: they keep only
+        the labels of durable volumes and of the kept ones, and a pack
+        left with none is dropped.  For each kept volume that changes:
+        its recorded ISO hash is blanked first (an interrupted re-master
+        is then refused by the burn, #665), the snapshot files are
+        removed from its staging tree and its pack lists rewritten, and
+        the ISO is mastered again.  A volume that cannot be mastered
+        again is deleted, as a failed volume is.  A repository that was
+        not filtered (no entry in *snapshot_needs*) keeps its snapshots.
         """
-        if not snapshot_needs:
-            return
         rows = self._conn.execute(
             "SELECT sv.volume_id, sv.iso_path, v.label FROM session_volumes sv "
             "JOIN volumes v USING (volume_id) "
@@ -2186,15 +2264,24 @@ class BurnOrchestrator:
         ).fetchall()
         if not rows:
             return
-        placeholders = ",".join("?" * len(rows))
-        kept_packs = {
+        allow: dict[str, set[str]] = {}
+        if snapshot_needs:
+            placeholders = ",".join("?" * len(rows))
+            kept_packs = {
+                str(r[0]) for r in self._conn.execute(
+                    f"SELECT p.sha256 FROM volume_packs vp JOIN packs p "
+                    f"USING (pack_id) WHERE vp.volume_id IN ({placeholders})",
+                    [r[0] for r in rows],
+                )
+            }
+            allow = _complete_snapshots(snapshot_needs, kept_packs)
+        durable_sql = ", ".join("?" * len(DURABLE_VOLUME_STATUSES))
+        discs = {str(r[2]) for r in rows} | {
             str(r[0]) for r in self._conn.execute(
-                f"SELECT p.sha256 FROM volume_packs vp JOIN packs p "
-                f"USING (pack_id) WHERE vp.volume_id IN ({placeholders})",
-                [r[0] for r in rows],
+                f"SELECT label FROM volumes WHERE status IN ({durable_sql})",
+                DURABLE_VOLUME_STATUSES,
             )
         }
-        allow = _complete_snapshots(snapshot_needs, kept_packs)
         for volume_id, iso_path, label in rows:
             staging_root = session_dir / str(label)
             extra = [
@@ -2203,7 +2290,14 @@ class BurnOrchestrator:
                 for snap in _snapshot_files(staging_root, repo_id)
                 if snap.name not in keep
             ]
-            if not extra:
+            lists = [
+                path for path in sorted(
+                    (staging_root / "metadata").glob(f"*/{PACK_LIST}"))
+                if any(lab not in discs
+                       for _size, labels in read_pack_list(path).values()
+                       for lab in labels)
+            ]
+            if not extra and not lists:
                 continue
             iso_output = Path(iso_path)
             update_session_volume_iso(
@@ -2214,6 +2308,8 @@ class BurnOrchestrator:
                 iso_output.unlink(missing_ok=True)
                 for snap in extra:
                     snap.unlink()
+                for path in lists:
+                    keep_pack_list_labels(path, discs)
                 self._master_volume(
                     staging_root, iso_output, str(label), volume_id,
                     media_type, session_id,
@@ -2225,14 +2321,17 @@ class BurnOrchestrator:
                     unfinished_iso_path(iso_output).unlink(missing_ok=True)
                 _logger.error(
                     "Volume %s carried %d snapshot(s) whose packs are not "
-                    "all on the kept volumes, and could not be mastered "
+                    "all on the kept volumes, or pack lists naming volumes "
+                    "that were never staged, and could not be mastered "
                     "again without them (%s); it was removed.",
                     label, len(extra), exc,
                 )
                 continue
             _logger.warning(
                 "Volume %s was mastered again without %d snapshot(s) whose "
-                "packs are not all on the kept volumes.", label, len(extra),
+                "packs are not all on the kept volumes%s.", label, len(extra),
+                ", and without the volumes never staged in its pack lists"
+                if lists else "",
             )
 
     def _metadata_names(
@@ -2329,6 +2428,9 @@ class BurnOrchestrator:
         left_out: dict[str, list[LeftOutSnapshot]] = {}
         unchecked: dict[str, str] = {}
         source_gaps: dict[str, SourceGap] = {}
+        # #1231: the pack lists leave out what the walked index does not
+        # list (a prune took it out of the set).
+        self._index_packs = {}
         join = self._join()
         for repo_id, mirror in sorted(self._get_mirror_paths(join).items()):
             repo = get_repo(self._conn, repo_id)
@@ -2386,6 +2488,8 @@ class BurnOrchestrator:
                     unreadable=True,
                 ))
             needs[repo_id] = dict(cov.missing)
+            if cov.index_packs is not None:
+                self._index_packs[repo_id] = cov.index_packs
             rest = [
                 LeftOutSnapshot(snapshot_id=sid, time=cov.times.get(sid, ""),
                                 missing_packs=len(need - session_packs))

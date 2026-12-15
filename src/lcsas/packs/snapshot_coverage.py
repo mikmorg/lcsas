@@ -70,6 +70,10 @@ class SnapshotCoverage:
     # paths), the reader's ``snapshot_source`` (a container ID is "").
     sources: dict[str, tuple[str, tuple[str, ...]]] = field(
         default_factory=dict)
+    # #1231: every pack the index files list, so stage can leave out of a
+    # disc's pack list (LCSAS_PACKS.txt) the packs a prune took out of
+    # the set.  None: not known (nothing is left out).
+    index_packs: frozenset[str] | None = None
 
 
 def snapshot_coverage(
@@ -107,6 +111,9 @@ def snapshot_coverage(
         per_snapshot = restorer.missing_packs_by_snapshot(
             set(held_packs) - others.keys())
     index = restorer._blob_index or {}
+    result.index_packs = frozenset(
+        {loc.pack_id for loc in index.values()}
+        | {o for locs in others.values() for o in locs})
     for snap, walked in per_snapshot:
         missing = frozenset(
             {m for m in walked if m not in held_packs}

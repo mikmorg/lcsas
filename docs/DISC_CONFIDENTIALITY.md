@@ -47,6 +47,11 @@ following in the clear. The META disc carries the same key files and
 - **Each repository's `LCSAS_BACKUP_SET.txt`** (its id, name and split K/N) and
   the disc's `VOLUME_INFO.txt` / `volume_info.json` (label, pack hashes,
   repository ids).
+- **Each repository's `LCSAS_PACKS.txt`** (#1231): every pack of the set on a
+  disc, by its hash, with its size and the labels of the discs that hold it.
+  The disc catalog already holds the same (`packs`, `volume_packs`,
+  `volumes`), so it discloses nothing new; it is in plain text so restore
+  tiers 2 and 2b can read it with no SQLite.
 - **`metadata/RETIRED_SETS.txt`** (#992): each retired repository's id and
   name, its last disc's label and the date that disc was prepared.
   When the locations hold different newest discs of a retired set,

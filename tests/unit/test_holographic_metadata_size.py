@@ -153,6 +153,8 @@ def _build_representative_staging(
         for name in mirror_paths
     }
     injector.inject_metadata(mirror_paths, markers=markers)
+    # #1231: each repository's LCSAS_PACKS.txt (its comment lines here).
+    injector.write_pack_lists({name: {} for name in mirror_paths})
     injector.inject_catalog(catalog_db)
     injector.write_volume_info(volume)
     injector.write_restore_instructions()
