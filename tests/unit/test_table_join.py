@@ -188,7 +188,9 @@ def test_a_probe_timeout_bounds_the_resolved_step(
     assert join.unplaced_tables() == ("newset",)
     assert stale not in resolved
 
-    # A catalog row's mirror does not answer: the table might be it.
+    # A catalog row's mirror does not answer: the table (a mirror that is
+    # there) might be it.
+    (tmp_path / "new").mkdir()
     resolved.clear()
     conn = catalog(("r1", "Family Photos", str(real), ""),
                    ("r2", "Old", str(stale), ""))
@@ -297,6 +299,7 @@ def test_no_probe_is_started_on_a_sliver_of_the_bound(
     monkeypatch.setattr(table_join, "time",
                         SimpleNamespace(monotonic=lambda: clock[0]))
     monkeypatch.setattr(fs, "is_dir_bounded", probe)
+    (tmp_path / "a").mkdir()
     conn = catalog(("r1", "Family Photos", str(tmp_path / "fam"), ""))
     cfg = config(tmp_path, a=tmp_path / "a", b=tmp_path / "b")
     join = TableJoin.of(conn, cfg, reads=Reads.PATHS, probe_timeout=5.0)
@@ -306,6 +309,41 @@ def test_no_probe_is_started_on_a_sliver_of_the_bound(
     assert dict(join.undecided) == {"a": (), "b": ()}
     assert join.unknown_reason("b") == (
         "it was not checked: the mirror checks ran out of time")
+
+
+def test_a_bounded_join_never_stats_a_mirror_its_probe_did_not_find(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#427 (test_config_lazy_mirror_probe): a stale mount whose stat
+    fails at once makes the probe answer "not a directory"; the path is
+    then never resolved, nor its ``keys/`` listed, outside the probe.
+    Such a table is placed nowhere by it: unplaced."""
+    from lcsas.utils import fs
+
+    stale = tmp_path / "stale"
+    touched: list[Path] = []
+    real_resolve = Path.resolve
+
+    def spy(self: Path, strict: bool = False) -> Path:
+        touched.append(self)
+        return real_resolve(self, strict)
+
+    def listed(path: Path) -> list[str]:
+        touched.append(path)
+        return []
+
+    monkeypatch.setattr(Path, "resolve", spy)
+    monkeypatch.setattr(fs, "read_repo_key_ids", listed)
+    monkeypatch.setattr(fs, "is_dir_bounded",
+                        lambda path, _t: False if stale in (path, *path.parents)
+                        else path.is_dir())
+    conn = catalog()
+    cfg = config(tmp_path, family=stale)
+    for reads in (Reads.PATHS, Reads.KEY_FILES):
+        join = TableJoin.of(conn, cfg, reads=reads, probe_timeout=5.0)
+        assert join.unplaced_tables() == ("family",)
+        assert join.unanswered == frozenset()
+    assert [p for p in touched if stale in (p, *p.parents)] == []
 
 
 def test_a_bounded_join_places_a_table_at_a_symlink_of_a_retired_mirror(

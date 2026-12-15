@@ -857,8 +857,14 @@ class _Placement:
         """:func:`_resolved`, after a probe of *path* with what is left
         of the time bound when there is one (#427), and how the probe
         went: answered; probed and silent (:data:`_SILENT`); or never
-        started, as the bound was spent (:data:`_UNCHECKED`).  Only an
-        answered path is resolved."""
+        started, as the bound was spent (:data:`_UNCHECKED`).
+
+        Only a path the probe found to be a directory is resolved:
+        ``resolve()`` stats every component, unbounded.  One it did not
+        find (not there, or its stat failed: the probe cannot tell them
+        apart) is no mirror on this computer, and is compared with
+        nothing (#427: a stale mount whose stat fails at once must not
+        be stat-ed again outside the probe)."""
         from lcsas.utils import fs
 
         left = self._left()
@@ -866,10 +872,11 @@ class _Placement:
             return _resolved(path), _ANSWERED
         if left == 0:
             return None, _UNCHECKED
-        if fs.is_dir_bounded(path, left) is None:
+        found = fs.is_dir_bounded(path, left)
+        if found is None:
             self._timed_out.append(str(path))
             return None, _SILENT
-        return _resolved(path), _ANSWERED
+        return (_resolved(path) if found else None), _ANSWERED
 
     def _name(self, table: str) -> _Candidate | None:
         active = [r for r in self.rows if r.status != REPO_STATUS_RETIRED]
@@ -1131,12 +1138,20 @@ def table_key_ids(
 def _list_keys(
     mirror: Path, timeout: float | None,
 ) -> tuple[list[str] | None, bool]:
-    """:func:`table_key_ids`, and False when it did not answer in time."""
+    """:func:`table_key_ids`, and False when it did not answer in time.
+
+    With *timeout*, ``keys/`` is listed only once the bounded probe found
+    it a directory (#427): one it did not find is listed as having no
+    key file, as :func:`lcsas.utils.fs.read_repo_key_ids` lists it, and
+    is never touched outside the probe."""
     from lcsas.utils import fs
 
-    if timeout is not None and fs.is_dir_bounded(
-            mirror / "keys", timeout) is None:
-        return None, False
+    if timeout is not None:
+        found = fs.is_dir_bounded(mirror / "keys", timeout)
+        if found is None:
+            return None, False
+        if not found:
+            return [], True
     try:
         return fs.read_repo_key_ids(mirror), True
     except OSError:
