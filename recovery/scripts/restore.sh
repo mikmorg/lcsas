@@ -3501,7 +3501,7 @@ t2_copy() {
         # A tab is white space to read: the empty root and path of a
         # pack not found collapse, and its "left" labels land in
         # _tc_root.  Such a row has no path.
-        [ -n "$_tc_root" ] && [ -n "$_tc_path" ] || continue
+        if [ -z "$_tc_root" ] || [ -z "$_tc_path" ]; then continue; fi
         [ "$_tc_root" != "${LCSAS_PACK_CACHE_DIR:-}" ] || continue
         [ "$_tc_root" != "$T2_DIR/packs" ] || continue
         [ "$_tc_root" != "$_tc_dest" ] || continue
