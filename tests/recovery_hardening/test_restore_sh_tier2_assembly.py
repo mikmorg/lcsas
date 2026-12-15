@@ -774,6 +774,7 @@ def _newer_disc(fx: Fixture, n: int, *, mark: str | None, snap_new: bool) -> Pat
     shutil.copytree(fx.recovery / "metadata" / "alpha", meta)
     (disc / "VOLUME_INFO.txt").write_text(f"  Label:  LCSAS_CD700_2026_000{n}\n")
     (disc / "data").mkdir()
+    (meta / "snapshots" / SNAP_NEW).unlink(missing_ok=True)
     if snap_new:
         (meta / "snapshots" / SNAP_NEW).write_bytes(b"newer snapshot")
     if mark is not None:
