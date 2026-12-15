@@ -303,6 +303,9 @@ PACK LIST (metadata/<repo_id>/LCSAS_PACKS.txt)
   A restore script that reads the list runs a stock restic or rustic
   from it only when it says complete=yes; on complete=no, on any other
   first line, or with no such file, it does not, and says why.
+  restore.sh does so since rc16 (tiers 2 and 2b; TIERS.txt, "TIERS 2
+  AND 2b ON LCSAS DISCS"); RESTORE_STANDARD_TOOLS.txt, step 2c, reads
+  it by hand.
 
   Lines that start with "#" are comments (the first line too).  Every
   other line is one pack, three fields separated by "|":
@@ -350,7 +353,8 @@ PACK LIST (metadata/<repo_id>/LCSAS_PACKS.txt)
   they are, and the newest disc's list is the one to trust.  Until
   then no disc holds every pack such a list names, so a restore
   script that runs a stock restic or rustic only when every listed
-  pack is at hand does not run tiers 2 and 2b for that set: the
+  pack is at hand does not run tiers 2 and 2b for that set: restore.sh
+  asks for the disc that was never made, the reader answers s, and the
   restore falls back to tier 3.  Tier 1 does not read the list (it
   reads catalog.db and fetches only the packs the chosen snapshot
   needs), so this does not touch it.

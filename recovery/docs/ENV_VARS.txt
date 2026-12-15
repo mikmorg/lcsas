@@ -264,6 +264,12 @@ LCSAS_PACK_CACHE_DIR
             with the same free-space rule, and checks each copy
             against its pack id.  Before rc10 tier 3 had no cache and
             could ask for a disc about once per file.
+            Since rc16 (#1231) restore.sh itself copies a set's packs
+            into it for tiers 2 and 2b (rustic and restic need them
+            all in one place), each one's SHA-256 checked against its
+            name.  With the cache off, or with no sha256sum, shasum
+            or sha256 here, those copies go to tier2-repo/packs in the
+            tools folder instead, unchecked, never into the cache.
   Why:      Opt-OUT.  The v3 blind run took 16 disc swaps for 3 needed
             discs without the cache.  Forgetting this knob means the
             heir swaps discs 3-16× more often than necessary —
@@ -526,6 +532,10 @@ LCSAS_TIER_FALLBACK
             the next tier (tier 2, then tier 3) on non-zero exit.
             Never after tier-1 exit 77 (wrong password) or 75 (q at
             the disc prompt): those stop the run either way.
+            With no tier 1 here (missing, or it cannot run on this
+            computer; since rc16, #1231), tiers 2 and 2b fall through
+            whatever this says: a failed tier 2 goes on to tier 2b, a
+            failed tier 2b to tier 3.
   Windows:  restore.bat does not read it.  It always tries tier 2
             after a tier-1 failure, but only for a backup set whose
             folder holds its own data\ (rustic-static cannot ask for

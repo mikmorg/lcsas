@@ -347,11 +347,21 @@ Python dependency; the BARE MINIMUM restore path ends after tier 2.
                                        resort so an heir who cannot
                                        run, or does not trust, our
                                        binaries still gets an automatic
-                                       restore.  Needs a data/ tree that
-                                       holds a single repository
-                                       (skipped on the multi-disc
-                                       layout).  Full manual equivalent:
+                                       restore.  Full manual equivalent:
                                        RESTORE_STANDARD_TOOLS.txt.
+
+  Tiers 2 and 2b read the backup set from one folder with every pack
+  in it.  restore.sh puts that folder together from the data discs,
+  by the pack list on discs written since rc16 (TIERS.txt, "TIERS 2
+  AND 2b ON LCSAS DISCS"): it copies the packs off the discs in a
+  drive into the pack cache and asks for the other discs with the
+  same box as tier 1.  At that box, s skips tiers 2 and 2b (tier 3
+  goes on, disc by disc), q stops for now (run resume.sh later; the
+  copies are kept).  A disc named there that was never made (a burn
+  session stopped part-way) can be skipped with s.  On discs written
+  before rc16 there is no pack list: tiers 2 and 2b are skipped and
+  tier 3 restores.  With no tier 1 here, a failed tier 2 goes on to
+  tier 2b and then tier 3 by itself.
   ─────────────────────────────────────────────────────────────────
   ^^ BARE MINIMUM PATH (zero Python).  If your future system has a
      working CPU and a kernel that can load a static binary, the
@@ -1186,7 +1196,9 @@ before invoking restore.sh.
       code, so a tier-1 crash ends the run.  Use this when you
       suspect a tier-1 bug and want the cascade to try tier 2 /
       tier 3 instead.  Tier 3 is the last resort: nothing comes
-      after it.  Exception: a wrong password (tier-1
+      after it.  With no tier 1 here (missing, or it will not run),
+      tiers 2 and 2b fall through without this setting.  Exception:
+      a wrong password (tier-1
       exit 77, meaning a key file positively rejected it) STOPS the
       run -- every tier reads the same keys, so retrying with another
       tier cannot help and may leave a partial tree.  Fix the
@@ -1197,11 +1209,12 @@ before invoking restore.sh.
 
       One residual on the no-tier-1 path (#399): when the tier-1
       binary is absent or won't run (bit rot, wrong arch), the
-      cascade starts directly at tier 2, which has no distinct
-      wrong-password stop -- a wrong password there may leave a
-      partial tree in the target.  This is fixable, not
-      dangerous: fix the password, delete the target directory,
-      and re-run; restores are idempotent.
+      cascade starts directly at tier 2.  restore.sh checks the
+      password with rustic or restic first and stops with exit 77
+      when they reject it, but a wrong password found only during
+      the restore may leave a partial tree in the target.  This is
+      fixable, not dangerous: fix the password, delete the target
+      directory, and re-run; restores are idempotent.
 
   LCSAS_ALLOW_PYTHON_TIER=0
       Disable tier 3 entirely, even if python3 and
@@ -1385,8 +1398,10 @@ always requires a physical swap — one swap per disc, minimum.  For an
 archive spread across N data discs, expect at least N swap prompts.
 With the cache active each disc is needed only once (O(N) total swaps).
 This holds for tier 1 (lcsas-restore) and for tier 3 (the Python
-reader): both copy each data disc into the cache.  Tier 2 never runs
-on an archive of more than one data disc.
+reader): both copy each data disc into the cache.  So do tiers 2 and
+2b, when they run on an archive of more than one data disc: they copy
+the set's packs off each disc into the cache, asking for each disc
+once.
 A restore that stopped and is carried on (resume.sh) finds the discs
 it already copied in the cache and does not ask for them again.  The
 cache is deleted with the tools folder once a restore succeeds, so a

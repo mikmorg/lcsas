@@ -688,6 +688,40 @@ WORKFLOW EXAMPLE (one-drive case)
   [lcsas-restore] new disc detected -- no ENTER needed.
   [lcsas-restore] found the disc; continuing.
 
+TIERS 2 AND 2b: PUTTING THE SET TOGETHER (rc16, #1231)
+──────────────────────────────────────────────────────
+
+rustic and restic cannot ask for a disc: they read a backup set from
+one folder whose data/ holds every pack, and panic (exit 134) on a
+pack that is not there.  Before rc16 restore.sh skipped them on any
+set read from the discs.  Since rc16 every data disc carries
+metadata/<id>/LCSAS_PACKS.txt (FORMAT.txt, "PACK LIST"), and
+restore.sh drives the swaps for them:
+
+  - It reads the list (first line exactly "# lcsas-pack-list 1
+    complete=yes") from the set's folder or the newest data disc in a
+    drive, and copies that folder's config, keys/, index/ and
+    snapshots/ into <tools>/tier2-repo/<id>/.  The list and the
+    snapshots are always taken from the same folder.
+  - It looks for each listed pack in the pack cache, in
+    <tools>/tier2-repo/packs and on each data disc in a drive (only
+    names of 64 hex digits count: a .part file never does).
+  - All found: data/ is a link (or a link for each pack).  Some not
+    found: the free space for the copies is checked, the packs on the
+    discs in a drive are copied into the pack cache (SHA-256 checked
+    through a .part file), and the discs that hold the rest are asked
+    for with tier 1's framed prompt (the box is the same, word for
+    word, so the restore drivers and the reader see one prompt).  The
+    box's s line says the restore goes on with tier 3; a line above
+    the box says a disc that was never made can be skipped with s.
+    ENTER looks again, q stops with exit 75 and the copies stay for
+    resume.sh, s (or no one at the terminal) skips tiers 2 and 2b.
+  - rustic never starts until every listed pack is there.
+
+restore.bat does not do this yet: on Windows tier 2 still runs only
+for a set whose folder holds its own data\, and there is no tier 2b
+(TIERS.txt, "ON WINDOWS").
+
 KNOWN LIMITATIONS
 ─────────────────
 

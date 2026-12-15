@@ -60,19 +60,64 @@ If you want a hard guarantee that the restore never touches Python:
 restore.sh will refuse to try tier 3 even if python3 and
 python_reader.py are both present.
 
-TIER-2 ON MULTI-DISC ARCHIVES
+TIERS 2 AND 2b ON LCSAS DISCS: THE PACK LIST (rc16, #1231)
 
-Tier 2 (rustic-static) skips itself entirely on multi-disc archives
-because rustic cannot drive the LCSAS disc-swap protocol -- it
-expects every pack to live under a single ``$REPO/data/`` tree.
-When restore.sh detects the multi-disc layout (the repository
-metadata on the META disc has no ``data/`` subdir), it prints a
-one-line skip diagnostic and falls through directly to tier 3.
+rustic and restic (tiers 2 and 2b) read a backup set from ONE folder
+holding config, keys/, index/, snapshots/ and data/ with every pack
+the snapshot needs; a pack missing from data/ makes rustic panic
+(exit 134).  On LCSAS discs the packs of a set are spread over the
+data discs.  Since rc16 every data disc carries, for each set,
+metadata/<id>/LCSAS_PACKS.txt: every pack of the set on a disc, its
+size and the labels of the discs that hold it (FORMAT.txt, "PACK
+LIST").  restore.sh uses it to put the set together before tier 2:
 
-On a multi-disc archive the effective cascade is therefore
-TIER 1 -> TIER 3; tier 2 is a single-disc-only fallback.
-An heir with a multi-disc archive should treat tier 1 as the
-primary AND the only practical pre-Python fallback.
+  1. It takes the list from the set's folder, else from the newest
+     data disc in a drive.  Only a list whose first line is exactly
+     "# lcsas-pack-list 1 complete=yes" and that names at least one
+     pack is used; config, keys/, index/ and snapshots/ are copied
+     from the same folder into <tools>/tier2-repo/<id>/.
+  2. When every listed pack is in the pack cache or on a disc in a
+     drive, <tools>/tier2-repo/<id>/data is a link to them (one link,
+     or one for each pack): nothing is copied.
+  3. Otherwise it checks the free space ("tiers 2 and 2b need about X
+     free at ... only Y is available": tiers 2 and 2b are skipped),
+     copies the packs on the discs in a drive into the pack cache
+     (each through a .part file, its SHA-256 checked against its
+     name; a copy that does not match is deleted), and asks for the
+     other discs with the same framed prompt as tier 1, naming their
+     labels.  ENTER looks again; q stops with exit 75 (the copies
+     stay: resume.sh carries on); s skips tiers 2 and 2b and the
+     restore goes on with tier 3.  With no SHA-256 tool (sha256sum,
+     shasum or sha256) or with the pack cache off, the copies go to
+     <tools>/tier2-repo/packs instead, unchecked, and never into the
+     pack cache that tiers 1 and 3 trust.
+  4. rustic, then restic, restore from <tools>/tier2-repo/<id>/, with
+     --no-cache.
+
+A label in the list can name a disc that was never made: a burn
+session that was aborted part-way leaves its labels in the lists of
+the discs burned before it.  Answer s for such a disc; tier 3 asks for
+the discs file by file and reports what it cannot find.
+
+Tiers 2 and 2b are skipped, with the reason on the screen, when there
+is no list they may use: "complete=no" (the set's password was not at
+hand when the disc was made), a list that names no pack, a list of
+another format, or data discs written before rc16 ("written before
+rc16").  The restore then goes on with tier 3.  A set whose folder
+holds its own data/ (a repository copied whole) is read where it is,
+as before.
+
+Fall-through: with tier 1 here, a failed tier 1 goes on to tier 2 only
+with LCSAS_TIER_FALLBACK=1, as before.  With no tier 1 (missing, or it
+cannot run on this computer), tiers 2 and 2b are the first tiers: a
+failed tier 2 goes on to tier 2b, and a failed tier 2b to tier 3,
+without LCSAS_TIER_FALLBACK.  A wrong password (77), q (75), a full
+disk (74) and "not every item restored" (4) still end the run.
+
+The no-recovery-binary check (exit 64) counts tiers 2 and 2b only when
+their program runs here AND they can read the set (its folder holds
+data/, or a usable pack list is found).  With rustic or restic here
+but no such list, it says to put in the newest data disc.
 
 ON WINDOWS (restore.bat)
 
@@ -107,17 +152,20 @@ independent implementation that restores the same repository
 byte-identically (proven by test_stock_restic_compat.py), so an heir
 who cannot run, or does not trust, the binaries we shipped still gets
 an automatic restore using only widely-audited third-party tools.
-Like tier 2 it needs a single-disc $REPO/data/ tree; the fully MANUAL
-standard-tools procedure (multi-disc reassembly included) is
+Like tier 2 it reads the folder restore.sh puts together from the
+discs by the pack list ("TIERS 2 AND 2b ON LCSAS DISCS" above); the
+fully MANUAL standard-tools procedure (the same reassembly by hand) is
 recovery/docs/RESTORE_STANDARD_TOOLS.txt.
 
-The tier-1-missing fallback journey on a multi-disc archive (tier 1
-absent -> tier 2 skipped -> tier 3 completes) is pinned
+The tier-1-missing journey on an archive spread over several discs
+(tier 1 absent -> tier 2 puts the set together and restores) is pinned
 deterministically by
-tests/recovery_hardening/test_restore_sh_tier1_missing_multidisc.py
-AND has passed live blind restores: promoted out of the XFAIL ledger
-(tests/e2e/cdemu_blind_restore/XFAIL.list) on 2026-06-15 after scoring
-a full 16/16 on two consecutive blind runs (issue #227).
+tests/recovery_hardening/test_restore_sh_tier2_assembly.py, and the
+older path (no pack list -> tier 2 skipped -> tier 3 completes) by
+tests/recovery_hardening/test_restore_sh_tier1_missing_multidisc.py.
+The tier-3 path passed live blind restores: promoted out of the XFAIL
+ledger (tests/e2e/cdemu_blind_restore/XFAIL.list) on 2026-06-15 after
+scoring a full 16/16 on two consecutive blind runs (issue #227).
 
 TIER BINARY PRE-FLIGHT
 
@@ -628,7 +676,9 @@ the restore, and it has to work.
 
 To make restore.sh walk the cascade on a tier-1 runtime failure
 (non-zero exit), set ``LCSAS_TIER_FALLBACK=1``.  Tiers 1 and 2 then
-fall through to the next tier on a non-zero exit code.  Tier 3 is
+fall through to the next tier on a non-zero exit code.  With no tier 1
+here (missing, or it cannot run), tiers 2 and 2b fall through without
+it (rc16, #1231: "TIERS 2 AND 2b ON LCSAS DISCS").  Tier 3 is
 always run as a subprocess too (its stderr is captured and replayed
 on failure -- issue #240); it is the last resort, so there is nothing
 to fall back to.  See ``RESTORE.txt`` ENVIRONMENT VARIABLES.
@@ -701,11 +751,14 @@ reader types q at its disc-swap prompt (or the prompt's input ends).
 Nothing is wrong: the reader paused.  The files restored so far stay,
 and running the same command again carries on (finished files are
 skipped).  A driver script should keep its tools folder and say how
-to resume, and must NOT try the next tier: tier 2 cannot swap discs.
+to resume, and must NOT try the next tier: the reader asked to stop.
 restore.sh and restore.bat both do so, with or without
 LCSAS_TIER_FALLBACK, and exit 75 themselves.  Tier 3 uses the same
 code for the same stop (rc8); restore.sh treats it the same way:
-no "FAILED" report, the tools folder stays, and it exits 75.
+no "FAILED" report, the tools folder stays, and it exits 75.  So does
+q at the disc prompt restore.sh shows while it puts the set together
+for tiers 2 and 2b (rc16, #1231): the packs copied so far stay in the
+pack cache for resume.sh.
 restore.bat runs no tier 3, so it has no such case.
 
 Tier 1 exit status, in full:
