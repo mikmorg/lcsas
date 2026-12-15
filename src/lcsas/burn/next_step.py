@@ -73,8 +73,9 @@ def staged_for_unknown_stage_text(
             f"(lcsas{globals_} burn --session {session_id} --location "
             f"<location>); or, if its discs were burned on another "
             f"computer, import their receipts (lcsas{globals_} catalog "
-            f"import-receipts <receipt files>); or discard it "
-            f"(lcsas{globals_} session abort {session_id})."
+            f"import-receipts <receipt files>); or, only if no disc of "
+            f"it was burned, discard it (lcsas{globals_} session abort "
+            f"{session_id})."
         )
     return " ".join(parts) + " Then stage again. Nothing was staged."
 
@@ -202,19 +203,30 @@ def packs_lacking_where_staged(
     conn: sqlite3.Connection, labels: list[str],
 ) -> int:
     """How many packs of the never-burned volumes *labels* no disc in
-    service at the location each was staged for holds (#1009)."""
+    service at the location each was staged for holds (#1009).  A
+    volume staged by LCSAS v1.0.0-rc7 or older is staged for no known
+    location (#1204): every pack of it counts."""
+    from lcsas.db.first_disc import staged_for_unknown_ids
     from lcsas.db.queries import volume_packs_missing_at
 
+    unknown = staged_for_unknown_ids(conn)
     by_location: dict[str, list[int]] = {}
+    lacking = 0
     for label in labels:
         row = conn.execute(
             "SELECT volume_id, location FROM volumes WHERE label = ?",
             (label,),
         ).fetchone()
-        if row is not None:
-            by_location.setdefault(str(row[1]), []).append(int(row[0]))
-    return sum(volume_packs_missing_at(conn, vids, loc)
-               for loc, vids in by_location.items())
+        if row is None:
+            continue
+        if int(row[0]) in unknown:
+            lacking += int(conn.execute(
+                "SELECT COUNT(*) FROM volume_packs WHERE volume_id = ?",
+                (int(row[0]),)).fetchone()[0])
+            continue
+        by_location.setdefault(str(row[1]), []).append(int(row[0]))
+    return lacking + sum(volume_packs_missing_at(conn, vids, loc)
+                         for loc, vids in by_location.items())
 
 
 def off_disc_clause(conn: sqlite3.Connection, labels: list[str]) -> str:

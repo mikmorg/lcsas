@@ -776,15 +776,17 @@ pack selection (selection is fixed at stage time).
    - `lcsas burn` without `--location` refuses it; with `--location` it
      records the discs there, as does a receipt (`catalog
      import-receipts`) or `verify --disc --location`: the location
-     check of #669/#1090 (`staged_elsewhere`) has nothing to compare.
+     check of #669/#1090 (`staged_elsewhere`) has nothing to compare,
+     also for such a volume `BURNED` with no verified disc yet.
    - It holds no packs back for any location
      (`get_unarchived_or_missing_at_location`), not even the one it
      records, and `lcsas stage --for-location` and `--collection` refuse
      while such a volume holds packs the stage would take
      (`BurnOrchestrator._refuse_staged_for_unknown`, a dry run too),
      since staging them for the location they are for masters a second
-     set of discs: burn it naming the location, import its receipts, or
-     `lcsas session abort` it first. There is no override.
+     set of discs: burn it naming the location, import its receipts, or,
+     only when no disc of it was burned, `lcsas session abort` it first.
+     There is no override.
 
 **Expected outcome:** New volumes containing only the packs that needed to
 land at the target location. Packs already on disc elsewhere become

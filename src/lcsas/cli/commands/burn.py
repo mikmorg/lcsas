@@ -278,22 +278,15 @@ def _burn_location(
     recorded there.
     """
     from lcsas.burn.next_step import staged_for_unknown_burn_text
-    from lcsas.db.first_disc import (
-        needs_first_disc,
-        staged_elsewhere,
-        staged_for_unknown,
-    )
+    from lcsas.db.first_disc import staged_elsewhere, staged_for_unknown
+    from lcsas.db.first_disc import staged_for as staged_for_of
     from lcsas.db.sessions import get_session_volumes
     from lcsas.db.volumes import get_volume_by_id
 
     vols = [get_volume_by_id(conn, sv.volume_id)
             for sv in get_session_volumes(conn, session_id)]
     unknown = [vol.label for vol in vols if staged_for_unknown(conn, vol)]
-    first = [
-        vol for vol in vols
-        if needs_first_disc(vol) and vol.location
-        and vol.label not in unknown
-    ]
+    first = [vol for vol in vols if staged_for_of(conn, vol) is not None]
     staged_for = sorted({vol.location for vol in first})
     if args.location is None and unknown:
         logger.error("%s. Nothing was burned.", staged_for_unknown_burn_text(

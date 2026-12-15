@@ -954,14 +954,15 @@ discs are for is not known (#1204). `lcsas status` shows those volumes
 `(for a location not known)`. Name the location when you burn them:
 
 ```bash
-lcsas burn --session ID --location Offsite_Safe
+lcsas burn --session ID --location Bank_Box
 ```
 
 A burn receipt names its location itself, so
 `lcsas catalog import-receipts` records those discs where the receipt
 says. Until the session is burned, its receipts imported, or the
-session aborted (`lcsas session abort ID`), `lcsas stage --for-location`
-and `lcsas stage --collection` refuse to stage its packs again.
+session aborted (`lcsas session abort ID`, only when no disc of it was
+burned), `lcsas stage --for-location` and `lcsas stage --collection`
+refuse to stage its packs again.
 
 Then build, check and make the ISO image, as in step 12 of the
 getting-started page. `make fetch-recovery` downloads the pinned tools

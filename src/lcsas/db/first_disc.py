@@ -41,14 +41,15 @@ def needs_first_disc(vol: Volume) -> bool:
 # rows in the old form, then, is a stage by rc7 or older, and nothing in
 # the catalog says which location it was for.  A volume with no burn
 # session is not one (no release stages a volume outside a session).
-STAGED_FOR_UNKNOWN_SQL = """(v.status IN ('STAGING', 'BURNING')
-    AND instr(v.created_at, 'T') = 0
+_STAGED_BY_RC7_SQL = """(instr(v.created_at, 'T') = 0
     AND EXISTS (
         SELECT 1 FROM session_volumes usv
         JOIN burn_sessions ubs ON ubs.session_id = usv.session_id
         WHERE usv.volume_id = v.volume_id
           AND instr(ubs.created_at, 'T') = 0
     ))"""
+STAGED_FOR_UNKNOWN_SQL = (
+    f"(v.status IN ('STAGING', 'BURNING') AND {_STAGED_BY_RC7_SQL})")
 
 #: The newest release whose stage did not record the location
 #: ``--for-location`` named (#1204), as owner text names it.
@@ -79,12 +80,17 @@ def staged_for(conn: sqlite3.Connection, vol: Volume) -> str | None:
     """The location *vol*'s first disc belongs at: the one it was staged
     for (#669, #1090).  None when it already has a verified disc (it
     takes more discs anywhere: the multi-copy path), when it records no
-    location, or when the location is not known (#1204)."""
+    location, or when the location is not known (#1204): staged by rc7
+    or older, waiting or BURNED with no verified disc yet."""
     if not needs_first_disc(vol) or not vol.location:
         return None
-    if staged_for_unknown(conn, vol):
-        return None
-    return vol.location
+    try:
+        by_rc7 = conn.execute(
+            f"SELECT 1 FROM volumes v WHERE v.volume_id = ? "
+            f"AND {_STAGED_BY_RC7_SQL}", (vol.volume_id,)).fetchone()
+    except sqlite3.OperationalError:
+        by_rc7 = None  # a catalog from before burn sessions
+    return None if by_rc7 is not None else vol.location
 
 
 def staged_elsewhere(conn: sqlite3.Connection, vol: Volume, location: str) -> bool:

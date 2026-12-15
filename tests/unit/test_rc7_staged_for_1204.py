@@ -43,6 +43,7 @@ from lcsas.db.first_disc import (
 from lcsas.db.volumes import get_volume_by_id
 from tests.unit.test_stage_cli_checks import _counts, _fake_create_iso
 from tests.unit.test_stage_cli_checks import _setup as _stage_setup
+from tests.unit.volume_status import force_status
 
 #: As SQLite's CURRENT_TIMESTAMP writes it: what rc7 stored.
 RC7_TIME = "2026-11-09 10:00:00"
@@ -135,9 +136,15 @@ def test_an_rc7_stage_is_found_by_both_of_its_timestamps(rc7):
         assert staged_for_unknown_ids(conn) == set()
         conn.execute("UPDATE burn_sessions SET created_at = ?", (RC7_TIME,))
         assert staged_for_unknown_ids(conn) == {rc7["vid"]}
-        # Once it has a disc, the location it was staged for is history.
-        conn.execute("UPDATE volumes SET status = 'BURNED'")
+        # Once burned it waits no more, but its first disc is still
+        # checked against no location until it is verified.
+        force_status(conn, rc7["vid"], "BURNED")
         assert staged_for_unknown_ids(conn) == set()
+        burned = get_volume_by_id(conn, rc7["vid"])
+        assert not staged_for_unknown(conn, burned)
+        assert staged_for(conn, burned) is None
+        force_status(conn, rc7["vid"], "VERIFIED")
+        assert staged_for(conn, get_volume_by_id(conn, rc7["vid"])) is None
         conn.rollback()
     finally:
         conn.close()
@@ -256,7 +263,8 @@ def test_stage_for_a_location_refuses_while_it_waits(rc7, caplog, dry_run,
     assert f"(lcsas{g} burn --session {rc7['sid']} --location <location>)" \
         in text
     assert f"(lcsas{g} catalog import-receipts <receipt files>)" in text
-    assert f"(lcsas{g} session abort {rc7['sid']})" in text
+    assert (f"or, only if no disc of it was burned, discard it (lcsas{g} "
+            f"session abort {rc7['sid']}).") in text
     assert "Then stage again. Nothing was staged." in text
     assert "[DRY RUN]" not in text
     assert _counts(rc7["db"]) == before
