@@ -303,10 +303,11 @@ def test_fix_replaces_stale_part(
     assert not part.exists()
 
 
-# Every data sector and the CRC sector at position 0, and 90 of the 170
-# parity sectors there: 175 damaged > 170 roots.  (Position 0 spares the
-# ECC header, sector 250 = layer 83 position 1.)
-PAST_PARITY_AT_0 = [layer * 3 for layer in range(85)] + [
+# Every data sector at position 0, and 90 of the 170 parity sectors
+# there: 174 damaged > 170 roots.  (Position 0 spares the ECC header,
+# sector 250 = layer 83 position 1.)  Its CRC sector (252), which holds
+# the CRCs of position 1, is left intact.
+PAST_PARITY_AT_0 = [layer * 3 for layer in range(84)] + [
     255 + k * 3 for k in range(90)
 ]
 
@@ -324,6 +325,9 @@ def test_fix_uncorrectable_writes_nothing(
     r = subprocess.run([str(ecc), "fix", str(img)],
                        capture_output=True, text=True)
     assert r.returncode == 1, r.stdout + r.stderr
+    assert ("NOT REPAIRED" in r.stdout
+            and "-- 0 sector(s) reconstructed, 174 still damaged" in r.stdout
+            ), r.stdout
     assert "nothing was repaired" in r.stderr, r.stderr
     assert img.read_bytes() == damaged
     assert not Path(str(img) + ".part").exists()
@@ -333,11 +337,10 @@ def test_fix_partial_repair_keeps_the_rest(
     ecc_tools: tuple[Path, Path], images: dict[bool, bytes], tmp_path: Path,
 ) -> None:
     """#1188: position 0 past its parity no longer costs the rest.  One
-    data sector at position 1 (its CRC sector, at position 0, is lost
-    too) and one at position 2 are repaired byte-identically and written
-    in place; position 0 stays exactly as it was; fix says how many
-    sectors it repaired and how many are still damaged, and exits 1.
-    The old fix wrote nothing."""
+    data sector at position 1 and one at position 2 are repaired
+    byte-identically and written in place; position 0 stays exactly as
+    it was; fix says how many sectors it repaired and how many are still
+    damaged, and exits 1.  The old fix wrote nothing."""
     _, ecc = ecc_tools
     img = tmp_path / "disc.img"
     original = images[False]
@@ -349,7 +352,7 @@ def test_fix_partial_repair_keeps_the_rest(
                        capture_output=True, text=True)
     assert r.returncode == 1, r.stdout + r.stderr
     assert ("PARTLY REPAIRED" in r.stdout
-            and "-- 2 sector(s) reconstructed, 175 still damaged" in r.stdout
+            and "-- 2 sector(s) reconstructed, 174 still damaged" in r.stdout
             ), r.stdout
     assert "at 1 of 3 damaged codeword position(s)" in r.stderr, r.stderr
     assert not Path(str(img) + ".part").exists()
@@ -364,8 +367,38 @@ def test_fix_partial_repair_keeps_the_rest(
     r = subprocess.run([str(ecc), "verify", str(img)],
                        capture_output=True, text=True)
     assert r.returncode == 1, r.stdout + r.stderr
-    assert "-- 175 damaged sector(s): 84 data, 1 CRC, 90 parity" in r.stdout, (
+    assert "-- 174 damaged sector(s): 84 data, 0 CRC, 90 parity" in r.stdout, (
         r.stdout)
+
+
+def test_fix_leaves_a_position_it_cannot_check(
+    ecc_tools: tuple[Path, Path], images: dict[bool, bytes], tmp_path: Path,
+) -> None:
+    """#1188 review: position 0 past its parity, and its CRC sector
+    (which holds the CRCs of position 1) lost with it.  The data sector
+    lost at position 1 decodes, but nothing outside the decode can
+    check it, so it is not written: position 1 stays as it was, and fix
+    says so.  Position 2 is repaired."""
+    _, ecc = ecc_tools
+    img = tmp_path / "disc.img"
+    original = images[False]
+    img.write_bytes(original)
+    _zero_sectors(img, PAST_PARITY_AT_0 + [FIRST_CRC, 0 * 3 + 1, 5 * 3 + 2])
+    damaged = img.read_bytes()
+
+    r = subprocess.run([str(ecc), "fix", str(img)],
+                       capture_output=True, text=True)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert ("PARTLY REPAIRED" in r.stdout
+            and "-- 1 sector(s) reconstructed, 176 still damaged" in r.stdout
+            ), r.stdout
+    assert "at 2 of 3 damaged codeword position(s)" in r.stderr, r.stderr
+    assert "could not be checked" in r.stderr, r.stderr
+    repaired = img.read_bytes()
+    for s in range(len(original) // SECTOR):
+        want = damaged if s % 3 in (0, 1) else original
+        assert repaired[s * SECTOR:(s + 1) * SECTOR] == \
+            want[s * SECTOR:(s + 1) * SECTOR], f"sector {s}"
 
 
 def test_fix_partial_repair_to_out(
@@ -382,7 +415,7 @@ def test_fix_partial_repair_to_out(
     r = subprocess.run([str(ecc), "fix", str(img), "--out", str(out)],
                        capture_output=True, text=True)
     assert r.returncode == 1, r.stdout + r.stderr
-    assert "-- 1 sector(s) reconstructed, 175 still damaged" in r.stdout, (
+    assert "-- 1 sector(s) reconstructed, 174 still damaged" in r.stdout, (
         r.stdout)
     assert img.read_bytes() == damaged
     got = out.read_bytes()

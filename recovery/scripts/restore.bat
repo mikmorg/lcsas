@@ -583,16 +583,18 @@ if /i "%~1"=="--check-disc" (
         pause
         exit /b 0
     )
-    REM #1188: lcsas-ecc.exe wrote every sector it could repair, and
-    REM prove, into the image, left the rest as they were, and said above
-    REM how many of each.  The words are restore.sh's, but for the section.
+    REM #1188: lcsas-ecc.exe wrote every position it could repair and
+    REM check against the CRCs into the image, perhaps none, left the rest
+    REM as they were, and said above how many sectors.  The words are
+    REM restore.sh's, but for the section.  No parentheses: inside ( ).
     if !FRC! equ 1 (
-        echo [check-disc] some of the damage is more than the ECC parity can repair:
-        echo [check-disc] those sectors are uncorrectable.  lcsas-ecc wrote every sector
-        echo [check-disc] it could repair into !CHECK_IMG!, and left the rest as they were.
+        echo [check-disc] some of the damage is more than the ECC parity can repair,
+        echo [check-disc] or cannot be checked: those sectors are uncorrectable.
+        echo [check-disc] lcsas-ecc repaired in !CHECK_IMG! what it could repair and check,
+        echo [check-disc] and left the rest as it was; it said above how many sectors, if any.
         echo [check-disc] Use another disc with the same label.  Without one, mount the
-        echo [check-disc] image and restore from it: what cannot be read is listed in
-        echo [check-disc] RESTORE_FAILURES.txt. See RESTORE_WINDOWS.txt, PHYSICAL DISC PROBLEMS.
+        echo [check-disc] image and restore what can be read from it: what cannot be read
+        echo [check-disc] is listed in RESTORE_FAILURES.txt. See RESTORE_WINDOWS.txt, PHYSICAL DISC PROBLEMS.
         pause
         exit /b 1
     )

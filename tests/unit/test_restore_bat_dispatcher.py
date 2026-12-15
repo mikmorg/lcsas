@@ -1203,15 +1203,17 @@ def test_restore_bat_check_disc_drive_and_part_repair_words():
     """#1190: a drive letter or a folder named for the image is refused
     as one (before lcsas-ecc.exe runs), not left to "could not read the
     image".  #1188: lcsas-ecc.exe fix's exit 1 now means it wrote every
-    sector it could repair into the image; the heir is told that, and
-    to use another disc or restore from the image."""
+    position it could repair and check into the image, perhaps none;
+    the heir is told that, and to use another disc or restore from the
+    image."""
     code = "\n".join(_code(RESTORE_BAT.read_text()))
     guard = code.index('if exist "!CHECK_IMG!\\*" (')
     assert guard < code.index('"!ECC_BIN!" verify "!CHECK_IMG!"')
     assert "is a drive or a folder, not an image file" in code[guard:]
     part = code[code.index("if !FRC! equ 1 ("):]
     part = part[:part.index("exit /b 1")]
-    for words in ("uncorrectable", "it could repair into !CHECK_IMG!",
+    for words in ("uncorrectable",
+                  "lcsas-ecc repaired in !CHECK_IMG! what it could repair",
                   "another disc with the same label",
                   "RESTORE_FAILURES.txt"):
         assert words in part, words

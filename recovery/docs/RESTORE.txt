@@ -812,7 +812,8 @@ If the disc returns I/O errors:
   that will hold the pack cache, formatted exFAT, NTFS or ext4 (FAT32
   cannot hold a file over 4 GB).  Not in /tmp: on a live USB, and on
   many desktops, /tmp is in RAM.  The examples below use
-  /media/$USER/USBDISK; put your disk's folder in its place.
+  /media/$USER/USBDISK; put your disk's folder in its place (on
+  Fedora it is under /run/media/$USER, on a Mac under /Volumes).
 
   1. Make a best-effort image of the scratched disc.  No special tool
      is required -- plain dd skips over unreadable sectors and pads
@@ -870,16 +871,16 @@ If the disc returns I/O errors:
      figure, so treat 13-15% as a conservative floor).  The parity is
      spread over the disc in small groups of sectors, and each group
      can lose only so many.  Where a group has lost more, lcsas-ecc
-     still repairs every other group: it writes a sector back only
-     when the parity rebuilds it and the disc's own checksum for that
-     sector (where it keeps one) agrees, and leaves the sectors it
-     cannot repair as they were.  It then says how many sectors it
-     repaired and how many are still damaged, and exits 1.  Use
-     another disc with the same label if you have one.  Without one,
-     go on to step 3 with the image: the files in the sectors still
-     damaged are listed in RESTORE_FAILURES.txt, and everything else
-     is restored.  Treat ANY read error as a signal to re-burn -- do
-     not wait.
+     still repairs every other group.  It writes a group back only
+     when the parity rebuilds it and the disc's own checksums agree
+     with what it rebuilt; a group it cannot repair, or cannot check
+     because the checksums for it are lost too, is left as it was.
+     It then says how many sectors it repaired (perhaps none) and how
+     many are still damaged, and exits 1.  Use another disc with the
+     same label if you have one.  Without one, go on to step 3 with
+     the image: the restore reads what it can, and lists what it
+     could not in RESTORE_FAILURES.txt.  Treat ANY read error as a
+     signal to re-burn -- do not wait.
 
      The repair writes the repaired image next to the old one (as
      disc.iso.part) and only then replaces it, so it needs free space

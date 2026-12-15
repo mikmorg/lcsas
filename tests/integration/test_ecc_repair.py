@@ -852,12 +852,15 @@ def test_lcsas_ecc_computes_layout_without_header_or_crcblocks(
     first_ecc = first_crc + spl
     assert (ndata, spl) == (247, 1409) and 255 * spl == total
 
-    # No CrcBlocks: zero the block (bytes 1024.. of every CRC sector),
-    # then re-solve the parity with every parity sector an erasure.
+    # No CrcBlocks: as older lcsas-ecc augment wrote the CRC layer, the
+    # slots and then zeros (from slot ndata - 1 on, which takes the block
+    # at byte 1024 with it); then re-solve the parity with every parity
+    # sector an erasure.
+    slots_end = 4 * (ndata - 1)
     with iso.open("r+b") as f:
         for s in range(first_crc, first_ecc):
-            f.seek(s * SECTOR + 1024)
-            f.write(bytes(SECTOR - 1024))
+            f.seek(s * SECTOR + slots_end)
+            f.write(bytes(SECTOR - slots_end))
     mapfile = tmp_path / "parity.map"
     mapfile.write_text(
         "# Mapfile. Created by GNU ddrescue version 1.30\n"

@@ -182,9 +182,10 @@ def test_damage_autofix_uncorrectable(tmp_path: Path) -> None:
     assert res.returncode == 1, res.stderr
     assert "ECC-CALL: fix" in res.stdout
     assert "uncorrectable" in res.stderr
-    # #1188: fix keeps what it could repair; the heir is told so, and
-    # where to go next.
-    assert f"it could repair into {img}" in res.stderr, res.stderr
+    # #1188: fix keeps what it could repair and check (perhaps nothing);
+    # the heir is told so, and where to go next.
+    assert f"lcsas-ecc repaired in {img} what it could repair and check" \
+        in res.stderr, res.stderr
     assert "another disc with the same label" in res.stderr, res.stderr
     assert "RESTORE_FAILURES.txt" in res.stderr, res.stderr
 
@@ -229,8 +230,10 @@ def test_drive_instead_of_image_says_so(tmp_path: Path) -> None:
     assert res.returncode == ScriptExit.CHECK_DISC_ERROR, res.stderr
     assert "/dev/null is the drive itself" in res.stderr, res.stderr
     assert "not found" not in res.stderr, res.stderr
-    assert ("dd if=/dev/null of=/media/$USER/USBDISK/disc.iso "
-            "conv=noerror,sync bs=2048") in res.stderr, res.stderr
+    assert ("dd if=/dev/null of=USBDISK/disc.iso conv=noerror,sync bs=2048"
+            in res.stderr), res.stderr
+    assert "/media/$USER/<name>" in res.stderr, res.stderr
+    assert "/Volumes/<name>" in res.stderr, res.stderr
     assert "not /tmp" in res.stderr, res.stderr
     assert "ECC-CALL" not in res.stdout
 
@@ -244,7 +247,7 @@ def test_folder_instead_of_image_says_so(tmp_path: Path) -> None:
     assert res.returncode == ScriptExit.CHECK_DISC_ERROR, res.stderr
     assert f"{folder} is a folder, not an image file" in res.stderr, (
         res.stderr)
-    assert "dd if=/dev/sr0 of=/media/$USER/USBDISK/disc.iso" in res.stderr
+    assert "dd if=/dev/sr0 of=USBDISK/disc.iso" in res.stderr, res.stderr
     assert "ECC-CALL" not in res.stdout
 
 

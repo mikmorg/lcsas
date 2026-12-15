@@ -55,12 +55,14 @@ static void run(unsigned char *img, size_t size)
             bad = (unsigned char *)malloc(RS03_BITMAP_BYTES(L.total_sectors));
             if (bad != NULL) {
                 long ndmg = rs03_verify(&io, &L, bad);
-                /* rs03_fix requires the image to cover the full medium,
-                 * matching the contract in rs03.h (caller zero-extends).
-                 * This still fuzzes the in-place decoder on conforming
-                 * inputs without inventing a giant buffer here. */
+                /* The repair requires the image to cover the full
+                 * medium, matching the contract in rs03.h (caller
+                 * zero-extends).  This still fuzzes the in-place decoder
+                 * on conforming inputs without inventing a giant buffer
+                 * here.  rs03_repair is what lcsas-ecc fix runs: the
+                 * decoder and the CRC checks around it (#1188). */
                 if (ndmg >= 0 && io.nsec >= L.total_sectors) {
-                    (void)rs03_fix(&io, &L, bad);
+                    (void)rs03_repair(&io, &L, bad, NULL, NULL);
                 }
             }
             free(bad);

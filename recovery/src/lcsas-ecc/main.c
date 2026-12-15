@@ -16,10 +16,12 @@
  *
  * Exit codes:
  *   0  success (verify: no damage; fix: fully repaired)
- *   1  damage found (verify) / damage remains (fix: every sector that
- *      could be repaired is, the rest are left as they were)
+ *   1  damage found (verify) / damage remains (fix: every position it
+ *      could repair and check is written, the rest are left as they
+ *      were; when there is none, nothing is written)
  *   2  no RS03 ECC header / not an augmented image
- *   3  usage / I/O error
+ *   3  usage / I/O error; fix: also a repaired copy that does not
+ *      verify where it was repaired (nothing is written)
  *
  * The repaired image replaces the input by default so that the recovery
  * scripts can simply re-mount and re-extract.  --out writes a repaired
@@ -30,13 +32,13 @@
  * disc -- exactly as it was.
  *
  * Damage past the parity at some codeword positions does not stop the
- * repair of the others (#1188).  fix writes a sector only when its
- * codeword decodes and the result agrees with the CRC layer (rs03.h,
- * rs03_repair); a position it cannot prove is left as the image held
- * it.  So a part-repaired image holds every byte of the input that was
- * not proven wrong, and replaces the input like a full repair does; fix
- * then says how many sectors it repaired and how many are still
- * damaged, and exits 1.
+ * repair of the others (#1188).  fix writes a position only when its
+ * codeword decodes and CRC-32s the decode did not produce confirm it
+ * (rs03.c, "repair"); a position it cannot confirm is left as the image
+ * held it.  So a part-repaired image holds every byte of the input that
+ * the repair did not confirm as wrong, and replaces the input like a
+ * full repair does; fix then says how many sectors it repaired and how
+ * many are still damaged, and exits 1.
  *
  * verify and fix stream the image (#1067): a BD image is tens of GB,
  * far more than memory, and past 2 GiB a `long` file offset (Windows,
@@ -435,13 +437,30 @@ static int copy_image(rs03_io *src, FILE *dst, unsigned long total)
     return 0;
 }
 
-/* " (N of them ...)" for the positions the CRC layer refuted, or "". */
-static void print_refuted(const rs03_repair_report *rep)
+/* Why fix left positions as they were (#1188), on stderr. */
+static void print_failed(const rs03_repair_report *rep)
 {
-    if (rep->refuted > 0) {
-        fprintf(stderr, " (at %lu of them the parity decoded to data its "
-                "CRCs refute, and none of it was written)", rep->refuted);
+    unsigned long over = rep->failed - rep->refuted - rep->unchecked;
+    const char *sep = "";
+    fprintf(stderr, "lcsas-ecc: at %lu of %lu damaged codeword position(s) "
+            "nothing was repaired (", rep->failed, rep->positions);
+    if (over > 0) {
+        fprintf(stderr, "at %lu the damage is more than the RS03 parity "
+                "there can repair", over);
+        sep = "; ";
     }
+    if (rep->unchecked > 0) {
+        fprintf(stderr, "%sat %lu the repair could not be checked: a CRC "
+                "sector it needs is damaged too", sep, rep->unchecked);
+        sep = "; ";
+    }
+    if (rep->refuted > 0) {
+        fprintf(stderr, "%sat %lu the parity decoded to data the CRCs on "
+                "the disc refute", sep, rep->refuted);
+    }
+    fprintf(stderr, ").  A position is written only when every data "
+            "sector rebuilt there matches its CRC-32 on the disc and its "
+            "CRC sector passes its own check.\n");
 }
 
 static int cmd_fix(const char *path, const char *out, const char *mapfile)
@@ -543,26 +562,24 @@ static int cmd_fix(const char *path, const char *out, const char *mapfile)
         free(part);
         return rc;
     }
-    if (rep.repaired == 0) {
-        /* Every damaged position failed: there is nothing to write. */
+    if (rep.failed > 0 && rep.repaired == 0) {
+        /* No position could be repaired: there is nothing to write. */
         fclose(pf);
         remove(part);
-        fprintf(stderr,
-                "lcsas-ecc: %s -- at all %lu damaged codeword position(s) "
-                "the damage is more than the RS03 parity there can repair",
-                path, rep.failed);
-        print_refuted(&rep);
-        fprintf(stderr, "; nothing was repaired, and %s is unchanged\n",
-                path);
+        printf("NOT REPAIRED: %s -- 0 sector(s) reconstructed, %ld still "
+               "damaged; %s is unchanged\n", path, ndamaged, path);
+        print_failed(&rep);
         free(bad);
         free(failed);
         free(part);
         return 1;
     }
 
-    /* Re-verify the repaired copy.  A sector it still flags must lie at
-     * a position the repair left alone; one anywhere else means the
-     * copy is not what the repair proved, and none of it is written. */
+    /* A consistency check, not a second proof: the repaired copy must
+     * verify clean except at the positions the repair left alone.  Each
+     * position written was confirmed by the CRCs already (rs03_repair);
+     * this catches a write that went astray.  It cannot catch a wrong
+     * decode, which verify would see as a valid codeword. */
     recheck = rs03_verify(&pio, &L, bad);
     if (recheck < 0) {
         rc = write_failed(pf, part, target);
@@ -582,12 +599,13 @@ static int cmd_fix(const char *path, const char *out, const char *mapfile)
     if (stray > 0) {
         fprintf(stderr,
                 "lcsas-ecc: %s -- the repaired copy does not verify at %lu "
-                "sector(s) it repaired; NOT writing it, %s is unchanged\n",
+                "sector(s) outside the positions it left alone; NOT "
+                "writing it, %s is unchanged\n",
                 path, stray, path);
         fclose(pf);
         remove(part);
         free(part);
-        return 1;
+        return 3;
     }
 
     if (sync_close(pf) != 0) {
@@ -604,10 +622,7 @@ static int cmd_fix(const char *path, const char *out, const char *mapfile)
         return 3;
     }
     free(part);
-    if (unrepaired == 0 || recheck == 0) {
-        /* (A position can fail with nothing wrong in it: a stale map
-         * that marks more sectors than its parity.  The copy verifies
-         * clean all the same.) */
+    if (rep.failed == 0) {
         printf("REPAIRED: %s -- %lu sector(s) reconstructed -> %s\n",
                path, rep.repaired, target);
         return 0;
@@ -615,14 +630,7 @@ static int cmd_fix(const char *path, const char *out, const char *mapfile)
     /* #1188: a part repair is kept, and said to be one. */
     printf("PARTLY REPAIRED: %s -- %lu sector(s) reconstructed, %ld still "
            "damaged -> %s\n", path, rep.repaired, recheck, target);
-    fprintf(stderr,
-            "lcsas-ecc: at %lu of %lu damaged codeword position(s) the "
-            "damage is more than the RS03 parity there can repair",
-            rep.failed, rep.positions);
-    print_refuted(&rep);
-    fprintf(stderr, "; their %ld sector(s) are left as they were.  Every "
-            "sector written was rebuilt from the parity and agrees with "
-            "the CRCs on the disc.\n", recheck);
+    print_failed(&rep);
     return 1;
 }
 

@@ -436,16 +436,22 @@ met the decoder as an unknown error at two roots.  A data sector whose
 CRC sector is damaged is checked through its codeword's syndromes; when
 they cannot place the damage, the all-zero data sectors are tried as
 erasures, and one counts as damaged only if the decoder rebuilds it
-differently (a sector of zeros can be right).
+differently (a sector of zeros can be right).  The syndromes are
+believed only with two roots spare over the erasures: with none, the
+decoder "succeeds" whatever is wrong and changes nothing it was not
+told about; with two, it finds any one damaged sector nothing flagged.
+With fewer spare, every data sector the damaged CRC sector covered
+stays counted as damaged.  This is a verdict for the count; `fix` does
+not rely on it (§5.2).
 
 `lcsas-ecc` exit codes (see `main.c`):
 
 | Exit | Meaning |
 |------|---------|
 | 0 | clean (`verify`); fully repaired (`fix`) |
-| 1 | damage found (`verify`); damage left that the parity cannot repair (`fix`: every sector it could repair is written) |
+| 1 | damage found (`verify`); damage left that it cannot repair or check (`fix`: every position it could repair and check is written, perhaps none) |
 | 2 | no RS03 layout it can trust: not an augmented image, or RS03 data it found but refused (§5) |
-| 3 | usage or I/O error |
+| 3 | usage or I/O error; `fix`: a repaired copy that does not verify outside the positions it left alone (nothing written) |
 
 These are `lcsas-ecc`'s own codes; `restore.sh --check-disc` and
 `restore.bat --check-disc` report its 2 as their exit 5, since 2 is
@@ -465,32 +471,53 @@ erasure correction to reconstruct missing/bad sectors, and writes the
 repaired image back in place (or to `--out F`).
 
 A codeword position with more damage than its parity can repair does
-not stop the repair of the others (#1188).  A position is written only
-when its codeword decodes and the result agrees with the CRC layer:
-every data sector matches its CRC slot where the CRC sector that holds
-it is trusted (a valid CrcBlock, or in an image with none, found good
-by verify), and the position's own CRC sector carries a valid CrcBlock
-(in an image with none, a CRC sector found good comes out unchanged).
-A rebuilt codeword that agrees with all of its data CRCs and its
-CrcBlock agrees with the true codeword in `ndata` places, and two
-codewords differ in at least `nroots + 1`: it is the true one, short of
-a CRC-32 collision.  A position that fails is left exactly as the image
-held it.  The repaired copy is then verified again; a sector it still
-flags anywhere but at a failed position stops the whole repair, and
-nothing is written.  When some positions failed, `fix` prints
-`PARTLY REPAIRED: <image> -- N sector(s) reconstructed, M still
-damaged`, replaces the image as a full repair does (every byte it
-changed passed these checks, every other byte is as it was), and exits
-1; when
-none could be repaired, it writes nothing.
+not stop the repair of the others (#1188).  Past its parity the decoder
+can return another codeword and report success; with exactly `nroots`
+erasures it always does.  So a decoded position is written only when
+checks the decode did not produce confirm it:
 
-The repaired image is
-written to `<image>.part` (or `F.part`), flushed to disk and only then
-renamed over the target, so it needs free space for one more copy of
-the image; if writing fails, the original image is left as it was
-(exit 3).  `lcsas-ecc` streams the image a few codeword positions at a
-time with 64-bit file offsets, so it handles images of any medium on
-every target, 32-bit ones included.
+- **(D)** every data sector matches its CRC-32 slot in the CRC sector of
+  the position before (the chain-back, §3.3), and that CRC sector is
+  trusted: repaired in this run, or else carrying a valid CrcBlock (in
+  an image with none, found good by verify);
+- **(C)** the rebuilt CRC sector is the right one: it carries a valid
+  CrcBlock.  In an image where no CRC sector carries one (augmented by
+  `lcsas-ecc` before #1066, or with its whole CRC layer damaged), every
+  slot must be the CRC-32 of the data sector it stands for at the next
+  position (as the image holds it, or as that position's own decode
+  rebuilds it where one is flagged), and the rest of the sector zeros or
+  a valid CrcBlock.
+
+(D) and (C) confirm `ndata` layers of the codeword, each against a
+CRC-32 this decode did not produce.  Two different codewords agree in
+at most `ndata - 1` layers (they differ in at least `nroots + 1`), so a
+confirmed codeword is the true one, short of a CRC-32 matching a sector
+it does not belong to.  The proof assumes the drive returns each sector
+from its own address.  A position that cannot be checked yet waits;
+when a pass repairs anything, the waiting positions are tried again
+(the last CRC sector holds the slots of position 0).  A position that
+fails, or is never checked, is left exactly as the image held it: fewer
+repairs, never a wrong byte.  When nothing can anchor (D), every CRC
+sector lost say, nothing is written.
+
+The repaired copy is then verified again, as a consistency check (it
+cannot see a wrong decode, which is a valid codeword): a sector it
+flags outside the positions left alone stops the whole repair, nothing
+is written, and `fix` exits 3.  When some positions failed, `fix` prints
+`PARTLY REPAIRED: <image> -- N sector(s) reconstructed, M still
+damaged`, replaces the image as a full repair does (every sector it
+changed is confirmed, every other byte is as it was), and exits 1.
+When no position could be repaired it writes nothing, prints
+`NOT REPAIRED: <image> -- 0 sector(s) reconstructed, M still damaged`,
+and exits 1.  On stderr it says how many of the failed positions were
+past the parity, could not be checked, or were refuted by the CRCs.
+
+The repaired image is written to `<image>.part` (or `F.part`), flushed
+to disk and only then renamed over the target, so it needs free space
+for one more copy of the image; if writing fails, the original image
+is left as it was (exit 3).  `lcsas-ecc` streams the image a few
+codeword positions at a time with 64-bit file offsets, so it handles
+images of any medium on every target, 32-bit ones included.
 
 **Read-error map (`--map M`, #1067).**  An image made with GNU
 ddrescue comes with a mapfile listing the byte ranges the drive could
