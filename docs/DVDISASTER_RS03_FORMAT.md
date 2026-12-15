@@ -428,15 +428,22 @@ lcsas-ecc verify <image> [--map M]   # dvdisaster equivalent: dvdisaster -i imag
 ```
 
 Reads all sectors, computes CRC-32, compares against stored CRCs.
-Reports number of good/bad/missing sectors and whether the ECC can
-repair the damage.
+Reports the number of damaged sectors, by kind (data, CRC, parity).
+A parity sector of zeros counts as damaged (#1189): `dd
+conv=noerror,sync` and ddrescue write zeros for a sector the drive
+could not read, and no CRC covers parity, so without this each one
+met the decoder as an unknown error at two roots.  A data sector whose
+CRC sector is damaged is checked through its codeword's syndromes; when
+they cannot place the damage, the all-zero data sectors are tried as
+erasures, and one counts as damaged only if the decoder rebuilds it
+differently (a sector of zeros can be right).
 
 `lcsas-ecc` exit codes (see `main.c`):
 
 | Exit | Meaning |
 |------|---------|
 | 0 | clean (`verify`); fully repaired (`fix`) |
-| 1 | damage found (`verify`); damage left uncorrectable (`fix`) |
+| 1 | damage found (`verify`); damage left that the parity cannot repair (`fix`: every sector it could repair is written) |
 | 2 | no RS03 layout it can trust: not an augmented image, or RS03 data it found but refused (§5) |
 | 3 | usage or I/O error |
 
@@ -455,9 +462,29 @@ lcsas-ecc fix <image> [--map M] [--out F]   # dvdisaster equivalent: dvdisaster 
 
 Reads all sectors (including damaged ones), applies Reed-Solomon
 erasure correction to reconstruct missing/bad sectors, and writes the
-repaired image back in place (or to `--out F`).  `lcsas-ecc` repairs
-atomically — it refuses to write a partially repaired image if any
-codeword remains uncorrectable (exit 1).  The repaired image is
+repaired image back in place (or to `--out F`).
+
+A codeword position with more damage than its parity can repair does
+not stop the repair of the others (#1188).  A position is written only
+when its codeword decodes and the result agrees with the CRC layer:
+every data sector matches its CRC slot where the CRC sector that holds
+it is trusted (a valid CrcBlock, or in an image with none, found good
+by verify), and the position's own CRC sector carries a valid CrcBlock
+(in an image with none, a CRC sector found good comes out unchanged).
+A rebuilt codeword that agrees with all of its data CRCs and its
+CrcBlock agrees with the true codeword in `ndata` places, and two
+codewords differ in at least `nroots + 1`: it is the true one, short of
+a CRC-32 collision.  A position that fails is left exactly as the image
+held it.  The repaired copy is then verified again; a sector it still
+flags anywhere but at a failed position stops the whole repair, and
+nothing is written.  When some positions failed, `fix` prints
+`PARTLY REPAIRED: <image> -- N sector(s) reconstructed, M still
+damaged`, replaces the image as a full repair does (every byte it
+changed passed these checks, every other byte is as it was), and exits
+1; when
+none could be repaired, it writes nothing.
+
+The repaired image is
 written to `<image>.part` (or `F.part`), flushed to disk and only then
 renamed over the target, so it needs free space for one more copy of
 the image; if writing fails, the original image is left as it was
@@ -474,7 +501,10 @@ parity root, where an unknown error costs two.  The gain is in the
 sectors nothing else checks — parity sectors, and data sectors whose
 CRC sector is damaged; a data sector the CRC layer verifies, or a CRC
 sector whose CrcBlock passes, is good whatever the map says (so a
-stale map costs nothing).  The mapfile is parsed strictly to the
+stale map costs nothing).  Since #1189 a sector of zeros, which is
+what dd and ddrescue write for one they could not read, is an erasure
+there without a map as well, so the map adds most where the drive
+returned garbage rather than an error.  The mapfile is parsed strictly to the
 format in ddrescue's manual ("Mapfile structure"): comments, the
 status line (the pass is optional, as before ddrescue 1.21), then
 blocks that start at 0 and are contiguous, numbers as C integer

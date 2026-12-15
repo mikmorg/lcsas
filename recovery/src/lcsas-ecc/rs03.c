@@ -983,21 +983,28 @@ static unsigned long count_bits(const unsigned char *bm, unsigned long n)
  * Reed-Solomon syndromes.  `erased[layer]` marks known erasures,
  * `trusted[layer]` sectors vouched for by a check of their own (a CRC
  * sector with a valid CrcBlock).  On success sets changed[layer] for
- * every non-erased sector the decoder must change and returns 0.
- * Returns -1 when the codeword cannot be decoded, or when the decoder
- * would change a trusted sector (a miscorrection): then nothing is
- * known about the unverified sectors.
+ * every non-erased sector the decoder must change and returns 0; and,
+ * when `filled` is not NULL, filled[layer] for every erased sector whose
+ * rebuilt content differs from what the image holds (an erased sector
+ * left as it is was right all along: #1189).  Returns -1 when the
+ * codeword cannot be decoded, or when the decoder would change a
+ * trusted sector (a miscorrection): then nothing is known about the
+ * unverified sectors.
  */
 static int syndrome_check(const rs03_chunk *c, unsigned long i,
                           const unsigned char *erased,
                           const unsigned char *trusted,
-                          unsigned char *changed)
+                          unsigned char *changed,
+                          unsigned char *filled)
 {
     int erased_pos[MAXSYM];
     int nerased = 0, layer, b;
     unsigned char sym[MAXSYM], orig[MAXSYM];
 
     memset(changed, 0, GF_FIELDMAX);
+    if (filled) {
+        memset(filled, 0, GF_FIELDMAX);
+    }
     for (layer = 0; layer < GF_FIELDMAX; layer++) {
         if (erased[layer]) {
             erased_pos[nerased++] = layer;
@@ -1015,10 +1022,16 @@ static int syndrome_check(const rs03_chunk *c, unsigned long i,
             return -1;
         }
         for (layer = 0; layer < GF_FIELDMAX; layer++) {
-            if (sym[layer] != orig[layer] && !erased[layer]) {
-                if (trusted[layer]) {
-                    return -1;
+            if (sym[layer] == orig[layer]) {
+                continue;
+            }
+            if (erased[layer]) {
+                if (filled) {
+                    filled[layer] = 1;
                 }
+            } else if (trusted[layer]) {
+                return -1;
+            } else {
                 changed[layer] = 1;
             }
         }
@@ -1097,7 +1110,7 @@ static int parity_confirms(rs03_io *io, const rs03_layout *L,
         }
     }
     if (2 * match > present
-        && syndrome_check(&c, 0, erased, trusted, changed) == 0) {
+        && syndrome_check(&c, 0, erased, trusted, changed, NULL) == 0) {
         rc = 1;
         for (layer = 0; layer < GF_FIELDMAX; layer++) {
             if (changed[layer]) {
@@ -1150,6 +1163,20 @@ long rs03_verify(rs03_io *io, const rs03_layout *L, unsigned char *bad)
     return rs03_verify_map(io, L, NULL, bad);
 }
 
+/* Is the 2048-byte sector at `p` all zeros?  That is what dd
+ * (conv=noerror,sync) and ddrescue leave for a sector the drive could
+ * not read (#1189). */
+static int all_zero(const unsigned char *p)
+{
+    size_t b;
+    for (b = 0; b < RS03_SECTOR_SIZE; b++) {
+        if (p[b] != 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 /* Bit s of the read-error map, 0 without one. */
 static int unreadable(const unsigned char *map, unsigned long s)
 {
@@ -1179,9 +1206,10 @@ long rs03_verify_map(rs03_io *io, const rs03_layout *L,
     }
     result = -1;
 
-    /* Pass 1: every data sector against the CRC slot that covers it, and
-     * every CRC sector's own CrcBlock.  The slots for position 0 are in
-     * the last CRC sector. */
+    /* Pass 1: every data sector against the CRC slot that covers it,
+     * every CRC sector's own CrcBlock, and every parity sector for the
+     * zeros of an unreadable one.  The slots for position 0 are in the
+     * last CRC sector. */
     prev_missing = L->first_crc_pos + spl - 1 >= io->nsec;
     memset(prev, 0, sizeof(prev));
     if (!prev_missing
@@ -1190,13 +1218,26 @@ long rs03_verify_map(rs03_io *io, const rs03_layout *L,
     }
     for (p0 = 0; p0 < spl; p0 += k) {
         k = spl - p0 < c.kmax ? spl - p0 : c.kmax;
-        if (chunk_load(&c, p0, k, 0, ndl + 1) != 0) {
+        if (chunk_load(&c, p0, k, 0, GF_FIELDMAX) != 0) {
             goto done;
         }
         for (i = 0; i < k; i++) {
             const unsigned char *slots;
             int slots_missing;
             pos = p0 + i;
+            /* #1189: an all-zero parity sector is an erasure.  dd and
+             * ddrescue zero-fill what the drive could not read, and no
+             * CRC covers parity, so without this each one cost the
+             * decoder two roots as an unknown error.  Parity of a real
+             * codeword is all zero only by a chance far below 2^-1000
+             * (every CRC sector carries non-zero slots), and an erased
+             * good sector costs one root, never a wrong byte. */
+            for (layer = ndl + 1; layer < GF_FIELDMAX; layer++) {
+                unsigned long sec = rs03_sector_index(L, layer, pos);
+                if (sec < io->nsec && all_zero(chunk_sec(&c, layer, i))) {
+                    rs03_set_bit(bad, sec, 1);
+                }
+            }
             if (L->first_crc_pos + pos < io->nsec
                 && rs03_crcblock_valid(chunk_sec(&c, ndl, i))) {
                 rs03_set_bit(crc_ok, pos, 1);
@@ -1261,9 +1302,15 @@ long rs03_verify_map(rs03_io *io, const rs03_layout *L,
     }
 
     /* Pass 2: the data sectors a damaged CRC sector vouched for are
-     * unverified.  Decode their codeword with only the known erasures:
-     * a sector the decoder must change is damaged, the rest are good.
-     * If the codeword cannot be decoded, keep the CRC verdict above. */
+     * unverified.  Decode their codeword with only the known erasures
+     * (missing sectors, the map's, the damaged CRC sector, and the
+     * parity sectors flagged above): a sector the decoder must change
+     * is damaged, the rest are good.  If that fails, try again with the
+     * all-zero data sectors as erasures as well (#1189): dd zero-fills
+     * an unreadable sector, and as an unknown error each costs two
+     * roots.  Of those, only one the decoder rebuilds differently is
+     * damaged: a sector of zeros may be right (an ISO holds many).  If
+     * the codeword still cannot be decoded, keep the CRC verdict above. */
     for (p0 = 0; p0 < spl; p0 += k) {
         int any = 0;
         k = spl - p0 < c.kmax ? spl - p0 : c.kmax;
@@ -1280,6 +1327,9 @@ long rs03_verify_map(rs03_io *io, const rs03_layout *L,
         }
         for (i = 0; i < k; i++) {
             unsigned char erased[MAXSYM], trusted[MAXSYM], changed[MAXSYM];
+            unsigned char guessed[MAXSYM], filled[MAXSYM];
+            int nguessed = 0, ok;
+            memset(filled, 0, sizeof(filled));
             pos = p0 + i;
             if (!rs03_bit(suspect, (pos + spl - 1) % spl)) {
                 continue;
@@ -1288,20 +1338,38 @@ long rs03_verify_map(rs03_io *io, const rs03_layout *L,
                 unsigned long sec = rs03_sector_index(L, layer, pos);
                 erased[layer] = (unsigned char) (sec >= io->nsec
                     || (layer == ndl ? rs03_bit(suspect, pos)
-                                     : unreadable(map, sec)));
+                        : layer > ndl ? rs03_bit(bad, sec)
+                        : unreadable(map, sec)));
                 trusted[layer] = (unsigned char) (layer == ndl
                     && nblocks > 0 && rs03_bit(crc_ok, pos));
+                guessed[layer] = 0;
                 if (erased[layer]) {
                     rs03_set_bit(bad, sec, 1);
                 }
             }
-            if (syndrome_check(&c, i, erased, trusted, changed) != 0) {
+            ok = syndrome_check(&c, i, erased, trusted, changed, NULL) == 0;
+            if (!ok) {
+                for (layer = 0; layer < ndl; layer++) {
+                    if (!erased[layer]
+                        && all_zero(chunk_sec(&c, layer, i))) {
+                        guessed[layer] = 1;
+                        erased[layer] = 1;
+                        nguessed++;
+                    }
+                }
+                ok = nguessed > 0
+                     && syndrome_check(&c, i, erased, trusted, changed,
+                                       filled) == 0;
+            }
+            if (!ok) {
                 continue;
             }
             for (layer = 0; layer < GF_FIELDMAX; layer++) {
-                if (!erased[layer]) {
-                    rs03_set_bit(bad, rs03_sector_index(L, layer, pos),
-                                 changed[layer]);
+                unsigned long sec = rs03_sector_index(L, layer, pos);
+                if (guessed[layer]) {
+                    rs03_set_bit(bad, sec, filled[layer]);
+                } else if (!erased[layer]) {
+                    rs03_set_bit(bad, sec, changed[layer]);
                 }
             }
         }
@@ -1515,15 +1583,131 @@ long rs03_map_read(FILE *f, unsigned long total_sectors, unsigned char *map,
 }
 
 /* ---- repair --------------------------------------------------------- */
+/*
+ * Repair streams the image a chunk of codeword positions at a time, as
+ * verify does.  Each position with a flagged sector is decoded into a
+ * scratch codeword; only when every one of its 2048 byte-codewords
+ * decodes -- and, for rs03_repair, the result passes the checks below
+ * -- are the sectors it changed copied back and written.  A position
+ * that fails is left exactly as the image holds it, and every other
+ * position is still repaired (#1188): one position past its parity
+ * must not cost the heir every sector the parity can rebuild.
+ *
+ * The checks (rs03_repair, #1188).  Within the parity a decode is right;
+ * past it the decoder can land on another codeword and report success.
+ * So a decoded position is written only when what it rebuilt agrees
+ * with the CRC layer:
+ *
+ *   - every data sector must match its CRC slot, when the CRC sector of
+ *     the previous position (which holds those slots: the chain-back
+ *     above) is trusted;
+ *   - the position's own CRC sector must carry a valid CrcBlock, in an
+ *     image that has CrcBlocks; in one that has none, a CRC sector
+ *     verify found good must come out unchanged.
+ *
+ * A CRC sector is trusted when its content as the image will hold it
+ * (rebuilt, or as it was) carries a valid CrcBlock or, in an image with
+ * no CrcBlocks, when verify found it good.  The parity sectors, and data
+ * whose CRC sector is not trusted, have no check of their own: for them
+ * the proof is the decode, which the checks above test through every
+ * CRC-covered sector of the same codeword.  A rebuilt codeword that
+ * agrees with the trusted CRCs of all ndata - 1 data sectors and with a
+ * valid CrcBlock agrees with the true codeword in ndata places, and two
+ * codewords that differ do so in at least nroots + 1 = 256 - ndata
+ * places: it is the true codeword, short of a CRC-32 collision.
+ */
 
-long rs03_fix(rs03_io *io, const rs03_layout *L, const unsigned char *bad)
+/* Decode codeword position `i` of chunk `c`, with the erasures
+ * `erased_pos`, into `cand` (255 sectors, layer by layer).  0 if every
+ * one of the 2048 byte-codewords decodes, else -1: a failure at any byte
+ * fails the position (#1071). */
+static int decode_position(const rs03_chunk *c, unsigned long i,
+                           const int *erased_pos, int nerased,
+                           unsigned char *cand)
+{
+    unsigned char sym[MAXSYM];
+    int layer, b;
+    for (b = 0; b < RS03_SECTOR_SIZE; b++) {
+        for (layer = 0; layer < GF_FIELDMAX; layer++) {
+            sym[layer] = chunk_sec(c, layer, i)[b];
+        }
+        if (decode_codeword(sym, erased_pos, nerased, c->L->nroots) != 0) {
+            return -1;
+        }
+        for (layer = 0; layer < GF_FIELDMAX; layer++) {
+            cand[(size_t) layer * RS03_SECTOR_SIZE + b] = sym[layer];
+        }
+    }
+    return 0;
+}
+
+/* The layers flagged in `bad` at position `pos`, in ascending order;
+ * returns how many. */
+static int position_erasures(const rs03_layout *L, const unsigned char *bad,
+                             unsigned long pos, int *erased_pos)
+{
+    int layer, n = 0;
+    for (layer = 0; layer < GF_FIELDMAX; layer++) {
+        if (rs03_bit(bad, rs03_sector_index(L, layer, pos))) {
+            erased_pos[n++] = layer;
+        }
+    }
+    return n;
+}
+
+/* Does the CRC sector `sec` vouch for the data it covers?  `flagged`:
+ * verify found it damaged. */
+static int crc_trusted(const unsigned char *sec, int blocks, int flagged)
+{
+    return rs03_crcblock_valid(sec) || (!blocks && !flagged);
+}
+
+/* The checks above, for the codeword `cand` rebuilt at a position.
+ * `slots` is the previous position's CRC sector as the image will hold
+ * it, used when `slots_ok`; `own_crc` is this position's CRC sector as
+ * the image holds it, `crc_flagged` whether verify flagged it. */
+static int rebuild_proven(const rs03_layout *L, const unsigned char *cand,
+                          const unsigned char *slots, int slots_ok,
+                          const unsigned char *own_crc, int crc_flagged,
+                          int blocks)
+{
+    int layer, ndl = L->ndata - 1;
+    const unsigned char *crc = cand + (size_t) ndl * RS03_SECTOR_SIZE;
+    if (slots_ok) {
+        for (layer = 0; layer < ndl; layer++) {
+            if (rd_u32le(slots + (size_t) layer * 4)
+                != rs03_crc32(cand + (size_t) layer * RS03_SECTOR_SIZE,
+                              RS03_SECTOR_SIZE)) {
+                return 0;
+            }
+        }
+    }
+    if (blocks) {
+        return rs03_crcblock_valid(crc);
+    }
+    return crc_flagged || memcmp(crc, own_crc, RS03_SECTOR_SIZE) == 0;
+}
+
+/* rs03_fix (prove 0) and rs03_repair (prove 1). */
+static long fix_core(rs03_io *io, const rs03_layout *L,
+                     const unsigned char *bad, int prove,
+                     unsigned char *failed, rs03_repair_report *rep)
 {
     rs03_chunk c;
-    unsigned long p0, k, i;
-    long uncorrectable = 0;
-    unsigned char *changed;
-    int layer, b;
+    rs03_repair_report r;
+    unsigned long spl = L->sectors_per_layer, p0, k, i, q;
+    int ndl = L->ndata - 1, layer, blocks = 0, prev_ok = 0;
+    unsigned char *changed = NULL, *cand = NULL;
+    unsigned char prev[RS03_SECTOR_SIZE];
+    long result = -2;
 
+    memset(&r, 0, sizeof(r));
+    if (rep) {
+        *rep = r;
+    }
+    if (failed) {
+        memset(failed, 0, RS03_BITMAP_BYTES(spl));
+    }
     if (io->nsec < L->total_sectors) {
         return -1;
     }
@@ -1531,15 +1715,55 @@ long rs03_fix(rs03_io *io, const rs03_layout *L, const unsigned char *bad)
         return -2;
     }
     changed = (unsigned char *) malloc((size_t) GF_FIELDMAX * c.kmax);
-    if (!changed) {
-        free(c.buf);
-        return -2;
+    cand = (unsigned char *) malloc((size_t) GF_FIELDMAX * RS03_SECTOR_SIZE);
+    if (!changed || !cand) {
+        goto done;
+    }
+    result = -1;
+
+    if (prove) {
+        /* Has the image CrcBlocks?  When any CRC sector has one, verify
+         * flags every CRC sector that lacks one, so the first it found
+         * good says. */
+        for (q = 0; q < spl && rs03_bit(bad, L->first_crc_pos + q); q++) {
+            ;
+        }
+        if (q < spl) {
+            if (io->read(io->ctx, L->first_crc_pos + q, 1, prev) != 0) {
+                goto done;
+            }
+            blocks = rs03_crcblock_valid(prev);
+        }
+        /* Position 0's slots are in the last CRC sector: as the image
+         * holds it if verify found it good, else as its own position
+         * rebuilds it, when that carries a valid CrcBlock. */
+        q = spl - 1;
+        if (io->read(io->ctx, L->first_crc_pos + q, 1, prev) != 0) {
+            goto done;
+        }
+        if (!rs03_bit(bad, L->first_crc_pos + q)) {
+            prev_ok = crc_trusted(prev, blocks, 0);
+        } else {
+            int erased_pos[MAXSYM];
+            int n = position_erasures(L, bad, q, erased_pos);
+            if (n <= L->nroots) {
+                if (chunk_load(&c, q, 1, 0, GF_FIELDMAX) != 0) {
+                    goto done;
+                }
+                if (decode_position(&c, 0, erased_pos, n, cand) == 0
+                    && rs03_crcblock_valid(
+                           cand + (size_t) ndl * RS03_SECTOR_SIZE)) {
+                    memcpy(prev, cand + (size_t) ndl * RS03_SECTOR_SIZE,
+                           RS03_SECTOR_SIZE);
+                    prev_ok = 1;
+                }
+            }
+        }
     }
 
-    for (p0 = 0; p0 < L->sectors_per_layer; p0 += k) {
-        int any = 0;
-        k = L->sectors_per_layer - p0 < c.kmax
-          ? L->sectors_per_layer - p0 : c.kmax;
+    for (p0 = 0; p0 < spl; p0 += k) {
+        int any = 0, cur_ok = 0;
+        k = spl - p0 < c.kmax ? spl - p0 : c.kmax;
         for (layer = 0; layer < GF_FIELDMAX && !any; layer++) {
             unsigned long first = rs03_sector_index(L, layer, p0);
             for (i = 0; i < k; i++) {
@@ -1553,60 +1777,69 @@ long rs03_fix(rs03_io *io, const rs03_layout *L, const unsigned char *bad)
             continue;
         }
         if (chunk_load(&c, p0, k, 0, GF_FIELDMAX) != 0) {
-            uncorrectable = -1;
             goto done;
+        }
+        if (prove && p0 > 0) {
+            /* The positions before are written back already: the image
+             * holds the CRC sector of position p0-1 as it will stay. */
+            q = L->first_crc_pos + p0 - 1;
+            if (io->read(io->ctx, q, 1, prev) != 0) {
+                goto done;
+            }
+            prev_ok = crc_trusted(prev, blocks, rs03_bit(bad, q));
         }
         memset(changed, 0, (size_t) GF_FIELDMAX * c.kmax);
 
         for (i = 0; i < k; i++) {
-            /* Which layers are erased at this codeword position? Same for
-             * all 2048 byte-offsets, so compute the erasure set once. */
             int erased_pos[MAXSYM];
-            int nerased = 0, failed = 0;
+            int nerased, ok, slots_ok = i == 0 ? prev_ok : cur_ok;
             unsigned long pos = p0 + i;
+            unsigned long crc_sec = L->first_crc_pos + pos;
+            const unsigned char *slots = i == 0 ? prev
+                                       : chunk_sec(&c, ndl, i - 1);
+            unsigned char *own_crc = chunk_sec(&c, ndl, i);
 
-            for (layer = 0; layer < GF_FIELDMAX; layer++) {
-                if (rs03_bit(bad, rs03_sector_index(L, layer, pos))) {
-                    erased_pos[nerased++] = layer;
+            nerased = position_erasures(L, bad, pos, erased_pos);
+            if (nerased > 0) {
+                r.positions++;
+                /* Like dvdisaster, the decoder starts from the erased
+                 * bytes as they are and applies corrections; any sector
+                 * it changes -- erased, or an error it located -- is
+                 * written back. */
+                ok = nerased <= L->nroots
+                     && decode_position(&c, i, erased_pos, nerased,
+                                        cand) == 0;
+                if (ok && prove
+                    && !rebuild_proven(L, cand, slots, slots_ok, own_crc,
+                                       rs03_bit(bad, crc_sec), blocks)) {
+                    ok = 0;
+                    r.refuted++;
                 }
-            }
-            if (nerased == 0) {
-                continue;
-            }
-            if (nerased > L->nroots) {
-                uncorrectable++;
-                continue;
-            }
-
-            /* Repair each byte-offset's codeword.  Like dvdisaster, the
-             * decoder keeps the (corrupted) erased bytes in place and
-             * applies XOR corrections; any symbol it changes -- erased or
-             * an error it located -- is written back. */
-            for (b = 0; b < RS03_SECTOR_SIZE; b++) {
-                unsigned char sym[MAXSYM];
-                for (layer = 0; layer < GF_FIELDMAX; layer++) {
-                    sym[layer] = chunk_sec(&c, layer, i)[b];
-                }
-                if (decode_codeword(sym, erased_pos, nerased,
-                                    L->nroots) != 0) {
-                    /* Count the position whatever byte failed (#1071);
-                     * none of it is written back. */
-                    failed = 1;
-                    break;
-                }
-                for (layer = 0; layer < GF_FIELDMAX; layer++) {
-                    unsigned char *p = chunk_sec(&c, layer, i) + b;
-                    if (*p != sym[layer]) {
-                        *p = sym[layer];
-                        changed[(size_t) layer * c.kmax + i] = 1;
+                if (ok) {
+                    for (layer = 0; layer < GF_FIELDMAX; layer++) {
+                        unsigned char *sec = chunk_sec(&c, layer, i);
+                        const unsigned char *now =
+                            cand + (size_t) layer * RS03_SECTOR_SIZE;
+                        if (memcmp(sec, now, RS03_SECTOR_SIZE) != 0) {
+                            memcpy(sec, now, RS03_SECTOR_SIZE);
+                            changed[(size_t) layer * c.kmax + i] = 1;
+                            r.repaired++;
+                        } else if (rs03_bit(bad, rs03_sector_index(
+                                       L, layer, pos))) {
+                            r.repaired++;
+                        }
+                    }
+                } else {
+                    r.failed++;
+                    r.left += (unsigned long) nerased;
+                    if (failed) {
+                        rs03_set_bit(failed, pos, 1);
                     }
                 }
             }
-            if (failed) {
-                uncorrectable++;
-                for (layer = 0; layer < GF_FIELDMAX; layer++) {
-                    changed[(size_t) layer * c.kmax + i] = 0;
-                }
+            if (prove) {
+                cur_ok = crc_trusted(own_crc, blocks,
+                                     rs03_bit(bad, crc_sec));
             }
         }
 
@@ -1626,18 +1859,33 @@ long rs03_fix(rs03_io *io, const rs03_layout *L, const unsigned char *bad)
                 }
                 if (io->write(io->ctx, first + i, run,
                               chunk_sec(&c, layer, i)) != 0) {
-                    uncorrectable = -1;
                     goto done;
                 }
                 i += run;
             }
         }
     }
+    result = (long) r.failed;
 
 done:
+    if (rep) {
+        *rep = r;
+    }
     free(changed);
+    free(cand);
     free(c.buf);
-    return uncorrectable;
+    return result;
+}
+
+long rs03_fix(rs03_io *io, const rs03_layout *L, const unsigned char *bad)
+{
+    return fix_core(io, L, bad, 0, NULL, NULL);
+}
+
+long rs03_repair(rs03_io *io, const rs03_layout *L, const unsigned char *bad,
+                 unsigned char *failed, rs03_repair_report *rep)
+{
+    return fix_core(io, L, bad, 1, failed, rep);
 }
 
 /* ---- encode / augment ----------------------------------------------- */

@@ -387,7 +387,8 @@ class LcsasEccRunner(SubprocessRunnerBase):
 
     ``lcsas-ecc`` exit-code contract (see recovery/src/lcsas-ecc/main.c):
       0  success (verify: no damage; fix/augment: succeeded / no repair needed)
-      1  damage found (verify) / uncorrectable codewords remain (fix)
+      1  damage found (verify) / damage remains (fix: every sector it could
+         repair is written, the rest are left as they were, #1188)
       2  no RS03 ECC header (not an augmented image)
       3  usage / I/O / structural / encode error
     """
@@ -484,10 +485,13 @@ class LcsasEccRunner(SubprocessRunnerBase):
         """Repair the image in place using its embedded RS03 parity.
 
         Returns True iff the image is intact after the repair attempt.
-        ``lcsas-ecc fix`` repairs atomically (it refuses to write a
-        partial repair when damage exceeds RS03 capacity), so its exit
-        code is an authoritative success signal — unlike dvdisaster ``-f``
-        we do not need a re-verify round trip.
+        ``lcsas-ecc fix`` re-verifies the repaired copy itself and exits 0
+        only when it is intact, so its exit code is an authoritative
+        success signal — unlike dvdisaster ``-f`` we do not need a
+        re-verify round trip.  Where the damage exceeds the parity at some
+        codeword positions it still writes every sector it can prove
+        repaired (#1188) and exits 1: the image is better than before,
+        but not intact, so this returns False.
         """
         if not iso_path.exists():
             raise FileNotFoundError(f"ISO file not found: {iso_path}")
@@ -503,7 +507,8 @@ class LcsasEccRunner(SubprocessRunnerBase):
             if result.returncode != 0:
                 _logger.info(
                     "lcsas-ecc fix could not fully repair %s "
-                    "(damage exceeds RS03 capacity)",
+                    "(damage exceeds RS03 capacity in places; the sectors "
+                    "it could repair are written)",
                     iso_path.name,
                 )
             return result.returncode == 0

@@ -525,7 +525,8 @@ def test_lcsas_ecc_repairs_crc_layer_damage(tmp_path: Path) -> None:
     r = subprocess.run([ecc_bin, "verify", str(iso)],
                        capture_output=True, text=True)
     assert r.returncode == 1, r.stdout + r.stderr
-    assert "-- 2 damaged data sector(s)" in r.stdout, r.stdout
+    assert "-- 2 damaged sector(s): 1 data, 1 CRC, 0 parity" in r.stdout, (
+        r.stdout)
     assert ecc.repair_iso(iso) is True, "lcsas-ecc must repair it"
     assert ecc.verify_iso(iso) is True
     assert dvd.verify_iso(iso) is True, "dvdisaster must agree it is intact"
@@ -589,7 +590,8 @@ def test_lcsas_ecc_rebuilds_damaged_dvdisaster_header(
                        capture_output=True, text=True)
     assert r.returncode == 1, r.stdout + r.stderr
     assert "recorded in its CRC blocks" in r.stderr, r.stderr
-    assert "-- 1 damaged data sector(s)" in r.stdout, r.stdout
+    assert "-- 1 damaged sector(s): 1 data, 0 CRC, 0 parity" in r.stdout, (
+        r.stdout)
 
     r = subprocess.run([ecc_bin, "fix", str(iso)],
                        capture_output=True, text=True)
@@ -630,12 +632,13 @@ def test_lcsas_ecc_map_repairs_past_crc_only_capacity(tmp_path: Path) -> None:
     """#1067: a ddrescue read-error map makes unreadable sectors erasures.
 
     On a REAL dvdisaster image, one codeword position loses 10 data
-    sectors (the CRC layer flags them) and enough parity sectors (which
-    nothing flags: the decoder meets them as unknown errors at two roots
-    each) to exceed the parity without the map.  `lcsas-ecc fix` fails
-    without it; with `--map` every loss is an erasure at one root each,
-    and the image is restored byte-identically -- which dvdisaster then
-    accepts as intact."""
+    sectors (the CRC layer flags them) and enough parity sectors, read
+    back as garbage (which nothing flags: the decoder meets them as
+    unknown errors at two roots each), to exceed the parity without the
+    map.  `lcsas-ecc fix` fails without it; with `--map` every loss is an
+    erasure at one root each, and the image is restored byte-identically
+    -- which dvdisaster then accepts as intact.  (Parity read back as
+    zeros needs no map since #1189: the next test.)"""
     ecc_bin = _resolve_lcsas_ecc()
     if ecc_bin is None:
         pytest.skip("no runnable lcsas-ecc (build: make -C recovery ecc-arches)")
@@ -655,8 +658,10 @@ def test_lcsas_ecc_map_repairs_past_crc_only_capacity(tmp_path: Path) -> None:
         layer * spl + pos for layer in range(ndata, ndata + n_parity)
     ]
     buf = bytearray(original)
-    for s in victims:
+    for s in victims[:n_data]:
         buf[s * SECTOR:(s + 1) * SECTOR] = bytes(SECTOR)
+    for s in victims[n_data:]:
+        buf[s * SECTOR:(s + 1) * SECTOR] = b"\xa5" * SECTOR
     iso.write_bytes(bytes(buf))
     damaged = bytes(buf)
     del buf
@@ -674,6 +679,117 @@ def test_lcsas_ecc_map_repairs_past_crc_only_capacity(tmp_path: Path) -> None:
     assert f"{len(victims)} unreadable sector(s)" in r.stderr, r.stderr
     assert iso.read_bytes() == original, "repair was not byte-identical"
     assert SubprocessDVDisasterRunner().verify_iso(iso) is True
+
+
+def _nonzero(original: bytes, sectors: list[int]) -> int:
+    """How many of `sectors` hold something other than zeros in the good
+    image: zeroing one that is zeros already (the ISO's own padding) is
+    no damage, and verify rightly does not count it."""
+    zero = bytes(SECTOR)
+    return sum(original[s * SECTOR:(s + 1) * SECTOR] != zero for s in sectors)
+
+
+def _geometry(original: bytes) -> tuple[int, int, int]:
+    """(ndata, nroots, sectors per layer) from the image's RS03 header."""
+    hdr = _header_sector(original) * SECTOR
+    ndata = int.from_bytes(original[hdr + 76:hdr + 80], "little")
+    nroots = int.from_bytes(original[hdr + 80:hdr + 84], "little")
+    spl = int.from_bytes(original[hdr + 120:hdr + 128], "little")
+    assert ndata + nroots == 255 and 255 * spl == len(original) // SECTOR
+    return ndata, nroots, spl
+
+
+def test_lcsas_ecc_zero_filled_parity_needs_no_map(tmp_path: Path) -> None:
+    """#1189 on a REAL dvdisaster image: dd writes zeros for a sector it
+    cannot read.  The same loss as the map test above, but read back as
+    zeros (what `dd conv=noerror,sync` leaves), is repaired WITHOUT a
+    map: an all-zero parity sector is an erasure, as the map would make
+    it.  Before #1189 the zeros met the decoder as unknown errors and
+    fix failed."""
+    ecc_bin = _resolve_lcsas_ecc()
+    if ecc_bin is None:
+        pytest.skip("no runnable lcsas-ecc (build: make -C recovery ecc-arches)")
+
+    iso, original = _augmented_fixture(tmp_path, RNG_SEED + 29)
+    ndata, nroots, spl = _geometry(original)
+    n_data = 10
+    n_parity = (nroots - n_data) // 2 + 1          # n_data + 2*n_parity > nroots
+    pos = DAMAGE_START_SECTOR
+    victims = [layer * spl + pos for layer in range(n_data)] + [
+        layer * spl + pos for layer in range(ndata, ndata + n_parity)
+    ]
+    buf = bytearray(original)
+    for s in victims:
+        buf[s * SECTOR:(s + 1) * SECTOR] = bytes(SECTOR)
+    iso.write_bytes(bytes(buf))
+    del buf
+
+    n_bad = _nonzero(original, victims[:n_data])
+    r = subprocess.run([ecc_bin, "verify", str(iso)],
+                       capture_output=True, text=True)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert (f"-- {n_bad + n_parity} damaged sector(s): {n_bad} data, 0 CRC, "
+            f"{n_parity} parity") in r.stdout, r.stdout
+    r = subprocess.run([ecc_bin, "fix", str(iso)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert iso.read_bytes() == original, "repair was not byte-identical"
+    assert SubprocessDVDisasterRunner().verify_iso(iso) is True
+
+
+def test_lcsas_ecc_partial_repair_keeps_every_proven_sector(
+    tmp_path: Path,
+) -> None:
+    """#1188 on a REAL dvdisaster image: one codeword position past its
+    parity no longer costs the repair of the others.
+
+    Position 100 loses every data sector, its CRC sector and 90 parity
+    sectors (175 > 170 roots); position 200 loses one data sector of the
+    files.  `lcsas-ecc fix` (through the owner-side runner) repairs
+    position 200 in place, leaves position 100 exactly as it was, and
+    reports failure (exit 1 -> False), so the caller still knows damage
+    remains.  The old fix refused to write anything."""
+    from lcsas.ecc.dvdisaster import LcsasEccRunner
+
+    ecc_bin = _resolve_lcsas_ecc()
+    if ecc_bin is None:
+        pytest.skip("no runnable lcsas-ecc (build: make -C recovery ecc-arches)")
+
+    iso, original = _augmented_fixture(tmp_path, RNG_SEED + 31)
+    ndata, nroots, spl = _geometry(original)
+    lost, kept = DAMAGE_START_SECTOR, 2 * DAMAGE_START_SECTOR
+    data_lost = [layer * spl + lost for layer in range(ndata - 1)]
+    victims = data_lost + [
+        layer * spl + lost for layer in range(ndata - 1, ndata + 90)
+    ]                                    # the CRC sector, 90 parity sectors
+    left = _nonzero(original, data_lost) + 1 + 90
+    assert left > nroots, "the damage at `lost` must exceed the parity"
+    assert _nonzero(original, [kept]) == 1      # layer 0: the files' data
+    victims.append(kept)
+    buf = bytearray(original)
+    for s in victims:
+        buf[s * SECTOR:(s + 1) * SECTOR] = bytes(SECTOR)
+    iso.write_bytes(bytes(buf))
+    damaged = bytes(buf)
+    del buf
+
+    r = subprocess.run([ecc_bin, "fix", str(iso), "--out",
+                        str(tmp_path / "copy.iso")],
+                       capture_output=True, text=True)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert f"-- 1 sector(s) reconstructed, {left} still damaged" in r.stdout, (
+        r.stdout)
+    (tmp_path / "copy.iso").unlink()
+
+    assert LcsasEccRunner(ecc_binary=ecc_bin).repair_iso(iso) is False, (
+        "a part repair must still report that damage remains"
+    )
+    repaired = iso.read_bytes()
+    assert len(repaired) == len(original)
+    for s in range(len(original) // SECTOR):
+        want = damaged if s % spl == lost else original
+        assert repaired[s * SECTOR:(s + 1) * SECTOR] == \
+            want[s * SECTOR:(s + 1) * SECTOR], f"sector {s}"
 
 
 def _file_sha(path: Path) -> str:
@@ -766,7 +882,8 @@ def test_lcsas_ecc_computes_layout_without_header_or_crcblocks(
     assert "computed from its ISO volume size and medium size" in r.stderr, (
         r.stderr
     )
-    assert "-- 1 damaged data sector(s)" in r.stdout, r.stdout
+    assert "-- 1 damaged sector(s): 1 data, 0 CRC, 0 parity" in r.stdout, (
+        r.stdout)
 
     # A wrong medium size: 510 sectors appended put the image size two
     # layers past its own (spl+2 and either side), and past the CD-R

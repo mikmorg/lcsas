@@ -6,7 +6,9 @@
  * helper, and full small-image encode -> corrupt -> verify -> fix ->
  * byte-identical round trips with NO dvdisaster dependency (the
  * always-on gate path), including damage to the CRC layer itself
- * (#1066) in images with and without CrcBlocks.
+ * (#1066) in images with and without CrcBlocks, a part repair that
+ * keeps every position it can prove (#1188), and zero-filled sectors
+ * as erasures (#1189).
  *
  * The encoder here is a TEST FIXTURE GENERATOR, not part of the shipped
  * tool: it builds a small, unpadded RS03-format image so verify/fix can
@@ -283,13 +285,15 @@ static long mem_verify(unsigned char *img, size_t len, const rs03_layout *L,
     return rs03_verify(&io, L, bad);
 }
 
+/* The repair lcsas-ecc fix runs: rs03_repair, which writes a position
+ * only when the CRC layer bears its decode out (#1188). */
 static long mem_fix(unsigned char *img, size_t len, const rs03_layout *L,
                     const unsigned char *bad)
 {
     rs03_io io;
     rs03_mem mem;
     rs03_io_mem(&io, &mem, img, len);
-    return rs03_fix(&io, L, bad);
+    return rs03_repair(&io, L, bad, NULL, NULL);
 }
 
 static void zero_sector(unsigned char *img, unsigned long sec)
@@ -1289,10 +1293,12 @@ static void test_map_parse(void)
 
 /*
  * The capacity the map buys.  At position 1 of the fixture: 10 data
- * sectors zeroed (the CRC layer flags them) and 85 parity sectors
- * zeroed (nothing flags them: the decoder meets them as unknown errors,
- * two roots each).  10 + 2 * 85 > 170 roots: fix fails without the map.
- * With the map all 95 are erasures: 95 <= 170, repaired.
+ * sectors zeroed (the CRC layer flags them) and 85 parity sectors read
+ * back as garbage (every byte flipped: nothing flags them, the decoder
+ * meets them as unknown errors, two roots each; zeros would be flagged
+ * since #1189, test_zero_fill).  10 + 2 * 85 > 170 roots: fix fails
+ * without the map.  With the map all 95 are erasures: 95 <= 170,
+ * repaired.
  */
 static void test_map_capacity(void)
 {
@@ -1320,7 +1326,11 @@ static void test_map_capacity(void)
 
     memcpy(img, orig, len);
     for (i = 0; i < nv; i++) {
-        zero_sector(img, victims[i]);
+        if (i < 10) {
+            zero_sector(img, victims[i]);
+        } else {
+            flip_sector(img, victims[i]);
+        }
     }
     ndmg = mem_verify(img, len, &L, bad);
     CHECK(ndmg == 10, "without the map verify sees the 10 data sectors");
@@ -1329,7 +1339,11 @@ static void test_map_capacity(void)
 
     memcpy(img, orig, len);
     for (i = 0; i < nv; i++) {
-        zero_sector(img, victims[i]);
+        if (i < 10) {
+            zero_sector(img, victims[i]);
+        } else {
+            flip_sector(img, victims[i]);
+        }
         rs03_set_bit(map, victims[i], 1);
     }
     {
@@ -1403,6 +1417,221 @@ static void test_map_legacy_crc(void)
     free(orig);
 }
 
+/* ---- #1188: a part repair keeps every position it can prove -------- */
+
+/*
+ * Position 0 past its parity: its 84 data sectors flipped (the CRC layer
+ * flags them) and 87 parity sectors zeroed (flagged since #1189): 171
+ * erasures > 170 roots.  Positions 1 and 2 lose one data sector each.
+ * The old fix refused to write anything; the repair now rebuilds
+ * positions 1 and 2 byte-identically, leaves position 0 exactly as it
+ * was, and says which position it could not repair.
+ */
+static void test_partial_repair(void)
+{
+    rs03_layout L;
+    size_t len;
+    unsigned char *orig = build_image(&L, &len);
+    unsigned char *img, *damaged, *bad, *failed;
+    rs03_repair_report rep;
+    rs03_io io;
+    rs03_mem mem;
+    unsigned long s;
+    long n;
+    int layer, same = 1, only0 = 1;
+
+    if (!orig) { fails++; return; }
+    img = (unsigned char *) malloc(len);
+    damaged = (unsigned char *) malloc(len);
+    bad = (unsigned char *) malloc(RS03_BITMAP_BYTES(L.total_sectors));
+    failed = (unsigned char *) malloc(RS03_BITMAP_BYTES(SPL));
+    if (!img || !damaged || !bad || !failed) {
+        free(img); free(damaged); free(bad); free(failed); free(orig);
+        fails++;
+        return;
+    }
+    memcpy(img, orig, len);
+    for (layer = 0; layer < L.ndata - 1; layer++) {
+        flip_sector(img, rs03_sector_index(&L, layer, 0));
+    }
+    for (layer = L.ndata; layer < L.ndata + 87; layer++) {
+        zero_sector(img, rs03_sector_index(&L, layer, 0));
+    }
+    flip_sector(img, rs03_sector_index(&L, 3, 1));
+    flip_sector(img, rs03_sector_index(&L, 5, 2));
+    memcpy(damaged, img, len);
+
+    CHECK(mem_verify(img, len, &L, bad) == 84 + 87 + 2,
+          "partial: verify counts every damaged sector");
+    rs03_io_mem(&io, &mem, img, len);
+    n = rs03_repair(&io, &L, bad, failed, &rep);
+    CHECK(n == 1, "partial: one position is left unrepaired");
+    CHECK(rs03_bit(failed, 0) && !rs03_bit(failed, 1)
+          && !rs03_bit(failed, 2),
+          "partial: it is the position past its parity");
+    CHECK(rep.positions == 3 && rep.failed == 1 && rep.refuted == 0
+          && rep.repaired == 2 && rep.left == 171,
+          "partial: the report counts positions and sectors");
+    for (s = 0; s < L.total_sectors; s++) {
+        const unsigned char *want = s % SPL == 0 ? damaged : orig;
+        if (memcmp(img + (size_t) s * RS03_SECTOR_SIZE,
+                   want + (size_t) s * RS03_SECTOR_SIZE,
+                   RS03_SECTOR_SIZE) != 0) {
+            same = 0;
+        }
+    }
+    CHECK(same, "partial: positions 1 and 2 repaired byte-identically, "
+                "position 0 exactly as it was");
+    CHECK(mem_verify(img, len, &L, bad) == 171,
+          "partial: verify then finds only the damage left");
+    for (s = 0; s < L.total_sectors; s++) {
+        if (rs03_bit(bad, s) && s % SPL != 0) {
+            only0 = 0;
+        }
+    }
+    CHECK(only0, "partial: all of it at position 0");
+
+    free(failed);
+    free(bad);
+    free(damaged);
+    free(img);
+    free(orig);
+}
+
+/*
+ * The decoder can return a wrong codeword: here position 2's whole
+ * codeword is copied over position 1, which then decodes whatever is
+ * erased in it, and a zeroed parity sector there is rebuilt as position
+ * 2 holds it.  rs03_fix trusts that and writes it; rs03_repair checks
+ * the rebuilt data against their CRC slots (in CRC sector 0), which
+ * refute it, and writes nothing (#1188: a sector is written only when
+ * it is proven right).
+ */
+static void test_repair_refutes_miscorrection(void)
+{
+    rs03_layout L;
+    size_t len;
+    unsigned char *orig = build_image(&L, &len);
+    unsigned char *img, *damaged, *bad, *failed;
+    rs03_repair_report rep;
+    rs03_io io;
+    rs03_mem mem;
+    unsigned long victim;
+    int layer;
+
+    if (!orig) { fails++; return; }
+    img = (unsigned char *) malloc(len);
+    damaged = (unsigned char *) malloc(len);
+    bad = (unsigned char *) calloc(RS03_BITMAP_BYTES(L.total_sectors), 1);
+    failed = (unsigned char *) malloc(RS03_BITMAP_BYTES(SPL));
+    if (!img || !damaged || !bad || !failed) {
+        free(img); free(damaged); free(bad); free(failed); free(orig);
+        fails++;
+        return;
+    }
+    memcpy(img, orig, len);
+    for (layer = 0; layer < GF_FIELDMAX; layer++) {
+        memcpy(img + (size_t) rs03_sector_index(&L, layer, 1)
+                     * RS03_SECTOR_SIZE,
+               orig + (size_t) rs03_sector_index(&L, layer, 2)
+                      * RS03_SECTOR_SIZE,
+               RS03_SECTOR_SIZE);
+    }
+    victim = rs03_sector_index(&L, L.ndata, 1);
+    zero_sector(img, victim);
+    rs03_set_bit(bad, victim, 1);
+    memcpy(damaged, img, len);
+
+    rs03_io_mem(&io, &mem, img, len);
+    CHECK(rs03_repair(&io, &L, bad, failed, &rep) == 1
+          && rep.refuted == 1 && rep.repaired == 0 && rs03_bit(failed, 1),
+          "a decode the CRC layer refutes is reported, not repaired");
+    CHECK(memcmp(img, damaged, len) == 0,
+          "a decode the CRC layer refutes writes nothing");
+
+    CHECK(rs03_fix(&io, &L, bad) == 0
+          && memcmp(img + (size_t) victim * RS03_SECTOR_SIZE,
+                    orig + (size_t) rs03_sector_index(&L, L.ndata, 2)
+                           * RS03_SECTOR_SIZE, RS03_SECTOR_SIZE) == 0,
+          "rs03_fix, which trusts the decoder, would have written it");
+
+    free(failed);
+    free(bad);
+    free(damaged);
+    free(img);
+    free(orig);
+}
+
+/* ---- #1189: zero-filled sectors are erasures ------------------------ */
+
+/*
+ * dd (conv=noerror,sync) writes zeros for a sector it cannot read.
+ *
+ * Parity: at position 1, 10 data and 85 parity sectors zeroed, no map.
+ * Before #1189 nothing flagged the parity: 10 + 2 * 85 > 170 roots, and
+ * fix failed.  Now each is an erasure: 95 <= 170, repaired.
+ *
+ * A lost CRC sector: CRC sector 1 (it holds the CRCs of position 2)
+ * zeroed, 83 data sectors at position 2 zeroed, and 10 parity sectors
+ * there.  The syndromes cannot place 83 unknown errors beside 10
+ * erasures (10 + 2 * 83 > 170), so verify tries again with the zeroed
+ * data as erasures (93 + layer 83 <= 170).  Layer 83 at position 2 is
+ * the ECC header's second sector, all zeros in the good image: it is
+ * rebuilt as zeros, so it is not damaged.
+ */
+static void test_zero_fill(void)
+{
+    rs03_layout L;
+    size_t len;
+    unsigned char *orig = build_image(&L, &len);
+    unsigned char *img, *bad;
+    unsigned long hdr2;
+    int layer, i;
+
+    if (!orig) { fails++; return; }
+    img = (unsigned char *) malloc(len);
+    bad = (unsigned char *) malloc(RS03_BITMAP_BYTES(L.total_sectors));
+    if (!img || !bad) { free(img); free(bad); free(orig); fails++; return; }
+
+    memcpy(img, orig, len);
+    for (i = 0; i < 10; i++) {
+        zero_sector(img, rs03_sector_index(&L, i, 1));
+    }
+    for (i = 0; i < 85; i++) {
+        zero_sector(img, rs03_sector_index(&L, L.ndata + i, 1));
+    }
+    CHECK(mem_verify(img, len, &L, bad) == 95,
+          "zero fill: verify flags the 85 zeroed parity sectors too");
+    CHECK(mem_fix(img, len, &L, bad) == 0 && memcmp(img, orig, len) == 0,
+          "zero fill: parity zeroed past the error capacity is repaired");
+
+    memcpy(img, orig, len);
+    hdr2 = rs03_sector_index(&L, L.ndata - 2, 2);
+    CHECK(hdr2 == L.data_sectors + 1, "zero fill: layer 83 at position 2 "
+                                      "is the header's second sector");
+    zero_sector(img, L.first_crc_pos + 1);
+    for (layer = 0; layer < L.ndata - 2; layer++) {
+        zero_sector(img, rs03_sector_index(&L, layer, 2));
+    }
+    for (i = 0; i < 10; i++) {
+        zero_sector(img, rs03_sector_index(&L, L.ndata + i, 2));
+    }
+    CHECK(memcmp(img + (size_t) hdr2 * RS03_SECTOR_SIZE,
+                 orig + (size_t) hdr2 * RS03_SECTOR_SIZE,
+                 RS03_SECTOR_SIZE) == 0,
+          "zero fill: the header's second sector is zeros already");
+    CHECK(mem_verify(img, len, &L, bad) == 1 + 83 + 10,
+          "zero fill: with its CRC sector lost, zeroed data is found");
+    CHECK(!rs03_bit(bad, hdr2),
+          "zero fill: a sector of zeros that is right is not damaged");
+    CHECK(mem_fix(img, len, &L, bad) == 0 && memcmp(img, orig, len) == 0,
+          "zero fill: CRC sector and the data it covered repaired");
+
+    free(bad);
+    free(img);
+    free(orig);
+}
+
 /* ---- rs03_calc_layout: medium selection for the augment encoder ----- */
 /* Spec §4.3 worked example: a 1648-sector payload lands on the BDXL ladder
  * with dataBytes(ndata)=85, eccBytes(nroots)=170, sectorsPerLayer=1409,
@@ -1446,6 +1675,9 @@ int main(void)
     test_map_parse();
     test_map_capacity();
     test_map_legacy_crc();
+    test_partial_repair();
+    test_repair_refutes_miscorrection();
+    test_zero_fill();
 
     free(built[0]);
     free(built[1]);

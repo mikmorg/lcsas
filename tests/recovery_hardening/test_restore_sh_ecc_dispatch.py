@@ -182,6 +182,11 @@ def test_damage_autofix_uncorrectable(tmp_path: Path) -> None:
     assert res.returncode == 1, res.stderr
     assert "ECC-CALL: fix" in res.stdout
     assert "uncorrectable" in res.stderr
+    # #1188: fix keeps what it could repair; the heir is told so, and
+    # where to go next.
+    assert f"it could repair into {img}" in res.stderr, res.stderr
+    assert "another disc with the same label" in res.stderr, res.stderr
+    assert "RESTORE_FAILURES.txt" in res.stderr, res.stderr
 
 
 # ── damage, interactive decline: verify 1, answer "n" → exit 1, no fix ─
@@ -208,6 +213,39 @@ def test_missing_image_exits_three(tmp_path: Path) -> None:
     res = _run(["--check-disc", str(tmp_path / "nope.iso"), str(recovery)])
     assert res.returncode == 3, res.stderr
     assert "not found" in res.stderr
+
+
+# ── #1190: the drive, or a folder, instead of an image → exit 3 ───────
+
+
+def test_drive_instead_of_image_says_so(tmp_path: Path) -> None:
+    """``--check-disc /dev/sr0`` used to say "image not found": the drive
+    is a device, not a file.  Now it says it is the drive, how to make
+    an image, and where (not /tmp), and runs no lcsas-ecc.  /dev/null
+    stands in for the drive: a device on every Linux runner."""
+    recovery = _recovery_fixture(tmp_path)
+    res = _run(["--check-disc", "/dev/null", str(recovery)],
+               {"LCSAS_TEST_ECC_VERIFY_RC": "0"})
+    assert res.returncode == ScriptExit.CHECK_DISC_ERROR, res.stderr
+    assert "/dev/null is the drive itself" in res.stderr, res.stderr
+    assert "not found" not in res.stderr, res.stderr
+    assert ("dd if=/dev/null of=/media/$USER/USBDISK/disc.iso "
+            "conv=noerror,sync bs=2048") in res.stderr, res.stderr
+    assert "not /tmp" in res.stderr, res.stderr
+    assert "ECC-CALL" not in res.stdout
+
+
+def test_folder_instead_of_image_says_so(tmp_path: Path) -> None:
+    recovery = _recovery_fixture(tmp_path)
+    folder = tmp_path / "mounted-disc"
+    folder.mkdir()
+    res = _run(["--check-disc", str(folder), str(recovery)],
+               {"LCSAS_TEST_ECC_VERIFY_RC": "0"})
+    assert res.returncode == ScriptExit.CHECK_DISC_ERROR, res.stderr
+    assert f"{folder} is a folder, not an image file" in res.stderr, (
+        res.stderr)
+    assert "dd if=/dev/sr0 of=/media/$USER/USBDISK/disc.iso" in res.stderr
+    assert "ECC-CALL" not in res.stdout
 
 
 # ── missing lcsas-ecc binary → exit 3 ─────────────────────────────────

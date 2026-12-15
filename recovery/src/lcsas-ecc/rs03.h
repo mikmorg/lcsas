@@ -200,7 +200,12 @@ void rs03_crcblock_seal(unsigned char *sec);
  *     damaged: they are confirmed through the Reed-Solomon syndromes of
  *     their codeword, and only a sector the decoder must change is
  *     marked (a parity sector it must change is marked too);
- *   - a parity sector past the end of the image.
+ *   - a parity sector past the end of the image, or all zeros: dd and
+ *     ddrescue zero-fill a sector the drive could not read, and no CRC
+ *     covers parity (#1189).  A data sector a damaged CRC sector
+ *     vouched for that is all zeros is an erasure too, when the
+ *     syndromes cannot place the damage without it; it is marked only
+ *     if the decoder rebuilds it differently.
  *
  * Returns the number of damaged sectors, -1 on an I/O error, -2 when
  * out of memory.
@@ -293,9 +298,43 @@ int rs03_augment(const unsigned char *data, size_t data_len,
  * Returns 0 if every codeword was fully corrected, a positive count of
  * codeword positions it could not correct (more erasures than nroots,
  * or a decode failure at any byte of the position: such a position is
- * not written), -1 on an I/O error, -2 when out of memory.  After a
- * successful return the repaired image verifies clean.
+ * not written, and every other position still is), -1 on an I/O error,
+ * -2 when out of memory.  After a successful return the repaired image
+ * verifies clean.
+ *
+ * rs03_fix trusts the decoder: the encoders use it to solve the parity
+ * of data they just wrote.  A damaged image is repaired with
+ * rs03_repair.
  */
 long rs03_fix(rs03_io *io, const rs03_layout *L, const unsigned char *bad);
+
+/* What rs03_repair did (#1188). */
+typedef struct {
+    unsigned long positions;  /* codeword positions with a flagged sector */
+    unsigned long failed;     /* of them, left as the image held them */
+    unsigned long refuted;    /* of the failed, decoded but refuted by
+                               * the CRC layer (a miscorrection) */
+    unsigned long repaired;   /* sectors at the other positions that were
+                               * flagged or changed: now proven right */
+    unsigned long left;       /* flagged sectors at the failed positions */
+} rs03_repair_report;
+
+/*
+ * rs03_fix for a damaged image (#1188).  A position is written back only
+ * when its codeword decodes AND the result agrees with the CRC layer:
+ * every data sector matches its CRC slot where the CRC sector holding
+ * it is trusted, and the position's own CRC sector carries a valid
+ * CrcBlock (in an image with none, a CRC sector verify found good comes
+ * out unchanged).  A position that fails either way is left exactly as
+ * the image holds it; every other position is still repaired, so one
+ * position past its parity does not cost the rest.
+ *
+ * `failed` (RS03_BITMAP_BYTES(sectors_per_layer) bytes, or NULL) gets
+ * bit p set for each position left unrepaired; `rep` (or NULL) gets the
+ * counts.  Returns the number of positions left unrepaired (>= 0), -1
+ * on an I/O error, -2 when out of memory.
+ */
+long rs03_repair(rs03_io *io, const rs03_layout *L, const unsigned char *bad,
+                 unsigned char *failed, rs03_repair_report *rep);
 
 #endif /* LCSAS_ECC_RS03_H */
