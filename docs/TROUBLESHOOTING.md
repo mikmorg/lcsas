@@ -209,15 +209,32 @@ to manually assemble a rustic-format repository by hand:
    knows the newest snapshots; `grep -H '^name=' /mnt/metadata/*/LCSAS_BACKUP_SET.txt`
    says which `<id>` is which backup set).
 3. For every data disc, mount it and merge its `data/` into `$R/data/`
-   (both trees are content-addressed, so identical packs merge
-   cleanly).  A disc's folders are read-only and `cp` copies that, so
-   make the copy writable again before the next disc adds to it:
+   (both trees are content-addressed: a pack on two discs is the same
+   file, and the copy from the disc merged last is the one kept).  A
+   disc's folders are read-only and `cp` copies that, so make the copy
+   writable again before the next disc adds to it:
 
    ```sh
    mkdir -p /tmp/manual-repo/data
    cp -R /mnt/data/. /tmp/manual-repo/data/
    chmod -R u+w /tmp/manual-repo/data
    ```
+
+   If `cp` reports an error reading a disc, a pack it cut short may
+   have replaced the good copy from a disc merged before it (#1197).
+   Repair the disc's image first if you can (step 1 of
+   `recovery/docs/RESTORE_STANDARD_TOOLS.txt`); if it still fails,
+   merge every disc that reports errors FIRST, then every other disc
+   again: their good copies then replace what it cut short.  Leave a
+   disc out only if another disc with the same label holds the same
+   data: a pack only it holds is lost otherwise.  If two discs with the
+   same data are damaged in different packs, no order works: repair one
+   of them, or restore with the Python reader (`python_reader.py` at
+   the root of the META disc and of every data disc) with both discs
+   mounted at once, each named with its own `--mount-point`: when a
+   copy of a pack is damaged, it reads the other disc's copy. (It does
+   not ask for a disc whose copy failed again, so with one drive it
+   cannot reach the second copy of the same label.)
 4. Run rustic-static from the META disc (`recovery/bin/<arch>/rustic-static`,
    or `tools/bin/rustic-static`) directly against `$R`:
 

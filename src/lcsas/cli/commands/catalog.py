@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shlex
 import sqlite3
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -506,14 +507,26 @@ def cmd_catalog_rebuild(args: argparse.Namespace) -> int:
 
     # #957: a disc knows the last label number of its own burn session,
     # not of sessions staged after it.  Say where numbering continues, so
-    # an owner holding a newer disc reads it before staging.
+    # an owner holding a newer disc reads it before staging.  #1181: a
+    # rebuild refuses an output that holds records, so the newer disc is
+    # read in a new rebuild, once this catalog is moved aside.  The discs
+    # are named by label: with one drive, the folders read are one mount
+    # point, holding another disc by now.
     if result.label_mark:
+        from lcsas.db.rebuild import ONE_DRIVE_STEPS
+
         seen = (f" ({result.label_mark_label})"
                 if result.label_mark_label else "")
+        name = output_db.name
         logger.info(
             "Labels continue after number %04d%s, the highest number any "
-            "disc read here knows. If you hold a disc with a higher number, "
-            "read it too before staging.", result.label_mark, seen,
+            "disc read here knows (discs read: %s). If you hold a disc with "
+            "a higher number, rebuild again from it before staging: move "
+            "%s, %s-wal and %s-shm (those that are there) out of %s, then "
+            "%s", result.label_mark, seen,
+            ", ".join(sorted(result.discs_read)), name, name, name,
+            output_db.parent,
+            ONE_DRIVE_STEPS.format(output=shlex.quote(str(output_db))),
         )
 
     # FMA-06: mixed-age disc boxes carry conflicting catalog views; the
@@ -535,13 +548,12 @@ def cmd_catalog_rebuild(args: argparse.Namespace) -> int:
             len(result.needs_verify), ", ".join(result.needs_verify),
         )
         logger.warning(
-            "For each disc of them you hold, put it in the drive and run "
-            "(against the rebuilt catalog, --catalog %s):", output_db,
+            "For each disc of them you hold, put it in the drive and run:"
         )
         for label in result.needs_verify:
             logger.warning(
-                "  lcsas verify %s --disc --location <where it is kept>",
-                label,
+                "  lcsas --catalog %s verify %s --disc --location <where "
+                "it is kept>", shlex.quote(str(output_db)), label,
             )
         logger.warning(
             "That records the disc at its location and marks the volume "
@@ -558,12 +570,19 @@ def cmd_catalog_rebuild(args: argparse.Namespace) -> int:
             len(result.burn_unknown), ", ".join(result.burn_unknown),
         )
         logger.warning(
-            "For each disc of them you hold, run 'lcsas verify <label> "
-            "--disc --location <where it is kept>' (or import its burn "
-            "receipt). 'lcsas session abort', 'lcsas stage --clean' and "
-            "'lcsas catalog reconcile --fix' never delete them; if you are "
-            "sure one was never burned, 'lcsas session abort --volume "
-            "<label> --never-burned' deletes it."
+            "For each disc of them you hold, put it in the drive and run "
+            "(or import its burn receipt):"
+        )
+        for label in result.burn_unknown:
+            logger.warning(
+                "  lcsas --catalog %s verify %s --disc --location <where "
+                "it is kept>", shlex.quote(str(output_db)), label,
+            )
+        logger.warning(
+            "'lcsas session abort', 'lcsas stage --clean' and 'lcsas "
+            "catalog reconcile --fix' never delete them; if you are sure "
+            "one was never burned, 'lcsas session abort --volume <label> "
+            "--never-burned' deletes it."
         )
 
     # #963 (L8): a split made after the newest disc read is on no disc.
@@ -588,6 +607,18 @@ def cmd_catalog_rebuild(args: argparse.Namespace) -> int:
         logger.error("Rebuild completed with %d error(s):", len(result.errors))
         for err in result.errors:
             logger.error("  %s", err)
+        if result.discs_processed:
+            # #1181: the output now holds records, so a rebuild into it
+            # is refused; a re-run starts from a new file.
+            name = output_db.name
+            logger.error(
+                "The catalog at %s holds only what the other discs gave. "
+                "To rebuild with a disc named above, move %s, %s-wal and "
+                "%s-shm (those that are there) out of %s (a partial "
+                "rebuild: you may delete them instead), then run the "
+                "rebuild again with every disc.",
+                output_db, name, name, name, output_db.parent,
+            )
         return 1
 
     logger.info("Catalog rebuild complete: %s", output_db)
@@ -635,10 +666,11 @@ def cmd_catalog_backup(args: argparse.Namespace) -> int:
         "backup to %s, then record the discs burned since it: lcsas catalog "
         "import-receipts %s%s*.json. If that says a volume's number is "
         "above every label in the catalog, the backup is older than a "
-        "staged volume: rebuild the catalog from the newest disc instead "
-        "(lcsas catalog rebuild). Anything else recorded after this backup "
-        "must then be recorded again.",
+        "staged volume: move it out again and rebuild the catalog from the "
+        "newest disc instead (lcsas catalog rebuild <newest disc folder> "
+        "--output %s). Anything else recorded after this backup must then "
+        "be recorded again.",
         name, name, name, db_path.parent, name, db_path,
-        db_path.parent / "receipts", os.sep,
+        db_path.parent / "receipts", os.sep, db_path,
     )
     return 0

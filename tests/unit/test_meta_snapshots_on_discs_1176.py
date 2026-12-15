@@ -41,14 +41,17 @@ from lcsas.packs.snapshot_coverage import SnapshotCoverage
 REPO_ID = "3f9c2b71-8d4e-4a06-b5e1-7c0a9d2e6f48"
 BURNED_PACK = "a" * 64
 STAGED_PACK = "b" * 64
-SNAPSHOTS = ("s1" + "0" * 62, "s2" + "0" * 62, "s3" + "0" * 62)
+# 64-character hex ids, as rustic names them: a META disc carries
+# nothing else from snapshots/ and keys/ (#1200).
+SNAPSHOTS = ("51" + "0" * 62, "52" + "0" * 62, "53" + "0" * 62)
+KEY = "c" * 64
 
 
 def _mirror(root: Path) -> Path:
     for sub in ("keys", "snapshots", "index", "data"):
         (root / sub).mkdir(parents=True, exist_ok=True)
     (root / "config").write_text("repo-config\n")
-    (root / "keys" / ("k" * 64)).write_text("key\n")
+    (root / "keys" / KEY).write_text("key\n")
     for name in SNAPSHOTS:
         (root / "snapshots" / name).write_text(f"snapshot {name}\n")
     return root
@@ -148,7 +151,7 @@ def test_only_snapshots_on_burned_discs(setup, monkeypatch) -> None:
     # Everything else of the set is copied as before.
     repo = out / "metadata" / REPO_ID
     assert (repo / "config").is_file()
-    assert sorted(p.name for p in (repo / "keys").iterdir()) == ["k" * 64]
+    assert sorted(p.name for p in (repo / "keys").iterdir()) == [KEY]
 
 
 def test_nothing_burned_yet_leaves_snapshots_empty(setup, monkeypatch) -> None:

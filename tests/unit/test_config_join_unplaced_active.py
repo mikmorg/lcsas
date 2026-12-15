@@ -59,7 +59,7 @@ from lcsas.db.repos import (
 )
 from lcsas.db.schema import create_all
 
-from .test_cli_key import _config_file
+from .test_cli_key import KEY0, _config_file
 
 KOLD, KNEW = "a" * 64, "b" * 64
 
@@ -556,7 +556,7 @@ def test_a_rekeyed_mirror_in_a_rebuilt_catalog_is_offered_activate(
 def test_a_split_whose_password_opens_another_sets_key_file_is_refused(
     tmp_path: Path, caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """The password opens key0, which the catalog records for another
+    """The password opens KEY0, which the catalog records for another
     repository: no card is written, no key id is recorded."""
     cfg = _config_file(tmp_path)
     db = tmp_path / "catalog.db"
@@ -565,7 +565,7 @@ def test_a_split_whose_password_opens_another_sets_key_file_is_refused(
         (alpha,) = conn.execute("SELECT repo_id FROM repositories").fetchone()
         conn.execute("UPDATE repositories SET encryption_key_id = ?",
                      ("c" * 64,))
-        register_repo(conn, "id-x", "other", "", "key0")
+        register_repo(conn, "id-x", "other", "", KEY0)
         conn.commit()
     finally:
         conn.close()

@@ -42,7 +42,12 @@ def _write_pw_file(path: Path, pw: bytes = PASSWORD, trailing_nl: bool = True) -
     return path
 
 
-def _make_key_file(keys_dir: Path, password: bytes, name: str = "key0") -> Path:
+#: The default key file's name: a 64-character hex id, as rustic names its
+#: key files (stage copies, and needs, only such files: #1200).
+KEY0 = "e0" * 32
+
+
+def _make_key_file(keys_dir: Path, password: bytes, name: str = KEY0) -> Path:
     """Write a restic-format key file under *keys_dir* unlockable by *password*.
 
     Uses scrypt with a small N for test speed (real restic uses 2^15).  The
@@ -872,9 +877,11 @@ class TestSplitRecordedUnderRepoId:
         db = tmp_path / "catalog.db"
         with locked_connection(db) as conn:
             record_split(conn, "alpha", 2, 5, 1)  # as builds before #571 did
+        # #1211: a recorded split, so the new split asks first: --yes.
         assert main([
             "--config", str(cfg),
             "password", "split", "--repo", "alpha", "--output", str(tmp_path / "s"),
+            "--yes",
         ]) == 0
         with locked_connection(db) as conn:
             (repo_id,) = [

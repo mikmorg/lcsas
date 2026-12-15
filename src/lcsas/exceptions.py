@@ -67,6 +67,14 @@ class StagingError(LcsasError):
     """Error assembling a volume's tree in the staging area."""
 
 
+class PasswordRefusedError(LcsasError):
+    """``lcsas password`` refused to make a split or a card, with the
+    reason and what to do instead: a password card whose password does
+    not open the repository (#1213), or a new split that would replace
+    the recorded one with no one there to confirm it (#1211).  Nothing
+    was written."""
+
+
 class CatalogLockTimeout(LcsasError):  # noqa: N818 - "Timeout" reads as the error
     """Timed out waiting to acquire the catalog file lock.
 

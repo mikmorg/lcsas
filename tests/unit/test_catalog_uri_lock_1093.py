@@ -148,7 +148,9 @@ def test_rebuild_waits_for_the_catalog_lock(tmp_path: Path) -> None:
     from lcsas.db.rebuild import rebuild_catalog
 
     disc = _disc(tmp_path)
-    output = _catalog(tmp_path / "master" / "catalog.db")
+    # #1181: a rebuild writes a new catalog (one with records is refused).
+    output = tmp_path / "master" / "catalog.db"
+    output.parent.mkdir()
     lock = open(str(output) + ".lock", "a+")  # noqa: SIM115
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

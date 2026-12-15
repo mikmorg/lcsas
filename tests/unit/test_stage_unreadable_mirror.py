@@ -36,7 +36,11 @@ from lcsas.db.repos import REPO_STATUS_RETIRED, register_repo, set_repo_status
 from lcsas.db.schema import create_all
 from lcsas.exceptions import StagingError
 from lcsas.staging.builder import MirrorUnavailableError
-from lcsas.staging.metadata import HolographicInjector, mirror_metadata_problem
+from lcsas.staging.metadata import (
+    KEYLESS_MIRROR,
+    HolographicInjector,
+    mirror_metadata_problem,
+)
 
 # --- fixtures ---------------------------------------------------------------
 
@@ -46,10 +50,10 @@ def _mirror(root: Path, *, snapshot: bool = True) -> Path:
     one snapshot file when *snapshot*."""
     for sub in ("index", "snapshots", "keys", "data"):
         (root / sub).mkdir(parents=True)
-    (root / "keys" / ("k" * 64)).write_text("{}")
+    (root / "keys" / ("ce" * 32)).write_text("{}")
     (root / "config").write_text("{}")
     if snapshot:
-        (root / "snapshots" / ("s" * 64)).write_text("{}")
+        (root / "snapshots" / ("5e" * 32)).write_text("{}")
     return root
 
 
@@ -144,7 +148,10 @@ def test_a_repository_that_was_never_backed_up_is_readable(
     ("no-config", "it has no 'config' file, so it holds no rustic repository"),
     ("no-snapshots", "it has no 'snapshots' folder"),
     ("no-index", "it has no 'index' folder"),
-    ("no-key", "its 'keys' folder holds no key file"),
+    ("no-key", KEYLESS_MIRROR),
+    # #1200: a password file is not a key: only rustic's files go on a
+    # disc, so this mirror would make discs nothing can decrypt.
+    ("stray-key-only", KEYLESS_MIRROR),
 ])
 def test_each_way_a_mirror_cannot_be_read(
     tmp_path: Path, breakage: str, problem: str,
@@ -164,6 +171,8 @@ def test_each_way_a_mirror_cannot_be_read(
     else:
         for key in (mirror / "keys").iterdir():
             key.unlink()
+        if breakage == "stray-key-only":
+            (mirror / "keys" / "family.txt").write_text("the password\n")
     assert mirror_metadata_problem(mirror) == problem
 
 
@@ -209,6 +218,23 @@ def test_the_message_names_the_repository_the_mirror_and_the_fixes() -> None:
         "Work' instead: its discs are kept, and a stage no longer needs "
         "its mirror."
     )
+
+
+def test_the_message_for_a_mirror_with_no_key_rustic_reads() -> None:
+    """#1200: the folder is there, so the fix is its key files, not a
+    mount."""
+    cfg = RepositoryConfig(name="work", mirror_path=Path("/mnt/nas/work"))
+    msg = _unreadable_mirror_message(
+        "Work", Path("/mnt/nas/work"), KEYLESS_MIRROR, cfg)
+    assert msg.startswith(
+        "The mirror of repository 'Work' at /mnt/nas/work cannot be read: "
+        "its 'keys' folder holds no key file rustic reads (a file named by "
+        "a 64-character id), and without one no disc made from it could "
+        "be decrypted. ")
+    assert ("To fix: copy the repository's key files (named by a "
+            "64-character id) into /mnt/nas/work/keys from a good copy of "
+            "the repository, or, if this is not its mirror, set mirror_path "
+            "in [repos.work], then run 'lcsas stage' again.") in msg
 
 
 def test_the_message_for_a_repository_nothing_places() -> None:

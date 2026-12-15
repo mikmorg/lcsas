@@ -48,7 +48,8 @@ def _mirror(root: Path, name: str) -> Path:
     mirror = root / "mirror" / name
     for sub in ("index", "snapshots", "keys"):
         (mirror / sub).mkdir(parents=True)
-        (mirror / sub / "dummy").write_text("{}")
+        # Named by a 64-character hex id, as rustic names them (#1200).
+        (mirror / sub / ("de" * 32)).write_text("{}")
     (mirror / "config").write_text("{}")
     (mirror / "data").mkdir()
     return mirror

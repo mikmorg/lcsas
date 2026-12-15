@@ -18,6 +18,11 @@ from pathlib import Path
 
 from lcsas.meta.builder import MetaVolumeBuilder
 
+#: File names: 64-character hex ids, as rustic names them.  A META disc
+#: carries nothing else from keys/ and snapshots/ (#1200).
+K_OLD, K_NEW, K, P_KEY = (c * 64 for c in "0123")
+S1, S2, P1 = (c * 64 for c in "abc")
+
 
 def _mirror(root: Path, keys: list[str], snapshots: list[str]) -> Path:
     for sub in ("keys", "snapshots", "index"):
@@ -48,30 +53,30 @@ def _names(folder: Path) -> list[str]:
 def test_a_rebuild_takes_the_new_key_and_snapshot_and_drops_old_sets(
     tmp_path: Path,
 ) -> None:
-    family = _mirror(tmp_path / "mirrors" / "family", ["k_old"], ["s1"])
-    photos = _mirror(tmp_path / "mirrors" / "photos", ["p_key"], ["p1"])
+    family = _mirror(tmp_path / "mirrors" / "family", [K_OLD], [S1])
+    photos = _mirror(tmp_path / "mirrors" / "photos", [P_KEY], [P1])
     db = _catalog(tmp_path / "catalog.db", {"family": family, "photos": photos})
     out = tmp_path / "meta"
     out.mkdir()
 
     MetaVolumeBuilder(out, project_root=tmp_path,
                       catalog_db_path=db)._bundle_metadata()
-    assert _names(out / "metadata" / "family" / "keys") == ["k_old"]
+    assert _names(out / "metadata" / "family" / "keys") == [K_OLD]
     assert (out / "metadata" / "photos").is_dir()
 
     # The password changed (new key file, old one removed), a snapshot
     # was added, and the photos set left the catalog.
-    (family / "keys" / "k_old").unlink()
-    (family / "keys" / "k_new").write_text("key k_new\n")
-    (family / "snapshots" / "s2").write_text("snapshot s2\n")
+    (family / "keys" / K_OLD).unlink()
+    (family / "keys" / K_NEW).write_text("key k_new\n")
+    (family / "snapshots" / S2).write_text("snapshot s2\n")
     db = _catalog(db, {"family": family})
 
     builder = MetaVolumeBuilder(out, project_root=tmp_path, catalog_db_path=db)
     builder._bundle_metadata()
 
     repo = out / "metadata" / "family"
-    assert _names(repo / "keys") == ["k_new"]
-    assert _names(repo / "snapshots") == ["s1", "s2"]
+    assert _names(repo / "keys") == [K_NEW]
+    assert _names(repo / "snapshots") == [S1, S2]
     assert not (out / "metadata" / "photos").exists()
     assert [r.repo_id for r in builder.metadata_results] == ["family"]
 
@@ -79,13 +84,13 @@ def test_a_rebuild_takes_the_new_key_and_snapshot_and_drops_old_sets(
 def test_a_rebuild_with_no_catalog_leaves_no_old_metadata(
     tmp_path: Path,
 ) -> None:
-    family = _mirror(tmp_path / "mirrors" / "family", ["k"], ["s1"])
+    family = _mirror(tmp_path / "mirrors" / "family", [K], [S1])
     db = _catalog(tmp_path / "catalog.db", {"family": family})
     out = tmp_path / "meta"
     out.mkdir()
     MetaVolumeBuilder(out, project_root=tmp_path,
                       catalog_db_path=db)._bundle_metadata()
-    assert (out / "metadata" / "family" / "keys" / "k").is_file()
+    assert (out / "metadata" / "family" / "keys" / K).is_file()
 
     MetaVolumeBuilder(out, project_root=tmp_path)._bundle_metadata()
     assert not (out / "metadata").exists()

@@ -40,6 +40,10 @@ IDS = {"photos": PHOTOS, "videos": VIDEOS, "documents": DOCUMENTS}
 
 #: An instant in the catalog's own form (``utc_now``'s).
 SPLIT_AT = "2021-06-01T12:34:56.789+00:00"
+#: Key file names: 64-character hex ids, as rustic names them.  A disc
+#: carries no other file from keys/, and stage refuses a mirror whose
+#: keys/ holds none (#1200).
+KEY_NOW, KEY_OLD, KEY_NEW = "c0" * 32, "c1" * 32, "c2" * 32
 
 SPLIT_2_OF_3 = "split = true\nsplit_threshold = 2\nsplit_shares = 3\n"
 SPLIT_3_OF_5 = "split = true\nsplit_threshold = 3\nsplit_shares = 5\n"
@@ -70,7 +74,7 @@ class Repo:
     #: ``repositories.encryption_key_id``; the mirror's key file is
     #: *key_file*.
     recorded_key: str = ""
-    key_file: str = "key-now"
+    key_file: str = KEY_NOW
 
 
 @dataclass

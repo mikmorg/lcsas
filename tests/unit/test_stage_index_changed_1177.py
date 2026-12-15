@@ -161,11 +161,12 @@ class TestCheckIndexKept:
         assert metadata_file_names(tmp_path, "index") == frozenset()
         (tmp_path / "index" / "sub").mkdir(parents=True)
         (tmp_path / "index" / OLD).write_bytes(b"x")
+        # #1200: not rustic's (a password file, say): it must not reach
+        # a disc, so it is not listed.
         (tmp_path / "index" / "dummy.json").write_bytes(b"x")
         # A sync tool's temporary file is renamed later: not a prune.
         (tmp_path / "index" / f".{NEW}.Xy12Ab").write_bytes(b"x")
-        assert metadata_file_names(tmp_path, "index") == frozenset(
-            {OLD, "dummy.json"})
+        assert metadata_file_names(tmp_path, "index") == frozenset({OLD})
 
 
 # -- through stage() --------------------------------------------------------------

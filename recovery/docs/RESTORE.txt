@@ -1428,18 +1428,42 @@ data discs:
 
     lcsas catalog rebuild --output master.db /mnt/disc1 /mnt/disc2 ...
 
+With one drive, put the disc with the highest number in it and name
+only that disc, with a master.db that is not there yet.  That disc
+carries the newest catalog, which lists every older disc.  The rebuild
+then lists the discs of the newest burn session that it has no record
+of; put each of them in the drive and record it in master.db with:
+
+    lcsas --catalog master.db verify <label> \
+        --disc --location <where it is kept>
+
+(--catalog comes before 'verify' and names the catalog the rebuild
+wrote; without it, the command would not use master.db.)
+
+With a drive for each disc, you may instead name every disc in the one
+command (each disc once).  Or copy catalog.db and volume_info.json from
+each disc into a folder of its own and name those folders.
+
+The rebuild refuses a file that already holds a catalog: to read a
+disc with a higher number found later, move master.db away and rebuild
+again from that disc.  It also refuses discs of two different archives
+(discs that share no backup set and no volume): it names each disc
+with its backup sets, so you can leave out the discs of the other
+archive.
+
 CAVEAT: disc catalogs are frozen at burn time, so a box of discs
 burned over several years contains CONFLICTING views of the archive.
 A disc burned before a volume was recorded as DEPRECATED or DESTROYED
 still records that volume as VERIFIED.
 
 The rebuild handles this automatically: discs are merged NEWEST-FIRST
-(freshness is taken from the catalog.db file timestamp and the newest
-volume record inside it), and the freshest disc catalog's view wins —
-including downgrades to DEPRECATED or DESTROYED.  A volume recorded
-as DESTROYED is never silently resurrected by an older disc.  Feed
-order does not matter; the same pile of discs produces the same
-master catalog regardless of the order you list them.
+(freshness is the newest record inside each disc's catalog.db; the
+file timestamp only breaks a tie), and the freshest disc catalog's
+view wins — including downgrades to DEPRECATED or DESTROYED.  A
+volume recorded as DESTROYED is never silently resurrected by an
+older disc.  Feed order does not matter; the same pile of discs
+produces the same master catalog regardless of the order you list
+them.
 
 When an older disc claims a volume is MORE alive than the newest disc
 catalog records, the rebuild keeps the newer status and prints a
@@ -1451,7 +1475,8 @@ warning naming the volume:
 If you hold a disc with the label named in such a warning, it may
 still be readable despite what the catalog says — check it with:
 
-    lcsas verify <label> --disc --location <where it is kept>
+    lcsas --catalog master.db verify <label> \
+        --disc --location <where it is kept>
 
 (--location is needed when the catalog records no disc of that
 volume; a passing check then records the disc there.)
@@ -1473,26 +1498,32 @@ discs).  What is missing is the record of where each disc is kept
 and which discs were verified.  To re-establish it, put each listed
 disc in the drive and run:
 
-    lcsas verify <label> --disc --location <where it is kept>
+    lcsas --catalog master.db verify <label> \
+        --disc --location <where it is kept>
 
 This checks the disc, records it at that location, and marks the
-volume VERIFIED.  The location must already exist (see 'lcsas
-location list'; add one with 'lcsas location add').  Until you have
-done this for every listed volume, do not run 'lcsas session abort'
-on that burn session: while a listed volume has no disc record, abort
-refuses and changes nothing.
+volume VERIFIED.  The location must already exist; list the
+locations, and add one, with:
+
+    lcsas --catalog master.db location list
+    lcsas --catalog master.db location add <where it is kept>
+
+Until you have done this for every listed volume, do not run 'lcsas
+session abort' on that burn session: while a listed volume has no
+disc record, abort refuses and changes nothing.
 
 A volume of the newest burn session whose disc you did not give the
 rebuild has an unknown burn state: its disc may exist.  The rebuild
 marks it, and the status report lists it:
 
-    lcsas status
+    lcsas --catalog master.db status
 
 Abort, stage --clean and reconcile --fix all refuse to delete it.  If
 you find its disc, record it with the verify command above.  Only if
 you are sure no disc of it was ever burned, delete it with:
 
-    lcsas session abort --volume <label> --never-burned
+    lcsas --catalog master.db session abort --volume <label> \
+        --never-burned
 
 A catalog rebuilt by an LCSAS older than v1.0.0-rc8 has no such mark:
 rebuild it again from the same discs into a new file to get it.
@@ -1506,7 +1537,8 @@ OWNER HABIT: keep the latest burn session's burn receipt files
 they re-load where the newest discs went and their ISO image hashes
 in one step:
 
-    lcsas catalog import-receipts --allow-unhashed /path/to/receipts/*.json
+    lcsas --catalog master.db catalog import-receipts --allow-unhashed \
+        /path/to/receipts/*.json
 
   --allow-unhashed is needed here: the rebuilt catalog has no ISO
   image hash for the newest disc (see the CAVEAT above), so its

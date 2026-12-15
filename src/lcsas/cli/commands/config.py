@@ -28,13 +28,20 @@ def cmd_config_check(args: argparse.Namespace) -> int:
     """Validate a TOML configuration file."""
     import tomllib
 
-    from lcsas.config.settings import unknown_toml_keys, validate_config
+    from lcsas.config.settings import (
+        password_files_in_mirrors,
+        unknown_toml_keys,
+        validate_config,
+    )
 
     config = _load_config_opt(args)
     if config is None:
         _log_no_config("config check")
         return 1
     errors = validate_config(config)
+    # #1200: the commands that put mirrors on discs refuse this; the
+    # check reports it as an error too.
+    errors.extend(password_files_in_mirrors(config))
     # Every other command only warns about an unknown key, so a typo never
     # blocks it; the check is where a typo must not read as "valid" (#515).
     # load_config has already printed each one as a warning.

@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import os
 import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -22,8 +23,15 @@ from lcsas.db.repos import REPO_STATUSES
 from lcsas.db.schema import CURRENT_SCHEMA_VERSION
 from lcsas.db.snapshots import DISC_BLANKED_SNAPSHOT_COLUMNS
 from lcsas.db.volume_events import VALID_EVENT_TYPES
+from lcsas.exceptions import CatalogError
 
 _logger = logging.getLogger(__name__)
+
+
+class RebuildRefusedError(CatalogError):
+    """A catalog rebuild that would give a wrong catalog, refused before
+    anything is written (#1181, #1182): the output already holds a
+    catalog's records, or the discs are of more than one archive."""
 
 # Liveness rank for volume statuses.  Recency — not rank — decides which
 # status wins a merge conflict (FMA-06); the rank is used only to DETECT
@@ -146,6 +154,9 @@ class RebuildResult:
     # ``stage`` numbers new volumes after it.
     label_mark: int = 0
     label_mark_label: str = ""
+    # The discs merged, by label (their folder when the disc has no
+    # volume_info.json), in merge order: the label line names them.
+    discs_read: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
@@ -206,49 +217,14 @@ class _MergeState:
     """
 
     result: RebuildResult = field(default_factory=RebuildResult)
-    # volume uuid -> freshness of the catalog that last set its status.
-    status_freshness: dict[str, Freshness] = field(default_factory=dict)
     # repository key (key_escrow.repo_id: a repo_id, or a name for a
     # split recorded before #571) -> freshness of the catalog that
     # decided its split record (#686).
     split_freshness: dict[str, Freshness] = field(default_factory=dict)
-    # #758: volumes the output catalog already had are not the rebuild's
-    # to mark as of unknown burn state.
-    known_uuids: set[str] = field(default_factory=set)
     # #678: the uuid in the volume_info.json of each disc merged.
     own_uuids: set[str] = field(default_factory=set)
     # Packs where a staler catalog disagreed with the kept is_pruned.
     is_pruned_conflicts: int = 0
-
-    @classmethod
-    def from_target(cls, conn: sqlite3.Connection) -> _MergeState:
-        """The state before any disc is merged into *conn*.
-
-        Volumes and split records already in the output catalog get a
-        freshness baseline from its own rows (the file mtime is useless
-        here — we just touched it via ensure_schema), so a genuinely
-        fresher disc can still update a stale pre-existing master.
-        """
-        state = cls()
-        state.known_uuids = {
-            row[0] for row in conn.execute("SELECT uuid FROM volumes")
-        }
-        baseline_rows = _row_freshness(conn)
-        if baseline_rows != float("-inf"):
-            # No mtime for the output catalog: it wins a tie with a disc
-            # whose rows are just as new (it was rebuilt from that disc, or
-            # the disc was staged from it).
-            baseline: Freshness = (baseline_rows, float("inf"))
-            for row in conn.execute("SELECT uuid FROM volumes"):
-                state.status_freshness[row[0]] = baseline
-            for row in conn.execute(
-                "SELECT repo_id, name FROM repositories"
-            ).fetchall():
-                state.split_freshness[row[0]] = baseline
-                state.split_freshness[row[1]] = baseline
-            for row in conn.execute("SELECT repo_id FROM key_escrow").fetchall():
-                state.split_freshness[row[0]] = baseline
-        return state
 
 
 def _merge_disc_catalogs(
@@ -258,8 +234,9 @@ def _merge_disc_catalogs(
     they come in.
 
     *target* is an open catalog at the current schema, on a connection
-    that reads SQLite URI file names (:func:`_open_output`); it may be
-    empty or hold a master catalog already.  *sources* are every disc
+    that reads SQLite URI file names (:func:`_open_output`), holding no
+    records (:func:`_refuse_output_with_records`, #1181): every row comes
+    from the discs, so no record outranks them.  *sources* are every disc
     as :func:`_read_source` read it, in any order: a missing or refused
     one is reported, never merged.
 
@@ -278,7 +255,7 @@ def _merge_disc_catalogs(
     # Commit anything the caller left open: a failed merge rolls back to
     # the last commit, and must not take the caller's work with it.
     target.commit()
-    state = _MergeState.from_target(target)
+    state = _MergeState()
     for source in ordered:
         if source.missing:
             _logger.warning(
@@ -613,6 +590,8 @@ def _record_disc(
     freshness = source.freshness
     result = state.result
     result.discs_processed += 1
+    result.discs_read.append(
+        disc_label(source.disc_path) or str(source.disc_path))
     if not result.as_of:
         # Newest first: the first disc merged is the newest read.
         stamp = freshness[0] if freshness[0] != float("-inf") else freshness[1]
@@ -652,8 +631,8 @@ def _merge_volumes(
     Status conflicts are resolved by RECENCY, not liveness rank (FMA-06):
     discs burned before a volume was deprecated/destroyed carry catalogs
     that still record it as VERIFIED, and rank-based merging silently
-    resurrected such volumes.  The freshest catalog that lists a volume
-    owns its status (``state.status_freshness``), downgrades included.
+    resurrected such volumes.  Sources come newest first, so the first
+    catalog that lists a volume owns its status, downgrades included.
     A staler catalog that ranks the volume more alive (the resurrection
     hazard) adds a warning to ``state.result``.
     """
@@ -665,7 +644,6 @@ def _merge_volumes(
         JOIN {alias}.volumes src_v ON src_v.uuid = volumes.uuid
         """
     ).fetchall()
-    conflict_uuids = {row[1] for row in conflicts}
 
     cur = target.execute(
         f"""
@@ -681,31 +659,13 @@ def _merge_volumes(
     )
     added = int(cur.rowcount)
 
-    status_freshness = state.status_freshness
-    # Volumes this source introduced: it owns their status (until a
-    # fresher source says otherwise — cannot happen with newest-first
-    # ordering, but this step does not assume it).
-    for row in target.execute(f"SELECT uuid FROM {alias}.volumes"):
-        if row[0] not in conflict_uuids:
-            status_freshness[row[0]] = freshness
-
-    for volume_id, uuid_, label, tgt_status, src_status in conflicts:
-        last = status_freshness.get(uuid_)
-        if last is None or freshness > last:
-            # Freshest view so far — its status wins, downgrades to
-            # DEPRECATED/DESTROYED included.
-            if src_status != tgt_status:
-                VolumeLifecycle(target).disc_catalog_status_adopted(
-                    volume_id, src_status,
-                )
-            status_freshness[uuid_] = freshness
-        elif (
-            _STATUS_RANK.get(src_status, 0)
-            > _STATUS_RANK.get(tgt_status, 0)
-        ):
-            # Resurrection hazard: a stale catalog claims the volume
-            # is MORE alive than the freshest one records.  Keep the
-            # fresh status and warn loudly.
+    # Sources are read newest first into an output that holds no
+    # volumes (#1181), so the first source that lists a volume is the
+    # freshest one and its status stays.  A later, staler catalog that
+    # ranks the volume more alive is the resurrection hazard (FMA-06):
+    # keep the fresh status and warn loudly.
+    for _volume_id, _uuid, label, tgt_status, src_status in conflicts:
+        if _STATUS_RANK.get(src_status, 0) > _STATUS_RANK.get(tgt_status, 0):
             state.result.warnings.append(
                 f"volume {label}: an older disc catalog records "
                 f"{src_status} but a newer one records {tgt_status} — "
@@ -939,6 +899,8 @@ class _Source:
     version: int | None = None
     # label -> uuid of every volume the catalog lists.
     labels: dict[str, str] = field(default_factory=dict)
+    # repo_id -> name of every repository the catalog lists (#1182).
+    repos: dict[str, str] = field(default_factory=dict)
     # Why the disc is not merged; empty when it is.
     refusal: str = ""
     # The disc has no catalog.db (its refusal says so).
@@ -1035,6 +997,11 @@ def _read_source(disc_path: Path) -> _Source:
                 "SELECT label, uuid FROM volumes"
             )
         }
+        source.repos = {
+            str(repo_id): str(name) for repo_id, name in conn.execute(
+                "SELECT repo_id, name FROM repositories"
+            )
+        }
     except sqlite3.Error as exc:
         source.refusal = source.merge_failure(exc)
         return source
@@ -1059,18 +1026,13 @@ def _read_source(disc_path: Path) -> _Source:
     return source
 
 
-def _label_clashes(
-    sources: list[_Source], existing: dict[str, tuple[str, str]],
-) -> list[str]:
+def _label_clashes(sources: list[_Source]) -> list[str]:
     """One message per label that names two different volumes (#957, #963).
 
-    *existing* maps a label to ``(uuid, where)`` for volumes the output
-    catalog already holds.  The catalog holds one volume per label; the
-    merge used to keep the first and drop the other without a word.
+    The catalog holds one volume per label; the merge used to keep the
+    first and drop the other without a word.
     """
     seen: dict[str, dict[str, list[str]]] = {}
-    for label, (uuid_, where) in existing.items():
-        seen.setdefault(label, {}).setdefault(uuid_, []).append(where)
     for source in sources:
         for label, uuid_ in source.labels.items():
             seen.setdefault(label, {}).setdefault(uuid_, []).append(source.name)
@@ -1094,6 +1056,278 @@ def _label_clashes(
             f"catalog will not know it."
         )
     return messages
+
+
+def _archives(sources: list[_Source]) -> list[list[_Source]]:
+    """The discs grouped by archive (#1182), in folder order, so the
+    groups do not depend on the order the discs are given in.
+
+    A catalog carries no archive id, but every disc catalog of one
+    archive lists the repositories and volumes of the catalog it was
+    copied from, its own volume among them; a newer one lists every
+    volume an older one does.  So two discs share a repository or a
+    volume exactly when they are of one archive, and a group is the
+    discs joined, directly or through other discs, by a shared
+    ``repo_id`` or volume uuid.  A catalog listing neither joins no
+    group: it brings no record to merge.
+    """
+    parent: dict[str, str] = {}
+
+    def find(key: str) -> str:
+        while parent.setdefault(key, key) != key:
+            parent[key] = parent[parent[key]]
+            key = parent[key]
+        return key
+
+    keyed: list[tuple[str, _Source]] = []
+    for source in sources:
+        keys = ([f"repo {r}" for r in source.repos]
+                + [f"volume {u}" for u in source.labels.values()])
+        if not keys:
+            continue
+        for key in keys[1:]:
+            parent[find(key)] = find(keys[0])
+        keyed.append((keys[0], source))
+    groups: dict[str, list[_Source]] = {}
+    for key, source in sorted(keyed, key=lambda ks: str(ks[1].disc_path)):
+        groups.setdefault(find(key), []).append(source)
+    return list(groups.values())
+
+
+def _refuse_duplicates(disc_paths: list[Path], output_db: Path) -> None:
+    """Raise :class:`RebuildRefusedError` when one disc is named twice:
+    one folder twice, or two folders holding the same disc (the uuid in
+    their ``volume_info.json``).
+
+    With one drive, the drive's folder named twice reads the disc in it
+    once, whatever disc the owner meant (#1181 review): the other disc
+    was never read and its volume came back of unknown burn state.
+    """
+    by_path: dict[Path, list[Path]] = {}
+    for disc_path in disc_paths:
+        by_path.setdefault(Path(disc_path).resolve(), []).append(
+            Path(disc_path))
+    found = [
+        f"{names[0]} is named {len(names)} times (a drive's folder named "
+        f"twice reads only the disc that is in the drive when the rebuild "
+        f"runs, so with one drive the other discs are not read)"
+        for names in by_path.values() if len(names) > 1
+    ]
+    by_uuid: dict[str, list[Path]] = {}
+    for resolved, names in by_path.items():
+        uuid_ = _own_volume_uuid(resolved)
+        if uuid_ is not None:
+            by_uuid.setdefault(uuid_, []).append(names[0])
+    for folders in by_uuid.values():
+        if len(folders) > 1:
+            label = disc_label(folders[0])
+            found.append(
+                f"{f'disc {label}' if label else 'one disc'} is in "
+                f"{' and '.join(str(f) for f in folders)} (copies of one "
+                f"disc carry one catalog: name one of them)"
+            )
+    if not found:
+        return
+    raise RebuildRefusedError(
+        f"One disc is named more than once: {'; '.join(found)}. Nothing "
+        f"was rebuilt.",
+        recovery_hint=(
+            f"Name each disc once. With one drive, "
+            f"{ONE_DRIVE_STEPS.format(output=output_db)}"
+        ),
+    )
+
+
+def _refuse_other_archives(sources: list[_Source]) -> None:
+    """Raise :class:`RebuildRefusedError` when the discs are of more than
+    one archive (#1182), naming each archive's discs and backup sets
+    (repositories: the heir may run a rebuild too, RESTORE.txt).
+
+    The catalog has no archive identity, so a disc of another archive
+    used to merge without a word: the rebuilt catalog held both
+    archives' repositories and volumes, its label mark and "as of" came
+    from the other archive, and the next discs staged from it carried the
+    other archive's records.  Owners who need privacy from each other
+    keep separate archives (CONTEXT.md), so there is no flag to merge
+    two: a catalog is of one archive.
+    """
+    groups = _archives(sources)
+    if len(groups) < 2:
+        return
+    described = []
+    seen_names: dict[str, int] = {}
+    seen_labels: dict[str, int] = {}
+    for group in groups:
+        names = sorted({name for s in group for name in s.repos.values()})
+        for name in names:
+            seen_names[name] = seen_names.get(name, 0) + 1
+        for label in {label for s in group for label in s.labels}:
+            seen_labels[label] = seen_labels.get(label, 0) + 1
+        held = (f"backup sets: {', '.join(names)}" if names
+                else "no backup set")
+        described.append(
+            f"{', '.join(s.name for s in group)} ({held})."
+        )
+    same_names = sorted(n for n, k in seen_names.items() if k > 1)
+    if same_names:
+        # A catalog started again ('lcsas init' after the catalog was
+        # lost, then 'repo add'): the same backup sets under new ids,
+        # and label numbers that start again.  One archive's two
+        # catalogs, not another archive.
+        same_labels = sorted(lb for lb, k in seen_labels.items() if k > 1)
+        labels = (
+            f", and the label(s) {', '.join(same_labels[:3])}"
+            f"{' ...' if len(same_labels) > 3 else ''} name a different "
+            f"volume in each" if same_labels else ""
+        )
+        catalogs = " ".join(
+            f"Catalog {n}: {d}" for n, d in enumerate(described, 1))
+        raise RebuildRefusedError(
+            f"These discs are of {len(groups)} catalogs whose backup sets "
+            f"have the same names ({', '.join(same_names)}) but not the "
+            f"same ids{labels}: either one archive whose catalog was "
+            f"started again (with 'lcsas init' after the catalog was "
+            f"lost), or archives that each have a backup set of that name. "
+            f"{catalogs} One catalog cannot hold them all, so nothing was "
+            f"rebuilt.",
+            recovery_hint=(
+                "Rebuild from the discs of one of those catalogs only, and "
+                "keep every disc of each: each restores on its own. The "
+                "discs burned since the catalog was started again carry the "
+                "newer one. LCSAS cannot join the two; the README ('The "
+                "master catalog is lost') says why a catalog is never "
+                "started again with 'lcsas init' once an archive has discs. "
+                "If they are of different archives instead, rebuild with "
+                "only the discs of the archive this catalog is for."
+            ),
+        )
+    raise RebuildRefusedError(
+        f"These discs are of {len(groups)} different archives: no backup "
+        f"set and no volume is listed by discs of two of them. "
+        + " ".join(f"Archive {n}: {d}" for n, d in enumerate(described, 1))
+        + " A catalog is of one archive, so nothing was rebuilt.",
+        recovery_hint=(
+            "Rebuild again with only the discs of the archive this catalog "
+            "is for: the backup sets named show which archive each disc "
+            "is of. Keep a disc of another archive with that archive."
+        ),
+    )
+
+
+#: How to rebuild with one drive, and with a drive for each disc (#1181):
+#: the refusals and the label line give the same steps.  The rebuild from
+#: the disc with the highest number alone is complete but for where the
+#: discs of its burn session are kept, and those it lists for 'verify'.
+ONE_DRIVE_STEPS = (
+    "put the disc with the highest number in the drive, run 'lcsas "
+    "catalog rebuild <its folder> --output {output}', and for each disc it "
+    "lists as having no record of where it is kept or whether it was "
+    "burned, put that disc in the drive and run 'lcsas --catalog {output} "
+    "verify <label> --disc --location <where it is kept>'. With a drive "
+    "for each disc, "
+    "name every disc in that one command instead; or copy catalog.db and "
+    "volume_info.json of each disc into a folder of its own and name those "
+    "folders."
+)
+
+
+# Tables whose rows a disc catalog does not bring: the schema version, and
+# the locations 'lcsas init' registers from the config (#968).
+_NOT_RECORDS = frozenset({"schema_version", "locations", "sqlite_sequence"})
+
+
+def _refuse_output_with_records(output_db: Path) -> None:
+    """Raise :class:`RebuildRefusedError` when *output_db* already holds a
+    catalog's records, or when a ``-wal`` or ``-journal`` file of a
+    catalog that was moved away is beside it (#1181).  Only read, before
+    any migration; a file SQLite cannot read is left to
+    :func:`_open_output` to report.
+
+    A rebuild makes a catalog from discs alone.  Merged into a catalog
+    that holds records, its rows were kept beside the discs' (disc
+    records by uuid, the rest by natural key) and one baseline for the
+    whole file outranked every disc after any owner action, so a disc
+    read in a second run gave another catalog than the same discs read
+    in one run: stale discs in service, a lost volume kept VERIFIED, a
+    disc recorded twice.  Refused, the stepwise way is the one-shot way:
+    move the file aside and read every disc in one run.
+    """
+    output_db = Path(output_db)
+    name, folder = output_db.name, output_db.parent
+    if not output_db.exists():
+        left = [f"{name}{s}" for s in ("-wal", "-journal")
+                if Path(f"{output_db}{s}").exists()]
+        if left:
+            raise RebuildRefusedError(
+                f"There is no catalog at {output_db}, but {' and '.join(left)} "
+                f"is beside it, left by a catalog that was moved or deleted: "
+                f"SQLite would apply it to the new catalog. Nothing was "
+                f"rebuilt.",
+                recovery_hint=(
+                    f"Move {name}-wal, {name}-shm and {name}-journal (those "
+                    f"that are there) out of {folder}, keeping them with the "
+                    f"catalog they belong to, then run the rebuild again."
+                ),
+            )
+        return
+    try:
+        # mode=rw, not ro: a read-only connection leaves an empty -wal and
+        # -shm beside a WAL catalog when it closes; this one only reads,
+        # and removes them as the last connection.  It never creates the
+        # file.
+        conn = sqlite3.connect(
+            sqlite_file_uri(output_db.resolve(), "mode=rw"), uri=True,
+        )
+    except sqlite3.Error:
+        return
+    try:
+        tables = [
+            str(r[0]) for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            )
+            if str(r[0]) not in _NOT_RECORDS
+        ]
+        holding = [
+            t for t in tables
+            if conn.execute(f'SELECT 1 FROM "{t}" LIMIT 1').fetchone()
+        ]
+        volumes = repos = 0
+        if "volumes" in holding:
+            volumes = int(conn.execute(
+                "SELECT COUNT(*) FROM volumes").fetchone()[0])
+        if "repositories" in holding:
+            repos = int(conn.execute(
+                "SELECT COUNT(*) FROM repositories").fetchone()[0])
+    except sqlite3.Error:
+        return  # not a catalog this LCSAS reads: _open_output says so
+    finally:
+        conn.close()
+    if not holding:
+        return
+    held = (f"{volumes} volume(s) and {repos} backup set(s)"
+            if volumes or repos else "a catalog's records")
+    raise RebuildRefusedError(
+        f"The catalog at {output_db} already holds {held}. A rebuild makes "
+        f"a new catalog from discs alone. It does not read discs into a "
+        f"catalog that holds records: those records would stay beside what "
+        f"the discs say, so discs read in two runs would give another "
+        f"catalog than the same discs read in one. Nothing was rebuilt.",
+        recovery_hint=(
+            f"If this is the catalog you use, it needs no rebuild: record a "
+            f"disc you found with 'lcsas --catalog {output_db} verify "
+            f"<label> --disc --location <where it is kept>'. To rebuild "
+            f"it, move {name}, {name}-wal and {name}-shm (those that are "
+            f"there) out of {folder} into another folder and keep them. "
+            f"Then {ONE_DRIVE_STEPS.format(output=output_db)} "
+            f"Whatever the old catalog recorded after that disc was staged "
+            f"must then be recorded again: burns recorded from receipts "
+            f"('lcsas --catalog {output_db} catalog import-receipts "
+            f"--allow-unhashed {folder / 'receipts'}{os.sep}*.json'), "
+            f"discs destroyed, lost or moved (the rebuild's last lines give "
+            f"those commands), "
+            f"locations added and backup sets retired."
+        ),
+    )
 
 
 def _open_output(output_db: Path) -> sqlite3.Connection:
@@ -1193,7 +1427,6 @@ def _complete_read_sessions(conn: sqlite3.Connection) -> None:
 
 def _mark_burn_unknown(
     conn: sqlite3.Connection,
-    known_uuids: set[str],
     result: RebuildResult,
 ) -> None:
     """Mark the volumes whose burn state no disc that was read shows (#758).
@@ -1201,31 +1434,28 @@ def _mark_burn_unknown(
     A disc catalog lists every volume staged before its disc as it was
     then, so a volume of a newer burn session whose own disc was not read
     comes back STAGING with no disc record and no events, which is how a
-    never-burned volume looks.  Each volume this rebuild brought in (not
-    in the output catalog before it) that is STAGING/BURNING with no disc
-    record and no burn evidence gets a NOTE starting with
+    never-burned volume looks.  Each volume that is STAGING/BURNING with
+    no disc record and no burn evidence gets a NOTE starting with
     ``REBUILD_UNKNOWN_NOTE_PREFIX`` and is listed in
     ``result.burn_unknown``.  A volume that already has the note (a disc
-    staged from a rebuilt catalog carries it) is listed, not noted again;
-    one the output catalog already had is neither.
+    staged from a rebuilt catalog carries it) is listed, not noted again.
 
-    The note is dated with the volume's ``created_at``, never "now": the
+    The note is dated with the volume's ``created_at``, never "now": a
     catalog's newest timestamp is its freshness (``_row_freshness``), and
-    a note newer than every disc would stop a later rebuild into this
-    catalog from taking a fresher disc's view of any volume.
+    the note adds no row newer than the discs that were read.
     """
     from lcsas.db.volume_events import REBUILD_UNKNOWN_NOTE_PREFIX, add_event
 
     lifecycle = VolumeLifecycle(conn)
     rows = conn.execute(
-        """SELECT v.volume_id, v.label, v.uuid, v.created_at FROM volumes v
+        """SELECT v.volume_id, v.label, v.created_at FROM volumes v
            WHERE v.status IN ('STAGING', 'BURNING')
              AND NOT EXISTS (SELECT 1 FROM volume_copies vc
                              WHERE vc.volume_id = v.volume_id)
            ORDER BY v.label"""
     ).fetchall()
-    for volume_id, label, uuid_, created_at in rows:
-        if uuid_ in known_uuids or lifecycle.burn_evidence(volume_id) is not None:
+    for volume_id, label, created_at in rows:
+        if lifecycle.burn_evidence(volume_id) is not None:
             continue
         if not lifecycle.burn_unknown(volume_id):
             add_event(
@@ -1261,7 +1491,7 @@ def _finish(
         )
 
     _promote_read_discs(target, state.own_uuids, result)
-    _mark_burn_unknown(target, state.known_uuids, result)
+    _mark_burn_unknown(target, result)
 
     # #676: never reissue a label number that any disc carries.
     from lcsas.db.label_mark import label_seq, merge_label_high_water
@@ -1273,23 +1503,6 @@ def _finish(
     target.commit()
 
 
-def _existing_labels(output_db: Path) -> dict[str, tuple[str, str]]:
-    """label -> (uuid, where) of the volumes an existing output catalog
-    holds, read without writing it."""
-    conn = sqlite3.connect(
-        sqlite_file_uri(Path(output_db).resolve(), "mode=ro"), uri=True,
-    )
-    try:
-        return {
-            str(label): (str(uuid_), f"the catalog at {output_db}")
-            for label, uuid_ in conn.execute("SELECT label, uuid FROM volumes")
-        }
-    except sqlite3.Error:
-        return {}  # a new or damaged output: _open_output reports it
-    finally:
-        conn.close()
-
-
 def rebuild_catalog(
     disc_paths: list[Path],
     output_db: Path,
@@ -1299,9 +1512,12 @@ def rebuild_catalog(
     """Merge the disc catalogs from *disc_paths* into *output_db*.
 
     Each entry in *disc_paths* should be a mounted LCSAS disc directory
-    containing a ``catalog.db`` file.  The output catalog is created if it does
-    not already exist (useful for building a fresh master catalog from scratch),
-    or data is merged into the existing file.
+    containing a ``catalog.db`` file.  The output catalog is created if it
+    does not exist.  An output that already holds a catalog's records (any
+    row but its locations) raises :class:`RebuildRefusedError` and is not
+    touched (#1181): a rebuild makes a catalog from discs alone, so the
+    discs read in one run, or the same discs read again into a new file,
+    give the same catalog.
 
     Conflict resolution (recency-aware, FMA-06):
     - Discs are merged NEWEST-first.  Freshness per disc is the newest
@@ -1335,42 +1551,56 @@ def rebuild_catalog(
       or that holds a value this LCSAS does not know, is refused in
       words ("written by a newer LCSAS (schema vN)" for a newer schema);
       a newer one whose values all fit is merged with a warning.
+    - Discs of more than one archive (no repository and no volume
+      shared, :func:`_archives`) raise :class:`RebuildRefusedError`
+      before the output is touched, naming each archive's discs and
+      backup sets (#1182).
     - Two volumes with one label and different uuids stop the rebuild
       before the output is touched; the error names the discs of both.
     - :attr:`RebuildResult.as_of` and :attr:`RebuildResult.newest_disc`
       say how recent the rebuilt catalog is.
 
-    The merge holds the output's catalog lock (``<output_db>.lock``, as
-    every command that writes a catalog does), so a ``scan`` or ``stage``
-    writing that catalog waits for it, or it for them (#1093).
+    The output is checked and the merge done under the output's catalog
+    lock (``<output_db>.lock``, as every command that writes a catalog
+    takes it), so a command writing that catalog waits for the rebuild,
+    or it for them (#1093).
 
     Args:
         disc_paths: List of mounted disc root directories.
-        output_db: Path to the new (or existing) master catalog.
+        output_db: Path to the new master catalog.
         lock_timeout: Seconds to wait for the catalog lock; None waits
             for as long as it takes.  On expiry CatalogLockTimeout is
             raised and nothing was merged.
+
+    Raises:
+        RebuildRefusedError: a disc is named twice, the output holds
+            records, or the discs are of more than one archive.  Nothing
+            was written.
 
     Returns:
         :class:`RebuildResult` with merge statistics, warnings, and errors.
     """
     # #963: read every source before anything is merged: its schema
-    # version, whether every value fits this LCSAS, and its labels.  A
-    # disc that cannot be merged is refused here, in words.
+    # version, whether every value fits this LCSAS, its labels and its
+    # repositories.  A disc that cannot be merged is refused here, in
+    # words.
+    _refuse_duplicates(disc_paths, output_db)
     sources = [_read_source(disc_path) for disc_path in disc_paths]
     readable = [s for s in sources if not s.refusal]
+    # #1182: discs of two archives: stop before the output is touched.
+    # A foreign disc whose labels also collide gets this message, the
+    # one that names its cause.
+    _refuse_other_archives(readable)
 
-    # #1093: the output may be a live master catalog that a cron 'scan' or
-    # 'stage' writes, so the merge holds the catalog lock, from the label
-    # check below (which reads it) to the last write.
+    # #1093: the output may be the path of a live master catalog that a
+    # cron 'scan' or 'stage' writes, so the rebuild holds the catalog
+    # lock from the check that it holds no records to the last write.
     from lcsas.db.connection import catalog_lock
 
     with catalog_lock(output_db, timeout=lock_timeout):
+        _refuse_output_with_records(output_db)
         # Two volumes with one label: stop before the output is touched.
-        clashes = _label_clashes(readable, {})
-        if not clashes and Path(output_db).is_file():
-            existing = _existing_labels(output_db)
-            clashes = _label_clashes(readable, existing)
+        clashes = _label_clashes(readable)
         if clashes:
             for message in clashes:
                 _logger.error("%s", message)

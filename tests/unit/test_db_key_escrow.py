@@ -213,6 +213,42 @@ def test_drift_names_repository_by_name_not_uuid(uuid_conn):
         assert FAMILY_ID not in msg
 
 
+def test_drift_with_the_typed_globals_prints_commands_that_run(uuid_conn):
+    """PR #1244 review: the estate card passes the owner's --config, and
+    every command in the sentence then runs as printed, --repo included;
+    without it (stage) the text is unchanged."""
+    typed = " --config /home/me/lcsas.toml"
+    msg = detect_escrow_drift(
+        uuid_conn, [FAMILY_ID], config_split=True,
+        config_threshold=2, config_shares=5, commands=typed,
+    )
+    assert msg is not None
+    assert ("'lcsas --config /home/me/lcsas.toml password split --repo "
+            "family --record-existing --share-file <card>'") in msg
+    assert "lcsas --config ..." not in msg
+
+    record_split(uuid_conn, FAMILY_ID, 3, 5, 1)
+    msg = detect_escrow_drift(
+        uuid_conn, [FAMILY_ID], config_split=True,
+        config_threshold=2, config_shares=5, commands=typed,
+    )
+    assert msg is not None
+    assert ("Re-run 'lcsas --config /home/me/lcsas.toml password split "
+            "--repo family' or fix") in msg
+    msg = detect_escrow_drift(
+        uuid_conn, [FAMILY_ID], config_split=False,
+        config_threshold=2, config_shares=5, commands="",
+    )
+    assert msg is not None
+    assert "run 'lcsas password unsplit --repo family'" in msg
+    msg = detect_escrow_drift(
+        uuid_conn, [FAMILY_ID], config_split=True,
+        config_threshold=2, config_shares=5,
+    )
+    assert msg is not None
+    assert "Re-run 'lcsas password split' or fix" in msg
+
+
 def test_drift_names_unregistered_repo_by_its_id(conn):
     msg = detect_escrow_drift(
         conn, ["orphan-id"], config_split=True,

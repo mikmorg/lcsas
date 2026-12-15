@@ -137,7 +137,7 @@ def test_the_retired_advice_once_the_mirror_is_gone(tmp_path: Path) -> None:
 def test_the_refusal_before_key_files_are_read(
     tmp_path: Path, reads: Reads,
 ) -> None:
-    conn, config, mirror = _state_s(tmp_path, key="k" * 64)
+    conn, config, mirror = _state_s(tmp_path, key="ce" * 32)
     join = TableJoin.of(conn, config, reads=reads)
     assert join.refused["photos"] == (
         "[repos.photos]: its name is the name of retired catalog "
@@ -160,7 +160,7 @@ def test_the_refusal_once_key_files_are_read(tmp_path: Path) -> None:
     """keys/ is empty, read: no scan advice, and no "(its password
     changed)" (no key file is there at all); 'repo activate' is still
     offered, as a condition, beside 'repo add'."""
-    conn, config, mirror = _state_s(tmp_path, key="k" * 64)
+    conn, config, mirror = _state_s(tmp_path, key="ce" * 32)
     join = TableJoin.of(conn, config, reads=Reads.KEY_FILES)
     assert join.refused["photos"] == (
         "[repos.photos]: its name is the name of retired catalog "
@@ -180,8 +180,8 @@ def test_the_refusal_once_key_files_are_read(tmp_path: Path) -> None:
 def test_a_scan_joins_it_when_its_mirror_holds_its_key_file(
     tmp_path: Path,
 ) -> None:
-    conn, config, mirror = _state_s(tmp_path, key="k" * 64)
-    (mirror / "keys" / ("k" * 64)).write_text("{}")
+    conn, config, mirror = _state_s(tmp_path, key="ce" * 32)
+    (mirror / "keys" / ("ce" * 32)).write_text("{}")
     join = TableJoin.of(conn, config, reads=Reads.KEY_FILES)
     assert join.refused == {}
     assert join.config_names() == {"id-old": "photos"}
@@ -324,7 +324,7 @@ def test_retire_names_the_set_by_its_catalog_id_once_retired(
 # password split on the command line: --repo <catalog ID>
 # ---------------------------------------------------------------------------
 
-KP, KD = "p" * 64, "d" * 64
+KP, KD = "be" * 32, "d" * 64
 
 
 def _cli_split_state(tmp_path: Path) -> tuple[Path, Path, Path]:

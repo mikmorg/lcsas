@@ -28,6 +28,10 @@ from lcsas.db.schema import create_all, ensure_schema
 from lcsas.meta.builder import MetaVolumeBuilder, read_catalog
 from tests.unit.test_session_pipeline import _make_config, _seed_packs
 
+#: A key file's name: a 64-character hex id, as rustic names it.
+#: A disc carries nothing else from keys/, index/ and snapshots/ (#1200).
+K0 = "0" * 63 + "1"
+
 _Usage = namedtuple("_Usage", "total used free")
 
 
@@ -38,7 +42,7 @@ def _wal(db: Path) -> Path:
 def _mirror(tmp_path: Path, name: str) -> Path:
     mirror = tmp_path / "mirror" / name
     (mirror / "keys").mkdir(parents=True)
-    (mirror / "keys" / "k0").write_text("key-material\n")
+    (mirror / "keys" / K0).write_text("key-material\n")
     (mirror / "config").write_text("repo-config\n")
     return mirror
 
@@ -95,7 +99,7 @@ def test_meta_build_reads_rows_still_in_the_wal(tmp_path: Path) -> None:
         builder._bundle_metadata()
         assert [(r.repo_id, r.bundled) for r in builder.metadata_results] == [
             ("uuid-photos", True)]
-        assert (out / "metadata" / "uuid-photos" / "keys" / "k0").is_file()
+        assert (out / "metadata" / "uuid-photos" / "keys" / K0).is_file()
     finally:
         writer.close()
 

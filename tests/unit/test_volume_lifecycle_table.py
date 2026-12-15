@@ -604,17 +604,6 @@ def _rebuild(env: Env, *, own_disc: bool) -> int:
     return rc
 
 
-def _rebuild_into_old_catalog(env: Env) -> int:
-    """The catalog as it was when the volume was staged (its own disc's
-    copy) is brought up to date from a newer disc."""
-    later = _later_disc(env)
-    out = env.root / "old.db"
-    shutil.copy(_own_disc(env) / "catalog.db", out)
-    rc = _main("catalog", "rebuild", "--output", str(out), str(later))
-    _adopt(env, out)
-    return rc
-
-
 def _watch_label(env: Env, orch: Any) -> None:
     """Observe the first volume *orch* masters (the one the stage events
     make, and which may not survive)."""
@@ -820,9 +809,6 @@ EVENTS: dict[str, Event] = {
     "catalog rebuilt from discs, without its own disc": Event(
         "lcsas catalog rebuild --output NEW <a later disc>",
         lambda env: _rebuild(env, own_disc=False)),
-    "an old catalog is brought up to date from a later disc": Event(
-        "lcsas catalog rebuild --output OLD <a later disc>",
-        _rebuild_into_old_catalog),
 }
 
 # The commands that delete volumes.  ``session abort`` is the one that
@@ -2447,28 +2433,6 @@ TABLE: dict[str, list[dict[str, str]]] = {
         R("DESTROYED + disc", "DESTROYED", "Home ACTIVE"),
         R("DESTROYED", "DESTROYED"),
     ],
-    "an old catalog is brought up to date from a later disc": [
-        R("STAGING", "STAGING",
-          deleted_by="abort-volume abort"),
-        R("STAGING, rebuilt", "STAGING"),
-        R("STAGING, burn evidence", "STAGING"),
-        R("STAGING + disc", "STAGING", "Home ACTIVE"),
-        R("BURNING", "BURNING",
-          deleted_by="abort-volume abort"),
-        R("BURNING, was BURNED", "BURNING"),
-        R("BURNING + disc", "BURNING", "Home ACTIVE"),
-        R("BURNED, rebuilt", "BURNED"),
-        R("BURNED + disc", "BURNED", "Home ACTIVE"),
-        R("VERIFIED + disc", "VERIFIED", "Home ACTIVE"),
-        R("VERIFIED", "VERIFIED"),
-        R("CONSOLIDATING + disc", "CONSOLIDATING", "Home ACTIVE"),
-        R("CONSOLIDATING", "CONSOLIDATING"),
-        R("DEPRECATED + disc", "DEPRECATED", "Home ACTIVE"),
-        R("DEPRECATED", "DEPRECATED"),
-        R("DEPRECATED, lost", "DEPRECATED", "Home DESTROYED"),
-        R("DESTROYED + disc", "DESTROYED", "Home ACTIVE"),
-        R("DESTROYED", "DESTROYED"),
-    ],
 }
 # fmt: on
 
@@ -2690,10 +2654,13 @@ def test_status_write_sites_are_the_ones_the_table_was_written_for():
     #1097 added ``disc reinstate``'s ``disc_back_in_service`` (1 call).
     #1009 added ``consolidate --deprecate``'s trial of
     ``consolidation_finished`` before it asks, rolled back (1 call).
+    #1242 removed ``disc_catalog_status_adopted`` (1 call, 1 status
+    write): a rebuild reads its sources newest first into an output
+    with no volumes, so no later source can take a status over.
     A new one needs rows that reach it."""
     counts = Counter(site.kind for site in status_write_sites())
-    assert counts == {"lifecycle event": 27, "_update_status": 17,
-                      "_delete_volume": 2, "status write": 9}
+    assert counts == {"lifecycle event": 26, "_update_status": 17,
+                      "_delete_volume": 2, "status write": 8}
 
 
 def test_every_status_write_is_reached_by_a_row(table):

@@ -20,7 +20,7 @@ def _write_config(tmp_path: Path, extra: str = "") -> Path:
     # refuses an active one that is not (owner decision Q6).
     for sub in ("index", "snapshots", "keys"):
         (mirror / sub).mkdir(exist_ok=True)
-    (mirror / "keys" / ("k" * 64)).write_text("{}")
+    (mirror / "keys" / ("ce" * 32)).write_text("{}")
     (mirror / "config").write_text("{}")
     db = tmp_path / "catalog.db"
     cfg = tmp_path / "lcsas.toml"

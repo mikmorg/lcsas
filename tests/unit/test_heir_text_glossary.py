@@ -3,8 +3,8 @@
 CONTEXT.md names what an heir meets: a backup set (not a repository),
 a data disc, the tools folder, the restore folder, the meta disc.  This
 test reads the text an heir reads -- the walkthroughs on the meta disc
-(RESTORE*.txt, README.txt, BOOT.txt), the restore scripts' messages and
-the card text -- and fails on:
+(RESTORE*.txt, README.txt, BOOT.txt), the restore scripts' messages,
+the card text and the data disc's pages (#1198) -- and fails on:
 
 * an avoided phrase in prose (the hand-kept list below);
 * a name #934 retired (tests/contract/renames.py), anywhere in that
@@ -71,6 +71,17 @@ HEIR_FUNCTIONS = (
      {"_render_meta_start_here", "_render_meta_password_info"}),
     (REPO_ROOT / "src" / "lcsas" / "cli" / "main.py",
      {"_share_card_text", "_recovery_card_text", "_estate_card_text"}),
+    # #1198: the data disc's pages: RESTORE_INSTRUCTIONS.txt (what an
+    # heir with no META disc follows), START_HERE.txt, PASSWORD_INFO.txt,
+    # VOLUME_INFO.txt, RETIRED_SETS.txt, CONFIG_SUMMARY.txt and
+    # DISC_CARE.txt, and the helpers that write their share-card and
+    # password sections.
+    (REPO_ROOT / "src" / "lcsas" / "staging" / "metadata.py",
+     {"write_restore_instructions", "write_start_here", "write_key_info",
+      "write_config_summary", "write_disc_care", "render_volume_info_txt",
+      "render_retired_sets_file", "_retired_sets_text", "_password_note",
+      "share_recovery_lines", "share_card_pointer", "_share_card_section",
+      "_split_intro", "_split_repo_list"}),
 )
 #: Technical reference documents: exempt (see the module docstring).
 REFERENCE = ("FORMAT.txt", "CRYPTO.txt", "BUILD.txt", "TIERS.txt", "AUDIT.md")
@@ -94,16 +105,38 @@ def _script_lines(path: Path) -> list[tuple[int, str]]:
     return out
 
 
+def _docstrings(node: ast.AST) -> set[int]:
+    """The ids of the docstring constants in *node* and the functions
+    and classes inside it: they document the code for its reader and
+    are never shown to an heir."""
+    out = set()
+    for sub in ast.walk(node):
+        if (isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                and sub.body and isinstance(sub.body[0], ast.Expr)
+                and isinstance(sub.body[0].value, ast.Constant)
+                and isinstance(sub.body[0].value.value, str)):
+            out.add(id(sub.body[0].value))
+    return out
+
+
 def _function_literals(path: Path, names: set[str]) -> list[tuple[int, str]]:
-    """The lines of every string literal inside the named functions."""
+    """The lines of every string literal inside the named functions,
+    less their docstrings."""
     tree = ast.parse(path.read_text(encoding="utf-8"))
     out = []
+    found = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef) and node.name in names:
+            found.add(node.name)
+            docs = _docstrings(node)
             for sub in ast.walk(node):
+                if id(sub) in docs:
+                    continue
                 if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
                     out.extend((sub.lineno + i, ln)
                                for i, ln in enumerate(sub.value.splitlines()))
+    # A renamed function would drop out of the check without a word.
+    assert found == names, f"{path.name}: no function {sorted(names - found)}"
     return out
 
 

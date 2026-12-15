@@ -122,28 +122,32 @@ def test_inject_metadata_filters_snapshots(tmp_path: Path) -> None:
     for d in ("index", "snapshots", "keys"):
         (mirror / d).mkdir(parents=True)
     (mirror / "config").write_text("c")
-    (mirror / "keys" / "k1").write_text("k")
-    (mirror / "index" / "i1").write_text("i")
-    for name in ("aaa", "bbb", "ccc"):
+    # 64-character hex ids, as rustic names them: nothing else in these
+    # folders goes on a disc (#1200).
+    k1, i1, aaa, bbb, ccc = ("1" * 64, "2" * 64, "a" * 64, "b" * 64,
+                             "c" * 64)
+    (mirror / "keys" / k1).write_text("k")
+    (mirror / "index" / i1).write_text("i")
+    for name in (aaa, bbb, ccc):
         (mirror / "snapshots" / name).write_text(name)
 
     staging = tmp_path / "staging"
     inj = HolographicInjector(staging)
     inj.inject_metadata({"r1": mirror, "r2": mirror},
-                        snapshot_allow={"r1": {"aaa", "ccc"}, "r2": set()})
+                        snapshot_allow={"r1": {aaa, ccc}, "r2": set()})
     got1 = sorted(p.name for p in (staging / "metadata/r1/snapshots").iterdir())
-    assert got1 == ["aaa", "ccc"]
+    assert got1 == [aaa, ccc]
     # No snapshot allowed: the folder is kept, empty.
     assert (staging / "metadata/r2/snapshots").is_dir()
     assert list((staging / "metadata/r2/snapshots").iterdir()) == []
     # Other metadata is copied as before.
-    assert (staging / "metadata/r1/index/i1").is_file()
+    assert (staging / "metadata/r1/index" / i1).is_file()
 
     # No filter: every snapshot file.
     staging2 = tmp_path / "staging2"
     HolographicInjector(staging2).inject_metadata({"r1": mirror})
     got = sorted(p.name for p in (staging2 / "metadata/r1/snapshots").iterdir())
-    assert got == ["aaa", "bbb", "ccc"]
+    assert got == [aaa, bbb, ccc]
 
 
 def test_disc_catalog_blank_but_reader_lists_snapshot_paths(

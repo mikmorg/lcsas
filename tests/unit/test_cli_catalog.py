@@ -148,11 +148,14 @@ def _build_fake_disc_for_rebuild(
     volume_label,
     volume_uuid,
     pack_hashes,
+    also_repos=(),
 ):
     """Build a minimal fake mounted-disc directory holding a holographic catalog.
 
     Writes ``<disc_path>/catalog.db`` containing a single repository, a single
     volume, and a row for each SHA in *pack_hashes* linked to that volume.
+    *also_repos* are more ``(repo_id, name)`` repositories the catalog
+    lists, as a later disc of the archive lists every repository (#1182).
     No on-disc ``data/`` files are required for catalog rebuild — rebuild
     only consults ``catalog.db``.
     """
@@ -172,6 +175,9 @@ def _build_fake_disc_for_rebuild(
     try:
         create_all(conn)
         register_repo(conn, repo_id, repo_name, f"/mnt/mirror/{repo_name}", "")
+        for other_id, other_name in also_repos:
+            register_repo(conn, other_id, other_name,
+                          f"/mnt/mirror/{other_name}", "")
         packs = [register_pack(conn, sha, 1024, repo_id) for sha in pack_hashes]
         vol = create_volume(
             conn,
@@ -228,6 +234,7 @@ class TestCmdCatalogRebuild:
             volume_label="VOL_002",
             volume_uuid="uuid-volume-2",
             pack_hashes=["cc" * 32, "dd" * 32],
+            also_repos=[("family", "family")],
         )
 
         out_db = tmp_path / "master.db"
@@ -249,8 +256,13 @@ class TestCmdCatalogRebuild:
         assert counts["packs"] == 4         # 2 + 2 distinct shas
         assert counts["volume_packs"] == 4  # 2 links per volume
 
-    def test_catalog_rebuild_idempotent(self, tmp_path, capsys):
-        """Running rebuild twice over the same discs is a no-op on the 2nd pass."""
+    def test_catalog_rebuild_into_a_catalog_with_records_is_refused(
+        self, tmp_path, capsys,
+    ):
+        """#1181: a second rebuild into the same output is refused, and the
+        catalog is left as the first rebuild wrote it.  Reading discs into
+        a catalog that holds records gave another catalog than reading
+        them all at once."""
         disc1 = tmp_path / "disc1"
         disc2 = tmp_path / "disc2"
         _build_fake_disc_for_rebuild(
@@ -268,43 +280,79 @@ class TestCmdCatalogRebuild:
             volume_label="VOL_002",
             volume_uuid="uuid-volume-2",
             pack_hashes=["cc" * 32, "dd" * 32],
+            also_repos=[("family", "family")],
         )
         out_db = tmp_path / "master.db"
 
-        # First pass
-        first = main([
+        assert main([
             "catalog", "rebuild",
             "--output", str(out_db),
-            str(disc1), str(disc2),
-        ])
-        assert first == 0
-        first_counts = _master_catalog_counts(str(out_db))
+            str(disc1),
+        ]) == 0
         capsys.readouterr()  # clear
+        before = out_db.read_bytes()
 
-        # Second pass over the same inputs — natural-key conflicts hit
-        # INSERT OR IGNORE, so the master catalog should be unchanged.
-        second = main([
+        assert main([
             "catalog", "rebuild",
             "--output", str(out_db),
-            str(disc1), str(disc2),
-        ])
-        assert second == 0
-        second_counts = _master_catalog_counts(str(out_db))
+            str(disc2),
+        ]) == 1
+        assert out_db.read_bytes() == before
 
-        assert first_counts == second_counts
-        # Counts come from the happy-path expectation.
-        assert second_counts == {
-            "repositories": 2,
-            "volumes": 2,
-            "packs": 4,
-            "volume_packs": 4,
-        }
+        out = " ".join(capsys.readouterr().out.split())
+        assert (f"The catalog at {out_db} already holds 1 volume(s) and 1 "
+                f"backup set(s).") in out
+        assert "Nothing was rebuilt." in out
+        assert ("If this is the catalog you use, it needs no rebuild: "
+                f"record a disc you found with 'lcsas --catalog {out_db} "
+                "verify <label> --disc --location <where it is kept>'.") in out
+        assert ("move master.db, master.db-wal and master.db-shm (those "
+                f"that are there) out of {tmp_path} into another folder") in out
+        assert (f"'lcsas catalog rebuild <its folder> --output {out_db}'"
+                in out)
+        assert "Catalog rebuild complete" not in out
 
-        out = capsys.readouterr().out
-        # On the second pass nothing new should be merged.
-        assert "Repositories     : 0 new" in out
-        assert "Volumes          : 0 new" in out
-        assert "Packs            : 0 new" in out
+    def test_catalog_rebuild_refuses_discs_of_two_archives(
+        self, tmp_path, capsys,
+    ):
+        """#1182: two discs that share no repository and no volume are of
+        two archives: refused before the output is written, each disc
+        named with its backup sets."""
+        ours = tmp_path / "ours"
+        theirs = tmp_path / "theirs"
+        _build_fake_disc_for_rebuild(
+            ours,
+            repo_id="family",
+            repo_name="family",
+            volume_label="LCSAS_BD25_2026_0003",
+            volume_uuid="uuid-volume-1",
+            pack_hashes=["aa" * 32],
+        )
+        _build_fake_disc_for_rebuild(
+            theirs,
+            repo_id="taxes",
+            repo_name="taxes",
+            volume_label="OTHER_BD25_2026_0041",
+            volume_uuid="uuid-volume-41",
+            pack_hashes=["bb" * 32],
+        )
+        out_db = tmp_path / "master.db"
+
+        assert main([
+            "catalog", "rebuild",
+            "--output", str(out_db),
+            str(theirs), str(ours),
+        ]) == 1
+        assert not out_db.exists()
+        out = " ".join(capsys.readouterr().out.split())
+        assert (
+            "These discs are of 2 different archives: no backup set and no "
+            "volume is listed by discs of two of them. "
+            f"Archive 1: disc at {ours} (backup sets: family). "
+            f"Archive 2: disc at {theirs} (backup sets: taxes). "
+            "A catalog is of one archive, so nothing was rebuilt."
+        ) in out
+        assert "Rebuild again with only the discs of the archive" in out
 
     def test_catalog_rebuild_unknown_dir_errors(self, tmp_path, capsys):
         """A non-existent disc dir trips the sanity check and exits non-zero."""

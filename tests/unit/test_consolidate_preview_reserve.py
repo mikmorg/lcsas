@@ -41,7 +41,8 @@ def _archive(tmp_path: Path) -> tuple[str, Path]:
     (mirror / "data").mkdir(parents=True)
     for sub in ("index", "snapshots", "keys"):
         (mirror / sub).mkdir()
-        (mirror / sub / "dummy.json").write_text('{"test": true}')
+        # Named by a 64-character hex id, as rustic names them (#1200).
+        (mirror / sub / ("de" * 32)).write_text('{"test": true}')
     (mirror / "config").write_text('{"version": 2}')
     staging = tmp_path / "staging"
     staging.mkdir()

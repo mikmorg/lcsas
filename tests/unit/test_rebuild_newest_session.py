@@ -40,7 +40,8 @@ def _config(tmp_path: Path) -> LCSASConfig:
     (repo_dir / "data").mkdir(parents=True)
     for sub in ("index", "snapshots", "keys"):
         (repo_dir / sub).mkdir()
-        (repo_dir / sub / "dummy.json").write_text('{"test": true}')
+        # Named by a 64-character hex id, as rustic names them (#1200).
+        (repo_dir / sub / ("de" * 32)).write_text('{"test": true}')
     (repo_dir / "config").write_text('{"version": 2}')
     staging = tmp_path / "staging"
     staging.mkdir()
@@ -165,7 +166,8 @@ def test_rebuild_marks_read_discs_burned_and_lists_them(discs, tmp_path, caplog)
 
     # The output names the volumes and the command for each.
     for label in labels_b:
-        assert f"lcsas verify {label} --disc --location" in caplog.text
+        assert (f"lcsas --catalog {out} verify {label} --disc --location"
+                in caplog.text)
     (listing,) = [line for line in caplog.text.splitlines()
                   if "were marked BURNED" in line]
     assert label_a not in listing

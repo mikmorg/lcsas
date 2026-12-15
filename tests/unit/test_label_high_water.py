@@ -100,10 +100,14 @@ def test_mark_never_lowers():
 
 
 def _disc(tmp_path: Path, name: str, labels: list[str], mark: int) -> Path:
+    """A disc catalog of one archive: every disc lists its repository
+    (#1182: discs that share none are of two archives)."""
     disc = tmp_path / name
     disc.mkdir()
     conn = get_connection(disc / "catalog.db")
     create_all(conn)
+    conn.execute("INSERT INTO repositories (repo_id, name, mirror_path) "
+                 "VALUES ('r1', 'Family', '/mnt/mirror')")
     for i, label in enumerate(labels):
         create_volume(conn, label, f"{name}-{i}", "BD25", 25, "Home_Shelf",
                       "VERIFIED")

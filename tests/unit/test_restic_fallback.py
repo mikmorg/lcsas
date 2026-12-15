@@ -135,7 +135,8 @@ def _make_key_file(
 
     keys_dir = tmp_path / "keys"
     keys_dir.mkdir(parents=True, exist_ok=True)
-    key_file = keys_dir / "abcdef1234567890"
+    # A 64-character hex id, as rustic names its key files (#1200).
+    key_file = keys_dir / ("abcdef1234567890" * 4)
     key_file.write_text(json.dumps(key_doc))
     return key_file
 

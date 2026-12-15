@@ -46,7 +46,8 @@ def _config(tmp_path: Path) -> LCSASConfig:
     (repo_dir / "data").mkdir(parents=True)
     for sub in ("index", "snapshots", "keys"):
         (repo_dir / sub).mkdir()
-        (repo_dir / sub / "dummy.json").write_text('{"test": true}')
+        # Named by a 64-character hex id, as rustic names them (#1200).
+        (repo_dir / sub / ("de" * 32)).write_text('{"test": true}')
     (repo_dir / "config").write_text('{"version": 2}')
     staging = tmp_path / "staging"
     staging.mkdir()
