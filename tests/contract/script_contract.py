@@ -483,13 +483,15 @@ SCRIPT_CASES: tuple[ScriptCase, ...] = (
                          says=r"\[tier 2\] wrong password",
                          tools_kept=True, another_set=False,
                          log="wrong-password"),
-        # The check (`... snapshots 2>&1 <nul | findstr`) sat inside the
-        # tier-2 ( ) block, where wine's cmd sends no stderr into the
-        # pipe: a strict xfail under wine.  Since #1231 tier 2 runs at
-        # top level, where it does.
         bat=ScriptOutcome(exit=ScriptExit.WRONG_PASSWORD,
                           says=r"could not decrypt the backup set with that password",
                           tools_kept=True, another_set=False),
+        wine_gap=("restore.bat finds rustic's words with `... snapshots 2>&1 "
+                  "<nul | findstr`; CI's wine 9 cmd does not send the program's "
+                  "stderr into that pipe (not inside the old tier-2 ( ) block, "
+                  "and, since #1231, not at top level either), so the words "
+                  "are not seen and the run ends with exit 1.  windows-e2e "
+                  "does not run this case."),
     ),
     ScriptCase(
         name="tier 2b restic says wrong password (exit 12)",
