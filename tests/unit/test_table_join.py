@@ -240,8 +240,10 @@ def test_one_bound_for_every_probe_of_a_join(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """``probe_timeout`` bounds the join, not each probe: once it is
-    spent, no mirror is probed or resolved, and its table is in
-    ``unanswered``."""
+    spent, no mirror is probed or resolved.  A table whose mirror was
+    probed and did not answer is in ``unanswered``; one never probed is
+    ``out_of_time``, undecided on the mirror that did not answer, and
+    never said not to answer itself."""
     from types import SimpleNamespace
 
     from lcsas.config import table_join
@@ -261,9 +263,83 @@ def test_one_bound_for_every_probe_of_a_join(
     conn = catalog(("r1", "Family Photos", str(tmp_path / "fam"), ""))
     cfg = config(tmp_path, a=tmp_path / "a", b=tmp_path / "b")
     join = TableJoin.of(conn, cfg, reads=Reads.PATHS, probe_timeout=5.0)
-    assert probed == [tmp_path / "a"]
-    assert join.unanswered == frozenset({"a", "b"})
+    a = tmp_path / "a"
+    assert probed == [a]
+    assert join.unanswered == frozenset({"a"})
+    assert join.out_of_time == frozenset({"b"})
+    assert dict(join.undecided) == {"b": (str(a),)}
     assert join.unplaced_tables() == ()
+    assert join.unknown_reason("a") == f"its mirror {a} did not answer"
+    assert join.unknown_reason("b") == (
+        f"it was not checked: the mirror checks ran out of time after {a} "
+        "did not answer")
+
+
+def test_no_probe_is_started_on_a_sliver_of_the_bound(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A probe started with less than 50 ms left would give up before a
+    healthy mirror's child exited, and look like a hang: none is started,
+    and the tables that needed one are not checked, not silent."""
+    from types import SimpleNamespace
+
+    from lcsas.config import table_join
+    from lcsas.utils import fs
+
+    clock = [100.0]
+    probed: list[Path] = []
+
+    def probe(path: Path, timeout: float) -> bool | None:
+        probed.append(path)
+        clock[0] += 4.97  # it answers, but leaves 30 ms
+        return path.is_dir()
+
+    monkeypatch.setattr(table_join, "time",
+                        SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(fs, "is_dir_bounded", probe)
+    conn = catalog(("r1", "Family Photos", str(tmp_path / "fam"), ""))
+    cfg = config(tmp_path, a=tmp_path / "a", b=tmp_path / "b")
+    join = TableJoin.of(conn, cfg, reads=Reads.PATHS, probe_timeout=5.0)
+    assert probed == [tmp_path / "a"]
+    assert join.unanswered == frozenset()
+    assert join.out_of_time == frozenset({"a", "b"})
+    assert dict(join.undecided) == {"a": (), "b": ()}
+    assert join.unknown_reason("b") == (
+        "it was not checked: the mirror checks ran out of time")
+
+
+def test_a_bounded_join_places_a_table_at_a_symlink_of_a_retired_mirror(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The retired repository's mirror is not touched, but the path the
+    catalog records for it ('repo add' resolved it) is compared with the
+    table's resolved path as it is: the usual symlinked table is placed."""
+    from lcsas.utils import fs
+
+    real = tmp_path / "real"
+    real.mkdir()
+    real = real.resolve()
+    (tmp_path / "link").symlink_to(real)
+    resolved: list[Path] = []
+    real_resolve = Path.resolve
+
+    def spy(self: Path, strict: bool = False) -> Path:
+        resolved.append(self)
+        return real_resolve(self, strict)
+
+    def probe(path: Path, timeout: float) -> bool | None:
+        assert path != real, "probed the retired mirror"
+        return path.is_dir()
+
+    monkeypatch.setattr(Path, "resolve", spy)
+    monkeypatch.setattr(fs, "is_dir_bounded", probe)
+    conn = catalog(("r2", "Old Photos", str(real), ""))
+    set_repo_status(conn, "r2", "retired")
+    cfg = config(tmp_path, pics=tmp_path / "link")
+    join = TableJoin.of(conn, cfg, reads=Reads.PATHS, probe_timeout=5.0)
+    assert placed(join) == {"pics": "r2"}
+    assert join.evidence("pics") == "mirror path"
+    assert real not in resolved
 
 
 def test_a_relative_mirror_joins_by_its_resolved_path(

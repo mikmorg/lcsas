@@ -141,8 +141,9 @@ def test_scan_still_says_its_other_closing_lines(
 def test_an_unplaced_table_wins_over_75(
     tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """#1089, #1184: alpha's mirror is not mounted (75 alone), and
-    [repos.beta] was never registered: exit 1, and both are said."""
+    """#1089, #1184: alpha's mirror is not mounted (which alone exits 75:
+    test_cli_scan.py::TestPruneSyncGuards), and [repos.beta] was never
+    registered: exit 1, and both are said."""
     config_path, db_path, mirror_b = _scan_setup(tmp_path)
     argv = ["--config", str(config_path), "--catalog", str(db_path),
             "scan", "--no-snapshots"]
@@ -429,8 +430,8 @@ def test_status_says_when_a_mirror_did_not_answer(
     rc, text = _logged(caplog, lambda: a.run("status"))
     assert rc == 0
     assert (f"WARNING: could not tell whether [repos.newset] is registered: "
-            f"{mirror} did not answer. Mount it, or wait for it, and run "
-            "'lcsas status' again.") in text
+            f"its mirror {mirror} did not answer. Check that the mirrors are "
+            "mounted, then run 'lcsas status' again.") in text
     assert "no catalog repository is joined" not in text
     assert "Nothing waits" not in text
     rc, out = stdout_of(a, "status", "--json")
@@ -439,7 +440,52 @@ def test_status_says_when_a_mirror_did_not_answer(
     assert doc["unregistered_tables"] == []
     assert doc["unchecked_tables"] == [
         {"table": "newset", "mirror_path": str(mirror),
-         "did_not_answer": [str(mirror)]}]
+         "did_not_answer": [str(mirror)], "checked": True,
+         "reason": f"its mirror {mirror} did not answer"}]
+
+
+def test_status_names_the_mirror_that_timed_out_not_one_never_asked(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """newset's mirror hangs and spends the whole time bound, so other's
+    mirror is never probed: other is "not checked", and the mirror named
+    is newset's, never its own."""
+    from types import SimpleNamespace
+
+    from lcsas.config import table_join
+    from lcsas.utils import fs
+
+    a = archive(tmp_path, [Repo("documents", packs=0)])
+    hung = _with_unregistered_table(a, "newset")
+    other = _with_unregistered_table(a, "other")
+    clock = [100.0]
+
+    def probe(path: Path, timeout: float) -> bool | None:
+        assert path != other, "probed a mirror with no time left"
+        if path == hung:
+            clock[0] += timeout  # a stale mount: all of it
+            return None
+        return path.is_dir()
+
+    monkeypatch.setattr(table_join, "time",
+                        SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(fs, "is_dir_bounded", probe)
+    rc, text = _logged(caplog, lambda: a.run("status"))
+    assert rc == 0
+    assert (f"WARNING: could not tell whether [repos.other] is registered: "
+            f"it was not checked: the mirror checks ran out of time after "
+            f"{hung} did not answer.") in text
+    assert f"{other} did not answer" not in text
+    assert (f"[repos.newset] is registered: its mirror {hung} did not "
+            "answer.") in text
+    assert "Nothing waits" not in text
+    rc, out = stdout_of(a, "status", "--json")
+    assert rc == 0
+    unchecked = {u["table"]: u for u in json.loads(out)["unchecked_tables"]}
+    assert unchecked["other"]["checked"] is False
+    assert unchecked["other"]["did_not_answer"] == [str(hung)]
+    assert unchecked["newset"]["checked"] is True
 
 
 def test_status_never_touches_a_retired_mirror(

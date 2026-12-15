@@ -274,6 +274,10 @@ def _config_check_collections(
                 e.recovery_hint or _no_catalog_hint(db_path),
             )
             return errors
+        from lcsas.config.table_join import Reads, TableJoin
+
+        join = TableJoin.of(conn, config, reads=Reads.PATHS)
         for coll in config.collections.values():
-            errors.extend(_collection_catalog_check(conn, config, coll)[1])
+            errors.extend(
+                _collection_catalog_check(conn, config, coll, join)[1])
     return errors

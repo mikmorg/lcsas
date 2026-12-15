@@ -226,6 +226,7 @@ class TableJoin:
         named: Mapping[str, _Named] | None = None,
         unanswered: Iterable[str] = (),
         undecided: Mapping[str, tuple[str, ...]] | None = None,
+        out_of_time: Iterable[str] = (),
         probe_timeout: float | None = None,
     ) -> None:
         self.reads = reads
@@ -240,16 +241,21 @@ class TableJoin:
         #: Refused table -> the retired rows its name is the name of, and
         #: whether its sentence offers a scan (a subset of :attr:`refused`).
         self._named = dict(named or {})
-        #: Tables whose own mirror path or ``keys/`` did not answer
-        #: within ``probe_timeout``.
+        #: Tables whose own mirror path or ``keys/`` was probed and did
+        #: not answer within ``probe_timeout``.
         self.unanswered: frozenset[str] = frozenset(unanswered)
-        #: Table -> the mirror paths of the active catalog repositories
-        #: that did not answer within ``probe_timeout``, for each table
-        #: the resolved step placed nowhere: one of them may be its
-        #: repository.  With :attr:`unanswered`, neither placed nor known
-        #: to be unplaced.
+        #: Table -> the mirror paths that were probed and did not answer,
+        #: for each table left open because of them: the resolved step
+        #: placed it nowhere while an active catalog repository's mirror
+        #: did not answer (one of them may be its repository), or it was
+        #: in :attr:`out_of_time`.  With :attr:`unanswered`, neither
+        #: placed nor known to be unplaced.
         self.undecided: Mapping[str, tuple[str, ...]] = MappingProxyType(
             dict(undecided or {}))
+        #: Tables left unchecked because the time bound was spent (or
+        #: nearly) before a probe they needed was started: never asked,
+        #: so never said not to answer (a subset of :attr:`undecided`).
+        self.out_of_time: frozenset[str] = frozenset(out_of_time)
         self._probe_timeout = probe_timeout
 
     # -- making one -----------------------------------------------------
@@ -272,16 +278,17 @@ class TableJoin:
         seconds, for every probe the join makes: each mirror path is
         probed (:func:`lcsas.utils.fs.is_dir_bounded`) before it is
         resolved, and each ``keys/`` before it is listed, with what is
-        left of it; one that does not answer in time (or once it is
-        spent) places nothing and leaves its table in :attr:`unanswered`
-        (an active catalog repository's mirror path: the tables then
-        left open in :attr:`undecided`), so a stale mount cannot hang the
-        join (#427).  The mirror path of a retired repository is then
-        never touched (pre-tag D4-2): the resolved step compares the
-        tables with the active repositories only, and a table at a
-        symlink of a retired repository's mirror is unplaced.  For a
-        command that reads no mirror itself (the ``--repo`` warning,
-        ``status``).
+        left of it; one that does not answer in time places nothing and
+        leaves its table in :attr:`unanswered` (an active catalog
+        repository's mirror path: the tables then left open in
+        :attr:`undecided`), so a stale mount cannot hang the join
+        (#427).  Once too little is left to start a probe, the tables
+        that needed one are :attr:`out_of_time`: not checked, never said
+        not to answer.  The mirror path of a retired repository is then
+        never touched (pre-tag D4-2): a table's resolved path is compared
+        with the path the catalog records for it, as it is ('repo add'
+        records it resolved).  For a command that reads no mirror itself
+        (the ``--repo`` warning, ``status``).
         """
         rows = _read_rows(conn)
         tables: dict[str, RepositoryConfig] = (
@@ -422,6 +429,24 @@ class TableJoin:
                             if t not in self._placed and t not in self.refused
                             and t not in self.unanswered
                             and t not in self.undecided))
+
+    def unknown_reason(self, table: str) -> str | None:
+        """Why whether *table* is registered is not known, as a clause,
+        or None when it is known: its own mirror did not answer; it was
+        not checked, as the time bound ran out (after which mirrors did
+        not answer); or it may be the repository whose mirror did not
+        answer.  Each names only mirrors that were probed and did not
+        answer."""
+        silent = " and ".join(self.undecided.get(table, ()))
+        if table in self.unanswered:
+            return f"its mirror {self._tables[table].mirror_path} did not answer"
+        if table in self.out_of_time:
+            after = f" after {silent} did not answer" if silent else ""
+            return f"it was not checked: the mirror checks ran out of time{after}"
+        if table in self.undecided:
+            return (f"it may be a catalog repository whose mirror did not "
+                    f"answer: {silent}")
+        return None
 
     def scan_first(self, table: str) -> bool:
         """Whether :meth:`unplaced_sentence` offers ``lcsas scan`` first
@@ -650,19 +675,24 @@ class _Placement:
         self._outweighed: dict[str, tuple[str, Repository, Repository]] = {}
         #: Table -> its ``keys/`` listing; None when it could not be read.
         self._keys: dict[str, list[str] | None] = {}
-        #: TableJoin.unanswered and TableJoin.undecided.
+        #: TableJoin.unanswered, .undecided and .out_of_time.
         self.unanswered: set[str] = set()
         self.undecided: dict[str, tuple[str, ...]] = {}
+        self.out_of_time: set[str] = set()
         self._resolved_rows: dict[str, Path | None] = {}
         #: The active rows' mirror paths that did not answer in time.
         self._silent_rows: list[str] = []
+        #: Whether an active row's mirror was left unprobed (no time left).
+        self._unchecked_rows = False
+        #: Every mirror path probed that did not answer, in order.
+        self._timed_out: list[str] = []
         #: When every probe must have answered (one bound for the join).
         self._deadline = (None if probe_timeout is None
                           else time.monotonic() + probe_timeout)
 
     def run(self) -> tuple[dict[str, tuple[Repository, Evidence]],
                            dict[str, str], dict[str, _Named], set[str],
-                           dict[str, tuple[str, ...]]]:
+                           dict[str, tuple[str, ...]], set[str]]:
         self._round(self._lexical_path)
         if self.reads >= Reads.PATHS:
             self._round(self._resolved_path)
@@ -702,7 +732,7 @@ class _Placement:
                 if len(repos) == 1 else
                 self._retired_rows_sentence(table, repos, scan))
         return (self.placed, self.refused, named, self.unanswered,
-                self.undecided)
+                self.undecided, self.out_of_time)
 
     def _open(self) -> list[str]:
         return sorted(t for t in self.tables
@@ -771,50 +801,75 @@ class _Placement:
             table, lambda r: same_mirror_path(r.mirror_path, mirror))
 
     def _resolved_path(self, table: str) -> _Candidate | None:
-        mine, answered = self._bounded_resolved(
-            self.tables[table].mirror_path)
-        if not answered:
+        mirror = self.tables[table].mirror_path
+        mine, how = self._bounded_resolved(mirror)
+        if how == _SILENT:
             self.unanswered.add(table)
+            return None
+        if how == _UNCHECKED:
+            self._ran_out(table)
+            return None
         if mine is None:
             return None
-        hit = self._by_path(table, lambda r: self._row_resolved(r) == mine)
-        if hit is None and self._silent_rows:
+        hit = self._by_path(table, lambda r: self._row_is(r, mine))
+        if hit is None and self._unchecked_rows:
+            self._ran_out(table)
+        elif hit is None and self._silent_rows:
             # A row whose mirror did not answer may be this table's.
             self.undecided[table] = tuple(self._silent_rows)
         return hit
 
+    def _ran_out(self, table: str) -> None:
+        """*table* was left unchecked: the time bound was spent."""
+        self.out_of_time.add(table)
+        self.undecided[table] = tuple(self._timed_out)
+
+    def _row_is(self, repo: Repository, mine: Path) -> bool:
+        """Whether *repo*'s mirror is the resolved path *mine*.  A
+        bounded join never touches a retired repository's mirror
+        (pre-tag D4-2: it may be gone for good, or a stale mount): its
+        recorded path, which 'repo add' resolved, is compared as it is."""
+        if (self.probe_timeout is not None
+                and repo.status == REPO_STATUS_RETIRED):
+            return same_mirror_path(repo.mirror_path, mine)
+        return self._row_resolved(repo) == mine
+
     def _row_resolved(self, repo: Repository) -> Path | None:
         if repo.repo_id not in self._resolved_rows:
-            if (self.probe_timeout is not None
-                    and repo.status == REPO_STATUS_RETIRED):
-                # Pre-tag D4-2: a retired repository's mirror is not
-                # touched by a bounded join; it may be gone for good.
-                self._resolved_rows[repo.repo_id] = None
-                return None
-            got, answered = self._bounded_resolved(Path(repo.mirror_path))
-            if not answered:
+            got, how = self._bounded_resolved(Path(repo.mirror_path))
+            if how == _SILENT:
                 self._silent_rows.append(repo.mirror_path)
+            elif how == _UNCHECKED:
+                self._unchecked_rows = True
             self._resolved_rows[repo.repo_id] = got
         return self._resolved_rows[repo.repo_id]
 
-    def _remaining(self) -> float | None:
-        """What is left of the join's time bound; None for none."""
+    def _left(self) -> float | None:
+        """What is left of the join's time bound (None for none), or 0
+        when too little is left to start a probe (:data:`_MIN_PROBE_S`):
+        such a probe would give up before a healthy mirror answered."""
         if self._deadline is None:
             return None
-        return max(0.0, self._deadline - time.monotonic())
+        left = self._deadline - time.monotonic()
+        return left if left >= _MIN_PROBE_S else 0.0
 
-    def _bounded_resolved(self, path: Path) -> tuple[Path | None, bool]:
+    def _bounded_resolved(self, path: Path) -> tuple[Path | None, str]:
         """:func:`_resolved`, after a probe of *path* with what is left
-        of the time bound when there is one (#427), and whether it
-        answered: one that did not answer in time, or once the bound is
-        spent, is never resolved (None, False)."""
+        of the time bound when there is one (#427), and how the probe
+        went: answered; probed and silent (:data:`_SILENT`); or never
+        started, as the bound was spent (:data:`_UNCHECKED`).  Only an
+        answered path is resolved."""
         from lcsas.utils import fs
 
-        left = self._remaining()
-        if left is not None and str(path) and str(path) != "." and (
-                left <= 0 or fs.is_dir_bounded(path, left) is None):
-            return None, False
-        return _resolved(path), True
+        left = self._left()
+        if left is None or not str(path) or str(path) == ".":
+            return _resolved(path), _ANSWERED
+        if left == 0:
+            return None, _UNCHECKED
+        if fs.is_dir_bounded(path, left) is None:
+            self._timed_out.append(str(path))
+            return None, _SILENT
+        return _resolved(path), _ANSWERED
 
     def _name(self, table: str) -> _Candidate | None:
         active = [r for r in self.rows if r.status != REPO_STATUS_RETIRED]
@@ -846,13 +901,15 @@ class _Placement:
         None when it could not be read or did not answer in time."""
         if table not in self._keys:
             mirror = Path(self.tables[table].mirror_path)
-            left = self._remaining()
-            if left is not None and left <= 0:
-                keys, answered = None, False  # the bound is spent
-            else:
-                keys, answered = _list_keys(mirror, left)
+            left = self._left()
+            if left == 0:  # the bound is spent: not asked
+                self._keys[table] = None
+                self._ran_out(table)
+                return None
+            keys, answered = _list_keys(mirror, left)
             self._keys[table] = keys
             if not answered:
+                self._timed_out.append(str(mirror / "keys"))
                 self.unanswered.add(table)
         return self._keys[table]
 
@@ -1094,6 +1151,14 @@ def _evidence(step: str) -> Evidence:
     if step == "key file":
         return "key file"
     return "mirror path"
+
+
+#: How a bounded probe went (_Placement._bounded_resolved).
+_ANSWERED, _SILENT, _UNCHECKED = "answered", "silent", "unchecked"
+#: The least time left for a probe to be started at all: a probe given
+#: less gives up before a healthy mirror's forked child has exited, and
+#: would be taken for a hang.
+_MIN_PROBE_S = 0.05
 
 
 def _resolved(path: Path) -> Path | None:

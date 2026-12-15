@@ -463,14 +463,17 @@ def _password_changes(
 
 class UnregisteredTable(NamedTuple):
     """A repository table no catalog repository is joined to (#1184), or
-    one whose join could not be decided because a mirror did not answer
-    (*silent*: those mirrors; then *say* is empty)."""
+    one whose join could not be decided (*say* is then the reason,
+    :meth:`TableJoin.unknown_reason`; *silent* the mirrors that were
+    probed and did not answer; *checked* False when the time bound ran
+    out before it was probed)."""
 
     table: str
     mirror: str
     say: str
     scan_first: bool = False
     silent: tuple[str, ...] = ()
+    checked: bool = True
 
 
 def _unregistered_tables(
@@ -508,8 +511,10 @@ def _unregistered_tables(
                      if t not in join.refused
                      and join.repository(t) is None)
     unchecked = [UnregisteredTable(
-        t, mirror(t), "", silent=(mirror(t),) if t in join.unanswered
-        else join.undecided[t]) for t in unknown]
+        t, mirror(t), join.unknown_reason(t) or "",
+        silent=((mirror(t),) if t in join.unanswered
+                else tuple(join.undecided.get(t, ()))),
+        checked=t not in join.out_of_time) for t in unknown]
     return unplaced, unchecked
 
 
@@ -592,7 +597,9 @@ def _status_json(
     in a catalog rebuilt from discs): then it may be registered after
     all.  ``unchecked_tables`` lists the tables that could not be told
     apart from those, as a mirror did not answer in time
-    (``did_not_answer``).
+    (``did_not_answer``: only mirrors probed that did not answer;
+    ``checked`` false when the time bound ran out before the table was
+    probed; ``reason`` the clause the text output gives).
     """
     from lcsas.db.locations import list_locations
 
@@ -679,7 +686,8 @@ def _status_json(
         ],
         "unchecked_tables": [
             {"table": u.table, "mirror_path": u.mirror,
-             "did_not_answer": list(u.silent)}
+             "did_not_answer": list(u.silent), "checked": u.checked,
+             "reason": u.say}
             for u in unchecked or []
         ],
     }
@@ -1350,9 +1358,9 @@ def _cmd_status(args: argparse.Namespace) -> int:
         logger.warning("WARNING: %s", u.say)
     for u in unchecked:
         logger.warning(
-            "WARNING: could not tell whether [repos.%s] is registered: %s "
-            "did not answer. Mount it, or wait for it, and run 'lcsas "
-            "status' again.", u.table, " and ".join(u.silent))
+            "WARNING: could not tell whether [repos.%s] is registered: %s. "
+            "Check that the mirrors are mounted, then run 'lcsas status' "
+            "again.", u.table, u.say)
     # #1009: name the next step.  A waiting burn is named above.
     if to_stage:
         logger.info(
