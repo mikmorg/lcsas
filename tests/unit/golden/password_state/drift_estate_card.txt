@@ -31,14 +31,15 @@ FIRST STEP — start the restore
   to restore into, then the password.
 
 SOME PASSWORDS ARE SPLIT INTO SHARE CARDS
+  documents: any 2 of 4 share cards rebuild its password
   photos: any 3 of 5 share cards rebuild its password
-  videos: any 2 of 3 share cards rebuild its password
-  documents: an ordinary password (not split)
+  videos: an ordinary password (not split)
   Fewer cards reveal nothing.  Share holders (and backup set):
     1. ______________________   2. ______________________
     3. ______________________   4. ______________________
     5. ______________________   6. ______________________
     7. ______________________   8. ______________________
+    9. ______________________
   For a split backup set, when the restore gets to the
   password it asks for the share cards instead: type the words
   of one card at each question (each share card says how).
