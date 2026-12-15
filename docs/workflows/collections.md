@@ -337,10 +337,14 @@ output of plain `lcsas status` is unchanged.
   repository's mirror is not touched.
 - `unchecked_tables` lists each table that could not be told apart from
   those because a mirror did not answer in time, as `{"table": NAME,
-  "mirror_path": PATH, "did_not_answer": [PATH, ...]}`: its own mirror,
-  or the mirror of an active catalog repository it may be. The text
-  output says "could not tell whether [repos.NAME] is registered", and
-  not "Nothing waits".
+  "mirror_path": PATH, "did_not_answer": [PATH, ...], "checked": BOOL,
+  "reason": TEXT}`. `did_not_answer` lists only mirrors that were probed
+  and did not answer: its own mirror, or the mirror of an active catalog
+  repository it may be. `checked` is false when the one time bound for
+  all the probes ran out before the table's mirror was probed (after
+  the mirrors listed did not answer). `reason` is what the text output
+  says after "could not tell whether [repos.NAME] is registered:"; it
+  does not say "Nothing waits" either.
 - `format` is 1. It changes only when a field changes meaning or is
   removed. New fields can appear without a change.
 
