@@ -4193,10 +4193,10 @@ REM first line (for /f skips blank ones) is the complete=yes marker, and
 REM every other line that does not start with # is one pack,
 REM "sha256|size|labels", with at least one.  Else the reason in T2_WHY.
 REM The marker is compared through a variable: a "=" typed into an if
-REM line is a separator to cmd.  The id is 64 characters when the
-REM character after it, at offset 64, is the "#" put there: wine gives
-REM the whole value for !V:~64! (or !V:~64,1!) of a value no longer than
-REM 64, where cmd gives nothing, so an end is never tested directly.
+REM line is a separator to cmd.  The id is 64 characters when its first
+REM 64 characters, after 64 "#" are put behind it, are the id itself: a
+REM shorter id takes in a "#", a longer one is cut.  No offset past the
+REM end is ever read: wine and cmd give different answers there.
 :t2_list_check
 set "T2_FIRST="
 for /f "usebackq delims=" %%A in ("%T2_LIST%") do if not defined T2_FIRST set "T2_FIRST=%%A"
@@ -4208,10 +4208,13 @@ set "T2_WHY=its pack list is not in a format this script knows"
 if not "!T2_FIRST!"=="!T2_MARK!" goto :eof
 set "T2_N=0"
 set "T2_BAD="
+set "T2_H64=################"
+set "T2_H64=!T2_H64!!T2_H64!!T2_H64!!T2_H64!"
 for /f "usebackq eol=# tokens=1-3 delims=|" %%P in ("%T2_LIST%") do (
-    set "T2_ROW=%%P#"
+    set "T2_ROW=%%P"
+    set "T2_PAD=%%P!T2_H64!"
     if "%%R"=="" set "T2_BAD=1"
-    if not "!T2_ROW:~64,1!"=="#" set "T2_BAD=1"
+    if not "!T2_PAD:~0,64!"=="!T2_ROW!" set "T2_BAD=1"
     if not defined T2_ONE set "T2_ONE=%%P"
     set /a T2_N+=1
 )

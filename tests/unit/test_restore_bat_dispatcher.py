@@ -1528,9 +1528,12 @@ def test_restore_bat_tier2_reads_a_set_from_one_place_through_a_junction():
     assert ('for /f "usebackq eol=# tokens=1-3 delims=|" %%P in ("%T2_LIST%") do ('
             in subs)
     assert 'if "%T2_N%"=="0" goto :eof' in subs
-    # The id is 64 characters by the "#" after it (the same wine quirk).
-    assert 'set "T2_ROW=%%P#"' in subs
-    assert 'if not "!T2_ROW:~64,1!"=="#" set "T2_BAD=1"' in subs
+    # The id is 64 characters: padded with 64 "#", its first 64 are the
+    # id itself.  No offset past the end is read (wine and cmd differ).
+    assert 'set "T2_H64=!T2_H64!!T2_H64!!T2_H64!!T2_H64!"' in subs
+    assert 'set "T2_PAD=%%P!T2_H64!"' in subs
+    assert 'if not "!T2_PAD:~0,64!"=="!T2_ROW!" set "T2_BAD=1"' in subs
+    assert not any("T2_ROW:~6" in ln for ln in subs), subs
     # The places: the pack cache before the data discs, each on its own.
     place = _label_body(content, ":t2_place")
     cache = place.index('set "T2_TRY=%LCSAS_PACK_CACHE_DIR%"')
