@@ -3400,7 +3400,7 @@ t2_scan() {
                 *) _ts_label="$(disc_label "$_ts_root")" ;;
             esac
             find "$_ts_root/data" \( -type f -o \( -type l -exec test -e {} \; \) \) \
-                    2>/dev/null \
+                    -print 2>/dev/null \
                 | T2_ROOT="$_ts_root" T2_LABEL="$_ts_label" awk '{
                       n = split($0, p, "/"); f = p[n]
                       if (length(f) == 64 && f !~ /[^0-9a-f]/)
