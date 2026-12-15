@@ -303,8 +303,8 @@ PACK LIST (metadata/<repo_id>/LCSAS_PACKS.txt)
   A restore script that reads the list runs a stock restic or rustic
   from it only when it says complete=yes; on complete=no, on any other
   first line, or with no such file, it does not, and says why.
-  restore.sh does so since rc16 (tiers 2 and 2b; TIERS.txt, "TIERS 2
-  AND 2b ON LCSAS DISCS"); RESTORE_STANDARD_TOOLS.txt, step 2c, reads
+  restore.sh does so since rc16 (tiers 2 and 2b; TIERS.txt, "RUSTIC
+  AND RESTIC ON LCSAS DISCS"); RESTORE_STANDARD_TOOLS.txt, step 2c, reads
   it by hand.
 
   Lines that start with "#" are comments (the first line too).  Every

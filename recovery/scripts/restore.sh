@@ -3371,7 +3371,9 @@ t2_row() {
 # and path empty when it is nowhere.  The places, in order: the pack
 # cache, tier2-repo/packs (copies made where no SHA-256 tool was), then
 # each data disc in a drive.  Only files named by 64 hex digits count:
-# a .part copy that was cut short never does.
+# a .part copy that was cut short never does.  Nor does a pack on a disc
+# whose copy this run found damaged or could not read ($T2_DIR/.bad,
+# "id<TAB>disc" lines): it is asked for again, on another disc.
 t2_scan() {
     _ts_src="$T2_DIR/.sources"
     : > "$_ts_src"
@@ -3390,13 +3392,21 @@ t2_scan() {
         IFS=$NL
     done
     IFS="$_ts_ifs"
-    awk -F'\t' 'NR == FNR { if (!($1 in at)) { root[$1] = $2; at[$1] = $3 }; next }
+    : >> "$T2_DIR/.bad"
+    awk -F'\t' 'FILENAME == ARGV[1] { bad[$1 "\t" $2] = 1; next }
+        FILENAME == ARGV[2] {
+            if (!(($1 "\t" $2) in bad) && !($1 in at)) { root[$1] = $2; at[$1] = $3 }
+            next
+        }
         /^[ \t]*$/ || /^#/ { next }
         {
             split($0, f, "|")
             printf "%s\t%s\t%s\t%s\t%s\n", f[1], f[2], f[3], root[f[1]], at[f[1]]
-        }' "$_ts_src" "$T2_LIST" > "$1"
+        }' "$T2_DIR/.bad" "$_ts_src" "$T2_LIST" > "$1" || true
     rm -f "$_ts_src"
+    # The list names a pack (t2_list_find), so an empty PLAN is a list
+    # that could not be read: never "every pack is here".
+    [ -s "$1" ]
 }
 
 # t2_link PLAN: make data/ of the folder $T2_REPO from PLAN (t2_scan),
@@ -3439,6 +3449,7 @@ t2_copy() {
         rm -f "$_tc_part"
         if ! cp "$_tc_path" "$_tc_part" 2>/dev/null; then
             rm -f "$_tc_part"
+            printf '%s\t%s\n' "$_tc_id" "$_tc_root" >> "$T2_DIR/.bad"
             printf '[tier 2] could not read a pack from the disc %s; it is not used\n' \
                    "$(disc_label "$_tc_root")" >&2
             continue
@@ -3448,6 +3459,7 @@ t2_copy() {
             _tc_sum="$($T2_HASH "$_tc_part" 2>/dev/null | awk '{ print $1; exit }')"
             if [ "$_tc_sum" != "$_tc_id" ]; then
                 rm -f "$_tc_part"
+                printf '%s\t%s\n' "$_tc_id" "$_tc_root" >> "$T2_DIR/.bad"
                 printf '[tier 2] a pack copied from the disc %s is damaged (its SHA-256 does\n' \
                        "$(disc_label "$_tc_root")" >&2
                 printf '         not match its name); the copy is deleted, not used\n' >&2
@@ -3456,6 +3468,10 @@ t2_copy() {
         fi
         mv "$_tc_part" "$_tc_dir/$_tc_id"
     done < "$1"
+}
+
+t2_unread() {
+    printf '[tier 2] skipped: could not read the pack list %s\n' "$T2_LIST" >&2
 }
 
 # t2_assemble: build the repository folder tiers 2 and 2b read, for the
@@ -3467,8 +3483,8 @@ t2_copy() {
 # far.
 t2_assemble() {
     if ! t2_list_find; then
-        printf '[tier 2] skipped: tiers 2 and 2b cannot read this backup set: %s\n' \
-               "$T2_LIST_WHY" >&2
+        printf '[tier 2] skipped: tiers 2 and 2b cannot read this backup set:\n' >&2
+        printf '         %s.\n' "$T2_LIST_WHY" >&2
         return 1
     fi
     if [ -z "$T2_DIR" ] || ! mkdir -p "$T2_DIR" 2>/dev/null; then
@@ -3485,6 +3501,13 @@ t2_assemble() {
             return 1
         fi
     done
+    # The list goes with them: the disc it is on may be taken out at the
+    # disc prompt.
+    if ! cp "$T2_LIST" "$T2_REPO/LCSAS_PACKS.txt" 2>/dev/null; then
+        printf '[tier 2] skipped: could not copy the pack list from %s\n' "$T2_META" >&2
+        return 1
+    fi
+    T2_LIST="$T2_REPO/LCSAS_PACKS.txt"
     make_writable "$T2_REPO"
     t2_hasher
     # The pack cache gets only copies whose SHA-256 was checked: tiers 1
@@ -3495,7 +3518,8 @@ t2_assemble() {
         _ta_dest="$T2_DIR/packs"
     fi
     _ta_plan="$T2_DIR/.plan"
-    t2_scan "$_ta_plan"
+    rm -f "$T2_DIR/.bad"
+    t2_scan "$_ta_plan" || { t2_unread; return 1; }
     # Every pack in the cache or on a disc in a drive: read in place.
     if ! awk -F'\t' '$4 == "" { exit 1 }' "$_ta_plan"; then
         # Some are on discs not in a drive.  With no one to put them in,
@@ -3520,7 +3544,7 @@ t2_assemble() {
                                "$(human_kb "$_ta_kb")" "$_ta_dest" >&2
                         printf '         to copy %s pack(s) of the backup set off the discs; only %s\n' \
                                "$_ta_copy_n" "$(human_kb "$_ta_free")" >&2
-                        printf '         is available.\n' >&2
+                        printf '         is free.\n' >&2
                         return 1
                     fi ;;
             esac
@@ -3534,14 +3558,14 @@ t2_assemble() {
                "$(human_kb "$_ta_kb")" "$_ta_dest" >&2
         while :; do
             t2_copy "$_ta_plan" "$_ta_dest"
-            t2_scan "$_ta_plan"
+            t2_scan "$_ta_plan" || { t2_unread; return 1; }
             awk -F'\t' '$4 == "" { exit 1 }' "$_ta_plan" && break
             t2_ask "$_ta_plan" || return 1
-            t2_scan "$_ta_plan"
+            t2_scan "$_ta_plan" || { t2_unread; return 1; }
         done
     fi
     t2_link "$_ta_plan"
-    rm -f "$_ta_plan"
+    rm -f "$_ta_plan" "$T2_DIR/.bad"
     printf '[tier 2] the backup set is put together in %s\n' "$T2_REPO" >&2
     return 0
 }
@@ -3557,7 +3581,7 @@ t2_ask() {
     _tq_n="$(awk -F'\t' '$4 == "" { n++ } END { print n + 0 }' "$1")"
     if ! is_interactive; then
         printf '[tier 2] skipped: %s pack(s) of the backup set are on discs not in a drive\n' "$_tq_n" >&2
-        printf '         (%s), and no one is here to put them in\n' \
+        printf '         (%s), and no one is here to put them in.\n' \
                "$(printf '%s\n' "$_tq_labels" | awk 'NR > 1 { printf ", " } { printf "%s", $0 }')" >&2
         return 1
     fi
@@ -3856,7 +3880,11 @@ then
         exit "$EXIT_NO_RECOVERY_BIN"
     fi
     {
-        printf 'ERROR: META disc lacks all recovery binaries -- check disc integrity.\n'
+        if [ -x "$_RUSTIC_BIN_PROBE" ] || [ "$_have_stdtool" = 1 ]; then
+            printf 'ERROR: no restore program here can read this backup set.\n'
+        else
+            printf 'ERROR: META disc lacks all recovery binaries -- check disc integrity.\n'
+        fi
         printf '\n'
         printf 'Missing components (no tier is runnable on this host):\n'
         printf '  tier 1: %s -- not executable\n' "$_RESTORE_BIN_PROBE"
@@ -5781,7 +5809,7 @@ elif [ -x "$RESTORE_BIN" ]; then
              --restore-folder "$RESTORE_FOLDER" --snapshot "$SNAP" "$@"
 fi
 
-# ── Tiers 2 and 2b: rustic-static, then stock restic / rustic ─────
+# ── Tier 2: vendored rustic-static, then tier 2b: stock restic ────
 #
 # Tier 2 is the vendored rustic-static (no Python).  Tier 2b is a fully
 # independent, widely-audited reader of the SAME repository format
@@ -5833,6 +5861,7 @@ if [ -n "$_t2_bin$_t2b_bin" ]; then
         STOOL_REPO="$T2_REPO"
     else
         _t2_bin=""; _t2b_bin=""; T2_SKIPPED=1
+        printf '         Trying the next tool.\n' >&2
     fi
 fi
 if [ -n "$_t2_bin" ]; then

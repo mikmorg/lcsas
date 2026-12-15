@@ -60,7 +60,7 @@ If you want a hard guarantee that the restore never touches Python:
 restore.sh will refuse to try tier 3 even if python3 and
 python_reader.py are both present.
 
-TIERS 2 AND 2b ON LCSAS DISCS: THE PACK LIST (rc16, #1231)
+RUSTIC AND RESTIC ON LCSAS DISCS (rc16, #1231)
 
 rustic and restic (tiers 2 and 2b) read a backup set from ONE folder
 holding config, keys/, index/, snapshots/ and data/ with every pack
@@ -80,7 +80,7 @@ LIST").  restore.sh uses it to put the set together before tier 2:
      drive, <tools>/tier2-repo/<id>/data is a link to them (one link,
      or one for each pack): nothing is copied.
   3. Otherwise it checks the free space ("tiers 2 and 2b need about X
-     free at ... only Y is available": tiers 2 and 2b are skipped),
+     free at ...", when there is less: tiers 2 and 2b are skipped),
      copies the packs on the discs in a drive into the pack cache
      (each through a .part file, its SHA-256 checked against its
      name; a copy that does not match is deleted), and asks for the
@@ -112,7 +112,8 @@ with LCSAS_TIER_FALLBACK=1, as before.  With no tier 1 (missing, or it
 cannot run on this computer), tiers 2 and 2b are the first tiers: a
 failed tier 2 goes on to tier 2b, and a failed tier 2b to tier 3,
 without LCSAS_TIER_FALLBACK.  A wrong password (77), q (75), a full
-disk (74) and "not every item restored" (4) still end the run.
+disk (74) and a restore that finished without some items (4)
+still end the run.
 
 The no-recovery-binary check (exit 64) counts tiers 2 and 2b only when
 their program runs here AND they can read the set (its folder holds
@@ -153,7 +154,7 @@ byte-identically (proven by test_stock_restic_compat.py), so an heir
 who cannot run, or does not trust, the binaries we shipped still gets
 an automatic restore using only widely-audited third-party tools.
 Like tier 2 it reads the folder restore.sh puts together from the
-discs by the pack list ("TIERS 2 AND 2b ON LCSAS DISCS" above); the
+discs by the pack list ("RUSTIC AND RESTIC ON LCSAS DISCS" above); the
 fully MANUAL standard-tools procedure (the same reassembly by hand) is
 recovery/docs/RESTORE_STANDARD_TOOLS.txt.
 
@@ -678,7 +679,7 @@ To make restore.sh walk the cascade on a tier-1 runtime failure
 (non-zero exit), set ``LCSAS_TIER_FALLBACK=1``.  Tiers 1 and 2 then
 fall through to the next tier on a non-zero exit code.  With no tier 1
 here (missing, or it cannot run), tiers 2 and 2b fall through without
-it (rc16, #1231: "TIERS 2 AND 2b ON LCSAS DISCS").  Tier 3 is
+it (rc16, #1231: "RUSTIC AND RESTIC ON LCSAS DISCS").  Tier 3 is
 always run as a subprocess too (its stderr is captured and replayed
 on failure -- issue #240); it is the last resort, so there is nothing
 to fall back to.  See ``RESTORE.txt`` ENVIRONMENT VARIABLES.

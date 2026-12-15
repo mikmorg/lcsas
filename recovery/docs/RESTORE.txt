@@ -352,8 +352,8 @@ Python dependency; the BARE MINIMUM restore path ends after tier 2.
 
   Tiers 2 and 2b read the backup set from one folder with every pack
   in it.  restore.sh puts that folder together from the data discs,
-  by the pack list on discs written since rc16 (TIERS.txt, "TIERS 2
-  AND 2b ON LCSAS DISCS"): it copies the packs off the discs in a
+  by the pack list on discs written since rc16 (TIERS.txt, "RUSTIC
+  AND RESTIC ON LCSAS DISCS"): it copies the packs off the discs in a
   drive into the pack cache and asks for the other discs with the
   same box as tier 1.  At that box, s skips tiers 2 and 2b (tier 3
   goes on, disc by disc), q stops for now (run resume.sh later; the

@@ -688,8 +688,8 @@ WORKFLOW EXAMPLE (one-drive case)
   [lcsas-restore] new disc detected -- no ENTER needed.
   [lcsas-restore] found the disc; continuing.
 
-TIERS 2 AND 2b: PUTTING THE SET TOGETHER (rc16, #1231)
-──────────────────────────────────────────────────────
+RUSTIC AND RESTIC: PUTTING THE SET TOGETHER (rc16, #1231)
+─────────────────────────────────────────────────────────
 
 rustic and restic cannot ask for a disc: they read a backup set from
 one folder whose data/ holds every pack, and panic (exit 134) on a
