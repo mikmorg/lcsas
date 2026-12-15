@@ -851,6 +851,7 @@ on without the META disc:
   also holds    metadata/, catalog.db,       metadata\, catalog.db,
                 pack-cache/, .lcsas-build,   pack-cache\, archive.txt,
                 .lcsas-sets, .lcsas-copy-ok  merged-from.txt, in-place\
+                tier2-repo/ (#1231)
 
 LCSAS_TOOLS_DIR names another folder for both.
 

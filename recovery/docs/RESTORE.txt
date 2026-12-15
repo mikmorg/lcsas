@@ -772,6 +772,10 @@ and it holds:
                                put in taken from that disc
   catalog.db                   a copy of the catalog from a data disc
   pack-cache/                  the packs copied off each data disc
+  tier2-repo/                  the backup set put together for rustic
+                               and restic (tiers 2 and 2b), when they
+                               restore: its keys, index and snapshots,
+                               and links to its packs
   resume.sh                    carries a stopped restore on (mode 700;
                                never the password)
 
