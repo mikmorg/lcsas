@@ -239,6 +239,25 @@ class WaitingSessionGapError(StagingError):
     """
 
 
+class StagedForUnknownError(StagingError):
+    """A ``--for-location`` stage would take packs of a volume staged by
+    LCSAS v1.0.0-rc7 or older that waits to be burned (#1204).
+
+    Those releases recorded the ``[defaults]`` location on every staged
+    volume, so the location it is for is not known, and staging its packs
+    for that location again would master a second set of discs.
+    *sessions* maps each such burn session to its volumes' labels; the
+    CLI words the refusal with the ``--config``/``--catalog`` typed.
+    """
+
+    def __init__(self, sessions: dict[str, list[str]], location: str) -> None:
+        from lcsas.burn.next_step import staged_for_unknown_stage_text
+
+        super().__init__(staged_for_unknown_stage_text(sessions, location))
+        self.sessions = sessions
+        self.location = location
+
+
 class UncheckedSnapshotsError(StagingError):
     """A repository's snapshots cannot be checked against the discs (#994).
 
@@ -1523,6 +1542,14 @@ class BurnOrchestrator:
             packs_to_stage, retired_left_out = self._leave_out_retired(
                 packs_to_stage, for_location, repo_ids)
 
+        # #1204: --for-location leaves out the packs of volumes waiting to
+        # be burned for that location (#642), but a volume staged by rc7
+        # or older records the [defaults] location whatever location it
+        # was staged for.  Before the dry-run return: the plan would be
+        # wrong too.
+        if for_location is not None and pack_sha256s is None:
+            self._refuse_staged_for_unknown(packs_to_stage, for_location)
+
         # #672: plain stage leaves out packs whose disc is on its way: a
         # never-burned volume whose finished ISO waits in the staging area.
         held: dict[str, list[str]] = {}
@@ -2454,6 +2481,51 @@ class BurnOrchestrator:
             )
         raise WaitingSessionGapError(" ".join(parts))
 
+    def _refuse_staged_for_unknown(
+        self, packs: Sequence[Pack], for_location: str,
+    ) -> None:
+        """Refuse a ``--for-location`` stage that would take packs of a
+        volume staged by LCSAS v1.0.0-rc7 or older and still waiting to be
+        burned (#1204).
+
+        Such a volume records the ``[defaults]`` location even when it
+        was staged with ``--for-location``, so nothing says whether it is
+        for *for_location*: if it is, staging its packs again masters a
+        second set of discs of the same data.  The owner burns it, naming
+        the location, imports its receipts, or discards it, first.  A
+        volume whose disc failed verification does not count, as in
+        ``get_unarchived_or_missing_at_location``.  No override.
+        """
+        from lcsas.db.first_disc import STAGED_FOR_UNKNOWN_SQL
+        from lcsas.db.volume_events import legacy_iso_check_sql
+
+        wanted = {p.sha256 for p in packs}
+        if not wanted:
+            return
+        sessions: dict[str, set[str]] = {}
+        for r in self._conn.execute(
+            f"""SELECT p.sha256, v.label, sv.session_id
+               FROM volumes v
+               JOIN volume_packs vp ON vp.volume_id = v.volume_id
+               JOIN packs p ON p.pack_id = vp.pack_id
+               JOIN session_volumes sv ON sv.volume_id = v.volume_id
+               WHERE {STAGED_FOR_UNKNOWN_SQL}
+                 AND NOT EXISTS (
+                     SELECT 1 FROM volume_events e
+                     WHERE e.volume_id = v.volume_id
+                       AND e.event_type = 'VERIFY_FAIL'
+                       AND NOT {legacy_iso_check_sql("e")}
+                 )"""
+        ):
+            if str(r["sha256"]) in wanted:
+                sessions.setdefault(str(r["session_id"]), set()).add(
+                    str(r["label"]))
+        if sessions:
+            raise StagedForUnknownError(
+                {sid: sorted(labels) for sid, labels in sessions.items()},
+                for_location,
+            )
+
     def _waiting_pack_holders(self) -> dict[str, tuple[str, str, str]]:
         """#946: packs on volumes that wait to be burned.
 
@@ -2465,10 +2537,16 @@ class BurnOrchestrator:
         left it out (plain stage holds back the finished ones,
         ``--for-location`` every one staged for that location).
         """
+        from lcsas.burn.next_step import ANY_LOCATION
+        from lcsas.db.first_disc import STAGED_FOR_UNKNOWN_SQL
         from lcsas.db.volume_events import legacy_iso_check_sql
 
+        # #1204: a volume staged by rc7 or older is for no known location,
+        # never the [defaults] location it records.
         rows = self._conn.execute(
-            f"""SELECT p.sha256, v.label, v.location,
+            f"""SELECT p.sha256, v.label,
+                      CASE WHEN {STAGED_FOR_UNKNOWN_SQL} THEN '{ANY_LOCATION}'
+                           ELSE v.location END AS location,
                       (SELECT sv.session_id FROM session_volumes sv
                        JOIN burn_sessions bs USING (session_id)
                        WHERE sv.volume_id = v.volume_id
@@ -3486,13 +3564,15 @@ class BurnOrchestrator:
             split_after_stage_text,
             split_refusals,
         )
-        from lcsas.db.first_disc import needs_first_disc
+        from lcsas.db.first_disc import staged_for as staged_for_of
 
+        # #1204: a volume staged by rc7 or older is for no known location.
         staged_for = sorted({
-            vol.location for vol in (
-                get_volume_by_id(self._conn, sv.volume_id)
+            where for where in (
+                staged_for_of(self._conn,
+                              get_volume_by_id(self._conn, sv.volume_id))
                 for sv in session_vols)
-            if needs_first_disc(vol) and vol.location
+            if where is not None
         })
         location = staged_for[0] if len(staged_for) == 1 else ANY_LOCATION
         refused = split_refusals(self._conn, session_id, location,

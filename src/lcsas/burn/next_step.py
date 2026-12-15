@@ -17,14 +17,66 @@ class WaitingSession:
     """A burn session with at least one volume waiting to be burned."""
 
     session_id: str
-    #: The location its volumes were staged for.
+    #: The location its volumes were staged for; :data:`ANY_LOCATION`
+    #: when that is not known (*location_unknown*).
     location: str
     labels: list[str] = field(default_factory=list)
+    #: Staged by LCSAS v1.0.0-rc7 or older, which recorded the
+    #: ``[defaults]`` location on every volume it staged, so the location
+    #: its discs are for is not known (#1204).
+    location_unknown: bool = False
 
 
 def burn_command(session_id: str, location: str) -> str:
     """The full ``lcsas burn`` command for *session_id* at *location*."""
     return f"lcsas burn --session {session_id} --location {location}"
+
+
+def staged_for_unknown_head(session_id: str, labels: list[str]) -> str:
+    """Why the location a burn session is for is not known (#1204): the
+    first sentence of what ``burn``, ``stage`` and ``status`` say."""
+    from lcsas.db.first_disc import LAST_RELEASE_WITHOUT_STAGED_FOR
+
+    return (
+        f"Burn session {session_id} ({', '.join(labels)}) was staged by "
+        f"LCSAS {LAST_RELEASE_WITHOUT_STAGED_FOR} or older, which recorded "
+        f"the [defaults] location on every volume it staged, even with "
+        f"--for-location, so the location its discs are for is not known."
+    )
+
+
+def staged_for_unknown_burn_text(
+    session_id: str, labels: list[str], globals_: str = "",
+) -> str:
+    """What ``burn`` refuses with when it would take the location of a
+    session staged by rc7 or older (#1204), and ``status`` warns of.
+    *globals_* is the ``--config``/``--catalog`` the owner typed."""
+    return (
+        f"{staged_for_unknown_head(session_id, labels)} Name it when you "
+        f"burn them: lcsas{globals_} burn --session {session_id} "
+        f"--location <location>"
+    )
+
+
+def staged_for_unknown_stage_text(
+    sessions: dict[str, list[str]], location: str, globals_: str = "",
+) -> str:
+    """What ``stage --for-location`` (and ``--collection``) refuses with
+    while a session staged by rc7 or older holds packs it would stage
+    again (#1204).  *sessions* maps each such session to its labels."""
+    parts = []
+    for session_id, labels in sorted(sessions.items()):
+        parts.append(
+            f"{staged_for_unknown_head(session_id, labels)} Staging for "
+            f"{location} now could put the same packs on a second set of "
+            f"discs. First burn it, naming the location its discs are for "
+            f"(lcsas{globals_} burn --session {session_id} --location "
+            f"<location>); or, if its discs were burned on another "
+            f"computer, import their receipts (lcsas{globals_} catalog "
+            f"import-receipts <receipt files>); or discard it "
+            f"(lcsas{globals_} session abort {session_id})."
+        )
+    return " ".join(parts) + " Then stage again. Nothing was staged."
 
 
 def waiting_sessions(conn: sqlite3.Connection) -> list[WaitingSession]:
@@ -37,13 +89,15 @@ def waiting_sessions(conn: sqlite3.Connection) -> list[WaitingSession]:
     stage killed hard; ``burn`` refuses it).
     """
     from lcsas.burn.orchestrator import unfinished_stage_refusal
+    from lcsas.db.first_disc import STAGED_FOR_UNKNOWN_SQL
     from lcsas.db.sessions import recorded_path
 
     found: dict[str, WaitingSession] = {}
     refused: set[str] = set()
     for row in conn.execute(
-        """SELECT bs.session_id, bs.staging_dir, sv.iso_path, sv.iso_sha256,
-                  v.label, v.location
+        f"""SELECT bs.session_id, bs.staging_dir, sv.iso_path, sv.iso_sha256,
+                  v.label, v.location,
+                  {STAGED_FOR_UNKNOWN_SQL} AS location_unknown
            FROM burn_sessions bs
            JOIN session_volumes sv ON sv.session_id = bs.session_id
            JOIN volumes v ON v.volume_id = sv.volume_id
@@ -65,6 +119,10 @@ def waiting_sessions(conn: sqlite3.Connection) -> list[WaitingSession]:
                 refused.add(sid)
                 continue
             found[sid] = WaitingSession(sid, str(row["location"]))
+        if row["location_unknown"]:
+            # #1204: never the [defaults] location rc7 recorded.
+            found[sid].location = ANY_LOCATION
+            found[sid].location_unknown = True
         found[sid].labels.append(str(row["label"]))
     return list(found.values())
 

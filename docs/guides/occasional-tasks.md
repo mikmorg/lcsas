@@ -947,6 +947,22 @@ was in a mirror and a session staged by an earlier release still waits
 to be burned, its discs may carry that file: abort it with
 `lcsas session abort ID` and stage it again before you burn.
 
+If you move up from v1.0.0-rc7 or older while a burn session waits to
+be burned, that LCSAS recorded the `[defaults]` location on every volume
+it staged, even with `lcsas stage --for-location`, so the location its
+discs are for is not known (#1204). `lcsas status` shows those volumes
+`(for a location not known)`. Name the location when you burn them:
+
+```bash
+lcsas burn --session ID --location Offsite_Safe
+```
+
+A burn receipt names its location itself, so
+`lcsas catalog import-receipts` records those discs where the receipt
+says. Until the session is burned, its receipts imported, or the
+session aborted (`lcsas session abort ID`), `lcsas stage --for-location`
+and `lcsas stage --collection` refuse to stage its packs again.
+
 Then build, check and make the ISO image, as in step 12 of the
 getting-started page. `make fetch-recovery` downloads the pinned tools
 that go on the disc the first time (about 600 MB) and only checks them

@@ -13,6 +13,7 @@ from lcsas.cli.common import (
     _no_drive_message,
     _open_catalog,
     _resolve_device,
+    _typed_globals,
     _validate_config_or_exit,
 )
 from lcsas.log import get_logger
@@ -269,17 +270,35 @@ def _burn_location(
     (every volume has a verified disc: a burn for one more location), or
     none recording a location, it is ``--location`` or the configured
     default, as before.
+
+    #1204: volumes staged by LCSAS v1.0.0-rc7 or older recorded the
+    ``[defaults]`` location whatever ``--for-location`` named, so the
+    location they are for is not known: without ``--location`` the burn
+    is refused (never the recorded default), and with it the discs are
+    recorded there.
     """
-    from lcsas.db.first_disc import needs_first_disc, staged_elsewhere
+    from lcsas.burn.next_step import staged_for_unknown_burn_text
+    from lcsas.db.first_disc import (
+        needs_first_disc,
+        staged_elsewhere,
+        staged_for_unknown,
+    )
     from lcsas.db.sessions import get_session_volumes
     from lcsas.db.volumes import get_volume_by_id
 
+    vols = [get_volume_by_id(conn, sv.volume_id)
+            for sv in get_session_volumes(conn, session_id)]
+    unknown = [vol.label for vol in vols if staged_for_unknown(conn, vol)]
     first = [
-        vol for vol in (get_volume_by_id(conn, sv.volume_id)
-                        for sv in get_session_volumes(conn, session_id))
+        vol for vol in vols
         if needs_first_disc(vol) and vol.location
+        and vol.label not in unknown
     ]
     staged_for = sorted({vol.location for vol in first})
+    if args.location is None and unknown:
+        logger.error("%s. Nothing was burned.", staged_for_unknown_burn_text(
+            session_id, sorted(unknown), _typed_globals(args)))
+        return None
     if args.location is None:
         if len(staged_for) > 1:
             logger.error(
@@ -295,7 +314,8 @@ def _burn_location(
             return None
         return staged_for[0] if staged_for else default_location
     location: str = args.location
-    elsewhere = [vol for vol in first if staged_elsewhere(vol, location)]
+    elsewhere = [vol for vol in first
+                 if staged_elsewhere(conn, vol, location)]
     if elsewhere and not getattr(args, "allow_other_location", False):
         places = ", ".join(sorted({v.location for v in elsewhere}))
         logger.error(
@@ -340,9 +360,14 @@ def _session_to_burn(
     waiting = waiting_sessions(conn)
     if len(waiting) == 1:
         ws = waiting[0]
+        # #1204: a session staged by rc7 or older is for no known
+        # location; _burn_location then asks for --location.
+        for_what = ("for a location not known"
+                    if ws.location_unknown and not args.location
+                    else f"for location {args.location or ws.location}")
         logger.info("Burn session %s is the one waiting to be burned "
-                    "(%s; for location %s).", ws.session_id,
-                    ", ".join(ws.labels), args.location or ws.location)
+                    "(%s; %s).", ws.session_id, ", ".join(ws.labels),
+                    for_what)
         return ws.session_id, ws.location
     if waiting:
         logger.error(
