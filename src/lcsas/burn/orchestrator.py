@@ -842,9 +842,13 @@ class BurnOrchestrator:
             )
         # #1231: each set's pack list, which the data disc check below
         # requires.  Written before the volume is registered: the labels
-        # of this session's volumes are the planned ones.
+        # of this session's volumes are the planned ones.  complete=yes
+        # for the sets whose index the #657 walk read: their snapshots
+        # on this disc need only listed packs.
         injector.write_pack_lists(
-            self._pack_lists(mirror_paths, selected_packs, vol_label))
+            self._pack_lists(mirror_paths, selected_packs, vol_label),
+            complete=set(self._index_packs),
+        )
 
         # 3. Register volume in the catalog (atomic transaction)
         volume = create_volume(
@@ -2252,10 +2256,28 @@ class BurnOrchestrator:
         its recorded ISO hash is blanked first (an interrupted re-master
         is then refused by the burn, #665), the snapshot files are
         removed from its staging tree and its pack lists rewritten, and
-        the ISO is mastered again.  A volume that cannot be mastered
-        again is deleted, as a failed volume is.  A repository that was
-        not filtered (no entry in *snapshot_needs*) keeps its snapshots.
+        the ISO is mastered again (ECC included).  A volume that cannot
+        be mastered again is deleted, as a failed volume is; the kept
+        set is then smaller, so the others are checked again against it
+        (and mastered again if they change), until no volume is deleted.
+        That ends: each round but the last deletes a volume.  A
+        repository that was not filtered (no entry in *snapshot_needs*)
+        keeps its snapshots.
         """
+        while self._refinalise_round(session_id, session_dir,
+                                     snapshot_needs, media_type):
+            pass
+
+    def _refinalise_round(
+        self,
+        session_id: str,
+        session_dir: Path,
+        snapshot_needs: dict[str, dict[str, frozenset[str]]],
+        media_type: MediaType,
+    ) -> bool:
+        """One round of :meth:`_refinalise_kept` over the volumes kept
+        now.  True when a volume could not be mastered again and was
+        deleted (stopping the round): the caller runs another."""
         rows = self._conn.execute(
             "SELECT sv.volume_id, sv.iso_path, v.label FROM session_volumes sv "
             "JOIN volumes v USING (volume_id) "
@@ -2263,7 +2285,7 @@ class BurnOrchestrator:
             (session_id,),
         ).fetchall()
         if not rows:
-            return
+            return False
         allow: dict[str, set[str]] = {}
         if snapshot_needs:
             placeholders = ",".join("?" * len(rows))
@@ -2294,7 +2316,7 @@ class BurnOrchestrator:
                 path for path in sorted(
                     (staging_root / "metadata").glob(f"*/{PACK_LIST}"))
                 if any(lab not in discs
-                       for _size, labels in read_pack_list(path).values()
+                       for _size, labels in read_pack_list(path).packs.values()
                        for lab in labels)
             ]
             if not extra and not lists:
@@ -2326,13 +2348,14 @@ class BurnOrchestrator:
                     "again without them (%s); it was removed.",
                     label, len(extra), exc,
                 )
-                continue
+                return True
             _logger.warning(
                 "Volume %s was mastered again without %d snapshot(s) whose "
                 "packs are not all on the kept volumes%s.", label, len(extra),
                 ", and without the volumes never staged in its pack lists"
                 if lists else "",
             )
+        return False
 
     def _metadata_names(
         self,

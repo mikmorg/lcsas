@@ -881,13 +881,20 @@ def write_retired_sets_file(metadata_dir: Path,
         os.fsync(f.fileno())
 
 
+#: #1231: the first line of every pack list, then " complete=yes" or
+#: " complete=no".  The 1 is the format; a reader that finds another
+#: first line does not trust the list.
+PACK_LIST_MARKER = "# lcsas-pack-list 1"
+
 _PACK_LIST_HEADER = """\
 # LCSAS_PACKS.txt: the packs of this backup set that are on data discs
 # (#1231), as they stood when this disc was prepared.  A restore program
 # that cannot read the disc catalog (catalog.db) learns from this file
 # which packs of the set are on discs and which discs hold them.
-# recovery/docs/FORMAT.txt (PACK LIST) says when they are all the
-# packs that the snapshots in snapshots/ need.
+# The first line says whether the list is complete: complete=yes when
+# every snapshot in snapshots/ needs only packs listed here;
+# complete=no when that could not be checked (the set's password was
+# not at hand when the disc was prepared).
 # One line for each pack, three fields separated by "|":
 #   sha256|size|labels
 # sha256  the pack's file name: data/<its first two characters>/<sha256>
@@ -898,6 +905,18 @@ _PACK_LIST_HEADER = """\
 # Lines that start with "#" are comments.  With no line after them, no
 # pack of this set is on a disc yet.
 """
+
+
+@dataclass(frozen=True)
+class PackList:
+    """A pack list as read back (:func:`read_pack_list`).
+
+    *complete*: the first line says ``complete=yes``.  *packs*:
+    ``{sha256: (size_bytes, labels)}``.
+    """
+
+    complete: bool
+    packs: dict[str, tuple[int, list[str]]]
 
 
 def _pack_list_field(value: str, what: str) -> str:
@@ -912,14 +931,22 @@ def _pack_list_field(value: str, what: str) -> str:
     return value
 
 
-def render_pack_list(packs: Mapping[str, tuple[int, Sequence[str]]]) -> str:
-    """metadata/<repo_id>/LCSAS_PACKS.txt (#1231): one
-    ``sha256|size|label[ label...]`` line per pack of *packs*
-    (``{sha256: (size_bytes, labels)}``), in sha256 order, the labels
-    sorted and each named once.  A pack with no label is left out: it
-    is on no disc.  Every line ends with a newline, so a POSIX sh
-    ``read`` loop sees the last one."""
-    lines = [_PACK_LIST_HEADER]
+def render_pack_list(
+    packs: Mapping[str, tuple[int, Sequence[str]]], *, complete: bool,
+) -> str:
+    """metadata/<repo_id>/LCSAS_PACKS.txt (#1231).
+
+    The first line is ``# lcsas-pack-list 1 complete=yes`` (or
+    ``=no``): *complete* only when every snapshot the disc carries for
+    the set needs only packs of *packs* (the stage walked the set's
+    index).  Comment lines follow, then one ``sha256|size|label[
+    label...]`` line per pack of *packs* (``{sha256: (size_bytes,
+    labels)}``), in sha256 order, the labels sorted and each named
+    once.  A pack with no label is left out: it is on no disc.  Every
+    line ends with a newline, so a POSIX sh ``read`` loop sees the last
+    one."""
+    lines = [f"{PACK_LIST_MARKER} complete={'yes' if complete else 'no'}\n",
+             _PACK_LIST_HEADER]
     for sha256 in sorted(packs):
         size, labels = packs[sha256]
         names = sorted({_pack_list_field(lab, "disc label")
@@ -931,24 +958,32 @@ def render_pack_list(packs: Mapping[str, tuple[int, Sequence[str]]]) -> str:
     return "".join(lines)
 
 
-def read_pack_list(path: Path) -> dict[str, tuple[int, list[str]]]:
-    """The packs a pack list (:func:`render_pack_list`) at *path* names:
-    ``{sha256: (size_bytes, labels)}``.  Comment lines are skipped."""
-    found: dict[str, tuple[int, list[str]]] = {}
+def read_pack_list(path: Path) -> PackList:
+    """The pack list (:func:`render_pack_list`) at *path*.  Lines that
+    start with "#" are comments; the first line that is not blank
+    gives *complete* (False unless it is exactly the
+    ``complete=yes`` marker)."""
+    complete: bool | None = None
+    packs: dict[str, tuple[int, list[str]]] = {}
     for line in path.read_text(encoding="utf-8").splitlines():
-        if not line or line.startswith("#"):
+        if not line.strip():
+            continue
+        if complete is None:
+            complete = line == f"{PACK_LIST_MARKER} complete=yes"
+        if line.startswith("#"):
             continue
         sha256, size, labels = line.split("|")
-        found[sha256] = (int(size), labels.split(" "))
-    return found
+        packs[sha256] = (int(size), labels.split(" "))
+    return PackList(complete=bool(complete), packs=packs)
 
 
 def write_pack_list_file(
-    path: Path, packs: Mapping[str, tuple[int, Sequence[str]]],
+    path: Path, packs: Mapping[str, tuple[int, Sequence[str]]], *,
+    complete: bool,
 ) -> None:
     """Write :func:`render_pack_list` of *packs* at *path*, fsync'd."""
     with open(path, "w", encoding="utf-8", newline="\n") as f:
-        f.write(render_pack_list(packs))
+        f.write(render_pack_list(packs, complete=complete))
         f.flush()
         os.fsync(f.fileno())
 
@@ -957,13 +992,15 @@ def keep_pack_list_labels(path: Path, keep: Collection[str]) -> bool:
     """Rewrite the pack list at *path* naming only the discs in *keep*
     (#1231: a stage that stopped part-way never made some of the discs
     its kept volumes' lists name, #813).  A pack left with no disc is
-    dropped.  True when the file changed."""
+    dropped; the list stays as complete as it was (the snapshots that
+    needed it are taken off the disc too).  True when the file
+    changed."""
     before = read_pack_list(path)
     after = {sha: (size, [lab for lab in labels if lab in keep])
-             for sha, (size, labels) in before.items()}
-    if after == before:
+             for sha, (size, labels) in before.packs.items()}
+    if after == before.packs:
         return False
-    write_pack_list_file(path, after)
+    write_pack_list_file(path, after, complete=before.complete)
     return True
 
 
@@ -1493,15 +1530,18 @@ class HolographicInjector:
 
     def write_pack_lists(
         self, packs: Mapping[str, Mapping[str, tuple[int, Sequence[str]]]],
+        complete: Collection[str],
     ) -> None:
         """Write metadata/<repo_id>/LCSAS_PACKS.txt (#1231) for each
         repository in *packs* (``{repo_id: {sha256: (size_bytes,
-        labels)}}``) whose metadata folder this disc carries; see
+        labels)}}``) whose metadata folder this disc carries, marked
+        ``complete=yes`` for the repo_ids in *complete*; see
         :func:`render_pack_list`."""
         for repo_id in sorted(packs):
             repo_meta_dir = self._metadata_dir / repo_id
             if repo_meta_dir.is_dir():
-                write_pack_list_file(repo_meta_dir / PACK_LIST, packs[repo_id])
+                write_pack_list_file(repo_meta_dir / PACK_LIST, packs[repo_id],
+                                     complete=repo_id in complete)
 
     def write_lcsas_source(self) -> None:
         """Copy the LCSAS restore subpackage source onto the disc.

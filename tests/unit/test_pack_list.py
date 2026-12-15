@@ -44,7 +44,10 @@ from lcsas.staging.data_disc_contents import (
 from lcsas.staging.metadata import (
     PACK_LIST_BYTES_PER_PACK,
     HolographicInjector,
+    PackList,
+    keep_pack_list_labels,
     measure_disc_metadata,
+    read_pack_list,
     render_pack_list,
 )
 from tests.unit.test_restic_fallback import _encrypt_with_master
@@ -84,9 +87,11 @@ def test_the_format_is_one_line_per_pack_sorted() -> None:
                  "LCSAS_BD25_2026_0002"]),
         A: (10, ["LCSAS_BD25_2026_0001"]),
         C: (30, []),   # on no disc: left out
-    })
+    }, complete=True)
     assert text.endswith("\n") and not text.endswith("\n\n")
-    assert text.startswith("# LCSAS_PACKS.txt")
+    assert text.split("\n")[:2] == ["# lcsas-pack-list 1 complete=yes",
+                                    "# LCSAS_PACKS.txt: the packs of this "
+                                    "backup set that are on data discs"]
     assert _lines(text) == [
         f"{A}|10|LCSAS_BD25_2026_0001",
         f"{B}|20|LCSAS_BD25_2026_0001 LCSAS_BD25_2026_0002",
@@ -103,16 +108,56 @@ def test_the_format_is_one_line_per_pack_sorted() -> None:
 
 
 def test_no_pack_on_a_disc_is_only_the_comments() -> None:
-    text = render_pack_list({})
+    text = render_pack_list({}, complete=True)
     assert _lines(text) == []
     assert text.endswith("\n")
+
+
+@pytest.mark.parametrize("complete", [True, False])
+def test_the_first_line_says_whether_the_list_is_complete(
+        tmp_path: Path, complete: bool) -> None:
+    text = render_pack_list({A: (10, ["L_0001"])}, complete=complete)
+    first = text.split("\n", 1)[0]
+    assert first == ("# lcsas-pack-list 1 complete="
+                     + ("yes" if complete else "no"))
+    # A comment to sh, awk and cmd alike: it starts with "#".
+    assert _lines(text) == [f"{A}|10|L_0001"]
+    path = tmp_path / PACK_LIST
+    path.write_text(text, encoding="ascii")
+    assert read_pack_list(path) == PackList(complete, {A: (10, ["L_0001"])})
+
+
+@pytest.mark.parametrize("first", [
+    "",                                     # no marker at all
+    "# lcsas-pack-list 2 complete=yes",     # a later format
+    "# lcsas-pack-list 1 complete=maybe",
+    "# lcsas-pack-list 1 complete=yes ",    # not exactly the marker
+])
+def test_only_the_exact_marker_means_complete(
+        tmp_path: Path, first: str) -> None:
+    path = tmp_path / PACK_LIST
+    path.write_text(f"\n{first}\n# a comment\n{A}|10|L_0001\n",
+                    encoding="ascii")
+    got = read_pack_list(path)
+    assert got.complete is False
+    assert got.packs == {A: (10, ["L_0001"])}
+
+
+def test_relabelling_keeps_the_marker(tmp_path: Path) -> None:
+    path = tmp_path / PACK_LIST
+    path.write_text(render_pack_list(
+        {A: (10, ["L_0001", "L_0002"]), B: (20, ["L_0002"])},
+        complete=True), encoding="ascii")
+    assert keep_pack_list_labels(path, {"L_0001"})
+    assert read_pack_list(path) == PackList(True, {A: (10, ["L_0001"])})
+    assert not keep_pack_list_labels(path, {"L_0001"})
 
 
 @pytest.mark.parametrize("label", ["BAD|LABEL", "TWO WORDS", "", "TAB\tX",
                                    "NL\nX"])
 def test_a_label_that_would_split_the_line_is_refused(label: str) -> None:
     with pytest.raises(StagingError, match="LCSAS_PACKS.txt"):
-        render_pack_list({A: (1, [label])})
+        render_pack_list({A: (1, [label])}, complete=True)
 
 
 def test_the_file_is_required_in_every_set() -> None:
@@ -130,9 +175,10 @@ def test_the_injector_writes_only_where_the_set_has_a_folder(
     injector.write_pack_lists({
         "s1": {A: (10, ["L_0001"])},
         "gone": {B: (10, ["L_0001"])},
-    })
+    }, complete={"s1"})
     written = (tmp_path / "metadata" / "s1" / PACK_LIST).read_bytes()
     assert b"\r" not in written
+    assert written.startswith(b"# lcsas-pack-list 1 complete=yes\n")
     assert _parse(written.decode()) == {A: (10, ["L_0001"])}
     assert not (tmp_path / "metadata" / "gone").exists()
 
@@ -221,6 +267,13 @@ def test_each_disc_of_a_session_names_the_discs_after_it(
             path = m.staging_path / "metadata" / repo_id / PACK_LIST
             assert _parse(path.read_text(encoding="ascii")) == want[repo_id], (
                 m.volume_label, repo_id)
+    # No password_file in these sets: the stage could not walk them, so
+    # their lists do not claim to be complete.
+    for m in result.manifests:
+        for repo_id in ("family", "personal"):
+            path = m.staging_path / "metadata" / repo_id / PACK_LIST
+            assert path.read_text(encoding="ascii").startswith(
+                "# lcsas-pack-list 1 complete=no\n")
     # The labels named are the labels the volumes were given.
     named = {lab for lists in want.values()
              for _s, labs in lists.values() for lab in labs}
@@ -284,7 +337,7 @@ def test_a_disc_without_its_pack_lists_is_never_mastered(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     orch, conn, _config, _packs = _orch(tmp_path, num_packs=2, pack_size=50)
     monkeypatch.setattr(HolographicInjector, "write_pack_lists",
-                        lambda self, packs: None)
+                        lambda self, packs, complete: None)
     with pytest.raises(StagingError) as exc:
         orch.stage()
     assert "missing metadata/family/LCSAS_PACKS.txt" in str(exc.value)
@@ -347,3 +400,61 @@ def test_a_stage_that_stops_names_only_the_discs_it_kept(
         "SELECT p.sha256 FROM volume_packs JOIN packs p USING (pack_id)")]
     assert got == {own: (600_000, [kept.label])}
     assert xorriso.create_iso.call_count == 3
+
+
+def test_a_kept_volume_that_cannot_be_mastered_again_leaves_the_lists(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Three planned volumes; the third fails to master, so two are
+    kept and mastered again.  The second's re-master fails and it is
+    removed: the first, already mastered again, is mastered once more,
+    and its pack list names neither volume never made.  The set was
+    walked, so its list says complete=yes, before and after."""
+    from lcsas.burn import orchestrator as orch_mod
+    from tests.unit.test_stage_partial_snapshots import (
+        FIRST,
+        OLD,
+        _disc_snapshots,
+        _env,
+    )
+
+    orch, conn, xorriso = _env(tmp_path, monkeypatch)
+    shas = {r[0] for r in conn.execute("SELECT sha256 FROM packs")}
+    walk = orch_mod.snapshot_coverage
+
+    def walked(mirror, password_file, held):
+        cov = walk(mirror, password_file, held)
+        cov.index_packs = frozenset(shas)
+        return cov
+
+    monkeypatch.setattr(orch_mod, "snapshot_coverage", walked)
+    calls: list[str] = []
+
+    def master(source_dir, output_iso, volume_label, **kwargs):
+        calls.append(volume_label)
+        if len(calls) == 3:
+            raise RuntimeError("xorriso failed")
+        if len(calls) > 3 and volume_label == calls[1]:
+            raise OSError("disc full")
+        Path(output_iso).write_bytes(
+            b"remastered" if len(calls) > 3 else b"\x00" * 2048)
+        return Path(output_iso)
+
+    xorriso.create_iso.side_effect = master
+    with pytest.raises(RuntimeError, match="xorriso failed"):
+        orch.stage()
+    first, second = calls[0], calls[1]
+    # 4: the first again, 5: the second fails, 6: the first once more.
+    assert calls[3:] == [first, second, first]
+    [kept] = list_volumes(conn)
+    assert kept.label == first
+    session_dir = next(p for p in orch._config.staging_path.iterdir()
+                       if p.is_dir())
+    tree = session_dir / first
+    text = (tree / "metadata" / "family" / PACK_LIST).read_text(
+        encoding="ascii")
+    assert text.startswith("# lcsas-pack-list 1 complete=yes\n")
+    [own] = [r[0] for r in conn.execute(
+        "SELECT p.sha256 FROM volume_packs JOIN packs p USING (pack_id)")]
+    assert _parse(text) == {own: (600_000, [first])}
+    assert _disc_snapshots(tree) == {OLD, FIRST}
+    assert (session_dir / f"{first}.iso").read_bytes() == b"remastered"

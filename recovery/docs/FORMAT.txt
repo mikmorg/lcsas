@@ -276,8 +276,20 @@ PACK LIST (metadata/<repo_id>/LCSAS_PACKS.txt)
   repository folder from it for tiers 2 and 2b.  Older discs have no
   such file.
 
-  Lines that start with "#" are comments.  Every other line is one
-  pack, three fields separated by "|":
+  The first line that is not blank is exactly one of:
+
+      # lcsas-pack-list 1 complete=yes
+      # lcsas-pack-list 1 complete=no
+
+  1 is the format.  complete=yes: every snapshot in this disc's
+  metadata/<repo_id>/snapshots/ needs only packs listed here (see
+  "What it lists" below).  complete=no: that could not be checked.
+  restore.sh and restore.bat run tiers 2 and 2b from the list only
+  when it says complete=yes; on complete=no, on any other first line,
+  or with no such file, they skip those tiers and say why.
+
+  Lines that start with "#" are comments (the first line too).  Every
+  other line is one pack, three fields separated by "|":
 
       <sha256>|<size>|<label>[ <label>...]
 
@@ -301,12 +313,14 @@ PACK LIST (metadata/<repo_id>/LCSAS_PACKS.txt)
   catalog.db does not know.  A pack that the set's index (the one
   this disc carries) no longer lists, because a prune took it out of
   the set, is left out.  When the stage read the set's index (it had
-  the set's password_file), a folder that holds every pack listed
-  holds every pack that each snapshot in this disc's snapshots/ needs
-  (#657: a disc then carries only snapshots whose packs are all on
-  discs).  When it could not, the list keeps every pack on a disc, and
-  the snapshots were not checked either: one may need a pack on no
-  disc yet, so a restore program cannot take the list as complete.
+  the set's password_file), the list says complete=yes: a folder that
+  holds every pack listed holds every pack that each snapshot in this
+  disc's snapshots/ needs (#657: a disc then carries only snapshots
+  whose packs are all on discs).  When it could not, the list says
+  complete=no and keeps every pack on a disc; the snapshots were not
+  checked either, and one may need a pack on no disc yet.
+  A stage that stops part-way masters its kept discs again, their
+  lists naming only durable volumes and the volumes it kept.
   No line after the comments: none of the set's packs is on a disc.
 
   A disc is not burned without this file for each set it describes
