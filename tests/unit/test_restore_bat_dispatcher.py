@@ -173,7 +173,7 @@ def test_restore_bat_relocation_copies_bin_for_both_script_locations():
     content = RESTORE_BAT.read_text()
     block = _relocation_block(content)
     copy_loop = (
-        'for %%F in (lcsas-restore.exe lcsas-shares.exe lcsas-ecc.exe %T2_EXE%) '
+        'for %%F in (lcsas-restore.exe lcsas-shares.exe lcsas-ecc.exe) '
         'do call :copy_one "bin\\%ARCH%\\%%F"'
     )
     code = _code_lines(block)
@@ -469,8 +469,9 @@ def test_restore_bat_relocation_copies_only_this_platform():
     relocation for that.  rustic-static.exe went only when a set on the
     META disc held its own data\\; since rc16 tier 2 may read a set from
     the pack cache or a data disc (#1231), which the META disc cannot
-    know of, so it always goes (:copy_one skips it when it is not on the
-    disc).  Functional proof: test_restore_bat_tools_folder_wine.py."""
+    know of, so it always goes, through :copy_spare: a copy of it that
+    fails is deleted and the run still relocates.  Functional proof:
+    test_restore_bat_tools_folder_wine.py."""
     content = RESTORE_BAT.read_text()
     block = _relocation_block(content)
     code = _code_lines(block)
@@ -481,9 +482,14 @@ def test_restore_bat_relocation_copies_only_this_platform():
         if ln.startswith(("xcopy", "copy")):
             assert "\\bin" not in ln, f"copies a whole bin folder: {ln}"
     assert 'call :copy_one "docs\\RESTORE_WINDOWS.txt"' in code
-    # rustic-static.exe always (#1231): no condition on the line.
-    t2 = [ln for ln in code if "T2_EXE=" in ln]
-    assert t2 == ['set "T2_EXE=rustic-static.exe"'], t2
+    # rustic-static.exe always (#1231), but best-effort: a copy of it
+    # that fails is deleted and never marks the whole copy bad.
+    assert 'call :copy_spare "bin\\%ARCH%\\rustic-static.exe"' in code, code
+    assert not [ln for ln in code if "T2_EXE" in ln]
+    spare = _label_body(content, ":copy_spare")
+    assert 'copy /Y "%SRC_ROOT%\\%~1" "%TOOLS%\\recovery\\%~1" >nul 2>nul' in spare, spare
+    assert 'del /f /q "%TOOLS%\\recovery\\%~1" >nul 2>nul' in spare, spare
+    assert not [ln for ln in spare if "COPY_BAD" in ln], spare
     # The progress lines name what is copied.
     sub = _label_body(content, ":copy_one")
     assert "echo                   recovery\\%~1" in sub, sub

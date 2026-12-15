@@ -82,25 +82,50 @@ pytestmark = pytest.mark.integration
 @dataclass
 class _Rig:
     wine: WineRig
-    #: None when wine's cmd makes a junction that reads through; else why not.
+    #: None when wine's cmd makes a junction to another drive letter that
+    #: reads through; else why not (the junction tests skip).
     no_junction: str | None
+    #: None when a plain rmdir removes such a junction and leaves what it
+    #: points to; else why not (the "tier2-repo is gone" checks xfail;
+    #: the "nothing was deleted through it" checks never do).
+    no_unlink: str | None
 
 
-def _junction_probe(rig: WineRig) -> str | None:
-    """Make a junction with wine's cmd, by itself, and read a file through
-    it.  None when that works; else what happened."""
-    base = rig.prefix / "drive_c" / "junction-probe"
-    (base / "target").mkdir(parents=True, exist_ok=True)
-    (base / "target" / "canary.txt").write_text("canary\n")
-    res = subprocess.run(
-        ["wine", "cmd", "/c",
-         r"mklink /J C:\junction-probe\link C:\junction-probe\target >nul"
-         r" & if exist C:\junction-probe\link\canary.txt echo JUNCTION_OK"],
-        env=rig.env, capture_output=True, text=True, errors="replace", timeout=120)
-    if "JUNCTION_OK" in res.stdout:
-        return None
-    return ("wine's cmd made no junction that reads through (mklink /J, exit "
-            f"{res.returncode}): {(res.stdout + res.stderr).strip()[:300]}")
+def _junction_probe(rig: WineRig, base: Path) -> tuple[str | None, str | None]:
+    """Make a junction with wine's cmd, by itself, from C: to a mapped
+    drive letter, as restore.bat does; read a file through it; remove it
+    with a plain rmdir.  (no_junction, no_unlink): None for what works,
+    else what happened."""
+    target = base / "junction-target"
+    (target / "data").mkdir(parents=True, exist_ok=True)
+    (target / "data" / "canary.txt").write_text("canary\n")
+    _map_drive(rig.prefix, "p", target)
+    link_host = rig.prefix / "drive_c" / "junction-probe" / "link"
+    link_host.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        made = subprocess.run(
+            ["wine", "cmd", "/c",
+             r"mklink /J C:\junction-probe\link P:\data >nul"
+             r" & if exist C:\junction-probe\link\canary.txt echo JUNCTION_OK"],
+            env=rig.env, capture_output=True, text=True, errors="replace", timeout=120)
+        if "JUNCTION_OK" not in made.stdout:
+            return ("wine's cmd made no junction to another drive that reads "
+                    f"through (mklink /J, exit {made.returncode}): "
+                    f"{(made.stdout + made.stderr).strip()[:300]}"), None
+        gone = subprocess.run(
+            ["wine", "cmd", "/c",
+             r"rmdir C:\junction-probe\link"
+             r" & if not exist C:\junction-probe\link\ echo UNLINK_OK"],
+            env=rig.env, capture_output=True, text=True, errors="replace", timeout=120)
+        if not (target / "data" / "canary.txt").is_file():
+            # Never xfail this: a plain rmdir went through the junction.
+            pytest.fail("wine's rmdir (no /s) deleted what a junction points to")
+        if "UNLINK_OK" not in gone.stdout or os.path.lexists(link_host):
+            return None, ("wine's cmd cannot remove a junction with a plain rmdir: "
+                          f"{(gone.stdout + gone.stderr).strip()[:300]}")
+        return None, None
+    finally:
+        _harden_prefix_drives(rig.prefix)
 
 
 @pytest.fixture(scope="module")
@@ -130,7 +155,8 @@ def rig(tmp_path_factory: pytest.TempPathFactory) -> Iterator[_Rig]:
     prefix = base / "wineprefix"
     wine = WineRig(prefix=prefix, env=_init_prefix(prefix), stub=stub)
     try:
-        yield _Rig(wine=wine, no_junction=_junction_probe(wine))
+        no_junction, no_unlink = _junction_probe(wine, base)
+        yield _Rig(wine=wine, no_junction=no_junction, no_unlink=no_unlink)
     finally:
         stop_and_remove_prefix(prefix)
 
@@ -278,7 +304,20 @@ def _no_tier2_folder(ran: _Ran) -> list[Path]:
     """Every tier2-repo folder left under the tools folder."""
     if not ran.tools.exists():
         return []
-    return [p for p in ran.tools.rglob("tier2-repo")]
+    return list(ran.tools.rglob("tier2-repo"))
+
+
+def _tier2_folder_gone(rig: _Rig, ran: _Ran) -> None:
+    """The junction and tier2-repo are gone.  Where wine's rmdir cannot
+    remove a junction (the module probe), the script must have kept
+    them, and the tools folder with them: an xfail then, never a pass."""
+    left = _no_tier2_folder(ran)
+    if rig.no_unlink:
+        if left:
+            pytest.xfail(rig.no_unlink)
+        pytest.fail("tier2-repo is gone although the probe said wine's rmdir "
+                    f"cannot remove a junction ({rig.no_unlink})")
+    assert left == [], f"tier2-repo left: {left}\n{ran.out}"
 
 
 def _ran_through_the_junction(ran: _Ran) -> None:
@@ -318,7 +357,7 @@ def test_one_disc_holds_the_set_and_tier1_is_missing(rig: _Rig, tmp_path: Path) 
     assert "the restore program is missing" not in out, out
     _ran_through_the_junction(ran)
     assert _packs_intact(disc, (0, 1, 2, 3)) == [], "the disc lost packs"
-    assert _no_tier2_folder(ran) == [], _no_tier2_folder(ran)
+    _tier2_folder_gone(rig, ran)
 
 
 def test_the_pack_cache_holds_the_set_after_tier1_failed(rig: _Rig, tmp_path: Path) -> None:
@@ -345,7 +384,7 @@ def test_the_pack_cache_holds_the_set_after_tier1_failed(rig: _Rig, tmp_path: Pa
     _ran_through_the_junction(ran)
     assert _packs_intact(cache, (0, 1, 2, 3)) == [], "the pack cache lost packs"
     assert _packs_intact(disc, (0,)) == [], "the disc lost its pack"
-    assert _no_tier2_folder(ran) == [], _no_tier2_folder(ran)
+    _tier2_folder_gone(rig, ran)
 
 
 @pytest.mark.parametrize("tier1", ["missing", "fails"])
@@ -450,5 +489,4 @@ def test_a_junction_an_earlier_run_left_is_removed_not_followed(
         f"a delete went through the junction\n{out}")
     assert ran.rc == 0, f"rc={ran.rc}\n{out}"
     assert "Restore complete." in out, out
-    assert _no_tier2_folder(ran) == [], (
-        f"the junction an earlier run left is still there\n{out}")
+    _tier2_folder_gone(rig, ran)

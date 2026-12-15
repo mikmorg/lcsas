@@ -185,7 +185,9 @@ tests/recovery_hardening/test_restore_bat_tier2_junction_wine.py.
   * any other exit, for a set with its own data\: try tier 2.
   * no lcsas-restore.exe at all (antivirus quarantined it, say), for
     a set read from the discs: tier 2 when one place holds the whole
-    set.  Otherwise stop at once, before the folder and the
+    set (when that tier 2 fails, "no working recovery method" and
+    exit 1, as for a set with its own data\).  Otherwise stop at
+    once, before the folder and the
     password, with exit 64 and a message that the program is missing
     and may have been removed by antivirus (#631).  Restore the .exe
     (RESTORE_WINDOWS.txt, "SMARTSCREEN WARNING") and start again from

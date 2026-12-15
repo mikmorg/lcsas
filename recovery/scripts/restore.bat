@@ -427,7 +427,10 @@ REM tree, 744 MB for six kinds of computer, with nothing on screen.
 REM rustic-static.exe went only when a backup set here held its own
 REM data\; since rc16 tier 2 may also read a set from the pack cache or
 REM a data disc (#1231), which the META disc cannot know of, so it goes
-REM whenever it is on the disc (:copy_one skips a file that is not).
+REM whenever it is on the disc.  It goes through :copy_spare, not
+REM :copy_one: the restore can do without it, so a copy of it that
+REM fails (antivirus may hold a program it does not know) is deleted and
+REM leaves the copy as a whole good.
 REM Every program that needs no input reads from <nul (xcopy, attrib,
 REM fc, reg, lcsas-shares, --list-snapshots): on real Windows xcopy
 REM and attrib read the script's own input, so with answers piped in
@@ -436,12 +439,12 @@ REM do not, so only CI showed it.
 REM copy and xcopy, not robocopy: wine runs them too (its robocopy exits
 REM 16 on these flags), so the local tests check the copy.  restore.bat
 REM is copied last, so a copy cut short is never taken for a whole one.
-set "T2_EXE=rustic-static.exe"
 set "COPY_BAD="
 echo [lcsas-restore] copying the restore programs for this computer to
 echo                 !TOOLS!
 echo                 so that the META disc can come out of the drive:
-for %%F in (lcsas-restore.exe lcsas-shares.exe lcsas-ecc.exe %T2_EXE%) do call :copy_one "bin\%ARCH%\%%F"
+for %%F in (lcsas-restore.exe lcsas-shares.exe lcsas-ecc.exe) do call :copy_one "bin\%ARCH%\%%F"
+call :copy_spare "bin\%ARCH%\rustic-static.exe"
 call :copy_one "docs\RESTORE_WINDOWS.txt"
 if defined META_SRC for /f "delims=" %%T in ('dir /ad /b "%META_SRC%" 2^>nul') do (
     echo                   metadata\%%T
@@ -3649,6 +3652,22 @@ echo                   recovery\%~1
 copy /Y "%SRC_ROOT%\%~1" "%TOOLS%\recovery\%~1" >nul 2>nul
 if errorlevel 1 set "COPY_BAD=1"
 for %%S in ("%SRC_ROOT%\%~1") do for %%D in ("%TOOLS%\recovery\%~1") do if not "%%~zS"=="%%~zD" set "COPY_BAD=1"
+goto :eof
+
+:copy_spare
+REM %~1 = a path under the recovery folder, of a program the restore can
+REM do without (rustic-static.exe, tier 2).  As :copy_one, but a copy
+REM that fails or comes out a different size is deleted, and the copy
+REM as a whole stays good (COPY_BAD is left alone).
+if not exist "%SRC_ROOT%\%~1" goto :eof
+echo                   recovery\%~1
+set "CS_BAD="
+copy /Y "%SRC_ROOT%\%~1" "%TOOLS%\recovery\%~1" >nul 2>nul
+if errorlevel 1 set "CS_BAD=1"
+for %%S in ("%SRC_ROOT%\%~1") do for %%D in ("%TOOLS%\recovery\%~1") do if not "%%~zS"=="%%~zD" set "CS_BAD=1"
+if not defined CS_BAD goto :eof
+del /f /q "%TOOLS%\recovery\%~1" >nul 2>nul
+echo                   ^(could not be copied: the restore goes on without it^)
 goto :eof
 
 :read_resume
