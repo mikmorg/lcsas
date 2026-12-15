@@ -1205,6 +1205,7 @@ set "T2_PLACE="
 set "T2_WHY="
 set "T2_SPREAD="
 set "T2_TRIED="
+set "T2_RAN="
 if exist "%RECOVERY%\bin\%ARCH%\lcsas-restore.exe" goto :tier1_present
 if exist "%REPO%\data\" goto :tier1_present
 if defined LIST_SNAPSHOTS goto :tier1_missing
@@ -2259,7 +2260,17 @@ set "T2_ARGS="
 set "T2_BUILT="
 if not exist "%BIN%" goto :t2_none
 if exist "%REPO%\data\" goto :t2_run
-REM The place the banner or :t2_after_t1 found for this set, if any.
+REM The place :t2_after_t1 found just now is used as it is.  One the
+REM banner found (no tier 1) is checked again, every pack of it: the
+REM folder and password questions came between, and a disc may have
+REM been changed.  If it no longer holds them all, :t2_place looks again
+REM and gives the reason when nothing does.
+if defined T1_RC goto :t2_look
+if not defined T2_PLACE goto :t2_look
+set "T2_TRY=!T2_PLACE!"
+set "T2_PLACE="
+call :t2_place_try
+:t2_look
 if not defined T2_PLACE call :t2_place
 if not defined T2_PLACE goto :t2_unplaced
 call :t2_build
@@ -2274,6 +2285,7 @@ goto :t2_not_run
 set "T2_REPO=!T2_BUILT!"
 set "T2_ARGS=--no-cache"
 :t2_run
+set "T2_RAN=1"
 echo.
 echo [tier 2] running !BIN!
 if defined T2_BUILT echo [tier 2] reading the packs in !T2_PLACE!\data
@@ -3694,8 +3706,10 @@ del /f /q "%CS_DEST%" "%CS_DEST%.part" >nul 2>nul
 copy /Y "%SRC_ROOT%\%~1" "%CS_DEST%.part" >nul 2>nul
 if errorlevel 1 set "CS_BAD=1"
 for %%S in ("%SRC_ROOT%\%~1") do for %%D in ("%CS_DEST%.part") do if not "%%~zS"=="%%~zD" set "CS_BAD=1"
-if not defined CS_BAD ren "%CS_DEST%.part" "%~nx1" >nul 2>nul
-if not defined CS_BAD if exist "%CS_DEST%" goto :eof
+if defined CS_BAD goto :copy_spare_bad
+ren "%CS_DEST%.part" "%~nx1" >nul 2>nul
+if not errorlevel 1 goto :eof
+:copy_spare_bad
 del /f /q "%CS_DEST%.part" >nul 2>nul
 echo                   ^(could not be copied: the restore goes on without it^)
 goto :eof
@@ -3871,7 +3885,8 @@ REM Reached via `goto` from the banner, when lcsas-restore.exe is
 REM missing and the backup set has no data\ of its own (#631): before
 REM the folder and the password, so nothing was written.  Since rc16
 REM also from :t2_not_run, when rustic-static.exe was tried for such a
-REM set and did not restore it (T2_TRIED).  The relocated
+REM set and did not restore it (T2_TRIED; T2_RAN when it ran, else it
+REM could not be run, and :t2_say_why says why).  The relocated
 REM copy has no lcsas-restore.exe either (:copy_one skips a file that is
 REM missing on the disc), so the reader starts again from the META
 REM disc once the program is back, not from "Resume LCSAS restore.bat".
@@ -3895,8 +3910,10 @@ echo  backup set only when the pack cache, or one data disc in a drive,
 echo  already holds every pack of it.
 goto :tier1_missing_why
 :tier1_missing_tried
-echo  by one.  rustic-static.exe was tried instead, and did not restore
-echo  this backup set.
+if defined T2_RAN echo  by one.  rustic-static.exe was tried instead, and did not restore
+if defined T2_RAN echo  this backup set.
+if not defined T2_RAN echo  by one.  rustic-static.exe could not be run instead; the reason
+if not defined T2_RAN echo  follows.
 :tier1_missing_why
 call :t2_say_why
 echo.
@@ -4107,18 +4124,25 @@ set "T2_ONE="
 set "T2_OK="
 if not exist "%RECOVERY%\bin\%ARCH%\rustic-static.exe" goto :eof
 for %%I in ("%REPO%") do set "T2_ID=%%~nxI"
-if exist "%REPO%\LCSAS_PACKS.txt" set "T2_META=%REPO%"
-if defined T2_META goto :t2_place_list
-for %%L in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do (
-    if not defined T2_META if exist "%%L:\data\" if exist "%%L:\metadata\!T2_ID!\LCSAS_PACKS.txt" set "T2_META=%%L:\metadata\!T2_ID!"
-)
-if not defined T2_META goto :eof
-:t2_place_list
-set "T2_LIST=%T2_META%\LCSAS_PACKS.txt"
+if not exist "%REPO%\LCSAS_PACKS.txt" goto :t2_place_drives
+set "T2_META=%REPO%"
+set "T2_LIST=%REPO%\LCSAS_PACKS.txt"
 call :t2_list_check
 if not defined T2_OK goto :eof
-call :t2_covers
-if defined T2_UNCOVERED goto :eof
+goto :t2_place_tries
+:t2_place_drives
+REM The first list found on a drive decides, unless it does not cover
+REM REPO's snapshots (:t2_covers): then the next drive's is tried, and
+REM the first such list is named should none cover them.
+set "T2_FIRST_WHY="
+set "T2_DONE="
+for %%L in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do (
+    if not defined T2_DONE if exist "%%L:\data\" if exist "%%L:\metadata\!T2_ID!\LCSAS_PACKS.txt" call :t2_place_meta %%L
+)
+if not defined T2_DONE set "T2_WHY=!T2_FIRST_WHY!"
+if not defined T2_DONE set "T2_META="
+if not defined T2_OK goto :eof
+:t2_place_tries
 set "T2_TRY=%LCSAS_PACK_CACHE_DIR%"
 if not defined LCSAS_PACK_CACHE_DIR set "T2_TRY=%TOOLS%\pack-cache"
 if "%T2_TRY:~-1%"=="\" set "T2_TRY=%T2_TRY:~0,-1%"
@@ -4134,6 +4158,19 @@ goto :eof
 :t2_place_drive
 set "T2_TRY=%~1:"
 call :t2_place_try
+goto :eof
+:t2_place_meta
+REM %1 = a drive letter whose metadata\<id>\ holds a pack list.
+set "T2_META=%~1:\metadata\%T2_ID%"
+set "T2_LIST=%T2_META%\LCSAS_PACKS.txt"
+call :t2_list_check
+if not defined T2_OK set "T2_DONE=1"
+if not defined T2_OK goto :eof
+call :t2_covers
+if not defined T2_UNCOVERED set "T2_DONE=1"
+if not defined T2_UNCOVERED goto :eof
+if not defined T2_FIRST_WHY set "T2_FIRST_WHY=!T2_WHY!"
+set "T2_OK="
 goto :eof
 
 REM :t2_covers -- T2_UNCOVERED: the first snapshot of REPO\snapshots that
@@ -4186,6 +4223,7 @@ goto :eof
 REM :t2_place_try -- T2_PLACE = T2_TRY when T2_TRY\data\<xx>\<id> is
 REM there for every pack of T2_LIST.
 :t2_place_try
+if not exist "%T2_LIST%" goto :eof
 if not exist "%T2_TRY%\data\" goto :eof
 set "T2_MISS="
 for /f "usebackq eol=# tokens=1 delims=|" %%P in ("%T2_LIST%") do (
@@ -4212,6 +4250,13 @@ set "T2_BUILT="
 call :use_tools
 call :t2_clear "%TOOLS%"
 set "T2_DIR=%TOOLS%\tier2-repo\%T2_ID%"
+REM The longest path it makes is a snapshot's, T2_DIR\snapshots\<64>
+REM (a pack's, T2_DIR\data\xx\<64>, is 2 shorter).  At 260 characters
+REM or more cmd's "if exist" (and many programs) fail on it, and xcopy
+REM /i still makes the folders, so it is checked before anything.
+set "T2_LONG=%T2_DIR%\snapshots\%T2_ONE%"
+set "T2_WHY=the path of a file in %T2_DIR% would be longer than Windows allows (260 characters): set LCSAS_TOOLS_DIR to a short folder, such as C:\lcsas-tools, and start again"
+if not "!T2_LONG:~259,1!"=="" goto :t2_build_failed
 set "T2_WHY=it cannot be put together in %TOOLS%\tier2-repo"
 if exist "%T2_DIR%\" goto :t2_build_failed
 mkdir "%T2_DIR%" 2>nul
@@ -4229,13 +4274,17 @@ if not exist "%T2_DIR%\config" goto :t2_build_failed
 if not exist "%T2_DIR%\keys\" goto :t2_build_failed
 if not exist "%T2_DIR%\index\" goto :t2_build_failed
 if not exist "%T2_DIR%\snapshots\" goto :t2_build_failed
+REM A file of each, not just the folders: xcopy /i makes a folder even
+REM when its files fail to copy.
+set "T2_SNAP1="
+for /f "delims=" %%F in ('dir /a-d /b "%REPO%\snapshots" 2^>nul ^<nul') do if not defined T2_SNAP1 set "T2_SNAP1=%%F"
+set "T2_IDX1="
+for /f "delims=" %%F in ('dir /a-d /b "%T2_META%\index" 2^>nul ^<nul') do if not defined T2_IDX1 set "T2_IDX1=%%F"
+if defined T2_SNAP1 if not exist "%T2_DIR%\snapshots\!T2_SNAP1!" goto :t2_build_failed
+if defined T2_IDX1 if not exist "%T2_DIR%\index\!T2_IDX1!" goto :t2_build_failed
 if defined T2_OTHER echo [lcsas-restore] the pack list is in !T2_META!: rustic-static.exe reads the
 if defined T2_OTHER echo                 backup set's index from there.
-REM A path of 260 characters or more is too long for cmd's "if exist"
-REM (and for many Windows programs): the check below would fail on it.
 set "T2_PROBE=%T2_DIR%\data\!T2_ONE:~0,2!\!T2_ONE!"
-set "T2_WHY=the path of a pack in %T2_DIR% would be longer than Windows allows (260 characters): set LCSAS_TOOLS_DIR to a short folder, such as C:\lcsas-tools, and start again"
-if not "!T2_PROBE:~259,1!"=="" goto :t2_build_failed
 mklink /J "%T2_DIR%\data" "%T2_PLACE%\data" >nul 2>nul <nul
 set "T2_WHY=a junction to %T2_PLACE%\data could not be made in %T2_DIR%"
 if not exist "!T2_PROBE!" goto :t2_build_failed

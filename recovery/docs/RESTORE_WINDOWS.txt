@@ -139,7 +139,10 @@ put the tools folder somewhere else, set LCSAS_TOOLS_DIR to an
 empty or new folder before you start (see ENV_VARS.txt).  Because
 the script deletes the tools folder at the end, it will not use a
 folder that already holds other files, or a whole drive such as
-E:\: it stops with an error before it changes anything there.
+E:\: it stops with an error before it changes anything there.  Run
+only one restore at a time on a tools folder: two windows running
+restore.bat with the same tools folder would each clear what the
+other is using.
 
 ────────────────────────────────────────────────────────────────────
 THE NEWEST DATA DISC FIRST
@@ -926,8 +929,9 @@ CASE E.  "ERROR: the restore program is missing" (exit code 64).
          asks for the folder and the password, and the line
          "rustic-static.exe cannot restore this backup set either"
          says why.  When rustic-static.exe ran and did not restore
-         the set, the same message says so, after the folder and the
-         password, also with exit code 64.  Without
+         the set, or could not be run for it, the same message says
+         so (and why), after the folder and the password, also with
+         exit code 64.  Without
          lcsas-restore.exe, use the Python reader (CASE C (c) above).
 
 CASE F.  The restore completes but some files appear truncated.

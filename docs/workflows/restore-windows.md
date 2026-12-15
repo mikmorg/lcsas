@@ -85,16 +85,22 @@ give way to tier 2 when ONE place already holds every pack of the set's
 pack list (`metadata\<id>\LCSAS_PACKS.txt`, first line exactly
 `# lcsas-pack-list 1 complete=yes`, at least one pack; from the set's
 folder, else a data disc in a drive; from a data disc only when that
-disc's folder holds every snapshot of the set's folder, `:t2_covers`):
+disc's folder holds every snapshot of the set's folder, `:t2_covers`,
+else the next drive's list is tried, `:t2_place_meta`):
 the pack cache (`LCSAS_PACK_CACHE_DIR`, else `<tools>\pack-cache`, which
 holds the discs tier 1 has read), or one data disc in a drive
-(`:t2_place`; places are never mixed; the place found at the banner or
-after tier 1 is used, not looked for again). `:t2_build` copies
+(`:t2_place`; places are never mixed; the place found after tier 1 is
+used as it is, and one found at the banner, before the folder and
+password questions, is checked again, every pack, and looked for again
+when it no longer holds them). `:t2_build` copies
 `config`, `keys\` and `index\` from the list's folder and `snapshots\`
 from the set's folder (so rustic restores the snapshot the run named)
 into `<tools>\tier2-repo\<id>\` and makes `data\` there a junction
-(`mklink /J`, no admin) to that place's `data\`, after checking the path
-of a pack in it is under 260 characters; `rustic-static.exe` restores
+(`mklink /J`, no admin) to that place's `data\`, after checking, before
+anything is made, that the longest path in it (a snapshot's,
+`T2_DIR\snapshots\<64>`) is under 260 characters, and after the copies
+that a snapshot file and an index file are there, not only their
+folders (`xcopy /i` makes those whatever happens); `rustic-static.exe` restores
 from it with `--no-cache`. Ctrl-C in tier 1 (-1073741510) never starts
 tier 2: it is `:tier1_stopped`, as restore.sh's 130. No pack
 is copied and no disc is asked for, so a set spread over several discs
@@ -108,7 +114,8 @@ written and `in-place\` stays. When tier 2 fails too after tier 1
 failed, the stop is tier 1's, with tier 1's code. With no
 `lcsas-restore.exe`, a tier 2 that does not restore the set (or a set
 that cannot be put together for it) ends in `:tier1_missing`, exit 64,
-saying `rustic-static.exe` was tried (`T2_TRIED`), never in "no working
+saying `rustic-static.exe` was tried (`T2_RAN`) or could not be run, with
+the reason (`T2_TRIED` alone), never in "no working
 recovery method"; `--list-snapshots` with no `lcsas-restore.exe` goes to
 `:tier1_missing` before `:t2_place`. There is no tier 3 in the .bat:
 the Python reader ships on the disc, but `restore.bat` does not launch
@@ -227,7 +234,8 @@ layout) or several.
      `bin\<triple>\` and `rustic-static.exe` (since rc16, #1231: tier 2
      may read a set from the pack cache or a data disc; `:copy_spare`
      copies it under a `.part` name and renames it only when its size is
-     the disc's, and a failed copy never makes the copy as a whole bad);
+     the disc's and `ren` succeeds, and a failed copy never makes the copy
+     as a whole bad);
      `docs\RESTORE_WINDOWS.txt`; each
      `metadata\<id>\` (`xcopy`); a `catalog.db` beside `bin\` if there
      is one; `archive.txt`; and `restore.bat` last, so a copy cut short

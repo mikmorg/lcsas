@@ -159,7 +159,8 @@ and never asks for a disc.
   1. The list as in step 1 above: the set's folder, else a data disc
      in a drive; only "# lcsas-pack-list 1 complete=yes" with at
      least one pack, and, from a data disc, only when that disc's
-     folder holds every snapshot of the set's folder.
+     folder holds every snapshot of the set's folder (else the next
+     drive's list is tried).
   2. It runs only when ONE place already holds every listed pack, as
      data\<xx>\<id>: the pack cache (LCSAS_PACK_CACHE_DIR, else the
      tools folder's pack-cache, which holds the discs tier 1 has
@@ -202,7 +203,8 @@ tests/recovery_hardening/test_restore_bat_tier2_junction_wine.py.
     (RESTORE_WINDOWS.txt, "SMARTSCREEN WARNING") and start again from
     the META disc, or use the Python reader.  When tier 2 runs and
     does not restore the set, or the set cannot be put together for
-    it, the same stop and exit 64, saying rustic-static.exe was tried.
+    it, the same stop and exit 64, saying rustic-static.exe was tried,
+    or could not be run and why.
     For a set with its own data\: try tier 2.
   * tier 2 says the password is wrong: stop with 77, as tier 1.
 

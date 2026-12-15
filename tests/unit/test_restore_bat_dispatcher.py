@@ -490,7 +490,9 @@ def test_restore_bat_relocation_copies_only_this_platform():
     # Copied under a .part name, which takes the program's name only
     # when the copy is whole: a copy cut short never counts as it.
     assert 'copy /Y "%SRC_ROOT%\\%~1" "%CS_DEST%.part" >nul 2>nul' in spare, spare
-    assert 'if not defined CS_BAD ren "%CS_DEST%.part" "%~nx1" >nul 2>nul' in spare, spare
+    ren_at = spare.index('ren "%CS_DEST%.part" "%~nx1" >nul 2>nul')
+    assert spare[ren_at - 1] == "if defined CS_BAD goto :copy_spare_bad", spare
+    assert spare[ren_at + 1] == "if not errorlevel 1 goto :eof", spare
     assert 'del /f /q "%CS_DEST%.part" >nul 2>nul' in spare, spare
     assert not [ln for ln in spare if "COPY_BAD" in ln], spare
     # The progress lines name what is copied.
@@ -1097,8 +1099,8 @@ def test_restore_bat_tier1_missing_stops_a_set_read_from_the_discs():
     assert code[at:at + 5] == guard, code[at:at + 5]
     assert code.index(":tier1_present") - at == 8, code[at:at + 9]
     # The tier-2 state starts empty for each set.
-    assert code[at - 4:at] == ['set "T2_PLACE="', 'set "T2_WHY="',
-                               'set "T2_SPREAD="', 'set "T2_TRIED="'], code[at - 4:at]
+    assert code[at - 5:at] == ['set "T2_PLACE="', 'set "T2_WHY="', 'set "T2_SPREAD="',
+                               'set "T2_TRIED="', 'set "T2_RAN="'], code[at - 5:at]
     assert code.index(":repo_selected") < at < code.index(":ask_target")
     save = next(i for i, ln in enumerate(code) if ln.endswith("call :save_resume"))
     assert at < code.index(":pw_next") and at < save
@@ -1534,10 +1536,19 @@ def test_restore_bat_tier2_reads_a_set_from_one_place_through_a_junction():
     assert 'set "T2_PROBE=%T2_DIR%\\data\\!T2_ONE:~0,2!\\!T2_ONE!"' in subs
     assert 'if not exist "!T2_PROBE!" goto :t2_build_failed' in subs
     # A path too long for cmd is said as such, before the junction.
+    # The longest path it makes (a snapshot's) is checked before
+    # anything is made; then a copied snapshot and index file, not only
+    # their folders (xcopy /i makes those whatever happens).
     build = _label_body(content, ":t2_build")
-    long_at = build.index('if not "!T2_PROBE:~259,1!"=="" goto :t2_build_failed')
+    assert 'set "T2_LONG=%T2_DIR%\\snapshots\\%T2_ONE%"' in build
+    long_at = build.index('if not "!T2_LONG:~259,1!"=="" goto :t2_build_failed')
     assert "longer than Windows allows" in build[long_at - 1], build[long_at - 1]
-    assert long_at < next(i for i, ln in enumerate(build) if ln.startswith("mklink /J"))
+    assert long_at < next(i for i, ln in enumerate(build) if ln.startswith("mkdir"))
+    for want in ('if defined T2_SNAP1 if not exist "%T2_DIR%\\snapshots\\!T2_SNAP1!" '
+                 'goto :t2_build_failed',
+                 'if defined T2_IDX1 if not exist "%T2_DIR%\\index\\!T2_IDX1!" '
+                 'goto :t2_build_failed'):
+        assert want in build, want
     # The list's folder gives config, keys and index; the snapshots are
     # REPO's (the ones the run named), and the list's folder must hold
     # each of them (:t2_covers, before any place is tried).
@@ -1545,10 +1556,18 @@ def test_restore_bat_tier2_reads_a_set_from_one_place_through_a_junction():
             '"%T2_DIR%\\%%E" >nul 2>nul <nul') in build
     assert 'xcopy /e /i /q /y "%REPO%\\snapshots" "%T2_DIR%\\snapshots" >nul 2>nul <nul' in build
     assert not [ln for ln in build if "%T2_META%\\snapshots" in ln], build
+    # A drive's list that does not cover REPO is passed over for the
+    # next drive's (:t2_place_meta), before any place is tried.
     place = _label_body(content, ":t2_place")
-    covers_at = place.index("call :t2_covers")
-    assert place[covers_at + 1] == "if defined T2_UNCOVERED goto :eof"
-    assert covers_at < place.index('set "T2_TRY=%LCSAS_PACK_CACHE_DIR%"')
+    loop = next(i for i, ln in enumerate(place) if "call :t2_place_meta %%L" in ln)
+    assert loop < place.index('set "T2_TRY=%LCSAS_PACK_CACHE_DIR%"')
+    meta = _label_body(content, ":t2_place_meta")
+    covers_at = meta.index("call :t2_covers")
+    assert meta[covers_at + 1:covers_at + 5] == [
+        'if not defined T2_UNCOVERED set "T2_DONE=1"',
+        "if not defined T2_UNCOVERED goto :eof",
+        'if not defined T2_FIRST_WHY set "T2_FIRST_WHY=!T2_WHY!"',
+        'set "T2_OK="'], meta
     covers = _label_body(content, ":t2_covers")
     assert 'if /i "%T2_META%"=="%REPO%" goto :eof' in covers
     assert any('if not exist "%T2_META%\\snapshots\\%%S" set "T2_UNCOVERED=%%S"' in ln
@@ -1591,6 +1610,14 @@ def test_restore_bat_tier2_reads_a_set_from_one_place_through_a_junction():
     # The place found at the banner or after tier 1 is used, not looked
     # for again.
     assert "if not defined T2_PLACE call :t2_place" in section
+    # ...except that one the banner found is checked again first.
+    look = section.index(":t2_look")
+    assert section[look - 5:look] == [
+        "if defined T1_RC goto :t2_look",
+        "if not defined T2_PLACE goto :t2_look",
+        'set "T2_TRY=!T2_PLACE!"',
+        'set "T2_PLACE="',
+        "call :t2_place_try"], section[look - 5:look]
     assert block[after + 1:after + 3] == [
         'if "!T2_AFTER!"=="crashed" goto :tier1_crashed',
         'if "!T2_AFTER!"=="stopped" goto :tier1_stopped'], block[after:after + 3]

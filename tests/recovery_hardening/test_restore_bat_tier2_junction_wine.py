@@ -505,6 +505,7 @@ def test_a_junction_an_earlier_run_left_is_removed_not_followed(
 SNAP_NEW = "s-new"
 SNAP_DISC_ONLY = "s-disc-only"
 TRIED = "rustic-static.exe was tried instead, and did not restore"
+NOT_RUN = "rustic-static.exe could not be run instead; the reason"
 
 
 def _disc_with_list(tmp_path: Path, snaps: tuple[str, ...]) -> Path:
@@ -560,6 +561,33 @@ def test_a_list_that_holds_them_all_restores_the_set_s_own_snapshots(
     _tier2_folder_gone(rig, ran)
 
 
+def test_a_later_drive_s_list_that_covers_the_set_is_used(
+        rig: _Rig, tmp_path: Path) -> None:
+    """Two data discs in drives carry a pack list: F:'s lacks a snapshot
+    of the set's folder, G:'s holds it (and every pack).  F:'s list is
+    passed over, not taken as the answer, and tier 2 runs with G:'s."""
+    _needs_junction(rig)
+    meta = _meta(tmp_path, rig, tier1_rc=None)
+    (meta.repo / "snapshots" / SNAP_NEW).write_text("newer snapshot\n")
+    disc_f = tmp_path / "disc_f"
+    (disc_f / "data").mkdir(parents=True)
+    _set_folder(disc_f / "metadata" / SET, "k-f")
+    _write_list(disc_f / "metadata" / SET, _list())
+    disc_g = tmp_path / "disc_g"
+    _put_packs(disc_g, (0, 1, 2, 3))
+    _set_folder(disc_g / "metadata" / SET, "k-g")
+    (disc_g / "metadata" / SET / "snapshots" / SNAP_NEW).write_text("snapshot\n")
+    _write_list(disc_g / "metadata" / SET, _list())
+    ran = _run(rig, meta, {"f": disc_f, "g": disc_g})
+    out = ran.out
+    assert f"the pack list is in G:\\metadata\\{SET}" in out, out
+    assert "does not cover its snapshot" not in out, out
+    assert "[tier 2] reading the packs in G:\\data" in out, out
+    _ran_through_the_junction(ran)
+    assert _packs_intact(disc_g, (0, 1, 2, 3)) == []
+    _tier2_folder_gone(rig, ran)
+
+
 def test_ctrl_c_in_tier1_never_starts_tier2(rig: _Rig, tmp_path: Path) -> None:
     """Tier 1 stopped with Ctrl-C (0xC000013A, cmd's -1073741510): the
     reader stopped it, as restore.sh's 130.  One place holds the set, but
@@ -592,12 +620,13 @@ def test_tier2_that_did_not_restore_with_tier1_missing_stops_with_64(
     out = ran.out
     assert ran.rc == 64, f"rc={ran.rc}\n{out}"
     assert "ERROR: the restore program is missing:" in out, out
-    assert TRIED in out, out
     assert "no working recovery method" not in out, out
     assert out.count(CANNOT) <= 1, out
     if rig.no_junction:
+        assert NOT_RUN in out and TRIED not in out, out
         assert "a junction to F:\\data could not be made" in out, out
     else:
+        assert TRIED in out and NOT_RUN not in out, out
         assert "[tier 2] failed with exit code 1." in out, out
     assert _packs_intact(disc, (0, 1, 2, 3)) == []
     assert _no_tier2_folder(ran) == [] or rig.no_unlink, _no_tier2_folder(ran)
@@ -631,6 +660,7 @@ def test_a_path_too_long_for_windows_is_said_as_such(rig: _Rig, tmp_path: Path) 
     out = ran.out
     assert ran.rc == 64, f"rc={ran.rc}\n{out}"
     assert "would be longer than Windows allows (260 characters)" in out, out
+    assert NOT_RUN in out and TRIED not in out, out
     assert "could not be made" not in out, out
     assert ran.argv == [], ran.argv
 
