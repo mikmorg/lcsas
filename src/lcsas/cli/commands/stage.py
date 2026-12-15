@@ -19,6 +19,7 @@ from lcsas.log import get_logger
 
 if TYPE_CHECKING:
     from lcsas.config.settings import CollectionConfig, LCSASConfig
+    from lcsas.config.table_join import TableJoin
 
 logger = get_logger()
 
@@ -137,8 +138,12 @@ def _collection_catalog_check(
     conn: sqlite3.Connection,
     config: LCSASConfig,
     collection: CollectionConfig,
+    join: TableJoin | None = None,
 ) -> tuple[list[str], list[str]]:
     """Catalog repo_ids of *collection*'s repositories, and its problems (#701).
+
+    *join* is the config join at ``Reads.PATHS`` when the caller has one
+    (``config check`` checks every collection on one); else it is made.
 
     Every repository must be registered and active and the location must
     be registered.  Unlike ``--repo``, a name that does not resolve is an
@@ -160,7 +165,11 @@ def _collection_catalog_check(
             f"{hint}. Add it with 'lcsas location add {collection.location}'."
         )
     repo_ids: list[str] = []
-    join = TableJoin.of(conn, config, reads=Reads.NONE)
+    # The join stage stages by (Reads.PATHS): a table at a symlink of
+    # the mirror path 'repo add' recorded, under another name, is that
+    # repository, not "not registered" (#1184 review).
+    if join is None:
+        join = TableJoin.of(conn, config, reads=Reads.PATHS)
     for name in collection.repos:
         try:
             repo = join.find(name)
@@ -318,82 +327,107 @@ def cmd_stage(args: argparse.Namespace) -> int:
                 logger.error(str(e))
                 return 1
 
-        sessions_before = _session_ids(conn)
-        from lcsas.burn.orchestrator import StagedForUnknownError
-        from lcsas.db.key_escrow import EscrowDriftError
+        # #1184: a table never registered with 'repo add' is on no disc.
+        # Said last, with the command to run, and the registered sets are
+        # staged all the same (a collection that names it was refused
+        # above).  The join stage itself makes (Reads.PATHS), so a table
+        # at a symlink of a registered mirror is not named.  A --repo
+        # stage names only its tables, as a --repo scan does.
+        unregistered: list[str] = []
+        if not getattr(args, "repo", None):
+            from lcsas.config.table_join import Reads, TableJoin
+            join = TableJoin.of(conn, config, reads=Reads.PATHS)
+            unregistered = [join.unplaced_sentence(t)
+                            for t in join.unplaced_tables()]
+
         try:
-            # #1180: a catalog older than discs burned from it stops the
-            # stage before the scan; stage() checks again for the API.
-            orch.refuse_catalog_behind_receipts()
-            # Q6 (rc14): an active repository's unreadable mirror stops
-            # the stage before the catalog is touched; stage() checks
-            # again for the API (consolidate --execute).
-            orch.check_active_mirrors()
-            # #656: a disc carries each mirror's snapshots as they are
-            # now, so the catalog must know every pack file in the
-            # mirrors first.
-            if not _sync_mirrors_before_stage(
-                conn, repo_ids, dry_run=getattr(args, "dry_run", False),
-                config=config,
-            ):
+            sessions_before = _session_ids(conn)
+            from lcsas.burn.orchestrator import StagedForUnknownError
+            from lcsas.db.key_escrow import EscrowDriftError
+            try:
+                # #1180: a catalog older than discs burned from it stops the
+                # stage before the scan; stage() checks again for the API.
+                orch.refuse_catalog_behind_receipts()
+                # Q6 (rc14): an active repository's unreadable mirror stops
+                # the stage before the catalog is touched; stage() checks
+                # again for the API (consolidate --execute).
+                orch.check_active_mirrors()
+                # #656: a disc carries each mirror's snapshots as they are
+                # now, so the catalog must know every pack file in the
+                # mirrors first.
+                if not _sync_mirrors_before_stage(
+                    conn, repo_ids, dry_run=getattr(args, "dry_run", False),
+                    config=config,
+                ):
+                    return 1
+                result = orch.stage(
+                    media_type=media_type,
+                    for_location=for_location,
+                    repo_ids=repo_ids,
+                    dry_run=getattr(args, "dry_run", False),
+                    min_fill_pct=min_fill,
+                    partial=getattr(args, "partial", False),
+                    max_volumes=max_volumes,
+                )
+            except KeyboardInterrupt:
+                # #968: stage() names the volumes it kept; with none kept,
+                # and before the session existed, nothing said so.
+                after = _session_ids(conn)
+                if after is not None and sessions_before is not None \
+                        and after <= sessions_before:
+                    logger.error("Interrupted: nothing was staged.")
+                raise
+            except EscrowDriftError as e:
+                logger.error("%s", e)
+                logger.error(
+                    "Refusing to stage. Pass --allow-split-drift to override "
+                    "(discs may print wrong share instructions)."
+                )
                 return 1
-            result = orch.stage(
-                media_type=media_type,
-                for_location=for_location,
-                repo_ids=repo_ids,
-                dry_run=getattr(args, "dry_run", False),
-                min_fill_pct=min_fill,
-                partial=getattr(args, "partial", False),
-                max_volumes=max_volumes,
-            )
-        except KeyboardInterrupt:
-            # #968: stage() names the volumes it kept; with none kept,
-            # and before the session existed, nothing said so.
-            after = _session_ids(conn)
-            if after is not None and sessions_before is not None \
-                    and after <= sessions_before:
-                logger.error("Interrupted: nothing was staged.")
-            raise
-        except EscrowDriftError as e:
-            logger.error("%s", e)
-            logger.error(
-                "Refusing to stage. Pass --allow-split-drift to override "
-                "(discs may print wrong share instructions)."
-            )
-            return 1
-        except StagedForUnknownError as e:
-            # #1204: the commands it names read the archive typed.
-            from lcsas.burn.next_step import staged_for_unknown_stage_text
+            except StagedForUnknownError as e:
+                # #1204: the commands it names read the archive typed.
+                from lcsas.burn.next_step import staged_for_unknown_stage_text
 
-            logger.error("%s", staged_for_unknown_stage_text(
-                conn, e.sessions, e.location, _typed_globals(args)))
-            return 1
+                logger.error("%s", staged_for_unknown_stage_text(
+                    conn, e.sessions, e.location, _typed_globals(args)))
+                return 1
 
-        if getattr(args, "dry_run", False):
-            return 0
-        if result.session_id == "":
-            # #701: the only volume was below the minimum fill; stage()
-            # said so.  Not an error: the packs wait for more data.
-            return 0
+            if getattr(args, "dry_run", False):
+                return 0
+            if result.session_id == "":
+                # #701: the only volume was below the minimum fill; stage()
+                # said so.  Not an error: the packs wait for more data.
+                return 0
 
-        logger.info(f"Session: {result.session_id}")
-        logger.info(f"Staged {len(result.manifests)} volume(s):")
-        for m in result.manifests:
-            iso_size = m.iso_path.stat().st_size if m.iso_path and m.iso_path.exists() else 0
+            logger.info(f"Session: {result.session_id}")
+            logger.info(f"Staged {len(result.manifests)} volume(s):")
+            for m in result.manifests:
+                iso_size = m.iso_path.stat().st_size if m.iso_path and m.iso_path.exists() else 0
+                logger.info(
+                    "  %s  (%s, %d packs)",
+                    m.iso_path, _size_text(iso_size), len(m.selected_packs),
+                )
+            logger.info(f"Manifest: {result.staging_dir / 'session.json'}")
+            _report_snapshot_coverage(result)
+            # #1009: the next step, as the full command.
+            from lcsas.burn.next_step import burn_command
             logger.info(
-                "  %s  (%s, %d packs)",
-                m.iso_path, _size_text(iso_size), len(m.selected_packs),
+                "Next: burn the discs with: %s",
+                burn_command(result.session_id,
+                             for_location or config.default_location),
             )
-        logger.info(f"Manifest: {result.staging_dir / 'session.json'}")
-        _report_snapshot_coverage(result)
-        # #1009: the next step, as the full command.
-        from lcsas.burn.next_step import burn_command
-        logger.info(
-            "Next: burn the discs with: %s",
-            burn_command(result.session_id,
-                         for_location or config.default_location),
-        )
+        finally:
+            # Last, where it is read, whatever the stage did: a
+            # refusal does not swallow it.
+            _warn_unregistered(unregistered)
     return 0
+
+
+def _warn_unregistered(sentences: list[str]) -> None:
+    """#1184: one WARNING line for each table never registered with 'repo
+    add', at the end of the stage's output, where it is read."""
+    for sentence in sentences:
+        logger.warning("WARNING: %s", sentence)
 
 
 def _session_ids(conn: Any) -> set[str] | None:

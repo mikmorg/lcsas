@@ -268,7 +268,9 @@ lcsas repo list
 
 `config check` must say `Configuration is valid.` A table that was never
 registered with `lcsas repo add` is an error there: `lcsas scan` skips it,
-so no disc would hold it.
+so no disc would hold it. `lcsas scan` then ends with the `repo add` to run
+and exits 1, and `lcsas stage` and `lcsas status` print a warning naming
+it, until it is registered.
 
 `password_hints` in the config is printed on every disc and card, for all
 repositories. If the new password is kept by someone else, change it now,

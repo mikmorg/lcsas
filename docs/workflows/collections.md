@@ -248,7 +248,9 @@ output of plain `lcsas status` is unchanged.
   "password_changed": [],
   "lost_discs": [],
   "meta_discs": [{"burn_date": "2026-11-12T09:30:00+00:00", "disc_number": 1, "location": "Home_Shelf", "lcsas_version": "1.0.0"}],
-  "staged_before_split": []
+  "staged_before_split": [],
+  "unregistered_tables": [],
+  "unchecked_tables": []
 }
 ```
 
@@ -319,6 +321,30 @@ output of plain `lcsas status` is unchanged.
   newest split; for it, `lcsas session abort ID` comes first, since
   `stage --clean` refuses the session while a volume of it was never
   burned, and the abort removes all its ISOs.
+- `unregistered_tables` lists each `[repos.<name>]` table that no
+  catalog repository is joined to by its mirror path, its name or its
+  catalog ID, as `{"table": NAME, "mirror_path": PATH, "scan_first":
+  BOOL}` (#1184). Usually it was never registered with `lcsas repo add`,
+  so no scan or stage takes it and no disc holds it. With `scan_first`
+  true, a catalog repository that no table is joined to records a key
+  file, and `lcsas scan` may join the table to it by the key files in its
+  mirror (a table renamed in a catalog rebuilt from discs): run `lcsas
+  scan` first, then `lcsas repo add NAME PATH` only if the table is
+  still listed. The text output says the same, and does not say
+  "Nothing waits to be staged or burned" while one is listed. A table
+  whose mirror is a symlink of a registered mirror is not listed: the
+  mirror paths are resolved first, within one time bound, and a retired
+  repository's mirror is not touched.
+- `unchecked_tables` lists each table that could not be told apart from
+  those because a mirror did not answer in time, as `{"table": NAME,
+  "mirror_path": PATH, "did_not_answer": [PATH, ...], "checked": BOOL,
+  "reason": TEXT}`. `did_not_answer` lists only mirrors that were probed
+  and did not answer: its own mirror, or the mirror of an active catalog
+  repository it may be. `checked` is false when the one time bound for
+  all the probes ran out before the table's mirror was probed (after
+  the mirrors listed did not answer). `reason` is what the text output
+  says after "could not tell whether [repos.NAME] is registered:"; it
+  does not say "Nothing waits" either.
 - `staged_for_unknown` lists the volumes waiting for their first disc
   that LCSAS v1.0.0-rc7 or older staged (#1204). Those releases
   recorded the `[defaults]` location on every volume they staged, even

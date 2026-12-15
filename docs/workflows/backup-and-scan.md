@@ -147,8 +147,11 @@ catalogued yet?" command.
 - Each repository in the config must already exist in the catalog (run
   `lcsas repo add <name> <mirror_path>` first); unregistered repositories are
   warned and skipped (`cmd_scan`, "not registered in the catalog" branch).
-  `lcsas config check` reports such a table as an error, naming the `repo
-  add` to run (#1184); no disc lists it.
+  The scan then ends with a line for each such table, naming the `repo add`
+  to run, prints no `Next: stage` line and exits 1 (#1184); `scan --repo`
+  naming one refuses before anything is scanned (exit 1). `lcsas config
+  check` reports such a table as an error, `lcsas stage` warns of it and
+  stages the other sets, and `lcsas status` names it; no disc lists it.
 - For snapshot persistence: `password_file` must be set per repository and
   `rustic >= 0.9.0` must be on PATH (both checked inside the snapshot
   block of `cmd_scan`).
@@ -287,6 +290,9 @@ skipped (`cmd_scan`, "not found in config" branch).
 - An unknown repository name is an error: `"repository '<name>' not found in
   config."`, then the configured names, and the command exits 1 before
   scanning anything (#516, `cmd_scan`).
+- A name whose `[repos.<name>]` table no catalog repository is joined to
+  (never registered with `repo add`) is an error too: the line names the
+  `repo add` to run, then `Nothing was scanned.`, exit 1 (#1184).
 
 **Variant axes that apply:** Multi-repository (this *is* the per-repository axis).
 Other axes: N/A.
@@ -414,8 +420,11 @@ mark them as pruned" step.
   repositories and what to do: mount the mirror
   (or fix its permissions) and scan again, or scan again with
   `--yes-prune` when rustic really pruned them.  A finding that exits 1
-  (mirror damage, a refused config table, a failed snapshot listing) wins
-  over 75.  Pinned by `tests/unit/test_cli_scan.py::TestPruneSyncGuards`.
+  (mirror damage, a refused config table, a failed snapshot listing, a
+  table never registered with `repo add`) wins over 75.  Pinned by
+  `tests/unit/test_cli_scan.py::TestPruneSyncGuards`; a table never
+  registered with `repo add` exits 1 and the 75 lines are still said
+  (`tests/unit/test_unregistered_table_1184.py::test_an_unplaced_table_wins_over_75`).
 - Note that `DeltaAnalyzer.detect_pruned` additionally bails out with a
   warning if the scanner result is *empty* (totally unreachable mirror),
   treating it as "cannot detect pruned packs" rather than "every pack is
@@ -547,7 +556,8 @@ This is the `.packs` field of the `MirrorScanResult` returned by
 - (Resolved, #516) The footer counts the repositories actually scanned:
   `Total scanned: N packs across M repo(s)`, plus `(K skipped, not
   registered: …)` for configured repositories that `repo add` never
-  registered.
+  registered.  (#1184) Such a table also ends the scan with the `repo add`
+  to run, and the scan exits 1 instead of 0.
   An unknown `--repo` name is an error (exit 1, configured names listed),
   no longer a silent exit 0 (`cmd_scan`;
   `tests/unit/test_cli_scan.py::TestCmdScanFromConfig::test_scan_unknown_repo_warning`).

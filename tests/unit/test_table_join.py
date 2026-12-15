@@ -127,6 +127,259 @@ def test_a_symlinked_mirror_joins_by_path_only_when_paths_are_read(
     assert join.evidence("alpha") == "mirror path"
 
 
+def test_a_symlinked_table_is_unplaced_only_below_paths(
+    tmp_path: Path,
+) -> None:
+    """#1184: a table at a symlink of the mirror path 'repo add' recorded
+    (resolved), under another name, is unplaced at NONE as a table never
+    registered is; only a join that resolves mirror paths tells them
+    apart, so only such a join may say a table is not registered."""
+    real = tmp_path / "real"
+    real.mkdir()
+    (tmp_path / "link").symlink_to(real)
+    conn = catalog(("r1", "Family Photos", str(real), ""))
+    cfg = config(tmp_path, alpha=tmp_path / "link", newset=tmp_path / "new")
+    none = TableJoin.of(conn, cfg, reads=Reads.NONE)
+    assert none.unplaced_tables() == ("alpha", "newset")
+    for reads in (Reads.PATHS, Reads.KEY_FILES):
+        assert TableJoin.of(conn, cfg, reads=reads).unplaced_tables() == (
+            "newset",)
+    bounded = TableJoin.of(conn, cfg, reads=Reads.PATHS, probe_timeout=5.0)
+    assert bounded.unplaced_tables() == ("newset",)
+    assert bounded.unanswered == frozenset()
+
+
+def test_a_probe_timeout_bounds_the_resolved_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#427, #1184: with ``probe_timeout``, a mirror path whose bounded
+    probe does not answer is never resolved, and its table is in
+    ``unanswered``, not in ``unplaced_tables``: whether it is registered
+    is not known.  A catalog row whose mirror does not answer leaves every
+    table the resolved step could not place undecided."""
+    from lcsas.utils import fs
+
+    real = tmp_path / "real"
+    real.mkdir()
+    (tmp_path / "link").symlink_to(real)
+    stale = tmp_path / "stale"
+    resolved: list[Path] = []
+    real_resolve = Path.resolve
+
+    def spy(self: Path, strict: bool = False) -> Path:
+        resolved.append(self)
+        return real_resolve(self, strict)
+
+    def probe(path: Path, timeout: float) -> bool | None:
+        assert 0 < timeout <= 5.0  # what is left of one bound
+        return None if path == stale else path.is_dir()
+
+    monkeypatch.setattr(Path, "resolve", spy)
+    monkeypatch.setattr(fs, "is_dir_bounded", probe)
+
+    # The table's own mirror does not answer.
+    conn = catalog(("r1", "Family Photos", str(real), ""))
+    cfg = config(tmp_path, alpha=tmp_path / "link", gone=stale,
+                 newset=tmp_path / "new")
+    join = TableJoin.of(conn, cfg, reads=Reads.PATHS, probe_timeout=5.0)
+    assert placed(join) == {"alpha": "r1"}
+    assert join.unanswered == frozenset({"gone"})
+    assert dict(join.undecided) == {}
+    assert join.unplaced_tables() == ("newset",)
+    assert stale not in resolved
+
+    # A catalog row's mirror does not answer: the table (a mirror that is
+    # there) might be it.
+    (tmp_path / "new").mkdir()
+    resolved.clear()
+    conn = catalog(("r1", "Family Photos", str(real), ""),
+                   ("r2", "Old", str(stale), ""))
+    cfg = config(tmp_path, alpha=tmp_path / "link", newset=tmp_path / "new")
+    join = TableJoin.of(conn, cfg, reads=Reads.PATHS, probe_timeout=5.0)
+    assert placed(join) == {"alpha": "r1"}
+    assert join.unanswered == frozenset()
+    assert dict(join.undecided) == {"newset": (str(stale),)}
+    assert join.unplaced_tables() == ()
+    assert stale not in resolved
+    # Without a time bound nothing is unanswered.
+    assert TableJoin.of(conn, cfg, reads=Reads.PATHS).unplaced_tables() == (
+        "newset",)
+
+
+def test_a_bounded_join_never_touches_a_retired_mirror(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pre-tag D4-2, #1184: with ``probe_timeout`` a retired repository's
+    mirror path is neither probed nor resolved, so a stale mount of a
+    retired set leaves no table undecided."""
+    from lcsas.utils import fs
+
+    old = tmp_path / "old"
+    resolved: list[Path] = []
+    real_resolve = Path.resolve
+
+    def spy(self: Path, strict: bool = False) -> Path:
+        resolved.append(self)
+        return real_resolve(self, strict)
+
+    def probe(path: Path, timeout: float) -> bool | None:
+        assert path != old, "a retired mirror was probed"
+        return path.is_dir()
+
+    monkeypatch.setattr(Path, "resolve", spy)
+    monkeypatch.setattr(fs, "is_dir_bounded", probe)
+    conn = catalog(("r1", "Family Photos", str(tmp_path / "fam"), ""),
+                   ("r2", "Old", str(old), ""))
+    set_repo_status(conn, "r2", "retired")
+    cfg = config(tmp_path, newset=tmp_path / "new")
+    join = TableJoin.of(conn, cfg, reads=Reads.PATHS, probe_timeout=5.0)
+    assert join.unplaced_tables() == ("newset",)
+    assert dict(join.undecided) == {}
+    assert old not in resolved
+
+
+def test_one_bound_for_every_probe_of_a_join(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``probe_timeout`` bounds the join, not each probe: once it is
+    spent, no mirror is probed or resolved.  A table whose mirror was
+    probed and did not answer is in ``unanswered``; one never probed is
+    ``out_of_time``, undecided on the mirror that did not answer, and
+    never said not to answer itself."""
+    from types import SimpleNamespace
+
+    from lcsas.config import table_join
+    from lcsas.utils import fs
+
+    clock = [100.0]
+    probed: list[Path] = []
+
+    def probe(path: Path, timeout: float) -> bool | None:
+        probed.append(path)
+        clock[0] += timeout  # each probe uses all that is left
+        return None
+
+    monkeypatch.setattr(table_join, "time",
+                        SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(fs, "is_dir_bounded", probe)
+    conn = catalog(("r1", "Family Photos", str(tmp_path / "fam"), ""))
+    cfg = config(tmp_path, a=tmp_path / "a", b=tmp_path / "b")
+    join = TableJoin.of(conn, cfg, reads=Reads.PATHS, probe_timeout=5.0)
+    a = tmp_path / "a"
+    assert probed == [a]
+    assert join.unanswered == frozenset({"a"})
+    assert join.out_of_time == frozenset({"b"})
+    assert dict(join.undecided) == {"b": (str(a),)}
+    assert join.unplaced_tables() == ()
+    assert join.unknown_reason("a") == f"its mirror {a} did not answer"
+    assert join.unknown_reason("b") == (
+        f"it was not checked: the mirror checks ran out of time after {a} "
+        "did not answer")
+
+
+def test_no_probe_is_started_on_a_sliver_of_the_bound(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A probe started with less than 50 ms left would give up before a
+    healthy mirror's child exited, and look like a hang: none is started,
+    and the tables that needed one are not checked, not silent."""
+    from types import SimpleNamespace
+
+    from lcsas.config import table_join
+    from lcsas.utils import fs
+
+    clock = [100.0]
+    probed: list[Path] = []
+
+    def probe(path: Path, timeout: float) -> bool | None:
+        probed.append(path)
+        clock[0] += 4.97  # it answers, but leaves 30 ms
+        return path.is_dir()
+
+    monkeypatch.setattr(table_join, "time",
+                        SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(fs, "is_dir_bounded", probe)
+    (tmp_path / "a").mkdir()
+    conn = catalog(("r1", "Family Photos", str(tmp_path / "fam"), ""))
+    cfg = config(tmp_path, a=tmp_path / "a", b=tmp_path / "b")
+    join = TableJoin.of(conn, cfg, reads=Reads.PATHS, probe_timeout=5.0)
+    assert probed == [tmp_path / "a"]
+    assert join.unanswered == frozenset()
+    assert join.out_of_time == frozenset({"a", "b"})
+    assert dict(join.undecided) == {"a": (), "b": ()}
+    assert join.unknown_reason("b") == (
+        "it was not checked: the mirror checks ran out of time")
+
+
+def test_a_bounded_join_never_stats_a_mirror_its_probe_did_not_find(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#427 (test_config_lazy_mirror_probe): a stale mount whose stat
+    fails at once makes the probe answer "not a directory"; the path is
+    then never resolved, nor its ``keys/`` listed, outside the probe.
+    Such a table is placed nowhere by it: unplaced."""
+    from lcsas.utils import fs
+
+    stale = tmp_path / "stale"
+    touched: list[Path] = []
+    real_resolve = Path.resolve
+
+    def spy(self: Path, strict: bool = False) -> Path:
+        touched.append(self)
+        return real_resolve(self, strict)
+
+    def listed(path: Path) -> list[str]:
+        touched.append(path)
+        return []
+
+    monkeypatch.setattr(Path, "resolve", spy)
+    monkeypatch.setattr(fs, "read_repo_key_ids", listed)
+    monkeypatch.setattr(fs, "is_dir_bounded",
+                        lambda path, _t: False if stale in (path, *path.parents)
+                        else path.is_dir())
+    conn = catalog()
+    cfg = config(tmp_path, family=stale)
+    for reads in (Reads.PATHS, Reads.KEY_FILES):
+        join = TableJoin.of(conn, cfg, reads=reads, probe_timeout=5.0)
+        assert join.unplaced_tables() == ("family",)
+        assert join.unanswered == frozenset()
+    assert [p for p in touched if stale in (p, *p.parents)] == []
+
+
+def test_a_bounded_join_places_a_table_at_a_symlink_of_a_retired_mirror(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The retired repository's mirror is not touched, but the path the
+    catalog records for it ('repo add' resolved it) is compared with the
+    table's resolved path as it is: the usual symlinked table is placed."""
+    from lcsas.utils import fs
+
+    real = tmp_path / "real"
+    real.mkdir()
+    real = real.resolve()
+    (tmp_path / "link").symlink_to(real)
+    resolved: list[Path] = []
+    real_resolve = Path.resolve
+
+    def spy(self: Path, strict: bool = False) -> Path:
+        resolved.append(self)
+        return real_resolve(self, strict)
+
+    def probe(path: Path, timeout: float) -> bool | None:
+        assert path != real, "probed the retired mirror"
+        return path.is_dir()
+
+    monkeypatch.setattr(Path, "resolve", spy)
+    monkeypatch.setattr(fs, "is_dir_bounded", probe)
+    conn = catalog(("r2", "Old Photos", str(real), ""))
+    set_repo_status(conn, "r2", "retired")
+    cfg = config(tmp_path, pics=tmp_path / "link")
+    join = TableJoin.of(conn, cfg, reads=Reads.PATHS, probe_timeout=5.0)
+    assert placed(join) == {"pics": "r2"}
+    assert join.evidence("pics") == "mirror path"
+    assert real not in resolved
+
+
 def test_a_relative_mirror_joins_by_its_resolved_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -631,10 +884,10 @@ def test_key_files_lists_keys_only_of_tables_left_open(
     assert sorted(listed) == [tmp_path / "alpha", tmp_path / "gone"]
 
 
-def test_a_key_timeout_skips_a_keys_folder_that_does_not_answer(
+def test_a_probe_timeout_skips_a_keys_folder_that_does_not_answer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """#427: with ``key_timeout``, a ``keys/`` whose bounded probe does
+    """#427: with ``probe_timeout``, a ``keys/`` whose bounded probe does
     not answer (a stale mount) is never listed; one that answers is."""
     from lcsas.utils import fs
 
@@ -648,12 +901,12 @@ def test_a_key_timeout_skips_a_keys_folder_that_does_not_answer(
         return real(path)
 
     def probe(path: Path, timeout: float) -> bool | None:
-        assert timeout == 5.0
+        assert 0 < timeout <= 5.0  # what is left of one bound
         return None if path.parent == tmp_path / "gone" else path.is_dir()
 
     monkeypatch.setattr(fs, "read_repo_key_ids", spy)
     monkeypatch.setattr(fs, "is_dir_bounded", probe)
-    join = TableJoin.of(conn, cfg, reads=Reads.KEY_FILES, key_timeout=5.0)
+    join = TableJoin.of(conn, cfg, reads=Reads.KEY_FILES, probe_timeout=5.0)
     assert placed(join) == {"photos": "r1", "alpha": "r2"}
     assert listed == [tmp_path / "alpha"]
 

@@ -464,6 +464,63 @@ def _password_changes(
     return password_changes(conn, mirrors, names)
 
 
+class UnregisteredTable(NamedTuple):
+    """A repository table no catalog repository is joined to (#1184), or
+    one whose join could not be decided (*say* is then the reason,
+    :meth:`TableJoin.unknown_reason`; *silent* the mirrors that were
+    probed and did not answer; *checked* False when the time bound ran
+    out before it was probed)."""
+
+    table: str
+    mirror: str
+    say: str
+    scan_first: bool = False
+    silent: tuple[str, ...] = ()
+    checked: bool = True
+
+
+def _unregistered_tables(
+    conn: sqlite3.Connection, config: LCSASConfig | None,
+) -> tuple[list[UnregisteredTable], list[UnregisteredTable]]:
+    """The repository tables no catalog repository is joined to (#1184):
+    never registered with 'repo add', so in no scan and on no disc; and
+    the tables that could not be told apart from them because a mirror
+    did not answer in time.
+
+    The join at ``Reads.NONE`` reads nothing (#427), but it cannot tell
+    such a table from one at a symlink of the mirror path 'repo add'
+    recorded: it leaves both unplaced.  Only when it leaves one unplaced
+    is a join at ``Reads.PATHS`` made, the one 'config check' and 'stage'
+    trust, with one time bound (:data:`MIRROR_PROBE_TIMEOUT_S`) for every
+    probe of a mirror before it is resolved.  A retired repository's
+    mirror is not touched (pre-tag D4-2).
+    """
+    from lcsas.config.table_join import Reads, TableJoin
+
+    if config is None:
+        return [], []
+    if not TableJoin.of(conn, config, reads=Reads.NONE).unplaced_tables():
+        return [], []
+    join = TableJoin.of(conn, config, reads=Reads.PATHS,
+                        probe_timeout=MIRROR_PROBE_TIMEOUT_S)
+
+    def mirror(t: str) -> str:
+        return str(config.repositories[t].mirror_path)
+
+    unplaced = [UnregisteredTable(t, mirror(t), join.unplaced_sentence(t),
+                                  join.scan_first(t))
+                for t in join.unplaced_tables()]
+    unknown = sorted(t for t in {*join.unanswered, *join.undecided}
+                     if t not in join.refused
+                     and join.repository(t) is None)
+    unchecked = [UnregisteredTable(
+        t, mirror(t), join.unknown_reason(t) or "",
+        silent=((mirror(t),) if t in join.unanswered
+                else tuple(join.undecided.get(t, ()))),
+        checked=t not in join.out_of_time) for t in unknown]
+    return unplaced, unchecked
+
+
 def _where(locations: list[str]) -> str:
     """Where a volume's discs in service are: ``Home_Shelf x2,
     Offsite_Safe`` (#969: several may be at one location)."""
@@ -501,6 +558,8 @@ def _status_json(
     password_changed: list[PasswordChange] | None = None,
     meta_discs: list[dict[str, Any]] | None = None,
     split_late: list[SplitAfterStage] | None = None,
+    unregistered: list[UnregisteredTable] | None = None,
+    unchecked: list[UnregisteredTable] | None = None,
     staged_for_unknown: set[int] | None = None,
 ) -> dict[str, Any]:
     """The ``lcsas status --json`` document (#701).
@@ -532,6 +591,19 @@ def _status_json(
     the sessions whose burned volumes' ISOs are kept and predate a split
     (``burn`` refuses to burn them again).  #1150: one entry per
     session; a session with volumes of both kinds has its labels merged.
+
+    ``unregistered_tables`` (#1184) lists the ``[repos.<name>]`` tables
+    no catalog repository is joined to (never registered with ``repo
+    add``): no scan or stage takes them, so no disc holds them.  Each
+    has its table name and mirror path; ``repo add <table> <mirror>``
+    registers it.  ``scan_first`` is true when ``lcsas scan`` may join
+    it by its key files to a catalog repository first (a table renamed
+    in a catalog rebuilt from discs): then it may be registered after
+    all.  ``unchecked_tables`` lists the tables that could not be told
+    apart from those, as a mirror did not answer in time
+    (``did_not_answer``: only mirrors probed that did not answer;
+    ``checked`` false when the time bound ran out before the table was
+    probed; ``reason`` the clause the text output gives).
 
     ``staged_for`` is null, and the label is in ``staged_for_unknown``,
     for a volume waiting for its first disc that LCSAS v1.0.0-rc7 or
@@ -622,6 +694,17 @@ def _status_json(
         "meta_discs": meta_discs,
         # #1144: the "staged before the password ... was split" warning.
         "staged_before_split": _staged_before_split(split_late or []),
+        "unregistered_tables": [
+            {"table": u.table, "mirror_path": u.mirror,
+             "scan_first": u.scan_first}
+            for u in unregistered or []
+        ],
+        "unchecked_tables": [
+            {"table": u.table, "mirror_path": u.mirror,
+             "did_not_answer": list(u.silent), "checked": u.checked,
+             "reason": u.say}
+            for u in unchecked or []
+        ],
     }
 
 
@@ -998,6 +1081,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
         live_map = get_live_volumes_for_packs(conn, [p.pack_id for p in under])
         single_disc_packs = [p for p in under if live_map.get(p.pack_id)]
         password_changed = _password_changes(conn, config)
+        unregistered, unchecked = _unregistered_tables(conn, config)
         # #1009: the next step as a full command, and whether the packs
         # of never-burned volumes are on discs elsewhere.
         burn_cmds = [
@@ -1074,6 +1158,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
                 password_changed=password_changed,
                 meta_discs=meta_json,
                 split_late=split_late,
+                unregistered=unregistered,
+                unchecked=unchecked,
                 staged_for_unknown=unknown_ids,
             )
             doc["lost_discs"] = [
@@ -1297,6 +1383,14 @@ def _cmd_status(args: argparse.Namespace) -> int:
             "'lcsas verify --all --disc' to re-verify.",
             stale_count, args.older_than_days,
         )
+    # #1184: a table never registered: none of its backups reaches a disc.
+    for u in unregistered:
+        logger.warning("WARNING: %s", u.say)
+    for u in unchecked:
+        logger.warning(
+            "WARNING: could not tell whether [repos.%s] is registered: %s. "
+            "Check that the mirrors are mounted, then run 'lcsas status' "
+            "again.", u.table, u.say)
     # #1009: name the next step.  A waiting burn is named above.
     if to_stage:
         logger.info(
@@ -1305,7 +1399,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
         )
     elif not (waiting or incomplete or ghost_labels or burned_unrecorded
               or burn_unknown or killed or needs_reburn or partial_sessions
-              or running or summary["staged"]):
+              or running or summary["staged"] or unregistered
+              or unchecked):
         logger.info(
             "Nothing waits to be staged or burned. After the next backup, "
             "run 'lcsas stage': it registers the new pack files in the "

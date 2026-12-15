@@ -463,7 +463,7 @@ def _unresolved_repo_warning(
         from lcsas.utils.fs import MIRROR_PROBE_TIMEOUT_S
 
         join = TableJoin.of(conn, config, reads=Reads.KEY_FILES,
-                            key_timeout=MIRROR_PROBE_TIMEOUT_S)
+                            probe_timeout=MIRROR_PROBE_TIMEOUT_S)
         if name in join.refused:
             return f"{join.refused[name]} Skipping '{name}'."
         placed = join.repository(name)
@@ -482,6 +482,15 @@ def _unresolved_repo_warning(
                 f"did not answer, so its key files could not tell which "
                 f"catalog repository it is. Mount it, or wait for it, and "
                 f"run the command again. Skipping '{name}'."
+            )
+        reason = join.unknown_reason(name)
+        if reason is not None:
+            # A table left open by another mirror, or by the time bound.
+            return (
+                f"repository '{name}': which catalog repository "
+                f"[repos.{name}] is could not be told: {reason}. Mount the "
+                f"mirrors, or wait for them, and run the command again. "
+                f"Skipping '{name}'."
             )
         pathless = [r.name for r in join.repositories if not r.mirror_path]
         if pathless:
