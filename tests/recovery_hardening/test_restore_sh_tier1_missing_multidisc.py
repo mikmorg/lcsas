@@ -8,13 +8,18 @@ historically a permanent XFAIL (issue #227), so the most plausible
 cascade failure has never been forced to pass.
 
 This $0 deterministic test pins the chain restore.sh itself walks when
-tier 1 is missing on a holographic multi-disc archive:
+tier 1 is missing on a holographic multi-disc archive whose data discs
+were written before rc16 (no metadata/<id>/LCSAS_PACKS.txt):
 
     tier 1 absent (no bin/<arch>/lcsas-restore)
-        -> tier 2 present but SKIPPED (no $REPO/data/ -- rustic-static
-           cannot drive a multi-disc archive; restore.sh:~1287)
+        -> tier 2 present but SKIPPED (no $REPO/data/ and no pack list
+           to put the set together by: #1231, "written before rc16")
         -> tier 3 (python_reader.py + python3) completes
         -> restored tree is byte-identical to the source fixture.
+
+The same archive with the pack list (rc16 and later), where tier 2
+puts the set together and restores, is
+``test_restore_sh_tier2_assembly.py``.
 
 It complements ``test_tier3_disc_swap.py`` (which pins the restorer's
 own swap protocol) by driving ``restore.sh`` end-to-end -- the script's
@@ -93,6 +98,9 @@ def _build_multidisc_fixture(tmp_path: Path) -> tuple[Path, Path, Path, Path]:
         python_reader.py                            (real tier-3)
         mounts/disc1/data/<XX>/<hex>                       (some packs)
         mounts/disc2/data/<XX>/<hex>                       (the rest)
+        mounts/disc<N>/metadata/alpha/...   (as a data disc written before
+                                             rc16: no LCSAS_PACKS.txt)
+        mounts/disc<N>/VOLUME_INFO.txt      (its label)
 
     Returns ``(recovery, mounts, src, pwfile)``.
     """
@@ -142,6 +150,13 @@ def _build_multidisc_fixture(tmp_path: Path) -> tuple[Path, Path, Path, Path]:
     # Both discs must be non-empty for the split to be meaningful.
     assert any((mounts / "disc1").rglob("*")), "disc1 got no packs"
     assert any((mounts / "disc2").rglob("*")), "disc2 got no packs"
+    # Each disc carries the set's metadata and its label, as a data disc
+    # does, but no pack list: written before rc16 (#1231).
+    for n in (1, 2):
+        disc = mounts / f"disc{n}"
+        shutil.copytree(meta_repo, disc / "metadata" / "alpha")
+        (disc / "VOLUME_INFO.txt").write_text(
+            f"  Label:  LCSAS_CD700_2026_000{n}\n")
 
     # tier 2 present (so the SKIP branch, not the absent branch, fires)
     # but NO tier 1 binary for the host target.
@@ -157,9 +172,10 @@ def _build_multidisc_fixture(tmp_path: Path) -> tuple[Path, Path, Path, Path]:
 def test_tier1_missing_multidisc_falls_to_tier3_byte_identical(
     tmp_path: Path,
 ) -> None:
-    """No tier-1 binary + multi-disc archive: restore.sh must skip tier 2
-    (rustic can't drive multi-disc) and complete via tier 3, restoring
-    every file byte-identically to the source fixture."""
+    """No tier-1 binary + multi-disc archive written before rc16:
+    restore.sh must skip tier 2 (no pack list to put the set together
+    by) and complete via tier 3, restoring every file byte-identically
+    to the source fixture."""
     _require_zstandard()
     recovery, mounts, src, pwfile = _build_multidisc_fixture(tmp_path)
     target = tmp_path / "restored"
@@ -190,10 +206,11 @@ def test_tier1_missing_multidisc_falls_to_tier3_byte_identical(
     assert "[tier 1] starting the restore program (lcsas-restore)" not in res.stderr, (
         f"tier 1 unexpectedly ran; stderr:\n{res.stderr}"
     )
-    # Tier 2 was SKIPPED for the multi-disc layout (issue #227 logic).
-    assert "[tier 2] skipped" in res.stderr and "several discs" in res.stderr, (
-        f"expected the tier-2 multi-disc skip diagnostic; stderr:\n{res.stderr}"
+    # Tier 2 was SKIPPED: the discs carry no pack list (#1231).
+    assert "[tier 2] skipped" in res.stderr and "written before rc16" in res.stderr, (
+        f"expected the tier-2 skip diagnostic; stderr:\n{res.stderr}"
     )
+    assert "Trying the next tool." in res.stderr, res.stderr
     # The tier-2 noop stub must NOT have been invoked for a restore.
     assert "RAN_rustic-static_SHOULD_NOT_HAPPEN" not in res.stdout, (
         f"tier 2 ran on a multi-disc fixture; stdout:\n{res.stdout}"
@@ -246,7 +263,7 @@ def test_tier3_under_restore_sh_uses_the_pack_cache(tmp_path: Path) -> None:
     )
     assert "[tier 3] falling back to Python" in res.stderr
     assert "to the cache" in res.stderr, res.stderr
-    disc_packs = {p.name for p in mounts.rglob("*") if p.is_file()}
+    disc_packs = {p.name for p in mounts.glob("*/data/*/*") if p.is_file()}
     cached = {p.name for p in (cache / "data").rglob("*") if p.is_file()}
     assert cached == disc_packs
     restored = {p.name: p for p in target.rglob("*") if p.is_file()}

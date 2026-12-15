@@ -2,8 +2,9 @@
 
 A META disc built from this checkout restores a real rustic set staged
 by the real pipeline onto several discs, with tier 1 taken off the META disc
-and the real rustic as tier 2's program (it cannot read a set spread
-over discs, so it is skipped, and tier 3 runs), no OpenSSL for AES (``LCSAS_TIER3_AES=
+and the real rustic as tier 2's program (the discs' pack lists are taken
+away, as on discs written before rc16, so rustic cannot read a set spread
+over discs: tier 2 is skipped, and tier 3 runs, #1231), no OpenSSL for AES (``LCSAS_TIER3_AES=
 pure``, the slow built-in AES an heir gets on a computer without one)
 and a bundled ``zstandard`` that does not load in this Python (built for
 another one).  What the heir reads must hold together:
@@ -11,8 +12,9 @@ another one).  What the heir reads must hold together:
 - restore.sh says the bundled zstandard does not load, instead of
   "PYTHONPATH includes bundled zstandard" followed by the reader's "the
   'zstandard' package is not available to this Python".
-- The tier-2 skip says what happens next in plain words ("trying the
-  next tool"), not "falling through to tier 3".
+- The tier-2 skip says why ("written before rc16") and what happens
+  next in plain words ("Trying the next tool."), not "falling through
+  to tier 3".
 - With the slow AES the reader says up front how long the set takes at
   that rate (the reviewer measured 9 MB in 75 s with no line at all),
   and its progress lines say of how much.
@@ -54,14 +56,20 @@ def _heir_tier3(inst: ScratchInstall, name: str, out: Path) -> subprocess.Comple
     mnt.mkdir(parents=True)
     for label, tree in sorted(inst.disc_trees().items()):
         shutil.copytree(tree, mnt / label)
+        # As written before rc16: no pack list (#1231).  With one, tier 2
+        # would put the set together and restore, and tier 3 not run.
+        for listed in (mnt / label / "metadata").glob("*/LCSAS_PACKS.txt"):
+            listed.parent.chmod(0o755)
+            listed.unlink()
     meta = mnt / "LCSAS_META"
     MetaVolumeBuilder(meta, catalog_db_path=None,
                       allow_no_dvdisaster_source=True).build()
     gone = [p for p in (meta / "recovery" / "bin").rglob("lcsas-restore*")]
     assert gone, "the META disc has no tier-1 program to take away"
     for p in gone:
-        # Tier 2's program in its place: the real rustic.  It cannot
-        # read a set spread over discs, so restore.sh skips it.
+        # Tier 2's program in its place: the real rustic.  With no
+        # pack list it cannot read a set spread over discs, so
+        # restore.sh skips it.
         shutil.copy2(shutil.which("rustic") or "rustic",
                      p.with_name("rustic-static"))
         p.unlink()
@@ -127,7 +135,9 @@ def test_tier3_without_openssl_says_how_long_and_shows_progress(tmp_path: Path) 
 
     # Tier 2 is skipped in the heir's words.
     assert not re.search(r"\[tier 2\] skipped:.*falling through", err), err
-    assert re.search(r"\[tier 2\] skipped: .*trying the next tool", err), err
+    assert re.search(r"\[tier 2\] skipped: tiers 2 and 2b cannot read this backup set:"
+                     r"\s+the data discs were written before rc16", err), err
+    assert "Trying the next tool." in err, err
 
     # The slow AES: the time it will take, said before the work starts.
     assert "slow built-in pure-Python AES" in err, err

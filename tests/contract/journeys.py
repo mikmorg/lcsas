@@ -380,6 +380,18 @@ DIFFERENCES: dict[str, Difference] = {
              "line only"),
         deliberate=True,
     ),
+    "no tier 1 on Linux": Difference(
+        what=("the archive's META disc lacks the Linux tier-1 program (and "
+              "for tier 2b rustic-static and the bundled restic too): "
+              "restore.sh restores with rustic (tier 2) or restic (tier "
+              "2b), putting the set together from the discs and asking for "
+              "them with tier 1's box; restore.bat still has its Windows "
+              "tier 1"),
+        why=("#1231: what an heir meets when tier 1 cannot run on Linux; "
+             "the questions, the end and the files restored must be the "
+             "same as with tier 1"),
+        deliberate=True,
+    ),
     "too big to count": Difference(
         what=("restore.bat cannot compare a size of 100 TB or more with the "
               "free space (set /a counts to 2147483647 MB); it says it "
@@ -495,6 +507,9 @@ class Journey(_PerScript):
     #: :class:`Insert` ``which``), so the newest data disc question is
     #: asked about it (rc14 Q10); None: the drive is empty.
     in_drive: str | None = None
+    #: restore.sh's PATH also holds the host's restic (tier 2b, #1231).
+    #: restore.bat runs no tier 2b, and its PATH is left as it is.
+    restic_on_path: bool = False
 
 
 # ── The archives: real rustic sets, burned, unpacked ────────────────
@@ -545,7 +560,14 @@ class Altered:
       (:data:`RESTORE_PROGRAMS`) taken out of ``recovery/bin``, so no
       recovery tier can run.  All a script can still do is what it
       decides from the files on the discs alone, before it chooses a
-      tier: the set-id rule (#1160 R1)."""
+      tier: the set-id rule (#1160 R1);
+    - "rustic as tier 2": the META disc a copy with no Linux tier 1
+      (``lcsas-restore`` of :data:`_HOST_TRIPLE`) and the host's rustic
+      as its rustic-static, so restore.sh restores with tier 2 (#1231);
+    - "no tiers 1 and 2": the same with no Linux rustic-static and no
+      bundled Linux restic either, so restore.sh restores with a restic
+      on PATH (tier 2b; the journey's ``restic_on_path``).  The Windows
+      programs stay: restore.bat restores with tier 1."""
 
     base: str
     how: str
@@ -567,6 +589,10 @@ ALTERED: dict[str, Altered] = {
     NO_TIER_FOREIGN: Altered("two sessions, another archive's disc",
                              "no restore program"),
     NO_TIER_RETIRED: Altered("a retired set's disc", "no restore program"),
+    # #1231: tiers 2 and 2b on LCSAS discs.
+    "one set, rustic as tier 2": Altered("one set", "rustic as tier 2"),
+    "two sets, rustic as tier 2": Altered("two sets", "rustic as tier 2"),
+    "two sets, no tiers 1 and 2": Altered("two sets", "no tiers 1 and 2"),
 }
 
 
@@ -648,6 +674,8 @@ def alter_archive(base: Archive, how: str, workdir: Path) -> Archive:
 
     if how == "no restore program":
         return _without_restore_programs(base, workdir)
+    if how in ("rustic as tier 2", "no tiers 1 and 2"):
+        return _without_linux_tier1(base, how, workdir)
     discs: dict[str, Path] = {}
     for label, disc in base.discs.items():
         discs[label] = workdir / "discs" / label
@@ -690,6 +718,26 @@ def _without_restore_programs(base: Archive, workdir: Path) -> Archive:
                     continue
                 gone += 1
     assert gone, f"no restore program under {meta / 'recovery' / 'bin'}"
+    _read_only(meta)
+    return replace(base, meta=meta)
+
+
+def _without_linux_tier1(base: Archive, how: str, workdir: Path) -> Archive:
+    """``base`` with a META disc whose Linux programs are those of
+    ``how`` (:class:`Altered`): a copy; the data discs are the base's."""
+    meta = workdir / "meta" / base.meta.name
+    shutil.copytree(base.meta, meta, symlinks=True)
+    writable(meta)
+    host = meta / "recovery" / "bin" / _HOST_TRIPLE
+    assert (host / "lcsas-restore").exists(), f"no tier 1 under {host}"
+    for name in ("lcsas-restore", "rustic-static", "restic"):
+        path = host / name
+        if path.exists() or path.is_symlink():
+            path.unlink()
+    if how == "rustic as tier 2":
+        rustic = shutil.which("rustic")
+        assert rustic, "rustic is not on PATH"
+        shutil.copy2(rustic, host / "rustic-static")
     _read_only(meta)
     return replace(base, meta=meta)
 
@@ -1335,6 +1383,13 @@ def run_journey_sh(journey: Journey, archive: Archive, work: Path,
     env = build_restore_env(home=work / "home", tools_dir=tools, mount_dir=mount,
                             meta_disc=archive.meta, tmpdir=work / "tmp")
     env.update(journey.env)
+    if journey.restic_on_path:
+        restic = shutil.which("restic")
+        assert restic, "restic is not on PATH"
+        on_path = work / "on-path"
+        on_path.mkdir()
+        (on_path / "restic").symlink_to(restic)
+        env["PATH"] = f"{on_path}:{env['PATH']}"
 
     def leg(cmd: list[str], typed_: tuple[Typed, ...],
             quit_at: int | None, skip_at: int | None = None,
@@ -1698,6 +1753,57 @@ JOURNEYS: tuple[Journey, ...] = (
                              "password", "another set"),
                       restored=PHOTOS, tools_folder="removed", disc_asked=True),
         differs={"bat": Differs(because=("menu by number",))},
+    ),
+    # #1231: tier 1 cannot run on Linux.  rustic (tier 2), then restic
+    # (tier 2b), restore from the folder restore.sh puts together from
+    # the discs by their pack list, asking for each disc with tier 1's
+    # box.  The person meets the same questions as with tier 1.
+    Journey(
+        name="one set, no tier 1: rustic restores from the disc",
+        archive="one set, rustic as tier 2",
+        typed=(NEWEST, Password(PHOTOS)),
+        expect=Expect(exit=ScriptExit.OK, asked=("newest data disc", "folder", "password"),
+                      restored=PHOTOS, tools_folder="removed", disc_asked=False),
+        differs={"sh": Differs(
+            because=("no tier 1 on Linux",),
+            says=(r"\[tier 2\] the backup set is put together in ",
+                  r"\[tier 2\] using vendored rustic-static",
+                  _CLOSING))},
+    ),
+    Journey(
+        name="two sets, no tier 1: rustic restores, the discs asked for",
+        archive="two sets, rustic as tier 2",
+        typed=(NEWEST, Pick(PHOTOS), Password(PHOTOS), "n"),
+        expect=Expect(exit=ScriptExit.OK,
+                      asked=("newest data disc", "which set", "folder",
+                             "password", "another set"),
+                      restored=PHOTOS, tools_folder="removed", disc_asked=True),
+        differs={
+            "sh": Differs(
+                because=("no tier 1 on Linux",),
+                says=(r"\[tier 2\] rustic and restic need all \d+ pack\(s\)",
+                      r"A disc\s+named below that you do not have, or that was never made",
+                      r"\[tier 2\] using vendored rustic-static")),
+            "bat": Differs(because=("menu by number",)),
+        },
+    ),
+    Journey(
+        name="two sets, no tiers 1 and 2: restic on PATH restores",
+        archive="two sets, no tiers 1 and 2",
+        restic_on_path=True,
+        typed=(NEWEST, Pick(PHOTOS), Password(PHOTOS), "n"),
+        expect=Expect(exit=ScriptExit.OK,
+                      asked=("newest data disc", "which set", "folder",
+                             "password", "another set"),
+                      restored=PHOTOS, tools_folder="removed", disc_asked=True,
+                      never_says=(r"falling through",)),
+        differs={
+            "sh": Differs(
+                because=("no tier 1 on Linux",),
+                says=(r"\[tier 2\] the backup set is put together in ",
+                      r"\[tier 2b\] using stock restic \(\S+/on-path/restic\)")),
+            "bat": Differs(because=("menu by number",)),
+        },
     ),
     Journey(
         name="split password from share cards, one card mistyped then corrected",

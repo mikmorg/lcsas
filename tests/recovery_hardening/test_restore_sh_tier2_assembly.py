@@ -1,0 +1,695 @@
+"""Hardening (#1231): restore.sh runs tiers 2 and 2b on LCSAS discs.
+
+rustic and restic read a backup set from ONE folder whose data/ holds
+every pack (rustic panics, exit 134, on one that is missing), and they
+cannot ask for a disc.  Since rc16 each data disc carries
+metadata/<id>/LCSAS_PACKS.txt (FORMAT.txt, "PACK LIST"), and restore.sh
+puts the set together from the discs before tier 2 (t2_assemble):
+
+- the list is used only when its first line is exactly
+  "# lcsas-pack-list 1 complete=yes" and it names a pack; otherwise
+  tiers 2 and 2b are skipped with the reason, and tier 3 restores;
+- every pack in reach at once: data/ is a link (one, or one a pack);
+- otherwise the free space is checked, the packs on the discs in a
+  drive are copied into the pack cache through a .part file with their
+  SHA-256 checked, and the other discs are asked for with tier 1's box:
+  ENTER looks again, s skips tiers 2 and 2b (tier 3 goes on), q stops
+  with exit 75 and the copies stay for the next run;
+- with no tier 1, a failed tier 2 falls through to 2b and 2b to tier 3
+  without LCSAS_TIER_FALLBACK; rustic and restic run with --no-cache.
+
+Most cases use stub programs (no rustic needed) on packs whose names are
+their SHA-256, so every branch counts for ``make shell-coverage``: the
+stub rustic-static checks that every listed pack is in the folder it is
+given, byte for byte.  The cases marked ``requires_rustic`` (and the
+restic ones) restore a real rustic set split over two discs and compare
+the files restored with the source.  The disc swap at the prompt runs
+under a pseudoterminal (tests/e2e/restore_sh_driver.py), which adds no
+shell-coverage trace.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import shutil
+import subprocess
+import textwrap
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+RESTORE_SH = REPO_ROOT / "recovery" / "scripts" / "restore.sh"
+HOST_TARGET = "x86_64-unknown-linux-musl"
+LABELS = ("LCSAS_CD700_2026_0001", "LCSAS_CD700_2026_0002")
+MARK_YES = "# lcsas-pack-list 1 complete=yes"
+MARK_NO = "# lcsas-pack-list 1 complete=no"
+PASSWORD = "test-password"
+
+#: Tier 1's disc box (disc_locator.c print_prompt), word for word: the
+#: restore drivers read tier 2's prompt by these lines.
+BOX_LINES = (
+    "| A disc is required for the next file.                    |",
+    "| It is on any disc labelled:                              |",
+    "| Currently searching:                                     |",
+    "| Insert the right disc and press ENTER to retry.          |",
+    "| Type 'q' then ENTER to stop for now.                     |",
+)
+
+requires_restic = pytest.mark.skipif(
+    shutil.which("restic") is None, reason="stock restic not on PATH")
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _exe(path: Path, body: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/sh\n" + textwrap.dedent(body))
+    path.chmod(0o755)
+    return path
+
+
+# A stand-in for rustic (KIND=rustic) or restic (KIND=restic).  Listing
+# the snapshots (the password check) needs no pack.  The restore checks
+# --no-cache, then that each pack named in $STUB_PACKS is in the
+# repository's data/<xx>/ with the bytes its name says, and writes
+# RESTORED_BY_<KIND> into the target; $STUB_EXIT makes it fail instead.
+_STUB = """\
+case "$1" in --help|-V|--version|version) exit 0 ;; esac
+repo=""; prev=""; target=""; nocache=0
+for a in "$@"; do
+    case "$prev" in
+        --repository|-r) repo="$a" ;;
+        --target) target="$a" ;;
+    esac
+    [ "$a" = --no-cache ] && nocache=1
+    prev="$a"
+done
+[ -n "$target" ] || target="$prev"
+printf '%s\\n' "$*" >> "$STUB_LOG"
+[ "$nocache" = 1 ] || {{ echo "STUB {kind}: no --no-cache" >&2; exit 9; }}
+case " $* " in *" snapshots "*) exit 0 ;; esac
+if [ -n "${{STUB_EXIT:-}}" ]; then echo "STUB {kind} FAILS" >&2; exit "$STUB_EXIT"; fi
+while read -r id; do
+    f="$repo/data/$(printf '%.2s' "$id")/$id"
+    got="$(sha256sum "$f" 2>/dev/null | cut -d' ' -f1)"
+    if [ "$got" != "$id" ]; then echo "STUB {kind}: pack $id missing" >&2; exit 134; fi
+done < "$STUB_PACKS"
+mkdir -p "$target" && echo {kind} > "$target/RESTORED_BY_{kind}"
+echo "STUB {kind} RESTORED"
+"""
+
+
+@dataclass
+class Fixture:
+    tmp: Path
+    recovery: Path
+    mounts: Path
+    shelf: Path
+    stubs: Path
+    target: Path
+    tools: Path
+    cache: Path
+    #: {sha256: (bytes, label)} of every pack of the set.
+    packs: dict[str, tuple[bytes, str]]
+
+
+def _list_text(packs: dict[str, tuple[bytes, str]], mark: str = MARK_YES,
+               extra: dict[str, str] | None = None) -> str:
+    lines = [mark, "# test list"]
+    rows = {sha: f"{sha}|{len(data)}|{label}" for sha, (data, label) in packs.items()}
+    rows.update(extra or {})
+    lines += [rows[k] for k in sorted(rows)]
+    return "\n".join(lines) + "\n"
+
+
+def _fixture(tmp_path: Path, *, mounted: tuple[int, ...] = (1, 2),
+             mark: str | None = MARK_YES, tier2: bool = True,
+             bundled_restic: bool = False, python: bool = True,
+             extra: dict[str, str] | None = None) -> Fixture:
+    """Two data discs (LABELS) that hold the packs of the set alpha
+    between them; those in ``mounted`` are in a drive (mounts/discN),
+    the others on the shelf.  ``mark``: the first line of each disc's
+    pack list (None: no list, a disc written before rc16).  ``extra``:
+    more list rows by sha (a pack no disc holds)."""
+    recovery = tmp_path / "recovery"
+    (recovery / "bin" / HOST_TARGET).mkdir(parents=True)
+    meta = recovery / "metadata" / "alpha"
+    for sub in ("keys", "index", "snapshots"):
+        (meta / sub).mkdir(parents=True)
+        (meta / sub / ("0" * 64)).write_bytes(sub.encode())
+    (meta / "config").write_bytes(b"config")
+    packs: dict[str, tuple[bytes, str]] = {}
+    for i in range(6):
+        data = bytes((i * 31 + j * 7) % 256 for j in range(3000 + i))
+        packs[_sha(data)] = (data, LABELS[i % 2])
+    mounts, shelf = tmp_path / "mounts", tmp_path / "shelf"
+    mounts.mkdir()
+    shelf.mkdir()
+    for n, label in enumerate(LABELS, 1):
+        disc = (mounts if n in mounted else shelf) / f"disc{n}"
+        shutil.copytree(meta, disc / "metadata" / "alpha")
+        (disc / "VOLUME_INFO.txt").write_text(f"  Label:  {label}\n")
+        for sha, (data, lab) in packs.items():
+            if lab == label:
+                (disc / "data" / sha[:2]).mkdir(parents=True, exist_ok=True)
+                (disc / "data" / sha[:2] / sha).write_bytes(data)
+        if mark is not None:
+            (disc / "metadata" / "alpha" / "LCSAS_PACKS.txt").write_text(
+                _list_text(packs, mark, extra))
+    bin_dir = recovery / "bin" / HOST_TARGET
+    if tier2:
+        _exe(bin_dir / "rustic-static", _STUB.format(kind="rustic"))
+    if bundled_restic:
+        _exe(bin_dir / "restic", _STUB.format(kind="restic"))
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    if python:
+        (tmp_path / "python_reader.py").write_text("# stub\n")
+        _exe(stubs / "python3", """\
+            case "$1" in -c) exit 0 ;; esac
+            echo TIER3_RAN
+            exit 0
+        """)
+    (tmp_path / "home").mkdir()
+    (tmp_path / "packs.txt").write_text("".join(f"{s}\n" for s in sorted(packs)))
+    return Fixture(tmp=tmp_path, recovery=recovery, mounts=mounts, shelf=shelf,
+                   stubs=stubs, target=tmp_path / "restored",
+                   tools=tmp_path / "tools", cache=tmp_path / "cache", packs=packs)
+
+
+def _env(fx: Fixture, **extra: str) -> dict[str, str]:
+    env = {
+        # /usr/local/bin (a host restic or rustic) is left out: either
+        # would be tier 2b.
+        "PATH": f"{fx.stubs}:/usr/bin:/bin",
+        "HOME": str(fx.tmp / "home"),
+        "TMPDIR": str(fx.tmp),
+        "LCSAS_PLATFORM": HOST_TARGET,
+        "LCSAS_MOUNT_DIRS": str(fx.mounts),
+        "LCSAS_NO_RELOCATE": "1",
+        "LCSAS_TOOLS_DIR": str(fx.tools),
+        "LCSAS_PACK_CACHE_DIR": str(fx.cache),
+        "LCSAS_BACKUP_SET": "alpha",
+        "LCSAS_PASSWORD": PASSWORD,
+        "LCSAS_INTERACTIVE": "off",
+        "LCSAS_NEWEST_DISC_PROMPT": "0",
+        "LCSAS_ANOTHER_SET": "0",
+        "LCSAS_ALLOW_TMPFS_RESTORE_FOLDER": "1",
+        "STUB_LOG": str(fx.tmp / "stub.log"),
+        "STUB_PACKS": str(fx.tmp / "packs.txt"),
+    }
+    env.update(extra)
+    return {k: v for k, v in env.items() if v != "<unset>"}
+
+
+def _run(fx: Fixture, stdin: str = "", **extra: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["sh", str(RESTORE_SH), "--restore-folder", str(fx.target), str(fx.recovery)],
+        input=stdin, capture_output=True, text=True, env=_env(fx, **extra), timeout=60,
+    )
+
+
+def _repo(fx: Fixture) -> Path:
+    return fx.tools / "tier2-repo" / "alpha"
+
+
+def _cached(root: Path) -> set[str]:
+    return {p.name for p in root.glob("data/*/*")} if root.is_dir() else set()
+
+
+def _box(text: str) -> None:
+    for line in BOX_LINES:
+        assert line in text, f"{line!r} not in the prompt:\n{text}"
+
+
+# ── Every pack in reach: links, nothing copied ─────────────────────
+
+
+def test_one_place_holds_every_pack_one_link(tmp_path: Path) -> None:
+    """Every pack on the one disc in the drive: data/ is one link to the
+    disc's data/, nothing is copied, tier 2 restores."""
+    fx = _fixture(tmp_path, mounted=(1,))
+    for sha, (data, _label) in list(fx.packs.items()):
+        d = fx.mounts / "disc1" / "data" / sha[:2]
+        d.mkdir(parents=True, exist_ok=True)
+        (d / sha).write_bytes(data)
+    res = _run(fx, LCSAS_PACK_CACHE_DIR="")
+    assert res.returncode == 0, res.stderr
+    assert "STUB rustic RESTORED" in res.stdout, res.stdout + res.stderr
+    assert (fx.target / "RESTORED_BY_rustic").is_file()
+    assert "[tier 2] the backup set is put together in" in res.stderr
+    assert "copying them off the discs" not in res.stderr
+    assert "[tier 1]" not in res.stderr
+
+
+def test_two_discs_in_two_drives_a_link_for_each_pack(tmp_path: Path) -> None:
+    fx = _fixture(tmp_path)
+    res = _run(fx)
+    assert res.returncode == 0, res.stderr
+    assert "STUB rustic RESTORED" in res.stdout
+    assert "TIER3_RAN" not in res.stdout
+    assert not _cached(fx.cache), "packs were copied though both discs were in"
+    log = (tmp_path / "stub.log").read_text()
+    assert (f"--repository {fx.tools}/tier2-repo/alpha --password-file" in log
+            and " --no-cache restore latest " in log), log
+
+
+def test_the_folder_is_rebuilt_and_its_metadata_copied(tmp_path: Path) -> None:
+    """tier2-repo/<id>/ holds copies of the list's folder (not links, so
+    a disc taken out does not break them), and data/ links to the packs."""
+    fx = _fixture(tmp_path)
+    keep = _exe(fx.recovery / "bin" / HOST_TARGET / "rustic-static",
+                _STUB.format(kind="rustic").replace(
+                    "echo \"STUB rustic RESTORED\"",
+                    'cp -RP "$repo" "$STUB_COPY"; echo "STUB rustic RESTORED"'))
+    assert keep.is_file()
+    res = _run(fx, STUB_COPY=str(tmp_path / "seen"))
+    assert res.returncode == 0, res.stderr
+    seen = tmp_path / "seen"
+    for name in ("config", "keys", "index", "snapshots"):
+        assert (seen / name).exists() and not (seen / name).is_symlink(), name
+    links = [p for p in (seen / "data").rglob("*") if p.is_symlink()]
+    assert {p.name for p in links} == set(fx.packs)
+
+
+# ── Copies, the prompt and its answers ─────────────────────────────
+
+
+def test_no_one_to_answer_skips_and_copies_nothing(tmp_path: Path) -> None:
+    fx = _fixture(tmp_path, mounted=(1,))
+    res = _run(fx)
+    assert res.returncode == 0, res.stderr
+    assert "TIER3_RAN" in res.stdout
+    assert "STUB rustic RESTORED" not in res.stdout
+    assert ("[tier 2] skipped: 3 pack(s) of the backup set are on discs not in a drive"
+            in res.stderr), res.stderr
+    assert LABELS[1] in res.stderr and "Trying the next tool." in res.stderr
+    assert not _cached(fx.cache)
+
+
+def test_s_skips_to_tier_3_and_the_box_is_tier_1s(tmp_path: Path) -> None:
+    """At s tiers 2 and 2b are skipped and tier 3 restores.  The packs
+    on the disc in the drive were copied (SHA-256 checked) first.  The
+    box is tier 1's, and the lines above it say that a disc that was
+    never made can be skipped."""
+    fx = _fixture(tmp_path, mounted=(1,))
+    res = _run(fx, stdin="s\n", LCSAS_INTERACTIVE="on")
+    assert res.returncode == 0, res.stderr
+    assert "TIER3_RAN" in res.stdout and "STUB rustic RESTORED" not in res.stdout
+    _box(res.stderr)
+    assert f"|   {LABELS[1]}" in res.stderr
+    assert LABELS[0] not in res.stderr.split("It is on any disc labelled:")[1].split(
+        "Currently searching:")[0]
+    assert "or that was never made (a burn" in res.stderr
+    assert "goes on with the Python reader (tier 3)" in res.stderr
+    assert "[tier 2] skipped at your request" in res.stderr
+    on_disc1 = {s for s, (_d, lab) in fx.packs.items() if lab == LABELS[0]}
+    assert _cached(fx.cache) == on_disc1
+    assert not list(fx.cache.rglob("*.part"))
+
+
+def test_enter_looks_again_then_s(tmp_path: Path) -> None:
+    fx = _fixture(tmp_path, mounted=(1,))
+    res = _run(fx, stdin="\ns\n", LCSAS_INTERACTIVE="on")
+    assert res.returncode == 0, res.stderr
+    assert res.stderr.count("Insert the right disc and press ENTER to retry.") == 2
+    assert "TIER3_RAN" in res.stdout
+
+
+def test_the_end_of_the_input_is_s(tmp_path: Path) -> None:
+    fx = _fixture(tmp_path, mounted=(1,))
+    res = _run(fx, stdin="", LCSAS_INTERACTIVE="on")
+    assert res.returncode == 0, res.stderr
+    assert "TIER3_RAN" in res.stdout
+
+
+def test_a_disc_that_was_never_made_is_skipped(tmp_path: Path) -> None:
+    """An aborted session's list names a label no disc has: the box
+    names it, and s goes on with tier 3."""
+    ghost = "LCSAS_CD700_2026_0003"
+    missing = _sha(b"never burned")
+    fx = _fixture(tmp_path, extra={missing: f"{missing}|12|{ghost}"})
+    res = _run(fx, stdin="s\n", LCSAS_INTERACTIVE="on")
+    assert res.returncode == 0, res.stderr
+    assert f"|   {ghost}" in res.stderr
+    assert "TIER3_RAN" in res.stdout and "STUB rustic RESTORED" not in res.stdout
+
+
+def test_q_stops_with_75_and_the_next_run_uses_the_copies(tmp_path: Path) -> None:
+    """q: exit 75, the session log says stopped, the copies stay.  The
+    next run, with only the other disc in, needs no prompt: the copies
+    and the disc in the drive hold every pack."""
+    fx = _fixture(tmp_path, mounted=(1,), python=False)
+    res = _run(fx, stdin="q\n", LCSAS_INTERACTIVE="on")
+    assert res.returncode == 75, res.stderr
+    assert "[tier 2] stopped at the disc prompt at your request." in res.stderr
+    log = (tmp_path / "home" / ".lcsas-restore-log").read_text().splitlines()
+    assert "  tier=2  " in log[-1] and log[-1].endswith("result=stopped"), log
+    on_disc1 = {s for s, (_d, lab) in fx.packs.items() if lab == LABELS[0]}
+    assert _cached(fx.cache) == on_disc1
+    assert "STUB rustic RESTORED" not in res.stdout
+
+    os.rename(fx.mounts / "disc1", fx.shelf / "disc1")
+    os.rename(fx.shelf / "disc2", fx.mounts / "disc2")
+    again = _run(fx, LCSAS_INTERACTIVE="on")
+    assert again.returncode == 0, again.stderr
+    assert "STUB rustic RESTORED" in again.stdout
+    assert "Insert the right disc" not in again.stderr
+
+
+def test_a_damaged_copy_is_deleted_not_used(tmp_path: Path) -> None:
+    fx = _fixture(tmp_path, mounted=(1,))
+    bad = next(s for s, (_d, lab) in sorted(fx.packs.items()) if lab == LABELS[0])
+    path = fx.mounts / "disc1" / "data" / bad[:2] / bad
+    data = bytearray(path.read_bytes())
+    data[10] ^= 0xFF
+    path.write_bytes(bytes(data))
+    res = _run(fx, stdin="s\n", LCSAS_INTERACTIVE="on")
+    assert res.returncode == 0, res.stderr
+    assert f"a pack copied from the disc {LABELS[0]} is damaged" in res.stderr
+    assert bad not in _cached(fx.cache)
+    assert not list(fx.cache.rglob("*.part"))
+    # The damaged pack is asked for again: on no disc in a drive now.
+    box = res.stderr.split("It is on any disc labelled:")[1].split("Currently searching:")[0]
+    assert LABELS[0] in box and LABELS[1] in box
+
+
+def test_cache_off_copies_go_to_the_tools_folder(tmp_path: Path) -> None:
+    fx = _fixture(tmp_path, mounted=(1,))
+    # q: the tools folder stays, with the copies in it.
+    res = _run(fx, stdin="q\n", LCSAS_INTERACTIVE="on", LCSAS_PACK_CACHE_DIR="")
+    assert res.returncode == 75, res.stderr
+    assert f"into {fx.tools}/tier2-repo/packs" in res.stderr
+    on_disc1 = {s for s, (_d, lab) in fx.packs.items() if lab == LABELS[0]}
+    assert _cached(fx.tools / "tier2-repo" / "packs") == on_disc1
+
+
+def test_no_sha256_tool_copies_unchecked_outside_the_cache(tmp_path: Path) -> None:
+    """With no sha256sum, shasum or sha256, the copies are not checked,
+    so they never go into the pack cache tiers 1 and 3 trust."""
+    fx = _fixture(tmp_path, mounted=(1,))
+    farm = tmp_path / "farm"
+    farm.mkdir()
+    for d in ("/usr/bin", "/bin"):
+        for f in Path(d).iterdir():
+            if f.name in ("sha256sum", "shasum", "sha256") or (farm / f.name).exists():
+                continue
+            (farm / f.name).symlink_to(f)
+    res = _run(fx, stdin="q\n", LCSAS_INTERACTIVE="on", PATH=f"{fx.stubs}:{farm}")
+    assert res.returncode == 75, res.stderr
+    assert "no sha256sum, shasum or sha256 here" in res.stderr
+    assert not _cached(fx.cache)
+    on_disc1 = {s for s, (_d, lab) in fx.packs.items() if lab == LABELS[0]}
+    assert _cached(fx.tools / "tier2-repo" / "packs") == on_disc1
+
+
+def test_not_enough_room_skips_before_copying(tmp_path: Path) -> None:
+    fx = _fixture(tmp_path, mounted=(1,))
+    fx.cache.mkdir()
+    real_df = shutil.which("df") or "/bin/df"
+    _exe(fx.stubs / "df", f"""\
+        for a in "$@"; do
+            case "$a" in {fx.cache}*)
+                echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'
+                echo 'small 100 99 1 99% {fx.cache}'
+                exit 0 ;;
+            esac
+        done
+        exec {real_df} "$@"
+    """)
+    res = _run(fx, LCSAS_INTERACTIVE="on")
+    assert res.returncode == 0, res.stderr
+    assert "[tier 2] skipped: tiers 2 and 2b need about" in res.stderr
+    assert f"free at {fx.cache}" in res.stderr
+    assert "TIER3_RAN" in res.stdout
+    assert not _cached(fx.cache)
+    # LCSAS_SKIP_SPACE_CHECK=1: no check; the prompt (s) follows.
+    res = _run(fx, stdin="s\n", LCSAS_INTERACTIVE="on", LCSAS_SKIP_SPACE_CHECK="1")
+    assert "need about" not in res.stderr
+    _box(res.stderr)
+
+
+# ── No list it may use: skipped, with the reason ───────────────────
+
+
+@pytest.mark.parametrize(("mark", "why"), [
+    (None, "the data discs were written before rc16 and carry no pack list"),
+    (MARK_NO, "its pack list is not complete"),
+    ("# lcsas-pack-list 2 complete=yes", "its pack list is not in a format this script knows"),
+    ("placeholder", "its pack list is not in a format this script knows"),
+])
+def test_no_usable_list_skips_tiers_2_and_2b(tmp_path: Path, mark: str | None,
+                                             why: str) -> None:
+    fx = _fixture(tmp_path, mark=mark)
+    res = _run(fx)
+    assert res.returncode == 0, res.stderr
+    assert "[tier 2] skipped: tiers 2 and 2b cannot read this backup set:" in res.stderr
+    assert why in res.stderr, res.stderr
+    assert "TIER3_RAN" in res.stdout and "STUB rustic" not in res.stdout
+
+
+def test_a_list_with_no_pack_skips(tmp_path: Path) -> None:
+    fx = _fixture(tmp_path)
+    for n in (1, 2):
+        (fx.mounts / f"disc{n}" / "metadata" / "alpha" / "LCSAS_PACKS.txt").write_text(
+            MARK_YES + "\n# no pack of the set is on a disc\n")
+    res = _run(fx)
+    assert res.returncode == 0, res.stderr
+    assert "its pack list names no pack of the backup set on a disc" in res.stderr
+    assert "TIER3_RAN" in res.stdout
+
+
+def test_a_bad_row_makes_the_list_unknown(tmp_path: Path) -> None:
+    sha = _sha(b"x")
+    fx = _fixture(tmp_path, extra={sha: f"{sha}|12|lower_case_label"})
+    res = _run(fx)
+    assert "its pack list is not in a format this script knows" in res.stderr
+    assert "TIER3_RAN" in res.stdout
+
+
+def test_no_data_disc_in_a_drive(tmp_path: Path) -> None:
+    fx = _fixture(tmp_path, mounted=())
+    res = _run(fx, LCSAS_ALLOW_NO_PACK_SEARCH="1")
+    assert "no data disc is in a drive (the pack list is on the data discs)" in res.stderr
+    assert "TIER3_RAN" in res.stdout
+
+
+def test_a_set_with_its_own_data_is_read_where_it_is(tmp_path: Path) -> None:
+    fx = _fixture(tmp_path, mark=None)
+    data = fx.recovery / "metadata" / "alpha" / "data"
+    for sha, (blob, _label) in fx.packs.items():
+        (data / sha[:2]).mkdir(parents=True, exist_ok=True)
+        (data / sha[:2] / sha).write_bytes(blob)
+    res = _run(fx, LCSAS_MOUNT_DIRS="", LCSAS_ALLOW_NO_PACK_SEARCH="1")
+    assert res.returncode == 0, res.stderr
+    assert "STUB rustic RESTORED" in res.stdout
+    assert "put together" not in res.stderr and "[tier 2] skipped" not in res.stderr
+    log = (tmp_path / "stub.log").read_text()
+    assert "/metadata/alpha --password-file" in log and "tier2-repo" not in log, log
+
+
+# ── The guard (exit 64) ────────────────────────────────────────────
+
+
+def test_guard_counts_tier_2_only_when_it_can_read_the_set(tmp_path: Path) -> None:
+    fx = _fixture(tmp_path, mark=None, python=False)
+    res = _run(fx, LCSAS_ALLOW_PYTHON_TIER="0")
+    assert res.returncode == 64, res.stderr
+    assert "ERROR: no restore program here can read this backup set." in res.stderr
+    assert "cannot read this backup set:" in res.stderr
+    assert "the data discs were written before rc16" in res.stderr
+    assert "Put in the newest data disc" in res.stderr
+    assert "lacks all recovery binaries" not in res.stderr
+    assert "Password:" not in res.stderr
+
+
+def test_guard_counts_a_restic_that_can_read_the_set(tmp_path: Path) -> None:
+    fx = _fixture(tmp_path, tier2=False, bundled_restic=True, python=False)
+    res = _run(fx, LCSAS_ALLOW_PYTHON_TIER="0")
+    assert res.returncode == 0, res.stderr
+    assert "STUB restic RESTORED" in res.stdout
+
+
+# ── Falling through with no tier 1 ─────────────────────────────────
+
+
+def test_no_tier_1_a_failed_tier_2_goes_on_to_2b(tmp_path: Path) -> None:
+    """No LCSAS_TIER_FALLBACK: with no tier 1, tier 2 failing goes on to
+    the bundled restic (tier 2b), on the same folder."""
+    fx = _fixture(tmp_path, bundled_restic=True)
+    _exe(fx.recovery / "bin" / HOST_TARGET / "rustic-static",
+         _STUB.format(kind="rustic").replace('"${STUB_EXIT:-}"', '"3"').replace(
+             '"$STUB_EXIT"', "3"))
+    res = _run(fx)
+    assert res.returncode == 0, res.stderr
+    assert "[tier 2] exited 3, falling through to tier 2b" in res.stderr
+    assert "STUB restic RESTORED" in res.stdout
+    log = (tmp_path / "stub.log").read_text()
+    assert f"-r {fx.tools}/tier2-repo/alpha --no-cache restore latest --target" in log, log
+
+
+def test_no_tier_1_a_failed_tier_2b_goes_on_to_tier_3(tmp_path: Path) -> None:
+    fx = _fixture(tmp_path, tier2=False, bundled_restic=True)
+    res = _run(fx, STUB_EXIT="5")
+    assert res.returncode == 0, res.stderr
+    assert "[tier 2b] exited 5, falling through to tier 3" in res.stderr
+    assert "TIER3_RAN" in res.stdout
+
+
+def test_with_tier_1_here_the_old_rule_holds(tmp_path: Path) -> None:
+    """Tier 1 ran and failed: without LCSAS_TIER_FALLBACK=1 no other
+    tier runs, as before."""
+    fx = _fixture(tmp_path)
+    _exe(fx.recovery / "bin" / HOST_TARGET / "lcsas-restore", """\
+        case "$1" in --help) exit 0 ;; esac
+        for a in "$@"; do case "$a" in --list-*) exit 0 ;; esac; done
+        echo TIER1_FAILED >&2
+        exit 17
+    """)
+    res = _run(fx)
+    assert res.returncode == 17, res.stderr
+    assert "STUB rustic" not in res.stdout and "TIER3_RAN" not in res.stdout
+    res = _run(fx, LCSAS_TIER_FALLBACK="1", LCSAS_TOOLS_DIR=str(tmp_path / "t2"))
+    assert res.returncode == 0, res.stderr
+    assert "[tier 1] exited 17, falling through to tier 2" in res.stderr
+    assert "STUB rustic RESTORED" in res.stdout
+
+
+# ── A real rustic set over two discs ───────────────────────────────
+
+
+def _real_fixture(tmp_path: Path, mounted: tuple[int, ...] = (1, 2)) -> tuple[Fixture, Path]:
+    """The set alpha backed up by the real rustic, its packs split over
+    two discs, each with the set's metadata, a label and the pack list;
+    the host's rustic as rustic-static.  Returns the fixture and the
+    folder backed up."""
+    src = tmp_path / "src"
+    src.mkdir()
+    for i in range(4):
+        (src / f"file{i}.bin").write_bytes(bytes((i * 37 + j * 13) % 256 for j in range(40000)))
+    pw = tmp_path / "pw"
+    pw.write_text(PASSWORD + "\n")
+    repo = tmp_path / "rustic_repo"
+    for argv in (["init"], ["backup", str(src)]):
+        subprocess.run(["rustic", "-r", str(repo), *argv, "--password-file", str(pw)],
+                       capture_output=True, check=True, timeout=120)
+    # No tier 3: a tier 2 that fails cannot be covered for by it.
+    fx = _fixture(tmp_path / "x", mark=None, tier2=False, mounted=mounted, python=False)
+    meta = fx.recovery / "metadata" / "alpha"
+    shutil.rmtree(meta)
+    meta.mkdir()
+    shutil.copy2(repo / "config", meta / "config")
+    for sub in ("keys", "index", "snapshots"):
+        shutil.copytree(repo / sub, meta / sub)
+    packs = sorted(p for p in (repo / "data").rglob("*") if p.is_file())
+    assert len(packs) >= 2, "rustic made one pack; the set must span two discs"
+    rows = {p.name: f"{p.name}|{p.stat().st_size}|{LABELS[i % 2]}"
+            for i, p in enumerate(packs)}
+    for n in (1, 2):
+        disc = (fx.mounts if n in mounted else fx.shelf) / f"disc{n}"
+        shutil.rmtree(disc / "data")
+        shutil.rmtree(disc / "metadata" / "alpha")
+        shutil.copytree(meta, disc / "metadata" / "alpha")
+        (disc / "metadata" / "alpha" / "LCSAS_PACKS.txt").write_text(
+            "\n".join([MARK_YES, *(rows[k] for k in sorted(rows))]) + "\n")
+    for i, p in enumerate(packs):
+        n = i % 2 + 1
+        disc = (fx.mounts if n in mounted else fx.shelf) / f"disc{n}"
+        (disc / "data" / p.parent.name).mkdir(parents=True, exist_ok=True)
+        shutil.copy2(p, disc / "data" / p.parent.name / p.name)
+    rustic = shutil.which("rustic")
+    assert rustic
+    shutil.copy2(rustic, fx.recovery / "bin" / HOST_TARGET / "rustic-static")
+    return fx, src
+
+
+def _same_files(src: Path, target: Path) -> None:
+    got = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+           for p in target.rglob("*.bin")}
+    want = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in src.iterdir()}
+    assert got == want
+
+
+@pytest.mark.requires_rustic
+def test_real_rustic_two_discs_byte_identical(tmp_path: Path) -> None:
+    fx, src = _real_fixture(tmp_path)
+    res = _run(fx)
+    assert res.returncode == 0, res.stderr
+    assert "[tier 2] using vendored rustic-static" in res.stderr
+    _same_files(src, fx.target)
+    assert not fx.tools.exists(), "the tools folder stays after a restore that worked"
+
+
+@pytest.mark.requires_rustic
+def test_real_rustic_wrong_password_exits_77(tmp_path: Path) -> None:
+    fx, _src = _real_fixture(tmp_path)
+    res = _run(fx, LCSAS_PASSWORD="not-the-password")
+    assert res.returncode == 77, res.stderr
+    assert "[tier 2] wrong password" in res.stderr
+    assert "TIER3_RAN" not in res.stdout
+
+
+@pytest.mark.requires_rustic
+def test_real_rustic_one_disc_at_a_time_through_the_prompt(tmp_path: Path) -> None:
+    """One drive: the second disc goes in at the prompt (a pty, as an
+    heir's terminal), and restore_sh_driver's scanner reads the prompt
+    as tier 1's: it names the disc, and ENTER after the swap goes on."""
+    from tests.e2e.restore_sh_driver import ENTER, drive_restore
+
+    fx, src = _real_fixture(tmp_path, mounted=(1,))
+    asked: list[list[str]] = []
+
+    def answer(prompt, _n: int) -> bytes | None:
+        if prompt.kind != "disc":
+            return None
+        asked.append(prompt.labels)
+        os.rename(fx.mounts / "disc1", fx.shelf / "disc1")
+        os.rename(fx.shelf / "disc2", fx.mounts / "disc2")
+        return ENTER
+
+    env = _env(fx, LCSAS_INTERACTIVE="on", TERM="dumb")
+    cmd = ["sh", str(RESTORE_SH), "--restore-folder", str(fx.target), str(fx.recovery)]
+    rc, out = drive_restore(cmd, env, answer, timeout=120)
+    assert rc == 0, out[-4000:]
+    assert asked == [[LABELS[1]]], (asked, out[-4000:])
+    _same_files(src, fx.target)
+
+
+@pytest.mark.requires_rustic
+@requires_restic
+@pytest.mark.parametrize("mounted", [(1, 2), (1,)], ids=["both discs in", "one at a time"])
+def test_real_restic_as_tier_2b(tmp_path: Path, mounted: tuple[int, ...]) -> None:
+    """No tiers 1 and 2: the bundled restic restores, byte-identical.
+    With one disc in, the other is asked for (s is not typed: the
+    driver swaps it in at the prompt)."""
+    from tests.e2e.restore_sh_driver import ENTER, drive_restore
+
+    fx, src = _real_fixture(tmp_path, mounted=mounted)
+    (fx.recovery / "bin" / HOST_TARGET / "rustic-static").unlink()
+    restic = shutil.which("restic")
+    assert restic
+    shutil.copy2(restic, fx.recovery / "bin" / HOST_TARGET / "restic")
+    if mounted == (1, 2):
+        res = _run(fx)
+        assert res.returncode == 0, res.stderr
+        assert "[tier 2b] using stock restic" in res.stderr
+        _same_files(src, fx.target)
+        return
+
+    def answer(prompt, _n: int) -> bytes | None:
+        if prompt.kind == "disc":
+            os.rename(fx.shelf / "disc2", fx.mounts / "disc2")
+            return ENTER
+        return None
+
+    env = _env(fx, LCSAS_INTERACTIVE="on", TERM="dumb")
+    cmd = ["sh", str(RESTORE_SH), "--restore-folder", str(fx.target), str(fx.recovery)]
+    rc, out = drive_restore(cmd, env, answer, timeout=120)
+    assert rc == 0, out[-4000:]
+    assert "[tier 2b] using stock restic" in out
+    _same_files(src, fx.target)

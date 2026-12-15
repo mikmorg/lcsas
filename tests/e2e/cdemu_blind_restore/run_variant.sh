@@ -7,10 +7,13 @@
 #
 # Supported variants:
 #   default              — baseline (no mutation).  Sanity check.
-#   tier1-missing        — meta disc lacks lcsas-restore.  Agent must
-#                          ride the LCSAS_TIER_FALLBACK=1 path to tier 2.
-#   tier1-tier2-missing  — meta disc lacks BOTH tier-1 and tier-2.  Forces
-#                          tier 3 (CPython + python_reader.py).
+#   tier1-missing        — meta disc lacks lcsas-restore.  restore.sh
+#                          restores with tier 2 (rustic-static), putting
+#                          the set together from the discs (#1231).
+#   tier1-tier2-missing  — meta disc lacks tier-1, tier-2 and the bundled
+#                          restic, and the agent's PATH has no restic or
+#                          rustic (run.sh).  Forces tier 3 (CPython +
+#                          python_reader.py).
 #   single-tenant        — only the alpha repo exists; exercises the
 #                          no-prompt fast path (issue #216).
 #   5-tenant             — alpha + bravo + charlie + delta + echo;
