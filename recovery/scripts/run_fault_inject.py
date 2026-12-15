@@ -8,6 +8,11 @@ For each test binary under recovery/build/test_*:
      Hang past TIMEOUT seconds = FAIL.
   3. Report binaries with crashes.
 
+Runs of a binary that touches no fixed path (CONCURRENT_SAFE) are swept
+several at a time (--jobs, default: the CPU count, at most 4); every
+other target is swept one run at a time, because its runs share fixed
+/tmp paths or an output folder.
+
 When `--coverage` is passed (or the test binaries are coverage-instrumented),
 each run accumulates .gcda data, so the final `gcovr` report covers every
 malloc-failure branch swept.
@@ -25,12 +30,24 @@ import re
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 CRASH_RCS = {-11, 139, -6, 134, -7, -8, -9}  # SEGV / ABORT / KILL / BUS / FPE
 # Per-run limit.  test_ecc alone takes ~19 s on a GitHub runner, and a
 # clean count run there passed 30 s (2026-11-11), so allow more.
 TIMEOUT_SEC = int(os.environ.get("LCSAS_FAULT_INJECT_TIMEOUT", "120"))
+# Test binaries whose runs may overlap: they write no fixed path (test_ecc
+# uses only tmpfile(); the others do no file I/O).  test_ecc is the
+# slowest target (~19 s a run on CI), and sweeping it one run at a time
+# took the CI sweep past its hour (#1249).  test_catalog, test_repo,
+# test_disc_locator, test_tree and the lcsas-restore runs use fixed /tmp
+# paths or one restore folder, so they stay one run at a time.
+CONCURRENT_SAFE = frozenset({
+    "test_ecc", "test_sha256", "test_aes", "test_poly1305", "test_pbkdf2",
+    "test_scrypt", "test_b64", "test_hex", "test_path", "test_json",
+    "test_json_decode_string", "test_zstd", "test_keyshare",
+})
 
 
 def find_repo_root() -> Path:
@@ -50,24 +67,33 @@ def count_allocations(lib: Path, argv: list[str]) -> int:
     return int(m.group(1)) if m else 0
 
 
-def sweep(lib: Path, argv: list[str], total: int, max_n: int) -> list[tuple[int, int, str]]:
-    """Return list of (N, rc, stderr_excerpt) for any crash."""
-    crashes = []
-    env = os.environ.copy()
-    env["LD_PRELOAD"] = str(lib)
-    env["LCSAS_FAIL_QUIET"] = "1"
+def sweep(lib: Path, argv: list[str], total: int, max_n: int,
+          jobs: int = 1) -> list[tuple[int, int, str]]:
+    """Return list of (N, rc, stderr_excerpt) for any crash, in N order."""
+    base = os.environ.copy()
+    base["LD_PRELOAD"] = str(lib)
+    base["LCSAS_FAIL_QUIET"] = "1"
     n_iter = min(total, max_n)
-    for n in range(1, n_iter + 1):
-        env["LCSAS_FAIL_AT"] = str(n)
+
+    def one(n: int) -> tuple[int, int, str] | None:
+        env = dict(base, LCSAS_FAIL_AT=str(n))
         try:
             res = subprocess.run(argv, env=env,
                                   capture_output=True, text=True,
                                   timeout=TIMEOUT_SEC)
-            if res.returncode in CRASH_RCS:
-                crashes.append((n, res.returncode, res.stderr[:400]))
         except subprocess.TimeoutExpired:
-            crashes.append((n, -1, "TIMEOUT"))
-    return crashes
+            return (n, -1, "TIMEOUT")
+        if res.returncode in CRASH_RCS:
+            return (n, res.returncode, res.stderr[:400])
+        return None
+
+    ns = range(1, n_iter + 1)
+    if jobs <= 1:
+        results = [one(n) for n in ns]
+    else:
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            results = list(pool.map(one, ns))
+    return [r for r in results if r is not None]
 
 
 def main() -> int:
@@ -76,6 +102,10 @@ def main() -> int:
                     help="comma-separated test binary basenames (default: all test_*)")
     p.add_argument("--max-sweep", type=int, default=10000,
                     help="maximum N to sweep per binary (default: 10000)")
+    p.add_argument("--jobs", type=int,
+                    default=min(4, os.cpu_count() or 1),
+                    help="runs at a time for a binary in CONCURRENT_SAFE "
+                         "(default: the CPU count, at most 4)")
     args = p.parse_args()
 
     root = find_repo_root()
@@ -140,7 +170,8 @@ def main() -> int:
             print(f"  {name:45s}  no allocations counted — skipped")
             continue
         n_iter = min(total, args.max_sweep)
-        crashes = sweep(lib, argv, total, args.max_sweep)
+        jobs = args.jobs if name in CONCURRENT_SAFE else 1
+        crashes = sweep(lib, argv, total, args.max_sweep, jobs)
         elapsed = time.time() - t0
         status = "OK" if not crashes else f"FAIL ({len(crashes)} crashes)"
         print(f"  {name:45s}  total={total:5d}  swept={n_iter:5d}  "
