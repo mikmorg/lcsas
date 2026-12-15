@@ -112,6 +112,28 @@ def test_scan_ends_with_the_repo_add_and_exits_1(
     assert "Next: stage the 2 pack(s)" in out
 
 
+def test_scan_still_says_its_other_closing_lines(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A registered repository with no table (a #1009 gap; here the old
+    name of a renamed table, whose mirror moved) is still said, as the
+    fix may be that line; the exit code is 1 for the unplaced table."""
+    config_path, db_path, mirror_b = _scan_setup(tmp_path)
+    conn = get_connection(db_path)
+    register_repo(conn, "gamma", "gamma", str(tmp_path / "old-gamma"), "")
+    conn.commit()
+    conn.close()
+    rc = main(["--config", str(config_path), "--catalog", str(db_path),
+               "scan", "--no-snapshots"])
+    got = capsys.readouterr()
+    out = got.out + got.err
+    assert rc == 1
+    assert _sentence("beta", mirror_b) in out
+    assert ("WARNING: lcsas.toml has no [repos.<name>] table for 'gamma', "
+            "so repository 'gamma' was not scanned.") in out
+    assert "Next: stage" not in out
+
+
 @pytest.mark.parametrize("names", [["beta"], ["alpha", "beta"]])
 def test_scan_repo_naming_an_unregistered_table_refuses(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], names: list[str],

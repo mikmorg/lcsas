@@ -403,8 +403,11 @@ def cmd_scan(args: argparse.Namespace) -> int:
             ", ".join(f"[repos.{n}]" for n in repos_refused),
         )
         return 1
-    if snapshot_failures or unplaced:
+    if snapshot_failures:
         return 1
+    # #1184: an unplaced table exits 1, but the closing lines below are
+    # said all the same (one may be the fix: a gap on the table's old
+    # name).
     if repos_incomplete or repos_prune_refused:
         # #1089 (owner 2026-12-08): exit 75, EX_TEMPFAIL, and no "Next:
         # stage" line: what is staged now may lack what the mirror holds.
@@ -422,7 +425,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
                 "them, scan again with --yes-prune.",
                 ", ".join(repos_prune_refused),
             )
-        return EXIT_SCAN_RETRY
+        return 1 if unplaced else EXIT_SCAN_RETRY
     for gap in gaps:
         logger.warning(
             "WARNING: %s, so %s. %s\nThen run 'lcsas scan' again: "
@@ -432,8 +435,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
             else "its snapshots were not listed",
             gap.fix(),
         )
-    if gaps:
-        return 0
+    if gaps or unplaced:
+        return 1 if unplaced else 0
     if to_stage:
         # #1009: the next step.
         logger.info(
