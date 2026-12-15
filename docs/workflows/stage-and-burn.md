@@ -784,9 +784,19 @@ pack selection (selection is fixed at stage time).
      while such a volume holds packs the stage would take
      (`BurnOrchestrator._refuse_staged_for_unknown`, a dry run too),
      since staging them for the location they are for masters a second
-     set of discs: burn it naming the location, import its receipts, or,
-     only when no disc of it was burned, `lcsas session abort` it first.
-     There is no override.
+     set of discs. There is no override. The refusal names the step
+     `lcsas status` names for each volume, told apart in the order
+     status uses (`_staged_for_unknown_cases` in
+     `src/lcsas/burn/next_step.py`): a disc was burned but is not
+     recorded (`verify --disc --location`, or its receipt); its stage
+     did not finish (`session abort`); its ISO is gone (its receipts,
+     else `catalog reconcile --fix`); else it waits (burn it with
+     `--location <location>`, its receipts, or, only when no disc of
+     it was burned, `session abort`). A session `burn` refuses because
+     it was staged before a password split gets the split's fix instead
+     (#1150), and so does `status`.
+   - Every text names the location the volumes record: right when the
+     session was staged without `--for-location`.
 
 **Expected outcome:** New volumes containing only the packs that needed to
 land at the target location. Packs already on disc elsewhere become

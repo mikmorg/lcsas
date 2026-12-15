@@ -290,7 +290,7 @@ def _burn_location(
     staged_for = sorted({vol.location for vol in first})
     if args.location is None and unknown:
         logger.error("%s. Nothing was burned.", staged_for_unknown_burn_text(
-            session_id, sorted(unknown), _typed_globals(args)))
+            conn, session_id, sorted(unknown), _typed_globals(args)))
         return None
     if args.location is None:
         if len(staged_for) > 1:

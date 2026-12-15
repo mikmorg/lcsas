@@ -32,51 +32,165 @@ def burn_command(session_id: str, location: str) -> str:
     return f"lcsas burn --session {session_id} --location {location}"
 
 
-def staged_for_unknown_head(session_id: str, labels: list[str]) -> str:
+def staged_for_unknown_head(
+    conn: sqlite3.Connection, session_id: str, labels: list[str],
+) -> str:
     """Why the location a burn session is for is not known (#1204): the
-    first sentence of what ``burn``, ``stage`` and ``status`` say."""
+    first sentences of what ``burn``, ``stage`` and ``status`` say.  The
+    location the volumes record is the ``[defaults]`` one at the time:
+    right for a stage without ``--for-location``, so it is named."""
     from lcsas.db.first_disc import LAST_RELEASE_WITHOUT_STAGED_FOR
 
+    marks = ",".join("?" * len(labels))
+    recorded = sorted({str(r[0]) for r in conn.execute(
+        f"SELECT v.location FROM volumes v WHERE v.label IN ({marks})",
+        labels,
+    ) if r[0]})
+    plain = (f" If it was staged without --for-location, its discs are "
+             f"for {' or '.join(recorded)}." if recorded else "")
     return (
         f"Burn session {session_id} ({', '.join(labels)}) was staged by "
         f"LCSAS {LAST_RELEASE_WITHOUT_STAGED_FOR} or older, which recorded "
         f"the [defaults] location on every volume it staged, even with "
-        f"--for-location, so the location its discs are for is not known."
+        f"--for-location, so the location its discs are for is not "
+        f"known.{plain}"
     )
 
 
 def staged_for_unknown_burn_text(
-    session_id: str, labels: list[str], globals_: str = "",
+    conn: sqlite3.Connection, session_id: str, labels: list[str],
+    globals_: str = "",
 ) -> str:
     """What ``burn`` refuses with when it would take the location of a
     session staged by rc7 or older (#1204), and ``status`` warns of.
     *globals_* is the ``--config``/``--catalog`` the owner typed."""
     return (
-        f"{staged_for_unknown_head(session_id, labels)} Name it when you "
-        f"burn them: lcsas{globals_} burn --session {session_id} "
-        f"--location <location>"
+        f"{staged_for_unknown_head(conn, session_id, labels)} Name the "
+        f"location when you burn them: lcsas{globals_} burn --session "
+        f"{session_id} --location <location>"
+    )
+
+
+#: The cases of a volume staged by rc7 or older that a stage refuses
+#: over (#1204), in the order ``status`` tells them apart: a disc of it
+#: may have been burned, its stage did not finish, its ISO is gone, or
+#: it waits to be burned.
+_BURNED, _UNFINISHED, _GONE, _WAITING = ("burned", "unfinished", "gone",
+                                         "waiting")
+
+
+def _staged_for_unknown_cases(
+    conn: sqlite3.Connection, session_id: str, labels: list[str],
+) -> dict[str, list[str]]:
+    """The labels of a session staged by rc7 or older, by what ``status``
+    says to do with each (#1204), so ``stage`` names the same step."""
+    from lcsas.burn.orchestrator import unfinished_stage_refusal
+    from lcsas.db.lifecycle import VolumeLifecycle
+    from lcsas.db.sessions import (
+        get_session,
+        recorded_path,
+        staged_iso_present,
+        staging_incomplete,
+    )
+
+    lifecycle = VolumeLifecycle(conn)
+    session = get_session(conn, session_id)
+    folder = recorded_path(session.staging_dir)
+    killed = (folder is not None
+              and unfinished_stage_refusal(folder, session_id) is not None)
+    cases: dict[str, list[str]] = {}
+    for label in labels:
+        row = conn.execute("SELECT volume_id FROM volumes WHERE label = ?",
+                           (label,)).fetchone()
+        if row is None:
+            continue
+        vid = int(row[0])
+        if (lifecycle.burn_evidence(vid) is not None
+                or lifecycle.burn_unknown(vid)):
+            case = _BURNED
+        elif killed or staging_incomplete(conn, vid):
+            case = _UNFINISHED
+        elif session.status == "CLEANED" or not staged_iso_present(conn, vid):
+            case = _GONE
+        else:
+            case = _WAITING
+        cases.setdefault(case, []).append(label)
+    return cases
+
+
+def _staged_for_unknown_step(
+    conn: sqlite3.Connection, session_id: str, case: str,
+    labels: list[str], every: bool, globals_: str,
+) -> str:
+    """The step ``stage`` names for *labels* of a session staged by rc7
+    or older, in *case* (#1204); "it" is the session when *every* label
+    of it is in that case."""
+    g = globals_
+    names = ", ".join(labels)
+    receipts = f"lcsas{g} catalog import-receipts <receipt files>"
+    if case == _BURNED:
+        label = labels[0] if len(labels) == 1 else "<label>"
+        return (
+            f"{'A disc of it' if every else f'A disc of {names}'} may have "
+            f"been burned, but none is recorded: for each disc you hold, "
+            f"run lcsas{g} verify {label} --disc --location <where it is "
+            f"kept>, or import its burn receipt ({receipts})."
+        )
+    if case == _UNFINISHED:
+        return (
+            f"{'Its stage' if every else f'The staging of {names}'} did "
+            f"not finish, so do not burn {'it' if every else 'them'}: "
+            f"discard the session (lcsas{g} session abort {session_id})."
+        )
+    if case == _GONE:
+        return (
+            f"{'Its ISO images are' if every else f'The ISO images of {names} are'} "
+            f"gone, so {'it' if every else 'they'} cannot be burned: if "
+            f"the discs were burned on another computer, import their "
+            f"receipts ({receipts}); otherwise lcsas{g} catalog reconcile "
+            f"--fix deletes {'its volumes' if every else 'them'} from the "
+            f"catalog and returns the packs to the unarchived pool."
+        )
+    refused = split_refusals(conn, session_id, ANY_LOCATION, reburn=False)
+    if refused:
+        # #1150: never a burn that 'burn' refuses: the split's fix.
+        return " ".join(split_after_stage_text(f) for f in refused)
+    lead = "" if every else f"For {names}: "
+    it = "it" if every else "the session"
+    return (
+        f"{lead}First burn {'it' if every else 'them'}, naming the "
+        f"location {'its' if every else 'their'} discs are for "
+        f"(lcsas{g} burn --session {session_id} --location <location>); "
+        f"or, if {'its' if every else 'their'} discs were burned on another "
+        f"computer, import their receipts ({receipts}); or, only if no "
+        f"disc of {it} was burned, discard {it} (lcsas{g} session abort "
+        f"{session_id})."
     )
 
 
 def staged_for_unknown_stage_text(
-    sessions: dict[str, list[str]], location: str, globals_: str = "",
+    conn: sqlite3.Connection, sessions: dict[str, list[str]],
+    location: str, globals_: str = "",
 ) -> str:
     """What ``stage --for-location`` (and ``--collection``) refuses with
     while a session staged by rc7 or older holds packs it would stage
-    again (#1204).  *sessions* maps each such session to its labels."""
+    again (#1204).  *sessions* maps each such session to the labels of
+    its volumes that hold them.  The step for each is the one ``status``
+    names for it: burn it, record its discs, discard it, or delete the
+    volumes whose ISOs are gone."""
     parts = []
     for session_id, labels in sorted(sessions.items()):
         parts.append(
-            f"{staged_for_unknown_head(session_id, labels)} Staging for "
-            f"{location} now could put the same packs on a second set of "
-            f"discs. First burn it, naming the location its discs are for "
-            f"(lcsas{globals_} burn --session {session_id} --location "
-            f"<location>); or, if its discs were burned on another "
-            f"computer, import their receipts (lcsas{globals_} catalog "
-            f"import-receipts <receipt files>); or, only if no disc of "
-            f"it was burned, discard it (lcsas{globals_} session abort "
-            f"{session_id})."
+            f"{staged_for_unknown_head(conn, session_id, labels)} Staging "
+            f"for {location} now could put the same packs on a second set "
+            f"of discs."
         )
+        cases = _staged_for_unknown_cases(conn, session_id, labels)
+        every = len(cases) == 1
+        for case in (_BURNED, _UNFINISHED, _GONE, _WAITING):
+            if case in cases:
+                parts.append(_staged_for_unknown_step(
+                    conn, session_id, case, cases[case], every, globals_))
     return " ".join(parts) + " Then stage again. Nothing was staged."
 
 

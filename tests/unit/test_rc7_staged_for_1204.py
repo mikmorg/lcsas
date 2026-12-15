@@ -177,10 +177,11 @@ def test_burn_without_location_is_refused(rc7, caplog, named):
     assert (f"Burn session {rc7['sid']} ({rc7['label']}) {HEAD}, which "
             "recorded the [defaults] location on every volume it staged, "
             "even with --for-location, so the location its discs are for "
-            "is not known.") in text
-    assert (f"Name it when you burn them: lcsas{rc7['globals']} burn "
-            f"--session {rc7['sid']} --location <location>. Nothing was "
-            "burned.") in text
+            "is not known. If it was staged without --for-location, its "
+            "discs are for Home.") in text
+    assert (f"Name the location when you burn them: lcsas{rc7['globals']} "
+            f"burn --session {rc7['sid']} --location <location>. Nothing "
+            "was burned.") in text
     assert "(the discs would be recorded there)" not in text
     assert "Location: Home" not in text
 
@@ -213,8 +214,10 @@ def test_status_says_the_location_is_not_known(rc7, caplog, capsys):
     assert f"lcsas burn --session {rc7['sid']} --location <location>" in text
     assert (f"WARNING: Burn session {rc7['sid']} ({rc7['label']}) {HEAD}"
             in text)
-    assert (f"Name it when you burn them: lcsas{rc7['globals']} burn "
-            f"--session {rc7['sid']} --location <location>.") in text
+    assert ("If it was staged without --for-location, its discs are for "
+            "Home.") in text
+    assert (f"Name the location when you burn them: lcsas{rc7['globals']} "
+            f"burn --session {rc7['sid']} --location <location>.") in text
 
     capsys.readouterr()
     assert main(["--config", str(rc7["cfg"]), "status", "--json"]) == 0
@@ -301,3 +304,101 @@ def test_after_the_session_is_aborted_the_stage_runs(rc7, caplog):
         assert staged_for_unknown_ids(conn) == set()
     finally:
         conn.close()
+
+
+# -- the other cases: the step status names (review of #1247) ----------------
+
+def _staging_dir(db: Path) -> Path:
+    conn = get_connection(db)
+    try:
+        return Path(conn.execute(
+            "SELECT staging_dir FROM burn_sessions").fetchone()[0])
+    finally:
+        conn.close()
+
+
+def _status_and_stage(env, caplog) -> tuple[str, str]:
+    """The text of ``status``, then of ``stage --for-location Bank_Box
+    --dry-run`` (refused, nothing changed)."""
+    cfg = str(env["cfg"])
+    with caplog.at_level(logging.INFO, logger="lcsas"):
+        assert main(["--config", cfg, "status"]) == 0
+    status = _messages(caplog)
+    caplog.clear()
+    before = _counts(env["db"])
+    with caplog.at_level(logging.INFO, logger="lcsas"):
+        assert main(["--config", cfg, "stage", "--for-location",
+                     "Bank_Box", "--dry-run"]) == 1
+    stage = _messages(caplog)
+    assert _counts(env["db"]) == before
+    assert (f"Burn session {env['sid']} ({env['label']}) {HEAD}" in stage)
+    assert "Then stage again. Nothing was staged." in stage
+    return status, stage
+
+
+def test_iso_gone_names_reconcile_not_a_burn(rc7, caplog):
+    for iso in _staging_dir(rc7["db"]).glob("*.iso"):
+        iso.unlink()
+    status, stage = _status_and_stage(rc7, caplog)
+    g = rc7["globals"]
+    assert "'lcsas catalog reconcile --fix' deletes them" in status
+    assert "Name the location when you burn them" not in status
+    assert ("Its ISO images are gone, so it cannot be burned: if the discs "
+            "were burned on another computer, import their receipts "
+            f"(lcsas{g} catalog import-receipts <receipt files>); otherwise "
+            f"lcsas{g} catalog reconcile --fix deletes its volumes from the "
+            "catalog and returns the packs to the unarchived pool.") in stage
+    assert "burn --session" not in stage
+
+
+@pytest.mark.parametrize("how", ["killed", "incomplete"])
+def test_unfinished_stage_names_abort_not_a_burn(rc7, caplog, how):
+    if how == "killed":
+        (_staging_dir(rc7["db"]) / "session.json").unlink()
+    else:
+        conn = get_connection(rc7["db"])
+        conn.execute("UPDATE session_volumes SET iso_sha256 = ''")
+        conn.commit()
+        conn.close()
+    status, stage = _status_and_stage(rc7, caplog)
+    g = rc7["globals"]
+    assert f"lcsas session abort {rc7['sid']}" in status \
+        or "Run 'lcsas session abort <id>' for session" in status
+    assert ("Its stage did not finish, so do not burn it: discard the "
+            f"session (lcsas{g} session abort {rc7['sid']}).") in stage
+    assert "burn --session" not in stage
+
+
+def test_a_burned_unrecorded_disc_names_verify(rc7, caplog):
+    conn = get_connection(rc7["db"])
+    conn.execute(
+        "INSERT INTO volume_events (volume_id, event_type, location, detail) "
+        "VALUES (?, 'VERIFY_PASS', 'Bank_Box', 'Disc verify')", (rc7["vid"],))
+    conn.commit()
+    conn.close()
+    status, stage = _status_and_stage(rc7, caplog)
+    g = rc7["globals"]
+    assert "were burned, but no disc of them is recorded" in status
+    assert ("A disc of it may have been burned, but none is recorded: for "
+            f"each disc you hold, run lcsas{g} verify {rc7['label']} --disc "
+            "--location <where it is kept>, or import its burn receipt "
+            f"(lcsas{g} catalog import-receipts <receipt files>).") in stage
+    assert "session abort" not in stage
+    assert "burn --session" not in stage
+
+
+def test_staged_before_a_split_no_line_names_a_burn(rc7, caplog):
+    """#1150: 'burn' refuses a session staged before a password split, so
+    neither status nor stage names that burn; both give the split's fix."""
+    from lcsas.db.key_escrow import record_split
+
+    conn = get_connection(rc7["db"])
+    record_split(conn, "fam", 2, 3, 12345,
+                 split_at="2026-11-10T00:00:00.000+00:00")
+    conn.close()
+    status, stage = _status_and_stage(rc7, caplog)
+    for text in (status, stage):
+        assert "was staged before the password of 'fam' was split" in text
+        assert f"burn --session {rc7['sid']}" not in text
+        assert "Name the location when you burn them" not in text
+    assert "(for a location not known)" in status

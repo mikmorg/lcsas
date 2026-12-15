@@ -1005,9 +1005,6 @@ def _cmd_status(args: argparse.Namespace) -> int:
             for ws in waiting_sessions(conn)
         ]
         burn_cmds = [(ws, labels) for ws, labels in burn_cmds if labels]
-        # #1204: sessions staged by rc7 or older: the location is not known.
-        unknown_cmds = [(ws, labels) for ws, labels in burn_cmds
-                        if ws.location_unknown]
         split_late = split_after_stage(conn, [ws for ws, _ in burn_cmds])
         # #1147: and the kept ISOs of burned volumes, which 'burn' refuses
         # to burn again for the same reason.  One list for the text and
@@ -1020,6 +1017,14 @@ def _cmd_status(args: argparse.Namespace) -> int:
             (ws, labels) for ws, labels in burn_cmds
             if not split_refusals(conn, ws.session_id, ws.location,
                                   reburn=False)
+        ]
+        # #1204: sessions staged by rc7 or older, whose location is not
+        # known.  After the #1150 filter: a session 'burn' refuses gets
+        # its split warning, never a burn line.
+        unknown_texts = [
+            staged_for_unknown_burn_text(conn, ws.session_id, labels,
+                                         _typed_globals(args))
+            for ws, labels in burn_cmds if ws.location_unknown
         ]
         partial_steps = {
             s.session_id: _partial_step(conn, s.session_id)
@@ -1169,9 +1174,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
                 "--emit-receipt' and import the receipts with 'lcsas "
                 "catalog import-receipts'."
             )
-        for ws, labels in unknown_cmds:  # #1204
-            logger.warning("WARNING: %s.", staged_for_unknown_burn_text(
-                ws.session_id, labels, _typed_globals(args)))
+        for text in unknown_texts:  # #1204
+            logger.warning("WARNING: %s.", text)
     for late in split_late:  # #1009
         logger.warning("WARNING: %s", split_after_stage_text(late))
     if ghost_labels:

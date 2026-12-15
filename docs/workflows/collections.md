@@ -326,7 +326,7 @@ output of plain `lcsas status` is unchanged.
   known: its `staged_for` is null, no location's `waiting` lists it,
   and the text output says "(for a location not known)". Name the
   location when you burn it:
-  `lcsas burn --session ID --location LOCATION`.
+  `lcsas burn --session ID --location <location>`.
 - `format` is 1. It changes only when a field changes meaning or is
   removed. New fields can appear without a change.
 

@@ -250,10 +250,10 @@ class StagedForUnknownError(StagingError):
     CLI words the refusal with the ``--config``/``--catalog`` typed.
     """
 
-    def __init__(self, sessions: dict[str, list[str]], location: str) -> None:
-        from lcsas.burn.next_step import staged_for_unknown_stage_text
-
-        super().__init__(staged_for_unknown_stage_text(sessions, location))
+    def __init__(
+        self, message: str, sessions: dict[str, list[str]], location: str,
+    ) -> None:
+        super().__init__(message)
         self.sessions = sessions
         self.location = location
 
@@ -2521,9 +2521,12 @@ class BurnOrchestrator:
                 sessions.setdefault(str(r["session_id"]), set()).add(
                     str(r["label"]))
         if sessions:
+            from lcsas.burn.next_step import staged_for_unknown_stage_text
+
+            found = {sid: sorted(labels) for sid, labels in sessions.items()}
             raise StagedForUnknownError(
-                {sid: sorted(labels) for sid, labels in sessions.items()},
-                for_location,
+                staged_for_unknown_stage_text(self._conn, found, for_location),
+                found, for_location,
             )
 
     def _waiting_pack_holders(self) -> dict[str, tuple[str, str, str]]:

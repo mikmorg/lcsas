@@ -366,7 +366,7 @@ def cmd_stage(args: argparse.Namespace) -> int:
             from lcsas.burn.next_step import staged_for_unknown_stage_text
 
             logger.error("%s", staged_for_unknown_stage_text(
-                e.sessions, e.location, _typed_globals(args)))
+                conn, e.sessions, e.location, _typed_globals(args)))
             return 1
 
         if getattr(args, "dry_run", False):
