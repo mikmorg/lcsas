@@ -171,7 +171,7 @@ def test_a_probe_timeout_bounds_the_resolved_step(
         return real_resolve(self, strict)
 
     def probe(path: Path, timeout: float) -> bool | None:
-        assert timeout == 5.0
+        assert 0 < timeout <= 5.0  # what is left of one bound
         return None if path == stale else path.is_dir()
 
     monkeypatch.setattr(Path, "resolve", spy)
@@ -184,7 +184,7 @@ def test_a_probe_timeout_bounds_the_resolved_step(
     join = TableJoin.of(conn, cfg, reads=Reads.PATHS, probe_timeout=5.0)
     assert placed(join) == {"alpha": "r1"}
     assert join.unanswered == frozenset({"gone"})
-    assert join.undecided == frozenset()
+    assert dict(join.undecided) == {}
     assert join.unplaced_tables() == ("newset",)
     assert stale not in resolved
 
@@ -196,12 +196,74 @@ def test_a_probe_timeout_bounds_the_resolved_step(
     join = TableJoin.of(conn, cfg, reads=Reads.PATHS, probe_timeout=5.0)
     assert placed(join) == {"alpha": "r1"}
     assert join.unanswered == frozenset()
-    assert join.undecided == frozenset({"newset"})
+    assert dict(join.undecided) == {"newset": (str(stale),)}
     assert join.unplaced_tables() == ()
     assert stale not in resolved
     # Without a time bound nothing is unanswered.
     assert TableJoin.of(conn, cfg, reads=Reads.PATHS).unplaced_tables() == (
         "newset",)
+
+
+def test_a_bounded_join_never_touches_a_retired_mirror(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pre-tag D4-2, #1184: with ``probe_timeout`` a retired repository's
+    mirror path is neither probed nor resolved, so a stale mount of a
+    retired set leaves no table undecided."""
+    from lcsas.utils import fs
+
+    old = tmp_path / "old"
+    resolved: list[Path] = []
+    real_resolve = Path.resolve
+
+    def spy(self: Path, strict: bool = False) -> Path:
+        resolved.append(self)
+        return real_resolve(self, strict)
+
+    def probe(path: Path, timeout: float) -> bool | None:
+        assert path != old, "a retired mirror was probed"
+        return path.is_dir()
+
+    monkeypatch.setattr(Path, "resolve", spy)
+    monkeypatch.setattr(fs, "is_dir_bounded", probe)
+    conn = catalog(("r1", "Family Photos", str(tmp_path / "fam"), ""),
+                   ("r2", "Old", str(old), ""))
+    set_repo_status(conn, "r2", "retired")
+    cfg = config(tmp_path, newset=tmp_path / "new")
+    join = TableJoin.of(conn, cfg, reads=Reads.PATHS, probe_timeout=5.0)
+    assert join.unplaced_tables() == ("newset",)
+    assert dict(join.undecided) == {}
+    assert old not in resolved
+
+
+def test_one_bound_for_every_probe_of_a_join(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``probe_timeout`` bounds the join, not each probe: once it is
+    spent, no mirror is probed or resolved, and its table is in
+    ``unanswered``."""
+    from types import SimpleNamespace
+
+    from lcsas.config import table_join
+    from lcsas.utils import fs
+
+    clock = [100.0]
+    probed: list[Path] = []
+
+    def probe(path: Path, timeout: float) -> bool | None:
+        probed.append(path)
+        clock[0] += timeout  # each probe uses all that is left
+        return None
+
+    monkeypatch.setattr(table_join, "time",
+                        SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(fs, "is_dir_bounded", probe)
+    conn = catalog(("r1", "Family Photos", str(tmp_path / "fam"), ""))
+    cfg = config(tmp_path, a=tmp_path / "a", b=tmp_path / "b")
+    join = TableJoin.of(conn, cfg, reads=Reads.PATHS, probe_timeout=5.0)
+    assert probed == [tmp_path / "a"]
+    assert join.unanswered == frozenset({"a", "b"})
+    assert join.unplaced_tables() == ()
 
 
 def test_a_relative_mirror_joins_by_its_resolved_path(
@@ -725,7 +787,7 @@ def test_a_probe_timeout_skips_a_keys_folder_that_does_not_answer(
         return real(path)
 
     def probe(path: Path, timeout: float) -> bool | None:
-        assert timeout == 5.0
+        assert 0 < timeout <= 5.0  # what is left of one bound
         return None if path.parent == tmp_path / "gone" else path.is_dir()
 
     monkeypatch.setattr(fs, "read_repo_key_ids", spy)

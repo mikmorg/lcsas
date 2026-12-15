@@ -48,13 +48,15 @@ to say (:class:`Reads`): ``status`` and the ``--repo`` words read nothing
 (#427, #1003); the burn resolves mirror paths; ``scan`` and ``volume
 impact`` also list ``keys/`` (#982, #997).  Only when its join leaves a
 table unplaced does ``status`` resolve mirror paths, each probed first
-with a time bound, to tell a table never registered from one at a
-symlink of a registered mirror (#1184, :meth:`TableJoin.unplaced_tables`).
+within one time bound and never a retired repository's, to tell a table
+never registered from one at a symlink of a registered mirror (#1184,
+:meth:`TableJoin.unplaced_tables`).
 """
 from __future__ import annotations
 
 import enum
 import sqlite3
+import time
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -223,7 +225,7 @@ class TableJoin:
         refused: Mapping[str, str],
         named: Mapping[str, _Named] | None = None,
         unanswered: Iterable[str] = (),
-        undecided: Iterable[str] = (),
+        undecided: Mapping[str, tuple[str, ...]] | None = None,
         probe_timeout: float | None = None,
     ) -> None:
         self.reads = reads
@@ -241,11 +243,13 @@ class TableJoin:
         #: Tables whose own mirror path or ``keys/`` did not answer
         #: within ``probe_timeout``.
         self.unanswered: frozenset[str] = frozenset(unanswered)
-        #: Tables the resolved step placed nowhere while the mirror path
-        #: of a catalog repository did not answer within
-        #: ``probe_timeout``: that repository may be theirs.  With
-        #: :attr:`unanswered`, neither placed nor known to be unplaced.
-        self.undecided: frozenset[str] = frozenset(undecided)
+        #: Table -> the mirror paths of the active catalog repositories
+        #: that did not answer within ``probe_timeout``, for each table
+        #: the resolved step placed nowhere: one of them may be its
+        #: repository.  With :attr:`unanswered`, neither placed nor known
+        #: to be unplaced.
+        self.undecided: Mapping[str, tuple[str, ...]] = MappingProxyType(
+            dict(undecided or {}))
         self._probe_timeout = probe_timeout
 
     # -- making one -----------------------------------------------------
@@ -264,16 +268,20 @@ class TableJoin:
         *conn* None is no catalog; *config* None is no tables.  Raises
         only the sqlite3 errors of a catalog that cannot be read.
 
-        *probe_timeout* (``Reads.PATHS`` and up): first probe each mirror
-        path before it is resolved, and each ``keys/`` before it is
-        listed, with that time bound
-        (:func:`lcsas.utils.fs.is_dir_bounded`); one that does not answer
-        in time places nothing and leaves its table in
-        :attr:`unanswered` (a catalog repository's mirror path: the
-        tables then left open in :attr:`undecided`), so a stale mount
-        cannot hang the join (#427).
-        For a command that reads no mirror itself (the ``--repo``
-        warning, ``status``).
+        *probe_timeout* (``Reads.PATHS`` and up): one time bound, in
+        seconds, for every probe the join makes: each mirror path is
+        probed (:func:`lcsas.utils.fs.is_dir_bounded`) before it is
+        resolved, and each ``keys/`` before it is listed, with what is
+        left of it; one that does not answer in time (or once it is
+        spent) places nothing and leaves its table in :attr:`unanswered`
+        (an active catalog repository's mirror path: the tables then
+        left open in :attr:`undecided`), so a stale mount cannot hang the
+        join (#427).  The mirror path of a retired repository is then
+        never touched (pre-tag D4-2): the resolved step compares the
+        tables with the active repositories only, and a table at a
+        symlink of a retired repository's mirror is unplaced.  For a
+        command that reads no mirror itself (the ``--repo`` warning,
+        ``status``).
         """
         rows = _read_rows(conn)
         tables: dict[str, RepositoryConfig] = (
@@ -415,6 +423,16 @@ class TableJoin:
                             and t not in self.unanswered
                             and t not in self.undecided))
 
+    def scan_first(self, table: str) -> bool:
+        """Whether :meth:`unplaced_sentence` offers ``lcsas scan`` first
+        for *table*: the key files were not read, and a catalog
+        repository no table is joined to records a key file, so the scan
+        may join the table to it (a table renamed in a catalog rebuilt
+        from discs, :func:`scan_may_join`)."""
+        return (self.reads < Reads.KEY_FILES
+                and scan_may_join(self.repositories,
+                                  set(self.config_names())))
+
     def unplaced_sentence(self, table: str) -> str:
         """What to say of *table*, one of :meth:`unplaced_tables`: no
         catalog repository is joined to it, as it was never registered
@@ -428,10 +446,8 @@ class TableJoin:
         mirror whose ``repo add`` was forgotten gets none.  ``config
         check``, ``scan``, ``stage`` and ``status`` all say this."""
         mirror = str(self._tables[table].mirror_path)
-        holders = set(self.config_names())
         scan = (f" {scan_sentence(f'its mirror {mirror}')}"
-                if self.reads < Reads.KEY_FILES
-                and scan_may_join(self.repositories, holders) else "")
+                if self.scan_first(table) else "")
         return (
             f"[repos.{table}]: no catalog repository is joined to it (none "
             f"has its mirror path {mirror}, its name or its catalog ID), so "
@@ -636,14 +652,17 @@ class _Placement:
         self._keys: dict[str, list[str] | None] = {}
         #: TableJoin.unanswered and TableJoin.undecided.
         self.unanswered: set[str] = set()
-        self.undecided: set[str] = set()
+        self.undecided: dict[str, tuple[str, ...]] = {}
         self._resolved_rows: dict[str, Path | None] = {}
-        #: Whether a row's mirror path did not answer within probe_timeout.
-        self._row_unanswered = False
+        #: The active rows' mirror paths that did not answer in time.
+        self._silent_rows: list[str] = []
+        #: When every probe must have answered (one bound for the join).
+        self._deadline = (None if probe_timeout is None
+                          else time.monotonic() + probe_timeout)
 
     def run(self) -> tuple[dict[str, tuple[Repository, Evidence]],
                            dict[str, str], dict[str, _Named], set[str],
-                           set[str]]:
+                           dict[str, tuple[str, ...]]]:
         self._round(self._lexical_path)
         if self.reads >= Reads.PATHS:
             self._round(self._resolved_path)
@@ -759,28 +778,41 @@ class _Placement:
         if mine is None:
             return None
         hit = self._by_path(table, lambda r: self._row_resolved(r) == mine)
-        if hit is None and self._row_unanswered:
+        if hit is None and self._silent_rows:
             # A row whose mirror did not answer may be this table's.
-            self.undecided.add(table)
+            self.undecided[table] = tuple(self._silent_rows)
         return hit
 
     def _row_resolved(self, repo: Repository) -> Path | None:
         if repo.repo_id not in self._resolved_rows:
+            if (self.probe_timeout is not None
+                    and repo.status == REPO_STATUS_RETIRED):
+                # Pre-tag D4-2: a retired repository's mirror is not
+                # touched by a bounded join; it may be gone for good.
+                self._resolved_rows[repo.repo_id] = None
+                return None
             got, answered = self._bounded_resolved(Path(repo.mirror_path))
             if not answered:
-                self._row_unanswered = True
+                self._silent_rows.append(repo.mirror_path)
             self._resolved_rows[repo.repo_id] = got
         return self._resolved_rows[repo.repo_id]
 
+    def _remaining(self) -> float | None:
+        """What is left of the join's time bound; None for none."""
+        if self._deadline is None:
+            return None
+        return max(0.0, self._deadline - time.monotonic())
+
     def _bounded_resolved(self, path: Path) -> tuple[Path | None, bool]:
-        """:func:`_resolved`, after a probe of *path* with the time bound
-        when there is one (#427), and whether it answered: one that did
-        not answer in time is never resolved (None, False)."""
+        """:func:`_resolved`, after a probe of *path* with what is left
+        of the time bound when there is one (#427), and whether it
+        answered: one that did not answer in time, or once the bound is
+        spent, is never resolved (None, False)."""
         from lcsas.utils import fs
 
-        if (self.probe_timeout is not None and str(path)
-                and str(path) != "."
-                and fs.is_dir_bounded(path, self.probe_timeout) is None):
+        left = self._remaining()
+        if left is not None and str(path) and str(path) != "." and (
+                left <= 0 or fs.is_dir_bounded(path, left) is None):
             return None, False
         return _resolved(path), True
 
@@ -814,7 +846,11 @@ class _Placement:
         None when it could not be read or did not answer in time."""
         if table not in self._keys:
             mirror = Path(self.tables[table].mirror_path)
-            keys, answered = _list_keys(mirror, self.probe_timeout)
+            left = self._remaining()
+            if left is not None and left <= 0:
+                keys, answered = None, False  # the bound is spent
+            else:
+                keys, answered = _list_keys(mirror, left)
             self._keys[table] = keys
             if not answered:
                 self.unanswered.add(table)

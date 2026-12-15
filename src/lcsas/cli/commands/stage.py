@@ -159,7 +159,10 @@ def _collection_catalog_check(
             f"{hint}. Add it with 'lcsas location add {collection.location}'."
         )
     repo_ids: list[str] = []
-    join = TableJoin.of(conn, config, reads=Reads.NONE)
+    # The join stage stages by (Reads.PATHS): a table at a symlink of
+    # the mirror path 'repo add' recorded, under another name, is that
+    # repository, not "not registered" (#1184 review).
+    join = TableJoin.of(conn, config, reads=Reads.PATHS)
     for name in collection.repos:
         try:
             repo = join.find(name)
@@ -318,14 +321,17 @@ def cmd_stage(args: argparse.Namespace) -> int:
                 return 1
 
         # #1184: a table never registered with 'repo add' is on no disc.
-        # Said, with the command to run, and the registered sets are
+        # Said last, with the command to run, and the registered sets are
         # staged all the same (a collection that names it was refused
         # above).  The join stage itself makes (Reads.PATHS), so a table
-        # at a symlink of a registered mirror is not named.
-        from lcsas.config.table_join import Reads, TableJoin
-        join = TableJoin.of(conn, config, reads=Reads.PATHS)
-        for table in join.unplaced_tables():
-            logger.warning("WARNING: %s", join.unplaced_sentence(table))
+        # at a symlink of a registered mirror is not named.  A --repo
+        # stage names only its tables, as a --repo scan does.
+        unregistered: list[str] = []
+        if not getattr(args, "repo", None):
+            from lcsas.config.table_join import Reads, TableJoin
+            join = TableJoin.of(conn, config, reads=Reads.PATHS)
+            unregistered = [join.unplaced_sentence(t)
+                            for t in join.unplaced_tables()]
 
         sessions_before = _session_ids(conn)
         from lcsas.db.key_escrow import EscrowDriftError
@@ -371,10 +377,12 @@ def cmd_stage(args: argparse.Namespace) -> int:
             return 1
 
         if getattr(args, "dry_run", False):
+            _warn_unregistered(unregistered)
             return 0
         if result.session_id == "":
             # #701: the only volume was below the minimum fill; stage()
             # said so.  Not an error: the packs wait for more data.
+            _warn_unregistered(unregistered)
             return 0
 
         logger.info(f"Session: {result.session_id}")
@@ -394,7 +402,15 @@ def cmd_stage(args: argparse.Namespace) -> int:
             burn_command(result.session_id,
                          for_location or config.default_location),
         )
+        _warn_unregistered(unregistered)
     return 0
+
+
+def _warn_unregistered(sentences: list[str]) -> None:
+    """#1184: one WARNING line for each table never registered with 'repo
+    add', at the end of the stage's output, where it is read."""
+    for sentence in sentences:
+        logger.warning("WARNING: %s", sentence)
 
 
 def _session_ids(conn: Any) -> set[str] | None:

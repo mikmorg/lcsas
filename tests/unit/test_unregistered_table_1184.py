@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 
@@ -23,10 +24,12 @@ import pytest
 from lcsas.cli.main import main
 from lcsas.db.connection import get_connection
 from lcsas.db.packs import list_packs
-from lcsas.db.repos import register_repo
+from lcsas.db.repos import register_repo, set_repo_status
 from lcsas.db.schema import create_all
 from tests.unit.password_state_archive import (
     KEY_NEW,
+    KEY_NOW,
+    KEY_OLD,
     Archive,
     Repo,
     archive,
@@ -115,9 +118,10 @@ def test_scan_ends_with_the_repo_add_and_exits_1(
 def test_scan_still_says_its_other_closing_lines(
     tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """A registered repository with no table (a #1009 gap; here the old
-    name of a renamed table, whose mirror moved) is still said, as the
-    fix may be that line; the exit code is 1 for the unplaced table."""
+    """A catalog repository with no table ('gamma', registered here
+    directly: a #1009 gap) is still said beside the unregistered table
+    (a gap on a renamed table's old name may be the fix); the exit code
+    is 1 for the unplaced table."""
     config_path, db_path, mirror_b = _scan_setup(tmp_path)
     conn = get_connection(db_path)
     register_repo(conn, "gamma", "gamma", str(tmp_path / "old-gamma"), "")
@@ -132,6 +136,93 @@ def test_scan_still_says_its_other_closing_lines(
     assert ("WARNING: lcsas.toml has no [repos.<name>] table for 'gamma', "
             "so repository 'gamma' was not scanned.") in out
     assert "Next: stage" not in out
+
+
+def test_an_unplaced_table_wins_over_75(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#1089, #1184: alpha's mirror is not mounted (75 alone), and
+    [repos.beta] was never registered: exit 1, and both are said."""
+    config_path, db_path, mirror_b = _scan_setup(tmp_path)
+    argv = ["--config", str(config_path), "--catalog", str(db_path),
+            "scan", "--no-snapshots"]
+    assert main(argv) == 1
+    capsys.readouterr()
+    shutil.rmtree(tmp_path / "mirror" / "alpha" / "data")
+    assert main(argv) == 1
+    got = capsys.readouterr()
+    out = got.out + got.err
+    assert "The scan of alpha was incomplete" in out
+    assert _sentence("beta", mirror_b) in out
+    assert "Next: stage" not in out
+
+
+def test_a_retired_set_of_a_rebuilt_catalog_is_no_rename(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A catalog rebuilt from discs has no mirror paths, and a retired
+    repository never gets a table (one named after it is refused,
+    decision 13): a new [repos.beta] is told to 'repo add', not to rename
+    the table to the retired set's name."""
+    config_path, db_path, mirror_b = _scan_setup(tmp_path)
+    conn = get_connection(db_path)
+    register_repo(conn, "id-old", "oldset", "", "")
+    set_repo_status(conn, "id-old", "retired")
+    conn.commit()
+    conn.close()
+    rc = main(["--config", str(config_path), "--catalog", str(db_path),
+               "scan", "--no-snapshots"])
+    got = capsys.readouterr()
+    out = got.out + got.err
+    assert rc == 1
+    assert out.rstrip("\n").splitlines()[-1] == _sentence("beta", mirror_b)
+    assert "rename the" not in out
+    assert "do not 'repo add'" not in out
+
+    rc = main(["--config", str(config_path), "--catalog", str(db_path),
+               "scan", "--no-snapshots", "--repo", "beta"])
+    got = capsys.readouterr()
+    assert rc == 1
+    assert _sentence("beta", mirror_b) in got.out + got.err
+
+
+def test_an_active_set_of_a_rebuilt_catalog_offers_the_rename_first(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#958: an active catalog repository with no mirror path and no
+    table may be [repos.beta] renamed: the rename comes first, and 'repo
+    add' only otherwise; '--repo beta' says it once, with no "Skipping."
+    before "Nothing was scanned."."""
+    config_path, db_path, mirror_b = _scan_setup(tmp_path)
+    conn = get_connection(db_path)
+    register_repo(conn, "id-pics", "pictures", "", "")
+    conn.commit()
+    conn.close()
+    otherwise = (" Otherwise, if it is a repository the catalog does not "
+                 "have yet, register it with 'lcsas repo add beta "
+                 f"{mirror_b}'.")
+    rc = main(["--config", str(config_path), "--catalog", str(db_path),
+               "scan", "--no-snapshots"])
+    got = capsys.readouterr()
+    out = got.out + got.err
+    assert rc == 1
+    # Then the #1009 gap of 'pictures' (no table), last.
+    assert (
+        "[repos.beta] was not scanned, and no disc holds its backups. If it "
+        "is one of the catalog repositories named above, rename the table "
+        "to its catalog name and scan again." + otherwise + "\n") in out
+    assert "table for 'pictures'" in out
+
+    rc = main(["--config", str(config_path), "--catalog", str(db_path),
+               "scan", "--no-snapshots", "--repo", "beta"])
+    got = capsys.readouterr()
+    lines = (got.out + got.err).rstrip("\n").splitlines()
+    assert rc == 1
+    assert lines[-2].endswith(
+        "rename the [repos.beta] table to its catalog name and scan "
+        "again; do not 'repo add' it." + otherwise)
+    assert lines[-1] == "Nothing was scanned."
+    assert "Skipping." not in got.out + got.err
 
 
 @pytest.mark.parametrize("names", [["beta"], ["alpha", "beta"]])
@@ -192,6 +283,15 @@ def _logged(
     return rc, caplog.text
 
 
+def _messages(
+    caplog: pytest.LogCaptureFixture, run: Callable[[], int],
+) -> tuple[int, list[str]]:
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        rc = run()
+    return rc, [r.getMessage() for r in caplog.records]
+
+
 def test_stage_warns_and_stages_the_registered_set(
     tmp_path: Path, caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -201,16 +301,52 @@ def test_stage_warns_and_stages_the_registered_set(
     mirror = _with_unregistered_table(a, "newset")
     warning = f"WARNING: {_sentence('newset', mirror)}"
 
-    rc, text = _logged(caplog, lambda: a.stage("--dry-run"))
+    # Last, where it is read, and once.
+    rc, said = _messages(caplog, lambda: a.stage("--dry-run"))
     assert rc == 0
-    assert warning in text
+    assert said[-1] == warning
+    assert said.count(warning) == 1
     assert not list((tmp_path / "staging").glob("*/*/PASSWORD_INFO.txt"))
 
-    rc, text = _logged(caplog, a.stage)
+    rc, said = _messages(caplog, a.stage)
     assert rc == 0
-    assert warning in text
+    assert said[-1] == warning
+    assert said.count(warning) == 1
+    assert said[-2].startswith("Next: burn the discs with: ")
     assert "  Backup sets on these discs: documents\n" in (
         a.disc() / "START_HERE.txt").read_text(encoding="utf-8")
+    assert a.sql("SELECT COUNT(*) FROM volume_packs") == [(1,)]
+
+
+def test_stage_repo_names_only_its_tables(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """As a ``--repo`` scan: no word of the other tables."""
+    a = archive(tmp_path, [Repo("documents")])
+    _with_unregistered_table(a, "newset")
+    rc, text = _logged(caplog, lambda: a.stage("--repo", "documents"))
+    assert rc == 0
+    assert "no catalog repository is joined" not in text
+
+
+def test_stage_collection_takes_a_table_at_a_symlink_of_its_mirror(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A collection naming [repos.docs], at a symlink of the mirror path
+    'repo add' recorded for 'documents', stages it: the collection is
+    checked on the join stage stages by (Reads.PATHS), not refused as
+    "not registered" (#1184 review)."""
+    a = archive(tmp_path, [Repo("documents", table=None)])
+    link = tmp_path / "link-to-documents"
+    link.symlink_to(a.mirror("documents"))
+    a.cfg.write_text(
+        a.cfg.read_text()
+        + f'[repos.docs]\nmirror_path = "{link}"\n'
+        + '[collections.home]\nlocation = "Home"\n'
+          'media_type = "TEST_TINY"\nrepos = ["docs"]\n')
+    rc, text = _logged(caplog, lambda: a.stage("--collection", "home"))
+    assert "is not registered" not in text
+    assert rc == 0
     assert a.sql("SELECT COUNT(*) FROM volume_packs") == [(1,)]
 
 
@@ -234,8 +370,10 @@ def test_status_names_the_table_in_the_text_and_the_json(
     assert "Nothing waits" not in text
     rc, out = stdout_of(a, "status", "--json")
     assert rc == 0
-    assert json.loads(out)["unregistered_tables"] == [
-        {"table": "newset", "mirror_path": str(mirror)}]
+    doc = json.loads(out)
+    assert doc["unregistered_tables"] == [
+        {"table": "newset", "mirror_path": str(mirror), "scan_first": False}]
+    assert doc["unchecked_tables"] == []
 
 
 def test_status_does_not_name_a_table_at_a_symlink_of_a_registered_mirror(
@@ -255,3 +393,111 @@ def test_status_does_not_name_a_table_at_a_symlink_of_a_registered_mirror(
     rc, out = stdout_of(a, "status", "--json")
     assert rc == 0
     assert json.loads(out)["unregistered_tables"] == []
+
+
+def test_status_json_says_when_a_scan_may_join_the_table(
+    tmp_path: Path,
+) -> None:
+    """A catalog repository with no table records a key file (a table
+    renamed in a catalog rebuilt from discs): the scan may join the table
+    to it by its key files, so it may be registered after all."""
+    a = archive(tmp_path, [
+        Repo("documents", recorded_key=KEY_NOW, packs=0),
+        Repo("videos", table=None, recorded_key=KEY_OLD, packs=0),
+    ])
+    mirror = _with_unregistered_table(a, "newset")
+    rc, out = stdout_of(a, "status", "--json")
+    assert rc == 0
+    assert json.loads(out)["unregistered_tables"] == [
+        {"table": "newset", "mirror_path": str(mirror), "scan_first": True}]
+
+
+def test_status_says_when_a_mirror_did_not_answer(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The table's own mirror does not answer its bounded probe: whether
+    it is registered is not known, and status says so (text and JSON),
+    never "Nothing waits"."""
+    from lcsas.utils import fs
+
+    a = archive(tmp_path, [Repo("documents", packs=0)])
+    mirror = _with_unregistered_table(a, "newset")
+    monkeypatch.setattr(
+        fs, "is_dir_bounded",
+        lambda path, _t: None if path == mirror else path.is_dir())
+    rc, text = _logged(caplog, lambda: a.run("status"))
+    assert rc == 0
+    assert (f"WARNING: could not tell whether [repos.newset] is registered: "
+            f"{mirror} did not answer. Mount it, or wait for it, and run "
+            "'lcsas status' again.") in text
+    assert "no catalog repository is joined" not in text
+    assert "Nothing waits" not in text
+    rc, out = stdout_of(a, "status", "--json")
+    assert rc == 0
+    doc = json.loads(out)
+    assert doc["unregistered_tables"] == []
+    assert doc["unchecked_tables"] == [
+        {"table": "newset", "mirror_path": str(mirror),
+         "did_not_answer": [str(mirror)]}]
+
+
+def test_status_never_touches_a_retired_mirror(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pre-tag D4-2: a retired set's mirror (a stale mount, say) is
+    neither probed nor resolved, so it cannot hide the warning."""
+    from lcsas.utils import fs
+
+    a = archive(tmp_path, [Repo("documents", packs=0),
+                           Repo("photos", table=None, retired=True,
+                                packs=0)])
+    retired = a.mirror("photos")
+    mirror = _with_unregistered_table(a, "newset")
+    real_resolve = Path.resolve
+
+    def probe(path: Path, _t: float) -> bool | None:
+        assert retired not in (path, *path.parents), "probed a retired mirror"
+        return path.is_dir()
+
+    def resolve(self: Path, strict: bool = False) -> Path:
+        assert self != retired, "resolved a retired mirror"
+        return real_resolve(self, strict)
+
+    monkeypatch.setattr(fs, "is_dir_bounded", probe)
+    monkeypatch.setattr(Path, "resolve", resolve)
+    rc, text = _logged(caplog, lambda: a.run("status"))
+    assert rc == 0
+    assert f"WARNING: {_sentence('newset', mirror)}" in text
+
+
+def test_status_reads_no_mirror_when_every_table_is_placed(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#427: the join at Reads.NONE places every table, so no mirror path
+    is probed or resolved; only the password check probes ``keys/``."""
+    from lcsas.utils import fs
+
+    a = archive(tmp_path, [Repo("documents", packs=0)])
+    probed: list[Path] = []
+    resolved: list[Path] = []
+    real_probe = fs.is_dir_bounded
+    real_resolve = Path.resolve
+
+    def probe(path: Path, timeout: float = 5.0) -> bool | None:
+        probed.append(path)
+        return real_probe(path, timeout)
+
+    def resolve(self: Path, strict: bool = False) -> Path:
+        resolved.append(self)
+        return real_resolve(self, strict)
+
+    monkeypatch.setattr(fs, "is_dir_bounded", probe)
+    monkeypatch.setattr(Path, "resolve", resolve)
+    rc, _text = _logged(caplog, lambda: a.run("status"))
+    assert rc == 0
+    assert probed == [a.mirror("documents") / "keys"]
+    mirrors = a.root / "mirror"
+    assert [p for p in resolved if p == mirrors or mirrors in p.parents] == []

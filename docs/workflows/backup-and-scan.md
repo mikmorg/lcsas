@@ -421,7 +421,10 @@ mark them as pruned" step.
   (or fix its permissions) and scan again, or scan again with
   `--yes-prune` when rustic really pruned them.  A finding that exits 1
   (mirror damage, a refused config table, a failed snapshot listing, a
-  table never registered with `repo add`) wins over 75.  Pinned by `tests/unit/test_cli_scan.py::TestPruneSyncGuards`.
+  table never registered with `repo add`) wins over 75.  Pinned by
+  `tests/unit/test_cli_scan.py::TestPruneSyncGuards`; a table never
+  registered with `repo add` exits 1 and the 75 lines are still said
+  (`tests/unit/test_unregistered_table_1184.py::test_an_unplaced_table_wins_over_75`).
 - Note that `DeltaAnalyzer.detect_pruned` additionally bails out with a
   warning if the scanner result is *empty* (totally unreachable mirror),
   treating it as "cannot detect pruned packs" rather than "every pack is

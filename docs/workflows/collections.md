@@ -249,7 +249,8 @@ output of plain `lcsas status` is unchanged.
   "lost_discs": [],
   "meta_discs": [{"burn_date": "2026-11-12T09:30:00+00:00", "disc_number": 1, "location": "Home_Shelf", "lcsas_version": "1.0.0"}],
   "staged_before_split": [],
-  "unregistered_tables": []
+  "unregistered_tables": [],
+  "unchecked_tables": []
 }
 ```
 
@@ -321,15 +322,25 @@ output of plain `lcsas status` is unchanged.
   `stage --clean` refuses the session while a volume of it was never
   burned, and the abort removes all its ISOs.
 - `unregistered_tables` lists each `[repos.<name>]` table that no
-  catalog repository is joined to, as `{"table": NAME, "mirror_path":
-  PATH}` (#1184): it was never registered with `lcsas repo add`, so no
-  scan or stage takes it and no disc holds it. The text output says the
-  same, with the `lcsas repo add NAME PATH` to run, and does not say
+  catalog repository is joined to by its mirror path, its name or its
+  catalog ID, as `{"table": NAME, "mirror_path": PATH, "scan_first":
+  BOOL}` (#1184). Usually it was never registered with `lcsas repo add`,
+  so no scan or stage takes it and no disc holds it. With `scan_first`
+  true, a catalog repository that no table is joined to records a key
+  file, and `lcsas scan` may join the table to it by the key files in its
+  mirror (a table renamed in a catalog rebuilt from discs): run `lcsas
+  scan` first, then `lcsas repo add NAME PATH` only if the table is
+  still listed. The text output says the same, and does not say
   "Nothing waits to be staged or burned" while one is listed. A table
   whose mirror is a symlink of a registered mirror is not listed: the
-  mirror paths are resolved first, each with a time bound, and a table
-  whose mirror (or a registered one) did not answer in time is not
-  listed either.
+  mirror paths are resolved first, within one time bound, and a retired
+  repository's mirror is not touched.
+- `unchecked_tables` lists each table that could not be told apart from
+  those because a mirror did not answer in time, as `{"table": NAME,
+  "mirror_path": PATH, "did_not_answer": [PATH, ...]}`: its own mirror,
+  or the mirror of an active catalog repository it may be. The text
+  output says "could not tell whether [repos.NAME] is registered", and
+  not "Nothing waits".
 - `format` is 1. It changes only when a field changes meaning or is
   removed. New fields can appear without a change.
 

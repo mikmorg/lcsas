@@ -263,9 +263,12 @@ machines, or when staging in advance for an unattended burn.
 - Initialised catalog (`lcsas init`).
 - Registered repositories (`lcsas repo add`). A `[repos.<name>]` table no
   catalog repository is joined to (never registered with `repo add`) is
-  staged on no disc: stage (and `--dry-run`) prints a `WARNING:` line for
-  each, naming the `repo add` to run, and stages the registered sets all
-  the same (#1184). A `--collection` that names one is refused. A recent `lcsas scan` is
+  staged on no disc: stage (and `--dry-run`) stages the registered sets
+  all the same, and ends with a `WARNING:` line for each, naming the
+  `repo add` to run (#1184); a `--repo` stage names only its own tables.
+  A `--collection` that names one is refused; a collection's table at a
+  symlink of a registered mirror is that repository (the mirror paths
+  are resolved). A recent `lcsas scan` is
   good practice, but stage no longer depends on it: before planning, it
   lists each mirror's pack files and registers any the catalog does not
   know yet, as `lcsas scan` does (#656). A disc carries each mirror's
