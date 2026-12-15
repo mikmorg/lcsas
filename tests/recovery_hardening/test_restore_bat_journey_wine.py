@@ -1460,7 +1460,10 @@ def test_folder_question_takes_q_and_wants_a_whole_path(
         _assert_clean(out)
         assert rc != 0, f"rc={rc}\n{out}"
         assert "[tier 1] running" in out, out
-        assert "The restore stopped before it finished" in out, out
+        # #1187: a file the target refuses is listed and the restore
+        # goes on (exit 4), as tier 3 does; it no longer stops.
+        assert "some entries could not be restored" in out, out
+        assert "The restore stopped before it finished" not in out, out
     finally:
         os.chmod(read_only, 0o755)
         _make_writable(meta)

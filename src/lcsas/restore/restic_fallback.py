@@ -763,6 +763,40 @@ def _target_error_reason(err: int | None, *, writing: bool) -> str | None:
     return None
 
 
+#: #1241: at most this many packs of one blob are tried (tier 1:
+#: LCSAS_BLOB_LOCS_MAX, repo.h).
+_BLOB_LOCS_MAX = 16
+
+
+def _failure_rank(exc: BaseException) -> int:
+    """#1241: how much a failure to read a blob from one pack says: a
+    copy read and found damaged (3), a copy found that could not be read
+    (2), no copy found (1).  Tier 1: read_fail_rank (repo.c)."""
+    if isinstance(exc, IntegrityError):
+        return 3
+    if str(getattr(exc, _REASON_ATTR, "")).startswith("pack unreadable"):
+        return 2
+    return 1
+
+
+#: #1187: what an error the target gives for one item, not one #1059
+#: names (EACCES, EIO, a file an antivirus holds), is listed with, then
+#: the system's own words for the error (tier 1: target_fail_reason,
+#: tree.c).
+_FILE_NOT_WRITTEN = "the file could not be written"
+_FOLDER_NOT_MADE = "the folder could not be made"
+
+
+def _target_fail_reason(exc: OSError, what: str, *, writing: bool) -> str:
+    """#1187: the NOT RESTORED reason for *exc*, an error the target gave
+    for one item: #1059's when it has one, else *what* and the error's
+    text, as tier 1 words it."""
+    why = _target_error_reason(exc.errno, writing=writing)
+    if why is not None:
+        return why
+    return f"{what}: {os.strerror(exc.errno) if exc.errno else 'unknown error'}"
+
+
 #: #1068: the reason a name that clashes with another one apart from
 #: upper/lower case, or (#1129, #1139) trailing dots and spaces, is not
 #: restored (tier 1: CASE_CLASH_REASON, tree.c).
@@ -1564,6 +1598,9 @@ class PurePythonRestorer:
 
         self._master_key: MasterKey | None = None
         self._blob_index: dict[str, BlobLocation] | None = None
+        # #1241: every location of a blob the index lists in more than
+        # one pack, in the order they are tried (see _merge_index).
+        self._blob_more: dict[str, list[BlobLocation]] = {}
         # Tree blobs kept from the count pass for the restore pass
         # (#602); emptied when restore() returns.
         self._tree_cache: dict[str, bytes] = {}
@@ -2037,6 +2074,7 @@ class PurePythonRestorer:
             raise FileNotFoundError(f"Index directory not found: {index_dir}")
 
         self._blob_index = {}
+        self._blob_more = {}
         supersedes: set[str] = set()
         index_data: list[tuple[str, list[tuple[str, BlobLocation]]]] = []
         skipped = 0
@@ -2105,14 +2143,62 @@ class PurePythonRestorer:
         for i, (idx_name, recs) in enumerate(index_data):
             index_data[i] = (idx_name, [])  # #1077: freed as it is merged
             if idx_name not in supersedes:
-                self._blob_index.update(recs)
+                self._merge_index(recs)
             del recs
+        self._order_locations()
 
         if skipped:
             _log(f"{skipped} index file(s) failed authentication and were "
                  "skipped")
         _log(f"Loaded index: {len(self._blob_index)} blobs "
              f"across {files} index files.")
+
+    def _merge_index(self, recs: list[tuple[str, BlobLocation]]) -> None:
+        """Add one index file's entries to the blob index.
+
+        The last entry of a blob stays the one in ``_blob_index`` (what
+        ``lcsas stage`` reads).  #1241: a blob listed more than once
+        (after a prune that repacked, or a backup that wrote it again)
+        also gets every entry in ``_blob_more``; when none is listed
+        twice (the usual case) the dict is updated at C speed."""
+        index = self._blob_index
+        assert index is not None
+        ids = [blob_id for blob_id, _loc in recs]
+        if index.keys().isdisjoint(ids):
+            before = len(index)
+            index.update(recs)
+            if len(index) - before == len(recs):
+                return
+            # Listed twice in this one file.
+            mine: dict[str, list[BlobLocation]] = {}
+            for blob_id, loc in recs:
+                mine.setdefault(blob_id, []).append(loc)
+            for blob_id, locs in mine.items():
+                if len(locs) > 1:
+                    self._blob_more[blob_id] = locs
+            return
+        for blob_id, loc in recs:
+            old = index.get(blob_id)
+            if old is not None:
+                self._blob_more.setdefault(blob_id, [old]).append(loc)
+            index[blob_id] = loc
+
+    def _order_locations(self) -> None:
+        """#1241: the locations of a blob listed more than once, in the
+        order they are tried: by pack id, then offset, one per pack
+        (tier 1: blob_id_qsort_cmp, lcsas_blob_index_next).  A blob left
+        with one pack is dropped from ``_blob_more``."""
+        for blob_id in list(self._blob_more):
+            locs = sorted(self._blob_more[blob_id],
+                          key=lambda loc: (loc.pack_id, loc.offset))
+            one: list[BlobLocation] = []
+            for loc in locs:
+                if not one or one[-1].pack_id != loc.pack_id:
+                    one.append(loc)
+            if len(one) > 1:
+                self._blob_more[blob_id] = one
+            else:
+                del self._blob_more[blob_id]
 
     def _load_snapshots(self) -> None:
         """Read and decrypt all snapshot files.
@@ -2219,13 +2305,98 @@ class PurePythonRestorer:
                 f"blob not in index: {blob_id}",
             )
 
-        loc = self._blob_index[blob_id]
         if not self._index_packs_set:
-            # Only this repository's packs are copied into the cache.
+            # Only this repository's packs are copied into the cache
+            # (#1241: every pack a blob is listed in).
             self._search.set_index_packs(
-                b.pack_id for b in self._blob_index.values()
-            )
+                b.pack_id
+                for part in (self._blob_index.values(),
+                             *self._blob_more.values())
+                for b in part)
             self._index_packs_set = True
+        locs = self._blob_more.get(blob_id)
+        if locs is None:
+            return self._read_blob_at(blob_id, self._blob_index[blob_id])
+        return self._read_blob_any(blob_id, locs)
+
+    def _read_blob_any(self, blob_id: str, locs: list[BlobLocation]) -> bytes:
+        """#1241: the blob from the first of its locations (by pack id;
+        the first ``_BLOB_LOCS_MAX``, and a line says so when there are
+        more) whose pack is found and serves it.  Every pack is first
+        looked for without asking for a disc, so no disc is asked for
+        while another pack of the blob is in a drive.  Then, at a
+        terminal, discs are asked for in the same order: for each pack
+        the catalog places on a disc, by its discs (for a pack whose copy
+        was damaged or unreadable, another copy, as for a blob in one
+        pack; that copy's damage is not said again); a pack it places on
+        none (a pack a prune removed, or no catalog yet) only when it
+        places none of them, and only the first such pack not found,
+        since an 's' at a box that names no disc stops all asking.  Last,
+        the packs not asked for are looked for once more in the drives.
+        When none serves, the worst failure is raised (damaged, then
+        unreadable, then not found; of packs not found, one that was
+        asked for; else the first location with it).  Tier 1 does the
+        same (repo.c, lcsas_repo_read_blob_any)."""
+        search = self._search
+        if len(locs) > _BLOB_LOCS_MAX:
+            _log(f"the index lists a blob in more than {_BLOB_LOCS_MAX} "
+                 f"packs; the first {_BLOB_LOCS_MAX} are tried.")
+            locs = locs[:_BLOB_LOCS_MAX]
+        asks = search.interactive
+        rounds = 2 if asks and not search.stop_asking else 1
+        failures: list[BaseException] = []
+        asked = [False] * len(locs)
+        try:
+            search.interactive = asks and rounds == 1
+            for loc in locs:
+                try:
+                    return self._read_blob_at(blob_id, loc)
+                except (IntegrityError, OSError) as exc:
+                    failures.append(exc)
+            if rounds == 2:
+                search.interactive = True
+                named = [search.names_a_disc(loc.pack_id) for loc in locs]
+                missing = [_failure_rank(exc) == 1 for exc in failures]
+                if any(named):
+                    asked = named
+                elif True in missing:
+                    first = missing.index(True)
+                    asked = [k == first for k in range(len(locs))]
+                for k, loc in enumerate(locs):
+                    if not asked[k]:
+                        continue
+                    search.quiet_set_aside = isinstance(
+                        failures[k], IntegrityError)
+                    try:
+                        return self._read_blob_at(blob_id, loc)
+                    except (IntegrityError, OSError) as exc:
+                        failures[k] = exc
+                    finally:
+                        search.quiet_set_aside = False
+                # The packs not asked for, once more in the drives only:
+                # a disc may have gone in at the prompt.
+                search.interactive = False
+                stop_asking = search.stop_asking
+                search.stop_asking = False
+                try:
+                    for k, loc in enumerate(locs):
+                        if asked[k] or _failure_rank(failures[k]) != 1:
+                            continue
+                        try:
+                            return self._read_blob_at(blob_id, loc)
+                        except (IntegrityError, OSError) as exc:
+                            failures[k] = exc
+                finally:
+                    search.stop_asking = stop_asking
+        finally:
+            search.interactive = asks
+        worst = max(range(len(failures)),
+                    key=lambda k: (_failure_rank(failures[k]), asked[k], -k))
+        raise failures[worst]
+
+    def _read_blob_at(self, blob_id: str, loc: BlobLocation) -> bytes:
+        """Read the blob *blob_id* at *loc*: one pack, every copy of it
+        (#1072), with the reason a failure is listed with."""
         try:
             # #1072: a copy whose bytes fail authentication is set aside
             # and another copy is read; when none is left, the first
@@ -2543,7 +2714,20 @@ class PurePythonRestorer:
                         hardlink_map.setdefault(hl_key, node_path)
 
                 elif node_type == "dir":
-                    node_path.mkdir(exist_ok=True)
+                    try:
+                        node_path.mkdir(exist_ok=True)
+                    except OSError as exc:
+                        if (exc.errno in _DISK_FULL_ERRNOS or self._strict
+                                or _target_error_reason(
+                                    exc.errno, writing=False) is not None):
+                            raise
+                        # #1187: listed once, as a folder, and nothing
+                        # in it is tried (tier 1's words).
+                        self._not_restored(
+                            f"{node_path}/",
+                            _target_fail_reason(exc, _FOLDER_NOT_MADE,
+                                                writing=False))
+                        continue
                     # #1073: a read-only folder an earlier run finished
                     # (0555, as Go's module cache) is opened up while
                     # it is filled; its own mode is set again below.
@@ -2707,14 +2891,18 @@ class PurePythonRestorer:
 
         bytes_written = 0
         writing = False  # #1059: while the data is written
+        # #784: never write through a link at the partial file's path:
+        # remove whatever is there, and open without following one.
+        # os.replace below swaps a link at the final path for the file
+        # itself.  #1187: what cannot be removed (a folder) lists the
+        # file with the partial file's name, as tier 1 does.
+        in_way = _make_way(tmp_path, "file")
+        if in_way is not None:
+            if self._strict:
+                raise IsADirectoryError(errno.EISDIR, in_way, str(tmp_path))
+            self._not_restored(str(path), f"{in_way}: {tmp_path.name}")
+            raise _NodeFailed
         try:
-            # #784: never write through a link at the partial file's
-            # path: remove whatever is there, and open without following
-            # one.  os.replace below swaps a link at the final path for
-            # the file itself.
-            if _make_way(tmp_path, "file") is not None:
-                raise IsADirectoryError(errno.EISDIR, "a folder is in the way",
-                                        str(tmp_path))
             fd = os.open(
                 tmp_path,
                 os.O_WRONLY | os.O_CREAT | os.O_TRUNC
@@ -2757,11 +2945,11 @@ class PurePythonRestorer:
                 raise _disk_full_abort(Path(self._shown(path)), exc) from exc
             if self._strict:
                 raise
-            why = (_target_error_reason(exc.errno, writing=writing)
-                   if isinstance(exc, OSError) else None)
-            if why is not None:
-                # #1059: a name or a size the target cannot hold.
-                self._not_restored(str(path), why)
+            if isinstance(exc, OSError):
+                # #1059: a name or a size the target cannot hold; #1187:
+                # any other error the target gives, in tier 1's words.
+                self._not_restored(str(path), _target_fail_reason(
+                    exc, _FILE_NOT_WRITTEN, writing=writing))
                 raise _NodeFailed from exc
             self._record_failure(path, "", exc)
             raise _NodeFailed from exc
@@ -3289,7 +3477,8 @@ def snapshot_source(snap: SnapshotMeta) -> tuple[str, tuple[str, ...]]:
     if _CONTAINER_ID.fullmatch(host):
         host = ""
     paths = snap.paths if isinstance(snap.paths, list) else []
-    return host, tuple(sorted(str(p) for p in paths))
+    # An element that is not a string is no folder (as tier 1).
+    return host, tuple(sorted(p for p in paths if isinstance(p, str)))
 
 
 def other_sources(

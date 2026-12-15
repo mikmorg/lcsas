@@ -195,6 +195,23 @@ visible_text(char *out, const char *s, size_t n)
     return o;
 }
 
+void
+lcsas_fput_visible(FILE *o, const char *s, size_t n)
+{
+    size_t i = 0;
+    while (i < n) {
+        unsigned char c = (unsigned char)s[i];
+        size_t k = utf8_seq_len((const unsigned char *)s + i, n - i);
+        if (c < 0x20 || c == 0x7F || k == 0) {
+            fprintf(o, "\\x%02x", (unsigned)c);
+            k = 1;
+        } else {
+            fwrite(s + i, 1, k, o);
+        }
+        i += k;
+    }
+}
+
 /* "<dir>/<name>\t<reason>\t" with each part made visible; malloc'd,
  * or NULL when out of memory.  A NULL `name` makes `dir` the whole
  * path (#909: a file whose data cannot be read, or a folder whose
@@ -940,6 +957,10 @@ static char g_partial[4096 + PARTIAL_NAME_LEN + 1];
 static char g_old_partial[4096 + sizeof OLD_PARTIAL_SUFFIX];
 static char g_reason[96];
 
+/* #1187: the start of the reason a file the target would not take is
+ * listed with (target_fail_reason). */
+#define FILE_NOT_WRITTEN "the file could not be written"
+
 void
 lcsas_partial_name(const char *name, size_t len, char out[32])
 {
@@ -962,6 +983,20 @@ lcsas_target_error_reason(int err, int writing)
     return NULL;
 }
 
+/* #1187: the reason a file (`what` "the file could not be written") or
+ * a folder ("the folder could not be made") the target would not take
+ * is listed with: #1059's words for a name or a size it cannot hold,
+ * else `what` and the system's words for `err` ("Permission denied").
+ * Written to `out` (96 bytes).  Tier 3 lists the item too. */
+static void
+target_fail_reason(int err, int writing, const char *what, char *out)
+{
+    const char *why = lcsas_target_error_reason(err, writing);
+    if (why) strcpy(out, why);
+    else sprintf(out, "%.30s: %.60s", what,
+                 err ? strerror(err) : "unknown error");
+}
+
 /* #1058: the partial file's path for `target_path` (dir "/" name) in
  * g_partial.  The walk joins every path with '/', and a name holds no
  * '/', so the last one ends the folder. */
@@ -982,8 +1017,10 @@ partial_path(const char *target_path)
  * an earlier restore left there is replaced only by a complete file,
  * and kept as it was when this one fails.  Returns 0; TREE_ITEM_LISTED
  * when the file's data could not be read, or the target file system
- * cannot hold its name or its size (#1059: it is listed, nothing is left
- * at either path); LCSAS_TREE_DISK_FULL; or -1 (the walk stops). */
+ * cannot hold its name or its size (#1059), or would not take the file
+ * for another reason (#1187): it is listed, nothing is left at either
+ * path; LCSAS_TREE_DISK_FULL; or -1 (the walk stops: out of memory, or
+ * 'q' at the disc prompt). */
 static int
 restore_file_node(const char *repo_path,
                   const lcsas_master_key *mk,
@@ -1180,13 +1217,15 @@ restore_file_node(const char *repo_path,
      * inside lcsas_create_file gets clobbered by the content loop.
      * Setting them ONE LAST TIME after the loop sticks. */
     /* #909, #784: never write through what is at the partial file's
-     * path: a link or an old partial file is removed, a folder stops
-     * the restore. */
+     * path: a link or an old partial file is removed, a folder lists
+     * the file. */
     why = make_way(partial, WANT_FILE);
     if (why) {
-        fprintf(stderr, "ERROR: %s: %s\n", partial, why);
-        errno = 0;
-        return -1;
+        /* #1187: listed, as in tier 3; the walk goes on. */
+        sprintf(reason, "%.60s: %.31s", why,
+                partial + strlen(partial) - PARTIAL_NAME_LEN);
+        nr_report_entry(rep, NR_FAILED, target_path, NULL, 0, reason, 0);
+        return TREE_ITEM_LISTED;
     }
     {
         final_posix_mode = node_posix_mode(src, toks, node_idx, 0644);
@@ -1214,14 +1253,12 @@ restore_file_node(const char *repo_path,
             errno = saved_errno;
             return LCSAS_TREE_DISK_FULL;
         }
-        /* #1059: an error about this item (the partial file's path is
-         * too long, say) lists it; the walk goes on. */
-        why = lcsas_target_error_reason(saved_errno, 0);
-        if (why) {
-            nr_report_entry(rep, NR_FAILED, target_path, NULL, 0, why, 0);
-            return TREE_ITEM_LISTED;
-        }
-        return -1;
+        /* #1059, #1187: any other error lists the file (the partial
+         * file's path is too long, the folder may not be written to, an
+         * antivirus holds it); the walk goes on. */
+        target_fail_reason(saved_errno, 0, FILE_NOT_WRITTEN, reason);
+        nr_report_entry(rep, NR_FAILED, target_path, NULL, 0, reason, 0);
+        return TREE_ITEM_LISTED;
     }
 
     if (content_idx < 0 || toks[content_idx].type != LCSAS_JSON_ARRAY) {
@@ -1259,10 +1296,13 @@ restore_file_node(const char *repo_path,
                 rc = TREE_ITEM_LISTED; break;
             }
             {
-                int brc = lcsas_repo_read_blob(repo_path, mk, loc, locator,
-                                               &blob, &blob_len);
+                /* #1241: every pack the index lists the blob in. */
+                const lcsas_blob_loc *bad = loc;
+                int brc = lcsas_repo_read_blob_any(repo_path, mk, ix, loc,
+                                                   locator, &blob, &blob_len,
+                                                   &bad);
                 if (brc != 0) {
-                    rc = read_fail_reason(brc, loc->pack_id, locator, reason)
+                    rc = read_fail_reason(brc, bad->pack_id, locator, reason)
                          == 0 ? TREE_ITEM_LISTED : -1;
                     break;
                 }
@@ -1300,14 +1340,12 @@ restore_file_node(const char *repo_path,
                         errno = saved_errno;
                         free(blob); rc = LCSAS_TREE_DISK_FULL; break;
                     }
-                    /* #1059: EFBIG (a file over 4 GiB on FAT32) lists
-                     * the file; the walk goes on. */
-                    why = lcsas_target_error_reason(saved_errno, 1);
-                    if (why) {
-                        strcpy(reason, why);
-                        free(blob); rc = TREE_ITEM_LISTED; break;
-                    }
-                    free(blob); rc = -1; break;
+                    /* #1059, #1187: EFBIG (a file over 4 GiB on FAT32)
+                     * or any other error lists the file; the walk goes
+                     * on. */
+                    target_fail_reason(saved_errno, 1, FILE_NOT_WRITTEN,
+                                       reason);
+                    free(blob); rc = TREE_ITEM_LISTED; break;
                 }
             }
             lcsas_progress_tick(progress, (unsigned long long)blob_len);
@@ -1410,16 +1448,12 @@ restore_file_node(const char *repo_path,
             (void)unlink(partial);
             /* #1059: the partial file's name is plain hex (#1058), so a
              * name the target file system cannot hold (too long, or
-             * holding ':' on FAT32) fails here, at its own name: list
+             * holding ':' on FAT32) fails here, at its own name.
+             * #1187: so does a file an antivirus holds on Windows.  List
              * it and go on. */
-            why = lcsas_target_error_reason(saved_errno, 0);
-            if (why) {
-                nr_report_entry(rep, NR_FAILED, target_path, NULL, 0, why,
-                                0);
-                return TREE_ITEM_LISTED;
-            }
-            errno = saved_errno;
-            return -1;
+            target_fail_reason(saved_errno, 0, FILE_NOT_WRITTEN, reason);
+            nr_report_entry(rep, NR_FAILED, target_path, NULL, 0, reason, 0);
+            return TREE_ITEM_LISTED;
         }
 #ifndef _WIN32
         if (hl_record) {
@@ -1794,10 +1828,12 @@ tree_restore_recurse(const char *repo_path,
         return 0;
     }
     {
-        int brc = lcsas_repo_read_blob(repo_path, mk, loc, locator,
-                                       &blob, &blob_len);
+        /* #1241: every pack the index lists the tree blob in. */
+        const lcsas_blob_loc *bad = loc;
+        int brc = lcsas_repo_read_blob_any(repo_path, mk, ix, loc, locator,
+                                           &blob, &blob_len, &bad);
         if (brc != 0) {
-            if (read_fail_reason(brc, loc->pack_id, locator, g_reason) != 0) {
+            if (read_fail_reason(brc, bad->pack_id, locator, g_reason) != 0) {
                 return -1;
             }
             nr_report_entry(rep, NR_FAILED, target_dir, NULL, 0, g_reason,
@@ -1998,19 +2034,18 @@ tree_restore_recurse(const char *repo_path,
                         goto out;
                     }
                     /* #1059: a name the target file system cannot hold
-                     * (too long; ':' on FAT32): the folder is listed
-                     * once, as a folder, and nothing in it is tried. */
-                    why = lcsas_target_error_reason(saved_errno, 0);
-                    if (why) {
-                        nr_report_entry(rep, NR_FAILED, node_path, NULL, 0,
-                                        why, NR_FOLDER);
-                        continue;
-                    }
-                    /* Other mkdir failures stay best-effort:
-                     * mkdir_p returns 0 on EEXIST so this is a real
-                     * filesystem problem (perms, ENOENT path race,
-                     * read-only mount).  Continue and let later
-                     * operations surface the underlying issue. */
+                     * (too long; ':' on FAT32), and #1187 any other error
+                     * (mkdir_p returns 0 on EEXIST, so this is a folder
+                     * that may not be written to, a read-only mount, a
+                     * share that refuses the name): the folder is listed
+                     * once, as a folder, and nothing in it is tried, as
+                     * in tier 3. */
+                    target_fail_reason(saved_errno, 0,
+                                       "the folder could not be made",
+                                       g_reason);
+                    nr_report_entry(rep, NR_FAILED, node_path, NULL, 0,
+                                    g_reason, NR_FOLDER);
+                    continue;
                 }
                 /* mkdir_p hardcodes 0700 for intermediates; the leaf
                  * directory's mode comes from the tree node's "mode"

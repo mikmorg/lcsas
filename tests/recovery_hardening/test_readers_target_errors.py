@@ -280,3 +280,156 @@ def test_case_clash_reason_quoted_whole_in_the_pages() -> None:
             f"{page} quotes the clash reason {text.count(CLASH)} time(s), "
             f"want {times}: {CLASH!r}")
         assert "upper/lower case; this computer" not in text, page
+
+
+# ── #1187 ────────────────────────────────────────────────────────────
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0,
+                    reason="needs a non-root POSIX user (DAC)")
+@pytest.mark.parametrize("reader", ["tier1", "tier3"])
+def test_items_the_target_refuses_are_listed(
+        reader: str, tmp_path: Path,
+        tmp_path_factory: pytest.TempPathFactory) -> None:
+    """#1187: a file or folder the target will not take for a reason
+    #1059 does not name (here a folder this user may not write to,
+    EACCES) is listed and the restore goes on, exit 4.  Tier 1 stopped
+    the whole restore at the first such file ("tree restore failed",
+    exit 1); tier 3 already went on, with the error's Python class and
+    message as the reason; both now give tier 1's words, with the
+    system's text for the error.  The restore folder holds an
+    earlier restore's sub/, which can be written; RESTORE_FAILURES.txt
+    cannot be (the lines on the screen say what was not restored)."""
+    repo = build_repo(tmp_path, {"a.txt": b"A", "new": {"n.txt": b"N"},
+                                 "sub": {"s.txt": b"S"}})
+    target = tmp_path / "out"
+    (target / "sub").mkdir(parents=True)
+    target.chmod(0o555)
+    try:
+        res = _restore(reader, repo, target, tmp_path, tmp_path_factory)
+    finally:
+        target.chmod(0o755)
+    assert res.returncode == 4, res.stderr
+    assert "tree restore failed" not in res.stderr
+    assert (target / "sub" / "s.txt").read_bytes() == b"S"
+    assert not (target / "a.txt").exists()
+    assert not (target / "new").exists()
+    # The same words in both readers (tier 3 gave the error's Python
+    # class and message before).
+    assert (f"NOT RESTORED: {target}/a.txt (the file could not be "
+            "written: Permission denied)") in res.stderr
+    assert (f"NOT RESTORED: {target}/new/ (the folder could not be "
+            "made: Permission denied)") in res.stderr
+
+
+# ── #1241 ────────────────────────────────────────────────────────────
+
+
+def _twins(tmp_path: Path, item: str = "b") -> tuple[Path, str, str]:
+    """Every blob in two packs; the two packs of *item*'s blob ("" the
+    root folder's tree) in the order the readers try them (pack id
+    order)."""
+    layout: dict[str, list[str]] = {}
+    repo = build_repo(tmp_path, {"a": b"alpha\n", "b": b"beta\n"},
+                      pack_per_blob=True, layout=layout, twin_packs=True)
+    pack = layout[item][0]
+    first, second = sorted([pack, layout[f"twin-{pack}"][0]])
+    return repo, first, second
+
+
+@pytest.mark.parametrize("reader", ["tier1", "tier3"])
+@pytest.mark.parametrize("gone", ["first", "second"])
+@pytest.mark.parametrize("item", ["b", ""], ids=["file", "root-tree"])
+def test_a_blob_in_two_packs_is_read_from_either(
+        reader: str, gone: str, item: str, tmp_path: Path,
+        tmp_path_factory: pytest.TempPathFactory) -> None:
+    """#1241: the index lists every blob in two packs (as after a prune
+    that repacked); with either one gone, both readers restore it: a
+    file's data and the root folder's tree.  Before, each read one pack
+    only, and not the same one."""
+    repo, first, second = _twins(tmp_path, item)
+    pack = first if gone == "first" else second
+    (repo / "data" / pack[:2] / pack).unlink()
+    target = tmp_path / "out"
+    res = _restore(reader, repo, target, tmp_path, tmp_path_factory)
+    assert res.returncode == 0, res.stderr
+    assert (target / "b").read_bytes() == b"beta\n"
+    assert (target / "a").read_bytes() == b"alpha\n"
+    assert "pack not found" not in res.stderr
+
+
+@pytest.mark.parametrize("reader", ["tier1", "tier3"])
+def test_a_blob_in_no_pack_names_the_first(
+        reader: str, tmp_path: Path,
+        tmp_path_factory: pytest.TempPathFactory) -> None:
+    """#1241: neither pack there: both readers list the file with the
+    first pack (tier 1 names it once on the screen, #1046)."""
+    repo, first, second = _twins(tmp_path)
+    for pack in (first, second):
+        (repo / "data" / pack[:2] / pack).unlink()
+    target = tmp_path / "out"
+    res = _restore(reader, repo, target, tmp_path, tmp_path_factory)
+    assert res.returncode == 4, res.stderr
+    assert rows(target) == [("b", f"pack not found: {first}")]
+    if reader == "tier1":
+        bare = [ln for ln in res.stderr.splitlines()
+                if ln.startswith("pack not found: ")]
+        assert bare == [f"pack not found: {first}"], res.stderr
+
+
+# ── #1191 ────────────────────────────────────────────────────────────
+
+_FAMILY1: dict[str, object] = {"time": "2026-12-01T02:00:00Z",
+                               "paths": ["/data/family1"],
+                               "hostname": "host-a"}
+_FAMILY2: dict[str, object] = {"time": "2026-12-01T02:00:41Z",
+                               "paths": ["/data/family2"],
+                               "hostname": "host-a"}
+_LAPTOP: dict[str, object] = {"time": "2026-12-01T01:00:00Z",
+                              "paths": ["/data/family2"],
+                              "hostname": "laptop"}
+
+
+def _note(err: str) -> list[str]:
+    """The "latest" note (#1191) without the readers' prefixes: from its
+    first line to the end of the output."""
+    lines = [re.sub(r"^\[(lcsas-restore|restic-fallback)\] ", "", ln)
+             for ln in err.splitlines()]
+    for i, line in enumerate(lines):
+        if line.startswith("Note: a restore takes one snapshot"):
+            return lines[i:]
+    return []
+
+
+@pytest.mark.parametrize("snapshots,fail", [
+    pytest.param([_FAMILY1, _FAMILY2], False, id="other-folders"),
+    pytest.param([_LAPTOP, _FAMILY1, _FAMILY2], False, id="two-computers"),
+    pytest.param([_FAMILY1, _FAMILY2], True, id="not-all-restored"),
+    pytest.param([{**_FAMILY2, "time": "2026-11-01T02:00:00Z"}, _FAMILY2],
+                 False, id="same-folders"),
+])
+def test_latest_note_is_the_same_in_both_readers(
+        snapshots: list[dict[str, object]], fail: bool, tmp_path: Path,
+        tmp_path_factory: pytest.TempPathFactory) -> None:
+    """#1191: after a restore of "latest" both readers name the
+    snapshots of other folders (or computers) made within a day of it,
+    in the same words, last; also when an item was not restored."""
+    layout: dict[str, list[str]] = {}
+    repo = build_repo(tmp_path, {"a": b"alpha\n", "b": b"beta\n"},
+                      pack_per_blob=True, layout=layout,
+                      snapshots=snapshots)
+    if fail:
+        pack = layout["b"][0]
+        (repo / "data" / pack[:2] / pack).unlink()
+    got = {}
+    for reader in ("tier1", "tier3"):
+        target = tmp_path / f"out-{reader}"
+        res = _restore(reader, repo, target, tmp_path, tmp_path_factory)
+        assert res.returncode == (4 if fail else 0), res.stderr
+        got[reader] = _note(res.stderr)
+    assert got["tier1"] == got["tier3"]
+    if snapshots[0] is _FAMILY1 or snapshots[0] is _LAPTOP:
+        assert got["tier1"], "no note"
+        assert got["tier1"][-1] == "      run again with --snapshot ID."
+    else:
+        assert got["tier1"] == []

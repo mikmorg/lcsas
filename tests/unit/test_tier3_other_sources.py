@@ -205,6 +205,8 @@ def test_two_hosts_same_paths_and_subsets() -> None:
         ("3f2a9c0d1e2f", ["/a"], ("", ("/a",))),   # a container ID
         ("3F2A9C0D1E2F", ["/a"], ("3F2A9C0D1E2F", ("/a",))),
         (None, "not a list", ("", ())),   # damaged: counted as empty
+        # Not a string: no folder, as tier 1 (#1191 review).
+        ("h", ["/b", 7, None, ["/n"], "/a"], ("h", ("/a", "/b"))),
     ],
 )
 def test_snapshot_source(hostname: object, paths: object,

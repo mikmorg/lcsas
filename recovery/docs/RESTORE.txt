@@ -500,7 +500,19 @@ to do:
   * "a folder with this name is already there": the folder you
     restored into holds an earlier restore, with a folder where this
     backup has a file or a link.  The restore never deletes a folder.
-    Restore into a new, empty folder instead.
+    Restore into a new, empty folder instead.  When a name that starts
+    with .lcsas- follows the colon, a folder of that name is where the
+    restore writes a file before it is complete: move that folder away
+    and run the same restore again.
+  * "the item already there with this name cannot be removed" or (on
+    Windows) "a link or junction with this name is already there",
+    then a colon and a name that starts with .lcsas-: something an
+    earlier restore or another program left in the folder you
+    restored into sits where the restore writes a file before it is
+    complete, and the restore may not remove it.  Remove that
+    leftover (the name after the colon, in the same folder as the
+    file listed), then run the same restore again into the same
+    folder.  The files already restored are skipped.
   * "pack not found: <id>": the data disc that holds this part of the
     backup was not in a drive, and the restore could not ask for it
     (it asks only on a terminal).  Insert that disc and run the same
@@ -545,6 +557,19 @@ to do:
     over 4 GiB and no name with : ? * < > | or a double quote).
     Restore into a folder on another drive, formatted NTFS, ext4 or
     APFS.  Nothing is left at the item's path.
+  * "the file could not be written" or "the folder could not be
+    made", then a colon and a reason: the computer would not let the
+    restore write this item into the folder you restored into.  After
+    the colon is the computer's own reason, such as Permission denied
+    (a folder you may not write to; on Windows, often an anti-virus
+    program that held or blocked the file).  Those words are the
+    system's own message, and they can differ from one computer to
+    another.  It is often a passing problem: run the same
+    restore again, into the same folder, from the META disc.  The
+    files already restored are skipped.  If the same items fail again,
+    restore into a folder on another drive.  Nothing is left at the
+    item's path; a copy an earlier restore put there is kept as it
+    was.
   * "same name as another item in this folder apart from upper/lower
     case or trailing dots and spaces; this computer treats them as
     one": the backup has, say, both README and readme in one folder,

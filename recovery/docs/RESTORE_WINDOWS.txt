@@ -800,6 +800,21 @@ RESTORE FOLDER NOTES
     name") and the restore finishes everything else (exit code 4).
     Restore to an NTFS drive (your C: drive is one) to get them.
 
+  * A file Windows would not let the restore write (an anti-virus
+    program held or blocked it, or a network drive refused it) is
+    listed in RESTORE_FAILURES.txt ("the file could not be written",
+    then the reason Windows gave, such as Permission denied), and the
+    restore finishes everything else (exit code 4).  Run the same restore
+    again into the same folder: the files already restored are
+    skipped.  If the same files fail again, restore to another drive.
+    A reason that ends in a colon and a name starting with .lcsas-
+    ("a folder with this name is already there", "a link or junction
+    with this name is already there", "the item already there with
+    this name cannot be removed") means a leftover of that name sits
+    in the folder of the file listed, where the restore writes the
+    file before it is complete.  Delete that leftover, then run the
+    same restore again into the same folder.
+
   * Symlinks in the original archive are NOT restored on Windows.
     Creating Windows symlinks requires the SeCreateSymbolicLink
     privilege which we do not request.  The corresponding restored

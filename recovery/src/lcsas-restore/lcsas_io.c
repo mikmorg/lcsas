@@ -124,18 +124,26 @@ lcsas_create_file(const char *path, unsigned int mode)
      * part-written (q at the swap prompt, Ctrl-C, power loss, disk
      * full) could never be reopened by a resume: EACCES on every run.
      * A part-written read-only file left by an older build is made
-     * writable once and the open retried. */
+     * writable once and the open retried.
+     *
+     * #1187: errno is the open's when there is nothing to retry: the
+     * lstat of a file that is not there left ENOENT, so a folder that
+     * may not be written to listed every file "No such file or
+     * directory".  After a retry it is the second open's. */
 #ifndef _WIN32
     (void)mode;
     fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_BINARY | O_NOFOLLOW,
               (mode_t)0600);
     if (fd < 0 && errno == EACCES) {
         struct stat st;
+        int open_errno = errno;
         if (lstat(path, &st) == 0 && S_ISREG(st.st_mode)
                 && chmod(path, (mode_t)0600) == 0) {
             fd = open(path,
                       O_WRONLY | O_CREAT | O_TRUNC | O_BINARY | O_NOFOLLOW,
                       (mode_t)0600);
+        } else {
+            errno = open_errno;
         }
     }
 #else

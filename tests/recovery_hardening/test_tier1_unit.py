@@ -1116,10 +1116,11 @@ def test_fixture_broken_snapshot_lists_and_exits_4(tmp_path: Path) -> None:
 @pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0,
                     reason="needs a non-root POSIX user (DAC)")
 def test_fixture_unwritable_target_restore_fails(tmp_path: Path) -> None:
-    """A target folder this user cannot write to: the first file cannot
-    be created, which stops the walk (#909 lists only data that cannot
-    be read), so main.c prints "ERROR: tree restore failed" and exits 1
-    -- the main path's response when lcsas_tree_restore returns -1."""
+    """A target folder this user cannot write to: no file or folder can
+    be made.  #1187: each is listed ("the file could not be written:
+    Permission denied") and the walk goes on, as tier 3's does, so the
+    restore ends "finished with errors", exit 4.  It stopped at the
+    first file before ("ERROR: tree restore failed", exit 1)."""
     repo = _fixture_repo()
     if repo is None:
         pytest.skip("fixture repo not generated; run gen_fixture.py")
@@ -1139,8 +1140,11 @@ def test_fixture_unwritable_target_restore_fails(tmp_path: Path) -> None:
     finally:
         target.chmod(0o755)
     err = (res.stdout + res.stderr).lower()
-    assert res.returncode == 1, err
-    assert "tree restore failed" in err, err
+    assert res.returncode == 4, err
+    assert "tree restore failed" not in err, err
+    assert "finished with errors" in err, err
+    assert ("could not be written: permission denied" in err
+            or "could not be made: permission denied" in err), err
 
 
 def test_fixture_target_unwritable_fails_cleanly(tmp_path: Path) -> None:
