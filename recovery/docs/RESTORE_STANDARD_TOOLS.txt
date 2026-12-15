@@ -33,7 +33,7 @@ Every disc is written as an RS03 error-correction image (dvdisaster's format),
 so a scratched disc can usually still be read.  Repair the disc image with
 EITHER tool -- use whichever you can run:
 
-  dvdisaster:  dvdisaster -r -i disc.iso        the format LCSAS writes; the
+  dvdisaster:  dvdisaster -i disc.iso -f        the format LCSAS writes; the
                                                 tool is still in most distros
                                                 (upstream is dormant but forks
                                                 exist)
@@ -67,12 +67,25 @@ backup set is one restic repository).  Then:
 
     # 2a. Merge the pack files from EVERY disc into one data/ tree.
     #     (The data/<xx>/<pack-id> layout is restic's native layout; merging
-    #      is just copying -- identical files on two discs are harmless.
+    #      is just copying.  A pack on two discs is the same file, and
+    #      the copy from the disc listed LAST in the loop is the one kept.
     #      A disc's folders are read-only and cp copies that, so chmod
     #      makes the copy writable again before the next disc adds to
-    #      the same folders.  If cp reports an error reading a disc,
-    #      repair that disc (step 1) and run the loop again: a copy cut
-    #      short may have replaced a good file from another disc.)
+    #      the same folders.
+    #      If cp reports an error reading a disc, repair that disc
+    #      (step 1) and run the loop again.  If it still reports errors,
+    #      a pack it cut short may have replaced the good copy from a
+    #      disc listed before it: put that disc FIRST in the list and
+    #      run the loop again, so every other disc's copy is made after
+    #      it.  Several such discs all go before every good disc.  Leave
+    #      a disc out only if another disc with the same label holds the
+    #      same data: a pack only it holds is lost otherwise.
+    #      If two discs with the same data are damaged in different
+    #      packs, no order works: repair one of them (step 1), or
+    #      restore with the Python reader (python_reader.py, on this
+    #      disc and on every data disc; see RESTORE.txt) with both discs
+    #      mounted at once, each named with its own --mount-point: when
+    #      a copy of a pack is damaged, it reads the other disc's copy.)
     for d in /mnt/disc1 /mnt/disc2 /mnt/disc3 ; do        # list ALL your discs
         cp -R "$d"/data/. "$REPO/data/"
         chmod -R u+w "$REPO/data"
@@ -149,7 +162,9 @@ NOTES
     (restic 0.14+ / 2022 onward) works, because LCSAS writes restic v2.
   * If restic reports a wrong password, you rebuilt it from the wrong cards or
     the wrong K -- re-check step 3.  If it reports missing packs, you have not
-    mounted every disc -- repeat step 2a for the missing ones.
+    mounted every disc -- repeat step 2a for the missing ones.  If it
+    reports a damaged pack, a disc that cp could not read may have been
+    listed after a good one -- see step 2a.
   * This is one of several recovery tiers.  See TIERS.txt for the full cascade
     and RESTORE.txt for the guided (LCSAS-tool) path.
 ================================================================================

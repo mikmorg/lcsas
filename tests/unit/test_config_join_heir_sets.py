@@ -23,7 +23,15 @@ from lcsas.config.table_join import Reads, TableJoin
 from lcsas.db.connection import get_connection, get_memory_connection
 from lcsas.db.repos import register_repo, set_repo_status
 from lcsas.db.schema import create_all
-from tests.unit.password_state_archive import Archive, Repo, archive, stdout_of
+from tests.unit.password_state_archive import (
+    KEY_NEW,
+    KEY_NOW,
+    KEY_OLD,
+    Archive,
+    Repo,
+    archive,
+    stdout_of,
+)
 
 
 def _config(tmp_path: Path, **tables: str) -> LCSASConfig:
@@ -71,7 +79,7 @@ def _with_unregistered_table(a: Archive, name: str) -> Path:
     mirror = a.root / "mirror" / name
     for sub in ("data", "index", "snapshots", "keys"):
         (mirror / sub).mkdir(parents=True)
-    (mirror / "keys" / "key-new").write_text("{}")
+    (mirror / "keys" / KEY_NEW).write_text("{}")
     (mirror / "config").write_text("{}")
     a.cfg.write_text(a.cfg.read_text()
                      + f'[repos.{name}]\nmirror_path = "{mirror}"\n')
@@ -148,8 +156,8 @@ def test_config_check_offers_the_scan_for_a_tableless_keyed_repository(
     files only at the scan: while a catalog repository that has no table
     records a key file ('videos' here), the scan is offered first."""
     a = archive(tmp_path, [
-        Repo("documents", recorded_key="key-now"),
-        Repo("videos", table=None, recorded_key="key-old", packs=0),
+        Repo("documents", recorded_key=KEY_NOW),
+        Repo("videos", table=None, recorded_key=KEY_OLD, packs=0),
     ])
     mirror = _with_unregistered_table(a, "newset")
     caplog.clear()
@@ -170,7 +178,7 @@ def test_config_check_offers_no_scan_for_a_new_mirror(
     """The common case: every catalog repository has its table (and
     records its key file, as 'repo add' does), and a new mirror's 'repo
     add' was forgotten.  No scan could join the table: none is offered."""
-    a = archive(tmp_path, [Repo("documents", recorded_key="key-now")])
+    a = archive(tmp_path, [Repo("documents", recorded_key=KEY_NOW)])
     mirror = _with_unregistered_table(a, "newset")
     caplog.clear()
     with caplog.at_level(logging.INFO):

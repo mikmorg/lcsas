@@ -204,7 +204,8 @@ def tmp_mirror(tmp_path):
     # Create metadata dirs
     for subdir in ["index", "snapshots", "keys"]:
         (repo / subdir).mkdir(parents=True)
-        (repo / subdir / "dummy.json").write_text("{}")
+        # Named by a 64-character hex id, as rustic names them (#1200).
+        (repo / subdir / ("de" * 32)).write_text("{}")
 
     (repo / "config").write_text('{"version":2}')
 

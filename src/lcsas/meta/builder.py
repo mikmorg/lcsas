@@ -59,6 +59,7 @@ from lcsas.meta.upstream import (
 from lcsas.meta.upstream import payload as upstream_payload
 from lcsas.utils.fs import PYTHON_BYTECODE, is_dir_bounded
 from lcsas.utils.hashing import sha256_file
+from lcsas.utils.pack_layout import is_rustic_file, rustic_files, skip_not_rustic
 
 _logger = logging.getLogger(__name__)
 
@@ -604,6 +605,8 @@ class RepoMetadataResult:
     """
 
     repo_id: str
+    # For the build's log and summary only: volume_info.json leaves it
+    # out, as no path of the building computer goes on a disc (#1201).
     mirror_path: str
     bundled: bool
     detail: str = ""
@@ -615,6 +618,12 @@ class RepoMetadataResult:
     # How many of this repo's packs sit on a volume that still exists.
     # 0 means nothing on any disc needs this repo's keys.
     packs_on_discs: int = 0
+
+
+def _holds_a_key(keys: Path) -> bool:
+    """Whether *keys* is a folder holding a key file rustic reads: one
+    named by a 64-character id (#1200)."""
+    return keys.is_dir() and any(is_rustic_file(p) for p in keys.iterdir())
 
 
 def _raise_mirror_damage(
@@ -877,11 +886,13 @@ class MetaVolumeBuilder:
         # Per-repo metadata keys (issue #367): each repository copied under
         # metadata/<repo>/ must carry its keys/ subtree — without a
         # repository's keys its packs cannot be decrypted, so a missing
-        # keys/ is restore-blocking, not a hedge.
+        # keys/ is restore-blocking, not a hedge.  #1200: a keys/ with no
+        # key file rustic reads (the mirror held only other files, which
+        # are not copied) is as missing.
         metadata_root = self._output / "metadata"
         if metadata_root.is_dir():
             for repo_dir in sorted(metadata_root.iterdir()):
-                if repo_dir.is_dir() and not (repo_dir / "keys").is_dir():
+                if repo_dir.is_dir() and not _holds_a_key(repo_dir / "keys"):
                     missing.append(f"metadata/{repo_dir.name}/keys")
         return missing
 
@@ -1547,6 +1558,11 @@ class MetaVolumeBuilder:
         backup set marker, ``LCSAS_BACKUP_SET.txt`` (rc6 C1): the same file,
         from the same renderer, as on the data discs.
 
+        From ``keys/``, ``index/`` and ``snapshots/`` only rustic's own
+        files are copied, those named by a 64-character id, as on the
+        data discs (#1200): a password file kept in ``keys/`` stays off
+        the disc, and a warning names it.
+
         A ``metadata/`` an earlier build left in the output folder is
         removed first, as the other bundling steps clear theirs (#1075):
         the copies below skip what is already there, so a rebuild kept
@@ -1675,13 +1691,25 @@ class MetaVolumeBuilder:
                     # #1176: as on the data discs (#657), the folder is
                     # kept even when no snapshot is on a burned disc yet.
                     d.mkdir()
-                    for snap in sorted(s.iterdir()):
-                        if snap.is_file() and snap.name in allow:
+                    for snap in rustic_files(s):
+                        if snap.name in allow:
                             shutil.copy2(str(snap), str(d / snap.name))
                 elif s.is_file() and not d.exists():
                     shutil.copy2(str(s), str(d))
                 elif s.is_dir() and not d.exists():
-                    shutil.copytree(str(s), str(d))
+                    # #1200: only rustic's own files, as on the data
+                    # discs, so a password file kept in keys/ stays off.
+                    shutil.copytree(str(s), str(d), ignore=skip_not_rustic)
+                if sub == "keys" and s.is_dir() and not _holds_a_key(d):
+                    # #1200: the folder is there, with no key rustic
+                    # reads; missing_required_contents() fails the build.
+                    _logger.warning(
+                        "Meta disc: the mirror of repository '%s' (%s) has "
+                        "no key file rustic reads in keys/ (one named by a "
+                        "64-character id): without one this disc could not "
+                        "decrypt that repository.", repo_id, mp,
+                    )
+                    continue
                 if d.exists():
                     copied.append(sub)
             marker = markers.get(repo_id)
@@ -2138,6 +2166,9 @@ class MetaVolumeBuilder:
             # live repo's keys are absent and chose to master it anyway.
             # Recorded here so the *disc* carries that fact — years later
             # a restoring heir can tell an accepted gap from a defect.
+            # A not-bundled entry has no mirror path: the building
+            # computer's paths stay off discs (#958, #1201); the build's
+            # log and summary name it for the owner.
             "repo_metadata": {
                 "acknowledged": self._allow_missing_metadata,
                 "bundled": [
@@ -2147,7 +2178,6 @@ class MetaVolumeBuilder:
                 "not_bundled": [
                     {
                         "repo_id": r.repo_id,
-                        "mirror_path": r.mirror_path,
                         "reason": r.detail,
                         "retired": r.retired,
                         "packs_on_discs": r.packs_on_discs,

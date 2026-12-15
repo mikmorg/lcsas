@@ -59,6 +59,8 @@ from lcsas.utils.fs import is_dir_bounded
 from tests.unit.password_state_archive import (
     DOCUMENTS,
     IDS,
+    KEY_NOW,
+    KEY_OLD,
     NOT_SPLIT,
     PHOTOS,
     SPLIT_2_OF_3,
@@ -541,16 +543,16 @@ STATUS_CHANGED = (
 
 
 def _changed_archive(root: Path) -> Archive:
-    """Each mirror's key file is ``key-now``.  photos (split, recorded
+    """Each mirror's key file is ``KEY_NOW``.  photos (split, recorded
     under its name, #571) and documents (not split; its table is named
-    papers) record ``key-old``: their passwords changed.  videos records
+    papers) record ``KEY_OLD``: their passwords changed.  videos records
     the key file its mirror holds, and letters records none."""
     return archive(root, [
         Repo("photos", SPLIT_2_OF_3, record=(2, 3, 4242), name_keyed=True,
-             recorded_key="key-old"),
-        Repo("documents", key="papers", recorded_key="key-old"),
+             recorded_key=KEY_OLD),
+        Repo("documents", key="papers", recorded_key=KEY_OLD),
         Repo("videos", SPLIT_3_OF_5, record=(3, 5, 7),
-             recorded_key="key-now"),
+             recorded_key=KEY_NOW),
         Repo("letters", repo_id="letters-id"),
     ])
 
@@ -588,7 +590,7 @@ def test_status_says_which_passwords_changed(
     ]
     # status records nothing.
     assert _recorded_keys(a) == {
-        "photos": "key-old", "documents": "key-old", "videos": "key-now",
+        "photos": KEY_OLD, "documents": KEY_OLD, "videos": KEY_NOW,
         "letters": ""}
 
 
@@ -606,7 +608,7 @@ def test_stage_refuses_a_changed_split_password(
              + " Nothing was staged."),
         ], flags
         assert _volumes(a) == 0
-        assert _recorded_keys(a)["documents"] == "key-old"
+        assert _recorded_keys(a)["documents"] == KEY_OLD
 
 
 def test_stage_warns_of_a_changed_ordinary_password_and_records_the_key(
@@ -614,9 +616,9 @@ def test_stage_warns_of_a_changed_ordinary_password_and_records_the_key(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     a = archive(tmp_path, [
-        Repo("photos", recorded_key="key-old"),
-        Repo("documents", key="papers", recorded_key="key-old", packs=0),
-        Repo("videos", recorded_key="key-now"),
+        Repo("photos", recorded_key=KEY_OLD),
+        Repo("documents", key="papers", recorded_key=KEY_OLD, packs=0),
+        Repo("videos", recorded_key=KEY_NOW),
     ])
     with said(caplog) as logged:
         assert a.stage() == 0
@@ -627,7 +629,7 @@ def test_stage_warns_of_a_changed_ordinary_password_and_records_the_key(
     # The stage staged a volume: each mirror's key file is recorded, and
     # neither stage nor status says it again.
     assert _recorded_keys(a) == {
-        "photos": "key-now", "documents": "key-now", "videos": "key-now"}
+        "photos": KEY_NOW, "documents": KEY_NOW, "videos": KEY_NOW}
     with said(caplog) as logged:
         assert a.run("status") == 0
     assert _password_records(logged) == []
@@ -645,8 +647,8 @@ def test_status_reads_no_retired_mirror(
     retired mirror on a stale mount costs every ``status`` the probe's
     time limit.  The unit twin of the integration test of this name."""
     a = archive(tmp_path, [
-        Repo("photos", recorded_key="key-old", retired=True),
-        Repo("documents", recorded_key="key-old"),
+        Repo("photos", recorded_key=KEY_OLD, retired=True),
+        Repo("documents", recorded_key=KEY_OLD),
     ])
     retired = a.mirror("photos")
     with looks_under(retired, tmp_path / "looked") as looked:
@@ -675,8 +677,8 @@ def test_status_says_nothing_of_a_mirror_that_is_away_or_does_not_answer(
     import lcsas.cli.commands.status as status_mod
 
     a = archive(tmp_path, [
-        Repo("photos", recorded_key="key-old"),
-        Repo("documents", recorded_key="key-old"),
+        Repo("photos", recorded_key=KEY_OLD),
+        Repo("documents", recorded_key=KEY_OLD),
     ])
     keys = a.mirror("documents") / "keys"
     keys.rename(keys.with_name("keys.away"))

@@ -11,6 +11,10 @@ from lcsas.db.repos import register_repo
 from lcsas.db.schema import create_all
 from lcsas.db.volumes import create_volume
 
+#: A key file's name: a 64-character hex id, as rustic names it.
+#: A disc carries nothing else from keys/, index/ and snapshots/ (#1200).
+K0 = "0" * 63 + "1"
+
 
 class TestCmdMetaBuild:
     def test_meta_build_dispatches(self, capsys):
@@ -335,7 +339,7 @@ class TestCmdMetaBuildGate:
 
         mirror = tmp_path / "mirror" / "family"
         (mirror / "keys").mkdir(parents=True)
-        (mirror / "keys" / "k0").write_text("key-material\n")
+        (mirror / "keys" / K0).write_text("key-material\n")
 
         db = tmp_path / "catalog.db"
         conn = sqlite3.connect(db)
@@ -362,7 +366,7 @@ class TestCmdMetaBuildGate:
         assert result == 0
         assert "bundled for 1 of 2 catalogued repository(ies): family" in caplog.text
         assert "NO keys on this meta disc: gone" in caplog.text
-        assert (out / "metadata" / "family" / "keys" / "k0").is_file()
+        assert (out / "metadata" / "family" / "keys" / K0).is_file()
 
 
 class TestCmdMetaBuildKeyGate:
@@ -390,7 +394,7 @@ class TestCmdMetaBuildKeyGate:
         mirror = tmp_path / "mirror" / "family"
         if mirror_exists:
             (mirror / "keys").mkdir(parents=True)
-            (mirror / "keys" / "k0").write_text("key-material\n")
+            (mirror / "keys" / K0).write_text("key-material\n")
 
         db = tmp_path / "catalog.db"
         conn = get_connection(db)
@@ -512,7 +516,7 @@ class TestCmdMetaBuildKeyGate:
         caplog.clear()
         rc, out = self._build(db, tmp_path, monkeypatch)
         assert rc == 0
-        assert (out / "metadata" / "family" / "keys" / "k0").is_file()
+        assert (out / "metadata" / "family" / "keys" / K0).is_file()
 
     def test_silent_for_no_catalog_build(self, tmp_path, monkeypatch, caplog):
         """LOAD-BEARING. `_bundle_metadata` returns early with no catalog,

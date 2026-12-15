@@ -67,7 +67,7 @@ def _write_consolidate_config(tmp_path, db) -> str:
     # (owner decision Q6), before the --execute prompt.
     for sub in ("index", "snapshots", "keys"):
         (test_mirror / sub).mkdir(exist_ok=True)
-    (test_mirror / "keys" / ("k" * 64)).write_text("{}")
+    (test_mirror / "keys" / ("ce" * 32)).write_text("{}")
     (test_mirror / "config").write_text("{}")
     staging = tmp_path / "staging"
     staging.mkdir(exist_ok=True)

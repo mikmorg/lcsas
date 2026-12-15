@@ -106,6 +106,7 @@ from lcsas.packs.snapshot_coverage import (
 from lcsas.staging.builder import MirrorUnavailableError, StagingBuilder
 from lcsas.staging.data_disc_contents import missing_data_disc_contents
 from lcsas.staging.metadata import (
+    KEYLESS_MIRROR,
     MIRROR_INDEX_CHANGED_HINT,
     DiscMetadataSize,
     HolographicInjector,
@@ -338,6 +339,12 @@ def _unreadable_mirror_message(
                  if repo_cfg is not None else add_table)
         fix_path = (f"mount it or fix its permissions, or, if it has moved, "
                     f"{moved}")
+        if problem == KEYLESS_MIRROR:
+            # #1200: the folder is there, but no key rustic reads is.
+            fix_path = (f"copy the repository's key files (named by a "
+                        f"64-character id) into {mirror / 'keys'} from a "
+                        f"good copy of the repository, or, if this is not "
+                        f"its mirror, {moved}")
     return (
         f"{where}. Every disc carries the index, snapshot and key files of "
         f"every active repository, so stage cannot make discs without "
@@ -1314,9 +1321,14 @@ class BurnOrchestrator:
         ``consolidate --execute`` run it before they scan or ask."""
         refuse_catalog_behind_receipts(self._conn, self.receipts_dir())
 
-    def check_active_mirrors(self) -> None:
+    def check_active_mirrors(self, command: str = "stage") -> None:
         """Owner decision Q6 (rc14): refuse the stage when the mirror of
         an active repository cannot be read.
+
+        #1200: it also refuses a ``password_file`` kept inside a mirror
+        (:func:`lcsas.config.settings.refuse_password_files_in_mirrors`,
+        a :class:`~lcsas.exceptions.ConfigError` naming *command*): the
+        stage copies from every mirror onto every disc.
 
         Every disc carries every active repository's metadata, whatever
         ``--repo``, ``--for-location`` or the collection selects, so every
@@ -1331,8 +1343,10 @@ class BurnOrchestrator:
         repository's metadata its mirror holds would be a guess.
         """
         from lcsas.config.mirrors import mirror_path
+        from lcsas.config.settings import refuse_password_files_in_mirrors
         from lcsas.db.repos import REPO_STATUS_RETIRED
 
+        refuse_password_files_in_mirrors(self._config, command)
         join = self._join()
         join.refuse_any("Nothing was staged.")
         for repo in sorted(join.repositories, key=lambda r: r.name):

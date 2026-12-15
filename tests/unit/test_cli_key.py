@@ -42,7 +42,12 @@ def _write_pw_file(path: Path, pw: bytes = PASSWORD, trailing_nl: bool = True) -
     return path
 
 
-def _make_key_file(keys_dir: Path, password: bytes, name: str = "key0") -> Path:
+#: The default key file's name: a 64-character hex id, as rustic names its
+#: key files (stage copies, and needs, only such files: #1200).
+KEY0 = "e0" * 32
+
+
+def _make_key_file(keys_dir: Path, password: bytes, name: str = KEY0) -> Path:
     """Write a restic-format key file under *keys_dir* unlockable by *password*.
 
     Uses scrypt with a small N for test speed (real restic uses 2^15).  The

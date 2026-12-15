@@ -957,6 +957,63 @@ def validate_config(config: LCSASConfig) -> list[str]:
     return errors
 
 
+def _mirror_holding(password_file: Path, config: LCSASConfig) -> str | None:
+    """The name of the repository whose mirror holds *password_file*, or
+    None.  A path that cannot be resolved is left to the other checks."""
+    try:
+        pw = password_file.resolve()
+        for name, repo in sorted(config.repositories.items()):
+            if repo.mirror_path.resolve() in pw.parents:
+                return name
+    except (OSError, RuntimeError):
+        return None
+    return None
+
+
+def password_files_in_mirrors(config: LCSASConfig) -> list[str]:
+    """#1200: one message per ``password_file`` kept inside a mirror.
+
+    ``stage`` and ``meta build`` copied a mirror's metadata onto every
+    disc, and a password file kept in it (``<mirror>/keys/``: the
+    folder's name invites it) went on every disc in plaintext.  They now
+    copy only rustic's own files, and the commands that put a mirror on
+    a disc or an image refuse a password file inside any mirror, at its
+    root too (:func:`refuse_password_files_in_mirrors`).  ``lcsas config
+    check`` reports it as an error.  ``scan`` and ``restore`` put
+    nothing on a disc and do not refuse it.
+    """
+    out = []
+    for name, repo in sorted(config.repositories.items()):
+        if repo.password_file is None or not repo.password_file.exists():
+            continue
+        mirror = _mirror_holding(repo.password_file, config)
+        if mirror is not None:
+            out.append(
+                f"repository '{name}': password_file is inside the mirror "
+                f"of repository '{mirror}': {repo.password_file}. 'lcsas "
+                f"stage' and 'lcsas meta build' copy from every mirror onto "
+                f"every disc (its config file, and rustic's files in its "
+                f"keys/, index/ and snapshots/ folders), so keep the "
+                f"password out of the mirrors. Move the file out of the "
+                f"mirror and change password_file to its new place."
+            )
+    return out
+
+
+def refuse_password_files_in_mirrors(config: LCSASConfig, command: str) -> None:
+    """Raise :class:`~lcsas.exceptions.ConfigError` when a password file
+    is inside a mirror (:func:`password_files_in_mirrors`): *command*
+    (``stage``, ``consolidate``, ``meta build``) puts mirrors on discs."""
+    problems = password_files_in_mirrors(config)
+    if problems:
+        from lcsas.exceptions import ConfigError
+
+        raise ConfigError(
+            " ".join(problems) + f" 'lcsas {command}' did nothing.",
+            recovery_hint="'lcsas config check' lists every such file.",
+        )
+
+
 def _is_writable(path: Path) -> bool:
     """Check if a path is writable using os.access."""
     return os.access(path, os.W_OK)

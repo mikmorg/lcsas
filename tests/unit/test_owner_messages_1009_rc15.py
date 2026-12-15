@@ -44,7 +44,7 @@ def _install(tmp_path: Path, tables: str = "", defaults: str = "") -> dict[str, 
     # Readable enough for the stage's mirror check (Q6).
     for sub in ("index", "snapshots", "keys"):
         (mirror / sub).mkdir()
-    (mirror / "keys" / ("k" * 64)).write_text("{}")
+    (mirror / "keys" / ("ce" * 32)).write_text("{}")
     (mirror / "config").write_text("{}")
     (mirror / "data" / "ab" / ("ab" * 32)).write_bytes(b"x" * 100)
     cfg = tmp_path / "lcsas.toml"

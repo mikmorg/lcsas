@@ -108,7 +108,8 @@ def _catalog(tmp_path: Path) -> Path:
     mirror = tmp_path / "mirror" / "fam"
     for sub in ("index", "snapshots", "keys"):
         (mirror / sub).mkdir(parents=True)
-        (mirror / sub / "dummy").write_text("{}")
+        # Named by a 64-character hex id, as rustic names them (#1200).
+        (mirror / sub / ("de" * 32)).write_text("{}")
     (mirror / "config").write_text("{}")
     content = b"x" * 64
     sha = hashlib.sha256(content).hexdigest()

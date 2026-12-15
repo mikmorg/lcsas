@@ -91,7 +91,7 @@ def _readable_metadata(mirror: Path) -> None:
     Q6, rc14: ``mirror_metadata_problem``)."""
     for subdir in ("index", "snapshots", "keys"):
         (mirror / subdir).mkdir(parents=True, exist_ok=True)
-    (mirror / "keys" / ("k" * 64)).write_text("{}")
+    (mirror / "keys" / ("ce" * 32)).write_text("{}")
     (mirror / "config").write_text('{"version": 2}')
 
 

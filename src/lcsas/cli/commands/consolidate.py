@@ -203,7 +203,7 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
         # and an active repository's unreadable mirror, refuse the stage;
         # say so before the prompt, not after "yes".
         orch.refuse_catalog_behind_receipts()
-        orch.check_active_mirrors()
+        orch.check_active_mirrors("consolidate")
 
         # Confirmation prompt before staging.  Not irreversible: 'lcsas
         # session abort' of the new session returns the sources to

@@ -31,7 +31,8 @@ def _setup(tmp_path: Path, *, key_split: bool = False) -> tuple[Path, Path]:
     data = mirror / "data"
     for sub in ("index", "snapshots", "keys"):
         (mirror / sub).mkdir(parents=True)
-        (mirror / sub / "dummy").write_text("{}")
+        # Named by a 64-character hex id, as rustic names them (#1200).
+        (mirror / sub / ("de" * 32)).write_text("{}")
     (mirror / "config").write_text("{}")
     data.mkdir()
     db = tmp_path / "catalog.db"

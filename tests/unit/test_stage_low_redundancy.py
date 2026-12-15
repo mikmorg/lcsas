@@ -126,9 +126,11 @@ def test_oversized_metadata_fails_before_mastering(tmp_path, monkeypatch):
         lambda *a, **k: DiscMetadataSize(
             catalog=0, repositories=0, tools=0, texts=0, iso_overhead=0),
     )
-    # A repository index far larger than the 100-byte metadata reserve.
+    # A repository index far larger than the 100-byte metadata reserve,
+    # named by a 64-character hex id: only rustic's files go on a disc
+    # (#1200).
     index = config.repositories["family"].mirror_path / "index"
-    (index / "big").write_bytes(b"\x01" * (MediaType.TEST_TINY.usable_bytes + 1))
+    (index / ("b1" * 32)).write_bytes(b"\x01" * (MediaType.TEST_TINY.usable_bytes + 1))
 
     with pytest.raises(LowRedundancyError, match="usable bytes"):
         orch.stage()

@@ -38,6 +38,12 @@ from lcsas.meta.bundler import (
 from tests.fixtures.upstream_cache import add_upstream
 from tests.unit.test_heir_doc_commands import _accepted_flags
 
+#: Key and index file names: 64-character hex ids, as rustic names them.
+#: A disc carries nothing else from keys/, index/ and snapshots/ (#1200).
+K0 = "0" * 63 + "1"
+IDX0 = "0" * 63 + "2"
+
+
 # ── resolve_binary ───────────────────────────────────────────────
 
 
@@ -2397,7 +2403,7 @@ class TestBundleMetadata:
         (mirror / "config").write_text("repo-config\n")
         (mirror / "keys").write_text("key-material\n")
         (mirror / "index").mkdir()
-        (mirror / "index" / "idx0").write_text("idx\n")
+        (mirror / "index" / IDX0).write_text("idx\n")
         # snapshots intentionally absent -> exercises the skip path too.
 
         db = tmp_path / "catalog.db"
@@ -2428,7 +2434,7 @@ class TestBundleMetadata:
         repo_dst = out / "metadata" / "family"
         assert (repo_dst / "config").read_text() == "repo-config\n"
         assert (repo_dst / "keys").read_text() == "key-material\n"
-        assert (repo_dst / "index" / "idx0").read_text() == "idx\n"
+        assert (repo_dst / "index" / IDX0).read_text() == "idx\n"
         assert not (repo_dst / "snapshots").exists()
 
     # ── #435: an unreachable mirror is skipped, but never silently ──
@@ -2437,7 +2443,7 @@ class TestBundleMetadata:
         """A catalog with one reachable repo ('family') and one absent ('gone')."""
         mirror = tmp_path / "mirror" / "family"
         (mirror / "keys").mkdir(parents=True)
-        (mirror / "keys" / "k0").write_text("key-material\n")
+        (mirror / "keys" / K0).write_text("key-material\n")
         (mirror / "config").write_text("repo-config\n")
 
         db = tmp_path / "catalog.db"
@@ -2475,7 +2481,7 @@ class TestBundleMetadata:
         assert "gone" in warning
         assert str(tmp_path / "no-such-mirror") in warning
         # The reachable repo is unaffected by its neighbour's absence.
-        assert (out / "metadata" / "family" / "keys" / "k0").is_file()
+        assert (out / "metadata" / "family" / "keys" / K0).is_file()
         assert not (out / "metadata" / "gone").exists()
 
     def test_metadata_results_report_both_outcomes(self, tmp_path: Path):
@@ -2510,6 +2516,11 @@ class TestBundleMetadata:
         not_bundled = info["repo_metadata"]["not_bundled"]
         assert [e["repo_id"] for e in not_bundled] == ["gone"]
         assert not_bundled[0]["reason"]
+        # #1201: the building computer's paths stay off discs (#958);
+        # the log and the build summary name the mirror for the owner.
+        assert "mirror_path" not in not_bundled[0]
+        assert str(tmp_path / "no-such-mirror") not in (
+            out / "volume_info.json").read_text()
 
     def test_null_mirror_path_is_skipped_not_fatal(self, tmp_path: Path):
         """A NULL mirror_path column would raise TypeError in Path()."""
