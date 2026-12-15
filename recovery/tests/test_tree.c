@@ -2,7 +2,7 @@
  * test_tree.c -- tree-walk guards (T1C-04).
  *
  * Links tree.c with stub definitions of its only two repo.c
- * dependencies (lcsas_blob_index_find + lcsas_repo_read_blob), so we
+ * dependencies (lcsas_blob_index_find + lcsas_repo_read_blob_any), so we
  * can feed arbitrary tree blobs to lcsas_tree_restore without an
  * encrypted fixture.  Covers:
  *   - depth cap: a tree deeper than lcsas_tree_max_depth fails loud
@@ -119,6 +119,23 @@ lcsas_repo_read_blob(const char *repo_path,
     *out = (unsigned char *)blob;
     *out_len = len;
     return 0;
+}
+
+/* #1241: tree.c reads every blob through this; each blob has one entry
+ * here (repo.c's own is tested in test_repo.c). */
+int
+lcsas_repo_read_blob_any(const char *repo_path,
+                         const lcsas_master_key *mk,
+                         const lcsas_blob_index *ix,
+                         const lcsas_blob_loc *loc,
+                         struct lcsas_disc_locator *extra_locator,
+                         unsigned char **out, size_t *out_len,
+                         const lcsas_blob_loc **failed)
+{
+    (void)ix;
+    *failed = loc;
+    return lcsas_repo_read_blob(repo_path, mk, loc, extra_locator,
+                                out, out_len);
 }
 
 /* ── helpers ────────────────────────────────────────────────────── */
@@ -1572,16 +1589,26 @@ static void test_909_partial_file(void)
         fprintf(stderr, "FAIL 909_partial: wrote through the link\n");
         fails++;
     }
-    /* A folder at the partial file's path stops the walk; the folder
-     * and the file already there are kept. */
+    /* A folder at the partial file's path: #1187 the file is listed
+     * and the walk goes on, as in tier 3; the folder and the file
+     * already there are kept. */
     sprintf(p, "%s/%s", target, partial_of("b", pn));
     mkdir(p, 0700);
     g_blobs[0] = "{\"nodes\":[" FILE_NODE("b", 9) "]}";   /* not a resume */
-    if (run_scripted(target) != -1) {
-        fprintf(stderr, "FAIL 909_partial: a folder in the way, rc != -1\n");
+    if (run_scripted(target) != LCSAS_TREE_INCOMPLETE) {
+        fprintf(stderr, "FAIL 909_partial: a folder in the way, rc != 4\n");
         fails++;
     }
     file_is(target, "b", "new\n", "909_partial_dir");
+    {
+        char why[128];
+        sprintf(why, "a folder with this name is already there: %s", pn);
+        listed(target, "b", why, "909_partial_dir");
+    }
+    if (!path_exists(target, pn)) {
+        fprintf(stderr, "FAIL 909_partial: the folder in the way is gone\n");
+        fails++;
+    }
     rmrf(target);
     unlink(outside);
 }
@@ -2614,6 +2641,67 @@ static void test_1079_read_file_too_big(void)
     rmrf(target);
 }
 
+/* #1187: a file or folder the target would not take for a reason
+ * #1059 does not name (here EACCES: a folder this user may not write
+ * to) is listed with the system's words, and the walk goes on, as in
+ * tier 3; it stopped the whole restore before.  The walk restores into
+ * <target>/ro (0555) and lists into <target>, which can be written. */
+static void test_1187_target_errors(void)
+{
+    char *target;
+    char ro[512], p[520];
+    lcsas_master_key mk;
+    lcsas_blob_index ix;
+    int rc;
+    if (geteuid() == 0) return;   /* root writes into a 0555 folder */
+    target = mktarget();
+    snprintf(ro, sizeof ro, "%s/ro", target);
+    mkdir(ro, 0755);
+    snprintf(p, sizeof p, "%s/sub", ro);
+    mkdir(p, 0755);
+    chmod(ro, 0555);
+    g_blobs[0] = "{\"nodes\":[" FILE_NODE("a", 2) ","
+                 "{\"name\":\"new\",\"type\":\"dir\",\"mode\":493,"
+                 "\"subtree\":\"" TREE_ID "\"},"
+                 "{\"name\":\"sub\",\"type\":\"dir\",\"mode\":493,"
+                 "\"subtree\":\"" TREE_ID "\"}]}";
+    /* a is never read, nor new's listing: sub's listing, then s. */
+    g_blobs[1] = "{\"nodes\":[" FILE_NODE("s", 2) "]}";
+    g_blobs[2] = "S\n";
+    g_blobs[3] = NULL;
+    memset(g_fail_codes, 0, sizeof g_fail_codes);
+    memset(&mk, 0, sizeof mk);
+    memset(&ix, 0, sizeof ix);
+    g_blob_fn = scripted_blob;
+    g_call = 0;
+    lcsas_tree_max_depth = 1000;
+    lcsas_progress_init(&g_progress);
+    g_progress.enabled = 0;
+    rc = lcsas_tree_restore("/repo", &mk, &ix, TREE_ID, ro, target, NULL,
+                            &g_progress);
+    chmod(ro, 0755);
+    if (rc != LCSAS_TREE_INCOMPLETE) {
+        fprintf(stderr, "FAIL 1187: rc %d, want %d\n", rc,
+                LCSAS_TREE_INCOMPLETE);
+        fails++;
+    }
+    listed(target, "ro/a", "the file could not be written: "
+           "Permission denied", "1187");
+    listed(target, "ro/new/", "the folder could not be made: "
+           "Permission denied", "1187");
+    if (failure_rows(target) != 2) {
+        fprintf(stderr, "FAIL 1187: %d rows, want 2\n",
+                failure_rows(target));
+        fails++;
+    }
+    file_is(target, "ro/sub/s", "S\n", "1187");
+    if (path_exists(ro, "a") || path_exists(ro, "new") || g_call != 3) {
+        fprintf(stderr, "FAIL 1187: a or new made, or %d reads\n", g_call);
+        fails++;
+    }
+    rmrf(target);
+}
+
 int main(void)
 {
     test_path_too_long();
@@ -2672,6 +2760,7 @@ int main(void)
     test_1133_items_badly_stored();
     test_1079_filetime();
     test_1079_read_file_too_big();
+    test_1187_target_errors();
     if (fails) {
         fprintf(stderr, "test_tree: %d FAIL\n", fails);
         return 1;

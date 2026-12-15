@@ -395,4 +395,9 @@ int lcsas_disc_locator_reject_unreadable(lcsas_disc_locator *l,
 /* #1072: forget the copies set aside (before and after each blob). */
 void lcsas_disc_locator_clear_rejected(lcsas_disc_locator *l);
 
+/* #1241: 1 when the catalog in use places the pack on a disc (whether
+ * or not that disc was skipped), so a prompt for it names a disc. */
+int lcsas_disc_locator_names_disc(lcsas_disc_locator *l,
+                                  const unsigned char pack_id[32]);
+
 #endif  /* LCSAS_DISC_LOCATOR_H */

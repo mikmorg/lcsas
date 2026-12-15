@@ -11,6 +11,7 @@
 #define LCSAS_REPO_H
 
 #include <stddef.h>
+#include <stdio.h>
 
 #define LCSAS_BLOB_ID_LEN 32         /* SHA-256 digest length */
 #define LCSAS_HEX_BLOB_ID_LEN 64     /* hex string length */
@@ -118,10 +119,18 @@ int lcsas_repo_load_index(const char *repo_path,
                           const lcsas_master_key *mk,
                           lcsas_blob_index *ix);
 
-/* Linear search for a blob by 32-byte ID; returns NULL if missing. */
+/* Binary search for a blob by 32-byte ID; returns NULL if missing.
+ * #1241: a blob the index lists in more than one pack (after a prune
+ * that repacked, or a backup that wrote it again) has an entry for
+ * each; this returns the first, by pack id. */
 const lcsas_blob_loc *
 lcsas_blob_index_find(const lcsas_blob_index *ix,
                       const unsigned char id[LCSAS_BLOB_ID_LEN]);
+
+/* #1241: the blob's next entry (by pack id) after `loc`, an entry of
+ * `ix`, in another pack; NULL when there is none. */
+const lcsas_blob_loc *
+lcsas_blob_index_next(const lcsas_blob_index *ix, const lcsas_blob_loc *loc);
 
 /* ---- Snapshots ---- */
 
@@ -134,6 +143,14 @@ typedef struct {
      * items that are not folders and their bytes; -1 when absent. */
     long long total_files;
     long long total_bytes;
+    /* #1191: what the snapshot is a backup of (tier 3: snapshot_source):
+     * the computer's name ("" when none is recorded, or when it is a
+     * Docker container ID), then each folder of `paths`, sorted, each
+     * ended by a NUL, in one malloc'd block (NULL: neither recorded);
+     * n_paths folders.  lcsas_snapshot_list_free frees it. */
+    char *source;
+    size_t n_paths;
+    unsigned char note;   /* #1191: lcsas_snapshot_say_other_sources's */
 } lcsas_snapshot;
 
 typedef struct {
@@ -171,6 +188,28 @@ void lcsas_snapshot_date_text(const char *when, char *out, size_t cap);
 
 /* Find snapshot by exact match or unique prefix; -1 if not found. */
 long lcsas_snapshot_find(const lcsas_snapshot_list *l, const char *id);
+
+/* #1191 -- the window within which a snapshot of other folders, made
+ * before the newest, is taken as part of the same backup run (tier 3:
+ * SAME_RUN_SECONDS). */
+#define LCSAS_SAME_RUN_SECONDS (24L * 3600L)
+
+/*
+ * #1191 -- "latest" restores one snapshot, items[latest], the newest
+ * of the whole backup set.  When the set also has snapshots of other
+ * folders (or of another computer) made within LCSAS_SAME_RUN_SECONDS
+ * before it, say on `o` which (the newest of each, newest first, at
+ * most 5) and how to restore one.  The rule and the words are tier 3's
+ * (restic_fallback.py: other_sources, _say_other_sources): snapshots
+ * are grouped by their folders; the computer's name splits a group
+ * only when two computers have snapshots of the same folders in the
+ * window; a snapshot whose folders are all the newest one's, from the
+ * same computer or one with no name, is left out; a time that does
+ * not parse counts as within the window.  Says nothing when there are
+ * none.
+ */
+void lcsas_snapshot_say_other_sources(lcsas_snapshot_list *l,
+                                      long latest, FILE *o);
 
 /*
  * Issue #909 -- why lcsas_repo_read_blob could not read a blob, for the
@@ -212,5 +251,38 @@ int lcsas_repo_read_blob(const char *repo_path,
                          const lcsas_blob_loc *loc,
                          struct lcsas_disc_locator *extra_locator,
                          unsigned char **out, size_t *out_len);
+
+/*
+ * #1241 -- lcsas_repo_read_blob of the blob whose first entry is `loc`
+ * (lcsas_blob_index_find's), trying its entries in other packs in turn
+ * (lcsas_blob_index_next; the first LCSAS_BLOB_LOCS_MAX, and a line says
+ * so when there are more) while a pack is not found, damaged or
+ * unreadable.  With a locator that asks for discs, every pack is first
+ * looked for without asking, so no disc is asked for while another pack
+ * of the blob is in a drive.  Then discs are asked for, in the same
+ * order: for each pack the catalog places on a disc, by its discs (for
+ * a pack whose copy was damaged or unreadable, another copy, as for a
+ * blob in one pack; that copy's damage is not said again); a pack it
+ * places on none only when it places none of them, and only the first
+ * such pack not found (an 's' at a box that names no disc stops all
+ * asking).  Last, the packs not asked for are looked for once more in
+ * the drives.  The Python reader does the same (restic_fallback.py,
+ * _read_blob_any).
+ *
+ * Returns what lcsas_repo_read_blob returns.  When no entry serves, the
+ * failure is the worst one (damaged, then unreadable, then not found;
+ * of packs not found, one that was asked for; else the first entry
+ * with it), and *failed is its entry: its pack is the one to name.
+ * "pack not found: <id>" is printed for that pack only, and not when
+ * its disc was skipped.
+ */
+#define LCSAS_BLOB_LOCS_MAX 16
+int lcsas_repo_read_blob_any(const char *repo_path,
+                             const lcsas_master_key *mk,
+                             const lcsas_blob_index *ix,
+                             const lcsas_blob_loc *loc,
+                             struct lcsas_disc_locator *extra_locator,
+                             unsigned char **out, size_t *out_len,
+                             const lcsas_blob_loc **failed);
 
 #endif

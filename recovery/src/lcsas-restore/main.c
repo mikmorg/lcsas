@@ -761,6 +761,9 @@ main(int argc, char **argv)
                 progress.items_missing > 0
                     && progress.items_missing == progress.items_failed
                     && progress.items_listed == 0);
+            /* #1191: what "latest" left out, last, as in tier 3. */
+            if (snapshot_arg == NULL || strcmp(snapshot_arg, "latest") == 0)
+                lcsas_snapshot_say_other_sources(&snaps, sidx, stderr);
             rc = EXIT_NOT_ALL_RESTORED;
             goto out;
         }
@@ -778,6 +781,9 @@ main(int argc, char **argv)
                 "[lcsas-restore] %lu disc swap(s) handled during restore\n",
                 locator.misses);
     }
+    /* #1191: "latest" is one snapshot; say what else the set has. */
+    if (snapshot_arg == NULL || strcmp(snapshot_arg, "latest") == 0)
+        lcsas_snapshot_say_other_sources(&snaps, sidx, stderr);
     rc = 0;
 
 out:

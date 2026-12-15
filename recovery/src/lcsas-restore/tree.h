@@ -129,17 +129,27 @@ void lcsas_partial_name(const char *name, size_t len, char out[32]);
 
 /*
  * #1059: the NOT RESTORED reason for an error `err` (an errno) the
- * target file system gave for one item, or NULL when the error stops
- * the walk.  ENAMETOOLONG, EINVAL and EILSEQ (a name a FAT32 or exFAT
+ * target file system gave for one item, or NULL when it is not one of
+ * these.  ENAMETOOLONG, EINVAL and EILSEQ (a name a FAT32 or exFAT
  * target cannot hold: ':' '?' '*' '"' '<' '>' '|', or too long) and
- * EFBIG (a file over 4 GiB on FAT32) are about the item, so it is
- * listed and the walk goes on (exit 4).  `writing`: the error came
+ * EFBIG (a file over 4 GiB on FAT32).  `writing`: the error came
  * while the data was written (write, ftruncate), where EINVAL means a
- * size the file system cannot hold.  ENOSPC and EDQUOT are not here:
- * a full disk stops the walk (LCSAS_TREE_DISK_FULL).  Tier 3 gives the
- * same reasons (restic_fallback.py, _target_error_reason).
+ * size the file system cannot hold.  Tier 3 gives the same reasons
+ * (restic_fallback.py, _target_error_reason).  #1187: any other error
+ * lists the item too, with the system's words for it ("the file could
+ * not be written: Permission denied"); the walk goes on (exit 4).
+ * ENOSPC and EDQUOT are the exception: a full disk stops the walk
+ * (LCSAS_TREE_DISK_FULL).
  */
 const char *lcsas_target_error_reason(int err, int writing);
+
+/*
+ * #1191: write the `n` bytes at `s` to `o` so that they cannot move the
+ * cursor, hide text or split a line: a control character, DEL, or a
+ * byte that is not part of valid UTF-8 as \xNN, as in the NOT RESTORED
+ * lines (tier 3: _visible).
+ */
+void lcsas_fput_visible(FILE *o, const char *s, size_t n);
 
 int lcsas_tree_restore(const char *repo_path,
                        const lcsas_master_key *mk,

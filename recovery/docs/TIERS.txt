@@ -446,6 +446,44 @@ file ending in a run of zeros, so on FAT32 such a file came back short
 with exit 0.  A full disk (ENOSPC, EDQUOT) still stops either tier
 with exit 74.
 
+Any other error the target gives for one item is listed too (#1187):
+"the file could not be written" or "the folder could not be made",
+then a colon and the reason in the system's words, which can differ
+from one system (C library) to another, for the same error: tier 1's
+static musl build says "I/O error" where glibc says "Input/output
+error" (EACCES from a folder
+this user may not write to or from a network share, EIO, a file an
+antivirus holds while Windows moves it into place).  The walk goes on
+and ends with exit 4; a folder is listed once and nothing in it is
+tried.  Before, tier 1 stopped the walk at the first such file with
+exit 1 ("tree restore failed"), so a cause that stays (a file Defender
+blocks) stopped every rerun at the same file.  Tier 3 already listed
+it, with the error's Python class and message as the reason; it now
+gives the same words as tier 1.  A folder or other item at the path
+where a file is written before it is complete (.lcsas-<16 hex>.partial)
+lists the file with the reason and that name, in both tiers.
+
+A blob the index lists in more than one pack (after a prune that
+repacked, or a backup that wrote the blob again) is read from any of
+them (#1241).  Both tiers try its packs in pack id order, each once,
+and go on to the next when one is not found, damaged or unreadable.
+At a terminal every pack is first looked for in the drives, and a disc
+is asked for only when none is there: for each pack the disc catalog
+places on a disc, by its discs (for a pack whose copy was damaged or
+unreadable, another copy, as for a blob in one pack; the damaged copy
+is not reported twice); a pack it places on no disc (a pack a prune
+removed, or no catalog yet) only when it places none of them, and then
+only the first, since S at a box that names no disc stops all asking.
+Last, the packs not asked for are looked for once more in the drives
+(a disc put in at the prompt).  When none serves, the item is listed
+with the worst failure (damaged, then unreadable, then not found; of
+packs not found, the one asked for) and that pack.  At most 16 packs
+of a blob are tried, and a line says so when the index lists more.
+Before, each tier read one pack (tier 1 the one
+its unstable sort left first, tier 3 the last index file's), and
+listed the file as "pack not found" when that pack was not on the
+discs, even when another one was.
+
 Names that differ only in case (rc15, #1068).  Windows and macOS (as
 they come) treat README and readme as one name; before rc15 the second
 was written over the first, or kept as "already restored", with no row
