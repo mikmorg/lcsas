@@ -342,12 +342,18 @@ PACK LIST (metadata/<repo_id>/LCSAS_PACKS.txt)
   A planned label may never exist.  A stage that stops part-way
   masters its kept discs again, their lists naming only durable
   volumes and the volumes it kept.  But when a session is aborted
-  after some of its discs were burned ('lcsas session abort', which
-  warns), the burned discs' lists still name the volumes the abort
-  deleted, and those labels are never used again (#676).  A restore
-  that asks for such a disc can go on without it: the packs it would
-  have held go on a later disc.  The newest disc's list is the one to
-  trust.
+  after some of its discs were burned ('lcsas session abort' and
+  'lcsas catalog reconcile --fix' warn first), the burned discs'
+  lists still name the volumes deleted, and those labels are never
+  used again (#676).  The packs those volumes held reach a disc again
+  only when a later stage is burned; that disc's list names where
+  they are, and the newest disc's list is the one to trust.  Until
+  then no disc holds every pack such a list names, so a restore
+  script that runs a stock restic or rustic only when every listed
+  pack is at hand does not run tiers 2 and 2b for that set: the
+  restore falls back to tier 3.  Tier 1 does not read the list (it
+  reads catalog.db and fetches only the packs the chosen snapshot
+  needs), so this does not touch it.
 
   A disc is not burned without this file for each set it describes
   (src/lcsas/staging/data_disc_contents.py).

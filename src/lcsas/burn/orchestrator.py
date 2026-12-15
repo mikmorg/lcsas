@@ -653,6 +653,61 @@ class AbortPlan:
     volumes: list[tuple[str, str]]
     #: Consolidation sources it would return to VERIFIED (#817).
     sources: list[str]
+    #: #1231: :func:`burned_siblings_warning` for the volumes it deletes.
+    lists_warning: str = ""
+
+
+def burned_siblings_warning(
+    conn: sqlite3.Connection, volume_ids: Sequence[int],
+) -> str:
+    """#1231: what to tell the owner before *volume_ids* are deleted while
+    volumes staged in the same burn session were burned; "" when none
+    were.
+
+    Each disc of a burn session carries pack lists (LCSAS_PACKS.txt)
+    that name every volume of the session by its planned label.  The
+    deleted volumes' labels are never issued again (#676), so the
+    burned discs name discs that will never exist.  A restore script
+    that runs tiers 2 and 2b only when every listed pack is at hand
+    cannot run them for such a set from those discs; tiers 1 and 3 are
+    not affected.  That lasts until a later stage is burned: its discs'
+    lists name the discs that hold those packs then.  The deletion is
+    not refused (an abort, ``catalog reconcile --fix``), but the owner
+    is told to stage and burn again soon.  Read before the volumes are
+    deleted."""
+    if not volume_ids:
+        return ""
+    ids = ",".join("?" * len(volume_ids))
+    deleted = [str(r[0]) for r in conn.execute(
+        f"SELECT label FROM volumes WHERE volume_id IN ({ids}) "
+        "ORDER BY label", list(volume_ids))]
+    durable = ",".join("?" * len(DURABLE_VOLUME_STATUSES))
+    burned = [str(r[0]) for r in conn.execute(
+        f"""SELECT DISTINCT v.label FROM session_volumes sv
+            JOIN volumes v USING (volume_id)
+            WHERE sv.session_id IN (
+                  SELECT session_id FROM session_volumes
+                  WHERE volume_id IN ({ids}))
+              AND sv.volume_id NOT IN ({ids})
+              AND (v.status IN ({durable})
+                   OR EXISTS (SELECT 1 FROM volume_copies vc
+                              WHERE vc.volume_id = v.volume_id))
+            ORDER BY v.label""",
+        [*volume_ids, *volume_ids, *DURABLE_VOLUME_STATUSES])]
+    if not burned:
+        return ""
+    them = "that disc" if len(deleted) == 1 else "those discs"
+    return (
+        f"Burned volume(s) of the same burn session: {', '.join(burned)}. "
+        f"The pack lists (LCSAS_PACKS.txt) on their discs name "
+        f"{', '.join(deleted)}, which will then never exist (a label is "
+        f"never used twice). Until a later stage is burned, a restore "
+        f"from those discs may not use restore tiers 2 and 2b (rustic, "
+        f"restic) for the backup sets that name {them}: it falls back to "
+        f"tier 3 (tier 1 does not read these lists). Stage and burn again soon "
+        f"('lcsas stage', then 'lcsas burn'): the newest disc's pack "
+        f"list then names where those packs went."
+    )
 
 
 class BurnOrchestrator:
@@ -2355,6 +2410,8 @@ class BurnOrchestrator:
                 VolumeLifecycle(self._conn).stage_failed(volume_id)
                 with contextlib.suppress(OSError):
                     unfinished_iso_path(iso_output).unlink(missing_ok=True)
+                with contextlib.suppress(OSError):
+                    iso_output.unlink(missing_ok=True)
                 _logger.error(
                     "Volume %s could not be mastered again without the "
                     "snapshots whose packs are not all on the kept volumes "
@@ -3546,6 +3603,8 @@ class BurnOrchestrator:
                      in sorted(strandable, key=lambda v: v[1])],
             sources=[label for _vid, label in
                      consolidation_sources(self._conn, session_id)],
+            lists_warning=self.burned_siblings_warning(
+                [vid for vid, _label in strandable]),
         )
 
     def _clean_preview(
@@ -3568,6 +3627,10 @@ class BurnOrchestrator:
                 "pack(s) would return to the unarchived pool.",
                 label, reclaim.packs_reclaimed,
             )
+        lists_warning = self.burned_siblings_warning(
+            [vid for vid, _label in strandable])
+        if lists_warning:
+            _logger.warning("[DRY RUN] %s", lists_warning)
         for sv in get_session_volumes(self._conn, session_id):
             iso_path = recorded_path(sv.iso_path)
             if iso_path is not None and iso_path.is_file():
@@ -3593,6 +3656,7 @@ class BurnOrchestrator:
 
     def abort_session(
         self, session_ref: str = "latest", *, never_burned: bool = False,
+        warned: bool = False,
     ) -> AbortSummary:
         """Abort a never-burned burn session: reclaim its packs, then clean it.
 
@@ -3602,7 +3666,9 @@ class BurnOrchestrator:
         Refused, before anything is deleted, when the burn session has a
         volume that was burned but has no disc record, or one a catalog
         rebuild left with no record of whether it was burned unless
-        *never_burned* (see :meth:`clean_session`).
+        *never_burned* (see :meth:`clean_session`).  Before deleting, it
+        logs :func:`burned_siblings_warning`, unless *warned*: the
+        question ``session abort`` asked showed it already.
         """
         from lcsas.log import get_logger
         logger = get_logger()
@@ -3613,14 +3679,14 @@ class BurnOrchestrator:
         )
         summary = self._reclaim_summary([vid for vid, _label in strandable])
         summary.labels = [label for _vid, label in strandable]
-        lists_warning = self._burned_siblings_warning(
+        lists_warning = self.burned_siblings_warning(
             [vid for vid, _label in strandable])
+        if lists_warning and not warned:
+            logger.warning(lists_warning)
 
         summary.sources_released = self.clean_session(
             session_id, force=True, never_burned=never_burned,
         )
-        if lists_warning:
-            logger.warning(lists_warning)
 
         if not strandable:
             # #968: no volume of it was left unburned, so the abort
@@ -3645,49 +3711,9 @@ class BurnOrchestrator:
         )
         return summary
 
-    def _burned_siblings_warning(self, volume_ids: Sequence[int]) -> str:
-        """#1231: what to tell the owner when an abort deletes
-        *volume_ids* while volumes staged in the same burn session were
-        burned; "" when none were.
-
-        Each disc of a burn session carries pack lists (LCSAS_PACKS.txt)
-        that name every volume of the session by its planned label.  The
-        deleted volumes' labels are never issued again (#676), so the
-        burned discs name discs that will never exist.  The abort is not
-        refused: a restore that asks for such a disc can go on without
-        it, and the newest disc's list is the one to trust.  Read before
-        the volumes are deleted."""
-        if not volume_ids:
-            return ""
-        ids = ",".join("?" * len(volume_ids))
-        deleted = [str(r[0]) for r in self._conn.execute(
-            f"SELECT label FROM volumes WHERE volume_id IN ({ids}) "
-            "ORDER BY label", list(volume_ids))]
-        durable = ",".join("?" * len(DURABLE_VOLUME_STATUSES))
-        burned = [str(r[0]) for r in self._conn.execute(
-            f"""SELECT DISTINCT v.label FROM session_volumes sv
-                JOIN volumes v USING (volume_id)
-                WHERE sv.session_id IN (
-                      SELECT session_id FROM session_volumes
-                      WHERE volume_id IN ({ids}))
-                  AND sv.volume_id NOT IN ({ids})
-                  AND (v.status IN ({durable})
-                       OR EXISTS (SELECT 1 FROM volume_copies vc
-                                  WHERE vc.volume_id = v.volume_id))
-                ORDER BY v.label""",
-            [*volume_ids, *volume_ids, *DURABLE_VOLUME_STATUSES])]
-        if not burned:
-            return ""
-        return (
-            f"Burned volume(s) of the same burn session: "
-            f"{', '.join(burned)}. The pack lists (LCSAS_PACKS.txt) on "
-            f"their discs name {', '.join(deleted)}, which will now never "
-            f"exist (a label is never used twice). A restore that asks "
-            f"for {'that disc' if len(deleted) == 1 else 'those discs'} "
-            f"can go on without it: the packs it would have held go on "
-            f"a later disc, and the newest disc's list is the one to "
-            f"trust."
-        )
+    def burned_siblings_warning(self, volume_ids: Sequence[int]) -> str:
+        """:func:`burned_siblings_warning` in this catalog."""
+        return burned_siblings_warning(self._conn, volume_ids)
 
     def abortable_volume(
         self, label: str, *, never_burned: bool = False,
@@ -3707,7 +3733,7 @@ class BurnOrchestrator:
 
     def abort_volume(
         self, label: str, *, never_burned: bool = False,
-        dry_run: bool = False,
+        dry_run: bool = False, warned: bool = False,
     ) -> AbortSummary:
         """Delete a single stranded never-burned volume by label.
 
@@ -3715,7 +3741,9 @@ class BurnOrchestrator:
         catalogs).  Refuses anything not in STAGING/BURNING, a volume
         with burn evidence, and one a catalog rebuild left with no record
         of whether it was burned unless *never_burned* (#758).  With
-        *dry_run*, says what it would delete and changes nothing.
+        *dry_run*, says what it would delete and changes nothing.  Both
+        log :func:`burned_siblings_warning` first, unless *warned* (the
+        question ``session abort`` asked showed it already).
         """
         from lcsas.log import get_logger
         logger = get_logger()
@@ -3723,6 +3751,10 @@ class BurnOrchestrator:
         vol = self.abortable_volume(label, never_burned=never_burned)
         summary = self._reclaim_summary([vol.volume_id])
         summary.labels = [label]
+        lists_warning = self.burned_siblings_warning([vol.volume_id])
+        if lists_warning and not warned:
+            logger.warning("%s%s", "[DRY RUN] " if dry_run else "",
+                           lists_warning)
         if dry_run:
             logger.info(
                 "[DRY RUN] Would delete volume %s (%s); %d pack(s) would "
@@ -3730,11 +3762,8 @@ class BurnOrchestrator:
                 label, vol.status, summary.packs_reclaimed,
             )
             return summary
-        lists_warning = self._burned_siblings_warning([vol.volume_id])
         VolumeLifecycle(self._conn).never_burned_deleted(
             vol.volume_id, never_burned=never_burned)
-        if lists_warning:
-            logger.warning(lists_warning)
 
         logger.info(
             "Aborted volume %s: reclaimed %d pack(s), %s bytes returned "

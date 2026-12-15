@@ -491,7 +491,8 @@ def _walked_env(tmp_path: Path):
     """A stage over two backup sets.  family is a real repository (the
     tier-3 builder: one pack per blob, one snapshot) with its
     password_file, so the stage walks it.  personal is a fake mirror
-    with no password_file, not walked (allow_unverified_repo_format).
+    with no password_file, so it is not walked: ``_make_config`` sets
+    allow_unverified_repo_format, which lets the stage go on without.
 
     In the catalog: family's first pack is on a VERIFIED volume, beside
     a pruned family pack its index no longer lists; family's second
@@ -655,13 +656,9 @@ def test_lists_alone_make_a_kept_volume_master_again(tmp_path: Path) -> None:
         assert all(labels == [kept.label] for _s, labels in listed.values())
 
 
-def test_an_abort_after_a_partial_burn_warns(multi_vol_env, caplog) -> None:  # noqa: F811
-    """The first disc of the session is burned, the second fails; the
-    abort deletes the second.  The first disc's lists name it, and its
-    label never comes back (#676): the abort is not refused, but says
-    so."""
-    import logging
-
+def _partly_burned(multi_vol_env):  # noqa: F811
+    """A three-volume session whose first disc is burned and whose
+    second fails to burn.  Returns (orch, session id, first, second)."""
     from tests.unit.test_burn_orchestrator import (
         FakeOperatorPrompt,
         _make_orch,
@@ -685,18 +682,118 @@ def test_an_abort_after_a_partial_burn_warns(multi_vol_env, caplog) -> None:  # 
     listed = _parse((result.manifests[0].staging_path / "metadata"
                      / "family" / PACK_LIST).read_text(encoding="ascii"))
     assert any(second in labels for _s, labels in listed.values())
+    return orch, result.session_id, first, second
 
+
+def _lists_warnings(caplog) -> list[str]:
+    import logging
+
+    return [r.getMessage() for r in caplog.records
+            if r.levelno == logging.WARNING
+            and "LCSAS_PACKS.txt" in r.getMessage()]
+
+
+def test_an_abort_after_a_partial_burn_warns(multi_vol_env, caplog) -> None:  # noqa: F811
+    """The first disc of the session is burned, the second fails; the
+    abort deletes the second.  The first disc's lists name it, and its
+    label never comes back (#676): the abort is not refused, but says
+    so once, before deleting, and tells the owner to stage and burn
+    again."""
+    import logging
+
+    orch, session_id, first, second = _partly_burned(multi_vol_env)
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger="lcsas"):
-        summary = orch.abort_session(result.session_id)
+        summary = orch.abort_session(session_id)
     assert second in summary.labels
-    [warning] = [r.getMessage() for r in caplog.records
-                 if r.levelno == logging.WARNING
-                 and "LCSAS_PACKS.txt" in r.getMessage()]
+    [warning] = _lists_warnings(caplog)
     assert warning.startswith(f"Burned volume(s) of the same burn session: "
                               f"{first}.")
     assert second in warning
-    assert "newest disc's list" in warning
+    assert "tier 3" in warning
+    assert "Stage and burn again soon" in warning
+
+
+def test_the_abort_question_and_dry_runs_show_the_warning(
+        multi_vol_env, caplog, monkeypatch) -> None:  # noqa: F811
+    """The owner sees the warning before deciding: in the question
+    'session abort' asks (from abort_plan), in 'session abort
+    --dry-run' (session and --volume); and an abort after the question
+    does not say it again."""
+    import argparse
+    import logging
+
+    from lcsas.cli.commands import session as session_cmd
+
+    orch, session_id, first, second = _partly_burned(multi_vol_env)
+    plan = orch.abort_plan(session_id)
+    assert second in plan.lists_warning and first in plan.lists_warning
+
+    asked: list[list[str]] = []
+
+    def _no(_question: str) -> bool:
+        asked.append(_lists_warnings(caplog))
+        return False
+
+    for volume in (None, second):
+        caplog.clear()
+        asked.clear()
+        args = argparse.Namespace(ref=session_id, volume=volume)
+        monkeypatch.setattr(session_cmd, "_confirm", _no)
+        with caplog.at_level(logging.WARNING, logger="lcsas"):
+            assert session_cmd._confirm_abort(
+                orch, args, never_burned=False) == 0
+        [shown] = asked
+        assert len(shown) == 1 and second in shown[0], volume
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="lcsas"):
+        orch.clean_session(session_id, force=True, dry_run=True)
+        orch.abort_volume(second, dry_run=True)
+    previews = _lists_warnings(caplog)
+    assert len(previews) == 2
+    assert all(w.startswith("[DRY RUN] Burned volume(s)") for w in previews)
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="lcsas"):
+        orch.abort_session(session_id, warned=True)
+    assert _lists_warnings(caplog) == []
+
+
+def test_reconcile_warns_when_a_ghost_has_a_burned_sibling(
+        tmp_path: Path, capsys) -> None:
+    """'catalog reconcile' deletes ghosts like an abort: a ghost staged
+    beside a burned volume gets the same warning, before --fix."""
+    from lcsas.cli.main import main
+    from lcsas.db.connection import get_connection
+    from lcsas.db.sessions import add_session_volume, create_session
+
+    db = tmp_path / "test.db"
+    main(["init", "--catalog", str(db)])
+    conn = get_connection(str(db))
+    try:
+        register_repo(conn, "r1", "R1", "/mnt/r1")
+        create_session(conn, "TEST_TINY", "", "sess")
+        for label, status, sha in (("TEST_A_0005", "VERIFIED", A),
+                                   ("TEST_A_0006", "STAGING", B)):
+            vol = create_volume(conn, label=label, uuid=f"uuid-{label}",
+                                media_type="TEST_TINY",
+                                capacity_bytes=2_097_152, status=status)
+            pack = register_pack(conn, sha, 100, "r1")
+            bulk_link_packs(conn, vol.volume_id, [pack.pack_id])
+            add_session_volume(conn, "sess", vol.volume_id, "")
+            conn.execute(
+                "UPDATE volumes SET created_at = datetime('now', '-48 hours') "
+                "WHERE volume_id = ?", (vol.volume_id,))
+        conn.commit()
+    finally:
+        conn.close()
+    capsys.readouterr()
+
+    assert main(["--catalog", str(db), "catalog", "reconcile"]) == 1
+    out = capsys.readouterr().out
+    assert "Burned volume(s) of the same burn session: TEST_A_0005." in out
+    assert "name TEST_A_0006" in out
 
 
 def test_an_abort_with_nothing_burned_says_nothing_of_lists(

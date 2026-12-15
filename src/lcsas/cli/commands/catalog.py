@@ -328,6 +328,13 @@ def cmd_catalog_reconcile(args: argparse.Namespace) -> int:
                 "  %s  (status=%s, created %s) — %s",
                 v.label, v.status, v.created_at, per_repo,
             )
+        # #1231: a ghost staged beside volumes that were burned is named
+        # in their discs' pack lists; said before the question.
+        from lcsas.burn.orchestrator import burned_siblings_warning
+        lists_warning = burned_siblings_warning(
+            conn, [v.volume_id for v in ghosts])
+        if lists_warning:
+            logger.warning("%s", lists_warning)
 
         if not args.fix:
             logger.warning(
