@@ -412,6 +412,8 @@ jobs:
             --require tests/recovery_hardening/test_tier1_unit.py::test_fixture_verbose_full_restore \
             --require "tests/recovery_hardening/test_tier1_vs_tier2_differential.py::test_tier1_vs_tier2_byte_identical[small_file]" \
             --require tests/recovery_hardening/test_restore_sh_tier1_missing_multidisc.py::test_tier1_missing_multidisc_falls_to_tier3_byte_identical \
+            --require tests/recovery_hardening/test_restore_sh_tier2_assembly.py::test_real_rustic_two_discs_byte_identical \
+            --require "tests/recovery_hardening/test_restore_sh_tier2_assembly.py::test_real_restic_as_tier_2b[one at a time]" \
             --require tests/recovery_hardening/test_stock_restic_compat.py::test_stock_restic_restores_lcsas_repo_byte_identical \
             --require tests/recovery_hardening/test_restore_sh_journey.py::test_another_set_restores_the_next_set_then_removes_the_tools \
             --require tests/recovery_hardening/test_restore_bat_ecc_dispatch_wine.py::test_check_disc_repairs_damage_byte_identical \

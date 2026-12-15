@@ -342,8 +342,8 @@ def test_a_disc_that_was_never_made_is_skipped(tmp_path: Path) -> None:
 
 def test_q_stops_with_75_and_the_next_run_uses_the_copies(tmp_path: Path) -> None:
     """q: exit 75, the session log says stopped, the copies stay.  The
-    next run, with only the other disc in, needs no prompt: the copies
-    and the disc in the drive hold every pack."""
+    resumed run (resume.sh), with only the other disc in, needs no
+    prompt: the copies and the disc in the drive hold every pack."""
     fx = _fixture(tmp_path, mounted=(1,), python=False)
     res = _run(fx, stdin="q\n", LCSAS_INTERACTIVE="on")
     assert res.returncode == 75, res.stderr
@@ -356,10 +356,42 @@ def test_q_stops_with_75_and_the_next_run_uses_the_copies(tmp_path: Path) -> Non
 
     os.rename(fx.mounts / "disc1", fx.shelf / "disc1")
     os.rename(fx.shelf / "disc2", fx.mounts / "disc2")
-    again = _run(fx, LCSAS_INTERACTIVE="on")
+    # Carried on with the resume.sh the stop wrote, as an heir would.
+    again = subprocess.run(["sh", str(fx.tools / "resume.sh")], input="",
+                           capture_output=True, text=True, timeout=60,
+                           env=_env(fx, LCSAS_INTERACTIVE="on"))
     assert again.returncode == 0, again.stderr
     assert "STUB rustic RESTORED" in again.stdout
     assert "Insert the right disc" not in again.stderr
+    # The tools folder is removed after the restore; the pack cache it
+    # linked to is not (rm_tree does not follow the links).
+    assert _cached(fx.cache) == on_disc1
+
+
+def test_every_pack_in_the_cache_one_link_the_cache_survives(tmp_path: Path) -> None:
+    """Every pack already in the pack cache (a named folder, outside the
+    tools folder): data/ is one link into it, and removing the tools
+    folder after the restore leaves the cache whole and writable as it
+    was.  (Disc 1 is in a drive: the pack list is on it.)"""
+    fx = _fixture(tmp_path, mounted=(1,))
+    for sha, (data, _label) in fx.packs.items():
+        d = fx.cache / "data" / sha[:2]
+        d.mkdir(parents=True, exist_ok=True)
+        (d / sha).write_bytes(data)
+        (d / sha).chmod(0o444)
+    keep = _exe(fx.recovery / "bin" / HOST_TARGET / "rustic-static",
+                _STUB.format(kind="rustic").replace(
+                    "echo \"STUB rustic RESTORED\"",
+                    'cp -RP "$repo" "$STUB_COPY"; echo "STUB rustic RESTORED"'))
+    assert keep.is_file()
+    res = _run(fx, STUB_COPY=str(tmp_path / "seen"))
+    assert res.returncode == 0, res.stderr
+    assert "STUB rustic RESTORED" in res.stdout
+    data = tmp_path / "seen" / "data"
+    assert data.is_symlink() and os.readlink(data) == str(fx.cache / "data")
+    assert not fx.tools.exists() or not (fx.tools / "tier2-repo").exists()
+    assert _cached(fx.cache) == set(fx.packs)
+    assert all((p.stat().st_mode & 0o777) == 0o444 for p in fx.cache.glob("data/*/*"))
 
 
 def test_a_damaged_copy_is_deleted_not_used(tmp_path: Path) -> None:
@@ -377,6 +409,47 @@ def test_a_damaged_copy_is_deleted_not_used(tmp_path: Path) -> None:
     # The damaged pack is asked for again: on no disc in a drive now.
     box = res.stderr.split("It is on any disc labelled:")[1].split("Currently searching:")[0]
     assert LABELS[0] in box and LABELS[1] in box
+
+
+def test_a_pack_that_cannot_be_read_is_asked_for_again(tmp_path: Path) -> None:
+    """A pack on the disc in the drive that cannot be read (a bad
+    sector): the copy fails, no .part is left, and its disc is named in
+    the box with the disc that is not in."""
+    if os.geteuid() == 0:
+        pytest.skip("root reads a file of mode 000")
+    fx = _fixture(tmp_path, mounted=(1,))
+    bad = next(s for s, (_d, lab) in sorted(fx.packs.items()) if lab == LABELS[0])
+    (fx.mounts / "disc1" / "data" / bad[:2] / bad).chmod(0)
+    res = _run(fx, stdin="s\n", LCSAS_INTERACTIVE="on")
+    assert res.returncode == 0, res.stderr
+    assert f"could not read a pack from the disc {LABELS[0]}; it is not used" in res.stderr
+    assert bad not in _cached(fx.cache)
+    assert not list(fx.cache.rglob("*.part"))
+    box = res.stderr.split("It is on any disc labelled:")[1].split("Currently searching:")[0]
+    assert LABELS[0] in box and LABELS[1] in box
+
+
+def test_a_set_folder_missing_a_part_skips(tmp_path: Path) -> None:
+    """The list's folder has no snapshots/: tiers 2 and 2b are skipped
+    with what is missing, and tier 3 restores."""
+    fx = _fixture(tmp_path)
+    for n in (1, 2):
+        shutil.rmtree(fx.mounts / f"disc{n}" / "metadata" / "alpha" / "snapshots")
+    res = _run(fx)
+    assert res.returncode == 0, res.stderr
+    assert "[tier 2] skipped: could not copy snapshots of the backup set from" in res.stderr
+    assert "TIER3_RAN" in res.stdout and "STUB rustic RESTORED" not in res.stdout
+
+
+def test_a_long_path_in_the_box_keeps_its_end(tmp_path: Path) -> None:
+    """A path longer than the box: "..." and its last characters, and
+    the box stays one width."""
+    fx = _fixture(tmp_path / ("a-long-folder-name-" * 4), mounted=(1,))
+    res = _run(fx, stdin="s\n", LCSAS_INTERACTIVE="on")
+    assert res.returncode == 0, res.stderr
+    box = res.stderr.split("+---")[1].split("\n+---")[0].splitlines()[1:]
+    assert any(row.startswith("|   ...") and row.endswith("/mounts |") for row in box), box
+    assert {len(row) for row in box} == {60}, box
 
 
 def test_cache_off_copies_go_to_the_tools_folder(tmp_path: Path) -> None:
