@@ -762,6 +762,46 @@ pack selection (selection is fixed at stage time).
    `--for-location` is not given).  `lcsas status` shows the locations
    of a volume's in-service discs, or `(for <name>)` while it is not
    yet burned (#643).
+4. **Volumes staged by v1.0.0-rc7 or older (#1204).** Up to rc7 every
+   staged volume recorded the configured default, `--for-location` or
+   not, and the location named was kept nowhere. A volume of such a
+   stage that still waits for its first disc is found by the form of its
+   timestamps (`STAGED_FOR_UNKNOWN_SQL` in `src/lcsas/db/first_disc.py`:
+   the volume and its burn session both have SQLite's
+   `CURRENT_TIMESTAMP` text, which no release since rc8 writes, #730).
+   Its location is not known, and nothing is guessed:
+   - `lcsas status` shows `(for a location not known)` and a warning
+     naming `lcsas burn --session ID --location <location>`; in `--json`
+     its `staged_for` is null and it is listed in `staged_for_unknown`.
+   - `lcsas burn` without `--location` refuses it, naming the step
+     `status` names (`staged_for_unknown_burn_refusal`): the location
+     when it waits, else the split's fix, the disc to record, the abort
+     or the reconcile.  With `--location` it records the discs there
+     (a session staged before a split is still refused by #1150; one
+     with a disc burned but not recorded is burned as for any volume),
+     as does a receipt (`catalog import-receipts`) or
+     `verify --disc --location`: the location
+     check of #669/#1090 (`staged_elsewhere`) has nothing to compare,
+     also for such a volume `BURNED` with no verified disc yet.
+   - It holds no packs back for any location
+     (`get_unarchived_or_missing_at_location`), not even the one it
+     records, and `lcsas stage --for-location` and `--collection` refuse
+     while such a volume holds packs the stage would take
+     (`BurnOrchestrator._refuse_staged_for_unknown`, a dry run too),
+     since staging them for the location they are for masters a second
+     set of discs. There is no override. The refusal names the step
+     `lcsas status` names for each volume, told apart in the order
+     status uses (`_staged_for_unknown_cases` in
+     `src/lcsas/burn/next_step.py`): a disc was burned but is not
+     recorded (`verify --disc --location`, or its receipt); its stage
+     did not finish (`session abort`); its ISO is gone (its receipts,
+     else `catalog reconcile --fix`); else it waits (burn it with
+     `--location <location>`, its receipts, or, only when no disc of
+     it was burned, `session abort`). A session `burn` refuses because
+     it was staged before a password split gets the split's fix instead
+     (#1150), and so does `status`.
+   - Every text names the location the volumes record: right when the
+     session was staged without `--for-location`.
 
 **Expected outcome:** New volumes containing only the packs that needed to
 land at the target location. Packs already on disc elsewhere become
@@ -785,6 +825,9 @@ transparently (re-burning a `VERIFIED` volume only adds a new
   `test_stage_for_location_*`, `test_for_location_combined_with_repo`.
 - `tests/unit/test_location_queries.py` —
   `get_unarchived_or_missing_at_location` logic.
+- `tests/unit/test_rc7_staged_for_1204.py` — a session staged by
+  v1.0.0-rc7 or older after an upgrade: `status`, `burn` and
+  `stage --for-location` (#1204).
 - Gaps: no automated test exercises a multi-location plan where the same
   volume appears as a re-burn on one location and a fresh burn on another
   in the same session.

@@ -319,6 +319,14 @@ output of plain `lcsas status` is unchanged.
   newest split; for it, `lcsas session abort ID` comes first, since
   `stage --clean` refuses the session while a volume of it was never
   burned, and the abort removes all its ISOs.
+- `staged_for_unknown` lists the volumes waiting for their first disc
+  that LCSAS v1.0.0-rc7 or older staged (#1204). Those releases
+  recorded the `[defaults]` location on every volume they staged, even
+  with `--for-location`, so the location such a volume is for is not
+  known: its `staged_for` is null, no location's `waiting` lists it,
+  and the text output says "(for a location not known)". Name the
+  location when you burn it:
+  `lcsas burn --session ID --location <location>`.
 - `format` is 1. It changes only when a field changes meaning or is
   removed. New fields can appear without a change.
 

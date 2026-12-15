@@ -947,6 +947,39 @@ was in a mirror and a session staged by an earlier release still waits
 to be burned, its discs may carry that file: abort it with
 `lcsas session abort ID` and stage it again before you burn.
 
+If you move up from v1.0.0-rc7 or older while a burn session waits to
+be burned, that LCSAS recorded the `[defaults]` location on every volume
+it staged, even with `lcsas stage --for-location`, so the location its
+discs are for is not known (#1204). If you staged it without
+`--for-location`, it is the `[defaults]` location. `lcsas status` shows
+those volumes `(for a location not known)`. Name the location when you
+burn them:
+
+```bash
+lcsas burn --session ID --location <location>
+```
+
+A burn receipt names its location itself, so
+`lcsas catalog import-receipts` records those discs where the receipt
+says. Until then, `lcsas stage --for-location` and
+`lcsas stage --collection` refuse to stage the session's packs again,
+and `lcsas burn` without `--location` refuses to burn it. Both say what
+to do first, as `lcsas status` does for those volumes:
+
+- a disc of it was burned but is not recorded: record each disc with
+  `lcsas verify <label> --disc --location <where it is kept>`, or import
+  its receipt;
+- its stage did not finish: `lcsas session abort ID`;
+- the session waits to be burned: burn it as above, import its
+  receipts, or, only when no disc of it was burned, discard it with
+  `lcsas session abort ID`;
+- it was staged before a password was split: discard it with
+  `lcsas session abort ID` and stage again, as for any session staged
+  before a split;
+- its ISO images are gone: import the receipts of discs burned on
+  another computer; otherwise `lcsas catalog reconcile --fix` deletes
+  the volumes.
+
 Then build, check and make the ISO image, as in step 12 of the
 getting-started page. `make fetch-recovery` downloads the pinned tools
 that go on the disc the first time (about 600 MB) and only checks them
