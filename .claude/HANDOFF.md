@@ -125,8 +125,9 @@ The words in this file follow `CONTEXT.md`, the project glossary.
     it with dd (and ddrescue) and repair it with the META disc's tools
     (`restore.sh --check-disc`, `lcsas-ecc fix --map`), as RESTORE.txt
     tells an heir. dvdisaster is only a cross-check.
-  - Steps 3 and 4 pass only when `verify_restore.py` exits 0; step 5
-    passes when it fails with MISSING lines and no DIFFERS line.
+  - Steps 3 and 4 pass only when `verify_restore.py` exits 0. Step 5
+    passes when neither `--check-disc` nor the restore exits 0 and
+    `verify_restore.py` shows no DIFFERS line.
   - Fill in the RUN LOG TEMPLATE at the end of that file and commit it
     under `tests/e2e/`, with no personal data (rule 1).
 - **#476 (Windows) and #474 run in the lab**, on a Windows 10 VM on the

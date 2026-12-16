@@ -188,14 +188,17 @@ PROCEDURE
 
       sh /mnt/restore.sh --check-disc /media/$USER/USBDISK/disc.iso
 
-    It must not exit 0.  Expected: exit 1 (it repaired what it could
-    and says how many sectors are still damaged) or 5 (no ECC data it
-    can use).  Restore from the image anyway, as in STEP 4.  The
-    restore must not report success: it ends with exit 4 and lists
-    what it could not read in RESTORE_FAILURES.txt.  verify_restore.py
-    then exits 1 with MISSING lines, and must show NO DIFFERS line: a
-    damaged file is repaired or rejected, never restored with wrong
-    bytes.  A DIFFERS line, or an exit 0 from either, is a finding.
+    It must not exit 0.  Likely: exit 1 (it repaired what it could and
+    says how many sectors are still damaged) or 5 (no ECC data it can
+    use).  Restore from the image anyway, as in STEP 4, if it mounts.
+    The restore must not report success (exit 0).  Likely: exit 4,
+    with what it could not read listed in RESTORE_FAILURES.txt; a
+    disc too damaged to read its catalog may stop sooner.  Check what
+    was restored with verify_restore.py as in STEP 3: whatever its
+    exit code, it must show NO DIFFERS line.  A damaged file is
+    repaired or rejected, never restored with wrong bytes.  Record
+    every exit code.  The step fails on an exit 0 from --check-disc
+    or from the restore, or on a DIFFERS line.
 
     This is the physical analogue of
     test_rs03_fails_loud_when_damage_exceeds_capacity and satisfies
@@ -229,6 +232,6 @@ RUN LOG TEMPLATE (copy into tests/e2e/ when executed)
   STEP 4 --check-disc exit 0 on the dd image?             [ ] yes  [ ] no  notes: ____
   STEP 4 lcsas-ecc fix --map exit 0?    [ ] yes  [ ] no  [ ] n/a  notes: ____
   STEP 4 verify_restore.py exit 0 for each image?         [ ] yes  [ ] no  notes: ____
-  STEP 5 --check-disc exit code (1 or 5): ____  restore exit code (4): ____
-  STEP 5 verify_restore.py: MISSING only, no DIFFERS?     [ ] yes  [ ] no  notes: ____
+  STEP 5 --check-disc exit code (not 0): ____  restore exit code (not 0): ____
+  STEP 5 verify_restore.py exit code: ____  no DIFFERS line?  [ ] yes  [ ] no  notes: ____
   Where this file and the screen disagreed: ____
