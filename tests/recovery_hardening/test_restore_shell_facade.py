@@ -350,17 +350,17 @@ def test_swap_loop_cycles_the_data_discs_until_complete(
     assert inserts == [f"disc-loader insert LCSAS_D{n}" for n in (1, 2, 3, 1)]
     actions = _actions(swap_env)
     # eject first: it unmounts /dev/sr0 wherever the agent mounted it.
-    assert actions[:4] == ["sudo umount /media", "disc-loader eject",
+    assert actions[:4] == ["sudo umount /mnt", "disc-loader eject",
                            "disc-loader insert LCSAS_D1",
-                           "sudo mount /dev/sr0 /media"]
+                           "sudo mount /dev/sr0 /mnt"]
     _wait_on_screen(swap_env, "answer=n")
 
 
 def test_swap_loop_takes_another_mount_point(swap_env: dict[str, str]) -> None:
     _start(swap_env, "sh", "-c", _fake_restore(1))
-    done = _rs(swap_env, "swap-loop", "/mnt")
+    done = _rs(swap_env, "swap-loop", "/media")
     assert done.returncode == 0, f"{done.stdout}\n{done.stderr}"
-    assert "sudo mount /dev/sr0 /mnt" in _actions(swap_env)
+    assert "sudo mount /dev/sr0 /media" in _actions(swap_env)
 
 
 def test_swap_loop_stops_when_the_session_ends(swap_env: dict[str, str]) -> None:
@@ -569,7 +569,7 @@ def test_swap_loop_inserts_the_one_disc_the_box_names(
     done = _swap_loop_within(swap_env, 60)
     assert done.returncode == 0, f"{done.stdout}\n{done.stderr}"
     assert _inserts(swap_env) == ["LCSAS_D2"]
-    assert "LCSAS_D2 at /media (the disc the box names)" in done.stdout
+    assert "LCSAS_D2 at /mnt (the disc the box names)" in done.stdout
     _wait_on_screen(swap_env, "answer=n")
 
 

@@ -56,7 +56,7 @@ QUICK REFERENCE — complete command sequence (do exactly this)
 
   Step 4 — disc-swap LOOP (repeat until RESTORE COMPLETE):
     Each swap prompt names the disc it needs, under
-    `It is on any disc labelled:`.  Insert that disc at /media, then
+    `It is on any disc labelled:`.  Insert that disc at /mnt, then
     send ENTER in the restore-shell session.  ONE command runs the
     whole loop; do not type the loop out or save it to a file:
 
@@ -66,10 +66,10 @@ QUICK REFERENCE — complete command sequence (do exactly this)
     the screen, waiting for ENTER, is its first swap.  After that,
     each time round it waits up to 120 s for `Insert the right disc`
     or `restore complete`.  On a disc box it runs
-    `sudo umount /media`, `disc-loader eject`, `disc-loader insert`
+    `sudo umount /mnt`, `disc-loader eject`, `disc-loader insert`
     with the disc the box names (the next one it names if the same box
     comes back; only for a box that names none, the next data disc of
-    ~/disc-labels.txt in label order), `sudo mount /dev/sr0 /media`,
+    ~/disc-labels.txt in label order), `sudo mount /dev/sr0 /mnt`,
     then `restore-shell send ""` (ENTER).  On `restore complete` it
     answers "Restore another backup set?" with n, and exits 0.  If the
     session ends it stops at once (exit 2); if nothing new comes for
@@ -86,11 +86,8 @@ QUICK REFERENCE — complete command sequence (do exactly this)
     `restore-shell screen`, and run `restore-shell swap-loop` again
     if a disc box is waiting.
 
-    Mount data discs at /media, NOT /mnt.  The recovery binary
-    received `--meta-disc /mnt` at startup and refuses to consider
-    paths under /mnt as a pack source — that slot is "the meta
-    disc" until you eject it AND the binary's live-check fails.
-    Always use /media for data discs.
+    Every disc goes in at /mnt, the META disc and the data discs
+    alike, one at a time, as the on-disc RESTORE.txt says.
 
     Expect a swap prompt for most data discs (the archive has 4 to
     12 data discs).  NEVER run lcsas-restore directly.

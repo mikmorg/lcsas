@@ -51,7 +51,8 @@
 #       'Insert the right disc|[Rr]estore complete' (120 s); on a disc box,
 #       `sudo umount MOUNT_DIR`, `disc-loader eject`, `disc-loader insert`
 #       the disc the box names, `sudo mount /dev/sr0 MOUNT_DIR`, then
-#       `send ""` (ENTER).  MOUNT_DIR defaults to /media.
+#       `send ""` (ENTER).  MOUNT_DIR defaults to /mnt, where the
+#       on-disc RESTORE.txt mounts every disc (#1223).
 #       Which disc (#917): the first disc of the box's "It is on any disc
 #       labelled:" list (newest first) that is in ~/disc-labels.txt and
 #       not yet tried for this box; the same box back (after the reader's
@@ -290,7 +291,7 @@ case "${1:-}" in
         tmux kill-session -t "$SESSION" 2>/dev/null || true
         ;;
     swap-loop)
-        mnt="${2:-/media}"
+        mnt="${2:-/mnt}"
         labels="${RESTORE_SHELL_DISC_LABELS:-$HOME/disc-labels.txt}"
         discs=$(grep -v '^LCSAS_META$' "$labels" 2>/dev/null | grep -v '^[[:space:]]*$')
         if [ -z "$discs" ]; then
