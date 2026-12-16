@@ -2323,7 +2323,7 @@ function Invoke-Tier2JunctionLeg {
     New-Item -ItemType Directory -Force -Path $target | Out-Null
     $pw = (Get-Content (Join-Path $Fixture 'repo.pw') -Raw).Trim()
     $answers = Join-Path $env:RUNNER_TEMP "answers-$TargetName.txt"
-    @($target, $pw, '', '', '', '', '', '', '', '', '', '') | Set-Content -Path $answers -Encoding ascii
+    @($target, $pw, 'n', '', '', '', '', '', '', '', '', '') | Set-Content -Path $answers -Encoding ascii
     $outFile = Join-Path $env:RUNNER_TEMP "out-$TargetName.txt"
     $pwBefore = Get-TempNames 'lcsas-pw-*'
     $env:LCSAS_NO_RELOCATE = '1'
@@ -2377,7 +2377,10 @@ function Invoke-Tier2JunctionLeg {
     if ($out -match 'cannot restore this backup set either') {
         $problems.Add('restore.bat said rustic-static.exe cannot restore the set (its reason is in the output above)')
     }
-    if ($out -match 'Newest data disc: ') {
+    # -cmatch: the question is "Newest data disc: "; the line the run
+    # prints when it finds that disc by itself is "[lcsas-restore] newest
+    # data disc: ..." (lower case), which is no question.
+    if ($out -cmatch 'Newest data disc: ') {
         $problems.Add('restore.bat asked for the newest data disc, so the answers went to the wrong questions')
     }
     if ($out -cnotmatch 'Restore complete\.') { $problems.Add("'Restore complete.' banner missing") }
