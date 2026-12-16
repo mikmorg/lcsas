@@ -233,8 +233,9 @@ It reads every file on the disc against the disc's two lists of hashes,
 the `restore.sh` and `restore.bat` an heir starts with, `tools/` and
 `metadata/` included, and ends with `Meta disc verify PASSED` when every
 file matches. Any other ending means the disc is damaged or incomplete:
-burn a new META disc. A META disc built by an LCSAS older than v1.0.0-rc15 fails with
-`ABSENT   MANIFEST.sha256`; replace it with a new one too.
+burn a new META disc. A META disc built by an LCSAS older than v1.0.0-rc15
+has no list of hashes at its root: it still passes, with a warning that the
+files outside `recovery/` were not checked.
 
 The full schedule, with the yearly drill, is the owner schedule in
 [verify-and-audit.md](../workflows/verify-and-audit.md#owner-schedule).

@@ -399,7 +399,9 @@ lcsas meta verify <output-dir> [--strict]
    reporting `MISSING` and `MISMATCH` (a root row is marked
    "MANIFEST.sha256 at the disc root"). So every verify reads the root
    `restore.sh`, `restore.bat`, `tools/` and `metadata/` (#1223). A disc
-   built before #1074 has no root manifest and reports it `ABSENT`.
+   built before #1074 has no root manifest: a plain verify passes it with
+   a warning that the files outside `recovery/` were not checked, and
+   `--strict` reports it `ABSENT`.
 3. With `--strict`, files present on the disc but *absent* from their
    manifest are reported as `EXTRA`. `lcsas meta build` warns about the
    same files under `recovery/` when it builds the tree. `--strict` also:

@@ -288,14 +288,20 @@ class TestCmdMetaVerify:
     def test_plain_verify_reports_a_disc_without_a_root_manifest(
         self, tmp_path, caplog,
     ):
-        """A META disc built before #1074 has no root manifest: ABSENT,
-        with the vintage note, on a plain verify too."""
+        """A META disc built before #1074 has no root manifest.  A plain
+        verify passes it, as it always did, but says what it could not
+        read; --strict reports it ABSENT, with the vintage note."""
         from lcsas.meta.builder import ROOT_MANIFEST
 
         out = self._make_meta(tmp_path, {"VERSION": b"21.8\n"})
         (out / ROOT_MANIFEST).unlink()
         caplog.clear()
-        assert main(["meta", "verify", str(out)]) == 1
+        assert main(["meta", "verify", str(out)]) == 0
+        assert "files outside recovery/" in caplog.text
+        assert "were not checked" in caplog.text
+        assert "ABSENT" not in caplog.text
+        caplog.clear()
+        assert main(["meta", "verify", "--strict", str(out)]) == 1
         assert f"ABSENT   {ROOT_MANIFEST}" in caplog.text
         assert "older discs may predate it" in caplog.text
 

@@ -370,8 +370,9 @@ def cmd_meta_verify(args: argparse.Namespace) -> int:
     It also checks every row of the disc root's MANIFEST.sha256 (every
     file outside recovery/, #1074): the root restore.sh the heir runs,
     restore.bat, tools/ and metadata/ are read on every verify, not only
-    a strict one (#1223).  A disc built before the root manifest reports
-    it ABSENT, with the vintage note.
+    a strict one (#1223).  A disc built before the root manifest passes a
+    plain verify with a warning; ``--strict`` reports it ABSENT, with the
+    vintage note.
 
     ``--strict`` also reports a file on either side that its manifest
     does not list; checks that each per-target tier-1 binary is built for
@@ -418,7 +419,7 @@ def cmd_meta_verify(args: argparse.Namespace) -> int:
     # runs, restore.bat, python_reader.py, tools/, metadata/ ...) are in
     # the disc root's MANIFEST.sha256.  Every verify reads them (#1223:
     # the owner's yearly check is a plain one).  A disc built before it
-    # has none: reported ABSENT, with the vintage note.
+    # has none: a warning, or ABSENT with the vintage note under --strict.
     from lcsas.meta.builder import ROOT_MANIFEST, root_manifest_paths
     root_manifest = out / ROOT_MANIFEST
     root_rows: dict[str, str] = {}
@@ -426,7 +427,7 @@ def cmd_meta_verify(args: argparse.Namespace) -> int:
         root_rows = _read_manifest(root_manifest)
         root_checked = _check_rows(
             out, root_rows, _AT_ROOT, missing, mismatched)
-    else:
+    elif args.strict:
         absent.append(ROOT_MANIFEST)
 
     if args.strict:
@@ -533,12 +534,27 @@ def cmd_meta_verify(args: argparse.Namespace) -> int:
             logger.error("Note: %s", VINTAGE_NOTE)
         return 1
 
-    logger.info(
-        "Meta disc verify PASSED: %d files match recovery/MANIFEST.sha256 "
-        "and %d match MANIFEST.sha256 at the disc root; all "
-        "required-contents artifacts present.",
-        checked, root_checked,
-    )
+    if root_manifest.is_file():
+        logger.info(
+            "Meta disc verify PASSED: %d files match recovery/MANIFEST.sha256 "
+            "and %d match MANIFEST.sha256 at the disc root; all "
+            "required-contents artifacts present.",
+            checked, root_checked,
+        )
+    else:
+        # A disc built before the root manifest: a plain verify passes it
+        # as it always did, but says what it could not read (#1223).
+        logger.warning(
+            "No %s at the disc root (a META disc built before "
+            "v1.0.0-rc15): the files outside recovery/, the root "
+            "restore.sh and restore.bat included, were not checked; "
+            "--strict fails such a disc.", ROOT_MANIFEST,
+        )
+        logger.info(
+            "Meta disc verify PASSED: %d files match recovery/MANIFEST.sha256; "
+            "all required-contents artifacts present.",
+            checked,
+        )
     if args.strict:
         logger.info(
             "Every file on the disc is in its manifest, and every "
