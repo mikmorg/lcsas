@@ -14,9 +14,10 @@ Responsibilities (see PLAN.md § setup.py responsibilities):
   3. Two rustic repos, distinct passwords, small packs for a realistic
      disc count.
   4. LCSAS burn pipeline against TEST_TINY media: the other tenants'
-     discs first, then alpha's first backup; then alpha's second backup
-     (alpha_manifest.json, the tree verify.sh compares the restore
-     with), the meta disc, and the second backup's discs (#1223).  A
+     discs first, then alpha's first backup; then the meta disc (older
+     than the newest data disc, as an owner's release-time one is); then
+     alpha's second backup (alpha_manifest.json, the tree verify.sh
+     compares the restore with) and its discs (#1223).  A
      failed burn, or a burn that makes fewer discs than planned, stops
      the setup (#829).
   5. Production meta disc + ISO; setup stops unless its manifests check
@@ -1545,10 +1546,12 @@ def _burn_fixture() -> tuple[list[Path], Path, list[str]]:
           sweep in label order inserts them before any of alpha's, and
           goes over the thrash allowance;
       4b. alpha's first backup;
+      5.  the meta disc, built now, as an owner builds one at a release
+          and keeps it while later discs are burned: its latest backup
+          of alpha is the first, so a restore that does not read the
+          newest data disc restores the older tree and fails check 1;
       4c. alpha's second backup (two files changed, one deleted, one
-          added), not burned yet;
-      5.  the meta disc, built now, as an owner builds one before the
-          last burn: it may carry the second backup before any disc does;
+          added);
       4d. alpha's second backup's discs, the newest.
     The agent must restore the second backup, the newest on the discs.
     Returns (data ISOs, meta ISO, the disc labels it needs).
@@ -1564,12 +1567,12 @@ def _burn_fixture() -> tuple[list[Path], Path, list[str]]:
     print(f"  burned {len(first)} data ISOs (alpha, first backup)")
     iso_files += first
 
-    banner("4c. alpha's second backup (not burned yet)")
-    _second_alpha_backup(conn)
-
-    banner("5. build production meta disc (no catalog)")
+    banner("5. build production meta disc (no catalog), older than the newest disc")
     meta_iso = _build_meta_iso()
     print(f"  meta ISO: {meta_iso}")
+
+    banner("4c. alpha's second backup")
+    _second_alpha_backup(conn)
 
     banner("4d. LCSAS burn — alpha's second backup")
     second = _run_burn_pipeline(conn, repo="alpha")

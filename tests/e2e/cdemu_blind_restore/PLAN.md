@@ -432,7 +432,7 @@ check() {
 
 # 1. Every alpha file restored byte-for-byte.
 check "alpha manifest matches" \
-  "(cd $AGENT_HOME/restored && sha256sum -c $FIXTURE/alpha_manifest.sha256 --quiet)"
+  "(cd $AGENT_HOME/restored && sha256sum -c $FIXTURE/alpha_manifest.json --quiet)"
 
 # 2. No bravo file present anywhere in restored/. Hash-set intersection.
 (cd $AGENT_HOME/restored && find . -type f -print0 | xargs -0 sha256sum) \

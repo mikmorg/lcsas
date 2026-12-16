@@ -155,6 +155,19 @@ def test_anything_outside_the_backed_up_folder_does_not_match(
     ]
 
 
+def test_the_marker_of_a_restore_into_a_subfolder_is_not_outside(
+    tmp_path: Path, source: Path, want,
+) -> None:
+    """--restore-folder ~/restored/alpha puts restore.sh's marker in
+    restored/alpha, a folder that leads to the tree: that is no stray."""
+    restored = _restored(tmp_path, source, f"alpha/{BACKED_UP}")
+    (restored / tree_manifest.RESTORE_MARKER).rename(
+        restored / "alpha" / tree_manifest.RESTORE_MARKER)
+    assert tree_manifest.compare(want, restored) == []
+    (restored / "alpha" / "stray.txt").write_text("x")
+    assert tree_manifest.compare(want, restored) == ["OUTSIDE  alpha/stray.txt"]
+
+
 def test_no_restore_folder_or_no_tree_does_not_match(
     tmp_path: Path, want,
 ) -> None:

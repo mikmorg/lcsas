@@ -153,8 +153,9 @@ def compare(want: Entries, restored: Path | str) -> list[str]:
                 f"(none of its {len(want)} paths is in exactly one place)"]
     rel_root = os.path.relpath(root, restored).replace(os.sep, "/")
     got = entries(root)
-    if rel_root == ".":
-        got.pop(RESTORE_MARKER, None)
+    # restore.sh's marker sits in the folder it restored into, which may
+    # be the snapshot's folder itself (the backed-up tree has none).
+    got.pop(RESTORE_MARKER, None)
     problems = []
     for rel in sorted(set(want) | set(got)):
         if rel not in got:
@@ -166,11 +167,13 @@ def compare(want: Entries, restored: Path | str) -> list[str]:
                             f"got {_describe(got[rel])}")
     if rel_root != ".":
         # Outside the snapshot's folder: only the folders that lead to
-        # it, and restore.sh's marker at the top.
+        # it, and restore.sh's marker in any of them (--restore-folder
+        # may name a folder below restored/, as restored/alpha).
         parts = rel_root.split("/")
         leading = {"/".join(parts[: i + 1]) for i in range(len(parts))}
+        markers = {RESTORE_MARKER} | {f"{d}/{RESTORE_MARKER}" for d in leading}
         for rel in sorted(_paths(restored)):
-            if (rel == RESTORE_MARKER or rel in leading
+            if (rel in markers or rel in leading
                     or rel.startswith(rel_root + "/")):
                 continue
             problems.append(f"OUTSIDE  {rel}")

@@ -146,6 +146,20 @@ def test_the_other_tenants_are_burned_first() -> None:
     assert rest < alpha < checks
 
 
+def test_the_meta_disc_is_older_than_the_newest_data_disc() -> None:
+    """The meta disc is built after alpha's first backup is burned and
+    before its second backup (#1223 review): its latest backup of alpha
+    is the older one, so a restore that does not read the newest data
+    disc restores the older tree, and check 1 fails it."""
+    src = (HARNESS / "setup.py").read_text()
+    body = src[src.index("def _burn_fixture"):src.index("def main")]
+    first = body.index('_run_burn_pipeline(conn, repo="alpha")')
+    meta = body.index("_build_meta_iso()")
+    second = body.index("_second_alpha_backup(conn)")
+    second_burn = body.index('_run_burn_pipeline(conn, repo="alpha")', second)
+    assert first < meta < second < second_burn
+
+
 def test_other_tenants_fill_more_than_one_disc(monkeypatch) -> None:
     """Sizing only; the real disc count is checked by the setup itself.
 
