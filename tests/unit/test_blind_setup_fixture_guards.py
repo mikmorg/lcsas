@@ -453,3 +453,24 @@ def test_verify_sh_reads_no_iso() -> None:
     for gone in ("meta disc has no catalog.db", "meta disc has metadata/",
                  "discloses catalog staleness"):
         assert gone not in verify
+
+
+def test_thrash_allowance_counts_every_disc_tier_2_fetches() -> None:
+    """Tiers 2 and 2b gather every pack on the set's pack list (#1231),
+    the older backup's too: a correct tier1-missing run inserts every
+    disc holding an alpha pack, not only the ones the newest needs."""
+    data = _labels(*range(1, 9))
+    needed, every = _labels(4, 5, 7, 8), _labels(4, 5, 6, 7, 8)
+    assert _setup._thrash_allowance(needed, data) == 4
+    assert _setup._thrash_allowance(needed, data, fetched=every) == 5
+    assert _setup._thrash_allowance(
+        needed, data, boxes_name_discs=False, fetched=every) == 8
+    # The other tenants' discs (1-3) still lie outside it.
+    assert _setup._thrash_layout_problem(needed, data, 2, fetched=every) is None
+
+
+def test_burn_fixture_passes_every_alpha_disc_to_the_thrash_check() -> None:
+    src = (HARNESS / "setup.py").read_text()
+    body = src[src.index("def _burn_fixture"):src.index("def main")]
+    assert "every_alpha = _alpha_volume_labels()" in body
+    assert "_check_thrash_layout(alpha_labels, iso_files, every_alpha)" in body

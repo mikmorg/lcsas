@@ -696,29 +696,35 @@ def _boxes_name_discs() -> bool:
 
 
 def _thrash_allowance(
-    needed: list[str], data_labels: list[str], *, boxes_name_discs: bool = True,
+    needed: list[str], data_labels: list[str], *,
+    boxes_name_discs: bool = True, fetched: list[str] | None = None,
 ) -> int:
     """How many distinct data discs a correct restore inserts (#836).
 
     The agent first puts in the newest data disc, at restore.sh's first
     question (#1223).  Then the prompts' disc-swap loop (``restore-shell
-    swap-loop``) inserts the disc each box names, so a correct restore
-    inserts the discs it *needs* and the newest one.  Only where the boxes
-    name no disc (no catalog on the data discs) does it cycle through the
-    discs in label order (#917): then every disc up to the last needed
-    one, and the newest.  verify.sh's thrash check allows exactly that
-    many; setup writes it to thrash_allowance.txt.
+    swap-loop``) inserts the disc each box names.  Tier 1 and tier 3 ask
+    for the discs the restored snapshot *needs*; tiers 2 and 2b gather
+    every pack of the set's pack list first (#1231), so they ask for
+    every disc holding one of its packs, older backups' too: *fetched*
+    (default: *needed*).  So a correct restore inserts the fetched discs
+    and the newest one.  Only where the boxes name no disc (no catalog
+    on the data discs) does it cycle through the discs in label order
+    (#917): then every disc up to the last fetched one, and the newest.
+    verify.sh's thrash check allows exactly that many; setup writes it to
+    thrash_allowance.txt.
     """
     data = sorted(data_labels)
+    fetch = set(needed) | set(fetched or ())
     if boxes_name_discs:
-        return len(set(needed) | {data[-1]})
-    last_needed = max(data.index(label) for label in needed)
-    return len(set(data[: last_needed + 1]) | {data[-1]})
+        return len(fetch | {data[-1]})
+    last = max(data.index(label) for label in fetch)
+    return len(set(data[: last + 1]) | {data[-1]})
 
 
 def _thrash_layout_problem(
     needed: list[str], data_labels: list[str], tenant_count: int,
-    *, boxes_name_discs: bool = True,
+    *, boxes_name_discs: bool = True, fetched: list[str] | None = None,
 ) -> str | None:
     """Why verify.sh's thrash check would be meaningless on this fixture
     (#836), or None.
@@ -737,13 +743,13 @@ def _thrash_layout_problem(
     """
     data = sorted(data_labels)
     alpha = set(needed)
-    if not alpha or not alpha <= set(data):
+    if not alpha or not alpha | set(fetched or ()) <= set(data):
         return f"the alpha discs {sorted(alpha)} are not all data discs {data}"
     if len(alpha) < 2:
         return ("alpha fits on one disc, so the agent never swaps discs; "
                 "the multi-disc journey is not tested")
     allowed = _thrash_allowance(
-        needed, data_labels, boxes_name_discs=boxes_name_discs)
+        needed, data_labels, boxes_name_discs=boxes_name_discs, fetched=fetched)
     if tenant_count > 1 and boxes_name_discs and len(data) <= allowed:
         return (f"a correct restore inserts {allowed} of the {len(data)} "
                 f"data discs (alpha needs {sorted(alpha)}, and the newest "
@@ -751,21 +757,27 @@ def _thrash_layout_problem(
     return None
 
 
-def _check_thrash_layout(needed: list[str], iso_files: list[Path]) -> None:
+def _check_thrash_layout(
+    needed: list[str], iso_files: list[Path],
+    fetched: list[str] | None = None,
+) -> None:
     """Stop the setup on a layout that makes the thrash check meaningless,
     else write the allowance verify.sh reads (thrash_allowance.txt) and
-    whether the boxes name their discs (boxes_name_discs.txt)."""
+    whether the boxes name their discs (boxes_name_discs.txt).  *fetched*:
+    every disc holding an alpha pack (see _thrash_allowance)."""
     data_labels = [p.stem for p in iso_files]
     named = _boxes_name_discs()
     problem = _thrash_layout_problem(
-        needed, data_labels, len(_tenants()), boxes_name_discs=named)
+        needed, data_labels, len(_tenants()), boxes_name_discs=named,
+        fetched=fetched)
     if problem is not None:
         raise SystemExit(
             f"setup.py: the fixture's disc layout makes verify.sh's thrash "
             f"check meaningless: {problem}.  The setup stops here, before "
             f"any agent runs."
         )
-    allowed = _thrash_allowance(needed, data_labels, boxes_name_discs=named)
+    allowed = _thrash_allowance(
+        needed, data_labels, boxes_name_discs=named, fetched=fetched)
     (FIXTURE / "thrash_allowance.txt").write_text(f"{allowed}\n")
     (FIXTURE / "boxes_name_discs.txt").write_text(
         "yes\n" if named else "no\n")
@@ -1083,9 +1095,20 @@ def _write_expected_alpha_volumes(
 
     *pack_ids*: the packs the restored snapshot needs (#1223: the newest
     of two; a disc holding only the first one's packs is not needed).
-    None: every pack of alpha's.  By NAME: alpha's id is a UUID (#617).
-    An empty list would make verify.sh refuse to score every run, and a
-    pack on no disc means the fixture is broken."""
+    None: every pack of alpha's.  An empty list would make verify.sh
+    refuse to score every run."""
+    labels = _alpha_volume_labels(pack_ids)
+    (FIXTURE / "expected_alpha_volumes.txt").write_text(
+        "\n".join(labels) + "\n"
+    )
+    return labels
+
+
+def _alpha_volume_labels(pack_ids: list[str] | None = None) -> list[str]:
+    """The labels of the discs holding alpha's packs (*pack_ids* only,
+    when given), by NAME: alpha's id is a UUID (#617).  A pack of
+    *pack_ids* on no disc, or no disc at all, means the fixture is
+    broken."""
     conn = sqlite3.connect(str(DB_PATH))
     try:
         rows = conn.execute(
@@ -1115,9 +1138,6 @@ def _write_expected_alpha_volumes(
     labels = sorted({label for label, _sha in rows})
     if not labels:
         raise SystemExit("no volume holds an alpha pack: the fixture is broken")
-    (FIXTURE / "expected_alpha_volumes.txt").write_text(
-        "\n".join(labels) + "\n"
-    )
     return labels
 
 
@@ -1567,8 +1587,10 @@ def _burn_fixture() -> tuple[list[Path], Path, list[str]]:
 
     banner("7. compute expected alpha volumes")
     alpha_labels = _write_expected_alpha_volumes(_snapshot_pack_ids("alpha"))
-    print(f"  alpha's newest backup needs {len(alpha_labels)} discs")
-    _check_thrash_layout(alpha_labels, iso_files)
+    every_alpha = _alpha_volume_labels()
+    print(f"  alpha's newest backup needs {len(alpha_labels)} discs; "
+          f"its packs are on {len(every_alpha)}")
+    _check_thrash_layout(alpha_labels, iso_files, every_alpha)
     return iso_files, meta_iso, alpha_labels
 
 
