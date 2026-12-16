@@ -147,9 +147,13 @@ jobs:
         # prints xfailed=N apart), so #1160's strict-xfail characterization
         # tests do not eat this ceiling.  PR #1162's run: 6235 passed /
         # 3 skipped / 12 xfailed.
+        # #1223: the floor had drifted again (5350 under 7033 passed), so
+        # ci_min_passed now fails a floor more than 5% below the passed
+        # count.  Master push 49853413245 (ea52c4c3, 2026-12-16): 7033
+        # passed / 3 skipped / 15 xfailed.  Floor 6892 (2% below).
         # ci_min_passed prints the values a re-baseline would use; copy
         # them from a known-good run, never chase a flake.
-        run: python3 scripts/ci_min_passed.py /tmp/unit.xml --min-passed 5350 --max-skipped 10
+        run: python3 scripts/ci_min_passed.py /tmp/unit.xml --min-passed 6892 --max-skipped 10
 
       - name: Lifecycle reach check (without --cov)
         # test_every_status_write_is_reached_by_a_row traces the status
@@ -199,10 +203,13 @@ jobs:
         # #1067/#1070 added three more LCSAS_ECC_REPAIR tests, 21 since
         # #1188/#1190 added two more (they run in ecc-repair.yml).  The
         # named tests are the restore paths this job exists to prove; each
-        # PASSED in that run.  Re-baseline from a known-good run's printed
-        # values, never to chase a flake.
+        # PASSED in that run.  #1223 (a floor more than 5% below the
+        # passed count now fails): master push 49853413245 (ea52c4c3,
+        # 2026-12-16): 451 passed / 21 skipped, floor 441 (2% below).
+        # Re-baseline from a known-good run's printed values, never to
+        # chase a flake.
         run: |
-          python3 scripts/ci_min_passed.py /tmp/integration.xml --min-passed 424 --max-skipped 21 \
+          python3 scripts/ci_min_passed.py /tmp/integration.xml --min-passed 441 --max-skipped 21 \
             --require tests/integration/test_disc_only_restore.py::TestDiscOnlyRestore::test_restore_family_from_discs_only \
             --require tests/integration/test_meta_volume_restore.py::TestMetaVolumeRestore::test_restored_files_match_originals \
             --require tests/integration/test_pure_python_restore.py::TestPurePythonFallbackRestore::test_fallback_matches_rustic_restore \
@@ -273,7 +280,10 @@ jobs:
       # #1231: +6 skips, the restore.bat tier-2 junction tests, which no
       # wine can run (windows-e2e runs the junction on real Windows):
       # MAX_SKIPPED = 63 (owner's choice, 2026-12-15).
-      FLOOR: "1696"
+      # #1223: a floor more than 5% below the passed count now fails.
+      # Master push 49853413245 (ea52c4c3, 2026-12-16): 1924 passed / 60
+      # skipped / 1 xfailed.  FLOOR = 1885 (2% below).
+      FLOOR: "1885"
       MAX_SKIPPED: "63"
 
     steps:

@@ -17,6 +17,14 @@ grew from ~550 to 1666 hardening tests under a floor of 540, so about
 
 --min-passed N    fewer than N passed fails.  Catches a lost file or a
                   collection that stopped; set ~2% below a good run.
+                  More than 5% above N fails too (#1223: the floors
+                  drifted again within five days of the #1099
+                  re-baseline): "floor stale: set --min-passed M", M
+                  the floor this run's re-baseline would set.  The PR
+                  that grows a suite by 5% re-baselines in the same
+                  diff.  A floor at the printed re-baseline is never
+                  stale, so on a small job (where 2% below rounds to
+                  one test below) one test of slack is not stale.
 --max-skipped N   more than N skipped fails.  Growth adds passes, not
                   skips, so this one does not drift: a test turning into a
                   skip fails here however large the suite has become.  A PR
@@ -117,11 +125,30 @@ def outcomes(junit_path: Path) -> dict[tuple[str, str], str]:
     return found
 
 
+def rebaseline_floor(passed: int) -> int:
+    """The floor a re-baseline from this run would set: ~2% below, and
+    never 0 while the run passed anything (a 1-test job keeps 1)."""
+    return max(1, passed * 98 // 100) if passed else 0
+
+
 def rebaseline(passed: int, skipped: int) -> str:
-    """The values a re-baseline from this run would set: floor ~2% below,
-    and never 0 while the run passed anything (a 1-test job keeps 1)."""
-    floor = max(1, passed * 98 // 100) if passed else 0
-    return f"--min-passed {floor} --max-skipped {skipped}"
+    """The values a re-baseline from this run would set."""
+    return f"--min-passed {rebaseline_floor(passed)} --max-skipped {skipped}"
+
+
+STALE_PERCENT = 105
+
+
+def floor_is_stale(passed: int, floor: int) -> bool:
+    """True when *passed* is more than 5% above *floor* (#1223).
+
+    A floor this far below the suite lets 5% of it turn into skips or
+    vanish with CI green.  The second condition keeps the printed
+    re-baseline from ever being stale itself: on a small job 2% below
+    rounds to one test below (13 -> 12), which is more than 5%.
+    """
+    return (passed * 100 > floor * STALE_PERCENT
+            and rebaseline_floor(passed) > floor)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -164,6 +191,15 @@ def main(argv: list[str] | None = None) -> int:
             f"ci_min_passed: FAIL — passed={passed} < floor={args.min_passed}. "
             f"Skip-rot: a test that used to run is now skipping/erroring, or a "
             f"dep/fixture broke.  Investigate before re-baselining the floor.",
+            file=sys.stderr,
+        )
+    if floor_is_stale(passed, args.min_passed):
+        failed = True
+        print(
+            f"ci_min_passed: FAIL — floor stale: set --min-passed "
+            f"{rebaseline_floor(passed)} (passed={passed} is more than 5% "
+            f"above floor={args.min_passed}, so that many tests could stop "
+            f"running with this job green).  Re-baseline in this PR.",
             file=sys.stderr,
         )
     if args.max_skipped is not None and skipped > args.max_skipped:
