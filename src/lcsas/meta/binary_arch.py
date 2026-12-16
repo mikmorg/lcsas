@@ -15,6 +15,12 @@ Standard library only: the headers are read here, not by ``file``.
   optional header's magic (PE32 or PE32+).
 * Mach-O: a thin 64-bit file's ``cputype``.  A universal ("fat") file is
   reported as such: the builder ships thin binaries only.
+
+A Linux target's binary must also be static: no ``PT_INTERP`` program
+header, whose loader a bare or musl host may lack (#1223).  The armv7
+one must be hard-float (``EF_ARM_ABI_FLOAT_HARD`` in ``e_flags``).
+Only the tier-1 binaries are checked; the bundled CPython is dynamic by
+design and travels with its musl loader (``MUSL_LOADER_ARCH``).
 """
 
 from __future__ import annotations
@@ -88,15 +94,89 @@ def read_binary_format(path: Path) -> tuple[str, str] | None:
     return None
 
 
+#: The Linux targets, whose tier-1 binaries must also be static: no
+#: PT_INTERP, so no loader from the host is needed (#1223).  A glibc
+#: build of the right machine names /lib64/ld-linux-x86-64.so.2 there
+#: and fails on a musl host or a host without that loader.
+_STATIC_ELF_TARGETS = frozenset({
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "armv7-unknown-linux-gnueabihf",
+})
+#: armv7 binaries must be built for the hard-float ABI the target's
+#: name says (gnueabihf): ``EF_ARM_ABI_FLOAT_HARD`` in ``e_flags``.
+_HARD_FLOAT_TARGETS = frozenset({"armv7-unknown-linux-gnueabihf"})
+_EF_ARM_ABI_FLOAT_HARD = 0x400
+_PT_INTERP = 3
+
+
+def elf_link_problem(path: Path, target: str) -> str | None:
+    """Why the ELF at *path*, already read as *target*'s format and
+    machine, cannot run on a bare *target* host, or None.
+
+    Walks the program headers (``e_phoff``, ``e_phnum``,
+    ``e_phentsize``) for a ``PT_INTERP`` segment: a dynamically linked
+    binary needs the loader it names.  For armv7, also requires
+    ``EF_ARM_ABI_FLOAT_HARD`` in ``e_flags``.
+    """
+    with open(path, "rb") as fh:
+        head = fh.read(64)
+        if len(head) < 20 or head[:4] != b"\x7fELF":
+            return "is not an ELF file"
+        is64 = head[4] == 2
+        order = "<" if head[5] == 1 else ">"
+        size = 64 if is64 else 52
+        if len(head) < size:
+            return "has a truncated ELF header"
+        if is64:
+            (phoff,) = struct.unpack_from(order + "Q", head, 32)
+            (flags, _ehsize, phentsize, phnum) = struct.unpack_from(
+                order + "IHHH", head, 48)
+        else:
+            (phoff,) = struct.unpack_from(order + "I", head, 28)
+            (flags, _ehsize, phentsize, phnum) = struct.unpack_from(
+                order + "IHHH", head, 36)
+        if (target in _HARD_FLOAT_TARGETS
+                and not flags & _EF_ARM_ABI_FLOAT_HARD):
+            return (f"is not built for the hard-float ABI (e_flags "
+                    f"0x{flags:x} lacks EF_ARM_ABI_FLOAT_HARD 0x400); "
+                    f"{target} needs it")
+        if phnum == 0:
+            return None
+        if phentsize < (56 if is64 else 32):
+            return (f"has a malformed program header table (entry size "
+                    f"{phentsize})")
+        fh.seek(phoff)
+        table = fh.read(phnum * phentsize)
+        if len(table) < phnum * phentsize:
+            return "has a program header table that runs past the end of the file"
+        for i in range(phnum):
+            (p_type,) = struct.unpack_from(order + "I", table, i * phentsize)
+            if p_type != _PT_INTERP:
+                continue
+            (p_offset,) = struct.unpack_from(
+                order + ("Q" if is64 else "I"), table,
+                i * phentsize + (8 if is64 else 4))
+            fh.seek(p_offset)
+            interp = fh.read(256).split(b"\0", 1)[0].decode("ascii", "replace")
+            return (f"is dynamically linked (PT_INTERP {interp or '?'}); "
+                    f"{target} needs a static binary")
+    return None
+
+
 def arch_problem(path: Path, target: str) -> str | None:
     """Why the binary at *path* cannot run on *target*, or None if it can.
 
     *target* is an approved rust triple.  The words name what the file
-    is and what the target needs, for ``meta verify`` to print.
+    is and what the target needs, for ``meta verify`` to print.  A
+    Linux target's binary must also be static, and an armv7 one
+    hard-float (``elf_link_problem``).
     """
     want = EXPECTED_FORMAT[target]
     got = read_binary_format(path)
     if got == want:
+        if target in _STATIC_ELF_TARGETS:
+            return elf_link_problem(path, target)
         return None
     what = "not an ELF, PE or Mach-O executable" if got is None else (
         f"{got[0]}, {got[1]}")

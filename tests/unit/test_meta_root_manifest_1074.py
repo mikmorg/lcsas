@@ -60,13 +60,53 @@ _ELF = {"x86-64": 62, "AArch64": 183, "ARM": 40}
 _MACHO = {"x86-64": 0x01000007, "arm64": 0x0100000C}
 
 
+#: ``EF_ARM_ABI_FLOAT_HARD`` plus EABI version 5, as the committed
+#: armv7 binaries carry it.
+_ARM_HARD_FLOAT = 0x05000400
+_PT_LOAD, _PT_INTERP = 1, 3
+
+
+def elf_file(
+    machine: int, *, bits: int = 64, flags: int = 0,
+    interp: bytes | None = None,
+) -> bytes:
+    """A little-endian ELF executable header with one PT_LOAD program
+    header, plus a PT_INTERP one naming *interp* when it is given."""
+    is64 = bits == 64
+    ehsize, phentsize = (64, 56) if is64 else (52, 32)
+    types = [_PT_LOAD] + ([_PT_INTERP] if interp is not None else [])
+    data_at = ehsize + phentsize * len(types)
+    ident = b"\x7fELF" + bytes([2 if is64 else 1, 1, 1]) + bytes(9)
+    if is64:
+        head = ident + struct.pack(
+            "<HHIQQQIHHHHHH", 2, machine, 1, 0, ehsize, 0, flags, ehsize,
+            phentsize, len(types), 0, 0, 0)
+    else:
+        head = ident + struct.pack(
+            "<HHIIIIIHHHHHH", 2, machine, 1, 0, ehsize, 0, flags, ehsize,
+            phentsize, len(types), 0, 0, 0)
+    phdrs = b""
+    for p_type in types:
+        offset = data_at if p_type == _PT_INTERP else 0
+        size = len(interp or b"") + 1 if p_type == _PT_INTERP else 0
+        if is64:
+            phdrs += struct.pack("<IIQQQQQQ", p_type, 4, offset, 0, 0,
+                                 size, size, 1)
+        else:
+            phdrs += struct.pack("<IIIIIIII", p_type, offset, 0, 0, size,
+                                 size, 4, 1)
+    tail = (interp + b"\0") if interp is not None else b""
+    return head + phdrs + tail
+
+
 def minimal_header(target: str) -> bytes:
-    """The smallest file ``read_binary_format`` reads as *target*'s."""
+    """The smallest file ``arch_problem`` accepts as *target*'s: for
+    Linux, a whole static ELF header (armv7 hard-float, #1223)."""
     fmt, machine = EXPECTED_FORMAT[target]
     if fmt.startswith("ELF"):
-        cls = 2 if "64-bit" in fmt else 1
-        head = b"\x7fELF" + bytes([cls, 1, 1]) + bytes(9)
-        return head + struct.pack("<H", 2) + struct.pack("<H", _ELF[machine])
+        bits = 64 if "64-bit" in fmt else 32
+        flags = _ARM_HARD_FLOAT if machine == "ARM" else 0
+        return elf_file(_ELF[machine], bits=bits, flags=flags)
     if fmt == "PE32+":
         head = bytearray(0x40 + 26)
         head[:2] = b"MZ"
@@ -127,6 +167,73 @@ def test_a_binary_for_another_machine_is_named(
     problem = arch_problem(path, folder)
     assert problem is not None and words in problem
     assert folder in problem
+
+
+@pytest.mark.parametrize("target", APPROVED_TARGETS)
+def test_minimal_headers_pass_the_arch_check(
+    tmp_path: Path, target: str,
+) -> None:
+    path = tmp_path / "bin"
+    path.write_bytes(minimal_header(target))
+    assert arch_problem(path, target) is None
+
+
+# ── a Linux tier-1 binary is static; armv7 is hard-float (#1223) ─────
+
+
+@pytest.mark.parametrize(("target", "machine", "bits", "flags", "interp"), [
+    ("x86_64-unknown-linux-musl", "x86-64", 64, 0,
+     b"/lib64/ld-linux-x86-64.so.2"),
+    ("aarch64-unknown-linux-musl", "AArch64", 64, 0,
+     b"/lib/ld-linux-aarch64.so.1"),
+    ("armv7-unknown-linux-gnueabihf", "ARM", 32, _ARM_HARD_FLOAT,
+     b"/lib/ld-linux-armhf.so.3"),
+])
+def test_a_dynamically_linked_linux_binary_is_named(
+    tmp_path: Path, target: str, machine: str, bits: int, flags: int,
+    interp: bytes,
+) -> None:
+    """The right machine, but glibc and dynamic, as the Makefile's own
+    x86_64 recipe (plain ``cc``, no ``-static``) builds it."""
+    path = tmp_path / "bin"
+    path.write_bytes(elf_file(_ELF[machine], bits=bits, flags=flags,
+                              interp=interp))
+    assert read_binary_format(path) == EXPECTED_FORMAT[target]
+    problem = arch_problem(path, target)
+    assert problem == (
+        f"is dynamically linked (PT_INTERP {interp.decode()}); {target} "
+        f"needs a static binary")
+
+
+def test_a_soft_float_armv7_binary_is_named(tmp_path: Path) -> None:
+    path = tmp_path / "bin"
+    path.write_bytes(elf_file(_ELF["ARM"], bits=32, flags=0x05000200))
+    problem = arch_problem(path, "armv7-unknown-linux-gnueabihf")
+    assert problem is not None
+    assert "hard-float" in problem and "EF_ARM_ABI_FLOAT_HARD" in problem
+
+
+def test_a_short_elf_header_or_program_header_table_is_named(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "bin"
+    # The 20 bytes read_binary_format needs, but not a whole ELF header.
+    path.write_bytes(elf_file(_ELF["x86-64"])[:20])
+    assert "truncated ELF header" in str(
+        arch_problem(path, "x86_64-unknown-linux-musl"))
+    # A program header table past the end of the file.
+    path.write_bytes(elf_file(_ELF["x86-64"])[:64])
+    assert "past the end of the file" in str(
+        arch_problem(path, "x86_64-unknown-linux-musl"))
+
+
+def test_macos_and_windows_binaries_are_not_walked(tmp_path: Path) -> None:
+    """The static rule is for the Linux targets only: a Mach-O or PE
+    header with nothing after it still passes."""
+    for target in ("aarch64-apple-darwin", "x86_64-pc-windows-gnu"):
+        path = tmp_path / target
+        path.write_bytes(minimal_header(target))
+        assert arch_problem(path, target) is None
 
 
 def test_a_truncated_or_foreign_file_is_named(tmp_path: Path) -> None:
