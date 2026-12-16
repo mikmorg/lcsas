@@ -36,51 +36,93 @@ name.  Do not let a green CDEmu run masquerade as physical validation.
 PREREQUISITES (the human running this needs)
 
   - A real BD-R / M-DISC writer (USB or SATA) attached to a Linux host.
-  - Blank physical media: at least 2 discs of the target media type
-    (BD25 or MDISC100), so the multi-copy and damage runs do not
-    consume the only disc.
-  - The repository password file used to create the archive.
-  - LCSAS installed (`make dev`) and the tier-1 binary built
-    (`make -C recovery`).
-  - cdrtools / xorriso growisofs (`xorrecord` or `growisofs`) for
-    burning; `dvdisaster` for ECC; `rustic` for the tier-2 path.
+  - Blank physical media of the target type (BD25 or MDISC100): four
+    discs.  One for steps 1-3, one to damage in step 4, one to damage
+    in step 5, and one for the META disc.
+  - A clean checkout of the release candidate being tested, with LCSAS
+    installed from it (`make dev`) and its upstream tools fetched
+    (`make fetch-recovery`); rustic, xorriso and dvdisaster, which
+    the drill kit needs to stage.
+  - Free space for the staged image and for the disc images of steps
+    4 and 5: each is as big as the disc, and a repair needs room for
+    one more copy (RESTORE.txt, "REPAIRING A DAMAGED DISC").
+  - Optional: GNU ddrescue, for the second image in step 4.
 
 PROCEDURE
 
-  Record everything in the run log (template at the end).  Set the
-  media type to match your real disc before burning (do NOT burn a
-  700 MB ECC-padded TEST_TINY image to a BD25 -- size the source so the
-  augmented image fits the disc).
+  NOT YET VALIDATED.  Steps 1-5 were rewritten for #1223 and have not
+  been run against a real writer.  Note every place the screen and
+  this file disagree, and fix this file with the run log.
 
-  STEP 1 -- BUILD A REAL VOLUME
-    Run the burn pipeline against the real media type, producing an ISO
-    and its RS03-augmented .ecc image:
+  The steps make the disc the way an owner does, with the burn
+  command of LCSAS, and read and repair it the way an heir does
+  (RESTORE.txt: restore.sh from the META disc, dd or ddrescue, and the
+  META disc's lcsas-ecc).  An heir has no dvdisaster: it is used here
+  only as a cross-check.
 
-      lcsas --config <config> stage --media MDISC100
-      # or drive burn/orchestrator.py directly; see the cdemu harness
-      # setup.py _run_burn_pipeline() for the exact call shape.
+  The data is the release-drill kit's test corpus, never real data
+  (tests/e2e/drill_kit/README.md).  Each LCSAS command below names
+  the drill config with --config, so nothing lands in a real catalog.
+  <kit> is the kit's --workdir, <checkout> the checkout above.  Record
+  everything in the run log (template at the end).
 
-    Capture the source-file SHA-256 manifest BEFORE burning -- this is
-    the ground truth for the byte-identical comparison.
+  STEP 1 -- BUILD A REAL VOLUME WITH THE DRILL KIT
+    From <checkout>, with <kit> an empty folder outside it:
 
-  STEP 2 -- BURN TO PHYSICAL MEDIA
-    Burn the augmented image to a real disc and record the drive/media:
+      python3 tests/e2e/drill_kit/build_kit.py --real-media --media BD25 --workdir <kit>
 
-      xorrecord -v dev=/dev/sr0 blank=as_needed <image>
-      # or: growisofs -Z /dev/sr0=<image>
+    Give the media type of your blank discs to --media.  --real-media
+    backs up the corpus once and stages one burn session on that
+    media, with its RS03 ECC, and does not record it as burned.  It
+    writes <kit>/manifest.json, the ground truth every restore below
+    is checked against, the passwords (<kit>/secrets/) and the cards
+    (<kit>/cards/).  The documents password starts with a letter that
+    is not ASCII (the kit's README says how to type it).
 
-    Note drive model, media brand/type, and burn speed in the run log.
+  STEP 2 -- BURN WITH lcsas burn
+    Put a blank disc in and burn the session as an owner does:
 
-  STEP 3 -- BLIND RESTORE FROM THE PHYSICAL DISC
-    Eject, re-insert, and restore as a naive heir would -- via the
-    bundled recovery/scripts/restore.sh cascade (tier 1 -> 2 -> 3),
-    reading from the REAL mount (e.g. /media/<label>), NOT a loopback:
+      lcsas --config <kit>/drill.toml burn --session latest
 
-      mount -o ro /dev/sr0 /mnt/disc
-      recovery/scripts/restore.sh --restore-folder ~/restored ...
+    burn checks the blank, writes the disc, reads it back over its
+    exact length and records it in the drill catalog.  Note the drive
+    model, media brand and type, and burn speed in the run log; any
+    refusal or read-back failure is a finding.
 
-    Confirm every restored file matches the STEP 1 manifest
-    byte-for-byte (sha256sum -c).  This satisfies AC #2.
+    Burn the discs for steps 4 and 5 as more copies of the same
+    volume, each recorded at a location of its own:
+
+      lcsas --config <kit>/drill.toml burn --session latest --location Drill_Below --create-location
+      lcsas --config <kit>/drill.toml burn --session latest --location Drill_Above --create-location
+
+    Then make the META disc as docs/guides/getting-started.md step 12
+    says, from the drill config.  It is made after the burn, so it
+    holds this backup's snapshot:
+
+      lcsas --config <kit>/drill.toml meta build --project-root <checkout> --output <kit>/meta-tree
+      lcsas --config <kit>/drill.toml meta verify --strict <kit>/meta-tree
+      xorriso -as mkisofs -r -J -joliet-long -iso-level 3 -V LCSAS_META -o <kit>/LCSAS_META.iso <kit>/meta-tree
+      lcsas --config <kit>/drill.toml burn-iso <kit>/LCSAS_META.iso
+
+  STEP 3 -- RESTORE FROM THE PHYSICAL DISC, AS AN HEIR
+    Follow RESTORE.txt from the META disc, reading the REAL drive,
+    never a loop-mounted image: mount the META disc at /mnt (not
+    /media), start the restore, and put the burned data disc in when
+    it asks for the newest data disc:
+
+      sudo mount /dev/sr0 /mnt
+      sh /mnt/restore.sh --restore-folder ~/restored-photos
+
+    Restore both backup sets, each into its own folder (run restore.sh
+    again for the second; it asks which set).  photos needs 2 of the 3
+    share cards in <kit>/cards/photos-shares/, documents the password
+    in <kit>/secrets/documents.pw.  Then check each folder; both must
+    exit 0:
+
+      python3 tests/e2e/drill_kit/verify_restore.py <kit>/manifest.json ~/restored-photos --repo photos
+      python3 tests/e2e/drill_kit/verify_restore.py <kit>/manifest.json ~/restored-documents --repo documents
+
+    This satisfies AC #2.
 
   STEP 3b -- DISC SWAP WITHOUT ENTER (tier-1 auto-mount, #455)
     Only if the archive spans two or more data discs.  Run tier-1
@@ -96,33 +138,64 @@ PROCEDURE
     automounter, mount it by hand, press ENTER, and confirm the
     prompt behaves exactly as before.
 
-  STEP 4 -- PHYSICAL ECC DAMAGE + REPAIR (below threshold)
-    Physically damage a SECOND disc below the RS03 redundancy
+  STEP 4 -- PHYSICAL DAMAGE BELOW THE THRESHOLD, REPAIRED AS AN HEIR
+    Physically damage the Drill_Below disc below the RS03 redundancy
     threshold.  Realistic options, least to most destructive:
       a. A fine opaque-marker scribble or small adhesive dot on the
          data side (a few mm -- well under the redundancy %).
       b. A shallow radial scratch.
-    Check that the drive now reports read errors:
+    Cross-check only (an heir has no dvdisaster): the drive now
+    reports read errors.
 
-      dvdisaster -d /dev/sr0 -t        # scan medium -> reports bad sectors
+      dvdisaster -d /dev/sr0 -t
 
-    Then read the damaged image off the disc and repair from ECC:
+    Image the disc exactly as RESTORE.txt "REPAIRING A DAMAGED DISC"
+    says, with dd and, if you have it, with ddrescue as well (USBDISK
+    is a disk with room for both images):
 
-      dvdisaster -d /dev/sr0 -r -i damaged.iso          # read what we can
-      dvdisaster -i damaged.iso -f                       # RS03 repair
-      # or via the wrapper: SubprocessDVDisasterRunner().repair_iso(...)
+      dd if=/dev/sr0 of=/media/$USER/USBDISK/disc.iso conv=noerror,sync bs=2048
+      ddrescue -b 2048 /dev/sr0 /media/$USER/USBDISK/disc-rescue.iso \
+          /media/$USER/USBDISK/disc.map
 
-    Confirm the repaired image restores byte-identical to the STEP 1
-    manifest.  This satisfies AC #3 on PHYSICAL media (the file-image
-    form is already covered by test_ecc_repair.py).
+    Put the META disc in, mount it at /mnt, and repair the dd image
+    with the heir's one-shot helper; say yes to the repair.  It must
+    find damage, repair it, and exit 0:
 
-  STEP 5 -- DAMAGE ABOVE THRESHOLD (fails loud)
-    Damage a THIRD disc beyond the redundancy threshold (a large
-    gouge / many sectors).  Confirm repair REPORTS FAILURE rather than
-    silently producing a partial restore:
+      sh /mnt/restore.sh --check-disc /media/$USER/USBDISK/disc.iso
 
-      repair_iso() must return False; restore.sh must NOT report
-      success; the heir must be told the disc cannot be repaired.
+    Repair the ddrescue image with lcsas-ecc and its map, as the
+    ADVANCED part of RESTORE.txt says (<arch> is this machine's folder
+    under /mnt/recovery/bin/); it must exit 0:
+
+      /mnt/recovery/bin/<arch>/lcsas-ecc fix /media/$USER/USBDISK/disc-rescue.iso \
+          --map /media/$USER/USBDISK/disc.map
+
+    Restore from each repaired image as in STEP 3, but when the
+    restore asks for the data disc, unmount the META disc and mount
+    the image instead:
+
+      sudo mount -o loop,ro /media/$USER/USBDISK/disc.iso /mnt
+
+    Check each restore with verify_restore.py as in STEP 3; each must
+    exit 0.  This satisfies AC #3 on PHYSICAL media (the file-image
+    form is covered by test_ecc_repair.py and
+    test_ecc_selfrepair_no_dvdisaster.py).
+
+  STEP 5 -- DAMAGE ABOVE THE THRESHOLD (FAILS LOUD)
+    Damage the Drill_Above disc beyond the redundancy threshold (a
+    large gouge, many sectors).  Image it with dd as in STEP 4, then
+    with the META disc at /mnt:
+
+      sh /mnt/restore.sh --check-disc /media/$USER/USBDISK/disc.iso
+
+    It must not exit 0.  Expected: exit 1 (it repaired what it could
+    and says how many sectors are still damaged) or 5 (no ECC data it
+    can use).  Restore from the image anyway, as in STEP 4.  The
+    restore must not report success: it ends with exit 4 and lists
+    what it could not read in RESTORE_FAILURES.txt.  verify_restore.py
+    then exits 1 with MISSING lines, and must show NO DIFFERS line: a
+    damaged file is repaired or rejected, never restored with wrong
+    bytes.  A DIFFERS line, or an exit 0 from either, is a finding.
 
     This is the physical analogue of
     test_rs03_fails_loud_when_damage_exceeds_capacity and satisfies
@@ -143,13 +216,19 @@ ACCEPTANCE-CRITERIA MAP (issue #302)
 RUN LOG TEMPLATE (copy into tests/e2e/ when executed)
 
   date:               ____________________
-  run by:             ____________________
+  run by:             ____________________  (a role, never a name)
+  release candidate:  ____________________  (tag and commit)
   drive model:        ____________________  (lsscsi)
   drive firmware:     ____________________
   media type/brand:   ____________________  (e.g. Verbatim M-DISC 100GB)
-  burn tool + speed:  ____________________
-  source manifest:    ____________________  (sha256 of sha list)
-  STEP 3 blind restore byte-identical?   [ ] yes  [ ] no  notes: ____
+  burn speed:         ____________________
+  kit manifest:       ____________________  (sha256 of <kit>/manifest.json)
+  STEP 2 lcsas burn wrote and read back all three discs?  [ ] yes  [ ] no  notes: ____
+  STEP 3 verify_restore.py exit 0 for both sets?          [ ] yes  [ ] no  notes: ____
   STEP 3b swap found without ENTER?     [ ] yes  [ ] no  [ ] n/a  notes: ____
-  STEP 4 below-threshold repair OK?      [ ] yes  [ ] no  notes: ____
-  STEP 5 above-threshold failed loud?    [ ] yes  [ ] no  notes: ____
+  STEP 4 --check-disc exit 0 on the dd image?             [ ] yes  [ ] no  notes: ____
+  STEP 4 lcsas-ecc fix --map exit 0?    [ ] yes  [ ] no  [ ] n/a  notes: ____
+  STEP 4 verify_restore.py exit 0 for each image?         [ ] yes  [ ] no  notes: ____
+  STEP 5 --check-disc exit code (1 or 5): ____  restore exit code (4): ____
+  STEP 5 verify_restore.py: MISSING only, no DIFFERS?     [ ] yes  [ ] no  notes: ____
+  Where this file and the screen disagreed: ____

@@ -37,6 +37,13 @@ way an owner would: rustic init/backup, ``init``, ``repo add``,
 then a second rustic backup, ``scan`` and ``stage``; ``estate card``; and
 the third rustic backup.
 
+``--real-media`` (#473, recovery/docs/PHYSICAL_DISC_VALIDATION.txt) stops
+after the first burn session: one backup, staged on ``--media`` and NOT
+recorded as burned, for ``lcsas burn`` to write to a real disc; no META
+disc, no second or third backup, and manifest.json from that one backup.
+Not yet run against a real writer: unvalidated until the next physical
+drill.
+
 Everything lands in ``--workdir``, which must be OUTSIDE this checkout: it
 holds passwords and share cards, and the repo is public (HANDOFF rule 1).
 Build from a clean worktree of the rc being drilled and run it under the
@@ -177,6 +184,12 @@ def main() -> int:
                     help="windows (default): names NTFS can store, for the "
                          "Windows drills; posix: also the names, links and "
                          "long path only Linux/macOS can hold.")
+    ap.add_argument("--real-media", action="store_true",
+                    help="For #473 (PHYSICAL_DISC_VALIDATION.txt): stop "
+                         "after one backup staged on --media, NOT recorded "
+                         "as burned, for `lcsas burn` to write to a real "
+                         "disc. No META disc, no second or third backup. "
+                         "Unvalidated until the next physical drill.")
     ap.add_argument("--small", action="store_true",
                     help="Few small bulk files (the big file stays): a quick "
                          "local check of the kit, not a drill kit.")
@@ -211,16 +224,19 @@ def main() -> int:
                  "--as-path", f"/{repo}", "--host", "drill"],
                 env=rustic_env(repo))
 
-    def stage() -> list[Path]:
+    def stage(mark_burned: bool = True) -> list[Path]:
         """One burn session: `lcsas stage`, then record its volumes as
-        burned (no disc is written).  Returns its ISOs."""
+        burned (no disc is written) unless *mark_burned* is False, for a
+        real burn.  Returns its ISOs."""
         before = set((work / "staging").rglob("*.iso"))
         lcsas("stage", "--media", args.media)
         new = sorted(set((work / "staging").rglob("*.iso")) - before,
                      key=lambda p: p.name)
         if not new:
             sys.exit("stage produced no ISO")
-        run([sys.executable, "-c", _MARK_BURNED, str(cfg)], env=env, cwd=work)
+        if mark_burned:
+            run([sys.executable, "-c", _MARK_BURNED, str(cfg)], env=env,
+                cwd=work)
         return new
 
     log(f"workdir {work}; code from {root}")
@@ -257,7 +273,9 @@ def main() -> int:
     lcsas("scan")
 
     log(f"4. first burn session: stage the data discs ({args.media})")
-    first_isos = stage()
+    first_isos = stage(mark_burned=not args.real_media)
+    if args.real_media:
+        return real_media_done(work, cfg, src, first, args, first_isos)
 
     # The release's META disc, built before the second backup (#1223): it
     # holds only the first snapshot (a META disc copies the snapshots on
@@ -316,6 +334,28 @@ def main() -> int:
           "into its box.  It starts with \"Jurgen-\" spelt with a "
           "u-umlaut (U+00FC) for the u: write that letter, not u or ue)")
     print("Check a restore with:")
+    print(f"  python3 {HERE / 'verify_restore.py'} {work / 'manifest.json'} "
+          "<restored dir>")
+    return 0
+
+
+def real_media_done(work: Path, cfg: Path, src: Path,
+                    first: dict[str, dict[str, dict]],
+                    args: argparse.Namespace, isos: list[Path]) -> int:
+    """--real-media: write the manifest of the one backup and say what to
+    do next (recovery/docs/PHYSICAL_DISC_VALIDATION.txt)."""
+    log("5. manifest (from the corpus as the one backup saw it)")
+    corpus.write_manifest(work / "manifest.json", corpus.make_manifest(
+        src, first, profile=args.profile, seed=args.seed))
+    log("done (--real-media: staged, not burned).")
+    print(f"\nStaged for a real burn ({args.media}): "
+          f"{', '.join(i.name for i in isos)}")
+    print("Next, as recovery/docs/PHYSICAL_DISC_VALIDATION.txt says "
+          "(unvalidated until the next physical drill):")
+    print(f"  lcsas --config {cfg} burn --session latest")
+    print("  then the rest of its STEP 2: two more copies to damage, and "
+          "the META disc")
+    print("Check each restore with:")
     print(f"  python3 {HERE / 'verify_restore.py'} {work / 'manifest.json'} "
           "<restored dir>")
     return 0

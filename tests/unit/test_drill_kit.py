@@ -473,8 +473,8 @@ def test_verify_restore_fails_a_restore_of_the_unburned_backup(
 
 def _main_calls() -> list[tuple[int, str]]:
     """(line, what) for the steps of build_kit.main() whose order #1223
-    pins: each stage(), backup() and lcsas("meta", "build", ...) call,
-    and each corpus.<function>() call."""
+    pins: each stage(), backup(), real_media_done() and
+    lcsas("meta", "build", ...) call, and each corpus.<function>() call."""
     import ast
 
     tree = ast.parse((KIT / "build_kit.py").read_text(encoding="utf-8"))
@@ -485,7 +485,8 @@ def _main_calls() -> list[tuple[int, str]]:
         if not isinstance(node, ast.Call):
             continue
         f = node.func
-        if isinstance(f, ast.Name) and f.id in ("stage", "backup"):
+        if isinstance(f, ast.Name) and f.id in ("stage", "backup",
+                                                "real_media_done"):
             found.append((node.lineno, f.id))
         elif isinstance(f, ast.Name) and f.id == "lcsas":
             words = [a.value for a in node.args
@@ -521,6 +522,39 @@ def test_the_kit_builds_the_owners_shape() -> None:
     assert last("stage") < first("corpus.make_manifest"), order
     assert first("corpus.make_manifest") < first("corpus.change_after_last_burn"), order
     assert last("stage") < first("corpus.change_after_last_burn") < last("backup"), order
+
+
+def test_real_media_stops_after_the_first_session() -> None:
+    """#1223 (g-drill-kit-restore-auto-1): --real-media returns after the
+    first stage, before the META disc and the second backup."""
+    order = [what for _line, what in _main_calls()]
+    assert order.count("real_media_done") == 1, order
+    assert (order.index("stage") < order.index("real_media_done")
+            < order.index("meta build") < order.index("corpus.change_corpus")), order
+
+
+def test_real_media_writes_the_one_backups_manifest(
+    tmp_path: Path, tree: Path, capsys,
+) -> None:
+    """--real-media: the manifest is the first (only) backup, with nothing
+    absent, and the kit names the burn to run next."""
+    import argparse
+
+    corpus.build_corpus(tree, "s", "windows")
+    first = corpus.scan_sets(tree)
+    work = tmp_path / "work"
+    work.mkdir()
+    args = argparse.Namespace(profile="windows", seed="s", media="BD25")
+    rc = kit.real_media_done(work, work / "drill.toml", tree, first, args,
+                             [work / "LCSAS_BD25_2026_0001.iso"])
+    assert rc == 0
+    manifest = json.loads((work / "manifest.json").read_text())
+    for name, s in manifest["sets"].items():
+        assert s["entries"] == first[name], name
+        assert s["absent"] == [], name
+    out = capsys.readouterr().out
+    assert f"lcsas --config {work / 'drill.toml'} burn --session latest" in out
+    assert "PHYSICAL_DISC_VALIDATION.txt" in out
 
 
 def test_the_kit_builder_runs_no_retired_lcsas_command() -> None:

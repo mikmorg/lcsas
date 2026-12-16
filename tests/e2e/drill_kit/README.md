@@ -90,6 +90,14 @@ Add `--profile posix` (and a different `--workdir`) for a Linux or macOS
 kit. `--small` makes a quick kit with few bulk files (the big file stays) to
 check the kit itself; it is not a drill kit.
 
+`--real-media` (with `--media BD25` or the type of your blank discs) is for
+#473, the physical-disc drill: it stops after the first backup, staged and
+**not** recorded as burned, for `lcsas burn` to write to a real disc. It
+builds no META disc and makes no second or third backup; `manifest.json` is
+that one backup. `recovery/docs/PHYSICAL_DISC_VALIDATION.txt` has the steps
+after it. Not yet run against a real writer: unvalidated until the next
+physical drill.
+
 `--workdir` must be an empty directory **outside the checkout**: it holds
 the passwords, the share cards and the catalog, and the repo is public
 (HANDOFF rule 1). Nothing it writes is ever committed. It needs `rustic`,
@@ -129,7 +137,8 @@ archive goes through:
 
 - **No real media.** The ISOs are never burned or read back from a disc, so
   burn errors, read errors, drive behaviour and disc ageing are not tested
-  (#473 and `recovery/docs/PHYSICAL_DISC_VALIDATION.txt` cover that).
+  (#473, `--real-media` and `recovery/docs/PHYSICAL_DISC_VALIDATION.txt`
+  cover that).
 - **No burn.** The sessions are recorded as burned without `lcsas burn`, so
   the burn, verify-after-burn and label steps are not exercised
   (`make verify-burn-e2e` covers them with CDEmu).

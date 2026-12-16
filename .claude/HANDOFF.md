@@ -110,13 +110,23 @@ The words in this file follow `CONTEXT.md`, the project glossary.
   (`lcsas --config <drill.toml> --catalog <drill.db> …`), never the real ones,
   so no drill volume lands in the master catalog.
 - **#473 (physical disc):** follow `recovery/docs/PHYSICAL_DISC_VALIDATION.txt`,
-  steps 1–5:
-  - Steps 1–2 build a volume from the test corpus on the real media type,
-    and burn it. Size it so the RS03-padded image fits the disc, and
-    capture a sha256 manifest of the sources first.
-  - Step 3 restores blind from the real mount; Step 3b is the disc swap
-    without ENTER (#455), on a desktop that automounts.
-  - Steps 4–5 damage a disc below, then above, the ECC threshold.
+  steps 1–5. They were rewritten for #1223 and have not been run against a
+  real writer yet: note where the file and the screen disagree.
+  - Step 1 builds a volume from the drill kit's test corpus on the real
+    media type: `build_kit.py --real-media --media <type>` stages one
+    session and does not record it as burned. Its `manifest.json` is the
+    ground truth.
+  - Step 2 burns it with `lcsas --config <kit>/drill.toml burn`, as an
+    owner does, plus two more copies to damage, then the META disc.
+  - Step 3 restores from the real drive as an heir does, from the META
+    disc; Step 3b is the disc swap without ENTER (#455), on a desktop
+    that automounts.
+  - Steps 4–5 damage a disc below, then above, the ECC threshold, image
+    it with dd (and ddrescue) and repair it with the META disc's tools
+    (`restore.sh --check-disc`, `lcsas-ecc fix --map`), as RESTORE.txt
+    tells an heir. dvdisaster is only a cross-check.
+  - Steps 3 and 4 pass only when `verify_restore.py` exits 0; step 5
+    passes when it fails with MISSING lines and no DIFFERS line.
   - Fill in the RUN LOG TEMPLATE at the end of that file and commit it
     under `tests/e2e/`, with no personal data (rule 1).
 - **#476 (Windows) and #474 run in the lab**, on a Windows 10 VM on the
