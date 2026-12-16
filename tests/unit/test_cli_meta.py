@@ -268,6 +268,71 @@ class TestCmdMetaVerify:
         # verdict as the honest signal, not a false alarm.
         assert "required-contents contract" in caplog.text
 
+    def test_plain_verify_reads_the_root_manifest(self, tmp_path, caplog):
+        """#1223 (owner-docs-1): the owner's yearly check is a plain
+        `meta verify`; it must read the root restore.sh the heir runs,
+        which only the disc root's MANIFEST.sha256 lists."""
+        out = self._make_meta(tmp_path, {"VERSION": b"21.8\n"})
+        caplog.clear()
+        assert main(["meta", "verify", str(out)]) == 0
+        assert "match MANIFEST.sha256 at the disc root" in caplog.text
+        (out / "restore.sh").write_bytes(b"#!/bin/sh\nexit 0\n")
+        caplog.clear()
+        assert main(["meta", "verify", str(out)]) == 1
+        assert (
+            "MISMATCH restore.sh  (MANIFEST.sha256 at the disc root)"
+            in caplog.text
+        )
+        assert "1 mismatched" in caplog.text
+
+    def test_plain_verify_reports_a_disc_without_a_root_manifest(
+        self, tmp_path, caplog,
+    ):
+        """A META disc built before #1074 has no root manifest.  A plain
+        verify passes it, as it always did, but says what it could not
+        read; --strict reports it ABSENT, with the vintage note."""
+        from lcsas.meta.builder import ROOT_MANIFEST
+
+        out = self._make_meta(tmp_path, {"VERSION": b"21.8\n"})
+        (out / ROOT_MANIFEST).unlink()
+        caplog.clear()
+        assert main(["meta", "verify", str(out)]) == 0
+        assert "files outside recovery/" in caplog.text
+        assert "were not checked" in caplog.text
+        assert "ABSENT" not in caplog.text
+        caplog.clear()
+        assert main(["meta", "verify", "--strict", str(out)]) == 1
+        assert f"ABSENT   {ROOT_MANIFEST}" in caplog.text
+        assert "older discs may predate it" in caplog.text
+
+    def test_extra_root_files_need_strict(self, tmp_path, caplog):
+        """A file outside recovery/ that the root manifest does not list
+        is EXTRA only under --strict, as under recovery/."""
+        out = self._make_meta(tmp_path, {"VERSION": b"21.8\n"})
+        (out / "stowaway.txt").write_text("x\n")
+        caplog.clear()
+        assert main(["meta", "verify", str(out)]) == 0
+        assert "EXTRA" not in caplog.text
+
+    def test_fails_on_a_tree_marked_incomplete(self, tmp_path, caplog):
+        """#1223: a tree holding .incomplete (a build that stopped part
+        way, or one meta build refused) fails verify, plain and strict,
+        printing the marker's text, though its manifests pass."""
+        out = self._make_meta(tmp_path, {"VERSION": b"21.8\n"})
+        assert main(["meta", "verify", str(out)]) == 0
+        (out / ".incomplete").write_text(
+            "This META disc build was refused; do not burn it.\n"
+            "No Rustic keys for repositories whose packs are on discs: "
+            "family\n"
+        )
+        for strict in ([], ["--strict"]):
+            caplog.clear()
+            assert main(["meta", "verify", str(out), *strict]) == 1
+            assert "FAILED" in caplog.text
+            assert "do not burn it" in caplog.text
+            assert "packs are on discs: family" in caplog.text
+            assert "PASSED" not in caplog.text
+
     def test_reports_absent_root_artifact(self, tmp_path, caplog):
         """A missing root-level restore artifact (outside recovery/) is
         also caught — the contract check is rooted at the output dir."""
@@ -665,6 +730,24 @@ class TestCmdMetaBuildPerRepoKeysNotAllowIncomplete:
         assert "family" in caplog.text
         assert "does NOT cover this" in caplog.text
         assert "--allow-missing-metadata" in caplog.text
+
+    def test_a_refused_build_is_marked_incomplete(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        """#1223: the gate runs after build() removed .incomplete and
+        wrote both manifests; the refusal writes the marker back, with
+        the reason, and meta verify fails on the tree."""
+        db = self._catalog_with_keyless_mirror(tmp_path)
+        rc, out = self._build(
+            db, tmp_path, monkeypatch, extra=("--allow-incomplete",)
+        )
+        assert rc == 1
+        text = (out / ".incomplete").read_text()
+        assert "refused" in text
+        assert "metadata/<repo>/keys" in text and "family" in text
+        caplog.clear()
+        assert main(["meta", "verify", str(out), "--strict"]) == 1
+        assert "No metadata/<repo>/keys for: family" in caplog.text
 
     def test_allow_missing_metadata_downgrades_with_acknowledged_warning(
         self, tmp_path, monkeypatch, caplog

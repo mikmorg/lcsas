@@ -105,6 +105,7 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
         keys_missing = [m for m in missing if is_per_repo_keys_gap(m)]
         other_missing = [m for m in missing if not is_per_repo_keys_gap(m)]
         gate_failed = False
+        refused: list[str] = []
 
         if other_missing:
             if getattr(args, "allow_incomplete", False):
@@ -144,6 +145,10 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
                     "or pass --allow-incomplete for a dev build."
                 )
                 gate_failed = True
+                refused.append(
+                    f"INCOMPLETE: {len(other_missing)} required artifact(s) "
+                    f"missing: {', '.join(other_missing)}"
+                )
 
         if keys_missing:
             repo_ids = sorted(
@@ -184,8 +189,14 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
                     "disc."
                 )
                 gate_failed = True
+                refused.append(
+                    "No metadata/<repo>/keys for: " + ", ".join(repo_ids)
+                )
 
         if gate_failed:
+            # #1223: the tree looks finished (build() removed the marker
+            # and wrote both manifests); mark it refused, for meta verify.
+            builder.refuse("\n".join(refused))
             return 1
 
     # Issue #367: recommended-contents advisory (WARN only).  A meta disc
@@ -292,6 +303,10 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
                     "  3. `--allow-missing-metadata` to accept the gap for "
                     "this build; the acknowledgement is recorded on the disc."
                 )
+                builder.refuse(
+                    "No Rustic keys for repositories whose packs are on "
+                    "discs: " + ", ".join(r.repo_id for r in gaps)
+                )
                 return 1
 
     logger.info(f"Meta disc built successfully at {output}")
@@ -344,7 +359,7 @@ def cmd_meta_record(args: argparse.Namespace) -> int:
 
 
 def cmd_meta_verify(args: argparse.Namespace) -> int:
-    """Audit a built meta disc against its recovery/MANIFEST.sha256.
+    """Audit a built meta disc against its two manifests.
 
     Phase 21.8.  Mirrors `make verify-recovery` (which audits the
     upstream-binary cache on the build host) but operates on the
@@ -352,13 +367,31 @@ def cmd_meta_verify(args: argparse.Namespace) -> int:
     a meta disc directory before it's mastered into an ISO, or
     for periodic disc-health checks on a mounted meta disc.
 
-    ``--strict`` also checks the disc root's MANIFEST.sha256 (every file
-    outside recovery/, #1074) and reports a file on either side that its
-    manifest does not list; checks that each per-target tier-1 binary is
-    built for its target (ELF/PE/Mach-O header, #1074); and compares the
-    bundled upstream files with their pinned archives (#832).
+    It also checks every row of the disc root's MANIFEST.sha256 (every
+    file outside recovery/, #1074): the root restore.sh the heir runs,
+    restore.bat, tools/ and metadata/ are read on every verify, not only
+    a strict one (#1223).  A disc built before the root manifest passes a
+    plain verify with a warning; ``--strict`` reports it ABSENT, with the
+    vintage note.
+
+    ``--strict`` also reports a file on either side that its manifest
+    does not list; checks that each per-target tier-1 binary is built for
+    its target (ELF/PE/Mach-O header, #1074); and compares the bundled
+    upstream files with their pinned archives (#832).
     """
     out = args.output.resolve()
+    # #1223: a build that stopped part way, or that `meta build` refused,
+    # leaves .incomplete; its manifests may still pass every check.
+    from lcsas.meta.builder import INCOMPLETE_MARKER
+    marker = out / INCOMPLETE_MARKER
+    if marker.is_file():
+        text = marker.read_text(encoding="utf-8", errors="replace").strip()
+        logger.error(
+            "Meta disc verify FAILED: %s holds %s, so its build did not "
+            "finish or was refused. Do not burn it. It says:\n%s",
+            out, INCOMPLETE_MARKER, text,
+        )
+        return 1
     manifest_path = out / "recovery" / "MANIFEST.sha256"
     if not manifest_path.is_file():
         logger.error(
@@ -382,23 +415,27 @@ def cmd_meta_verify(args: argparse.Namespace) -> int:
     absent: list[str] = []
     wrong_arch: list[str] = []
     root_checked = 0
+    # #1074: the files outside recovery/ (the root restore.sh the heir
+    # runs, restore.bat, python_reader.py, tools/, metadata/ ...) are in
+    # the disc root's MANIFEST.sha256.  Every verify reads them (#1223:
+    # the owner's yearly check is a plain one).  A disc built before it
+    # has none: a warning, or ABSENT with the vintage note under --strict.
+    from lcsas.meta.builder import ROOT_MANIFEST, root_manifest_paths
+    root_manifest = out / ROOT_MANIFEST
+    root_rows: dict[str, str] = {}
+    if root_manifest.is_file():
+        root_rows = _read_manifest(root_manifest)
+        root_checked = _check_rows(
+            out, root_rows, _AT_ROOT, missing, mismatched)
+    elif args.strict:
+        absent.append(ROOT_MANIFEST)
+
     if args.strict:
-        # #1074: the files outside recovery/ (the root restore.sh the heir
-        # runs, restore.bat, python_reader.py, tools/, metadata/ ...) are
-        # in the disc root's MANIFEST.sha256.  A disc built before it
-        # has none: reported ABSENT, with the vintage note.
-        from lcsas.meta.builder import ROOT_MANIFEST, root_manifest_paths
-        root_manifest = out / ROOT_MANIFEST
         if root_manifest.is_file():
-            root_rows = _read_manifest(root_manifest)
-            root_checked = _check_rows(
-                out, root_rows, _AT_ROOT, missing, mismatched)
             extras.extend(
                 f"{rel}{_AT_ROOT}" for rel in root_manifest_paths(out)
                 if rel not in root_rows
             )
-        else:
-            absent.append(ROOT_MANIFEST)
 
         # #1074: every per-target tier-1 binary must be for its target.
         # The manifests list what was bundled, so a binary built for the
@@ -497,15 +534,31 @@ def cmd_meta_verify(args: argparse.Namespace) -> int:
             logger.error("Note: %s", VINTAGE_NOTE)
         return 1
 
-    logger.info(
-        "Meta disc verify PASSED: %d files match recovery/MANIFEST.sha256; "
-        "all required-contents artifacts present.",
-        checked,
-    )
+    if root_manifest.is_file():
+        logger.info(
+            "Meta disc verify PASSED: %d files match recovery/MANIFEST.sha256 "
+            "and %d match MANIFEST.sha256 at the disc root; all "
+            "required-contents artifacts present.",
+            checked, root_checked,
+        )
+    else:
+        # A disc built before the root manifest: a plain verify passes it
+        # as it always did, but says what it could not read (#1223).
+        logger.warning(
+            "No %s at the disc root (a META disc built before "
+            "v1.0.0-rc15): the files outside recovery/, the root "
+            "restore.sh and restore.bat included, were not checked; "
+            "--strict fails such a disc.", ROOT_MANIFEST,
+        )
+        logger.info(
+            "Meta disc verify PASSED: %d files match recovery/MANIFEST.sha256; "
+            "all required-contents artifacts present.",
+            checked,
+        )
     if args.strict:
         logger.info(
-            "%d files match MANIFEST.sha256 at the disc root, and every "
-            "tier-1 binary is built for its target.", root_checked,
+            "Every file on the disc is in its manifest, and every "
+            "tier-1 binary is built for its target.",
         )
     return 0
 

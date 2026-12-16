@@ -28,14 +28,19 @@ import io
 import logging
 import os
 import tarfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
 from lcsas.cli.main import main
 from lcsas.meta.builder import MetaBuildError, MetaVolumeBuilder
 from lcsas.meta.required_contents import APPROVED_TARGETS
-from lcsas.meta.upstream import check_bundled_upstream
+from lcsas.meta.upstream import (
+    PayloadEntry,
+    UpstreamError,
+    check_bundled_upstream,
+    write_payload,
+)
 from tests.fixtures.upstream_cache import add_upstream
 
 LINUX = "x86_64-unknown-linux-musl"
@@ -190,6 +195,126 @@ def test_member_escaping_its_folder_fails(
     with pytest.raises(MetaBuildError, match="unsafe member path"):
         _bundle(tmp_path, monkeypatch)
     assert not (tmp_path / "meta" / "escape").exists()
+
+
+def _pin_python(
+    tmp_path: Path,
+    members: list[tuple[str, str | bytes | tuple[str, str] | None]],
+) -> None:
+    """Pin and cache a python archive of *members*: (name, link target
+    for a str, ("hard", target) for a hardlink, file body for bytes,
+    None for a folder)."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, what in members:
+            info = tarfile.TarInfo(name)
+            if what is None:
+                info.type, info.mode = tarfile.DIRTYPE, 0o755
+                tar.addfile(info)
+            elif isinstance(what, tuple):
+                info.type, info.linkname = tarfile.LNKTYPE, what[1]
+                tar.addfile(info)
+            elif isinstance(what, str):
+                info.type, info.linkname = tarfile.SYMTYPE, what
+                tar.addfile(info)
+            else:
+                info.size = len(what)
+                tar.addfile(info, io.BytesIO(what))
+    data = buf.getvalue()
+    rel = f"python/{LINUX}/cpython-evil.tar.gz"
+    (tmp_path / "cache" / rel).parent.mkdir(parents=True)
+    (tmp_path / "cache" / rel).write_bytes(data)
+    (tmp_path / "pins").mkdir()
+    (tmp_path / "pins" / "UPSTREAM.sha256").write_text(
+        f"{hashlib.sha256(data).hexdigest()}  {rel}\n"
+    )
+
+
+def test_a_chain_of_safe_looking_symlinks_cannot_write_outside(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Each link looks inside the tree by text alone: a -> . , and
+    # a/a/b -> ../.. reads as ".".  On disk a/a is python/ itself, so b
+    # lands at python/b pointing two folders up, and b/evil would be
+    # written to bin/, outside bin/<target>/.
+    _pin_python(tmp_path, [
+        ("python", None),
+        ("python/a", "."),
+        ("python/a/a/b", "../.."),
+        ("python/b/evil", b"evil"),
+    ])
+    with pytest.raises(MetaBuildError, match="below a symlink"):
+        _bundle(tmp_path, monkeypatch)
+    assert not list(tmp_path.rglob("evil"))
+
+
+def test_a_symlink_through_another_symlink_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a/a/a/../../.. is "." by text, but a is python/ itself, so the
+    # walk climbs three folders above it.
+    _pin_python(tmp_path, [
+        ("python", None),
+        ("python/a", "."),
+        ("python/b", "a/a/a/../../.."),
+    ])
+    with pytest.raises(MetaBuildError, match="through another symlink"):
+        _bundle(tmp_path, monkeypatch)
+
+
+@pytest.mark.parametrize(
+    ("members", "match"),
+    [
+        ([("python", None), ("python/x", "")], "no target"),
+        ([("python", None), ("python/h", ("hard", "python/missing"))],
+         "cannot read archive"),
+    ],
+)
+def test_odd_members_fail_as_archive_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    members: list[tuple[str, str | bytes | tuple[str, str] | None]],
+    match: str,
+) -> None:
+    """#1256 review: an empty link target and a hardlink to a member the
+    archive lacks are archive errors, not raw exceptions."""
+    _pin_python(tmp_path, members)
+    with pytest.raises(MetaBuildError, match=match):
+        _bundle(tmp_path, monkeypatch)
+
+
+def test_the_links_real_archives_carry_still_bundle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # python-build-standalone ships sibling links (bin/python3) and
+    # links up and across real folders (share/terminfo); a link may
+    # also end on another link.
+    _pin_python(tmp_path, [
+        ("python", None),
+        ("python/bin", None),
+        ("python/bin/python3.12", b"\x7fELF"),
+        ("python/bin/python3", "python3.12"),
+        ("python/bin/python", "python3"),
+        ("python/share/terminfo/a", None),
+        ("python/share/terminfo/a/adm1178", b"ti"),
+        ("python/share/terminfo/1", None),
+        ("python/share/terminfo/1/1178", "../a/adm1178"),
+    ])
+    bin_dir = _bundle(tmp_path, monkeypatch) / "bin" / LINUX / "python"
+    assert (bin_dir / "bin" / "python").read_bytes() == b"\x7fELF"
+    assert (bin_dir / "share/terminfo/1/1178").read_bytes() == b"ti"
+
+
+def test_writing_stops_at_a_folder_that_resolves_outside(tmp_path: Path) -> None:
+    # The last guard, for whatever the archive checks miss: here dest
+    # already holds a link out of it.
+    dest, outside = tmp_path / "dest", tmp_path / "outside"
+    dest.mkdir()
+    outside.mkdir()
+    (dest / "out").symlink_to(outside)
+    entry = PayloadEntry(PurePosixPath("out/x"), "file", data=b"x", mode=0o644)
+    with pytest.raises(UpstreamError, match="outside"):
+        write_payload([entry], dest)
+    assert not (outside / "x").exists()
 
 
 # ── meta verify --strict ─────────────────────────────────────────────

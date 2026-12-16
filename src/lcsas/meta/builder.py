@@ -361,6 +361,55 @@ def _git_tracked_files(directory: Path) -> tuple[list[str] | None, str]:
     return paths, ""
 
 
+def _copy_tracked_tree(
+    src: Path,
+    dst: Path,
+    *,
+    skip_dirs: Collection[str],
+    fallback_ignore: Callable[[str, list[str]], Collection[str]],
+) -> None:
+    """Copy the git-tracked files of *src* to *dst* (security-10, #1223).
+
+    As ``_copy_recovery_tree`` does for recovery/: in a git checkout only
+    the tracked files go on the disc, so a stray untracked file in the
+    work tree (a note, a scratch script, a key file) stays off it.
+    Tracked files under *skip_dirs* (paths relative to *src*) stay off
+    too.  Outside a git checkout the whole tree is copied with
+    *fallback_ignore*, with a warning.
+    """
+    tracked, why_not = _git_tracked_files(src)
+    if tracked is None:
+        _logger.warning(
+            "Meta disc: git cannot say which files in %s are tracked (%s); "
+            "it may not be a git checkout. Copying the whole directory, "
+            "minus Python bytecode. Any other file there goes on the disc. "
+            "Build the meta disc from a git checkout to bundle only "
+            "tracked files.",
+            src, why_not,
+        )
+        shutil.copytree(str(src), str(dst), ignore=fallback_ignore)
+        return
+
+    dst.mkdir(parents=True)
+    gone: list[str] = []
+    for rel in tracked:
+        if any(rel == d or rel.startswith(d + "/") for d in skip_dirs):
+            continue
+        src_file = src / rel
+        if not src_file.is_file():
+            gone.append(rel)  # in the index, deleted from the work tree
+            continue
+        dst_file = dst / rel
+        dst_file.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(str(src_file), str(dst_file))
+    if gone:
+        _logger.warning(
+            "Meta disc: %d tracked file(s) in %s are missing from the work "
+            "tree and were not bundled: %s",
+            len(gone), src, ", ".join(gone),
+        )
+
+
 def manifest_listed_paths(manifest: Path) -> set[str]:
     """The recovery/-relative paths a MANIFEST.sha256 lists, without "./"."""
     listed: set[str] = set()
@@ -456,8 +505,12 @@ def recovery_manifests(recovery_root: Path) -> dict[str, str]:
 #: ``make -C recovery manifest`` makes it; between them the two list
 #: every file on the disc.
 ROOT_MANIFEST = "MANIFEST.sha256"
-#: build()'s in-progress marker, removed when the build ends.
-_INCOMPLETE_MARKER = ".incomplete"
+#: build()'s in-progress marker, removed when the build ends, and
+#: written again with the reason when ``meta build`` refuses the built
+#: tree (``MetaVolumeBuilder.refuse``).  ``meta verify`` fails on a tree
+#: that holds it, printing its text (#1223).
+INCOMPLETE_MARKER = ".incomplete"
+_INCOMPLETE_MARKER = INCOMPLETE_MARKER
 
 #: Every name a META build writes at the top of its output folder, or
 #: an older build wrote there (#1113).  build() removes each one before
@@ -792,10 +845,28 @@ class MetaVolumeBuilder:
         # Last: it hashes every file outside recovery/ (#1074).
         _write_and_sync(self._output / ROOT_MANIFEST, root_manifest(self._output))
 
-        # Build complete — remove the marker
+        # Build complete — remove the marker.  `meta build`'s gates run
+        # after this; a refusal writes it back with the reason (refuse).
         incomplete_marker.unlink(missing_ok=True)
 
         return self._output
+
+    def refuse(self, reason: str) -> None:
+        """Mark the built tree as refused: write the ``.incomplete``
+        marker again, with *reason* (#1223).
+
+        ``meta build`` runs its completeness and key gates after
+        ``build()`` has removed the marker and written both manifests, so
+        without this a refused tree looked finished and ``meta verify``
+        passed it.  ``meta verify`` fails on a tree that holds the
+        marker and prints this text.
+        """
+        _write_and_sync(
+            self._output / INCOMPLETE_MARKER,
+            "This META disc build was refused; do not burn it.\n"
+            f"{reason.rstrip()}\n"
+            "Fix the cause and run 'lcsas meta build' again.\n",
+        )
 
     def _join(self, conn: sqlite3.Connection) -> TableJoin:
         """The config join of the build's config and *conn*: the one
@@ -976,7 +1047,8 @@ class MetaVolumeBuilder:
     # ── Source bundling ──────────────────────────────────────────
 
     def _bundle_source(self) -> None:
-        """Copy the LCSAS source tree into the meta disc tree."""
+        """Copy the LCSAS source tree into the meta disc tree: its
+        git-tracked files only, in a git checkout (#1223)."""
         lcsas_dir = self._output / "lcsas"
 
         for item_name in _SOURCE_ITEMS:
@@ -985,10 +1057,9 @@ class MetaVolumeBuilder:
             if src.is_dir():
                 if dst.exists():
                     shutil.rmtree(str(dst))
-                shutil.copytree(
-                    str(src),
-                    str(dst),
-                    ignore=shutil.ignore_patterns(
+                _copy_tracked_tree(
+                    src, dst, skip_dirs=(),
+                    fallback_ignore=shutil.ignore_patterns(
                         "__pycache__",
                         "*.pyc",
                         "*.pyo",
@@ -1024,12 +1095,16 @@ class MetaVolumeBuilder:
                 if dst.exists():
                     shutil.rmtree(str(dst))
                 dev_only = _skip_relpaths(src, DEV_ONLY_DOC_DIRS)
-                shutil.copytree(
-                    str(src),
-                    str(dst),
-                    ignore=lambda d, n, x=dev_only: (
-                        set(PYTHON_BYTECODE(d, n)) | x(d, n)
-                    ),
+
+                def ignore(
+                    d: str, n: list[str],
+                    x: Callable[[str, list[str]], set[str]] = dev_only,
+                ) -> set[str]:
+                    return set(PYTHON_BYTECODE(d, n)) | x(d, n)
+
+                _copy_tracked_tree(
+                    src, dst, skip_dirs=DEV_ONLY_DOC_DIRS,
+                    fallback_ignore=ignore,
                 )
             elif src.is_file():
                 dst.parent.mkdir(parents=True, exist_ok=True)
@@ -1393,7 +1468,12 @@ class MetaVolumeBuilder:
                 if category == "python" and (bin_dst / "python").exists():
                     shutil.rmtree(bin_dst / "python")
                 bin_dst.mkdir(parents=True, exist_ok=True)
-                write_payload(entries, bin_dst)
+                try:
+                    write_payload(entries, bin_dst)
+                except UpstreamError as exc:
+                    raise MetaBuildError(
+                        f"cannot bundle {pin.relpath}: {exc}"
+                    ) from exc
                 stale.extend(stale_cache_copies(
                     entries, cache_root / pin.category / pin.target,
                 ))

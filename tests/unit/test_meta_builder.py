@@ -2295,6 +2295,76 @@ class TestRecoveryBundleTrackedOnly:
             )
 
 
+def _make_src_and_docs(proj: Path) -> None:
+    """A project root's src/ and docs/, with one dev-only doc."""
+    for rel, text in (
+        ("src/lcsas/__init__.py", "x = 1\n"),
+        ("docs/guide.md", "# Guide\n"),
+        ("docs/development/recovery/AUDIT_NOTES.md", "dev only\n"),
+    ):
+        (proj / rel).parent.mkdir(parents=True, exist_ok=True)
+        (proj / rel).write_text(text)
+
+
+def _add_untracked_src_and_docs(proj: Path) -> None:
+    (proj / "src" / "lcsas" / "scratch.py").write_text("stray = 1\n")
+    (proj / "docs" / "private-notes.md").write_text("stray\n")
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+class TestSourceAndDocsTrackedOnly:
+    """security-10 (#1223): src/ and docs/ go on the META disc as
+    recovery/ does, git-tracked files only; an untracked file in the work
+    tree stays off the disc."""
+
+    def test_git_checkout_bundles_only_tracked_src_and_docs(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    ):
+        proj = tmp_path / "proj"
+        _make_src_and_docs(proj)
+        _git("init", "-q", cwd=proj)
+        _git("add", "-A", cwd=proj)
+        _add_untracked_src_and_docs(proj)
+
+        out = tmp_path / "meta"
+        b = MetaVolumeBuilder(out, project_root=proj)
+        with caplog.at_level(logging.WARNING, logger="lcsas.meta.builder"):
+            b._bundle_source()
+            b._bundle_docs()
+        assert "git cannot say which files" not in caplog.text
+
+        assert (out / "lcsas" / "src" / "lcsas" / "__init__.py").is_file()
+        assert (out / "source" / "docs" / "guide.md").is_file()
+        assert not (out / "lcsas" / "src" / "lcsas" / "scratch.py").exists()
+        assert not (out / "source" / "docs" / "private-notes.md").exists()
+        # Tracked, but dev-only (#724): stays off the disc too.
+        assert not (out / "source" / "docs" / "development").exists()
+
+    def test_outside_git_copies_the_tree_and_warns(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ):
+        monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+        proj = tmp_path / "proj"
+        _make_src_and_docs(proj)
+        _add_untracked_src_and_docs(proj)
+
+        out = tmp_path / "meta"
+        b = MetaVolumeBuilder(out, project_root=proj)
+        with caplog.at_level(logging.WARNING, logger="lcsas.meta.builder"):
+            b._bundle_source()
+            b._bundle_docs()
+        assert "git cannot say which files" in caplog.text
+        # Without git there is no telling: the stray files go on.
+        assert (out / "lcsas" / "src" / "lcsas" / "scratch.py").is_file()
+        assert (out / "source" / "docs" / "private-notes.md").is_file()
+        # The whole-tree copy leaves an empty development/ behind, as it
+        # did before; the dev-only folder itself stays off.
+        assert not (
+            out / "source" / "docs" / "development" / "recovery"
+        ).exists()
+
+
 def test_meta_build_warns_about_files_the_manifest_omits(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,

@@ -227,7 +227,11 @@ else is refused, and nothing in it is removed: the root
    contract). If any per-target tier-1/2/3 binary, `lcsas-ecc`, CPython
    tree, or root artifact is missing, the build **fails loud** and lists
    every gap grouped by `APPROVED_TARGET` — unless `--allow-incomplete`
-   was passed (single-arch developer builds).
+   was passed (single-arch developer builds). This gate, the per-repo
+   `keys/` gate and the #437 key gate run after the marker is removed and
+   both manifests are written, so a failing gate writes `.incomplete` back
+   with its reason (`MetaVolumeBuilder.refuse`), and `lcsas meta verify`
+   fails on any tree that holds the marker, printing its text (#1223).
 5. The output directory is then handed to `xorriso` (out of band; not
    part of `meta build` itself) to master into an ISO image, optionally
    with DVDisaster RS03 ECC, and burned the same way as data discs.
@@ -365,7 +369,7 @@ required-contents contract (`required_meta_paths`,
 | `recovery/bin/<target>/python/...` | `_bundle_upstream_binaries` | Tier-3 bundled CPython tree, per target. |
 | `recovery/bin/<target>/python/lib/ld-musl-<arch>.so.1` | `_bundle_upstream_binaries` | musl's loader for the Linux x86_64 / aarch64 CPython, so tier 3 runs on glibc hosts that lack musl (#714). Pinned in `recovery/UPSTREAM.sha256` (`musl/`, from an Alpine release). Required for those two targets. |
 | `recovery/MANIFEST.sha256` | computed by `_bundle_recovery_toolchain_artifacts` from the bundled files (#894) | SHA-256 of the bundled recovery source/scripts (audited by `lcsas meta verify`). |
-| `MANIFEST.sha256` (root) | `root_manifest`, the last step of `build()` (#1074) | SHA-256 of every file outside `recovery/` (audited by `lcsas meta verify --strict`). |
+| `MANIFEST.sha256` (root) | `root_manifest`, the last step of `build()` (#1074) | SHA-256 of every file outside `recovery/` (read by every `lcsas meta verify`; `--strict` also reports files it does not list). |
 | `metadata/<repo_id>/{config,keys,index,snapshots}` (optional) | `_bundle_metadata` | Per-repository Rustic state that *doesn't* go stale (keys decrypt any future pack). `snapshots/` holds only the snapshots whose packs are all on burned discs (#1176, as on the data discs, #657). A repository whose mirror was unreachable at build time is absent here — and named in the build summary and in `volume_info.json` (#435), and fails the build outright if it is a live repository with packs on discs (#437). |
 | `VOLUME_INFO.txt` | `_write_volume_info` | Plain-text twin of `volume_info.json` for heirs: this is the META disc, when it was built, the LCSAS version, and that it holds the tools but no catalog. |
 | `volume_info.json` | `_write_volume_info` | `type: "meta"` + bundled-tool inventory + tool versions + `repo_metadata` (repositories whose keys are / are not on this disc, each with its `retired` flag and `packs_on_discs` count, plus `acknowledged` — whether the build was waved through with `--allow-missing-metadata`). |
@@ -389,19 +393,25 @@ lcsas meta verify <output-dir> [--strict]
 **Steps:**
 
 1. CLI dispatches to `cmd_meta_verify` (`src/lcsas/cli/commands/meta.py`).
-2. It reads `<output>/recovery/MANIFEST.sha256` and recomputes the
-   SHA-256 of every listed file, reporting `MISSING` and `MISMATCH`.
-3. With `--strict`, files present under `recovery/` but *absent* from the
+   A tree that holds `.incomplete` fails at once, with the marker's text.
+2. It reads `<output>/recovery/MANIFEST.sha256` and `MANIFEST.sha256` at
+   the disc root and recomputes the SHA-256 of every listed file,
+   reporting `MISSING` and `MISMATCH` (a root row is marked
+   "MANIFEST.sha256 at the disc root"). So every verify reads the root
+   `restore.sh`, `restore.bat`, `tools/` and `metadata/` (#1223). A disc
+   built before #1074 has no root manifest: a plain verify passes it with
+   a warning that the files outside `recovery/` were not checked, and
+   `--strict` reports it `ABSENT`.
+3. With `--strict`, files present on the disc but *absent* from their
    manifest are reported as `EXTRA`. `lcsas meta build` warns about the
-   same files when it builds the tree. `--strict` also:
-   - checks `MANIFEST.sha256` at the disc root the same way (`MISSING`,
-     `MISMATCH`, `EXTRA`, each marked "MANIFEST.sha256 at the disc
-     root"); a disc built before #1074 has none and reports it `ABSENT`;
+   same files under `recovery/` when it builds the tree. `--strict` also:
    - reads the header of every per-target tier-1 binary
      (`lcsas-restore`, `lcsas-ecc`, `lcsas-shares` under
      `recovery/bin/<triple>/`) and reports `ARCH` when its format or
      machine is not the target's (ELF class and `e_machine`, PE
-     `Machine`, Mach-O `cputype`; `src/lcsas/meta/binary_arch.py`);
+     `Machine`, Mach-O `cputype`; `src/lcsas/meta/binary_arch.py`), or
+     when a Linux one is dynamically linked (`PT_INTERP`) or an armv7
+     one is not hard-float (#1223);
    - compares the bundled upstream files with their pinned archives
      (`UPSTREAM`, #832).
 4. Independent of the manifest, it runs the **RST-05 required-contents
@@ -412,8 +422,9 @@ lcsas meta verify <output-dir> [--strict]
 5. Exit 0 when the META disc is intact and complete; exit 1 on any
    issue.
 
-**Expected outcome:** `Meta disc verify PASSED: N files match …; all
-required-contents artifacts present.` on a clean META disc; a per-issue
+**Expected outcome:** `Meta disc verify PASSED: N files match … and M
+match MANIFEST.sha256 at the disc root; all required-contents artifacts
+present.` on a clean META disc; a per-issue
 listing and exit 1 otherwise.
 
 This mirrors `make verify-recovery` (which audits the *build-host* upstream
