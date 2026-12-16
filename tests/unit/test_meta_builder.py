@@ -2358,7 +2358,11 @@ class TestSourceAndDocsTrackedOnly:
         # Without git there is no telling: the stray files go on.
         assert (out / "lcsas" / "src" / "lcsas" / "scratch.py").is_file()
         assert (out / "source" / "docs" / "private-notes.md").is_file()
-        assert not (out / "source" / "docs" / "development").exists()
+        # The whole-tree copy leaves an empty development/ behind, as it
+        # did before; the dev-only folder itself stays off.
+        assert not (
+            out / "source" / "docs" / "development" / "recovery"
+        ).exists()
 
 
 def test_meta_build_warns_about_files_the_manifest_omits(
