@@ -224,6 +224,21 @@ def test_drill_config_splits_only_photos(tmp_path: Path) -> None:
     assert config.default_media_type.name == "CD700"
 
 
+def test_documents_password_has_a_letter_that_is_not_ascii() -> None:
+    """#1223 (g-drill-kit-restore-auto-8): #476 restores with a password
+    that is not ASCII (#1062), so the documents password has one, in NFC
+    form; photos, split into share cards, stays ASCII."""
+    import unicodedata
+
+    docs = kit.new_password("documents")
+    assert docs.startswith(kit.DOCUMENTS_PASSWORD_PREFIX)
+    assert not docs.isascii()
+    assert unicodedata.is_normalized("NFC", docs)
+    assert len(docs) > len(kit.DOCUMENTS_PASSWORD_PREFIX) + 16
+    assert docs != kit.new_password("documents")
+    assert kit.new_password("photos").isascii()
+
+
 def test_refuses_a_workdir_inside_the_checkout(tmp_path: Path) -> None:
     proc = subprocess.run(
         [sys.executable, str(KIT / "build_kit.py"),

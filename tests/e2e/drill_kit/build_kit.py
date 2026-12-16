@@ -61,6 +61,20 @@ import corpus  # noqa: E402  (tests/e2e/drill_kit/corpus.py)
 
 SPLIT_K, SPLIT_N = 2, 3
 
+# The documents password starts with a letter that is not ASCII (#1223):
+# #476 restores with one, typed and through LCSAS_PASSWORD, since wine
+# cannot check restore.bat's code page switch for it (#1062).  Written as
+# an escape so no editor can change its form.  photos stays ASCII: its
+# password is split into share cards.
+DOCUMENTS_PASSWORD_PREFIX = "J\u00fcrgen-"
+
+
+def new_password(repo: str) -> str:
+    """A new random password for *repo*."""
+    if repo == "documents":
+        return DOCUMENTS_PASSWORD_PREFIX + secrets.token_urlsafe(16)
+    return secrets.token_urlsafe(32)
+
 
 def log(msg: str) -> None:
     print(f"[drill-kit] {msg}", flush=True)
@@ -226,7 +240,7 @@ def main() -> int:
     log("2. passwords, rustic repositories, first backup")
     for repo, *_ in corpus.CORPUS:
         pw = work / "secrets" / f"{repo}.pw"
-        pw.write_text(secrets.token_urlsafe(32) + "\n")
+        pw.write_text(new_password(repo) + "\n", encoding="utf-8")
         os.chmod(pw, 0o600)
         run(["rustic", "init"], env=rustic_env(repo))
     backup(src)
@@ -299,7 +313,8 @@ def main() -> int:
         print(f"  {card}")
     print(f"  {work / 'cards' / 'documents-password-card.txt'}")
     print(f"    (write the password from {work / 'secrets' / 'documents.pw'} "
-          "into its box)")
+          "into its box.  It starts with \"Jurgen-\" spelt with a "
+          "u-umlaut (U+00FC) for the u: write that letter, not u or ue)")
     print("Check a restore with:")
     print(f"  python3 {HERE / 'verify_restore.py'} {work / 'manifest.json'} "
           "<restored dir>")

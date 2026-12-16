@@ -118,7 +118,7 @@ It drives the real CLI, in the order an owner would:
 | `iso/LCSAS_META.iso` | the meta disc, built after the first session: it holds the first snapshot only |
 | `cards/estate-card.txt` | the estate card (it counts the data discs) |
 | `cards/photos-shares/*-card.txt` | the share cards; the stand-in gets **2 of the 3** |
-| `cards/documents-password-card.txt` | the password card; **write the password** from `secrets/documents.pw` into its box |
+| `cards/documents-password-card.txt` | the password card; **write the password** from `secrets/documents.pw` into its box, with its `ü` (see the hand-out below) |
 | `manifest.json` | every item of each set as the second backup (the newest data disc) saw it (name as bytes, type, sha256, mode, link target, hardlink group), and what that backup deleted |
 | `drill.toml`, `catalog.db`, `corpus/`, `mirror/`, `staging/`, `secrets/` | the drill archive itself (test data only); `corpus/` and `mirror/` are at the third backup, which is on no disc |
 
@@ -142,7 +142,17 @@ archive goes through:
 ## Hand-out for the stand-in (#474)
 
 The printed estate card, 2 of the 3 photos share cards, the documents password
-card, and the discs. Nothing else. Insert the discs into the Windows VM as
+card, and the discs. Nothing else.
+
+The documents password starts with a letter that is not ASCII:
+`Jürgen-`, then random letters (#1223). #476 restores with such a password,
+typed and through `LCSAS_PASSWORD`, because wine cannot check restore.bat's
+code page switch for it (#1062). Write the password on the card with that
+`ü`, never as `u` or `ue`: a restore with the wrong letter is refused. On a
+Windows keyboard with no `ü` key, Alt+0252 on the number pad types it in
+most programs; whether it does at restore.bat's password prompt is not yet
+known, so say in the drill result how it was typed. The photos password,
+split into share cards, is ASCII only. Insert the discs into the Windows VM as
 **virtual CD media** (`virsh change-media`), never as copied-in ISO files: a
 copied file carries Mark-of-the-Web, so SmartScreen would show prompts a real
 disc never does.
