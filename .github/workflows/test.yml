@@ -154,7 +154,15 @@ jobs:
         # --max-xfailed 15 (#1223): the strict characterization xfails of
         # #1157 (10) and #1159 (5).  Xfails left the skip count in #1162,
         # so this ceiling bounds them: a new xfail raises it in the same
-        # PR, like a new skip.  Every other step here has none (0).
+        # PR, like a new skip.  Every other step here has none (0).  (The
+        # #1104 property-test xfails named above are gone: all 15 today
+        # are #1157's and #1159's.)
+        # Branch protection does not require a PR to be up to date, so two
+        # PRs that each stay under the 5% line can cross it together once
+        # both merge: master's test run then fails "floor stale" and so
+        # does every open PR's (a PR run tests the merge commit) until one
+        # PR re-baselines.  That is the cost #1223 accepted; the fix is the
+        # one-line floor change the message prints.
         # ci_min_passed prints the values a re-baseline would use; copy
         # them from a known-good run, never chase a flake.
         run: python3 scripts/ci_min_passed.py /tmp/unit.xml --min-passed 6892 --max-skipped 10 --max-xfailed 15

@@ -165,7 +165,9 @@ def test_skip_ceiling_fails_above_and_passes_at(tmp_path: Path) -> None:
 
 def test_skip_ceiling_catches_rot_a_drifted_floor_misses(tmp_path: Path) -> None:
     """#1099: 1100 of 1666 tests turning into skips passed a floor of 540."""
-    f = _write_junit(tmp_path / "j.xml", tests=1708, skipped=1142)
+    # 558 passed: well inside 5% of 540, so the stale check stays out of
+    # this test's way.
+    f = _write_junit(tmp_path / "j.xml", tests=1700, skipped=1142)
     assert _cmp.main([str(f), "--min-passed", "540"]) == 0  # the old gate
     assert _cmp.main([str(f), "--min-passed", "540", "--max-skipped", "45"]) == 1
 
