@@ -1393,7 +1393,12 @@ class MetaVolumeBuilder:
                 if category == "python" and (bin_dst / "python").exists():
                     shutil.rmtree(bin_dst / "python")
                 bin_dst.mkdir(parents=True, exist_ok=True)
-                write_payload(entries, bin_dst)
+                try:
+                    write_payload(entries, bin_dst)
+                except UpstreamError as exc:
+                    raise MetaBuildError(
+                        f"cannot bundle {pin.relpath}: {exc}"
+                    ) from exc
                 stale.extend(stale_cache_copies(
                     entries, cache_root / pin.category / pin.target,
                 ))

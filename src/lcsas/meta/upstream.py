@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING
 from lcsas.utils.hashing import sha256_bytes
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Collection, Iterable, Iterator
 
 # Categories whose archive is unpacked onto the disc.  (dvdisaster/src is
 # pinned too, but its archive itself is bundled, not unpacked.)
@@ -155,16 +155,55 @@ def _member_path(name: str) -> PurePosixPath:
     return rel
 
 
-def _safe_symlink(rel: PurePosixPath, linkname: str) -> str:
-    """Refuse a symlink that is absolute or points outside its tree."""
+def _safe_symlink(
+    rel: PurePosixPath, linkname: str,
+    links: Collection[PurePosixPath] = (),
+) -> str:
+    """Refuse a symlink that is absolute or can lead outside its tree.
+
+    The target is walked one part at a time from the link's folder, the
+    way the filesystem will follow it.  Climbing above the tree is
+    refused, and so is passing *through* another of the archive's
+    symlinks (*links*): judged by text alone, ``a -> .`` and then
+    ``a/b -> ..`` both stay inside, yet on disk ``b`` lands beside ``a``
+    and points out of the tree.  Ending on another link is fine; that
+    link is checked on its own.  (Members below a link are refused by
+    ``_refuse_members_below_links``.)
+    """
     if posixpath.isabs(linkname):
         raise UpstreamError(f"absolute symlink in archive: {rel} -> {linkname}")
-    resolved = posixpath.normpath(posixpath.join(str(rel.parent), linkname))
-    if resolved == ".." or resolved.startswith("../"):
-        raise UpstreamError(
-            f"symlink leaves the archive tree: {rel} -> {linkname}"
-        )
+    parts = [p for p in linkname.split("/") if p not in ("", ".")]
+    cur = list(rel.parent.parts)
+    for i, part in enumerate(parts):
+        if part == "..":
+            if not cur:
+                raise UpstreamError(
+                    f"symlink leaves the archive tree: {rel} -> {linkname}"
+                )
+            cur.pop()
+            continue
+        cur.append(part)
+        if i < len(parts) - 1 and PurePosixPath(*cur) in links:
+            raise UpstreamError(
+                f"symlink passes through another symlink: {rel} -> {linkname}"
+            )
     return linkname
+
+
+def _refuse_members_below_links(
+    paths: Iterable[PurePosixPath], links: Collection[PurePosixPath]
+) -> None:
+    """Refuse a member whose folder is one of the archive's symlinks.
+
+    Writing it would follow the link, so a link that is harmless by
+    itself could carry the member anywhere.
+    """
+    for path in paths:
+        for parent in path.parents:
+            if parent in links:
+                raise UpstreamError(
+                    f"archive member below a symlink: {path} (via {parent})"
+                )
 
 
 def _mode(member_mode: int) -> int:
@@ -228,12 +267,14 @@ def _python_payload(data: bytes) -> list[PayloadEntry]:
             rel.parts[:1] == ("python",) for _m, rel in members
             if rel != PurePosixPath(".")
         )
-        for member, rel in members:
-            if rel == PurePosixPath("."):
-                continue
-            inner = PurePosixPath(*rel.parts[1:]) if prefixed else rel
-            if inner == PurePosixPath("."):
-                continue
+        inners = [
+            (member, PurePosixPath(*rel.parts[1:]) if prefixed else rel)
+            for member, rel in members if rel != PurePosixPath(".")
+        ]
+        inners = [(m, i) for m, i in inners if i != PurePosixPath(".")]
+        links = {inner for member, inner in inners if member.issym()}
+        _refuse_members_below_links((inner for _m, inner in inners), links)
+        for member, inner in inners:
             disc_rel = PurePosixPath("python") / inner
             cache_rel = PurePosixPath("python") / inner if prefixed else inner
             if member.isdir():
@@ -241,7 +282,7 @@ def _python_payload(data: bytes) -> list[PayloadEntry]:
             elif member.issym():
                 entries.append(PayloadEntry(
                     disc_rel, "symlink",
-                    linkname=_safe_symlink(inner, member.linkname),
+                    linkname=_safe_symlink(inner, member.linkname, links),
                     cache_rel=cache_rel,
                 ))
             elif member.isfile() or member.islnk():
@@ -316,9 +357,20 @@ def payload(
 
 
 def write_payload(entries: list[PayloadEntry], dest: Path) -> None:
-    """Write *entries* under *dest* (recovery/bin/<target>/ on the disc)."""
+    """Write *entries* under *dest* (recovery/bin/<target>/ on the disc).
+
+    ``payload`` already refuses entries that could lead out of *dest*;
+    as a last guard, nothing is made or written whose folder resolves
+    outside it.
+    """
+    root = dest.resolve()
     for entry in entries:
         path = dest / entry.disc_rel
+        folder = path.parent.resolve()
+        if folder != root and root not in folder.parents:
+            raise UpstreamError(
+                f"{entry.disc_rel} would be written outside {dest}"
+            )
         if entry.kind == "dir":
             path.mkdir(parents=True, exist_ok=True)
             continue
