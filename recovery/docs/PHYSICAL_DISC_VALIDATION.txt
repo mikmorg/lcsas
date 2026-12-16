@@ -95,8 +95,9 @@ PROCEDURE
       lcsas --config <kit>/drill.toml burn --session latest --location Drill_Below --create-location
       lcsas --config <kit>/drill.toml burn --session latest --location Drill_Above --create-location
 
-    Then make the META disc as docs/guides/getting-started.md step 12
-    says, from the drill config.  It is made after the burn, so it
+    Then make the META disc from the drill config, as step 12 of
+    docs/guides/getting-started.md says (that guide is in the source
+    repository, not on this disc).  It is made after the burn, so it
     holds this backup's snapshot:
 
       lcsas --config <kit>/drill.toml meta build --project-root <checkout> --output <kit>/meta-tree
