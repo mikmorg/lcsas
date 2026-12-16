@@ -141,6 +141,17 @@ The words in this file follow `CONTEXT.md`, the project glossary.
   the way an heir would. Capture every OS prompt (SmartScreen, Defender,
   UAC, Gatekeeper, quarantine) and every place the docs and the screen
   disagree.
+- **When a drill passes** (#476, #474; #1223): only when
+  `verify_restore.py <kit>/manifest.json <restored folder>` exits 0 for
+  both backup sets. Run it once per set with `--repo photos` and
+  `--repo documents` when they were restored into separate folders, and
+  add `--no-metadata` for a folder copied off Windows. A count of files,
+  or a few files opened by eye, is not a pass. Copy a Windows restore off
+  the VM with `robocopy <restored folder> \\<host>\<share>\restored /E /COPY:DAT /DCOPY:T`
+  (it keeps empty folders and Unicode names). Paste the check's last lines,
+  the rc tag and its commit into the result. The manifest is
+  `manifest.json`; `manifest.sha256` came from kits built before #834, and
+  `verify_restore.py` refuses it.
 - **If a drill fails:** comment on its issue with the build, what
   happened and the evidence, and file a bug. The lab fixes it, sweeps all
   the blind variants, rebuilds the meta disc cleanly and cuts the next rc.

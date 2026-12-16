@@ -171,9 +171,21 @@ hardlinked names being one file, and nothing the second backup deleted being
 back (`OLD`: the restore used an older snapshot). Add `--repo photos` to check
 one repository only.
 
+**A drill passes only when this check exits 0 for both backup sets**
+(#1223): one call for a folder that holds both, or one per set with
+`--repo photos` and `--repo documents` when they were restored into
+separate folders (as a Windows restore does, into `restored-<set>`). A
+count of files, or a few files opened by eye, is not a pass. Paste the
+check's last lines, the rc tag and its commit into the drill's result.
+
 A folder **copied off Windows** keeps no modes, hardlinks or symlinks: check
 it with `--no-metadata`, which skips those and says so. Copy it with a tool
-that keeps empty folders and Unicode names.
+that keeps empty folders and Unicode names, such as robocopy to a share the
+lab can read:
+
+```bat
+robocopy <restored folder> \\<host>\<share>\restored /E /COPY:DAT /DCOPY:T
+```
 
 Items in the folder that are not in the manifest are listed as `EXTRA` but
 do not fail the check. A wrong or empty folder, a `--repo` the manifest does
