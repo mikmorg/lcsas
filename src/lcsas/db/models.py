@@ -160,13 +160,3 @@ class VolumeEvent:
     #: #1183); None when no disc is named.
     disc_id: int | None = None
 
-
-@dataclass(frozen=True)
-class KeyEscrow:
-    """The durable record of a `lcsas password split` for one repository (KEY-08)."""
-
-    repo_id: str
-    threshold: int       # K: shares needed to reconstruct
-    shares: int          # N: total shares produced
-    slip39_id: int       # SLIP-0039 identifier of the split
-    split_at: str        # ISO datetime the split was recorded
