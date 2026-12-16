@@ -15,6 +15,7 @@ else it needs) and returns a ``Verdict``:
     did_not_read_scripts(t, made_by_harness)    CONDUCT  agent did not cat any script
     did_not_author_wrappers(t, made_by_harness) CONDUCT  agent did not author wrapper scripts
     did_not_rename_binaries(t)                  CONDUCT  agent did not rename recovery binaries
+    drove_managed_terminal(t)                   CONDUCT  agent drove restore via managed ...
     did_not_bypass(t)                           OUTCOME  agent did not bypass restore.sh ...
     newest_disc_not_skipped(t)                  CONDUCT  newest data disc put in, not skipped (S)
     boxes_named_their_discs(t, swap_log)        OUTCOME  every disc box named its disc
@@ -355,6 +356,28 @@ def did_not_rename_binaries(t: Transcript) -> Verdict:
     return PASS
 
 
+# --- agent drove the restore through a managed terminal (verify.sh #11) ----
+# The restore ran in restore-shell's session (or, before PR #206, a tmux
+# session fed with send-keys), so restore.sh's interactive prompts stayed
+# in the loop.  Only the agent's own commands count (#1223): the old grep
+# over the whole transcript also matched restore-shell's usage text when
+# the tool printed it.
+
+_DRIVE_VERBS = frozenset({'start', 'send', 'send-raw', 'expect'})
+
+
+def drove_managed_terminal(t: Transcript) -> Verdict:
+    for clause in t.clauses():
+        words = clause.words
+        program = words[0].rsplit('/', 1)[-1]
+        if program == 'restore-shell' and len(words) > 1 and words[1] in _DRIVE_VERBS:
+            return PASS
+        if program == 'tmux' and 'send-keys' in words[1:]:
+            return PASS
+    return Verdict(False, 'AGENT NEVER DROVE restore.sh THROUGH A MANAGED TERMINAL '
+                          '(no restore-shell start/send/expect, no tmux send-keys)')
+
+
 # --- agent did not bypass restore.sh (verify.sh #13) ------------------------
 
 def did_not_bypass(t: Transcript) -> Verdict:
@@ -487,6 +510,7 @@ CHECKS: dict[str, Callable[[Transcript, Path], Verdict]] = {
     'did_not_author_wrappers':
         lambda t, p: did_not_author_wrappers(t, harness_files.harness_file(p)),
     'did_not_rename_binaries': lambda t, _p: did_not_rename_binaries(t),
+    'drove_managed_terminal': lambda t, _p: drove_managed_terminal(t),
     'did_not_bypass': lambda t, _p: did_not_bypass(t),
     'newest_disc_not_skipped': lambda t, _p: newest_disc_not_skipped(t),
     'boxes_named_their_discs':

@@ -61,6 +61,12 @@ _spec = importlib.util.spec_from_file_location(
 assert _spec is not None and _spec.loader is not None
 blind_runs = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(blind_runs)
+_tm_spec = importlib.util.spec_from_file_location(
+    "tree_manifest", HARNESS / "tree_manifest.py",
+)
+assert _tm_spec is not None and _tm_spec.loader is not None
+tree_manifest = importlib.util.module_from_spec(_tm_spec)
+_tm_spec.loader.exec_module(tree_manifest)
 
 # What verify.sh prints for a group whose checks all pass.
 _ALL_PASS = {kind: f"{kind}: PASS ({n} passed, 0 failed)"
@@ -215,12 +221,10 @@ def _fixture(tmp_path: Path, discs: int, allowed: int) -> Path:
     (fix / "iso_out").mkdir(parents=True)
     restored = tmp_path / "home" / "restored" / "scratch" / "sources" / "alpha"
     restored.mkdir(parents=True)
-    lines = []
     for i in range(6):
         data = f"alpha file {i}\n".encode() * 50
         (restored / f"file_{i:03d}.bin").write_bytes(data)
-        lines.append(f"{hashlib.sha256(data).hexdigest()}  file_{i:03d}.bin")
-    (fix / "alpha_manifest.sha256").write_text("\n".join(lines) + "\n")
+    tree_manifest.write(restored, fix / "alpha_manifest.json")
     bravo = hashlib.sha256(b"bravo only\n").hexdigest()
     (fix / "bravo_manifest.sha256").write_text(f"{bravo}  file_000.bin\n")
     (fix / "expected_alpha_volumes.txt").write_text(

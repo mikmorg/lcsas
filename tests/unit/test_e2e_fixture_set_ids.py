@@ -163,6 +163,37 @@ def test_expected_alpha_volumes_are_found_by_name(
     )
 
 
+def test_expected_alpha_volumes_are_the_newest_backups_discs(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    """#1223: alpha has two backups; the agent restores the newest, so a
+    disc that holds only the first one's packs is not needed.  A pack of
+    the newest on no disc stops the setup."""
+    db = tmp_path / "catalog.db"
+    conn = get_connection(db)
+    create_all(conn)
+    alpha = "0b6e3c2a-91f4-4d7e-8a35-6c2f1e9d4b70"
+    register_repo(conn, alpha, "alpha", "/m/alpha")
+    shas = {}
+    for n, label in enumerate(("LCSAS_TEST_TINY_2026_0001",
+                               "LCSAS_TEST_TINY_2026_0002",
+                               "LCSAS_TEST_TINY_2026_0003"), start=1):
+        vol = create_volume(conn, label, f"uuid-{label}", "TEST_TINY", 2 << 20)
+        shas[label] = f"{n:064x}"
+        pack = register_pack(conn, shas[label], 1000, alpha)
+        bulk_link_packs(conn, vol.volume_id, [pack.pack_id])
+    conn.close()
+    monkeypatch.setattr(_setup, "DB_PATH", db)
+    monkeypatch.setattr(_setup, "FIXTURE", tmp_path)
+
+    newest = [shas["LCSAS_TEST_TINY_2026_0001"], shas["LCSAS_TEST_TINY_2026_0003"]]
+    labels = _setup._write_expected_alpha_volumes(newest)
+    assert labels == ["LCSAS_TEST_TINY_2026_0001", "LCSAS_TEST_TINY_2026_0003"]
+
+    with pytest.raises(SystemExit, match="on no disc"):
+        _setup._write_expected_alpha_volumes([*newest, "f" * 64])
+
+
 def test_expected_alpha_volumes_refuses_an_empty_list(
     tmp_path: Path, monkeypatch,
 ) -> None:

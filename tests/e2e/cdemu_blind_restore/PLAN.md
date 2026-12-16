@@ -184,8 +184,10 @@ Data must be **incompressible and non-dedupable** (generate from
 pack-to-disc distribution. Tune the source size until bin-packing yields
 ≥ 8 discs (ideally 10–12).
 
-`alpha_manifest.sha256` and `bravo_manifest.sha256` are written outside
-the agent's home and are the ground truth for verification.
+`alpha_manifest.json` and `bravo_manifest.sha256` are written outside
+the agent's home and are the ground truth for verification.  Since #1223
+alpha has two backups and its manifest is the tree at the newer one, by
+relative path, type, link target and SHA-256 (`tree_manifest.py`).
 
 ### Burn pipeline
 

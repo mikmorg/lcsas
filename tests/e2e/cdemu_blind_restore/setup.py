@@ -8,16 +8,23 @@ step wipes its own prior state before rebuilding.
 Responsibilities (see PLAN.md § setup.py responsibilities):
 
   1. Pre-flight: required binaries on PATH.
-  2. Generate alpha + bravo synthetic data, SHA-256 manifests.
+  2. Generate alpha + bravo synthetic data (alpha's tree with folders, a
+     link, a hardlinked pair, an empty file, a non-ASCII name and a long
+     path; #1223), the other tenants' SHA-256 manifests.
   3. Two rustic repos, distinct passwords, small packs for a realistic
      disc count.
-  4. LCSAS burn pipeline against TEST_TINY media: alpha's discs first,
-     then (after the meta disc) the other tenants'.  A failed burn, or a
-     burn that makes fewer discs than planned, stops the setup (#829).
-  5. Production meta disc + ISO.
+  4. LCSAS burn pipeline against TEST_TINY media: the other tenants'
+     discs first, then alpha's first backup; then alpha's second backup
+     (alpha_manifest.json, the tree verify.sh compares the restore
+     with), the meta disc, and the second backup's discs (#1223).  A
+     failed burn, or a burn that makes fewer discs than planned, stops
+     the setup (#829).
+  5. Production meta disc + ISO; setup stops unless its manifests check
+     (#1223).
   6. Vault the ISOs in /var/lib/disc-vault (root-only, 0700).
-  7. Pre-compute expected_alpha_volumes.txt from the catalog, and refuse
-     a disc layout that makes verify.sh's thrash check meaningless (#836).
+  7. Pre-compute expected_alpha_volumes.txt (the discs alpha's newest
+     backup needs) from the catalog, and refuse a disc layout that makes
+     verify.sh's thrash check meaningless (#836).
   8. Compile disc-loader.c, install setuid. Install cdr-robotctl to
      /opt/disc-robot/libexec/.
   9. Ensure cdemu is running and the drive is empty.
@@ -50,12 +57,20 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(REPO_ROOT / "tests" / "e2e"))
 from fixture_lib import (  # noqa: E402
     add_repo,
+    backup_rustic_repo,
     burn_to_isos,
     generate_source_tree,
     init_rustic_repo,
     master_iso,
     set_marker_problems,
 )
+
+# The restored tree's manifest (#1223): written here, compared by verify.sh.
+# Run as root, so leave no root-owned __pycache__ in the harness folder.
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+sys.path.insert(0, str(HERE))
+import tree_manifest  # noqa: E402
 
 # Keep the fixture OUT of /mnt — that path is reserved for the
 # agent's legitimate `sudo mount /dev/sr0 /mnt`, and putting our
@@ -289,6 +304,54 @@ def _write_manifest(path: Path, manifest: dict[str, str]) -> None:
             f.write(f"{sha}  {name_i}\n")
 
 
+# Alpha's tree is more than flat files of one size (#1223,
+# g-blind-harness-8): the restore must rebuild folders, a link, a
+# hardlinked pair, an empty file, a non-ASCII name and a long path.
+# A few KB in all.  verify.sh compares the restored tree with the
+# manifest by relative path, type, link target and SHA-256.
+RICH_PRIVATE_DIR = "private"                     # mode 0700
+RICH_LINK = ("link-to-file_000.bin", "file_000.bin")
+RICH_HARDLINKS = ("hardlink-a.bin", "hardlink-b.bin")
+RICH_EMPTY = "empty.txt"
+RICH_NON_ASCII = "café-ñandú-€.txt"
+RICH_LONG = "/".join(
+    [f"nested-{i:02d}-folder-of-a-long-path" for i in range(1, 9)]
+    + ["a-file-at-the-end-of-a-long-nested-path.bin"]
+)
+
+
+def _add_rich_entries(root: Path) -> None:
+    """Add the entries above to *root* (alpha's source tree)."""
+    private = root / RICH_PRIVATE_DIR
+    private.mkdir()
+    os.chmod(private, 0o700)
+    (private / "note.txt").write_bytes(os.urandom(2048))
+    (root / RICH_LINK[0]).symlink_to(RICH_LINK[1])
+    first, second = RICH_HARDLINKS
+    (root / first).write_bytes(os.urandom(4096))
+    os.link(root / first, root / second)
+    (root / RICH_EMPTY).write_bytes(b"")
+    (root / RICH_NON_ASCII).write_bytes(os.urandom(1024))
+    long_file = root / RICH_LONG
+    long_file.parent.mkdir(parents=True)
+    long_file.write_bytes(os.urandom(3000))
+
+
+# The second backup of alpha (#1223, g-blind-harness-1): two files
+# changed, one deleted, one added.  The agent must restore this one, the
+# newest on the discs, and not the first.
+SECOND_BACKUP_CHANGED = ("file_001.bin", "file_002.bin")
+SECOND_BACKUP_DELETED = "file_003.bin"
+SECOND_BACKUP_ADDED = f"file_{ALPHA_FILES:03d}.bin"
+
+
+def _change_alpha_tree(root: Path) -> None:
+    """Alpha's source tree as it is at its second backup."""
+    for name in (*SECOND_BACKUP_CHANGED, SECOND_BACKUP_ADDED):
+        (root / name).write_bytes(os.urandom(ALPHA_FILE_BYTES))
+    (root / SECOND_BACKUP_DELETED).unlink()
+
+
 # ---------------------------------------------------------------------------
 # Step 3 — rustic repos
 # ---------------------------------------------------------------------------
@@ -305,6 +368,47 @@ def _init_rustic_repo(name: str) -> None:
         password_file=pw_file,
         source_tree=SOURCES / name,
     )
+
+
+def _second_alpha_backup(conn) -> None:
+    """Change alpha's tree, write the manifest verify.sh compares the
+    restore with (alpha_manifest.json), back it up again and register the
+    new packs in the catalog, so the next burn session holds them.
+
+    The manifest is the tree as this backup saw it: the ground truth is
+    the newest snapshot on the discs, not the first (#1223)."""
+    sys.path.insert(0, str(REPO_ROOT / "src"))
+    from lcsas.packs.delta import DeltaAnalyzer
+    from lcsas.packs.scanner import scan_mirror_packs
+
+    root = SOURCES / "alpha"
+    _change_alpha_tree(root)
+    _lock_sources()
+    want = tree_manifest.write(root, FIXTURE / "alpha_manifest.json")
+    backup_rustic_repo(
+        mirror=MIRROR / "alpha", password_file=SECRETS / "alpha.pw",
+        source_tree=root,
+    )
+    scanned = scan_mirror_packs(MIRROR / "alpha").packs
+    new = DeltaAnalyzer(
+        conn, scanned, repo_id=_repo_id(conn, "alpha"),
+    ).register_new_packs()
+    conn.commit()
+    if not new:
+        raise SystemExit(
+            "setup.py: alpha's second backup made no new pack: the fixture "
+            "is broken."
+        )
+    print(f"  alpha: {len(want)} entries, {len(new)} new packs")
+
+
+def _snapshot_pack_ids(name: str) -> list[str]:
+    """The packs of *name*'s newest snapshot (by time), from its mirror."""
+    sys.path.insert(0, str(REPO_ROOT / "src"))
+    from lcsas.packs.snapshot_coverage import packs_for_snapshot
+
+    plan = packs_for_snapshot(MIRROR / name, SECRETS / f"{name}.pw", "latest")
+    return list(plan.required_pack_hashes)
 
 
 # ---------------------------------------------------------------------------
@@ -918,14 +1022,21 @@ def _vault_isos(iso_files: list[Path], meta_iso: Path) -> dict[str, Path]:
 # ---------------------------------------------------------------------------
 
 
-def _write_expected_alpha_volumes() -> list[str]:
-    # By NAME: alpha's id is a UUID (#617).  An empty list would make
-    # verify.sh refuse to score every run (its fixture-presence guard).
+def _write_expected_alpha_volumes(
+    pack_ids: list[str] | None = None,
+) -> list[str]:
+    """The discs a correct restore needs (expected_alpha_volumes.txt).
+
+    *pack_ids*: the packs the restored snapshot needs (#1223: the newest
+    of two; a disc holding only the first one's packs is not needed).
+    None: every pack of alpha's.  By NAME: alpha's id is a UUID (#617).
+    An empty list would make verify.sh refuse to score every run, and a
+    pack on no disc means the fixture is broken."""
     conn = sqlite3.connect(str(DB_PATH))
     try:
         rows = conn.execute(
             """
-            SELECT DISTINCT v.label
+            SELECT v.label, p.sha256
             FROM packs p
             JOIN repositories r ON p.repo_id = r.repo_id
             JOIN volume_packs vp ON p.pack_id = vp.pack_id
@@ -936,7 +1047,18 @@ def _write_expected_alpha_volumes() -> list[str]:
         ).fetchall()
     finally:
         conn.close()
-    labels = [r[0] for r in rows]
+    if pack_ids is not None:
+        wanted = set(pack_ids)
+        on_discs = {sha for _label, sha in rows}
+        missing = sorted(wanted - on_discs)
+        if missing:
+            raise SystemExit(
+                f"setup.py: {len(missing)} pack(s) of alpha's newest "
+                f"snapshot are on no disc (first: {missing[0][:12]}): the "
+                "fixture is broken"
+            )
+        rows = [(label, sha) for label, sha in rows if sha in wanted]
+    labels = sorted({label for label, _sha in rows})
     if not labels:
         raise SystemExit("no volume holds an alpha pack: the fixture is broken")
     (FIXTURE / "expected_alpha_volumes.txt").write_text(
@@ -1296,7 +1418,10 @@ def _lock_fixture_dir() -> None:
 
 
 def _generate_sources() -> None:
-    """Step 2: each tenant's synthetic files and SHA-256 manifest."""
+    """Step 2: each tenant's synthetic files; the other tenants' SHA-256
+    manifests (verify.sh's leak check).  Alpha's tree gets the entries of
+    _add_rich_entries too; its manifest is written at its second backup,
+    the one the agent restores (_second_alpha_backup)."""
     tenants = _tenants()
     print(f"  tenants: {', '.join(tenants)}")
     for tenant in tenants:
@@ -1305,7 +1430,10 @@ def _generate_sources() -> None:
         else:
             count, size = SECONDARY_FILES, _secondary_file_bytes(len(tenants))
         manifest = _generate_repo(tenant, count, size)
-        _write_manifest(FIXTURE / f"{tenant}_manifest.sha256", manifest)
+        if tenant == "alpha":
+            _add_rich_entries(SOURCES / tenant)
+        else:
+            _write_manifest(FIXTURE / f"{tenant}_manifest.sha256", manifest)
         print(f"  {tenant}: {len(manifest)} files of {size:,} bytes")
     # verify.sh hard-requires a non-empty bravo_manifest.sha256 (line 25
     # of verify.sh: `sudo test -s`).  When the variant skips bravo,
@@ -1319,38 +1447,72 @@ def _generate_sources() -> None:
         print("  bravo: 0 files (placeholder for verify.sh)")
 
 
+def _lock_sources() -> None:
+    """Lock the source trees from the blind agent: root:root, folders
+    0700, files 0600.  A link is chowned itself, never followed, and
+    keeps its mode (a link has none of its own on Linux)."""
+    for path in SOURCES.rglob("*"):
+        if path.is_symlink():
+            os.chown(path, 0, 0, follow_symlinks=False)
+            continue
+        os.chown(path, 0, 0)
+        os.chmod(path, 0o600 if path.is_file() else 0o700)
+    os.chown(SOURCES, 0, 0)
+    os.chmod(SOURCES, 0o700)
+
+
 def _burn_fixture() -> tuple[list[Path], Path, list[str]]:
     """Steps 4-7: the data discs, the meta disc, and the checks that stop
     the setup before any agent runs when the fixture is broken (#829) or
     its layout makes the thrash check meaningless (#836).
 
-    The other tenants' packs are burned first, so their discs are the
-    lowest labels (#1223): a sweep in label order inserts them before any
-    of alpha's, and goes over the thrash allowance.  Alpha's packs follow
-    in a session of their own, then the meta disc.  Returns (data ISOs,
-    meta ISO, alpha's disc labels).
+    The order (#1223):
+      4a. the other tenants' discs, so they are the lowest labels: a
+          sweep in label order inserts them before any of alpha's, and
+          goes over the thrash allowance;
+      4b. alpha's first backup;
+      4c. alpha's second backup (two files changed, one deleted, one
+          added), not burned yet;
+      5.  the meta disc, built now, as an owner builds one before the
+          last burn: it may carry the second backup before any disc does;
+      4d. alpha's second backup's discs, the newest.
+    The agent must restore the second backup, the newest on the discs.
+    Returns (data ISOs, meta ISO, the disc labels it needs).
     """
     banner("4a. LCSAS burn — the other tenants' discs")
     conn = _init_burn_db()
     _record_splits(conn)
-    iso_files_rest = _run_burn_pipeline(conn, exclude="alpha")
-    print(f"  burned {len(iso_files_rest)} data ISOs (other tenants)")
+    iso_files = _run_burn_pipeline(conn, exclude="alpha")
+    print(f"  burned {len(iso_files)} data ISOs (other tenants)")
 
-    banner("4b. LCSAS burn — alpha's discs")
-    iso_files_alpha = _run_burn_pipeline(conn, repo="alpha")
-    print(f"  burned {len(iso_files_alpha)} data ISOs (alpha)")
-    iso_files = iso_files_rest + iso_files_alpha
-    _check_burned_fixture(conn, iso_files)
-    conn.close()
-    print(f"  total: {len(iso_files)} data ISOs, as planned")
+    banner("4b. LCSAS burn — alpha's first backup")
+    first = _run_burn_pipeline(conn, repo="alpha")
+    print(f"  burned {len(first)} data ISOs (alpha, first backup)")
+    iso_files += first
+
+    banner("4c. alpha's second backup (not burned yet)")
+    _second_alpha_backup(conn)
 
     banner("5. build production meta disc (no catalog)")
     meta_iso = _build_meta_iso()
     print(f"  meta ISO: {meta_iso}")
 
+    banner("4d. LCSAS burn — alpha's second backup")
+    second = _run_burn_pipeline(conn, repo="alpha")
+    print(f"  burned {len(second)} data ISOs (alpha, second backup)")
+    if not second:
+        raise SystemExit(
+            "setup.py: alpha's second backup made no disc: the fixture is "
+            "broken."
+        )
+    iso_files += second
+    _check_burned_fixture(conn, iso_files)
+    conn.close()
+    print(f"  total: {len(iso_files)} data ISOs, as planned")
+
     banner("7. compute expected alpha volumes")
-    alpha_labels = _write_expected_alpha_volumes()
-    print(f"  alpha needs {len(alpha_labels)} discs")
+    alpha_labels = _write_expected_alpha_volumes(_snapshot_pack_ids("alpha"))
+    print(f"  alpha's newest backup needs {len(alpha_labels)} discs")
     _check_thrash_layout(alpha_labels, iso_files)
     return iso_files, meta_iso, alpha_labels
 
@@ -1378,11 +1540,7 @@ def main() -> int:
     # the originals.  After backup these bytes are no longer needed
     # by anything in the test, so chmod 0700 + chown root:root.
     banner("3b. lock source tree (root-only)")
-    for path in SOURCES.rglob("*"):
-        os.chown(path, 0, 0)
-        os.chmod(path, 0o600 if path.is_file() else 0o700)
-    os.chown(SOURCES, 0, 0)
-    os.chmod(SOURCES, 0o700)
+    _lock_sources()
     print(f"  {SOURCES} now root:root 0700 (agent cannot read)")
 
     iso_files, meta_iso, alpha_labels = _burn_fixture()

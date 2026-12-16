@@ -353,11 +353,7 @@ def init_rustic_repo(
     fixture used, extracted verbatim so both fixtures stay in lockstep.
     """
     mirror.mkdir(parents=True, exist_ok=True)
-    env = {
-        **os.environ,
-        "RUSTIC_REPOSITORY": str(mirror),
-        "RUSTIC_PASSWORD_FILE": str(password_file),
-    }
+    env = _rustic_env(mirror, password_file)
     subprocess.run(["rustic", "init"], check=True, env=env)
     if small_packs:
         subprocess.run(
@@ -370,7 +366,29 @@ def init_rustic_repo(
             ],
             check=True, env=env,
         )
-    subprocess.run(["rustic", "backup", str(source_tree)], check=True, env=env)
+    backup_rustic_repo(
+        mirror=mirror, password_file=password_file, source_tree=source_tree,
+    )
+
+
+def _rustic_env(mirror: Path, password_file: Path) -> dict[str, str]:
+    return {
+        **os.environ,
+        "RUSTIC_REPOSITORY": str(mirror),
+        "RUSTIC_PASSWORD_FILE": str(password_file),
+    }
+
+
+def backup_rustic_repo(
+    *, mirror: Path, password_file: Path, source_tree: Path,
+) -> None:
+    """Back up *source_tree* into the rustic repo at *mirror* once more:
+    one new snapshot.  ``init_rustic_repo`` makes the first; the blind
+    fixture makes a second after changing the tree (#1223)."""
+    subprocess.run(
+        ["rustic", "backup", str(source_tree)], check=True,
+        env=_rustic_env(mirror, password_file),
+    )
 
 
 # ---------------------------------------------------------------------------

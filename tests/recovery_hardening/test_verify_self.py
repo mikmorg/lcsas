@@ -50,6 +50,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 VERIFY_SH = REPO_ROOT / "tests" / "e2e" / "cdemu_blind_restore" / "verify.sh"
 
 
+# A manifest verify.sh's presence guard accepts; no restore matches it.
+_DUMMY_ALPHA = '{"entries": {"file": ["file", "' + "0" * 64 + '"]}}\n'
+
+
 def _write_disc_log(run_dir: Path, lines: Iterable[str]) -> None:
     text = "\n".join(lines) + "\n"
     log = run_dir / "disc-loader.log"
@@ -67,7 +71,7 @@ def _make_fake_fixture(tmp_path: Path) -> Path:
     """
     fix = tmp_path / "fixture"
     fix.mkdir()
-    (fix / "alpha_manifest.sha256").write_text("dummy  file\n")
+    (fix / "alpha_manifest.json").write_text(_DUMMY_ALPHA)
     (fix / "bravo_manifest.sha256").write_text("dummy  file\n")
     (fix / "boxes_name_discs.txt").write_text("yes\n")
     (fix / "expected_alpha_volumes.txt").write_text(
@@ -152,7 +156,7 @@ def test_bypass_rustic_directly_fails(tmp_path: Path) -> None:
     assert rc != 0
 
 
-# ── The managed-terminal check (a grep in verify.sh, not checks.py) ──
+# ── The managed-terminal check, through verify.sh ──
 
 
 def test_no_tmux_fails(tmp_path: Path) -> None:
@@ -181,13 +185,13 @@ def _make_fixture_n_discs(tmp_path: Path, n: int, suffix: str = "",
     """Create a fixture with *n* expected alpha volumes and a thrash
     allowance of *allowed* (default n + 1, as setup.py's layout gives).
 
-    alpha_manifest.sha256 and bravo_manifest.sha256 are present (non-empty)
+    alpha_manifest.json and bravo_manifest.sha256 are present (non-empty)
     to satisfy the fail-closed presence guard; their contents don't matter
     for check #6.
     """
     fix = tmp_path / f"fixture_{n}{suffix}"
     fix.mkdir()
-    (fix / "alpha_manifest.sha256").write_text("dummy  file\n")
+    (fix / "alpha_manifest.json").write_text(_DUMMY_ALPHA)
     (fix / "bravo_manifest.sha256").write_text("dummy  file\n")
     (fix / "boxes_name_discs.txt").write_text("yes\n")
     lines = "\n".join(
