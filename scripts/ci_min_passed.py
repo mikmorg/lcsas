@@ -11,7 +11,7 @@ fails the build if it drops below an explicit floor.
 
 passed = sum over <testsuite>(tests - failures - errors - skipped).
 
-Three checks, because a floor alone drifts (#1099, #366 again): the suite
+Four checks, because a floor alone drifts (#1099, #366 again): the suite
 grew from ~550 to 1666 hardening tests under a floor of 540, so about
 1100 of them could have turned into skips with CI green.
 
@@ -34,6 +34,12 @@ grew from ~550 to 1666 hardening tests under a floor of 540, so about
                   and failed as expected, and a strict one fails the job
                   (XPASS) the day its bug is fixed.  Xfails are counted
                   and printed apart (#1160: characterization tests).
+--max-xfailed N   more than N xfailed fails (#1223).  Xfails left the
+                  skip count, so nothing else bounded them: a PR could
+                  xfail dozens of tests with only the floor noticing.
+                  Like a new skip, a new xfail raises it in the same
+                  diff.  pyproject sets xfail_strict, so each one also
+                  fails the job (XPASS) the day it starts passing.
 --require ID      the test with pytest node id ID (path::[Class::]name)
                   must be in the file and must have passed.  For the
                   few tests a job exists to run.
@@ -167,6 +173,12 @@ def main(argv: list[str] | None = None) -> int:
         help="fail if more than this many tests skipped (xfails not counted)",
     )
     parser.add_argument(
+        "--max-xfailed",
+        type=int,
+        default=None,
+        help="fail if more than this many tests xfailed",
+    )
+    parser.add_argument(
         "--require",
         action="append",
         default=[],
@@ -183,7 +195,8 @@ def main(argv: list[str] | None = None) -> int:
     skipped = count_skipped(args.junit)
     xfailed = count_xfailed(args.junit)
     print(f"ci_min_passed: passed={passed} skipped={skipped} xfailed={xfailed} "
-          f"(a re-baseline from this run: {rebaseline(passed, skipped)})")
+          f"(a re-baseline from this run: {rebaseline(passed, skipped)} "
+          f"--max-xfailed {xfailed})")
     failed = False
     if passed < args.min_passed:
         failed = True
@@ -211,6 +224,15 @@ def main(argv: list[str] | None = None) -> int:
             f"the same PR and say where it runs.",
             file=sys.stderr,
         )
+    if args.max_xfailed is not None and xfailed > args.max_xfailed:
+        failed = True
+        print(
+            f"ci_min_passed: FAIL — xfailed={xfailed} > ceiling="
+            f"{args.max_xfailed}.  A test here is newly marked xfail: if "
+            f"that is deliberate (a known bug, its issue named), raise the "
+            f"ceiling in the same PR.",
+            file=sys.stderr,
+        )
     if args.require:
         seen = outcomes(args.junit)
         for node_id in args.require:
@@ -226,7 +248,10 @@ def main(argv: list[str] | None = None) -> int:
           + ("" if args.max_skipped is None
              else f", skipped={skipped} <= ceiling={args.max_skipped}")
           + (f", {len(args.require)} required test(s) passed" if args.require else "")
-          + (f", xfailed={xfailed} (not counted as skips)" if xfailed else ""))
+          + ("" if args.max_xfailed is None
+             else f", xfailed={xfailed} <= ceiling={args.max_xfailed}")
+          + (f", xfailed={xfailed} (not counted as skips)"
+             if xfailed and args.max_xfailed is None else ""))
     return 0
 
 if __name__ == "__main__":

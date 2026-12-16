@@ -239,3 +239,32 @@ def test_rebaseline_never_suggests_a_zero_floor_for_a_passing_job() -> None:
     assert _cmp.rebaseline(1, 0) == "--min-passed 1 --max-skipped 0"
     assert _cmp.rebaseline(32, 1) == "--min-passed 31 --max-skipped 1"
     assert _cmp.rebaseline(0, 3) == "--min-passed 0 --max-skipped 3"
+
+
+# --- #1223 x-rc16-diff-6: an xfail ceiling, as a skip has --------------
+
+
+def test_xfail_ceiling_fails_above_and_passes_at(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Xfails left the skip count (#1162), so nothing bounded them: a PR
+    could xfail dozens of tests with only the floor noticing."""
+    f = _write_xfails(tmp_path / "j.xml", skips=3, xfails=15, passes=20)
+    base = [str(f), "--min-passed", "20", "--max-skipped", "3"]
+    assert _cmp.main([*base, "--max-xfailed", "14"]) == 1
+    assert "xfailed=15 > ceiling=14" in capsys.readouterr().err
+    assert _cmp.main([*base, "--max-xfailed", "15"]) == 0
+    out = capsys.readouterr().out
+    assert "--min-passed 19 --max-skipped 3 --max-xfailed 15" in out
+    assert "xfailed=15 <= ceiling=15" in out
+    # Without the flag the xfails are only counted, as before.
+    assert _cmp.main(base) == 0
+
+
+def test_xfail_ceiling_zero_catches_a_first_xfail(tmp_path: Path) -> None:
+    f = _write_xfails(tmp_path / "j.xml", skips=0, xfails=1, passes=20)
+    assert _cmp.main([str(f), "--min-passed", "20", "--max-skipped", "0",
+                      "--max-xfailed", "0"]) == 1
+    f = _write_xfails(tmp_path / "k.xml", skips=0, xfails=0, passes=20)
+    assert _cmp.main([str(f), "--min-passed", "20", "--max-skipped", "0",
+                      "--max-xfailed", "0"]) == 0
