@@ -678,12 +678,11 @@ def test_activate_by_the_catalog_id_in_the_ordinary_collision(
 def _rebuilt_split_state(tmp_path: Path) -> tuple[Path, Path]:
     """State pA as files, as just rebuilt: no split recorded on id-old,
     and [repos.photos] says its password is split 2-of-3."""
-    from lcsas.db.password_state import set_split
-
     db, cfg = _cli_state(tmp_path)
     conn = get_connection(db)
     try:
-        set_split(conn, "id-old", None)
+        conn.execute("DELETE FROM key_escrow WHERE repo_id = 'id-old'")
+        conn.commit()
     finally:
         conn.close()
     cfg.write_text(cfg.read_text() + "split = true\nsplit_threshold = 2\n"
