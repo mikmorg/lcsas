@@ -332,8 +332,10 @@ function Assert-OnlyThisPlatform {
     if (($dirs -join ',') -ne 'x86_64-pc-windows-gnu') {
         $Problems.Add("tools folder recovery\bin holds: $($dirs -join ', ') (want x86_64-pc-windows-gnu only)")
     }
+    # rustic-static.exe (tier 2) goes too since rc16, when the disc has it
+    # (#1231: tier 2 may read a set from the pack cache or a data disc).
     $progs = @(Get-ChildItem -LiteralPath (Join-Path $bin 'x86_64-pc-windows-gnu') -File -ErrorAction SilentlyContinue |
-               ForEach-Object { $_.Name } | Sort-Object)
+               ForEach-Object { $_.Name } | Where-Object { $_ -ne 'rustic-static.exe' } | Sort-Object)
     if (($progs -join ',') -ne 'lcsas-ecc.exe,lcsas-restore.exe,lcsas-shares.exe') {
         $Problems.Add("tools folder programs: $($progs -join ', ')")
     }
@@ -2087,4 +2089,327 @@ function Invoke-SplitCardsLeg {
         throw ("split-cards leg failed:`n  - " + ($problems -join "`n  - "))
     }
     Write-Host "Split-cards leg passed: cards 1 (after a wrong word) and 3 rebuilt the password of $($work.name_cmd); tree byte-exact; no card left behind."
+}
+
+# ---------------------------------------------------------------------
+# Leg (#1231, #1253): tier 2 through restore.bat's junction, on real
+# Windows.  Since rc16 restore.bat runs rustic-static.exe for a set read
+# from the discs when ONE place holds every pack of the set's pack list
+# (metadata\<id>\LCSAS_PACKS.txt, first line "# lcsas-pack-list 1
+# complete=yes"): the pack cache first, then one data disc.  It puts the
+# set together in <tools>\tier2-repo\<id>, makes data\ there a junction
+# (mklink /J) to that place's data\, and removes the junction with a
+# plain rmdir, never rmdir /s, which would go through it and delete the
+# packs.  wine cannot read through a junction, so
+# test_restore_bat_tier2_junction_wine.py skips in CI; this leg is the
+# proof on real cmd.
+#
+# Setup:
+#   * The META disc copied to a folder, its lcsas-restore.exe deleted,
+#     so tier 2 is the only program there to restore with.  The
+#     fixture's META disc has no rustic-static.exe (the fixture job has
+#     no upstream cache, build_meta_iso's allow_no_dvdisaster_source), so
+#     the pinned one is fetched and checked against its line in
+#     recovery/UPSTREAM.sha256 (Install-PinnedRustic).  A META disc that
+#     carries one is used as it is.
+#   * Every data disc's data\ copied into one pack cache, named in
+#     LCSAS_PACK_CACHE_DIR.  The restored set's packs span two or more
+#     discs, none holding them all (the fixture job checks that), so the
+#     cache is the one place that holds the set.  Its files are made
+#     writable, so a delete through a junction could not be stopped by a
+#     read-only flag, and hashed.
+#   * A junction an earlier run left (its window closed while tier 2
+#     ran) at the very path this run builds: a run with
+#     LCSAS_NO_RELOCATE=1 keeps its files in the tools folder's in-place\
+#     (restore.bat, "A run that does not relocate"), and the tools folder
+#     is %LOCALAPPDATA%\lcsas-tools, so <tools>\in-place\tier2-repo\<id>\
+#     data.  It points to a folder holding one sentinel file.  restore.bat
+#     must remove it at its start (:t2_clear), or :t2_build finds the
+#     folder there and tier 2 does not run.  The tools folder holds
+#     .lcsas-tools, as every one restore.bat made does: without it the
+#     script refuses the folder.
+#
+# Run: the copy's restore.bat, LCSAS_NO_RELOCATE=1, the set named in
+# LCSAS_BACKUP_SET.  With no lcsas-restore.exe the newest-data-disc
+# question is not asked (restore.bat :newest_in, #631), so the answers
+# are the folder, the password, then blank lines for "another set?" and
+# the closing pause.
+#
+# Checks: exit 0; the banner and the "[tier 2]" lines say tier 2 read the
+# pack cache, and tier 1 never ran; the tree byte-exact; no tier2-repo
+# left; the sentinel file still there (the old junction was removed, not
+# followed); every file of the cache unchanged, none added; the tools
+# folder gone.  Expects nothing mounted: it mounts every ISO itself.
+# ---------------------------------------------------------------------
+
+# rel path -> SHA-256 of every file under -Root, hidden ones too.
+function Get-TreeHashes {
+    param([string]$Root)
+    $h = @{}
+    foreach ($f in @(Get-ChildItem -LiteralPath $Root -Recurse -File -Force -ErrorAction SilentlyContinue)) {
+        $rel = $f.FullName.Substring($Root.Length).TrimStart('\')
+        $h[$rel] = (Get-FileHash -Algorithm SHA256 -LiteralPath $f.FullName).Hash.ToLowerInvariant()
+    }
+    return $h
+}
+
+# The pinned rustic for Windows, as the meta build bundles it: the
+# archive named by its line in recovery/UPSTREAM.sha256 (so the version
+# cannot drift from the pin), downloaded from rustic's release, its
+# SHA-256 checked against that line, unpacked with Windows' own tar.exe
+# (Git's GNU tar on the PATH reads "D:\..." as host:path), and its
+# rustic.exe, at the top of the archive or one folder down, written to
+# -Dest.
+function Install-PinnedRustic {
+    param(
+        [string]$Pins,
+        [string]$Dest
+    )
+    if (-not $Pins -or -not (Test-Path -LiteralPath $Pins)) {
+        throw "no pins file '$Pins': the checkout must include recovery/UPSTREAM.sha256"
+    }
+    $re = '^([0-9a-f]{64})\s+rustic/x86_64-pc-windows-gnu/(rustic-(v[0-9][0-9.]*)-x86_64-pc-windows-gnu\.tar\.gz)\s*$'
+    # (PowerShell names are not case-sensitive: $hits, never $pins.)
+    $hits = @(Get-Content -LiteralPath $Pins | ForEach-Object { [regex]::Match($_, $re) } | Where-Object { $_.Success })
+    if ($hits.Count -ne 1) { throw "$Pins has $($hits.Count) rustic x86_64-pc-windows-gnu lines (want 1)" }
+    $want = $hits[0].Groups[1].Value
+    $file = $hits[0].Groups[2].Value
+    $url = "https://github.com/rustic-rs/rustic/releases/download/$($hits[0].Groups[3].Value)/$file"
+    $work = Join-Path $env:RUNNER_TEMP 'tier2-rustic'
+    if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
+    $unpacked = Join-Path $work 'unpacked'
+    New-Item -ItemType Directory -Force -Path $unpacked | Out-Null
+    $archive = Join-Path $work $file
+    Write-Host "Fetching $url"
+    $ProgressPreference = 'SilentlyContinue'
+    $fetched = $false
+    for ($try = 1; $try -le 3 -and -not $fetched; $try++) {
+        try {
+            Invoke-WebRequest -Uri $url -OutFile $archive -UseBasicParsing
+            $fetched = $true
+        } catch {
+            Write-Host "download attempt ${try}: $($_.Exception.Message)"
+            Start-Sleep -Seconds (10 * $try)
+        }
+    }
+    if (-not $fetched) { throw "could not download $url" }
+    $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant()
+    if ($sha -ne $want) { throw "$file has SHA-256 $sha, but recovery/UPSTREAM.sha256 pins $want" }
+    Write-Host "$file matches its pin ($want)"
+    $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+    & $tar -xzf $archive -C $unpacked
+    if ($LASTEXITCODE -ne 0) { throw "tar.exe could not unpack $file (exit $LASTEXITCODE)" }
+    $exe = @(Get-ChildItem -LiteralPath $unpacked -Recurse -File -Filter 'rustic.exe' |
+             Where-Object { $_.FullName.Substring($unpacked.Length).TrimStart('\').Split('\').Count -le 2 })
+    if ($exe.Count -ne 1) { throw "$file holds $($exe.Count) rustic.exe at its top or one folder down (want 1)" }
+    Copy-Item -LiteralPath $exe[0].FullName -Destination $Dest -Force
+    Write-Host "rustic-static.exe from $file ($((Get-Item -LiteralPath $Dest).Length) bytes)"
+}
+
+function Invoke-Tier2JunctionLeg {
+    param(
+        [string]$Fixture,
+        # recovery/UPSTREAM.sha256, for a META disc with no rustic-static.exe.
+        [string]$Pins,
+        [string]$TargetName = 'restored-tier2-junction'
+    )
+    $ErrorActionPreference = 'Stop'
+    $PSNativeCommandUseErrorActionPreference = $false
+    # A clean start: nothing an earlier step set may steer this run.
+    foreach ($v in @('LCSAS_NO_RELOCATE', 'LCSAS_RELOCATED', 'LCSAS_BACKUP_SET', 'LCSAS_PACK_CACHE_DIR',
+                     'LCSAS_TOOLS_DIR', 'LCSAS_PASSWORD_FILE', 'LCSAS_PASSWORD', 'LCSAS_SHARES_DIR',
+                     'LCSAS_NEWEST_DISC_PROMPT', 'LCSAS_ANOTHER_SET', 'LCSAS_INTERACTIVE')) {
+        Remove-Item "Env:$v" -ErrorAction SilentlyContinue
+    }
+    $sets = Get-FixtureSets -Fixture $Fixture
+    $id = $sets.restore.id
+    $meta = Mount-FixtureIsos -Fixture $Fixture
+    $discs = @(Get-DataDiscs | Where-Object { $_.Packs -gt 0 })
+    Write-Host "META disc at ${meta}:; data discs holding packs: $(@($discs | ForEach-Object { $_.Drive }) -join ' ')"
+    if ($discs.Count -lt 2) { throw "only $($discs.Count) data disc(s) hold packs; the leg needs the set spread over two or more" }
+
+    # 0. The fixture's precondition: every data disc carries the set's
+    #    pack list, complete.  restore.bat's tier 2 goes by no other.
+    $mark = '# lcsas-pack-list 1 complete=yes'
+    $setup = New-Object 'System.Collections.Generic.List[string]'
+    $listed = @{}
+    foreach ($d in $discs) {
+        $list = "$($d.Drive)\metadata\$id\LCSAS_PACKS.txt"
+        if (-not (Test-Path -LiteralPath $list)) { $setup.Add("$($d.Label) has no $list"); continue }
+        $first = [string](Get-Content -LiteralPath $list -TotalCount 1)
+        Write-Host "$list ($($d.Label)), first line: $first"
+        if ($first -cne $mark) { $setup.Add("$list ($($d.Label)) starts '$first', not '$mark'"); continue }
+        foreach ($line in (Get-Content -LiteralPath $list)) {
+            if ($line -and -not $line.StartsWith('#')) { $listed[($line -split '\|')[0]] = $true }
+        }
+    }
+    if ($listed.Count -eq 0) { $setup.Add("no data disc's pack list names a pack of the set $id") }
+    if ($setup.Count -gt 0) {
+        throw ("tier-2 junction leg: the fixture's discs do not meet the leg's precondition (not a restore.bat failure):`n  - " +
+               ($setup -join "`n  - "))
+    }
+    Write-Host "The set's pack lists name $($listed.Count) pack(s)."
+
+    # 1. The META disc, copied to a folder: no tier 1, the pinned tier 2.
+    $metaCopy = Join-Path $env:RUNNER_TEMP 'tier2-meta'
+    if (Test-Path -LiteralPath $metaCopy) { Remove-Item -LiteralPath $metaCopy -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $metaCopy | Out-Null
+    Copy-Item -Path "${meta}:\*" -Destination $metaCopy -Recurse -Force
+    # Files copied off an ISO are read-only.
+    Get-ChildItem -LiteralPath $metaCopy -Recurse -File -Force | ForEach-Object { $_.IsReadOnly = $false }
+    $bat = Join-Path $metaCopy 'restore.bat'
+    if (-not (Test-Path -LiteralPath $bat)) { throw "no restore.bat at the root of the META disc's copy $metaCopy" }
+    # restore.bat at the root finds its programs in recovery\bin\<arch>.
+    $bin = Join-Path $metaCopy 'recovery\bin\x86_64-pc-windows-gnu'
+    $t1 = Join-Path $bin 'lcsas-restore.exe'
+    if (-not (Test-Path -LiteralPath $t1)) { throw "the META disc has no recovery\bin\x86_64-pc-windows-gnu\lcsas-restore.exe" }
+    Remove-Item -LiteralPath $t1 -Force
+    $t2 = Join-Path $bin 'rustic-static.exe'
+    if (Test-Path -LiteralPath $t2) {
+        Write-Host "The META disc carries rustic-static.exe: that one is used."
+    } else {
+        Write-Host "The META disc has no rustic-static.exe (the fixture job has no upstream cache): fetching the pinned one."
+        Install-PinnedRustic -Pins $Pins -Dest $t2
+    }
+    $ver = (& $t2 --version 2>&1 | Out-String).Trim()
+    Write-Host "rustic-static.exe --version: $ver (exit $LASTEXITCODE)"
+    if ($LASTEXITCODE -ne 0) { throw "rustic-static.exe does not run on this computer (exit $LASTEXITCODE): $ver" }
+
+    # 2. Every data disc's packs in one pack cache, hashed.
+    $cache = Join-Path $env:RUNNER_TEMP 'tier2-pack-cache'
+    if (Test-Path -LiteralPath $cache) { Remove-Item -LiteralPath $cache -Recurse -Force }
+    $cacheData = Join-Path $cache 'data'
+    New-Item -ItemType Directory -Force -Path $cacheData | Out-Null
+    foreach ($d in $discs) {
+        $src = "$($d.Drive)\data"
+        foreach ($f in @(Get-ChildItem -LiteralPath $src -Recurse -File -Force)) {
+            $dst = Join-Path $cacheData ($f.FullName.Substring($src.Length).TrimStart('\'))
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
+            Copy-Item -LiteralPath $f.FullName -Destination $dst -Force
+        }
+    }
+    Get-ChildItem -LiteralPath $cache -Recurse -File -Force | ForEach-Object { $_.IsReadOnly = $false }
+    $absent = @($listed.Keys | Where-Object {
+            -not (Test-Path -LiteralPath (Join-Path $cacheData ('{0}\{1}' -f $_.Substring(0, 2), $_))) })
+    if ($absent.Count -gt 0) {
+        throw "$($absent.Count) listed pack(s) of the set are on no mounted data disc, e.g. $($absent[0]): the pack cache cannot hold the set"
+    }
+    $before = Get-TreeHashes -Root $cache
+    Write-Host "Pack cache $cache holds $($before.Count) file(s), every listed pack of the set among them."
+
+    # 3. The junction an earlier run left, to a sentinel.
+    Clear-ToolsDir
+    $tools = Get-ToolsDir
+    $setDir = Join-Path $tools "in-place\tier2-repo\$id"
+    $link = Join-Path $setDir 'data'
+    $sentinelDir = Join-Path $env:RUNNER_TEMP 'tier2-sentinel'
+    $sentinel = Join-Path $sentinelDir 'SENTINEL.txt'
+    $sentinelText = 'An earlier run left a junction to this folder: it must not be deleted through it.'
+    if (Test-Path -LiteralPath $sentinelDir) { Remove-Item -LiteralPath $sentinelDir -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $sentinelDir, (Join-Path $setDir 'keys') | Out-Null
+    Set-Content -LiteralPath $sentinel -Value $sentinelText -Encoding ascii
+    Set-Content -LiteralPath (Join-Path $tools '.lcsas-tools') -Value 'made by restore.bat' -Encoding ascii
+    Set-Content -LiteralPath (Join-Path $setDir 'config') -Value 'config of an earlier run' -Encoding ascii
+    Set-Content -LiteralPath (Join-Path $setDir 'keys\k') -Value 'key of an earlier run' -Encoding ascii
+    cmd /c "mklink /J `"$link`" `"$sentinelDir`""
+    if (-not (Test-Path -LiteralPath (Join-Path $link 'SENTINEL.txt'))) {
+        throw "could not plant the junction $link -> $sentinelDir (mklink exit $LASTEXITCODE)"
+    }
+    Write-Host "Planted a junction an earlier run left: $link -> $sentinelDir ($((Get-Item -LiteralPath $link -Force).LinkType))"
+
+    # 4. The restore, from the copy.
+    $target = Join-Path $env:RUNNER_TEMP $TargetName
+    if (Test-Path -LiteralPath $target) { Remove-Item -Recurse -Force -LiteralPath $target }
+    New-Item -ItemType Directory -Force -Path $target | Out-Null
+    $pw = (Get-Content (Join-Path $Fixture 'repo.pw') -Raw).Trim()
+    $answers = Join-Path $env:RUNNER_TEMP "answers-$TargetName.txt"
+    @($target, $pw, 'n', '', '', '', '', '', '', '', '', '') | Set-Content -Path $answers -Encoding ascii
+    $outFile = Join-Path $env:RUNNER_TEMP "out-$TargetName.txt"
+    $pwBefore = Get-TempNames 'lcsas-pw-*'
+    $env:LCSAS_NO_RELOCATE = '1'
+    $env:LCSAS_BACKUP_SET = $id
+    $env:LCSAS_PACK_CACHE_DIR = $cache
+    try {
+        Write-Host "Running (LCSAS_NO_RELOCATE=1, LCSAS_BACKUP_SET=$id, LCSAS_PACK_CACHE_DIR=$cache): $bat"
+        cmd /c "`"$bat`" < `"$answers`" > `"$outFile`" 2>&1"
+        $rc = $LASTEXITCODE
+    } finally {
+        foreach ($v in @('LCSAS_NO_RELOCATE', 'LCSAS_BACKUP_SET', 'LCSAS_PACK_CACHE_DIR')) {
+            Remove-Item "Env:$v" -ErrorAction SilentlyContinue
+        }
+    }
+    $out = Get-Content -LiteralPath $outFile -Raw
+    Write-Host '----- restore.bat output -----'
+    Write-Host $out
+    Write-Host '----- end output -----'
+    Write-Host "restore.bat exit code: $rc"
+
+    # 5. The checks, all before anything is cleaned up.
+    $problems = New-Object 'System.Collections.Generic.List[string]'
+    # First what matters most: nothing was deleted through a junction.
+    if (-not (Test-Path -LiteralPath $sentinel)) {
+        $problems.Add("the sentinel file $sentinel is gone: a delete went through the junction an earlier run left")
+    } elseif ((Get-Content -LiteralPath $sentinel -Raw).Trim() -ne $sentinelText) {
+        $problems.Add("the sentinel file $sentinel was changed")
+    }
+    $after = Get-TreeHashes -Root $cache
+    $gone = @($before.Keys | Where-Object { -not $after.ContainsKey($_) } | Sort-Object)
+    $changed = @($before.Keys | Where-Object { $after.ContainsKey($_) -and $after[$_] -ne $before[$_] } | Sort-Object)
+    $added = @($after.Keys | Where-Object { -not $before.ContainsKey($_) } | Sort-Object)
+    if ($gone.Count -gt 0) { $problems.Add("$($gone.Count) file(s) of the pack cache are gone, e.g. $($gone[0]): a delete went through the junction") }
+    if ($changed.Count -gt 0) { $problems.Add("$($changed.Count) file(s) of the pack cache changed, e.g. $($changed[0])") }
+    if ($added.Count -gt 0) { $problems.Add("$($added.Count) file(s) were added to the pack cache, e.g. $($added[0])") }
+    Write-Host "Pack cache after the run: $($after.Count) file(s); gone $($gone.Count), changed $($changed.Count), added $($added.Count)."
+
+    if ($rc -ne 0) { $problems.Add("restore.bat exit code $rc (want 0)") }
+    # restore.bat's own words (its banner before the folder question, and
+    # the tier-2 lines), the cache path as LCSAS_PACK_CACHE_DIR gave it.
+    $said = @(
+        'lcsas-restore.exe is missing, so rustic-static.exe restores this',
+        "every pack it needs is in $cache\data.",
+        "[tier 2] running $t2",
+        "[tier 2] reading the packs in $cache\data"
+    )
+    foreach ($s in $said) {
+        if ($out.IndexOf($s, [System.StringComparison]::OrdinalIgnoreCase) -lt 0) { $problems.Add("no '$s' line") }
+    }
+    if ($out -match '\[tier 1\] running') { $problems.Add('tier 1 ran, though its program was deleted') }
+    if ($out -match 'cannot restore this backup set either') {
+        $problems.Add('restore.bat said rustic-static.exe cannot restore the set (its reason is in the output above)')
+    }
+    # -cmatch: the question is "Newest data disc: "; the line the run
+    # prints when it finds that disc by itself is "[lcsas-restore] newest
+    # data disc: ..." (lower case), which is no question.
+    if ($out -cmatch 'Newest data disc: ') {
+        $problems.Add('restore.bat asked for the newest data disc, so the answers went to the wrong questions')
+    }
+    if ($out -cnotmatch 'Restore complete\.') { $problems.Add("'Restore complete.' banner missing") }
+    Assert-NoAccessDenied -Out $out -Problems $problems
+    Assert-SetNamed -Out $out -Sets $sets -Problems $problems
+    Test-TreeAgainstManifest -Fixture $Fixture -Target $target -Problems $problems
+    foreach ($p in @((Join-Path $tools 'tier2-repo'), (Join-Path $tools 'in-place\tier2-repo'))) {
+        if (Test-Path -LiteralPath $p) { $problems.Add("$p is still there after the run") }
+    }
+    $pwLeft = @(Get-TempNames 'lcsas-pw-*' | Where-Object { $pwBefore -notcontains $_ })
+    if ($pwLeft.Count -gt 0) { $problems.Add("password file(s) left in %TEMP%: $($pwLeft -join ', ')") }
+
+    # Clean up for the steps after this one.  A junction still there goes
+    # by itself first (rmdir, no /s), so no recursive delete below can go
+    # through it.
+    foreach ($l in @($link, (Join-Path $tools "tier2-repo\$id\data"))) {
+        if (Test-Path -LiteralPath $l) {
+            Write-Host "Removing the junction left at $l"
+            cmd /c "rmdir `"$l`""
+        }
+    }
+    if (Test-Path -LiteralPath $tools) {
+        Write-ToolsDirReport -Dir $tools
+        $problems.Add("restore.bat left its tools folder behind after a finished restore: $tools")
+        if (-not (Test-Path -LiteralPath $link)) { Clear-ToolsDir }
+    }
+
+    if ($problems.Count -gt 0) {
+        throw ("tier-2 junction leg failed:`n  - " + ($problems -join "`n  - "))
+    }
+    Write-Host "Tier-2 junction leg passed: rustic-static.exe restored the set from the pack cache through a junction; tree byte-exact; the old junction removed, not followed; the cache unchanged."
 }

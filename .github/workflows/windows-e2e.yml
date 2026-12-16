@@ -45,6 +45,8 @@ on:
       # (#608), so a change to them must run it.
       - "recovery/docs/RESTORE_WINDOWS.txt"
       - "recovery/bin/x86_64-windows/**"
+      # The tier-2 junction leg fetches the rustic this file pins (#1253).
+      - "recovery/UPSTREAM.sha256"
       - "tests/e2e/fixture_lib.py"
       - "tests/e2e/windows_e2e_lib.ps1"
       - ".github/workflows/windows-e2e.yml"
@@ -196,13 +198,18 @@ jobs:
 
     steps:
       # Only for tests/e2e/windows_e2e_lib.ps1 (the multi-disc, relocation
-      # and eject legs).  `path: repo` keeps checkout's clean away from the
-      # downloaded fixture dir.
+      # and eject legs), and recovery/UPSTREAM.sha256, whose pin the tier-2
+      # junction leg checks the rustic it fetches against (#1253).  Not
+      # cone mode: that takes folders only, and this is one file.  `path:
+      # repo` keeps checkout's clean away from the downloaded fixture dir.
       - name: Checkout test helpers
         uses: actions/checkout@v4
         with:
           path: repo
-          sparse-checkout: tests/e2e
+          sparse-checkout: |
+            /tests/e2e/
+            /recovery/UPSTREAM.sha256
+          sparse-checkout-cone-mode: false
 
       - name: Download fixture artifact
         uses: actions/download-artifact@v4
@@ -603,6 +610,33 @@ jobs:
           . (Join-Path $env:GITHUB_WORKSPACE 'repo/tests/e2e/windows_e2e_lib.ps1')
           Invoke-SplitCardsLeg -Fixture (Join-Path $PWD 'fixture') `
             -BatRel 'restore.bat' -TargetName 'restored-split-cards'
+
+      # ---- #1231/#1253: tier 2 through a junction, on real Windows --------
+      # Since rc16 restore.bat runs rustic-static.exe (tier 2) for a set
+      # read from the discs when ONE place holds every pack of its pack
+      # list (the pack cache, else one data disc): it builds
+      # <tools>\tier2-repo\<id> with data\ a junction (mklink /J) to that
+      # place's data\, and removes the junction by itself (rmdir, no /s),
+      # never through it.  wine cannot read through a junction, so
+      # test_restore_bat_tier2_junction_wine.py skips in CI: this leg is
+      # the proof on real cmd.  It runs restore.bat (LCSAS_NO_RELOCATE=1)
+      # from a copy of the META disc with lcsas-restore.exe deleted and the
+      # pinned rustic-static.exe (fetched and checked against
+      # recovery/UPSTREAM.sha256 when the disc has none), with every data
+      # disc's packs in one pack cache, and with a junction an earlier run
+      # left at the path this run builds, pointing to a sentinel file.
+      # Exit 0, tier 2 restoring from the cache, the tree byte-exact, no
+      # tier2-repo left, the sentinel there, every cache file unchanged.
+      # It mounts every ISO itself (the split-cards leg dismounts them).
+      - name: Tier-2 junction leg — rustic-static.exe reads the pack cache through a junction
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          $ErrorActionPreference = "Stop"
+          . (Join-Path $env:GITHUB_WORKSPACE 'repo/tests/e2e/windows_e2e_lib.ps1')
+          Invoke-Tier2JunctionLeg -Fixture (Join-Path $PWD 'fixture') `
+            -Pins (Join-Path $env:GITHUB_WORKSPACE 'repo/recovery/UPSTREAM.sha256') `
+            -TargetName 'restored-tier2-junction'
 
       - name: Dismount ISOs
         if: always()

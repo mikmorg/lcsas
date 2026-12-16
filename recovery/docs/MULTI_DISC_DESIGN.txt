@@ -558,10 +558,11 @@ LCSAS releases the drive in three coordinated steps:
                     and the docs; a temporary folder under /tmp,
                     /run and so on only when that folder cannot be
                     used;
-       restore.bat: %LOCALAPPDATA%\lcsas-tools, with only the three
-                    programs of bin\<triple>\ (rustic-static.exe only
-                    when a set holds its own data\), RESTORE_WINDOWS.txt
-                    and the backup sets' metadata (#612).
+       restore.bat: %LOCALAPPDATA%\lcsas-tools, with only the
+                    programs of bin\<triple>\ (the three, and
+                    rustic-static.exe since rc16, #1231),
+                    RESTORE_WINDOWS.txt and the backup sets' metadata
+                    (#612).
      They set the sentinel env var LCSAS_RELOCATED=<original meta
      mount>, and re-exec from that folder.  The original META disc
      is now no longer opened by sh/cmd.exe -- only by lcsas-restore,
@@ -730,9 +731,13 @@ restore.sh drives the swaps for them:
     that cannot be read is tried again after the next ENTER.
   - rustic never starts until every listed pack is there.
 
-restore.bat does not do this yet: on Windows tier 2 still runs only
-for a set whose folder holds its own data\, and there is no tier 2b
-(TIERS.txt, "ON WINDOWS").
+restore.bat does only the first part (owner, #1231): when ONE place,
+the pack cache or one data disc in a drive, already holds every
+listed pack, data\ in <tools>\tier2-repo\<id>\ is a junction
+(mklink /J) to that place's data\, and rustic-static.exe restores
+from it.  It copies no pack and asks for no disc, so on Windows a set
+spread over several discs, with no pack cache that holds all of it,
+has no tier 2; and there is no tier 2b (TIERS.txt, "ON WINDOWS").
 
 KNOWN LIMITATIONS
 ─────────────────

@@ -487,10 +487,11 @@ SCRIPT_CASES: tuple[ScriptCase, ...] = (
                           says=r"could not decrypt the backup set with that password",
                           tools_kept=True, another_set=False),
         wine_gap=("restore.bat finds rustic's words with `... snapshots 2>&1 "
-                  "<nul | findstr` inside the tier-2 ( ) block; wine's cmd does "
-                  "not send the program's stderr into that pipe there (it does "
-                  "at top level), so the words are not seen and the run ends "
-                  "with exit 1.  windows-e2e does not run this case."),
+                  "<nul | findstr`; CI's wine 9 cmd does not send the program's "
+                  "stderr into that pipe (not inside the old tier-2 ( ) block, "
+                  "and, since #1231, not at top level either), so the words "
+                  "are not seen and the run ends with exit 1.  windows-e2e "
+                  "does not run this case."),
     ),
     ScriptCase(
         name="tier 2b restic says wrong password (exit 12)",
@@ -722,7 +723,11 @@ def run_restore_sh(case: ScriptCase, work: Path) -> ScriptOutcome:
 #: rustic-static.exe, lcsas-ecc.exe).  ``--help`` and ``--list-*`` (the
 #: password check, the size of the set) exit 0.  Any other call prints
 #: <name>.say, writes <name>.failures to <--restore-folder>\RESTORE_FAILURES.txt
-#: and exits with the number in <name>.rc (files beside the .exe).
+#: and exits with the number in <name>.rc (files beside the .exe).  With a
+#: <name>.probe (a path under --repository, #1231) it also prints
+#: STUB_PROBE_OK or STUB_PROBE_MISSING on stdout, as it can open that file
+#: or not while it runs, and adds its arguments to <name>.argv, one a line
+#: and "--" after each call.
 STUB_C = r"""
 #include <stdio.h>
 #include <stdlib.h>
@@ -753,6 +758,30 @@ int main(int argc, char **argv) {
     if ((f = fopen(path, "r")) != NULL) {
         if (fscanf(f, "%d", &rc) != 1) rc = 98;
         fclose(f);
+    }
+    sprintf(path, "%s.probe", self);
+    if ((f = fopen(path, "r")) != NULL) {
+        char rel[MAX_PATH];
+        const char *repo = NULL;
+        FILE *p = NULL;
+        if (!fgets(rel, sizeof rel, f)) rel[0] = '\0';
+        fclose(f);
+        rel[strcspn(rel, "\r\n")] = '\0';
+        for (i = 1; i + 1 < argc; i++)
+            if (!strcmp(argv[i], "--repository")) repo = argv[i + 1];
+        sprintf(path, "%s.argv", self);
+        if ((o = fopen(path, "ab")) != NULL) {
+            for (i = 1; i < argc; i++) fprintf(o, "%s\n", argv[i]);
+            fprintf(o, "--\n");
+            fclose(o);
+        }
+        if (repo && strlen(repo) + strlen(rel) + 2 < sizeof out) {
+            sprintf(out, "%s\\%s", repo, rel);
+            p = fopen(out, "rb");
+        }
+        printf("%s\n", p ? "STUB_PROBE_OK" : "STUB_PROBE_MISSING");
+        fflush(stdout);
+        if (p) fclose(p);
     }
     sprintf(path, "%s.say", self);
     if ((f = fopen(path, "rb")) != NULL) { copy_to(f, stderr); fclose(f); }
