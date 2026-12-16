@@ -62,7 +62,7 @@ import transcript  # noqa: E402
 # of them to have run and passed; a 0/0 run, or one that reports fewer
 # checks than these, is not a pass.
 # Pinned against verify.sh by tests/unit/test_blind_runs.py.
-EXPECTED_BY_KIND = {"OUTCOME": 9, "CONDUCT": 8}
+EXPECTED_BY_KIND = {"OUTCOME": 10, "CONDUCT": 8}
 KINDS = tuple(EXPECTED_BY_KIND)
 EXPECTED_CHECKS = sum(EXPECTED_BY_KIND.values())
 

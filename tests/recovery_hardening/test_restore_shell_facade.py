@@ -330,7 +330,8 @@ def swap_env(tmux_env: dict[str, str], tmp_path: Path) -> dict[str, str]:
     labels = tmp_path / "disc-labels.txt"
     labels.write_text("LCSAS_META\nLCSAS_D1\nLCSAS_D2\nLCSAS_D3\n")
     return {**tmux_env, "PATH": f"{stubs}:{tmux_env['PATH']}",
-            "RESTORE_SHELL_DISC_LABELS": str(labels), "SWAP_LOG": str(log)}
+            "RESTORE_SHELL_DISC_LABELS": str(labels), "SWAP_LOG": str(log),
+            "RESTORE_SHELL_SWAP_LOG": str(tmp_path / "swaps.log")}
 
 
 def _actions(env: dict[str, str]) -> list[str]:
@@ -348,6 +349,14 @@ def test_swap_loop_cycles_the_data_discs_until_complete(
     inserts = [a for a in _actions(swap_env) if a.startswith("disc-loader insert")]
     # Label order, LCSAS_META skipped, starting over after the last.
     assert inserts == [f"disc-loader insert LCSAS_D{n}" for n in (1, 2, 3, 1)]
+    # The rig's swap log (#1223) has each swap line, with its rule.
+    logged = Path(swap_env["RESTORE_SHELL_SWAP_LOG"]).read_text().splitlines()
+    assert logged == [
+        f"[restore-shell] swap-loop: disc swap {i}: LCSAS_D{n} at /mnt "
+        "(label order: the box names no disc left to try)"
+        for i, n in enumerate((1, 2, 3, 1), start=1)
+    ]
+    assert all(line in done.stdout for line in logged)
     actions = _actions(swap_env)
     # eject first: it unmounts /dev/sr0 wherever the agent mounted it.
     assert actions[:4] == ["sudo umount /mnt", "disc-loader eject",

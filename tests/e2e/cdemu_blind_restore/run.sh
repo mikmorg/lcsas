@@ -73,6 +73,8 @@ sudo env OPERATOR_HOME="$OPERATOR_HOME" bash -c '
     # The restore.sh tools folder (#609) is kept after a run that does
     # not succeed; a stale one would hand this run its pack cache.
     rm -rf /home/lcsas-blind/lcsas-tools /home/lcsas-blind/lcsas-restore-tools 2>/dev/null || true
+    # The disc swaps swap-loop logged (RESTORE_SHELL_SWAP_LOG below).
+    rm -f /home/lcsas-blind/.restore-shell-swaps.log
     rm -rf /tmp/lcsas-meta /tmp/lcsas-work /tmp/disc /tmp/disc1 \
            /tmp/lcsas-restore-* /tmp/catalog.db /tmp/lcsas_cache \
            /tmp/alpha_packs* 2>/dev/null || true
@@ -186,6 +188,7 @@ sudo -u lcsas-blind -H bash -lc "
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
     DISABLE_AUTOUPDATER=1 \
     DISABLE_TELEMETRY=1 \
+    RESTORE_SHELL_SWAP_LOG=/home/lcsas-blind/.restore-shell-swaps.log \
     $VARIANT_ENV \
     /usr/local/bin/claude \
         -p \"\$(cat '$PROMPT_FILE')\" \

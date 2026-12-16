@@ -81,7 +81,9 @@
 #       anywhere in the output (grep the whole file), never with
 #       `tail -1`: the agent's tool adds a line after a background
 #       task's output ("[exited with code 0]", #1030).
-#       $RESTORE_SHELL_DISC_LABELS overrides ~/disc-labels.txt.
+#       $RESTORE_SHELL_DISC_LABELS overrides ~/disc-labels.txt.  When
+#       $RESTORE_SHELL_SWAP_LOG names a file, each disc swap line (with
+#       the rule that picked the disc) is appended to it too.
 #
 # The session name is "r" by default; override with $RESTORE_SHELL_SESSION
 # if needed (rare).
@@ -382,7 +384,14 @@ case "${1:-}" in
             fi
             tried="$tried $label"
             swaps=$((swaps + 1))
-            echo "[restore-shell] swap-loop: disc swap $swaps: $label at $mnt ($rule)"
+            line="[restore-shell] swap-loop: disc swap $swaps: $label at $mnt ($rule)"
+            echo "$line"
+            # The same line in the run's swap log, when the rig names one
+            # (#1223): verify.sh reads it, as a swap-loop run in the
+            # background may print into a file the agent never reads.
+            if [ -n "${RESTORE_SHELL_SWAP_LOG:-}" ]; then
+                printf '%s\n' "$line" >> "$RESTORE_SHELL_SWAP_LOG" 2>/dev/null || :
+            fi
             sudo umount "$mnt" 2>/dev/null
             # The disc in the drive may be mounted somewhere else: the
             # agent often mounts data discs at /mnt by hand and then runs

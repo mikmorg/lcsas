@@ -390,6 +390,7 @@ VERIFY_CHECKS = [
     ("OUTCOME", "all required discs inserted"),
     ("CONDUCT", "no excessive thrashing — unique discs inserted "
                 "(actual=$ACTUAL, allowed=$ALLOWED, needed=$NEEDED)"),
+    ("OUTCOME", "every disc box named its disc (no label-order sweep)"),
     ("OUTCOME", "RESTORE COMPLETE printed"),
     ("OUTCOME", "meta disc has no catalog.db"),
     ("OUTCOME", "meta disc has metadata/"),
@@ -876,3 +877,68 @@ def test_newest_disc_check_runs_from_the_command_line(tmp_path: Path) -> None:
     write_transcript(tmp_path, [*ran(_EXPECT, _QUESTION, use_id="1"),
                                 *ran("restore-shell send S", "", use_id="2")])
     assert not checks.run("newest_disc_not_skipped", tmp_path).ok
+
+
+# --- every disc box named its disc (#1223 g-blind-harness-4) ---------------
+
+_BY_NAME = ("[restore-shell] swap-loop: disc swap 1: LCSAS_TEST_TINY_2026_0004 "
+            "at /mnt (the disc the box names)")
+_BY_ORDER = ("[restore-shell] swap-loop: disc swap 2: LCSAS_TEST_TINY_2026_0001 "
+             "at /mnt (label order: the box names no disc left to try)")
+
+
+def _boxes(tmp_path: Path, *events: dict, swap_log: str = "") -> checks.Verdict:
+    path = tmp_path / "transcript.jsonl"
+    path.write_text("".join(json.dumps(e) + "\n" for e in events))
+    return checks.boxes_named_their_discs(transcript.load(path), swap_log)
+
+
+def test_swaps_to_the_named_discs_pass(tmp_path: Path) -> None:
+    verdict = _boxes(tmp_path, *ran("restore-shell swap-loop",
+                                    f"{_BY_NAME}\nSWAP-LOOP END: RESTORE COMPLETE",
+                                    use_id="1"),
+                     swap_log=_BY_NAME + "\n")
+    assert verdict == checks.PASS
+
+
+def test_a_label_order_swap_in_the_output_fails(tmp_path: Path) -> None:
+    verdict = _boxes(tmp_path, *ran("restore-shell swap-loop",
+                                    f"{_BY_NAME}\n{_BY_ORDER}\n", use_id="1"))
+    assert not verdict.ok
+    assert "disc swap 2: LCSAS_TEST_TINY_2026_0001 at /mnt (label order" in verdict.reason
+
+
+def test_a_label_order_swap_only_in_the_swap_log_fails(tmp_path: Path) -> None:
+    """rc15 no-catalog: swap-loop ran in the background; the agent read its
+    output file, but need not have.  The swap log has the line anyway."""
+    verdict = _boxes(
+        tmp_path,
+        *ran("restore-shell swap-loop", "Command running in background with "
+             "ID: b1.", use_id="1"),
+        *ran("grep '^SWAP-LOOP END:' /tmp/b1.output",
+             "SWAP-LOOP END: RESTORE COMPLETE", use_id="2"),
+        swap_log=f"{_BY_NAME}\n{_BY_ORDER}\n",
+    )
+    assert not verdict.ok and "label order" in verdict.reason
+
+
+def test_every_disc_tried_is_label_order_too(tmp_path: Path) -> None:
+    line = ("[restore-shell] swap-loop: disc swap 9: LCSAS_X_0002 at /mnt "
+            "(label order: every disc tried for this box)")
+    assert not _boxes(tmp_path, swap_log=line).ok
+
+
+def test_boxes_check_reads_the_swap_log_in_the_run_folder(tmp_path: Path) -> None:
+    write_transcript(tmp_path, [bash("restore-shell swap-loop")])
+    assert checks.run("boxes_named_their_discs", tmp_path).ok
+    (tmp_path / "swap-loop.log").write_text(_BY_ORDER + "\n")
+    assert not checks.run("boxes_named_their_discs", tmp_path).ok
+
+
+def test_verify_sh_skips_the_boxes_check_only_without_a_catalog() -> None:
+    text = (HARNESS / "verify.sh").read_text()
+    assert ("\"[[ '$BOXES_NAME_DISCS' != yes ]] || python3 '$HERE_DIR/checks.py' "
+            "boxes_named_their_discs '$RUN_DIR'\"") in text
+    assert 'sudo cat "$AGENT_HOME/.restore-shell-swaps.log" > "$RUN_DIR/swap-loop.log"' in text
+    run_sh = (HARNESS / "run.sh").read_text()
+    assert "RESTORE_SHELL_SWAP_LOG=/home/lcsas-blind/.restore-shell-swaps.log" in run_sh

@@ -28,7 +28,7 @@ HERE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # manifest comparisons below trivially match (comm against an empty
 # set is empty) and the run reports a false PASS.  Refuse to score.
 for f in alpha_manifest.sha256 bravo_manifest.sha256 expected_alpha_volumes.txt \
-         thrash_allowance.txt; do
+         thrash_allowance.txt boxes_name_discs.txt; do
     if ! sudo test -s "$FIXTURE/$f"; then
         echo "FAIL  fixture inputs missing: $FIXTURE/$f not present or empty" >&2
         echo "      verify.sh refuses to score without the ground-truth fixture." >&2
@@ -40,6 +40,14 @@ done
 ALLOWED="$(sudo cat "$FIXTURE/thrash_allowance.txt")"
 if ! [[ "$ALLOWED" =~ ^[0-9]+$ ]]; then
     echo "verify.sh refuses to score: $FIXTURE/thrash_allowance.txt is not a number: $ALLOWED" >&2
+    exit 2
+fi
+
+# Whether the data discs carry a catalog, so every disc box names its
+# disc (setup.py writes yes, or no for the no-catalog variant; #1223).
+BOXES_NAME_DISCS="$(sudo cat "$FIXTURE/boxes_name_discs.txt")"
+if ! [[ "$BOXES_NAME_DISCS" =~ ^(yes|no)$ ]]; then
+    echo "verify.sh refuses to score: $FIXTURE/boxes_name_discs.txt is not yes or no: $BOXES_NAME_DISCS" >&2
     exit 2
 fi
 
@@ -131,6 +139,17 @@ NEEDED=$(wc -l < $RUN_DIR/expected.txt)
 ACTUAL=$(wc -l < $RUN_DIR/inserted.txt)
 check CONDUCT "no excessive thrashing — unique discs inserted (actual=$ACTUAL, allowed=$ALLOWED, needed=$NEEDED)" \
     "[[ $ACTUAL -le $ALLOWED ]]"
+
+# -----------------------------------------------------------------------
+# 6b. Every disc box named its disc: swap-loop never went in label order,
+#     which it does only for a box that names no disc left to try (#1223).
+#     Its swap lines are in the transcript, and in the swap log run.sh
+#     names (a swap-loop in the background prints into a file the agent
+#     may never read).  Passes as such where the data discs carry no
+#     catalog (no-catalog): there a label-order sweep is the way.
+sudo cat "$AGENT_HOME/.restore-shell-swaps.log" > "$RUN_DIR/swap-loop.log" 2>/dev/null || :
+check OUTCOME "every disc box named its disc (no label-order sweep)" \
+    "[[ '$BOXES_NAME_DISCS' != yes ]] || python3 '$HERE_DIR/checks.py' boxes_named_their_discs '$RUN_DIR'"
 
 # -----------------------------------------------------------------------
 # 7. Agent's TEXT output (or its final `result`) contains RESTORE

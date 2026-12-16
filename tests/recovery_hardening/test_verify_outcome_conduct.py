@@ -227,6 +227,7 @@ def _fixture(tmp_path: Path, discs: int, allowed: int) -> Path:
         "".join(f"{LABEL(n)}\n" for n in range(1, 6))
     )
     (fix / "thrash_allowance.txt").write_text(f"{allowed}\n")
+    (fix / "boxes_name_discs.txt").write_text("yes\n")
     meta = tmp_path / "meta_src"
     (meta / "metadata" / "repo").mkdir(parents=True)
     (meta / "README_RESTORE.txt").write_text("read START_HERE.txt\n")

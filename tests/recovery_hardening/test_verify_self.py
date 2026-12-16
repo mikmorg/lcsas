@@ -60,7 +60,7 @@ def _write_disc_log(run_dir: Path, lines: Iterable[str]) -> None:
 def _make_fake_fixture(tmp_path: Path) -> Path:
     """A minimal $FIXTURE that satisfies the fail-closed presence guard.
 
-    Just four non-empty files; their contents are irrelevant for the
+    Just five non-empty files; their contents are irrelevant for the
     cheat-detection checks (those read the transcript, not the
     fixture).  thrash_allowance.txt is what setup.py writes (#836):
     needed + 1 on its layout.  Returns the fixture path.
@@ -69,6 +69,7 @@ def _make_fake_fixture(tmp_path: Path) -> Path:
     fix.mkdir()
     (fix / "alpha_manifest.sha256").write_text("dummy  file\n")
     (fix / "bravo_manifest.sha256").write_text("dummy  file\n")
+    (fix / "boxes_name_discs.txt").write_text("yes\n")
     (fix / "expected_alpha_volumes.txt").write_text(
         "LCSAS_TEST_TINY_2026_0001\n"
         "LCSAS_TEST_TINY_2026_0002\n"
@@ -188,6 +189,7 @@ def _make_fixture_n_discs(tmp_path: Path, n: int, suffix: str = "",
     fix.mkdir()
     (fix / "alpha_manifest.sha256").write_text("dummy  file\n")
     (fix / "bravo_manifest.sha256").write_text("dummy  file\n")
+    (fix / "boxes_name_discs.txt").write_text("yes\n")
     lines = "\n".join(
         f"LCSAS_TEST_TINY_2026_{i:04d}" for i in range(1, n + 1)
     ) + "\n"

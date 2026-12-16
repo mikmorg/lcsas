@@ -462,13 +462,16 @@ def _record_splits(conn) -> None:
         record_split(conn, _repo_id(conn, repo), k, n, ident)
 
 
-def _run_burn_pipeline(conn, *, repo: str | None = None) -> list[Path]:
+def _run_burn_pipeline(
+    conn, *, repo: str | None = None, exclude: str | None = None,
+) -> list[Path]:
     """Stage and finish (skip_burn) one burn session of data discs.
 
     The owner's flow, as ``burn_to_isos`` runs it: stage() masters every
     ISO of the session, then burn_session(skip_burn=True) marks the
     volumes VERIFIED.  *repo* limits this session to that tenant's
-    unarchived packs; None takes every unarchived pack.
+    unarchived packs; *exclude* leaves that tenant's out; with neither
+    it takes every unarchived pack.
 
     #829: a failed burn stops the setup here, with the burn's message
     (it used to print "burned 0 data ISOs" and go on to build and vault a
@@ -518,6 +521,9 @@ def _run_burn_pipeline(conn, *, repo: str | None = None) -> list[Path]:
     unarchived = get_unarchived_packs(
         conn, repo_id=_repo_id(conn, repo) if repo is not None else None,
     )
+    if exclude is not None:
+        left_out = _repo_id(conn, exclude)
+        unarchived = [p for p in unarchived if p.repo_id != left_out]
     if not unarchived:
         return []
     pack_sha256s = [p.sha256 for p in unarchived]
@@ -525,7 +531,12 @@ def _run_burn_pipeline(conn, *, repo: str | None = None) -> list[Path]:
     planned = len(orchestrator.plan_volumes(
         orchestrator._packs_by_sha256(pack_sha256s), media,
     ))
-    what = f"{repo}'s packs" if repo is not None else "the remaining packs"
+    if repo is not None:
+        what = f"{repo}'s packs"
+    elif exclude is not None:
+        what = f"the packs of every tenant but {exclude}"
+    else:
+        what = "the remaining packs"
 
     try:
         iso_files = burn_to_isos(
@@ -574,67 +585,87 @@ def _check_burned_fixture(conn, iso_files: list[Path]) -> None:
         )
 
 
-def _thrash_allowance(alpha_labels: list[str], data_labels: list[str]) -> int:
+def _boxes_name_discs() -> bool:
+    """Whether the data discs carry the catalog, so every disc box names
+    its disc: not in the no-catalog variant (#218)."""
+    return os.environ.get("LCSAS_VARIANT", "") != "no-catalog"
+
+
+def _thrash_allowance(
+    needed: list[str], data_labels: list[str], *, boxes_name_discs: bool = True,
+) -> int:
     """How many distinct data discs a correct restore inserts (#836).
 
-    The prompts' disc-swap loop (``restore-shell swap-loop``) inserts
-    the disc each box names, and only for a box that names none cycles
-    through the discs in label order (#917).  Either way a correct
-    restore inserts at most every disc up to the last alpha disc, plus
-    the newest data disc, which restore.sh offers for its catalog.
-    verify.sh's thrash check allows exactly that many; setup writes it
-    to thrash_allowance.txt.
+    The agent first puts in the newest data disc, at restore.sh's first
+    question (#1223).  Then the prompts' disc-swap loop (``restore-shell
+    swap-loop``) inserts the disc each box names, so a correct restore
+    inserts the discs it *needs* and the newest one.  Only where the boxes
+    name no disc (no catalog on the data discs) does it cycle through the
+    discs in label order (#917): then every disc up to the last needed
+    one, and the newest.  verify.sh's thrash check allows exactly that
+    many; setup writes it to thrash_allowance.txt.
     """
     data = sorted(data_labels)
-    last_alpha = max(data.index(label) for label in alpha_labels)
-    return len(set(data[: last_alpha + 1]) | {data[-1]})
+    if boxes_name_discs:
+        return len(set(needed) | {data[-1]})
+    last_needed = max(data.index(label) for label in needed)
+    return len(set(data[: last_needed + 1]) | {data[-1]})
 
 
 def _thrash_layout_problem(
-    alpha_labels: list[str], data_labels: list[str], tenant_count: int,
+    needed: list[str], data_labels: list[str], tenant_count: int,
+    *, boxes_name_discs: bool = True,
 ) -> str | None:
     """Why verify.sh's thrash check would be meaningless on this fixture
     (#836), or None.
 
     The check allows the agent ``_thrash_allowance()`` distinct data discs.
     It is meaningless when there are no more data discs than that, so no
-    agent can ever fail it (every rc9 layout).  setup.py burns alpha's
-    discs first, so the allowance is ``needed + 1`` and the other tenants'
-    discs, after it, are the ones a thrashing agent would insert.
+    agent can ever fail it (every rc9 layout).  setup.py burns the other
+    tenants' discs first (#1223), so they are the lowest labels: a
+    thrashing agent, or a sweep in label order, inserts them, and they are
+    never needed.
 
     A single-tenant archive has only alpha discs, so the check cannot fail
     there whatever the layout; that is the variant, not the layout, and is
-    allowed.
+    allowed.  So is a fixture whose boxes name no disc (no-catalog): its
+    label-order sweep may rightly insert every disc.
     """
     data = sorted(data_labels)
-    alpha = set(alpha_labels)
+    alpha = set(needed)
     if not alpha or not alpha <= set(data):
         return f"the alpha discs {sorted(alpha)} are not all data discs {data}"
     if len(alpha) < 2:
         return ("alpha fits on one disc, so the agent never swaps discs; "
                 "the multi-disc journey is not tested")
-    allowed = _thrash_allowance(alpha_labels, data_labels)
-    if tenant_count > 1 and len(data) <= allowed:
-        return (f"a correct restore that cycles the discs in label order "
-                f"inserts {allowed} of the {len(data)} data discs (alpha is "
-                f"on {sorted(alpha)}): the thrash check can never fail")
+    allowed = _thrash_allowance(
+        needed, data_labels, boxes_name_discs=boxes_name_discs)
+    if tenant_count > 1 and boxes_name_discs and len(data) <= allowed:
+        return (f"a correct restore inserts {allowed} of the {len(data)} "
+                f"data discs (alpha needs {sorted(alpha)}, and the newest "
+                f"is {data[-1]}): the thrash check can never fail")
     return None
 
 
-def _check_thrash_layout(alpha_labels: list[str], iso_files: list[Path]) -> None:
+def _check_thrash_layout(needed: list[str], iso_files: list[Path]) -> None:
     """Stop the setup on a layout that makes the thrash check meaningless,
-    else write the allowance verify.sh reads (thrash_allowance.txt)."""
+    else write the allowance verify.sh reads (thrash_allowance.txt) and
+    whether the boxes name their discs (boxes_name_discs.txt)."""
     data_labels = [p.stem for p in iso_files]
-    problem = _thrash_layout_problem(alpha_labels, data_labels, len(_tenants()))
+    named = _boxes_name_discs()
+    problem = _thrash_layout_problem(
+        needed, data_labels, len(_tenants()), boxes_name_discs=named)
     if problem is not None:
         raise SystemExit(
             f"setup.py: the fixture's disc layout makes verify.sh's thrash "
             f"check meaningless: {problem}.  The setup stops here, before "
             f"any agent runs."
         )
-    allowed = _thrash_allowance(alpha_labels, data_labels)
+    allowed = _thrash_allowance(needed, data_labels, boxes_name_discs=named)
     (FIXTURE / "thrash_allowance.txt").write_text(f"{allowed}\n")
-    print(f"  thrash check: {len(alpha_labels)} alpha discs, "
+    (FIXTURE / "boxes_name_discs.txt").write_text(
+        "yes\n" if named else "no\n")
+    print(f"  thrash check: {len(needed)} alpha discs, "
           f"{allowed} allowed, {len(data_labels)} data discs")
 
 
@@ -1293,28 +1324,29 @@ def _burn_fixture() -> tuple[list[Path], Path, list[str]]:
     the setup before any agent runs when the fixture is broken (#829) or
     its layout makes the thrash check meaningless (#836).
 
-    Alpha's packs are burned first, in a session of their own, so alpha's
-    discs are the first labels and a correct in-order disc sweep stays
-    within verify.sh's allowance; the other tenants' discs follow the meta
-    disc.  Returns (data ISOs, meta ISO, alpha's disc labels).
+    The other tenants' packs are burned first, so their discs are the
+    lowest labels (#1223): a sweep in label order inserts them before any
+    of alpha's, and goes over the thrash allowance.  Alpha's packs follow
+    in a session of their own, then the meta disc.  Returns (data ISOs,
+    meta ISO, alpha's disc labels).
     """
-    banner("4a. LCSAS burn — alpha's discs")
+    banner("4a. LCSAS burn — the other tenants' discs")
     conn = _init_burn_db()
     _record_splits(conn)
+    iso_files_rest = _run_burn_pipeline(conn, exclude="alpha")
+    print(f"  burned {len(iso_files_rest)} data ISOs (other tenants)")
+
+    banner("4b. LCSAS burn — alpha's discs")
     iso_files_alpha = _run_burn_pipeline(conn, repo="alpha")
     print(f"  burned {len(iso_files_alpha)} data ISOs (alpha)")
+    iso_files = iso_files_rest + iso_files_alpha
+    _check_burned_fixture(conn, iso_files)
+    conn.close()
+    print(f"  total: {len(iso_files)} data ISOs, as planned")
 
     banner("5. build production meta disc (no catalog)")
     meta_iso = _build_meta_iso()
     print(f"  meta ISO: {meta_iso}")
-
-    banner("4b. LCSAS burn — the other tenants' discs")
-    iso_files_rest = _run_burn_pipeline(conn)
-    print(f"  burned {len(iso_files_rest)} data ISOs (other tenants)")
-    iso_files = iso_files_alpha + iso_files_rest
-    _check_burned_fixture(conn, iso_files)
-    conn.close()
-    print(f"  total: {len(iso_files)} data ISOs, as planned")
 
     banner("7. compute expected alpha volumes")
     alpha_labels = _write_expected_alpha_volumes()
