@@ -762,7 +762,67 @@ def test_a_later_disc_s_list_that_covers_them_is_used(tmp_path: Path) -> None:
     assert "STUB rustic RESTORED" in res.stdout, res.stdout + res.stderr
     assert f"[tier 2] the pack list is in {fx.mounts}/disc1/metadata/alpha" in res.stderr, (
         res.stderr)
-    assert "does not cover its snapshot" not in res.stderr, res.stderr
+
+
+def _newer_disc(fx: Fixture, n: int, *, mark: str | None, snap_new: bool) -> Path:
+    """Data disc n (label ...000n, newer than disc1 and disc2), in a
+    drive, holding no pack: the set's metadata, SNAP_NEW when
+    ``snap_new``, and a pack list of every pack headed ``mark`` (None:
+    no list)."""
+    disc = fx.mounts / f"disc{n}"
+    meta = disc / "metadata" / "alpha"
+    shutil.copytree(fx.recovery / "metadata" / "alpha", meta)
+    (disc / "VOLUME_INFO.txt").write_text(f"  Label:  LCSAS_CD700_2026_000{n}\n")
+    (disc / "data").mkdir()
+    (meta / "snapshots" / SNAP_NEW).unlink(missing_ok=True)
+    if snap_new:
+        (meta / "snapshots" / SNAP_NEW).write_bytes(b"newer snapshot")
+    if mark is not None:
+        (meta / "LCSAS_PACKS.txt").write_text(_list_text(fx.packs, mark))
+    return disc
+
+
+def test_past_a_list_that_does_not_cover_a_list_it_may_not_use_is_passed(
+        tmp_path: Path) -> None:
+    """Newest first: disc4 (no list) holds SNAP_NEW, as does the set's
+    folder; disc3's complete list lacks it; disc2's list is not
+    complete; disc1's complete list holds it.  disc2's list does not end
+    the search after disc3's was passed over: disc1's is used."""
+    fx = _fixture(tmp_path)
+    (fx.recovery / "metadata" / "alpha" / "snapshots" / SNAP_NEW).write_bytes(
+        b"newer snapshot")
+    _newer_disc(fx, 4, mark=None, snap_new=True)
+    _newer_disc(fx, 3, mark=MARK_YES, snap_new=False)
+    (fx.mounts / "disc2" / "metadata" / "alpha" / "LCSAS_PACKS.txt").write_text(
+        _list_text(fx.packs, MARK_NO))
+    (fx.mounts / "disc1" / "metadata" / "alpha" / "snapshots" / SNAP_NEW).write_bytes(
+        b"newer snapshot")
+    res = _run(fx)
+    assert res.returncode == 0, res.stderr
+    assert "STUB rustic RESTORED" in res.stdout, res.stdout + res.stderr
+    assert f"[tier 2] the pack list is in {fx.mounts}/disc1/metadata/alpha" in res.stderr, (
+        res.stderr)
+
+
+def test_when_no_list_covers_the_set_the_first_is_named(tmp_path: Path) -> None:
+    """Newest first: disc4 (no list) holds SNAP_NEW, as does the set's
+    folder; the lists of disc3, disc2 (not complete) and disc1 all lack
+    it.  Tiers 2 and 2b are skipped, and the reason names disc3's list,
+    the first that does not cover the set (not disc2's state)."""
+    fx = _fixture(tmp_path)
+    (fx.recovery / "metadata" / "alpha" / "snapshots" / SNAP_NEW).write_bytes(
+        b"newer snapshot")
+    _newer_disc(fx, 4, mark=None, snap_new=True)
+    _newer_disc(fx, 3, mark=MARK_YES, snap_new=False)
+    (fx.mounts / "disc2" / "metadata" / "alpha" / "LCSAS_PACKS.txt").write_text(
+        _list_text(fx.packs, MARK_NO))
+    res = _run(fx)
+    assert res.returncode == 0, res.stderr
+    assert "[tier 2] skipped: tiers 2 and 2b cannot read this backup set:" in res.stderr
+    assert (f"the pack list in {fx.mounts}/disc3/metadata/alpha does not cover its "
+            f"snapshot {SNAP_NEW}") in res.stderr, res.stderr
+    assert "its pack list is not complete" not in res.stderr, res.stderr
+    assert "TIER3_RAN" in res.stdout and "STUB rustic" not in res.stdout
 
 
 def test_no_data_disc_in_a_drive(tmp_path: Path) -> None:

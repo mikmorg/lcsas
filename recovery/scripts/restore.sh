@@ -3305,8 +3305,9 @@ t2_list_state() {
 # that folder holds every snapshot of $REPO (t2_covers): tiers 2 and 2b
 # restore $REPO's snapshots, the ones the run named, so the list must
 # speak for each of them; a complete list that does not is passed over
-# for the next disc's.  1 when there is none they may use, with the
-# reason in words in T2_LIST_WHY.
+# for the next disc's, and so, after it, is a list they may not use.
+# 1 when there is none they may use, with the reason in words in
+# T2_LIST_WHY (the first list that does not cover the set, if any).
 t2_list_find() {
     T2_LIST=""; T2_META=""; T2_LIST_WHY=""
     _tl_id="${REPO##*/}"
@@ -3336,7 +3337,7 @@ t2_list_find() {
                     # The first such list is the one named, should no
                     # later disc's cover the set.
                     [ -n "$_tl_uncovered" ] \
-                        || _tl_uncovered="the pack list in $_tl_dir does not cover its snapshot $T2_UNCOVERED (a newer data disc may carry one that does)"
+                        || _tl_uncovered="the pack list in $_tl_dir does not cover its snapshot $T2_UNCOVERED (another data disc may carry one that does)"
                     IFS=$NL; continue
                 fi
                 T2_LIST="$_tl_dir/LCSAS_PACKS.txt"; T2_META="$_tl_dir"
@@ -3348,6 +3349,11 @@ t2_list_find() {
             *)
                 T2_LIST_WHY="its pack list is not in a format this script knows" ;;
         esac
+        # Past a list that does not cover the set, an older disc's list
+        # may still: this one is passed over too.
+        if [ -n "$_tl_uncovered" ]; then
+            IFS=$NL; continue
+        fi
         return 1
     done
     IFS="$_tl_ifs"
