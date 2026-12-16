@@ -314,3 +314,88 @@ def test_split_key_docs_prompt_names_password_info() -> None:
     variants' config-built meta disc now carries."""
     prompt = (HARNESS / "agent_prompt_split_docs.txt").read_text()
     assert "PASSWORD_INFO" in prompt
+
+
+# --- #1223 (g-blind-harness-5): the META disc's manifests check -----------------
+
+
+def _sha(data: bytes) -> str:
+    import hashlib
+
+    return hashlib.sha256(data).hexdigest()
+
+
+def _manifested(folder: Path, files: dict[str, bytes]) -> Path:
+    """*folder* holding *files*, and a MANIFEST.sha256 that lists them."""
+    rows = []
+    for rel, data in sorted(files.items()):
+        (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+        (folder / rel).write_bytes(data)
+        rows.append(f"{_sha(data)}  ./{rel}\n")
+    (folder / "MANIFEST.sha256").write_text("".join(rows))
+    return folder
+
+
+def test_manifest_problems_is_sha256sum_c(tmp_path: Path) -> None:
+    folder = _manifested(tmp_path, {"restore.sh": b"a", "tools/x": b"b"})
+    assert _setup._manifest_problems(folder) == []
+    (folder / "tools" / "x").write_bytes(b"changed")
+    (folder / "restore.sh").unlink()
+    assert _setup._manifest_problems(folder) == [
+        "./restore.sh: FAILED open or read", "./tools/x: FAILED",
+    ]
+    assert _setup._manifest_problems(tmp_path / "none") == [
+        f"{tmp_path / 'none' / 'MANIFEST.sha256'} is missing",
+    ]
+
+
+def test_drop_manifest_rows_drops_only_the_named(tmp_path: Path) -> None:
+    folder = _manifested(tmp_path, {
+        "scripts/restore.bat": b"bat", "scripts/restore.sh": b"sh",
+        "bin/x86_64/lcsas-restore": b"elf",
+    })
+    (folder / "scripts" / "restore.bat").unlink()
+    (folder / "bin" / "x86_64" / "lcsas-restore").unlink()
+    _setup._drop_manifest_rows(folder / "MANIFEST.sha256", {
+        "./scripts/restore.bat", "./bin/x86_64/lcsas-restore",
+    })
+    assert _setup._manifest_problems(folder) == []
+    assert (folder / "MANIFEST.sha256").read_text() == (
+        f"{_sha(b'sh')}  ./scripts/restore.sh\n"
+    )
+
+
+def test_tier_variants_say_which_binaries_they_removed(
+    monkeypatch, tmp_path: Path,
+) -> None:
+    arch = tmp_path / "recovery" / "bin" / "x86_64-unknown-linux-musl"
+    arch.mkdir(parents=True)
+    for name in ("lcsas-restore", "rustic-static", "restic", "python3"):
+        (arch / name).write_bytes(b"x")
+    monkeypatch.setenv("LCSAS_VARIANT", "tier1-tier2-missing")
+    removed = _setup._apply_variant_mutations(tmp_path)
+    where = "recovery/bin/x86_64-unknown-linux-musl"
+    assert sorted(removed) == [
+        f"{where}/lcsas-restore", f"{where}/restic", f"{where}/rustic-static",
+    ]
+    assert (arch / "python3").is_file()
+    monkeypatch.setenv("LCSAS_VARIANT", "")
+    assert _setup._apply_variant_mutations(tmp_path) == []
+
+
+def test_meta_build_rewrites_both_manifests_after_every_removal() -> None:
+    """restore.bat went from the top only and its root manifest row
+    stayed, so `sha256sum -c MANIFEST.sha256` (RESTORE.txt) failed on the
+    fixture's META disc.  Now both copies go, and the manifests are put
+    right after the variant's removals too, then checked."""
+    src = (HARNESS / "setup.py").read_text()
+    body = src[src.index("def _build_meta_iso"):src.index("def _apply_variant_mutations")]
+    for rel in ('"recovery/scripts/restore_auto.sh"',
+                '"recovery/scripts/restore.bat"', '"restore.bat"'):
+        assert rel in body
+    mutate = body.index("_apply_variant_mutations(META_STAGE)")
+    drop = body.index("_drop_manifest_rows(")
+    root = body.index("write_text(root_manifest(META_STAGE))")
+    check = body.index("_manifest_problems(folder)")
+    master = body.index("master_iso(")
+    assert mutate < drop < root < check < master

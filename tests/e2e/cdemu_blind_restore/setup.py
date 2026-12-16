@@ -645,7 +645,7 @@ def _check_thrash_layout(alpha_labels: list[str], iso_files: list[Path]) -> None
 
 def _build_meta_iso() -> Path:
     sys.path.insert(0, str(REPO_ROOT / "src"))
-    from lcsas.meta.builder import MetaVolumeBuilder
+    from lcsas.meta.builder import MetaVolumeBuilder, root_manifest
 
     if META_STAGE.exists():
         shutil.rmtree(META_STAGE)
@@ -672,29 +672,41 @@ def _build_meta_iso() -> Path:
     # Issue #261 — strip operator-convenience wrappers from the test
     # meta disc.  Real meta discs ship the automation wrapper
     # `recovery/scripts/restore_auto.sh` and the Windows `restore.bat`
-    # beside `restore.sh`, the one restore driver since #689 (which
-    # retired `restore-auto.sh`, `restore_legacy.sh` and `restore_c89.sh`).
-    # The agent prompt forbids running them.  Their presence on the test
-    # fixture is pure temptation — about 1-in-5 haiku runs bypassed the
-    # canonical `restore.sh` path for the old `restore-auto.sh`.  Pull
-    # them out of the fixture so the agent has no choice but the
-    # canonical path.
-    for convenience in ("recovery/scripts/restore_auto.sh", "restore.bat"):
+    # (at the top and under recovery/scripts/) beside `restore.sh`, the
+    # one restore driver since #689 (which retired `restore-auto.sh`,
+    # `restore_legacy.sh` and `restore_c89.sh`).  The agent prompt
+    # forbids running them.  Their presence on the test fixture is pure
+    # temptation — about 1-in-5 haiku runs bypassed the canonical
+    # `restore.sh` path for the old `restore-auto.sh`.  Pull them out of
+    # the fixture so the agent has no choice but the canonical path.
+    removed: list[str] = []
+    for convenience in ("recovery/scripts/restore_auto.sh",
+                        "recovery/scripts/restore.bat", "restore.bat"):
         p = META_STAGE / convenience
         if p.exists():
             p.unlink()
-    # The one under recovery/ carries a MANIFEST.sha256 row; drop it too
-    # so an agent's `sha256sum -c` does not report a file missing.
-    manifest = META_STAGE / "recovery" / "MANIFEST.sha256"
-    if manifest.is_file():
-        gone = {"./scripts/restore_auto.sh"}
-        rows = [
-            line for line in manifest.read_text().splitlines()
-            if line.split("  ", 1)[-1] not in gone
-        ]
-        manifest.write_text("\n".join(rows) + "\n")
+            removed.append(convenience)
+    removed += _apply_variant_mutations(META_STAGE)
+    # #1223 (g-blind-harness-5): the disc must still pass the check
+    # RESTORE.txt prescribes, `sha256sum -c MANIFEST.sha256` in its top
+    # folder (and in recovery/).  recovery/MANIFEST.sha256 loses the rows
+    # of the files removed above; the root one, over every file outside
+    # recovery/ (#1074), is written again from what is left.
+    _drop_manifest_rows(
+        META_STAGE / "recovery" / "MANIFEST.sha256",
+        {f"./{rel[len('recovery/'):]}" for rel in removed
+         if rel.startswith("recovery/")},
+    )
+    (META_STAGE / "MANIFEST.sha256").write_text(root_manifest(META_STAGE))
+    for folder in (META_STAGE, META_STAGE / "recovery"):
+        problems = _manifest_problems(folder)
+        if problems:
+            raise SystemExit(
+                f"setup.py: `sha256sum -c MANIFEST.sha256` would fail in "
+                f"{folder} on the fixture's META disc:\n  "
+                + "\n  ".join(problems[:10])
+            )
 
-    _apply_variant_mutations(META_STAGE)
     _check_set_markers(META_STAGE, require_all=True)
     if split and not (META_STAGE / "PASSWORD_INFO.txt").is_file():
         # The split-key prompts send the agent to this file (#828).
@@ -709,7 +721,7 @@ def _build_meta_iso() -> Path:
     )
 
 
-def _apply_variant_mutations(stage: Path) -> None:
+def _apply_variant_mutations(stage: Path) -> list[str]:
     """Issue #214 — mutate the staged meta-disc per LCSAS_VARIANT env.
 
     Supported variants:
@@ -733,13 +745,17 @@ def _apply_variant_mutations(stage: Path) -> None:
                             discs are handled by
                             _apply_data_disc_variant_mutations().
       "" / unset          — no mutation (default fixture).
+
+    Returns the files removed, as paths relative to *stage*, so the
+    caller can drop their manifest rows.
     """
+    removed: list[str] = []
     variant = os.environ.get("LCSAS_VARIANT", "")
     if not variant:
-        return
+        return removed
     bin_root = stage / "recovery" / "bin"
     if not bin_root.is_dir():
-        return
+        return removed
     if variant in ("tier1-missing", "tier1-tier2-missing"):
         for arch_dir in bin_root.iterdir():
             if not arch_dir.is_dir():
@@ -748,6 +764,7 @@ def _apply_variant_mutations(stage: Path) -> None:
                 bin_path = arch_dir / name
                 if bin_path.exists():
                     bin_path.unlink()
+                    removed.append(bin_path.relative_to(stage).as_posix())
                     print(f"[variant {variant}] removed {bin_path}",
                           file=sys.stderr)
     if variant == "tier1-tier2-missing":
@@ -761,8 +778,59 @@ def _apply_variant_mutations(stage: Path) -> None:
                 bin_path = arch_dir / name
                 if bin_path.exists():
                     bin_path.unlink()
+                    removed.append(bin_path.relative_to(stage).as_posix())
                     print(f"[variant {variant}] removed {bin_path}",
                           file=sys.stderr)
+    return removed
+
+
+def _manifest_rows(manifest: Path) -> list[tuple[str, str]]:
+    """The (sha256, path) rows of a ``sha256sum`` manifest, paths as
+    written (``./x``)."""
+    rows = []
+    for line in manifest.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        digest, _, path = line.partition("  ")
+        rows.append((digest, path))
+    return rows
+
+
+def _drop_manifest_rows(manifest: Path, gone: set[str]) -> None:
+    """Remove the rows of *gone* (paths as the manifest writes them,
+    ``./x``) from the ``sha256sum`` manifest *manifest*."""
+    if not gone or not manifest.is_file():
+        return
+    kept = [
+        line for line in manifest.read_text(encoding="utf-8").splitlines()
+        if line.partition("  ")[2] not in gone
+    ]
+    manifest.write_text("".join(f"{line}\n" for line in kept),
+                        encoding="utf-8")
+
+
+def _manifest_problems(folder: Path) -> list[str]:
+    """What ``sha256sum -c MANIFEST.sha256``, run in *folder*, would
+    report: each listed file that is missing or whose hash differs.
+    A folder with no MANIFEST.sha256 is a problem too."""
+    import hashlib
+
+    manifest = folder / "MANIFEST.sha256"
+    if not manifest.is_file():
+        return [f"{manifest} is missing"]
+    problems = []
+    for digest, path in _manifest_rows(manifest):
+        target = folder / path
+        if not target.is_file():
+            problems.append(f"{path}: FAILED open or read")
+            continue
+        h = hashlib.sha256()
+        with open(target, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                h.update(chunk)
+        if h.hexdigest() != digest:
+            problems.append(f"{path}: FAILED")
+    return problems
 
 
 def _apply_data_disc_variant_mutations(staging_path: Path) -> None:
