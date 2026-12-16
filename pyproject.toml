@@ -60,6 +60,11 @@ markers = [
 # command line replaces this; keep `s` in it.
 addopts = "-v --tb=short -rfEs"
 tmp_path_retention_policy = "none"
+# A non-strict xfail passes quietly (XPASS) the day its bug is fixed.
+# Every xfail marker was already strict=True; this keeps a new one from
+# being added non-strict (#1223).  An xfail ceiling in test.yml
+# (ci_min_passed --max-xfailed) bounds how many there are.
+xfail_strict = true
 
 [tool.ruff]
 target-version = "py312"

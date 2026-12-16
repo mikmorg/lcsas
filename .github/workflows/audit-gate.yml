@@ -129,7 +129,12 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Gate verdict
+        # #1223 tests-ci-8: a failed or cancelled `changes` job leaves
+        # `relevant` empty, which read as "no gate-relevant change" and
+        # passed the required check unbuilt.  Only a successful
+        # `changes` job may decide that nothing relevant changed.
         run: |
+          [ "${{ needs.changes.result }}" = "success" ] || { echo "changes job: ${{ needs.changes.result }}"; exit 1; }
           if [ "${{ needs.changes.outputs.relevant }}" != "true" ]; then
             echo "no gate-relevant paths changed -- pass"; exit 0
           fi

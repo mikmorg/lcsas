@@ -11,12 +11,20 @@ fails the build if it drops below an explicit floor.
 
 passed = sum over <testsuite>(tests - failures - errors - skipped).
 
-Three checks, because a floor alone drifts (#1099, #366 again): the suite
+Four checks, because a floor alone drifts (#1099, #366 again): the suite
 grew from ~550 to 1666 hardening tests under a floor of 540, so about
 1100 of them could have turned into skips with CI green.
 
 --min-passed N    fewer than N passed fails.  Catches a lost file or a
                   collection that stopped; set ~2% below a good run.
+                  More than 5% above N fails too (#1223: the floors
+                  drifted again within five days of the #1099
+                  re-baseline): "floor stale: set --min-passed M", M
+                  the floor this run's re-baseline would set.  The PR
+                  that grows a suite by 5% re-baselines in the same
+                  diff.  A floor at the printed re-baseline is never
+                  stale, so on a small job (where 2% below rounds to
+                  one test below) one test of slack is not stale.
 --max-skipped N   more than N skipped fails.  Growth adds passes, not
                   skips, so this one does not drift: a test turning into a
                   skip fails here however large the suite has become.  A PR
@@ -26,6 +34,12 @@ grew from ~550 to 1666 hardening tests under a floor of 540, so about
                   and failed as expected, and a strict one fails the job
                   (XPASS) the day its bug is fixed.  Xfails are counted
                   and printed apart (#1160: characterization tests).
+--max-xfailed N   more than N xfailed fails (#1223).  Xfails left the
+                  skip count, so nothing else bounded them: a PR could
+                  xfail dozens of tests with only the floor noticing.
+                  Like a new skip, a new xfail raises it in the same
+                  diff.  pyproject sets xfail_strict, so each one also
+                  fails the job (XPASS) the day it starts passing.
 --require ID      the test with pytest node id ID (path::[Class::]name)
                   must be in the file and must have passed.  For the
                   few tests a job exists to run.
@@ -117,11 +131,30 @@ def outcomes(junit_path: Path) -> dict[tuple[str, str], str]:
     return found
 
 
+def rebaseline_floor(passed: int) -> int:
+    """The floor a re-baseline from this run would set: ~2% below, and
+    never 0 while the run passed anything (a 1-test job keeps 1)."""
+    return max(1, passed * 98 // 100) if passed else 0
+
+
 def rebaseline(passed: int, skipped: int) -> str:
-    """The values a re-baseline from this run would set: floor ~2% below,
-    and never 0 while the run passed anything (a 1-test job keeps 1)."""
-    floor = max(1, passed * 98 // 100) if passed else 0
-    return f"--min-passed {floor} --max-skipped {skipped}"
+    """The values a re-baseline from this run would set."""
+    return f"--min-passed {rebaseline_floor(passed)} --max-skipped {skipped}"
+
+
+STALE_PERCENT = 105
+
+
+def floor_is_stale(passed: int, floor: int) -> bool:
+    """True when *passed* is more than 5% above *floor* (#1223).
+
+    A floor this far below the suite lets 5% of it turn into skips or
+    vanish with CI green.  The second condition keeps the printed
+    re-baseline from ever being stale itself: on a small job 2% below
+    rounds to one test below (13 -> 12), which is more than 5%.
+    """
+    return (passed * 100 > floor * STALE_PERCENT
+            and rebaseline_floor(passed) > floor)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -140,6 +173,12 @@ def main(argv: list[str] | None = None) -> int:
         help="fail if more than this many tests skipped (xfails not counted)",
     )
     parser.add_argument(
+        "--max-xfailed",
+        type=int,
+        default=None,
+        help="fail if more than this many tests xfailed",
+    )
+    parser.add_argument(
         "--require",
         action="append",
         default=[],
@@ -156,7 +195,8 @@ def main(argv: list[str] | None = None) -> int:
     skipped = count_skipped(args.junit)
     xfailed = count_xfailed(args.junit)
     print(f"ci_min_passed: passed={passed} skipped={skipped} xfailed={xfailed} "
-          f"(a re-baseline from this run: {rebaseline(passed, skipped)})")
+          f"(a re-baseline from this run: {rebaseline(passed, skipped)} "
+          f"--max-xfailed {xfailed})")
     failed = False
     if passed < args.min_passed:
         failed = True
@@ -166,6 +206,15 @@ def main(argv: list[str] | None = None) -> int:
             f"dep/fixture broke.  Investigate before re-baselining the floor.",
             file=sys.stderr,
         )
+    if floor_is_stale(passed, args.min_passed):
+        failed = True
+        print(
+            f"ci_min_passed: FAIL — floor stale: set --min-passed "
+            f"{rebaseline_floor(passed)} (passed={passed} is more than 5% "
+            f"above floor={args.min_passed}, so that many tests could stop "
+            f"running with this job green).  Re-baseline in this PR.",
+            file=sys.stderr,
+        )
     if args.max_skipped is not None and skipped > args.max_skipped:
         failed = True
         print(
@@ -173,6 +222,15 @@ def main(argv: list[str] | None = None) -> int:
             f"A test that used to run here now skips (see the -rs summary for "
             f"why), or a new test skips in this job: then raise the ceiling in "
             f"the same PR and say where it runs.",
+            file=sys.stderr,
+        )
+    if args.max_xfailed is not None and xfailed > args.max_xfailed:
+        failed = True
+        print(
+            f"ci_min_passed: FAIL — xfailed={xfailed} > ceiling="
+            f"{args.max_xfailed}.  A test here is newly marked xfail: if "
+            f"that is deliberate (a known bug, its issue named), raise the "
+            f"ceiling in the same PR.",
             file=sys.stderr,
         )
     if args.require:
@@ -190,7 +248,10 @@ def main(argv: list[str] | None = None) -> int:
           + ("" if args.max_skipped is None
              else f", skipped={skipped} <= ceiling={args.max_skipped}")
           + (f", {len(args.require)} required test(s) passed" if args.require else "")
-          + (f", xfailed={xfailed} (not counted as skips)" if xfailed else ""))
+          + ("" if args.max_xfailed is None
+             else f", xfailed={xfailed} <= ceiling={args.max_xfailed}")
+          + (f", xfailed={xfailed} (not counted as skips)"
+             if xfailed and args.max_xfailed is None else ""))
     return 0
 
 if __name__ == "__main__":

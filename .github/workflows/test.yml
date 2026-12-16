@@ -147,9 +147,25 @@ jobs:
         # prints xfailed=N apart), so #1160's strict-xfail characterization
         # tests do not eat this ceiling.  PR #1162's run: 6235 passed /
         # 3 skipped / 12 xfailed.
+        # #1223: the floor had drifted again (5350 under 7033 passed), so
+        # ci_min_passed now fails a floor more than 5% below the passed
+        # count.  Master push 49853413245 (ea52c4c3, 2026-12-16): 7033
+        # passed / 3 skipped / 15 xfailed.  Floor 6892 (2% below).
+        # --max-xfailed 15 (#1223): the strict characterization xfails of
+        # #1157 (10) and #1159 (5).  Xfails left the skip count in #1162,
+        # so this ceiling bounds them: a new xfail raises it in the same
+        # PR, like a new skip.  Every other step here has none (0).  (The
+        # #1104 property-test xfails named above are gone: all 15 today
+        # are #1157's and #1159's.)
+        # Branch protection does not require a PR to be up to date, so two
+        # PRs that each stay under the 5% line can cross it together once
+        # both merge: master's test run then fails "floor stale" and so
+        # does every open PR's (a PR run tests the merge commit) until one
+        # PR re-baselines.  That is the cost #1223 accepted; the fix is the
+        # one-line floor change the message prints.
         # ci_min_passed prints the values a re-baseline would use; copy
         # them from a known-good run, never chase a flake.
-        run: python3 scripts/ci_min_passed.py /tmp/unit.xml --min-passed 5350 --max-skipped 10
+        run: python3 scripts/ci_min_passed.py /tmp/unit.xml --min-passed 6892 --max-skipped 10 --max-xfailed 15
 
       - name: Lifecycle reach check (without --cov)
         # test_every_status_write_is_reached_by_a_row traces the status
@@ -160,7 +176,7 @@ jobs:
         run: |
           pytest tests/unit/test_volume_lifecycle_table.py -q \
             --junitxml=/tmp/lifecycle.xml
-          python3 scripts/ci_min_passed.py /tmp/lifecycle.xml --min-passed 562 --max-skipped 0
+          python3 scripts/ci_min_passed.py /tmp/lifecycle.xml --min-passed 562 --max-skipped 0 --max-xfailed 0
 
       - name: Python coverage floors (unit suite)
         # #1102: no CI job measured Python coverage, so the tier-3 reader
@@ -174,14 +190,14 @@ jobs:
         run: |
           pytest "tests/unit/test_write_standalone.py::TestStandaloneFloor::test_generated_script_compiles_under_python310" \
             -v --junitxml=/tmp/py310.xml
-          python3 scripts/ci_min_passed.py /tmp/py310.xml --min-passed 1 --max-skipped 0
+          python3 scripts/ci_min_passed.py /tmp/py310.xml --min-passed 1 --max-skipped 0 --max-xfailed 0
 
       - name: Meta bundling completeness (six-target contract)
         run: |
           pytest tests/recovery_hardening/test_meta_bundling_completeness.py -v \
             --junitxml=/tmp/meta-bundling.xml
           # Run 43798138583: 32 passed / 1 skipped.
-          python3 scripts/ci_min_passed.py /tmp/meta-bundling.xml --min-passed 32 --max-skipped 1
+          python3 scripts/ci_min_passed.py /tmp/meta-bundling.xml --min-passed 32 --max-skipped 1 --max-xfailed 0
 
       - name: Run integration tests
         env:
@@ -199,10 +215,13 @@ jobs:
         # #1067/#1070 added three more LCSAS_ECC_REPAIR tests, 21 since
         # #1188/#1190 added two more (they run in ecc-repair.yml).  The
         # named tests are the restore paths this job exists to prove; each
-        # PASSED in that run.  Re-baseline from a known-good run's printed
-        # values, never to chase a flake.
+        # PASSED in that run.  #1223 (a floor more than 5% below the
+        # passed count now fails): master push 49853413245 (ea52c4c3,
+        # 2026-12-16): 451 passed / 21 skipped, floor 441 (2% below).
+        # Re-baseline from a known-good run's printed values, never to
+        # chase a flake.
         run: |
-          python3 scripts/ci_min_passed.py /tmp/integration.xml --min-passed 424 --max-skipped 21 \
+          python3 scripts/ci_min_passed.py /tmp/integration.xml --min-passed 441 --max-skipped 21 --max-xfailed 0 \
             --require tests/integration/test_disc_only_restore.py::TestDiscOnlyRestore::test_restore_family_from_discs_only \
             --require tests/integration/test_meta_volume_restore.py::TestMetaVolumeRestore::test_restored_files_match_originals \
             --require tests/integration/test_pure_python_restore.py::TestPurePythonFallbackRestore::test_fallback_matches_rustic_restore \
@@ -218,18 +237,31 @@ jobs:
       - name: Run the e2e suite (make test-e2e; pipeline scan→binpack→stage→ISO→ECC)
         # GATE-10: e2e_test.py used to hard-skip off /mnt/lcsas-data (the dev
         # VM LV), so the gate went green-by-skip everywhere else. Point it at
-        # a CI scratch base and PROVE it ran: green-by-skip is the bug being
-        # fixed, so we grep for the pipeline test passing and fail the step
-        # if it was skipped or never collected.
+        # a CI scratch base and PROVE it ran (the next step).
         # The whole of tests/e2e runs, as in `make gate` (#694): the tests
         # that need CDEmu, root or a live ISO skip here, and run in
         # weekly.yml (live-USB) or by hand (make verify-burn-e2e).
+        env:
+          PYTEST_ADDOPTS: --junitxml=/tmp/e2e.xml
         run: |
           set -euo pipefail
           export LCSAS_E2E_BASE=/var/tmp/lcsas-e2e
           mkdir -p "$LCSAS_E2E_BASE"
-          make test-e2e | tee /tmp/e2e_pytest.log
-          grep -Eq 'test_scripts\.py::test_e2e_pipeline PASSED' /tmp/e2e_pytest.log
+          make test-e2e
+
+      - name: E2e skip floor
+        # #1223 tests-ci-11: the step used to grep its log for the pipeline
+        # test alone, so the lcsas-ecc self-repair tests that also run here
+        # (no dvdisaster: the heir's repair path) could skip or vanish with
+        # CI green.  Master push 49853413245 (ea52c4c3, 2026-12-16): 37
+        # passed / 7 skipped (5 LCSAS_BURN_E2E, the live-USB drill, the
+        # single-drive drill aid).  Floor 36 (2% below); ceiling 7.  The
+        # named tests are the pipeline and the self-repair; each PASSED in
+        # that run.
+        run: |
+          python3 scripts/ci_min_passed.py /tmp/e2e.xml --min-passed 36 --max-skipped 7 --max-xfailed 0 \
+            --require tests/e2e/test_scripts.py::test_e2e_pipeline \
+            --require tests/e2e/test_ecc_selfrepair_no_dvdisaster.py::test_selfrepair_byte_identical_without_dvdisaster
 
       - name: Type-check (mypy strict)
         run: make typecheck
@@ -273,8 +305,16 @@ jobs:
       # #1231: +6 skips, the restore.bat tier-2 junction tests, which no
       # wine can run (windows-e2e runs the junction on real Windows):
       # MAX_SKIPPED = 63 (owner's choice, 2026-12-15).
-      FLOOR: "1696"
+      # #1223: a floor more than 5% below the passed count now fails.
+      # Master push 49853413245 (ea52c4c3, 2026-12-16): 1924 passed / 60
+      # skipped / 1 xfailed.  FLOOR = 1885 (2% below).
+      FLOOR: "1885"
       MAX_SKIPPED: "63"
+      # #1223: the xfail ceiling.  That run: 1 xfailed (the restore.bat
+      # wine_gap case of test_restore_script_outcomes.py, a strict xfail:
+      # CI's wine cmd cannot show its outcome).  A new xfail raises it in
+      # the same PR, as a new skip raises MAX_SKIPPED.
+      MAX_XFAILED: "1"
 
     steps:
       - name: Checkout
@@ -415,7 +455,7 @@ jobs:
         # tier-2 junction leg proves the junction on real Windows (#1253;
         # the owner's choice, 2026-12-15).
         run: |
-          python3 scripts/ci_min_passed.py /tmp/hardening.xml --min-passed "$FLOOR" --max-skipped "$MAX_SKIPPED" \
+          python3 scripts/ci_min_passed.py /tmp/hardening.xml --min-passed "$FLOOR" --max-skipped "$MAX_SKIPPED" --max-xfailed "$MAX_XFAILED" \
             --require tests/recovery_hardening/test_tier1_unit.py::test_fixture_verbose_full_restore \
             --require "tests/recovery_hardening/test_tier1_vs_tier2_differential.py::test_tier1_vs_tier2_byte_identical[small_file]" \
             --require tests/recovery_hardening/test_restore_sh_tier1_missing_multidisc.py::test_tier1_missing_multidisc_falls_to_tier3_byte_identical \
@@ -441,7 +481,7 @@ jobs:
         run: |
           pytest "tests/integration/test_restore_instructions_run.py::test_standard_tools_runbook_restores_a_two_disc_set" \
             -v --junitxml=/tmp/runbook.xml
-          python3 scripts/ci_min_passed.py /tmp/runbook.xml --min-passed 1 --max-skipped 0 \
+          python3 scripts/ci_min_passed.py /tmp/runbook.xml --min-passed 1 --max-skipped 0 --max-xfailed 0 \
             --require tests/integration/test_restore_instructions_run.py::test_standard_tools_runbook_restores_a_two_disc_set
 
       - name: Shell coverage floor (restore.sh)
@@ -473,7 +513,7 @@ jobs:
             "tests/recovery_hardening/test_contract_readers.py::test_reader_meets_contract[setuid-and-setgid-as-root-tier3]" \
             "tests/recovery_hardening/test_contract_readers.py::test_readers_agree[setuid-and-setgid-as-root]" \
             --junitxml=/tmp/root.xml
-          python3 scripts/ci_min_passed.py /tmp/root.xml --min-passed 4 --max-skipped 0 \
+          python3 scripts/ci_min_passed.py /tmp/root.xml --min-passed 4 --max-skipped 0 --max-xfailed 0 \
             --require tests/recovery_hardening/test_links_specials_differential.py::test_root_restore_keeps_owner_setuid_and_devices \
             --require "tests/recovery_hardening/test_contract_readers.py::test_reader_meets_contract[setuid-and-setgid-as-root-tier1]" \
             --require "tests/recovery_hardening/test_contract_readers.py::test_reader_meets_contract[setuid-and-setgid-as-root-tier3]" \

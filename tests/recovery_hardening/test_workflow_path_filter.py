@@ -19,6 +19,10 @@ These tests keep the broadened filter honest:
    lives in the `changes` job so the always-reporting `audit-gate-required`
    job can be a required status check without blocking unrelated PRs on a
    check that never reports.)
+4. Every `*-required` verdict job (audit-gate's and bin-parity's) fails
+   unless the `changes` job succeeded (#1223): a failed or cancelled
+   `changes` job leaves `relevant` empty, which must not read as "nothing
+   relevant changed".
 
 Text-level / YAML-free parsing on purpose: the suite is stdlib-only and runs
 with no external tools.
@@ -129,6 +133,48 @@ def test_required_wrapper_job_present() -> None:
     )
     assert re.search(r"^  changes:", text, re.MULTILINE), (
         "audit-gate.yml lost the `changes` relevance job."
+    )
+
+
+def _required_jobs() -> dict[str, str]:
+    """{"<workflow>:<job>": the job's non-comment lines} for every
+    ``*-required`` verdict job in .github/workflows/."""
+    found: dict[str, str] = {}
+    for wf in sorted(WORKFLOW.parent.glob("*.yml")):
+        lines = [ln for ln in wf.read_text().splitlines()
+                 if ln.strip() and not ln.lstrip().startswith("#")]
+        name: str | None = None
+        for ln in lines:
+            if not ln.startswith("    ") and ln.strip():
+                m = re.match(r"^  ([A-Za-z0-9_-]+-required):\s*$", ln)
+                name = f"{wf.name}:{m.group(1)}" if m else None
+                if name:
+                    found[name] = ""
+                continue
+            if name:
+                found[name] += ln + "\n"
+    return found
+
+
+def test_required_verdicts_fail_unless_changes_succeeded() -> None:
+    """#1223 tests-ci-8: each verdict read only `relevant`, which a failed
+    or cancelled `changes` job leaves empty -- read as "no gate-relevant
+    change", so the required check passed with the gate never run.  Every
+    `*-required` job must fail unless needs.changes.result is success."""
+    jobs = _required_jobs()
+    assert len(jobs) >= 2, (
+        f"found only {sorted(jobs)} -- audit-gate-required and "
+        "bin-parity-required should both be here; parser broken?"
+    )
+    check = re.compile(
+        r'\[\s*"\$\{\{\s*needs\.changes\.result\s*\}\}"\s*=\s*"success"\s*\]'
+        r"\s*\|\|[^\n]*exit 1"
+    )
+    missing = [name for name, body in jobs.items() if not check.search(body)]
+    assert not missing, (
+        f"{missing}: the verdict must start with "
+        '`[ "${{ needs.changes.result }}" = "success" ] || { ...; exit 1; }` '
+        "so a failed or cancelled `changes` job fails the required check."
     )
 
 

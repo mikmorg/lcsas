@@ -47,12 +47,10 @@ PYPROJECT = REPO_ROOT / "pyproject.toml"
 # (workflow, job, text in the step) -> (regex the step or Makefile must
 # match, why this counts as a floor).  Keep it short: a junit floor is
 # the default.
+# The e2e step left this list in #1223 (tests-ci-11): its log grep saw
+# only the pipeline test, while the lcsas-ecc self-repair tests also run
+# there; it has a junit floor now.
 ALTERNATIVE_FLOORS: dict[tuple[str, str, str], tuple[str, str]] = {
-    ("test.yml", "test", "make test-e2e"): (
-        r"grep -Eq '[^']*test_e2e_pipeline PASSED'",
-        "GATE-10: the step greps the log for the pipeline test PASSED; "
-        "the other e2e tests need CDEmu/root and skip on every runner.",
-    ),
     ("test.yml", "recovery-hardening", "make shell-coverage"): (
         r"cov_shell\.py\s+\\?\s*--threshold\s+\d+",
         "GATE-09: the Makefile recipe fails below a restore.sh "
@@ -292,8 +290,8 @@ def test_floor_check_catches_a_missing_floor(tmp_path: Path) -> None:
     assert _floor_problems(good, good.read_text(), targets) == []
 
 
-def _ceiling_problems(path: Path, text: str) -> list[str]:
-    """Floor calls in *text* with no resolvable ``--max-skipped N`` (#1099)."""
+def _ceiling_problems(path: Path, text: str, flag: str = "--max-skipped") -> list[str]:
+    """Floor calls in *text* with no resolvable ``<flag> N`` (#1099)."""
     env = _env_ints(text)
     problems: list[str] = []
     calls = 0
@@ -303,12 +301,12 @@ def _ceiling_problems(path: Path, text: str) -> list[str]:
                 if "ci_min_passed.py" not in line:
                     continue
                 calls += 1
-                m = re.search(r"--max-skipped\s+\"?\$?(\w+)\"?", line)
+                m = re.search(rf"{flag}\s+\"?\$?(\w+)\"?", line)
                 val = m.group(1) if m else None
                 if val is None or not (val.isdigit() or val in env):
                     problems.append(
                         f"{path.name} job {job.name!r}: {line.strip()!r} has no "
-                        "--max-skipped N on the same line"
+                        f"{flag} N on the same line"
                     )
     return problems
 
@@ -354,6 +352,35 @@ def test_ceiling_check_catches_a_missing_ceiling(tmp_path: Path) -> None:
     problems = _ceiling_problems(wf, wf.read_text())
     assert len(problems) == 2 and "/tmp/a.xml" in problems[0] \
         and "/tmp/b.xml" in problems[1], problems
+
+
+def test_test_yml_floors_have_an_xfail_ceiling() -> None:
+    """#1223 (x-rc16-diff-6): #1162 took xfails out of the skip count, and
+    nothing else bounded them, so a PR could xfail dozens of tests with
+    only the ~2% floor noticing.  Every floor in test.yml (the suites a
+    PR changes) carries ``--max-xfailed N``, N the xfails of a known-good
+    run, so a new xfail raises it in the same diff, like a new skip."""
+    wf = WORKFLOWS_DIR / "test.yml"
+    text = wf.read_text(encoding="utf-8")
+    calls = sum("ci_min_passed.py" in ln for ln in _code_lines(text))
+    assert calls >= 9, f"found only {calls} ci_min_passed calls in test.yml"
+    problems = _ceiling_problems(wf, text, "--max-xfailed")
+    assert not problems, (
+        "These test.yml floors have no xfail ceiling.  Add `--max-xfailed N` "
+        "with N the xfails of a known-good run of that step; ci_min_passed "
+        "prints it:\n  " + "\n  ".join(problems)
+    )
+
+
+def test_xfail_is_strict_by_default() -> None:
+    """#1223 (x-rc16-diff-6): a non-strict xfail passes quietly (XPASS)
+    the day its bug is fixed, or the day the test stops testing anything.
+    Every xfail marker in tests/ was already strict=True; xfail_strict
+    keeps a new one from being added non-strict."""
+    cfg = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
+    assert cfg["tool"]["pytest"]["ini_options"].get("xfail_strict") is True, (
+        "pyproject [tool.pytest.ini_options] must set xfail_strict = true"
+    )
 
 
 def test_pytest_addopts_record_skip_reasons() -> None:

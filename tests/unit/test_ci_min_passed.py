@@ -72,8 +72,9 @@ def test_below_floor_fails(tmp_path: Path) -> None:
 
 
 def test_above_floor_passes(tmp_path: Path) -> None:
+    # 50 is within 5% of 48 (#1223: further above is a stale floor).
     f = _write_junit(tmp_path / "j.xml", tests=50)
-    rc = _cmp.main([str(f), "--min-passed", "30"])
+    rc = _cmp.main([str(f), "--min-passed", "48"])
     assert rc == 0
 
 
@@ -158,13 +159,15 @@ def test_xfails_do_not_count_against_the_skip_ceiling(
 
 def test_skip_ceiling_fails_above_and_passes_at(tmp_path: Path) -> None:
     f = _write_junit(tmp_path / "j.xml", tests=100, skipped=5)
-    assert _cmp.main([str(f), "--min-passed", "90", "--max-skipped", "4"]) == 1
-    assert _cmp.main([str(f), "--min-passed", "90", "--max-skipped", "5"]) == 0
+    assert _cmp.main([str(f), "--min-passed", "93", "--max-skipped", "4"]) == 1
+    assert _cmp.main([str(f), "--min-passed", "93", "--max-skipped", "5"]) == 0
 
 
 def test_skip_ceiling_catches_rot_a_drifted_floor_misses(tmp_path: Path) -> None:
     """#1099: 1100 of 1666 tests turning into skips passed a floor of 540."""
-    f = _write_junit(tmp_path / "j.xml", tests=1708, skipped=1142)
+    # 558 passed: well inside 5% of 540, so the stale check stays out of
+    # this test's way.
+    f = _write_junit(tmp_path / "j.xml", tests=1700, skipped=1142)
     assert _cmp.main([str(f), "--min-passed", "540"]) == 0  # the old gate
     assert _cmp.main([str(f), "--min-passed", "540", "--max-skipped", "45"]) == 1
 
@@ -196,8 +199,41 @@ def test_require_passes_only_for_a_passed_test(tmp_path: Path) -> None:
 def test_output_names_the_rebaseline(tmp_path: Path,
                                      capsys: pytest.CaptureFixture[str]) -> None:
     f = _write_junit(tmp_path / "j.xml", tests=1000, skipped=7)
-    assert _cmp.main([str(f), "--min-passed", "900"]) == 0
+    assert _cmp.main([str(f), "--min-passed", "973"]) == 0
     assert "--min-passed 973 --max-skipped 7" in capsys.readouterr().out
+
+
+# --- #1223 tests-ci-10: a floor more than 5% below the suite is stale -----
+
+
+def test_a_floor_more_than_5_percent_below_is_stale(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The floors drifted again within five days of the #1099 re-baseline
+    (unit 5350 under 7033 passed): a floor more than 5% below the passed
+    count fails, naming the value to set."""
+    f = _write_junit(tmp_path / "j.xml", tests=1000)
+    assert _cmp.main([str(f), "--min-passed", "952"]) == 1  # 1000 > 999.6
+    assert "floor stale: set --min-passed 980" in capsys.readouterr().err
+    assert _cmp.main([str(f), "--min-passed", "953"]) == 0  # 1000 <= 1000.65
+    # The #1099 drift itself: 7033 passed over a floor of 5350.
+    f = _write_junit(tmp_path / "u.xml", tests=7033)
+    assert _cmp.main([str(f), "--min-passed", "5350"]) == 1
+    assert "floor stale: set --min-passed 6892" in capsys.readouterr().err
+
+
+def test_the_printed_rebaseline_is_never_stale() -> None:
+    """A floor copied from the printed re-baseline must pass the staleness
+    check, small jobs included: 2% below 13 rounds to 12, more than 5%
+    below, and must still not be called stale."""
+    for n in range(10001):
+        floor = _cmp.rebaseline_floor(n)
+        assert not _cmp.floor_is_stale(n, floor), (n, floor)
+        assert not _cmp.floor_is_stale(n, n), n
+    assert _cmp.floor_is_stale(4, 2)
+    assert not _cmp.floor_is_stale(4, 3)
+    assert not _cmp.floor_is_stale(13, 12)
+    assert _cmp.floor_is_stale(13, 11)
 
 
 def test_rebaseline_never_suggests_a_zero_floor_for_a_passing_job() -> None:
@@ -205,3 +241,32 @@ def test_rebaseline_never_suggests_a_zero_floor_for_a_passing_job() -> None:
     assert _cmp.rebaseline(1, 0) == "--min-passed 1 --max-skipped 0"
     assert _cmp.rebaseline(32, 1) == "--min-passed 31 --max-skipped 1"
     assert _cmp.rebaseline(0, 3) == "--min-passed 0 --max-skipped 3"
+
+
+# --- #1223 x-rc16-diff-6: an xfail ceiling, as a skip has --------------
+
+
+def test_xfail_ceiling_fails_above_and_passes_at(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Xfails left the skip count (#1162), so nothing bounded them: a PR
+    could xfail dozens of tests with only the floor noticing."""
+    f = _write_xfails(tmp_path / "j.xml", skips=3, xfails=15, passes=20)
+    base = [str(f), "--min-passed", "20", "--max-skipped", "3"]
+    assert _cmp.main([*base, "--max-xfailed", "14"]) == 1
+    assert "xfailed=15 > ceiling=14" in capsys.readouterr().err
+    assert _cmp.main([*base, "--max-xfailed", "15"]) == 0
+    out = capsys.readouterr().out
+    assert "--min-passed 19 --max-skipped 3 --max-xfailed 15" in out
+    assert "xfailed=15 <= ceiling=15" in out
+    # Without the flag the xfails are only counted, as before.
+    assert _cmp.main(base) == 0
+
+
+def test_xfail_ceiling_zero_catches_a_first_xfail(tmp_path: Path) -> None:
+    f = _write_xfails(tmp_path / "j.xml", skips=0, xfails=1, passes=20)
+    assert _cmp.main([str(f), "--min-passed", "20", "--max-skipped", "0",
+                      "--max-xfailed", "0"]) == 1
+    f = _write_xfails(tmp_path / "k.xml", skips=0, xfails=0, passes=20)
+    assert _cmp.main([str(f), "--min-passed", "20", "--max-skipped", "0",
+                      "--max-xfailed", "0"]) == 0

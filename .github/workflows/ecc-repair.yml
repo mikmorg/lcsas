@@ -108,9 +108,11 @@ jobs:
         # parity) could skip on "no runnable lcsas-ecc" unnoticed.  PR run
         # 48088355434 (2026-12-08, rc15/ecc): 7 passed, 0 skipped; with #1067 and #1070,
         # PR run 48396653619: 10 passed.  Every test must pass, none may skip,
-        # and the pair is named.
+        # and the pair is named.  #1223 (a floor more than 5% below the
+        # passed count now fails): PR run 49577640353 (281f1ee3, #1251,
+        # 2026-12-15): 13 passed, 0 skipped.
         run: |
-          python3 scripts/ci_min_passed.py /tmp/ecc-repair.xml --min-passed 10 --max-skipped 0 \
+          python3 scripts/ci_min_passed.py /tmp/ecc-repair.xml --min-passed 13 --max-skipped 0 \
             --require tests/integration/test_ecc_repair.py::test_lcsas_ecc_repairs_dvdisaster_augmented_image \
             --require tests/integration/test_ecc_repair.py::test_dvdisaster_repairs_lcsas_ecc_augmented_image
       - name: lcsas-ecc on an image past 4 GiB, 32-bit builds included
