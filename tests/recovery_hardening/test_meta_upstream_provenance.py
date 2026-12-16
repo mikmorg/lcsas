@@ -197,15 +197,22 @@ def test_member_escaping_its_folder_fails(
     assert not (tmp_path / "meta" / "escape").exists()
 
 
-def _pin_python(tmp_path: Path, members: list[tuple[str, str | bytes | None]]) -> None:
+def _pin_python(
+    tmp_path: Path,
+    members: list[tuple[str, str | bytes | tuple[str, str] | None]],
+) -> None:
     """Pin and cache a python archive of *members*: (name, link target
-    for a str, file body for bytes, None for a folder)."""
+    for a str, ("hard", target) for a hardlink, file body for bytes,
+    None for a folder)."""
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         for name, what in members:
             info = tarfile.TarInfo(name)
             if what is None:
                 info.type, info.mode = tarfile.DIRTYPE, 0o755
+                tar.addfile(info)
+            elif isinstance(what, tuple):
+                info.type, info.linkname = tarfile.LNKTYPE, what[1]
                 tar.addfile(info)
             elif isinstance(what, str):
                 info.type, info.linkname = tarfile.SYMTYPE, what
@@ -252,6 +259,26 @@ def test_a_symlink_through_another_symlink_fails(
         ("python/b", "a/a/a/../../.."),
     ])
     with pytest.raises(MetaBuildError, match="through another symlink"):
+        _bundle(tmp_path, monkeypatch)
+
+
+@pytest.mark.parametrize(
+    ("members", "match"),
+    [
+        ([("python", None), ("python/x", "")], "no target"),
+        ([("python", None), ("python/h", ("hard", "python/missing"))],
+         "cannot read archive"),
+    ],
+)
+def test_odd_members_fail_as_archive_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    members: list[tuple[str, str | bytes | tuple[str, str] | None]],
+    match: str,
+) -> None:
+    """#1256 review: an empty link target and a hardlink to a member the
+    archive lacks are archive errors, not raw exceptions."""
+    _pin_python(tmp_path, members)
+    with pytest.raises(MetaBuildError, match=match):
         _bundle(tmp_path, monkeypatch)
 
 

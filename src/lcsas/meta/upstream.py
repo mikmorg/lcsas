@@ -170,6 +170,8 @@ def _safe_symlink(
     link is checked on its own.  (Members below a link are refused by
     ``_refuse_members_below_links``.)
     """
+    if not linkname:
+        raise UpstreamError(f"symlink with no target in archive: {rel}")
     if posixpath.isabs(linkname):
         raise UpstreamError(f"absolute symlink in archive: {rel} -> {linkname}")
     parts = [p for p in linkname.split("/") if p not in ("", ".")]
@@ -351,7 +353,8 @@ def payload(
             if musl_loader is None:
                 raise UpstreamError("no musl loader name for this target")
             return _musl_payload(musl_loader, data)
-    except (tarfile.TarError, zipfile.BadZipFile, EOFError) as exc:
+    except (tarfile.TarError, zipfile.BadZipFile, EOFError, KeyError) as exc:
+        # KeyError: a hardlink member naming a member the archive lacks.
         raise UpstreamError(f"{pin.relpath}: cannot read archive: {exc}") from exc
     raise UpstreamError(f"{pin.relpath}: category is not unpacked")
 

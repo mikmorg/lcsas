@@ -228,6 +228,28 @@ def test_a_short_elf_header_or_program_header_table_is_named(
         arch_problem(path, "x86_64-unknown-linux-musl"))
 
 
+@pytest.mark.parametrize(
+    ("field_at", "value"),
+    [
+        (32, 2**64 - 1),  # e_phoff: too big for a seek
+        (32, 2**63 - 1),  # e_phoff: a seek the kernel refuses
+        (64 + 56 + 8, 2**64 - 2),  # the PT_INTERP entry's p_offset
+    ],
+)
+def test_a_header_offset_past_the_file_is_reported_not_raised(
+    tmp_path: Path, field_at: int, value: int,
+) -> None:
+    """#1256 review: a wild offset must be a problem verify prints, not
+    an exception that aborts verify before it prints what it found."""
+    data = bytearray(elf_file(_ELF["x86-64"], interp=b"/lib/ld.so"))
+    struct.pack_into("<Q", data, field_at, value)
+    path = tmp_path / "bin"
+    path.write_bytes(bytes(data))
+    problem = arch_problem(path, "x86_64-unknown-linux-musl")
+    assert problem is not None
+    assert "past the end of the file" in problem or "malformed" in problem
+
+
 def test_macos_and_windows_binaries_are_not_walked(tmp_path: Path) -> None:
     """The static rule is for the Linux targets only: a Mach-O or PE
     header with nothing after it still passes."""

@@ -25,6 +25,7 @@ design and travels with its musl loader (``MUSL_LOADER_ARCH``).
 
 from __future__ import annotations
 
+import os
 import struct
 from pathlib import Path
 
@@ -117,9 +118,19 @@ def elf_link_problem(path: Path, target: str) -> str | None:
     Walks the program headers (``e_phoff``, ``e_phnum``,
     ``e_phentsize``) for a ``PT_INTERP`` segment: a dynamically linked
     binary needs the loader it names.  For armv7, also requires
-    ``EF_ARM_ABI_FLOAT_HARD`` in ``e_flags``.
+    ``EF_ARM_ABI_FLOAT_HARD`` in ``e_flags``.  A header whose offsets
+    run past the end of the file is reported as malformed, never raised:
+    ``meta verify`` must finish and print every problem it found.
     """
+    try:
+        return _elf_link_problem(path, target)
+    except (OSError, ValueError, struct.error) as exc:
+        return f"has a malformed ELF header ({exc})"
+
+
+def _elf_link_problem(path: Path, target: str) -> str | None:
     with open(path, "rb") as fh:
+        size_on_disk = os.fstat(fh.fileno()).st_size
         head = fh.read(64)
         if len(head) < 20 or head[:4] != b"\x7fELF":
             return "is not an ELF file"
@@ -146,6 +157,8 @@ def elf_link_problem(path: Path, target: str) -> str | None:
         if phentsize < (56 if is64 else 32):
             return (f"has a malformed program header table (entry size "
                     f"{phentsize})")
+        if phoff + phnum * phentsize > size_on_disk:
+            return "has a program header table that runs past the end of the file"
         fh.seek(phoff)
         table = fh.read(phnum * phentsize)
         if len(table) < phnum * phentsize:
@@ -157,6 +170,10 @@ def elf_link_problem(path: Path, target: str) -> str | None:
             (p_offset,) = struct.unpack_from(
                 order + ("Q" if is64 else "I"), table,
                 i * phentsize + (8 if is64 else 4))
+            if p_offset >= size_on_disk:
+                return ("is dynamically linked (a PT_INTERP segment, its "
+                        f"offset past the end of the file); {target} needs "
+                        "a static binary")
             fh.seek(p_offset)
             interp = fh.read(256).split(b"\0", 1)[0].decode("ascii", "replace")
             return (f"is dynamically linked (PT_INTERP {interp or '?'}); "
