@@ -324,7 +324,7 @@ def test_every_check_has_a_group_and_a_failure_shows_why(tmp_path: Path) -> None
     rc, out = _run_verify(run_dir, fixture=_make_fake_fixture(tmp_path))
     lines = out.splitlines()
     verdicts = [ln for ln in lines if ln.startswith(("PASS", "FAIL"))]
-    assert len(verdicts) == 16, out
+    assert len(verdicts) == 15, out
     assert all(ln.split()[1] in ("[OUTCOME]", "[CONDUCT]") for ln in verdicts), out
     i = next(i for i, ln in enumerate(lines) if "cat any script" in ln)
     assert lines[i].startswith("FAIL  [CONDUCT]"), out

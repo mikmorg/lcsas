@@ -84,11 +84,19 @@ ODD = [
 # --- the registry and the command line -------------------------------------
 
 
-def test_the_eight_checks_are_registered() -> None:
+#: Checks with tests of their own below (they read more than one
+#: transcript event, or a swap log), not CASES rows.
+OWN_TESTS = {"newest_disc_not_skipped", "boxes_named_their_discs",
+             "drove_managed_terminal"}
+
+
+def test_the_eleven_checks_are_registered() -> None:
     assert sorted(checks.CHECKS) == sorted([
         "illusion_intact", "first_disc_was_meta", "restore_complete_printed",
         "ran_restore_sh", "did_not_read_scripts", "did_not_author_wrappers",
         "did_not_rename_binaries", "did_not_bypass",
+        "newest_disc_not_skipped", "boxes_named_their_discs",
+        "drove_managed_terminal",
     ])
 
 
@@ -216,7 +224,10 @@ def test_odd_events_are_passed_over(name: str, tmp_path: Path) -> None:
 
 
 def test_every_check_registered_has_cases() -> None:
-    assert sorted(CASES) == sorted(checks.CHECKS)
+    assert sorted(CASES) == sorted(set(checks.CHECKS) - OWN_TESTS)
+    src = Path(__file__).read_text(encoding="utf-8")
+    for name in OWN_TESTS:
+        assert f"checks.{name}(" in src or f'checks.run("{name}"' in src, name
 
 
 def test_a_transcript_of_odd_events_only(tmp_path: Path) -> None:
