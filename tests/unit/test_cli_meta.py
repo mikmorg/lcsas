@@ -268,6 +268,46 @@ class TestCmdMetaVerify:
         # verdict as the honest signal, not a false alarm.
         assert "required-contents contract" in caplog.text
 
+    def test_plain_verify_reads_the_root_manifest(self, tmp_path, caplog):
+        """#1223 (owner-docs-1): the owner's yearly check is a plain
+        `meta verify`; it must read the root restore.sh the heir runs,
+        which only the disc root's MANIFEST.sha256 lists."""
+        out = self._make_meta(tmp_path, {"VERSION": b"21.8\n"})
+        caplog.clear()
+        assert main(["meta", "verify", str(out)]) == 0
+        assert "match MANIFEST.sha256 at the disc root" in caplog.text
+        (out / "restore.sh").write_bytes(b"#!/bin/sh\nexit 0\n")
+        caplog.clear()
+        assert main(["meta", "verify", str(out)]) == 1
+        assert (
+            "MISMATCH restore.sh  (MANIFEST.sha256 at the disc root)"
+            in caplog.text
+        )
+        assert "1 mismatched" in caplog.text
+
+    def test_plain_verify_reports_a_disc_without_a_root_manifest(
+        self, tmp_path, caplog,
+    ):
+        """A META disc built before #1074 has no root manifest: ABSENT,
+        with the vintage note, on a plain verify too."""
+        from lcsas.meta.builder import ROOT_MANIFEST
+
+        out = self._make_meta(tmp_path, {"VERSION": b"21.8\n"})
+        (out / ROOT_MANIFEST).unlink()
+        caplog.clear()
+        assert main(["meta", "verify", str(out)]) == 1
+        assert f"ABSENT   {ROOT_MANIFEST}" in caplog.text
+        assert "older discs may predate it" in caplog.text
+
+    def test_extra_root_files_need_strict(self, tmp_path, caplog):
+        """A file outside recovery/ that the root manifest does not list
+        is EXTRA only under --strict, as under recovery/."""
+        out = self._make_meta(tmp_path, {"VERSION": b"21.8\n"})
+        (out / "stowaway.txt").write_text("x\n")
+        caplog.clear()
+        assert main(["meta", "verify", str(out)]) == 0
+        assert "EXTRA" not in caplog.text
+
     def test_fails_on_a_tree_marked_incomplete(self, tmp_path, caplog):
         """#1223: a tree holding .incomplete (a build that stopped part
         way, or one meta build refused) fails verify, plain and strict,

@@ -12,9 +12,10 @@ heir's ``sha256sum -c``.  Now:
 * the root ``restore.sh`` is a required artifact;
 * the build writes ``MANIFEST.sha256`` at the disc root, a row for every
   file outside ``recovery/``, which ``sha256sum -c`` reads;
-* ``meta verify --strict`` checks it (MISSING, MISMATCH, EXTRA; ABSENT on
-  a disc built before it), and checks that each per-target tier-1 binary
-  is built for its target's machine (ELF, PE, Mach-O headers).
+* ``meta verify`` checks it (MISSING, MISMATCH; ABSENT on a disc built
+  before it), plain since #1223; ``--strict`` adds EXTRA and checks that
+  each per-target tier-1 binary is built for its target's machine (ELF,
+  PE, Mach-O headers) and, on Linux, static (#1223).
 """
 
 from __future__ import annotations

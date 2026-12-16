@@ -393,19 +393,23 @@ lcsas meta verify <output-dir> [--strict]
 **Steps:**
 
 1. CLI dispatches to `cmd_meta_verify` (`src/lcsas/cli/commands/meta.py`).
-2. It reads `<output>/recovery/MANIFEST.sha256` and recomputes the
-   SHA-256 of every listed file, reporting `MISSING` and `MISMATCH`.
-3. With `--strict`, files present under `recovery/` but *absent* from the
+   A tree that holds `.incomplete` fails at once, with the marker's text.
+2. It reads `<output>/recovery/MANIFEST.sha256` and `MANIFEST.sha256` at
+   the disc root and recomputes the SHA-256 of every listed file,
+   reporting `MISSING` and `MISMATCH` (a root row is marked
+   "MANIFEST.sha256 at the disc root"). So every verify reads the root
+   `restore.sh`, `restore.bat`, `tools/` and `metadata/` (#1223). A disc
+   built before #1074 has no root manifest and reports it `ABSENT`.
+3. With `--strict`, files present on the disc but *absent* from their
    manifest are reported as `EXTRA`. `lcsas meta build` warns about the
-   same files when it builds the tree. `--strict` also:
-   - checks `MANIFEST.sha256` at the disc root the same way (`MISSING`,
-     `MISMATCH`, `EXTRA`, each marked "MANIFEST.sha256 at the disc
-     root"); a disc built before #1074 has none and reports it `ABSENT`;
+   same files under `recovery/` when it builds the tree. `--strict` also:
    - reads the header of every per-target tier-1 binary
      (`lcsas-restore`, `lcsas-ecc`, `lcsas-shares` under
      `recovery/bin/<triple>/`) and reports `ARCH` when its format or
      machine is not the target's (ELF class and `e_machine`, PE
-     `Machine`, Mach-O `cputype`; `src/lcsas/meta/binary_arch.py`);
+     `Machine`, Mach-O `cputype`; `src/lcsas/meta/binary_arch.py`), or
+     when a Linux one is dynamically linked (`PT_INTERP`) or an armv7
+     one is not hard-float (#1223);
    - compares the bundled upstream files with their pinned archives
      (`UPSTREAM`, #832).
 4. Independent of the manifest, it runs the **RST-05 required-contents
@@ -416,8 +420,9 @@ lcsas meta verify <output-dir> [--strict]
 5. Exit 0 when the META disc is intact and complete; exit 1 on any
    issue.
 
-**Expected outcome:** `Meta disc verify PASSED: N files match …; all
-required-contents artifacts present.` on a clean META disc; a per-issue
+**Expected outcome:** `Meta disc verify PASSED: N files match … and M
+match MANIFEST.sha256 at the disc root; all required-contents artifacts
+present.` on a clean META disc; a per-issue
 listing and exit 1 otherwise.
 
 This mirrors `make verify-recovery` (which audits the *build-host* upstream

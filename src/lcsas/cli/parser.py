@@ -1222,15 +1222,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     meta_verify = meta_sub.add_parser(
         "verify",
-        help="Audit a built meta disc against its recovery/MANIFEST.sha256.",
+        help="Audit a built meta disc against its two manifests.",
         description=(
             "Reads every file listed in <output>/recovery/MANIFEST.sha256 "
-            "and confirms each one's SHA-256 matches.  Reports missing "
-            "files, mismatched hashes, and (when --strict) any files "
-            "present under recovery/ that aren't listed in the manifest. "
-            "--strict also checks MANIFEST.sha256 at the disc root, which "
-            "lists every file outside recovery/, and that each tier-1 "
-            "binary is built for its target's machine. "
+            "and in MANIFEST.sha256 at the disc root, which lists every "
+            "file outside recovery/ (restore.sh, restore.bat, tools/, "
+            "metadata/), and confirms each one's SHA-256 matches.  Reports "
+            "missing files, mismatched hashes, and (when --strict) any "
+            "files on the disc that their manifest does not list. "
+            "--strict also checks that each tier-1 binary is built for "
+            "its target's machine. A tree whose build did not finish or "
+            "was refused (it holds .incomplete) fails. "
             "Exits 0 when the meta disc is intact, 1 on any issue."
         ),
     )
@@ -1242,9 +1244,9 @@ def build_parser() -> argparse.ArgumentParser:
     meta_verify.add_argument(
         "--strict", action="store_true",
         help=(
-            "Also flag files absent from their manifest, check the disc "
-            "root's MANIFEST.sha256 and the tier-1 binaries' machine, and "
-            "compare the upstream files with their pinned archives."
+            "Also flag files absent from their manifest, check the "
+            "tier-1 binaries' machine, and compare the upstream files "
+            "with their pinned archives."
         ),
     )
 
