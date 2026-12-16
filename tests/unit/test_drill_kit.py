@@ -8,7 +8,7 @@ kit has the owner's shape (#1223: the META disc built before the second
 backup, the manifest at the second, a third backup never staged), and that
 verify_restore.py finds each set however deep the restore nested it and
 catches a missing, changed, mistyped, re-moded, re-linked, unlinked or
-out-of-date item, and a restore of the backup on no disc.
+out-of-date item, and a folder that holds the backup on no disc.
 """
 
 from __future__ import annotations
@@ -471,15 +471,22 @@ def test_verify_restore_fails_a_restore_of_the_unburned_backup(
         assert corpus.EDITED_AFTER_LAST_BURN not in first[name], name
 
 
+def _main_def():
+    """build_kit.main(), parsed."""
+    import ast
+
+    tree = ast.parse((KIT / "build_kit.py").read_text(encoding="utf-8"))
+    return next(n for n in tree.body
+                if isinstance(n, ast.FunctionDef) and n.name == "main")
+
+
 def _main_calls() -> list[tuple[int, str]]:
     """(line, what) for the steps of build_kit.main() whose order #1223
     pins: each stage(), backup(), real_media_done() and
     lcsas("meta", "build", ...) call, and each corpus.<function>() call."""
     import ast
 
-    tree = ast.parse((KIT / "build_kit.py").read_text(encoding="utf-8"))
-    main = next(n for n in tree.body
-                if isinstance(n, ast.FunctionDef) and n.name == "main")
+    main = _main_def()
     found = []
     for node in ast.walk(main):
         if not isinstance(node, ast.Call):
@@ -526,11 +533,58 @@ def test_the_kit_builds_the_owners_shape() -> None:
 
 def test_real_media_stops_after_the_first_session() -> None:
     """#1223 (g-drill-kit-restore-auto-1): --real-media returns after the
-    first stage, before the META disc and the second backup."""
+    first stage, before the META disc and the second backup.  Line order
+    alone would pass a real_media_done() call that does not end the run:
+    the ``if args.real_media:`` branch, in main's own body (not nested),
+    must end in ``return real_media_done(...)``, and come before the
+    statement that builds the META disc."""
+    import ast
+
     order = [what for _line, what in _main_calls()]
     assert order.count("real_media_done") == 1, order
     assert (order.index("stage") < order.index("real_media_done")
             < order.index("meta build") < order.index("corpus.change_corpus")), order
+
+    main = _main_def()
+    branches = [i for i, n in enumerate(main.body)
+                if isinstance(n, ast.If) and ast.unparse(n.test) == "args.real_media"]
+    assert len(branches) == 1, [ast.unparse(n) for n in main.body
+                                if isinstance(n, ast.If)]
+    at = branches[0]
+    branch = main.body[at]
+    assert isinstance(branch, ast.If)
+    assert not branch.orelse, ast.unparse(branch)
+    last = branch.body[-1]
+    assert isinstance(last, ast.Return), ast.unparse(branch)
+    assert (isinstance(last.value, ast.Call)
+            and isinstance(last.value.func, ast.Name)
+            and last.value.func.id == "real_media_done"), ast.unparse(last)
+
+    meta_line = next(line for line, what in _main_calls() if what == "meta build")
+    meta_at = next(i for i, n in enumerate(main.body)
+                   if n.lineno <= meta_line <= (n.end_lineno or n.lineno))
+    assert at < meta_at, (at, meta_at)
+
+
+def test_real_media_does_not_record_its_session_as_burned() -> None:
+    """#1223: --real-media stages a session for ``lcsas burn`` to write, so
+    it must not record it as burned: the first stage() passes
+    ``mark_burned=not args.real_media``, and no other stage() call passes
+    mark_burned at all (the second session is the kit's, never burned
+    for real)."""
+    import ast
+
+    calls = sorted((n for n in ast.walk(_main_def())
+                    if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                    and n.func.id == "stage"),
+                   key=lambda n: n.lineno)
+    assert len(calls) == 2, [ast.unparse(c) for c in calls]
+    first, *rest = calls
+    marks = [k for k in first.keywords if k.arg == "mark_burned"]
+    assert len(marks) == 1 and not first.args, ast.unparse(first)
+    assert ast.unparse(marks[0].value) == "not args.real_media", ast.unparse(first)
+    for call in rest:
+        assert not call.args and not call.keywords, ast.unparse(call)
 
 
 def test_real_media_writes_the_one_backups_manifest(

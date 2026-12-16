@@ -18,10 +18,10 @@ exactly, as bytes; links are never followed.
 
 Checks, per item: it is there (MISSING), it is the same kind of item (TYPE),
 same content (DIFFERS), same mode (MODE), same link target (LINK), the
-hardlinked names are one file (NOT LINKED), and nothing the newest backup
-deleted came back (OLD: the restore used an older snapshot).  Items in the
-folder that the manifest does not list are printed as EXTRA but do not fail
-the check.
+hardlinked names are one file (NOT LINKED), and nothing the backup on the
+newest data disc deleted came back (OLD: the restore used an older
+snapshot).  Items in the folder that the manifest does not list are printed
+as EXTRA but do not fail the check.
 
 --no-metadata skips modes, symlinks and hardlinks, and says so: use it for
 a folder copied off Windows, which keeps none of them.
@@ -175,8 +175,8 @@ class Checker:
             if root is not None and os.path.lexists(
                     os.path.join(root, os.fsencode(rel))):
                 self.fail("OLD", set_name, rel,
-                          "the newest backup deleted it: the restore used "
-                          "an older snapshot")
+                          "the backup on the newest data disc deleted it: "
+                          "the restore used an older snapshot")
 
     def _check_item(self, set_name: str, rel: str, item: dict, path: bytes,
                     st: os.stat_result) -> bool:

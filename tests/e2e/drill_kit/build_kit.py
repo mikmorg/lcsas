@@ -28,7 +28,8 @@ The kit has the shape of an owner's real archive (#1223):
 
 So a restore that takes "latest" from the META disc's copy, not from the
 newest data disc, brings back the first backup and fails
-verify_restore.py, and so does one of the third.
+verify_restore.py.  The third backup is on no disc, so no restore can
+bring it back.
 
 It drives the real CLI (``python3 -m lcsas`` from ``--project-root``) the
 way an owner would: rustic init/backup, ``init``, ``repo add``,

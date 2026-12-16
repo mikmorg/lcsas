@@ -63,7 +63,8 @@ release and nightly backups go on after the last burn.
 
 So the restore must take "latest" from the newest data disc. A restore of
 the META disc's copy (the first snapshot) fails the check with `OLD`,
-`DIFFERS` and `MISSING` lines; so would a restore of the third.
+`DIFFERS` and `MISSING` lines. The third backup is on no disc, so no restore
+can bring it back.
 
 There is no disc writer, so each session is recorded as burned without one
 (`burn_session(skip_burn=True)`, as the test fixtures do): a snapshot goes on
