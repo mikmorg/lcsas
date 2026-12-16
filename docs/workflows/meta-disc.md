@@ -227,7 +227,11 @@ else is refused, and nothing in it is removed: the root
    contract). If any per-target tier-1/2/3 binary, `lcsas-ecc`, CPython
    tree, or root artifact is missing, the build **fails loud** and lists
    every gap grouped by `APPROVED_TARGET` — unless `--allow-incomplete`
-   was passed (single-arch developer builds).
+   was passed (single-arch developer builds). This gate, the per-repo
+   `keys/` gate and the #437 key gate run after the marker is removed and
+   both manifests are written, so a failing gate writes `.incomplete` back
+   with its reason (`MetaVolumeBuilder.refuse`), and `lcsas meta verify`
+   fails on any tree that holds the marker, printing its text (#1223).
 5. The output directory is then handed to `xorriso` (out of band; not
    part of `meta build` itself) to master into an ISO image, optionally
    with DVDisaster RS03 ECC, and burned the same way as data discs.

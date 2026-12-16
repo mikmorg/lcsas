@@ -268,6 +268,25 @@ class TestCmdMetaVerify:
         # verdict as the honest signal, not a false alarm.
         assert "required-contents contract" in caplog.text
 
+    def test_fails_on_a_tree_marked_incomplete(self, tmp_path, caplog):
+        """#1223: a tree holding .incomplete (a build that stopped part
+        way, or one meta build refused) fails verify, plain and strict,
+        printing the marker's text, though its manifests pass."""
+        out = self._make_meta(tmp_path, {"VERSION": b"21.8\n"})
+        assert main(["meta", "verify", str(out)]) == 0
+        (out / ".incomplete").write_text(
+            "This META disc build was refused; do not burn it.\n"
+            "No Rustic keys for repositories whose packs are on discs: "
+            "family\n"
+        )
+        for strict in ([], ["--strict"]):
+            caplog.clear()
+            assert main(["meta", "verify", str(out), *strict]) == 1
+            assert "FAILED" in caplog.text
+            assert "do not burn it" in caplog.text
+            assert "packs are on discs: family" in caplog.text
+            assert "PASSED" not in caplog.text
+
     def test_reports_absent_root_artifact(self, tmp_path, caplog):
         """A missing root-level restore artifact (outside recovery/) is
         also caught — the contract check is rooted at the output dir."""
@@ -665,6 +684,24 @@ class TestCmdMetaBuildPerRepoKeysNotAllowIncomplete:
         assert "family" in caplog.text
         assert "does NOT cover this" in caplog.text
         assert "--allow-missing-metadata" in caplog.text
+
+    def test_a_refused_build_is_marked_incomplete(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        """#1223: the gate runs after build() removed .incomplete and
+        wrote both manifests; the refusal writes the marker back, with
+        the reason, and meta verify fails on the tree."""
+        db = self._catalog_with_keyless_mirror(tmp_path)
+        rc, out = self._build(
+            db, tmp_path, monkeypatch, extra=("--allow-incomplete",)
+        )
+        assert rc == 1
+        text = (out / ".incomplete").read_text()
+        assert "refused" in text
+        assert "metadata/<repo>/keys" in text and "family" in text
+        caplog.clear()
+        assert main(["meta", "verify", str(out), "--strict"]) == 1
+        assert "No metadata/<repo>/keys for: family" in caplog.text
 
     def test_allow_missing_metadata_downgrades_with_acknowledged_warning(
         self, tmp_path, monkeypatch, caplog

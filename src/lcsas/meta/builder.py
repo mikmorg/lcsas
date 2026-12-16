@@ -505,8 +505,12 @@ def recovery_manifests(recovery_root: Path) -> dict[str, str]:
 #: ``make -C recovery manifest`` makes it; between them the two list
 #: every file on the disc.
 ROOT_MANIFEST = "MANIFEST.sha256"
-#: build()'s in-progress marker, removed when the build ends.
-_INCOMPLETE_MARKER = ".incomplete"
+#: build()'s in-progress marker, removed when the build ends, and
+#: written again with the reason when ``meta build`` refuses the built
+#: tree (``MetaVolumeBuilder.refuse``).  ``meta verify`` fails on a tree
+#: that holds it, printing its text (#1223).
+INCOMPLETE_MARKER = ".incomplete"
+_INCOMPLETE_MARKER = INCOMPLETE_MARKER
 
 #: Every name a META build writes at the top of its output folder, or
 #: an older build wrote there (#1113).  build() removes each one before
@@ -841,10 +845,28 @@ class MetaVolumeBuilder:
         # Last: it hashes every file outside recovery/ (#1074).
         _write_and_sync(self._output / ROOT_MANIFEST, root_manifest(self._output))
 
-        # Build complete — remove the marker
+        # Build complete — remove the marker.  `meta build`'s gates run
+        # after this; a refusal writes it back with the reason (refuse).
         incomplete_marker.unlink(missing_ok=True)
 
         return self._output
+
+    def refuse(self, reason: str) -> None:
+        """Mark the built tree as refused: write the ``.incomplete``
+        marker again, with *reason* (#1223).
+
+        ``meta build`` runs its completeness and key gates after
+        ``build()`` has removed the marker and written both manifests, so
+        without this a refused tree looked finished and ``meta verify``
+        passed it.  ``meta verify`` fails on a tree that holds the
+        marker and prints this text.
+        """
+        _write_and_sync(
+            self._output / INCOMPLETE_MARKER,
+            "This META disc build was refused; do not burn it.\n"
+            f"{reason.rstrip()}\n"
+            "Fix the cause and run 'lcsas meta build' again.\n",
+        )
 
     def _join(self, conn: sqlite3.Connection) -> TableJoin:
         """The config join of the build's config and *conn*: the one

@@ -105,6 +105,7 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
         keys_missing = [m for m in missing if is_per_repo_keys_gap(m)]
         other_missing = [m for m in missing if not is_per_repo_keys_gap(m)]
         gate_failed = False
+        refused: list[str] = []
 
         if other_missing:
             if getattr(args, "allow_incomplete", False):
@@ -144,6 +145,10 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
                     "or pass --allow-incomplete for a dev build."
                 )
                 gate_failed = True
+                refused.append(
+                    f"INCOMPLETE: {len(other_missing)} required artifact(s) "
+                    f"missing: {', '.join(other_missing)}"
+                )
 
         if keys_missing:
             repo_ids = sorted(
@@ -184,8 +189,14 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
                     "disc."
                 )
                 gate_failed = True
+                refused.append(
+                    "No metadata/<repo>/keys for: " + ", ".join(repo_ids)
+                )
 
         if gate_failed:
+            # #1223: the tree looks finished (build() removed the marker
+            # and wrote both manifests); mark it refused, for meta verify.
+            builder.refuse("\n".join(refused))
             return 1
 
     # Issue #367: recommended-contents advisory (WARN only).  A meta disc
@@ -292,6 +303,10 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
                     "  3. `--allow-missing-metadata` to accept the gap for "
                     "this build; the acknowledgement is recorded on the disc."
                 )
+                builder.refuse(
+                    "No Rustic keys for repositories whose packs are on "
+                    "discs: " + ", ".join(r.repo_id for r in gaps)
+                )
                 return 1
 
     logger.info(f"Meta disc built successfully at {output}")
@@ -359,6 +374,18 @@ def cmd_meta_verify(args: argparse.Namespace) -> int:
     bundled upstream files with their pinned archives (#832).
     """
     out = args.output.resolve()
+    # #1223: a build that stopped part way, or that `meta build` refused,
+    # leaves .incomplete; its manifests may still pass every check.
+    from lcsas.meta.builder import INCOMPLETE_MARKER
+    marker = out / INCOMPLETE_MARKER
+    if marker.is_file():
+        text = marker.read_text(encoding="utf-8", errors="replace").strip()
+        logger.error(
+            "Meta disc verify FAILED: %s holds %s, so its build did not "
+            "finish or was refused. Do not burn it. It says:\n%s",
+            out, INCOMPLETE_MARKER, text,
+        )
+        return 1
     manifest_path = out / "recovery" / "MANIFEST.sha256"
     if not manifest_path.is_file():
         logger.error(
