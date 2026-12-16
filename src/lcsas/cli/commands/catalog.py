@@ -389,9 +389,14 @@ def _warn_unrecorded_splits(args: argparse.Namespace, output_db: Path) -> None:
 
     A split made after the newest disc was staged is on no disc, so the
     rebuilt catalog has no record of it, and ``stage`` refuses while
-    lcsas.toml says the password is split.  Splitting again would void
-    the share cards already handed out; ``password split
-    --record-existing`` records the existing split from one card.  Needs
+    lcsas.toml says the password is split: the ``unrecorded`` split
+    drift of an active repository, which ``stage`` refuses whether or
+    not it has packs to stage (#1157).  Splitting again would void the
+    share cards already handed out; ``password split --record-existing``
+    records the existing split from one card.  Each active repository
+    with that drift gets the warning, named by its table (else its
+    catalog name), in that order; a split table the config join refuses
+    gets :func:`_warn_refused_split_table` in its place.  Needs
     ``--config`` to know which repositories are split.
     """
     from lcsas.config.table_join import Reads, TableJoin
@@ -400,24 +405,32 @@ def _warn_unrecorded_splits(args: argparse.Namespace, output_db: Path) -> None:
     config = _load_config_opt(args)
     if config is None or not output_db.is_file():
         return
-    split_repos = [n for n in sorted(config.repositories)
-                   if config.repo_split(n)[0]]
-    if not split_repos:
+    if not config.key_split and not any(
+            config.repo_split(n)[0] for n in config.repositories):
         return
     conn = sqlite3.connect(output_db)
     conn.row_factory = sqlite3.Row
     try:
         join = TableJoin.of(conn, config, reads=Reads.NONE)
-        states = password_states(conn)
-        for name in split_repos:
+        states = password_states(conn, config, join)
+        # (sort name, refused table's refusal or None, drift's K, N)
+        said: list[tuple[str, ValueError | None, int, int]] = []
+        for name in sorted(config.repositories):
+            if not config.repo_split(name)[0]:
+                continue
             try:
-                repo = join.find(name)
+                join.find(name)
             except ValueError as exc:
-                _warn_refused_split_table(conn, join, config, name, exc)
+                said.append((name, exc, 0, 0))
+        for state in states:
+            drift = state.drift
+            if drift is None or drift.kind != "unrecorded":
                 continue
-            if repo is None or states.record_for(repo.repo_id) is not None:
+            said.append((drift.key or drift.name, None, drift.k, drift.n))
+        for name, refusal, k, n in sorted(said, key=lambda s: s[0]):
+            if refusal is not None:
+                _warn_refused_split_table(conn, join, config, name, refusal)
                 continue
-            _, k, n = config.repo_split(name)
             logger.warning(
                 "The rebuilt catalog records no password split for '%s', but "
                 "lcsas.toml says its password is split %d-of-%d: no disc read "

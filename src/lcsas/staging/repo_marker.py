@@ -277,8 +277,8 @@ def repo_markers(
     schema v9+) decides alone.  A record gives ``K-of-N`` and the split
     id; no record gives ``split=none``, even when the config says the
     password is split: no record means no share cards were made (the
-    burn's drift guard), and the guard checks only the sets with packs
-    on the volume, while every set gets a marker.  Only a catalog with
+    burn's drift guard, which checks every active set, #1157; a retired
+    set, which also gets a marker, is never checked).  Only a catalog with
     no ``key_escrow`` table (before v9) falls back to the config's split:
     its table's when the join gives it one, else ``[defaults]``, as the
     drift guard does (never the table of another repository that shares

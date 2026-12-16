@@ -323,10 +323,13 @@ machines, or when staging in advance for an unattended burn.
    disagrees with the recorded split (KEY-08); the override is logged
    as a volume event. Without it, a `SplitDriftError` aborts the stage so a
    disc never prints share instructions that contradict the real split
-   (`cmd_stage`). Every repository of the plan is checked before the burn
-   session is created, so a refused stage leaves no burn session and
-   nothing in the staging area (#747). It does not override the
-   password-change refusal (#956): when the key file a recorded split
+   (`cmd_stage`). Every active repository is checked, whether or not
+   it has packs to stage (every disc carries each active repository's
+   marker and pages, #1157); a retired repository is never checked. The
+   check runs before the burn session is created, so a refused stage
+   leaves no burn session and nothing in the staging area (#747). With
+   the override, every volume of the session logs it. It does not
+   override the password-change refusal (#956): when the key file a recorded split
    was made against is no longer in a mirror (the password was changed
    with `rustic key add` and `key remove`), stage refuses until the new
    password is split (`lcsas password split --repo R`) or the record is

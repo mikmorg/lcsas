@@ -44,7 +44,7 @@ from lcsas.config.settings import LCSASConfig, RepositoryConfig
 from lcsas.config.table_join import Reads, TableJoin
 from lcsas.db.connection import get_connection, get_memory_connection
 from lcsas.db.packs import register_pack
-from lcsas.db.password_state import Split, SplitDate, set_split
+from lcsas.db.password_state import Split, SplitDate, SplitDriftError, set_split
 from lcsas.db.repos import register_repo
 from lcsas.db.schema import create_all
 from lcsas.meta.builder import MetaVolumeBuilder
@@ -588,9 +588,10 @@ def test_prepare_marks_a_set_with_no_recorded_split_as_not_split(
 ) -> None:
     """A third set: key_split=true in the config, no record, no packs.
 
-    The drift guard checks only the sets with packs on this volume, so
-    the burn goes ahead without --allow-split-drift.  Its marker must
-    say split=none: no record means no share cards were made.
+    #1157: the drift guard checks every active set, packs or not, so
+    the stage refuses without --allow-split-drift (up to rc15 it went
+    ahead).  With the override it stages, and the set's marker must say
+    split=none: no record means no share cards were made.
     """
     videos = "5d1e7a3c-2f8b-4c69-a0e4-9b3d6f2c8e17"
     mirror = tmp_path / "mirror"
@@ -611,9 +612,18 @@ def test_prepare_marks_a_set_with_no_recorded_split_as_not_split(
     _seed_repo_packs(conn, PHOTOS, mirror / "photos", 1)
     _seed_repo_packs(conn, DOCUMENTS, mirror / "documents", 10)
 
-    orch = BurnOrchestrator(
+    refusing = BurnOrchestrator(
         config, conn, _iso_writing_xorriso(), MagicMock(),
         prompt=NullOperatorPrompt(),
+    )
+    with pytest.raises(SplitDriftError, match=(
+            "^password split drift for repository 'videos': lcsas.toml "
+            "says split=true 3-of-5 but the catalog records no split ")):
+        refusing.stage(media_type=MediaType.TEST_TINY)
+
+    orch = BurnOrchestrator(
+        config, conn, _iso_writing_xorriso(), MagicMock(),
+        prompt=NullOperatorPrompt(), allow_escrow_drift=True,
     )
     (manifest,) = orch.stage(media_type=MediaType.TEST_TINY).manifests
     root = manifest.staging_path

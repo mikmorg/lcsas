@@ -289,7 +289,7 @@ CASES: dict[str, Case] = {
         defaults=SPLIT_2_OF_3),
     # Each kind of drift at once.  photos: K/N differ; documents: a
     # record the config does not say; videos: a split the catalog does
-    # not record (and no pack: the guard does not see it, #1157).
+    # not record (and no pack: the guard sees it too since #1157).
     "drift": Case([
         Repo("photos", SPLIT_2_OF_3, record=(3, 5, 4242)),
         Repo("documents", record=(2, 4, 311)),
@@ -1034,15 +1034,20 @@ class Rebuilt:
     says: list[str]
 
 
-#: Today the warning follows the ``[repos.X]`` tables of lcsas.toml, by
-#: their names, and not the repositories of the rebuilt catalog: a
-#: repository whose split no table states gets no warning, though
-#: ``stage`` calls that state split drift (``DRIFTS["no table"]``).
+#: The warning follows the split drift ``stage`` refuses (#1157): each
+#: active repository of the rebuilt catalog whose split lcsas.toml states
+#: (its table, else ``[defaults]``) and no record holds, named by its
+#: table, else its catalog name (``DRIFTS["no table"]``).  Up to rc15 it
+#: followed only the ``[repos.X]`` tables, and the "no table" case said
+#: nothing.
 REBUILDS: dict[str, Rebuilt] = {
-    # Split under [defaults], with no table: there is no table to follow.
+    # Split under [defaults], with no table: each repository by its
+    # catalog name, in name order.
     "no table": Rebuilt(
         [Repo("photos", None), Repo("documents", None)],
-        "allow_unverified_repo_format = true\n", []),
+        "allow_unverified_repo_format = true\n",
+        [REBUILT_NO_RECORD.format(name="documents", k=3, n=5),
+         REBUILT_NO_RECORD.format(name="photos", k=3, n=5)]),
     # A table named unlike the catalog name is joined by its mirror path,
     # and a rebuilt catalog holds no mirror path: the table is joined to
     # no repository there.
