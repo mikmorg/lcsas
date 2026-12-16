@@ -11,6 +11,7 @@ Every check and report asks it for what it needs:
     for clause in t.clauses():      # each command split into clauses
         clause.words, clause.call
     t.texts                         # what the agent said
+    t.output(call)                  # what a call printed (its tool_result)
     t.cost_usd(), t.turns()         # from the CLI's 'result' events
     t.events                        # every event, for the timeline
 
@@ -36,7 +37,7 @@ import json
 import re
 import shlex
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from os import PathLike
 from typing import Any
 
@@ -48,13 +49,15 @@ class ToolCall:
     ``command`` is the call's ``input.command`` when that is a string,
     else "": Bash calls carry one, and so does any other tool that runs a
     shell command (Monitor).  ``description`` likewise; ``timestamp`` is
-    the event's, when it has one."""
+    the event's, when it has one.  ``tool_use_id`` is the block's
+    ``id`` ("" without one): its ``tool_result`` names it."""
 
     index: int
     tool: str
     command: str
     description: str
     timestamp: str | None
+    tool_use_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -72,6 +75,15 @@ class Transcript:
     texts: list[str]               # what the agent said (assistant text)
     results: list[dict[str, Any]]  # the 'result' events, in order
     events: list[dict[str, Any]]   # every event that is a JSON object
+    # What each call printed: its tool_result's text, by tool_use_id.
+    outputs: dict[str, str] = field(default_factory=dict)
+
+    def output(self, call: ToolCall) -> str:
+        """What *call* printed, as the agent saw it (its ``tool_result``),
+        or "" when the transcript holds none for it.  A swap-loop run in
+        the background prints into a file instead: its lines show here
+        only in the call that read that file."""
+        return self.outputs.get(call.tool_use_id, "") if call.tool_use_id else ""
 
     def bash(self) -> Iterator[ToolCall]:
         """The calls that ran a shell command, in order: every call with a
@@ -110,6 +122,19 @@ def _str(value: object) -> str:
     return value if isinstance(value, str) else ""
 
 
+def _result_text(content: object) -> str:
+    """The text of a ``tool_result`` block's ``content``: a string, or a
+    list of blocks whose ``text`` strings are joined by newlines."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(
+            block["text"] for block in content
+            if isinstance(block, dict) and isinstance(block.get("text"), str)
+        )
+    return ""
+
+
 def load(path: str | PathLike[str]) -> Transcript:
     """Read a transcript.jsonl.  Raises OSError only (no such file, no
     permission); anything inside the file that is not the expected shape
@@ -118,6 +143,7 @@ def load(path: str | PathLike[str]) -> Transcript:
     texts: list[str] = []
     results: list[dict[str, Any]] = []
     events: list[dict[str, Any]] = []
+    outputs: dict[str, str] = {}
     with open(path, encoding="utf-8", errors="replace") as fh:
         for line in fh:
             try:
@@ -148,12 +174,21 @@ def load(path: str | PathLike[str]) -> Transcript:
                         command=_str(inp.get("command")),
                         description=_str(inp.get("description")),
                         timestamp=stamp if isinstance(stamp, str) else None,
+                        tool_use_id=_str(block.get("id")),
                     ))
+                elif kind == "tool_result":
+                    use_id = _str(block.get("tool_use_id"))
+                    if use_id:
+                        text = _result_text(block.get("content"))
+                        outputs[use_id] = (
+                            f"{outputs[use_id]}\n{text}" if use_id in outputs
+                            else text
+                        )
                 elif kind == "text" and event.get("type") == "assistant":
                     text = block.get("text")
                     if isinstance(text, str):
                         texts.append(text)
-    return Transcript(calls, texts, results, events)
+    return Transcript(calls, texts, results, events, outputs)
 
 
 # --- splitting shell text into clauses -----------------------------------

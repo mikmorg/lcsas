@@ -97,6 +97,10 @@ The words in this file follow `CONTEXT.md`, the project glossary.
   a meta disc built from the drill config and catalog. The kit that
   builds it is `tests/e2e/drill_kit/` (#598): a fixed non-personal
   corpus, the drill config, and `verify_restore.py` to check a restore.
+  It has the shape of a real archive (#1223): the meta disc is built
+  between the two burn sessions, so it is older than the newest data
+  disc, and a third backup is in the mirror and on no disc. A restore
+  must bring back the backup on the newest data disc.
   The lab builds it from the current rc tag for #476 and #474; its README has
   the steps.
 
@@ -106,13 +110,24 @@ The words in this file follow `CONTEXT.md`, the project glossary.
   (`lcsas --config <drill.toml> --catalog <drill.db> …`), never the real ones,
   so no drill volume lands in the master catalog.
 - **#473 (physical disc):** follow `recovery/docs/PHYSICAL_DISC_VALIDATION.txt`,
-  steps 1–5:
-  - Steps 1–2 build a volume from the test corpus on the real media type,
-    and burn it. Size it so the RS03-padded image fits the disc, and
-    capture a sha256 manifest of the sources first.
-  - Step 3 restores blind from the real mount; Step 3b is the disc swap
-    without ENTER (#455), on a desktop that automounts.
-  - Steps 4–5 damage a disc below, then above, the ECC threshold.
+  steps 1–5. They were rewritten for #1223 and have not been run against a
+  real writer yet: note where the file and the screen disagree.
+  - Step 1 builds a volume from the drill kit's test corpus on the real
+    media type: `build_kit.py --real-media --media <type>` stages one
+    session and does not record it as burned. Its `manifest.json` is the
+    ground truth.
+  - Step 2 burns it with `lcsas --config <kit>/drill.toml burn`, as an
+    owner does, plus two more copies to damage, then the META disc.
+  - Step 3 restores from the real drive as an heir does, from the META
+    disc; Step 3b is the disc swap without ENTER (#455), on a desktop
+    that automounts.
+  - Steps 4–5 damage a disc below, then above, the ECC threshold, image
+    it with dd (and ddrescue) and repair it with the META disc's tools
+    (`restore.sh --check-disc`, `lcsas-ecc fix --map`), as RESTORE.txt
+    tells an heir. dvdisaster is only a cross-check.
+  - Steps 3 and 4 pass only when `verify_restore.py` exits 0. Step 5
+    passes when neither `--check-disc` nor the restore exits 0 and
+    `verify_restore.py` shows no DIFFERS line.
   - Fill in the RUN LOG TEMPLATE at the end of that file and commit it
     under `tests/e2e/`, with no personal data (rule 1).
 - **#476 (Windows) and #474 run in the lab**, on a Windows 10 VM on the
@@ -137,6 +152,17 @@ The words in this file follow `CONTEXT.md`, the project glossary.
   the way an heir would. Capture every OS prompt (SmartScreen, Defender,
   UAC, Gatekeeper, quarantine) and every place the docs and the screen
   disagree.
+- **When a drill passes** (#476, #474; #1223): only when
+  `verify_restore.py <kit>/manifest.json <restored folder>` exits 0 for
+  both backup sets. Run it once per set with `--repo photos` and
+  `--repo documents` when they were restored into separate folders, and
+  add `--no-metadata` for a folder copied off Windows. A count of files,
+  or a few files opened by eye, is not a pass. Copy a Windows restore off
+  the VM with `robocopy <restored folder> \\<host>\<share>\restored /E /COPY:DAT /DCOPY:T`
+  (it keeps empty folders and Unicode names). Paste the check's last lines,
+  the rc tag and its commit into the result. The manifest is
+  `manifest.json`; `manifest.sha256` came from kits built before #834, and
+  `verify_restore.py` refuses it.
 - **If a drill fails:** comment on its issue with the build, what
   happened and the evidence, and file a bug. The lab fixes it, sweeps all
   the blind variants, rebuilds the meta disc cleanly and cuts the next rc.

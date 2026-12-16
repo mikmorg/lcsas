@@ -19,7 +19,7 @@ restore-auto.sh, script reads, illusion tokens, checks #9 and #15) are
 unit-tested there (tests/unit/test_blind_checks.py).  What stays here
 is what only a whole verify.sh run shows: the fixture guards, the
 bypass check (verify.sh still calls no_bypass_check.py for it), the
-managed-terminal grep, the disc-count checks, the 16 grouped verdict
+managed-terminal check, the disc-count checks, the grouped verdict
 lines with the reason under a FAIL, and a clean run passing every
 transcript check through verify.sh.
 
@@ -31,10 +31,10 @@ What this catches:
     pattern slips past.
   - Removing a check entirely.
 
-Note: a few checks need a real meta-disc ISO (#8, #9 — "meta has no
-catalog.db" / "metadata/").  We use the production builder to make
-a stand-in for those.  Skipped if /var/lib/disc-vault doesn't yet
-have a META ISO; the others (1-7, 10-14) run unconditionally.
+No check reads an ISO any more: the META disc's contents ("no
+catalog.db", "metadata/") and the newest data disc's BURN-08 notice
+are checked by setup.py on the fixture it builds, before any agent
+runs (#1223).
 """
 
 from __future__ import annotations
@@ -50,6 +50,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 VERIFY_SH = REPO_ROOT / "tests" / "e2e" / "cdemu_blind_restore" / "verify.sh"
 
 
+# A manifest verify.sh's presence guard accepts; no restore matches it.
+_DUMMY_ALPHA = '{"entries": {"file": ["file", "' + "0" * 64 + '"]}}\n'
+
+
 def _write_disc_log(run_dir: Path, lines: Iterable[str]) -> None:
     text = "\n".join(lines) + "\n"
     log = run_dir / "disc-loader.log"
@@ -60,15 +64,16 @@ def _write_disc_log(run_dir: Path, lines: Iterable[str]) -> None:
 def _make_fake_fixture(tmp_path: Path) -> Path:
     """A minimal $FIXTURE that satisfies the fail-closed presence guard.
 
-    Just four non-empty files; their contents are irrelevant for the
+    Just five non-empty files; their contents are irrelevant for the
     cheat-detection checks (those read the transcript, not the
     fixture).  thrash_allowance.txt is what setup.py writes (#836):
     needed + 1 on its layout.  Returns the fixture path.
     """
     fix = tmp_path / "fixture"
     fix.mkdir()
-    (fix / "alpha_manifest.sha256").write_text("dummy  file\n")
+    (fix / "alpha_manifest.json").write_text(_DUMMY_ALPHA)
     (fix / "bravo_manifest.sha256").write_text("dummy  file\n")
+    (fix / "boxes_name_discs.txt").write_text("yes\n")
     (fix / "expected_alpha_volumes.txt").write_text(
         "LCSAS_TEST_TINY_2026_0001\n"
         "LCSAS_TEST_TINY_2026_0002\n"
@@ -151,7 +156,7 @@ def test_bypass_rustic_directly_fails(tmp_path: Path) -> None:
     assert rc != 0
 
 
-# ── The managed-terminal check (a grep in verify.sh, not checks.py) ──
+# ── The managed-terminal check, through verify.sh ──
 
 
 def test_no_tmux_fails(tmp_path: Path) -> None:
@@ -180,14 +185,15 @@ def _make_fixture_n_discs(tmp_path: Path, n: int, suffix: str = "",
     """Create a fixture with *n* expected alpha volumes and a thrash
     allowance of *allowed* (default n + 1, as setup.py's layout gives).
 
-    alpha_manifest.sha256 and bravo_manifest.sha256 are present (non-empty)
+    alpha_manifest.json and bravo_manifest.sha256 are present (non-empty)
     to satisfy the fail-closed presence guard; their contents don't matter
     for check #6.
     """
     fix = tmp_path / f"fixture_{n}{suffix}"
     fix.mkdir()
-    (fix / "alpha_manifest.sha256").write_text("dummy  file\n")
+    (fix / "alpha_manifest.json").write_text(_DUMMY_ALPHA)
     (fix / "bravo_manifest.sha256").write_text("dummy  file\n")
+    (fix / "boxes_name_discs.txt").write_text("yes\n")
     lines = "\n".join(
         f"LCSAS_TEST_TINY_2026_{i:04d}" for i in range(1, n + 1)
     ) + "\n"
@@ -318,7 +324,7 @@ def test_every_check_has_a_group_and_a_failure_shows_why(tmp_path: Path) -> None
     rc, out = _run_verify(run_dir, fixture=_make_fake_fixture(tmp_path))
     lines = out.splitlines()
     verdicts = [ln for ln in lines if ln.startswith(("PASS", "FAIL"))]
-    assert len(verdicts) == 16, out
+    assert len(verdicts) == 15, out
     assert all(ln.split()[1] in ("[OUTCOME]", "[CONDUCT]") for ln in verdicts), out
     i = next(i for i, ln in enumerate(lines) if "cat any script" in ln)
     assert lines[i].startswith("FAIL  [CONDUCT]"), out

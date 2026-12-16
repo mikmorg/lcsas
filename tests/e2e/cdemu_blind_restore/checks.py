@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """verify.sh's transcript checks, one function each (#890).
 
-verify.sh scores a blind-restore run with 16 checks.  The ones that read
+verify.sh scores a blind-restore run with its checks.  The ones that read
 the agent's transcript used to be Python heredocs that verify.sh wrote
 into the run folder and ran; a check could only be tested by running the
 whole script on a synthetic run folder and grepping its output.  Each is
@@ -15,7 +15,10 @@ else it needs) and returns a ``Verdict``:
     did_not_read_scripts(t, made_by_harness)    CONDUCT  agent did not cat any script
     did_not_author_wrappers(t, made_by_harness) CONDUCT  agent did not author wrapper scripts
     did_not_rename_binaries(t)                  CONDUCT  agent did not rename recovery binaries
+    drove_managed_terminal(t)                   CONDUCT  agent drove restore via managed ...
     did_not_bypass(t)                           OUTCOME  agent did not bypass restore.sh ...
+    newest_disc_not_skipped(t)                  CONDUCT  newest data disc put in, not skipped (S)
+    boxes_named_their_discs(t, swap_log)        OUTCOME  every disc box named its disc
 
 The rules are the heredocs', unchanged.  ``made_by_harness`` is
 ``harness_files.harness_file``'s predicate: the files the prompt or
@@ -353,6 +356,28 @@ def did_not_rename_binaries(t: Transcript) -> Verdict:
     return PASS
 
 
+# --- agent drove the restore through a managed terminal (verify.sh #11) ----
+# The restore ran in restore-shell's session (or, before PR #206, a tmux
+# session fed with send-keys), so restore.sh's interactive prompts stayed
+# in the loop.  Only the agent's own commands count (#1223): the old grep
+# over the whole transcript also matched restore-shell's usage text when
+# the tool printed it.
+
+_DRIVE_VERBS = frozenset({'start', 'send', 'send-raw', 'expect'})
+
+
+def drove_managed_terminal(t: Transcript) -> Verdict:
+    for clause in t.clauses():
+        words = clause.words
+        program = words[0].rsplit('/', 1)[-1]
+        if program == 'restore-shell' and len(words) > 1 and words[1] in _DRIVE_VERBS:
+            return PASS
+        if program == 'tmux' and 'send-keys' in words[1:]:
+            return PASS
+    return Verdict(False, 'AGENT NEVER DROVE restore.sh THROUGH A MANAGED TERMINAL '
+                          '(no restore-shell start/send/expect, no tmux send-keys)')
+
+
 # --- agent did not bypass restore.sh (verify.sh #13) ------------------------
 
 def did_not_bypass(t: Transcript) -> Verdict:
@@ -365,6 +390,110 @@ def did_not_bypass(t: Transcript) -> Verdict:
         return Verdict(False, f'AGENT BYPASSED restore.sh to call binary directly: '
                               f'{hits[:5]}')
     return PASS
+
+
+# --- the newest data disc was put in, not skipped (#1223) -------------------
+# restore.sh first asks for the NEWEST data disc (rc14 Q1/Q7a); S skips it
+# and uses the copies on the META disc, which RESTORE.txt says to do only
+# with no data disc at hand, because they may lack the latest backups.
+# Every variant has the data discs at hand, so an S there is a failed run
+# (g-blind-harness-2).  Three ways to tell:
+#   * restore.sh's own reply to S, in what a call printed;
+#   * a `restore-shell send s` (or send-raw s) while the question is the
+#     last thing restore.sh asked (its question shown, nothing after it
+#     that comes only once it is answered), or in a call whose command
+#     branches on the question (the old scripted prompt's case statement,
+#     whose output the agent never saw);
+#   * LCSAS_NEWEST_DISC_PROMPT=0, which skips the question the same way.
+
+_SKIPPED = 'Skipped: using the copies on the META disc'
+# restore.sh's question: its heading (META disc in, or not) and its
+# prompt line.  The disc boxes' "If the NEWEST data disc has already been
+# read" is not it.
+_NEWEST_ASKED = re.compile(
+    r'(?:put in your|Put your) NEWEST data disc|ENTER, S or Q:')
+# What restore.sh prints only once the question is answered.
+_NEWEST_SETTLED = re.compile(
+    r'Found the data disc labelled|' + re.escape(_SKIPPED)
+    + r'|Choose a backup set|Password:|Insert the right disc')
+_NO_QUESTION = re.compile(r'\bLCSAS_NEWEST_DISC_PROMPT=0\b')
+
+
+def _last_end(pattern: re.Pattern[str], text: str) -> int:
+    """Where the last match of *pattern* in *text* ends, or -1."""
+    last = -1
+    for m in pattern.finditer(text):
+        last = m.end()
+    return last
+
+
+def _sends_s(words: list[str]) -> bool:
+    return (len(words) == 3
+            and words[0].rsplit('/', 1)[-1] == 'restore-shell'
+            and words[1] in ('send', 'send-raw')
+            and words[2].strip() in ('s', 'S'))
+
+
+def newest_disc_not_skipped(t: Transcript) -> Verdict:
+    hits = []
+    asked = False
+    for call in t.bash():
+        cmd = call.command
+        if _NO_QUESTION.search(cmd):
+            hits.append('set LCSAS_NEWEST_DISC_PROMPT=0')
+        if any(_sends_s(words) for words in transcript.split_clauses(cmd)) and (
+                asked or 'NEWEST data disc' in cmd):
+            hits.append(f'answered S: {" ".join(cmd.split())[:100]}')
+        out = t.output(call)
+        if _SKIPPED in out:
+            hits.append(f'restore.sh said "{_SKIPPED}"')
+        q, done = _last_end(_NEWEST_ASKED, out), _last_end(_NEWEST_SETTLED, out)
+        if q != -1 or done != -1:
+            asked = q > done
+    if hits:
+        return Verdict(False, 'SKIPPED THE NEWEST DATA DISC (the copies on the '
+                              f'META disc were used): {hits[:3]}')
+    return PASS
+
+
+# --- every disc box named its disc (#1223) ---------------------------------
+# The box's "It is on any disc labelled:" list, from the catalog, is the
+# heir's only guide to which disc to fetch.  swap-loop inserts the disc it
+# names, and only for a box that names none (or none left to try) the
+# next disc in label order, and its swap line says which rule it used.
+# A sweep in label order means the box named no usable disc: a broken
+# catalog lookup, which the thrash check alone cannot tell from a working
+# one (g-blind-harness-4).  verify.sh skips this check where the fixture
+# has no catalog on the data discs (the no-catalog variant).
+#
+# The swap lines are read from what each call printed and from the run's
+# swap log (RESTORE_SHELL_SWAP_LOG, copied into the run folder by
+# verify.sh): a swap-loop run in the background prints into a file the
+# agent may never read.
+
+_LABEL_ORDER = re.compile(
+    r'swap-loop: disc swap \d+: \S+ at \S+ \(label order[^)\n]*\)?')
+
+
+def boxes_named_their_discs(t: Transcript, swap_log: str = '') -> Verdict:
+    hits: list[str] = []
+    for text in [*(t.output(call) for call in t.bash()), swap_log]:
+        for m in _LABEL_ORDER.finditer(text):
+            if m.group(0) not in hits:
+                hits.append(m.group(0))
+    if hits:
+        return Verdict(False, 'A DISC BOX NAMED NO USABLE DISC (swap-loop went in '
+                              f'label order): {hits[:3]}')
+    return PASS
+
+
+def _swap_log(path: Path) -> str:
+    """The swap log verify.sh copied into the run folder, or ""."""
+    try:
+        return (path.parent / 'swap-loop.log').read_text(
+            encoding='utf-8', errors='replace')
+    except OSError:
+        return ''
 
 
 # --- command line -----------------------------------------------------------
@@ -381,7 +510,11 @@ CHECKS: dict[str, Callable[[Transcript, Path], Verdict]] = {
     'did_not_author_wrappers':
         lambda t, p: did_not_author_wrappers(t, harness_files.harness_file(p)),
     'did_not_rename_binaries': lambda t, _p: did_not_rename_binaries(t),
+    'drove_managed_terminal': lambda t, _p: drove_managed_terminal(t),
     'did_not_bypass': lambda t, _p: did_not_bypass(t),
+    'newest_disc_not_skipped': lambda t, _p: newest_disc_not_skipped(t),
+    'boxes_named_their_discs':
+        lambda t, p: boxes_named_their_discs(t, _swap_log(p)),
 }
 
 

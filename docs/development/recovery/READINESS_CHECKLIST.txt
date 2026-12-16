@@ -276,8 +276,8 @@ row per variant.  An empty or stale row is itself the finding.
 Per project policy the blind-restore agent runs on HAIKU only (not
 sonnet/opus); record the model so a future reader can trust the score.
 A passing drill is a full score — every check green.  (verify.sh
-currently runs 16 checks; rows recorded before the 16th check landed
-show /15.)
+currently runs 15 checks, 7 OUTCOME and 8 CONDUCT, since #1223; rows
+recorded before then show /16, and the oldest /15.)
 
   DATE        VARIANT              MODEL   SCORE   COST   FIXTURE BUILT FROM
   ──────────  ───────────────────  ──────  ──────  ─────  ──────────────────

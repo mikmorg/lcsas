@@ -148,7 +148,7 @@ When each worker reports back:
    rebased branch.
 4. **If the change touches the restore path** (see file list
    above): also run `LCSAS_BLIND_ACK_COST=1 make blind-restore`
-   wrapped in `timeout 2700`.  Must score 16/16.  If it
+   wrapped in `timeout 2700`.  Must pass every check.  If it
    doesn't, the PR doesn't ship.  Surface the failure to the
    user; do not merge a red blind run.  (Exception for the rc3,
    rc4 and rc5 batches, and any later rc: one combined sweep on
@@ -222,7 +222,7 @@ regression in one, file an issue instead of redoing the work.
 3. **Adversarial blind-restore variants** — ✅ shipped as
    `make blind-restore-variants` (issue #214): single-tenant,
    5-tenant, no-catalog, tier1-missing, tier1+tier2-missing.
-   Full score required (verify.sh currently runs 16 checks);
+   Full score required (every verify.sh check);
    cost-gated via `LCSAS_BLIND_ACK_COST=1`.
 
 ## Forbidden moves

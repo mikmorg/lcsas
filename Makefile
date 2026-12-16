@@ -211,7 +211,7 @@ BLIND_SUDO = sudo env $(foreach v,$(BLIND_ENV_VARS),$(if $(filter environment co
 # (GATE-06); run_variant.sh reads it.  Each variant is one blind run
 # (real API spend: USD 0.12-0.54 a variant in the rc9 sweep, logged in
 # docs/development/recovery/READINESS_CHECKLIST.txt); remove a variant's
-# line from the ledger once a full score (16/16 today) has been recorded
+# line from the ledger once a full score (15/15 today) has been recorded
 # (a full score while still listed is a strict XPASS — run_variant.sh
 # exits 1 to force the cleanup).
 #
@@ -266,7 +266,7 @@ blind-restore-split-2of5:
 # instructions.  haiku-only, same cost guard.  NOT XFAIL'd: until
 # KEY-01/02/05 land it is expected to fail at STEP 1/STEP 2, and that
 # failure is the signal.  Acceptance gate for heir-doc / keyshare /
-# restore.sh changes: every check (16/16 today) twice consecutively
+# restore.sh changes: every check (15/15 today) twice consecutively
 # before merge.
 blind-restore-split-docs:
 	@if [ "$$LCSAS_BLIND_ACK_COST" != "1" ]; then \

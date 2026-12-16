@@ -3,10 +3,12 @@
 Pins that the corpus is deterministic for a seed and holds the items
 restores get wrong (#834), that the Windows profile holds only names NTFS
 can store, that the drill config splits only ``photos`` (2-of-3, in its own
-table), that the kit refuses a workdir inside the public checkout, and that
+table), that the kit refuses a workdir inside the public checkout, that the
+kit has the owner's shape (#1223: the META disc built before the second
+backup, the manifest at the second, a third backup never staged), and that
 verify_restore.py finds each set however deep the restore nested it and
 catches a missing, changed, mistyped, re-moded, re-linked, unlinked or
-out-of-date item.
+out-of-date item, and a folder that holds the backup on no disc.
 """
 
 from __future__ import annotations
@@ -222,6 +224,21 @@ def test_drill_config_splits_only_photos(tmp_path: Path) -> None:
     assert config.default_media_type.name == "CD700"
 
 
+def test_documents_password_has_a_letter_that_is_not_ascii() -> None:
+    """#1223 (g-drill-kit-restore-auto-8): #476 restores with a password
+    that is not ASCII (#1062), so the documents password has one, in NFC
+    form; photos, split into share cards, stays ASCII."""
+    import unicodedata
+
+    docs = kit.new_password("documents")
+    assert docs.startswith(kit.DOCUMENTS_PASSWORD_PREFIX)
+    assert not docs.isascii()
+    assert unicodedata.is_normalized("NFC", docs)
+    assert len(docs) > len(kit.DOCUMENTS_PASSWORD_PREFIX) + 16
+    assert docs != kit.new_password("documents")
+    assert kit.new_password("photos").isascii()
+
+
 def test_refuses_a_workdir_inside_the_checkout(tmp_path: Path) -> None:
     proc = subprocess.run(
         [sys.executable, str(KIT / "build_kit.py"),
@@ -426,6 +443,172 @@ def test_verify_restore_fails_a_restore_of_the_older_snapshot(
     assert "DIFFERS  photos/album-notes-01.txt" in out
     assert "MODE     photos/private (mode 600).txt  (0600, expected 0640)" in out
     assert "MISSING  photos/added after the first backup.txt" in out
+
+
+def test_verify_restore_fails_a_restore_of_the_unburned_backup(
+    tmp_path: Path, tree: Path,
+) -> None:
+    """#1223: the third backup is on no disc.  Restored anyway, it is not
+    the newest data disc's backup the manifest holds: the file it edited
+    DIFFERS and the one it deleted is MISSING."""
+    first, manifest = _both_states(tree, "s", "windows")
+    corpus.write_manifest(tmp_path / "m.json", manifest)
+    corpus.change_after_last_burn(tree)
+    third = tmp_path / "restored"
+    third.mkdir()
+    subprocess.run(["cp", "-a", str(tree / "photos"), str(third / "photos")],
+                   check=True)
+    proc = _verify(tmp_path / "m.json", third, "--repo", "photos")
+    _rm(third)
+    assert proc.returncode == 1, proc.stdout
+    out = proc.stdout
+    assert f"DIFFERS  photos/{corpus.EDITED_AFTER_LAST_BURN}" in out
+    assert f"MISSING  photos/{corpus.deleted_after_last_burn('photos')}" in out
+    # Both are in the second state of every set, so the third can change them.
+    for name, s in manifest["sets"].items():
+        assert corpus.EDITED_AFTER_LAST_BURN in s["entries"], name
+        assert corpus.deleted_after_last_burn(name) in s["entries"], name
+        assert corpus.EDITED_AFTER_LAST_BURN not in first[name], name
+
+
+def _main_def():
+    """build_kit.main(), parsed."""
+    import ast
+
+    tree = ast.parse((KIT / "build_kit.py").read_text(encoding="utf-8"))
+    return next(n for n in tree.body
+                if isinstance(n, ast.FunctionDef) and n.name == "main")
+
+
+def _main_calls() -> list[tuple[int, str]]:
+    """(line, what) for the steps of build_kit.main() whose order #1223
+    pins: each stage(), backup(), real_media_done() and
+    lcsas("meta", "build", ...) call, and each corpus.<function>() call."""
+    import ast
+
+    main = _main_def()
+    found = []
+    for node in ast.walk(main):
+        if not isinstance(node, ast.Call):
+            continue
+        f = node.func
+        if isinstance(f, ast.Name) and f.id in ("stage", "backup",
+                                                "real_media_done"):
+            found.append((node.lineno, f.id))
+        elif isinstance(f, ast.Name) and f.id == "lcsas":
+            words = [a.value for a in node.args
+                     if isinstance(a, ast.Constant) and isinstance(a.value, str)]
+            if words[:2] == ["meta", "build"]:
+                found.append((node.lineno, "meta build"))
+        elif (isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name)
+              and f.value.id == "corpus"):
+            found.append((node.lineno, f"corpus.{f.attr}"))
+    return sorted(found)
+
+
+def test_the_kit_builds_the_owners_shape() -> None:
+    """#1223 (g-drill-kit-restore-auto-2): the META disc is built after the
+    first burn session and before the second backup, so it is older than
+    the newest data disc; the manifest is the second backup, written
+    before the third changes the corpus; and the third backup is never
+    staged."""
+    calls = _main_calls()
+    order = [what for _line, what in calls]
+
+    def first(what: str) -> int:
+        return order.index(what)
+
+    def last(what: str) -> int:
+        return len(order) - 1 - order[::-1].index(what)
+
+    assert order.count("meta build") == 1, order
+    assert order.count("backup") == 3, order
+    assert order.count("stage") == 2, order
+    assert first("stage") < first("meta build") < first("corpus.change_corpus"), order
+    assert first("corpus.change_corpus") < order.index("backup", first("meta build")), order
+    assert last("stage") < first("corpus.make_manifest"), order
+    assert first("corpus.make_manifest") < first("corpus.change_after_last_burn"), order
+    assert last("stage") < first("corpus.change_after_last_burn") < last("backup"), order
+
+
+def test_real_media_stops_after_the_first_session() -> None:
+    """#1223 (g-drill-kit-restore-auto-1): --real-media returns after the
+    first stage, before the META disc and the second backup.  Line order
+    alone would pass a real_media_done() call that does not end the run:
+    the ``if args.real_media:`` branch, in main's own body (not nested),
+    must end in ``return real_media_done(...)``, and come before the
+    statement that builds the META disc."""
+    import ast
+
+    order = [what for _line, what in _main_calls()]
+    assert order.count("real_media_done") == 1, order
+    assert (order.index("stage") < order.index("real_media_done")
+            < order.index("meta build") < order.index("corpus.change_corpus")), order
+
+    main = _main_def()
+    branches = [i for i, n in enumerate(main.body)
+                if isinstance(n, ast.If) and ast.unparse(n.test) == "args.real_media"]
+    assert len(branches) == 1, [ast.unparse(n) for n in main.body
+                                if isinstance(n, ast.If)]
+    at = branches[0]
+    branch = main.body[at]
+    assert isinstance(branch, ast.If)
+    assert not branch.orelse, ast.unparse(branch)
+    last = branch.body[-1]
+    assert isinstance(last, ast.Return), ast.unparse(branch)
+    assert (isinstance(last.value, ast.Call)
+            and isinstance(last.value.func, ast.Name)
+            and last.value.func.id == "real_media_done"), ast.unparse(last)
+
+    meta_line = next(line for line, what in _main_calls() if what == "meta build")
+    meta_at = next(i for i, n in enumerate(main.body)
+                   if n.lineno <= meta_line <= (n.end_lineno or n.lineno))
+    assert at < meta_at, (at, meta_at)
+
+
+def test_real_media_does_not_record_its_session_as_burned() -> None:
+    """#1223: --real-media stages a session for ``lcsas burn`` to write, so
+    it must not record it as burned: the first stage() passes
+    ``mark_burned=not args.real_media``, and no other stage() call passes
+    mark_burned at all (the second session is the kit's, never burned
+    for real)."""
+    import ast
+
+    calls = sorted((n for n in ast.walk(_main_def())
+                    if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                    and n.func.id == "stage"),
+                   key=lambda n: n.lineno)
+    assert len(calls) == 2, [ast.unparse(c) for c in calls]
+    first, *rest = calls
+    marks = [k for k in first.keywords if k.arg == "mark_burned"]
+    assert len(marks) == 1 and not first.args, ast.unparse(first)
+    assert ast.unparse(marks[0].value) == "not args.real_media", ast.unparse(first)
+    for call in rest:
+        assert not call.args and not call.keywords, ast.unparse(call)
+
+
+def test_real_media_writes_the_one_backups_manifest(
+    tmp_path: Path, tree: Path, capsys,
+) -> None:
+    """--real-media: the manifest is the first (only) backup, with nothing
+    absent, and the kit names the burn to run next."""
+    import argparse
+
+    corpus.build_corpus(tree, "s", "windows")
+    first = corpus.scan_sets(tree)
+    work = tmp_path / "work"
+    work.mkdir()
+    args = argparse.Namespace(profile="windows", seed="s", media="BD25")
+    rc = kit.real_media_done(work, work / "drill.toml", tree, first, args,
+                             [work / "LCSAS_BD25_2026_0001.iso"])
+    assert rc == 0
+    manifest = json.loads((work / "manifest.json").read_text())
+    for name, s in manifest["sets"].items():
+        assert s["entries"] == first[name], name
+        assert s["absent"] == [], name
+    out = capsys.readouterr().out
+    assert f"lcsas --config {work / 'drill.toml'} burn --session latest" in out
+    assert "PHYSICAL_DISC_VALIDATION.txt" in out
 
 
 def test_the_kit_builder_runs_no_retired_lcsas_command() -> None:

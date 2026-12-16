@@ -59,9 +59,10 @@ if str(HERE) not in sys.path:
 import transcript  # noqa: E402
 
 # verify.sh's `check` calls of each group (#827).  A pass needs every one
-# of them to have run and passed; a 0/0 or 15/15 run is not a pass.
+# of them to have run and passed; a 0/0 run, or one that reports fewer
+# checks than these, is not a pass.
 # Pinned against verify.sh by tests/unit/test_blind_runs.py.
-EXPECTED_BY_KIND = {"OUTCOME": 9, "CONDUCT": 7}
+EXPECTED_BY_KIND = {"OUTCOME": 7, "CONDUCT": 8}
 KINDS = tuple(EXPECTED_BY_KIND)
 EXPECTED_CHECKS = sum(EXPECTED_BY_KIND.values())
 

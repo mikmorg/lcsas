@@ -53,6 +53,27 @@ def bash(command: str) -> dict:
     ]}}
 
 
+def ran(command: str, output: str, *, use_id: str,
+        as_blocks: bool = False) -> list[dict]:
+    """A Bash call and what it printed: the tool_use event (with its
+    ``id``) and the user event holding its ``tool_result``.  The CLI
+    writes the result's content as a string, or as a list of text
+    blocks (*as_blocks*)."""
+    content: object = (
+        [{"type": "text", "text": output}] if as_blocks else output
+    )
+    return [
+        {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": use_id, "name": "Bash",
+             "input": {"command": command, "description": "stub"}},
+        ]}},
+        {"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": use_id,
+             "content": content},
+        ]}},
+    ]
+
+
 def said(text: str) -> dict:
     return {"type": "assistant", "message": {"content": [
         {"type": "text", "text": text},

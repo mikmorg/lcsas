@@ -3,10 +3,11 @@
 Tracks the residual variance in blind-restore variants and the
 historical flakes we have since closed.
 
-Scores: verify.sh runs 16 checks today, 9 OUTCOME and 7 CONDUCT
-(#827), and a run passes only when every one of them runs and passes.
-Scores dated before 2026-06 were on the 15-check scale of the time
-(11/15, 15/15); they are kept as recorded.
+Scores: verify.sh runs 15 checks today, 7 OUTCOME and 8 CONDUCT
+(#827, #1223), and a run passes only when every one of them runs and
+passes.  Scores dated before 2026-06 were on the 15-check scale of the
+time (11/15, 15/15), and those from then until #1223 (2026-12) on 16
+checks; they are kept as recorded.
 
 The full variant set driven by `run_variant.sh` is: `default`
 (== `single-key`), `single-tenant`, `5-tenant`, `no-catalog`,
@@ -23,10 +24,10 @@ burns API credits — see the `make blind-restore*` targets).
 | `single-tenant` | stable | promoted cycle 8 (PR #277, closes #256) — no-prompt fast path |
 | `5-tenant` | stable | promoted cycle 7 (2026-05-27) — multi-tenant prompt stress |
 | `no-catalog` | stable | promoted cycle 7 (2026-05-27) — hash-only swap-prompt path |
-| `tier1-missing` | **stable, promoted 2026-06-15** | tier-1 binary absent → restore.sh rides the fallback path; scored 16/16 on two consecutive runs (issue #227) |
+| `tier1-missing` | **stable, promoted 2026-06-15** | tier-1 binary absent → restore.sh skips tier 1 and restores with tier 2 (#1231), with no LCSAS_TIER_FALLBACK (#1223); scored 16/16 on two consecutive runs (issue #227) |
 | `tier1-tier2-missing` | **stable** | promoted cycle 9 2026-05-28 (PR #285 + #286); root cause + fix recorded below |
 | `split-key-2of5` | tooling smoke | scripted prompt spoon-feeds the combiner + restore commands; cheap regression catcher for the share-reconstruction tools |
-| `split-key-docs` | acceptance gate | KEY-04 docs-driven; scenario-only prompt + 2 production `-card.txt` artifacts, agent derives every command from on-disc text. Must pass every check (16/16 today) twice consecutively before any heir-contract change merges |
+| `split-key-docs` | acceptance gate | KEY-04 docs-driven; scenario-only prompt + 2 production `-card.txt` artifacts, agent derives every command from on-disc text. Must pass every check (15/15 today) twice consecutively before any heir-contract change merges |
 | `mixed-split` | 16/16 in the rc9 sweep (one run) | added 2026-11 (#587); one archive: alpha split 2-of-3 in `[repos.alpha]`, bravo ordinary; split-key-docs' prompt and 2 cards, but the data discs and a config-built meta disc carry the per-repository split text |
 | `windows` | NOT BUILT | UX-08 layer-3 restore.bat-under-wine journey. Its blockers (UX-01, INFRA-01) landed, and the owner decided (2026-10-30, #479) to retire it once the manual Windows drill (#476) passes. Fails loud, spending nothing, until then |
 

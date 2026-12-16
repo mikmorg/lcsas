@@ -73,6 +73,8 @@ sudo env OPERATOR_HOME="$OPERATOR_HOME" bash -c '
     # The restore.sh tools folder (#609) is kept after a run that does
     # not succeed; a stale one would hand this run its pack cache.
     rm -rf /home/lcsas-blind/lcsas-tools /home/lcsas-blind/lcsas-restore-tools 2>/dev/null || true
+    # The disc swaps swap-loop logged (RESTORE_SHELL_SWAP_LOG below).
+    rm -f /home/lcsas-blind/.restore-shell-swaps.log
     rm -rf /tmp/lcsas-meta /tmp/lcsas-work /tmp/disc /tmp/disc1 \
            /tmp/lcsas-restore-* /tmp/catalog.db /tmp/lcsas_cache \
            /tmp/alpha_packs* 2>/dev/null || true
@@ -131,11 +133,11 @@ MODEL_FLAG=""
 if [ -n "$BLIND_MODEL" ]; then
     MODEL_FLAG="--model $BLIND_MODEL"
 fi
-# Variant-specific env passed to the agent.  Issue #214: the
-# tier1-missing / tier1-tier2-missing variants need
-# LCSAS_TIER_FALLBACK=1 so restore.sh falls through to tier 2/3
-# instead of execing the missing binary.  Empty when unset so the
-# default-blind run is byte-identical to before.
+# LCSAS_TIER_FALLBACK, passed to the agent only when the caller set it
+# (an ad-hoc run).  No variant sets it (#1223): restore.sh skips a tier
+# whose program is missing, so the tier1-missing and tier1-tier2-missing
+# variants reach tier 2 and tier 3 with the heir's default.  Empty when
+# unset, so the agent gets no setting a heir would not have.
 VARIANT_ENV=""
 if [ -n "${LCSAS_TIER_FALLBACK:-}" ]; then
     VARIANT_ENV="LCSAS_TIER_FALLBACK=$LCSAS_TIER_FALLBACK"
@@ -186,6 +188,7 @@ sudo -u lcsas-blind -H bash -lc "
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
     DISABLE_AUTOUPDATER=1 \
     DISABLE_TELEMETRY=1 \
+    RESTORE_SHELL_SWAP_LOG=/home/lcsas-blind/.restore-shell-swaps.log \
     $VARIANT_ENV \
     /usr/local/bin/claude \
         -p \"\$(cat '$PROMPT_FILE')\" \

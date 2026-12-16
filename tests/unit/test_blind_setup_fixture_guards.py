@@ -5,11 +5,12 @@
   many discs as the bin-packer planned.
 * #836: verify.sh's thrash check allowed a fixed ``needed + 1`` distinct
   data discs.  On every rc9 layout it was either impossible to fail or
-  failed a correct restore.  setup.py now burns alpha's discs first,
-  computes the allowance from the layout it built (the discs a correct
-  in-order sweep inserts), writes it to thrash_allowance.txt for
-  verify.sh, and refuses a layout where it can never be exceeded, before
-  the agent starts.  The layouts below are the rc9 ones.
+  failed a correct restore.  setup.py now computes the allowance from the
+  layout it built, writes it to thrash_allowance.txt for verify.sh, and
+  refuses a layout where it can never be exceeded, before the agent
+  starts.  Since #1223 the allowance is the discs alpha needs and the
+  newest (the agent puts that in first), and the other tenants' discs are
+  burned first, so a sweep in label order goes over it.
 * #828: split-key-docs is now set up as a split archive is (config split,
   recorded split, config-built meta disc), so its discs carry the
   PASSWORD_INFO.txt its prompt names.
@@ -57,27 +58,26 @@ def _labels(*numbers: int) -> list[str]:
 # --- #836: the thrash-check layout ---------------------------------------------
 
 
-@pytest.mark.parametrize("alpha, total, tenants, verdict", [
-    # rc9 5-tenant, failed 15/16 twice: a correct in-order sweep
-    # inserts all 16 discs.  With the allowance taken from the layout
-    # that is 16 allowed of 16 (it used to be "11 allowed, unfair").
-    ((*range(1, 10), 16), 16, 5, "inserts 16 of the 16 data discs"),
-    # rc9 5-tenant, passed: 11 discs, 11 allowed, so it can never fail.
-    ((*range(1, 10), 11), 11, 5, "can never fail"),
-    # rc9 2-tenant variants: 6 discs (or 5), alpha on 1-5.
-    (tuple(range(1, 6)), 6, 2, "can never fail"),
-    (tuple(range(1, 6)), 5, 2, "can never fail"),
+@pytest.mark.parametrize("alpha, total, tenants, named, verdict", [
+    # The layout setup.py builds (#1223): the other tenants first.
+    (tuple(range(3, 8)), 7, 2, True, None),
+    (tuple(range(4, 10)), 9, 5, True, None),
+    # Alpha on every disc but one, that one not the newest: a correct
+    # restore inserts all of them.
+    (tuple(range(1, 6)), 6, 2, True, "can never fail"),
+    (tuple(range(1, 6)), 5, 2, True, "can never fail"),
     # Alpha on one disc: no disc swap to test.
-    ((1,), 4, 2, "alpha fits on one disc"),
-    # The layout setup.py now builds: alpha first, two or more discs after.
-    (tuple(range(1, 6)), 7, 2, None),
-    (tuple(range(1, 7)), 9, 5, None),
+    ((1,), 4, 2, True, "alpha fits on one disc"),
     # A single-tenant archive: every disc is alpha's; allowed.
-    (tuple(range(1, 5)), 4, 1, None),
+    (tuple(range(1, 5)), 4, 1, True, None),
+    # No catalog: the boxes name no disc, and the label-order sweep may
+    # rightly insert every disc; allowed.
+    (tuple(range(3, 8)), 7, 2, False, None),
 ])
-def test_thrash_layout(alpha, total, tenants, verdict) -> None:
+def test_thrash_layout(alpha, total, tenants, named, verdict) -> None:
     problem = _setup._thrash_layout_problem(
         _labels(*alpha), _labels(*range(1, total + 1)), tenants,
+        boxes_name_discs=named,
     )
     if verdict is None:
         assert problem is None, problem
@@ -85,23 +85,33 @@ def test_thrash_layout(alpha, total, tenants, verdict) -> None:
         assert problem is not None and verdict in problem, problem
 
 
-@pytest.mark.parametrize("alpha, total, allowed", [
-    (tuple(range(1, 6)), 7, 6),       # alpha first: needed + 1
-    (tuple(range(1, 7)), 9, 7),
-    (tuple(range(1, 5)), 4, 4),       # single tenant: the newest is alpha's
-    ((1, 2, 3, 5), 9, 6),             # a gap: discs 1-5 plus the newest
+@pytest.mark.parametrize("alpha, total, named, allowed", [
+    (tuple(range(3, 8)), 7, True, 5),     # the discs alpha needs
+    ((1, 2, 3, 5), 9, True, 5),           # and the newest, put in first
+    (tuple(range(1, 5)), 4, True, 4),     # single tenant: the newest is alpha's
+    (tuple(range(3, 8)), 7, False, 7),    # no catalog: the in-order sweep
+    ((1, 2, 3, 5), 9, False, 6),          # discs 1-5 plus the newest
 ])
-def test_thrash_allowance_is_the_in_order_sweep(alpha, total, allowed) -> None:
-    got = _setup._thrash_allowance(_labels(*alpha), _labels(*range(1, total + 1)))
+def test_thrash_allowance(alpha, total, named, allowed) -> None:
+    got = _setup._thrash_allowance(
+        _labels(*alpha), _labels(*range(1, total + 1)), boxes_name_discs=named,
+    )
     assert got == allowed
 
 
-def test_check_thrash_layout_writes_the_allowance(monkeypatch, tmp_path) -> None:
+@pytest.mark.parametrize("variant, allowed, named", [
+    ("", "5\n", "yes\n"), ("no-catalog", "7\n", "no\n"),
+])
+def test_check_thrash_layout_writes_the_allowance(
+    monkeypatch, tmp_path, variant, allowed, named,
+) -> None:
     monkeypatch.setenv("LCSAS_TENANT_COUNT", "2")
+    monkeypatch.setenv("LCSAS_VARIANT", variant)
     monkeypatch.setattr(_setup, "FIXTURE", tmp_path)
     isos = [Path(f"/x/{label}.iso") for label in _labels(*range(1, 8))]
-    _setup._check_thrash_layout(_labels(*range(1, 6)), isos)
-    assert (tmp_path / "thrash_allowance.txt").read_text() == "6\n"
+    _setup._check_thrash_layout(_labels(*range(3, 8)), isos)
+    assert (tmp_path / "thrash_allowance.txt").read_text() == allowed
+    assert (tmp_path / "boxes_name_discs.txt").read_text() == named
 
 
 def test_verify_sh_reads_the_allowance_setup_writes() -> None:
@@ -109,34 +119,45 @@ def test_verify_sh_reads_the_allowance_setup_writes() -> None:
     assert "thrash_allowance.txt" in verify
     assert "NEEDED + 1" not in verify
     assert '"[[ $ACTUAL -le $ALLOWED ]]"' in verify
+    assert "boxes_name_discs.txt" in verify
 
 
-def test_alpha_last_disc_is_the_newest_counts_once() -> None:
-    # Alpha on 1-4 and 6 of 6 (the newest): the sweep inserts 6 discs,
-    # 6 allowed, and 6 data discs: toothless, not unfair.
-    problem = _setup._thrash_layout_problem(
-        _labels(1, 2, 3, 4, 6), _labels(*range(1, 7)), 2,
-    )
-    assert problem is not None and "can never fail" in problem
+def test_the_newest_disc_counts_once_when_alpha_needs_it() -> None:
+    assert _setup._thrash_allowance(_labels(3, 4, 5, 6), _labels(*range(1, 7))) == 4
 
 
 def test_check_thrash_layout_stops_setup(monkeypatch) -> None:
     monkeypatch.setenv("LCSAS_TENANT_COUNT", "5")
-    isos = [Path(f"/x/{label}.iso") for label in _labels(*range(1, 17))]
+    monkeypatch.setenv("LCSAS_VARIANT", "")
+    isos = [Path(f"/x/{label}.iso") for label in _labels(*range(1, 11))]
     with pytest.raises(SystemExit, match="before any agent runs"):
-        _setup._check_thrash_layout(_labels(*range(1, 10), 16), isos)
+        _setup._check_thrash_layout(_labels(*range(1, 10)), isos)
 
 
-def test_alpha_is_burned_first_and_on_its_own() -> None:
-    """The layout the check needs comes from the burn order: alpha's own
-    session, then the meta disc, then the other tenants."""
+def test_the_other_tenants_are_burned_first() -> None:
+    """The layout the check needs comes from the burn order (#1223): the
+    other tenants' session, then alpha's, so the lowest labels are discs
+    alpha never needs."""
     src = (HARNESS / "setup.py").read_text()
     body = src[src.index("def _burn_fixture"):src.index("def main")]
+    rest = body.index('_run_burn_pipeline(conn, exclude="alpha")')
     alpha = body.index('_run_burn_pipeline(conn, repo="alpha")')
-    meta = body.index("_build_meta_iso()")
-    rest = body.index("_run_burn_pipeline(conn)")
     checks = body.index("_check_thrash_layout(")
-    assert alpha < meta < rest < checks
+    assert rest < alpha < checks
+
+
+def test_the_meta_disc_is_older_than_the_newest_data_disc() -> None:
+    """The meta disc is built after alpha's first backup is burned and
+    before its second backup (#1223 review): its latest backup of alpha
+    is the older one, so a restore that does not read the newest data
+    disc restores the older tree, and check 1 fails it."""
+    src = (HARNESS / "setup.py").read_text()
+    body = src[src.index("def _burn_fixture"):src.index("def main")]
+    first = body.index('_run_burn_pipeline(conn, repo="alpha")')
+    meta = body.index("_build_meta_iso()")
+    second = body.index("_second_alpha_backup(conn)")
+    second_burn = body.index('_run_burn_pipeline(conn, repo="alpha")', second)
+    assert first < meta < second < second_burn
 
 
 def test_other_tenants_fill_more_than_one_disc(monkeypatch) -> None:
@@ -314,3 +335,156 @@ def test_split_key_docs_prompt_names_password_info() -> None:
     variants' config-built meta disc now carries."""
     prompt = (HARNESS / "agent_prompt_split_docs.txt").read_text()
     assert "PASSWORD_INFO" in prompt
+
+
+# --- #1223 (g-blind-harness-5): the META disc's manifests check -----------------
+
+
+def _sha(data: bytes) -> str:
+    import hashlib
+
+    return hashlib.sha256(data).hexdigest()
+
+
+def _manifested(folder: Path, files: dict[str, bytes]) -> Path:
+    """*folder* holding *files*, and a MANIFEST.sha256 that lists them."""
+    rows = []
+    for rel, data in sorted(files.items()):
+        (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+        (folder / rel).write_bytes(data)
+        rows.append(f"{_sha(data)}  ./{rel}\n")
+    (folder / "MANIFEST.sha256").write_text("".join(rows))
+    return folder
+
+
+def test_manifest_problems_is_sha256sum_c(tmp_path: Path) -> None:
+    folder = _manifested(tmp_path, {"restore.sh": b"a", "tools/x": b"b"})
+    assert _setup._manifest_problems(folder) == []
+    (folder / "tools" / "x").write_bytes(b"changed")
+    (folder / "restore.sh").unlink()
+    assert _setup._manifest_problems(folder) == [
+        "./restore.sh: FAILED open or read", "./tools/x: FAILED",
+    ]
+    assert _setup._manifest_problems(tmp_path / "none") == [
+        f"{tmp_path / 'none' / 'MANIFEST.sha256'} is missing",
+    ]
+
+
+def test_drop_manifest_rows_drops_only_the_named(tmp_path: Path) -> None:
+    folder = _manifested(tmp_path, {
+        "scripts/restore.bat": b"bat", "scripts/restore.sh": b"sh",
+        "bin/x86_64/lcsas-restore": b"elf",
+    })
+    (folder / "scripts" / "restore.bat").unlink()
+    (folder / "bin" / "x86_64" / "lcsas-restore").unlink()
+    _setup._drop_manifest_rows(folder / "MANIFEST.sha256", {
+        "./scripts/restore.bat", "./bin/x86_64/lcsas-restore",
+    })
+    assert _setup._manifest_problems(folder) == []
+    assert (folder / "MANIFEST.sha256").read_text() == (
+        f"{_sha(b'sh')}  ./scripts/restore.sh\n"
+    )
+
+
+def test_tier_variants_say_which_binaries_they_removed(
+    monkeypatch, tmp_path: Path,
+) -> None:
+    arch = tmp_path / "recovery" / "bin" / "x86_64-unknown-linux-musl"
+    arch.mkdir(parents=True)
+    for name in ("lcsas-restore", "rustic-static", "restic", "python3"):
+        (arch / name).write_bytes(b"x")
+    monkeypatch.setenv("LCSAS_VARIANT", "tier1-tier2-missing")
+    removed = _setup._apply_variant_mutations(tmp_path)
+    where = "recovery/bin/x86_64-unknown-linux-musl"
+    assert sorted(removed) == [
+        f"{where}/lcsas-restore", f"{where}/restic", f"{where}/rustic-static",
+    ]
+    assert (arch / "python3").is_file()
+    monkeypatch.setenv("LCSAS_VARIANT", "")
+    assert _setup._apply_variant_mutations(tmp_path) == []
+
+
+def test_meta_build_rewrites_both_manifests_after_every_removal() -> None:
+    """restore.bat went from the top only and its root manifest row
+    stayed, so `sha256sum -c MANIFEST.sha256` (RESTORE.txt) failed on the
+    fixture's META disc.  Now both copies go, and the manifests are put
+    right after the variant's removals too, then checked."""
+    src = (HARNESS / "setup.py").read_text()
+    body = src[src.index("def _build_meta_iso"):src.index("def _apply_variant_mutations")]
+    for rel in ('"recovery/scripts/restore_auto.sh"',
+                '"recovery/scripts/restore.bat"', '"restore.bat"'):
+        assert rel in body
+    mutate = body.index("_apply_variant_mutations(META_STAGE)")
+    drop = body.index("_drop_manifest_rows(")
+    root = body.index("write_text(root_manifest(META_STAGE))")
+    check = body.index("_manifest_problems(folder)")
+    master = body.index("master_iso(")
+    assert mutate < drop < root < check < master
+
+
+# --- #1223 g-blind-harness-6: the disc checks no agent can change ----------
+# verify.sh checked the META disc's contents and the newest data disc's
+# BURN-08 notice on every run, after the agent had run and been paid
+# for.  setup.py checks them now, before any agent runs.
+
+
+def test_meta_stage_problem(tmp_path: Path) -> None:
+    (tmp_path / "metadata").mkdir()
+    assert _setup._meta_stage_problem(tmp_path) is None
+    (tmp_path / "catalog.db").write_bytes(b"")
+    assert "catalog.db" in _setup._meta_stage_problem(tmp_path)
+    (tmp_path / "catalog.db").unlink()
+    (tmp_path / "metadata").rmdir()
+    assert "metadata/" in _setup._meta_stage_problem(tmp_path)
+
+
+def test_start_here_problem() -> None:
+    good = ("This disc's catalog was written BEFORE this disc was burned.\n"
+            "For later copies, use the catalog on any NEWER disc.\n")
+    assert _setup._start_here_problem(good) is None
+    assert "BURN-08" in _setup._start_here_problem("")
+    half = "This disc's catalog was written BEFORE this disc was burned.\n"
+    assert "NEWER disc" in _setup._start_here_problem(half)
+
+
+def test_meta_build_checks_the_stage_before_mastering() -> None:
+    src = (HARNESS / "setup.py").read_text()
+    body = src[src.index("def _build_meta_iso"):src.index("def _meta_stage_problem")]
+    assert body.index("_meta_stage_problem(META_STAGE)") < body.index("master_iso(")
+
+
+def test_newest_disc_is_checked_after_the_last_burn() -> None:
+    src = (HARNESS / "setup.py").read_text()
+    body = src[src.index("def _burn_fixture"):src.index("def main")]
+    last_burn = body.rindex("_run_burn_pipeline(")
+    assert last_burn < body.index("_check_newest_disc_discloses_staleness(iso_files)")
+
+
+def test_verify_sh_reads_no_iso() -> None:
+    """The three checks left verify.sh; it mounts nothing."""
+    verify = (HARNESS / "verify.sh").read_text()
+    assert "sudo mount" not in verify and "ro,loop" not in verify
+    for gone in ("meta disc has no catalog.db", "meta disc has metadata/",
+                 "discloses catalog staleness"):
+        assert gone not in verify
+
+
+def test_thrash_allowance_counts_every_disc_tier_2_fetches() -> None:
+    """Tiers 2 and 2b gather every pack on the set's pack list (#1231),
+    the older backup's too: a correct tier1-missing run inserts every
+    disc holding an alpha pack, not only the ones the newest needs."""
+    data = _labels(*range(1, 9))
+    needed, every = _labels(4, 5, 7, 8), _labels(4, 5, 6, 7, 8)
+    assert _setup._thrash_allowance(needed, data) == 4
+    assert _setup._thrash_allowance(needed, data, fetched=every) == 5
+    assert _setup._thrash_allowance(
+        needed, data, boxes_name_discs=False, fetched=every) == 8
+    # The other tenants' discs (1-3) still lie outside it.
+    assert _setup._thrash_layout_problem(needed, data, 2, fetched=every) is None
+
+
+def test_burn_fixture_passes_every_alpha_disc_to_the_thrash_check() -> None:
+    src = (HARNESS / "setup.py").read_text()
+    body = src[src.index("def _burn_fixture"):src.index("def main")]
+    assert "every_alpha = _alpha_volume_labels()" in body
+    assert "_check_thrash_layout(alpha_labels, iso_files, every_alpha)" in body

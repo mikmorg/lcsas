@@ -430,14 +430,15 @@ def test_the_packaged_format_page_is_the_one_in_docs() -> None:
 
 def test_data_disc_start_here_keeps_the_lines_the_blind_harness_reads(
         tmp_path: Path) -> None:
-    """tests/e2e/cdemu_blind_restore/verify.sh greps a data disc's
-    START_HERE.txt for these two phrases, each on one line."""
+    """tests/e2e/cdemu_blind_restore/setup.py checks the newest data
+    disc's START_HERE.txt for these two phrases (STALENESS_LINES; it
+    moved there from verify.sh, #1223), each on one line."""
     lines = _data_disc(tmp_path, "mixed")["START_HERE.txt"].splitlines()
-    verify = (REPO_ROOT / "tests" / "e2e" / "cdemu_blind_restore"
-              / "verify.sh").read_text(encoding="utf-8")
+    setup = (REPO_ROOT / "tests" / "e2e" / "cdemu_blind_restore"
+             / "setup.py").read_text(encoding="utf-8")
     for phrase in ("catalog was written BEFORE this disc",
                    "the catalog on any NEWER disc"):
-        assert f"grep -qs '{phrase}'" in verify, phrase
+        assert f'    "{phrase}",' in setup, phrase
         assert any(phrase in line for line in lines), phrase
 
 

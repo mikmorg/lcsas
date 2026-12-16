@@ -8,16 +8,24 @@ step wipes its own prior state before rebuilding.
 Responsibilities (see PLAN.md § setup.py responsibilities):
 
   1. Pre-flight: required binaries on PATH.
-  2. Generate alpha + bravo synthetic data, SHA-256 manifests.
+  2. Generate alpha + bravo synthetic data (alpha's tree with folders, a
+     link, a hardlinked pair, an empty file, a non-ASCII name and a long
+     path; #1223), the other tenants' SHA-256 manifests.
   3. Two rustic repos, distinct passwords, small packs for a realistic
      disc count.
-  4. LCSAS burn pipeline against TEST_TINY media: alpha's discs first,
-     then (after the meta disc) the other tenants'.  A failed burn, or a
-     burn that makes fewer discs than planned, stops the setup (#829).
-  5. Production meta disc + ISO.
+  4. LCSAS burn pipeline against TEST_TINY media: the other tenants'
+     discs first, then alpha's first backup; then the meta disc (older
+     than the newest data disc, as an owner's release-time one is); then
+     alpha's second backup (alpha_manifest.json, the tree verify.sh
+     compares the restore with) and its discs (#1223).  A
+     failed burn, or a burn that makes fewer discs than planned, stops
+     the setup (#829).
+  5. Production meta disc + ISO; setup stops unless its manifests check
+     (#1223).
   6. Vault the ISOs in /var/lib/disc-vault (root-only, 0700).
-  7. Pre-compute expected_alpha_volumes.txt from the catalog, and refuse
-     a disc layout that makes verify.sh's thrash check meaningless (#836).
+  7. Pre-compute expected_alpha_volumes.txt (the discs alpha's newest
+     backup needs) from the catalog, and refuse a disc layout that makes
+     verify.sh's thrash check meaningless (#836).
   8. Compile disc-loader.c, install setuid. Install cdr-robotctl to
      /opt/disc-robot/libexec/.
   9. Ensure cdemu is running and the drive is empty.
@@ -50,12 +58,20 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(REPO_ROOT / "tests" / "e2e"))
 from fixture_lib import (  # noqa: E402
     add_repo,
+    backup_rustic_repo,
     burn_to_isos,
     generate_source_tree,
     init_rustic_repo,
     master_iso,
     set_marker_problems,
 )
+
+# The restored tree's manifest (#1223): written here, compared by verify.sh.
+# Run as root, so leave no root-owned __pycache__ in the harness folder.
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+sys.path.insert(0, str(HERE))
+import tree_manifest  # noqa: E402
 
 # Keep the fixture OUT of /mnt — that path is reserved for the
 # agent's legitimate `sudo mount /dev/sr0 /mnt`, and putting our
@@ -289,6 +305,54 @@ def _write_manifest(path: Path, manifest: dict[str, str]) -> None:
             f.write(f"{sha}  {name_i}\n")
 
 
+# Alpha's tree is more than flat files of one size (#1223,
+# g-blind-harness-8): the restore must rebuild folders, a link, a
+# hardlinked pair, an empty file, a non-ASCII name and a long path.
+# A few KB in all.  verify.sh compares the restored tree with the
+# manifest by relative path, type, link target and SHA-256.
+RICH_PRIVATE_DIR = "private"                     # mode 0700
+RICH_LINK = ("link-to-file_000.bin", "file_000.bin")
+RICH_HARDLINKS = ("hardlink-a.bin", "hardlink-b.bin")
+RICH_EMPTY = "empty.txt"
+RICH_NON_ASCII = "café-ñandú-€.txt"
+RICH_LONG = "/".join(
+    [f"nested-{i:02d}-folder-of-a-long-path" for i in range(1, 9)]
+    + ["a-file-at-the-end-of-a-long-nested-path.bin"]
+)
+
+
+def _add_rich_entries(root: Path) -> None:
+    """Add the entries above to *root* (alpha's source tree)."""
+    private = root / RICH_PRIVATE_DIR
+    private.mkdir()
+    os.chmod(private, 0o700)
+    (private / "note.txt").write_bytes(os.urandom(2048))
+    (root / RICH_LINK[0]).symlink_to(RICH_LINK[1])
+    first, second = RICH_HARDLINKS
+    (root / first).write_bytes(os.urandom(4096))
+    os.link(root / first, root / second)
+    (root / RICH_EMPTY).write_bytes(b"")
+    (root / RICH_NON_ASCII).write_bytes(os.urandom(1024))
+    long_file = root / RICH_LONG
+    long_file.parent.mkdir(parents=True)
+    long_file.write_bytes(os.urandom(3000))
+
+
+# The second backup of alpha (#1223, g-blind-harness-1): two files
+# changed, one deleted, one added.  The agent must restore this one, the
+# newest on the discs, and not the first.
+SECOND_BACKUP_CHANGED = ("file_001.bin", "file_002.bin")
+SECOND_BACKUP_DELETED = "file_003.bin"
+SECOND_BACKUP_ADDED = f"file_{ALPHA_FILES:03d}.bin"
+
+
+def _change_alpha_tree(root: Path) -> None:
+    """Alpha's source tree as it is at its second backup."""
+    for name in (*SECOND_BACKUP_CHANGED, SECOND_BACKUP_ADDED):
+        (root / name).write_bytes(os.urandom(ALPHA_FILE_BYTES))
+    (root / SECOND_BACKUP_DELETED).unlink()
+
+
 # ---------------------------------------------------------------------------
 # Step 3 — rustic repos
 # ---------------------------------------------------------------------------
@@ -305,6 +369,47 @@ def _init_rustic_repo(name: str) -> None:
         password_file=pw_file,
         source_tree=SOURCES / name,
     )
+
+
+def _second_alpha_backup(conn) -> None:
+    """Change alpha's tree, write the manifest verify.sh compares the
+    restore with (alpha_manifest.json), back it up again and register the
+    new packs in the catalog, so the next burn session holds them.
+
+    The manifest is the tree as this backup saw it: the ground truth is
+    the newest snapshot on the discs, not the first (#1223)."""
+    sys.path.insert(0, str(REPO_ROOT / "src"))
+    from lcsas.packs.delta import DeltaAnalyzer
+    from lcsas.packs.scanner import scan_mirror_packs
+
+    root = SOURCES / "alpha"
+    _change_alpha_tree(root)
+    _lock_sources()
+    want = tree_manifest.write(root, FIXTURE / "alpha_manifest.json")
+    backup_rustic_repo(
+        mirror=MIRROR / "alpha", password_file=SECRETS / "alpha.pw",
+        source_tree=root,
+    )
+    scanned = scan_mirror_packs(MIRROR / "alpha").packs
+    new = DeltaAnalyzer(
+        conn, scanned, repo_id=_repo_id(conn, "alpha"),
+    ).register_new_packs()
+    conn.commit()
+    if not new:
+        raise SystemExit(
+            "setup.py: alpha's second backup made no new pack: the fixture "
+            "is broken."
+        )
+    print(f"  alpha: {len(want)} entries, {len(new)} new packs")
+
+
+def _snapshot_pack_ids(name: str) -> list[str]:
+    """The packs of *name*'s newest snapshot (by time), from its mirror."""
+    sys.path.insert(0, str(REPO_ROOT / "src"))
+    from lcsas.packs.snapshot_coverage import packs_for_snapshot
+
+    plan = packs_for_snapshot(MIRROR / name, SECRETS / f"{name}.pw", "latest")
+    return list(plan.required_pack_hashes)
 
 
 # ---------------------------------------------------------------------------
@@ -462,13 +567,16 @@ def _record_splits(conn) -> None:
         record_split(conn, _repo_id(conn, repo), k, n, ident)
 
 
-def _run_burn_pipeline(conn, *, repo: str | None = None) -> list[Path]:
+def _run_burn_pipeline(
+    conn, *, repo: str | None = None, exclude: str | None = None,
+) -> list[Path]:
     """Stage and finish (skip_burn) one burn session of data discs.
 
     The owner's flow, as ``burn_to_isos`` runs it: stage() masters every
     ISO of the session, then burn_session(skip_burn=True) marks the
     volumes VERIFIED.  *repo* limits this session to that tenant's
-    unarchived packs; None takes every unarchived pack.
+    unarchived packs; *exclude* leaves that tenant's out; with neither
+    it takes every unarchived pack.
 
     #829: a failed burn stops the setup here, with the burn's message
     (it used to print "burned 0 data ISOs" and go on to build and vault a
@@ -518,6 +626,9 @@ def _run_burn_pipeline(conn, *, repo: str | None = None) -> list[Path]:
     unarchived = get_unarchived_packs(
         conn, repo_id=_repo_id(conn, repo) if repo is not None else None,
     )
+    if exclude is not None:
+        left_out = _repo_id(conn, exclude)
+        unarchived = [p for p in unarchived if p.repo_id != left_out]
     if not unarchived:
         return []
     pack_sha256s = [p.sha256 for p in unarchived]
@@ -525,7 +636,12 @@ def _run_burn_pipeline(conn, *, repo: str | None = None) -> list[Path]:
     planned = len(orchestrator.plan_volumes(
         orchestrator._packs_by_sha256(pack_sha256s), media,
     ))
-    what = f"{repo}'s packs" if repo is not None else "the remaining packs"
+    if repo is not None:
+        what = f"{repo}'s packs"
+    elif exclude is not None:
+        what = f"the packs of every tenant but {exclude}"
+    else:
+        what = "the remaining packs"
 
     try:
         iso_files = burn_to_isos(
@@ -574,67 +690,99 @@ def _check_burned_fixture(conn, iso_files: list[Path]) -> None:
         )
 
 
-def _thrash_allowance(alpha_labels: list[str], data_labels: list[str]) -> int:
+def _boxes_name_discs() -> bool:
+    """Whether the data discs carry the catalog, so every disc box names
+    its disc: not in the no-catalog variant (#218)."""
+    return os.environ.get("LCSAS_VARIANT", "") != "no-catalog"
+
+
+def _thrash_allowance(
+    needed: list[str], data_labels: list[str], *,
+    boxes_name_discs: bool = True, fetched: list[str] | None = None,
+) -> int:
     """How many distinct data discs a correct restore inserts (#836).
 
-    The prompts' disc-swap loop (``restore-shell swap-loop``) inserts
-    the disc each box names, and only for a box that names none cycles
-    through the discs in label order (#917).  Either way a correct
-    restore inserts at most every disc up to the last alpha disc, plus
-    the newest data disc, which restore.sh offers for its catalog.
-    verify.sh's thrash check allows exactly that many; setup writes it
-    to thrash_allowance.txt.
+    The agent first puts in the newest data disc, at restore.sh's first
+    question (#1223).  Then the prompts' disc-swap loop (``restore-shell
+    swap-loop``) inserts the disc each box names.  Tier 1 and tier 3 ask
+    for the discs the restored snapshot *needs*; tiers 2 and 2b gather
+    every pack of the set's pack list first (#1231), so they ask for
+    every disc holding one of its packs, older backups' too: *fetched*
+    (default: *needed*).  So a correct restore inserts the fetched discs
+    and the newest one.  Only where the boxes name no disc (no catalog
+    on the data discs) does it cycle through the discs in label order
+    (#917): then every disc up to the last fetched one, and the newest.
+    verify.sh's thrash check allows exactly that many; setup writes it to
+    thrash_allowance.txt.
     """
     data = sorted(data_labels)
-    last_alpha = max(data.index(label) for label in alpha_labels)
-    return len(set(data[: last_alpha + 1]) | {data[-1]})
+    fetch = set(needed) | set(fetched or ())
+    if boxes_name_discs:
+        return len(fetch | {data[-1]})
+    last = max(data.index(label) for label in fetch)
+    return len(set(data[: last + 1]) | {data[-1]})
 
 
 def _thrash_layout_problem(
-    alpha_labels: list[str], data_labels: list[str], tenant_count: int,
+    needed: list[str], data_labels: list[str], tenant_count: int,
+    *, boxes_name_discs: bool = True, fetched: list[str] | None = None,
 ) -> str | None:
     """Why verify.sh's thrash check would be meaningless on this fixture
     (#836), or None.
 
     The check allows the agent ``_thrash_allowance()`` distinct data discs.
     It is meaningless when there are no more data discs than that, so no
-    agent can ever fail it (every rc9 layout).  setup.py burns alpha's
-    discs first, so the allowance is ``needed + 1`` and the other tenants'
-    discs, after it, are the ones a thrashing agent would insert.
+    agent can ever fail it (every rc9 layout).  setup.py burns the other
+    tenants' discs first (#1223), so they are the lowest labels: a
+    thrashing agent, or a sweep in label order, inserts them, and they are
+    never needed.
 
     A single-tenant archive has only alpha discs, so the check cannot fail
     there whatever the layout; that is the variant, not the layout, and is
-    allowed.
+    allowed.  So is a fixture whose boxes name no disc (no-catalog): its
+    label-order sweep may rightly insert every disc.
     """
     data = sorted(data_labels)
-    alpha = set(alpha_labels)
-    if not alpha or not alpha <= set(data):
+    alpha = set(needed)
+    if not alpha or not alpha | set(fetched or ()) <= set(data):
         return f"the alpha discs {sorted(alpha)} are not all data discs {data}"
     if len(alpha) < 2:
         return ("alpha fits on one disc, so the agent never swaps discs; "
                 "the multi-disc journey is not tested")
-    allowed = _thrash_allowance(alpha_labels, data_labels)
-    if tenant_count > 1 and len(data) <= allowed:
-        return (f"a correct restore that cycles the discs in label order "
-                f"inserts {allowed} of the {len(data)} data discs (alpha is "
-                f"on {sorted(alpha)}): the thrash check can never fail")
+    allowed = _thrash_allowance(
+        needed, data_labels, boxes_name_discs=boxes_name_discs, fetched=fetched)
+    if tenant_count > 1 and boxes_name_discs and len(data) <= allowed:
+        return (f"a correct restore inserts {allowed} of the {len(data)} "
+                f"data discs (alpha needs {sorted(alpha)}, and the newest "
+                f"is {data[-1]}): the thrash check can never fail")
     return None
 
 
-def _check_thrash_layout(alpha_labels: list[str], iso_files: list[Path]) -> None:
+def _check_thrash_layout(
+    needed: list[str], iso_files: list[Path],
+    fetched: list[str] | None = None,
+) -> None:
     """Stop the setup on a layout that makes the thrash check meaningless,
-    else write the allowance verify.sh reads (thrash_allowance.txt)."""
+    else write the allowance verify.sh reads (thrash_allowance.txt) and
+    whether the boxes name their discs (boxes_name_discs.txt).  *fetched*:
+    every disc holding an alpha pack (see _thrash_allowance)."""
     data_labels = [p.stem for p in iso_files]
-    problem = _thrash_layout_problem(alpha_labels, data_labels, len(_tenants()))
+    named = _boxes_name_discs()
+    problem = _thrash_layout_problem(
+        needed, data_labels, len(_tenants()), boxes_name_discs=named,
+        fetched=fetched)
     if problem is not None:
         raise SystemExit(
             f"setup.py: the fixture's disc layout makes verify.sh's thrash "
             f"check meaningless: {problem}.  The setup stops here, before "
             f"any agent runs."
         )
-    allowed = _thrash_allowance(alpha_labels, data_labels)
+    allowed = _thrash_allowance(
+        needed, data_labels, boxes_name_discs=named, fetched=fetched)
     (FIXTURE / "thrash_allowance.txt").write_text(f"{allowed}\n")
-    print(f"  thrash check: {len(alpha_labels)} alpha discs, "
+    (FIXTURE / "boxes_name_discs.txt").write_text(
+        "yes\n" if named else "no\n")
+    print(f"  thrash check: {len(needed)} alpha discs, "
           f"{allowed} allowed, {len(data_labels)} data discs")
 
 
@@ -645,7 +793,7 @@ def _check_thrash_layout(alpha_labels: list[str], iso_files: list[Path]) -> None
 
 def _build_meta_iso() -> Path:
     sys.path.insert(0, str(REPO_ROOT / "src"))
-    from lcsas.meta.builder import MetaVolumeBuilder
+    from lcsas.meta.builder import MetaVolumeBuilder, root_manifest
 
     if META_STAGE.exists():
         shutil.rmtree(META_STAGE)
@@ -672,30 +820,45 @@ def _build_meta_iso() -> Path:
     # Issue #261 — strip operator-convenience wrappers from the test
     # meta disc.  Real meta discs ship the automation wrapper
     # `recovery/scripts/restore_auto.sh` and the Windows `restore.bat`
-    # beside `restore.sh`, the one restore driver since #689 (which
-    # retired `restore-auto.sh`, `restore_legacy.sh` and `restore_c89.sh`).
-    # The agent prompt forbids running them.  Their presence on the test
-    # fixture is pure temptation — about 1-in-5 haiku runs bypassed the
-    # canonical `restore.sh` path for the old `restore-auto.sh`.  Pull
-    # them out of the fixture so the agent has no choice but the
-    # canonical path.
-    for convenience in ("recovery/scripts/restore_auto.sh", "restore.bat"):
+    # (at the top and under recovery/scripts/) beside `restore.sh`, the
+    # one restore driver since #689 (which retired `restore-auto.sh`,
+    # `restore_legacy.sh` and `restore_c89.sh`).  The agent prompt
+    # forbids running them.  Their presence on the test fixture is pure
+    # temptation — about 1-in-5 haiku runs bypassed the canonical
+    # `restore.sh` path for the old `restore-auto.sh`.  Pull them out of
+    # the fixture so the agent has no choice but the canonical path.
+    removed: list[str] = []
+    for convenience in ("recovery/scripts/restore_auto.sh",
+                        "recovery/scripts/restore.bat", "restore.bat"):
         p = META_STAGE / convenience
         if p.exists():
             p.unlink()
-    # The one under recovery/ carries a MANIFEST.sha256 row; drop it too
-    # so an agent's `sha256sum -c` does not report a file missing.
-    manifest = META_STAGE / "recovery" / "MANIFEST.sha256"
-    if manifest.is_file():
-        gone = {"./scripts/restore_auto.sh"}
-        rows = [
-            line for line in manifest.read_text().splitlines()
-            if line.split("  ", 1)[-1] not in gone
-        ]
-        manifest.write_text("\n".join(rows) + "\n")
+            removed.append(convenience)
+    removed += _apply_variant_mutations(META_STAGE)
+    # #1223 (g-blind-harness-5): the disc must still pass the check
+    # RESTORE.txt prescribes, `sha256sum -c MANIFEST.sha256` in its top
+    # folder (and in recovery/).  recovery/MANIFEST.sha256 loses the rows
+    # of the files removed above; the root one, over every file outside
+    # recovery/ (#1074), is written again from what is left.
+    _drop_manifest_rows(
+        META_STAGE / "recovery" / "MANIFEST.sha256",
+        {f"./{rel[len('recovery/'):]}" for rel in removed
+         if rel.startswith("recovery/")},
+    )
+    (META_STAGE / "MANIFEST.sha256").write_text(root_manifest(META_STAGE))
+    for folder in (META_STAGE, META_STAGE / "recovery"):
+        problems = _manifest_problems(folder)
+        if problems:
+            raise SystemExit(
+                f"setup.py: `sha256sum -c MANIFEST.sha256` would fail in "
+                f"{folder} on the fixture's META disc:\n  "
+                + "\n  ".join(problems[:10])
+            )
 
-    _apply_variant_mutations(META_STAGE)
     _check_set_markers(META_STAGE, require_all=True)
+    problem = _meta_stage_problem(META_STAGE)
+    if problem is not None:
+        raise SystemExit(f"setup.py: the fixture's META disc {problem}.")
     if split and not (META_STAGE / "PASSWORD_INFO.txt").is_file():
         # The split-key prompts send the agent to this file (#828).
         raise SystemExit(
@@ -709,7 +872,58 @@ def _build_meta_iso() -> Path:
     )
 
 
-def _apply_variant_mutations(stage: Path) -> None:
+def _meta_stage_problem(stage: Path) -> str | None:
+    """What is wrong with the META disc's tree, or None (#1223,
+    g-blind-harness-6: verify.sh checked these on every run, after the
+    agent had run and been paid for; no agent can change them).
+
+    It carries no catalog: the restore takes the catalog from a data
+    disc.  It carries metadata/: each set's keys and snapshots."""
+    if (stage / "catalog.db").exists():
+        return "carries a catalog.db (it must not: the data discs do)"
+    if not (stage / "metadata").is_dir():
+        return "has no metadata/ folder"
+    return None
+
+
+# The newest data disc's START_HERE.txt must say its catalog was written
+# before the disc (BURN-08): the copies the last session burned are only
+# in the printed receipt, or a newer disc's catalog.
+STALENESS_LINES = (
+    "catalog was written BEFORE this disc",
+    "the catalog on any NEWER disc",
+)
+
+
+def _start_here_problem(text: str) -> str | None:
+    """Why the newest data disc's START_HERE.txt fails BURN-08, or None."""
+    missing = [line for line in STALENESS_LINES if line not in text]
+    if missing:
+        return ("does not say its catalog is older than the disc (BURN-08): "
+                f"no {missing[0]!r} in START_HERE.txt")
+    return None
+
+
+def _check_newest_disc_discloses_staleness(iso_files: list[Path]) -> None:
+    """BURN-08 on the newest data ISO, read with xorriso (#1223: was a
+    verify.sh check on every run).  The no-catalog variant takes the
+    catalog off the discs but never START_HERE.txt."""
+    newest = max(iso_files, key=lambda p: p.stem)
+    out = FIXTURE / "newest_START_HERE.txt"
+    out.unlink(missing_ok=True)
+    subprocess.run(
+        ["xorriso", "-osirrox", "on", "-indev", str(newest),
+         "-extract", "/START_HERE.txt", str(out)],
+        check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    text = out.read_text(errors="replace") if out.is_file() else ""
+    out.unlink(missing_ok=True)
+    problem = _start_here_problem(text)
+    if problem is not None:
+        raise SystemExit(f"setup.py: the newest data disc {newest.stem} {problem}.")
+
+
+def _apply_variant_mutations(stage: Path) -> list[str]:
     """Issue #214 — mutate the staged meta-disc per LCSAS_VARIANT env.
 
     Supported variants:
@@ -733,13 +947,17 @@ def _apply_variant_mutations(stage: Path) -> None:
                             discs are handled by
                             _apply_data_disc_variant_mutations().
       "" / unset          — no mutation (default fixture).
+
+    Returns the files removed, as paths relative to *stage*, so the
+    caller can drop their manifest rows.
     """
+    removed: list[str] = []
     variant = os.environ.get("LCSAS_VARIANT", "")
     if not variant:
-        return
+        return removed
     bin_root = stage / "recovery" / "bin"
     if not bin_root.is_dir():
-        return
+        return removed
     if variant in ("tier1-missing", "tier1-tier2-missing"):
         for arch_dir in bin_root.iterdir():
             if not arch_dir.is_dir():
@@ -748,6 +966,7 @@ def _apply_variant_mutations(stage: Path) -> None:
                 bin_path = arch_dir / name
                 if bin_path.exists():
                     bin_path.unlink()
+                    removed.append(bin_path.relative_to(stage).as_posix())
                     print(f"[variant {variant}] removed {bin_path}",
                           file=sys.stderr)
     if variant == "tier1-tier2-missing":
@@ -761,8 +980,59 @@ def _apply_variant_mutations(stage: Path) -> None:
                 bin_path = arch_dir / name
                 if bin_path.exists():
                     bin_path.unlink()
+                    removed.append(bin_path.relative_to(stage).as_posix())
                     print(f"[variant {variant}] removed {bin_path}",
                           file=sys.stderr)
+    return removed
+
+
+def _manifest_rows(manifest: Path) -> list[tuple[str, str]]:
+    """The (sha256, path) rows of a ``sha256sum`` manifest, paths as
+    written (``./x``)."""
+    rows = []
+    for line in manifest.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        digest, _, path = line.partition("  ")
+        rows.append((digest, path))
+    return rows
+
+
+def _drop_manifest_rows(manifest: Path, gone: set[str]) -> None:
+    """Remove the rows of *gone* (paths as the manifest writes them,
+    ``./x``) from the ``sha256sum`` manifest *manifest*."""
+    if not gone or not manifest.is_file():
+        return
+    kept = [
+        line for line in manifest.read_text(encoding="utf-8").splitlines()
+        if line.partition("  ")[2] not in gone
+    ]
+    manifest.write_text("".join(f"{line}\n" for line in kept),
+                        encoding="utf-8")
+
+
+def _manifest_problems(folder: Path) -> list[str]:
+    """What ``sha256sum -c MANIFEST.sha256``, run in *folder*, would
+    report: each listed file that is missing or whose hash differs.
+    A folder with no MANIFEST.sha256 is a problem too."""
+    import hashlib
+
+    manifest = folder / "MANIFEST.sha256"
+    if not manifest.is_file():
+        return [f"{manifest} is missing"]
+    problems = []
+    for digest, path in _manifest_rows(manifest):
+        target = folder / path
+        if not target.is_file():
+            problems.append(f"{path}: FAILED open or read")
+            continue
+        h = hashlib.sha256()
+        with open(target, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                h.update(chunk)
+        if h.hexdigest() != digest:
+            problems.append(f"{path}: FAILED")
+    return problems
 
 
 def _apply_data_disc_variant_mutations(staging_path: Path) -> None:
@@ -819,14 +1089,32 @@ def _vault_isos(iso_files: list[Path], meta_iso: Path) -> dict[str, Path]:
 # ---------------------------------------------------------------------------
 
 
-def _write_expected_alpha_volumes() -> list[str]:
-    # By NAME: alpha's id is a UUID (#617).  An empty list would make
-    # verify.sh refuse to score every run (its fixture-presence guard).
+def _write_expected_alpha_volumes(
+    pack_ids: list[str] | None = None,
+) -> list[str]:
+    """The discs a correct restore needs (expected_alpha_volumes.txt).
+
+    *pack_ids*: the packs the restored snapshot needs (#1223: the newest
+    of two; a disc holding only the first one's packs is not needed).
+    None: every pack of alpha's.  An empty list would make verify.sh
+    refuse to score every run."""
+    labels = _alpha_volume_labels(pack_ids)
+    (FIXTURE / "expected_alpha_volumes.txt").write_text(
+        "\n".join(labels) + "\n"
+    )
+    return labels
+
+
+def _alpha_volume_labels(pack_ids: list[str] | None = None) -> list[str]:
+    """The labels of the discs holding alpha's packs (*pack_ids* only,
+    when given), by NAME: alpha's id is a UUID (#617).  A pack of
+    *pack_ids* on no disc, or no disc at all, means the fixture is
+    broken."""
     conn = sqlite3.connect(str(DB_PATH))
     try:
         rows = conn.execute(
             """
-            SELECT DISTINCT v.label
+            SELECT v.label, p.sha256
             FROM packs p
             JOIN repositories r ON p.repo_id = r.repo_id
             JOIN volume_packs vp ON p.pack_id = vp.pack_id
@@ -837,12 +1125,20 @@ def _write_expected_alpha_volumes() -> list[str]:
         ).fetchall()
     finally:
         conn.close()
-    labels = [r[0] for r in rows]
+    if pack_ids is not None:
+        wanted = set(pack_ids)
+        on_discs = {sha for _label, sha in rows}
+        missing = sorted(wanted - on_discs)
+        if missing:
+            raise SystemExit(
+                f"setup.py: {len(missing)} pack(s) of alpha's newest "
+                f"snapshot are on no disc (first: {missing[0][:12]}): the "
+                "fixture is broken"
+            )
+        rows = [(label, sha) for label, sha in rows if sha in wanted]
+    labels = sorted({label for label, _sha in rows})
     if not labels:
         raise SystemExit("no volume holds an alpha pack: the fixture is broken")
-    (FIXTURE / "expected_alpha_volumes.txt").write_text(
-        "\n".join(labels) + "\n"
-    )
     return labels
 
 
@@ -1197,7 +1493,10 @@ def _lock_fixture_dir() -> None:
 
 
 def _generate_sources() -> None:
-    """Step 2: each tenant's synthetic files and SHA-256 manifest."""
+    """Step 2: each tenant's synthetic files; the other tenants' SHA-256
+    manifests (verify.sh's leak check).  Alpha's tree gets the entries of
+    _add_rich_entries too; its manifest is written at its second backup,
+    the one the agent restores (_second_alpha_backup)."""
     tenants = _tenants()
     print(f"  tenants: {', '.join(tenants)}")
     for tenant in tenants:
@@ -1206,7 +1505,10 @@ def _generate_sources() -> None:
         else:
             count, size = SECONDARY_FILES, _secondary_file_bytes(len(tenants))
         manifest = _generate_repo(tenant, count, size)
-        _write_manifest(FIXTURE / f"{tenant}_manifest.sha256", manifest)
+        if tenant == "alpha":
+            _add_rich_entries(SOURCES / tenant)
+        else:
+            _write_manifest(FIXTURE / f"{tenant}_manifest.sha256", manifest)
         print(f"  {tenant}: {len(manifest)} files of {size:,} bytes")
     # verify.sh hard-requires a non-empty bravo_manifest.sha256 (line 25
     # of verify.sh: `sudo test -s`).  When the variant skips bravo,
@@ -1220,38 +1522,78 @@ def _generate_sources() -> None:
         print("  bravo: 0 files (placeholder for verify.sh)")
 
 
+def _lock_sources() -> None:
+    """Lock the source trees from the blind agent: root:root, folders
+    0700, files 0600.  A link is chowned itself, never followed, and
+    keeps its mode (a link has none of its own on Linux)."""
+    for path in SOURCES.rglob("*"):
+        if path.is_symlink():
+            os.chown(path, 0, 0, follow_symlinks=False)
+            continue
+        os.chown(path, 0, 0)
+        os.chmod(path, 0o600 if path.is_file() else 0o700)
+    os.chown(SOURCES, 0, 0)
+    os.chmod(SOURCES, 0o700)
+
+
 def _burn_fixture() -> tuple[list[Path], Path, list[str]]:
     """Steps 4-7: the data discs, the meta disc, and the checks that stop
     the setup before any agent runs when the fixture is broken (#829) or
     its layout makes the thrash check meaningless (#836).
 
-    Alpha's packs are burned first, in a session of their own, so alpha's
-    discs are the first labels and a correct in-order disc sweep stays
-    within verify.sh's allowance; the other tenants' discs follow the meta
-    disc.  Returns (data ISOs, meta ISO, alpha's disc labels).
+    The order (#1223):
+      4a. the other tenants' discs, so they are the lowest labels: a
+          sweep in label order inserts them before any of alpha's, and
+          goes over the thrash allowance;
+      4b. alpha's first backup;
+      5.  the meta disc, built now, as an owner builds one at a release
+          and keeps it while later discs are burned: its latest backup
+          of alpha is the first, so a restore that does not read the
+          newest data disc restores the older tree and fails check 1;
+      4c. alpha's second backup (two files changed, one deleted, one
+          added);
+      4d. alpha's second backup's discs, the newest.
+    The agent must restore the second backup, the newest on the discs.
+    Returns (data ISOs, meta ISO, the disc labels it needs).
     """
-    banner("4a. LCSAS burn — alpha's discs")
+    banner("4a. LCSAS burn — the other tenants' discs")
     conn = _init_burn_db()
     _record_splits(conn)
-    iso_files_alpha = _run_burn_pipeline(conn, repo="alpha")
-    print(f"  burned {len(iso_files_alpha)} data ISOs (alpha)")
+    iso_files = _run_burn_pipeline(conn, exclude="alpha")
+    print(f"  burned {len(iso_files)} data ISOs (other tenants)")
 
-    banner("5. build production meta disc (no catalog)")
+    banner("4b. LCSAS burn — alpha's first backup")
+    first = _run_burn_pipeline(conn, repo="alpha")
+    print(f"  burned {len(first)} data ISOs (alpha, first backup)")
+    iso_files += first
+
+    banner("5. build production meta disc (no catalog), older than the newest disc")
     meta_iso = _build_meta_iso()
     print(f"  meta ISO: {meta_iso}")
 
-    banner("4b. LCSAS burn — the other tenants' discs")
-    iso_files_rest = _run_burn_pipeline(conn)
-    print(f"  burned {len(iso_files_rest)} data ISOs (other tenants)")
-    iso_files = iso_files_alpha + iso_files_rest
+    banner("4c. alpha's second backup")
+    _second_alpha_backup(conn)
+
+    banner("4d. LCSAS burn — alpha's second backup")
+    second = _run_burn_pipeline(conn, repo="alpha")
+    print(f"  burned {len(second)} data ISOs (alpha, second backup)")
+    if not second:
+        raise SystemExit(
+            "setup.py: alpha's second backup made no disc: the fixture is "
+            "broken."
+        )
+    iso_files += second
     _check_burned_fixture(conn, iso_files)
     conn.close()
+    _check_newest_disc_discloses_staleness(iso_files)
     print(f"  total: {len(iso_files)} data ISOs, as planned")
 
     banner("7. compute expected alpha volumes")
-    alpha_labels = _write_expected_alpha_volumes()
-    print(f"  alpha needs {len(alpha_labels)} discs")
-    _check_thrash_layout(alpha_labels, iso_files)
+    alpha_labels = _write_expected_alpha_volumes(_snapshot_pack_ids("alpha"))
+    every_alpha = _alpha_volume_labels()
+    print(f"  alpha's newest backup needs {len(alpha_labels)} discs; "
+          f"its packs are on {len(every_alpha)}")
+    _check_thrash_layout(alpha_labels, iso_files, every_alpha)
     return iso_files, meta_iso, alpha_labels
 
 
@@ -1278,11 +1620,7 @@ def main() -> int:
     # the originals.  After backup these bytes are no longer needed
     # by anything in the test, so chmod 0700 + chown root:root.
     banner("3b. lock source tree (root-only)")
-    for path in SOURCES.rglob("*"):
-        os.chown(path, 0, 0)
-        os.chmod(path, 0o600 if path.is_file() else 0o700)
-    os.chown(SOURCES, 0, 0)
-    os.chmod(SOURCES, 0o700)
+    _lock_sources()
     print(f"  {SOURCES} now root:root 0700 (agent cannot read)")
 
     iso_files, meta_iso, alpha_labels = _burn_fixture()

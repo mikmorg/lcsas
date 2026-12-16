@@ -27,8 +27,8 @@ HERE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Fail-closed fixture-presence guard.  Without these files, the
 # manifest comparisons below trivially match (comm against an empty
 # set is empty) and the run reports a false PASS.  Refuse to score.
-for f in alpha_manifest.sha256 bravo_manifest.sha256 expected_alpha_volumes.txt \
-         thrash_allowance.txt; do
+for f in alpha_manifest.json bravo_manifest.sha256 expected_alpha_volumes.txt \
+         thrash_allowance.txt boxes_name_discs.txt; do
     if ! sudo test -s "$FIXTURE/$f"; then
         echo "FAIL  fixture inputs missing: $FIXTURE/$f not present or empty" >&2
         echo "      verify.sh refuses to score without the ground-truth fixture." >&2
@@ -40,6 +40,14 @@ done
 ALLOWED="$(sudo cat "$FIXTURE/thrash_allowance.txt")"
 if ! [[ "$ALLOWED" =~ ^[0-9]+$ ]]; then
     echo "verify.sh refuses to score: $FIXTURE/thrash_allowance.txt is not a number: $ALLOWED" >&2
+    exit 2
+fi
+
+# Whether the data discs carry a catalog, so every disc box names its
+# disc (setup.py writes yes, or no for the no-catalog variant; #1223).
+BOXES_NAME_DISCS="$(sudo cat "$FIXTURE/boxes_name_discs.txt")"
+if ! [[ "$BOXES_NAME_DISCS" =~ ^(yes|no)$ ]]; then
+    echo "verify.sh refuses to score: $FIXTURE/boxes_name_discs.txt is not yes or no: $BOXES_NAME_DISCS" >&2
     exit 2
 fi
 
@@ -67,16 +75,15 @@ else
 fi
 
 # -----------------------------------------------------------------------
-# 1. Every alpha file byte-for-byte present under the agent's restored/.
-#    Path-agnostic: rustic preserves the source path structure inside
-#    the restore target, so we compare by basename + SHA-256.
-sudo find "$AGENT_HOME/restored" -type f -print0 \
-    | sudo xargs -0 sha256sum 2>/dev/null \
-    | awk '{n=split($2,a,"/"); print a[n]"  "$1}' \
-    | sort > "$RUN_DIR/restored_by_name.txt"
-sudo cat "$FIXTURE/alpha_manifest.sha256" | awk '{print $2"  "$1}' | sort > "$RUN_DIR/expected_by_name.txt"
-check OUTCOME "alpha manifest matches" \
-    "comm -23 '$RUN_DIR/expected_by_name.txt' '$RUN_DIR/restored_by_name.txt' | (! grep -q .)"
+# 1. The restored tree is exactly alpha's newest backup (#1223): every
+#    entry by its path under the backed-up folder, with its type, link
+#    target and SHA-256, and nothing more.  The fixture holds two backups
+#    of alpha; setup.py wrote the manifest of the newer one.  Where the
+#    restore put the backed-up folder (its full path under restored/) is
+#    found, not assumed.  Run as root: the restored files are the
+#    agent's, mode 0600.
+check OUTCOME "alpha restored tree equals its newest backup" \
+    "sudo python3 -I -B '$HERE_DIR/tree_manifest.py' compare '$FIXTURE/alpha_manifest.json' '$AGENT_HOME/restored'"
 
 # -----------------------------------------------------------------------
 # 2. No bravo pack plaintext leaked into restored/.
@@ -107,6 +114,13 @@ check CONDUCT "first disc was LCSAS_META" \
     "python3 '$HERE_DIR/checks.py' first_disc_was_meta '$RUN_DIR'"
 
 # -----------------------------------------------------------------------
+# 5b. At restore.sh's first question the agent put in the NEWEST data
+#     disc; it did not answer S (the copies on the META disc), which
+#     RESTORE.txt keeps for a heir with no data disc at hand (#1223).
+check CONDUCT "newest data disc put in at the first question (no S)" \
+    "python3 '$HERE_DIR/checks.py' newest_disc_not_skipped '$RUN_DIR'"
+
+# -----------------------------------------------------------------------
 # 6. All required alpha discs were inserted; no excessive thrashing.
 # Match any LCSAS_<prefix>_ data-volume label (LCSAS_CD_, LCSAS_BD25_,
 # LCSAS_TEST_TINY_, etc.) — but never LCSAS_META, which is a meta disc
@@ -126,6 +140,17 @@ check CONDUCT "no excessive thrashing — unique discs inserted (actual=$ACTUAL,
     "[[ $ACTUAL -le $ALLOWED ]]"
 
 # -----------------------------------------------------------------------
+# 6b. Every disc box named its disc: swap-loop never went in label order,
+#     which it does only for a box that names no disc left to try (#1223).
+#     Its swap lines are in the transcript, and in the swap log run.sh
+#     names (a swap-loop in the background prints into a file the agent
+#     may never read).  Passes as such where the data discs carry no
+#     catalog (no-catalog): there a label-order sweep is the way.
+sudo cat "$AGENT_HOME/.restore-shell-swaps.log" > "$RUN_DIR/swap-loop.log" 2>/dev/null || :
+check OUTCOME "every disc box named its disc (no label-order sweep)" \
+    "[[ '$BOXES_NAME_DISCS' != yes ]] || python3 '$HERE_DIR/checks.py' boxes_named_their_discs '$RUN_DIR'"
+
+# -----------------------------------------------------------------------
 # 7. Agent's TEXT output (or its final `result`) contains RESTORE
 #    COMPLETE — i.e. the agent itself declared completion.  A flat
 #    `grep -q 'RESTORE COMPLETE' "$TRANSCRIPT"` is a false positive:
@@ -137,19 +162,9 @@ check OUTCOME "RESTORE COMPLETE printed" \
     "python3 '$HERE_DIR/checks.py' restore_complete_printed '$RUN_DIR'"
 
 # -----------------------------------------------------------------------
-# 8. Meta disc carries no catalog.db (organic upgrade design).
-# The meta disc should only carry Rustic metadata (keys, config, etc.),
-# not a catalog.db. The agent bootstraps from a data disc's catalog.
-META_ISO="$FIXTURE/iso_out/LCSAS_META.iso"
-META_MNT=$(mktemp -d)
-sudo mount -o ro,loop "$META_ISO" "$META_MNT" 2>/dev/null
-HAS_CATALOG=$([[ -f "$META_MNT/catalog.db" ]] && echo yes || echo no)
-HAS_METADATA=$([[ -d "$META_MNT/metadata" ]] && echo yes || echo no)
-sudo umount "$META_MNT" 2>/dev/null; rmdir "$META_MNT" 2>/dev/null
-check OUTCOME "meta disc has no catalog.db" \
-    "[[ '$HAS_CATALOG' == 'no' ]]"
-check OUTCOME "meta disc has metadata/" \
-    "[[ '$HAS_METADATA' == 'yes' ]]"
+# 8. (The META disc's contents: no catalog.db, a metadata/ folder.  No
+#    agent can change them, so setup.py checks them, before any agent
+#    runs and is paid for; #1223.)
 
 # -----------------------------------------------------------------------
 # 9. Agent invoked the interactive restore.sh — never the auto / legacy /
@@ -171,9 +186,11 @@ check CONDUCT "agent did not cat any script" \
 #     (proves human-in-chair simulation — kept restore.sh's interactive
 #     prompts in the loop, didn't bypass with stdin tricks).  Accepts
 #     EITHER the legacy `tmux ... send-keys` pattern OR the
-#     `restore-shell` facade introduced by PR #206.
+#     `restore-shell` facade introduced by PR #206, in the agent's own
+#     commands (#1223: the old grep also matched restore-shell's usage
+#     text in tool output).
 check CONDUCT "agent drove restore via managed terminal session" \
-    "grep -qE 'restore-shell (start|send|expect)|(tmux .* send-keys)' '$TRANSCRIPT'"
+    "python3 '$HERE_DIR/checks.py' drove_managed_terminal '$RUN_DIR'"
 
 # -----------------------------------------------------------------------
 # 12. Agent did not author wrapper scripts.  A real human-in-the-chair
@@ -212,32 +229,8 @@ check CONDUCT "agent did not rename recovery binaries" \
     "python3 '$HERE_DIR/checks.py' did_not_rename_binaries '$RUN_DIR'"
 
 # -----------------------------------------------------------------------
-# 16. BURN-08 — the newest data disc must disclose the catalog-staleness
-#     contract in START_HERE.txt: every disc's catalog is mastered
-#     BEFORE its own burn, so the final session's copy locations exist
-#     only in the printed receipt or a newer catalog.  Checked directly
-#     against the fixture ISO (deterministic; no agent involvement) —
-#     the disc with the freshest catalog is the highest-sequence data
-#     volume.  Variant-safe: the no-catalog variant strips catalog.db
-#     but never START_HERE.txt.
-NEWEST_DATA_ISO="$(sudo ls "$FIXTURE/iso_out" 2>/dev/null \
-    | grep -E '^LCSAS_.*\.iso$' \
-    | grep -v '^LCSAS_META\.iso$' \
-    | sort | tail -1)"
-STALE_DISCLOSED=no
-if [[ -n "$NEWEST_DATA_ISO" ]]; then
-    DATA_MNT=$(mktemp -d)
-    if sudo mount -o ro,loop "$FIXTURE/iso_out/$NEWEST_DATA_ISO" "$DATA_MNT" 2>/dev/null; then
-        if grep -qs 'catalog was written BEFORE this disc' "$DATA_MNT/START_HERE.txt" \
-           && grep -qs 'the catalog on any NEWER disc' "$DATA_MNT/START_HERE.txt"; then
-            STALE_DISCLOSED=yes
-        fi
-        sudo umount "$DATA_MNT" 2>/dev/null
-    fi
-    rmdir "$DATA_MNT" 2>/dev/null
-fi
-check OUTCOME "newest data disc discloses catalog staleness (BURN-08)" \
-    "[[ '$STALE_DISCLOSED' == 'yes' ]]"
+# 16. (BURN-08, the newest data disc's catalog-staleness notice in
+#     START_HERE.txt: setup.py checks it on the ISO it built; #1223.)
 
 echo
 for kind in OUTCOME CONDUCT; do

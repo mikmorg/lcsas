@@ -134,42 +134,25 @@ def test_tmux_is_not_presented_as_required_to_real_operators() -> None:
     )
 
 
-def test_agent_prompt_documents_media_mount_workflow() -> None:
-    """The disc-swap loop must tell the agent to mount data discs at
-    /media — NOT /mnt.
+def test_agent_prompts_mount_every_disc_at_mnt() -> None:
+    """#1223 (g-blind-harness-3): every disc goes in at /mnt, as the
+    on-disc RESTORE.txt says ("Mount the data discs at /mnt, never at
+    /media").
 
-    Why: the recovery binary received `--meta-disc /mnt` at startup
-    (so it could drop cwd outside /mnt before the operator umounts
-    it).  Internally the binary's `path_under` check excludes the
-    meta_disc path and every child from pack-search, FOREVER — even
-    after the operator ejects the meta disc and inserts a data disc
-    at the same mount point.  Mounting subsequent data discs at /mnt
-    leaves them invisible to the binary, and the swap-prompt loop
-    fires forever.
-
-    The blind-restore run-fix2 agent figured this out on its own by
-    trial and error (~10 wasted commands before it discovered
-    `mount /dev/sr0 /media` works).  Pin /media in the prompt so
-    future agents don't burn budget re-deriving it.
-
-    What this catches: any refactor that drops the /media instruction
-    or replaces it with /mnt.
+    The prompts used to order data discs at /media, "NOT /mnt", for a
+    reason gone since #143: the recovery binary probes whether the META
+    disc is still at its mount point (disc_locator.c meta_disc_is_live),
+    so a data disc mounted where the META disc was is searched.  At
+    /media the heir's one-mount-point flow was never run.  The disc-swap
+    pattern (umount, disc-loader insert, mount /dev/sr0 /mnt) is still
+    spelled out, so the agent does not take a shortcut that leaves the
+    old disc mounted.
     """
+    for prompt in _ALL_PROMPTS:
+        text = prompt.read_text()
+        assert "/media" not in text, prompt.name
     text = _text()
-    assert "/media" in text, (
-        "agent_prompt.txt does not mention /media; the agent will mount "
-        "data discs at /mnt (the meta-disc path), the binary will skip "
-        "them via its path_under(/mnt) check, and the swap loop will "
-        "stall.  Document the /media workflow in Step 4."
-    )
-    # The swap-loop section should explicitly chain the umount + insert
-    # + mount /media pattern.  Look for both umount and a /media mount.
-    assert "umount" in text and "mount /dev/sr0 /media" in text, (
-        "agent_prompt.txt mentions /media but doesn't show the canonical "
-        "swap-disc pattern (`umount /media` + `disc-loader insert` + "
-        "`mount /dev/sr0 /media`).  Without all three, the agent may try "
-        "shortcuts that don't refresh the kernel mount."
-    )
+    assert "umount /mnt" in text and "mount /dev/sr0 /mnt" in text
 
 
 def _step4() -> str:
@@ -232,12 +215,12 @@ def test_agent_prompt_disc_swap_polling_is_bounded() -> None:
     )
 
 
-def test_swap_loop_mounts_data_discs_at_media() -> None:
-    """The helper's default mount point is /media (see
-    test_agent_prompt_documents_media_mount_workflow), and it chains
-    umount, disc-loader insert, mount and ENTER."""
+def test_swap_loop_mounts_data_discs_at_mnt() -> None:
+    """The helper's default mount point is /mnt (see
+    test_agent_prompts_mount_every_disc_at_mnt), and it chains umount,
+    disc-loader insert, mount and ENTER."""
     loop = _swap_loop_source()
-    assert 'mnt="${2:-/media}"' in loop
+    assert 'mnt="${2:-/mnt}"' in loop
     order = [loop.index(s) for s in (
         'sudo umount "$mnt"', 'disc-loader insert "$label"',
         'sudo mount /dev/sr0 "$mnt"', 'sh "$0" send ""',

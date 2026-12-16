@@ -102,7 +102,7 @@ for variant in [single-key, split-key-2of5]:        # K4.1 then K4.2
     loop:
         run:  LCSAS_BLIND_ACK_COST=1 make blind-restore-<variant>   # haiku, real API spend, ~20 min
         read: the run dir's verify.sh output + transcript.jsonl
-        if every check passed (SCORE: 16/16 today; 15/15 when this ran):  break
+        if every check passed (SCORE: N/N):  break
         diagnose the failing criterion, fix via a worktree agent
         (production code or harness wiring — NOT by weakening verify.sh), re-run.
         BUDGET GUARD: after 3 consecutive failing runs on the same root cause, STOP

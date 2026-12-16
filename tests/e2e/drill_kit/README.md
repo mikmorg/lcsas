@@ -12,7 +12,8 @@ shape on 2026-11-02 (tracker #478):
   the same files and the same `manifest.json`;
 - **two data discs** (CD700) and a **meta disc built from the drill config
   and catalog**, labelled `LCSAS_META` (#588), the way the owner's real meta
-  disc will be built.
+  disc will be built. It is built between the two burn sessions, so it is
+  older than the newest data disc, as the owner's will be (#1223).
 
 ## What the corpus holds (#834)
 
@@ -47,14 +48,28 @@ Two **profiles**, chosen with `--profile`:
 No FIFO: the tiers make pipes since #859 (rc10), but the corpus has none
 yet. `manifest.json` has a `fifo` type for when it does.
 
-**Two snapshots, two burn sessions.** The kit backs each set up, stages a
-burn session, then edits one file, deletes one, renames one, changes a mode,
-adds files, backs up again and stages a second session. So the restore must
-take "latest" from the newest disc (`LCSAS_CD700_<year>_0002`); a restore of
-the first snapshot fails the check. There is no disc writer, so each session
-is recorded as burned without one (`burn_session(skip_burn=True)`, as the
-test fixtures do): a snapshot goes on a disc only when its packs are on
-burned discs or on that session's own discs.
+**Three snapshots, two burn sessions, an older META disc** (#1223): the
+shape of the owner's real archive, where the META disc is made once per
+release and nightly backups go on after the last burn.
+
+1. The kit backs each set up and stages the first burn session.
+2. It builds the META disc. A META disc copies only the snapshots whose
+   packs are on burned discs, so this one holds the first snapshot only.
+3. It edits one file, deletes one, renames one, changes a mode, adds files,
+   backs up again and stages the second session: the newest data disc
+   (`LCSAS_CD700_<year>_0002`). `manifest.json` is this backup.
+4. It edits one more file, deletes one more and backs up a third time. That
+   backup is never staged: it is in the mirror and on no disc.
+
+So the restore must take "latest" from the newest data disc. A restore of
+the META disc's copy (the first snapshot) fails the check with `OLD`,
+`DIFFERS` and `MISSING` lines. The third backup is on no disc, so no restore
+can bring it back.
+
+There is no disc writer, so each session is recorded as burned without one
+(`burn_session(skip_burn=True)`, as the test fixtures do): a snapshot goes on
+a disc only when its packs are on burned discs or on that session's own
+discs.
 
 ## Build it
 
@@ -76,6 +91,14 @@ Add `--profile posix` (and a different `--workdir`) for a Linux or macOS
 kit. `--small` makes a quick kit with few bulk files (the big file stays) to
 check the kit itself; it is not a drill kit.
 
+`--real-media` (with `--media BD25` or the type of your blank discs) is for
+#473, the physical-disc drill: it stops after the first backup, staged and
+**not** recorded as burned, for `lcsas burn` to write to a real disc. It
+builds no META disc and makes no second or third backup; `manifest.json` is
+that one backup. `recovery/docs/PHYSICAL_DISC_VALIDATION.txt` has the steps
+after it. Not yet run against a real writer: unvalidated until the next
+physical drill.
+
 `--workdir` must be an empty directory **outside the checkout**: it holds
 the passwords, the share cards and the catalog, and the repo is public
 (HANDOFF rule 1). Nothing it writes is ever committed. It needs `rustic`,
@@ -87,24 +110,26 @@ It drives the real CLI, in the order an owner would:
 2. `lcsas init`, `repo add`, `password split --repo photos`, `password card --repo documents`;
 3. `scan`, then `stage --media CD700` (the first session's data disc, with ECC),
    recorded as burned;
-4. the corpus changes; a second rustic `backup`, `scan` and `stage` (the
+4. `meta build` + `meta verify --strict`, and xorriso `-V LCSAS_META` for
+   the meta disc ISO;
+5. the corpus changes; a second rustic `backup`, `scan` and `stage` (the
    second session's disc), recorded as burned;
-5. `manifest.json`, read from the corpus tree as the second backup saw it;
-6. `estate card`;
-7. `meta build` + `meta verify --strict`;
-8. xorriso `-V LCSAS_META` for the meta disc ISO.
+6. `manifest.json`, read from the corpus tree as the second backup saw it;
+7. `estate card`;
+8. the corpus changes again, and a third rustic `backup`; no `scan`, no
+   `stage`.
 
 ## What comes out
 
 | Path in `--workdir` | What it is |
 |---|---|
 | `iso/LCSAS_CD700_*.iso` | the two data discs, one per burn session |
-| `iso/LCSAS_META.iso` | the meta disc |
+| `iso/LCSAS_META.iso` | the meta disc, built after the first session: it holds the first snapshot only |
 | `cards/estate-card.txt` | the estate card (it counts the data discs) |
 | `cards/photos-shares/*-card.txt` | the share cards; the stand-in gets **2 of the 3** |
-| `cards/documents-password-card.txt` | the password card; **write the password** from `secrets/documents.pw` into its box |
-| `manifest.json` | every item of each set (name as bytes, type, sha256, mode, link target, hardlink group), and what the newest backup deleted |
-| `drill.toml`, `catalog.db`, `corpus/`, `mirror/`, `staging/`, `secrets/` | the drill archive itself (test data only) |
+| `cards/documents-password-card.txt` | the password card; **write the password** from `secrets/documents.pw` into its box, with its `ü` (see the hand-out below) |
+| `manifest.json` | every item of each set as the second backup (the newest data disc) saw it (name as bytes, type, sha256, mode, link target, hardlink group), and what that backup deleted |
+| `drill.toml`, `catalog.db`, `corpus/`, `mirror/`, `staging/`, `secrets/` | the drill archive itself (test data only); `corpus/` and `mirror/` are at the third backup, which is on no disc |
 
 ## What a staged CD700 kit does not cover
 
@@ -113,7 +138,8 @@ archive goes through:
 
 - **No real media.** The ISOs are never burned or read back from a disc, so
   burn errors, read errors, drive behaviour and disc ageing are not tested
-  (#473 and `recovery/docs/PHYSICAL_DISC_VALIDATION.txt` cover that).
+  (#473, `--real-media` and `recovery/docs/PHYSICAL_DISC_VALIDATION.txt`
+  cover that).
 - **No burn.** The sessions are recorded as burned without `lcsas burn`, so
   the burn, verify-after-burn and label steps are not exercised
   (`make verify-burn-e2e` covers them with CDEmu).
@@ -126,7 +152,17 @@ archive goes through:
 ## Hand-out for the stand-in (#474)
 
 The printed estate card, 2 of the 3 photos share cards, the documents password
-card, and the discs. Nothing else. Insert the discs into the Windows VM as
+card, and the discs. Nothing else.
+
+The documents password starts with a letter that is not ASCII:
+`Jürgen-`, then random letters (#1223). #476 restores with such a password,
+typed and through `LCSAS_PASSWORD`, because wine cannot check restore.bat's
+code page switch for it (#1062). Write the password on the card with that
+`ü`, never as `u` or `ue`: a restore with the wrong letter is refused. On a
+Windows keyboard with no `ü` key, Alt+0252 on the number pad types it in
+most programs; whether it does at restore.bat's password prompt is not yet
+known, so say in the drill result how it was typed. The photos password,
+split into share cards, is ASCII only. Insert the discs into the Windows VM as
 **virtual CD media** (`virsh change-media`), never as copied-in ISO files: a
 copied file carries Mark-of-the-Web, so SmartScreen would show prompts a real
 disc never does.
@@ -141,23 +177,32 @@ Each set is found as the folder named after it (`photos`, `documents`)
 that holds the most of its items, so it doesn't matter how deep the restore
 nested it. Inside it every path is compared as bytes, and each item is
 checked for: being there, its type, its content, its mode, its link target,
-hardlinked names being one file, and nothing the newest backup deleted being
+hardlinked names being one file, and nothing the second backup deleted being
 back (`OLD`: the restore used an older snapshot). Add `--repo photos` to check
 one repository only.
 
+**A drill passes only when this check exits 0 for both backup sets**
+(#1223): one call for a folder that holds both, or one per set with
+`--repo photos` and `--repo documents` when they were restored into
+separate folders (as a Windows restore does, into `restored-<set>`). A
+count of files, or a few files opened by eye, is not a pass. Paste the
+check's last lines, the rc tag and its commit into the drill's result.
+
 A folder **copied off Windows** keeps no modes, hardlinks or symlinks: check
 it with `--no-metadata`, which skips those and says so. Copy it with a tool
-that keeps empty folders and Unicode names.
+that keeps empty folders and Unicode names, such as robocopy to a share the
+lab can read:
+
+```bat
+robocopy <restored folder> \\<host>\<share>\restored /E /COPY:DAT /DCOPY:T
+```
 
 Items in the folder that are not in the manifest are listed as `EXTRA` but
 do not fail the check. A wrong or empty folder, a `--repo` the manifest does
 not have, or a manifest from a kit built before #834 (`manifest.sha256`) is
 an error (exit 2): nothing was compared, so it is never a pass.
 
-Expected failures until their fixes land:
-
-- **Windows tier 1 (#619):** every name that is not ASCII comes back garbled,
-  so it shows as `MISSING`, with the garbled name as `EXTRA`.
-- **Tiers 1 and 3, symlinks (#782, #852; fixed by #859):** a link target that
-  is not UTF-8 comes back with U+FFFD (`LINK`, both tiers), and tier 3 skips
-  the up-and-across, to-a-folder and absolute links (`MISSING`).
+Any `MISSING`, `DIFFERS`, `LINK`, `TYPE`, `MODE`, `NOT LINKED` or `OLD` line
+is a failure. On a Mac, only the non-UTF-8 name and the `case.txt`/`CASE.txt`
+pair are expected to fail (see the posix profile above); nothing is expected
+to fail on Windows or Linux.

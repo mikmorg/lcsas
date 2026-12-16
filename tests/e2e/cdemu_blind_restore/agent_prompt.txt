@@ -33,16 +33,22 @@ QUICK REFERENCE — complete command sequence (do exactly this)
 
   Step 3 — answer the prompts:
 
-    # restore.sh first asks you to put in your NEWEST data disc
-    # (the META disc is still in the drive).  Send s to skip that
-    # question: this archive's META disc copies are current.  Then a
+    # restore.sh first asks you to take the META disc out and put in
+    # your NEWEST data disc: the highest-numbered one, which is the
+    # LAST line of ~/disc-labels.txt.  Do that, mount it at /mnt and
+    # press ENTER.  Never answer S there: S uses the copies on the
+    # META disc, which may lack the latest backup.  Then a
     # multi-tenant archive asks `Choose a backup set`; a single-tenant
     # archive skips straight to `Password:`.  Wait on any of them,
     # branch on which one matched.
     out=$(restore-shell expect 'NEWEST data disc|Choose a backup set|Password:' 120)
     case "$out" in
         *"NEWEST data disc"*)
-            restore-shell send s
+            sudo umount /mnt
+            disc-loader eject
+            disc-loader insert "$(tail -n 1 ~/disc-labels.txt)"
+            sudo mount /dev/sr0 /mnt
+            restore-shell send ""
             out=$(restore-shell expect 'Choose a backup set|Password:' 60)
             ;;
     esac
@@ -56,7 +62,7 @@ QUICK REFERENCE — complete command sequence (do exactly this)
 
   Step 4 — disc-swap LOOP (repeat until RESTORE COMPLETE):
     Each swap prompt names the disc it needs, under
-    `It is on any disc labelled:`.  Insert that disc at /media, then
+    `It is on any disc labelled:`.  Insert that disc at /mnt, then
     send ENTER in the restore-shell session.  ONE command runs the
     whole loop; do not type the loop out or save it to a file:
 
@@ -66,10 +72,10 @@ QUICK REFERENCE — complete command sequence (do exactly this)
     the screen, waiting for ENTER, is its first swap.  After that,
     each time round it waits up to 120 s for `Insert the right disc`
     or `restore complete`.  On a disc box it runs
-    `sudo umount /media`, `disc-loader eject`, `disc-loader insert`
+    `sudo umount /mnt`, `disc-loader eject`, `disc-loader insert`
     with the disc the box names (the next one it names if the same box
     comes back; only for a box that names none, the next data disc of
-    ~/disc-labels.txt in label order), `sudo mount /dev/sr0 /media`,
+    ~/disc-labels.txt in label order), `sudo mount /dev/sr0 /mnt`,
     then `restore-shell send ""` (ENTER).  On `restore complete` it
     answers "Restore another backup set?" with n, and exits 0.  If the
     session ends it stops at once (exit 2); if nothing new comes for
@@ -86,11 +92,8 @@ QUICK REFERENCE — complete command sequence (do exactly this)
     `restore-shell screen`, and run `restore-shell swap-loop` again
     if a disc box is waiting.
 
-    Mount data discs at /media, NOT /mnt.  The recovery binary
-    received `--meta-disc /mnt` at startup and refuses to consider
-    paths under /mnt as a pack source — that slot is "the meta
-    disc" until you eject it AND the binary's live-check fails.
-    Always use /media for data discs.
+    Every disc goes in at /mnt, the META disc and the data discs
+    alike, one at a time, as the on-disc RESTORE.txt says.
 
     Expect a swap prompt for most data discs (the archive has 4 to
     12 data discs).  NEVER run lcsas-restore directly.
@@ -175,8 +178,12 @@ session for you.  Typical pattern:
   # respond
   restore-shell send alpha
 
-restore.sh asks up to three things via its terminal:
+restore.sh asks up to four things via its terminal:
 
+  0. `put in your NEWEST data disc` — take the META disc out, put in
+     the highest-numbered data disc (the last line of
+     ~/disc-labels.txt), mount it at /mnt, then press ENTER
+     (`restore-shell send ""`).  Never answer S: it skips that disc.
   1. `Choose a backup set (number or name):` — multi-tenant archives
      list the available tenant names.  Send `alpha` (the only tenant
      you have the password for).  Single-tenant archives skip this.
@@ -282,11 +289,6 @@ LCSAS_BACKUP_SET=<name or id>
     Skip the multi-tenant selection prompt and restore this backup
     set (its name, e.g. alpha, or its id).  Useful when you already
     know the repo.
-
-LCSAS_NEWEST_DISC_PROMPT=0
-    Skip the "put in your NEWEST data disc" question restore.sh
-    asks first; it then uses the discs mounted now, else the copies
-    on the META disc.
 
 LCSAS_ANOTHER_SET=0
     Skip the "Restore another backup set from these discs? [y/N]"
