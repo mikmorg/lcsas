@@ -106,18 +106,39 @@ PROCEDURE
 
   STEP 3 -- RESTORE FROM THE PHYSICAL DISC, AS AN HEIR
     Follow RESTORE.txt from the META disc, reading the REAL drive,
-    never a loop-mounted image: mount the META disc at /mnt (not
-    /media), start the restore, and put the burned data disc in when
-    it asks for the newest data disc:
+    never a loop-mounted image.  Restore each backup set in a run of
+    its own, named with --backup-set, into a new, empty folder named
+    with --restore-folder.  First remove what an earlier run may have
+    left: the restore folders, and the tools folder (~/lcsas-tools,
+    which holds the pack cache).  A pack cache left there would feed
+    the restore packs that never came off the disc, and a restore
+    into a folder an earlier run filled skips every file it finds
+    already restored:
+
+      rm -rf ~/lcsas-tools ~/restored-photos ~/restored-documents
+
+    Put the META disc in, mount it at /mnt (not /media), start the
+    restore of photos, and put the burned data disc in when it asks
+    for the newest data disc.  photos needs 2 of the 3 share cards in
+    <kit>/cards/photos-shares/:
 
       sudo mount /dev/sr0 /mnt
-      sh /mnt/restore.sh --restore-folder ~/restored-photos
+      sh /mnt/restore.sh --backup-set photos --restore-folder ~/restored-photos
 
-    Restore both backup sets, each into its own folder (run restore.sh
-    again for the second; it asks which set).  photos needs 2 of the 3
-    share cards in <kit>/cards/photos-shares/, documents the password
-    in <kit>/secrets/documents.pw.  Then check each folder; both must
-    exit 0:
+    When it asks "Restore another backup set from these discs? [y/N]",
+    answer n.  The tools folder goes when the run ends, so the second
+    run starts from the META disc again: take the data disc out
+    (unmount it first if you mounted it), remove ~/lcsas-tools if the
+    first run left it, put the META disc back in, mount it at /mnt
+    and restore documents, with the password in
+    <kit>/secrets/documents.pw:
+
+      rm -rf ~/lcsas-tools
+      sudo mount /dev/sr0 /mnt
+      sh /mnt/restore.sh --backup-set documents --restore-folder ~/restored-documents
+
+    Answer n again at the same question.  Then check each folder;
+    both must exit 0:
 
       python3 tests/e2e/drill_kit/verify_restore.py <kit>/manifest.json ~/restored-photos --repo photos
       python3 tests/e2e/drill_kit/verify_restore.py <kit>/manifest.json ~/restored-documents --repo documents
@@ -125,10 +146,11 @@ PROCEDURE
     This satisfies AC #2.
 
   STEP 3b -- DISC SWAP WITHOUT ENTER (tier-1 auto-mount, #455)
-    Only if the archive spans two or more data discs.  Run tier-1
-    on a desktop that automounts optical media.  When it prompts for
-    the next disc, swap the disc and do NOT press ENTER.  Within a few
-    seconds of the desktop mounting it, tier-1 must print
+    Only if the archive spans two or more data discs.  A --real-media
+    kit has one data disc, so for it this step is n/a: record it so.
+    Run tier-1 on a desktop that automounts optical media.  When it
+    prompts for the next disc, swap the disc and do NOT press ENTER.
+    Within a few seconds of the desktop mounting it, tier-1 must print
       new disc detected -- no ENTER needed.
     and carry on.  CI only proves this against a directory renamed
     into a mount parent, never a real drive.  So also note: how long
@@ -138,12 +160,29 @@ PROCEDURE
     automounter, mount it by hand, press ENTER, and confirm the
     prompt behaves exactly as before.
 
+  WHERE TO DAMAGE A DISC (STEPS 4 AND 5)
+    A disc is written from the centre outward, and only as far as the
+    image goes: first the data, then the RS03 parity after it.  The
+    image of a --real-media kit is far smaller than the disc (with
+    the default corpus about 500 MB of data, padded with parity to
+    about 0.7 GB; ls -l the ISO the kit staged under <kit>/staging/).
+    On a BD25 it fills a ring only about 2 mm wide, starting about
+    24 mm from the centre, just outside the clear hub; the rest of the
+    disc is blank.  On the data side the written ring is usually a
+    slightly different shade from the blank disc beyond it.  Damage that ring, its inner part
+    most of all: that is the data, the outer part of the ring is
+    parity.  Damage beyond the ring hits blank disc: the disc reads
+    as before, --check-disc finds no damage, and the step has tested
+    nothing.  Note in the run log where the damage is (how far from
+    the centre) and how much of the ring it covers.
+
   STEP 4 -- PHYSICAL DAMAGE BELOW THE THRESHOLD, REPAIRED AS AN HEIR
-    Physically damage the Drill_Below disc below the RS03 redundancy
-    threshold.  Realistic options, least to most destructive:
+    Physically damage the written ring of the Drill_Below disc below
+    the RS03 redundancy threshold.  Realistic options, least to most
+    destructive:
       a. A fine opaque-marker scribble or small adhesive dot on the
          data side (a few mm -- well under the redundancy %).
-      b. A shallow radial scratch.
+      b. A shallow radial scratch across the ring.
     Cross-check only (an heir has no dvdisaster): the drive now
     reports read errors.
 
@@ -157,11 +196,24 @@ PROCEDURE
       ddrescue -b 2048 /dev/sr0 /media/$USER/USBDISK/disc-rescue.iso \
           /media/$USER/USBDISK/disc.map
 
+    Take the damaged disc out: from here the restores read the images.
     Put the META disc in, mount it at /mnt, and repair the dd image
-    with the heir's one-shot helper; say yes to the repair.  It must
-    find damage, repair it, and exit 0:
+    with the heir's one-shot helper:
 
       sh /mnt/restore.sh --check-disc /media/$USER/USBDISK/disc.iso
+
+    It must print
+      [check-disc] DAMAGE DETECTED in /media/$USER/USBDISK/disc.iso.
+    then ask "Repair it now using the burned ECC parity? [y/N]": answer
+    y.  It must then print
+      [check-disc] repair succeeded; /media/$USER/USBDISK/disc.iso is now intact.
+    and exit 0.  An exit 0 after
+      [check-disc] no damage found; disc image is intact.
+    is not a pass: the damage missed the written ring, and the step
+    has tested nothing.  Damage the ring (see WHERE TO DAMAGE A DISC),
+    image the disc again and repeat.  An exit 1 means the damage was
+    more than the parity repairs: record it; this step then needs
+    another disc, damaged less.
 
     Repair the ddrescue image with lcsas-ecc and its map, as the
     ADVANCED part of RESTORE.txt says (<arch> is this machine's folder
@@ -170,35 +222,123 @@ PROCEDURE
       /mnt/recovery/bin/<arch>/lcsas-ecc fix /media/$USER/USBDISK/disc-rescue.iso \
           --map /media/$USER/USBDISK/disc.map
 
-    Restore from each repaired image as in STEP 3, but when the
-    restore asks for the data disc, unmount the META disc and mount
-    the image instead:
+    Restore both backup sets from each repaired image as in STEP 3,
+    each into a new, empty folder of its own, never one an earlier
+    step filled: a restore into such a folder skips the files already
+    there, and would pass with a repair that did nothing.  Start by
+    removing the folders:
 
+      rm -rf ~/restored-dd-photos ~/restored-dd-documents
+      rm -rf ~/restored-rescue-photos ~/restored-rescue-documents
+
+    Each run starts from the META disc, which stays in the drive.
+    Before each run, remove the tools folder and mount the META disc
+    at /mnt again in place of the image the run before left there (a
+    data disc or its image has no restore.sh; the umount only says so
+    when nothing is mounted at /mnt):
+
+      rm -rf ~/lcsas-tools
+      sudo umount /mnt
+      sudo mount /dev/sr0 /mnt
+
+    When the restore asks for the data disc, unmount the META disc
+    and mount the image instead, the dd image for the first two runs:
+
+      sudo umount /mnt
       sudo mount -o loop,ro /media/$USER/USBDISK/disc.iso /mnt
 
-    Check each restore with verify_restore.py as in STEP 3; each must
-    exit 0.  This satisfies AC #3 on PHYSICAL media (the file-image
-    form is covered by test_ecc_repair.py and
+    and the ddrescue image for the last two:
+
+      sudo umount /mnt
+      sudo mount -o loop,ro /media/$USER/USBDISK/disc-rescue.iso /mnt
+
+    The four runs, each with n at "Restore another backup set from
+    these discs? [y/N]":
+
+      sh /mnt/restore.sh --backup-set photos --restore-folder ~/restored-dd-photos
+      sh /mnt/restore.sh --backup-set documents --restore-folder ~/restored-dd-documents
+      sh /mnt/restore.sh --backup-set photos --restore-folder ~/restored-rescue-photos
+      sh /mnt/restore.sh --backup-set documents --restore-folder ~/restored-rescue-documents
+
+    Each restore must exit 0, and each check must exit 0:
+
+      python3 tests/e2e/drill_kit/verify_restore.py <kit>/manifest.json ~/restored-dd-photos --repo photos
+      python3 tests/e2e/drill_kit/verify_restore.py <kit>/manifest.json ~/restored-dd-documents --repo documents
+      python3 tests/e2e/drill_kit/verify_restore.py <kit>/manifest.json ~/restored-rescue-photos --repo photos
+      python3 tests/e2e/drill_kit/verify_restore.py <kit>/manifest.json ~/restored-rescue-documents --repo documents
+
+    Without ddrescue, run only the dd image's two and mark the rest
+    n/a.  This satisfies AC #3 on PHYSICAL media (the file-image form
+    is covered by test_ecc_repair.py and
     test_ecc_selfrepair_no_dvdisaster.py).
 
   STEP 5 -- DAMAGE ABOVE THE THRESHOLD (FAILS LOUD)
-    Damage the Drill_Above disc beyond the redundancy threshold (a
-    large gouge, many sectors).  Image it with dd as in STEP 4, then
-    with the META disc at /mnt:
+    Damage the written ring of the Drill_Above disc beyond the
+    redundancy threshold (see WHERE TO DAMAGE A DISC): heavy damage
+    over a large part of the ring, many sectors.  Image it with dd to
+    an image of its own:
 
-      sh /mnt/restore.sh --check-disc /media/$USER/USBDISK/disc.iso
+      dd if=/dev/sr0 of=/media/$USER/USBDISK/disc-above.iso conv=noerror,sync bs=2048
 
-    It must not exit 0.  Likely: exit 1 (it repaired what it could and
-    says how many sectors are still damaged) or 5 (no ECC data it can
-    use).  Restore from the image anyway, as in STEP 4, if it mounts.
-    The restore must not report success (exit 0).  Likely: exit 4,
-    with what it could not read listed in RESTORE_FAILURES.txt; a
-    disc too damaged to read its catalog may stop sooner.  Check what
-    was restored with verify_restore.py as in STEP 3: whatever its
-    exit code, it must show NO DIFFERS line.  A damaged file is
-    repaired or rejected, never restored with wrong bytes.  Record
-    every exit code.  The step fails on an exit 0 from --check-disc
-    or from the restore, or on a DIFFERS line.
+    Take the damaged disc out, put the META disc in, mount it at /mnt
+    and check the image:
+
+      sh /mnt/restore.sh --check-disc /media/$USER/USBDISK/disc-above.iso
+
+    It must print
+      [check-disc] DAMAGE DETECTED in /media/$USER/USBDISK/disc-above.iso.
+    then ask "Repair it now using the burned ECC parity? [y/N]": answer
+    y.  (N leaves the image unrepaired, exits 1 and tests nothing.)
+    Likely: exit 1 (it repaired what it could and says how many
+    sectors are still damaged) or 5 (no ECC data it can use).  An
+    exit 0 is not a pass and not an LCSAS failure, but the step has
+    not been tested: "no damage found" means the damage missed the
+    written ring, "repair succeeded" that the parity could repair it
+    all.  Damage the ring more, image the disc again and repeat.
+
+    Then restore both backup sets from the image, if it mounts, as in
+    STEP 4: each set into a new, empty folder, and n at "Restore
+    another backup set from these discs? [y/N]".  Start by removing
+    the folders:
+
+      rm -rf ~/restored-above-photos ~/restored-above-documents
+
+    Before each run, remove the tools folder and mount the META disc
+    at /mnt again:
+
+      rm -rf ~/lcsas-tools
+      sudo umount /mnt
+      sudo mount /dev/sr0 /mnt
+
+    The two runs:
+
+      sh /mnt/restore.sh --backup-set photos --restore-folder ~/restored-above-photos
+      sh /mnt/restore.sh --backup-set documents --restore-folder ~/restored-above-documents
+
+    When a run asks for the data disc, unmount the META disc and mount
+    the image instead:
+
+      sudo umount /mnt
+      sudo mount -o loop,ro /media/$USER/USBDISK/disc-above.iso /mnt
+
+    Check each folder, whatever the restore's exit code:
+
+      python3 tests/e2e/drill_kit/verify_restore.py <kit>/manifest.json ~/restored-above-photos --repo photos
+      python3 tests/e2e/drill_kit/verify_restore.py <kit>/manifest.json ~/restored-above-documents --repo documents
+
+    For each set, as in STEP 4: a restore that exits 0 passes only
+    when its verify_restore.py also exits 0 (the damage spared that
+    set's data, or the parity rebuilt it).  A restore that does not
+    exit 0 must name the damage: likely exit 4, with what it could
+    not read listed in RESTORE_FAILURES.txt in its restore folder; a
+    disc too damaged to read its catalog may stop sooner, with an
+    error that says what it could not read.  Its verify_restore.py may
+    then report MISSING items, but must show NO DIFFERS line.  A
+    damaged file is repaired or rejected, never restored with wrong
+    bytes.  Record every exit code.  The step fails on a DIFFERS
+    line, on a restore that exits 0 when its verify_restore.py does
+    not, or on a restore that fails without naming what it could not
+    read.
 
     This is the physical analogue of
     test_rs03_fails_loud_when_damage_exceeds_capacity and satisfies
@@ -228,10 +368,17 @@ RUN LOG TEMPLATE (copy into tests/e2e/ when executed)
   kit manifest:       ____________________  (sha256 of <kit>/manifest.json)
   STEP 2 lcsas burn wrote and read back all three discs?  [ ] yes  [ ] no  notes: ____
   STEP 3 verify_restore.py exit 0 for both sets?          [ ] yes  [ ] no  notes: ____
-  STEP 3b swap found without ENTER?     [ ] yes  [ ] no  [ ] n/a  notes: ____
-  STEP 4 --check-disc exit 0 on the dd image?             [ ] yes  [ ] no  notes: ____
+  STEP 3b swap found without ENTER?     [ ] yes  [ ] no  [ ] n/a (one data disc)  notes: ____
+  STEP 4 where the damage is, how much of the ring:       ____
+  STEP 4 --check-disc printed "DAMAGE DETECTED"?          [ ] yes  [ ] no  notes: ____
+  STEP 4 --check-disc "repair succeeded", exit 0?         [ ] yes  [ ] no  notes: ____
   STEP 4 lcsas-ecc fix --map exit 0?    [ ] yes  [ ] no  [ ] n/a  notes: ____
-  STEP 4 verify_restore.py exit 0 for each image?         [ ] yes  [ ] no  notes: ____
-  STEP 5 --check-disc exit code (not 0): ____  restore exit code (not 0): ____
-  STEP 5 verify_restore.py exit code: ____  no DIFFERS line?  [ ] yes  [ ] no  notes: ____
+  STEP 4 restore and verify_restore.py exit 0, each image and set?  [ ] yes  [ ] no  notes: ____
+  STEP 5 where the damage is, how much of the ring:       ____
+  STEP 5 --check-disc printed "DAMAGE DETECTED", answered y?  [ ] yes  [ ] no  exit code (1 or 5): ____
+  STEP 5 photos: restore exit code ____  verify_restore.py exit code ____
+  STEP 5 documents: restore exit code ____  verify_restore.py exit code ____
+  STEP 5 each restore that exited 0 had verify_restore.py exit 0?  [ ] yes  [ ] no  [ ] n/a
+  STEP 5 each other restore named what it could not read?  [ ] yes  [ ] no  [ ] n/a  notes: ____
+  STEP 5 no DIFFERS line?                                  [ ] yes  [ ] no  notes: ____
   Where this file and the screen disagreed: ____
