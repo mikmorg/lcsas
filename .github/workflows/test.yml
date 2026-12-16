@@ -225,18 +225,31 @@ jobs:
       - name: Run the e2e suite (make test-e2e; pipeline scan→binpack→stage→ISO→ECC)
         # GATE-10: e2e_test.py used to hard-skip off /mnt/lcsas-data (the dev
         # VM LV), so the gate went green-by-skip everywhere else. Point it at
-        # a CI scratch base and PROVE it ran: green-by-skip is the bug being
-        # fixed, so we grep for the pipeline test passing and fail the step
-        # if it was skipped or never collected.
+        # a CI scratch base and PROVE it ran (the next step).
         # The whole of tests/e2e runs, as in `make gate` (#694): the tests
         # that need CDEmu, root or a live ISO skip here, and run in
         # weekly.yml (live-USB) or by hand (make verify-burn-e2e).
+        env:
+          PYTEST_ADDOPTS: --junitxml=/tmp/e2e.xml
         run: |
           set -euo pipefail
           export LCSAS_E2E_BASE=/var/tmp/lcsas-e2e
           mkdir -p "$LCSAS_E2E_BASE"
-          make test-e2e | tee /tmp/e2e_pytest.log
-          grep -Eq 'test_scripts\.py::test_e2e_pipeline PASSED' /tmp/e2e_pytest.log
+          make test-e2e
+
+      - name: E2e skip floor
+        # #1223 tests-ci-11: the step used to grep its log for the pipeline
+        # test alone, so the lcsas-ecc self-repair tests that also run here
+        # (no dvdisaster: the heir's repair path) could skip or vanish with
+        # CI green.  Master push 49853413245 (ea52c4c3, 2026-12-16): 37
+        # passed / 7 skipped (5 LCSAS_BURN_E2E, the live-USB drill, the
+        # single-drive drill aid).  Floor 36 (2% below); ceiling 7.  The
+        # named tests are the pipeline and the self-repair; each PASSED in
+        # that run.
+        run: |
+          python3 scripts/ci_min_passed.py /tmp/e2e.xml --min-passed 36 --max-skipped 7 \
+            --require tests/e2e/test_scripts.py::test_e2e_pipeline \
+            --require tests/e2e/test_ecc_selfrepair_no_dvdisaster.py::test_selfrepair_byte_identical_without_dvdisaster
 
       - name: Type-check (mypy strict)
         run: make typecheck

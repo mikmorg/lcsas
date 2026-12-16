@@ -42,8 +42,8 @@ EQUIVALENCE: dict[str, str] = {
     # job — does NOT satisfy this; only running the entire suite counts.
     "test-recovery-hardening": r"pytest\s+tests/recovery_hardening/\s",
     # test-e2e needs no entry: since #694 test.yml runs `make test-e2e`
-    # itself (the whole of tests/e2e, as `make gate` does), with a grep
-    # proving the GATE-10 pipeline test PASSED rather than skipped.
+    # itself (the whole of tests/e2e, as `make gate` does), with a junit
+    # floor that requires the GATE-10 pipeline test PASSED (#1223).
 }
 
 

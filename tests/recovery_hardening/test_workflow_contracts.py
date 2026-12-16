@@ -47,12 +47,10 @@ PYPROJECT = REPO_ROOT / "pyproject.toml"
 # (workflow, job, text in the step) -> (regex the step or Makefile must
 # match, why this counts as a floor).  Keep it short: a junit floor is
 # the default.
+# The e2e step left this list in #1223 (tests-ci-11): its log grep saw
+# only the pipeline test, while the lcsas-ecc self-repair tests also run
+# there; it has a junit floor now.
 ALTERNATIVE_FLOORS: dict[tuple[str, str, str], tuple[str, str]] = {
-    ("test.yml", "test", "make test-e2e"): (
-        r"grep -Eq '[^']*test_e2e_pipeline PASSED'",
-        "GATE-10: the step greps the log for the pipeline test PASSED; "
-        "the other e2e tests need CDEmu/root and skip on every runner.",
-    ),
     ("test.yml", "recovery-hardening", "make shell-coverage"): (
         r"cov_shell\.py\s+\\?\s*--threshold\s+\d+",
         "GATE-09: the Makefile recipe fails below a restore.sh "
