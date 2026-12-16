@@ -16,6 +16,7 @@ repository's name; such a record is still honoured
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import shlex
 import sqlite3
@@ -244,9 +245,14 @@ class PasswordState:
 
 @dataclass(frozen=True)
 class _Row:
+    """One catalog repository.  Hand-built catalogs may hold a repo_id
+    twice: *name* and *active* are then its first row's, and *shown* is
+    the last name that is not NULL (as the markers read it)."""
+
     repo_id: str
     name: str | None
     active: bool
+    shown: str | None
 
 
 def can_record_splits(conn: sqlite3.Connection) -> bool:
@@ -272,28 +278,35 @@ def _catalog_rows(conn: sqlite3.Connection) -> list[_Row]:
         return []
     name = "name" if "name" in cols else "NULL"
     status = "status" if "status" in cols else "NULL"
-    rows = conn.execute(
+    first: dict[str, _Row] = {}
+    for r in conn.execute(
         f"SELECT repo_id, {name}, {status} FROM repositories"
-    ).fetchall()
-    out = [
-        _Row(str(r[0]), None if r[1] is None else str(r[1]),
-             str(r[2] or "") != _RETIRED)
-        for r in rows
-    ]
-    return sorted(out, key=lambda r: r.repo_id)
+    ).fetchall():
+        repo_id = str(r[0])
+        named = None if r[1] is None else str(r[1])
+        row = first.get(repo_id)
+        if row is None:
+            first[repo_id] = _Row(repo_id, named, str(r[2] or "") != _RETIRED,
+                                  named)
+        elif named is not None:
+            first[repo_id] = dataclasses.replace(row, shown=named)
+    return sorted(first.values(), key=lambda r: r.repo_id)
 
 
 def _split_rows(conn: sqlite3.Connection) -> dict[str, Split] | None:
-    """Every ``key_escrow`` row by its key (a repo_id, or a name, #571);
-    None when the catalog has no ``key_escrow`` table."""
+    """Every ``key_escrow`` row by its key (a repo_id, or a name, #571),
+    the first row of a key a hand-built table holds twice; None when the
+    catalog has no ``key_escrow`` table."""
     if not can_record_splits(conn):
         return None
-    return {
-        str(r[0]): Split(int(r[1]), int(r[2]), int(r[3]), SplitDate(str(r[4])))
-        for r in conn.execute(
-            "SELECT repo_id, threshold, shares, slip39_id, split_at "
-            "FROM key_escrow").fetchall()
-    }
+    out: dict[str, Split] = {}
+    for r in conn.execute(
+        "SELECT repo_id, threshold, shares, slip39_id, split_at "
+        "FROM key_escrow"
+    ).fetchall():
+        out.setdefault(str(r[0]), Split(int(r[1]), int(r[2]), int(r[3]),
+                                        SplitDate(str(r[4]))))
+    return out
 
 
 class PasswordStates(Sequence[PasswordState]):
@@ -310,14 +323,35 @@ class PasswordStates(Sequence[PasswordState]):
         config_names: Mapping[str, str],
         keys: Literal["no", "active", "carried"],
         probe_timeout: float | None = None,
+        tolerate_damage: bool = False,
     ) -> None:
         self._conn = conn
         self._config = config
         self._join = join
         self._config_names = dict(config_names)
-        rows = _catalog_rows(conn) if conn is not None else []
+        rows: list[_Row] = []
+        self._splits: dict[str, Split] | None = None
+        if conn is not None and not tolerate_damage:
+            rows = _catalog_rows(conn)
+            self._splits = _split_rows(conn)
+        elif conn is not None:
+            # Each part sqlite cannot read is read as empty, on its own:
+            # the repositories (no names), whether key_escrow is there (it
+            # is not), and its rows (no record, though it is there).
+            try:
+                rows = _catalog_rows(conn)
+            except sqlite3.DatabaseError:
+                rows = []
+            try:
+                there = can_record_splits(conn)
+            except sqlite3.DatabaseError:
+                there = False
+            if there:
+                try:
+                    self._splits = _split_rows(conn)
+                except sqlite3.DatabaseError:
+                    self._splits = {}
         self._rows = {r.repo_id: r for r in rows}
-        self._splits = _split_rows(conn) if conn is not None else None
         #: The catalog can record a split (it has ``key_escrow``, v9+).
         self.can_record = self._splits is not None
         changes = ({} if keys == "no" else {
@@ -480,7 +514,7 @@ class PasswordStates(Sequence[PasswordState]):
         split = (record if self.can_record
                  else self._config_split(key))
         return PasswordState(
-            repo_id=row.repo_id, config_name=key, catalog_name=row.name,
+            repo_id=row.repo_id, config_name=key, catalog_name=row.shown,
             active=row.active, record=record, split=split,
             drift=self._drift(row.repo_id) if row.active else None,
             password_changed=change,
@@ -636,6 +670,7 @@ def password_states(
     config_names: Mapping[str, str] | None = None,
     keys: Literal["no", "active", "carried"] = "no",
     probe_timeout: float | None = None,
+    tolerate_damage: bool = False,
 ) -> PasswordStates:
     """Read the password state of every repository.
 
@@ -652,6 +687,9 @@ def password_states(
     probed with a time bound first); ``carried`` as ``stage`` does
     (every repository whose ``keys/`` a disc carries, read unbounded).
     *probe_timeout*: the ``active`` probe's bound, in seconds.
+    *tolerate_damage* (the backup set markers): a part of the catalog
+    sqlite cannot read is read as empty instead of raising: the
+    repositories, whether ``key_escrow`` is there, its rows.
 
     It tolerates a missing ``key_escrow`` or ``repositories`` table, and
     a missing ``name`` or ``status`` column; it raises only on a catalog
@@ -659,7 +697,8 @@ def password_states(
     """
     names = (config_names if config_names is not None
              else join.config_names() if join is not None else {})
-    return PasswordStates(conn, config, join, names, keys, probe_timeout)
+    return PasswordStates(conn, config, join, names, keys, probe_timeout,
+                          tolerate_damage)
 
 
 def set_split(
@@ -667,6 +706,7 @@ def set_split(
     repo_id: str,
     split: Split | None,
     *,
+    legacy_key: str | None = None,
     commit: bool = True,
 ) -> Split | None:
     """Record, replace (on rotation) or with *split* None clear the
@@ -678,6 +718,10 @@ def set_split(
     stands for one repository.  Re-splitting overwrites the prior record:
     the newest split is the one heirs should follow.  Clearing on a
     catalog with no ``key_escrow`` table does nothing.
+
+    *legacy_key* (``password split``): drop the record kept under that
+    key instead (the name the owner typed), unless it is the ID of any
+    catalog repository.
 
     Raises ValueError when *repo_id* is not in the catalog, or *split*
     has no split ID or date, or not ``1 <= K <= N``.
@@ -709,8 +753,13 @@ def set_split(
                    split_at  = excluded.split_at""",
             (repo_id, split.k, split.n, split.split_id, str(split.made)),
         )
-    name = row[0]
-    if name is not None and name != repo_id and conn.execute(
+    if legacy_key is not None:
+        if conn.execute(
+            "SELECT 1 FROM repositories WHERE repo_id = ?", (legacy_key,)
+        ).fetchone() is None:  # the key isn't a repository's id
+            conn.execute("DELETE FROM key_escrow WHERE repo_id = ?",
+                         (legacy_key,))
+    elif (name := row[0]) is not None and name != repo_id and conn.execute(
         "SELECT 1 FROM repositories WHERE repo_id = ?", (name,)
     ).fetchone() is None:  # the name isn't another repository's id
         conn.execute("DELETE FROM key_escrow WHERE repo_id = ?", (name,))

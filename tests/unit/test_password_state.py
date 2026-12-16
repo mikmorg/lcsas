@@ -238,6 +238,18 @@ def test_set_split_drops_the_legacy_name_keyed_record(uuid_conn):
     assert uuid_conn.execute("SELECT COUNT(*) FROM key_escrow").fetchone()[0] == 0
 
 
+def test_set_split_with_a_legacy_key_drops_that_row_only(uuid_conn):
+    """``password split``: the row under the word typed after --repo goes,
+    unless that word is a repository's ID; the catalog name's row stays."""
+    _raw_row(uuid_conn, "family", 2, 4, 9)
+    _raw_row(uuid_conn, "fam", 2, 4, 9)
+    set_split(uuid_conn, FAMILY_ID, _split(3, 5, 1), legacy_key="fam")
+    assert _raw(uuid_conn, "fam") is None
+    assert _raw(uuid_conn, "family") == (2, 4, 9, AT)
+    set_split(uuid_conn, FAMILY_ID, _split(3, 5, 1), legacy_key=FAMILY_ID)
+    assert _raw(uuid_conn, FAMILY_ID) == (3, 5, 1, AT)
+
+
 def test_set_split_keeps_a_name_that_is_another_repositorys_id(uuid_conn):
     register_repo(uuid_conn, "family-old", "family-old", "/mnt/old")
     uuid_conn.execute("UPDATE repositories SET name = 'family-old' "

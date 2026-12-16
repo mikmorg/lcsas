@@ -781,8 +781,9 @@ def _record_split_by_name(
     _say_old_discs_need_old_password(
         name, repo.encryption_key_id, _table_mirror(join, repo.repo_id))
     made = SplitDate.now() if split_at is None else SplitDate(split_at)
+    # C2 later: drop the record under the catalog name (set_split's own rule).
     set_split(conn, repo.repo_id, Split(threshold, shares, split_id, made),
-              commit=False)
+              legacy_key=name, commit=False)
     if key_file is not None:
         set_encryption_key_id(conn, repo.repo_id, key_file, commit=False)
     conn.commit()

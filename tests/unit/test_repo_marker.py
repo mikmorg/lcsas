@@ -408,6 +408,48 @@ def test_repo_markers_from_a_catalog_without_names_or_records(tmp_path: Path) ->
     }
 
 
+def test_repo_markers_with_an_unreadable_key_escrow_say_none(
+    tmp_path: Path,
+) -> None:
+    """The catalog has key_escrow (it can record splits) but sqlite
+    cannot read it, while repositories reads fine: no record, so
+    split=none, and the catalog name still names the set.  Never the
+    config's split, and never the markers of no catalog."""
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        "CREATE TABLE repositories (repo_id TEXT, name TEXT, mirror_path TEXT)")
+    conn.execute("INSERT INTO repositories VALUES (?, ?, ?)",
+                 (PHOTOS, "Family Photos", "/m/p"))
+    conn.execute("CREATE TABLE key_escrow (x TEXT)")  # its columns: unreadable
+    config = LCSASConfig(
+        mirror_base_path=tmp_path, staging_path=tmp_path, db_path=tmp_path / "a.db",
+        key_split=True, key_threshold=3, key_shares=5,
+    )
+    markers = repo_markers(conn, [PHOTOS], config=config)
+    assert markers == {PHOTOS: RepoMarker(PHOTOS, "Family Photos", None, None)}
+    assert "\nsplit=none\nsplit_id=\n" in render_repo_marker(markers[PHOTOS])
+
+
+def test_repo_markers_name_a_twice_listed_id_as_before(tmp_path: Path) -> None:
+    """A hand-built catalog listing one repo_id twice: the marker takes
+    the last name that is not NULL, and the #571 record lookup the
+    first row's name, as the readers before the password_state move."""
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        "CREATE TABLE repositories (repo_id TEXT, name TEXT, mirror_path TEXT)")
+    for name in ("first", "last", None):
+        conn.execute("INSERT INTO repositories VALUES (?, ?, ?)",
+                     (PHOTOS, name, "/m/p"))
+    conn.execute("CREATE TABLE key_escrow (repo_id TEXT, threshold INTEGER, "
+                 "shares INTEGER, slip39_id INTEGER, split_at TEXT)")
+    conn.execute("INSERT INTO key_escrow VALUES ('first', 2, 3, 7, ?)",
+                 ("2026-01-01T00:00:00+00:00",))
+    assert repo_markers(conn, [PHOTOS]) == {
+        PHOTOS: RepoMarker(PHOTOS, "last", (2, 3), 7)}
+
+
 def test_repo_markers_skips_an_id_it_cannot_write(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

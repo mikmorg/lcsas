@@ -1,7 +1,7 @@
 """Characterization tests for #1157: the split drift guard's scope.
 
 ``stage()`` runs the drift guard (``_escrow_preflight`` ->
-``detect_escrow_drift``) only on the repositories with packs in the
+``PasswordStates.first_drift(within=...)``) only on the repositories with packs in the
 stage, but every disc states a split for every active repository: the
 marker from the record, the heir's pages from the config.  Owner
 decision 2026-12-12: stage REFUSES whenever any active repository's

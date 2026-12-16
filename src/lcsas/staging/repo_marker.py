@@ -267,8 +267,10 @@ def repo_markers(
 
     *conn* is the catalog, read with
     :func:`lcsas.db.password_state.password_states`.  A catalog without
-    ``key_escrow`` or without a ``name`` column is fine, and one sqlite
-    cannot read gives the markers of no catalog.  *config_names* maps
+    ``key_escrow`` or without a ``name`` column is fine; a part of it
+    sqlite cannot read is read as empty (``tolerate_damage``): no names,
+    or no record (``split=none`` while ``key_escrow`` is there).
+    *config_names* maps
     repo_id to table name (the config join's ``config_names()``).
 
     Split: a catalog that can record splits (it has ``key_escrow``,
@@ -286,10 +288,8 @@ def repo_markers(
     with a warning: restore works without the marker.
     """
     names = config_names or {}
-    try:
-        states = password_states(conn, config, config_names=names)
-    except sqlite3.DatabaseError:
-        states = password_states(None, config, config_names=names)
+    states = password_states(conn, config, config_names=names,
+                             tolerate_damage=True)
     records_known = states.can_record
     out: dict[str, RepoMarker] = {}
     for repo_id in repo_ids:

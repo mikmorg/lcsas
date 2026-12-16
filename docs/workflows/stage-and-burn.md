@@ -321,7 +321,7 @@ machines, or when staging in advance for an unattended burn.
    `--allow-split-drift`.
 6. `--allow-split-drift` — proceed even when `lcsas.toml`'s `split`/K/N
    disagrees with the recorded split (KEY-08); the override is logged
-   as a volume event. Without it, an `EscrowDriftError` aborts the stage so a
+   as a volume event. Without it, a `SplitDriftError` aborts the stage so a
    disc never prints share instructions that contradict the real split
    (`cmd_stage`). Every repository of the plan is checked before the burn
    session is created, so a refused stage leaves no burn session and
