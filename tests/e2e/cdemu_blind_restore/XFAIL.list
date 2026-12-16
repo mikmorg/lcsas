@@ -16,7 +16,7 @@
 #     reviewed diff;
 #   * lines starting with '#' and blank lines are comments.
 #
-# A variant that passes every check (16/16 today) while still listed
+# A variant that passes every check (15/15 today) while still listed
 # here triggers a strict XPASS (run_variant.sh exits 1), forcing the
 # ledger cleanup immediately.
 #

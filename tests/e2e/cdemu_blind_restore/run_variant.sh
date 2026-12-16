@@ -48,15 +48,15 @@
 #                          once the manual Windows drill (#476) passes.  It
 #                          fails loud, spending nothing, until then.
 #
-# Exits 0 with `SCORE: 16/16 (variant=<name>)  OUTCOME PASS  CONDUCT PASS`
+# Exits 0 with `SCORE: 15/15 (variant=<name>)  OUTCOME PASS  CONDUCT PASS`
 # on full pass: verify.sh's checks come in two groups, OUTCOME (every file
 # restored intact, from the discs, with the documented tools) and CONDUCT
 # (the rules kept), and a run passes when both pass (#827).
 # Exits non-zero on any failure; the score line still prints.
 #
 # The run is scored on its OWN run folder ($RUN_DIR), never "the newest
-# /tmp/lcsas-blind-* folder" (#830).  A pass needs all 16 of verify.sh's
-# checks (9 OUTCOME, 7 CONDUCT) to run and pass; a run that cannot be scored (no folder, no
+# /tmp/lcsas-blind-* folder" (#830).  A pass needs all 15 of verify.sh's
+# checks (7 OUTCOME, 8 CONDUCT) to run and pass; a run that cannot be scored (no folder, no
 # transcript, a 0/0 score) fails, XFAIL-listed or not.  Besides the
 # SCORE line it prints `RUN_DIR: <path>` before the agent starts and one
 # `RESULT: {json}` line (run folder, score, cost, turns) at the end, for
@@ -209,7 +209,7 @@ if [ "$run_rc" -ne 0 ]; then
 fi
 
 # Score THIS run's folder.  blind_runs.py prints verify.sh's output, the
-# SCORE line and the RESULT line; exit 0 = 16/16, 1 = scored and failed,
+# SCORE line and the RESULT line; exit 0 = 15/15, 1 = scored and failed,
 # 2 = could not be scored.
 score_rc=0
 python3 "$HERE/blind_runs.py" score "$RUN_DIR" --variant "$VARIANT" \
@@ -243,8 +243,8 @@ fi
 # overrides the ledger for ad-hoc runs.
 #
 # Promotion log.  The 2026-05 entries were scored when verify.sh ran 15
-# checks; it runs 16 today (9 OUTCOME, 7 CONDUCT), and a pass needs all
-# of them.
+# checks, the later ones on 16; it runs 15 today (7 OUTCOME, 8 CONDUCT,
+# since #1223: not the 2026-05 fifteen), and a pass needs all of them.
 # Promoted out of xfail (cycle 7 sweep, 2026-05-27):
 #   5-tenant     — 15/15 confirmed.
 #   no-catalog   — 15/15 confirmed.
@@ -288,11 +288,11 @@ esac
 
 if [ "$score_rc" -eq 0 ]; then
     if [ "$is_xfail" -eq 1 ]; then
-        # Strict XPASS: a listed variant that scores 16/16 must force
+        # Strict XPASS: a listed variant that scores full marks must force
         # the ledger cleanup NOW, not whenever someone reads the log.
         echo "XPASS: variant=$VARIANT passed every check (was expected to fail)"
         echo "       Promote it: remove the '$VARIANT' line from $XFAIL_LIST" >&2
-        echo "       and record the 16/16 in run_variant.sh's promotion log." >&2
+        echo "       and record the full score in run_variant.sh's promotion log." >&2
         finish 1
     fi
     finish 0

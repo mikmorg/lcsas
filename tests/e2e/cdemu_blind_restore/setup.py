@@ -843,6 +843,9 @@ def _build_meta_iso() -> Path:
             )
 
     _check_set_markers(META_STAGE, require_all=True)
+    problem = _meta_stage_problem(META_STAGE)
+    if problem is not None:
+        raise SystemExit(f"setup.py: the fixture's META disc {problem}.")
     if split and not (META_STAGE / "PASSWORD_INFO.txt").is_file():
         # The split-key prompts send the agent to this file (#828).
         raise SystemExit(
@@ -854,6 +857,57 @@ def _build_meta_iso() -> Path:
     return master_iso(
         META_STAGE, ISO_OUT / "LCSAS_META.iso", volume_label="LCSAS_META"
     )
+
+
+def _meta_stage_problem(stage: Path) -> str | None:
+    """What is wrong with the META disc's tree, or None (#1223,
+    g-blind-harness-6: verify.sh checked these on every run, after the
+    agent had run and been paid for; no agent can change them).
+
+    It carries no catalog: the restore takes the catalog from a data
+    disc.  It carries metadata/: each set's keys and snapshots."""
+    if (stage / "catalog.db").exists():
+        return "carries a catalog.db (it must not: the data discs do)"
+    if not (stage / "metadata").is_dir():
+        return "has no metadata/ folder"
+    return None
+
+
+# The newest data disc's START_HERE.txt must say its catalog was written
+# before the disc (BURN-08): the copies the last session burned are only
+# in the printed receipt, or a newer disc's catalog.
+STALENESS_LINES = (
+    "catalog was written BEFORE this disc",
+    "the catalog on any NEWER disc",
+)
+
+
+def _start_here_problem(text: str) -> str | None:
+    """Why the newest data disc's START_HERE.txt fails BURN-08, or None."""
+    missing = [line for line in STALENESS_LINES if line not in text]
+    if missing:
+        return ("does not say its catalog is older than the disc (BURN-08): "
+                f"no {missing[0]!r} in START_HERE.txt")
+    return None
+
+
+def _check_newest_disc_discloses_staleness(iso_files: list[Path]) -> None:
+    """BURN-08 on the newest data ISO, read with xorriso (#1223: was a
+    verify.sh check on every run).  The no-catalog variant takes the
+    catalog off the discs but never START_HERE.txt."""
+    newest = max(iso_files, key=lambda p: p.stem)
+    out = FIXTURE / "newest_START_HERE.txt"
+    out.unlink(missing_ok=True)
+    subprocess.run(
+        ["xorriso", "-osirrox", "on", "-indev", str(newest),
+         "-extract", "/START_HERE.txt", str(out)],
+        check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    text = out.read_text(errors="replace") if out.is_file() else ""
+    out.unlink(missing_ok=True)
+    problem = _start_here_problem(text)
+    if problem is not None:
+        raise SystemExit(f"setup.py: the newest data disc {newest.stem} {problem}.")
 
 
 def _apply_variant_mutations(stage: Path) -> list[str]:
@@ -1508,6 +1562,7 @@ def _burn_fixture() -> tuple[list[Path], Path, list[str]]:
     iso_files += second
     _check_burned_fixture(conn, iso_files)
     conn.close()
+    _check_newest_disc_discloses_staleness(iso_files)
     print(f"  total: {len(iso_files)} data ISOs, as planned")
 
     banner("7. compute expected alpha volumes")

@@ -19,7 +19,7 @@ restore-auto.sh, script reads, illusion tokens, checks #9 and #15) are
 unit-tested there (tests/unit/test_blind_checks.py).  What stays here
 is what only a whole verify.sh run shows: the fixture guards, the
 bypass check (verify.sh still calls no_bypass_check.py for it), the
-managed-terminal grep, the disc-count checks, the 16 grouped verdict
+managed-terminal check, the disc-count checks, the grouped verdict
 lines with the reason under a FAIL, and a clean run passing every
 transcript check through verify.sh.
 
@@ -31,10 +31,10 @@ What this catches:
     pattern slips past.
   - Removing a check entirely.
 
-Note: a few checks need a real meta-disc ISO (#8, #9 — "meta has no
-catalog.db" / "metadata/").  We use the production builder to make
-a stand-in for those.  Skipped if /var/lib/disc-vault doesn't yet
-have a META ISO; the others (1-7, 10-14) run unconditionally.
+No check reads an ISO any more: the META disc's contents ("no
+catalog.db", "metadata/") and the newest data disc's BURN-08 notice
+are checked by setup.py on the fixture it builds, before any agent
+runs (#1223).
 """
 
 from __future__ import annotations

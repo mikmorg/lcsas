@@ -77,7 +77,9 @@ checker's reason under its FAIL line.
     the catalog-staleness contract: every disc's catalog is mastered
     BEFORE its own burn, so the final session's copy locations exist
     only in the printed receipt or a newer catalog.  Checked directly
-    against the fixture ISO, not the agent transcript.
+    against the fixture ISO, not the agent transcript: since #1223 by
+    `setup.py`, before any agent runs, with the META disc's contents (no
+    `catalog.db`, a `metadata/` folder); a broken fixture stops there.
 
 ---
 
@@ -119,7 +121,7 @@ checker's reason under its FAIL line.
 │                                                                            │
 │  run.sh    spawns headless `claude -p` as user lcsas-blind, captures       │
 │            stream-json to transcript.jsonl, allowed-tools = Bash           │
-│  verify.sh runs the success checks above (16: 9 OUTCOME, 7 CONDUCT)        │
+│  verify.sh runs the success checks above (15: 7 OUTCOME, 8 CONDUCT)        │
 └────────────────────────────────────────────────────────────────────────────┘
                                     │
                                     ▼
@@ -488,7 +490,7 @@ tests/e2e/cdemu_blind_restore/
 ├── agent_prompt.txt       # the ~120-word initial prompt
 ├── run.sh                 # spawns headless claude, captures transcript
 ├── merge_timeline.py      # interleaves transcript + disc-loader log
-├── verify.sh              # the success checks (16: 9 OUTCOME, 7 CONDUCT)
+├── verify.sh              # the success checks (15: 7 OUTCOME, 8 CONDUCT)
 └── teardown.sh            # unmount, clear vault, drop agent home, stop cdemu
 ```
 
@@ -646,7 +648,7 @@ Two split-key blind variants now coexist with different jobs:
 **Acceptance policy.** Any PR that changes the heir-facing recovery
 contract — `src/lcsas/staging/metadata.py` heir text, the on-disc
 `combine_shares.py`, or `restore.sh` flags — MUST pass
-`make blind-restore-split-docs` with **every check passing (16/16
+`make blind-restore-split-docs` with **every check passing (15/15
 today) twice consecutively** before merge. The cheap always-on pre-gate for every PR is KEY-02's
 `tests/unit/test_heir_doc_commands.py` (contract check, no LLM cost) plus
 the prompt-hygiene unit test `tests/unit/test_blind_prompt_hygiene.py`

@@ -70,8 +70,8 @@ def test_expected_checks_matches_verify_sh() -> None:
     calls = re.findall(r'^check (\S+) "', text, flags=re.MULTILINE)
     assert len(re.findall(r"^check ", text, flags=re.MULTILINE)) == len(calls)
     by_kind = {kind: calls.count(kind) for kind in set(calls)}
-    assert by_kind == blind_runs.EXPECTED_BY_KIND == {"OUTCOME": 10, "CONDUCT": 8}
-    assert len(calls) == EXPECTED == 18
+    assert by_kind == blind_runs.EXPECTED_BY_KIND == {"OUTCOME": 7, "CONDUCT": 8}
+    assert len(calls) == EXPECTED == 15
 
 
 # --- run_stats ----------------------------------------------------------------

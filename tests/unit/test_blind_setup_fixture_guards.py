@@ -406,3 +406,50 @@ def test_meta_build_rewrites_both_manifests_after_every_removal() -> None:
     check = body.index("_manifest_problems(folder)")
     master = body.index("master_iso(")
     assert mutate < drop < root < check < master
+
+
+# --- #1223 g-blind-harness-6: the disc checks no agent can change ----------
+# verify.sh checked the META disc's contents and the newest data disc's
+# BURN-08 notice on every run, after the agent had run and been paid
+# for.  setup.py checks them now, before any agent runs.
+
+
+def test_meta_stage_problem(tmp_path: Path) -> None:
+    (tmp_path / "metadata").mkdir()
+    assert _setup._meta_stage_problem(tmp_path) is None
+    (tmp_path / "catalog.db").write_bytes(b"")
+    assert "catalog.db" in _setup._meta_stage_problem(tmp_path)
+    (tmp_path / "catalog.db").unlink()
+    (tmp_path / "metadata").rmdir()
+    assert "metadata/" in _setup._meta_stage_problem(tmp_path)
+
+
+def test_start_here_problem() -> None:
+    good = ("This disc's catalog was written BEFORE this disc was burned.\n"
+            "For later copies, use the catalog on any NEWER disc.\n")
+    assert _setup._start_here_problem(good) is None
+    assert "BURN-08" in _setup._start_here_problem("")
+    half = "This disc's catalog was written BEFORE this disc was burned.\n"
+    assert "NEWER disc" in _setup._start_here_problem(half)
+
+
+def test_meta_build_checks_the_stage_before_mastering() -> None:
+    src = (HARNESS / "setup.py").read_text()
+    body = src[src.index("def _build_meta_iso"):src.index("def _meta_stage_problem")]
+    assert body.index("_meta_stage_problem(META_STAGE)") < body.index("master_iso(")
+
+
+def test_newest_disc_is_checked_after_the_last_burn() -> None:
+    src = (HARNESS / "setup.py").read_text()
+    body = src[src.index("def _burn_fixture"):src.index("def main")]
+    last_burn = body.rindex("_run_burn_pipeline(")
+    assert last_burn < body.index("_check_newest_disc_discloses_staleness(iso_files)")
+
+
+def test_verify_sh_reads_no_iso() -> None:
+    """The three checks left verify.sh; it mounts nothing."""
+    verify = (HARNESS / "verify.sh").read_text()
+    assert "sudo mount" not in verify and "ro,loop" not in verify
+    for gone in ("meta disc has no catalog.db", "meta disc has metadata/",
+                 "discloses catalog staleness"):
+        assert gone not in verify
