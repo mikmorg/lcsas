@@ -101,6 +101,24 @@ backup set is one restic repository).  Then:
     cp -r /mnt/disc1/metadata/$R/keys       "$REPO/keys"
     cp    /mnt/disc1/metadata/$R/config     "$REPO/config"
 
+    # 2c. (Optional; discs written since rc16.)  Check that no pack is
+    #     missing before restic starts.  metadata/$R/LCSAS_PACKS.txt on
+    #     the same disc as 2b lists every pack of the backup set, one
+    #     "pack-id|size|labels" line each, where labels are the discs
+    #     that hold it.  Its first line must be
+    #     "# lcsas-pack-list 1 complete=yes"; with "complete=no" the
+    #     list may leave packs out.  A label can name a disc that was
+    #     never made (a burn session stopped part-way); its packs are
+    #     on no disc yet: on a later disc, once one is made.  This
+    #     prints each missing pack and where it is; nothing printed
+    #     means none is missing:
+    grep -v '^#' /mnt/disc1/metadata/$R/LCSAS_PACKS.txt |
+    while IFS='|' read -r id size labels; do
+        [ -n "$id" ] || continue
+        f="$REPO/data/$(printf '%.2s' "$id")/$id"
+        [ -f "$f" ] || echo "missing $id: on $labels"
+    done
+
 You now have a plain restic repository at $REPO.
 
 --------------------------------------------------------------------------------
@@ -166,5 +184,8 @@ NOTES
     reports a damaged pack, a disc that cp could not read may have been
     listed after a good one -- see step 2a.
   * This is one of several recovery tiers.  See TIERS.txt for the full cascade
-    and RESTORE.txt for the guided (LCSAS-tool) path.
+    and RESTORE.txt for the guided (LCSAS-tool) path.  restore.sh does steps
+    2 and 4 by itself (tiers 2 and 2b, since rc16) when rustic or restic is
+    on the disc or on your PATH: it copies the packs into one folder by the
+    list of step 2c, asking for each disc, and runs them there.
 ================================================================================

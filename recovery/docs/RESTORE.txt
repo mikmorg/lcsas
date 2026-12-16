@@ -347,11 +347,21 @@ Python dependency; the BARE MINIMUM restore path ends after tier 2.
                                        resort so an heir who cannot
                                        run, or does not trust, our
                                        binaries still gets an automatic
-                                       restore.  Needs a data/ tree that
-                                       holds a single repository
-                                       (skipped on the multi-disc
-                                       layout).  Full manual equivalent:
+                                       restore.  Full manual equivalent:
                                        RESTORE_STANDARD_TOOLS.txt.
+
+  Tiers 2 and 2b read the backup set from one folder with every pack
+  in it.  restore.sh puts that folder together from the data discs,
+  by the pack list on discs written since rc16 (TIERS.txt, "RUSTIC
+  AND RESTIC ON LCSAS DISCS"): it copies the packs off the discs in a
+  drive into the pack cache and asks for the other discs with the
+  same box as tier 1.  At that box, s skips tiers 2 and 2b (tier 3
+  goes on, disc by disc), q stops for now (run resume.sh later; the
+  copies are kept).  A disc named there that was never made (a burn
+  session stopped part-way) can be skipped with s.  On discs written
+  before rc16 there is no pack list: tiers 2 and 2b are skipped and
+  tier 3 restores.  With no tier 1 here, a failed tier 2 goes on to
+  tier 2b and then tier 3 by itself.
   ─────────────────────────────────────────────────────────────────
   ^^ BARE MINIMUM PATH (zero Python).  If your future system has a
      working CPU and a kernel that can load a static binary, the
@@ -762,6 +772,10 @@ and it holds:
                                put in taken from that disc
   catalog.db                   a copy of the catalog from a data disc
   pack-cache/                  the packs copied off each data disc
+  tier2-repo/                  the backup set put together for rustic
+                               and restic (tiers 2 and 2b), when they
+                               restore: its keys, index and snapshots,
+                               and links to its packs
   resume.sh                    carries a stopped restore on (mode 700;
                                never the password)
 
@@ -1143,7 +1157,10 @@ EXIT CODES
           from this disc anyway: what cannot be read is listed in
           RESTORE_FAILURES.txt
     64 -- no recovery program on this META disc can run on this
-          computer (see below)
+          computer, or none that can read this backup set: rustic or
+          restic is here, but no pack list they may use is at hand
+          (for example, data discs written before rc16, or none in a
+          drive) and tier 3 cannot run (see below)
     65 -- you stopped at a question restore.sh asked (the newest
           data disc, the backup set, the overwrite warning for a
           folder that is not empty, or "Continue restoring into RAM
@@ -1151,8 +1168,9 @@ EXIT CODES
           the folder to restore into is inside the tools folder
     74 -- the disk you restore to is full: free some space (or use a
           bigger disk), then carry on with resume.sh
-    75 -- you typed q at a disc prompt (tier 1 or tier 3); carry on
-          with resume.sh
+    75 -- you typed q at a disc prompt (tier 1, tier 3, or the one
+          restore.sh shows while it puts the set together for tiers 2
+          and 2b); carry on with resume.sh
     77 -- the backup set's key rejected the password (whichever tier
           ran), or you typed q at the password or a share card prompt
     129 / 130 / 143 -- the terminal closed / Ctrl-C / killed; carry
@@ -1166,7 +1184,16 @@ EXIT CODES
   folder question after it: that set is restored, nothing is left to
   carry on, and the folder goes.
 Exit 64 means every tier (1, 2, 2b, AND 3) was missing or unrunnable on
-the current META disc, before any password was prompted.
+the current META disc, before any password was prompted.  Since rc16
+(#1231) rustic (tier 2) and restic (tier 2b) count only when they can
+read the chosen set: its folder holds its own data/, or a data disc in
+a drive carries its complete pack list.  When they are here but
+cannot, the message says "no restore program here can read this
+backup set" and gives the reason; put in the newest data disc, or
+make tier 3 work here.  When rustic or restic could read the set but
+tiers 2 and 2b are skipped once the run is under way (a disc not in a
+drive with no one to put it in, s at the disc prompt, too little free
+space) and no tier 3 runs, restore.sh exits 1, not 64.
 This is most likely on a corrupted META disc (all binaries lost to
 bit-rot) or a wrong-arch host (e.g. an aarch64 META disc used on
 an x86_64 machine when LCSAS_PLATFORM was not overridden).
@@ -1186,7 +1213,9 @@ before invoking restore.sh.
       code, so a tier-1 crash ends the run.  Use this when you
       suspect a tier-1 bug and want the cascade to try tier 2 /
       tier 3 instead.  Tier 3 is the last resort: nothing comes
-      after it.  Exception: a wrong password (tier-1
+      after it.  With no tier 1 here (missing, or it will not run),
+      tiers 2 and 2b fall through without this setting.  Exception:
+      a wrong password (tier-1
       exit 77, meaning a key file positively rejected it) STOPS the
       run -- every tier reads the same keys, so retrying with another
       tier cannot help and may leave a partial tree.  Fix the
@@ -1197,11 +1226,12 @@ before invoking restore.sh.
 
       One residual on the no-tier-1 path (#399): when the tier-1
       binary is absent or won't run (bit rot, wrong arch), the
-      cascade starts directly at tier 2, which has no distinct
-      wrong-password stop -- a wrong password there may leave a
-      partial tree in the target.  This is fixable, not
-      dangerous: fix the password, delete the target directory,
-      and re-run; restores are idempotent.
+      cascade starts directly at tier 2.  restore.sh checks the
+      password with rustic or restic first and stops with exit 77
+      when they reject it, but a wrong password found only during
+      the restore may leave a partial tree in the target.  This is
+      fixable, not dangerous: fix the password, delete the target
+      directory, and re-run; restores are idempotent.
 
   LCSAS_ALLOW_PYTHON_TIER=0
       Disable tier 3 entirely, even if python3 and
@@ -1385,8 +1415,10 @@ always requires a physical swap — one swap per disc, minimum.  For an
 archive spread across N data discs, expect at least N swap prompts.
 With the cache active each disc is needed only once (O(N) total swaps).
 This holds for tier 1 (lcsas-restore) and for tier 3 (the Python
-reader): both copy each data disc into the cache.  Tier 2 never runs
-on an archive of more than one data disc.
+reader): both copy each data disc into the cache.  So do tiers 2 and
+2b, when they run on an archive of more than one data disc: they copy
+the set's packs off each disc into the cache, asking for each disc
+once.
 A restore that stopped and is carried on (resume.sh) finds the discs
 it already copied in the cache and does not ask for them again.  The
 cache is deleted with the tools folder once a restore succeeds, so a

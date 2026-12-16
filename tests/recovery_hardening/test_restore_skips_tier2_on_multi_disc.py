@@ -1,4 +1,4 @@
-"""Hardening (#227): restore.sh skips tier 2 when the archive is multi-disc.
+"""Hardening (#227, #1231): restore.sh skips tier 2 when it cannot put the set together.
 
 rustic-static (tier 2) expects all packs to live in a single local
 ``$REPO/data/`` directory.  LCSAS's holographic multi-disc layout
@@ -8,14 +8,17 @@ one drive.  When the meta-disc-resident repo carries no local
 cryptic "pack not found" error AFTER the meta disc is unmounted --
 leaving the operator stranded.
 
-The fix: detect the missing ``$REPO/data/`` before tier-2 dispatch
-and fall straight through to tier 3 (python_reader.py), which
-DOES understand the LCSAS pack-search protocol.  Single-disc
-archives (where ``$REPO/data/`` IS present) still go through tier 2
-as before.
+The fix: detect the missing ``$REPO/data/`` before tier-2 dispatch.
+Since rc16 (#1231) restore.sh then puts the set together from the
+discs by their pack list (test_restore_sh_tier2_assembly.py); with no
+pack list in reach (here: no data disc at all) it falls straight
+through to tier 3 (python_reader.py), which DOES understand the LCSAS
+pack-search protocol.  Single-disc archives (where ``$REPO/data/`` IS
+present) still go through tier 2 as before.
 
 This test pins both halves of the behavior:
-  * multi-disc layout (no $REPO/data/) -> tier 2 skipped, tier 3 runs;
+  * multi-disc layout (no $REPO/data/, no pack list) -> tier 2
+    skipped, tier 3 runs;
   * single-disc layout (with $REPO/data/) -> tier 2 runs as before.
 """
 
@@ -130,9 +133,10 @@ def test_tier2_skipped_when_repo_has_no_local_data(tmp_path: Path) -> None:
     assert "TIER3_PYTHON_RAN" in res.stdout, (
         f"tier 3 did not run; stdout:\n{res.stdout}\nstderr:\n{res.stderr}"
     )
-    # Diagnostic banner explains the skip.
-    assert "[tier 2] skipped" in res.stderr and "several discs" in res.stderr, (
-        f"expected '[tier 2] skipped: ... several discs' diagnostic; "
+    # Diagnostic banner explains the skip (#1231: the pack list is on
+    # the data discs, and none is in a drive).
+    assert "[tier 2] skipped" in res.stderr and "pack list" in res.stderr, (
+        f"expected '[tier 2] skipped: ... pack list' diagnostic; "
         f"stderr:\n{res.stderr}"
     )
 
@@ -167,7 +171,7 @@ def test_tier2_runs_when_repo_has_local_data(tmp_path: Path) -> None:
         f"tier 2 should have run on single-disc; stdout:\n{res.stdout}"
     )
     # No skip banner in this path.
-    assert "spread over several discs" not in res.stderr, (
+    assert "[tier 2] skipped" not in res.stderr, (
         f"unexpected tier-2 skip on single-disc fixture; "
         f"stderr:\n{res.stderr}"
     )

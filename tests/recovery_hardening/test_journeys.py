@@ -14,8 +14,9 @@ journey records a difference (``differs``) and the reason for it.
 
 Needs rustic and xorriso (the archives) and, for the restore.bat runs,
 wine and the committed Windows programs; each part skips without them.
-CI's ``recovery-hardening`` job (.github/workflows/test.yml) has all
-four.  Not named ``test_restore_*.py``: ``make shell-coverage`` runs that
+The tier-2b journey's restore.sh run also needs restic (#1231).  CI's
+``recovery-hardening`` job (.github/workflows/test.yml) has all five.
+Not named ``test_restore_*.py``: ``make shell-coverage`` runs that
 glob again, and these runs add no trace (restore.sh runs under a pty,
 not through the traced ``subprocess.run``).
 """
@@ -121,6 +122,8 @@ def _check(journey: Journey, result, archive: Archive) -> None:
 @pytest.mark.parametrize("journey", JOURNEYS, ids=[j.name for j in JOURNEYS])
 def test_journey_restore_sh(journey: Journey, archives: _Archives,
                             tmp_path: Path) -> None:
+    if journey.restic_on_path and shutil.which("restic") is None:
+        pytest.skip("the journey runs restore.sh with a restic on PATH (tier 2b)")
     archive = archives[journey.archive]
     result = run_journey_sh(journey, archive, tmp_path)
     _check(journey, result, archive)

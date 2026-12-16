@@ -190,12 +190,14 @@ BLIND_SUDO = sudo env $(foreach v,$(BLIND_ENV_VARS),$(if $(filter environment co
 # path or stress an unusual repository topology.  Currently shipping 5
 # variants:
 #
-#   tier1-missing        — meta lacks lcsas-restore; restore.sh's
-#                          LCSAS_TIER_FALLBACK=1 path skips tier 2 on
-#                          the multi-disc layout and falls to tier 3
-#                          (promoted out of XFAIL 2026-06-15, issue #227).
-#   tier1-tier2-missing  — meta lacks tier-1 AND tier-2; tier 3 takes
-#                          over (promoted cycle 9, 2026-05-28).
+#   tier1-missing        — meta lacks lcsas-restore; since rc16 restore.sh
+#                          restores with tier 2, putting the set together
+#                          from the discs by their pack list (#1231; up to
+#                          rc15 it fell to tier 3: promoted out of XFAIL
+#                          2026-06-15, issue #227).
+#   tier1-tier2-missing  — meta lacks tier-1, tier-2 and the bundled restic,
+#                          and the agent's PATH has no restic or rustic;
+#                          tier 3 takes over (promoted cycle 9, 2026-05-28).
 #   single-tenant        — only the alpha repository exists; exercises the
 #                          no-prompt fast path (promoted cycle 8).
 #   5-tenant             — alpha + bravo + charlie + delta + echo;

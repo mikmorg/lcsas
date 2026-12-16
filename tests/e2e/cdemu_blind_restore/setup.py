@@ -714,10 +714,15 @@ def _apply_variant_mutations(stage: Path) -> None:
 
     Supported variants:
       tier1-missing       — delete every lcsas-restore binary from
-                            bin/<arch>/.  Forces restore.sh's
-                            LCSAS_TIER_FALLBACK=1 path through to tier 2.
-      tier1-tier2-missing — delete tier-1 AND rustic-static; forces
-                            tier 3 (CPython + python_reader.py).
+                            bin/<arch>/.  restore.sh restores with
+                            tier 2: rustic-static, on the set put
+                            together from the discs by their pack list
+                            (#1231), asking for each disc.
+      tier1-tier2-missing — delete tier-1, rustic-static AND the bundled
+                            stock restic (tier 2b); with no restic or
+                            rustic on the agent's PATH either (run.sh,
+                            #1231) this forces tier 3 (CPython +
+                            python_reader.py).
       single-tenant       — no meta-disc mutation (handled by tenant
                             count plumbing).
       5-tenant            — no meta-disc mutation (handled by tenant
@@ -746,14 +751,18 @@ def _apply_variant_mutations(stage: Path) -> None:
                     print(f"[variant {variant}] removed {bin_path}",
                           file=sys.stderr)
     if variant == "tier1-tier2-missing":
+        # Tier 2 and the bundled tier 2b (#1231: since rc16 both read a
+        # set spread over discs, so tier 3 runs only with neither).
         for arch_dir in bin_root.iterdir():
             if not arch_dir.is_dir():
                 continue
-            rustic_bin = arch_dir / "rustic-static"
-            if rustic_bin.exists():
-                rustic_bin.unlink()
-                print(f"[variant {variant}] removed {rustic_bin}",
-                      file=sys.stderr)
+            for name in ("rustic-static", "rustic-static.exe",
+                         "restic", "restic.exe"):
+                bin_path = arch_dir / name
+                if bin_path.exists():
+                    bin_path.unlink()
+                    print(f"[variant {variant}] removed {bin_path}",
+                          file=sys.stderr)
 
 
 def _apply_data_disc_variant_mutations(staging_path: Path) -> None:

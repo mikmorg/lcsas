@@ -51,10 +51,13 @@
 #   5    --check-disc: no ECC data lcsas-ecc can use: the image has none,
 #        or its ECC data is too damaged to trust (#1139).  Nothing was
 #        changed (lcsas-ecc verify's own code for that is 2; #887)
-#   64   no recovery binary available at any tier (issue #225)
+#   64   no recovery binary available at any tier (issue #225), or none
+#        that can read the chosen set: rustic or restic is here, but the
+#        set has no pack list they may use and tier 3 cannot run (#1231)
 #   65   the reader stopped at a question this script asked
 #   74   the disk is full; free some space, then carry on with resume.sh
-#   75   the reader typed q at the disc prompt of tier 1 (#615) or tier 3
+#   75   the reader typed q at the disc prompt of tier 1 (#615), of tier
+#        3, or the one this script shows for tiers 2 and 2b (#1231)
 #   77   a repository key rejected the password (any tier, #805), or the
 #        reader stopped at the password or share card prompt
 #   129, 130, 143  the terminal closed, Ctrl-C, killed with TERM
@@ -389,8 +392,9 @@ room_for() {
 # it, .lcsas-sets the ids of the META disc's backup sets it was filled
 # for, .lcsas-retired the retired-set list taken from a data disc when
 # the META disc has none (#992), .lcsas-copy-ok says the copy off the
-# disc finished.
-TOOLS_FILES="recovery metadata catalog.db pack-cache resume.sh python_reader.py tools .lcsas-build .lcsas-sets .lcsas-retired .lcsas-copy-ok .exec-probe"
+# disc finished, tier2-repo/ is the backup set tiers 2 and 2b read,
+# put together from the discs (#1231).
+TOOLS_FILES="recovery metadata catalog.db pack-cache tier2-repo resume.sh python_reader.py tools .lcsas-build .lcsas-sets .lcsas-retired .lcsas-copy-ok .exec-probe"
 
 build_line() {
     grep '^LCSAS_RESTORE_BUILD_SHA=' "$1" 2>/dev/null | sed -n 1p
@@ -922,7 +926,9 @@ FLAGS AND ENVIRONMENT VARIABLES:
                           when unset) → <tools>/pack-cache;
                           a path → that path; '' (empty) → cache off.
                           Trades disk space for fewer disc swaps.
-                          Tiers 1 and 3 both use it.
+                          Tiers 1 and 3 both use it; tiers 2 and 2b
+                          copy the packs off the discs into it (off:
+                          into <tools>/tier2-repo/packs).
   LCSAS_INTERACTIVE       on / off / auto, passed to tiers 1 and 3 as
                           --interactive.  auto (default) asks at the
                           disc prompt only on a terminal (unset, tier
@@ -934,7 +940,9 @@ FLAGS AND ENVIRONMENT VARIABLES:
                           1 → fall through to tier 2 / tier 3 on
                           non-zero exit.  Use when you suspect a bug
                           in a higher tier and want the script to
-                          walk the cascade for you.
+                          walk the cascade for you.  With no tier 1
+                          here, a failed tier 2 or 2b falls through
+                          anyway.
   LCSAS_ALLOW_NO_PACK_SEARCH
                           1 → suppress the 'no data discs detected'
                           hard-error (advanced / test environments).
@@ -1768,7 +1776,9 @@ export LCSAS_MOUNT_DIRS="$LCSAS_MOUNT_DIRS_EFFECTIVE"
 # on first contact; subsequent packs from the same disc resolve
 # locally and the disc-swap count drops to O(N_discs).  Tier 3 (the
 # Python reader) reads the same exported variable and copies the
-# same way (#602); tier 2 never runs on a multi-disc archive.
+# same way (#602).  Tiers 2 and 2b copy the packs of the set into it
+# too, each one's SHA-256 checked, when rustic or restic needs them
+# all in one place (t2_assemble, #1231).
 #
 # Three equivalent values:
 #   LCSAS_PACK_CACHE_DIR=/abs/path   use that path (advanced)
@@ -3227,6 +3237,571 @@ unset _ol_mark _ol_from
 # A retired set (#992): where its newest files are (said once a run).
 say_retired "${REPO##*/}"
 
+# ── Tiers 2 and 2b on LCSAS discs: the pack list (#1231) ──────────
+#
+# rustic and restic read a repository from one folder: config, keys/,
+# index/, snapshots/ and data/ with EVERY pack a snapshot needs.  On
+# LCSAS discs the packs of a set are spread over the data discs, and
+# a pack missing from data/ makes rustic panic (exit 134).  Since rc16
+# each data disc carries metadata/<id>/LCSAS_PACKS.txt (FORMAT.txt
+# "PACK LIST"): every pack of the set on a disc, its size and the
+# labels of the discs that hold it.  A list whose first line is
+# "# lcsas-pack-list 1 complete=yes" names every pack the snapshots in
+# that same folder need, so once every listed pack is in one place the
+# folder is a whole repository.  t2_assemble builds it in
+# <tools>/tier2-repo/<id>/ (the four metadata items copied, data/ a
+# link, or a link for each pack), copying the packs on the discs in a
+# drive into the pack cache first, with their SHA-256 checked, and
+# asking for the other discs with tier 1's disc prompt.  No list of
+# that kind (complete=no, a list of another format, a list with no
+# pack, or a disc written before rc16): tiers 2 and 2b are skipped,
+# and the restore goes on with tier 3.  A set whose folder holds its
+# own data/ (a repository copied whole) is read where it is, as before.
+
+T2_MARK='# lcsas-pack-list 1 complete=yes'
+T2_LIST=""
+T2_META=""
+T2_LIST_WHY=""
+T2_DIR="${STATE_DIR:+$STATE_DIR/tier2-repo}"
+T2_REPO=""
+
+# t2_list_state < FILE: what the pack list FILE is: ok (complete=yes,
+# with at least one pack), empty (complete=yes, no pack), partial
+# (complete=no) or unknown (any other first line, or a line that is
+# not "sha256|size|labels").  The first line that is not blank decides;
+# lines that start with "#" are comments.
+t2_list_state() {
+    awk -F'|' -v mark="$T2_MARK" '
+        BEGIN { st = "" }
+        /^[ \t]*$/ { next }
+        !seen {
+            seen = 1
+            if ($0 == mark) next
+            if ($0 == "# lcsas-pack-list 1 complete=no") st = "partial"
+            else st = "unknown"
+            exit
+        }
+        /^#/ { next }
+        {
+            if (NF != 3 || length($1) != 64 || $1 ~ /[^0-9a-f]/ \
+                || $2 == "" || $2 ~ /[^0-9]/ || $3 == "" \
+                || $3 ~ /[^A-Z0-9_ ]/) { st = "unknown"; exit }
+            packs++
+        }
+        END {
+            if (st != "") print st
+            else if (!seen) print "unknown"
+            else if (packs > 0) print "ok"
+            else print "empty"
+        }'
+}
+
+# t2_list_find: the pack list tiers 2 and 2b go by, for the chosen set
+# ($REPO): T2_LIST (the file) and T2_META (its folder, whose config,
+# keys/ and index/ go with it: the list speaks for the snapshots beside
+# it, through that index, not for another disc's).  The set's own folder
+# first, then each data disc in a drive, newest first; the first list
+# found decides.  A list in another folder than $REPO is used only when
+# that folder holds every snapshot of $REPO (t2_covers): tiers 2 and 2b
+# restore $REPO's snapshots, the ones the run named, so the list must
+# speak for each of them; a complete list that does not is passed over
+# for the next disc's, and so, after it, is a list they may not use.
+# 1 when there is none they may use, with the reason in words in
+# T2_LIST_WHY (the first list that does not cover the set, if any).
+t2_list_find() {
+    T2_LIST=""; T2_META=""; T2_LIST_WHY=""
+    _tl_id="${REPO##*/}"
+    _tl_old=""
+    # A tools copy taken from a data disc that had no list: an older disc.
+    if [ -n "${TOOLS:-}" ] && [ -f "$TOOLS/metadata/.from/$_tl_id" ] \
+       && [ ! -f "$REPO/LCSAS_PACKS.txt" ]; then
+        _tl_old=1
+    fi
+    _tl_uncovered=""
+    _tl_dirs="$REPO"
+    _tl_discs="$(data_discs | cut -f2)"
+    _tl_ifs="$IFS"; IFS=$NL
+    for _tl_disc in $_tl_discs; do
+        _tl_dirs="$_tl_dirs$NL$_tl_disc/metadata/$_tl_id"
+    done
+    for _tl_dir in $_tl_dirs; do
+        IFS="$_tl_ifs"
+        [ -d "$_tl_dir" ] || { IFS=$NL; continue; }
+        if [ ! -f "$_tl_dir/LCSAS_PACKS.txt" ]; then
+            [ "$_tl_dir" = "$REPO" ] || _tl_old=1
+            IFS=$NL; continue
+        fi
+        case "$(t2_list_state < "$_tl_dir/LCSAS_PACKS.txt")" in
+            ok)
+                if ! t2_covers "$_tl_dir"; then
+                    # The first such list is the one named, should no
+                    # later disc's cover the set.
+                    [ -n "$_tl_uncovered" ] \
+                        || _tl_uncovered="the pack list in $_tl_dir does not cover its snapshot $T2_UNCOVERED (another data disc may carry one that does)"
+                    IFS=$NL; continue
+                fi
+                T2_LIST="$_tl_dir/LCSAS_PACKS.txt"; T2_META="$_tl_dir"
+                return 0 ;;
+            empty)
+                T2_LIST_WHY="its pack list names no pack of the backup set on a disc" ;;
+            partial)
+                T2_LIST_WHY="its pack list is not complete (the backup set's password was not at hand when the disc was made)" ;;
+            *)
+                T2_LIST_WHY="its pack list is not in a format this script knows" ;;
+        esac
+        # Past a list that does not cover the set, an older disc's list
+        # may still: this one is passed over too.
+        if [ -n "$_tl_uncovered" ]; then
+            IFS=$NL; continue
+        fi
+        return 1
+    done
+    IFS="$_tl_ifs"
+    if [ -n "$_tl_uncovered" ]; then
+        T2_LIST_WHY="$_tl_uncovered"
+    elif [ -n "$_tl_old" ]; then
+        T2_LIST_WHY="the data discs were written before rc16 and carry no pack list"
+    else
+        T2_LIST_WHY="no data disc is in a drive (the pack list is on the data discs)"
+    fi
+    return 1
+}
+
+# t2_covers DIR: 0 when DIR is $REPO, or DIR/snapshots/ holds every
+# snapshot file of $REPO/snapshots/ (they are named by their content);
+# else 1, with the first one missing in T2_UNCOVERED.  A complete pack
+# list speaks for the snapshots beside it (FORMAT.txt, "PACK LIST"), so
+# it speaks for every snapshot of $REPO only then.
+t2_covers() {
+    T2_UNCOVERED=""
+    [ "$1" != "$REPO" ] || return 0
+    for _tc_f in "$REPO/snapshots"/*; do
+        [ -e "$_tc_f" ] || continue
+        if [ ! -f "$1/snapshots/${_tc_f##*/}" ]; then
+            T2_UNCOVERED="${_tc_f##*/}"
+            return 1
+        fi
+    done
+    return 0
+}
+
+# t2_hasher: T2_HASH, the command that prints a file's SHA-256 (sha256sum,
+# shasum -a 256 or sha256 -q), or nothing when there is none.
+t2_hasher() {
+    T2_HASH=""
+    if command -v sha256sum >/dev/null 2>&1; then T2_HASH="sha256sum"
+    elif command -v shasum >/dev/null 2>&1; then T2_HASH="shasum -a 256"
+    elif command -v sha256 >/dev/null 2>&1; then T2_HASH="sha256 -q"
+    fi
+    return 0
+}
+
+# t2_row TEXT: one "|   TEXT   |" row of the disc prompt, as tier 1
+# prints it (disc_locator.c print_search_path): a longer TEXT keeps its
+# end.
+t2_row() {
+    _tr_t="$1"
+    if [ "${#_tr_t}" -gt 54 ]; then
+        _tr_t="...$(printf '%s\n' "$_tr_t" | awk '{ print substr($0, length($0) - 50) }')"
+    fi
+    printf '|   %-54s |\n' "$_tr_t"
+}
+
+# t2_scan PLAN: where each pack of $T2_LIST is now, one line each in
+# the file PLAN: "sha256<TAB>size<TAB>labels<TAB>root<TAB>path<TAB>left",
+# root and path empty when it is nowhere, and left the labels of the
+# list's row less those of the discs a copy of the pack was found
+# damaged on (the discs still worth asking for).  The places, in order:
+# the pack cache, tier2-repo/packs (copies made where no SHA-256 tool
+# was), then each data disc in a drive.  Only files named by 64 hex
+# digits count: a .part copy that was cut short never does, nor does a
+# link to nothing.  As at tier 1 (disc_locator.c set_aside): a copy
+# found damaged holds back the pack on that disc, by its label
+# ($T2_DIR/.bad, "id<TAB>label" lines), so another disc may still hold
+# it; one that could not be read holds back that file only until the
+# next ENTER at the prompt ($T2_DIR/.unread, "id<TAB>path"), when a
+# cleaned disc may read.  A damaged copy off a disc with no label holds
+# back that file for the whole run ($T2_DIR/.damaged, "id<TAB>path").  Paths go to awk through ENVIRON: -v would
+# take the backslashes in them for escapes.
+t2_scan() {
+    _ts_src="$T2_DIR/.sources"
+    : > "$_ts_src"
+    : >> "$T2_DIR/.bad"
+    : >> "$T2_DIR/.unread"
+    : >> "$T2_DIR/.damaged"
+    _ts_roots="${LCSAS_PACK_CACHE_DIR:-}$NL$T2_DIR/packs$NL$(data_discs | cut -f2)"
+    _ts_ifs="$IFS"; IFS=$NL
+    for _ts_root in $_ts_roots; do
+        IFS="$_ts_ifs"
+        if [ -n "$_ts_root" ] && [ -d "$_ts_root/data" ]; then
+            _ts_label=""
+            case "$_ts_root" in
+                "${LCSAS_PACK_CACHE_DIR:-}"|"$T2_DIR/packs") ;;
+                *) _ts_label="$(disc_label "$_ts_root")" ;;
+            esac
+            find "$_ts_root/data" \( -type f -o \( -type l -exec test -e {} \; \) \) \
+                    -print 2>/dev/null \
+                | T2_ROOT="$_ts_root" T2_LABEL="$_ts_label" awk '{
+                      n = split($0, p, "/"); f = p[n]
+                      if (length(f) == 64 && f !~ /[^0-9a-f]/)
+                          printf "%s\t%s\t%s\t%s\n", f, ENVIRON["T2_ROOT"], $0, ENVIRON["T2_LABEL"]
+                  }' >> "$_ts_src"
+        fi
+        IFS=$NL
+    done
+    IFS="$_ts_ifs"
+    if ! awk -F'\t' '
+        FILENAME == ARGV[1] { bad[$1 "\t" $2] = 1; next }
+        FILENAME == ARGV[2] || FILENAME == ARGV[3] { unread[$1 "\t" $2] = 1; next }
+        FILENAME == ARGV[4] {
+            if ($4 != "" && (($1 "\t" $4) in bad)) next
+            if (($1 "\t" $3) in unread) next
+            if (!($1 in at)) { root[$1] = $2; at[$1] = $3 }
+            next
+        }
+        /^[ \t]*$/ || /^#/ { next }
+        {
+            split($0, f, "|")
+            n = split(f[3], l, " "); left = ""
+            for (i = 1; i <= n; i++)
+                if (!((f[1] "\t" l[i]) in bad)) left = left (left == "" ? "" : " ") l[i]
+            printf "%s\t%s\t%s\t%s\t%s\t%s\n", f[1], f[2], f[3], root[f[1]], at[f[1]], left
+        }' "$T2_DIR/.bad" "$T2_DIR/.unread" "$T2_DIR/.damaged" "$_ts_src" "$T2_LIST" \
+            > "$1" 2>/dev/null; then
+        rm -f "$_ts_src"
+        return 1
+    fi
+    rm -f "$_ts_src"
+    # The list names a pack (t2_list_find), so an empty PLAN is a list
+    # that could not be read: never "every pack is here".
+    [ -s "$1" ]
+}
+
+# t2_link PLAN: make data/ of the folder $T2_REPO from PLAN (t2_scan),
+# where every pack is somewhere: one link to the place that holds them
+# all as data/<xx>/<id>, else a link for each pack.
+t2_link() {
+    rm_tree "$T2_REPO/data" || true
+    _tk_one="$(awk -F'\t' '
+        { want = $4 "/data/" substr($1, 1, 2) "/" $1
+          if ($5 != want || (r != "" && $4 != r)) { bad = 1; exit }
+          r = $4 }
+        END { if (!bad) print r }' "$1")"
+    if [ -n "$_tk_one" ]; then
+        ln -s "$_tk_one/data" "$T2_REPO/data"
+        return 0
+    fi
+    mkdir -p "$T2_REPO/data"
+    awk -F'\t' '{ print substr($1, 1, 2) }' "$1" | sort -u \
+        | while IFS= read -r _tk_xx; do mkdir -p "$T2_REPO/data/$_tk_xx"; done
+    while IFS="$TAB" read -r _tk_id _tk_size _tk_labels _tk_root _tk_path _tk_left; do
+        ln -s "$_tk_path" "$T2_REPO/data/$(printf '%.2s' "$_tk_id")/$_tk_id"
+    done < "$1"
+}
+
+# t2_copy PLAN DEST: copy each pack of PLAN that is on a disc in a drive
+# (not in the pack cache or DEST already) to DEST/data/<xx>/<id>: to a
+# .part file, its SHA-256 checked against its name when a tool for it
+# is here ($T2_HASH), then renamed.  A copy that does not match is
+# deleted, never kept, and the pack is not taken from that disc again
+# (.bad, see t2_scan; off a disc with no label, that file is not used
+# again: .damaged); one that cannot be read is tried again after the
+# next ENTER (.unread).
+t2_copy() {
+    _tc_dest="$2"
+    _tc_lroot=""; _tc_label=""
+    while IFS="$TAB" read -r _tc_id _tc_size _tc_labels _tc_root _tc_path _tc_left; do
+        # A tab is white space to read: the empty root and path of a
+        # pack not found collapse, and its "left" labels land in
+        # _tc_root.  Such a row has no path.
+        if [ -z "$_tc_root" ] || [ -z "$_tc_path" ]; then continue; fi
+        [ "$_tc_root" != "${LCSAS_PACK_CACHE_DIR:-}" ] || continue
+        [ "$_tc_root" != "$T2_DIR/packs" ] || continue
+        [ "$_tc_root" != "$_tc_dest" ] || continue
+        _tc_dir="$_tc_dest/data/$(printf '%.2s' "$_tc_id")"
+        mkdir -p "$_tc_dir" 2>/dev/null || true
+        _tc_part="$_tc_dir/$_tc_id.part"
+        if [ "$_tc_root" != "$_tc_lroot" ]; then
+            _tc_lroot="$_tc_root"; _tc_label="$(disc_label "$_tc_root")"
+        fi
+        rm -f "$_tc_part"
+        if ! cp "$_tc_path" "$_tc_part" 2>/dev/null; then
+            rm -f "$_tc_part"
+            printf '%s\t%s\n' "$_tc_id" "$_tc_path" >> "$T2_DIR/.unread"
+            printf '[tier 2] could not read a pack from the disc %s; it is not used\n' \
+                   "${_tc_label:-in $_tc_root}" >&2
+            continue
+        fi
+        if [ -n "$T2_HASH" ]; then
+            # shellcheck disable=SC2086  # T2_HASH is a command and its flags
+            _tc_sum="$($T2_HASH < "$_tc_part" 2>/dev/null | awk '{ print $1; exit }')"
+            if [ "$_tc_sum" != "$_tc_id" ]; then
+                rm -f "$_tc_part"
+                if [ -n "$_tc_label" ]; then
+                    printf '%s\t%s\n' "$_tc_id" "$_tc_label" >> "$T2_DIR/.bad"
+                else
+                    printf '%s\t%s\n' "$_tc_id" "$_tc_path" >> "$T2_DIR/.damaged"
+                fi
+                printf '[tier 2] a pack copied from the disc %s is damaged (its SHA-256 does\n' \
+                       "${_tc_label:-in $_tc_root}" >&2
+                printf '         not match its name); the copy is deleted, not used\n' >&2
+                continue
+            fi
+        fi
+        mv "$_tc_part" "$_tc_dir/$_tc_id"
+    done < "$1"
+}
+
+# t2_unread: the plan could not be made (t2_scan failed).
+t2_unread() {
+    printf '[tier 2] skipped: could not read the pack list %s, or write its\n' "$T2_LIST" >&2
+    printf '         plan in %s\n' "$T2_DIR" >&2
+}
+
+# t2_dead PLAN: 0 when every pack of PLAN not found may still be on a
+# disc not yet tried; 1, with the reason said, when one was found
+# damaged on every disc that holds it.
+t2_dead() {
+    _td="$(awk -F'\t' '$4 == "" && $6 == "" {
+            n++; m = split($3, l, " "); for (i = 1; i <= m; i++) s[l[i]] = 1 }
+        END {
+            if (!n) exit
+            t = ""; for (k in s) t = t (t == "" ? "" : ", ") k
+            printf "%d\t%s\n", n, t
+        }' "$1")"
+    [ -n "$_td" ] || return 0
+    printf '[tier 2] skipped: %s pack(s) of the backup set are damaged on every disc\n' \
+           "${_td%%"$TAB"*}" >&2
+    printf '         that holds them (%s): tiers 2 and 2b cannot read the set.\n' \
+           "${_td#*"$TAB"}" >&2
+    return 1
+}
+
+# t2_tier3_here: 0 when tier 3 can run here (its script and a Python
+# that runs it), as the tier-3 dispatch finds them.
+t2_tier3_here() {
+    [ "${LCSAS_ALLOW_PYTHON_TIER:-1}" = 1 ] && [ "${_have_tier3_script:-0}" = 1 ] \
+        || return 1
+    [ -n "${TIER3_PYBIN:-}" ] || find_tier3_python
+    [ -n "$TIER3_PYBIN" ]
+}
+
+# t2_assemble: build the repository folder tiers 2 and 2b read, for the
+# chosen set, in T2_REPO (see the start of this section).  1, with the
+# reason said, when they cannot read the set: no pack list they may
+# use, not enough free space for the copies, a pack damaged on every
+# disc that holds it, the answer s at the disc prompt, or no one here
+# to answer it.  q at the prompt stops the run (exit 75), as at tier
+# 1's: a resumed run finds the copies made so far.
+t2_assemble() {
+    if ! t2_list_find; then
+        printf '[tier 2] skipped: tiers 2 and 2b cannot read this backup set:\n' >&2
+        printf '         %s.\n' "$T2_LIST_WHY" >&2
+        return 1
+    fi
+    if [ -z "$T2_DIR" ] || ! mkdir -p "$T2_DIR" 2>/dev/null; then
+        printf '[tier 2] skipped: there is no folder to put the backup set together in\n' >&2
+        return 1
+    fi
+    T2_REPO="$T2_DIR/${REPO##*/}"
+    rm_tree "$T2_REPO" || true
+    mkdir -p "$T2_REPO"
+    # The list goes with them: the disc it is on may be taken out at the
+    # disc prompt.  snapshots/ is $REPO's: tiers 2 and 2b restore the
+    # snapshot the run named (t2_list_find checked that the list's folder
+    # holds each of them, so its index has what they need).
+    for _ta_e in config keys index snapshots LCSAS_PACKS.txt; do
+        _ta_from="$T2_META"
+        [ "$_ta_e" != snapshots ] || _ta_from="$REPO"
+        if ! cp -R "$_ta_from/$_ta_e" "$T2_REPO/" 2>/dev/null; then
+            printf '[tier 2] skipped: could not copy %s of the backup set from %s\n' \
+                   "$_ta_e" "$_ta_from" >&2
+            return 1
+        fi
+    done
+    # Writable first: keys/ copied off a disc can be read-only, and the
+    # keys added below would then be refused.
+    make_writable "$T2_REPO"
+    if [ "$T2_META" != "$REPO" ]; then
+        # The list speaks for the snapshots beside it through the index
+        # beside it, so the index comes from its folder; the snapshots
+        # are $REPO's (each of them is there too, t2_covers); the keys of
+        # the folder in use are added (keys are only ever added), so the
+        # password checked still opens it.
+        printf '[tier 2] the pack list is in %s: tiers 2 and 2b read the\n' "$T2_META" >&2
+        printf '         backup set'"'"'s index from there, not from %s\n' \
+               "$REPO" >&2
+        [ ! -d "$REPO/keys" ] || cp -R "$REPO/keys/." "$T2_REPO/keys/" 2>/dev/null || true
+        make_writable "$T2_REPO"
+    fi
+    T2_LIST="$T2_REPO/LCSAS_PACKS.txt"
+    t2_hasher
+    # The pack cache gets only copies whose SHA-256 was checked: tiers 1
+    # and 3 trust what is in it.
+    if [ -n "${LCSAS_PACK_CACHE_DIR:-}" ] && [ -n "$T2_HASH" ]; then
+        _ta_dest="$LCSAS_PACK_CACHE_DIR"
+    else
+        _ta_dest="$T2_DIR/packs"
+    fi
+    _ta_plan="$T2_DIR/.plan"
+    rm -f "$T2_DIR/.bad" "$T2_DIR/.unread" "$T2_DIR/.damaged"
+    t2_scan "$_ta_plan" || { t2_unread; return 1; }
+    # Every pack in the cache or on a disc in a drive: read in place.
+    if ! awk -F'\t' '$4 == "" { exit 1 }' "$_ta_plan"; then
+        # Some are on discs not in a drive.  With no one to put them in,
+        # nothing is copied.
+        if ! is_interactive; then
+            t2_ask "$_ta_plan" || true
+            return 1
+        fi
+        _ta_n="$(awk 'END { print NR }' "$_ta_plan")"
+        # The packs not in the cache yet, all copied there: room for
+        # them.  %.0f, not %d: busybox awk's %d wraps above 2^31.  The
+        # set's own size (every pack) is the least the restored files
+        # take.
+        _ta_kb="$(T2_C="${LCSAS_PACK_CACHE_DIR:-}" T2_O="$T2_DIR/packs" awk -F'\t' '
+            { all += ($2 + 1023) / 1024 }
+            $4 == "" || ($4 != ENVIRON["T2_C"] && $4 != ENVIRON["T2_O"]) {
+                kb += ($2 + 1023) / 1024; n++ }
+            END { printf "%.0f %.0f %.0f\n", kb, n, all }' "$_ta_plan")"
+        _ta_set_kb="${_ta_kb##* }"; _ta_kb="${_ta_kb% *}"
+        _ta_copy_n="${_ta_kb#* }"; _ta_kb="${_ta_kb% *}"
+        if [ "${LCSAS_SKIP_SPACE_CHECK:-0}" != 1 ]; then
+            _ta_free="$(free_kb_for "$_ta_dest")"
+            case "$_ta_free" in
+                ''|*[!0-9]*) ;;
+                *)
+                    if [ "$_ta_free" -lt "$_ta_kb" ]; then
+                        printf '[tier 2] skipped: tiers 2 and 2b need about %s free at %s\n' \
+                               "$(human_kb "$_ta_kb")" "$_ta_dest" >&2
+                        printf '         to copy %s pack(s) of the backup set off the discs; only %s\n' \
+                               "$_ta_copy_n" "$(human_kb "$_ta_free")" >&2
+                        printf '         is free.\n' >&2
+                        return 1
+                    fi
+                    # The restore folder on the same disk (as #660 sees
+                    # it): the copies and the restored files share it.
+                    _ta_t_dev="$(fs_dev_for "$RESTORE_FOLDER")"
+                    if [ -n "$_ta_t_dev" ] && [ "$_ta_t_dev" = "$(fs_dev_for "$_ta_dest")" ] \
+                       && [ "$_ta_free" -lt $(( _ta_kb + _ta_set_kb )) ]; then
+                        printf '[tier 2] warning: the copies leave about %s free at %s,\n' \
+                               "$(human_kb "$(( _ta_free - _ta_kb ))")" "$_ta_dest" >&2
+                        printf '         the disk the restore folder is on too.  The restored files\n' >&2
+                        printf '         take at least the size of the backup set (about %s), often\n' \
+                               "$(human_kb "$_ta_set_kb")" >&2
+                        printf '         more: if the disk fills up, the restore stops part-way.\n' >&2
+                    fi ;;
+            esac
+        fi
+        if [ -z "$T2_HASH" ]; then
+            printf '[tier 2] no sha256sum, shasum or sha256 here: the packs copied off the\n' >&2
+            printf '         discs are not checked, and go to %s only\n' "$_ta_dest" >&2
+        fi
+        printf '[tier 2] rustic and restic need all %s pack(s) of the backup set in one\n' "$_ta_n" >&2
+        printf '         place: copying them off the discs (about %s) into %s\n' \
+               "$(human_kb "$_ta_kb")" "$_ta_dest" >&2
+        while :; do
+            t2_copy "$_ta_plan" "$_ta_dest"
+            t2_scan "$_ta_plan" || { t2_unread; return 1; }
+            awk -F'\t' '$4 == "" { exit 1 }' "$_ta_plan" && break
+            t2_dead "$_ta_plan" || return 1
+            t2_ask "$_ta_plan" || return 1
+            : > "$T2_DIR/.unread"
+            t2_scan "$_ta_plan" || { t2_unread; return 1; }
+        done
+    fi
+    t2_link "$_ta_plan"
+    rm -f "$_ta_plan" "$T2_DIR/.bad" "$T2_DIR/.unread" "$T2_DIR/.damaged"
+    printf '[tier 2] the backup set is put together in %s\n' "$T2_REPO" >&2
+    return 0
+}
+
+# T2_ASK_MAX: the most disc labels the prompt names, as tier 1's names
+# at most 8 discs for a pack (disc_locator.c, vols[8]); the rest are
+# counted on one more row.
+T2_ASK_MAX=8
+
+# t2_ask PLAN: ask for the discs that hold the packs of PLAN not found,
+# with tier 1's disc prompt (disc_locator.c print_prompt: the restore
+# drivers read it).  The discs named are those still worth trying (the
+# "left" column: not one a copy was found damaged on).  0 at ENTER
+# (look again); 1 at s, at the end of the input, or with no one to
+# answer (is_interactive).  q stops the run.
+t2_ask() {
+    _tq_labels="$(awk -F'\t' '$4 == "" {
+            n = split($6, l, " "); for (i = 1; i <= n; i++) print l[i] }' "$1" \
+        | sort -u)"
+    _tq_n="$(awk -F'\t' '$4 == "" { n++ } END { print n + 0 }' "$1")"
+    if ! is_interactive; then
+        printf '[tier 2] skipped: %s pack(s) of the backup set are on discs not in a drive\n' "$_tq_n" >&2
+        printf '         (%s), and no one is here to put them in.\n' \
+               "$(printf '%s\n' "$_tq_labels" | awk 'NR > 1 { printf ", " } { printf "%s", $0 }')" >&2
+        return 1
+    fi
+    printf '\n[tier 2] %s pack(s) of the backup set are on discs not in a drive.  A disc\n' "$_tq_n" >&2
+    printf '         named below that you do not have, or that was never made (a burn\n' >&2
+    printf '         session stopped before it was burned), can be skipped with s.\n' >&2
+    {
+        printf '\n'
+        printf '+----------------------------------------------------------+\n'
+        printf '| A disc is required for the next file.                    |\n'
+        printf '| It is on any disc labelled:                              |\n'
+        _tq_ifs="$IFS"; IFS=$NL
+        _tq_i=0
+        for _tq_l in $_tq_labels; do
+            _tq_i=$(( _tq_i + 1 ))
+            [ "$_tq_i" -gt "$T2_ASK_MAX" ] || t2_row "$_tq_l"
+        done
+        IFS="$_tq_ifs"
+        if [ "$_tq_i" -eq $(( T2_ASK_MAX + 1 )) ]; then
+            t2_row "and 1 more disc"
+        elif [ "$_tq_i" -gt "$T2_ASK_MAX" ]; then
+            t2_row "and $(( _tq_i - T2_ASK_MAX )) more discs"
+        fi
+        printf '|                                                          |\n'
+        printf '| Currently searching:                                     |\n'
+        _tq_any=""
+        IFS=":"
+        for _tq_p in $LCSAS_MOUNT_DIRS_EFFECTIVE; do
+            IFS="$_tq_ifs"
+            if [ -n "$_tq_p" ] && [ -d "$_tq_p" ]; then t2_row "$_tq_p"; _tq_any=1; fi
+            IFS=":"
+        done
+        IFS="$_tq_ifs"
+        [ -n "$_tq_any" ] || t2_row "(no disc found)"
+        printf '|                                                          |\n'
+        if meta_disc_is_live; then
+            printf '| Single-drive restore: if your machine has only ONE       |\n'
+            printf '| optical drive, eject the META disc first, then           |\n'
+            printf '| insert the disc named above into the SAME drive.         |\n'
+            printf '|                                                          |\n'
+        fi
+        printf '| Insert the right disc and press ENTER to retry.          |\n'
+        printf '| If you do not have it: type '"'"'s'"'"' then ENTER.  The restore |\n'
+        if t2_tier3_here; then
+            printf '| goes on with the Python reader (tier 3), which asks for  |\n'
+            printf '| the discs file by file.                                  |\n'
+        else
+            printf '| stops: no other restore program here can read this set.  |\n'
+        fi
+        printf "| Type 'q' then ENTER to stop for now.                     |\n"
+        printf '+----------------------------------------------------------+\n'
+        printf '> '
+    } >&2
+    _tq_ans=""
+    IFS= read -r _tq_ans || _tq_ans=s
+    case "$_tq_ans" in
+        q|Q)
+            write_session_log 2 stopped
+            printf '[tier 2] stopped at the disc prompt at your request.\n' >&2
+            exit 75 ;;
+        s|S)
+            printf '[tier 2] skipped at your request: tiers 2 and 2b do not run.\n' >&2
+            return 1 ;;
+    esac
+    return 0
+}
+
 # ── No-recovery-binary guard (issue #225) ─────────────────────────
 #
 # Surface the dead-end error BEFORE we prompt for a
@@ -3388,7 +3963,10 @@ fi
 # Probe tier 2b (stock restic / rustic) availability -- the per-target
 # bundled binary, then any restic/rustic on PATH.  Counted by presence
 # (like tier 2) so the "no recovery binary" guard never fires when a
-# stock reader is available to drive the restore.
+# stock reader is available to drive the restore.  Tiers 2 and 2b count
+# only when they can read the set (#1231): its folder holds its own
+# data/, or a data disc's pack list says where every pack is
+# (t2_list_find, as t2_assemble looks for it).
 _have_stdtool=0
 _stdtool_probe=""
 for cand in "$RECOVERY/bin/$TARGET/restic" "$RECOVERY/bin/$TARGET/restic.exe"; do
@@ -3402,12 +3980,19 @@ if [ "$_have_stdtool" = "0" ]; then
     done
 fi
 
+_t2_reads=0
+if [ -d "$REPO/data" ] || t2_list_find; then _t2_reads=1; fi
+_have_t2=0
+if [ -x "$_RUSTIC_BIN_PROBE" ] && [ "$_t2_reads" = 1 ]; then _have_t2=1; fi
+_have_t2b=0
+if [ "$_have_stdtool" = 1 ] && [ "$_t2_reads" = 1 ]; then _have_t2b=1; fi
+
 # Tier 3's interpreter is started only when no other tier is here, so
 # the guard below depends on it: a restore that tier 1 can do never
 # starts Python.
 if [ "${LCSAS_ALLOW_PYTHON_TIER:-1}" = "1" ] \
-   && [ ! -x "$_RESTORE_BIN_PROBE" ] && [ ! -x "$_RUSTIC_BIN_PROBE" ] \
-   && [ "$_have_stdtool" = "0" ]; then
+   && [ ! -x "$_RESTORE_BIN_PROBE" ] && [ "$_have_t2" = "0" ] \
+   && [ "$_have_t2b" = "0" ]; then
     find_tier3_python
     if [ -n "$TIER3_PYBIN" ]; then
         _tier3_pybin_probe="$TIER3_PYBIN"; _have_tier3_python=1
@@ -3415,8 +4000,8 @@ if [ "${LCSAS_ALLOW_PYTHON_TIER:-1}" = "1" ] \
 fi
 
 if [ ! -x "$_RESTORE_BIN_PROBE" ] \
-   && [ ! -x "$_RUSTIC_BIN_PROBE" ] \
-   && [ "$_have_stdtool" = "0" ] \
+   && [ "$_have_t2" = "0" ] \
+   && [ "$_have_t2b" = "0" ] \
    && { [ "$_have_tier3_python" = "0" ] || [ "$_have_tier3_script" = "0" ]; }
 then
     if [ -n "$OLD_ARM" ]; then
@@ -3441,7 +4026,8 @@ then
         } >&2
         exit "$EXIT_NO_RECOVERY_BIN"
     fi
-    if [ -s "$_RESTORE_BIN_PROBE" ] || [ -s "$_RUSTIC_BIN_PROBE" ]; then
+    if [ -s "$_RESTORE_BIN_PROBE" ] \
+       || { [ -s "$_RUSTIC_BIN_PROBE" ] && [ ! -x "$_RUSTIC_BIN_PROBE" ]; }; then
         {
             # #496: the binaries are here but this computer won't run
             # them from this folder (FAT/exFAT copy without executable
@@ -3460,12 +4046,26 @@ then
         exit "$EXIT_NO_RECOVERY_BIN"
     fi
     {
-        printf 'ERROR: META disc lacks all recovery binaries -- check disc integrity.\n'
+        if [ -x "$_RUSTIC_BIN_PROBE" ] || [ "$_have_stdtool" = 1 ]; then
+            printf 'ERROR: no restore program here can read this backup set.\n'
+        else
+            printf 'ERROR: META disc lacks all recovery binaries -- check disc integrity.\n'
+        fi
         printf '\n'
         printf 'Missing components (no tier is runnable on this host):\n'
         printf '  tier 1: %s -- not executable\n' "$_RESTORE_BIN_PROBE"
-        printf '  tier 2: %s -- not executable\n' "$_RUSTIC_BIN_PROBE"
-        printf '  tier 2b: no stock restic/rustic (bundled or on PATH)\n'
+        if [ -x "$_RUSTIC_BIN_PROBE" ]; then
+            printf '  tier 2: %s cannot read this backup set:\n' "$_RUSTIC_BIN_PROBE"
+            printf '          %s\n' "$T2_LIST_WHY"
+        else
+            printf '  tier 2: %s -- not executable\n' "$_RUSTIC_BIN_PROBE"
+        fi
+        if [ "$_have_stdtool" = 1 ]; then
+            printf '  tier 2b: %s cannot read this backup set:\n' "$_stdtool_probe"
+            printf '           %s\n' "$T2_LIST_WHY"
+        else
+            printf '  tier 2b: no stock restic/rustic (bundled or on PATH)\n'
+        fi
         if [ "${LCSAS_ALLOW_PYTHON_TIER:-1}" != "1" ]; then
             printf '  tier 3: disabled by LCSAS_ALLOW_PYTHON_TIER=0\n'
         else
@@ -3479,10 +4079,19 @@ then
             fi
         fi
         printf '\n'
-        printf 'This META disc cannot be used to restore.  Try another\n'
-        printf 'META disc: the newest one first, then the one burned\n'
-        printf 'closest in date to the data discs.  If none works, see\n'
-        printf '%s/docs/RESTORE.txt for manual restore instructions.\n' "$RECOVERY"
+        if [ -x "$_RUSTIC_BIN_PROBE" ] || [ "$_have_stdtool" = 1 ]; then
+            # #1231: rustic or restic is here, but they need the set's
+            # pack list, which is on the data discs written since rc16.
+            printf 'Tiers 2 and 2b go by the backup set'"'"'s pack list, which is on the\n'
+            printf 'data discs written since rc16.  Put in the newest data disc and run\n'
+            printf 'this again, or make tier 3 work here (Python 3.10 or newer).  See\n'
+            printf '%s/docs/RESTORE.txt for manual restore instructions.\n' "$RECOVERY"
+        else
+            printf 'This META disc cannot be used to restore.  Try another\n'
+            printf 'META disc: the newest one first, then the one burned\n'
+            printf 'closest in date to the data discs.  If none works, see\n'
+            printf '%s/docs/RESTORE.txt for manual restore instructions.\n' "$RECOVERY"
+        fi
         printf '\n'
         printf 'Exit code %d = no_recovery_binary_available.\n' \
                "$EXIT_NO_RECOVERY_BIN"
@@ -4230,13 +4839,18 @@ stdtool_kind() {
 
 # stool_run KIND BIN ARGS...: run rustic or restic (KIND), BIN, on the
 # chosen set with the password file; ARGS are its command (restore,
-# snapshots).  restic runs without a lock: the set is on read-only discs.
+# snapshots).  The set is $STOOL_REPO when it is set (the folder
+# t2_assemble put together, #1231), else $REPO.  restic runs without a
+# lock: the set is on read-only discs.  Neither keeps a cache (--no-cache):
+# nothing of the set is left in ~/.cache.
+STOOL_REPO=""
 stool_run() {
     _sr_kind="$1"; _sr_bin="$2"; shift 2
+    _sr_repo="${STOOL_REPO:-$REPO}"
     if [ "$_sr_kind" = rustic ]; then
-        "$_sr_bin" --repository "$REPO" --password-file "$PWFILE" "$@"
+        "$_sr_bin" --repository "$_sr_repo" --password-file "$PWFILE" --no-cache "$@"
     else
-        RESTIC_PASSWORD_FILE="$PWFILE" "$_sr_bin" -r "$REPO" "$@" --no-lock
+        RESTIC_PASSWORD_FILE="$PWFILE" "$_sr_bin" -r "$_sr_repo" --no-cache "$@" --no-lock
     fi
 }
 
@@ -4260,7 +4874,8 @@ rejects_password() {
 # in $PWFILE.  It asks the tier that will restore (#805): tier 1 lists
 # the snapshots, which opens the keys first and exits 77 on a wrong
 # password (main.c); rustic (tier 2) and restic (tier 2b) are asked by
-# rejects_password.  Tier 3 is not asked here: it exits 77 itself before
+# rejects_password (listing the snapshots needs no pack, so the set's
+# folder will do: #1231).  Tier 3 is not asked here: it exits 77 itself before
 # it writes anything, and the tier-3 dispatch then asks again.  Only
 # asked on a terminal, where the password can be asked for again; any
 # other answer is left for the restore itself to report.  Tier 1 killed
@@ -4278,7 +4893,6 @@ password_ok() {
         printf '[restore.sh] could not check the password: lcsas-restore stopped with\n' >&2
         printf '             exit code %s (%s).\n' "$_po_rc" "$(signal_words "$_po_rc")" >&2
     fi
-    [ -d "$REPO/data" ] || return 0
     if [ -x "$_RUSTIC_BIN_PROBE" ] && bin_preflight_ok "$_RUSTIC_BIN_PROBE"; then
         printf '[restore.sh] checking the password...\n' >&2
         if rejects_password rustic "$_RUSTIC_BIN_PROBE"; then return 1; fi
@@ -5223,8 +5837,9 @@ tier3_replay() {
 
 # try_tier TIER KIND NEXT CMD...: run tier TIER's program, CMD (KIND as
 # for tier_ended), and act on its exit code (tier_ended).  A failure
-# falls through to tier NEXT with LCSAS_TIER_FALLBACK=1; otherwise, or
-# with no NEXT, it ends the run with the tier's exit code.
+# falls through to tier NEXT with LCSAS_TIER_FALLBACK=1, or when tier 1
+# never ran (T1_RAN: tiers 2 and 2b are then the first tiers, #1231);
+# otherwise, or with no NEXT, it ends the run with the tier's exit code.
 #
 # Tiers 1 and 3 (lcsas, python) run through run_tier, which keeps a copy
 # of their messages for tier_ended.  Tier 3 asks for the password again
@@ -5273,7 +5888,7 @@ try_tier() {
             stool_run "$_tt_kind" "$@" || TIER_RC=$? ;;
     esac
     tier_ended "$_tt_tier" "$_tt_kind"
-    if [ -n "$_tt_next" ] && [ "$FALLBACK" = "1" ]; then
+    if [ -n "$_tt_next" ] && { [ "$FALLBACK" = "1" ] || [ "$T1_RAN" = 0 ]; }; then
         printf '[tier %s] exited %d, falling through to tier %s\n' \
                "$_tt_tier" "$TIER_RC" "$_tt_next" >&2
     else
@@ -5292,7 +5907,9 @@ try_tier() {
 #
 # Opt-in fallback (LCSAS_TIER_FALLBACK=1): a tier that fails falls
 # through to the next one.  Useful when the heir suspects a bug in a
-# higher tier and wants the script to walk the cascade for them.  A
+# higher tier and wants the script to walk the cascade for them.  With
+# no tier 1 here (missing, or it cannot run), tiers 2 and 2b fall
+# through without it (#1231): see the tier 2 section.  A
 # wrong password (77), q at a disc prompt (75), a full disk (74) and a
 # restore that finished without some items (4) end the run even then
 # (tier_ended): the next tier would only do the same, or redo a
@@ -5302,6 +5919,10 @@ try_tier() {
 RESTORE_BIN="$RECOVERY/bin/$TARGET/lcsas-restore"
 RUSTIC_BIN="$RECOVERY/bin/$TARGET/rustic-static"
 FALLBACK="${LCSAS_TIER_FALLBACK:-0}"
+# 1 once tier 1 has run: after that, only LCSAS_TIER_FALLBACK=1 lets a
+# failed tier fall through.  With no tier 1, tiers 2 and 2b fall through
+# anyway (#1231, see try_tier).
+T1_RAN=0
 
 # The person chose an older disc at the older-disc question (#1002): say
 # so before the restore starts.  The reader then says "Restoring the
@@ -5339,6 +5960,7 @@ elif [ -s "$RESTORE_BIN" ] && [ ! -x "$RESTORE_BIN" ]; then
 elif [ -x "$RESTORE_BIN" ]; then
     # #1008: the heir's words; the rust-triple goes to the session log.
     printf '[tier 1] starting the restore program (lcsas-restore)\n' >&2
+    T1_RAN=1
     # Leave the meta disc, so this shell does not keep it busy.
     if [ -n "${META_DISC:-}" ]; then cd / 2>/dev/null || true; fi
     # The pack-search / catalog / meta-disc flags as positional params.
@@ -5353,58 +5975,74 @@ elif [ -x "$RESTORE_BIN" ]; then
              --restore-folder "$RESTORE_FOLDER" --snapshot "$SNAP" "$@"
 fi
 
-# ── Tier 2: vendored rustic-static (no Python) ────────────────────
+# ── Tier 2: vendored rustic-static, then tier 2b: stock restic ────
 #
-# rustic-static expects ALL packs to live in $REPO/data/ on the local
-# filesystem.  It has no concept of LCSAS's multi-disc
-# layout where packs are spread across N data discs that need to be
-# swapped through one drive (issue #227).  Skip tier 2 entirely when
-# the resolved repo doesn't carry its own data/ subtree -- the
-# heir gets the tier-3 prompt (which DOES understand the disc-
-# swap protocol via python_reader.py) instead of a cryptic
-# rustic "pack not found" error after the meta disc is ejected.
+# Tier 2 is the vendored rustic-static (no Python).  Tier 2b is a fully
+# independent, widely-audited reader of the SAME repository format
+# (restic is the cryptographically-audited Go original; it restores a
+# rustic-written repo byte-identically -- proven by
+# tests/recovery_hardening/test_stock_restic_compat.py), so a heir who
+# cannot run -- or does not trust -- the binaries we shipped still gets
+# an AUTOMATIC, no-LCSAS-code restore before the Python last resort.
+# It prefers the per-target stock restic bundled on the meta disc
+# (recovery/bin/<arch>/restic), then any restic or rustic on the heir's
+# PATH (stdtool_bin).  The bundled restic for armv7 is built by Go for
+# ARMv6 too, and runs there (#803).  The fully manual equivalent is
+# recovery/docs/RESTORE_STANDARD_TOOLS.txt.
 #
-# Tiers 2 and 2b run with the terminal as their stderr (their progress
-# bars need it), so their messages are not copied: a wrong password is
-# found by asking them again (rejects_password, in tier_ended).
+# Both read the set from one folder with every pack in it, and cannot
+# drive LCSAS's disc swaps (issue #227).  A set whose folder holds its
+# own data/ is read where it is; otherwise t2_assemble puts it together
+# from the discs, by the set's pack list (#1231), and asks for the
+# discs not in a drive.  With no pack list it may use (a disc written
+# before rc16, say), or at the answer s, both are skipped and tier 3
+# restores, asking for the discs file by file.
+#
+# With tier 1 here, a failed tier 1 falls through to them only with
+# LCSAS_TIER_FALLBACK=1, as before.  With no tier 1 (missing, or it
+# cannot run here) they are the first tiers: a failed tier 2 goes on to
+# tier 2b, and a failed tier 2b to tier 3, without that variable
+# (#1231): rustic and restic are not this archive's own programs.
+#
+# They run with the terminal as their stderr (their progress bars need
+# it), so their messages are not copied: a wrong password is found by
+# asking them again (rejects_password, in tier_ended).
 
+_t2_bin=""
 if [ -x "$RUSTIC_BIN" ] && ! bin_preflight_ok "$RUSTIC_BIN"; then
     printf '[tier 2] %s is present but failed pre-flight ' "$RUSTIC_BIN" >&2
     printf '(zero-byte / wrong arch / corrupted binary); skipping\n' >&2
-elif [ -x "$RUSTIC_BIN" ] && [ ! -d "$REPO/data" ]; then
-    # #967: the heir's words, not "falling through to tier 3".
-    printf '[tier 2] skipped: rustic-static cannot read a backup set ' >&2
-    printf 'spread over several discs; trying the next tool\n' >&2
 elif [ -x "$RUSTIC_BIN" ]; then
-    printf '[tier 2] using vendored rustic-static (%s)\n' "$TARGET" >&2
-    try_tier 2 rustic 3 "$RUSTIC_BIN" restore "$SNAP" "$RESTORE_FOLDER"
+    _t2_bin="$RUSTIC_BIN"
 fi
-
-# ── Tier 2b: stock restic / rustic (independent, audited reader) ──
-#
-# A fully independent, widely-audited reader of the SAME repository
-# format (restic is the cryptographically-audited Go original; it
-# restores a rustic-written repo byte-identically -- proven by
-# tests/recovery_hardening/test_stock_restic_compat.py).  Tried after the
-# vendored rustic-static so a heir who cannot run -- or does not trust --
-# the binaries we shipped still gets an AUTOMATIC, no-LCSAS-code restore
-# before the Python last resort.  Prefers the per-target stock restic
-# bundled on the meta disc (recovery/bin/<arch>/restic), then any
-# restic or rustic on the heir's PATH (stdtool_bin).  Same
-# on-disc-repository requirement as tier 2 (it cannot drive the
-# multi-disc swap), so skip when $REPO has no local data/.  The fully
-# manual equivalent is recovery/docs/RESTORE_STANDARD_TOOLS.txt.  The
-# bundled restic for armv7 is built by Go for ARMv6 too, and runs there
-# (#803).
 STDTOOL_BIN="$(stdtool_bin)"
-if [ -n "$STDTOOL_BIN" ] && [ -x "$STDTOOL_BIN" ] \
-       && [ -d "$REPO/data" ] && bin_preflight_ok "$STDTOOL_BIN"; then
-    _stdtool_kind="$(stdtool_kind "$STDTOOL_BIN")"
-    printf '[tier 2b] using stock %s (%s)\n' "$_stdtool_kind" "$STDTOOL_BIN" >&2
-    if [ "$_stdtool_kind" = rustic ]; then
-        try_tier 2b rustic 3 "$STDTOOL_BIN" restore "$SNAP" "$RESTORE_FOLDER"
+_t2b_bin=""
+if [ -n "$STDTOOL_BIN" ] && [ -x "$STDTOOL_BIN" ] && bin_preflight_ok "$STDTOOL_BIN"; then
+    _t2b_bin="$STDTOOL_BIN"
+fi
+if [ -n "$_t2_bin$_t2b_bin" ]; then
+    if [ -d "$REPO/data" ]; then
+        STOOL_REPO="$REPO"
+    elif t2_assemble; then
+        STOOL_REPO="$T2_REPO"
     else
-        try_tier 2b restic 3 "$STDTOOL_BIN" restore "$SNAP" --target "$RESTORE_FOLDER"
+        _t2_bin=""; _t2b_bin=""; T2_SKIPPED=1
+        printf '         Trying the next tool.\n' >&2
+    fi
+fi
+if [ -n "$_t2_bin" ]; then
+    printf '[tier 2] using vendored rustic-static (%s)\n' "$TARGET" >&2
+    _t2_next=3
+    [ -z "$_t2b_bin" ] || _t2_next=2b
+    try_tier 2 rustic "$_t2_next" "$_t2_bin" restore "$SNAP" "$RESTORE_FOLDER"
+fi
+if [ -n "$_t2b_bin" ]; then
+    _stdtool_kind="$(stdtool_kind "$_t2b_bin")"
+    printf '[tier 2b] using stock %s (%s)\n' "$_stdtool_kind" "$_t2b_bin" >&2
+    if [ "$_stdtool_kind" = rustic ]; then
+        try_tier 2b rustic 3 "$_t2b_bin" restore "$SNAP" "$RESTORE_FOLDER"
+    else
+        try_tier 2b restic 3 "$_t2b_bin" restore "$SNAP" --target "$RESTORE_FOLDER"
     fi
 fi
 
@@ -5566,6 +6204,30 @@ if [ "${LCSAS_ALLOW_PYTHON_TIER:-1}" = "1" ]; then
 fi
 
 NO_METHOD=1
+if [ "${T2_SKIPPED:-0}" = 1 ]; then
+    # #1231: rustic or restic is here, but could not read the set, and
+    # tier 3 cannot run.  Not the "needs ONE of" text below: the
+    # programs are here.
+    if [ "${LCSAS_ALLOW_PYTHON_TIER:-1}" = "1" ]; then
+        _nm_t3="The Python tier (tier 3) needs Python 3.10 or newer that
+runs on this computer (the bundled one or python3 on PATH) and
+python_reader.py."
+    else
+        _nm_t3="The Python tier (tier 3) is turned off here:
+LCSAS_ALLOW_PYTHON_TIER=$LCSAS_ALLOW_PYTHON_TIER."
+    fi
+    cat >&2 <<EOF
+ERROR: no recovery method available.
+
+Rustic or restic is here, but tiers 2 and 2b were skipped (the reason
+is above).  $_nm_t3
+
+See $RECOVERY/docs/RESTORE.txt for manual restore instructions, and
+$RECOVERY/docs/RESTORE_STANDARD_TOOLS.txt for restoring with rustic
+or restic by hand.
+EOF
+    exit 1
+fi
 cat >&2 <<EOF
 ERROR: no recovery method available.
 

@@ -140,6 +140,21 @@ VARIANT_ENV=""
 if [ -n "${LCSAS_TIER_FALLBACK:-}" ]; then
     VARIANT_ENV="LCSAS_TIER_FALLBACK=$LCSAS_TIER_FALLBACK"
 fi
+# #1231: tier 2b runs any restic or rustic on PATH, and this VM has both
+# in /usr/local/bin.  The tier1-tier2-missing variant must reach tier 3,
+# so its agent gets /usr/local/bin without them: a folder of links to
+# everything else there (claude needs node from it).
+AGENT_LOCAL_BIN=/usr/local/bin
+if [ "${LCSAS_VARIANT:-}" = tier1-tier2-missing ]; then
+    AGENT_LOCAL_BIN=/scratch/lcsas-blind-variant-bin
+    rm -rf "$AGENT_LOCAL_BIN"
+    mkdir -p "$AGENT_LOCAL_BIN"
+    for f in /usr/local/bin/*; do
+        case "${f##*/}" in restic|rustic) continue ;; esac
+        ln -s "$f" "$AGENT_LOCAL_BIN/"
+    done
+    chmod 755 "$AGENT_LOCAL_BIN"
+fi
 
 # A run cut short must end its agent and give the lock back (#1030).  The
 # agent runs in the background and run.sh waits for it: bash runs a trap
@@ -166,7 +181,7 @@ trap 'on_stop_signal HUP 129' HUP
 sudo -u lcsas-blind -H bash -lc "
     cd ~ &&
     HOME=/home/lcsas-blind \
-    PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    PATH=/usr/local/sbin:$AGENT_LOCAL_BIN:/usr/sbin:/usr/bin:/sbin:/bin \
     CLAUDE_CONFIG_DIR=/scratch/lcsas-blind-claude-cfg \
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
     DISABLE_AUTOUPDATER=1 \
