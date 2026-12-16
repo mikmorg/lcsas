@@ -361,6 +361,55 @@ def _git_tracked_files(directory: Path) -> tuple[list[str] | None, str]:
     return paths, ""
 
 
+def _copy_tracked_tree(
+    src: Path,
+    dst: Path,
+    *,
+    skip_dirs: Collection[str],
+    fallback_ignore: Callable[[str, list[str]], Collection[str]],
+) -> None:
+    """Copy the git-tracked files of *src* to *dst* (security-10, #1223).
+
+    As ``_copy_recovery_tree`` does for recovery/: in a git checkout only
+    the tracked files go on the disc, so a stray untracked file in the
+    work tree (a note, a scratch script, a key file) stays off it.
+    Tracked files under *skip_dirs* (paths relative to *src*) stay off
+    too.  Outside a git checkout the whole tree is copied with
+    *fallback_ignore*, with a warning.
+    """
+    tracked, why_not = _git_tracked_files(src)
+    if tracked is None:
+        _logger.warning(
+            "Meta disc: git cannot say which files in %s are tracked (%s); "
+            "it may not be a git checkout. Copying the whole directory, "
+            "minus Python bytecode. Any other file there goes on the disc. "
+            "Build the meta disc from a git checkout to bundle only "
+            "tracked files.",
+            src, why_not,
+        )
+        shutil.copytree(str(src), str(dst), ignore=fallback_ignore)
+        return
+
+    dst.mkdir(parents=True)
+    gone: list[str] = []
+    for rel in tracked:
+        if any(rel == d or rel.startswith(d + "/") for d in skip_dirs):
+            continue
+        src_file = src / rel
+        if not src_file.is_file():
+            gone.append(rel)  # in the index, deleted from the work tree
+            continue
+        dst_file = dst / rel
+        dst_file.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(str(src_file), str(dst_file))
+    if gone:
+        _logger.warning(
+            "Meta disc: %d tracked file(s) in %s are missing from the work "
+            "tree and were not bundled: %s",
+            len(gone), src, ", ".join(gone),
+        )
+
+
 def manifest_listed_paths(manifest: Path) -> set[str]:
     """The recovery/-relative paths a MANIFEST.sha256 lists, without "./"."""
     listed: set[str] = set()
@@ -976,7 +1025,8 @@ class MetaVolumeBuilder:
     # ── Source bundling ──────────────────────────────────────────
 
     def _bundle_source(self) -> None:
-        """Copy the LCSAS source tree into the meta disc tree."""
+        """Copy the LCSAS source tree into the meta disc tree: its
+        git-tracked files only, in a git checkout (#1223)."""
         lcsas_dir = self._output / "lcsas"
 
         for item_name in _SOURCE_ITEMS:
@@ -985,10 +1035,9 @@ class MetaVolumeBuilder:
             if src.is_dir():
                 if dst.exists():
                     shutil.rmtree(str(dst))
-                shutil.copytree(
-                    str(src),
-                    str(dst),
-                    ignore=shutil.ignore_patterns(
+                _copy_tracked_tree(
+                    src, dst, skip_dirs=(),
+                    fallback_ignore=shutil.ignore_patterns(
                         "__pycache__",
                         "*.pyc",
                         "*.pyo",
@@ -1024,12 +1073,16 @@ class MetaVolumeBuilder:
                 if dst.exists():
                     shutil.rmtree(str(dst))
                 dev_only = _skip_relpaths(src, DEV_ONLY_DOC_DIRS)
-                shutil.copytree(
-                    str(src),
-                    str(dst),
-                    ignore=lambda d, n, x=dev_only: (
-                        set(PYTHON_BYTECODE(d, n)) | x(d, n)
-                    ),
+
+                def ignore(
+                    d: str, n: list[str],
+                    x: Callable[[str, list[str]], set[str]] = dev_only,
+                ) -> set[str]:
+                    return set(PYTHON_BYTECODE(d, n)) | x(d, n)
+
+                _copy_tracked_tree(
+                    src, dst, skip_dirs=DEV_ONLY_DOC_DIRS,
+                    fallback_ignore=ignore,
                 )
             elif src.is_file():
                 dst.parent.mkdir(parents=True, exist_ok=True)
