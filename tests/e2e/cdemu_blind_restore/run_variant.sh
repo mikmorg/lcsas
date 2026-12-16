@@ -124,13 +124,11 @@ case "$VARIANT" in
     5-tenant)       export LCSAS_TENANT_COUNT=5 ;;
 esac
 
-# Tier-fallback-requiring variants set LCSAS_TIER_FALLBACK=1 so the
-# agent's restore.sh invocation falls through to tier 2 / tier 3.
-case "$VARIANT" in
-    tier1-missing|tier1-tier2-missing)
-        export LCSAS_TIER_FALLBACK=1
-        ;;
-esac
+# No variant sets LCSAS_TIER_FALLBACK (#1223).  restore.sh skips a tier
+# whose program is missing, so tier1-missing goes on to tier 2 and
+# tier1-tier2-missing to tier 3 with the heir's default (FALLBACK off);
+# the switch acts only after a tier has run and failed.  A caller may
+# still set it for an ad-hoc run: it is passed on below.
 
 "$HERE/setup.py"
 

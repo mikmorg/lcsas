@@ -23,7 +23,7 @@ burns API credits — see the `make blind-restore*` targets).
 | `single-tenant` | stable | promoted cycle 8 (PR #277, closes #256) — no-prompt fast path |
 | `5-tenant` | stable | promoted cycle 7 (2026-05-27) — multi-tenant prompt stress |
 | `no-catalog` | stable | promoted cycle 7 (2026-05-27) — hash-only swap-prompt path |
-| `tier1-missing` | **stable, promoted 2026-06-15** | tier-1 binary absent → restore.sh rides the fallback path; scored 16/16 on two consecutive runs (issue #227) |
+| `tier1-missing` | **stable, promoted 2026-06-15** | tier-1 binary absent → restore.sh skips tier 1 and restores with tier 2 (#1231), with no LCSAS_TIER_FALLBACK (#1223); scored 16/16 on two consecutive runs (issue #227) |
 | `tier1-tier2-missing` | **stable** | promoted cycle 9 2026-05-28 (PR #285 + #286); root cause + fix recorded below |
 | `split-key-2of5` | tooling smoke | scripted prompt spoon-feeds the combiner + restore commands; cheap regression catcher for the share-reconstruction tools |
 | `split-key-docs` | acceptance gate | KEY-04 docs-driven; scenario-only prompt + 2 production `-card.txt` artifacts, agent derives every command from on-disc text. Must pass every check (16/16 today) twice consecutively before any heir-contract change merges |
