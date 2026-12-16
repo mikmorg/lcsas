@@ -11,17 +11,31 @@ The corpus (corpus.py) is fixed and non-personal: generated from ``--seed``,
 so every build has the same files.  It holds the names, links, modes,
 folders and file sizes that restores get wrong (#834); ``--profile windows``
 (the default) keeps to names NTFS can store, ``--profile posix`` adds the
-rest.  Each set is backed up twice, and each backup goes onto discs in a
-burn session of its own, so a restore must take "latest" from the newest
-disc.  The meta disc is built from the drill config and catalog (owner
-decision Q19) and labelled ``LCSAS_META`` (#588).
+rest.
+
+The kit has the shape of an owner's real archive (#1223):
+
+- the first backup goes onto the first burn session's disc;
+- the META disc is built then, from the drill config and catalog (owner
+  decision Q19), and labelled ``LCSAS_META`` (#588).  It is the release's
+  META disc, kept while later discs are burned, so it holds only the
+  first snapshot;
+- the second backup goes onto the second session's disc, the newest data
+  disc.  It is the backup a restore must bring back, and manifest.json
+  is written from the corpus as that backup saw it;
+- a third backup is made and never staged, as a nightly backup after the
+  last burn: it is on no disc.
+
+So a restore that takes "latest" from the META disc's copy, not from the
+newest data disc, brings back the first backup and fails
+verify_restore.py, and so does one of the third.
 
 It drives the real CLI (``python3 -m lcsas`` from ``--project-root``) the
 way an owner would: rustic init/backup, ``init``, ``repo add``,
-``password split``, ``password card``, ``scan``, ``stage --media CD700``; then a second
-rustic backup, ``scan`` and ``stage``; ``estate card``, ``meta build`` +
-``meta verify --strict``, and xorriso for the meta ISO.  manifest.json is
-written from the corpus tree as it was backed up the second time.
+``password split``, ``password card``, ``scan``, ``stage --media CD700``;
+``meta build`` + ``meta verify --strict`` and xorriso for the META ISO;
+then a second rustic backup, ``scan`` and ``stage``; ``estate card``; and
+the third rustic backup.
 
 Everything lands in ``--workdir``, which must be OUTSIDE this checkout: it
 holds passwords and share cards, and the repo is public (HANDOFF rule 1).
@@ -231,7 +245,20 @@ def main() -> int:
     log(f"4. first burn session: stage the data discs ({args.media})")
     first_isos = stage()
 
-    log("5. change the corpus, second backup, second burn session")
+    # The release's META disc, built before the second backup (#1223): it
+    # holds only the first snapshot (a META disc copies the snapshots on
+    # burned discs, #1176), as an owner's META disc is older than the
+    # data discs burned after it.
+    log("5. META disc (from the drill config and catalog), "
+        "older than the newest data disc")
+    meta = work / "meta-tree"
+    lcsas("meta", "build", "--project-root", str(root), "--output", str(meta))
+    lcsas("meta", "verify", "--strict", str(meta))
+    run(["xorriso", "-as", "mkisofs", "-r", "-J", "-joliet-long",
+         "-iso-level", "3", "-V", "LCSAS_META",
+         "-o", str(work / "iso" / "LCSAS_META.iso"), str(meta)])
+
+    log("6. change the corpus, second backup, second burn session")
     corpus.change_corpus(src, args.seed)
     backup(src)
     lcsas("scan")
@@ -244,21 +271,21 @@ def main() -> int:
     log(f"   {len(first_isos)} + {len(second_isos)} data disc(s): "
         f"{', '.join(i.name for i in isos)}")
 
-    log("6. manifest (from the corpus as the second backup saw it)")
+    # Before the third backup changes the corpus: the second backup, on
+    # the newest data disc, is the one a restore must bring back.
+    log("7. manifest (from the corpus as the second backup saw it)")
     manifest = corpus.make_manifest(src, first, profile=args.profile,
                                     seed=args.seed)
     corpus.write_manifest(work / "manifest.json", manifest)
 
-    log("7. estate card")
+    log("8. estate card")
     lcsas("estate", "card", "--output", str(work / "cards" / "estate-card.txt"))
 
-    log("8. meta disc (from the drill config and catalog)")
-    meta = work / "meta-tree"
-    lcsas("meta", "build", "--project-root", str(root), "--output", str(meta))
-    lcsas("meta", "verify", "--strict", str(meta))
-    run(["xorriso", "-as", "mkisofs", "-r", "-J", "-joliet-long",
-         "-iso-level", "3", "-V", "LCSAS_META",
-         "-o", str(work / "iso" / "LCSAS_META.iso"), str(meta)])
+    # A nightly backup after the last burn: in the mirror, on no disc.
+    # Never scanned or staged.
+    log("9. a third backup, never staged (on no disc)")
+    corpus.change_after_last_burn(src)
+    backup(src)
 
     shares = sorted((work / "cards" / "photos-shares").glob("*-card.txt"))
     log("done.")

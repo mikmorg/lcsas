@@ -97,6 +97,10 @@ The words in this file follow `CONTEXT.md`, the project glossary.
   a meta disc built from the drill config and catalog. The kit that
   builds it is `tests/e2e/drill_kit/` (#598): a fixed non-personal
   corpus, the drill config, and `verify_restore.py` to check a restore.
+  It has the shape of a real archive (#1223): the meta disc is built
+  between the two burn sessions, so it is older than the newest data
+  disc, and a third backup is in the mirror and on no disc. A restore
+  must bring back the backup on the newest data disc.
   The lab builds it from the current rc tag for #476 and #474; its README has
   the steps.
 

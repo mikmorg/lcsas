@@ -1,10 +1,14 @@
 """The drill corpus (#834): fixed, non-personal test files for each backup set.
 
-The corpus is built in two states, one per backup (snapshot):
+The corpus is built in three states, one per backup (snapshot):
 
 - ``build_corpus``  writes the first state;
 - ``change_corpus`` turns it into the second state: one file edited, one
-  deleted, one renamed, one mode changed and a few files added.
+  deleted, one renamed, one mode changed and a few files added.  The
+  manifest is written from this state: its backup is on the newest data
+  disc;
+- ``change_after_last_burn`` turns it into the third state, for a backup
+  that is never staged (on no disc): one more file edited, one deleted.
 
 ``scan_tree`` reads a corpus folder back (``lstat``, bytes names, links not
 followed) into the manifest entries ``verify_restore.py`` checks.  The kit
@@ -279,6 +283,31 @@ def change_corpus(root: Path, seed: str) -> None:
                           f"{seed}:{repo}:added:{i}", size)
 
 
+# What the third backup, never staged, edits and deletes in every set
+# (#1223).  Both are in the second state of every corpus, the small ones
+# of --small and the unit tests too.
+EDITED_AFTER_LAST_BURN = "added after the first backup.txt"
+
+
+def deleted_after_last_burn(repo: str) -> str:
+    return f"{'scan' if repo == 'photos' else 'document'}-001.dat"
+
+
+def change_after_last_burn(root: Path) -> None:
+    """Turn the second state into the third, for a backup that is never
+    staged: a nightly backup after the last burn, on no disc.
+
+    In every set: one file edited and one deleted.  The manifest stays at
+    the second state, so a restore of this snapshot fails
+    verify_restore.py (DIFFERS and MISSING), as does one of the first.
+    """
+    for repo, *_ in CORPUS:
+        d = root / repo
+        with open(d / EDITED_AFTER_LAST_BURN, "ab") as f:
+            f.write(b"\nEdited after the last burn: on no disc.\n")
+        (d / deleted_after_last_burn(repo)).unlink()
+
+
 def _sha256(path: bytes) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -331,7 +360,9 @@ def scan_sets(root: Path) -> dict[str, dict[str, dict]]:
 
 def make_manifest(root: Path, first: dict[str, dict[str, dict]], *,
                   profile: str, seed: str) -> dict:
-    """The manifest of the corpus as it is now (the newest backup).
+    """The manifest of the corpus as it is now.  The kit calls it at the
+    second state: the backup on the newest data disc, which a restore
+    must bring back (not the third, which is on no disc).
 
     *first* is ``scan_sets`` of the first backup's state: what it had and
     the newest one does not is listed as "absent", so a restore of the

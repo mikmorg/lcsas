@@ -4,11 +4,12 @@
 usage: verify_restore.py <manifest.json> <restored dir> [--repo NAME]
                          [--no-metadata]
 
-The kit writes manifest.json from the corpus as it was at the newest backup
-(build_kit.py, #834).  For each backup set it lists every item by its path
+The kit writes manifest.json from the corpus as it was at the backup on
+the newest data disc (build_kit.py, #834, #1223), not at the later one
+that is on no disc.  For each backup set it lists every item by its path
 inside the set, as bytes: files (sha256, size, mode), folders (mode; empty
 ones too), symlinks (target) and hardlink groups.  It also lists what the
-first backup had and the newest one deleted ("absent").
+first backup had and that one deleted ("absent").
 
 A restore may nest a set under extra folders (the restore target, a
 snapshot path), so each set is found as the folder named after it that

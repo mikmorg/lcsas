@@ -3,10 +3,12 @@
 Pins that the corpus is deterministic for a seed and holds the items
 restores get wrong (#834), that the Windows profile holds only names NTFS
 can store, that the drill config splits only ``photos`` (2-of-3, in its own
-table), that the kit refuses a workdir inside the public checkout, and that
+table), that the kit refuses a workdir inside the public checkout, that the
+kit has the owner's shape (#1223: the META disc built before the second
+backup, the manifest at the second, a third backup never staged), and that
 verify_restore.py finds each set however deep the restore nested it and
 catches a missing, changed, mistyped, re-moded, re-linked, unlinked or
-out-of-date item.
+out-of-date item, and a restore of the backup on no disc.
 """
 
 from __future__ import annotations
@@ -426,6 +428,84 @@ def test_verify_restore_fails_a_restore_of_the_older_snapshot(
     assert "DIFFERS  photos/album-notes-01.txt" in out
     assert "MODE     photos/private (mode 600).txt  (0600, expected 0640)" in out
     assert "MISSING  photos/added after the first backup.txt" in out
+
+
+def test_verify_restore_fails_a_restore_of_the_unburned_backup(
+    tmp_path: Path, tree: Path,
+) -> None:
+    """#1223: the third backup is on no disc.  Restored anyway, it is not
+    the newest data disc's backup the manifest holds: the file it edited
+    DIFFERS and the one it deleted is MISSING."""
+    first, manifest = _both_states(tree, "s", "windows")
+    corpus.write_manifest(tmp_path / "m.json", manifest)
+    corpus.change_after_last_burn(tree)
+    third = tmp_path / "restored"
+    third.mkdir()
+    subprocess.run(["cp", "-a", str(tree / "photos"), str(third / "photos")],
+                   check=True)
+    proc = _verify(tmp_path / "m.json", third, "--repo", "photos")
+    _rm(third)
+    assert proc.returncode == 1, proc.stdout
+    out = proc.stdout
+    assert f"DIFFERS  photos/{corpus.EDITED_AFTER_LAST_BURN}" in out
+    assert f"MISSING  photos/{corpus.deleted_after_last_burn('photos')}" in out
+    # Both are in the second state of every set, so the third can change them.
+    for name, s in manifest["sets"].items():
+        assert corpus.EDITED_AFTER_LAST_BURN in s["entries"], name
+        assert corpus.deleted_after_last_burn(name) in s["entries"], name
+        assert corpus.EDITED_AFTER_LAST_BURN not in first[name], name
+
+
+def _main_calls() -> list[tuple[int, str]]:
+    """(line, what) for the steps of build_kit.main() whose order #1223
+    pins: each stage(), backup() and lcsas("meta", "build", ...) call,
+    and each corpus.<function>() call."""
+    import ast
+
+    tree = ast.parse((KIT / "build_kit.py").read_text(encoding="utf-8"))
+    main = next(n for n in tree.body
+                if isinstance(n, ast.FunctionDef) and n.name == "main")
+    found = []
+    for node in ast.walk(main):
+        if not isinstance(node, ast.Call):
+            continue
+        f = node.func
+        if isinstance(f, ast.Name) and f.id in ("stage", "backup"):
+            found.append((node.lineno, f.id))
+        elif isinstance(f, ast.Name) and f.id == "lcsas":
+            words = [a.value for a in node.args
+                     if isinstance(a, ast.Constant) and isinstance(a.value, str)]
+            if words[:2] == ["meta", "build"]:
+                found.append((node.lineno, "meta build"))
+        elif (isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name)
+              and f.value.id == "corpus"):
+            found.append((node.lineno, f"corpus.{f.attr}"))
+    return sorted(found)
+
+
+def test_the_kit_builds_the_owners_shape() -> None:
+    """#1223 (g-drill-kit-restore-auto-2): the META disc is built after the
+    first burn session and before the second backup, so it is older than
+    the newest data disc; the manifest is the second backup, written
+    before the third changes the corpus; and the third backup is never
+    staged."""
+    calls = _main_calls()
+    order = [what for _line, what in calls]
+
+    def first(what: str) -> int:
+        return order.index(what)
+
+    def last(what: str) -> int:
+        return len(order) - 1 - order[::-1].index(what)
+
+    assert order.count("meta build") == 1, order
+    assert order.count("backup") == 3, order
+    assert order.count("stage") == 2, order
+    assert first("stage") < first("meta build") < first("corpus.change_corpus"), order
+    assert first("corpus.change_corpus") < order.index("backup", first("meta build")), order
+    assert last("stage") < first("corpus.make_manifest"), order
+    assert first("corpus.make_manifest") < first("corpus.change_after_last_burn"), order
+    assert last("stage") < first("corpus.change_after_last_burn") < last("backup"), order
 
 
 def test_the_kit_builder_runs_no_retired_lcsas_command() -> None:
