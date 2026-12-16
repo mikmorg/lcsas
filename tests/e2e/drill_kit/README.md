@@ -180,10 +180,7 @@ do not fail the check. A wrong or empty folder, a `--repo` the manifest does
 not have, or a manifest from a kit built before #834 (`manifest.sha256`) is
 an error (exit 2): nothing was compared, so it is never a pass.
 
-Expected failures until their fixes land:
-
-- **Windows tier 1 (#619):** every name that is not ASCII comes back garbled,
-  so it shows as `MISSING`, with the garbled name as `EXTRA`.
-- **Tiers 1 and 3, symlinks (#782, #852; fixed by #859):** a link target that
-  is not UTF-8 comes back with U+FFFD (`LINK`, both tiers), and tier 3 skips
-  the up-and-across, to-a-folder and absolute links (`MISSING`).
+Any `MISSING`, `DIFFERS`, `LINK`, `TYPE`, `MODE`, `NOT LINKED` or `OLD` line
+is a failure. On a Mac, only the non-UTF-8 name and the `case.txt`/`CASE.txt`
+pair are expected to fail (see the posix profile above); nothing is expected
+to fail on Windows or Linux.
