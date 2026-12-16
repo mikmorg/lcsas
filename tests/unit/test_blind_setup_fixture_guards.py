@@ -26,8 +26,8 @@ import pytest
 
 from lcsas.config.table_join import Reads, TableJoin
 from lcsas.db.connection import get_connection
-from lcsas.db.key_escrow import detect_escrow_drift, get_split_for_repo
 from lcsas.db.packs import register_pack
+from lcsas.db.password_state import password_states
 from lcsas.db.repos import register_repo
 from lcsas.db.schema import create_all
 from lcsas.keyshare import (
@@ -306,19 +306,15 @@ def test_split_key_docs_records_the_cards_it_hands_out(
         assert len(cards) == 2  # the quorum of the 5 printed
         mnemonics = [extract_mnemonic(c.read_text()) for c in cards]
         assert decode_master_secret(combine_mnemonics(mnemonics)) == secret
-        record = get_split_for_repo(catalog, _IDS[name])
+        record = password_states(catalog).record_for(_IDS[name])
         assert record is not None
-        assert (record.threshold, record.shares) == (2, 5)
-        assert record.slip39_id == share_identifier(mnemonics[0])
+        assert (record.k, record.n) == (2, 5)
+        assert record.split_id == share_identifier(mnemonics[0])
 
     config = _setup._fixture_config()
-    assert detect_escrow_drift(
-        catalog, list(_IDS.values()), config_split=config.key_split,
-        config_threshold=config.key_threshold,
-        config_shares=config.key_shares, split_for=config.repo_split,
-        config_names=TableJoin.of(
-            catalog, config, reads=Reads.NONE).config_names(),
-    ) is None
+    assert password_states(
+        catalog, config, TableJoin.of(catalog, config, reads=Reads.NONE),
+    ).first_drift(within=list(_IDS.values())) is None
 
 
 def test_split_variants_build_the_meta_disc_from_the_config() -> None:

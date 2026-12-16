@@ -552,7 +552,7 @@ def _record_splits(conn) -> None:
     if not splits:
         return
     sys.path.insert(0, str(REPO_ROOT / "src"))
-    from lcsas.db.key_escrow import record_split
+    from lcsas.db.password_state import Split, SplitDate, set_split
     from lcsas.keyshare import extract_mnemonic, share_identifier
 
     if SPLIT_CARDS.exists():
@@ -564,7 +564,8 @@ def _record_splits(conn) -> None:
             repo, threshold=k, count=n, out_dir=SPLIT_CARDS,
         )
         ident = share_identifier(extract_mnemonic(cards[0].read_text()))
-        record_split(conn, _repo_id(conn, repo), k, n, ident)
+        set_split(conn, _repo_id(conn, repo),
+                  Split(k, n, ident, SplitDate.now()))
 
 
 def _run_burn_pipeline(

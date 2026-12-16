@@ -445,28 +445,26 @@ def _splits_since(
     *session_id* was created, and the date of the newest of those
     splits; None when there is none.
 
-    ``key_escrow``'s ``split_at`` against ``burn_sessions.created_at``,
-    compared with ``julianday`` as the two may be written in different
-    forms.  The caller checks ``can_record_splits``.
+    The recorded splits against ``burn_sessions.created_at``
+    (:meth:`lcsas.db.password_state.PasswordStates.split_since`).  The
+    caller checks ``can_record_splits``.
 
     #1152: with *burned_at* (a UTC ISO-8601 time), only the splits made
     before it: a disc burned before a split is like any disc burned
     before it, and ``burn`` would not have refused that burn.
     """
-    # Older records are keyed by the repository's name (#571).
-    rows = conn.execute(
-        """SELECT r.name, ke.split_at FROM key_escrow ke
-           JOIN repositories r
-             ON ke.repo_id = r.repo_id OR ke.repo_id = r.name
-           JOIN burn_sessions bs ON bs.session_id = ?
-           WHERE julianday(ke.split_at) > julianday(bs.created_at)
-             AND (? IS NULL OR julianday(ke.split_at) < julianday(?))
-           ORDER BY julianday(ke.split_at), r.name""",
-        (session_id, burned_at, burned_at),
-    ).fetchall()
-    if not rows:
+    from lcsas.db.password_state import password_states
+
+    session = conn.execute(
+        "SELECT created_at FROM burn_sessions WHERE session_id = ?",
+        (session_id,),
+    ).fetchone()
+    if session is None:
         return None
-    return sorted({str(r[0]) for r in rows}), str(rows[-1][1])[:10]
+    since = password_states(conn).split_since(session[0], burned_at=burned_at)
+    if since is None:
+        return None
+    return since.names, since.newest.day_text
 
 
 def split_after_stage(
@@ -478,7 +476,7 @@ def split_after_stage(
     A split undone (``password unsplit``) leaves no record, so it is not
     seen here.  A catalog with no ``key_escrow`` table has no split.
     """
-    from lcsas.db.key_escrow import can_record_splits
+    from lcsas.db.password_state import can_record_splits
 
     if not sessions or not can_record_splits(conn):
         return []
@@ -508,7 +506,7 @@ def burned_split_after_stage(
     #1147: *location* :data:`ANY_LOCATION` is a burn for a location not
     named yet; no disc is recorded there, so every such volume counts.
     """
-    from lcsas.db.key_escrow import can_record_splits
+    from lcsas.db.password_state import can_record_splits
     from lcsas.db.volume_copies import discs_of_volume_at, has_verified_disc_at
 
     if not can_record_splits(conn):
@@ -581,7 +579,7 @@ def imported_split_after_stage(
     too.  That is kept on purpose: a false warning costs a disc, a missed
     one leaves a disc whose texts give the wrong split.
     """
-    from lcsas.db.key_escrow import can_record_splits
+    from lcsas.db.password_state import can_record_splits
     from lcsas.utils.timestamps import to_utc_iso
 
     if not can_record_splits(conn):

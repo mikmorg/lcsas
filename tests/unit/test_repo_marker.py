@@ -43,9 +43,8 @@ from lcsas.config.media import MediaType
 from lcsas.config.settings import LCSASConfig, RepositoryConfig
 from lcsas.config.table_join import Reads, TableJoin
 from lcsas.db.connection import get_connection, get_memory_connection
-from lcsas.db.key_escrow import record_split
-from lcsas.db.models import KeyEscrow
 from lcsas.db.packs import register_pack
+from lcsas.db.password_state import Split, SplitDate, set_split
 from lcsas.db.repos import register_repo
 from lcsas.db.schema import create_all
 from lcsas.meta.builder import MetaVolumeBuilder
@@ -70,11 +69,8 @@ DOCUMENTS = "a9c4e2d7-1b6f-4a83-9e5d-7c2b0f4e8a61"
 CMD_SAFE = re.compile(r"[A-Za-z0-9 ._+,-]{1,64}")
 
 
-def _record(repo_id: str, k: int = 2, n: int = 3, slip39_id: int = 42) -> KeyEscrow:
-    return KeyEscrow(
-        repo_id=repo_id, threshold=k, shares=n, slip39_id=slip39_id,
-        split_at="2026-11-03T00:00:00+00:00",
-    )
+def _record(repo_id: str, k: int = 2, n: int = 3, slip39_id: int = 42) -> Split:
+    return Split(k, n, slip39_id, SplitDate("2026-11-03T00:00:00+00:00"))
 
 
 # ---------------------------------------------------------------------------
@@ -349,7 +345,7 @@ def _mixed_catalog(conn: sqlite3.Connection, mirror: Path) -> None:
     create_all(conn)
     register_repo(conn, PHOTOS, "Family Photos", str(mirror / "photos"))
     register_repo(conn, DOCUMENTS, "Scans & Papers", str(mirror / "documents"))
-    record_split(conn, PHOTOS, 2, 3, 4242)
+    set_split(conn, PHOTOS, Split(2, 3, 4242, SplitDate.now()))
 
 
 def test_repo_markers_from_a_mixed_catalog(tmp_path: Path) -> None:

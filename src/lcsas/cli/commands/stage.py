@@ -343,7 +343,7 @@ def cmd_stage(args: argparse.Namespace) -> int:
         try:
             sessions_before = _session_ids(conn)
             from lcsas.burn.orchestrator import StagedForUnknownError
-            from lcsas.db.key_escrow import EscrowDriftError
+            from lcsas.db.password_state import SplitDriftError
             try:
                 # #1180: a catalog older than discs burned from it stops the
                 # stage before the scan; stage() checks again for the API.
@@ -377,7 +377,7 @@ def cmd_stage(args: argparse.Namespace) -> int:
                         and after <= sessions_before:
                     logger.error("Interrupted: nothing was staged.")
                 raise
-            except EscrowDriftError as e:
+            except SplitDriftError as e:
                 logger.error("%s", e)
                 logger.error(
                     "Refusing to stage. Pass --allow-split-drift to override "

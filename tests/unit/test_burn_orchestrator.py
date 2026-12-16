@@ -1008,10 +1008,10 @@ class TestEscrowDrift:
 
     def test_config_true_no_record_aborts(self, orch_env):
         """split=true but no recorded split → abort naming both sides."""
-        from lcsas.db.key_escrow import EscrowDriftError
+        from lcsas.db.password_state import SplitDriftError
 
         orch = self._split_orch(orch_env, key_split=True)
-        with pytest.raises(EscrowDriftError) as ei:
+        with pytest.raises(SplitDriftError) as ei:
             _stage_one(orch)
         msg = str(ei.value)
         assert "split=true" in msg
@@ -1021,11 +1021,12 @@ class TestEscrowDrift:
 
     def test_record_but_config_false_aborts(self, orch_env):
         """A recorded split with key_split=false → abort (superseded key)."""
-        from lcsas.db.key_escrow import EscrowDriftError, record_split
+        from lcsas.db.password_state import SplitDriftError
+        from tests.unit.split_rows import write_split_row
 
-        record_split(orch_env["conn"], "family", 3, 5, 12345)
+        write_split_row(orch_env["conn"], "family", 3, 5, 12345)
         orch = self._split_orch(orch_env, key_split=False)
-        with pytest.raises(EscrowDriftError) as ei:
+        with pytest.raises(SplitDriftError) as ei:
             _stage_one(orch)
         msg = str(ei.value)
         assert "split=false" in msg
@@ -1033,11 +1034,12 @@ class TestEscrowDrift:
 
     def test_kn_mismatch_aborts(self, orch_env):
         """split=true 2-of-5 but record is 3-of-5 → abort."""
-        from lcsas.db.key_escrow import EscrowDriftError, record_split
+        from lcsas.db.password_state import SplitDriftError
+        from tests.unit.split_rows import write_split_row
 
-        record_split(orch_env["conn"], "family", 3, 5, 999)
+        write_split_row(orch_env["conn"], "family", 3, 5, 999)
         orch = self._split_orch(orch_env, key_split=True, k=2, n=5)
-        with pytest.raises(EscrowDriftError) as ei:
+        with pytest.raises(SplitDriftError) as ei:
             _stage_one(orch)
         msg = str(ei.value)
         assert "2-of-5" in msg
@@ -1045,9 +1047,9 @@ class TestEscrowDrift:
 
     def test_consistent_split_proceeds(self, orch_env):
         """split=true 3-of-5 matching the record → no abort."""
-        from lcsas.db.key_escrow import record_split
+        from tests.unit.split_rows import write_split_row
 
-        record_split(orch_env["conn"], "family", 3, 5, 777)
+        write_split_row(orch_env["conn"], "family", 3, 5, 777)
         orch = self._split_orch(orch_env, key_split=True, k=3, n=5)
         manifest = _stage_one(orch)  # must not raise
         assert manifest.volume_id > 0
@@ -1069,13 +1071,13 @@ class TestEscrowDrift:
         """#747: a real stage refused for drift creates no burn session
         row and nothing in the staging area (the check ran only per
         volume, after the session and its directory existed)."""
-        from lcsas.db.key_escrow import EscrowDriftError
+        from lcsas.db.password_state import SplitDriftError
 
         staging = orch_env["config"].staging_path
         staging.mkdir(parents=True, exist_ok=True)
         before = sorted(staging.iterdir())
         orch = self._split_orch(orch_env, key_split=True)
-        with pytest.raises(EscrowDriftError):
+        with pytest.raises(SplitDriftError):
             orch.stage()
         conn = orch_env["conn"]
         assert conn.execute(
@@ -1130,10 +1132,10 @@ class TestEscrowDriftUuidRepo:
     def test_split_under_repo_id_passes_and_reaches_disc_text(
         self, uuid_orch_env
     ):
-        from lcsas.db.key_escrow import record_split
+        from tests.unit.split_rows import write_split_row
 
         env = uuid_orch_env
-        record_split(env["conn"], env["repo_id"], 3, 5, 777)
+        write_split_row(env["conn"], env["repo_id"], 3, 5, 777)
         orch = self._split_orch(env, key_split=True, k=3, n=5)
         manifest = _stage_one(orch)  # must not raise
         text = self._start_here(manifest)
@@ -1141,10 +1143,10 @@ class TestEscrowDriftUuidRepo:
         assert "You need ANY 3 of them." in text
 
     def test_legacy_name_keyed_record_passes_preflight(self, uuid_orch_env):
-        from lcsas.db.key_escrow import record_split
+        from tests.unit.split_rows import write_split_row
 
         env = uuid_orch_env
-        record_split(env["conn"], "family", 3, 5, 777)  # pre-#571 shape
+        write_split_row(env["conn"], "family", 3, 5, 777)  # pre-#571 shape
         orch = self._split_orch(env, key_split=True, k=3, n=5)
         manifest = _stage_one(orch)  # must not raise
         assert manifest.volume_id > 0
@@ -1152,10 +1154,10 @@ class TestEscrowDriftUuidRepo:
     def test_legacy_name_keyed_record_reaches_disc_text(self, uuid_orch_env):
         """Config says 2-of-5; the legacy record says 3-of-4; with the drift
         override the disc text still follows the record."""
-        from lcsas.db.key_escrow import record_split
+        from tests.unit.split_rows import write_split_row
 
         env = uuid_orch_env
-        record_split(env["conn"], "family", 3, 4, 777)
+        write_split_row(env["conn"], "family", 3, 4, 777)
         orch = self._split_orch(env, key_split=True, k=2, n=5,
                                 allow_drift=True)
         text = self._start_here(_stage_one(orch))
@@ -1164,12 +1166,13 @@ class TestEscrowDriftUuidRepo:
         assert "any 2" not in text.lower()
 
     def test_legacy_record_with_config_false_aborts(self, uuid_orch_env):
-        from lcsas.db.key_escrow import EscrowDriftError, record_split
+        from lcsas.db.password_state import SplitDriftError
+        from tests.unit.split_rows import write_split_row
 
         env = uuid_orch_env
-        record_split(env["conn"], "family", 3, 5, 12345)
+        write_split_row(env["conn"], "family", 3, 5, 12345)
         orch = self._split_orch(env, key_split=False)
-        with pytest.raises(EscrowDriftError) as ei:
+        with pytest.raises(SplitDriftError) as ei:
             _stage_one(orch)
         msg = str(ei.value)
         assert "password split drift for repository 'family':" in msg
@@ -1177,11 +1180,11 @@ class TestEscrowDriftUuidRepo:
         assert "3-of-5" in msg
 
     def test_drift_message_names_repository_not_uuid(self, uuid_orch_env):
-        from lcsas.db.key_escrow import EscrowDriftError
+        from lcsas.db.password_state import SplitDriftError
 
         env = uuid_orch_env
         orch = self._split_orch(env, key_split=True)
-        with pytest.raises(EscrowDriftError) as ei:
+        with pytest.raises(SplitDriftError) as ei:
             _stage_one(orch)
         msg = str(ei.value)
         assert "password split drift for repository 'family':" in msg
@@ -1483,9 +1486,9 @@ class TestPerRepoKeySplit:
         )
 
     def test_mixed_archive_burns_and_names_each_repository(self, orch_env):
-        from lcsas.db.key_escrow import record_split
+        from tests.unit.split_rows import write_split_row
 
-        record_split(orch_env["conn"], "family", 2, 3, 4242)
+        write_split_row(orch_env["conn"], "family", 2, 3, 4242)
         manifest = _stage_one(self._mixed_orch(orch_env))  # no drift
         start = (manifest.staging_path / "START_HERE.txt").read_text(
             encoding="utf-8"
@@ -1499,10 +1502,11 @@ class TestPerRepoKeySplit:
         assert "Password: SPLIT into 3 share cards (any 2 rebuild it)" in info
 
     def test_mixed_archive_still_catches_per_repo_drift(self, orch_env):
-        from lcsas.db.key_escrow import EscrowDriftError, record_split
+        from lcsas.db.password_state import SplitDriftError
+        from tests.unit.split_rows import write_split_row
 
-        record_split(orch_env["conn"], "family", 2, 3, 4242)
-        with pytest.raises(EscrowDriftError) as ei:
+        write_split_row(orch_env["conn"], "family", 2, 3, 4242)
+        with pytest.raises(SplitDriftError) as ei:
             _stage_one(self._mixed_orch(orch_env, k=3, n=5))
         assert "[repos.family] or [defaults]" in str(ei.value)
 

@@ -67,7 +67,10 @@ def cmd_estate_card(args: argparse.Namespace) -> int:
             disc_count, recorded, retired = card_catalog_facts(conn, config)
             # #1160 decision 7 (#1212): the card shows the split the
             # catalog records, and says where lcsas.toml disagrees.
-            from lcsas.db.key_escrow import can_record_splits
+            from lcsas.db.password_state import (
+                can_record_splits,
+                password_states,
+            )
             record_wins = can_record_splits(conn)
             drift = (split_drift(conn, config, _typed_globals(args))
                      if record_wins else [])
@@ -80,9 +83,9 @@ def cmd_estate_card(args: argparse.Namespace) -> int:
             # winning, a table the PATHS join places and the NONE join
             # does not (a symlink of the mirror path, before the first
             # scan) must still find its repository's record.
-            from lcsas.db.key_escrow import recorded_splits_by_name
-            card_recorded = recorded_splits_by_name(
-                conn, TableJoin.of(conn, config, reads=Reads.PATHS))
+            card_recorded = password_states(
+                conn, config, TableJoin.of(conn, config, reads=Reads.PATHS),
+            ).card_recorded_kn()
 
     card = _render_card(sets_config, disc_count=disc_count,
                         recorded=card_recorded, retired=retired,
@@ -130,27 +133,19 @@ def split_drift(
     ``--config``/``--catalog``).  Empty when the join cannot be made:
     the card's own join has said why."""
     from lcsas.config.table_join import Reads, TableJoin
-    from lcsas.db.key_escrow import detect_escrow_drift
+    from lcsas.db.password_state import password_states
     from lcsas.db.repos import REPO_STATUS_RETIRED
 
     try:
         join = TableJoin.of(conn, config, reads=Reads.PATHS)
-        names = join.config_names()
+        states = password_states(conn, config, join)
         out: list[str] = []
         for repo in sorted(join.repositories, key=lambda r: r.name):
             if repo.status == REPO_STATUS_RETIRED:
                 continue
-            message = detect_escrow_drift(
-                conn, [repo.repo_id],
-                config_split=config.key_split,
-                config_threshold=config.key_threshold,
-                config_shares=config.key_shares,
-                split_for=config.repo_split,
-                config_names=names,
-                commands=commands,
-            )
-            if message is not None:
-                out.append(message)
+            drift = states.first_drift(within=[repo.repo_id])
+            if drift is not None:
+                out.append(drift.message(commands))
     except (sqlite3.Error, ValueError) as e:
         logger.debug("Split drift check skipped: %s", e)
         return []
@@ -221,9 +216,10 @@ def card_catalog_facts(
     # KEY-08 / #573: print the split actually performed, not the
     # config's K/N.
     from lcsas.config.table_join import Reads, TableJoin
-    from lcsas.db.key_escrow import recorded_splits_by_name
-    recorded = recorded_splits_by_name(
-        conn, TableJoin.of(conn, config, reads=Reads.NONE))
+    from lcsas.db.password_state import password_states
+    recorded = password_states(
+        conn, config, TableJoin.of(conn, config, reads=Reads.NONE),
+    ).card_recorded_kn()
     return disc_count, recorded, retired
 
 
@@ -333,7 +329,7 @@ def estate_card_out_of_date(
     the first burn, or by an LCSAS that kept no record, counts as none).
     """
     from lcsas.config.table_join import Reads
-    from lcsas.db.key_escrow import can_record_splits
+    from lcsas.db.password_state import can_record_splits
 
     try:
         disc_count, recorded, retired = card_catalog_facts(conn, config)

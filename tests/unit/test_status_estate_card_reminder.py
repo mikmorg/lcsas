@@ -126,8 +126,8 @@ def test_a_table_never_registered_is_not_on_the_card(tmp_path, capsys):
 
 
 def test_a_recorded_split_makes_the_card_out_of_date(tmp_path, capsys):
-    from lcsas.db.key_escrow import record_split
     from lcsas.db.repos import register_repo
+    from tests.unit.split_rows import write_split_row
 
     cfg = _archive(tmp_path)
     conn = get_connection(tmp_path / "catalog.db")
@@ -139,7 +139,7 @@ def test_a_recorded_split_makes_the_card_out_of_date(tmp_path, capsys):
 
     _write_config(tmp_path, split=True)
     conn = get_connection(tmp_path / "catalog.db")
-    record_split(conn, "repo-alpha", 2, 5, 12345)
+    write_split_row(conn, "repo-alpha", 2, 5, 12345)
     conn.commit()
     conn.close()
     assert "is out of date" in "\n".join(_status(cfg, capsys))

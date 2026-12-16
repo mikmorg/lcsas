@@ -934,7 +934,8 @@ class TestRebuildKeepsPasswordSplits:
     def test_split_survives_and_passes_the_stage_preflight(
         self, tmp_path: Path,
     ) -> None:
-        from lcsas.db.key_escrow import detect_escrow_drift, get_split_for_repo
+        from lcsas.config.settings import LCSASConfig
+        from lcsas.db.password_state import password_states
 
         disc = self._disc_with_split(
             tmp_path, "d1", 1_000, (3, 5, 4242, "2026-10-01T10:00:00+00:00"),
@@ -943,13 +944,15 @@ class TestRebuildKeepsPasswordSplits:
         result = rebuild.rebuild_catalog([disc], out)
         assert result.ok and result.splits_merged == 1
         conn = get_connection(out)
-        record = get_split_for_repo(conn, "repo1")
+        record = password_states(conn).record_for("repo1")
         assert record is not None
-        assert (record.threshold, record.shares, record.slip39_id) == (3, 5, 4242)
-        assert detect_escrow_drift(
-            conn, ["repo1"], config_split=True, config_threshold=3,
-            config_shares=5,
-        ) is None
+        assert (record.k, record.n, record.split_id) == (3, 5, 4242)
+        config = LCSASConfig(
+            mirror_base_path=tmp_path, staging_path=tmp_path,
+            db_path=out, key_split=True, key_threshold=3, key_shares=5,
+        )
+        assert password_states(conn, config).first_drift(
+            within=["repo1"]) is None
         conn.close()
 
     def test_newest_split_wins_whatever_the_disc_order(
@@ -957,7 +960,7 @@ class TestRebuildKeepsPasswordSplits:
     ) -> None:
         """A re-split replaces the record: the later split_at is kept even
         when it sits on the staler catalog."""
-        from lcsas.db.key_escrow import get_split_for_repo
+        from lcsas.db.password_state import password_states
 
         old_split = self._disc_with_split(
             tmp_path, "fresh", 2_000, (2, 5, 1, "2026-09-01T10:00:00+00:00"),
@@ -968,17 +971,17 @@ class TestRebuildKeepsPasswordSplits:
         result, out = merged(tmp_path, old_split, new_split)
         assert result.ok
         conn = get_connection(out)
-        record = get_split_for_repo(conn, "repo1")
+        record = password_states(conn).record_for("repo1")
         conn.close()
         assert record is not None
-        assert (record.threshold, record.shares, record.slip39_id) == (3, 4, 2)
+        assert (record.k, record.n, record.split_id) == (3, 4, 2)
 
     def test_cleared_split_stays_cleared(self, tmp_path: Path) -> None:
         """#686: disc 1 records a split; the split was cleared before disc 2
         was staged.  Disc 2 knows the repository and has no split row, so
         the rebuild ends with no split record, whatever the disc order and
         even though disc 1's file carries the newer mtime."""
-        from lcsas.db.key_escrow import get_split_for_repo
+        from lcsas.db.password_state import password_states
 
         disc1 = self._disc_with_split(
             tmp_path, "d1", FRESH_MTIME,
@@ -992,7 +995,7 @@ class TestRebuildKeepsPasswordSplits:
         assert result.ok
         assert result.splits_merged == 0
         conn = get_connection(out)
-        assert get_split_for_repo(conn, "repo1") is None
+        assert password_states(conn).record_for("repo1") is None
         conn.close()
 
     def test_split_kept_when_the_newer_disc_still_records_it(
@@ -1000,7 +1003,7 @@ class TestRebuildKeepsPasswordSplits:
     ) -> None:
         """Positive control for the test above: the newer disc carries the
         split, so it survives."""
-        from lcsas.db.key_escrow import get_split_for_repo
+        from lcsas.db.password_state import password_states
 
         old = _build_disc(
             tmp_path, "old", FRESH_MTIME,
@@ -1014,9 +1017,9 @@ class TestRebuildKeepsPasswordSplits:
         result = rebuild.rebuild_catalog([old, new], out)
         assert result.ok and result.splits_merged == 1
         conn = get_connection(out)
-        record = get_split_for_repo(conn, "repo1")
+        record = password_states(conn).record_for("repo1")
         conn.close()
-        assert record is not None and record.slip39_id == 7
+        assert record is not None and record.split_id == 7
 
     def test_disc_without_the_table_is_fine(self, tmp_path: Path) -> None:
         disc = self._disc_with_split(tmp_path, "d1", 1_000, None)
@@ -1165,24 +1168,24 @@ def test_repo_remove_drops_its_split_record(tmp_path: Path, capsys) -> None:
     """#573: `repo remove` no longer leaves the split record behind, under
     the repo_id or (splits recorded before #571) the name."""
     from lcsas.cli.main import main
-    from lcsas.db.key_escrow import get_split, record_split
     from lcsas.db.repos import list_repos
+    from tests.unit.split_rows import read_split_row, write_split_row
 
     db = tmp_path / "test.db"
     assert main(["init", "--catalog", str(db)]) == 0
     assert main(["--catalog", str(db), "repo", "add", "--force", "photos", "/mnt/photos"]) == 0
     conn = get_connection(db)
     repo_id = next(r.repo_id for r in list_repos(conn) if r.name == "photos")
-    record_split(conn, repo_id, 2, 3, 7)
-    record_split(conn, "photos", 2, 3, 7)  # pre-#571 shape
-    record_split(conn, "other", 2, 5, 8)
+    write_split_row(conn, repo_id, 2, 3, 7)
+    write_split_row(conn, "photos", 2, 3, 7)  # pre-#571 shape
+    write_split_row(conn, "other", 2, 5, 8)
     conn.close()
 
     assert main(["--catalog", str(db), "repo", "remove", repo_id]) == 0
     conn = get_connection(db)
-    assert get_split(conn, repo_id) is None
-    assert get_split(conn, "photos") is None
-    assert get_split(conn, "other") is not None
+    assert read_split_row(conn, repo_id) is None
+    assert read_split_row(conn, "photos") is None
+    assert read_split_row(conn, "other") is not None
     conn.close()
 
 

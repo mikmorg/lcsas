@@ -475,7 +475,7 @@ class TestSplitRecordsState:
     def test_split_records_state(self, tmp_path: Path, capsys) -> None:
         from lcsas.config.settings import load_config
         from lcsas.db.connection import locked_connection
-        from lcsas.db.key_escrow import get_split
+        from tests.unit.split_rows import read_split_row
 
         cfg = _config_file(tmp_path, split_threshold=3, split_shares=4)
         out = tmp_path / "shares"
@@ -493,13 +493,12 @@ class TestSplitRecordsState:
                     "SELECT repo_id FROM repositories WHERE name = 'alpha'"
                 )
             ]
-            rec = get_split(conn, repo_id)
-            by_name = get_split(conn, "alpha")
+            rec = read_split_row(conn, repo_id)
+            by_name = read_split_row(conn, "alpha")
         assert repo_id != "alpha"
         assert rec is not None
-        assert rec.repo_id == repo_id
-        assert (rec.threshold, rec.shares) == (3, 4)
-        assert rec.slip39_id >= 0
+        assert (rec.k, rec.n) == (3, 4)
+        assert rec.split_id is not None and rec.split_id >= 0
         assert by_name is None
 
         # The success output names the key_split next step.
@@ -546,7 +545,7 @@ class TestSplitRecordsState:
         from lcsas.config.settings import load_config
         from lcsas.config.table_join import Reads, TableJoin
         from lcsas.db.connection import locked_connection
-        from lcsas.db.key_escrow import get_split_for_repo
+        from lcsas.db.password_state import password_states
         from lcsas.keyshare import extract_mnemonic, share_identifier
 
         cfg = _config_file(tmp_path, split="true", split_threshold=2,
@@ -582,9 +581,9 @@ class TestSplitRecordsState:
         with locked_connection(config.db_path) as conn:
             repo = TableJoin.of(conn, None, reads=Reads.NONE).find("alpha")
             assert repo is not None
-            rec = get_split_for_repo(conn, repo.repo_id)
+            rec = password_states(conn).record_for(repo.repo_id)
         assert rec is not None
-        assert (rec.threshold, rec.shares, rec.slip39_id) == (2, 3, card_id)
+        assert (rec.k, rec.n, rec.split_id) == (2, 3, card_id)
 
     def test_catalog_write_failure_without_split_config_says_set_it_first(
         self, tmp_path: Path, capsys, monkeypatch,
@@ -725,7 +724,7 @@ class TestSplitRecordedUnderRepoId:
         """repo add -> password split -> stage with split=true: the preflight
         finds the split and the disc text names its K/N."""
         cfg = self._repo_add_and_split(tmp_path, split="true")
-        root = self._stage_one_volume(cfg)  # must not raise EscrowDriftError
+        root = self._stage_one_volume(cfg)  # must not raise SplitDriftError
         start_here = (root / "START_HERE.txt").read_text(encoding="utf-8")
         assert "YOUR PASSWORD IS SPLIT INTO 4 SHARE CARDS" in start_here
         assert "You need ANY 3 of them." in start_here
@@ -871,12 +870,12 @@ class TestSplitRecordedUnderRepoId:
         self, tmp_path: Path
     ) -> None:
         from lcsas.db.connection import locked_connection
-        from lcsas.db.key_escrow import get_split, record_split
+        from tests.unit.split_rows import read_split_row, write_split_row
 
         cfg = _config_file(tmp_path, split_threshold=3, split_shares=4)
         db = tmp_path / "catalog.db"
         with locked_connection(db) as conn:
-            record_split(conn, "alpha", 2, 5, 1)  # as builds before #571 did
+            write_split_row(conn, "alpha", 2, 5, 1)  # as builds before #571 did
         # #1211: a recorded split, so the new split asks first: --yes.
         assert main([
             "--config", str(cfg),
@@ -889,10 +888,10 @@ class TestSplitRecordedUnderRepoId:
                     "SELECT repo_id FROM repositories WHERE name = 'alpha'"
                 )
             ]
-            rec = get_split(conn, repo_id)
-            legacy = get_split(conn, "alpha")
+            rec = read_split_row(conn, repo_id)
+            legacy = read_split_row(conn, "alpha")
             rows = conn.execute("SELECT COUNT(*) FROM key_escrow").fetchone()[0]
-        assert rec is not None and (rec.threshold, rec.shares) == (3, 4)
+        assert rec is not None and (rec.k, rec.n) == (3, 4)
         assert legacy is None
         assert rows == 1
 

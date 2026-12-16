@@ -35,7 +35,7 @@ from pathlib import Path
 
 import pytest
 
-from lcsas.db.models import KeyEscrow
+from lcsas.db.password_state import Split, SplitDate
 from lcsas.staging.repo_marker import (
     MARKER_FILENAME,
     make_repo_marker,
@@ -110,10 +110,7 @@ def marked_repo(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path, P
     marker = make_repo_marker(
         REPO_ID,
         config_name='photos "2026" & <more> | 100%!\n^',
-        record=KeyEscrow(
-            repo_id=REPO_ID, threshold=2, shares=3, slip39_id=4242,
-            split_at="2026-11-03T00:00:00+00:00",
-        ),
+        record=Split(2, 3, 4242, SplitDate("2026-11-03T00:00:00+00:00")),
     )
     write_repo_marker(repo, marker)
     fields = read_repo_marker(repo)

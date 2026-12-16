@@ -148,7 +148,7 @@ def split_password(
     """
     _ensure_src_on_path()
     from lcsas.cli.main import main as lcsas_main
-    from lcsas.db.key_escrow import get_split_for_repo
+    from lcsas.db.password_state import password_states
     from lcsas.keyshare import extract_mnemonic, share_identifier
 
     # The owner's lcsas.toml, cut down to what `password split` reads.  JSON
@@ -195,8 +195,8 @@ def split_password(
         repo_id = conn.execute(
             "SELECT repo_id FROM repositories WHERE name = ?", (name,)
         ).fetchone()[0]
-        record = get_split_for_repo(conn, str(repo_id))
-    if record is None or (record.threshold, record.shares, record.slip39_id) != (
+        record = password_states(conn).record_for(str(repo_id))
+    if record is None or (record.k, record.n, record.split_id) != (
         threshold, shares, split_id,
     ):
         raise RuntimeError(f"password split recorded {record!r} for {name!r}")

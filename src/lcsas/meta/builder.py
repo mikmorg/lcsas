@@ -1663,8 +1663,8 @@ class MetaVolumeBuilder:
 
         import sqlite3
         with read_catalog(src) as conn:
-            # The split reader (key_escrow.get_split_for_repo) needs named
-            # columns; a Row still unpacks like a tuple below.
+            # Named columns for the readers below; a Row still unpacks
+            # like a tuple.
             conn.row_factory = sqlite3.Row
             has_name = "name" in {
                 str(c[1]) for c in conn.execute(

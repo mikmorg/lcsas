@@ -29,8 +29,8 @@ import pytest
 from lcsas.burn.next_step import split_after_stage, waiting_sessions
 from lcsas.cli.main import main
 from lcsas.db.connection import get_connection
-from lcsas.db.key_escrow import record_split
 from lcsas.db.schema import create_all
+from tests.unit.split_rows import write_split_row
 from tests.unit.test_burn_keeps_status import _setup
 from tests.unit.test_consolidate_execute import (  # noqa: F401 (fixture)
     _consolidate,
@@ -54,8 +54,8 @@ def _split(env: dict, *, when: str, by_name: bool = False) -> None:
     conn = env["conn"]
     repo_id, name = conn.execute(
         "SELECT repo_id, name FROM repositories").fetchone()
-    record_split(conn, name if by_name else repo_id, 2, 3, 12345,
-                 split_at=when)
+    write_split_row(conn, name if by_name else repo_id, 2, 3, 12345,
+                    split_at=when)
 
 
 def _created(env: dict) -> str:
