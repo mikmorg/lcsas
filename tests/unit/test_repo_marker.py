@@ -883,3 +883,26 @@ def test_standalone_script_ignores_the_marker(tmp_path: Path) -> None:
     assert (target / "standalone_test.txt").read_bytes() == (
         b"Standalone subprocess test data!\n"
     )
+
+
+def test_a_malformed_split_row_costs_only_its_own_key(tmp_path: Path) -> None:
+    """#1160 C2 PR1 review: a hand-edited key_escrow row whose numbers
+    are not numbers (the schema says NOT NULL; a hand-built table need
+    not) must not stop the marker of another repository, as the old
+    one-key-at-a-time reader never let it."""
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        "CREATE TABLE repositories (repo_id TEXT, name TEXT, mirror_path TEXT)")
+    conn.execute("INSERT INTO repositories VALUES (?, ?, ?)",
+                 (PHOTOS, "Family Photos", "/m/p"))
+    conn.execute("CREATE TABLE key_escrow (repo_id TEXT, threshold INTEGER, "
+                 "shares INTEGER, slip39_id INTEGER, split_at TEXT)")
+    at = "2026-01-01T00:00:00+00:00"
+    conn.execute("INSERT INTO key_escrow VALUES (?, 2, 3, 11, ?)", (PHOTOS, at))
+    for bad in ((None, 3, 5), (2, None, 5), (2, 3, None), (2, 3, "x")):
+        conn.execute("INSERT INTO key_escrow VALUES ('zzz', ?, ?, ?, ?)",
+                     (*bad, at))
+        assert repo_markers(conn, [PHOTOS]) == {
+            PHOTOS: RepoMarker(PHOTOS, "Family Photos", (2, 3), 11)}, bad
+        conn.execute("DELETE FROM key_escrow WHERE repo_id = 'zzz'")

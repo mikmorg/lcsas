@@ -296,7 +296,12 @@ def _catalog_rows(conn: sqlite3.Connection) -> list[_Row]:
 def _split_rows(conn: sqlite3.Connection) -> dict[str, Split] | None:
     """Every ``key_escrow`` row by its key (a repo_id, or a name, #571),
     the first row of a key a hand-built table holds twice; None when the
-    catalog has no ``key_escrow`` table."""
+    catalog has no ``key_escrow`` table.
+
+    A row whose numbers do not read as numbers (a hand-edited catalog;
+    the schema says NOT NULL) is left out on its own, so it costs only
+    its own key: the old reader looked up one key at a time, and a bad
+    row elsewhere never reached it (#1160 C2 PR1 review)."""
     if not can_record_splits(conn):
         return None
     out: dict[str, Split] = {}
@@ -304,8 +309,15 @@ def _split_rows(conn: sqlite3.Connection) -> dict[str, Split] | None:
         "SELECT repo_id, threshold, shares, slip39_id, split_at "
         "FROM key_escrow"
     ).fetchall():
-        out.setdefault(str(r[0]), Split(int(r[1]), int(r[2]), int(r[3]),
-                                        SplitDate(str(r[4]))))
+        key = str(r[0])
+        if key in out:
+            continue
+        try:
+            split = Split(int(r[1]), int(r[2]), int(r[3]),
+                          SplitDate(str(r[4])))
+        except (TypeError, ValueError):
+            continue
+        out[key] = split
     return out
 
 
