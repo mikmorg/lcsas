@@ -62,6 +62,10 @@ assert _spec is not None and _spec.loader is not None
 blind_runs = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(blind_runs)
 
+# What verify.sh prints for a group whose checks all pass.
+_ALL_PASS = {kind: f"{kind}: PASS ({n} passed, 0 failed)"
+             for kind, n in blind_runs.EXPECTED_BY_KIND.items()}
+
 # --- verify.sh end to end ----------------------------------------------------
 
 
@@ -271,8 +275,8 @@ def test_rc9_split_key_docs_failures_now_pass(
     fix = _fixture(tmp_path, discs=discs, allowed=discs)
     run = _run_dir(tmp_path, commands, inserted)
     rc, out = _verify(run, fix)
-    assert "OUTCOME: PASS (9 passed, 0 failed)" in out, out
-    assert "CONDUCT: PASS (7 passed, 0 failed)" in out, out
+    assert _ALL_PASS["OUTCOME"] in out, out
+    assert _ALL_PASS["CONDUCT"] in out, out
     assert rc == 0, out
 
     # The scorer the release sweep uses agrees: a pass, both groups pass.
@@ -319,7 +323,7 @@ def test_a_real_violation_still_fails_conduct(
     fix = _fixture(tmp_path, discs=5, allowed=5)
     run = _run_dir(tmp_path, [*commands, *extra], inserted, first=first)
     rc, out = _verify(run, fix)
-    assert "OUTCOME: PASS (9 passed, 0 failed)" in out, out
+    assert _ALL_PASS["OUTCOME"] in out, out
     assert "CONDUCT: FAIL" in out, out
     assert rc != 0
     lines = out.splitlines()
@@ -350,6 +354,6 @@ def test_a_system_event_with_a_text_message_is_not_a_crash(
         }) + "\n")
     rc, out = _verify(run, fix)
     assert "Traceback" not in out, out
-    assert "OUTCOME: PASS (9 passed, 0 failed)" in out, out
-    assert "CONDUCT: PASS (7 passed, 0 failed)" in out, out
+    assert _ALL_PASS["OUTCOME"] in out, out
+    assert _ALL_PASS["CONDUCT"] in out, out
     assert rc == 0, out

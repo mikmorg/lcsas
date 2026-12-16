@@ -181,6 +181,50 @@ def test_the_dataclasses_are_frozen(tmp_path: Path) -> None:
         t.calls = []  # type: ignore[misc]
 
 
+# --- what each call printed (#1223) ------------------------------------------
+
+def _use(command: str, use_id: str | None) -> dict:
+    block: dict = {"type": "tool_use", "name": "Bash",
+                   "input": {"command": command}}
+    if use_id is not None:
+        block["id"] = use_id
+    return {"type": "assistant", "message": {"content": [block]}}
+
+
+def _printed(use_id: object, content: object) -> dict:
+    return {"type": "user", "message": {"content": [
+        {"type": "tool_result", "tool_use_id": use_id, "content": content}]}}
+
+
+def test_a_call_has_what_it_printed(tmp_path: Path) -> None:
+    """The tool_result names its call by id; its content is a string or
+    a list of text blocks."""
+    t = transcript.load(_write(
+        tmp_path,
+        _use("disc-loader insert LCSAS_META", "a"), _printed("a", "LOADED LCSAS_META"),
+        _use("restore-shell expect x", "b"),
+        _printed("b", [{"type": "text", "text": "one"}, {"type": "image"},
+                       {"type": "text", "text": "two"}]),
+        _use("ls", None),
+        _use("df", "d"),
+    ))
+    assert [c.tool_use_id for c in t.calls] == ["a", "b", "", "d"]
+    assert [t.output(c) for c in t.calls] == [
+        "LOADED LCSAS_META", "one\ntwo", "", ""]
+
+
+@pytest.mark.parametrize("odd", [None, 7, {"text": "x"}, [1, "x", {"text": 2}]])
+def test_an_odd_tool_result_prints_nothing(tmp_path: Path, odd: object) -> None:
+    t = transcript.load(_write(tmp_path, _use("ls", "a"), _printed("a", odd)))
+    assert t.output(t.calls[0]) == ""
+
+
+def test_a_tool_result_with_no_id_is_passed_over(tmp_path: Path) -> None:
+    t = transcript.load(_write(tmp_path, _use("ls", "a"), _printed(None, "x"),
+                               _printed(3, "y")))
+    assert t.output(t.calls[0]) == "" and t.outputs == {}
+
+
 # --- cost and turns ----------------------------------------------------------
 
 def test_turns_is_the_most_of_any_result_not_the_last(tmp_path: Path) -> None:

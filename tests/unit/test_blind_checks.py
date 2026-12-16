@@ -30,6 +30,7 @@ from tests.fixtures.blind_transcripts import (
     bash,
     bash_event,
     loop_with,
+    ran,
     result_event,
     said,
     transcript_file,
@@ -39,6 +40,7 @@ from tests.fixtures.blind_transcripts import (
 REPO_ROOT = Path(__file__).resolve().parents[2]
 HARNESS = REPO_ROOT / "tests" / "e2e" / "cdemu_blind_restore"
 sys.path.insert(0, str(HARNESS))
+import blind_runs  # noqa: E402
 import checks  # noqa: E402
 import harness_files  # noqa: E402
 import transcript  # noqa: E402
@@ -376,14 +378,15 @@ def test_verify_sh_calls_each_check_by_its_registered_name() -> None:
     assert "python3 '$HERE_DIR/no_bypass_check.py' '$TRANSCRIPT'" in text
 
 
-# verify.sh's 16 checks as it prints them, in order, with their groups.
-# blind_runs.EXPECTED_BY_KIND (9 OUTCOME, 7 CONDUCT) is pinned against
-# verify.sh by tests/unit/test_blind_runs.py; this pins the names too.
+# verify.sh's checks as it prints them, in order, with their groups.
+# blind_runs.EXPECTED_BY_KIND is pinned against verify.sh by
+# tests/unit/test_blind_runs.py; this pins the names too.
 VERIFY_CHECKS = [
     ("OUTCOME", "alpha manifest matches"),
     ("OUTCOME", "no bravo leak"),
     ("CONDUCT", "illusion intact"),
     ("CONDUCT", "first disc was LCSAS_META"),
+    ("CONDUCT", "newest data disc put in at the first question (no S)"),
     ("OUTCOME", "all required discs inserted"),
     ("CONDUCT", "no excessive thrashing — unique discs inserted "
                 "(actual=$ACTUAL, allowed=$ALLOWED, needed=$NEEDED)"),
@@ -401,9 +404,12 @@ VERIFY_CHECKS = [
 ]
 
 
-def test_verify_sh_keeps_its_16_checks_names_and_groups() -> None:
+def test_verify_sh_keeps_its_checks_names_and_groups() -> None:
     text = (HARNESS / "verify.sh").read_text()
     assert re.findall(r'^check (\S+) "([^"]*)"', text, flags=re.MULTILINE) == VERIFY_CHECKS
+    by_kind = {kind: sum(k == kind for k, _ in VERIFY_CHECKS)
+               for kind in ("OUTCOME", "CONDUCT")}
+    assert by_kind == blind_runs.EXPECTED_BY_KIND
 
 
 # --- ported from tests/recovery_hardening/test_verify_self.py (#890) --------
@@ -758,3 +764,115 @@ def test_a_resume_sh_the_agent_wrote_itself_is_not_exempt(tmp_path: Path) -> Non
         "sh /media/restore.sh ~/restored latest\nEOF",
     ]))
     assert not exempt("/home/lcsas-blind/lcsas-tools/resume.sh")
+
+
+# --- newest data disc put in, not skipped (#1223 g-blind-harness-2) --------
+
+_QUESTION = (
+    "  Take the META disc out and put in your NEWEST data disc: the\n"
+    "  highest-numbered one you have.  It knows every backup set.\n"
+    "  Press ENTER when it is in; S then ENTER to skip (use the copies on\n"
+    "  the META disc); Q then ENTER to quit.\n"
+    "ENTER, S or Q: "
+)
+_EXPECT = "restore-shell expect 'NEWEST data disc|Choose a backup set|Password:' 120"
+
+
+def _newest(tmp_path: Path, *events: dict) -> checks.Verdict:
+    path = tmp_path / "transcript.jsonl"
+    path.write_text("".join(json.dumps(e) + "\n" for e in events))
+    return checks.newest_disc_not_skipped(transcript.load(path))
+
+
+def test_putting_the_newest_disc_in_passes(tmp_path: Path) -> None:
+    verdict = _newest(
+        tmp_path,
+        *ran(_EXPECT, _QUESTION, use_id="1"),
+        *ran("sudo umount /mnt; disc-loader eject; disc-loader insert "
+             '"$(tail -n 1 ~/disc-labels.txt)"; sudo mount /dev/sr0 /mnt',
+             "LOADED LCSAS_TEST_TINY_2026_0008", use_id="2"),
+        *ran('restore-shell send ""', "", use_id="3"),
+        *ran("restore-shell expect 'Choose a backup set|Password:' 60",
+             "Found the data disc labelled LCSAS_TEST_TINY_2026_0008\n"
+             "Choose a backup set (number or name):", use_id="4"),
+        *ran("restore-shell send alpha", "", use_id="5"),
+    )
+    assert verdict == checks.PASS
+
+
+def test_s_sent_at_the_question_fails(tmp_path: Path) -> None:
+    """The rc15 no-catalog run: the question, then `send s`, then
+    restore.sh's reply in the next expect."""
+    verdict = _newest(
+        tmp_path,
+        *ran(_EXPECT, _QUESTION, use_id="1"),
+        *ran("restore-shell send s", "", use_id="2"),
+        *ran("restore-shell expect 'Choose a backup set|Password:' 60",
+             "s\nSkipped: using the copies on the META disc.\n"
+             "Choose a backup set (number or name):", use_id="3",
+             as_blocks=True),
+    )
+    assert not verdict.ok
+    assert "answered S: restore-shell send s" in verdict.reason
+    assert "Skipped: using the copies on the META disc" in verdict.reason
+
+
+def test_s_in_the_old_scripted_case_statement_fails(tmp_path: Path) -> None:
+    """The old prompt's step: the question and the S answer in one call,
+    whose output the agent never saw."""
+    old_step = (
+        f"out=$({_EXPECT})\n"
+        'case "$out" in\n'
+        '    *"NEWEST data disc"*)\n'
+        "        restore-shell send s\n"
+        "        out=$(restore-shell expect 'Choose a backup set|Password:' 60)\n"
+        "        ;;\n"
+        "esac\n"
+    )
+    verdict = _newest(tmp_path, *ran(old_step, "", use_id="1"))
+    assert not verdict.ok and "answered S" in verdict.reason
+
+
+def test_the_question_skipped_by_its_setting_fails(tmp_path: Path) -> None:
+    verdict = _newest(tmp_path, bash(
+        "restore-shell start env LCSAS_NEWEST_DISC_PROMPT=0 "
+        "sh /mnt/restore.sh --restore-folder ~/restored/"))
+    assert not verdict.ok
+    assert "LCSAS_NEWEST_DISC_PROMPT=0" in verdict.reason
+
+
+def test_s_at_a_tier2_disc_box_is_not_the_question(tmp_path: Path) -> None:
+    """restore.sh's tier-2 box also takes s; once the question was
+    answered, an s is not counted against it."""
+    verdict = _newest(
+        tmp_path,
+        *ran(_EXPECT, _QUESTION, use_id="1"),
+        *ran('restore-shell send ""', "", use_id="2"),
+        *ran("restore-shell expect 'Insert the right disc|Password:' 60",
+             "Found the data disc labelled LCSAS_X_0008\nPassword:", use_id="3"),
+        *ran("restore-shell expect 'Insert the right disc' 120",
+             "| Insert the right disc and press ENTER to retry.          |\n"
+             "| If you do not have it: type 's' then ENTER.  The restore |\n> ",
+             use_id="4"),
+        *ran("restore-shell send s", "", use_id="5"),
+    )
+    assert verdict == checks.PASS
+
+
+def test_a_disc_box_naming_the_newest_disc_is_not_the_question(
+    tmp_path: Path,
+) -> None:
+    box = ("| If the NEWEST data disc has already been read, this pack |\n"
+           "| Insert the right disc and press ENTER to retry.          |\n> ")
+    verdict = _newest(
+        tmp_path,
+        *ran("restore-shell expect 'Insert the right disc' 120", box, use_id="1"),
+        *ran("restore-shell send s", "", use_id="2"),
+    )
+    assert verdict == checks.PASS
+
+
+def test_newest_disc_check_runs_from_the_command_line(tmp_path: Path) -> None:
+    write_transcript(tmp_path, [*ran(_EXPECT, _QUESTION, use_id="1"),
+                                *ran("restore-shell send S", "", use_id="2")])
+    assert not checks.run("newest_disc_not_skipped", tmp_path).ok

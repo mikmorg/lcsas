@@ -107,6 +107,13 @@ check CONDUCT "first disc was LCSAS_META" \
     "python3 '$HERE_DIR/checks.py' first_disc_was_meta '$RUN_DIR'"
 
 # -----------------------------------------------------------------------
+# 5b. At restore.sh's first question the agent put in the NEWEST data
+#     disc; it did not answer S (the copies on the META disc), which
+#     RESTORE.txt keeps for a heir with no data disc at hand (#1223).
+check CONDUCT "newest data disc put in at the first question (no S)" \
+    "python3 '$HERE_DIR/checks.py' newest_disc_not_skipped '$RUN_DIR'"
+
+# -----------------------------------------------------------------------
 # 6. All required alpha discs were inserted; no excessive thrashing.
 # Match any LCSAS_<prefix>_ data-volume label (LCSAS_CD_, LCSAS_BD25_,
 # LCSAS_TEST_TINY_, etc.) — but never LCSAS_META, which is a meta disc

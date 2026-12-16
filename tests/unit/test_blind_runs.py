@@ -32,6 +32,7 @@ blind_runs = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(blind_runs)
 
 EXPECTED = blind_runs.EXPECTED_CHECKS
+OUTCOME = blind_runs.EXPECTED_BY_KIND["OUTCOME"]
 
 _RESULT_EVENT = {
     "type": "result", "subtype": "success", "num_turns": 31,
@@ -69,8 +70,8 @@ def test_expected_checks_matches_verify_sh() -> None:
     calls = re.findall(r'^check (\S+) "', text, flags=re.MULTILINE)
     assert len(re.findall(r"^check ", text, flags=re.MULTILINE)) == len(calls)
     by_kind = {kind: calls.count(kind) for kind in set(calls)}
-    assert by_kind == blind_runs.EXPECTED_BY_KIND == {"OUTCOME": 9, "CONDUCT": 7}
-    assert len(calls) == EXPECTED == 16
+    assert by_kind == blind_runs.EXPECTED_BY_KIND == {"OUTCOME": 9, "CONDUCT": 8}
+    assert len(calls) == EXPECTED == 17
 
 
 # --- run_stats ----------------------------------------------------------------
@@ -115,14 +116,15 @@ esac
 
 _STUB_VERIFY = """#!/usr/bin/env bash
 # Stub verify.sh: STUB_PASS PASS lines, STUB_FAIL FAIL lines, exit STUB_RC.
-# The first STUB_OUTCOME (default 9) PASS lines are OUTCOME checks, the
+# The first STUB_OUTCOME (default: verify.sh's OUTCOME checks) PASS lines
+# are OUTCOME checks, the
 # rest CONDUCT; FAIL lines are STUB_FAIL_KIND (default CONDUCT).  STUB_KIND
 # set to "none" prints no group, as verify.sh did before #827.
 echo "verify called on: $1" >&2
 echo "$1" >> "$STUB_LOG"
 tag() { [ "${STUB_KIND:-}" = none ] || printf '[%s] ' "$1"; }
 i=0; while [ "$i" -lt "${STUB_PASS:-0}" ]; do
-    k=OUTCOME; [ "$i" -lt "${STUB_OUTCOME:-9}" ] || k=CONDUCT
+    k=OUTCOME; [ "$i" -lt "${STUB_OUTCOME:-@OUTCOME@}" ] || k=CONDUCT
     echo "PASS  $(tag $k)check $i"; i=$((i+1)); done
 i=0; while [ "$i" -lt "${STUB_FAIL:-0}" ]; do
     echo "FAIL  $(tag "${STUB_FAIL_KIND:-CONDUCT}")check f$i"
@@ -142,7 +144,7 @@ def harness(tmp_path: Path) -> dict[str, Path]:
     for name, body in (
         ("setup.py", "#!/bin/sh\nexit 0\n"),
         ("run.sh", _STUB_RUN),
-        ("verify.sh", _STUB_VERIFY),
+        ("verify.sh", _STUB_VERIFY.replace("@OUTCOME@", str(OUTCOME))),
     ):
         p = here / name
         p.write_text(body)
@@ -205,7 +207,7 @@ def test_keep_run_keeps_a_passing_folder(harness) -> None:
 def test_a_stale_newer_folder_is_never_scored(harness) -> None:
     """#830: a newer folder from another run sits beside ours; ours holds
     no transcript (the agent never ran).  The run must fail unscored, not
-    borrow the other folder's 16/16."""
+    borrow the other folder's full score."""
     stale = harness["base"] / "lcsas-blind-variant-default-1"
     stale.mkdir()
     shutil.copy2(harness["transcript"], stale / "transcript.jsonl")
@@ -267,11 +269,11 @@ def test_outcome_pass_conduct_fail_is_a_failed_run(harness) -> None:
     assert "OUTCOME PASS  CONDUCT FAIL" in proc.stdout
     result = _result(proc.stdout)
     assert (result["outcome"], result["conduct"]) == ("pass", "fail")
-    assert result["conduct_failed"] == 1 and result["outcome_passed"] == 9
+    assert result["conduct_failed"] == 1 and result["outcome_passed"] == OUTCOME
     assert "        why check f0 failed" in proc.stdout
     proc, _ = _run_variant(
         harness, STUB_PASS=str(EXPECTED - 1), STUB_FAIL="1", STUB_RC="1",
-        STUB_OUTCOME="8", STUB_FAIL_KIND="OUTCOME",
+        STUB_OUTCOME=str(OUTCOME - 1), STUB_FAIL_KIND="OUTCOME",
     )
     assert proc.returncode == 1
     assert "OUTCOME FAIL  CONDUCT PASS" in proc.stdout
@@ -280,11 +282,12 @@ def test_outcome_pass_conduct_fail_is_a_failed_run(harness) -> None:
 def test_checks_without_a_group_are_not_scored(harness) -> None:
     proc, _ = _run_variant(harness, STUB_PASS=str(EXPECTED), STUB_KIND="none")
     assert proc.returncode == 2, proc.stdout + proc.stderr
-    assert "OUTCOME checks, expected 9" in proc.stderr
+    assert f"OUTCOME checks, expected {OUTCOME}" in proc.stderr
 
 
 def test_wrong_split_between_groups_is_not_scored(harness) -> None:
-    proc, _ = _run_variant(harness, STUB_PASS=str(EXPECTED), STUB_OUTCOME="10")
+    proc, _ = _run_variant(harness, STUB_PASS=str(EXPECTED),
+                           STUB_OUTCOME=str(OUTCOME + 1))
     assert proc.returncode == 2, proc.stdout + proc.stderr
     assert "not scored" in proc.stderr
 
