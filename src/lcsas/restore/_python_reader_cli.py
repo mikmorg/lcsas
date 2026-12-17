@@ -158,7 +158,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     except KeyboardInterrupt:
         return _aborted()
-    return _run(args)
+    try:
+        return _run(args)
+    except KeyboardInterrupt:
+        # _run catches it in its run; this is for the moment after,
+        # while it says what happened or counts the failures.
+        return _aborted()
 
 
 def _aborted() -> int:
