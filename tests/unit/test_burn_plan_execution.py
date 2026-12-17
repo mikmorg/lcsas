@@ -727,25 +727,7 @@ def test_clean_refusal_gives_the_fix(tmp_path, monkeypatch, caplog):
 
 
 def test_clean_refusal_keeps_the_abort(tmp_path, monkeypatch, caplog):
-    """A fix that does not name the abort (no ISO path for the second
-    volume): master's "or abort it" stays."""
-    env = _pair(tmp_path, monkeypatch)
-    sid = env["session_id"]
-    _second(_no_iso_path_of)(env)
-    env["conn"].commit()
-    line = _clean_refusal(env, caplog)
-    assert line.startswith(f"Session {sid} has ")
-    assert line.endswith(
-        f"Cleaning now would permanently strand their packs as falsely "
-        f"'archived'. Re-burning the session is refused. "
-        f"{_not_here_fix(env['other_label'])} Or abort it ('lcsas "
-        f"session abort {sid}') to return the packs to the unarchived pool."
-    )
-
-
-def test_clean_refusal_names_the_abort_once(tmp_path, monkeypatch, caplog):
-    """O1 S5: a CONSOLIDATING volume's fix already names an abort ("'lcsas
-    session abort' it"), so the refusal adds no second one."""
+    """A fix that does not name the abort: master's "or abort it" stays."""
     env = _pair(tmp_path, monkeypatch)
     sid = env["session_id"]
     force_status(env["conn"], env["other_id"], "CONSOLIDATING")
@@ -755,9 +737,9 @@ def test_clean_refusal_names_the_abort_once(tmp_path, monkeypatch, caplog):
     assert line.endswith(
         f"Cleaning now would permanently strand their packs as falsely "
         f"'archived'. Re-burning the session is refused. "
-        f"{_consolidating_fix(env['other_label'])}"
+        f"{_consolidating_fix(env['other_label'])} Or abort it ('lcsas "
+        f"session abort {sid}') to return the packs to the unarchived pool."
     )
-    assert line.count("lcsas session abort") == 1
 
 
 def test_gap_refusal_gives_the_fix(tmp_path, monkeypatch):

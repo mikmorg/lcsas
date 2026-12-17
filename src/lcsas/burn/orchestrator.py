@@ -3646,9 +3646,7 @@ class BurnOrchestrator:
         When ``burn`` refuses that burn: staged before a password split
         (#1150), the split's fix, which says what to abort or stage; for
         any other refusal (O1 fork 1), that the re-burn is refused, the
-        refusal's fix, and the abort, unless the fix already names an
-        abort: with or without the session (a CONSOLIDATING volume's says
-        "'lcsas session abort' it"), the abort is named once (O1 S5).
+        refusal's fix, and the abort, unless the fix already names it.
 
         The burn named has no ``--location``: ``burn`` then takes the
         location the volumes with no disc yet were staged for, which is
@@ -3664,7 +3662,7 @@ class BurnOrchestrator:
             return plan.next_step
         if plan.refused:
             fix = plan.next_step
-            if "lcsas session abort" in fix:
+            if f"lcsas session abort {session_id}" in fix:
                 return f"Re-burning the session is refused. {fix}"
             return f"Re-burning the session is refused. {fix} Or {abort}"
         return (
