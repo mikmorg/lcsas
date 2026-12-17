@@ -1,0 +1,148 @@
+"""The Python reader's command line, run in-process (R2, #1160).
+
+The command line is the module ``lcsas.restore._python_reader_cli``,
+inlined last into the shipped ``python_reader.py``.  These tests call its
+``main`` through the ``reader`` fixture (tests/python_reader_cli.py).  The
+shipped file's own usage output is pinned by
+test_python_reader_usage_golden.py, which stays a subprocess test.
+"""
+
+from __future__ import annotations
+
+import sys
+
+import pytest
+
+from lcsas.restore import restic_fallback as fb
+
+from .test_python_reader_usage_golden import GOLDEN
+from .tier3_repo_builder import PASSWORD, build_repo
+
+
+@pytest.mark.skipif(
+    sys.version_info >= (3, 13),
+    reason="argparse reformats help from Python 3.13; the golden is from 3.11/3.12",
+)
+def test_the_parser_prints_the_shipped_help(monkeypatch):
+    """``build_parser(PROG)`` prints, byte for byte, the ``--help`` the
+    shipped file prints (the slice-0 golden)."""
+    from lcsas.restore._python_reader_cli import PROG, build_parser
+
+    for key in ("LCSAS_META_DISC", "LCSAS_PACK_CACHE_DIR"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("COLUMNS", "80")
+    section = GOLDEN.read_text(encoding="utf-8").split("===== --help =====\n", 1)[1]
+    shipped = section.split("--- stdout ---\n", 1)[1].split("--- stderr ---\n", 1)[0]
+    assert build_parser(PROG).format_help() == shipped
+
+
+def test_a_given_argv_names_the_shipped_program(reader):
+    ran = reader("--bogus")
+    assert ran.code == 2
+    assert ran.out == ""
+    assert ran.err.startswith("usage: python_reader.py [-h] --repo REPO")
+    assert ran.err.rstrip().endswith(
+        "python_reader.py: error: the following arguments are required: "
+        "--repo, --password-file, --restore-folder")
+
+
+def test_a_renamed_copy_names_itself(reader, monkeypatch, capsys):
+    """With no argv, ``main`` reads ``sys.argv`` and argparse names the
+    program as it always has: the basename of the file that was run."""
+    from lcsas.restore._python_reader_cli import main
+
+    monkeypatch.setattr(sys, "argv", ["/x/copy.py", "--bogus"])
+    capsys.readouterr()
+    assert main() == 2
+    err = capsys.readouterr().err
+    assert err.startswith("usage: copy.py [-h] --repo REPO")
+    assert "python_reader.py" not in err
+
+
+def test_help_returns_0_and_never_raises(reader):
+    ran = reader("--help")
+    assert ran.code == 0
+    assert ran.out.startswith("usage: python_reader.py [-h]")
+    assert ran.err == ""
+
+
+def test_the_meta_disc_default_is_read_when_the_parser_is_built(monkeypatch):
+    from lcsas.restore._python_reader_cli import PROG, build_parser
+
+    required = ["--repo", "r", "--password-file", "p", "--restore-folder", "o"]
+    monkeypatch.setenv("LCSAS_META_DISC", "/media/META")
+    assert build_parser(PROG).parse_args(required).meta_disc == "/media/META"
+    monkeypatch.setenv("LCSAS_META_DISC", "")
+    assert build_parser(PROG).parse_args(required).meta_disc is None
+
+
+def test_the_openssl_command_is_allowed_before_the_restorer_is_built(
+    reader, monkeypatch, tmp_path,
+):
+    """The restore command may use the openssl command for AES (its argv
+    carries the key; see _aes_fast): it says so before the restorer is
+    built, so the restorer's first AES choice can take it."""
+    seen: list[bool] = []
+
+    class BuiltError(Exception):
+        pass
+
+    def record(self, *args, **kwargs):
+        seen.append(fb._AES_ALLOW_OPENSSL_COMMAND)
+        raise BuiltError
+
+    # The module bound the class by name: patch the class itself.
+    monkeypatch.setattr(fb.PurePythonRestorer, "__init__", record)
+    (tmp_path / "repo").mkdir()
+    (tmp_path / "pw").write_text("pw\n")
+    assert fb._AES_ALLOW_OPENSSL_COMMAND is False
+    with pytest.raises(BuiltError):
+        reader.restore(tmp_path / "repo", tmp_path / "pw", tmp_path / "out",
+                       "--interactive", "off")
+    assert seen == [True]
+
+
+def test_a_corrupt_blob_exits_4_and_restores_the_rest(reader, tmp_path):
+    """RST-03 / #875: a blob that fails its check skips its file, which
+    RESTORE_FAILURES.txt lists; the file before it is in place, the exit
+    is 4 (tier 1's code) and there is no traceback."""
+    layout: dict[str, list[str]] = {}
+    repo = build_repo(tmp_path, {"a.txt": b"alpha\n", "z.txt": b"zulu\n"},
+                      pack_per_blob=True, layout=layout)
+    (z_pack,) = layout["z.txt"]
+    pack = repo / "data" / z_pack[:2] / z_pack
+    data = bytearray(pack.read_bytes())
+    data[20] ^= 0xFF  # inside the blob's ciphertext (after its 16-byte IV)
+    pack.write_bytes(bytes(data))
+    pw = tmp_path / "pw"
+    pw.write_bytes(PASSWORD + b"\n")
+    out = tmp_path / "out"
+
+    ran = reader.restore(repo, pw, out, "--interactive", "off")
+
+    assert ran.code == fb.EXIT_NOT_ALL_RESTORED == 4, ran.err
+    assert "Traceback" not in ran.err
+    assert "RESTORE_FAILURES.txt" in ran.err
+    assert (out / "a.txt").read_bytes() == b"alpha\n"
+    assert "z.txt" in (out / "RESTORE_FAILURES.txt").read_text()
+
+
+def test_the_run_phase_never_exits_2() -> None:
+    """Exit 2 is argparse's (a usage error, the parse phase).  The run
+    phase never returns it, so restore.sh can tell a bad command line
+    from a failed restore (the static guard the source-text test of
+    ``_CLI_BLOCK`` kept before the move)."""
+    import ast
+    from pathlib import Path
+
+    import lcsas.restore._python_reader_cli as cli
+
+    tree = ast.parse(Path(cli.__file__).read_text(encoding="utf-8"))
+    (run,) = [n for n in ast.walk(tree)
+              if isinstance(n, ast.FunctionDef) and n.name == "_run"]
+    twos = [n.lineno for n in ast.walk(run)
+            if isinstance(n, ast.Return)
+            and isinstance(n.value, ast.Constant) and n.value.value == 2]
+    exits = [n.lineno for n in ast.walk(run)
+             if isinstance(n, ast.Call) and ast.unparse(n.func) == "sys.exit"]
+    assert (twos, exits) == ([], [])

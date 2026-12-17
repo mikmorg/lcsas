@@ -13,14 +13,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
 from lcsas.restore import restic_fallback as fb
-from lcsas.restore.standalone_builder import build_standalone
+from tests.python_reader_cli import Ran, Reader
 
 from .test_restic_fallback import _encrypt_with_master
 from .tier3_repo_builder import PASSWORD, build_repo
@@ -200,84 +198,70 @@ def test_stage_still_stops_on_a_damaged_snapshot(tmp_path: Path) -> None:
 # ── The message when the restore stops ──────────────────────────────
 
 
-def _cli(tmp_path: Path, repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    script = tmp_path / "python_reader.py"
-    script.write_text(build_standalone())
+def _cli(reader: Reader, tmp_path: Path, repo: Path, *args: str) -> Ran:
     pw = tmp_path / "pw"
     pw.write_bytes(PASSWORD + b"\n")
-    env = {k: v for k, v in os.environ.items() if not k.startswith("LCSAS_")}
-    return subprocess.run(
-        [sys.executable, "-I", str(script), "--repo", str(repo),
-         "--password-file", str(pw), "--restore-folder",
-         str(tmp_path / "out"), "--interactive", "off", *args],
-        capture_output=True, text=True, timeout=120, env=env, check=False)
+    return reader.restore(repo, pw, tmp_path / "out", "--interactive", "off",
+                          *args)
 
 
-def test_cli_index_file_damaged_restores_the_rest(tmp_path: Path) -> None:
+def test_cli_index_file_damaged_restores_the_rest(
+    reader: Reader, tmp_path: Path,
+) -> None:
     repo, bad = _repo_with_index_files(tmp_path)
     _flip(bad)
-    res = _cli(tmp_path, repo)
-    assert res.returncode == fb.EXIT_NOT_ALL_RESTORED, res.stderr
-    assert "could not start" not in res.stderr
+    res = _cli(reader, tmp_path, repo)
+    assert res.code == fb.EXIT_NOT_ALL_RESTORED, res.err
+    assert "could not start" not in res.err
     assert (tmp_path / "out" / "b.txt").read_bytes() == b"bravo\n"
 
 
-def test_cli_latest_refused_exits_1(tmp_path: Path) -> None:
+def test_cli_latest_refused_exits_1(reader: Reader, tmp_path: Path) -> None:
     repo, newest, _old = _repo_with_old_snapshot(tmp_path)
-    res = _cli(tmp_path, repo)
-    assert res.returncode == 1
-    assert res.stderr.rstrip().endswith(
+    res = _cli(reader, tmp_path, repo)
+    assert res.code == 1
+    assert res.err.rstrip().endswith(
         f"--snapshot {newest[:8]} to restore that snapshot, or use another "
         "copy of the disc.")
-    assert "Check the password" not in res.stderr
-    res = _cli(tmp_path, repo, "--snapshot", newest[:8])
-    assert res.returncode == 0, res.stderr
-    res = _cli(tmp_path, repo, "--list-snapshots")
-    assert res.stdout.splitlines()[-1] == (
+    assert "Check the password" not in res.err
+    res = _cli(reader, tmp_path, repo, "--snapshot", newest[:8])
+    assert res.code == 0, res.err
+    res = _cli(reader, tmp_path, repo, "--list-snapshots")
+    assert res.out.splitlines()[-1] == (
         "(1 snapshot file(s) could not be read; see the warnings above)")
 
 
-def test_cli_error_part_way_says_the_restore_stopped(tmp_path: Path) -> None:
+def test_cli_error_part_way_says_the_restore_stopped(
+    reader: Reader, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """An error this reader does not expect, after files were written:
     not "could not start … check the password".  (A ``content`` of 7
     was such an error until #1127 listed it as badly stored; the error
-    is now made by hand, in the reader's own process.)"""
+    is now made by hand.)"""
     repo = build_repo(tmp_path, {"a.txt": b"alpha\n", "z.txt": b"zulu\n"})
-    script = tmp_path / "python_reader.py"
-    script.write_text(build_standalone())
-    pw = tmp_path / "pw"
-    pw.write_bytes(PASSWORD + b"\n")
-    runner = tmp_path / "run.py"
-    runner.write_text(
-        "import runpy, sys\n"
-        f"g = runpy.run_path({str(script)!r}, run_name='reader')\n"
-        "real = g['PurePythonRestorer']._restore_file\n"
-        "def broken(self, node, path):\n"
-        "    if path.name == 'z.txt':\n"
-        "        raise TypeError('unexpected')\n"
-        "    return real(self, node, path)\n"
-        "g['PurePythonRestorer']._restore_file = broken\n"
-        f"sys.argv = ['python_reader.py', '--repo', {str(repo)!r},\n"
-        f"            '--password-file', {str(pw)!r}, '--restore-folder',\n"
-        f"            {str(tmp_path / 'out')!r}, '--interactive', 'off']\n"
-        "g['_cli_main']()\n")
-    env = {k: v for k, v in os.environ.items() if not k.startswith("LCSAS_")}
-    res = subprocess.run([sys.executable, "-I", str(runner)],
-                         capture_output=True, text=True, timeout=120,
-                         env=env, check=False)
-    assert res.returncode == 1, res.stderr
-    assert "[lcsas-restore] the restore stopped: TypeError: " in res.stderr
-    assert "could not start" not in res.stderr
-    assert "Check the password" not in res.stderr
+    real = fb.PurePythonRestorer._restore_file
+
+    def broken(self: fb.PurePythonRestorer, node: dict[str, object],
+               path: Path) -> None:
+        if path.name == "z.txt":
+            raise TypeError("unexpected")
+        real(self, node, path)
+
+    monkeypatch.setattr(fb.PurePythonRestorer, "_restore_file", broken)
+    res = _cli(reader, tmp_path, repo)
+    assert res.code == 1, res.err
+    assert "[lcsas-restore] the restore stopped: TypeError: " in res.err
+    assert "could not start" not in res.err
+    assert "Check the password" not in res.err
     assert (tmp_path / "out" / "a.txt").read_bytes() == b"alpha\n"
 
 
 def test_cli_error_before_the_walk_names_no_password_once_unlocked(
-    tmp_path: Path,
+    reader: Reader, tmp_path: Path,
 ) -> None:
     repo = build_repo(tmp_path, _TREE)
-    res = _cli(tmp_path, repo, "--snapshot", "ffffffff")
-    assert res.returncode == 1
+    res = _cli(reader, tmp_path, repo, "--snapshot", "ffffffff")
+    assert res.code == 1
     assert ("[lcsas-restore] restore could not start: ValueError: Snapshot "
-            "not found: 'ffffffff'") in res.stderr
-    assert "Check the password" not in res.stderr
+            "not found: 'ffffffff'") in res.err
+    assert "Check the password" not in res.err

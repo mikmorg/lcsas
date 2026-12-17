@@ -102,9 +102,12 @@ class TestBuildStandalone:
         assert "class PurePythonRestorer" in standalone_text
 
     def test_contains_cli_block(self, standalone_text):
-        """The CLI entry point must be present."""
-        assert "_cli_main" in standalone_text
+        """The command line (_python_reader_cli.py) is inlined last: the
+        file ends in its ``__main__`` tail."""
+        assert "\ndef main(" in standalone_text
         assert '__name__ == "__main__"' in standalone_text
+        assert standalone_text.endswith(
+            '\nif __name__ == "__main__":\n    sys.exit(main())\n')
 
     def test_starts_with_shebang(self, standalone_text):
         assert standalone_text.startswith("#!/usr/bin/env python3")
@@ -136,7 +139,8 @@ class TestInlineImports:
 
     def test_the_inlined_modules_in_order(self):
         assert INLINED == ("_aes_pure", "_aes_fast", "_zstd_pure",
-                           "_disc_search", "restic_fallback")
+                           "_disc_search", "restic_fallback",
+                           "_python_reader_cli")
 
     def test_an_aliased_lazy_import_becomes_a_binding_at_its_indent(self):
         src = (
@@ -305,12 +309,6 @@ class TestFastAesInStandalone:
         assert "_aesf_pure_ctr = aes_ctr" in standalone_text
         assert (standalone_text.index("def aes_ctr(")
                 < standalone_text.index("_aesf_pure_ctr = aes_ctr"))
-
-    def test_restore_command_allows_the_openssl_command(self, standalone_text):
-        cli = standalone_text[standalone_text.index("def _cli_main"):]
-        assert "allow_openssl_command()" in cli
-        assert cli.index("allow_openssl_command()") < cli.index(
-            "restorer = PurePythonRestorer(")
 
     def test_no_name_collisions_between_concatenated_modules(self):
         """One namespace: a name defined in two of the modules would

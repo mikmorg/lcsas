@@ -8,8 +8,6 @@ or is an error naming the new one; it never runs.  The table of names is
 from __future__ import annotations
 
 import re
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -200,26 +198,16 @@ def test_default_master_catalog_is_catalog_db(monkeypatch, tmp_path):
 # ── the Python reader ───────────────────────────────────────────────
 
 
-def test_python_reader_refuses_the_old_target_flag(tmp_path):
-    from lcsas.restore.standalone_builder import build_standalone
-
-    reader = tmp_path / "python_reader.py"
-    reader.write_text(build_standalone())
+def test_python_reader_refuses_the_old_target_flag(reader, tmp_path):
     for flag in (["--target", "out"], ["--target=out"]):
-        r = subprocess.run(
-            [sys.executable, "-I", str(reader), "--repo", str(tmp_path),
-             "--password-file", str(tmp_path / "pw"), *flag],
-            capture_output=True, text=True, check=False,
+        ran = reader("--repo", tmp_path, "--password-file", tmp_path / "pw",
+                     *flag)
+        assert ran.code == 2
+        assert ran.out == ""
+        assert ran.err == (
+            "python_reader.py: --target was renamed: use --restore-folder\n"
         )
-        assert r.returncode == 2
-        assert r.stderr.strip() == (
-            "python_reader.py: --target was renamed: use --restore-folder"
-        )
-    r = subprocess.run(
-        [sys.executable, "-I", str(reader), "--help"],
-        capture_output=True, text=True, check=False,
-    )
-    assert "--restore-folder" in r.stdout
+    assert "--restore-folder" in reader("--help").out
 
 
 # ── the docs ────────────────────────────────────────────────────────

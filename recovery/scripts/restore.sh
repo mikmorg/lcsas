@@ -6079,7 +6079,7 @@ if [ "${LCSAS_ALLOW_PYTHON_TIER:-1}" = "1" ]; then
         # python_reader.py CLI is flag-based:
         #   --repo DIR --password-file FILE --restore-folder DIR [--snapshot ID]
         #   [--mount-point DIR ...] [--interactive on|off|auto]
-        # See src/lcsas/restore/standalone_builder.py:_cli_main.
+        # See src/lcsas/restore/_python_reader_cli.py.
         # The pack cache reaches it as the exported LCSAS_PACK_CACHE_DIR
         # (set above; empty: off), as for tier 1 (#602).  A file a
         # stopped run finished is kept, so running again carries on

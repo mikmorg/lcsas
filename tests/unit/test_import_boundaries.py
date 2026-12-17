@@ -38,6 +38,7 @@ _RESTORE_LEAVES: dict[str, set[str]] = {
     "lcsas.restore._aes_fast": {"lcsas.restore._aes_pure"},
     "lcsas.restore._zstd_pure": set(),
     "lcsas.restore._disc_search": set(),
+    "lcsas.restore._python_reader_cli": {"lcsas.restore.restic_fallback"},
 }
 _RESTORE_PUBLIC = {
     "lcsas.restore.restic_fallback", "lcsas.restore.standalone_builder",
