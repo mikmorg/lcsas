@@ -143,7 +143,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     usage lines then name the program as argparse always has (so a
     renamed copy prints its own name); a given *argv* prints
     :data:`PROG`.  It never raises SystemExit: ``--help`` returns 0 and
-    a usage error 2, after argparse has printed them.
+    a usage error 2, after argparse has printed them.  Ctrl-C returns
+    130 after one line, never a traceback (#1164).
     """
     try:
         args = _parse(argv)
@@ -155,7 +156,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             return exc.code
         print(exc.code, file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        return _aborted()
     return _run(args)
+
+
+def _aborted() -> int:
+    """Ctrl-C: the reader's one line, and 130 (what a shell reports for
+    tier 1, which keeps SIGINT's default action and dies by it)."""
+    print("\n[lcsas-restore] aborted by user.", file=sys.stderr)
+    return 130
 
 
 def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
@@ -188,7 +198,118 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
 
 
 def _run(args: argparse.Namespace) -> int:
-    """Restore as *args* say; return the exit status."""
+    """Restore (or list, or show) as *args* say; return the exit status.
+
+    #1164: every error after the parse gives one of the lines the
+    restore has always given, never a traceback: building the
+    restorer (a password file that cannot be read), ``--info`` and
+    ``--list-snapshots`` as much as ``restore()``, and Ctrl-C anywhere.
+    """
+    restorer: PurePythonRestorer | None = None
+    try:
+        restorer = _restorer(args)
+
+        if args.info:
+            import pprint
+            info = restorer.repo_info()
+            pprint.pprint(info)
+            return 0
+
+        if args.list_snapshots:
+            snaps = restorer.list_snapshots()
+            if not snaps:
+                print("No snapshots found.", file=sys.stderr)
+                return 0
+            for snap in snaps:
+                print(
+                    f"{snap.snapshot_id[:12]}  {snap.time}  "
+                    f"{snap.hostname}  {', '.join(snap.paths)}"
+                )
+            if restorer.unreadable_snapshots:
+                # #1064: tier 1's line.
+                print(f"({len(restorer.unreadable_snapshots)} snapshot "
+                      "file(s) could not be read; see the warnings above)")
+            return 0
+
+        target = Path(args.restore_folder)
+        # Tolerant by default (tier 3 is the last resort: one bad blob
+        # must NOT abort the whole restore).  A per-file failure is
+        # recorded, the rest of the data is restored, and the count is
+        # surfaced via restorer.failures with a RESTORE_FAILURES.txt
+        # manifest under the target.  Setup-level errors (bad password,
+        # missing/corrupt repository) still fail fast with exit 1 and no
+        # traceback.
+        # #967: "latest" is the default by name, as tier 1 takes it.
+        snapshot_id = None if args.snapshot == "latest" else args.snapshot
+        restorer.restore(target=target, snapshot_id=snapshot_id)
+    except KeyboardInterrupt:
+        return _aborted()
+    except RestoreAbortedError as exc:
+        # #658: 'q' or end of input at the disc prompt (exit 75, as
+        # in tier 1), or a full target filesystem (exit 74, as in
+        # tier 1).  Must come before the catch-all below.
+        print(f"[lcsas-restore] {exc}", file=sys.stderr)
+        return exc.exit_code
+    except NoKeyUnlockedError as exc:
+        # #805: a key file rejected the password: exit 77, as tier 1
+        # does (EXIT_WRONG_PASSWORD), so restore.sh can ask again.
+        # Key files that are all unreadable are no password verdict:
+        # exit 1 below.  #1164: --list-snapshots and --info too, as
+        # tier 1 opens the keys before it lists.
+        if not exc.rejected:
+            print(f"[lcsas-restore] restore could not start: {exc}",
+                  file=sys.stderr)
+            return 1
+        print(f"[lcsas-restore] wrong password: {exc}", file=sys.stderr)
+        return EXIT_WRONG_PASSWORD
+    except SnapshotChoiceError as exc:
+        # #1064: "latest" not taken while a snapshot file could not
+        # be read (tier 1's words, exit 1).
+        print(exc, file=sys.stderr)
+        return 1
+    except Exception as exc:
+        # #1064: say what stopped it, and whether anything was
+        # restored; the password is named only while no key file
+        # had unlocked the repository.  #1164: no restorer yet (its
+        # password file could not be read) is "not unlocked" too.
+        what = f"{type(exc).__name__}: {exc}"
+        if restorer is not None and restorer.walk_started:
+            print(
+                f"[lcsas-restore] the restore stopped: {what}\n"
+                "  The files restored before it are in place; the same "
+                "command run again carries on where it stopped.",
+                file=sys.stderr,
+            )
+        elif restorer is not None and restorer.key_unlocked:
+            print(
+                f"[lcsas-restore] restore could not start: {what}\n"
+                "  Check the --repo path, and that the repository "
+                "metadata is present.",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                f"[lcsas-restore] restore could not start: {what}\n"
+                "  Check the password, --repo path, and that the "
+                "repository metadata is present.",
+                file=sys.stderr,
+            )
+        return 1
+
+    # Exit 4 (EXIT_NOT_ALL_RESTORED, as tier 1, #875) only for
+    # errors: special files this system cannot create and links the
+    # target cannot hold are listed in RESTORE_FAILURES.txt but do
+    # not fail the restore (#783).  Exit 2 stays argparse's usage
+    # error.  #1008: restore() has said how many files were restored
+    # and what the others need, as tier 1 does; nothing more here.
+    if restorer.failures:
+        return EXIT_NOT_ALL_RESTORED
+    return 0
+
+
+def _restorer(args: argparse.Namespace) -> PurePythonRestorer:
+    """The restorer *args* ask for.  It reads the password file, so a
+    file that cannot be read raises here (#1164: :func:`_run` says so)."""
     repo_path = Path(args.repo)
     pw_file = Path(args.password_file)
 
@@ -229,7 +350,7 @@ def _run(args: argparse.Namespace) -> int:
     cache_env = os.environ.get("LCSAS_PACK_CACHE_DIR", "")
     pack_cache = Path(cache_env) if cache_env else None
 
-    restorer = PurePythonRestorer(
+    return PurePythonRestorer(
         repo_path=repo_path,
         password_file=pw_file,
         pack_search_paths=mount_points,
@@ -242,103 +363,6 @@ def _run(args: argparse.Namespace) -> int:
         # 1 takes it: a catalog of another archive is not used.
         repo_id=repo_path.name,
     )
-
-    if args.info:
-        import pprint
-        info = restorer.repo_info()
-        pprint.pprint(info)
-        return 0
-
-    if args.list_snapshots:
-        snaps = restorer.list_snapshots()
-        if not snaps:
-            print("No snapshots found.", file=sys.stderr)
-            return 0
-        for snap in snaps:
-            print(
-                f"{snap.snapshot_id[:12]}  {snap.time}  "
-                f"{snap.hostname}  {', '.join(snap.paths)}"
-            )
-        if restorer.unreadable_snapshots:
-            # #1064: tier 1's line.
-            print(f"({len(restorer.unreadable_snapshots)} snapshot "
-                  "file(s) could not be read; see the warnings above)")
-        return 0
-
-    target = Path(args.restore_folder)
-    # Tolerant by default (tier 3 is the last resort: one bad blob
-    # must NOT abort the whole restore).  A per-file failure is
-    # recorded, the rest of the data is restored, and the count is
-    # surfaced via restorer.failures with a RESTORE_FAILURES.txt
-    # manifest under the target.  Setup-level errors (bad password,
-    # missing/corrupt repository) still fail fast with exit 1 and no
-    # traceback.
-    # #967: "latest" is the default by name, as tier 1 takes it.
-    snapshot_id = None if args.snapshot == "latest" else args.snapshot
-    try:
-        restorer.restore(target=target, snapshot_id=snapshot_id)
-    except KeyboardInterrupt:
-        print("\n[lcsas-restore] aborted by user.", file=sys.stderr)
-        return 130
-    except RestoreAbortedError as exc:
-        # #658: 'q' or end of input at the disc prompt (exit 75, as
-        # in tier 1), or a full target filesystem (exit 74, as in
-        # tier 1).  Must come before the catch-all below.
-        print(f"[lcsas-restore] {exc}", file=sys.stderr)
-        return exc.exit_code
-    except NoKeyUnlockedError as exc:
-        # #805: a key file rejected the password: exit 77, as tier 1
-        # does (EXIT_WRONG_PASSWORD), so restore.sh can ask again.
-        # Key files that are all unreadable are no password verdict:
-        # exit 1 below.
-        if not exc.rejected:
-            print(f"[lcsas-restore] restore could not start: {exc}",
-                  file=sys.stderr)
-            return 1
-        print(f"[lcsas-restore] wrong password: {exc}", file=sys.stderr)
-        return EXIT_WRONG_PASSWORD
-    except SnapshotChoiceError as exc:
-        # #1064: "latest" not taken while a snapshot file could not
-        # be read (tier 1's words, exit 1).
-        print(exc, file=sys.stderr)
-        return 1
-    except Exception as exc:
-        # #1064: say what stopped it, and whether anything was
-        # restored; the password is named only while no key file
-        # had unlocked the repository.
-        what = f"{type(exc).__name__}: {exc}"
-        if restorer.walk_started:
-            print(
-                f"[lcsas-restore] the restore stopped: {what}\n"
-                "  The files restored before it are in place; the same "
-                "command run again carries on where it stopped.",
-                file=sys.stderr,
-            )
-        elif restorer.key_unlocked:
-            print(
-                f"[lcsas-restore] restore could not start: {what}\n"
-                "  Check the --repo path, and that the repository "
-                "metadata is present.",
-                file=sys.stderr,
-            )
-        else:
-            print(
-                f"[lcsas-restore] restore could not start: {what}\n"
-                "  Check the password, --repo path, and that the "
-                "repository metadata is present.",
-                file=sys.stderr,
-            )
-        return 1
-
-    # Exit 4 (EXIT_NOT_ALL_RESTORED, as tier 1, #875) only for
-    # errors: special files this system cannot create and links the
-    # target cannot hold are listed in RESTORE_FAILURES.txt but do
-    # not fail the restore (#783).  Exit 2 stays argparse's usage
-    # error.  #1008: restore() has said how many files were restored
-    # and what the others need, as tier 1 does; nothing more here.
-    if restorer.failures:
-        return EXIT_NOT_ALL_RESTORED
-    return 0
 
 
 if __name__ == "__main__":
