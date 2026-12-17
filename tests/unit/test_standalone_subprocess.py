@@ -7,6 +7,11 @@ restore data from a synthetic restic repository.
 This catches packaging/concatenation regressions — the script must
 parse correctly as Python, locate all functions it needs, and
 produce correct output without any LCSAS package imports.
+
+The tests of the command line's plumbing (--list-snapshots, --info,
+the wrong-password and missing-repository exits, the stop at the disc
+prompt) run its ``main`` in-process through the ``reader`` fixture
+(R2, #1160): their subject is the command line, not the file.
 """
 
 from __future__ import annotations
@@ -285,84 +290,6 @@ class TestStandaloneSubprocess:
         assert aes.backend.name == "pure"
         assert any("gave wrong output for blob" in ln for ln in lines), lines
 
-    def test_list_snapshots_via_subprocess(self, tmp_path):
-        """--list-snapshots should print snapshot info and exit 0."""
-        repo, pw_file, script = _build_repo_and_script(tmp_path)
-
-        result = subprocess.run(
-            [
-                sys.executable, str(script),
-                "--repo", str(repo),
-                "--password-file", str(pw_file),
-                "--restore-folder", "/unused",
-                "--list-snapshots",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        assert result.returncode == 0, (
-            f"--list-snapshots failed:\n{result.stderr}"
-        )
-        # Output should mention the hostname
-        assert "testhost" in result.stdout
-
-    def test_info_via_subprocess(self, tmp_path):
-        """--info should print repo info and exit 0."""
-        repo, pw_file, script = _build_repo_and_script(tmp_path)
-
-        result = subprocess.run(
-            [
-                sys.executable, str(script),
-                "--repo", str(repo),
-                "--password-file", str(pw_file),
-                "--restore-folder", "/unused",
-                "--info",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        assert result.returncode == 0, f"--info failed:\n{result.stderr}"
-
-    def test_wrong_password_fails(self, tmp_path):
-        """Wrong password should cause non-zero exit."""
-        repo, _, script = _build_repo_and_script(tmp_path)
-        bad_pw = tmp_path / "bad_pw.txt"
-        bad_pw.write_bytes(b"wrong-password")
-        target = tmp_path / "output"
-        target.mkdir()
-
-        result = subprocess.run(
-            [
-                sys.executable, str(script),
-                "--repo", str(repo),
-                "--password-file", str(bad_pw),
-                "--restore-folder", str(target),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        assert result.returncode != 0
-
-    def test_missing_repo_fails(self, tmp_path):
-        """Non-existent repo path should cause an error."""
-        _, pw_file, script = _build_repo_and_script(tmp_path)
-
-        result = subprocess.run(
-            [
-                sys.executable, str(script),
-                "--repo", str(tmp_path / "nonexistent"),
-                "--password-file", str(pw_file),
-                "--restore-folder", str(tmp_path / "out"),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        assert result.returncode != 0
-
     def test_corrupt_blob_exits_4_no_traceback(self, tmp_path):
         """RST-03: a corrupt blob skips that file, writes a manifest,
         exits 4 (as tier 1; 2 before #875, which is also argparse's
@@ -398,45 +325,6 @@ class TestStandaloneSubprocess:
         manifest = target / "RESTORE_FAILURES.txt"
         assert manifest.is_file()
         assert "standalone_test.txt" in manifest.read_text()
-
-    def test_stop_at_disc_prompt_exits_75(self, tmp_path):
-        """#658: 'q' or the end of input at the disc prompt ends the
-        restore at once with exit 75 (tier 1's code) and one message."""
-        repo, pw_file, script = _build_repo_and_script(tmp_path)
-        # The disc holding the pack is not in the drive.
-        away = tmp_path / "away"
-        (repo / "data").rename(away)
-        (repo / "data").mkdir()
-        # #1008: q says nothing of its own; the stop line follows.
-        for stdin, said in (("q\n", ""), ("", "input ended")):
-            target = tmp_path / f"output-{len(stdin)}"
-            result = subprocess.run(
-                [
-                    sys.executable, str(script),
-                    "--repo", str(repo),
-                    "--password-file", str(pw_file),
-                    "--restore-folder", str(target),
-                    "--interactive", "on",
-                ],
-                input=stdin,
-                capture_output=True,
-                text=True,
-                timeout=120,
-            )
-            assert result.returncode == 75, (
-                f"stdin={stdin!r}: expected exit 75, got "
-                f"{result.returncode}.\nstderr: {result.stderr}"
-            )
-            err = result.stderr
-            assert "Traceback (most recent call last)" not in err, err
-            assert err.count("is required for the next file") == 1, err
-            if said:
-                assert err.count(said) == 1, err
-            assert "aborted by user" not in err, err
-            assert err.count("[lcsas-restore] Stopped at the disc prompt.  "
-                             "Files restored so far are kept.") == 1, err
-            assert "run the same command" not in err, err
-            assert "could not start" not in err
 
     def test_escaping_symlink_restored_as_stored(self, tmp_path):
         """#782: the generated script restores a relative link that
@@ -528,6 +416,97 @@ class TestStandaloneSubprocess:
         combined = result.stdout + result.stderr
         assert "Python 3.10 or newer" in combined, combined
         assert "Traceback (most recent call last)" not in combined, combined
+
+
+# ── The command line, run in-process (R2, #1160) ────────────────────
+#
+# These tests are about the command line's plumbing, not the shipped
+# file, so they call its ``main`` through the ``reader`` fixture
+# (tests/python_reader_cli.py): the same code the builder inlines last
+# into python_reader.py.  The class above keeps the subprocess runs of
+# the generated file.
+
+
+def test_list_snapshots(tmp_path: Path, reader) -> None:
+    """--list-snapshots should print snapshot info and exit 0."""
+    repo, pw_file, _script = _build_repo_and_script(tmp_path)
+
+    ran = reader.restore(repo, pw_file, "/unused", "--list-snapshots")
+
+    assert ran.code == 0, f"--list-snapshots failed:\n{ran.err}"
+    # Output should mention the hostname
+    assert "testhost" in ran.out
+
+
+def test_info(tmp_path: Path, reader) -> None:
+    """--info should print repo info and exit 0."""
+    repo, pw_file, _script = _build_repo_and_script(tmp_path)
+
+    ran = reader.restore(repo, pw_file, "/unused", "--info")
+
+    assert ran.code == 0, f"--info failed:\n{ran.err}"
+    assert "'repository_id': 'standalone_test'" in ran.out, ran.out
+
+
+def test_wrong_password_exits_77(tmp_path: Path, reader) -> None:
+    """A key file that rejects the password gives 77, as tier 1 does
+    (#805), so restore.sh can ask again."""
+    repo, _, _script = _build_repo_and_script(tmp_path)
+    bad_pw = tmp_path / "bad_pw.txt"
+    bad_pw.write_bytes(b"wrong-password")
+    target = tmp_path / "output"
+    target.mkdir()
+
+    ran = reader.restore(repo, bad_pw, target)
+
+    assert ran.code == restic_fallback.EXIT_WRONG_PASSWORD == 77, ran.err
+    assert "[lcsas-restore] wrong password: " in ran.err, ran.err
+
+
+def test_missing_repo_is_a_usage_error(tmp_path: Path, reader) -> None:
+    """Non-existent repo path should cause an error: argparse's usage
+    error, exit 2."""
+    _, pw_file, _script = _build_repo_and_script(tmp_path)
+    missing = tmp_path / "nonexistent"
+
+    ran = reader.restore(missing, pw_file, tmp_path / "out")
+
+    assert ran.code == 2, ran.err
+    assert (f"python_reader.py: error: Repository path not found: {missing}"
+            in ran.err), ran.err
+
+
+@pytest.mark.parametrize(("stdin", "said"), [("q\n", ""), ("", "input ended")])
+def test_stop_at_disc_prompt_exits_75(
+    tmp_path: Path, reader, stdin: str, said: str,
+) -> None:
+    """#658: 'q' or the end of input at the disc prompt ends the
+    restore at once with exit 75 (tier 1's code) and one message."""
+    repo, pw_file, _script = _build_repo_and_script(tmp_path)
+    # The disc holding the pack is not in the drive.
+    away = tmp_path / "away"
+    (repo / "data").rename(away)
+    (repo / "data").mkdir()
+    # #1008: q says nothing of its own; the stop line follows.
+    target = tmp_path / "output"
+
+    ran = reader.restore(repo, pw_file, target, "--interactive", "on",
+                         stdin=stdin)
+
+    assert ran.code == 75, (
+        f"stdin={stdin!r}: expected exit 75, got {ran.code}.\n"
+        f"stderr: {ran.err}"
+    )
+    err = ran.err
+    assert "Traceback (most recent call last)" not in err, err
+    assert err.count("is required for the next file") == 1, err
+    if said:
+        assert err.count(said) == 1, err
+    assert "aborted by user" not in err, err
+    assert err.count("[lcsas-restore] Stopped at the disc prompt.  "
+                     "Files restored so far are kept.") == 1, err
+    assert "run the same command" not in err, err
+    assert "could not start" not in err
 
 
 # ── lcsas restore from-disc's in-process Python reader ──────────────

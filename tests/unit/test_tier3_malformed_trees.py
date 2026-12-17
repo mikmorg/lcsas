@@ -19,15 +19,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
 from lcsas.restore import restic_fallback as fb
-from lcsas.restore.standalone_builder import build_standalone
 
 from .test_restic_fallback import _encrypt_with_master
 from .tier3_repo_builder import PASSWORD, RawNode, build_repo
@@ -365,21 +361,17 @@ def test_an_index_with_null_lists_is_read(tmp_path: Path) -> None:
 # ── The exit code ───────────────────────────────────────────────────
 
 
-def test_cli_a_badly_stored_folder_ends_not_all_restored(tmp_path: Path) -> None:
+def test_cli_a_badly_stored_folder_ends_not_all_restored(
+    tmp_path: Path, reader,
+) -> None:
     """Exit 4, as tier 1's for an item it lists (#872), and the folder
-    is named in the heir's words."""
+    is named in the heir's words.  The reader's command line is run
+    in-process (R2); the fixture has unset every LCSAS_* variable."""
     repo, tree_id = _repo_with_folder(tmp_path, b"\x80")
-    script = tmp_path / "python_reader.py"
-    script.write_text(build_standalone())
     pw = tmp_path / "pw"
     pw.write_bytes(PASSWORD + b"\n")
-    env = {k: v for k, v in os.environ.items() if not k.startswith("LCSAS_")}
-    res = subprocess.run(
-        [sys.executable, "-I", str(script), "--repo", str(repo),
-         "--password-file", str(pw), "--restore-folder", str(tmp_path / "out"),
-         "--interactive", "off"],
-        capture_output=True, text=True, timeout=120, env=env, check=False)
-    assert res.returncode == fb.EXIT_NOT_ALL_RESTORED, res.stderr
-    assert "Traceback" not in res.stderr, res.stderr
-    assert f"badly stored in the backup: {tree_id}" in res.stderr
+    ran = reader.restore(repo, pw, tmp_path / "out", "--interactive", "off")
+    assert ran.code == fb.EXIT_NOT_ALL_RESTORED, ran.err
+    assert "Traceback" not in ran.err, ran.err
+    assert f"badly stored in the backup: {tree_id}" in ran.err
     assert (tmp_path / "out" / "zz-after.txt").read_bytes() == _AFTER

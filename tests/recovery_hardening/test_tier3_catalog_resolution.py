@@ -31,17 +31,16 @@ no reachable disc: it prints the framed prompt to stderr, read through
 so this runs under ``make test-unit`` as well as the recovery-hardening
 suite.
 
-A fourth test exercises the ``--catalog`` flag on the generated
-``python_reader.py`` CLI to make sure the plumbing through
-``standalone_builder.py`` actually surfaces the flag (cheap argparse
-``--help`` probe).
+A further test checks that the Python reader's command line
+(``build_parser()`` in ``_python_reader_cli.py``, which
+``standalone_builder.py`` inlines into ``python_reader.py``) has the
+``--catalog`` option and hands its value on.
 """
 
 from __future__ import annotations
 
 import sqlite3
 import subprocess
-import sys
 import textwrap
 from collections.abc import Callable
 from pathlib import Path
@@ -49,7 +48,6 @@ from pathlib import Path
 import pytest
 
 from lcsas.restore._disc_search import DiscSearch, RestoreAbortedError
-from lcsas.restore.standalone_builder import build_standalone
 
 # A 64-char lowercase hex sha256-ish string used as a synthetic pack
 # hash throughout these tests.  Format must match what restic emits
@@ -331,29 +329,31 @@ def test_prompt_reports_pack_with_no_volume_mapping(
     assert "no disc catalog yet" not in captured
 
 
-def test_standalone_restorer_exposes_catalog_flag(tmp_path: Path) -> None:
+def test_standalone_restorer_exposes_catalog_flag() -> None:
     """The generated ``python_reader.py`` must expose ``--catalog``
     so ``restore.sh`` can plumb the catalog path into tier-3.
 
-    Cheap argparse probe -- builds the script, runs ``--help`` against
-    it under the same Python interpreter the test runs under, and
-    looks for the flag in the help output.  No real repo or rustic
-    dependency.
+    Its command line is ``build_parser()`` in ``_python_reader_cli.py``,
+    which the builder inlines into the file (R2, #1160): ``--catalog``
+    must be one of its options, take a value, and hand it on as
+    ``args.catalog``.  The shipped file's ``--help``, which lists it,
+    is pinned byte for byte by test_python_reader_usage_golden.py.
     """
-    script = tmp_path / "python_reader.py"
-    script.write_text(build_standalone())
-    result = subprocess.run(
-        [sys.executable, str(script), "--help"],
-        capture_output=True, text=True, timeout=30,
+    from lcsas.restore._python_reader_cli import PROG, build_parser
+
+    parser = build_parser(PROG)
+    action = parser._option_string_actions.get("--catalog")
+    assert action is not None, (
+        "--catalog flag missing from the Python reader's options: "
+        f"{sorted(parser._option_string_actions)}"
     )
-    assert result.returncode == 0, (
-        f"python_reader.py --help failed; "
-        f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
-    )
-    assert "--catalog" in result.stdout, (
-        f"--catalog flag missing from python_reader.py --help; "
-        f"stdout:\n{result.stdout}"
-    )
+    assert action.dest == "catalog"
+    assert action.nargs is None and not action.required, action
+    args = parser.parse_args([
+        "--repo", "r", "--password-file", "p", "--restore-folder", "o",
+        "--catalog", "/media/disc/catalog.db",
+    ])
+    assert args.catalog == "/media/disc/catalog.db"
 
 
 def test_restore_sh_threads_catalog_arg_to_tier3(tmp_path: Path) -> None:
