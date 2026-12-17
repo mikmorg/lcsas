@@ -290,7 +290,8 @@ output of plain `lcsas status` is unchanged.
   is running" instead of advising `session abort`.
 - `password_changed` lists each repository whose recorded key file is
   no longer in its mirror (#1003), as `{"repository": NAME, "split_on":
-  DATE or null}`: its password changed, and the text output says to keep
+  DATE, "unknown" or null}` ("unknown": a split recorded from cards
+  that print no date, #1159): its password changed, and the text output says to keep
   the old password card or share cards. It is listed from the change
   until the next `stage` that stages a volume (not split) or the next
   `password split` (split). An empty list does not say that a disc opens
@@ -307,7 +308,7 @@ output of plain `lcsas status` is unchanged.
 - `staged_before_split` lists each burn session waiting to be burned
   that was staged before a repository's password was split (#1144), as
   `{"session_id": ID, "labels": [LABEL, ...], "repositories": [NAME,
-  ...], "split_on": DATE}`: the text output's "was staged before the
+  ...], "split_on": DATE or "unknown"}`: the text output's "was staged before the
   password ... was split" warning. Its discs would not show the split,
   so `lcsas burn` refuses the session; discard it with `lcsas session
   abort ID` and stage again. After those entries come the sessions

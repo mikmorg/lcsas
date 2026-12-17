@@ -1030,6 +1030,91 @@ class TestRebuildKeepsPasswordSplits:
         result = rebuild.rebuild_catalog([disc], tmp_path / "rebuilt.db")
         assert result.ok and result.splits_merged == 0
 
+    #: #1159: splits recorded from a card's day (``D/R``) and from a card
+    #: with no date (``../R``).  ``julianday()`` reads neither.  R lies
+    #: after every row of the disc but its volume, so a freshness that
+    #: read R would move.
+    CARD_DAY = "2026-02-27/2026-03-01T10:00:00.000+00:00"
+    UNDATED = "../2026-03-01T11:00:00.000+00:00"
+
+    @classmethod
+    def _disc_with_card_splits(
+        cls, base: Path, name: str, mtime: float, volume_created_at: str,
+    ) -> Path:
+        disc = _build_disc(
+            base, name, mtime,
+            [(f"LCSAS_{name}", f"uuid-{name}", "BURNED", volume_created_at)],
+        )
+        conn = get_connection(disc / "catalog.db")
+        conn.execute(
+            "INSERT INTO repositories (repo_id, name, mirror_path, "
+            "created_at) VALUES ('repo2', 'Papers', '/mnt/papers', ?)",
+            (VOLUME_CREATED_AT,),
+        )
+        conn.executemany(
+            "INSERT INTO key_escrow (repo_id, threshold, shares, slip39_id, "
+            "split_at) VALUES (?, ?, ?, ?, ?)",
+            [("repo1", 2, 3, 7, cls.CARD_DAY), ("repo2", 3, 5, 9, cls.UNDATED)],
+        )
+        conn.commit()
+        conn.close()
+        os.utime(disc / "catalog.db", (mtime, mtime))
+        return disc
+
+    def test_card_splits_leave_the_freshness_unchanged(
+        self, tmp_path: Path,
+    ) -> None:
+        """A catalog's freshness is that of its other rows: the ``D/R``
+        and ``../R`` rows are skipped, not read as an error."""
+        disc = self._disc_with_card_splits(
+            tmp_path, "d1", 1_000, VOLUME_CREATED_AT)
+        conn = get_connection(disc / "catalog.db")
+        try:
+            assert conn.execute(
+                "SELECT COUNT(*) FROM key_escrow WHERE julianday(split_at) "
+                "IS NULL").fetchone()[0] == 2
+            with_rows = rebuild._row_freshness(conn)
+            conn.execute("DELETE FROM key_escrow")
+            assert rebuild._row_freshness(conn) == with_rows
+        finally:
+            conn.close()
+        # Before either R (2026-03-01): neither was read.
+        assert with_rows < 1_772_323_200.0
+
+    def test_card_splits_survive_the_merge_verbatim(
+        self, tmp_path: Path,
+    ) -> None:
+        """The disc with the newer volume decides (its rows, not its
+        file's mtime): its ``D/R`` and ``../R`` records are copied as
+        stored, over the older disc's instant, whatever the disc
+        order."""
+        from lcsas.db.password_state import password_states
+
+        old = self._disc_with_split(
+            tmp_path, "old", FRESH_MTIME,
+            (2, 3, 1, "2026-01-15T10:00:00.000+00:00"),
+        )
+        new = self._disc_with_card_splits(
+            tmp_path, "new", STALE_MTIME, "2026-04-01 00:00:00")
+        result, out = merged(tmp_path, old, new)
+        assert result.ok and result.newest_disc == str(new)
+        conn = get_connection(out)
+        try:
+            assert [tuple(r) for r in conn.execute(
+                "SELECT repo_id, threshold, shares, slip39_id, split_at "
+                "FROM key_escrow ORDER BY repo_id")] == [
+                ("repo1", 2, 3, 7, self.CARD_DAY),
+                ("repo2", 3, 5, 9, self.UNDATED)]
+            states = password_states(conn)
+            card_day, undated = (states.record_for("repo1"),
+                                 states.record_for("repo2"))
+        finally:
+            conn.close()
+        assert card_day is not None and card_day.made is not None
+        assert card_day.made.precision == "day"
+        assert undated is not None and undated.made is not None
+        assert undated.made.precision == "unknown"
+
 
 class TestSplitRecordColumns:
     """A rebuild copies every column of a split record (``key_escrow``)

@@ -56,6 +56,7 @@ from lcsas.burn.receipt import BurnReceipt
 from lcsas.config.settings import load_config
 from lcsas.meta.builder import MetaVolumeBuilder
 from lcsas.utils.fs import is_dir_bounded
+from lcsas.utils.timestamps import utc_now
 from tests.unit.password_state_archive import (
     DOCUMENTS,
     IDS,
@@ -1172,16 +1173,16 @@ def test_the_lines_that_print_when_a_split_was_made(
     assert a.sql("SELECT COUNT(*) FROM key_escrow") == [(0,)]
 
 
-def test_record_existing_stores_midnight_of_the_cards_date(
+def test_record_existing_stores_the_cards_day_and_when_it_was_recorded(
     tmp_path: Path, caplog: pytest.LogCaptureFixture,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Today's storage of a split recorded from a card: midnight UTC of
-    the date the card prints, under the catalog ID.  A row an earlier
-    build left under the word given to ``--repo`` (#571; here the
-    table's name, which is not the catalog name) is dropped.  #1159
-    changes what is stored (the card's day, and when it was recorded);
-    until then nothing may."""
+    """The storage of a split recorded from a card, under the catalog
+    ID: the day the card prints and when the record was written,
+    ``D/R`` (#1159; rc15 stored midnight UTC of the day).  A row an
+    earlier build left under the word given to ``--repo`` (#571; here
+    the table's name, which is not the catalog name) is dropped.  Every
+    line printed is as before."""
     a = archive(tmp_path, [
         Repo("photos", SPLIT_2_OF_3, key="pictures"), Repo("documents"),
     ])
@@ -1189,10 +1190,12 @@ def test_record_existing_stores_midnight_of_the_cards_date(
           (SPLIT_AT,))
     card, split_id = share_card(tmp_path, "2022-02-02", repo="pictures")
     capsys.readouterr()
+    before = utc_now()
     with said(caplog) as logged:
         rc, printed = stdout_of(
             a, "password", "split", "--repo", "pictures",
             "--record-existing", "--share-file", str(card))
+    after = utc_now()
     assert rc == 0
     ((level, audit),) = logged
     stamp, _, rest = audit.removeprefix("AUDIT ").partition(" ")
@@ -1206,8 +1209,12 @@ def test_record_existing_stores_midnight_of_the_cards_date(
         "Recorded the existing 2-of-3 split of repository 'pictures' (split "
         f"ID {split_id:05d}). No shares were made: the cards already handed "
         "out stay valid, and burned discs will name this split.\n")
-    stored = [(PHOTOS, 2, 3, split_id, "2022-02-02T00:00:00.000+00:00")]
-    assert a.sql("SELECT * FROM key_escrow") == stored
+    stored = a.sql("SELECT * FROM key_escrow")
+    ((_, k, n, sid, split_at),) = stored
+    assert stored[0][0] == PHOTOS and (k, n, sid) == (2, 3, split_id)
+    day, _, recorded = split_at.partition("/")
+    assert day == "2022-02-02" and len(recorded) == len(before), split_at
+    assert before <= recorded <= after, split_at
 
     # The same card again: nothing to do, nothing rewritten.
     with said(caplog, logging.INFO) as logged:

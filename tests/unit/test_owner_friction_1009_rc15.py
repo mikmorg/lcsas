@@ -71,7 +71,7 @@ def test_a_split_after_the_stage_is_found(one):
     (found,) = split_after_stage(one["conn"], waiting_sessions(one["conn"]))
     assert found.session.session_id == one["session_id"]
     assert found.names == ["Family"]
-    assert found.split_on == "2999-01-01"
+    assert found.split_on.day_text == "2999-01-01"
 
 
 def test_a_split_before_the_stage_is_not(one):

@@ -233,7 +233,10 @@ key_escrow (
 > (`2026-11-11 10:00:00`, UTC), which no migration rewrites. The two do
 > not sort as text, so code that orders or compares timestamps reads them
 > as instants (`julianday()` in SQL, `lcsas.utils.timestamps.parse_utc`
-> in Python).
+> in Python). One exception: `key_escrow.split_at` of a split recorded
+> from its cards holds the card's day and when it was recorded, as an
+> ISO 8601 interval (`D/R`, or `../R` for a card with no date, #1159);
+> only `lcsas.db.password_state.SplitDate` reads it.
 
 > `volumes.location` is the location a volume was **staged for** (from
 > `stage --for-location`, else the configured default). It is free text,
