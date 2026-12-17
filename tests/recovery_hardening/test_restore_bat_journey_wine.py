@@ -1703,8 +1703,13 @@ def test_tier1_missing_stops_a_set_read_from_the_discs(
     RESTORE_WINDOWS.txt and stops with 64, before the folder and the
     password, with tier 2 (a decoy that says "[tier 2] running") never
     run.  1. In place, from the META disc.  2. Relocated: the copy in the
-    tools folder has no lcsas-restore.exe either.  3. A set with its own
-    data\\ still goes on to tier 2."""
+    tools folder has no lcsas-restore.exe either.  Its rustic-static.exe
+    (tier 2, which since rc16 restores a set whose packs are all on one
+    data disc in a drive, #1231) could read a data disc, so the newest
+    data disc is asked for (#1274); with no disc put in, no place holds
+    the set and the run stops the same way.  With neither program, the
+    question is not asked: no disc swap can help (#631, #1171).  3. A set
+    with its own data\\ still goes on to tier 2."""
     wine = fresh
     docs = _docs()
     _build_set(tmp_path, docs)
@@ -1715,6 +1720,9 @@ def test_tier1_missing_stops_a_set_read_from_the_discs(
     (win / "rustic-static.exe").write_bytes(b"MZ decoy")
     tools = _tools_folder(wine, _Archive(meta, {}, [docs]), "lcsas-no-exe")
     assert not (tools / "recovery" / "bin" / TRIPLE / "lcsas-restore.exe").exists()
+    assert (tools / "recovery" / "bin" / TRIPLE / "rustic-static.exe").exists()
+    no_t2 = _tools_folder(wine, _Archive(meta, {}, [docs]), "lcsas-no-t2")
+    (no_t2 / "recovery" / "bin" / TRIPLE / "rustic-static.exe").unlink()
     whole = tmp_path / "whole"
     _write_meta(whole, [])
     (whole / "recovery" / "bin" / TRIPLE / "lcsas-restore.exe").unlink()
@@ -1732,14 +1740,32 @@ def test_tier1_missing_stops_a_set_read_from_the_discs(
         _assert_clean(out)
         _missing_program_said(rc, out, "in place")
 
-        # Relocated with the META disc in and no data disc: the newest-disc
-        # question is not asked (no disc swap can help without tier 1).
-        rc, out = _quick(wine, "C:\\lcsas-no-exe\\recovery\\scripts\\restore.bat",
-                         {"LCSAS_RELOCATED": "D:\\"})
+        # Relocated with the META disc in and no data disc.  rustic-static.exe
+        # is here and could read the newest data disc, so it is asked for
+        # (#1274; up to rc16 it was not, as without tier 1 no disc could be
+        # read, #631).  S goes on with the META disc's copies, and with no
+        # data disc in no place holds the set: 64.
+        run = _Run(wine, "C:\\lcsas-no-exe\\recovery\\scripts\\restore.bat",
+                   {"LCSAS_RELOCATED": "D:\\"})
+        try:
+            run.answer("Newest data disc: ", "S")
+            run.expect("Press any key")
+        finally:
+            rc = run.finish()
+        out = run.text
         _assert_clean(out)
         _missing_program_said(rc, out, "relocated")
-        assert "Newest data disc: " not in out, out
+        assert "Using the copies on the META disc." in out, out
         assert "C:\\lcsas-no-exe\\recovery\\docs" in out, out
+
+        # The same with neither program: no data disc can be read, so the
+        # newest data disc is not asked for (#631, #1171).
+        rc, out = _quick(wine, "C:\\lcsas-no-t2\\recovery\\scripts\\restore.bat",
+                         {"LCSAS_RELOCATED": "D:\\"})
+        _assert_clean(out)
+        _missing_program_said(rc, out, "relocated, no rustic-static.exe")
+        assert "Newest data disc: " not in out, out
+        assert "C:\\lcsas-no-t2\\recovery\\docs" in out, out
 
         _map_drive(wine.prefix, "d", whole)
         run = _Run(wine, "D:\\recovery\\scripts\\restore.bat",
@@ -1758,6 +1784,63 @@ def test_tier1_missing_stops_a_set_read_from_the_discs(
         assert rc == 1, f"rc={rc}\n{out}"
     finally:
         _make_writable(meta)
+
+
+def test_tier1_missing_asks_about_the_data_disc_in_when_tier2_is_here(
+    fresh: _Wine, tmp_path: Path,
+) -> None:
+    """#1274: lcsas-restore.exe missing, run from the META disc, and a
+    labelled data disc in another drive.  With rustic-static.exe here
+    (tier 2 restores a set whose packs are all on one data disc in a
+    drive, #1231), the question whether that disc is the highest is
+    asked, as restore.sh asks (#1171); up to rc16 it was not (#631).
+    ENTER keeps the disc.  The set has no pack list there, so tier 2 has
+    no place and the run stops with 64, before the folder question.
+    With neither program nothing is asked, the disc in is taken, and the
+    run stops the same way."""
+    wine = fresh
+    docs = _docs()
+    _build_set(tmp_path, docs)
+    meta = tmp_path / "meta"
+    _write_meta(meta, [docs])
+    win = meta / "recovery" / "bin" / TRIPLE
+    (win / "lcsas-restore.exe").unlink()
+    (win / "rustic-static.exe").write_bytes(b"MZ decoy")
+    disc = tmp_path / "disc_a"
+    _write_disc(disc, LABEL_A, [docs], [docs],
+                _catalog(tmp_path / "cat-a.db", [docs], None))
+    env = {"LCSAS_NO_RELOCATE": "1", "LCSAS_BACKUP_SET": docs.repo_id}
+    tools = ("lcsas-1274-t2", "lcsas-1274-none")
+    _make_read_only(meta)
+    try:
+        _map_drive(wine.prefix, "g", meta)
+        _map_drive(wine.prefix, "d", disc)
+        run = _Run(wine, "G:\\recovery\\scripts\\restore.bat",
+                   {**env, "LCSAS_TOOLS_DIR": f"C:\\{tools[0]}"})
+        try:
+            asked = run.answer("Newest data disc: ", "")
+            run.expect("Press any key")
+        finally:
+            rc = run.finish()
+        out = run.text
+        _assert_clean(out)
+        _missing_program_said(rc, out, "rustic-static.exe here")
+        assert f" The disc in the drive is {LABEL_A}.\r\n" in asked, asked
+        assert f"newest data disc: {LABEL_A} in drive D:" in out, out
+
+        _make_writable(meta)
+        (win / "rustic-static.exe").unlink()
+        _make_read_only(meta)
+        rc, out = _quick(wine, "G:\\recovery\\scripts\\restore.bat",
+                         {**env, "LCSAS_TOOLS_DIR": f"C:\\{tools[1]}"})
+        _assert_clean(out)
+        _missing_program_said(rc, out, "neither program")
+        assert "Newest data disc: " not in out, out
+        assert f"newest data disc: {LABEL_A} in drive D:" in out, out
+    finally:
+        _make_writable(meta)
+        for name in tools:
+            shutil.rmtree(wine.drive_c / name, ignore_errors=True)
 
 
 def test_cards_from_two_splits_then_q_at_a_card(fresh: _Wine, tmp_path: Path) -> None:
