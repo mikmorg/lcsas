@@ -50,8 +50,8 @@ is on the computer, else about 2 hours per GB (`recovery/docs/TIERS.txt`,
 configured search paths — multi-disc snapshots need the heir's help: merge
 every disc's `data/` into one cache first, pass one `--mount-point` per
 disc, or answer the interactive disc-swap prompt
-(`PurePythonRestorer._find_pack_path()` in
-`src/lcsas/restore/restic_fallback.py`).
+(`DiscSearch._find_pack_path()` in
+`src/lcsas/restore/_disc_search.py`).
 
 Pick Tier 3 when, and only when:
 
@@ -70,7 +70,7 @@ restorer's own disc handling (which `lcsas restore from-disc`, Workflow C,
 uses): since #234 `python_reader.py`
 accepts repeatable `--mount-point` roots and, when interactive, prompts
 for the next disc whenever a pack is not found in any search path
-(`PurePythonRestorer._find_pack_path()`).
+(`DiscSearch._find_pack_path()`).
 
 ---
 
@@ -83,7 +83,7 @@ of each ISO contains:
 
 | Path on disc | Source | Purpose for Tier 3 |
 | --- | --- | --- |
-| `data/` | hardlinked packs (`staging/builder.py`) | The encrypted restic pack files. Two-level `data/<prefix>/<sha256>` layout (`pack_dest_path()` in `src/lcsas/utils/pack_layout.py`); the restorer also accepts flat `data/<sha256>` (`PurePythonRestorer._find_pack_path()`). |
+| `data/` | hardlinked packs (`staging/builder.py`) | The encrypted restic pack files. Two-level `data/<prefix>/<sha256>` layout (`pack_dest_path()` in `src/lcsas/utils/pack_layout.py`); the restorer also accepts flat `data/<sha256>` (`DiscSearch._find_pack_path()`). |
 | `metadata/<repo>/` | mirror copy (`HolographicInjector.inject_metadata()`) | One folder per repository, named by its id (a UUID since `repo add`; the name for older repositories). |
 | `metadata/<repo>/LCSAS_BACKUP_SET.txt` | written by `inject_metadata()` | Plain `key=value` marker: the repository's `id`, `name`, `name_cmd` and `split` (whether its password is split into share cards). `grep -H '^name=' DISC/metadata/*/LCSAS_BACKUP_SET.txt` maps folders to names. |
 | `metadata/RETIRED_SETS.txt` | written by `write_retired_sets()` (#992) | The retired backup sets: `#` comment lines, then one `id\|label\|date\|name` line per set (the last disc that holds its files, the day it was prepared; `-` when none). The restore scripts count these ids as the archive's, so a disc that holds only retired sets is not taken for another archive's. |
@@ -208,10 +208,10 @@ disc — no LCSAS install, no rustic, no network.
      data/<pack files>
    ```
 
-   The restorer's `_find_pack_path()` accepts both the standard
+   The restorer's pack search accepts both the standard
    two-level `data/<prefix>/<hash>` layout and a flat `data/<hash>`
-   (`PurePythonRestorer._find_pack_path()` in
-   `src/lcsas/restore/restic_fallback.py`), so
+   (`DiscSearch._find_pack_path()` in
+   `src/lcsas/restore/_disc_search.py`), so
    the on-disc tree can be linked verbatim. Linking (instead of
    copying) the on-disc `data/` keeps the cache footprint near zero.
 2. Run the restorer from the disc using the host's `python3`.  (The
@@ -255,7 +255,7 @@ disc — no LCSAS install, no rustic, no network.
    `PurePythonRestorer._find_snapshot()`).
 5. Each restored file's SHA-256 is checked against the blob ID
    recorded in the tree
-   (`PurePythonRestorer._read_blob()`).
+   (`Repository.read_blob()`).
 
 **Expected outcome:** Files appear under `--restore-folder`, with permissions,
 mtime/atime, xattrs and (where supported) hardlinks reconstructed best
@@ -272,7 +272,7 @@ effort (`PurePythonRestorer._restore_tree()` / `_apply_metadata()`).
   compression-type prefix byte (`_unpack_repo_file()`, read by
   `Repository.read_doc()`).
 - Pack layout: two-level (discs and rustic mirrors alike) or flat
-  (legacy) (`PurePythonRestorer._find_pack_path()`).
+  (legacy) (`DiscSearch._find_pack_path()`).
 
 **Test coverage:**
 
@@ -619,7 +619,7 @@ All symbol references below are to
    (`Repository.index()`). Superseded
    index files are skipped (`Repository.index()`).
 5. **Locate the pack** under `data/<prefix>/<id>` or `data/<id>`
-   (`PurePythonRestorer._find_pack_path()`), seek to
+   (`DiscSearch._find_pack_path()` in `_disc_search.py`), seek to
    `offset`, read `length` bytes.
 6. **AES-256-CTR decrypt** the blob using the master key
    (`Repository.read_blob()` → `_decrypt_authenticated()`). The pure-Python
@@ -725,14 +725,18 @@ practical options:
    space. Use `--list-snapshots`
    (`--list-snapshots` in `build_parser()`) first to pick
    the right one.
-2. **Drive `PurePythonRestorer` from a Python REPL or short script**:
-   import the class from the on-disc `python_reader.py`
+2. **Drive the reader from a Python REPL or short script**:
+   import it from the on-disc `python_reader.py`
    (or from `lcsas_src/restore/restic_fallback.py` on the disc —
-   bundled by `HolographicInjector.write_lcsas_source()`), load the
-   master key, walk
-   `tree → subtree → ... → node`, and read only the desired file's
-   content blobs via the private `_read_blob` API
-   (`PurePythonRestorer._read_blob()`). Each file's
+   bundled by `HolographicInjector.write_lcsas_source()`). Open the
+   backup set's folder `path` (a `Path`) with
+   `repo = Repository(path, try_keys(path / "keys", password))`, where
+   `password` is the password as bytes (`read_password_file()` reads
+   it from a file). Take the snapshot's root tree ID from
+   `PurePythonRestorer.list_snapshots()` (its `tree`), walk
+   `tree → subtree → ... → node`, reading each tree with
+   `repo.read_blob(tree_id)`, and read only the desired file's
+   content blobs the same way (`Repository.read_blob()`). Each file's
    content is the concatenation of its `content` blob IDs
    (`PurePythonRestorer._restore_file()`).
 
@@ -780,13 +784,13 @@ This path deliberately trades capability for portability. It **cannot**:
   Multi-disc coverage needs the heir in the loop: merge every
   disc's `data/` into the cache beforehand, pass one `--mount-point`
   per disc, or answer the interactive disc-swap prompt when a pack is
-  not found (`_find_pack_path()`, added in #234). There is no
+  not found (`DiscSearch._find_pack_path()`, added in #234). There is no
   automated pick-list orchestration like the rustic paths have; the
   `lcsas restore from-disc` wrapper uses the same disc loop, with the
   given disc and `--volume-dir` as its search paths (#948).
 - **Locate missing packs by itself (non-interactive).** In
   non-interactive mode a required pack absent from every search path
-  raises `FileNotFoundError` (`_find_pack_path()`); under tolerant
+  raises `FileNotFoundError` (`DiscSearch._find_pack_path()`); under tolerant
   traversal the affected file is recorded as failed. Interactively,
   the disc-swap prompt resolves the missing pack's ID to volume
   label(s) via a disc catalog when one is reachable
@@ -802,7 +806,7 @@ This path deliberately trades capability for portability. It **cannot**:
   `dvdisaster` *before* Tier 3 starts, because the restorer reads
   pack bytes verbatim and checks SHA-256 afterwards — a flipped bit
   surfaces as an `IntegrityError` from
-  `PurePythonRestorer._read_blob()` (recorded as a per-file failure
+  `Repository.read_blob()` (recorded as a per-file failure
   under the default tolerant mode).
 - **Run fast.** With an OpenSSL on the computer, expect about 8 MB/s
   for data that does not compress and 1 MB/s for text; without one,
