@@ -109,18 +109,21 @@ def test_no_legacy_windows_triple_in_docs() -> None:
 
 _INVOKE = re.compile(r"\b(?:python3?|py)(?:\.exe)?\s+\S*python_reader\.py")
 
-# Flags of the generated CLI that consume a value (see
-# src/lcsas/restore/standalone_builder.py _CLI_BLOCK).
-_VALUE_FLAGS = {
-    "--repo",
-    "--password-file",
-    "--restore-folder",
-    "--snapshot",
-    "--mount-point",
-    "--interactive",
-    "--catalog",
-}
-_BOOL_FLAGS = {"--list-snapshots", "--info", "--help"}
+
+
+def _reader_flags() -> tuple[argparse.ArgumentParser, set[str], set[str]]:
+    """The Python reader's parser, and its option strings: those that
+    take a value, and those that take none.  Taken from the parser
+    itself (``_python_reader_cli.build_parser``), so a flag the reader
+    gains or loses is a flag the docs are held to at once."""
+    from lcsas.restore._python_reader_cli import PROG, build_parser
+
+    parser = build_parser(PROG)
+    value: set[str] = set()
+    plain: set[str] = set()
+    for action in parser._actions:
+        (plain if action.nargs == 0 else value).update(action.option_strings)
+    return parser, value, plain
 
 
 def _is_continued(line: str) -> bool:
@@ -168,8 +171,13 @@ def test_standalone_restorer_invocations_use_real_flags() -> None:
     script's real interface: ``--repo``, ``--password-file`` and
     ``--restore-folder`` are all ``required=True`` and there are NO positional
     arguments, so a positional invocation makes argparse error out.
+    Each flag must be one of the parser's own, spelled in full (argparse
+    would take an abbreviation; the docs must not teach one), and the
+    parser must take the command line.
     ``--help``-style mentions are exempt.
     """
+    parser, value_flags, plain_flags = _reader_flags()
+    assert {"--repo", "--meta-disc", "--no-resume"} <= value_flags | plain_flags
     problems = []
     for doc in _all_docs():
         for lineno, cmd in _extract_invocations(doc.read_text()):
@@ -185,21 +193,27 @@ def test_standalone_restorer_invocations_use_real_flags() -> None:
             # an heir would copy verbatim.
             if not args or "--help" in args:
                 continue
+            before = len(problems)
             for flag in ("--repo", "--password-file", "--restore-folder"):
                 if flag not in args:
                     problems.append(f"{where}: missing {flag} in: {cmd}")
             idx = 0
             while idx < len(args):
                 tok = args[idx]
-                if tok in _VALUE_FLAGS:
+                if tok in value_flags:
                     idx += 2
-                elif tok.startswith("--"):
-                    if tok not in _BOOL_FLAGS:
+                elif tok.startswith("-"):
+                    if tok not in plain_flags:
                         problems.append(f"{where}: unknown flag {tok} in: {cmd}")
                     idx += 1
                 else:
                     problems.append(f"{where}: positional argument {tok!r} in: {cmd}")
                     idx += 1
+            if len(problems) == before:
+                try:
+                    parser.parse_args(args)
+                except SystemExit:
+                    problems.append(f"{where}: the reader's parser refuses: {cmd}")
     assert not problems, (
         "doc-quoted python_reader.py commands diverge from the real CLI:\n"
         + "\n".join(problems)

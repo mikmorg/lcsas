@@ -20,8 +20,9 @@ class ReaderExit(enum.IntEnum):
     """A reader's own exit codes; tier 1 and the Python reader share them.
 
     Tier 1: ``recovery/src/lcsas-restore/main.c``.  Python reader:
-    ``src/lcsas/restore/restic_fallback.py`` and the ``sys.exit`` calls
-    in ``standalone_builder.py``.  1 and 2 are bare literals in both.
+    ``src/lcsas/restore/restic_fallback.py`` and the exit statuses
+    ``main`` returns in ``_python_reader_cli.py``.  1 and 2 are bare
+    literals in both.
     """
 
     OK = 0
@@ -71,7 +72,7 @@ class StopExit(enum.IntEnum):
     """128 + the signal: a program stopped from outside.
 
     restore.sh exits with these from its HUP, INT and TERM traps; the
-    Python reader exits 130 on Ctrl-C (``standalone_builder.py``).
+    Python reader exits 130 on Ctrl-C (``_python_reader_cli.py``).
     Tier 1 and restore.bat do not choose them, so their tables do not
     list them.
     """

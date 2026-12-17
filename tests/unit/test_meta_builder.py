@@ -508,7 +508,7 @@ class TestMetaVolumeBuilder:
         assert sr.is_file(), "python_reader.py not bundled on meta disc"
         content = sr.read_text()
         # Should contain the CLI entry point
-        assert "def _cli_main" in content
+        assert "def main(" in content
         assert "PurePythonRestorer" in content
         # Should be executable
         assert os.access(str(sr), os.X_OK)

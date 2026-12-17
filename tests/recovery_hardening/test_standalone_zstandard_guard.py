@@ -10,7 +10,7 @@ START.
 
 The standalone script SHOULD:
   - degrade `_HAS_ZSTD` to False on a truly-missing zstandard,
-  - reach the CLI / `_cli_main()`,
+  - reach the CLI / `main()` (`_python_reader_cli.py`),
   - raise a clear RuntimeError mentioning "zstandard" only when a zstd
     blob is actually decompressed.
 
@@ -20,7 +20,7 @@ What this catches:
   - A `standalone_builder.py` regex change that accidentally strips
     the try/except wrapper.
   - Any other path where `import zstandard` becomes load-bearing
-    BEFORE _cli_main().
+    BEFORE main().
 """
 
 from __future__ import annotations

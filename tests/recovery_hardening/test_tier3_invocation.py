@@ -9,7 +9,7 @@ broken tier-3 invocation:
     exec "$PYBIN" "$PYREST" "$REPO" "$TARGET" --password-file "$PWFILE"
 
 …but `python_reader.py`'s CLI parser (defined in
-`src/lcsas/restore/standalone_builder.py:_cli_main`) requires
+`src/lcsas/restore/_python_reader_cli.py:build_parser`) requires
 `--repo`, `--restore-folder`, `--password-file` as named flags, not
 positional.  Tier 3 silently errored out without restoring anything
 and the agent in the blind run was forced to improvise around it.
@@ -27,7 +27,6 @@ What it catches:
 from __future__ import annotations
 
 import os
-import re
 import subprocess
 import textwrap
 from pathlib import Path
@@ -35,6 +34,20 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RESTORE_SH = REPO_ROOT / "recovery" / "scripts" / "restore.sh"
 HOST_TARGET = "x86_64-unknown-linux-musl"
+
+
+def _parses(argv: list[str]) -> None:
+    """The argv restore.sh gave the stub python3 (the script, then its
+    arguments) is one the Python reader's parser takes."""
+    from lcsas.restore._python_reader_cli import PROG, build_parser
+
+    assert argv and argv[0].endswith("python_reader.py"), argv
+    try:
+        build_parser(PROG).parse_args(argv[1:])
+    except SystemExit as exc:
+        raise AssertionError(
+            f"python_reader.py refuses restore.sh's tier-3 argv: {argv}"
+        ) from exc
 
 
 def _make_minimal_repo(root: Path) -> Path:
@@ -110,6 +123,7 @@ def test_tier3_invokes_with_named_flags(tmp_path: Path) -> None:
     )
     assert argv_log.is_file(), "tier 3 was not reached"
     args = argv_log.read_text().splitlines()
+    _parses(args)
 
     # First arg should be the script path itself.
     assert args[0].endswith("python_reader.py"), (
@@ -177,6 +191,7 @@ def test_tier3_passes_snapshot_when_not_latest(tmp_path: Path) -> None:
     )
     assert res.returncode == 0, res.stderr
     args = argv_log.read_text().splitlines()
+    _parses(args)
     assert "--snapshot" in args
     assert args[args.index("--snapshot") + 1] == "deadbeefcafe1234"
 
@@ -209,6 +224,7 @@ def test_tier3_omits_snapshot_when_latest(tmp_path: Path) -> None:
     )
     assert res.returncode == 0, res.stderr
     args = argv_log.read_text().splitlines()
+    _parses(args)
     assert "--snapshot" not in args, (
         f"--snapshot leaked into tier-3 invocation for latest; argv: {args}"
     )
@@ -255,6 +271,7 @@ def test_tier3_passes_interactive_on_and_mount_points(tmp_path: Path) -> None:
     )
     assert res.returncode == 0, res.stderr
     args = argv_log.read_text().splitlines()
+    _parses(args)
 
     # --interactive on must be present (and exactly "on").
     assert "--interactive" in args, f"--interactive missing: {args}"
@@ -278,15 +295,20 @@ def test_standalone_restorer_cli_uses_named_flags() -> None:
     require these flags.  If a future commit makes them positional,
     the tier-3 tests above would still pass but production would
     break — so we also pin the parser spec."""
-    builder = REPO_ROOT / "src" / "lcsas" / "restore" / "standalone_builder.py"
-    src = builder.read_text()
-    for flag in ("--repo", "--password-file", "--restore-folder"):
-        assert re.search(
-            rf'add_argument\(\s*[\'"]{re.escape(flag)}[\'"]', src
-        ), (
-            f"python_reader.py's argparse spec does not register "
-            f"{flag} — restore.sh's tier-3 fallback will break."
-        )
+    from lcsas.restore._python_reader_cli import PROG, build_parser
+
+    actions = build_parser(PROG)._actions
+    required = {opt for a in actions if a.required for opt in a.option_strings}
+    assert required == {"--repo", "--password-file", "--restore-folder"}, (
+        f"python_reader.py's required options are {sorted(required)}: "
+        "restore.sh's tier-3 fallback passes --repo, --password-file "
+        "and --restore-folder."
+    )
+    positionals = [a.dest for a in actions if not a.option_strings]
+    assert positionals == [], (
+        f"python_reader.py takes positional arguments {positionals}: "
+        "restore.sh's tier-3 fallback passes named flags only."
+    )
 
 
 def test_tier3_is_told_the_meta_disc(tmp_path: Path) -> None:
@@ -317,5 +339,6 @@ def test_tier3_is_told_the_meta_disc(tmp_path: Path) -> None:
     )
     assert res.returncode == 0, res.stderr
     args = argv_log.read_text().splitlines()
+    _parses(args)
     assert "--meta-disc" in args, f"--meta-disc missing: {args}"
     assert args[args.index("--meta-disc") + 1] == str(meta), args
