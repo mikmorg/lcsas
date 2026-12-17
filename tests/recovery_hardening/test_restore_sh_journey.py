@@ -720,10 +720,10 @@ def test_with_no_restore_program_the_newest_disc_is_not_asked_for(
     """#1171: run off the META disc with no data disc in, and no restore
     program here that could read one, the newest data disc is not asked
     for: no disc swap can help.  The run stops at once with the no-
-    recovery-binary exit 64 and its message, as restore.bat does with
-    neither lcsas-restore.exe nor rustic-static.exe (#631, #1274), and
-    does not say the META disc may come out.  Tier 1 there but not
-    executable is no program either (#496).  A
+    recovery-binary exit 64 and its message, and does not say the META
+    disc may come out; restore.bat does not ask either with neither
+    lcsas-restore.exe nor rustic-static.exe (#631, #1274).  Tier 1 there
+    but not executable is no program either (#496).  A
     data disc in with no label is not asked about (restore.bat does not
     ask then).  With any program that may read a data disc, the question
     stays: tier 2 (rustic-static: the newest disc brings the pack list
@@ -936,11 +936,12 @@ def test_with_no_restore_program_the_data_disc_in_is_not_asked_about(
     """#1171 review: with a data disc in at the start, and no restore
     program here that could read one, the question whether it is the
     highest is not asked either, labelled or not, relocated or run from
-    the META disc itself: the run stops at once with exit 64, as
-    restore.bat's :newest_in does without lcsas-restore.exe (#631; with
-    rustic-static.exe alone too, #1274), and does not say the META disc
-    may come out.  With tier 1 the question stays (the end of the input is
-    ENTER, and the run goes on)."""
+    the META disc itself: the run stops at once with exit 64, and does
+    not say the META disc may come out.  restore.bat's :newest_in does
+    not ask it without lcsas-restore.exe (#631, #1274), for a labelled
+    data disc in, or any data disc in when it runs from the META disc
+    itself (the copy failed).  With tier 1 the question stays (the end
+    of the input is ENTER, and the run goes on)."""
     meta, recovery = _single_drive(tmp_path)
     if not tier:
         (recovery / "bin" / HOST_TARGET / "lcsas-restore").unlink()

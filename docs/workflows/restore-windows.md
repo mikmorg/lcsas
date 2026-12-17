@@ -321,14 +321,17 @@ layout) or several.
      `LCSAS_NEWEST_DISC_PROMPT=0` skips the step (the discs in are
      used), a resumed run (`--resume`) skips it, and a run that stayed
      on the disc asks only with a data disc in another drive. With no
-     data disc in, the box is shown only when `lcsas-restore.exe` or
-     `rustic-static.exe` is in `bin\<arch>\`: `rustic-static.exe`
-     alone counts, as since rc16 it restores a set whose packs are all
-     on one data disc in a drive (`:t2_place`; #631, #1274). With a data
-     disc in, `:newest_in` asks only with `lcsas-restore.exe`: tier 2
-     reads from one place and asks for no disc, so the disc in is kept
-     (#1274). Without the question, a set read from the discs that no
-     place holds stops with 64 at the banner.
+     labelled data disc in, the box is shown only when
+     `lcsas-restore.exe` or `rustic-static.exe` is in `bin\<arch>\`:
+     `rustic-static.exe` alone counts, as since rc16 it restores a set
+     whose packs are all on one data disc in a drive (`:t2_place`; #631,
+     #1274), but not for `--list-snapshots`, which only
+     `lcsas-restore.exe` does. With a labelled data disc in (or any data
+     disc in, for a run that stayed on the disc), `:newest_in` asks only
+     with `lcsas-restore.exe`: tier 2 reads from one place and asks for
+     no disc, so the disc in is kept (#1274). Without the question, a
+     set read from the discs that no place holds stops with 64 at the
+     banner.
    - `:merge_newest` / `:merge_set` then bring the tools folder's
      `metadata\` up to date: for each set on that disc, its
      `snapshots\` and `index\` come from that disc only, its `keys\` are
