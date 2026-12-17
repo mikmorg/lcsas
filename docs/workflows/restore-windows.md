@@ -320,7 +320,13 @@ layout) or several.
      newest of the discs in was taken with no question).
      `LCSAS_NEWEST_DISC_PROMPT=0` skips the step (the discs in are
      used), a resumed run (`--resume`) skips it, and a run that stayed
-     on the disc asks only with a data disc in another drive.
+     on the disc asks only with a data disc in another drive. With
+     neither `lcsas-restore.exe` nor `rustic-static.exe` in
+     `bin\<arch>\` no data disc can be read, so neither question is
+     asked (the discs in are used), and a set read from the discs then
+     stops with 64 at the banner (#631, #1274). `rustic-static.exe`
+     alone counts: since rc16 it restores a set whose packs are all on
+     one data disc in a drive (`:t2_place`).
    - `:merge_newest` / `:merge_set` then bring the tools folder's
      `metadata\` up to date: for each set on that disc, its
      `snapshots\` and `index\` come from that disc only, its `keys\` are
