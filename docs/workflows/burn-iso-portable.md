@@ -484,7 +484,12 @@ the command exits non-zero (#669).
       example one damaged on its way to the burner.  `burn-iso`'s own
       verify cannot catch this, since it compares the disc with the file
       it was given (#664), not with the ISO that was staged
-      (`get_staged_iso` in `src/lcsas/db/sessions.py`).
+      (`get_staged_iso` in `src/lcsas/db/sessions.py`).  The refusal
+      ends "Copy the ISO again, check it with sha256sum, and re-burn.",
+      unless `lcsas burn` would refuse that re-burn (the session was
+      staged before a password split): then it ends with the split's
+      fix instead (#1159, `reburn_refused_fix` in
+      `src/lcsas/burn/next_step.py`).
    7. Issue #18 hash guard: if any prior `BURN_RECEIPT_IMPORTED` event
       for this volume recorded a different `iso_sha256`, **reject** the
       receipt.

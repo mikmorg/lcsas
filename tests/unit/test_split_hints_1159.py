@@ -35,11 +35,6 @@ from tests.unit.test_burn_keeps_status import _burn, _setup
 from tests.unit.test_owner_leftovers_1144 import AFTER, BEFORE, _split
 from tests.unit.volume_status import force_status
 
-XFAIL_S3 = pytest.mark.xfail(
-    strict=True, raises=AssertionError,
-    reason="O1 S3 (#1159 part 2): not fixed yet",
-)
-
 #: Receipt tests: the session was staged then, and split at SPLIT, after
 #: the stage and before every receipt's burn date (now).
 STAGED = "2020-01-01T00:00:00.000+00:00"
@@ -161,7 +156,6 @@ def test_mismatch_says_re_burn_when_burn_would_burn(one, caplog, when):
         _mismatch(one, receipt) + OLD_REMEDY]
 
 
-@XFAIL_S3
 def test_mismatch_gives_the_split_fix_for_a_never_burned_volume(one, caplog):
     sid, label = one["session_id"], one["label"]
     _split(one, when=SPLIT)
@@ -174,7 +168,6 @@ def test_mismatch_gives_the_split_fix_for_a_never_burned_volume(one, caplog):
     ]
 
 
-@XFAIL_S3
 def test_mismatch_gives_the_split_fix_for_a_burned_volume(one, caplog):
     """The volume has its disc at Home; a disc for Bank burned from a bad
     copy of its kept ISO.  Burning it again for Bank is refused (#1144)."""
@@ -271,7 +264,6 @@ def _partial_line(sid: str, fix: str) -> str:
             f"verification and recorded no disc. {fix}")
 
 
-@XFAIL_S3
 def test_kept_session_with_a_disc_in_service_says_deprecate_first(kept,
                                                                   caplog):
     sid, label = kept["session_id"], kept["label"]
@@ -309,7 +301,6 @@ def two_kept(tmp_path, monkeypatch):
     env["conn"].close()
 
 
-@XFAIL_S3
 def test_two_kept_volumes_name_each_disc_to_deprecate(two_kept, caplog):
     sid = two_kept["session_id"]
     first, second = two_kept["labels"]
@@ -327,7 +318,6 @@ def test_two_kept_volumes_name_each_disc_to_deprecate(two_kept, caplog):
     assert f"WARNING: {fix}" in _status(two_kept, caplog)
 
 
-@XFAIL_S3
 def test_only_the_volume_with_a_disc_is_named(two_kept, caplog):
     sid = two_kept["session_id"]
     first, second = two_kept["labels"]
@@ -359,7 +349,6 @@ def mixed(tmp_path, monkeypatch):
     env["conn"].close()
 
 
-@XFAIL_S3
 def test_mixed_session_says_abort_then_deprecate(mixed, caplog):
     sid = mixed["session_id"]
     first, _second = mixed["labels"]

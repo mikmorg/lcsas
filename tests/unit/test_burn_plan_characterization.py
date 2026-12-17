@@ -114,6 +114,11 @@ def _burned_fix(sid: str, label: str, location: str, *,
                 deprecate: bool = False) -> str:
     first = (f"record its disc at {location} as deprecated ('lcsas disc "
              f"deprecate {label} {location}'), then " if deprecate else "")
+    if deprecate and location == "<location>":
+        # #1159: a location not named yet: deprecate a disc there, if any.
+        first = (f"if a disc of it is in service at {location}, record it "
+                 f"as deprecated first ('lcsas disc deprecate {label} "
+                 f"{location}'), then ")
     return (
         f"{_head(sid, label)} That volume was burned before, so do not "
         f"burn it again from this session: {first}stage the packs again "
@@ -573,10 +578,12 @@ def test_1155_4_dry_run_of_a_refused_reburn(burned, caplog):
 
 
 def test_picker_kept_list_and_status_give_the_split_fix(burned, caplog):
-    """#1147: a kept session at a location not named yet."""
+    """#1147: a kept session at a location not named yet.  #1159: its
+    disc at Home is in service, so the fix says to deprecate a disc
+    first where one is."""
     sid, label = burned["session_id"], burned["label"]
     _split(burned, when=AFTER)
-    fix = _burned_fix(sid, label, "<location>")
+    fix = _burned_fix(sid, label, "<location>", deprecate=True)
     rc, lines = _run(["--config", burned["cfg"], "burn", "--device",
                       burned["db"], "--no-prompt"], caplog)
     assert rc == 1

@@ -583,7 +583,11 @@ the same volumes to a different location.
   <name>` (after `lcsas disc deprecate <label> <name>` when a disc of it
   is in service there, since that disc holds the packs at that
   location), and that `lcsas stage --clean --session <id>` removes the
-  old ISOs. When the session also has a volume that was never burned,
+  old ISOs. Where no location is named yet (`lcsas status` and the list
+  of kept sessions `lcsas burn` prints), the text says `<location>`,
+  and for each volume with a disc in service anywhere it says "if a
+  disc of it is in service at <location>, record it as deprecated
+  first ('lcsas disc deprecate <label> <location>')" (#1159). When the session also has a volume that was never burned,
   `stage --clean` refuses it, so the error says to run `lcsas session
   abort <id>` first: the abort deletes the never-burned volumes and
   removes all the session's ISOs (#1147).
@@ -595,8 +599,11 @@ the same volumes to a different location.
   PARTIAL-session line, the refusals of `lcsas stage --clean` and of
   `lcsas stage` while a session waits, plain `lcsas stage`'s warning
   that it leaves out the packs of a waiting session and its "No packs
-  need staging" hint, and `lcsas burn`'s refusal of a `--location` the
-  volumes were not staged for. `lcsas burn --dry-run` warns of the
+  need staging" hint, `lcsas burn`'s refusal of a `--location` the
+  volumes were not staged for, and `lcsas catalog import-receipts`'s
+  refusal of a receipt whose ISO hash is not the staged one, which
+  otherwise ends "Copy the ISO again, check it with sha256sum, and
+  re-burn." (#1159, `reburn_refused_fix`). `lcsas burn --dry-run` warns of the
   refusal and then names no burn ("[DRY RUN] Nothing was burned.");
   otherwise its "To burn:" command carries the `--reburn` and
   `--allow-other-location` it was given, and `--create-location` for a

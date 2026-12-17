@@ -446,7 +446,9 @@ class SplitAfterStage:
     #: location).  ``session.location`` is then that burn's location.
     burned: bool = False
     #: Of those, the ones with a disc in service at that location (the
-    #: disc a ``--reburn`` replaces).
+    #: disc a ``--reburn`` replaces).  At :data:`ANY_LOCATION`, the ones
+    #: with a disc in service anywhere: the location the owner names
+    #: may be where it is (#1159).
     replacing: list[str] = field(default_factory=list)
     #: #1147: the session also has volumes that were never burned.
     #: ``stage --clean`` refuses it until ``session abort`` deletes them.
@@ -541,8 +543,14 @@ def burned_split_after_stage(
 
     #1147: *location* :data:`ANY_LOCATION` is a burn for a location not
     named yet; no disc is recorded there, so every such volume counts.
+    #1159: a volume with a disc in service anywhere is *replacing*: the
+    fix says to deprecate it first if it is where the owner stages.
     """
-    from lcsas.db.volume_copies import discs_of_volume_at, has_verified_disc_at
+    from lcsas.db.volume_copies import (
+        discs_of_volume_at,
+        get_copies_for_volume,
+        has_verified_disc_at,
+    )
 
     since = _splits_since(conn, session_id)
     if since is None:  # also a catalog that cannot record splits
@@ -565,7 +573,9 @@ def burned_split_after_stage(
         labels.append(str(row["label"]))
         # A disc in service there holds its packs at that location, so
         # 'stage --for-location' stages them only once it is deprecated.
-        if discs_of_volume_at(conn, vid, location, ("ACTIVE",)):
+        # #1159: a location not named yet may be any one with such a disc.
+        if (get_copies_for_volume(conn, vid) if location == ANY_LOCATION
+                else discs_of_volume_at(conn, vid, location, ("ACTIVE",))):
             replacing.append(str(row["label"]))
     if not labels:
         return None
@@ -705,8 +715,19 @@ def _split_after_stage_text(found: SplitAfterStage) -> str:
     if found.replacing:
         steps = ", ".join(f"'lcsas disc deprecate {label} {s.location}'"
                           for label in found.replacing)
-        first = (f"record {'its disc' if one else 'their discs'} at "
-                 f"{s.location} as deprecated ({steps}), then ")
+        if s.location != ANY_LOCATION:
+            first = (f"record {'its disc' if one else 'their discs'} at "
+                     f"{s.location} as deprecated ({steps}), then ")
+        elif one or len(found.replacing) == 1:
+            # #1159: a location not named yet; at one where a disc of it
+            # is in service, 'stage --for-location' stages nothing.
+            which = "it" if one else found.replacing[0]
+            first = (f"if a disc of {which} is in service at {s.location}, "
+                     f"record it as deprecated first ({steps}), then ")
+        else:
+            first = (f"if discs of them are in service at {s.location}, "
+                     f"record those discs as deprecated first ({steps}), "
+                     f"then ")
     burned = (
         f"{head} {'That volume was' if one else 'Those volumes were'} "
         f"burned before, so do not burn {'it' if one else 'them'} again "
@@ -733,6 +754,8 @@ def _split_after_stage_text(found: SplitAfterStage) -> str:
                     f"abort' deletes a volume that has no disc recorded."
                     f"{refused} Then run")
             then = "After that,"
+        elif first.startswith("if "):
+            then = "Then,"  # #1159: "Then, if a disc of it ..."
         return (
             f"{burned}. {lead} 'lcsas session abort {s.session_id}'. "
             f"It deletes the session's volumes that were never burned and "
@@ -916,20 +939,46 @@ def reburn_hint(
     refuses that burn (the session was staged before a password split),
     the split's fix (:attr:`BurnPlan.next_step`) instead.
     """
-    from lcsas.db.sessions import retained_iso_session
-    from lcsas.db.volume_copies import has_verified_disc_at
-
-    session_id = retained_iso_session(conn, volume_id)
-    if session_id is None:
+    plan = _reburn_plan(conn, volume_id, location)
+    if plan is None:
         return restage_hint(location)
-    # #814: the burn skips a volume whose earlier disc there is still
-    # recorded as verified, unless --reburn.
-    again = has_verified_disc_at(conn, volume_id, location)
     # #1147: never a burn that 'burn' refuses (staged before a split).
-    plan = plan_burn(conn, session_id, location, reburn=again)
     if plan.refused:
         return plan.next_step
     return (
         f"Its ISO is still in the staging area: burn it again with "
         f"'{plan.command}'."
     )
+
+
+def reburn_refused_fix(
+    conn: sqlite3.Connection, volume_id: int, location: str,
+) -> str | None:
+    """What to do instead when ``burn`` refuses to burn *volume_id* again
+    at *location* from its kept ISO (staged before a password split): the
+    split's fix (:attr:`BurnPlan.next_step`).  None when no ISO of it is
+    kept, or the burn is not refused.
+
+    #1159: ``catalog import-receipts`` gives it in place of "re-burn"
+    when it refuses a receipt whose ISO hash is not the staged one.
+    """
+    plan = _reburn_plan(conn, volume_id, location)
+    return plan.next_step if plan is not None and plan.refused else None
+
+
+def _reburn_plan(
+    conn: sqlite3.Connection, volume_id: int, location: str,
+) -> BurnPlan | None:
+    """The burn that burns *volume_id* again at *location* from the
+    session whose ISO of it is still in the staging area; None when no
+    session keeps one."""
+    from lcsas.db.sessions import retained_iso_session
+    from lcsas.db.volume_copies import has_verified_disc_at
+
+    session_id = retained_iso_session(conn, volume_id)
+    if session_id is None:
+        return None
+    # #814: the burn skips a volume whose earlier disc there is still
+    # recorded as verified, unless --reburn.
+    again = has_verified_disc_at(conn, volume_id, location)
+    return plan_burn(conn, session_id, location, reburn=again)

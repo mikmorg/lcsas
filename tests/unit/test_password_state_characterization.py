@@ -950,6 +950,10 @@ NEVER_BURNED = HEAD + ABORT
 BURNED = HEAD + AGAIN
 DEPRECATE = ("record its disc at Home as deprecated ('lcsas disc deprecate "
              "{label} Home'), then ")
+#: #1159: at a location not named yet, the deprecate step is conditional.
+DEPRECATE_ANY = ("if a disc of it is in service at <location>, record it as "
+                 "deprecated first ('lcsas disc deprecate {label} "
+                 "<location>'), then ")
 
 
 def _late_records(logged: list[tuple[str, str]]) -> list[tuple[str, str]]:
@@ -1028,7 +1032,8 @@ def test_a_session_staged_before_a_split(
     with said(caplog) as logged:
         assert a.run("status") == 0
     assert _late_records(logged) == [("WARNING", "WARNING: " + BURNED.format(
-        sid=sid, label=label, location="<location>", deprecate=""))]
+        sid=sid, label=label, location="<location>",
+        deprecate=DEPRECATE_ANY.format(label=label)))]
     assert _status_json(a, capsys)["staged_before_split"] == [entry]
     with said(caplog) as logged:
         assert a.run("burn", "--session", sid, "--location", "Bank") == 1
@@ -1153,7 +1158,8 @@ def test_a_session_staged_before_several_splits(
     # A burn from this session now would come after all three.
     assert status(STAGED) == (
         [("WARNING", "WARNING: " + head(ALL_THREE, "2021-09-09")
-          + AGAIN.format(sid=sid, location="<location>", deprecate=""))],
+          + AGAIN.format(sid=sid, location="<location>",
+                         deprecate=DEPRECATE_ANY.format(label=label)))],
         [entry("documents", "photos", "videos")])
     with said(caplog) as logged:
         assert a.run("burn", "--session", sid, "--location", "Bank") == 1
