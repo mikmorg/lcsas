@@ -26,7 +26,7 @@ _ALLOWED: dict[str, dict[str, str]] = {
             "burn session id text, not a timestamp column",
     },
     "cli/commands/key.py": {
-        'datetime.now(UTC).isoformat(timespec="seconds"), record.threshold,':
+        'datetime.now(UTC).isoformat(timespec="seconds"), record.k,':
             "AUDIT log line, not the catalog",
     },
     "burn/receipt.py": {
