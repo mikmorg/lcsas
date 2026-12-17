@@ -780,7 +780,8 @@ def _burn_again(sid: str, location: str, *, reburn: bool = False) -> str:
             f"'lcsas burn --session {sid} --location {location}{flag}'.")
 
 
-def test_replacement_and_receipt_hints_name_the_burn(tmp_path, monkeypatch):
+def test_replacement_and_receipt_hints_name_the_burn(tmp_path, monkeypatch,
+                                                     caplog):
     """A failed replacement disc's "To try again:" and the receipt's
     hash-mismatch sentence (only a split's refusal replaces its
     "re-burn": reburn_plan's split_refused): as on master."""
@@ -793,6 +794,22 @@ def test_replacement_and_receipt_hints_name_the_burn(tmp_path, monkeypatch):
         "To try again: " + _burn_again(sid, "Home", reburn=True))
     again = reburn_plan(conn, vid, "Home")
     assert again is not None and again.refused and not again.split_refused
+    # The receipt's hash-mismatch refusal through import-receipts.
+    from lcsas.burn.receipt import BurnReceipt, receipt_now
+
+    receipt = Path(env["db"]).parent / "incoming" / "mismatch.json"
+    BurnReceipt(
+        volume_label=env["label"], session_id=sid, location="Home",
+        device="/dev/sr0", burn_date=receipt_now(), iso_sha256="f" * 64,
+        iso_size_bytes=None, verify_passed=True,
+    ).write(receipt)
+    _rc, lines = _run(["--config", env["cfg"], "catalog", "import-receipts",
+                       str(receipt)], caplog)
+    [refusal] = [m for m in _text(lines, logging.ERROR)
+                 if "does not match the ISO staged" in m]
+    assert refusal.endswith(
+        "rejecting.  Copy the ISO again, check it with sha256sum, and "
+        "re-burn.")
 
 
 def _consolidating_sibling(tmp_path, monkeypatch) -> dict:
