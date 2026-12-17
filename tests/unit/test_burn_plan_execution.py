@@ -482,6 +482,7 @@ def _warning(fix: str) -> str:
 
 
 def test_dry_run_of_a_killed_stage(tmp_path, monkeypatch, caplog):
+    """O1 S5: a refused burn needs no blank disc, whatever the refusal."""
     env = _waiting(tmp_path, monkeypatch)
     _killed(env)
     rc, lines = _run(_burn_argv(env, "--location", "Home", "--dry-run"),
@@ -489,7 +490,7 @@ def test_dry_run_of_a_killed_stage(tmp_path, monkeypatch, caplog):
     assert rc == 0
     assert _text(lines) == [
         *_head(env, "Home", "STAGING"),
-        "  Blank discs needed: 1 x TEST_TINY (TEST)",
+        "  Blank discs needed: none",
         _warning(_killed_fix(env["session_id"])),
         DRY_DONE,
     ]
@@ -520,7 +521,7 @@ def test_dry_run_of_a_consolidating_volume(tmp_path, monkeypatch, caplog):
     assert rc == 0
     assert _text(lines) == [
         *_head(env, "Bank", "CONSOLIDATING"),
-        "  Blank discs needed: 1 x TEST_TINY (TEST)",
+        "  Blank discs needed: none",  # O1 S5: refused
         _warning(_consolidating_fix(env["label"])),
         DRY_DONE,
     ]
@@ -566,6 +567,39 @@ def test_dry_run_of_a_burning_volume_with_a_disc(tmp_path, monkeypatch,
         _warning(_burning_fix(env["label"])),
         DRY_DONE,
     ]
+
+
+@pytest.mark.parametrize(("base", "prep", "location", "kind"), [
+    ("waiting", _split_after, "Home", K.SPLIT_NEVER_BURNED),
+    ("burned", _split_after, "Bank", K.SPLIT_BURNED),
+    ("waiting", _killed, "Home", K.STAGE_UNFINISHED),
+    ("waiting", _no_hash, "Home", K.STAGE_INCOMPLETE),
+    ("burned", _status_to("CONSOLIDATING"), "Bank", K.MAY_NOT_BURN),
+    ("burned", _status_to("BURNING"), "Bank", K.BURNING_WITH_DISC),
+    ("pair", _second(_no_iso_path_of), "Home", K.ISO_NOT_HERE),
+])
+def test_a_refused_burn_needs_no_blank_disc(tmp_path, monkeypatch, caplog,
+                                            base, prep, location, kind):
+    """O1 S5: "Blank discs needed" counts only the volumes a burn that is
+    not refused would burn, whatever the refusal; before, only an
+    incomplete stage (#665) gave "none"."""
+    env = _BASES[base](tmp_path, monkeypatch)
+    prep(env)
+    env["conn"].commit()
+    plan = plan_burn(env["conn"], env["session_id"], location)
+    assert [r.kind for r in plan.refusals] == [kind]
+    assert plan.blanks() == {}
+    rc, lines = _run(_burn_argv(env, "--location", location, "--dry-run"),
+                     caplog)
+    assert rc == 0
+    assert "  Blank discs needed: none" in _text(lines)
+
+
+def test_a_burn_not_refused_counts_its_blank_discs(tmp_path, monkeypatch):
+    env = _pair(tmp_path, monkeypatch)
+    plan = plan_burn(env["conn"], env["session_id"], "Home")
+    assert not plan.refused
+    assert plan.blanks() == {"TEST_TINY": 2}
 
 
 def test_a_skipped_volume_whose_iso_is_gone_is_skipped(tmp_path,

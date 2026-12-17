@@ -1082,8 +1082,13 @@ class BurnPlan:
         return tuple(v for v in self.volumes if v.action is not Action.SKIP)
 
     def blanks(self) -> dict[str, int]:
-        """How many blank discs of each media type the burn needs."""
+        """How many blank discs of each media type the burn needs: none
+        when ``burn`` refuses it, whatever the refusal (O1 S5; before,
+        a refused session still counted the volumes it would burn,
+        unless they were never staged in full, #665)."""
         need: dict[str, int] = {}
+        if self.refused:
+            return need
         for v in self.volumes:
             if v.action is Action.BURN:
                 need[v.media_type] = need.get(v.media_type, 0) + 1

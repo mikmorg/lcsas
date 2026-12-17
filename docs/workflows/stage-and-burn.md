@@ -745,7 +745,8 @@ use `lcsas stage --dry-run` instead (next section).
   (`plan_burn`): for every refusal of the burn it prints `WARNING:`, the
   refusal's fix and "A burn refuses this session.", then "[DRY RUN]
   Nothing was burned." with no "To burn:" command. It exits 0 either
-  way (owner decision 2026-12-12).
+  way (owner decision 2026-12-12). A burn it refuses needs no blank
+  disc: "Blank discs needed: none", whatever the refusal (O1 S5).
 
 **Variant axes that apply:**
 
