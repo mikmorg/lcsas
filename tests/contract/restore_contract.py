@@ -169,6 +169,12 @@ class Faults:
 
     #: The password file's bytes.
     password_file: bytes = PASSWORD + b"\n"
+    #: #1164: the password file is there but mode 000 (cannot be read
+    #: by a user who is not root) for the judged run.
+    password_unreadable: bool = False
+    #: #1164: the judged run lists the snapshots (``--list-snapshots``)
+    #: and restores nothing.
+    list_snapshots: bool = False
     #: ``--snapshot`` for the judged run (#967: "latest" and an empty
     #: id); ``None``: left off, so the newest snapshot is restored.
     snapshot: str | None = None
@@ -718,6 +724,37 @@ CASES: list[Case] = [
         faults=Faults(password_file=PASSWORD + b"\r\n"),
         expect=Outcome(exit=ReaderExit.OK, summary=_DONE),
         replaces="new (#641; tier 1 alone: test_tier1_password_file_rule.py)",
+    ),
+    # #1164: errors outside the restore itself.  Tier 1 says "cannot
+    # read password file" or its key-file line; the Python reader the
+    # line its restore says ("restore could not start", "wrong
+    # password"), never a traceback.  The words differ by design: the
+    # exit is the contract.
+    Case(
+        name="password file that cannot be read",
+        needs="user",              # root reads a mode-000 file
+        tree={b"f": File(b"f\n")},
+        faults=Faults(password_unreadable=True),
+        expect=Outcome(exit=ReaderExit.FAILED, restored={},
+                       never_says=(r"Traceback",)),
+        replaces="new (#1164)",
+    ),
+    Case(
+        name="--list-snapshots with no key files",
+        tree={b"f": File(b"f\n")},
+        faults=Faults(list_snapshots=True, damage=("keys",)),
+        expect=Outcome(exit=ReaderExit.FAILED, restored={},
+                       never_says=(r"Traceback",)),
+        replaces="new (#1164)",
+    ),
+    Case(
+        name="--list-snapshots with the wrong password",
+        tree={b"f": File(b"f\n")},
+        faults=Faults(list_snapshots=True,
+                      password_file=b"not-the-password\n"),
+        expect=Outcome(exit=ReaderExit.WRONG_PASSWORD, restored={},
+                       never_says=(r"Traceback",)),
+        replaces="new (#1164)",
     ),
     # #967 item 1: the documented default, typed out, restores the newest
     # of two snapshots in both readers.
@@ -1571,6 +1608,8 @@ def _command(reader: str, repo: Path, target: Path, pwfile: Path,
         cmd += ["--catalog", str(mounts / faults.catalog_from / "catalog.db")]
     if snapshot:
         cmd += ["--snapshot", snapshot]
+    if faults.list_snapshots:
+        cmd += ["--list-snapshots"]
     if not faults.usage_error:
         cmd += ["--restore-folder", str(target)]
     return cmd
@@ -1661,6 +1700,8 @@ def run_reader(reader: str, case: Case, built: Built, work: Path) -> Outcome:
             pwfile.write_bytes(BUILDER_PW + b"\n")
     else:
         good_pw.write_bytes(PASSWORD + b"\n")
+    if case.faults.password_unreadable:
+        os.chmod(pwfile, 0)
     empty = work / "no-discs"
     empty.mkdir()
     # #993: the set id the catalogs record: the --repo folder's name,

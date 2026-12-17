@@ -19,7 +19,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from lcsas.restore.restic_fallback import (
@@ -143,7 +143,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     usage lines then name the program as argparse always has (so a
     renamed copy prints its own name); a given *argv* prints
     :data:`PROG`.  It never raises SystemExit: ``--help`` returns 0 and
-    a usage error 2, after argparse has printed them.
+    a usage error 2, after argparse has printed them.  Ctrl-C returns
+    130 after one line, never a traceback (#1164).
     """
     try:
         args = _parse(argv)
@@ -155,13 +156,29 @@ def main(argv: Sequence[str] | None = None) -> int:
             return exc.code
         print(exc.code, file=sys.stderr)
         return 1
-    return _run(args)
+    except KeyboardInterrupt:
+        return _aborted()
+    try:
+        return _run(args)
+    except KeyboardInterrupt:
+        # _run catches it in its run; this is for the moment after,
+        # while it says what happened or counts the failures.
+        return _aborted()
+
+
+def _aborted() -> int:
+    """Ctrl-C: the reader's one line, and 130 (what a shell reports for
+    tier 1, which keeps SIGINT's default action and dies by it)."""
+    print("\n[lcsas-restore] aborted by user.", file=sys.stderr)
+    return 130
 
 
 def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
     """The command line, or argparse's SystemExit: ``--help``, or a
     usage error (exit 2) for a bad argument or a missing --repo
-    folder or password file."""
+    folder or password file.  A path that cannot be checked (#1164: a
+    folder above it that cannot be searched) is left to the run
+    phase, which says what stops it."""
     parser = build_parser(None if argv is None else PROG)
     tokens = sys.argv[1:] if argv is None else list(argv)
 
@@ -180,106 +197,74 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
     repo_path = Path(args.repo)
     pw_file = Path(args.password_file)
 
-    if not repo_path.is_dir():
+    if _not_there(repo_path.is_dir):
         parser.error(f"Repository path not found: {repo_path}")
-    if not pw_file.is_file():
+    if _not_there(pw_file.is_file):
         parser.error(f"Password file not found: {pw_file}")
     return args
 
 
-def _run(args: argparse.Namespace) -> int:
-    """Restore as *args* say; return the exit status."""
-    repo_path = Path(args.repo)
-    pw_file = Path(args.password_file)
+def _not_there(check: Callable[[], bool]) -> bool:
+    """True when *check* (a path's is_dir or is_file) says no.
 
-    interactive = (
-        sys.stdin.isatty() if args.interactive == "auto"
-        else args.interactive == "on"
-    )
-
-    mount_points: list[Path] | None = None
-    if args.mount_point:
-        # Search the repository's own data/ first, then each mount point
-        # in the order given.
-        mount_points = [repo_path / "data"] + [Path(m) for m in args.mount_point]
-
-    # --catalog is optional; a missing path is treated the same as
-    # "no catalog supplied" -- the framed prompt's catalog branch
-    # gracefully degrades to the legacy line.  We pass None when
-    # the path doesn't exist so the lookup helper short-circuits
-    # without even trying sqlite3.connect.
-    catalog_path: Path | None = None
-    if args.catalog:
-        cand = Path(args.catalog)
-        if cand.is_file():
-            catalog_path = cand
-        else:
-            print(
-                f"[lcsas-restore] --catalog {cand} not found; "
-                "prompts will show only the pack ID.",
-                file=sys.stderr,
-            )
-
-    # This is the restore command: the openssl command may be used
-    # for AES (see _aes_fast; its argv carries the key).
-    allow_openssl_command()
-
-    # #602: the pack cache, read from the environment as tier 1
-    # reads it (restore.sh exports it).  Unset or empty: off.
-    cache_env = os.environ.get("LCSAS_PACK_CACHE_DIR", "")
-    pack_cache = Path(cache_env) if cache_env else None
-
-    restorer = PurePythonRestorer(
-        repo_path=repo_path,
-        password_file=pw_file,
-        pack_search_paths=mount_points,
-        interactive=interactive,
-        catalog_path=catalog_path,
-        pack_cache_dir=pack_cache,
-        resume=not args.no_resume,
-        meta_disc=Path(args.meta_disc) if args.meta_disc else None,
-        # #950: the backup set is the --repo folder's name, as tier
-        # 1 takes it: a catalog of another archive is not used.
-        repo_id=repo_path.name,
-    )
-
-    if args.info:
-        import pprint
-        info = restorer.repo_info()
-        pprint.pprint(info)
-        return 0
-
-    if args.list_snapshots:
-        snaps = restorer.list_snapshots()
-        if not snaps:
-            print("No snapshots found.", file=sys.stderr)
-            return 0
-        for snap in snaps:
-            print(
-                f"{snap.snapshot_id[:12]}  {snap.time}  "
-                f"{snap.hostname}  {', '.join(snap.paths)}"
-            )
-        if restorer.unreadable_snapshots:
-            # #1064: tier 1's line.
-            print(f"({len(restorer.unreadable_snapshots)} snapshot "
-                  "file(s) could not be read; see the warnings above)")
-        return 0
-
-    target = Path(args.restore_folder)
-    # Tolerant by default (tier 3 is the last resort: one bad blob
-    # must NOT abort the whole restore).  A per-file failure is
-    # recorded, the rest of the data is restored, and the count is
-    # surfaced via restorer.failures with a RESTORE_FAILURES.txt
-    # manifest under the target.  Setup-level errors (bad password,
-    # missing/corrupt repository) still fail fast with exit 1 and no
-    # traceback.
-    # #967: "latest" is the default by name, as tier 1 takes it.
-    snapshot_id = None if args.snapshot == "latest" else args.snapshot
+    On Python 3.11 and 3.12 those raise PermissionError (or another
+    OSError) where a folder above the path cannot be searched.  That
+    is no "not found" (exit 2, a usage error): the run phase opens the
+    path and says "restore could not start", exit 1, as tier 1 says it
+    cannot read the file (#1164)."""
     try:
+        return not check()
+    except OSError:
+        return False
+
+
+def _run(args: argparse.Namespace) -> int:
+    """Restore (or list, or show) as *args* say; return the exit status.
+
+    #1164: every error after the parse gives one of the lines the
+    restore has always given, never a traceback: building the
+    restorer (a password file that cannot be read), ``--info`` and
+    ``--list-snapshots`` as much as ``restore()``, and Ctrl-C anywhere.
+    """
+    restorer: PurePythonRestorer | None = None
+    try:
+        restorer = _restorer(args)
+
+        if args.info:
+            import pprint
+            info = restorer.repo_info()
+            pprint.pprint(info)
+            return 0
+
+        if args.list_snapshots:
+            snaps = restorer.list_snapshots()
+            if not snaps:
+                print("No snapshots found.", file=sys.stderr)
+                return 0
+            for snap in snaps:
+                print(
+                    f"{snap.snapshot_id[:12]}  {snap.time}  "
+                    f"{snap.hostname}  {', '.join(snap.paths)}"
+                )
+            if restorer.unreadable_snapshots:
+                # #1064: tier 1's line.
+                print(f"({len(restorer.unreadable_snapshots)} snapshot "
+                      "file(s) could not be read; see the warnings above)")
+            return 0
+
+        target = Path(args.restore_folder)
+        # Tolerant by default (tier 3 is the last resort: one bad blob
+        # must NOT abort the whole restore).  A per-file failure is
+        # recorded, the rest of the data is restored, and the count is
+        # surfaced via restorer.failures with a RESTORE_FAILURES.txt
+        # manifest under the target.  Setup-level errors (bad password,
+        # missing/corrupt repository) still fail fast with exit 1 and no
+        # traceback.
+        # #967: "latest" is the default by name, as tier 1 takes it.
+        snapshot_id = None if args.snapshot == "latest" else args.snapshot
         restorer.restore(target=target, snapshot_id=snapshot_id)
     except KeyboardInterrupt:
-        print("\n[lcsas-restore] aborted by user.", file=sys.stderr)
-        return 130
+        return _aborted()
     except RestoreAbortedError as exc:
         # #658: 'q' or end of input at the disc prompt (exit 75, as
         # in tier 1), or a full target filesystem (exit 74, as in
@@ -290,7 +275,8 @@ def _run(args: argparse.Namespace) -> int:
         # #805: a key file rejected the password: exit 77, as tier 1
         # does (EXIT_WRONG_PASSWORD), so restore.sh can ask again.
         # Key files that are all unreadable are no password verdict:
-        # exit 1 below.
+        # exit 1 below.  #1164: --list-snapshots and --info too, as
+        # tier 1 opens the keys before it lists.
         if not exc.rejected:
             print(f"[lcsas-restore] restore could not start: {exc}",
                   file=sys.stderr)
@@ -305,16 +291,17 @@ def _run(args: argparse.Namespace) -> int:
     except Exception as exc:
         # #1064: say what stopped it, and whether anything was
         # restored; the password is named only while no key file
-        # had unlocked the repository.
+        # had unlocked the repository.  #1164: no restorer yet (its
+        # password file could not be read) is "not unlocked" too.
         what = f"{type(exc).__name__}: {exc}"
-        if restorer.walk_started:
+        if restorer is not None and restorer.walk_started:
             print(
                 f"[lcsas-restore] the restore stopped: {what}\n"
                 "  The files restored before it are in place; the same "
                 "command run again carries on where it stopped.",
                 file=sys.stderr,
             )
-        elif restorer.key_unlocked:
+        elif restorer is not None and restorer.key_unlocked:
             print(
                 f"[lcsas-restore] restore could not start: {what}\n"
                 "  Check the --repo path, and that the repository "
@@ -339,6 +326,70 @@ def _run(args: argparse.Namespace) -> int:
     if restorer.failures:
         return EXIT_NOT_ALL_RESTORED
     return 0
+
+
+def _restorer(args: argparse.Namespace) -> PurePythonRestorer:
+    """The restorer *args* ask for.  It reads the password file, so a
+    file that cannot be read raises here (#1164: :func:`_run` says so)."""
+    repo_path = Path(args.repo)
+    pw_file = Path(args.password_file)
+
+    interactive = (
+        sys.stdin.isatty() if args.interactive == "auto"
+        else args.interactive == "on"
+    )
+
+    mount_points: list[Path] | None = None
+    if args.mount_point:
+        # Search the repository's own data/ first, then each mount point
+        # in the order given.
+        mount_points = [repo_path / "data"] + [Path(m) for m in args.mount_point]
+
+    # --catalog is optional; a missing path is treated the same as
+    # "no catalog supplied" -- the framed prompt's catalog branch
+    # gracefully degrades to the legacy line.  We pass None when
+    # the path doesn't exist so the lookup helper short-circuits
+    # without even trying sqlite3.connect.  #1164: nor when the check
+    # itself fails (a folder above it that cannot be searched): a
+    # catalog is never a reason to stop, as in tier 1.
+    catalog_path: Path | None = None
+    if args.catalog:
+        cand = Path(args.catalog)
+        try:
+            found = cand.is_file()
+        except OSError:
+            found = False
+        if found:
+            catalog_path = cand
+        else:
+            print(
+                f"[lcsas-restore] --catalog {cand} not found; "
+                "prompts will show only the pack ID.",
+                file=sys.stderr,
+            )
+
+    # This is the restore command: the openssl command may be used
+    # for AES (see _aes_fast; its argv carries the key).
+    allow_openssl_command()
+
+    # #602: the pack cache, read from the environment as tier 1
+    # reads it (restore.sh exports it).  Unset or empty: off.
+    cache_env = os.environ.get("LCSAS_PACK_CACHE_DIR", "")
+    pack_cache = Path(cache_env) if cache_env else None
+
+    return PurePythonRestorer(
+        repo_path=repo_path,
+        password_file=pw_file,
+        pack_search_paths=mount_points,
+        interactive=interactive,
+        catalog_path=catalog_path,
+        pack_cache_dir=pack_cache,
+        resume=not args.no_resume,
+        meta_disc=Path(args.meta_disc) if args.meta_disc else None,
+        # #950: the backup set is the --repo folder's name, as tier
+        # 1 takes it: a catalog of another archive is not used.
+        repo_id=repo_path.name,
+    )
 
 
 if __name__ == "__main__":
