@@ -302,9 +302,13 @@ def _fix_of(exc: BurnError) -> str:
     return f"{fix} {exc.recovery_hint}" if exc.recovery_hint else fix
 
 
+#: The scenarios a dry run can name: '--location <location>' is none.
+NAMED = [name for name, row in sorted(SCENARIOS.items())
+         if row[2] != ANY_LOCATION]
+
+
+@pytest.mark.parametrize("scenario", NAMED, indirect=True)
 def test_dry_run_warns_of_what_the_burn_refuses(scenario, drive, caplog):
-    if scenario["location"] == ANY_LOCATION:
-        pytest.skip("'burn --location <location>' names no location")
     extra = ["--location", scenario["location"], "--dry-run"]
     if scenario["reburn"]:
         extra.append("--reburn")
