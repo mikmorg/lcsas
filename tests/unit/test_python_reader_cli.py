@@ -138,19 +138,32 @@ def test_the_run_phase_never_exits_2() -> None:
     """Exit 2 is argparse's (a usage error, the parse phase).  The run
     phase never returns it, so restore.sh can tell a bad command line
     from a failed restore (the static guard the source-text test of
-    ``_CLI_BLOCK`` kept before the move)."""
+    ``_CLI_BLOCK`` kept before the move).  The run phase is ``_run``
+    and every function of the module it calls, at any depth (#1164:
+    ``_restorer``, ``_aborted``)."""
     import ast
-    from pathlib import Path
 
     import lcsas.restore._python_reader_cli as cli
 
     tree = ast.parse(Path(cli.__file__).read_text(encoding="utf-8"))
-    (run,) = [n for n in ast.walk(tree)
-              if isinstance(n, ast.FunctionDef) and n.name == "_run"]
-    twos = [n.lineno for n in ast.walk(run)
+    funcs = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+    phase: set[str] = set()
+    todo = ["_run"]
+    while todo:
+        name = todo.pop()
+        if name in phase:
+            continue
+        phase.add(name)
+        todo += [c.func.id for c in ast.walk(funcs[name])
+                 if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
+                 and c.func.id in funcs]
+    assert {"_run", "_restorer", "_aborted"} <= phase, phase
+    twos = [(name, n.lineno) for name in sorted(phase)
+            for n in ast.walk(funcs[name])
             if isinstance(n, ast.Return)
             and isinstance(n.value, ast.Constant) and n.value.value == 2]
-    exits = [n.lineno for n in ast.walk(run)
+    exits = [(name, n.lineno) for name in sorted(phase)
+             for n in ast.walk(funcs[name])
              if isinstance(n, ast.Call) and ast.unparse(n.func) == "sys.exit"]
     assert (twos, exits) == ([], [])
 
@@ -287,8 +300,12 @@ def test_ctrl_c_outside_the_restore_is_one_line(
 
     # The module bound the class by name: patch the class itself.
     monkeypatch.setattr(fb.PurePythonRestorer, method, interrupted)
-    ran = reader.restore(repo, pw, tmp_path / "out", "--interactive", "off",
-                         *([mode] if mode else []))
+    try:
+        ran = reader.restore(repo, pw, tmp_path / "out", "--interactive",
+                             "off", *([mode] if mode else []))
+    except KeyboardInterrupt:
+        # Not let through: pytest would end the whole run (INTERRUPTED).
+        pytest.fail("Ctrl-C escaped main")
 
     assert ran.code == 130, ran.err
     assert ran.err.endswith("\n[lcsas-restore] aborted by user.\n"), ran.err
@@ -306,7 +323,11 @@ def test_ctrl_c_while_the_command_line_is_read_is_one_line(
         raise KeyboardInterrupt
 
     monkeypatch.setattr(cli, "_parse", interrupted)
-    ran = reader("--help")
+    try:
+        ran = reader("--help")
+    except KeyboardInterrupt:
+        # Not let through: pytest would end the whole run (INTERRUPTED).
+        pytest.fail("Ctrl-C escaped main")
     assert ran.code == 130
     assert ran.err == "\n[lcsas-restore] aborted by user.\n"
     assert ran.out == ""
