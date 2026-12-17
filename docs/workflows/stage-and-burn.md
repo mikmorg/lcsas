@@ -588,11 +588,19 @@ the same volumes to a different location.
   abort <id>` first: the abort deletes the never-burned volumes and
   removes all the session's ISOs (#1147).
   The hints that would name such a burn give this fix instead (#1147,
-  #1150, `split_refusals`): the needs-re-burn lines of `lcsas status`
-  and `lcsas catalog import-receipts` (`reburn_hint`), the lists of
-  waiting and kept sessions `lcsas burn` prints without `--session`,
-  `lcsas status`'s PARTIAL-session line, and the refusals of `lcsas
-  stage --clean` and of `lcsas stage` while a session waits. `lcsas
+  #1150, #1155; each asks the burn plan, `plan_burn`, as `lcsas burn`
+  does): the needs-re-burn lines of `lcsas status` and `lcsas catalog
+  import-receipts` (`reburn_hint`), the lists of waiting and kept
+  sessions `lcsas burn` prints without `--session`, `lcsas status`'s
+  PARTIAL-session line, the refusals of `lcsas stage --clean` and of
+  `lcsas stage` while a session waits, plain `lcsas stage`'s warning
+  that it leaves out the packs of a waiting session and its "No packs
+  need staging" hint, and `lcsas burn`'s refusal of a `--location` the
+  volumes were not staged for. `lcsas burn --dry-run` warns of the
+  refusal and then names no burn ("[DRY RUN] Nothing was burned.");
+  otherwise its "To burn:" command carries the `--reburn` and
+  `--allow-other-location` it was given, and `--create-location` for a
+  location not registered yet. `lcsas
   status` leaves such a session out of its "Burn them with:" list (its
   own warning gives the fix), and its single-disc line leaves out the
   burn when every kept session that holds those packs is refused.

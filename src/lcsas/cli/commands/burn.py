@@ -106,15 +106,13 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
         # password was split is refused, with no override: its discs would
         # give the heir out-of-date password instructions, and staging
         # again costs little.
-        from lcsas.burn.next_step import split_after_stage_text, split_refusals
+        from lcsas.burn.next_step import plan_burn
 
-        late = split_refusals(conn, session_id, location,
-                              reburn=getattr(args, "reburn", False))
-        if late:
-
-            for found in late:
-                logger.error("%s Nothing was burned.",
-                             split_after_stage_text(found))
+        plan = plan_burn(conn, session_id, location,
+                         reburn=getattr(args, "reburn", False))
+        if plan.refused:
+            for refusal in plan.refusals:
+                logger.error("%s", refusal.message)
             return 1
 
         device = _resolve_device(args, config)
@@ -277,7 +275,11 @@ def _burn_location(
     is refused (never the recorded default), and with it the discs are
     recorded there.
     """
-    from lcsas.burn.next_step import staged_for_unknown_burn_refusal
+    from lcsas.burn.next_step import (
+        burn_command,
+        plan_burn,
+        staged_for_unknown_burn_refusal,
+    )
     from lcsas.db.first_disc import staged_elsewhere, staged_for_unknown
     from lcsas.db.first_disc import staged_for as staged_for_of
     from lcsas.db.sessions import get_session_volumes
@@ -319,13 +321,25 @@ def _burn_location(
             ", ".join(v.label for v in elsewhere),
             "was" if len(elsewhere) == 1 else "were", places, location,
         )
-        if len(staged_for) == 1:
-            logger.error("To burn them for %s: lcsas burn --session %s",
-                         staged_for[0], session_id)
-        logger.error(
-            "If these discs really are to be kept at %s, run the same "
-            "command again with --allow-other-location.", location,
-        )
+        # #1155: never a burn that 'burn' refuses (staged before a
+        # password split): the split's fix instead, once.
+        here = (plan_burn(conn, session_id, staged_for[0])
+                if len(staged_for) == 1 else None)
+        if here is not None:
+            if here.refused:
+                logger.error("%s", here.next_step)
+            else:
+                logger.error("To burn them for %s: %s", staged_for[0],
+                             burn_command(session_id))
+        there = plan_burn(conn, session_id, location,
+                          reburn=getattr(args, "reburn", False))
+        if not there.refused:
+            logger.error(
+                "If these discs really are to be kept at %s, run the same "
+                "command again with --allow-other-location.", location,
+            )
+        elif here is None or not here.refused:
+            logger.error("%s", there.next_step)
         return None
     return location
 
@@ -342,10 +356,8 @@ def _session_to_burn(
     """
     from lcsas.burn.next_step import (
         ANY_LOCATION,
-        burn_command,
         kept_sessions,
-        split_after_stage_text,
-        split_refusals,
+        plan_burn,
         waiting_sessions,
     )
 
@@ -372,15 +384,12 @@ def _session_to_burn(
         for ws in waiting:
             location = args.location or ws.location
             # #1150: as for the kept sessions below.
-            refused = split_refusals(conn, ws.session_id, location,
-                                     reburn=False)
-            if refused:
-                for found in refused:
-                    logger.error("  %s", split_after_stage_text(found))
+            plan = plan_burn(conn, ws.session_id, location)
+            if plan.refused:
+                for refusal in plan.refusals:
+                    logger.error("  %s", refusal.fix)
                 continue
-            logger.error("  %s    (%s)",
-                         burn_command(ws.session_id, location),
-                         ", ".join(ws.labels))
+            logger.error("  %s    (%s)", plan.command, ", ".join(ws.labels))
         return None
     kept = kept_sessions(conn)
     if kept:
@@ -393,15 +402,12 @@ def _session_to_burn(
         for ws in kept:
             # #1147: a session staged before a password split gets its
             # fix, not a burn that 'burn' refuses.
-            refused = split_refusals(conn, ws.session_id, location,
-                                     reburn=False)
-            if refused:
-                for found in refused:
-                    logger.error("  %s", split_after_stage_text(found))
+            plan = plan_burn(conn, ws.session_id, location)
+            if plan.refused:
+                for refusal in plan.refusals:
+                    logger.error("  %s", refusal.fix)
                 continue
-            logger.error("  %s    (%s)",
-                         burn_command(ws.session_id, location),
-                         ", ".join(ws.labels))
+            logger.error("  %s    (%s)", plan.command, ", ".join(ws.labels))
         return None
     logger.error(
         "No burn session is waiting to be burned. Stage one first with: "
@@ -424,12 +430,13 @@ def _burn_dry_run(
     The location the discs would be recorded at, the drive, each volume
     with its media type and whether it would be skipped, and how many
     blank discs of which type the burn needs.  Nothing is touched.
+
+    #1155: when the burn would be refused (staged before a password
+    split), it says so and names no burn; otherwise it ends with the
+    command to run, with the flags the burn needs.  Either way it exits
+    0: the dry run itself succeeded (owner decision 2026-12-12).
     """
-    from lcsas.burn.next_step import (
-        burn_command,
-        split_after_stage_text,
-        split_refusals,
-    )
+    from lcsas.burn.next_step import burn_command, plan_burn
     from lcsas.config.media import MediaType
     from lcsas.db.queries import get_lost_volume_ids, volume_display_status
     from lcsas.db.sessions import get_session_volumes
@@ -492,14 +499,20 @@ def _burn_dry_run(
         logger.info(f"  Stops: {stops} volume(s) have no ISO to burn.")
     # #1009: discs whose texts predate a password split; the real burn
     # refuses the session.
-    for found in split_refusals(conn, session_id, location, reburn=reburn):
+    plan = plan_burn(conn, session_id, location, reburn=reburn)
+    for refusal in plan.refusals:
         logger.warning("WARNING: %s A burn refuses this session.",
-                       split_after_stage_text(found))
-    logger.info(
-        f"[DRY RUN] Nothing was burned. To burn: "
-        f"{burn_command(session_id, location)}"
-        f"{' --reburn' if reburn else ''}"
+                       refusal.fix)
+    if plan.refused:
+        # #1155: never a burn that 'burn' refuses.
+        logger.info("[DRY RUN] Nothing was burned.")
+        return 0
+    command = burn_command(
+        session_id, location, reburn=reburn,
+        allow_other_location=getattr(args, "allow_other_location", False),
+        create_location=new_location,
     )
+    logger.info(f"[DRY RUN] Nothing was burned. To burn: {command}")
     return 0
 
 

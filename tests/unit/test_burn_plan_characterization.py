@@ -11,16 +11,18 @@ file (``test_burn_keeps_status._setup``; only xorriso and the drive are
 faked), so the burn plan that replaces those decisions changes no text
 but the ones it means to.
 
-The tests marked ``XFAIL_1155`` assert #1155: four lines still name a
+The ``test_1155_*`` tests are #1155 (``plan_burn``): no line names a
 burn that ``burn`` refuses once a password was split after the stage
-(the hold-back warning, the hint, the staged-elsewhere line and the dry
-run's "To burn:" line).  The ``XFAIL_S4`` tests assert that the dry run
+(the hold-back warning, the hint, the staged-elsewhere lines and the
+dry run's "To burn:" line), and the dry run's "To burn:" carries
+``--allow-other-location`` and ``--create-location``.  They were strict
+xfails before the fix.  The ``XFAIL_S4`` tests assert that the dry run
 of a session ``burn`` refuses for another reason (a stage killed hard,
 a CONSOLIDATING volume) does not print "To burn:" either; that is the
 burn plan's later slice, which makes the dry run run the burn's own
-checks.  Both marks are ``xfail(strict=True, raises=AssertionError)``:
-setup goes through :func:`_must`, which raises ``RuntimeError``, so a
-broken setup is a hard failure and never a quiet xfail.
+checks.  They are ``xfail(strict=True, raises=AssertionError)``: setup
+goes through :func:`_must`, which raises ``RuntimeError``, so a broken
+setup is a hard failure and never a quiet xfail.
 
 Not here, and why:
 
@@ -62,11 +64,6 @@ from tests.unit.test_owner_leftovers_1144 import AFTER, _split
 from tests.unit.test_session_pipeline import _pack_content
 from tests.unit.volume_status import force_status
 
-XFAIL_1155 = pytest.mark.xfail(
-    strict=True, raises=AssertionError,
-    reason="#1155: names a burn that 'burn' refuses (staged before a "
-           "password split)",
-)
 XFAIL_S4 = pytest.mark.xfail(
     strict=True, raises=AssertionError,
     reason="O1 S4: 'burn --dry-run' does not run the burn's own refusals",
@@ -406,7 +403,6 @@ def test_dry_run_warns_of_the_split(waiting, caplog):
                        f"refuses this session.")
 
 
-@XFAIL_1155
 def test_1155_4_dry_run_names_no_refused_burn(waiting, caplog):
     _split(waiting, when=AFTER)
     text = _dry_run(waiting, caplog, "--location", "Home")
@@ -414,7 +410,6 @@ def test_1155_4_dry_run_names_no_refused_burn(waiting, caplog):
     assert not [line for line in text if "To burn:" in line]
 
 
-@XFAIL_1155
 def test_1155_3_staged_elsewhere_gives_the_split_fix(waiting, fake_burn,
                                                      caplog):
     """The burn the line names, and the one --allow-other-location would
@@ -429,7 +424,6 @@ def test_1155_3_staged_elsewhere_gives_the_split_fix(waiting, fake_burn,
     ]
 
 
-@XFAIL_1155
 def test_1155_1_hold_back_warning_gives_the_split_fix(waiting, caplog):
     sid, label = waiting["session_id"], waiting["label"]
     _split(waiting, when=AFTER)
@@ -441,7 +435,6 @@ def test_1155_1_hold_back_warning_gives_the_split_fix(waiting, caplog):
     ]
 
 
-@XFAIL_1155
 def test_1155_2_nothing_to_stage_hint_gives_the_split_fix(waiting):
     sid, label = waiting["session_id"], waiting["label"]
     _split(waiting, when=AFTER)
@@ -561,7 +554,6 @@ def test_a_verified_disc_there_is_skipped_not_refused(burned, fake_burn,
                         f"--location Home")
 
 
-@XFAIL_1155
 def test_1155_4_dry_run_of_a_refused_reburn(burned, caplog):
     _split(burned, when=AFTER)
     for where in (("--location", "Bank"), ("--location", "Home", "--reburn")):
@@ -634,7 +626,6 @@ def test_mixed_session_dry_run_warns_of_the_never_burned(mixed, caplog):
 
 # == 4. #1155: the dry run's "To burn:" carries what the burn needs =========
 
-@XFAIL_1155
 def test_1155_4_to_burn_carries_allow_other_location(waiting, caplog):
     sid = waiting["session_id"]
     text = _dry_run(waiting, caplog, "--location", "Bank",
@@ -643,7 +634,6 @@ def test_1155_4_to_burn_carries_allow_other_location(waiting, caplog):
                         f"--location Bank --allow-other-location")
 
 
-@XFAIL_1155
 def test_1155_4_to_burn_carries_create_location(waiting, caplog):
     sid = waiting["session_id"]
     text = _dry_run(waiting, caplog, "--location", "Vault",

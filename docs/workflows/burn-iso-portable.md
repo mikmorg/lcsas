@@ -563,8 +563,8 @@ the command exits non-zero (#669).
    the split). `lcsas burn` refuses that burn, but `burn-iso` opens no
    catalog, so the disc exists. It stays recorded, and one WARNING per
    session and location gives the split text of `lcsas burn` for a
-   burned volume (`imported_split_after_stage` and
-   `split_after_stage_text` in `src/lcsas/burn/next_step.py`): its
+   burned volume (`imported_split_after_stage` in
+   `src/lcsas/burn/next_step.py`): its
    discs do not show the split, so deprecate each one (`lcsas disc
    deprecate <label> <location>`) and stage the packs again (`lcsas
    stage --for-location <location>`); `lcsas stage --clean --session

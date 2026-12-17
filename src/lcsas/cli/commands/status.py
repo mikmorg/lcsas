@@ -14,11 +14,10 @@ from lcsas.burn.next_step import (
     kept_sessions,
     kept_split_after_stage,
     off_disc_clause,
+    plan_burn,
     reburn_hint,
     replacement_hint,
     split_after_stage,
-    split_after_stage_text,
-    split_refusals,
     stageable_pack_count,
     staged_for_unknown_burn_text,
     waiting_sessions,
@@ -795,10 +794,10 @@ def _partial_step(conn: sqlite3.Connection, session_id: str) -> str:
     """The step a PARTIAL session's warning names: burn it again, or,
     when ``burn`` refuses that (staged before a password split, #1150),
     the split's fix."""
-    refused = split_refusals(conn, session_id, ANY_LOCATION, reburn=False)
-    if refused:
-        return " ".join(split_after_stage_text(f) for f in refused)
-    return f"Re-run: {burn_command(session_id, ANY_LOCATION)}"
+    plan = plan_burn(conn, session_id, ANY_LOCATION)
+    if plan.refused:
+        return plan.next_step
+    return f"Re-run: {plan.command}"
 
 
 def _single_disc_burn(
@@ -817,7 +816,7 @@ def _single_disc_burn(
               for v in live_map.get(p.pack_id, [])}
     holders = [ws for ws in kept_sessions(conn) if labels & set(ws.labels)]
     return not holders or any(
-        not split_refusals(conn, ws.session_id, ANY_LOCATION, reburn=False)
+        not plan_burn(conn, ws.session_id, ANY_LOCATION).refused
         for ws in holders
     )
 
@@ -1161,8 +1160,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
         # its split warning (split_late) gives the fix.
         burn_cmds = [
             (ws, labels) for ws, labels in burn_cmds
-            if not split_refusals(conn, ws.session_id, ws.location,
-                                  reburn=False)
+            if not plan_burn(conn, ws.session_id, ws.location).refused
         ]
         # #1204: sessions staged by rc7 or older, whose location is not
         # known.  After the #1150 filter: a session 'burn' refuses gets
@@ -1330,7 +1328,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
         for text in unknown_texts:  # #1204
             logger.warning("WARNING: %s.", text)
     for late in split_late:  # #1009
-        logger.warning("WARNING: %s", split_after_stage_text(late))
+        logger.warning("WARNING: %s", late.text)
     if ghost_labels:
         logger.warning(
             "WARNING: %d volume(s) were staged but never burned, and their "

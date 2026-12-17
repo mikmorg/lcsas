@@ -28,7 +28,6 @@ from lcsas.burn.next_step import (
     burned_split_after_stage,
     kept_split_after_stage,
     reburn_hint,
-    split_after_stage_text,
 )
 from lcsas.cli.main import main
 from tests.unit.test_burn_keeps_status import _burn, _setup
@@ -235,7 +234,7 @@ def test_mixed_session_says_abort_first(partial):
     found = burned_split_after_stage(conn, sid, ANY_LOCATION, reburn=False)
     assert found is not None and found.unburned_too
     assert found.session.labels == [first]
-    text = split_after_stage_text(found)
+    text = found.text
     abort = text.index(f"First run 'lcsas session abort {sid}'.")
     assert abort < text.index("'lcsas stage --for-location <location>'")
     assert "'lcsas stage --clean' refuses the session" in text
@@ -243,7 +242,7 @@ def test_mixed_session_says_abort_first(partial):
     # With a disc to deprecate, that comes after the abort.
     home = burned_split_after_stage(conn, sid, "Home", reburn=True)
     assert home is not None
-    text = split_after_stage_text(home)
+    text = home.text
     assert (text.index("session abort")
             < text.index(f"'lcsas disc deprecate {first} Home'")
             < text.index("'lcsas stage --for-location Home'"))

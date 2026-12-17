@@ -672,13 +672,10 @@ class ReceiptImport:
         session's volumes with no disc recorded whose receipts this run
         refused are named, so the warning's 'session abort' comes after
         their own fix."""
-        from lcsas.burn.next_step import (
-            imported_split_after_stage,
-            split_after_stage_text,
-        )
+        from lcsas.burn.next_step import imported_split_after_stage
 
         for (session_id, location), discs in sorted(discs_from.items()):
             found = imported_split_after_stage(
                 self._conn, session_id, location, discs, self._refused)
             if found is not None:
-                logger.warning("WARNING: %s", split_after_stage_text(found))
+                logger.warning("WARNING: %s", found.text)
