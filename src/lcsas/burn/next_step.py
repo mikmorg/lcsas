@@ -8,7 +8,7 @@ one ``burn`` itself would pick.
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -843,6 +843,28 @@ def _split_after_stage_text(found: _SplitAfterStage) -> str:
     )
 
 
+def _receipts_first_text(found: _SplitAfterStage) -> str | None:
+    """*found*'s text as ``catalog import-receipts`` gives it when other
+    volumes of the session have no disc recorded (#1265): before its
+    ``session abort``, import the receipt of any of them burned with
+    ``burn-iso``.  A burned volume's text takes #1152's lead; a
+    never-burned one's says it before "discard".  None when the text
+    names no abort."""
+    s = found.session
+    if found.burned:
+        if not found.unburned_too:
+            return None
+        return _split_after_stage_text(
+            replace(found, refused=found.refused or []))
+    return (
+        f"{found.facts.head} If another volume of this session was burned "
+        f"with 'lcsas burn-iso', import its receipt first: 'lcsas session "
+        f"abort' deletes a volume that has no disc recorded. Then discard "
+        f"the session and stage again: 'lcsas session abort "
+        f"{s.session_id}', then 'lcsas stage --for-location {s.location}'."
+    )
+
+
 def _stale_steps(
     stale: list[tuple[str, str, int | None]], one: bool,
 ) -> tuple[str, str]:
@@ -933,6 +955,9 @@ class VolumeStep:
     #: or BURNED, and both may be burned, so it is not asked
     #: :meth:`~lcsas.db.lifecycle.VolumeLifecycle.may_burn`.
     resets: bool = False
+    #: Never burned (STAGING or BURNING): no disc of it is recorded, and
+    #: ``session abort`` deletes it.
+    never_burned: bool = False
 
     @property
     def action(self) -> Action:
@@ -1002,6 +1027,11 @@ class Refusal:
     #: For a split: the session, the volumes named, the repositories
     #: split since and when (``status --json``'s ``staged_before_split``).
     split: StagedBeforeSplit | None = None
+    #: For a split whose fix says ``session abort``: the fix as ``catalog
+    #: import-receipts`` gives it while other volumes of the session may
+    #: have receipts still to import (#1265,
+    #: :meth:`BurnPlan.receipt_step`); None: as :attr:`fix`.
+    receipt_fix: str | None = None
 
     def error(self) -> BurnError:
         """The error ``burn`` stops with."""
@@ -1094,6 +1124,23 @@ class BurnPlan:
                 need[v.media_type] = need.get(v.media_type, 0) + 1
         return need
 
+    def receipt_step(self, volume_id: int) -> str:
+        """:attr:`next_step` as ``catalog import-receipts`` gives it after
+        a receipt of *volume_id* it refused or recorded no disc from.
+
+        #1265: when a split refuses the burn and another volume of the
+        session has no disc recorded, that volume may have been burned
+        with ``burn-iso``, its receipt not imported yet, and the split's
+        ``session abort`` would delete it: the fix first says to import
+        its receipt (#1152's lead).  Said once, in the first refusal."""
+        others = [v for v in self.volumes
+                  if v.never_burned and v.volume_id != volume_id]
+        if not (self.split_refused and others):
+            return self.next_step
+        first, *rest = self.refusals
+        return " ".join([first.receipt_fix or first.fix,
+                         *(r.fix for r in rest)])
+
     @property
     def command(self) -> str:
         """The ``lcsas burn`` command for this burn."""
@@ -1157,6 +1204,7 @@ def plan_burn(
             hint=None,
             fix=found.text,
             split=found.facts,
+            receipt_fix=_receipts_first_text(found),
         )
         for found in _split_refusals(conn, session_id, location,
                                      reburn=reburn, waiting=waiting)
@@ -1230,7 +1278,8 @@ def _volume_steps(
         resets = vol.status == "BURNING" and not get_copies_for_volume(
             conn, vid, active_only=False)
         steps.append(VolumeStep(vid, vol.label, vol.media_type, why,
-                                location, iso_here, resets))
+                                location, iso_here, resets,
+                                never_burned=never))
     return tuple(steps)
 
 
@@ -1361,6 +1410,7 @@ def replacement_hint(
 
 def reburn_hint(
     conn: sqlite3.Connection, volume_id: int, location: str,
+    *, receipt: bool = False,
 ) -> str:
     """The one next step for a burn that failed verification and recorded
     no disc (#728).
@@ -1371,14 +1421,17 @@ def reburn_hint(
     for that location (:func:`restage_hint`).  #1147: when ``burn``
     refuses that burn (the session was staged before a password split,
     or any other refusal of its plan), the refusal's fix
-    (:attr:`BurnPlan.next_step`) instead.
+    (:attr:`BurnPlan.next_step`) instead.  With *receipt* (``catalog
+    import-receipts``), as it gives the fix there
+    (:meth:`BurnPlan.receipt_step`, #1265).
     """
-    return _reburn_step(conn, volume_id, location, split_only=False)
+    return _reburn_step(conn, volume_id, location, split_only=False,
+                        receipt=receipt)
 
 
 def _reburn_step(
     conn: sqlite3.Connection, volume_id: int, location: str,
-    *, split_only: bool,
+    *, split_only: bool, receipt: bool = False,
 ) -> str:
     """:func:`reburn_hint`; with *split_only*, only a split's refusal
     replaces the burn command (:attr:`BurnPlan.split_refused`)."""
@@ -1388,7 +1441,8 @@ def _reburn_step(
     # #1147: never a burn that 'burn' refuses (staged before a split;
     # O1 fork 1: any refusal of its plan).
     if plan.split_refused if split_only else plan.refused:
-        return plan.next_step
+        return (plan.receipt_step(volume_id) if receipt
+                else plan.next_step)
     return (
         f"Its ISO is still in the staging area: burn it again with "
         f"'{plan.command}'."
@@ -1402,11 +1456,11 @@ def reburn_plan(
     session whose ISO of it is still in the staging area; None when no
     session keeps one.
 
-    #1159: ``catalog import-receipts`` gives its :attr:`BurnPlan.next_step`
-    in place of "re-burn" when it refuses a receipt whose ISO hash is not
-    the staged one, but only when a split refuses that burn
-    (:attr:`BurnPlan.split_refused`); another refusal leaves the
-    sentence as it is."""
+    #1159: ``catalog import-receipts`` gives its next step
+    (:meth:`BurnPlan.receipt_step`, #1265) in place of "re-burn" when it
+    refuses a receipt whose ISO hash is not the staged one, but only
+    when a split refuses that burn (:attr:`BurnPlan.split_refused`);
+    another refusal leaves the sentence as it is."""
     from lcsas.db.sessions import retained_iso_session
     from lcsas.db.volume_copies import has_verified_disc_at
 

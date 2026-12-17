@@ -489,7 +489,12 @@ the command exits non-zero (#669).
       unless `lcsas burn` would refuse that re-burn (the session was
       staged before a password split): then it ends with the split's
       fix instead (#1159, `reburn_plan` in
-      `src/lcsas/burn/next_step.py`).
+      `src/lcsas/burn/next_step.py`).  When another volume of the
+      session has no disc recorded, that fix first says to import the
+      receipt of any such volume burned with `burn-iso`, since its
+      `lcsas session abort` deletes a volume with no disc recorded
+      (#1265, `BurnPlan.receipt_step`); a failing receipt's
+      needs-re-burn sentence (`reburn_hint`) says the same.
    7. Issue #18 hash guard: if any prior `BURN_RECEIPT_IMPORTED` event
       for this volume recorded a different `iso_sha256`, **reject** the
       receipt.
@@ -580,7 +585,9 @@ the command exits non-zero (#669).
    volumes that was burned with `burn-iso`, since the abort deletes a
    volume with no disc recorded, and it names each of them whose
    receipt this run refused: do what that message says before the
-   abort.
+   abort.  A receipt refused with the split's fix (its ISO hash, as
+   above) is not named: that fix stages again, and so does the
+   warning's (#1265).
    A split recorded with `password split --record-existing` is known
    only to the day printed on its cards (#1159), read in the time zone
    lcsas runs in (its `TZ`; run it in the zone `password split` dated
