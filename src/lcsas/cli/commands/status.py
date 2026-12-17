@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from lcsas.config.settings import LCSASConfig
+    from lcsas.config.table_join import TableJoin
     from lcsas.db.models import Pack, Volume
     from lcsas.db.password_state import PasswordChange, SplitDate
     from lcsas.db.volume_copies import LostDisc
@@ -446,6 +447,74 @@ def _password_changes(
     ).password_changes()
 
 
+class SplitDrift(NamedTuple):
+    """An active repository whose split in lcsas.toml disagrees with the
+    catalog's record (split drift, #1160 fork 2): *repository* is its
+    catalog name (else its ID), *text* the sentence ``stage`` refuses
+    with, its commands as the owner typed them."""
+
+    repository: str
+    text: str
+
+
+def _status_join(
+    conn: sqlite3.Connection, config: LCSASConfig | None,
+) -> TableJoin | None:
+    """The config join ``status`` reads the tables by; None without a
+    config.
+
+    The join at ``Reads.NONE`` reads nothing (#427), but it cannot tell
+    a table never registered with 'repo add' from one at a symlink of
+    the mirror path 'repo add' recorded: it leaves both unplaced.  Only
+    when it leaves one unplaced is a join at ``Reads.PATHS`` made, the
+    one 'config check' and 'stage' trust, with one time bound
+    (:data:`MIRROR_PROBE_TIMEOUT_S`) for every probe of a mirror before
+    it is resolved.  A retired repository's mirror is not touched
+    (pre-tag D4-2).
+    """
+    from lcsas.config.table_join import Reads, TableJoin
+
+    if config is None:
+        return None
+    join = TableJoin.of(conn, config, reads=Reads.NONE)
+    if not join.unplaced_tables():
+        return join
+    return TableJoin.of(conn, config, reads=Reads.PATHS,
+                        probe_timeout=MIRROR_PROBE_TIMEOUT_S)
+
+
+def _split_drift(
+    conn: sqlite3.Connection, config: LCSASConfig | None,
+    join: TableJoin | None, commands: str,
+) -> list[SplitDrift]:
+    """The split drift of each active repository, by the repository's
+    name (#1160 fork 2): the sentence the next ``stage`` refuses with
+    (#1157), which the estate card prints too.  *join*: the join of
+    :func:`_status_join`, so a table at a symlink of its mirror path is
+    the table of its repository, as ``stage`` finds it (#1212).
+    *commands*: the ``--config``/``--catalog`` the owner typed, so each
+    command in it runs as printed.
+
+    None without a config, and none on a catalog older than schema v9:
+    with no ``key_escrow`` table the discs state the config's split, so
+    nothing disagrees.  While a mirror did not answer, or the join
+    refuses a table or leaves one unplaced, whether a repository with no
+    table placed on it has one is not known (the table may be its own;
+    ``stage`` refuses the table first): its split is not compared with
+    ``[defaults]``, and nothing is said of it, as ``catalog rebuild``
+    says nothing of it either.
+    """
+    from lcsas.db.password_state import password_states
+
+    if config is None or join is None:
+        return []
+    drifts = password_states(conn, config, join).drifts()
+    if (join.unanswered or join.undecided or join.refused
+            or join.unplaced_tables()):
+        drifts = [d for d in drifts if d.key is not None]
+    return [SplitDrift(d.name, d.message(commands)) for d in drifts]
+
+
 class UnregisteredTable(NamedTuple):
     """A repository table no catalog repository is joined to (#1184), or
     one whose join could not be decided (*say* is then the reason,
@@ -462,29 +531,19 @@ class UnregisteredTable(NamedTuple):
 
 
 def _unregistered_tables(
-    conn: sqlite3.Connection, config: LCSASConfig | None,
+    config: LCSASConfig | None, join: TableJoin | None,
 ) -> tuple[list[UnregisteredTable], list[UnregisteredTable]]:
     """The repository tables no catalog repository is joined to (#1184):
     never registered with 'repo add', so in no scan and on no disc; and
     the tables that could not be told apart from them because a mirror
-    did not answer in time.
-
-    The join at ``Reads.NONE`` reads nothing (#427), but it cannot tell
-    such a table from one at a symlink of the mirror path 'repo add'
-    recorded: it leaves both unplaced.  Only when it leaves one unplaced
-    is a join at ``Reads.PATHS`` made, the one 'config check' and 'stage'
-    trust, with one time bound (:data:`MIRROR_PROBE_TIMEOUT_S`) for every
-    probe of a mirror before it is resolved.  A retired repository's
-    mirror is not touched (pre-tag D4-2).
+    did not answer in time.  *join*: the join of :func:`_status_join`,
+    which reads the mirror paths only when the join that reads nothing
+    leaves a table unplaced: none is unplaced otherwise.
     """
-    from lcsas.config.table_join import Reads, TableJoin
+    from lcsas.config.table_join import Reads
 
-    if config is None:
+    if config is None or join is None or join.reads < Reads.PATHS:
         return [], []
-    if not TableJoin.of(conn, config, reads=Reads.NONE).unplaced_tables():
-        return [], []
-    join = TableJoin.of(conn, config, reads=Reads.PATHS,
-                        probe_timeout=MIRROR_PROBE_TIMEOUT_S)
 
     def mirror(t: str) -> str:
         return str(config.repositories[t].mirror_path)
@@ -540,6 +599,7 @@ def _status_json(
     password_changed: list[PasswordChange] | None = None,
     meta_discs: list[dict[str, Any]] | None = None,
     split_late: list[SplitAfterStage] | None = None,
+    split_drift: list[SplitDrift] | None = None,
     unregistered: list[UnregisteredTable] | None = None,
     unchecked: list[UnregisteredTable] | None = None,
     staged_for_unknown: set[int] | None = None,
@@ -566,6 +626,11 @@ def _status_json(
     key file is no longer in the mirror, with the date of the recorded
     split (null when the password is not split).  An empty list does not
     say that every disc opens with today's passwords.
+
+    ``split_drift`` (#1160 fork 2) lists each active repository whose
+    split in lcsas.toml disagrees with the catalog's record, as
+    ``{repository, text}``: *text* is the sentence the text output's
+    warning gives, and the next ``stage`` refuses with.
 
     ``staged_before_split`` (#1144) lists the burn sessions waiting to be
     burned that were staged before a repository's password was split:
@@ -678,6 +743,9 @@ def _status_json(
         "meta_discs": meta_discs,
         # #1144: the "staged before the password ... was split" warning.
         "staged_before_split": _staged_before_split(split_late or []),
+        # #1160 fork 2: the split drift 'stage' refuses with.
+        "split_drift": [{"repository": d.repository, "text": d.text}
+                        for d in split_drift or []],
         "unregistered_tables": [
             {"table": u.table, "mirror_path": u.mirror,
              "scan_first": u.scan_first}
@@ -1072,7 +1140,10 @@ def _cmd_status(args: argparse.Namespace) -> int:
         live_map = get_live_volumes_for_packs(conn, [p.pack_id for p in under])
         single_disc_packs = [p for p in under if live_map.get(p.pack_id)]
         password_changed = _password_changes(conn, config)
-        unregistered, unchecked = _unregistered_tables(conn, config)
+        status_join = _status_join(conn, config)
+        split_drift = _split_drift(conn, config, status_join,
+                                   _typed_globals(args))
+        unregistered, unchecked = _unregistered_tables(config, status_join)
         # #1009: the next step as a full command, and whether the packs
         # of never-burned volumes are on discs elsewhere.
         burn_cmds = [
@@ -1149,6 +1220,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
                 password_changed=password_changed,
                 meta_discs=meta_json,
                 split_late=split_late,
+                split_drift=split_drift,
                 unregistered=unregistered,
                 unchecked=unchecked,
                 staged_for_unknown=unknown_ids,
@@ -1217,6 +1289,10 @@ def _cmd_status(args: argparse.Namespace) -> int:
             "--repo %s). %s",
             change.name, change.name, KEEP_OLD_PASSWORD,
         )
+    # #1160 fork 2: the next stage refuses while lcsas.toml and the
+    # recorded split disagree; say so before it does.
+    for drift in split_drift:
+        logger.warning("WARNING: %s", drift.text)
     for sid, labels in killed:
         logger.warning(
             "WARNING: the stage of burn session %s did not finish: its "

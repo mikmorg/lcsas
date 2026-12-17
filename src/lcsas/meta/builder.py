@@ -1693,6 +1693,8 @@ class MetaVolumeBuilder:
             packs_on_discs = self._read_packs_on_discs(conn)
             markers = self._read_repo_markers(
                 conn, [r[0] for r in rows], join)
+            if join is not None:
+                self._warn_split_drift(conn, join)
             retired_sets = self._read_retired_sets(conn)
             # #1176: the packs on burned discs, read now (the walk of
             # each mirror below runs with the catalog closed).
@@ -1897,6 +1899,31 @@ class MetaVolumeBuilder:
         return repo_markers(
             conn, repo_ids, config=self._config, config_names=config_names,
         )
+
+    def _warn_split_drift(
+        self, conn: sqlite3.Connection, join: TableJoin,
+    ) -> None:
+        """#1160 fork 1: the markers on this disc state each set's
+        recorded split, whatever lcsas.toml says.  Where the two disagree
+        (split drift), one warning line per active repository, with the
+        sentence ``stage`` refuses with.  The build goes on: a META disc
+        is never blocked, and its markers follow the record.  Nothing on
+        a catalog older than schema v9 (``PasswordStates.drifts``), and
+        nothing from a catalog whose ``key_escrow`` cannot be read: the
+        markers read it with the same tolerance (``repo_markers``)."""
+        import sqlite3
+
+        from lcsas.db.password_state import password_states
+
+        try:
+            drifts = password_states(
+                conn, self._config, join, tolerate_damage=True,
+            ).drifts()
+        except sqlite3.DatabaseError as exc:
+            _logger.debug("split drift not checked: %s", exc)
+            return
+        for drift in drifts:
+            _logger.warning("WARNING: %s", drift.text)
 
     @staticmethod
     def _read_retired_repos(conn: sqlite3.Connection) -> set[str]:

@@ -33,10 +33,10 @@ SOME PASSWORDS ARE SPLIT INTO SHARE CARDS
   The password of each backup set listed here is SPLIT into
   share cards:
 
-      photos : any 3 of 5 share cards
-      videos : any 2 of 3 share cards
+      documents : any 2 of 4 share cards
+      photos    : any 3 of 5 share cards
 
-  Every other backup set (documents) has an ordinary password.
+  Every other backup set (videos) has an ordinary password.
   Each share card names its backup set: use the cards of the
   backup set you are restoring.  Fewer cards than it needs
   reveal nothing.

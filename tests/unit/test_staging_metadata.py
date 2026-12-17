@@ -118,15 +118,30 @@ def test_single_key_render_has_no_share_instructions(tmp_path: Path) -> None:
 
 
 def test_kn_comes_from_recorded_split_not_config(tmp_path: Path) -> None:
-    """KEY-08: when an escrow_override is passed, the rendered K/N comes from
-    the recorded split, NOT the config.  Config says 2-of-5; the recorded
-    split is 3-of-5; the disc text must say 'any 3' of 5."""
+    """KEY-08: with a recorded split, the rendered K/N comes from the
+    recorded split, NOT the config (the stated split, #1160 fork 1).
+    Config says 2-of-5; the recorded split is 3-of-5; the disc text must
+    say 'any 3' of 5."""
+    from lcsas.config.table_join import Reads, TableJoin
+    from lcsas.db.connection import get_memory_connection
+    from lcsas.db.password_state import password_states
+    from lcsas.db.repos import register_repo
+    from lcsas.db.schema import create_all
+    from tests.unit.split_rows import write_split_row
+
     root = tmp_path / "drift"
     root.mkdir()
     injector = HolographicInjector(root)
     config = _config(tmp_path, key_split=True)  # config = 2-of-5
-    injector.write_start_here(config, escrow_override=(3, 5))
-    injector.write_key_info(config, escrow_override=(3, 5))
+    conn = get_memory_connection()
+    create_all(conn)
+    register_repo(conn, "id-family", "family",
+                  str(config.repositories["family"].mirror_path))
+    write_split_row(conn, "id-family", 3, 5, 42)
+    states = password_states(
+        conn, config, TableJoin.of(conn, config, reads=Reads.NONE))
+    injector.write_start_here(config, states)
+    injector.write_key_info(config, states)
     for name in ("START_HERE.txt", "PASSWORD_INFO.txt"):
         text = (root / name).read_text(encoding="utf-8")
         assert "any 3" in text.lower(), (

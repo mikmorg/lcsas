@@ -9,7 +9,8 @@ and the heir are told today, so the move cannot change a byte
 unannounced:
 
 * the three split drift texts ``stage`` refuses with, the warning and
-  the volume NOTE that ``--allow-split-drift`` leaves;
+  the volume NOTE that ``--allow-split-drift`` leaves, and the warning
+  and ``split_drift`` JSON key of ``status`` (#1160 fork 2);
 * ``PASSWORD_INFO.txt``, ``START_HERE.txt``, each backup set marker and
   the estate card of seven archives (``tests/unit/golden/password_state/``);
 * the meta disc's markers for each catalog vintage;
@@ -40,6 +41,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shlex
 import shutil
 import sqlite3
 import sys
@@ -250,6 +252,93 @@ def test_no_drift_says_nothing_of_it(
                  "WHERE event_type = 'NOTE'") == [(0,)]
 
 
+def _as_typed(text: str, a: Archive, name: str, word: str) -> str:
+    """*text*, a drift sentence as ``stage`` says it, with its commands
+    as ``status`` and the estate card print them (``Drift.message``):
+    the ``--config`` the owner typed, ``--repo`` naming the table
+    (*word*) of the repository *name*."""
+    typed = f"lcsas --config {shlex.quote(str(a.cfg))}"
+    text = text.replace("lcsas --config ...", typed).replace(
+        "'lcsas password split'", f"'{typed} password split --repo {word}'")
+    return text.replace(f"--repo {name}", f"--repo {word}")
+
+
+#: ``status``'s split drift (#1160 fork 2): case -> ``(repository,
+#: table)`` of each line, in order.
+STATUS_DRIFTS: dict[str, list[tuple[str, str]]] = {
+    "unrecorded": [("photos", "photos")],
+    "mismatch": [("photos", "photos")],
+    "unconfigured": [("photos", "photos")],
+    "table named otherwise": [("documents", "papers")],
+    "no table": [("photos", "photos")],
+    "table turns the split off": [("photos", "photos")],
+    "record under the name": [("photos", "photos")],
+    "record from a card": [("photos", "photos")],
+}
+
+
+@pytest.mark.parametrize("case", list(STATUS_DRIFTS))
+def test_status_warns_of_split_drift(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str], case: str,
+) -> None:
+    """#1160 fork 2: one ``WARNING: <drift text>`` line per active
+    repository whose split drifts, before the next stage refuses, and
+    the JSON key ``split_drift``."""
+    drift = DRIFTS[case]
+    a = archive(tmp_path, drift.repos, defaults=drift.defaults)
+    (name, word), = STATUS_DRIFTS[case]
+    says = _as_typed(drift.says, a, name, word)
+    with said(caplog) as logged:
+        assert a.run("status") == 0
+    assert [(lv, t) for lv, t in logged if "password split drift" in t] == [
+        ("WARNING", f"WARNING: {says}")]
+    assert _status_json(a, capsys)["split_drift"] == [
+        {"repository": name, "text": says}]
+    # status records nothing, and stages nothing.
+    assert _volumes(a) == 0
+
+
+def test_status_warns_of_each_drift_by_name(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Two repositories drift: a line for each, by name (documents
+    before photos), where ``stage`` names only the first by catalog ID."""
+    a = archive(tmp_path, DRIFTS["two drift"].repos)
+    says = [
+        _as_typed(UNRECORDED.format(
+            name=name, k=2, n=3, where=f"[repos.{name}] or [defaults]"),
+            a, name, name)
+        for name in ("documents", "photos")]
+    with said(caplog) as logged:
+        assert a.run("status") == 0
+    assert [t for _lv, t in logged
+            if t.startswith("WARNING: password split drift")] == [
+        f"WARNING: {text}" for text in says]
+    assert _status_json(a, capsys)["split_drift"] == [
+        {"repository": "documents", "text": says[0]},
+        {"repository": "photos", "text": says[1]}]
+
+
+def test_status_says_nothing_of_a_retired_or_agreeing_split(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """No line, and an empty ``split_drift``, when the config and the
+    records agree (under the catalog ID and under the name, #571), and
+    for a retired repository, which is never checked (#1157)."""
+    a = archive(tmp_path, [
+        Repo("photos", SPLIT_2_OF_3, record=(2, 3, 4242)),
+        Repo("videos", SPLIT_3_OF_5, record=(3, 5, 7), name_keyed=True),
+        Repo("documents", SPLIT_2_OF_3, retired=True),
+    ])
+    with said(caplog) as logged:
+        assert a.run("status") == 0
+    assert [t for _lv, t in logged if "password split drift" in t] == []
+    assert _status_json(a, capsys)["split_drift"] == []
+
+
 # ---------------------------------------------------------------------------
 # 2. What the discs and the estate card state: pages, markers, card
 # ---------------------------------------------------------------------------
@@ -262,9 +351,10 @@ class Case:
     repos: list[Repo]
     defaults: str = ""
     #: The config and the records disagree: staged with
-    #: --allow-split-drift.  #1160 decision 7 changes these pages (the
-    #: record will win on every page; on the estate card it does since
-    #: #1212); the cases with no drift must never move.
+    #: --allow-split-drift.  #1160 fork 1 (decision 7) changed these
+    #: pages on purpose: the record wins on every page, as on the
+    #: marker and (since #1212) the estate card.  The cases with no
+    #: drift must never move.
     drift: bool = False
 
 
@@ -391,26 +481,44 @@ def test_what_the_golden_pages_say() -> None:
     assert "  videos: any 3 of 5 share cards rebuild its password\n" in card
     assert "  documents: an ordinary password (not split)\n" in card
 
-    # Today, with drift allowed, the disc pages follow the config for
-    # whether a set is split, and the record for its K and N; a set with
-    # no record of its own keeps its config K/N in a config with several
-    # tables (#626), and borrows another set's record in a config with
-    # one table or none.  Decision 7 (#1160) replaces this.
+    # #1160 fork 1 (decision 7): with drift allowed, the disc pages and
+    # the estate card state each set split exactly as the catalog
+    # records it, as its marker does.  Until rc16 the pages followed
+    # the config for whether a set is split and the record for its K
+    # and N, and a set with no record borrowed another set's record in
+    # a config with one table or none (#626).
+    for name in ("PASSWORD_INFO.txt", "START_HERE.txt"):
+        text = page("drift", name)
+        assert "      documents : any 2 of 4 share cards\n" in text, name
+        assert "      photos    : any 3 of 5 share cards\n" in text, name
+        assert "videos : any" not in text, name
+        assert ("Every other backup set (videos) has an ordinary "
+                "password.") in text, name
+        # No table at all: each set by its catalog name, as its marker
+        # names it (photos 3-of-5, documents none), not [defaults]' 2-of-3.
+        text = page("no_tables_drift", name)
+        assert "      photos : any 3 of 5 share cards\n" in text, name
+        assert ("Every other backup set (documents) has an ordinary "
+                "password.") in text, name
+        assert "ANY 2 of them" not in text, name
+        # photos has no record: not split.  documents' record (3-of-5)
+        # is never borrowed; it has no table, so no page lists it.
+        assert "share card" not in page("one_table_drift", name), name
     info = page("drift", "PASSWORD_INFO.txt")
-    assert "      photos : any 3 of 5 share cards\n" in info
-    assert "      videos : any 2 of 3 share cards\n" in info
-    assert "Every other backup set (documents) has an ordinary password." in info
-    assert "ANY 3 of them" in page("no_tables_drift", "PASSWORD_INFO.txt")
-    assert "ANY 3 of them" in page("one_table_drift", "PASSWORD_INFO.txt")
-    # The estate card already follows decision 7 (#1212): each table's
-    # set is split exactly as the catalog records it.  With no table at
-    # all it still shows [defaults].
+    documents = info[info.index("Backup set: documents"):]
+    assert documents.split("\n")[2] == (
+        "  Password: SPLIT into 4 share cards (any 2 rebuild it)")
+    videos = info[info.index("Backup set: videos"):]
+    assert videos.split("\n")[2] == (
+        "  Password: an ordinary password (not split)")
     card = page("drift", "estate_card.txt")
     assert "  documents: any 2 of 4 share cards rebuild its password\n" in card
     assert "  photos: any 3 of 5 share cards rebuild its password\n" in card
     assert "  videos: an ordinary password (not split)\n" in card
-    assert "Any 2 of 3 share cards" in page("no_tables_drift",
-                                            "estate_card.txt")
+    card = page("no_tables_drift", "estate_card.txt")
+    assert "  photos: any 3 of 5 share cards rebuild its password\n" in card
+    assert "  documents: an ordinary password (not split)\n" in card
+    assert "Any 2 of 3 share cards" not in card
     assert "share card" not in page("one_table_drift", "estate_card.txt")
 
 
@@ -509,6 +617,107 @@ def test_the_meta_disc_marker_by_catalog_vintage(
     marker = out / "metadata" / PHOTOS / "LCSAS_BACKUP_SET.txt"
     assert marker.read_bytes().decode("utf-8") == _MARKER.format(
         id=PHOTOS, name=name, split=split, split_id=split_id)
+
+
+@pytest.mark.parametrize("vintage", ["v9+ with no record", "before v9"])
+def test_the_meta_build_warns_of_split_drift(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, vintage: str,
+) -> None:
+    """#1160 fork 1: the meta disc's markers state the record.  A build
+    whose config says split where the catalog (v9+) records none warns
+    with the sentence ``stage`` refuses with, and goes on.  A catalog
+    before v9 records no split: the config is the split, no warning."""
+    make = _v11 if vintage == "v9+ with no record" else _v8
+    a = archive(tmp_path / "a", [Repo("photos", SPLIT_2_OF_3, packs=0)])
+    db = tmp_path / "meta-catalog.db"
+    conn = sqlite3.connect(db)
+    make(conn, a.mirror("photos"))
+    conn.commit()
+    conn.close()
+    out = tmp_path / "out"
+    out.mkdir()
+    builder = MetaVolumeBuilder(out, project_root=tmp_path,
+                                catalog_db_path=db, config=load_config(a.cfg))
+    with said(caplog) as logged:
+        builder._bundle_metadata()
+    warned = [(lv, t) for lv, t in logged if "password split drift" in t]
+    if make is _v8:
+        assert warned == []
+        return
+    assert warned == [("WARNING", "WARNING: " + UNRECORDED.format(
+        name="Family Photos", k=2, n=3,
+        where="[repos.photos] or [defaults]"))]
+    marker = out / "metadata" / PHOTOS / "LCSAS_BACKUP_SET.txt"
+    assert "split=none\n" in marker.read_text(encoding="utf-8")
+
+
+def test_the_meta_build_goes_on_past_a_damaged_split_record(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A meta catalog whose ``key_escrow`` cannot be read: no crash.
+    The drift check reads it with the markers' tolerance, as no record,
+    so the warning says what the marker states (split=none)."""
+    a = archive(tmp_path / "a", [Repo("photos", SPLIT_2_OF_3, packs=0)])
+    db = tmp_path / "meta-catalog.db"
+    conn = sqlite3.connect(db)
+    _v11(conn, a.mirror("photos"))
+    conn.execute("DROP TABLE key_escrow")
+    conn.execute("CREATE TABLE key_escrow (repo_id TEXT)")
+    conn.commit()
+    conn.close()
+    out = tmp_path / "out"
+    out.mkdir()
+    builder = MetaVolumeBuilder(out, project_root=tmp_path,
+                                catalog_db_path=db, config=load_config(a.cfg))
+    with said(caplog) as logged:
+        builder._bundle_metadata()
+    warned = [t for _lv, t in logged if "password split drift" in t]
+    assert warned == ["WARNING: " + UNRECORDED.format(
+        name="Family Photos", k=2, n=3,
+        where="[repos.photos] or [defaults]")]
+    marker = out / "metadata" / PHOTOS / "LCSAS_BACKUP_SET.txt"
+    assert "split=none\n" in marker.read_text(encoding="utf-8")
+
+
+def test_status_says_nothing_from_defaults_while_a_table_is_in_doubt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A refused or unplaced table may be the one a repository with no
+    table placed on it has (``stage`` refuses the table first): status
+    gives no drift from ``[defaults]`` for it, as ``catalog rebuild``
+    gives no warning.  A repository with its table placed still gets
+    its line."""
+    from types import SimpleNamespace
+
+    from lcsas.cli.commands import status
+    from lcsas.db import password_state
+
+    tabled = SimpleNamespace(name="photos", key="photos",
+                             message=lambda commands: "photos drift")
+    untabled = SimpleNamespace(name="pics", key=None,
+                               message=lambda commands: "pics drift")
+    monkeypatch.setattr(
+        password_state, "password_states",
+        lambda *a, **k: SimpleNamespace(drifts=lambda: [tabled, untabled]))
+
+    def join(**doubt: object) -> SimpleNamespace:
+        fields = {"unanswered": (), "undecided": (), "refused": {},
+                  "unplaced": ()}
+        fields.update(doubt)
+        return SimpleNamespace(
+            unanswered=fields["unanswered"], undecided=fields["undecided"],
+            refused=fields["refused"],
+            unplaced_tables=lambda: fields["unplaced"])
+
+    def names(j: SimpleNamespace) -> list[str]:
+        config = object()
+        return [d.repository for d in status._split_drift(
+            None, config, j, "")]  # type: ignore[arg-type]
+
+    assert names(join()) == ["photos", "pics"]
+    assert names(join(refused={"photos-old": "refused"})) == ["photos"]
+    assert names(join(unplaced=("papers",))) == ["photos"]
+    assert names(join(unanswered=("m",))) == ["photos"]
 
 
 # ---------------------------------------------------------------------------

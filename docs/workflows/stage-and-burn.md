@@ -327,7 +327,12 @@ machines, or when staging in advance for an unattended burn.
    repository is checked, whether or not it has packs to stage (every
    disc carries each active repository's marker and pages, #1157); a
    retired repository is never checked. `lcsas consolidate` stages too,
-   so it refuses the same way. The
+   so it refuses the same way. With the override, every page of the
+   disc (START_HERE.txt, PASSWORD_INFO.txt) states the split the
+   catalog records, as the backup set marker the restore scripts read
+   does, and so does the estate card (#1160): fix `lcsas.toml` rather
+   than rely on it. `lcsas status` warns of drift before a stage
+   refuses (`split_drift` in `status --json`). The
    check runs before the burn session is created, so a refused stage
    leaves no burn session and nothing in the staging area (#747). With
    the override, every volume of the session logs it. It does not

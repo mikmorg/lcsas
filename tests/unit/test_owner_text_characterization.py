@@ -326,7 +326,7 @@ def pages(base: Path, kind: str) -> dict[str, str]:
         "meta_PASSWORD_INFO.txt": builder._render_meta_password_info(config),
         "meta_CONFIG_SUMMARY.txt": (meta / "CONFIG_SUMMARY.txt").read_text(),
         "estate_card.txt": _render_card(
-            config, disc_count=3, recorded={}, retired=(),
+            config, disc_count=3, retired=(),
             card_date="2026-01-01"),
     }
 

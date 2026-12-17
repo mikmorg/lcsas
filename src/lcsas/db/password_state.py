@@ -413,7 +413,9 @@ class PasswordState:
     #: before schema v9.
     record: Split | None
     #: The stated split: the record on a catalog that can record splits
-    #: (v9+) for a catalog repository; the config's otherwise.
+    #: (v9+) for a catalog repository; the config's otherwise.  The
+    #: backup set marker, the disc pages and the estate card all state
+    #: it (#1160 fork 1).
     split: Split | None
     #: Split drift: active catalog repositories only, with a config only.
     drift: Drift | None
@@ -609,8 +611,8 @@ class PasswordStates(Sequence[PasswordState]):
     ) -> Drift | None:
         """The first split drift, by repo_id: among the active catalog
         repositories, or with *within* among exactly those IDs, whatever
-        their status (``estate card`` passes each repository it
-        prints, one at a time).  None without a config."""
+        their status.  None without a config.  Every drift, for a
+        warning: :meth:`drifts`."""
         if within is not None:
             for repo_id in sorted(set(within)):
                 drift = self._drift(repo_id)
@@ -621,6 +623,20 @@ class PasswordStates(Sequence[PasswordState]):
             if state.drift is not None:
                 return state.drift
         return None
+
+    def drifts(self) -> list[Drift]:
+        """Every split drift, one per active catalog repository whose
+        split in lcsas.toml disagrees with its record, by the
+        repository's name (:attr:`Drift.name`), then repo_id: what
+        ``status``, the estate card and the meta build warn of (#1160
+        forks 1 and 2).  Empty without a config, and on a catalog that
+        cannot record splits (before v9): there the stated split is the
+        config's, and nothing disagrees."""
+        if not self.can_record:
+            return []
+        drifted = [(s.drift, s.repo_id or "") for s in self._states
+                   if s.drift is not None]
+        return [d for d, _ in sorted(drifted, key=lambda x: (x[0].name, x[1]))]
 
     def password_changes(self) -> list[PasswordChange]:
         """The repositories whose recorded key file is no longer in their

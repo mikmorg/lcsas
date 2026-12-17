@@ -779,16 +779,14 @@ class BurnOrchestrator:
         # staging tree before anything is written to the catalog.
         builder.assert_staged_complete(selected_packs)
 
-        # KEY-08: the disc text renders share K/N from the recorded split
-        # when present, so it reflects the split that was actually
-        # performed.  #587: each repository's own recorded split, by name,
-        # so a mixed archive (split + single passwords) prints both right.
-        # The backup set markers (rc6 C1) read the same catalog: each
-        # repository's name and its split, the record winning.
+        # KEY-08, #1160 fork 1: the disc text states each set's stated
+        # split (the record, on a catalog that can record splits), so it
+        # reflects the split that was actually performed and says what
+        # the backup set markers (rc6 C1) say.  #587: each repository's
+        # own split, so a mixed archive (split + single passwords) prints
+        # both right.
         config_names = join.config_names()
-        escrow_kn = self._effective_kn(list(packs_by_repo))
-        recorded = password_states(
-            self._conn, self._config, join).recorded_kn()
+        states = password_states(self._conn, self._config, join)
         markers = repo_markers(
             self._conn, mirror_paths,
             config=self._config, config_names=config_names,
@@ -944,13 +942,8 @@ class BurnOrchestrator:
             # registered with 'repo add' is on no disc, and a retired
             # repository's kept table is named only among the retired.
             sets_config = join.heir_config(self._config)
-            injector.write_start_here(
-                sets_config, escrow_override=escrow_kn, recorded=recorded,
-                retired=retired,
-            )
-            injector.write_key_info(
-                sets_config, escrow_override=escrow_kn, recorded=recorded
-            )
+            injector.write_start_here(sets_config, states, retired=retired)
+            injector.write_key_info(sets_config, states)
             injector.write_config_summary(sets_config)
             injector.write_disc_care(self._config)
             # #969: the staged tree is checked against the stated list
@@ -1437,23 +1430,6 @@ class BurnOrchestrator:
                 " ".join(refusals) + f" {KEEP_OLD_PASSWORD} Nothing was staged."
             )
         return updates
-
-    def _effective_kn(self, repo_ids: list[str]) -> tuple[int, int] | None:
-        """K/N to render on this volume's disc text, from the record when present.
-
-        A recorded split is the authoritative source for the heir-facing K/N
-        (KEY-08); falls back to None (caller uses config) when no repository
-        on the volume has a record.  If the staged repositories carry different
-        recorded splits, the first by repo_id wins.  It is only the fallback
-        K/N: the disc text takes each configured repository's own record
-        first (``PasswordStates.recorded_kn``, #587).
-        """
-        states = password_states(self._conn)
-        for repo_id in sorted(set(repo_ids)):
-            record = states.record_for(repo_id)
-            if record is not None:
-                return (record.k, record.n)
-        return None
 
     # =================================================================
     # Burn sessions: staging and burning (multi-volume, multi-copy)

@@ -200,8 +200,11 @@ def test_the_estate_card_reads_the_recorded_split(tmp_path: Path) -> None:
     # line, though the table is refused.
     assert password_states(conn, config, join).card_recorded_kn() == {
         "photos": (2, 3)}
-    _discs, recorded, _retired = card_catalog_facts(conn, config)
-    assert recorded == {"photos": (2, 3)}
+    # The card reads the stated split (#1160 fork 1): the retired set's
+    # record, never the refused table's 2-of-4.
+    _discs, states, _retired = card_catalog_facts(conn, config)
+    assert [(s.repo_id, s.split and (s.split.k, s.split.n))
+            for s in states if s.repo_id is not None] == [("id-old", (2, 3))]
 
 
 def test_the_estate_card_in_state_s_with_an_active_set(
@@ -222,8 +225,10 @@ def test_the_estate_card_in_state_s_with_an_active_set(
         repositories={**config.repositories, "docs": RepositoryConfig(
             name="docs", mirror_path=docs, password_file=tmp_path / "pw")},
     )
-    _discs, recorded, _retired = card_catalog_facts(conn, config)
-    assert recorded == {"photos": (2, 3)}
+    _discs, states, _retired = card_catalog_facts(conn, config)
+    assert [(s.repo_id, s.split and (s.split.k, s.split.n))
+            for s in states if s.repo_id is not None] == [
+        ("id-docs", None), ("id-old", (2, 3))]
 
 
 # ---------------------------------------------------------------------------

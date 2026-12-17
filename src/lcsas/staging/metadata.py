@@ -16,7 +16,7 @@ import textwrap
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from lcsas.config.media import MediaType
 from lcsas.config.settings import LCSASConfig
@@ -36,6 +36,9 @@ from lcsas.utils.pack_layout import (
     skip_not_rustic,
 )
 from lcsas.utils.timestamps import parse_utc
+
+if TYPE_CHECKING:
+    from lcsas.db.password_state import PasswordStates
 
 # restore.standalone_builder is a stdlib-only leaf that generates the tier-3 reader
 # copied onto every disc; staging depends on nothing else in restore/
@@ -369,53 +372,78 @@ class SplitView:
 
 def split_view(
     config: LCSASConfig,
-    escrow_override: tuple[int, int] | None = None,
-    recorded: Mapping[str, tuple[int, int]] | None = None,
-    *,
-    record_wins: bool = False,
+    states: PasswordStates | None = None,
 ) -> SplitView | None:
     """The archive's password splits, or None when no password is split.
 
-    A repository is split when ``config.repo_split`` says so (its
-    ``[repos.<name>]`` table, else ``[defaults]``).  Its K/N come from
-    *recorded* (the catalog's split records by repository name: KEY-08, the
-    split actually performed), else the config.
+    Every page states each backup set's stated split, ``state.split``
+    (:func:`lcsas.db.password_state.password_states`): on a catalog that
+    can record splits (schema v9+) the record decides alone, whatever
+    lcsas.toml says; before v9, or with no catalog, the config's split
+    (its ``[repos.<name>]`` table, else ``[defaults]``).  So the pages
+    say what the backup set marker the restore scripts act on says
+    (#1160 fork 1).  A set with no split of its own never shows another
+    set's (#626): there is no archive-wide K/N to borrow.
 
-    *record_wins* (the estate card, #1160 decision 7, #1212): a
-    repository table is split exactly when *recorded* has its split, with
-    that K/N, whatever the config says.  For a catalog that can record
-    splits only; a config with no repository table is unchanged.
+    *config*: the config whose tables the page lists (the config join's
+    ``heir_config``).  A table is looked up by the table name its state
+    has (``state.config_name``).  *states*: the password states, read
+    with the same join; None is no catalog, the config's split.
 
-    *escrow_override* is one recorded K/N for the whole archive (the
-    burn passes the first record among the volume's repositories).  It
-    stands in for the config only when the config names at most one
-    repository: with several, it may be another set's record, and a set
-    with no record of its own shows its config K/N instead (#626).
+    A config with no repository table states the split of the active
+    catalog repositories: one K/N for the whole archive when they all
+    agree; otherwise (only split drift can make them disagree) each by
+    its name, as its marker names it.  With no catalog repository,
+    ``[defaults]``.
     """
+    if states is None:
+        from lcsas.db.password_state import password_states
+
+        states = password_states(None, config)
     if not config.repositories:
-        if not config.key_split:
-            return None
-        kn = escrow_override if escrow_override is not None else (
-            config.key_threshold, config.key_shares
-        )
-        return SplitView(by_repo={}, unsplit=(), uniform=kn)
-    recorded = recorded or {}
-    fallback = escrow_override if len(config.repositories) == 1 else None
+        return _untabled_view(config, states)
+    stated = {s.config_name: s.split for s in states
+              if s.config_name is not None}
     by_repo: dict[str, tuple[int, int]] = {}
     for name in sorted(config.repositories):
-        if record_wins:
-            if name in recorded:
-                by_repo[name] = recorded[name]
+        if name in stated:
+            split = stated[name]
+            if split is not None:
+                by_repo[name] = (split.k, split.n)
             continue
-        split, k, n = config.repo_split(name)
-        if split:
-            by_repo[name] = recorded.get(name) or fallback or (k, n)
+        says, k, n = config.repo_split(name)
+        if says:
+            by_repo[name] = (k, n)
     if not by_repo:
         return None
     unsplit = tuple(sorted(set(config.repositories) - set(by_repo)))
     kns = set(by_repo.values())
     uniform = next(iter(kns)) if not unsplit and len(kns) == 1 else None
     return SplitView(by_repo=by_repo, unsplit=unsplit, uniform=uniform)
+
+
+def _untabled_view(
+    config: LCSASConfig, states: PasswordStates,
+) -> SplitView | None:
+    """:func:`split_view` of a config with no repository table: the
+    stated split of each active catalog repository, else
+    ``[defaults]``."""
+    catalog = sorted((s for s in states if s.repo_id is not None and s.active),
+                     key=lambda s: s.name)
+    if not catalog:
+        if not config.key_split:
+            return None
+        return SplitView(by_repo={}, unsplit=(),
+                         uniform=(config.key_threshold, config.key_shares))
+    by_repo = {s.name: (s.split.k, s.split.n)
+               for s in catalog if s.split is not None}
+    if not by_repo:
+        return None
+    unsplit = tuple(sorted({s.name for s in catalog} - set(by_repo)))
+    kns = set(by_repo.values())
+    if not unsplit and len(kns) == 1:
+        return SplitView(by_repo={}, unsplit=(), uniform=next(iter(kns)))
+    return SplitView(by_repo=by_repo, unsplit=unsplit, uniform=None)
 
 
 def _split_repo_list(view: SplitView, indent: str) -> list[str]:
@@ -668,8 +696,7 @@ def wrap_text(
 
 def share_recovery_lines(
     config: LCSASConfig,
-    escrow_override: tuple[int, int] | None = None,
-    recorded: Mapping[str, tuple[int, int]] | None = None,
+    states: PasswordStates | None = None,
     *,
     disc: str = META_MOUNT,
 ) -> list[str]:
@@ -682,13 +709,12 @@ def share_recovery_lines(
     split alike throughout gets the archive-wide text; a mixed archive
     (#587) gets a list of the split repositories, each with its own K/N.
 
-    ``escrow_override`` is the (K, N) of the recorded split (KEY-08); when
-    it applies (``split_view``) it overrides the config values so disc
-    text reflects the split that was actually performed.  ``recorded``
-    does the same per repository.  ``disc``: where the commands find
-    the META disc (``_share_card_section``).
+    Each K/N is the stated split of *states* (``split_view``: the record
+    on a catalog that can record splits, KEY-08, #1160 fork 1), so the
+    disc text reflects the split that was actually performed.  ``disc``:
+    where the commands find the META disc (``_share_card_section``).
     """
-    view = split_view(config, escrow_override, recorded) or SplitView(
+    view = split_view(config, states) or SplitView(
         by_repo={}, unsplit=(),
         uniform=(config.key_threshold, config.key_shares),
     )
@@ -1850,8 +1876,7 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
     def write_start_here(
         self,
         config: LCSASConfig,
-        escrow_override: tuple[int, int] | None = None,
-        recorded: Mapping[str, tuple[int, int]] | None = None,
+        states: PasswordStates | None = None,
         retired: Sequence[RetiredSet] = (),
     ) -> None:
         """Write a plain-language START_HERE.txt to the staging root.
@@ -1866,10 +1891,11 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
 
         Args:
             config: LCSAS configuration with survivability fields.
-            escrow_override: (K, N) of the recorded split (KEY-08); when set,
-                overrides the config's K/N in the split-password block.
-            recorded: (K, N) of each repository's recorded split, by
-                repository name (#587); wins over ``escrow_override``.
+            states: the password states (``password_states``), read
+                with the config join *config* came from; the split-password
+                block states each set's ``state.split`` (``split_view``,
+                #1160 fork 1).  None: no catalog, the config's split.
+            retired: the retired backup sets (#959).
         """
         from lcsas.config.owner_text import OwnerText
 
@@ -1946,7 +1972,7 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
         # where the by-hand steps are (PASSWORD_INFO.txt), under this
         # file's own heading (#819, #1001).  Archives whose password is
         # not split must NOT show share instructions.
-        view = split_view(config, escrow_override, recorded)
+        view = split_view(config, states)
         if view is not None:
             lines += [*share_card_pointer(view, data_disc=True), ""]
 
@@ -2007,19 +2033,18 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
     def write_key_info(
         self,
         config: LCSASConfig,
-        escrow_override: tuple[int, int] | None = None,
-        recorded: Mapping[str, tuple[int, int]] | None = None,
+        states: PasswordStates | None = None,
     ) -> None:
         """Write PASSWORD_INFO.txt mapping repositories to their passwords.
 
         Args:
             config: LCSAS configuration with repository definitions.
-            escrow_override: (K, N) of the recorded split (KEY-08); when set,
-                overrides the config's K/N in the split-password section.
-            recorded: (K, N) of each repository's recorded split, by
-                repository name (#587); wins over ``escrow_override``.
+            states: the password states (``password_states``), read
+                with the config join *config* came from; the page states
+                each set's ``state.split`` (``split_view``, #1160 fork 1).
+                None: no catalog, the config's split.
         """
-        view = split_view(config, escrow_override, recorded)
+        view = split_view(config, states)
         # A mixed archive (#587) says, in each repository's own entry,
         # whether its password is split.
         mixed = view is not None and view.uniform is None
@@ -2090,7 +2115,7 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
         lines.append("")
 
         if view is not None:
-            lines.extend(share_recovery_lines(config, escrow_override, recorded))
+            lines.extend(share_recovery_lines(config, states))
 
         self._write_text("PASSWORD_INFO.txt", "\n".join(lines))
 
