@@ -18,15 +18,13 @@ import hashlib
 import json
 import os
 import shutil
-import subprocess
-import sys
 from collections import namedtuple
 from pathlib import Path
 
 import pytest
 
 from lcsas.restore import restic_fallback as fb
-from lcsas.restore.standalone_builder import build_standalone
+from tests.python_reader_cli import Ran
 
 from .tier3_repo_builder import PASSWORD, build_repo
 
@@ -206,45 +204,41 @@ def test_only_this_repositorys_packs_are_copied(
     assert (tmp_path / "out2" / "a.txt").read_bytes() == b"alpha\n"
 
 
-def _run_script(
-    tmp_path: Path, env_cache: str | None,
-) -> tuple[subprocess.CompletedProcess[str], Path]:
+def _run_reader(
+    tmp_path: Path, reader, env_cache: str | None,
+) -> tuple[Ran, Path]:
+    """Run the reader's command line (in-process, R2) with
+    LCSAS_PACK_CACHE_DIR set to *env_cache*, or unset for None."""
     repo = build_repo(tmp_path, {"a.txt": b"alpha\n", "b": {"c.txt": b"c\n"}})
     disc = tmp_path / "disc"
     shutil.move(str(repo / "data"), str(disc / "data"))
     (repo / "data").mkdir()
     pw = tmp_path / "pw"
     pw.write_bytes(PASSWORD + b"\n")
-    script = tmp_path / "python_reader.py"
-    script.write_text(build_standalone())
-    env = {k: v for k, v in os.environ.items() if k != "LCSAS_PACK_CACHE_DIR"}
-    if env_cache is not None:
-        env["LCSAS_PACK_CACHE_DIR"] = env_cache
-    proc = subprocess.run(
-        [sys.executable, "-I", str(script), "--repo", str(repo),
-         "--password-file", str(pw), "--restore-folder", str(tmp_path / "out"),
-         "--mount-point", str(disc), "--interactive", "off"],
-        capture_output=True, text=True, timeout=120, env=env,
-        stdin=subprocess.DEVNULL,
+    # The fixture has unset every LCSAS_* variable.
+    env = {} if env_cache is None else {"LCSAS_PACK_CACHE_DIR": env_cache}
+    ran = reader.restore(
+        repo, pw, tmp_path / "out",
+        "--mount-point", disc, "--interactive", "off", env=env,
     )
-    assert proc.returncode == 0, proc.stderr
+    assert ran.code == 0, ran.err
     assert (tmp_path / "out" / "b" / "c.txt").read_bytes() == b"c\n"
-    return proc, disc
+    return ran, disc
 
 
-def test_the_script_reads_lcsas_pack_cache_dir(tmp_path: Path) -> None:
+def test_the_script_reads_lcsas_pack_cache_dir(tmp_path: Path, reader) -> None:
     cache = tmp_path / "cache"
-    proc, _disc = _run_script(tmp_path, str(cache))
+    ran, _disc = _run_reader(tmp_path, reader, str(cache))
     assert [p for p in (cache / "data").rglob("*") if p.is_file()]
-    assert "to the cache" in proc.stderr
+    assert "to the cache" in ran.err
 
 
 @pytest.mark.parametrize("value", ["", None])
 def test_an_empty_or_unset_cache_variable_turns_the_cache_off(
-    tmp_path: Path, value: str | None,
+    tmp_path: Path, reader, value: str | None,
 ) -> None:
-    proc, _disc = _run_script(tmp_path, value)
-    assert "to the cache" not in proc.stderr
+    ran, _disc = _run_reader(tmp_path, reader, value)
+    assert "to the cache" not in ran.err
     assert not (tmp_path / "cache").exists()
 
 

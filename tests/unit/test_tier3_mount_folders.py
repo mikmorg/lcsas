@@ -17,15 +17,12 @@ import functools
 import json
 import os
 import shutil
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
 from lcsas.restore import restic_fallback as fb
 from lcsas.restore._disc_search import DiscSearch, RestoreAbortedError
-from lcsas.restore.standalone_builder import build_standalone
 
 from .disc_fs_fake import FakeDiscFs
 from .tier3_repo_builder import PASSWORD, build_repo
@@ -206,24 +203,22 @@ def test_disc_roots_and_pack_folders_are_not_listed(tmp_path: Path) -> None:
     assert "media" not in found             # already a root
 
 
-def test_the_script_finds_a_disc_under_a_mount_folder(tmp_path: Path) -> None:
+def test_the_script_finds_a_disc_under_a_mount_folder(
+    tmp_path: Path, reader,
+) -> None:
+    """The reader's command line (run in-process, R2) hands its
+    --mount-point folders to the disc search."""
     mounts = tmp_path / "media" / "user"
     repo = _repo_and_disc(tmp_path, mounts, "LCSAS-0001")
     pw = tmp_path / "pw"
     pw.write_bytes(PASSWORD + b"\n")
-    script = tmp_path / "python_reader.py"
-    script.write_text(build_standalone())
-    env = {k: v for k, v in os.environ.items()
-           if k not in ("LCSAS_PACK_CACHE_DIR", "LCSAS_META_DISC")}
-    proc = subprocess.run(
-        [sys.executable, "-I", str(script), "--repo", str(repo),
-         "--password-file", str(pw), "--restore-folder", str(tmp_path / "out"),
-         "--mount-point", str(mounts), "--interactive", "off",
-         "--meta-disc", str(mounts / "LCSAS-META")],
-        capture_output=True, text=True, timeout=120, env=env,
-        stdin=subprocess.DEVNULL,
+    # The fixture has unset every LCSAS_* variable.
+    ran = reader.restore(
+        repo, pw, tmp_path / "out",
+        "--mount-point", mounts, "--interactive", "off",
+        "--meta-disc", mounts / "LCSAS-META",
     )
-    assert proc.returncode == 0, proc.stderr
+    assert ran.code == 0, ran.err
     _check(tmp_path / "out")
 
 
