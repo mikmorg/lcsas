@@ -683,6 +683,91 @@ def test_the_newest_disc_step_is_asked_only_when_it_can_be(tmp_path: Path, case:
     assert "NEWEST data disc" not in res.stderr
 
 
+# ── #1171: no restore program, no newest data disc question ─────────
+
+_NO_BIN = "Exit code 64 = no_recovery_binary_available."
+
+
+def _no_tier_path(tmp_path: Path, *stubs: str, no_tier: bool = True) -> str:
+    """A PATH of the system's folders, after a folder that holds a stub
+    of each of *stubs*.  With *no_tier*, the row needs no stock restic
+    or rustic (tier 2b) of the host's on it, and skips on a host that
+    has one there.  (Developers and CI install them in /usr/local/bin
+    and ~/.local/bin.)"""
+    system = "/usr/bin:/bin"
+    for tool in ("restic", "rustic") if no_tier else ():
+        if shutil.which(tool, path=system):
+            pytest.skip(f"{tool} is in {system}: tier 2b is here on this host")
+    folder = tmp_path / "on-path"
+    folder.mkdir()
+    for name in stubs:
+        (folder / name).write_text("#!/bin/sh\nexit 0\n")
+        (folder / name).chmod(0o755)
+    return f"{folder}:{system}"
+
+
+@pytest.mark.parametrize(("here", "asked"), [
+    ("nothing", False),
+    ("tier 1 not executable", False),
+    ("a data disc with no label", False),
+    ("rustic-static", True),
+    ("restic on PATH", True),
+    ("python_reader.py and python3", True),
+])
+def test_with_no_restore_program_the_newest_disc_is_not_asked_for(
+    tmp_path: Path, here: str, asked: bool,
+) -> None:
+    """#1171: run off the META disc with no data disc in, and no restore
+    program here that could read one, the newest data disc is not asked
+    for: no disc swap can help.  The run stops at once with the no-
+    recovery-binary exit 64 and its message, as restore.bat does without
+    lcsas-restore.exe (#631), and does not say the META disc may come
+    out.  Tier 1 there but not executable is no program either (#496).  A
+    data disc in with no label is not asked about (restore.bat does not
+    ask then).  With any program that may read a data disc, the question
+    stays: tier 2 (rustic-static: the newest disc brings the pack list
+    it goes by), a stock restic on PATH (tier 2b), or python_reader.py
+    with a python3 (tier 3).  Q (here the end of the input) stops it
+    with 65."""
+    meta, recovery = _single_drive(tmp_path)
+    tier1 = recovery / "bin" / HOST_TARGET / "lcsas-restore"
+    extra = {"LCSAS_ALLOW_PYTHON_TIER": "0"}
+    stubs: list[str] = []
+    if here == "tier 1 not executable":
+        tier1.chmod(0o644)
+    elif here == "rustic-static":
+        tier1.rename(tier1.with_name("rustic-static"))
+    else:
+        tier1.unlink()
+    if here == "a data disc with no label":
+        _no_label_disc(tmp_path)
+    elif here == "restic on PATH":
+        stubs.append("restic")
+    elif here == "python_reader.py and python3":
+        # Neither is run: the run stops at the question.
+        (meta / "python_reader.py").write_text("# python_reader.py\n")
+        stubs.append("python3")
+        extra["LCSAS_ALLOW_PYTHON_TIER"] = "1"
+    path = _no_tier_path(tmp_path, *stubs, no_tier=not asked)
+    res = _run(recovery, tmp_path / "out",
+               _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_RELOCATED=str(meta),
+                    LCSAS_PASSWORD=GOOD_PW, LCSAS_BACKUP_SET=DOCS_ID, PATH=path,
+                    **extra))
+    if asked:
+        assert res.returncode == 65, res.stderr
+        assert "put in your NEWEST data disc" in res.stderr, res.stderr
+        assert "Stopped at your request." in res.stderr
+        return
+    assert res.returncode == 64, res.stderr
+    assert _NO_BIN in res.stderr, res.stderr
+    assert "NEWEST data disc" not in res.stderr, res.stderr
+    assert "ENTER, S or Q" not in res.stderr
+    assert "highest-numbered data disc" not in res.stderr
+    assert "has no label" not in res.stderr
+    assert "you may eject the META disc" not in res.stderr
+    assert not _runs(tmp_path)
+
+
 # ── rc14 Q7a, Q10: a data disc already in ───────────────────────────
 
 TINY = "LCSAS_TEST_TINY_2026_"
@@ -836,6 +921,59 @@ def test_on_the_meta_disc_a_disc_with_no_label_asks_for_the_highest(tmp_path: Pa
     assert "The disc in the drive is" not in res.stderr
     assert f"repo={plain}/" not in _runs(tmp_path)[0], res.stderr
     assert f"repo={tmp_path}/meta/metadata/{DOCS_ID} " in _runs(tmp_path)[0], res.stderr
+
+
+@pytest.mark.parametrize(("where", "tier"), [
+    ("relocated, a labelled data disc in a second drive", False),
+    ("on the META disc, a data disc with no label in", False),
+    ("relocated, a labelled data disc in a second drive", True),
+    ("on the META disc, a data disc with no label in", True),
+])
+def test_with_no_restore_program_the_data_disc_in_is_not_asked_about(
+    tmp_path: Path, where: str, tier: bool,
+) -> None:
+    """#1171 review: with a data disc in at the start, and no restore
+    program here that could read one, the question whether it is the
+    highest is not asked either, labelled or not, relocated or run from
+    the META disc itself: the run stops at once with exit 64, as
+    restore.bat's :newest_in does without lcsas-restore.exe (#631), and
+    does not say the META disc may come out.  With tier 1 the question
+    stays (the end of the input is ENTER, and the run goes on)."""
+    meta, recovery = _single_drive(tmp_path)
+    if not tier:
+        (recovery / "bin" / HOST_TARGET / "lcsas-restore").unlink()
+    relocated = where.startswith("relocated")
+    if relocated:
+        _put_in(tmp_path, _shelf_discs(tmp_path, "0002")["0002"])
+        extra = {"LCSAS_RELOCATED": str(meta)}
+    else:
+        if os.geteuid() == 0:
+            pytest.skip("root writes to a 0555 folder")
+        _no_label_disc(tmp_path)
+        extra = {"LCSAS_NEWEST_DISC_PROMPT": "1"}
+        meta.chmod(0o555)
+    try:
+        res = _run(recovery, tmp_path / "out",
+                   _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_PASSWORD=GOOD_PW,
+                        LCSAS_BACKUP_SET=DOCS_ID, LCSAS_ALLOW_PYTHON_TIER="0",
+                        PATH=_no_tier_path(tmp_path, no_tier=not tier), **extra))
+    finally:
+        meta.chmod(0o755)
+    if tier:
+        assert res.returncode == 0, res.stderr
+        if relocated:
+            assert _highest_question(TINY + "0002") in res.stderr, res.stderr
+        else:
+            assert _HIGHEST_NONE in res.stderr, res.stderr
+        return
+    assert res.returncode == 64, res.stderr
+    assert _NO_BIN in res.stderr, res.stderr
+    assert "The disc in the drive is" not in res.stderr, res.stderr
+    assert "highest-numbered data disc" not in res.stderr, res.stderr
+    assert "has no label" not in res.stderr
+    assert "NEWEST data disc" not in res.stderr
+    assert "you may eject the META disc" not in res.stderr
+    assert not _runs(tmp_path)
 
 
 def test_on_the_meta_disc_q_at_the_question_for_the_highest_quits(tmp_path: Path) -> None:
