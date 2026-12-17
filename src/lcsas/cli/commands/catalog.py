@@ -394,10 +394,14 @@ def _warn_unrecorded_splits(args: argparse.Namespace, output_db: Path) -> None:
     not it has packs to stage (#1157).  Splitting again would void the
     share cards already handed out; ``password split --record-existing``
     records the existing split from one card.  Each active repository
-    with that drift gets the warning, named by its table (else its
+    with that drift gets the warning once, named by its table (else its
     catalog name), in that order; a split table the config join refuses
-    gets :func:`_warn_refused_split_table` in its place.  Needs
-    ``--config`` to know which repositories are split.
+    gets :func:`_warn_refused_split_table`.  While the join refuses a
+    table or leaves one unplaced, a repository with no table placed on
+    it gets no warning from ``[defaults]``: the table may well be its
+    own, so ``[defaults]``' split could be the wrong one, and the name
+    may be one ``--repo`` cannot use.  Needs ``--config`` to know which
+    repositories are split.
     """
     from lcsas.config.table_join import Reads, TableJoin
     from lcsas.db.password_state import password_states
@@ -422,11 +426,21 @@ def _warn_unrecorded_splits(args: argparse.Namespace, output_db: Path) -> None:
                 join.find(name)
             except ValueError as exc:
                 said.append((name, exc, 0, 0))
+        # A refused or unplaced table may be the one a repository with
+        # no table placed on it really has: say nothing from [defaults].
+        tables_in_doubt = bool(join.refused) or bool(join.unplaced_tables())
+        named: set[str] = set()
         for state in states:
             drift = state.drift
             if drift is None or drift.kind != "unrecorded":
                 continue
-            said.append((drift.key or drift.name, None, drift.k, drift.n))
+            if drift.key is None and tables_in_doubt:
+                continue
+            label = drift.key or drift.name
+            if label in named:
+                continue
+            named.add(label)
+            said.append((label, None, drift.k, drift.n))
         for name, refusal, k, n in sorted(said, key=lambda s: s[0]):
             if refusal is not None:
                 _warn_refused_split_table(conn, join, config, name, refusal)

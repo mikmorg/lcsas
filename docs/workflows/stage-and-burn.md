@@ -323,9 +323,11 @@ machines, or when staging in advance for an unattended burn.
    disagrees with the recorded split (KEY-08); the override is logged
    as a volume event. Without it, a `SplitDriftError` aborts the stage so a
    disc never prints share instructions that contradict the real split
-   (`cmd_stage`). Every active repository is checked, whether or not
-   it has packs to stage (every disc carries each active repository's
-   marker and pages, #1157); a retired repository is never checked. The
+   (`cmd_stage`). When there is anything to stage, every active
+   repository is checked, whether or not it has packs to stage (every
+   disc carries each active repository's marker and pages, #1157); a
+   retired repository is never checked. `lcsas consolidate` stages too,
+   so it refuses the same way. The
    check runs before the burn session is created, so a refused stage
    leaves no burn session and nothing in the staging area (#747). With
    the override, every volume of the session logs it. It does not

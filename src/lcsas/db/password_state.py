@@ -426,8 +426,8 @@ class PasswordStates(Sequence[PasswordState]):
     ) -> Drift | None:
         """The first split drift, by repo_id: among the active catalog
         repositories, or with *within* among exactly those IDs, whatever
-        their status (the repositories a stage has packs of).  None
-        without a config."""
+        their status (``estate card`` passes each repository it
+        prints, one at a time).  None without a config."""
         if within is not None:
             for repo_id in sorted(set(within)):
                 drift = self._drift(repo_id)

@@ -244,7 +244,9 @@ def test_a_retired_set_with_drift_never_refuses(
     """#1157 covers the ACTIVE repositories only: videos, retired with
     its table kept, drifts in *scenario* and the stage goes ahead, with
     no word of drift and no NOTE.  A stage never burns a retired set
-    again (#1020), so its new packs are left out too."""
+    again (#1020): with new packs of it on no disc a bare stage refuses
+    for that reason, so that case stages ``--repo documents photos``, as
+    that refusal tells the owner to."""
     table, record, _says = _SCENARIOS[scenario]
     a = archive(tmp_path, [
         Repo("photos", SPLIT_2_OF_3, record=(2, 3, 4242)),
@@ -252,11 +254,15 @@ def test_a_retired_set_with_drift_never_refuses(
         Repo("videos", table, record=record, packs=videos_packs,
              retired=True),
     ])
+    argv = ["--repo", "documents", "photos"] if videos_packs else []
     with said(caplog) as logged:
-        rc = a.stage()
+        rc = a.stage(*argv)
     assert rc == 0
+    # Not a bare "drift": tmp_path's name has it, and so do the paths
+    # in other warnings.
     assert [(level, text) for level, text in logged
-            if "drift" in text] == []
+            if text.startswith(("password split drift", "Refusing to stage"))
+            or "split drift" in text] == []
     assert int(a.sql("SELECT COUNT(*) FROM volumes")[0][0]) == 1
     assert a.sql("SELECT COUNT(*) FROM volume_events "
                  "WHERE event_type = 'NOTE'") == [(0,)]

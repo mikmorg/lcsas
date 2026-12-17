@@ -226,6 +226,7 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
         # which never holds packs of VERIFIED volumes).  The sources stay
         # VERIFIED until staging succeeded, so a failed stage changes
         # nothing.
+        from lcsas.db.password_state import SplitDriftError
         from lcsas.staging.builder import MissingPacksError
         from lcsas.staging.metadata import MirrorIndexChangedError
 
@@ -246,7 +247,11 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
                 "consolidate' command again."
             )
             return 1
-        except (ValueError, OSError, MissingPacksError) as e:
+        except (ValueError, OSError, MissingPacksError,
+                SplitDriftError) as e:
+            # SplitDriftError: drift in any active repository refuses the
+            # stage, merged volumes' repositories or not (#1157); its text
+            # says how to fix it, and nothing was changed yet.
             logger.error("Staging failed: %s", e)
             if isinstance(e, OSError) and "Insufficient disk space" in str(e):
                 # #1097: the stage's advice names 'stage --max-volumes',
