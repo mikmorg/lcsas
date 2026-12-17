@@ -18,7 +18,6 @@ index parsing → tree traversal → file extraction.
 from __future__ import annotations
 
 import base64
-import dataclasses
 import errno
 import hashlib
 import io
@@ -40,6 +39,7 @@ from lcsas.restore.restic_fallback import (
     IntegrityError,
     MasterKey,
     PurePythonRestorer,
+    Repository,
     RestoreAbortedError,
     _ascii_lower,
     _clamp_r,
@@ -144,6 +144,12 @@ def _make_key_file(
 def _encrypt_with_master(plaintext: bytes) -> bytes:
     """Encrypt with the fixed test master key."""
     return _encrypt_data(MASTER_ENCRYPT, MASTER_MAC_K, MASTER_MAC_R, plaintext)
+
+
+def _repository(repo: Path) -> Repository:
+    """The repository at *repo*, read with the fixed test master key."""
+    return Repository(repo, MasterKey(
+        encrypt=MASTER_ENCRYPT, mac_k=MASTER_MAC_K, mac_r=MASTER_MAC_R))
 
 
 def _build_test_repo(tmp_path: Path) -> Path:
@@ -464,10 +470,12 @@ class TestSnapshotOrder:
             (repo / "snapshots" / name).write_bytes(b"")
         r = PurePythonRestorer(repo_path=repo, password=PASSWORD)
 
-        def _fake_read(path: Path) -> dict[str, str]:
-            return {"time": times[path.name], "tree": "t" + path.name}
+        def _fake_read(name: str) -> dict[str, str]:
+            snap = name.split("/")[1]
+            return {"time": times[snap], "tree": "t" + snap}
 
-        r._read_json_file = _fake_read  # type: ignore[method-assign]
+        r._repo = _repository(repo)
+        r._repo.read_doc = _fake_read  # type: ignore[method-assign]
         r._load_snapshots()
         return r
 
@@ -1343,7 +1351,7 @@ class TestUnsupportedNodeType:
         )
 
         restorer = PurePythonRestorer(repo, password=PASSWORD)
-        restorer._ensure_loaded()
+        restorer.list_snapshots()
         snap = restorer._find_snapshot(snap_id)
         assert restorer._count_files(snap.tree) == 1
         target = tmp_path / "restored_untyped"
@@ -1830,22 +1838,20 @@ class TestCorruptKeyFiles:
         assert "1 more could not be read" in str(exc.value)
 
 
-# ── _decrypt_file Compression Tests ─────────────────────────────
+# ── Repository.read_doc Compression Tests ───────────────────────
 
-class TestDecryptFileCompressionPaths:
-    """Cover _decrypt_file repo-v2 prefix handling (lines 485, 488)."""
+class TestReadDocCompressionPaths:
+    """Cover the repo-v2 prefix byte of repository files (read_doc)."""
 
-    def test_decrypt_file_zstd_prefix(self, tmp_path):
-        """Line 485: v2 file with \\x02 prefix + zstd frame is decompressed."""
-        from lcsas.restore.restic_fallback import _HAS_ZSTD, PurePythonRestorer
+    def test_read_doc_zstd_prefix(self, tmp_path):
+        """A v2 file with the \\x02 prefix + a zstd frame is decompressed."""
+        from lcsas.restore.restic_fallback import _HAS_ZSTD
         if not _HAS_ZSTD:
             pytest.skip("zstandard not installed")
         import zstandard as zstd  # type: ignore[import-not-found]
 
-        mk = MasterKey(encrypt=MASTER_ENCRYPT, mac_k=MASTER_MAC_K, mac_r=MASTER_MAC_R)
         repo = tmp_path / "repo"
         repo.mkdir()
-        _make_key_file(mk, PASSWORD, repo)
 
         # Build a v2-style compressed file: \x02 + zstd frame
         original_json = json.dumps({"version": 2, "id": "zstd-test"}).encode()
@@ -1854,99 +1860,63 @@ class TestDecryptFileCompressionPaths:
         v2_payload = b"\x02" + compressed
 
         enc = _encrypt_data(MASTER_ENCRYPT, MASTER_MAC_K, MASTER_MAC_R, v2_payload)
-        config_path = repo / "config"
-        config_path.write_bytes(enc)
+        (repo / "config").write_bytes(enc)
 
-        # Just loading the config via repo_info exercises _decrypt_file with zstd
-        (repo / "index").mkdir()
-        (repo / "snapshots").mkdir()
-
-        restorer = PurePythonRestorer(repo, password=PASSWORD)
-        restorer._load_key()
-        restorer._blob_index = {}
-        restorer._snapshots = []
-
-        result = json.loads(restorer._decrypt_file(config_path))
+        result = _repository(repo).read_doc("config")
         assert result["id"] == "zstd-test"
 
-    def test_decrypt_file_strip_prefix_only(self, tmp_path):
-        """Line 488: v2 file with \\x00 prefix (uncompressed) strips byte."""
-        mk = MasterKey(encrypt=MASTER_ENCRYPT, mac_k=MASTER_MAC_K, mac_r=MASTER_MAC_R)
+    def test_read_doc_strip_prefix_only(self, tmp_path):
+        """A v2 file with the \\x00 prefix (uncompressed) strips the byte."""
         repo = tmp_path / "repo"
         repo.mkdir()
-        _make_key_file(mk, PASSWORD, repo)
 
         original_json = json.dumps({"key": "value"}).encode()
         # Prefix \x00 means uncompressed v2 — just strip the byte
         v2_payload = b"\x00" + original_json
         enc = _encrypt_data(MASTER_ENCRYPT, MASTER_MAC_K, MASTER_MAC_R, v2_payload)
+        (repo / "config").write_bytes(enc)
 
-        config_path = repo / "config"
-        config_path.write_bytes(enc)
-
-        restorer = PurePythonRestorer(repo, password=PASSWORD)
-        restorer._load_key()
-        restorer._blob_index = {}
-        restorer._snapshots = []
-
-        result = json.loads(restorer._decrypt_file(config_path))
+        result = _repository(repo).read_doc("config")
         assert result["key"] == "value"
 
-    def test_decrypt_file_prefix_x01_strip(self, tmp_path):
-        """Line 488: v2 file with \\x01 prefix (uncompressed variant) strips byte."""
-        mk = MasterKey(encrypt=MASTER_ENCRYPT, mac_k=MASTER_MAC_K, mac_r=MASTER_MAC_R)
+    def test_read_doc_prefix_x01_strip(self, tmp_path):
+        """A v2 file with the \\x01 prefix (uncompressed variant) strips
+        the byte."""
         repo = tmp_path / "repo"
         repo.mkdir()
-        _make_key_file(mk, PASSWORD, repo)
 
         original_json = json.dumps({"x01": True}).encode()
         v2_payload = b"\x01" + original_json
         enc = _encrypt_data(MASTER_ENCRYPT, MASTER_MAC_K, MASTER_MAC_R, v2_payload)
+        (repo / "config").write_bytes(enc)
 
-        config_path = repo / "config"
-        config_path.write_bytes(enc)
-
-        restorer = PurePythonRestorer(repo, password=PASSWORD)
-        restorer._load_key()
-        restorer._blob_index = {}
-        restorer._snapshots = []
-
-        result = json.loads(restorer._decrypt_file(config_path))
+        result = _repository(repo).read_doc("config")
         assert result["x01"] is True
 
 
-# ── _load_index Error Path Tests ─────────────────────────────────
+# ── Repository.index Error Path Tests ────────────────────────────
 
 class TestLoadIndexErrorPaths:
-    """Cover _load_index error paths (lines 496, 511, 516)."""
+    """Cover the index loader's error paths (Repository.index)."""
 
     def test_missing_index_dir_raises(self, tmp_path):
-        """Line 496: FileNotFoundError when index directory absent."""
+        """FileNotFoundError when the index directory is absent."""
         repo = tmp_path / "repo"
         repo.mkdir()
-        _make_key_file(
-            MasterKey(encrypt=MASTER_ENCRYPT, mac_k=MASTER_MAC_K, mac_r=MASTER_MAC_R),
-            PASSWORD, repo,
-        )
-        restorer = PurePythonRestorer(repo, password=PASSWORD)
-        restorer._load_key()
         with pytest.raises(FileNotFoundError, match="Index directory not found"):
-            restorer._load_index()
+            _repository(repo).index()
 
     def test_index_dir_non_file_skipped(self, tmp_path):
-        """Line 506: non-file entry in index directory is skipped gracefully."""
+        """A non-file entry in the index directory is skipped gracefully."""
         repo = _build_test_repo(tmp_path)
         # Add a subdirectory inside the index dir
         (repo / "index" / "subdir").mkdir()
-        restorer = PurePythonRestorer(repo, password=PASSWORD)
-        restorer._load_key()
         # Should not crash — subdir is silently skipped
-        restorer._load_index()
-        assert restorer._blob_index is not None
-        assert len(restorer._blob_index) == 4  # original 4 blobs still indexed
+        index = _repository(repo).index()
+        assert len(index) == 4  # original 4 blobs still indexed
 
     def test_superseded_index_skipped(self, tmp_path):
-        """Lines 511, 516: blob from superseded index is not indexed."""
+        """A blob from a superseded index file is not indexed."""
         repo = _build_test_repo(tmp_path)
         index_dir = repo / "index"
 
@@ -1967,13 +1937,11 @@ class TestLoadIndexErrorPaths:
             _encrypt_with_master(superseding_doc)
         )
 
-        restorer = PurePythonRestorer(repo, password=PASSWORD)
-        restorer._load_key()
-        restorer._load_index()
+        index = _repository(repo).index()
         # The original pack's blobs should be gone (superseded)
-        assert dummy_blob_id not in (restorer._blob_index or {})
+        assert dummy_blob_id not in index
         # No blobs at all since superseding index has empty packs
-        assert restorer._blob_index == {}
+        assert dict(index) == {}
 
 
 # ── _load_snapshots Error Path Tests ────────────────────────────
@@ -1991,10 +1959,8 @@ class TestLoadSnapshotsErrorPaths:
         )
         (repo / "index").mkdir()
         restorer = PurePythonRestorer(repo, password=PASSWORD)
-        restorer._load_key()
-        restorer._blob_index = {}
         with pytest.raises(FileNotFoundError, match="Snapshots directory not found"):
-            restorer._load_snapshots()
+            restorer.list_snapshots()
 
     def test_snapshot_dir_with_subdir_skipped(self, tmp_path):
         """Line 541: non-file entries in snapshots directory are skipped."""
@@ -2059,13 +2025,13 @@ class TestReadBlobErrorPaths:
         """
         repo = _build_test_repo(tmp_path)
         restorer = PurePythonRestorer(repo, password=PASSWORD, interactive=False)
-        restorer._ensure_loaded()
-        assert restorer._blob_index
+        index = restorer.repository.index()
+        assert index
         for pack in (repo / "data").rglob("*"):
             if pack.is_file():
                 pack.unlink()
         with pytest.raises(FileNotFoundError, match="Pack file not found"):
-            restorer._read_blob(next(iter(restorer._blob_index)))
+            restorer._read_blob(next(iter(index)))
 
     def test_blob_not_in_index_raises(self, tmp_path):
         """Line 619: KeyError when blob_id absent from index."""
@@ -2076,44 +2042,23 @@ class TestReadBlobErrorPaths:
             restorer._read_blob("b" * 64)
 
     def test_blob_hash_mismatch_raises(self, tmp_path):
-        """Line 640: IntegrityError when blob content hash doesn't match blob_id."""
-        from lcsas.restore.restic_fallback import BlobLocation
-        repo = _build_test_repo(tmp_path)
-        restorer = PurePythonRestorer(repo, password=PASSWORD)
-        restorer._ensure_loaded()
+        """IntegrityError when the blob's content hash doesn't match its id."""
+        from .tier3_repo_builder import Blob, build_repo
 
-        # Create a pack file with content that won't match its blob_id
-        garbage_content = b"wrong content"
-        encrypted = _encrypt_data(MASTER_ENCRYPT, MASTER_MAC_K, MASTER_MAC_R, garbage_content)
-        fake_pack_id = "c" * 64
-        pack_dir = repo / "data" / fake_pack_id[:2]
-        pack_dir.mkdir(parents=True, exist_ok=True)
-        pack_file = pack_dir / fake_pack_id
-        pack_file.write_bytes(encrypted)
-
-        # Inject a fake blob_id that won't match SHA-256 of garbage_content
-        fake_blob_id = "d" * 64
-        assert restorer._blob_index is not None
-        restorer._blob_index[fake_blob_id] = BlobLocation(
-            pack_id=fake_pack_id,
-            offset=0,
-            length=len(encrypted),
-            blob_type="data",
-        )
-
+        # A blob whose id is not the SHA-256 of its content.
+        repo = build_repo(tmp_path, {"f": [Blob(b"wrong content",
+                                                blob_id="d" * 64)]})
         with pytest.raises(IntegrityError, match="Blob content hash mismatch"):
-            restorer._read_blob(fake_blob_id)
+            _repository(repo).read_blob("d" * 64)
 
     def test_read_blob_zstd_compressed(self, tmp_path):
-        """Lines 634-635: zstd-compressed pack blob is decompressed correctly."""
-        from lcsas.restore.restic_fallback import _HAS_ZSTD, BlobLocation
+        """A zstd-compressed pack blob is decompressed correctly."""
+        from lcsas.restore.restic_fallback import _HAS_ZSTD
         if not _HAS_ZSTD:
             pytest.skip("zstandard not installed")
         import zstandard as zstd  # type: ignore[import-not-found]
 
-        repo = _build_test_repo(tmp_path)
-        restorer = PurePythonRestorer(repo, password=PASSWORD)
-        restorer._ensure_loaded()
+        from .tier3_repo_builder import Blob, build_repo
 
         # Build a zstd-compressed blob (no type prefix for pack blobs)
         original_content = b"compressed pack blob content"
@@ -2121,25 +2066,11 @@ class TestReadBlobErrorPaths:
         cctx = zstd.ZstdCompressor()
         compressed = cctx.compress(original_content)
 
-        # Encrypt compressed data (pack blobs start directly with zstd magic)
-        encrypted = _encrypt_data(MASTER_ENCRYPT, MASTER_MAC_K, MASTER_MAC_R, compressed)
-        fake_pack_id = "e" * 64
-        pack_dir = repo / "data" / fake_pack_id[:2]
-        pack_dir.mkdir(parents=True, exist_ok=True)
-        pack_file = pack_dir / fake_pack_id
-        pack_file.write_bytes(encrypted)
-
-        assert restorer._blob_index is not None
-        restorer._blob_index[blob_id] = BlobLocation(
-            pack_id=fake_pack_id,
-            offset=0,
-            length=len(encrypted),
-            blob_type="data",
-            uncompressed_length=len(original_content),
-        )
-
-        result = restorer._read_blob(blob_id)
-        assert result == original_content
+        # Pack blobs start directly with the zstd magic.
+        repo = build_repo(tmp_path, {"f": [Blob(
+            compressed, blob_id=blob_id,
+            uncompressed_length=len(original_content))]})
+        assert _repository(repo).read_blob(blob_id) == original_content
 
     def test_read_blob_corrupt_zstd_frame_raises_integrity_not_zstderror(
         self, tmp_path
@@ -2148,54 +2079,34 @@ class TestReadBlobErrorPaths:
         corrupt must surface as IntegrityError -- a 'bad blob' the tolerant
         tier-3 restore records and skips -- NOT a raw ZstdError that escapes
         and aborts the whole last-resort restore."""
-        from lcsas.restore.restic_fallback import (
-            _ZSTD_MAGIC,
-            BlobLocation,
-            IntegrityError,
-        )
+        from lcsas.restore.restic_fallback import _ZSTD_MAGIC, IntegrityError
 
-        repo = _build_test_repo(tmp_path)
-        restorer = PurePythonRestorer(repo, password=PASSWORD)
-        restorer._ensure_loaded()
+        from .tier3_repo_builder import Blob, build_repo
 
         # Valid zstd magic + garbage body → decompression raises, whichever
         # decoder (native or pure) is active.  MAC-valid: we encrypt it.
         corrupt = _ZSTD_MAGIC + b"\xff" * 64
         blob_id = hashlib.sha256(b"intended-original-content").hexdigest()
-        encrypted = _encrypt_data(
-            MASTER_ENCRYPT, MASTER_MAC_K, MASTER_MAC_R, corrupt
-        )
-        pack_id = "d" * 64
-        pack_dir = repo / "data" / pack_id[:2]
-        pack_dir.mkdir(parents=True, exist_ok=True)
-        (pack_dir / pack_id).write_bytes(encrypted)
-
-        assert restorer._blob_index is not None
-        restorer._blob_index[blob_id] = BlobLocation(
-            pack_id=pack_id,
-            offset=0,
-            length=len(encrypted),
-            blob_type="data",
+        repo = build_repo(tmp_path, {"f": [Blob(
+            corrupt, blob_id=blob_id,
             uncompressed_length=100,  # index says compressed → decompress it
-        )
+        )]})
 
         # IntegrityError (not ZstdError): if a raw ZstdError escaped, this
         # pytest.raises would not match and the test would error out.
         with pytest.raises(IntegrityError):
-            restorer._read_blob(blob_id)
+            _repository(repo).read_blob(blob_id)
 
     def test_uncompressed_blob_with_zstd_magic_roundtrips(self, tmp_path):
         """RST-02: a blob whose *content* is a zstd frame, stored uncompressed
         (index entry has no uncompressed_length), must be returned verbatim —
         never decompressed.  Pre-fix this raised IntegrityError."""
-        from lcsas.restore.restic_fallback import _HAS_ZSTD, BlobLocation
+        from lcsas.restore.restic_fallback import _HAS_ZSTD
         if not _HAS_ZSTD:
             pytest.skip("zstandard not installed")
         import zstandard as zstd  # type: ignore[import-not-found]
 
-        repo = _build_test_repo(tmp_path)
-        restorer = PurePythonRestorer(repo, password=PASSWORD)
-        restorer._ensure_loaded()
+        from .tier3_repo_builder import Blob, build_repo
 
         # The stored content is itself a real zstd frame (an archived .zst
         # file). Restic auto-compression keeps it uncompressed, so the blob
@@ -2205,38 +2116,20 @@ class TestReadBlobErrorPaths:
         assert original_content[:4] == b"\x28\xb5\x2f\xfd"
         blob_id = hashlib.sha256(original_content).hexdigest()
 
-        encrypted = _encrypt_data(
-            MASTER_ENCRYPT, MASTER_MAC_K, MASTER_MAC_R, original_content
-        )
-        fake_pack_id = "f" * 64
-        pack_dir = repo / "data" / fake_pack_id[:2]
-        pack_dir.mkdir(parents=True, exist_ok=True)
-        (pack_dir / fake_pack_id).write_bytes(encrypted)
-
-        assert restorer._blob_index is not None
-        restorer._blob_index[blob_id] = BlobLocation(
-            pack_id=fake_pack_id,
-            offset=0,
-            length=len(encrypted),
-            blob_type="data",
-            uncompressed_length=None,  # index silent => stored uncompressed
-        )
-
-        result = restorer._read_blob(blob_id)
-        assert result == original_content
+        # uncompressed_length None: index silent => stored uncompressed
+        repo = build_repo(tmp_path, {"f": [Blob(original_content)]})
+        assert _repository(repo).read_blob(blob_id) == original_content
 
     def test_compressed_blob_decompresses_via_index_hint(self, tmp_path):
         """RST-02 regression guard: a compressed blob whose decompressed form
         happens to also start with the zstd magic still decompresses, driven
         purely by the index uncompressed_length hint."""
-        from lcsas.restore.restic_fallback import _HAS_ZSTD, BlobLocation
+        from lcsas.restore.restic_fallback import _HAS_ZSTD
         if not _HAS_ZSTD:
             pytest.skip("zstandard not installed")
         import zstandard as zstd  # type: ignore[import-not-found]
 
-        repo = _build_test_repo(tmp_path)
-        restorer = PurePythonRestorer(repo, password=PASSWORD)
-        restorer._ensure_loaded()
+        from .tier3_repo_builder import Blob, build_repo
 
         # Inner content is itself a zstd frame; the blob is then compressed
         # again, so BOTH the stored bytes and the decompressed bytes begin
@@ -2248,63 +2141,30 @@ class TestReadBlobErrorPaths:
         compressed = cctx.compress(original_content)
         assert compressed[:4] == b"\x28\xb5\x2f\xfd"
 
-        encrypted = _encrypt_data(
-            MASTER_ENCRYPT, MASTER_MAC_K, MASTER_MAC_R, compressed
-        )
-        fake_pack_id = "0" * 64
-        pack_dir = repo / "data" / fake_pack_id[:2]
-        pack_dir.mkdir(parents=True, exist_ok=True)
-        (pack_dir / fake_pack_id).write_bytes(encrypted)
-
-        assert restorer._blob_index is not None
-        restorer._blob_index[blob_id] = BlobLocation(
-            pack_id=fake_pack_id,
-            offset=0,
-            length=len(encrypted),
-            blob_type="data",
-            uncompressed_length=len(original_content),
-        )
-
-        result = restorer._read_blob(blob_id)
-        assert result == original_content
+        repo = build_repo(tmp_path, {"f": [Blob(
+            compressed, blob_id=blob_id,
+            uncompressed_length=len(original_content))]})
+        assert _repository(repo).read_blob(blob_id) == original_content
 
     def test_legacy_index_no_hint_magic_fallback(self, tmp_path):
         """RST-02: index-silent legacy path — a genuinely compressed blob with
         no uncompressed_length still decompresses, because the raw bytes do not
         hash to the blob id, so the magic-sniff fallback fires."""
-        from lcsas.restore.restic_fallback import _HAS_ZSTD, BlobLocation
+        from lcsas.restore.restic_fallback import _HAS_ZSTD
         if not _HAS_ZSTD:
             pytest.skip("zstandard not installed")
         import zstandard as zstd  # type: ignore[import-not-found]
 
-        repo = _build_test_repo(tmp_path)
-        restorer = PurePythonRestorer(repo, password=PASSWORD)
-        restorer._ensure_loaded()
+        from .tier3_repo_builder import Blob, build_repo
 
         original_content = b"legacy compressed blob, index has no hint"
         blob_id = hashlib.sha256(original_content).hexdigest()
         cctx = zstd.ZstdCompressor()
         compressed = cctx.compress(original_content)
 
-        encrypted = _encrypt_data(
-            MASTER_ENCRYPT, MASTER_MAC_K, MASTER_MAC_R, compressed
-        )
-        fake_pack_id = "1" * 64
-        pack_dir = repo / "data" / fake_pack_id[:2]
-        pack_dir.mkdir(parents=True, exist_ok=True)
-        (pack_dir / fake_pack_id).write_bytes(encrypted)
-
-        assert restorer._blob_index is not None
-        restorer._blob_index[blob_id] = BlobLocation(
-            pack_id=fake_pack_id,
-            offset=0,
-            length=len(encrypted),
-            blob_type="data",
-            uncompressed_length=None,  # legacy index: silent
-        )
-
-        result = restorer._read_blob(blob_id)
-        assert result == original_content
+        # uncompressed_length None: a legacy index is silent
+        repo = build_repo(tmp_path, {"f": [Blob(compressed, blob_id=blob_id)]})
+        assert _repository(repo).read_blob(blob_id) == original_content
 
 
 # ── _restore_tree Security / Error Path Tests ────────────────────
@@ -2584,7 +2444,7 @@ class TestCountFilesEdgeCases:
         (repo / "snapshots" / snap_id).write_bytes(_encrypt_with_master(snap_doc))
 
         restorer = PurePythonRestorer(repo, password=PASSWORD)
-        restorer._ensure_loaded()
+        restorer.list_snapshots()
         # Should count 1 (not 2) because subtree is visited only once
         count = restorer._count_files(root_tree_id)
         assert count == 1
@@ -2593,7 +2453,7 @@ class TestCountFilesEdgeCases:
         """Lines 773-776: missing/corrupt tree blob causes early return."""
         repo = _build_test_repo(tmp_path)
         restorer = PurePythonRestorer(repo, password=PASSWORD)
-        restorer._ensure_loaded()
+        restorer.list_snapshots()
         # Request count for a tree blob that doesn't exist — should return 0
         count = restorer._count_files("f" * 64)
         assert count == 0
@@ -2620,7 +2480,7 @@ class TestProgressPrePassReadError:
     def test_count_files_stops_at_the_unreadable_tree(self, tmp_path, monkeypatch):
         repo = _build_test_repo(tmp_path)
         restorer = PurePythonRestorer(repo, password=PASSWORD)
-        restorer._ensure_loaded()
+        restorer.list_snapshots()
         self._eio_on_subdir_tree(restorer, monkeypatch)
         root = restorer._latest_snapshot().tree
         assert restorer._count_files(root) == 1
@@ -2630,7 +2490,7 @@ class TestProgressPrePassReadError:
         repo = _build_test_repo(tmp_path)
         restorer = PurePythonRestorer(repo, password=PASSWORD)
         assert restorer._progress_enabled
-        restorer._ensure_loaded()
+        restorer.list_snapshots()
         self._eio_on_subdir_tree(restorer, monkeypatch)
 
         target = tmp_path / "out"
@@ -2729,7 +2589,7 @@ class TestApplyMetadataOSErrors:
         """Lines 828-829: chmod OSError is caught and logged."""
         repo = _build_test_repo(tmp_path)
         restorer = PurePythonRestorer(repo, password=PASSWORD)
-        restorer._ensure_loaded()
+        restorer.list_snapshots()
 
         test_file = tmp_path / "testfile.txt"
         test_file.write_bytes(b"data")
@@ -2747,7 +2607,7 @@ class TestApplyMetadataOSErrors:
         """Lines 839-840: utime OSError is caught and logged."""
         repo = _build_test_repo(tmp_path)
         restorer = PurePythonRestorer(repo, password=PASSWORD)
-        restorer._ensure_loaded()
+        restorer.list_snapshots()
 
         test_file = tmp_path / "testfile.txt"
         test_file.write_bytes(b"data")
@@ -2764,7 +2624,7 @@ class TestApplyMetadataOSErrors:
         """Lines 852-853: setxattr OSError is caught and logged."""
         repo = _build_test_repo(tmp_path)
         restorer = PurePythonRestorer(repo, password=PASSWORD)
-        restorer._ensure_loaded()
+        restorer.list_snapshots()
 
         test_file = tmp_path / "testfile.txt"
         test_file.write_bytes(b"data")
@@ -2942,13 +2802,22 @@ class TestRestoreAborts:
     @staticmethod
     def _on_a_missing_disc(r: PurePythonRestorer, blob_ids: set[str]) -> None:
         """The index puts these blobs in a pack on a disc that is never
-        inserted, so reading one asks for that disc."""
-        r._ensure_loaded()
-        assert r._blob_index is not None
-        for blob_id in blob_ids:
-            r._blob_index[blob_id] = dataclasses.replace(
-                r._blob_index[blob_id], pack_id="ff" * 32,
-            )
+        inserted, so reading one asks for that disc: its file is written
+        again with them in a pack of their own, ``ff...``, at the same
+        places."""
+        from .tier3_repo_builder import write_doc
+
+        (index_file,) = (r.repo_path / "index").iterdir()
+        doc = _repository(r.repo_path).read_doc(f"index/{index_file.name}")
+        moved: list[dict[str, object]] = []
+        for pack in doc["packs"]:
+            moved += [b for b in pack["blobs"] if b["id"] in blob_ids]
+            pack["blobs"] = [b for b in pack["blobs"]
+                             if b["id"] not in blob_ids]
+        assert len(moved) == len(blob_ids)
+        doc["packs"].append({"id": "ff" * 32, "blobs": moved})
+        index_file.unlink()
+        write_doc(r.repo_path, "index", doc)
 
     def _data_packs_missing(self, r: PurePythonRestorer) -> None:
         """Every data blob asks for a disc that is never inserted."""

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import collections
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -34,15 +33,14 @@ def _restore_counting(
     restorer = fb.PurePythonRestorer(repo, password=PASSWORD,
                                      interactive=False)
     reads: collections.Counter[str] = collections.Counter()
-    real = fb.PurePythonRestorer._decode_blob
+    real = fb.Repository.read_blob
 
-    def spy(self: fb.PurePythonRestorer, blob_id: str, loc: Any,
-            plaintext: bytes) -> bytes:
-        if loc.blob_type == "tree":
+    def spy(self: fb.Repository, blob_id: str) -> bytes:
+        if self.index()[blob_id].blob_type == "tree":
             reads[blob_id] += 1
-        return real(self, blob_id, loc, plaintext)
+        return real(self, blob_id)
 
-    monkeypatch.setattr(fb.PurePythonRestorer, "_decode_blob", spy)
+    monkeypatch.setattr(fb.Repository, "read_blob", spy)
     target = tmp_path / "out"
     restorer.restore(target)
     assert restorer.failures == 0

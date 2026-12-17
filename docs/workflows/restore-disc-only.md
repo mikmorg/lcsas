@@ -268,8 +268,9 @@ effort (`PurePythonRestorer._restore_tree()` / `_apply_metadata()`).
 - Compression: uncompressed restic v1, zstd v2. Compression is
   discriminated by the index's `uncompressed_length` field, with a
   magic-bytes fallback for v1/legacy indexes
-  (`PurePythonRestorer._read_blob()`); standalone repository files use a
-  compression-type prefix byte (`_decrypt_file()`).
+  (`Repository.read_blob()`); standalone repository files use a
+  compression-type prefix byte (`_unpack_repo_file()`, read by
+  `Repository.read_doc()`).
 - Pack layout: two-level (discs and rustic mirrors alike) or flat
   (legacy) (`PurePythonRestorer._find_pack_path()`).
 
@@ -615,26 +616,26 @@ All symbol references below are to
 4. **Pack blob read.** Look up the blob in the merged
    `metadata/<repo>/index/` files (`pack_id`, `offset`, `length`,
    `type`, `uncompressed_length`)
-   (`_load_index()`). Superseded
-   index files are skipped (first pass of `_load_index()`).
+   (`Repository.index()`). Superseded
+   index files are skipped (`Repository.index()`).
 5. **Locate the pack** under `data/<prefix>/<id>` or `data/<id>`
    (`PurePythonRestorer._find_pack_path()`), seek to
    `offset`, read `length` bytes.
 6. **AES-256-CTR decrypt** the blob using the master key
-   (`_read_blob()` → `_decrypt()`). The pure-Python
+   (`Repository.read_blob()` → `_decrypt_authenticated()`). The pure-Python
    AES implementation is in `src/lcsas/restore/_aes_pure.py` and is
    exercised against NIST FIPS-197 / SP 800-38A vectors in
    `tests/unit/test_aes_pure.py` (`TestAESEncryptBlock`, `TestAESCTR`).
 7. **zstd-decompress** when the index entry carries
    `uncompressed_length` (repository v2), with a magic-bytes
    (`\x28\xB5\x2F\xFD`) fallback for legacy/v1 indexes
-   (`_read_blob()`). For standalone
+   (`Repository.read_blob()`). For standalone
    files (`index/`, `snapshots/`) a leading compression-type byte is
-   stripped first (`_decrypt_file()`). Decompression uses the
+   stripped first (`_unpack_repo_file()`). Decompression uses the
    `zstandard` package when installed, else the bundled pure-Python
    decoder (`_decompress_zstd()`; `src/lcsas/restore/_zstd_pure.py`).
 8. **Check** that the decrypted blob's SHA-256 equals the blob ID
-   (`_read_blob()`).
+   (`Repository.read_blob()`).
 
 **Expected outcome:** Plaintext file content or tree JSON, with
 integrity proven by MAC + SHA-256.
@@ -642,7 +643,7 @@ integrity proven by MAC + SHA-256.
 **Variant axes that apply:**
 
 - Repository format: v1 (no compression-type prefix) and v2 (zstd-capable)
-  (`_decrypt_file()`).
+  (`_unpack_repo_file()`).
 - Compression: `zstandard` package when installed, else the bundled
   pure-Python decoder (`_decompress_zstd()` /
   `src/lcsas/restore/_zstd_pure.py`).
@@ -674,8 +675,9 @@ integrity proven by MAC + SHA-256.
 **Source refs:**
 module docstring crypto-stack table, `_poly1305_mac()`,
 `_decrypt_authenticated()`, `_load_master_key()`, `try_keys()`
-(KDF + AE), `_decrypt_file()` / `_load_index()` / `_load_snapshots()`
-(file/index/snapshot decryption), `_read_blob()` (blob read + check) —
+(KDF + AE), `Repository.read_doc()` / `Repository.index()` /
+`_load_snapshots()` (file/index/snapshot decryption),
+`Repository.read_blob()` (blob read + check) —
 all in `src/lcsas/restore/restic_fallback.py`;
 `src/lcsas/restore/_aes_pure.py`;
 `tests/unit/test_aes_pure.py`.

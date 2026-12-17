@@ -103,14 +103,14 @@ def snapshot_coverage(
     )
     result = SnapshotCoverage()
     with quiet_log():
-        restorer._ensure_loaded()
+        repo = restorer.repository
         others = _other_locations(restorer)
         # A pack the reader locates a listed-twice blob in is walked as
         # not held, so every snapshot that uses it says so; its other
         # locations are added below.
         per_snapshot = restorer.missing_packs_by_snapshot(
             set(held_packs) - others.keys())
-    index = restorer._blob_index or {}
+    index = repo.index()
     result.index_packs = frozenset(
         {loc.pack_id for loc in index.values()}
         | {o for locs in others.values() for o in locs})
@@ -146,12 +146,13 @@ def _other_locations(restorer: PurePythonRestorer) -> dict[str, set[str]]:
     not, so no location a reader could pick is missed.  Empty in the
     usual case: rustic stores a blob once.
     """
-    index = restorer._blob_index or {}
+    repo = restorer.repository
+    index = repo.index()
     others: dict[str, set[str]] = {}
     for path in sorted((restorer.repo_path / "index").iterdir()):
         if not path.is_file():
             continue
-        doc = restorer._read_json_file(path)
+        doc = repo.read_doc(f"index/{path.name}")
         for pack in doc.get("packs") or []:
             pack_id = pack["id"]
             for blob in pack.get("blobs") or []:

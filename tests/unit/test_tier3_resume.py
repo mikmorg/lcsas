@@ -39,15 +39,14 @@ def _restore(
         repo, password=PASSWORD, interactive=False, resume=resume,
     )
     reads: collections.Counter[str] = collections.Counter()
-    real = fb.PurePythonRestorer._decode_blob
+    real = fb.Repository.read_blob
 
-    def spy(self: fb.PurePythonRestorer, blob_id: str, loc: Any,
-            plaintext: bytes) -> bytes:
-        if loc.blob_type == "data":
+    def spy(self: fb.Repository, blob_id: str) -> bytes:
+        if self.index()[blob_id].blob_type == "data":
             reads[blob_id] += 1
-        return real(self, blob_id, loc, plaintext)
+        return real(self, blob_id)
 
-    monkeypatch.setattr(fb.PurePythonRestorer, "_decode_blob", spy)
+    monkeypatch.setattr(fb.Repository, "read_blob", spy)
     restorer.restore(target)
     monkeypatch.undo()
     assert restorer.failures == 0
@@ -289,15 +288,14 @@ def _run(repo: Path, target: Path, mp: pytest.MonkeyPatch, *,
     *calls*, when given, gets ("link", name) and ("unlink", name) for
     each os.link and os.unlink (Path.unlink calls it), by file name."""
     reads = collections.Counter[str]()
-    real = fb.PurePythonRestorer._decode_blob
+    real = fb.Repository.read_blob
 
-    def spy(self: fb.PurePythonRestorer, blob_id: str, loc: Any,
-            plaintext: bytes) -> bytes:
-        if loc.blob_type == "data":
+    def spy(self: fb.Repository, blob_id: str) -> bytes:
+        if self.index()[blob_id].blob_type == "data":
             reads[blob_id] += 1
-        return real(self, blob_id, loc, plaintext)
+        return real(self, blob_id)
 
-    mp.setattr(fb.PurePythonRestorer, "_decode_blob", spy)
+    mp.setattr(fb.Repository, "read_blob", spy)
     real_link = _no_link if link_fails else os.link
     real_unlink = os.unlink
 

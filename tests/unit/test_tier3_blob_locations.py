@@ -20,7 +20,13 @@ import pytest
 from lcsas.restore import restic_fallback as fb
 from tests.contract.disc_catalog import Vol, named_discs, write_catalog
 
+from .test_restic_fallback import MASTER_ENCRYPT, MASTER_MAC_K, MASTER_MAC_R
 from .tier3_repo_builder import PASSWORD, build_repo
+
+
+def _repository(path: Path) -> fb.Repository:
+    return fb.Repository(path, fb.MasterKey(
+        encrypt=MASTER_ENCRYPT, mac_k=MASTER_MAC_K, mac_r=MASTER_MAC_R))
 
 
 def _twins(tmp_path: Path) -> tuple[Path, str, str]:
@@ -60,17 +66,16 @@ def test_every_location_is_kept_in_pack_order(tmp_path: Path) -> None:
     repo, first, second = _twins(tmp_path)
     restorer = fb.PurePythonRestorer(repo, password=PASSWORD,
                                      interactive=False)
-    restorer._ensure_loaded()
-    index = restorer._blob_index
-    assert index is not None
+    repository = restorer.repository
+    index = repository.index()
     # Every blob (a, b and the root tree) is in two packs, tried in
-    # pack id order; the one-location dict is still filled for stage.
-    assert set(restorer._blob_more) == set(index)
-    for blob_id, locs in restorer._blob_more.items():
+    # pack id order; the one-location index is still filled for stage.
+    assert set(repository._blob_more) == set(index)
+    for blob_id, locs in repository._blob_more.items():
         assert [loc.pack_id for loc in locs] == sorted(
             loc.pack_id for loc in locs)
         assert index[blob_id] in locs
-    b_locs = [locs for locs in restorer._blob_more.values()
+    b_locs = [locs for locs in repository._blob_more.values()
               if {loc.pack_id for loc in locs} == {first, second}]
     assert len(b_locs) == 1
 
@@ -278,12 +283,10 @@ def test_more_than_16_packs_are_named(
         tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """A blob the index lists in more than 16 packs: the first 16 are
     tried, and a line says so (tier 1 the same)."""
-    restorer = fb.PurePythonRestorer(tmp_path, password=PASSWORD,
-                                     interactive=False)
     locs = [fb.BlobLocation(pack_id=f"{i:02x}" * 32, offset=0, length=40,
                             blob_type="data") for i in range(17)]
     with pytest.raises(FileNotFoundError):
-        restorer._read_blob_any("b1" * 32, locs)
+        _repository(tmp_path)._read_blob_any("b1" * 32, locs)
     err = capsys.readouterr().err
     assert err.count("the index lists a blob in more than 16 packs; "
                      "the first 16 are tried.") == 1, err
@@ -292,24 +295,18 @@ def test_more_than_16_packs_are_named(
 def test_one_pack_listed_twice_is_one_location(tmp_path: Path) -> None:
     """Two index files that list the same entries (a repair, a rebuild):
     one location, not tried twice."""
-    restorer = fb.PurePythonRestorer(tmp_path, password=PASSWORD,
-                                     interactive=False)
-    restorer._blob_index = {}
-    restorer._blob_more = {}
+    repository = _repository(tmp_path)
     loc = fb.BlobLocation(pack_id="aa" * 32, offset=0, length=40,
                           blob_type="data")
-    restorer._merge_index([("b1" * 32, loc)])
-    restorer._merge_index([("b1" * 32, loc)])
-    restorer._order_locations()
-    assert restorer._blob_more == {}
-    assert restorer._blob_index == {"b1" * 32: loc}
+    repository._merge_index([("b1" * 32, loc)])
+    repository._merge_index([("b1" * 32, loc)])
+    repository._order_locations()
+    assert repository._blob_more == {}
+    assert repository._blob_index == {"b1" * 32: loc}
 
 
 def test_a_blob_twice_in_one_index_file(tmp_path: Path) -> None:
-    restorer = fb.PurePythonRestorer(tmp_path, password=PASSWORD,
-                                     interactive=False)
-    restorer._blob_index = {}
-    restorer._blob_more = {}
+    repository = _repository(tmp_path)
     hi = fb.BlobLocation(pack_id="bb" * 32, offset=0, length=40,
                          blob_type="data")
     lo = fb.BlobLocation(pack_id="aa" * 32, offset=80, length=40,
@@ -318,9 +315,9 @@ def test_a_blob_twice_in_one_index_file(tmp_path: Path) -> None:
                                blob_type="data")
     other = fb.BlobLocation(pack_id="cc" * 32, offset=0, length=40,
                             blob_type="data")
-    restorer._merge_index([("b1" * 32, hi), ("c1" * 32, other),
-                           ("b1" * 32, lo), ("b1" * 32, lo_early)])
-    restorer._order_locations()
+    repository._merge_index([("b1" * 32, hi), ("c1" * 32, other),
+                             ("b1" * 32, lo), ("b1" * 32, lo_early)])
+    repository._order_locations()
     # By pack id, then offset; one per pack.  The dict keeps the last.
-    assert restorer._blob_more == {"b1" * 32: [lo_early, hi]}
-    assert restorer._blob_index == {"b1" * 32: lo_early, "c1" * 32: other}
+    assert repository._blob_more == {"b1" * 32: [lo_early, hi]}
+    assert repository._blob_index == {"b1" * 32: lo_early, "c1" * 32: other}
