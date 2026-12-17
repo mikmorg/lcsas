@@ -1155,7 +1155,10 @@ def _cmd_status(args: argparse.Namespace) -> int:
         # waiting volumes were staged for) or keep ISOs, and of each at a
         # location not named yet (#1147).
         plans = burn_plans(conn)
-        anywhere = burn_plans(conn, ANY_LOCATION)
+        # A session that only keeps ISOs is planned there already.
+        anywhere = [plan if plan.location == ANY_LOCATION
+                    else plan_burn(conn, plan.session_id, ANY_LOCATION)
+                    for plan in plans]
         burn_cmds = [
             (plan, [label for label in plan.waiting if label in waiting])
             for plan in plans if plan.waiting

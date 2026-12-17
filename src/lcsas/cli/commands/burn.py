@@ -364,8 +364,8 @@ def _session_to_burn(
     if args.session:
         # Resolved by the burn itself, as before #1009.
         return str(args.session)
-    plans = burn_plans(conn, args.location or None)
-    waiting = [plan for plan in plans if plan.waiting]
+    location = args.location or None
+    waiting = burn_plans(conn, location, waiting_only=True)
     if len(waiting) == 1:
         [plan] = waiting
         # #1204: a session staged by rc7 or older is for no known
@@ -377,6 +377,8 @@ def _session_to_burn(
                     "(%s; %s).", plan.session_id, ", ".join(plan.waiting),
                     for_what)
         return plan.session_id
+    # Only with none waiting are the sessions that keep ISOs planned.
+    plans = waiting or burn_plans(conn, location)
     if waiting:
         logger.error(
             "%d burn sessions are waiting to be burned; name one with "
@@ -394,7 +396,7 @@ def _session_to_burn(
             "lcsas stage"
         )
         return None
-    for plan in waiting or plans:
+    for plan in plans:
         if plan.refused:
             for refusal in plan.refusals:
                 logger.error("  %s", refusal.fix)

@@ -1194,8 +1194,22 @@ def plan_burn(
     session_id = resolve_session_id(conn, session_id)
     if location is None:
         location = _staged_for_location(conn, session_id)
-    volumes = _volume_steps(conn, session_id, location, reburn=reburn)
     waiting = _waiting_sessions(conn, session_id)
+    kept = _kept_sessions(conn, session_id)
+    return _plan(conn, session_id, location, reburn=reburn,
+                 waiting=waiting[0] if waiting else None,
+                 kept=kept[0] if kept else None)
+
+
+def _plan(
+    conn: sqlite3.Connection, session_id: str, location: str,
+    *, reburn: bool, waiting: _Waiting | None, kept: _Waiting | None,
+) -> BurnPlan:
+    """:func:`plan_burn` of the resolved *session_id* at *location*,
+    with the session as :func:`_waiting_sessions` and
+    :func:`_kept_sessions` found it (None: it does not wait, or keeps no
+    ISO), so :func:`burn_plans` scans those once for every session."""
+    volumes = _volume_steps(conn, session_id, location, reburn=reburn)
     refusals = tuple(
         Refusal(
             RefusalKind.SPLIT_BURNED if found.burned
@@ -1206,21 +1220,21 @@ def plan_burn(
             split=found.facts,
             receipt_fix=_receipts_first_text(found),
         )
-        for found in _split_refusals(conn, session_id, location,
-                                     reburn=reburn, waiting=waiting)
+        for found in _split_refusals(
+            conn, session_id, location, reburn=reburn,
+            waiting=[] if waiting is None else [waiting])
     ) or _other_refusal(conn, session_id, location, volumes)
-    kept = _kept_sessions(conn, session_id)
     return BurnPlan(
         session_id, location, reburn, refusals, volumes,
-        waiting=tuple(waiting[0].labels) if waiting else (),
-        kept=tuple(kept[0].labels) if kept else (),
-        location_unknown=bool(waiting) and waiting[0].location_unknown,
+        waiting=() if waiting is None else tuple(waiting.labels),
+        kept=() if kept is None else tuple(kept.labels),
+        location_unknown=waiting is not None and waiting.location_unknown,
     )
 
 
 def burn_plans(
     conn: sqlite3.Connection, location: str | None = None,
-    *, reburn: bool = False,
+    *, reburn: bool = False, waiting_only: bool = False,
 ) -> list[BurnPlan]:
     """The burn plans of every burn session that waits to be burned or
     keeps an ISO in the staging area (:attr:`BurnPlan.waiting`,
@@ -1233,15 +1247,18 @@ def burn_plans(
     takes it; for one that only keeps ISOs, :data:`ANY_LOCATION`, a
     burn for a location not named yet (#1147).
 
-    A session that waits keeps its ISOs too, so it is listed once.
+    A session that waits keeps its ISOs too, so it is listed once.  With
+    *waiting_only*, only the sessions that wait are planned.
     """
-    staged_for = {ws.session_id: ws.location for ws in _waiting_sessions(conn)}
+    waiting = {ws.session_id: ws for ws in _waiting_sessions(conn)}
     return [
-        plan_burn(conn, ks.session_id,
-                  location if location is not None
-                  else staged_for.get(ks.session_id, ANY_LOCATION),
-                  reburn=reburn)
+        _plan(conn, ks.session_id,
+              location if location is not None
+              else (waiting[ks.session_id].location
+                    if ks.session_id in waiting else ANY_LOCATION),
+              reburn=reburn, waiting=waiting.get(ks.session_id), kept=ks)
         for ks in _kept_sessions(conn)
+        if not waiting_only or ks.session_id in waiting
     ]
 
 
