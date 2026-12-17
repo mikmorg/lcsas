@@ -1234,7 +1234,7 @@ class BurnOrchestrator:
         """Prove every participating repository is readable by the pinned readers.
 
         FMT-03: before any ISO is mastered, decode-prove each repository with
-        the tier-3 Python reader, :class:`PurePythonRestorer` (config version
+        the tier-3 Python reader's :class:`Repository` (config version
         1-2 + index + one blob).  A repository whose live rustic has outrun
         the pinned recovery readers (e.g. a future v3 format) is refused here,
         so no disc that no shipped reader can open is ever burned.
