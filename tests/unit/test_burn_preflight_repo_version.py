@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import shutil
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -43,6 +45,7 @@ from tests.unit.test_restic_fallback import (
     _encrypt_with_master,
     _make_key_file,
 )
+from tests.unit.tier3_repo_builder import build_repo, damage, write_doc
 
 
 def _build_repo(
@@ -175,6 +178,97 @@ def test_empty_repo_version_only(tmp_path):
     for f in (repo / "index").iterdir():
         f.unlink()
     (repo / "index").rmdir()
+    assert check_repo_recoverable(repo, _password_file(tmp_path)) is None
+
+
+# ── The refusal texts, verbatim (R3 slice 0, #1160) ──────────────────
+#
+# R3 slice 1 moves the reads these go through into the reader's
+# Repository class; the texts must not change.
+
+#: The IV is 16 bytes: offset 16 is the first byte of the ciphertext.
+_IN_CIPHERTEXT = 16
+_MAC_FAILED = "MAC verification failed — wrong key or corrupted data"
+
+
+def test_missing_config_refused_verbatim(tmp_path):
+    repo = tmp_path / "repo"
+    _build_repo(repo)
+    (repo / "config").unlink()
+    with pytest.raises(FormatDriftError) as exc:
+        check_repo_recoverable(repo, _password_file(tmp_path))
+    assert str(exc.value) == (
+        f"repository at {repo} has no 'config' file — cannot prove its "
+        "format version. Refusing to burn.")
+
+
+def test_undecodable_config_refused_verbatim(tmp_path):
+    repo = tmp_path / "repo"
+    _build_repo(repo)
+    damage(repo / "config", _IN_CIPHERTEXT)
+    with pytest.raises(FormatDriftError) as exc:
+        check_repo_recoverable(repo, _password_file(tmp_path))
+    assert str(exc.value) == (
+        f"repository config at {repo / 'config'} could not be decoded: "
+        f"{_MAC_FAILED}. Refusing to burn.")
+
+
+def test_damaged_index_file_refused_and_named(tmp_path):
+    repo = tmp_path / "repo"
+    _build_repo(repo)
+    (index_file,) = (repo / "index").iterdir()
+    damage(index_file, _IN_CIPHERTEXT)
+    with pytest.raises(FormatDriftError) as exc:
+        check_repo_recoverable(repo, _password_file(tmp_path))
+    assert str(exc.value) == (
+        f"repository at {repo} (version 2) has an index the pinned readers "
+        f"cannot decode: index file {index_file.name} failed "
+        f"authentication: {_MAC_FAILED}. This usually means an unknown "
+        "compression or crypto framing — discs burned now would be "
+        "unreadable by every bundled recovery tier. Refusing to burn. "
+        "See docs/RESTIC_FORMAT_SPEC.md.")
+
+
+def test_empty_index_passes_blob_proof_skipped(tmp_path, caplog):
+    """An index with no blobs passes on version and index alone."""
+    repo = tmp_path / "repo"
+    _build_repo(repo)
+    shutil.rmtree(repo / "index")
+    write_doc(repo, "index", {"packs": []})
+    with caplog.at_level(logging.INFO, logger="lcsas"):
+        assert check_repo_recoverable(repo, _password_file(tmp_path)) is None
+    assert caplog.messages == [
+        f"repository at {repo} has no blobs yet — blob decode proof skipped "
+        "(version 2 + index decoded cleanly)"]
+
+
+def test_damaged_sample_blob_refused_verbatim(tmp_path):
+    """Every pack damaged, so whichever blob is sampled fails its MAC."""
+    layout: dict[str, list[str]] = {}
+    repo = build_repo(tmp_path, {"a": b"alpha\n", "b": b"bravo\n"},
+                      pack_per_blob=True, layout=layout)
+    for pack_id in {p for ids in layout.values() for p in ids}:
+        damage(repo / "data" / pack_id[:2] / pack_id, _IN_CIPHERTEXT)
+    with pytest.raises(FormatDriftError) as exc:
+        check_repo_recoverable(repo, _password_file(tmp_path))
+    assert str(exc.value) == (
+        f"repository at {repo} (version 2) has a blob the pinned readers "
+        f"cannot decode: {_MAC_FAILED}. This usually means an unknown "
+        "compression framing — discs burned now would be unreadable by "
+        "every bundled recovery tier. Refusing to burn. See "
+        "docs/RESTIC_FORMAT_SPEC.md.")
+
+
+def test_a_pack_missing_from_the_mirror_is_not_sampled(tmp_path):
+    """#947: a pack file the mirror lost is mirror damage, not a format
+    the readers cannot decode.  Every pack but the root tree's is gone,
+    so the proof passes only if it samples a blob whose pack is there."""
+    layout: dict[str, list[str]] = {}
+    repo = build_repo(tmp_path, {"a": b"alpha\n", "b": b"bravo\n"},
+                      pack_per_blob=True, layout=layout)
+    (root_pack,) = layout[""]
+    for pack_id in {p for ids in layout.values() for p in ids} - {root_pack}:
+        (repo / "data" / pack_id[:2] / pack_id).unlink()
     assert check_repo_recoverable(repo, _password_file(tmp_path)) is None
 
 
