@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from lcsas.config.settings import LCSASConfig
+    from lcsas.config.table_join import TableJoin
     from lcsas.db.models import Pack, Volume
     from lcsas.db.password_state import PasswordChange, SplitDate
     from lcsas.db.volume_copies import LostDisc
@@ -456,28 +457,58 @@ class SplitDrift(NamedTuple):
     text: str
 
 
+def _status_join(
+    conn: sqlite3.Connection, config: LCSASConfig | None,
+) -> TableJoin | None:
+    """The config join ``status`` reads the tables by; None without a
+    config.
+
+    The join at ``Reads.NONE`` reads nothing (#427), but it cannot tell
+    a table never registered with 'repo add' from one at a symlink of
+    the mirror path 'repo add' recorded: it leaves both unplaced.  Only
+    when it leaves one unplaced is a join at ``Reads.PATHS`` made, the
+    one 'config check' and 'stage' trust, with one time bound
+    (:data:`MIRROR_PROBE_TIMEOUT_S`) for every probe of a mirror before
+    it is resolved.  A retired repository's mirror is not touched
+    (pre-tag D4-2).
+    """
+    from lcsas.config.table_join import Reads, TableJoin
+
+    if config is None:
+        return None
+    join = TableJoin.of(conn, config, reads=Reads.NONE)
+    if not join.unplaced_tables():
+        return join
+    return TableJoin.of(conn, config, reads=Reads.PATHS,
+                        probe_timeout=MIRROR_PROBE_TIMEOUT_S)
+
+
 def _split_drift(
-    conn: sqlite3.Connection, config: LCSASConfig | None, commands: str,
+    conn: sqlite3.Connection, config: LCSASConfig | None,
+    join: TableJoin | None, commands: str,
 ) -> list[SplitDrift]:
     """The split drift of each active repository, by the repository's
     name (#1160 fork 2): the sentence the next ``stage`` refuses with
-    (#1157), which the estate card prints too.  *commands*: the
-    ``--config``/``--catalog`` the owner typed, so each command in it
-    runs as printed.
+    (#1157), which the estate card prints too.  *join*: the join of
+    :func:`_status_join`, so a table at a symlink of its mirror path is
+    the table of its repository, as ``stage`` finds it (#1212).
+    *commands*: the ``--config``/``--catalog`` the owner typed, so each
+    command in it runs as printed.
 
     None without a config, and none on a catalog older than schema v9:
     with no ``key_escrow`` table the discs state the config's split, so
-    nothing disagrees.  The config join reads nothing (#427): no mirror
-    is touched.
+    nothing disagrees.  While a mirror did not answer, whether a
+    repository with no table placed on it has one is not known: its
+    split is not compared with ``[defaults]``, and nothing is said of it.
     """
-    from lcsas.config.table_join import Reads, TableJoin
     from lcsas.db.password_state import password_states
 
-    if config is None:
+    if config is None or join is None:
         return []
-    join = TableJoin.of(conn, config, reads=Reads.NONE)
-    return [SplitDrift(d.name, d.message(commands))
-            for d in password_states(conn, config, join).drifts()]
+    drifts = password_states(conn, config, join).drifts()
+    if join.unanswered or join.undecided:
+        drifts = [d for d in drifts if d.key is not None]
+    return [SplitDrift(d.name, d.message(commands)) for d in drifts]
 
 
 class UnregisteredTable(NamedTuple):
@@ -496,29 +527,19 @@ class UnregisteredTable(NamedTuple):
 
 
 def _unregistered_tables(
-    conn: sqlite3.Connection, config: LCSASConfig | None,
+    config: LCSASConfig | None, join: TableJoin | None,
 ) -> tuple[list[UnregisteredTable], list[UnregisteredTable]]:
     """The repository tables no catalog repository is joined to (#1184):
     never registered with 'repo add', so in no scan and on no disc; and
     the tables that could not be told apart from them because a mirror
-    did not answer in time.
-
-    The join at ``Reads.NONE`` reads nothing (#427), but it cannot tell
-    such a table from one at a symlink of the mirror path 'repo add'
-    recorded: it leaves both unplaced.  Only when it leaves one unplaced
-    is a join at ``Reads.PATHS`` made, the one 'config check' and 'stage'
-    trust, with one time bound (:data:`MIRROR_PROBE_TIMEOUT_S`) for every
-    probe of a mirror before it is resolved.  A retired repository's
-    mirror is not touched (pre-tag D4-2).
+    did not answer in time.  *join*: the join of :func:`_status_join`,
+    which reads the mirror paths only when the join that reads nothing
+    leaves a table unplaced: none is unplaced otherwise.
     """
-    from lcsas.config.table_join import Reads, TableJoin
+    from lcsas.config.table_join import Reads
 
-    if config is None:
+    if config is None or join is None or join.reads < Reads.PATHS:
         return [], []
-    if not TableJoin.of(conn, config, reads=Reads.NONE).unplaced_tables():
-        return [], []
-    join = TableJoin.of(conn, config, reads=Reads.PATHS,
-                        probe_timeout=MIRROR_PROBE_TIMEOUT_S)
 
     def mirror(t: str) -> str:
         return str(config.repositories[t].mirror_path)
@@ -1115,8 +1136,10 @@ def _cmd_status(args: argparse.Namespace) -> int:
         live_map = get_live_volumes_for_packs(conn, [p.pack_id for p in under])
         single_disc_packs = [p for p in under if live_map.get(p.pack_id)]
         password_changed = _password_changes(conn, config)
-        split_drift = _split_drift(conn, config, _typed_globals(args))
-        unregistered, unchecked = _unregistered_tables(conn, config)
+        status_join = _status_join(conn, config)
+        split_drift = _split_drift(conn, config, status_join,
+                                   _typed_globals(args))
+        unregistered, unchecked = _unregistered_tables(config, status_join)
         # #1009: the next step as a full command, and whether the packs
         # of never-burned volumes are on discs elsewhere.
         burn_cmds = [
