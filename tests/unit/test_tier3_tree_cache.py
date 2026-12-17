@@ -36,7 +36,8 @@ def _restore_counting(
     real = fb.Repository.read_blob
 
     def spy(self: fb.Repository, blob_id: str) -> bytes:
-        if self.index()[blob_id].blob_type == "tree":
+        loc = self.index().get(blob_id)
+        if loc is not None and loc.blob_type == "tree":
             reads[blob_id] += 1
         return real(self, blob_id)
 

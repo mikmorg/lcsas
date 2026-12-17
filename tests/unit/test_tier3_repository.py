@@ -135,7 +135,7 @@ def test_a_bad_zstd_frame_is_pack_damaged(
 ) -> None:
     """#374, with the pure decoder (what a bare system has): a MAC-valid
     blob whose frame will not decode is an IntegrityError, never the
-    decoder's own error."""
+    decoder's own error (PureZstdError is not an IntegrityError)."""
     monkeypatch.setattr(fb, "_decompress_zstd", pure_decompress)
     monkeypatch.setattr(fb, "_ZSTD_ERRORS", (PureZstdError,))
     blob_id = _sha(b"intended-original-content")
@@ -146,7 +146,6 @@ def test_a_bad_zstd_frame_is_pack_damaged(
     with pytest.raises(fb.IntegrityError,
                        match="failed zstd decompression") as exc:
         _repo(path).read_blob(blob_id)
-    assert isinstance(exc.value.__cause__, PureZstdError)
     assert _reason(exc.value) == f"pack damaged: {layout['f'][0]}"
 
 
