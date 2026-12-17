@@ -1708,7 +1708,8 @@ def test_tier1_missing_stops_a_set_read_from_the_discs(
     data disc in a drive, #1231) could read a data disc, so the newest
     data disc is asked for (#1274); with no disc put in, no place holds
     the set and the run stops the same way.  With neither program, the
-    question is not asked: no disc swap can help (#631, #1171).  3. A set
+    question is not asked: no disc swap can help (#631, #1171).  Nor with
+    --list-snapshots, which only lcsas-restore.exe does.  3. A set
     with its own data\\ still goes on to tier 2."""
     wine = fresh
     docs = _docs()
@@ -1766,6 +1767,16 @@ def test_tier1_missing_stops_a_set_read_from_the_discs(
         _missing_program_said(rc, out, "relocated, no rustic-static.exe")
         assert "Newest data disc: " not in out, out
         assert "C:\\lcsas-no-t2\\recovery\\docs" in out, out
+
+        # --list-snapshots with rustic-static.exe here: only lcsas-restore.exe
+        # lists snapshots, so no disc swap can help, and the box is not
+        # shown (#1274 review); the run stops with 64 at once.
+        rc, out = _quick(wine, "C:\\lcsas-no-exe\\recovery\\scripts\\restore.bat "
+                               "--list-snapshots",
+                         {"LCSAS_RELOCATED": "D:\\"})
+        _assert_clean(out)
+        _missing_program_said(rc, out, "relocated, --list-snapshots")
+        assert "Newest data disc: " not in out, out
 
         _map_drive(wine.prefix, "d", whole)
         run = _Run(wine, "D:\\recovery\\scripts\\restore.bat",
