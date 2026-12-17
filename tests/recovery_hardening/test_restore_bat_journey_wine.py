@@ -1742,7 +1742,7 @@ def test_tier1_missing_stops_a_set_read_from_the_discs(
 
         # Relocated with the META disc in and no data disc.  rustic-static.exe
         # is here and could read the newest data disc, so it is asked for
-        # (#1274; up to rc16 it was not, as without tier 1 no disc could be
+        # (#1274; up to rc15 it was not, as without tier 1 no disc could be
         # read, #631).  S goes on with the META disc's copies, and with no
         # data disc in no place holds the set: 64.
         run = _Run(wine, "C:\\lcsas-no-exe\\recovery\\scripts\\restore.bat",
@@ -1793,7 +1793,7 @@ def test_tier1_missing_asks_about_the_data_disc_in_when_tier2_is_here(
     labelled data disc in another drive.  With rustic-static.exe here
     (tier 2 restores a set whose packs are all on one data disc in a
     drive, #1231), the question whether that disc is the highest is
-    asked, as restore.sh asks (#1171); up to rc16 it was not (#631).
+    asked, as restore.sh asks (#1171); up to rc15 it was not (#631).
     ENTER keeps the disc.  The set has no pack list there, so tier 2 has
     no place and the run stops with 64, before the folder question.
     With neither program nothing is asked, the disc in is taken, and the
