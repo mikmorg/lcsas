@@ -125,3 +125,24 @@ def test_a_corrupt_blob_exits_4_and_restores_the_rest(reader, tmp_path):
     assert "RESTORE_FAILURES.txt" in ran.err
     assert (out / "a.txt").read_bytes() == b"alpha\n"
     assert "z.txt" in (out / "RESTORE_FAILURES.txt").read_text()
+
+
+def test_the_run_phase_never_exits_2() -> None:
+    """Exit 2 is argparse's (a usage error, the parse phase).  The run
+    phase never returns it, so restore.sh can tell a bad command line
+    from a failed restore (the static guard the source-text test of
+    ``_CLI_BLOCK`` kept before the move)."""
+    import ast
+    from pathlib import Path
+
+    import lcsas.restore._python_reader_cli as cli
+
+    tree = ast.parse(Path(cli.__file__).read_text(encoding="utf-8"))
+    (run,) = [n for n in ast.walk(tree)
+              if isinstance(n, ast.FunctionDef) and n.name == "_run"]
+    twos = [n.lineno for n in ast.walk(run)
+            if isinstance(n, ast.Return)
+            and isinstance(n.value, ast.Constant) and n.value.value == 2]
+    exits = [n.lineno for n in ast.walk(run)
+             if isinstance(n, ast.Call) and ast.unparse(n.func) == "sys.exit"]
+    assert (twos, exits) == ([], [])
