@@ -29,7 +29,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from lcsas.burn.next_step import ANY_LOCATION, waiting_sessions
+from lcsas.burn.next_step import ANY_LOCATION, burn_plans
 from lcsas.burn.orchestrator import StagedForUnknownError
 from lcsas.cli.main import main
 from lcsas.db.connection import get_connection
@@ -110,8 +110,8 @@ def test_a_stage_by_this_release_records_its_location(staged):
         vol = get_volume_by_id(conn, staged["vid"])
         assert staged_for(conn, vol) == "Bank_Box"
         assert staged_elsewhere(conn, vol, "Home")
-        [ws] = waiting_sessions(conn)
-        assert ws.location == "Bank_Box" and not ws.location_unknown
+        [plan] = burn_plans(conn)
+        assert plan.location == "Bank_Box" and not plan.location_unknown
     finally:
         conn.close()
 
@@ -123,9 +123,9 @@ def test_an_rc7_stage_is_found_by_both_of_its_timestamps(rc7):
         vol = get_volume_by_id(conn, rc7["vid"])
         assert staged_for_unknown(conn, vol)
         assert staged_for(conn, vol) is None
-        [ws] = waiting_sessions(conn)
-        assert ws.location == ANY_LOCATION and ws.location_unknown
-        assert ws.labels == [rc7["label"]]
+        [plan] = burn_plans(conn)
+        assert plan.location == ANY_LOCATION and plan.location_unknown
+        assert plan.waiting == (rc7["label"],)
 
         # One row in the new form is a later release's: not rc7's stage.
         new = "2026-11-12T10:00:00.000+00:00"

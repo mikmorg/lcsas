@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from lcsas.burn.next_step import burned_split_after_stage
+from lcsas.burn.next_step import RefusalKind, plan_burn
 from lcsas.cli.main import main
 from tests.unit.split_rows import write_split_row
 from tests.unit.test_burn_keeps_status import _burn, _setup
@@ -75,31 +75,40 @@ def _burn_cli(env: dict, *extra: str) -> list[str]:
 
 # -- 1. burn of a burned volume after a split --------------------------------
 
+def _split_refusals(conn, sid: str, location: str, *, reburn: bool):
+    """The plan's split refusals of a burn of *sid* at *location*."""
+    return [r for r in plan_burn(conn, sid, location, reburn=reburn).refusals
+            if r.split is not None]
+
+
 def test_found_for_another_location_and_for_reburn_only(burned):
-    conn, sid = burned["conn"], burned["session_id"]
-    assert burned_split_after_stage(conn, sid, "Bank", reburn=False) is None
+    conn, sid, label = burned["conn"], burned["session_id"], burned["label"]
+    assert _split_refusals(conn, sid, "Bank", reburn=False) == []
     _split(burned, when=AFTER)
     # Home has its verified disc: a plain burn skips it, --reburn burns it.
-    assert burned_split_after_stage(conn, sid, "Home", reburn=False) is None
-    home = burned_split_after_stage(conn, sid, "Home", reburn=True)
-    bank = burned_split_after_stage(conn, sid, "Bank", reburn=False)
-    assert home is not None and bank is not None
-    assert home.burned and home.replacing == [burned["label"]]
-    assert bank.burned and bank.replacing == []
-    assert bank.session.labels == [burned["label"]]
-    assert bank.names == ["Family"] and bank.split_on.day_text == "2999-01-01"
+    assert _split_refusals(conn, sid, "Home", reburn=False) == []
+    [home] = _split_refusals(conn, sid, "Home", reburn=True)
+    [bank] = _split_refusals(conn, sid, "Bank", reburn=False)
+    assert home.kind is bank.kind is RefusalKind.SPLIT_BURNED
+    # The disc at Home is replaced: deprecated first.  None at Bank.
+    assert f"'lcsas disc deprecate {label} Home'" in home.fix
+    assert "disc deprecate" not in bank.fix
+    assert bank.split is not None
+    assert bank.split.labels == (label,)
+    assert bank.split.repositories == ("Family",)
+    assert bank.split.split_on.day_text == "2999-01-01"
 
 
 def test_a_split_before_the_stage_or_a_cleaned_iso_is_not(burned):
     conn, sid = burned["conn"], burned["session_id"]
     _split(burned, when=BEFORE)
-    assert burned_split_after_stage(conn, sid, "Bank", reburn=True) is None
+    assert _split_refusals(conn, sid, "Bank", reburn=True) == []
     conn.execute("DELETE FROM key_escrow")
     _split(burned, when=AFTER)
     for (iso,) in conn.execute("SELECT iso_path FROM session_volumes"):
         Path(iso).unlink()
     # No ISO to burn: the burn stops on that itself.
-    assert burned_split_after_stage(conn, sid, "Bank", reburn=True) is None
+    assert _split_refusals(conn, sid, "Bank", reburn=True) == []
 
 
 def test_burn_refuses_reburn_after_a_split(burned, fake_burn, caplog):

@@ -20,8 +20,11 @@ if TYPE_CHECKING:
 
 
 @dataclass
-class WaitingSession:
-    """A burn session with at least one volume waiting to be burned."""
+class _Waiting:
+    """A burn session with at least one volume waiting to be burned (or,
+    from :func:`_kept_sessions`, keeping an ISO): what
+    :attr:`BurnPlan.waiting`, :attr:`BurnPlan.kept` and
+    :attr:`BurnPlan.location_unknown` are read from."""
 
     session_id: str
     #: The location its volumes were staged for; :data:`ANY_LOCATION`
@@ -263,9 +266,9 @@ def staged_for_unknown_stage_text(
     return " ".join(parts) + then + " Nothing was staged."
 
 
-def waiting_sessions(
+def _waiting_sessions(
     conn: sqlite3.Connection, session_id: str | None = None,
-) -> list[WaitingSession]:
+) -> list[_Waiting]:
     """The burn sessions waiting to be burned, oldest first; with
     *session_id*, only that one.
 
@@ -279,7 +282,7 @@ def waiting_sessions(
     from lcsas.db.first_disc import STAGED_FOR_UNKNOWN_SQL
     from lcsas.db.sessions import recorded_path
 
-    found: dict[str, WaitingSession] = {}
+    found: dict[str, _Waiting] = {}
     refused: set[str] = set()
     for row in conn.execute(
         f"""SELECT bs.session_id, bs.staging_dir, sv.iso_path, sv.iso_sha256,
@@ -306,7 +309,7 @@ def waiting_sessions(
                     folder, sid) is not None:
                 refused.add(sid)
                 continue
-            found[sid] = WaitingSession(sid, str(row["location"]))
+            found[sid] = _Waiting(sid, str(row["location"]))
         if row["location_unknown"]:
             # #1204: never the [defaults] location rc7 recorded.
             found[sid].location = ANY_LOCATION
@@ -315,14 +318,14 @@ def waiting_sessions(
     return list(found.values())
 
 
-def kept_sessions(
+def _kept_sessions(
     conn: sqlite3.Connection, session_id: str | None = None,
-) -> list[WaitingSession]:
+) -> list[_Waiting]:
     """Burn sessions not cleaned whose ISOs are still in the staging area,
     though every volume of them was burned (BURN-06): their ISOs burn
     discs for another location.  Oldest first; *location* is the one
     they were staged for.  With *session_id*, only that one."""
-    found: dict[str, WaitingSession] = {}
+    found: dict[str, _Waiting] = {}
     for row in conn.execute(
         f"""SELECT bs.session_id, sv.iso_path, v.label, v.location
            FROM burn_sessions bs
@@ -335,7 +338,7 @@ def kept_sessions(
         if not Path(row["iso_path"]).is_file():
             continue
         sid = str(row["session_id"])
-        found.setdefault(sid, WaitingSession(sid, str(row["location"])))
+        found.setdefault(sid, _Waiting(sid, str(row["location"])))
         found[sid].labels.append(str(row["label"]))
     return list(found.values())
 
@@ -372,7 +375,7 @@ def stageable_pack_count(conn: sqlite3.Connection) -> int:
     ).fetchone()[0])
 
 
-def packs_on_no_disc(conn: sqlite3.Connection, labels: list[str]) -> int:
+def _packs_on_no_disc(conn: sqlite3.Connection, labels: list[str]) -> int:
     """How many packs of the volumes *labels* are on no disc in service.
 
     A volume staged for one more location holds packs that discs at
@@ -394,7 +397,7 @@ def packs_on_no_disc(conn: sqlite3.Connection, labels: list[str]) -> int:
     return sum(1 for p in pack_ids if not live.get(p))
 
 
-def packs_lacking_where_staged(
+def _packs_lacking_where_staged(
     conn: sqlite3.Connection, labels: list[str],
 ) -> int:
     """How many packs of the never-burned volumes *labels* no disc in
@@ -429,10 +432,10 @@ def off_disc_clause(conn: sqlite3.Connection, labels: list[str]) -> str:
     never-burned volumes *labels* are on no disc, on discs only at other
     locations, or already on discs at the location they were staged for
     (a consolidation's new volumes)."""
-    missing = packs_on_no_disc(conn, labels)
+    missing = _packs_on_no_disc(conn, labels)
     if missing:
         return f"Until then {missing} of their pack(s) are NOT on any disc."
-    if not packs_lacking_where_staged(conn, labels):
+    if not _packs_lacking_where_staged(conn, labels):
         return ("Their packs are already on discs in service at the "
                 "location they were staged for (as when consolidating).")
     return ("Their packs are already on discs at other locations; until "
@@ -474,7 +477,7 @@ class StagedBeforeSplit:
 
 
 @dataclass
-class SplitAfterStage:
+class _SplitAfterStage:
     """A waiting burn session staged before a password was split (#1009).
 
     Its discs' texts were written at stage time, and every disc names
@@ -482,7 +485,7 @@ class SplitAfterStage:
     cards, or those of an earlier split).
     """
 
-    session: WaitingSession
+    session: _Waiting
     #: The repositories split since, by name.
     names: list[str]
     #: When the newest of those splits was made (printed with
@@ -507,7 +510,7 @@ class SplitAfterStage:
     refused: list[str] | None = None
     #: #1159: at :data:`ANY_LOCATION`, ``(label, location, disc
     #: number)`` of each disc of those volumes in service that was burned
-    #: after a split since the stage (as :func:`imported_split_after_stage`
+    #: after a split since the stage (as :func:`_imported_split_after_stage`
     #: counts one): its texts do not show that split either, and while it
     #: is in service 'stage --for-location' stages nothing for its
     #: location.  The disc number is None unless the volume has another
@@ -567,9 +570,9 @@ def _splits_since(
     return since.names, since.newest
 
 
-def split_after_stage(
-    conn: sqlite3.Connection, sessions: list[WaitingSession],
-) -> list[SplitAfterStage]:
+def _split_after_stage(
+    conn: sqlite3.Connection, sessions: list[_Waiting],
+) -> list[_SplitAfterStage]:
     """The *sessions* staged before a repository's password was split.
 
     A split recorded after the session was created (:func:`_splits_since`).
@@ -578,18 +581,18 @@ def split_after_stage(
     """
     if not sessions:
         return []
-    found: list[SplitAfterStage] = []
+    found: list[_SplitAfterStage] = []
     for session in sessions:
         since = _splits_since(conn, session.session_id)
         if since is not None:
-            found.append(SplitAfterStage(session, *since))
+            found.append(_SplitAfterStage(session, *since))
     return found
 
 
-def burned_split_after_stage(
+def _burned_split_after_stage(
     conn: sqlite3.Connection, session_id: str, location: str,
     *, reburn: bool,
-) -> SplitAfterStage | None:
+) -> _SplitAfterStage | None:
     """The burned volumes of *session_id* that a burn at *location* would
     burn again from their kept ISOs, when the session was staged before a
     password split (#1144); else None.
@@ -599,7 +602,7 @@ def burned_split_after_stage(
     *location* (a disc for one more location), or with *reburn* (a disc
     that replaces the one there).  Its ISO was mastered at stage time, so
     the new disc would not show the split either.  The session's volumes
-    never burned are :func:`split_after_stage`'s.
+    never burned are :func:`_split_after_stage`'s.
 
     #1147: *location* :data:`ANY_LOCATION` is a burn for a location not
     named yet; no disc is recorded there, so every such volume counts.
@@ -637,7 +640,7 @@ def burned_split_after_stage(
                       in _stale_discs(conn, session_id, vid)]
     if not labels:
         return None
-    return SplitAfterStage(WaitingSession(session_id, location, labels),
+    return _SplitAfterStage(_Waiting(session_id, location, labels),
                            *since, burned=True, replacing=replacing,
                            unburned_too=_has_unburned(conn, session_id),
                            stale=stale)
@@ -648,7 +651,7 @@ def _stale_discs(
 ) -> list[tuple[str, int | None]]:
     """``(location, disc number)`` of *volume_id*'s discs in service that
     were burned after a password split since *session_id* was staged
-    (#1159), by the rule :func:`imported_split_after_stage` warns by
+    (#1159), by the rule :func:`_imported_split_after_stage` warns by
     (#1152): a burn date that cannot be read counts as after every
     split.  A disc burned before the split shows it, and needs nothing.
     The disc number is None when it is the volume's one disc in service
@@ -683,10 +686,10 @@ def _unburned_labels(conn: sqlite3.Connection, session_id: str) -> list[str]:
     )]
 
 
-def imported_split_after_stage(
+def _imported_split_after_stage(
     conn: sqlite3.Connection, session_id: str, location: str,
     discs: list[tuple[str, str]], refused: set[str],
-) -> SplitAfterStage | None:
+) -> _SplitAfterStage | None:
     """The discs ``catalog import-receipts`` just recorded at *location*
     from *session_id*'s ISOs that ``burn`` would have refused (#1152).
 
@@ -727,7 +730,7 @@ def imported_split_after_stage(
     unburned = _unburned_labels(conn, session_id)
     # Each disc was just recorded in service at *location*: every label
     # is replaced there.
-    return SplitAfterStage(WaitingSession(session_id, location, labels),
+    return _SplitAfterStage(_Waiting(session_id, location, labels),
                            sorted(names), split_on, burned=True,
                            replacing=labels, unburned_too=bool(unburned),
                            refused=sorted(refused.intersection(unburned)))
@@ -753,15 +756,15 @@ def imported_split_warning(
     before ``session abort``; *refused* are the labels whose receipts
     this run refused, whose own messages say what to do first.
     """
-    found = imported_split_after_stage(conn, session_id, location, discs,
+    found = _imported_split_after_stage(conn, session_id, location, discs,
                                        refused)
     return None if found is None else found.text
 
 
 def _split_refusals(
     conn: sqlite3.Connection, session_id: str, location: str,
-    *, reburn: bool, waiting: list[WaitingSession],
-) -> list[SplitAfterStage]:
+    *, reburn: bool, waiting: list[_Waiting],
+) -> list[_SplitAfterStage]:
     """What ``lcsas burn --session`` *session_id* ``--location``
     *location* refuses as staged before a password split (#1009).
 
@@ -770,37 +773,17 @@ def _split_refusals(
     *location* would burn again from their kept ISOs.  #1147: a hint
     that would name that burn gives these texts instead
     (:func:`plan_burn`).  *waiting* is the session as
-    :func:`waiting_sessions` finds it: empty when it does not wait.
+    :func:`_waiting_sessions` finds it: empty when it does not wait.
     """
-    found = split_after_stage(conn, waiting)
-    burned = burned_split_after_stage(conn, session_id, location,
+    found = _split_after_stage(conn, waiting)
+    burned = _burned_split_after_stage(conn, session_id, location,
                                       reburn=reburn)
     return found + ([burned] if burned is not None else [])
 
 
-def kept_split_after_stage(
-    conn: sqlite3.Connection,
-) -> list[SplitAfterStage]:
-    """The burned volumes whose kept ISOs predate a password split
-    (#1147): one entry per session not cleaned, oldest first.
-
-    A session keeps its ISOs to burn discs for another location
-    (BURN-06); ``burn`` refuses that burn once a password was split
-    after the stage (:func:`burned_split_after_stage`).  The location
-    is :data:`ANY_LOCATION`.
-    """
-    found: list[SplitAfterStage] = []
-    for ws in kept_sessions(conn):
-        late = burned_split_after_stage(conn, ws.session_id, ANY_LOCATION,
-                                        reburn=False)
-        if late is not None:
-            found.append(late)
-    return found
-
-
-def _split_after_stage_text(found: SplitAfterStage) -> str:
+def _split_after_stage_text(found: _SplitAfterStage) -> str:
     """What ``status``, ``burn --dry-run`` and ``catalog import-receipts``
-    warn of, and ``burn`` refuses (:attr:`SplitAfterStage.text`)."""
+    warn of, and ``burn`` refuses (:attr:`_SplitAfterStage.text`)."""
     s = found.session
     head = found.facts.head
     if not found.burned:
@@ -1088,7 +1071,8 @@ class BurnPlan:
         The hints the owner's decision of 2026-12-12 (O1 fork 1) did not
         cover ask this, not :attr:`refused`: they name the burn command
         unless a split refuses it, as before the burn plan knew the
-        other refusals.  O1 S5 reworks those readers."""
+        other refusals.  Whether they should ask :attr:`refused` is an
+        owner question."""
         return any(r.split is not None for r in self.refusals)
 
     @property
@@ -1159,7 +1143,7 @@ def plan_burn(
     if location is None:
         location = _staged_for_location(conn, session_id)
     volumes = _volume_steps(conn, session_id, location, reburn=reburn)
-    waiting = waiting_sessions(conn, session_id)
+    waiting = _waiting_sessions(conn, session_id)
     refusals = tuple(
         Refusal(
             RefusalKind.SPLIT_BURNED if found.burned
@@ -1172,7 +1156,7 @@ def plan_burn(
         for found in _split_refusals(conn, session_id, location,
                                      reburn=reburn, waiting=waiting)
     ) or _other_refusal(conn, session_id, location, volumes)
-    kept = kept_sessions(conn, session_id)
+    kept = _kept_sessions(conn, session_id)
     return BurnPlan(
         session_id, location, reburn, refusals, volumes,
         waiting=tuple(waiting[0].labels) if waiting else (),
@@ -1198,13 +1182,13 @@ def burn_plans(
 
     A session that waits keeps its ISOs too, so it is listed once.
     """
-    staged_for = {ws.session_id: ws.location for ws in waiting_sessions(conn)}
+    staged_for = {ws.session_id: ws.location for ws in _waiting_sessions(conn)}
     return [
         plan_burn(conn, ks.session_id,
                   location if location is not None
                   else staged_for.get(ks.session_id, ANY_LOCATION),
                   reburn=reburn)
-        for ks in kept_sessions(conn)
+        for ks in _kept_sessions(conn)
     ]
 
 
@@ -1404,25 +1388,6 @@ def _reburn_step(
         f"Its ISO is still in the staging area: burn it again with "
         f"'{plan.command}'."
     )
-
-
-def reburn_refused_fix(
-    conn: sqlite3.Connection, volume_id: int, location: str,
-) -> str | None:
-    """What to do instead when ``burn`` refuses to burn *volume_id* again
-    at *location* from its kept ISO as staged before a password split:
-    the split's fix (:attr:`BurnPlan.next_step`).  None when no ISO of it
-    is kept, or no split refuses the burn (another refusal leaves the
-    re-burn sentence as it is: :attr:`BurnPlan.split_refused`).
-
-    #1159: ``catalog import-receipts`` gives it in place of "re-burn"
-    when it refuses a receipt whose ISO hash is not the staged one; that
-    is its only caller, outside this module.  O1 S5 (the readers over
-    the burn plan) folds it into the plan's interface.
-    """
-    plan = reburn_plan(conn, volume_id, location)
-    return (plan.next_step if plan is not None and plan.split_refused
-            else None)
 
 
 def reburn_plan(

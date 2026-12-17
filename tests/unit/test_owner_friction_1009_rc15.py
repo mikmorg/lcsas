@@ -26,7 +26,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from lcsas.burn.next_step import split_after_stage, waiting_sessions
+from lcsas.burn.next_step import RefusalKind, burn_plans
 from lcsas.cli.main import main
 from lcsas.db.connection import get_connection
 from lcsas.db.schema import create_all
@@ -66,17 +66,26 @@ def _created(env: dict) -> str:
 
 # -- a split after the stage -------------------------------------------------
 
+def _staged_before_split(env: dict) -> list:
+    """The refusals of the waiting sessions' never-burned volumes as
+    staged before a password split, as ``status`` warns of them."""
+    return [r for plan in burn_plans(env["conn"]) if plan.waiting
+            for r in plan.refusals
+            if r.kind is RefusalKind.SPLIT_NEVER_BURNED]
+
+
 def test_a_split_after_the_stage_is_found(one):
     _split(one, when="2999-01-01T00:00:00.000+00:00")
-    (found,) = split_after_stage(one["conn"], waiting_sessions(one["conn"]))
-    assert found.session.session_id == one["session_id"]
-    assert found.names == ["Family"]
-    assert found.split_on.day_text == "2999-01-01"
+    (found,) = _staged_before_split(one)
+    assert found.split is not None
+    assert found.split.session_id == one["session_id"]
+    assert found.split.repositories == ("Family",)
+    assert found.split.split_on.day_text == "2999-01-01"
 
 
 def test_a_split_before_the_stage_is_not(one):
     _split(one, when="2000-01-01T00:00:00.000+00:00")
-    assert split_after_stage(one["conn"], waiting_sessions(one["conn"])) == []
+    assert _staged_before_split(one) == []
 
 
 def test_the_times_compare_as_times_not_text(one):
@@ -87,13 +96,12 @@ def test_the_times_compare_as_times_not_text(one):
         "UPDATE burn_sessions SET created_at = ? WHERE session_id = ?",
         (created[:10] + " 23:59:59", one["session_id"]))
     _split(one, when=created[:10] + "T01:00:00.000+00:00")
-    assert split_after_stage(one["conn"], waiting_sessions(one["conn"])) == []
+    assert _staged_before_split(one) == []
 
 
 def test_a_record_keyed_by_name_counts(one):
     _split(one, when="2999-01-01T00:00:00.000+00:00", by_name=True)
-    assert len(split_after_stage(one["conn"],
-                                 waiting_sessions(one["conn"]))) == 1
+    assert len(_staged_before_split(one)) == 1
 
 
 def test_status_and_dry_run_warn_and_name_the_remedy(one, caplog):

@@ -20,10 +20,9 @@ from unittest.mock import patch
 import pytest
 
 from lcsas.burn.next_step import (
-    kept_sessions,
+    burn_plans,
     off_disc_clause,
     stageable_pack_count,
-    waiting_sessions,
 )
 from lcsas.cli.common import _no_drive_message, _size_text
 from lcsas.cli.main import main
@@ -70,18 +69,25 @@ def test_the_no_drive_text_says_there_is_no_drive():
 
 # -- the waiting session ----------------------------------------------------
 
+def _waiting(conn) -> list:
+    """The burn plans of the sessions waiting to be burned."""
+    return [plan for plan in burn_plans(conn) if plan.waiting]
+
+
 def test_one_session_waits_until_it_is_burned(two):
     conn = two["conn"]
-    [ws] = waiting_sessions(conn)
-    assert ws.session_id == two["session_id"]
-    assert sorted(ws.labels) == sorted(m.volume_label for m in two["manifests"])
-    assert kept_sessions(conn)[0].session_id == two["session_id"]
+    labels = tuple(sorted(m.volume_label for m in two["manifests"]))
+    [plan] = _waiting(conn)
+    assert plan.session_id == two["session_id"]
+    assert plan.waiting == labels
+    assert plan.kept == labels
 
     _burn(two)
-    assert waiting_sessions(conn) == []
+    assert _waiting(conn) == []
     # BURN-06: its ISOs are kept for another location.
-    [kept] = kept_sessions(conn)
+    [kept] = burn_plans(conn)
     assert kept.session_id == two["session_id"]
+    assert kept.waiting == () and kept.kept == labels
 
 
 def test_a_cleaned_or_killed_session_does_not_wait(two):
@@ -90,13 +96,12 @@ def test_a_cleaned_or_killed_session_does_not_wait(two):
         "SELECT staging_dir FROM burn_sessions WHERE session_id = ?",
         (two["session_id"],)).fetchone()[0])
     (staging_dir / "session.json").unlink()
-    assert waiting_sessions(conn) == []
+    assert _waiting(conn) == []
     (staging_dir / "session.json").write_text("{}\n")
-    assert len(waiting_sessions(conn)) == 1
+    assert len(_waiting(conn)) == 1
     conn.execute("UPDATE burn_sessions SET status = 'CLEANED'")
     conn.commit()
-    assert waiting_sessions(conn) == []
-    assert kept_sessions(conn) == []
+    assert burn_plans(conn) == []
 
 
 def test_burn_takes_the_one_waiting_session(two, caplog):

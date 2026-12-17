@@ -488,7 +488,7 @@ the command exits non-zero (#669).
       ends "Copy the ISO again, check it with sha256sum, and re-burn.",
       unless `lcsas burn` would refuse that re-burn (the session was
       staged before a password split): then it ends with the split's
-      fix instead (#1159, `reburn_refused_fix` in
+      fix instead (#1159, `reburn_plan` in
       `src/lcsas/burn/next_step.py`).
    7. Issue #18 hash guard: if any prior `BURN_RECEIPT_IMPORTED` event
       for this volume recorded a different `iso_sha256`, **reject** the
@@ -568,7 +568,7 @@ the command exits non-zero (#669).
    the split). `lcsas burn` refuses that burn, but `burn-iso` opens no
    catalog, so the disc exists. It stays recorded, and one WARNING per
    session and location gives the split text of `lcsas burn` for a
-   burned volume (`imported_split_after_stage` in
+   burned volume (`imported_split_warning` in
    `src/lcsas/burn/next_step.py`): its
    discs do not show the split, so deprecate each one (`lcsas disc
    deprecate <label> <location>`) and stage the packs again (`lcsas

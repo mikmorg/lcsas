@@ -199,10 +199,11 @@ def test_a_volume_with_no_disc_yet_puts_its_receipt_before_the_abort(
     assert "This run refused" not in warning
     assert second not in warning
     # status, burn and --dry-run keep their wording (#1147).
-    from lcsas.burn.next_step import kept_split_after_stage
-    [kept] = kept_split_after_stage(two["conn"])
-    assert f"First run 'lcsas session abort {sid}'." in kept.text
-    assert "burn-iso" not in kept.text
+    from lcsas.burn.next_step import ANY_LOCATION, RefusalKind, plan_burn
+    [kept] = [r for r in plan_burn(two["conn"], sid, ANY_LOCATION).refusals
+              if r.kind is RefusalKind.SPLIT_BURNED]
+    assert f"First run 'lcsas session abort {sid}'." in kept.fix
+    assert "burn-iso" not in kept.fix
 
 
 def test_a_receipt_refused_in_the_run_comes_before_the_abort(two, caplog):

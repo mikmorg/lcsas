@@ -42,7 +42,7 @@ from lcsas.burn.next_step import (
     Why,
     plan_burn,
     reburn_hint,
-    reburn_refused_fix,
+    reburn_plan,
     replacement_hint,
     staged_for_unknown_burn_refusal,
 )
@@ -748,7 +748,8 @@ def _burn_again(sid: str, location: str, *, reburn: bool = False) -> str:
 
 def test_replacement_and_receipt_hints_name_the_burn(tmp_path, monkeypatch):
     """A failed replacement disc's "To try again:" and the receipt's
-    hash-mismatch sentence (reburn_refused_fix): as on master."""
+    hash-mismatch sentence (only a split's refusal replaces its
+    "re-burn": reburn_plan's split_refused): as on master."""
     env = _burned(tmp_path, monkeypatch)
     conn, vid, sid = env["conn"], env["volume_id"], env["session_id"]
     force_status(conn, vid, "CONSOLIDATING")
@@ -756,7 +757,8 @@ def test_replacement_and_receipt_hints_name_the_burn(tmp_path, monkeypatch):
     assert plan_burn(conn, sid, "Home", reburn=True).refused
     assert replacement_hint(conn, vid, "Home") == (
         "To try again: " + _burn_again(sid, "Home", reburn=True))
-    assert reburn_refused_fix(conn, vid, "Home") is None
+    again = reburn_plan(conn, vid, "Home")
+    assert again is not None and again.refused and not again.split_refused
 
 
 def _consolidating_sibling(tmp_path, monkeypatch) -> dict:

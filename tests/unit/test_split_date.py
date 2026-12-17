@@ -22,10 +22,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from lcsas.burn.next_step import (
-    SplitAfterStage,
-    WaitingSession,
-)
+from lcsas.burn.next_step import StagedBeforeSplit
 from lcsas.cli.commands.status import _staged_before_split
 from lcsas.db.connection import get_memory_connection
 from lcsas.db.password_state import (
@@ -287,8 +284,7 @@ def test_the_calendars_edge_raises_nothing(zone: SetZone) -> None:
     assert max(made, made).day_text == "9999-12-31"
     assert made.may_follow("0001-01-01 00:00:00")
     assert not made.may_precede("0001-01-01 00:00:00")
-    late = SplitAfterStage(WaitingSession("s", "Home", ["L"]), ["photos"],
-                           made)
+    late = StagedBeforeSplit("s", ("L",), ("photos",), made)
     assert [e["split_on"] for e in _staged_before_split([late])] == [
         "9999-12-31"]
 
@@ -328,15 +324,15 @@ def test_the_newest_of_two_splits_since_a_stage(
 # ---------------------------------------------------------------------------
 
 
-def _late(made: SplitDate, session: str = "s1") -> SplitAfterStage:
-    return SplitAfterStage(WaitingSession(session, "Home", ["LCSAS_0001"]),
-                           ["family"], made)
+def _late(made: SplitDate, session: str = "s1") -> StagedBeforeSplit:
+    return StagedBeforeSplit(session, ("LCSAS_0001",), ("family",), made)
 
 
 def test_the_staged_before_split_text() -> None:
-    assert "was split (2021-06-01): " in _late(INSTANT).text
-    assert "was split (2021-06-01): " in _late(CARD_DAY).text
-    assert "was split (date unknown): " in _late(UNDATED).text
+    """The sentence every split refusal's text begins with."""
+    assert "was split (2021-06-01): " in _late(INSTANT).head
+    assert "was split (2021-06-01): " in _late(CARD_DAY).head
+    assert "was split (date unknown): " in _late(UNDATED).head
 
 
 def test_status_json_split_on(zone: SetZone) -> None:
