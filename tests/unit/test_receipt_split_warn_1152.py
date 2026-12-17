@@ -21,9 +21,11 @@ import pytest
 from lcsas.burn.receipt import BurnReceipt, receipt_now
 from lcsas.cli.main import main
 from lcsas.db.sessions import get_staged_iso
+from lcsas.db.volume_copies import add_volume_copy
 from lcsas.db.volumes import get_volume_by_label
 from tests.unit.test_burn_keeps_status import _setup
 from tests.unit.test_owner_leftovers_1144 import AFTER, BEFORE, _split
+from tests.unit.volume_status import force_status
 
 #: The session was staged then; a split at SPLIT is after the stage and
 #: before every receipt's burn date (now).
@@ -358,17 +360,22 @@ def test_a_refusal_that_gave_the_split_fix_is_not_named_again(two, caplog):
 
 def test_a_failed_replacement_disc_imports_the_other_receipts_first(
         two, caplog):
-    """#1265: the first volume is verified at Home; a receipt of a new
+    """#1265: the first volume has a disc at Home; a receipt of a new
     disc of it there failed (#1207: the disc on record stays).  Its "To
     try again:" gives the split's fix, and says to import the second
     volume's receipt before the abort that would delete it."""
     sid, (first, second) = two["session_id"], two["labels"]
-    assert _import(two, caplog, _receipt(two, first))[0] == 0
+    vol = get_volume_by_label(two["conn"], first)
+    assert vol is not None
+    force_status(two["conn"], vol.volume_id, "VERIFIED")
+    add_volume_copy(two["conn"], vol.volume_id, "Home")
+    two["conn"].commit()
     _split(two, when=SPLIT)
     _code, text = _import(two, caplog, _receipt(
-        two, first, verify_passed=False, name="-again"))
+        two, first, verify_passed=False))
     assert "The disc of it already recorded at Home is unchanged" in text
     assert (f"To try again: Burn session {sid} ({second}) {HEAD} "
             f"(2021-06-01): its discs do not show that split, so an heir "
             f"reading them would not know which share cards rebuild the "
             f"password. {RECEIPTS_FIRST.format(sid=sid)}") in text
+    assert "Discard it and stage again" not in text
