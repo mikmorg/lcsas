@@ -1295,7 +1295,10 @@ class BurnOrchestrator:
         placed by its name, within one time bound (#427), and refuses a
         table whose mirror holds another repository's key file (rule (b)
         of the join, #1167): :meth:`check_active_mirrors` only, the
-        stage's first check, so a stage lists them once."""
+        stage's first check.  Each such join lists every one of those
+        ``keys/`` once, within its own bound; ``lcsas stage`` makes it
+        twice (before its pack sync, which makes its own, and in
+        :meth:`stage`), the other joins of a stage none."""
         if not name_key_files:
             return TableJoin.of(self._conn, self._config, reads=Reads.PATHS)
         from lcsas.utils.fs import MIRROR_PROBE_TIMEOUT_S

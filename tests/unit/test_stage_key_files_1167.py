@@ -219,8 +219,9 @@ def test_a_keys_folder_that_does_not_answer_keeps_the_name(
 def test_a_keys_folder_that_cannot_be_read_keeps_the_name(
     tmp_path: Path,
 ) -> None:
-    """A listing that fails is no answer either: the stage's mirror check
-    then says what is wrong with that ``keys/`` (owner decision Q6)."""
+    """A listing that fails is no answer either.  (In a stage, a ``keys/``
+    that cannot be read is then refused by the mirror check, owner
+    decision Q6, as on master.)"""
     conn = _rebuilt()
     wrong = _keys_mirror(tmp_path, "docs-copy", KD)
     cfg = _config(tmp_path, photos=wrong,
