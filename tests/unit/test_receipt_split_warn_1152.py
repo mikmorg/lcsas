@@ -293,9 +293,9 @@ def test_a_receipt_imported_again_says_nothing_more(one, caplog):
 #: The sentence a never-burned volume's split fix leads with in an import,
 #: while another volume of the session has no disc recorded (#1265).
 RECEIPTS_FIRST = (
-    "If another volume of this session was burned with 'lcsas burn-iso', "
-    "import its receipt first: 'lcsas session abort' deletes a volume that "
-    "has no disc recorded. Then discard the session and stage again: "
+    "If a volume of this session that has no disc recorded was burned with "
+    "'lcsas burn-iso', import its receipt first: 'lcsas session abort' "
+    "deletes such a volume. Then discard the session and stage again: "
     "'lcsas session abort {sid}', then 'lcsas stage --for-location Home'.")
 
 

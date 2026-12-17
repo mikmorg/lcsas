@@ -857,9 +857,9 @@ def _receipts_first_text(found: _SplitAfterStage) -> str | None:
         return _split_after_stage_text(
             replace(found, refused=found.refused or []))
     return (
-        f"{found.facts.head} If another volume of this session was burned "
-        f"with 'lcsas burn-iso', import its receipt first: 'lcsas session "
-        f"abort' deletes a volume that has no disc recorded. Then discard "
+        f"{found.facts.head} If a volume of this session that has no disc "
+        f"recorded was burned with 'lcsas burn-iso', import its receipt "
+        f"first: 'lcsas session abort' deletes such a volume. Then discard "
         f"the session and stage again: 'lcsas session abort "
         f"{s.session_id}', then 'lcsas stage --for-location {s.location}'."
     )
