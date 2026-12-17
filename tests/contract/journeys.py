@@ -2417,13 +2417,11 @@ JOURNEYS: tuple[Journey, ...] = (
     # sentence, and only then stops with exit 64, before the folder
     # question.
     # The discs are in reach from the start, and the newest data disc
-    # question is turned off (LCSAS_NEWEST_DISC_PROMPT=0), because the
-    # scripts differ there with no restore program: restore.sh still
-    # asks for the newest data disc (its no-recovery-binary guard comes
-    # later), and restore.bat does not ask with lcsas-restore.exe
-    # missing (#631, e7c6c290: "no data disc can be read").  That is the
-    # disc question, not the set-id rule; it is for the owner, not
-    # these two journeys.
+    # question is turned off (LCSAS_NEWEST_DISC_PROMPT=0): that is the
+    # disc question, not the set-id rule.  With no restore program
+    # neither script asks for the newest data disc with none in (#631,
+    # #1171: the journey after these two); both would ask about a data
+    # disc already in, such as the retired set's disc here.
     Journey(
         name="no restore program: a disc of another archive is still refused",
         archive=NO_TIER_FOREIGN,
@@ -2444,6 +2442,19 @@ JOURNEYS: tuple[Journey, ...] = (
                       says=(_RETIRED_SENTENCE,),
                       never_says=(r"different\s+LCSAS\s+archive",)),
         differs={"bat": Differs(because=("menu by number",))},
+    ),
+    # #1171: with no restore program and no data disc in, neither script
+    # asks for the newest data disc: no data disc can be read, so a disc
+    # swap cannot help.  restore.bat has not asked with lcsas-restore.exe
+    # missing since #631 (e7c6c290); restore.sh asked, and stopped with
+    # exit 64 only after the swap.  Both now stop at once, before the
+    # folder question.
+    Journey(
+        name="no restore program: the newest data disc is not asked for",
+        archive=NO_TIER_FOREIGN,
+        env={"LCSAS_ALLOW_PYTHON_TIER": "0"},
+        typed=(),
+        expect=Expect(exit=ScriptExit.NO_RECOVERY_BIN, asked=()),
     ),
     # rc14 Q9 (a): a set added after the META disc was built, its
     # password split.  The old META disc, and the highest-numbered disc
