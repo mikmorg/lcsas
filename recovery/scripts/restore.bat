@@ -703,6 +703,7 @@ REM (tier 2), which restores a set whose packs are all on one data disc
 REM in a drive (:t2_place, #1231).  restore.bat runs no tier 2b or 3, so
 REM these two files are its a_tier_is_here (restore.sh).  They are the
 REM files :t2_place and the banner look for: keep the three in step.
+REM With a data disc in, :newest_in asks only with lcsas-restore.exe.
 if not exist "%RECOVERY%\bin\%ARCH%\lcsas-restore.exe" if not exist "%RECOVERY%\bin\%ARCH%\rustic-static.exe" goto :newest_done
 if defined STAYING_ON_DISC goto :newest_done
 echo.
@@ -749,12 +750,14 @@ echo  Using the copies on the META disc.
 goto :newest_done
 :newest_in
 REM A data disc is in (rc14 Q7a, Q10; see above).  With
-REM LCSAS_NEWEST_DISC_PROMPT=0, or no program here that can read a data
-REM disc (neither lcsas-restore.exe nor rustic-static.exe, as above):
-REM no question.
+REM LCSAS_NEWEST_DISC_PROMPT=0, or no lcsas-restore.exe: no question.
+REM rustic-static.exe alone is not enough here (#1274): tier 2 reads a
+REM set from one place and asks for no disc, so the disc that is in is
+REM kept.  A higher-numbered disc put in for it might not hold the set,
+REM where the disc in does.  restore.sh asks here with any tier.
 REM One with no label is said, and the question asked (see above).
 if "%LCSAS_NEWEST_DISC_PROMPT%"=="0" goto :newest_found
-if not exist "%RECOVERY%\bin\%ARCH%\lcsas-restore.exe" if not exist "%RECOVERY%\bin\%ARCH%\rustic-static.exe" goto :newest_found
+if not exist "%RECOVERY%\bin\%ARCH%\lcsas-restore.exe" goto :newest_found
 REM NI_LABEL: the disc the question names (nothing: none is in).  NI_HIGH,
 REM NI_Y, NI_S: the highest-numbered disc shown so far (-1 when none has
 REM a label: :find_newest sets them so).  NI_N: ENTERs.
