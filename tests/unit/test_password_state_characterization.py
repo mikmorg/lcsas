@@ -1027,8 +1027,9 @@ def test_a_session_staged_before_a_split(
 
     with said(caplog) as logged:
         assert a.run("status") == 0
-    assert _late_records(logged) == [("WARNING", "WARNING: " + BURNED.format(
-        sid=sid, label=label, location="<location>", deprecate=""))]
+    # #1159: its disc at Home was burned after the split, so the fix of
+    # the kept session deprecates it there and stages for Home again.
+    assert _late_records(logged) == [("WARNING", f"WARNING: {at_home}")]
     assert _status_json(a, capsys)["staged_before_split"] == [entry]
     with said(caplog) as logged:
         assert a.run("burn", "--session", sid, "--location", "Bank") == 1
@@ -1153,7 +1154,8 @@ def test_a_session_staged_before_several_splits(
     # A burn from this session now would come after all three.
     assert status(STAGED) == (
         [("WARNING", "WARNING: " + head(ALL_THREE, "2021-09-09")
-          + AGAIN.format(sid=sid, location="<location>", deprecate=""))],
+          + AGAIN.format(sid=sid, location="Home",
+                         deprecate=DEPRECATE.format(label=label)))],
         [entry("documents", "photos", "videos")])
     with said(caplog) as logged:
         assert a.run("burn", "--session", sid, "--location", "Bank") == 1

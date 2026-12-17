@@ -253,7 +253,11 @@ class ReceiptImport:
     def _import(
         self, receipt_file: str | Path, receipt: ReceiptFile,
     ) -> Imported:
-        from lcsas.burn.next_step import reburn_hint, replacement_hint
+        from lcsas.burn.next_step import (
+            reburn_hint,
+            reburn_refused_fix,
+            replacement_hint,
+        )
         from lcsas.db.first_disc import (
             needs_first_disc,
             stage_unfinished,
@@ -392,13 +396,17 @@ class ReceiptImport:
         else:
             staged_hash, staged_size = staged
             if receipt_hash != staged_hash:
+                # #1159: never a re-burn that 'burn' refuses (the session
+                # was staged before a password split): the split's fix.
+                remedy = (reburn_refused_fix(conn, vol.volume_id, location)
+                          or "Copy the ISO again, check it with sha256sum, "
+                             "and re-burn.")
                 logger.error(
                     f"Receipt '{receipt_file}' iso_sha256 {receipt_hash} "
                     f"does not match the ISO staged for volume "
                     f"'{label}' ({staged_hash}): the "
                     "disc was burned from a different or damaged copy "
-                    "of the ISO; rejecting.  Copy the ISO again, check "
-                    "it with sha256sum, and re-burn."
+                    f"of the ISO; rejecting.  {remedy}"
                 )
                 hash_mismatch = True
             elif (
