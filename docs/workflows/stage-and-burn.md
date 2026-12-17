@@ -583,14 +583,24 @@ the same volumes to a different location.
   <name>` (after `lcsas disc deprecate <label> <name>` when a disc of it
   is in service there, since that disc holds the packs at that
   location), and that `lcsas stage --clean --session <id>` removes the
-  old ISOs. Where no location is named yet (`lcsas status` and the list
-  of kept sessions `lcsas burn` prints), the text says `<location>`,
-  and for each volume with a disc in service anywhere it says "if a
-  disc of it is in service at <location>, record it as deprecated
-  first ('lcsas disc deprecate <label> <location>')" (#1159). When the session also has a volume that was never burned,
-  `stage --clean` refuses it, so the error says to run `lcsas session
-  abort <id>` first: the abort deletes the never-burned volumes and
-  removes all the session's ISOs (#1147).
+  old ISOs. Where no location is named yet (`lcsas status`'s warning
+  and its PARTIAL-session line, the list of kept sessions `lcsas burn`
+  prints without `--session`, and what `lcsas burn` and `lcsas stage`
+  say of a session staged by rc7 or older, #1204), the text says
+  `<location>`. A disc of such a volume burned after the split (from a
+  receipt `catalog import-receipts` recorded, #1152) does not show the
+  split either, and while it is in service a stage for its location
+  stages nothing. So for each such disc in service the text says to
+  deprecate it where it is
+  (`lcsas disc deprecate <label> <its location>`, with
+  `--disc-number N` when the volume has two discs in service there)
+  and to stage that location again; with discs at several locations, it says to stage
+  `--for-location <location>` once for each of them (#1159). A disc
+  burned before the split shows it and gets no step. When the session
+  also has a volume that was never burned, `stage --clean` refuses it,
+  so the error says to run `lcsas session abort <id>` first: the abort
+  deletes the never-burned volumes and removes all the session's ISOs
+  (#1147).
   The hints that would name such a burn give this fix instead (#1147,
   #1150, #1155; each asks the burn plan, `plan_burn`, as `lcsas burn`
   does): the needs-re-burn lines of `lcsas status` and `lcsas catalog
@@ -603,7 +613,8 @@ the same volumes to a different location.
   volumes were not staged for, and `lcsas catalog import-receipts`'s
   refusal of a receipt whose ISO hash is not the staged one, which
   otherwise ends "Copy the ISO again, check it with sha256sum, and
-  re-burn." (#1159, `reburn_refused_fix`). `lcsas burn --dry-run` warns of the
+  re-burn." (#1159, `reburn_refused_fix`).
+  `lcsas burn --dry-run` warns of the
   refusal and then names no burn ("[DRY RUN] Nothing was burned.");
   otherwise its "To burn:" command carries the `--reburn` and
   `--allow-other-location` it was given, and `--create-location` for a

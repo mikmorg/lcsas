@@ -446,9 +446,7 @@ class SplitAfterStage:
     #: location).  ``session.location`` is then that burn's location.
     burned: bool = False
     #: Of those, the ones with a disc in service at that location (the
-    #: disc a ``--reburn`` replaces).  At :data:`ANY_LOCATION`, the ones
-    #: with a disc in service anywhere: the location the owner names
-    #: may be where it is (#1159).
+    #: disc a ``--reburn`` replaces).
     replacing: list[str] = field(default_factory=list)
     #: #1147: the session also has volumes that were never burned.
     #: ``stage --clean`` refuses it until ``session abort`` deletes them.
@@ -460,6 +458,14 @@ class SplitAfterStage:
     #: volumes whose receipt this import run refused (their messages say
     #: what to do).
     refused: list[str] | None = None
+    #: #1159: at :data:`ANY_LOCATION`, ``(label, location, disc
+    #: number)`` of each disc of those volumes in service that was burned
+    #: after a split since the stage (as :func:`imported_split_after_stage`
+    #: counts one): its texts do not show that split either, and while it
+    #: is in service 'stage --for-location' stages nothing for its
+    #: location.  The disc number is None unless the volume has another
+    #: disc in service there (``disc deprecate`` then needs it).
+    stale: list[tuple[str, str, int | None]] = field(default_factory=list)
 
     @property
     def text(self) -> str:
@@ -543,20 +549,17 @@ def burned_split_after_stage(
 
     #1147: *location* :data:`ANY_LOCATION` is a burn for a location not
     named yet; no disc is recorded there, so every such volume counts.
-    #1159: a volume with a disc in service anywhere is *replacing*: the
-    fix says to deprecate it first if it is where the owner stages.
+    #1159: there, its discs in service burned after a split since the
+    stage are *stale* (:func:`_stale_discs`).
     """
-    from lcsas.db.volume_copies import (
-        discs_of_volume_at,
-        get_copies_for_volume,
-        has_verified_disc_at,
-    )
+    from lcsas.db.volume_copies import discs_of_volume_at, has_verified_disc_at
 
     since = _splits_since(conn, session_id)
     if since is None:  # also a catalog that cannot record splits
         return None
     labels: list[str] = []
     replacing: list[str] = []
+    stale: list[tuple[str, str, int | None]] = []
     for row in conn.execute(
         """SELECT v.volume_id, v.label, sv.iso_path
            FROM session_volumes sv
@@ -573,15 +576,41 @@ def burned_split_after_stage(
         labels.append(str(row["label"]))
         # A disc in service there holds its packs at that location, so
         # 'stage --for-location' stages them only once it is deprecated.
-        # #1159: a location not named yet may be any one with such a disc.
-        if (get_copies_for_volume(conn, vid) if location == ANY_LOCATION
-                else discs_of_volume_at(conn, vid, location, ("ACTIVE",))):
+        if discs_of_volume_at(conn, vid, location, ("ACTIVE",)):
             replacing.append(str(row["label"]))
+        if location == ANY_LOCATION:
+            stale += [(str(row["label"]), where, number) for where, number
+                      in _stale_discs(conn, session_id, vid)]
     if not labels:
         return None
     return SplitAfterStage(WaitingSession(session_id, location, labels),
                            *since, burned=True, replacing=replacing,
-                           unburned_too=_has_unburned(conn, session_id))
+                           unburned_too=_has_unburned(conn, session_id),
+                           stale=stale)
+
+
+def _stale_discs(
+    conn: sqlite3.Connection, session_id: str, volume_id: int,
+) -> list[tuple[str, int | None]]:
+    """``(location, disc number)`` of *volume_id*'s discs in service that
+    were burned after a password split since *session_id* was staged
+    (#1159), by the rule :func:`imported_split_after_stage` warns by
+    (#1152): a burn date that cannot be read counts as after every
+    split.  A disc burned before the split shows it, and needs nothing.
+    The disc number is None when it is the volume's one disc in service
+    at its location, as ``disc deprecate`` then needs none."""
+    from lcsas.db.volume_copies import get_copies_for_volume
+    from lcsas.utils.timestamps import to_utc_iso
+
+    discs = get_copies_for_volume(conn, volume_id)
+    found = []
+    for disc in discs:
+        if _splits_since(conn, session_id,
+                         burned_at=to_utc_iso(disc.burn_date)) is None:
+            continue
+        shared = sum(1 for d in discs if d.location == disc.location) > 1
+        found.append((disc.location, disc.id if shared else None))
+    return sorted(found, key=lambda f: (f[0], f[1] or 0))
 
 
 def _has_unburned(conn: sqlite3.Connection, session_id: str) -> bool:
@@ -715,26 +744,19 @@ def _split_after_stage_text(found: SplitAfterStage) -> str:
     if found.replacing:
         steps = ", ".join(f"'lcsas disc deprecate {label} {s.location}'"
                           for label in found.replacing)
-        if s.location != ANY_LOCATION:
-            first = (f"record {'its disc' if one else 'their discs'} at "
-                     f"{s.location} as deprecated ({steps}), then ")
-        elif one or len(found.replacing) == 1:
-            # #1159: a location not named yet; at one where a disc of it
-            # is in service, 'stage --for-location' stages nothing.
-            which = "it" if one else found.replacing[0]
-            first = (f"if a disc of {which} is in service at {s.location}, "
-                     f"record it as deprecated first ({steps}), then ")
-        else:
-            first = (f"if discs of them are in service at {s.location}, "
-                     f"record those discs as deprecated first ({steps}), "
-                     f"then ")
+        first = (f"record {'its disc' if one else 'their discs'} at "
+                 f"{s.location} as deprecated ({steps}), then ")
+    restage = (f"stage the packs again with 'lcsas stage --for-location "
+               f"{s.location}' and burn the new volumes.")
+    if found.stale:
+        # #1159: a disc burned after the split (a receipt imported, #1152)
+        # is deprecated where it is, and that location staged again.
+        first, restage = _stale_steps(found.stale, one)
     burned = (
         f"{head} {'That volume was' if one else 'Those volumes were'} "
         f"burned before, so do not burn {'it' if one else 'them'} again "
         f"from this session"
     )
-    restage = (f"stage the packs again with 'lcsas stage --for-location "
-               f"{s.location}' and burn the new volumes.")
     if found.unburned_too:
         # #1147: 'stage --clean' refuses a session while a volume of it
         # was never burned (clean_session); 'session abort' deletes those
@@ -754,8 +776,6 @@ def _split_after_stage_text(found: SplitAfterStage) -> str:
                     f"abort' deletes a volume that has no disc recorded."
                     f"{refused} Then run")
             then = "After that,"
-        elif first.startswith("if "):
-            then = "Then,"  # #1159: "Then, if a disc of it ..."
         return (
             f"{burned}. {lead} 'lcsas session abort {s.session_id}'. "
             f"It deletes the session's volumes that were never burned and "
@@ -766,6 +786,39 @@ def _split_after_stage_text(found: SplitAfterStage) -> str:
         f"{burned}: {first}{restage} 'lcsas stage --clean --session "
         f"{s.session_id}' removes this session's ISOs."
     )
+
+
+def _stale_steps(
+    stale: list[tuple[str, str, int | None]], one: bool,
+) -> tuple[str, str]:
+    """The deprecate step and the stage step of a kept session's fix
+    (#1159) for its discs in service burned after the split, *stale*
+    ``(label, location)``: each disc deprecated where it is, then each
+    of those locations staged again.  *one*: the session's text speaks
+    of one volume."""
+    steps = ", ".join(
+        f"'lcsas disc deprecate {label} {where}"
+        f"{'' if number is None else f' --disc-number {number}'}'"
+        for label, where, number in stale)
+    labels = sorted({label for label, _, _ in stale})
+    places = sorted({where for _, where, _ in stale})
+    many = "s" if len(stale) > 1 else ""
+    if one:
+        disc = f"its disc{many}"
+    elif len(labels) == 1:
+        disc = f"the disc{many} of {labels[0]}"
+    else:
+        disc = "their discs"
+    if len(places) == 1:
+        return (f"record {disc} at {places[0]} as deprecated ({steps}), "
+                f"then ",
+                f"stage the packs again with 'lcsas stage --for-location "
+                f"{places[0]}' and burn the new volumes.")
+    return (f"record {disc} as deprecated ({steps}), then ",
+            f"stage the packs again with 'lcsas stage --for-location "
+            f"<location>', once for each of {', '.join(places[:-1])} and "
+            f"{places[-1]}, and burn "
+            f"the new volumes.")
 
 
 class RefusalKind(Enum):
@@ -960,7 +1013,9 @@ def reburn_refused_fix(
     kept, or the burn is not refused.
 
     #1159: ``catalog import-receipts`` gives it in place of "re-burn"
-    when it refuses a receipt whose ISO hash is not the staged one.
+    when it refuses a receipt whose ISO hash is not the staged one; that
+    is its only caller, outside this module.  O1 S5 (the readers over
+    the burn plan) folds it into the plan's interface.
     """
     plan = _reburn_plan(conn, volume_id, location)
     return plan.next_step if plan is not None and plan.refused else None
