@@ -577,17 +577,22 @@ the command exits non-zero (#669).
    receipt this run refused: do what that message says before the
    abort.
    A split recorded with `password split --record-existing` is known
-   only to the day printed on its cards, in the owner's time zone
-   (#1159): a session staged on that day counts as staged before the
-   split, unless it was staged after the record was written, and a
-   disc burned on that day counts as burned after it, so a disc burned
-   earlier that day is warned of too. A card that prints no date gives
-   an unknown date: every session staged before the record counts, and
+   only to the day printed on its cards (#1159), read in the time zone
+   lcsas runs in (its `TZ`; run it in the zone `password split` dated
+   the cards in): a session staged on that day counts as staged before
+   the split, unless it was staged after the record was written, and a
+   disc burned on that day, or after the record was written, counts as
+   burned after it, so a disc burned earlier that day is warned of too.
+   A record made by rc15 or earlier holds only the day, so every
+   session staged that day counts. A card that prints no date gives an
+   unknown date: every session staged before the record counts, and
    every disc burned after the stage. That is on purpose (a false
    warning costs a disc, a missed one leaves wrong split text on a
    disc).
    Not warned of: a disc burned before the split (for example a receipt
-   replayed onto a rebuilt catalog), and a disc that failed
+   replayed onto a rebuilt catalog; with a split from a card that
+   prints no date, the split's date is unknown, so such a receipt is
+   warned of too), and a disc that failed
    verification. No disc is recorded for that one, and its own message
    already names the split: for a volume never burned, `lcsas session
    abort <id>` and a new stage; for one burned before, stage the packs

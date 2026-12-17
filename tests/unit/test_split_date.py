@@ -264,6 +264,36 @@ def test_adak(zone: SetZone) -> None:
     assert made.may_precede(_utc("2021-06-01 00:30", ADAK))
 
 
+def test_a_disc_burned_after_the_record_is_after_the_split(
+    zone: SetZone,
+) -> None:
+    """Cards dated in a zone ahead of the one lcsas runs in: the record
+    is written before the card's day starts here.  A disc burned after
+    the record is burned after the split, whatever the local day says;
+    a stage after the record read it."""
+    zone("America/New_York")
+    made = SplitDate("2021-06-01/2021-05-31T20:00:00.000+00:00")
+    assert made.may_precede("2021-05-31T22:00:00.000+00:00")
+    assert not made.may_follow("2021-05-31T22:00:00.000+00:00")
+    # Before the record, and before the card's day here: neither bound.
+    assert not made.may_precede("2021-05-31T19:00:00.000+00:00")
+    assert made.may_follow("2021-05-31T19:00:00.000+00:00")
+
+
+def test_the_calendars_edge_raises_nothing(zone: SetZone) -> None:
+    """A hand-made card date on the calendar's last day, and a time on
+    its first: no OverflowError (``julianday()`` tolerated them)."""
+    zone(ADAK)
+    made = SplitDate("9999-12-31/2026-12-01T10:00:00.000+00:00")
+    assert max(made, made).day_text == "9999-12-31"
+    assert made.may_follow("0001-01-01 00:00:00")
+    assert not made.may_precede("0001-01-01 00:00:00")
+    late = SplitAfterStage(WaitingSession("s", "Home", ["L"]), ["photos"],
+                           made)
+    assert [e["split_on"] for e in _staged_before_split([late])] == [
+        "9999-12-31"]
+
+
 # ---------------------------------------------------------------------------
 # The newest split: by the latest instant each may have been made
 # ---------------------------------------------------------------------------

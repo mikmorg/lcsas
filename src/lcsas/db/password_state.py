@@ -80,13 +80,22 @@ def _read_day(text: str) -> date | None:
 
 def _local_day(when: datetime) -> date:
     """The day *when* falls on in the process's time zone: the zone
-    ``date.today()`` dated the share card in."""
-    return when.astimezone().date()
+    ``date.today()`` dated the share card in.  A time at the edge of
+    the calendar, where the zone's offset runs past it: its UTC day."""
+    try:
+        return when.astimezone().date()
+    except (OverflowError, ValueError):
+        return when.astimezone(UTC).date()
 
 
 def _local_day_end(day: date) -> datetime:
-    """The first instant after the local *day*, in UTC."""
-    return datetime.combine(day + timedelta(days=1), time()).astimezone(UTC)
+    """The first instant after the local *day*, in UTC.  The calendar's
+    last day (a hand-made card date): the last instant there is."""
+    try:
+        return datetime.combine(
+            day + timedelta(days=1), time()).astimezone(UTC)
+    except (OverflowError, ValueError):
+        return datetime.max.replace(tzinfo=UTC)
 
 
 @functools.total_ordering
@@ -222,17 +231,22 @@ class SplitDate:
         """Whether the split may have been made before *instant*.
 
         An instant: before it.  A day: *instant* falls on that local day
-        or after it.  An unknown date: always.  An *instant* that does
-        not read as a time: True; a ``split_at`` that does not: False.
+        or after it, or after the record was written (the split was
+        made by then, even when the card was dated in a zone ahead of
+        this process's).  An unknown date: always.  An *instant* that
+        does not read as a time: True; a ``split_at`` that does not:
+        False.
         """
         when = parse_utc(instant)
-        precision, made, day, _ = self._parts()
+        precision, made, day, recorded = self._parts()
         if precision == "instant" and made is None:
             return False
         if when is None:
             return True
         if made is not None:
             return made < when
+        if recorded is not None and when > recorded:
+            return True
         if day is not None:
             return _local_day(when) >= day
         return True
