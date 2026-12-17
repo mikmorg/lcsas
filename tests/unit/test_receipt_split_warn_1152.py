@@ -354,3 +354,21 @@ def test_a_refusal_that_gave_the_split_fix_is_not_named_again(two, caplog):
     [warning] = _warnings(caplog)
     assert "This run refused" not in warning
     assert f"Then run 'lcsas session abort {sid}'." in warning
+
+
+def test_a_failed_replacement_disc_imports_the_other_receipts_first(
+        two, caplog):
+    """#1265: the first volume is verified at Home; a receipt of a new
+    disc of it there failed (#1207: the disc on record stays).  Its "To
+    try again:" gives the split's fix, and says to import the second
+    volume's receipt before the abort that would delete it."""
+    sid, (first, second) = two["session_id"], two["labels"]
+    assert _import(two, caplog, _receipt(two, first))[0] == 0
+    _split(two, when=SPLIT)
+    _code, text = _import(two, caplog, _receipt(
+        two, first, verify_passed=False, name="-again"))
+    assert "The disc of it already recorded at Home is unchanged" in text
+    assert (f"To try again: Burn session {sid} ({second}) {HEAD} "
+            f"(2021-06-01): its discs do not show that split, so an heir "
+            f"reading them would not know which share cards rebuild the "
+            f"password. {RECEIPTS_FIRST.format(sid=sid)}") in text

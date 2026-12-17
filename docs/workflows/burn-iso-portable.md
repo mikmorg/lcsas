@@ -494,7 +494,9 @@ the command exits non-zero (#669).
       receipt of any such volume burned with `burn-iso`, since its
       `lcsas session abort` deletes a volume with no disc recorded
       (#1265, `BurnPlan.receipt_step`); a failing receipt's
-      needs-re-burn sentence (`reburn_hint`) says the same.
+      needs-re-burn sentence (`reburn_hint`), and the "To try again:"
+      of a failing new disc of a volume that keeps its disc there
+      (`replacement_hint`), say the same.
    7. Issue #18 hash guard: if any prior `BURN_RECEIPT_IMPORTED` event
       for this volume recorded a different `iso_sha256`, **reject** the
       receipt.

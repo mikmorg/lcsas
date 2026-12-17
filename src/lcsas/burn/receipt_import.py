@@ -562,7 +562,8 @@ class ReceiptImport:
                     f"FAILED verification at {location} and was not "
                     f"recorded.  The disc of it already recorded at "
                     f"{location} is unchanged and still in service.  "
-                    + replacement_hint(conn, vol.volume_id, location)
+                    + replacement_hint(conn, vol.volume_id, location,
+                                       receipt=True)
                 )
             else:
                 logger.warning(

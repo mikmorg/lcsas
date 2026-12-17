@@ -1387,6 +1387,7 @@ def restage_hint(location: str) -> str:
 
 def replacement_hint(
     conn: sqlite3.Connection, volume_id: int, location: str,
+    *, receipt: bool = False,
 ) -> str:
     """The next step after a burn whose new disc failed verification
     while a disc of the volume stays in service at *location* (#1207).
@@ -1398,14 +1399,16 @@ def replacement_hint(
     nothing for *location*, so no step is named: a failing receipt
     imported then (``receipt_import``) says so.  ``lcsas status`` lists
     a failed replacement only while the ISO is there, so it always gets
-    the step to try again."""
+    the step to try again.  With *receipt* (``catalog import-receipts``),
+    a split's fix as it gives it there (:meth:`BurnPlan.receipt_step`,
+    #1265)."""
     from lcsas.db.sessions import retained_iso_session
 
     if retained_iso_session(conn, volume_id) is None:
         return (f"Nothing more is needed: the disc recorded at {location} "
                 f"still holds the volume.")
     return "To try again: " + _reburn_step(conn, volume_id, location,
-                                           split_only=True)
+                                           split_only=True, receipt=receipt)
 
 
 def reburn_hint(
