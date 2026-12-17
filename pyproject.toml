@@ -22,7 +22,8 @@ zstd = [
 dev = [
     "pytest>=8.0",
     "pytest-cov>=5.0",
-    "ruff>=0.4",
+    # 0.9.8 is the first ruff with per-file-target-version (below).
+    "ruff>=0.9.8",
     "mypy>=1.10",
     # zstandard is optional at RUNTIME (CLAUDE.md "Zero runtime dependencies")
     # but mandatory in the dev/CI environment: the integration suite exercises
@@ -70,6 +71,13 @@ xfail_strict = true
 target-version = "py312"
 line-length = 100
 src = ["src", "tests"]
+
+# The modules inlined into the Python reader (python_reader.py, tier 3)
+# run on Python 3.10, the floor its header checks: ruff must not suggest
+# (or --fix in) syntax newer than that there.
+[tool.ruff.per-file-target-version]
+"src/lcsas/restore/_*.py" = "py310"
+"src/lcsas/restore/restic_fallback.py" = "py310"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "N", "UP", "B", "A", "SIM"]
