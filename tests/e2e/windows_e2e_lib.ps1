@@ -2130,10 +2130,12 @@ function Invoke-SplitCardsLeg {
 #     script refuses the folder.
 #
 # Run: the copy's restore.bat, LCSAS_NO_RELOCATE=1, the set named in
-# LCSAS_BACKUP_SET.  With no lcsas-restore.exe the newest-data-disc
-# question is not asked (restore.bat :newest_in, #631), so the answers
-# are the folder, the password, then blank lines for "another set?" and
-# the closing pause.
+# LCSAS_BACKUP_SET.  The data discs are in, and rustic-static.exe could
+# read one, so restore.bat asks whether the newest of them is the
+# highest (:newest_in; #1274: up to rc15 it did not ask with no
+# lcsas-restore.exe, #631).  So the answers are ENTER (keep that disc),
+# the folder, the password, then blank lines for "another set?" and the
+# closing pause.
 #
 # Checks: exit 0; the banner and the "[tier 2]" lines say tier 2 read the
 # pack cache, and tier 1 never ran; the tree byte-exact; no tier2-repo
@@ -2323,7 +2325,7 @@ function Invoke-Tier2JunctionLeg {
     New-Item -ItemType Directory -Force -Path $target | Out-Null
     $pw = (Get-Content (Join-Path $Fixture 'repo.pw') -Raw).Trim()
     $answers = Join-Path $env:RUNNER_TEMP "answers-$TargetName.txt"
-    @($target, $pw, 'n', '', '', '', '', '', '', '', '', '') | Set-Content -Path $answers -Encoding ascii
+    @('', $target, $pw, 'n', '', '', '', '', '', '', '', '', '') | Set-Content -Path $answers -Encoding ascii
     $outFile = Join-Path $env:RUNNER_TEMP "out-$TargetName.txt"
     $pwBefore = Get-TempNames 'lcsas-pw-*'
     $env:LCSAS_NO_RELOCATE = '1'
@@ -2378,10 +2380,13 @@ function Invoke-Tier2JunctionLeg {
         $problems.Add('restore.bat said rustic-static.exe cannot restore the set (its reason is in the output above)')
     }
     # -cmatch: the question is "Newest data disc: "; the line the run
-    # prints when it finds that disc by itself is "[lcsas-restore] newest
-    # data disc: ..." (lower case), which is no question.
-    if ($out -cmatch 'Newest data disc: ') {
-        $problems.Add('restore.bat asked for the newest data disc, so the answers went to the wrong questions')
+    # prints when it takes that disc is "[lcsas-restore] newest data
+    # disc: ..." (lower case), which is no question.  Asked once (#1274),
+    # and answered with the first line; asked again, the answers went to
+    # the wrong questions.
+    $asked = ([regex]::Matches($out, 'Newest data disc: ')).Count
+    if ($asked -ne 1) {
+        $problems.Add("restore.bat asked about the newest data disc $asked time(s) (want 1), so the answers went to the wrong questions")
     }
     if ($out -cnotmatch 'Restore complete\.') { $problems.Add("'Restore complete.' banner missing") }
     Assert-NoAccessDenied -Out $out -Problems $problems
