@@ -193,9 +193,9 @@ def test_no_table_is_placed_by_its_key_files(tmp_path: Path) -> None:
 def test_a_keys_folder_that_does_not_answer_keeps_the_name(
     tmp_path: Path,
 ) -> None:
-    """#427: each ``keys/`` is probed within what is left of one bound;
-    one that does not answer (a stale mount) is not listed, and its table
-    stays placed by its name, as before the check."""
+    """#427: a ``keys/`` that does not answer (a stale mount) is not
+    listed, and its table stays placed by its name, as before the
+    check."""
     conn = _rebuilt()
     wrong = _keys_mirror(tmp_path, "docs-copy", KD)
     cfg = _config(tmp_path, photos=wrong,
@@ -214,6 +214,133 @@ def test_a_keys_folder_that_does_not_answer_keeps_the_name(
     assert _placed(join) == {"photos": "A", "docs": "D"}
     assert join.refused == {}
     assert bounds and all(0 < b <= MIRROR_PROBE_TIMEOUT_S for b in bounds)
+
+
+def test_the_bound_is_one_for_the_join_not_one_per_table(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every ``keys/`` is silent and the first probe spends the whole
+    bound (a stale mount): the other tables are never probed, only
+    marked out of time, and all three stay placed by their names."""
+    from types import SimpleNamespace
+
+    from lcsas.config import table_join
+
+    conn = _catalog(("A", "photos", "", KA), ("D", "docs", "", KD),
+                    ("M", "music", "", "c" * 64))
+    cfg = _config(tmp_path, docs=_keys_mirror(tmp_path, "d", KA),
+                  music=_keys_mirror(tmp_path, "m", KA),
+                  photos=_keys_mirror(tmp_path, "p", KD))
+    clock = [100.0]
+    probed: list[tuple[Path, float]] = []
+
+    def probe(path: Path, timeout: float) -> bool | None:
+        probed.append((path, timeout))
+        clock[0] += timeout
+        return None
+
+    monkeypatch.setattr(table_join, "time",
+                        SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(fs, "is_dir_bounded", probe)
+    join = TableJoin.of(conn, cfg, reads=Reads.PATHS, name_key_files=2.0)
+    # Tables are checked in name order: docs first.
+    assert probed == [(tmp_path / "d" / "keys", 2.0)]
+    assert join.unanswered == {"docs"}
+    assert join.out_of_time == {"music", "photos"}
+    assert _placed(join) == {"docs": "D", "music": "M", "photos": "A"}
+    assert join.refused == {}
+
+
+@pytest.mark.parametrize("others", [
+    # [repos.documents] is docs' table under another name: scan joins it
+    # by its key file, so its sentence offers no [repos.D].
+    ("documents",),
+    # Two such tables: scan refuses both, so it offers [repos.D].
+    ("documents", "papers"),
+])
+def test_the_sentence_is_scans_when_another_table_is_that_set(
+    tmp_path: Path, others: tuple[str, ...],
+) -> None:
+    """#1167 review: whether rule (b)'s sentence offers the other set's
+    catalog ID as the table name is decided as scan's join decides it:
+    the ``keys/`` of the tables left unplaced are listed for that only,
+    and none is placed by them."""
+    conn = _rebuilt()
+    cfg = _config(tmp_path, photos=_keys_mirror(tmp_path, "docs-copy", KD),
+                  **{t: _keys_mirror(tmp_path, t, KD) for t in others})
+    join = _checked(conn, cfg)
+    scan = TableJoin.of(conn, cfg, reads=Reads.KEY_FILES)
+    assert join.refused["photos"] == scan.refused["photos"]
+    assert ("name the table [repos.D]" in join.refused["photos"]) == (
+        len(others) > 1)
+    assert _placed(join) == {}
+    assert join.unplaced_tables() == tuple(sorted(others))
+
+
+@pytest.mark.parametrize("fault", ["silent", "unreadable"])
+def test_an_unplaced_keys_folder_that_cannot_be_read_offers_no_rename(
+    tmp_path: Path, fault: str,
+) -> None:
+    """It may hold the other set's key file: the catalog ID is not
+    offered as the table name on a guess."""
+    conn = _rebuilt()
+    documents = _keys_mirror(tmp_path, "documents", KD)
+    cfg = _config(tmp_path, photos=_keys_mirror(tmp_path, "docs-copy", KD),
+                  documents=documents)
+    real_probe, real_read = fs.is_dir_bounded, fs.read_repo_key_ids
+
+    def probe(path: Path, timeout: float = MIRROR_PROBE_TIMEOUT_S) -> bool | None:
+        if fault == "silent" and path == documents / "keys":
+            return None
+        return real_probe(path, timeout)
+
+    def read(mirror: Path) -> list[str]:
+        if fault == "unreadable" and Path(mirror) == documents:
+            raise PermissionError(13, "Permission denied")
+        return real_read(mirror)
+
+    with patch.object(fs, "is_dir_bounded", probe), \
+            patch.object(fs, "read_repo_key_ids", read):
+        join = _checked(conn, cfg)
+    assert "photos" in join.refused
+    assert "name the table [repos." not in join.refused["photos"]
+    assert join.unplaced_tables() == ("documents",)
+
+
+def test_a_table_named_after_a_retired_set_beside_a_refused_one(
+    tmp_path: Path,
+) -> None:
+    """#1167 review: once rule (b) refuses [repos.photos], the active set
+    'photos' has no table, so the line of [repos.old] (named after a
+    retired set) offers the scan first, as the key files of its mirror
+    were not read; the stage's hint says so too.  Scan's own line has
+    read them, so it does not."""
+    from lcsas.config.table_join import SCAN_FIRST
+    from lcsas.db.repos import set_repo_status
+
+    conn = _catalog(("A", "photos", "", KA), ("D", "docs", "", KD),
+                    ("R", "old", "", ""))
+    set_repo_status(conn, "R", "retired")
+    old = _keys_mirror(tmp_path, "old")
+    cfg = _config(tmp_path, photos=_keys_mirror(tmp_path, "docs-copy", KD),
+                  docs=_keys_mirror(tmp_path, "docs", KD), old=old)
+    scan_clause = (f"If its mirror {old} holds the key files of a catalog "
+                   "repository no other table is joined to, 'lcsas scan' "
+                   "joins the table to it by them; run it first.")
+    plain = TableJoin.of(conn, cfg, reads=Reads.PATHS)
+    join = _checked(conn, cfg)
+    scan = TableJoin.of(conn, cfg, reads=Reads.KEY_FILES)
+    assert sorted(plain.refused) == ["old"]
+    assert scan_clause not in plain.refused["old"]
+    assert sorted(join.refused) == sorted(scan.refused) == ["old", "photos"]
+    assert join.refused["photos"] == scan.refused["photos"]
+    assert scan_clause in join.refused["old"]
+    assert scan_clause not in scan.refused["old"]
+    assert join.refused["old"].replace(f" {scan_clause}", "") == (
+        scan.refused["old"])
+    with pytest.raises(RefusedTablesError) as exc:
+        join.refuse_any("Nothing was staged.")
+    assert SCAN_FIRST in exc.value.recovery_hint
 
 
 def test_a_keys_folder_that_cannot_be_read_keeps_the_name(
@@ -342,7 +469,8 @@ def _written(db: Path, staging: Path) -> tuple[dict[str, int], dict[str, str],
 
 
 #: What the issue's state holds before anything is written.
-_UNTOUCHED = ({"D": 1}, {"A": KA, "D": KD}, 0, [])
+_UNTOUCHED: tuple[dict[str, int], dict[str, str], int, list[str]] = (
+    {"D": 1}, {"A": KA, "D": KD}, 0, [])
 
 
 def _fake_create_iso(self, source_dir, output_iso, volume_label, **_kw):
@@ -376,6 +504,10 @@ def test_stage_refuses_the_table_and_writes_nothing(
                _fake_create_iso), \
             caplog.at_level(logging.INFO, logger="lcsas"):
         rc = main(["--config", str(cfg), "stage", *extra])
+    # rc 1 alone does not tell master from this: master's
+    # '--repo photos --dry-run' exits 1 too (its plan leaves photos'
+    # unregistered packs out, so nothing needs staging).  The sentence
+    # does.
     assert rc == 1
     assert sentence in caplog.text
     assert "Nothing was staged." in caplog.text
@@ -468,12 +600,21 @@ def test_a_silent_keys_folder_leaves_the_stage_check_as_before(
 
     conn = get_connection(db)
     try:
-        orch = BurnOrchestrator(load_config(cfg), conn, MagicMock(),
-                                MagicMock())
+        config = load_config(cfg)
+        master = TableJoin.of(conn, config, reads=Reads.PATHS)
+        orch = BurnOrchestrator(config, conn, MagicMock(), MagicMock())
         with patch.object(fs, "is_dir_bounded", probe):
+            join = orch._join(name_key_files=True)
             orch.check_active_mirrors()
     finally:
         conn.close()
+    # As on master: [repos.photos] placed on A by its name, nothing
+    # refused, and its keys/ known not to have answered.
+    assert join.config_names() == master.config_names() == {
+        "A": "photos", "D": "docs"}
+    assert join.evidence("photos") == "name"
+    assert join.refused == master.refused == {}
+    assert join.unanswered == {"photos"}
 
 
 def test_meta_build_refuses_the_table_before_writing(
