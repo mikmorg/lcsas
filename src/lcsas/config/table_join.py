@@ -46,7 +46,12 @@ is placed or written.
 What a join may read besides the catalog and lcsas.toml is the caller's
 to say (:class:`Reads`): ``status`` and the ``--repo`` words read nothing
 (#427, #1003); the burn resolves mirror paths; ``scan`` and ``volume
-impact`` also list ``keys/`` (#982, #997).  Only when its join leaves a
+impact`` also list ``keys/`` (#982, #997).  ``stage`` and ``meta
+build`` resolve mirror paths and, with a time bound, list ``keys/`` of
+each table the name step placed, for rule (b) only (*name_key_files*,
+#1167): a table at another set's mirror is refused before they write
+that set's packs, key id or metadata as the table's, and no table is
+placed by its key files there.  Only when its join leaves a
 table unplaced does ``status`` resolve mirror paths, each probed first
 within one time bound and never a retired repository's, to tell a table
 never registered from one at a symlink of a registered mirror (#1184,
@@ -228,6 +233,7 @@ class TableJoin:
         undecided: Mapping[str, tuple[str, ...]] | None = None,
         out_of_time: Iterable[str] = (),
         probe_timeout: float | None = None,
+        name_key_files: float | None = None,
     ) -> None:
         self.reads = reads
         #: Every catalog row, any status, sorted by name.
@@ -257,6 +263,7 @@ class TableJoin:
         #: so never said not to answer (a subset of :attr:`undecided`).
         self.out_of_time: frozenset[str] = frozenset(out_of_time)
         self._probe_timeout = probe_timeout
+        self._name_key_files = name_key_files
 
     # -- making one -----------------------------------------------------
 
@@ -268,6 +275,7 @@ class TableJoin:
         *,
         reads: Reads,
         probe_timeout: float | None = None,
+        name_key_files: float | None = None,
     ) -> TableJoin:
         """Join *config*'s repository tables to *conn*'s catalog rows.
 
@@ -289,20 +297,36 @@ class TableJoin:
         with the path the catalog records for it, as it is ('repo add'
         records it resolved).  For a command that reads no mirror itself
         (the ``--repo`` warning, ``status``).
+
+        *name_key_files* (``Reads.PATHS``; #1167): also apply rule (b)
+        of the key-file step, and only it: list ``keys/`` of each table
+        the name step placed, all within this one time bound in seconds
+        (with *probe_timeout*, within that one), and refuse a table
+        whose mirror holds the key file of exactly one other row, with
+        the sentence a join at ``Reads.KEY_FILES`` gives it.  A
+        ``keys/`` that cannot be read, or does not answer in time,
+        leaves its table placed by its name, as without it.  No table is
+        placed by its key files, and every wording that tells whether
+        the key files were read is that of ``Reads.PATHS``.  For the
+        commands that write every repository's metadata onto discs
+        (``stage``, its pack sync, ``meta build``).
         """
         rows = _read_rows(conn)
         tables: dict[str, RepositoryConfig] = (
             dict(config.repositories) if config is not None else {})
-        return cls._made(rows, tables, reads, probe_timeout)
+        return cls._made(rows, tables, reads, probe_timeout, name_key_files)
 
     @classmethod
     def _made(
         cls, rows: list[Repository], tables: dict[str, RepositoryConfig],
         reads: Reads, probe_timeout: float | None,
+        name_key_files: float | None = None,
     ) -> TableJoin:
         return cls(reads, tuple(rows), tables,
-                   *_Placement(rows, tables, reads, probe_timeout).run(),
-                   probe_timeout=probe_timeout)
+                   *_Placement(rows, tables, reads, probe_timeout,
+                               name_key_files).run(),
+                   probe_timeout=probe_timeout,
+                   name_key_files=name_key_files)
 
     def with_status(self, repo_id: str, status: str) -> TableJoin:
         """This join as it will be once the catalog repository *repo_id*
@@ -313,7 +337,7 @@ class TableJoin:
         rows = [replace(r, status=status) if r.repo_id == repo_id else r
                 for r in self.repositories]
         return self._made(rows, dict(self._tables), self.reads,
-                          self._probe_timeout)
+                          self._probe_timeout, self._name_key_files)
 
     def refuse_any(self, nothing: str) -> None:
         """Raise :class:`RefusedTablesError` naming every refused table,
@@ -659,11 +683,14 @@ class _Placement:
         tables: Mapping[str, RepositoryConfig],
         reads: Reads,
         probe_timeout: float | None = None,
+        name_key_files: float | None = None,
     ) -> None:
         self.rows = rows
         self.tables = tables
         self.reads = reads
         self.probe_timeout = probe_timeout
+        #: Rule (b) only, at Reads.PATHS, within this bound (#1167).
+        self.name_key_files = name_key_files
         self.placed: dict[str, tuple[Repository, Evidence]] = {}
         self.refused: dict[str, str] = {}
         #: Table -> the retired rows its name reached (placed nothing).
@@ -700,6 +727,12 @@ class _Placement:
         if self.reads >= Reads.KEY_FILES:
             self._names_against_key_files()
             self._round(self._key_file)
+        elif self.name_key_files is not None:
+            # #1167: rule (b) only.  The paths are resolved by now, so
+            # this bound starts here and covers only these listings.
+            if self._deadline is None:
+                self._deadline = time.monotonic() + self.name_key_files
+            self._names_against_key_files()
         for table, (step, repo, other) in self._outweighed.items():
             self.refused[table] = self._outweighed_sentence(
                 table, step, repo, other)
