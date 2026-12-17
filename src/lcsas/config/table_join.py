@@ -48,10 +48,10 @@ to say (:class:`Reads`): ``status`` and the ``--repo`` words read nothing
 (#427, #1003); the burn resolves mirror paths; ``scan`` and ``volume
 impact`` also list ``keys/`` (#982, #997).  ``stage`` and ``meta
 build`` resolve mirror paths and, with a time bound, list ``keys/`` of
-each table the name step placed, for rule (b) only (*name_key_files*,
-#1167): a table at another set's mirror is refused before they write
-that set's packs, key id or metadata as the table's, and no table is
-placed by its key files there.  Only when its join leaves a
+each table placed by its name (a catalog name, never a catalog ID), for
+rule (b) only (*name_key_files*, #1167): a table at another set's
+mirror is refused before they write that set's packs, key id or
+metadata as the table's, and no table is placed by its key files there.  Only when its join leaves a
 table unplaced does ``status`` resolve mirror paths, each probed first
 within one time bound and never a retired repository's, to tell a table
 never registered from one at a symlink of a registered mirror (#1184,
@@ -300,14 +300,21 @@ class TableJoin:
 
         *name_key_files* (``Reads.PATHS``; #1167): also apply rule (b)
         of the key-file step, and only it: list ``keys/`` of each table
-        the name step placed, all within this one time bound in seconds
-        (with *probe_timeout*, within that one), and refuse a table
-        whose mirror holds the key file of exactly one other row, with
-        the sentence a join at ``Reads.KEY_FILES`` gives it.  A
-        ``keys/`` that cannot be read, or does not answer in time,
-        leaves its table placed by its name, as without it.  No table is
-        placed by its key files, and every wording that tells whether
-        the key files were read is that of ``Reads.PATHS``.  For the
+        placed by its name (a catalog name, exactly or ignoring case;
+        never one placed by its catalog ID), all within this one time
+        bound in seconds (with *probe_timeout*, within that one), and
+        refuse a table whose mirror holds the key file of exactly one
+        other row, with the sentence a join at ``Reads.KEY_FILES`` gives
+        it.  Whether that sentence offers the other row's catalog ID as
+        the table name is decided as that join would: when no placed
+        table holds that row, the ``keys/`` of the tables left unplaced
+        are listed too, within the same bound, only to tell whether the
+        key-file step would join one of them to it (never to place it);
+        one that cannot be read or does not answer may, so the offer is
+        left out.  A ``keys/`` that cannot be read, or does not answer
+        in time, leaves its table placed by its name, as without it.  No
+        table is placed by its key files, and every wording that tells
+        whether the key files were read is that of ``Reads.PATHS``.  For the
         commands that write every repository's metadata onto discs
         (``stage``, its pack sync, ``meta build``).
         """
@@ -702,6 +709,10 @@ class _Placement:
         self._outweighed: dict[str, tuple[str, Repository, Repository]] = {}
         #: Table -> its ``keys/`` listing; None when it could not be read.
         self._keys: dict[str, list[str] | None] = {}
+        #: Unplaced table -> its ``keys/`` listing, read only to word
+        #: rule (b) at Reads.PATHS (#1167); None when it could not be
+        #: read, did not answer or was not asked in time.
+        self._peeked: dict[str, list[str] | None] = {}
         #: TableJoin.unanswered, .undecided and .out_of_time.
         self.unanswered: set[str] = set()
         self.undecided: dict[str, tuple[str, ...]] = {}
@@ -984,6 +995,9 @@ class _Placement:
         mirror = self.tables[table].mirror_path
         held = any(r.repo_id == other.repo_id
                    for r, _e in self.placed.values())
+        if (not held and self.reads < Reads.KEY_FILES
+                and self.name_key_files is not None):
+            held = self._key_file_step_may_hold(other)
         rename = ("If" if held else
                   f"If it is '{other.name}', name the table "
                   f"[repos.{other.repo_id}]; if")
@@ -996,6 +1010,38 @@ class _Placement:
             f"[repos.{table}]. {rename} it is '{repo.name}', "
             f"point its mirror_path at the mirror of '{repo.name}'."
         )
+
+    def _key_file_step_may_hold(self, repo: Repository) -> bool:
+        """At ``Reads.PATHS`` with *name_key_files* (#1167): whether the
+        key-file step, had it run, would join a table to *repo*, so that
+        rule (b)'s sentence is worded as at ``Reads.KEY_FILES``.  It
+        would when exactly one table left open holds *repo*'s recorded
+        key file and no other row's (two such tables are both refused).
+        A table whose ``keys/`` could not be listed in time, or at all,
+        may hold it: then True, so the catalog ID is not offered as the
+        table name on a guess.  Places nothing."""
+        reaching = 0
+        for table in self._open():
+            key_ids = self._peek_key_ids(table)
+            if key_ids is None:
+                return True
+            matches = [r for r in self.rows if holds_recorded_key(r, key_ids)]
+            if len(matches) == 1 and matches[0].repo_id == repo.repo_id:
+                reaching += 1
+        return reaching == 1
+
+    def _peek_key_ids(self, table: str) -> list[str] | None:
+        """*table*'s ``keys/`` listing within what is left of the join's
+        bound, read once, for :meth:`_key_file_step_may_hold` only: it
+        marks nothing unanswered or undecided (the table is not placed
+        by it).  None when it could not be read, did not answer, or too
+        little time was left to ask."""
+        if table not in self._peeked:
+            left = self._left()
+            self._peeked[table] = (
+                None if left == 0 else
+                _list_keys(Path(self.tables[table].mirror_path), left)[0])
+        return self._peeked[table]
 
     def _key_file(self, table: str) -> _Candidate | None:
         mirror = self.tables[table].mirror_path
