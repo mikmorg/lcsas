@@ -27,7 +27,10 @@ from .test_restic_fallback import (
     _make_key_file,
 )
 
-__all__ = ["PASSWORD", "Blob", "RawNode", "RawTree", "build_repo"]
+__all__ = [
+    "PASSWORD", "Blob", "RawNode", "RawTree", "build_repo", "damage",
+    "write_doc",
+]
 
 
 @dataclass(frozen=True)
@@ -64,6 +67,27 @@ class RawTree:
     of a tree (#1133)."""
 
     doc: bytes
+
+
+def write_doc(repo: Path, sub: str, doc: object) -> str:
+    """Write *doc* as JSON, encrypted with the test master key, to
+    ``repo/sub/<id>`` (an index or snapshot file); return its name, the
+    SHA-256 of the JSON.  *doc* is written as given, so a test can store
+    a document of the wrong shape (#1127)."""
+    raw = json.dumps(doc).encode()
+    d = repo / sub
+    d.mkdir(exist_ok=True)
+    name = hashlib.sha256(raw).hexdigest()
+    (d / name).write_bytes(_encrypt_with_master(raw))
+    return name
+
+
+def damage(path: Path, offset: int) -> None:
+    """Flip every bit of the byte at *offset* of the file *path* (a
+    negative offset counts from the end): a MAC over it then fails."""
+    data = bytearray(path.read_bytes())
+    data[offset] ^= 0xFF
+    path.write_bytes(bytes(data))
 
 
 #: A file is its content bytes (one plain blob) or a list of Blob.
@@ -183,14 +207,6 @@ def build_repo(
         for path, ids in item_blobs.items():
             layout[path] = [pack_ids[seen[b]] for b in ids]
 
-    def write_doc(sub: str, doc: dict[str, object]) -> str:
-        raw = json.dumps(doc).encode()
-        d = repo / sub
-        d.mkdir(exist_ok=True)
-        name = hashlib.sha256(raw).hexdigest()
-        (d / name).write_bytes(_encrypt_with_master(raw))
-        return name
-
     if twin_packs:
         twins: list[dict[str, object]] = []
         for (pack, entries), pack_id in zip(packs, pack_ids, strict=True):
@@ -200,21 +216,21 @@ def build_repo(
             twins.append({"id": twin, "blobs": entries})
             if layout is not None:
                 layout[f"twin-{pack_id}"] = [twin]
-        write_doc("index", {"packs": twins})
+        write_doc(repo, "index", {"packs": twins})
     if index_per_pack:
         for entry in index_packs:
-            name = write_doc("index", {"packs": [entry]})
+            name = write_doc(repo, "index", {"packs": [entry]})
             if layout is not None:
                 layout[f"index-{entry['id']}"] = [name]
     else:
-        write_doc("index", {"packs": index_packs})
+        write_doc(repo, "index", {"packs": index_packs})
     if snapshots is None:
-        write_doc("snapshots", {
+        write_doc(repo, "snapshots", {
             "time": "2026-01-15T10:30:00.000000000Z", "tree": root,
             "paths": ["/home/test"], "hostname": "testhost",
         })
     for snap in snapshots or []:
-        write_doc("snapshots", {"tree": root, **snap})
+        write_doc(repo, "snapshots", {"tree": root, **snap})
     (repo / "config").write_bytes(_encrypt_with_master(json.dumps(
         {"version": 2, "id": "tier3-test", "chunker_polynomial": "3DA3358B4DC173"},
     ).encode()))
