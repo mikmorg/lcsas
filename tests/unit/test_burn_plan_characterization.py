@@ -158,6 +158,16 @@ def fake_burn(monkeypatch):
     return calls
 
 
+@pytest.fixture
+def no_drive(monkeypatch):
+    """The real ``burn_session``, whose own refusals (#665, #862, #905,
+    #958) run before any drive is touched; reaching the drive fails."""
+    def _drive(self, *args, **kwargs):
+        raise AssertionError("burn_session reached the drive")
+
+    monkeypatch.setattr(BurnOrchestrator, "_assert_blank_media", _drive)
+
+
 def _run(argv: list[str], caplog: pytest.LogCaptureFixture,
          ) -> tuple[int, list[tuple[int, str]]]:
     """``main(argv)``: its exit code, and each line it logged with its
@@ -647,7 +657,7 @@ def test_1155_4_to_burn_carries_create_location(waiting, caplog):
 
 # == 5. sessions burn refuses for another reason ============================
 
-def test_burn_refuses_an_unfinished_stage(waiting, fake_burn, caplog):
+def test_burn_refuses_an_unfinished_stage(waiting, no_drive, caplog):
     """#862: a stage killed hard left no session.json."""
     sid = waiting["session_id"]
     folder = Path(waiting["conn"].execute(
@@ -673,7 +683,7 @@ def test_dry_run_of_an_unfinished_stage_names_no_burn(waiting, caplog):
     assert not [line for line in text if "To burn:" in line]
 
 
-def test_burn_refuses_a_consolidating_volume(burned, fake_burn, caplog):
+def test_burn_refuses_a_consolidating_volume(burned, no_drive, caplog):
     """#905: its packs are being moved onto a new volume."""
     label = burned["label"]
     force_status(burned["conn"], burned["volume_id"], "CONSOLIDATING")
@@ -696,7 +706,7 @@ def test_dry_run_of_a_consolidating_volume_names_no_burn(burned, caplog):
     assert not [line for line in text if "To burn:" in line]
 
 
-def test_burn_refuses_an_incomplete_stage(waiting, fake_burn, caplog):
+def test_burn_refuses_an_incomplete_stage(waiting, no_drive, caplog):
     """#665: the ISO's hash was never recorded."""
     sid, label = waiting["session_id"], waiting["label"]
     waiting["conn"].execute("UPDATE session_volumes SET iso_sha256 = ''")
@@ -730,7 +740,7 @@ def test_dry_run_of_a_gone_iso(waiting, caplog):
     ]
 
 
-def test_burn_refuses_a_blank_iso_path(waiting, fake_burn, caplog):
+def test_burn_refuses_a_blank_iso_path(waiting, no_drive, caplog):
     """#958: a catalog rebuilt from discs records no ISO path."""
     label = waiting["label"]
     waiting["conn"].execute("UPDATE session_volumes SET iso_path = ''")
