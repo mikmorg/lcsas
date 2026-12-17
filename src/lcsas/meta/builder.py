@@ -1908,10 +1908,21 @@ class MetaVolumeBuilder:
         (split drift), one warning line per active repository, with the
         sentence ``stage`` refuses with.  The build goes on: a META disc
         is never blocked, and its markers follow the record.  Nothing on
-        a catalog older than schema v9 (``PasswordStates.drifts``)."""
+        a catalog older than schema v9 (``PasswordStates.drifts``), and
+        nothing from a catalog whose ``key_escrow`` cannot be read: the
+        markers read it with the same tolerance (``repo_markers``)."""
+        import sqlite3
+
         from lcsas.db.password_state import password_states
 
-        for drift in password_states(conn, self._config, join).drifts():
+        try:
+            drifts = password_states(
+                conn, self._config, join, tolerate_damage=True,
+            ).drifts()
+        except sqlite3.DatabaseError as exc:
+            _logger.debug("split drift not checked: %s", exc)
+            return
+        for drift in drifts:
             _logger.warning("WARNING: %s", drift.text)
 
     @staticmethod

@@ -651,6 +651,70 @@ def test_the_meta_build_warns_of_split_drift(
     assert "split=none\n" in marker.read_text(encoding="utf-8")
 
 
+def test_the_meta_build_goes_on_past_a_damaged_split_record(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A meta catalog whose ``key_escrow`` cannot be read: no drift
+    warning and no crash; the markers read it with the same tolerance."""
+    a = archive(tmp_path / "a", [Repo("photos", SPLIT_2_OF_3, packs=0)])
+    db = tmp_path / "meta-catalog.db"
+    conn = sqlite3.connect(db)
+    _v11(conn, a.mirror("photos"))
+    conn.execute("DROP TABLE key_escrow")
+    conn.execute("CREATE TABLE key_escrow (repo_id TEXT)")
+    conn.commit()
+    conn.close()
+    out = tmp_path / "out"
+    out.mkdir()
+    builder = MetaVolumeBuilder(out, project_root=tmp_path,
+                                catalog_db_path=db, config=load_config(a.cfg))
+    with said(caplog) as logged:
+        builder._bundle_metadata()
+    assert [t for _lv, t in logged if "password split drift" in t] == []
+    assert (out / "metadata" / PHOTOS / "LCSAS_BACKUP_SET.txt").is_file()
+
+
+def test_status_says_nothing_from_defaults_while_a_table_is_in_doubt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A refused or unplaced table may be the one a repository with no
+    table placed on it has (``stage`` refuses the table first): status
+    gives no drift from ``[defaults]`` for it, as ``catalog rebuild``
+    gives no warning.  A repository with its table placed still gets
+    its line."""
+    from types import SimpleNamespace
+
+    from lcsas.cli.commands import status
+    from lcsas.db import password_state
+
+    tabled = SimpleNamespace(name="photos", key="photos",
+                             message=lambda commands: "photos drift")
+    untabled = SimpleNamespace(name="pics", key=None,
+                               message=lambda commands: "pics drift")
+    monkeypatch.setattr(
+        password_state, "password_states",
+        lambda *a, **k: SimpleNamespace(drifts=lambda: [tabled, untabled]))
+
+    def join(**doubt: object) -> SimpleNamespace:
+        fields = {"unanswered": (), "undecided": (), "refused": {},
+                  "unplaced": ()}
+        fields.update(doubt)
+        return SimpleNamespace(
+            unanswered=fields["unanswered"], undecided=fields["undecided"],
+            refused=fields["refused"],
+            unplaced_tables=lambda: fields["unplaced"])
+
+    def names(j: SimpleNamespace) -> list[str]:
+        config = object()
+        return [d.repository for d in status._split_drift(
+            None, config, j, "")]  # type: ignore[arg-type]
+
+    assert names(join()) == ["photos", "pics"]
+    assert names(join(refused={"photos-old": "refused"})) == ["photos"]
+    assert names(join(unplaced=("papers",))) == ["photos"]
+    assert names(join(unanswered=("m",))) == ["photos"]
+
+
 # ---------------------------------------------------------------------------
 # 4. A changed password: stage and status
 # ---------------------------------------------------------------------------

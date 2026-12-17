@@ -497,16 +497,20 @@ def _split_drift(
 
     None without a config, and none on a catalog older than schema v9:
     with no ``key_escrow`` table the discs state the config's split, so
-    nothing disagrees.  While a mirror did not answer, whether a
-    repository with no table placed on it has one is not known: its
-    split is not compared with ``[defaults]``, and nothing is said of it.
+    nothing disagrees.  While a mirror did not answer, or the join
+    refuses a table or leaves one unplaced, whether a repository with no
+    table placed on it has one is not known (the table may be its own;
+    ``stage`` refuses the table first): its split is not compared with
+    ``[defaults]``, and nothing is said of it, as ``catalog rebuild``
+    says nothing of it either.
     """
     from lcsas.db.password_state import password_states
 
     if config is None or join is None:
         return []
     drifts = password_states(conn, config, join).drifts()
-    if join.unanswered or join.undecided:
+    if (join.unanswered or join.undecided or join.refused
+            or join.unplaced_tables()):
         drifts = [d for d in drifts if d.key is not None]
     return [SplitDrift(d.name, d.message(commands)) for d in drifts]
 
