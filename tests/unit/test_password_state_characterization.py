@@ -654,8 +654,9 @@ def test_the_meta_build_warns_of_split_drift(
 def test_the_meta_build_goes_on_past_a_damaged_split_record(
     tmp_path: Path, caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A meta catalog whose ``key_escrow`` cannot be read: no drift
-    warning and no crash; the markers read it with the same tolerance."""
+    """A meta catalog whose ``key_escrow`` cannot be read: no crash.
+    The drift check reads it with the markers' tolerance, as no record,
+    so the warning says what the marker states (split=none)."""
     a = archive(tmp_path / "a", [Repo("photos", SPLIT_2_OF_3, packs=0)])
     db = tmp_path / "meta-catalog.db"
     conn = sqlite3.connect(db)
@@ -670,8 +671,12 @@ def test_the_meta_build_goes_on_past_a_damaged_split_record(
                                 catalog_db_path=db, config=load_config(a.cfg))
     with said(caplog) as logged:
         builder._bundle_metadata()
-    assert [t for _lv, t in logged if "password split drift" in t] == []
-    assert (out / "metadata" / PHOTOS / "LCSAS_BACKUP_SET.txt").is_file()
+    warned = [t for _lv, t in logged if "password split drift" in t]
+    assert warned == ["WARNING: " + UNRECORDED.format(
+        name="Family Photos", k=2, n=3,
+        where="[repos.photos] or [defaults]")]
+    marker = out / "metadata" / PHOTOS / "LCSAS_BACKUP_SET.txt"
+    assert "split=none\n" in marker.read_text(encoding="utf-8")
 
 
 def test_status_says_nothing_from_defaults_while_a_table_is_in_doubt(
