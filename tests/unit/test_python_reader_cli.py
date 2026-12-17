@@ -310,3 +310,33 @@ def test_ctrl_c_while_the_command_line_is_read_is_one_line(
     assert ran.code == 130
     assert ran.err == "\n[lcsas-restore] aborted by user.\n"
     assert ran.out == ""
+
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0,
+                    reason="root searches a mode-000 folder")
+def test_a_catalog_that_cannot_be_checked_is_not_used(
+    reader, tmp_path: Path,
+) -> None:
+    """--catalog under a folder that cannot be searched: is_file()
+    raises there (Python 3.12).  The catalog is not used, with the
+    line for one that is not found, and the restore goes on, as tier 1
+    does (#1164 review; it stopped with "could not start" before)."""
+    repo = build_repo(tmp_path, {"a.txt": b"alpha\n"})
+    pw = tmp_path / "pw"
+    pw.write_bytes(PASSWORD + b"\n")
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    catalog = locked / "catalog.db"
+    catalog.write_bytes(b"")
+    locked.chmod(0)
+    try:
+        ran = reader.restore(repo, pw, tmp_path / "out", "--interactive",
+                             "off", "--catalog", catalog)
+    finally:
+        locked.chmod(0o700)
+    assert ran.code == 0, ran.err
+    assert (f"[lcsas-restore] --catalog {catalog} not found; prompts will "
+            "show only the pack ID.") in ran.err.splitlines()
+    assert "could not start" not in ran.err
+    assert "Traceback" not in ran.err
+    assert (tmp_path / "out" / "a.txt").read_bytes() == b"alpha\n"

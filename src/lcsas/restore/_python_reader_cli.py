@@ -333,11 +333,17 @@ def _restorer(args: argparse.Namespace) -> PurePythonRestorer:
     # "no catalog supplied" -- the framed prompt's catalog branch
     # gracefully degrades to the legacy line.  We pass None when
     # the path doesn't exist so the lookup helper short-circuits
-    # without even trying sqlite3.connect.
+    # without even trying sqlite3.connect.  #1164: nor when the check
+    # itself fails (a folder above it that cannot be searched): a
+    # catalog is never a reason to stop, as in tier 1.
     catalog_path: Path | None = None
     if args.catalog:
         cand = Path(args.catalog)
-        if cand.is_file():
+        try:
+            found = cand.is_file()
+        except OSError:
+            found = False
+        if found:
             catalog_path = cand
         else:
             print(
