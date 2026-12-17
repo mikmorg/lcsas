@@ -255,7 +255,7 @@ class ReceiptImport:
     ) -> Imported:
         from lcsas.burn.next_step import (
             reburn_hint,
-            reburn_refused_fix,
+            reburn_plan,
             replacement_hint,
         )
         from lcsas.db.first_disc import (
@@ -399,9 +399,11 @@ class ReceiptImport:
                 # #1159: never a re-burn that 'burn' refuses as staged
                 # before a password split: the split's fix.  Another
                 # refusal leaves the sentence as it is (BurnPlan.split_refused).
-                remedy = (reburn_refused_fix(conn, vol.volume_id, location)
-                          or "Copy the ISO again, check it with sha256sum, "
-                             "and re-burn.")
+                again = reburn_plan(conn, vol.volume_id, location)
+                remedy = (again.next_step
+                          if again is not None and again.split_refused
+                          else "Copy the ISO again, check it with sha256sum, "
+                               "and re-burn.")
                 logger.error(
                     f"Receipt '{receipt_file}' iso_sha256 {receipt_hash} "
                     f"does not match the ISO staged for volume "
@@ -681,10 +683,10 @@ class ReceiptImport:
         session's volumes with no disc recorded whose receipts this run
         refused are named, so the warning's 'session abort' comes after
         their own fix."""
-        from lcsas.burn.next_step import imported_split_after_stage
+        from lcsas.burn.next_step import imported_split_warning
 
         for (session_id, location), discs in sorted(discs_from.items()):
-            found = imported_split_after_stage(
+            text = imported_split_warning(
                 self._conn, session_id, location, discs, self._refused)
-            if found is not None:
-                logger.warning("WARNING: %s", found.text)
+            if text is not None:
+                logger.warning("WARNING: %s", text)
