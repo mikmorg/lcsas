@@ -9,7 +9,11 @@ test_python_reader_usage_golden.py, which stays a subprocess test.
 
 from __future__ import annotations
 
+import os
+import shutil
 import sys
+from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 
@@ -96,10 +100,13 @@ def test_the_openssl_command_is_allowed_before_the_restorer_is_built(
     (tmp_path / "repo").mkdir()
     (tmp_path / "pw").write_text("pw\n")
     assert fb._AES_ALLOW_OPENSSL_COMMAND is False
-    with pytest.raises(BuiltError):
-        reader.restore(tmp_path / "repo", tmp_path / "pw", tmp_path / "out",
-                       "--interactive", "off")
+    ran = reader.restore(tmp_path / "repo", tmp_path / "pw", tmp_path / "out",
+                         "--interactive", "off")
     assert seen == [True]
+    # #1164: an error building the restorer is one line, not a traceback.
+    assert ran.code == 1
+    assert ran.err.startswith(
+        "[lcsas-restore] restore could not start: BuiltError: \n"), ran.err
 
 
 def test_a_corrupt_blob_exits_4_and_restores_the_rest(reader, tmp_path):
@@ -146,3 +153,160 @@ def test_the_run_phase_never_exits_2() -> None:
     exits = [n.lineno for n in ast.walk(run)
              if isinstance(n, ast.Call) and ast.unparse(n.func) == "sys.exit"]
     assert (twos, exits) == ([], [])
+
+
+# ── #1164: one line, never a traceback, outside restore() ───────────
+#
+# The lines and codes are the ones restore() has always given: "restore
+# could not start" with exit 1, "wrong password" with 77 (tier 1 opens
+# the keys before it lists, and exits 77 there too), and "aborted by
+# user." with 130.  tests/contract/restore_contract.py pins tier 1 and
+# tier 3 to the same exit for the password file and the listing.
+
+_CHECK_PASSWORD = ("  Check the password, --repo path, and that the "
+                   "repository metadata is present.")
+_CHECK_REPO = ("  Check the --repo path, and that the repository "
+               "metadata is present.")
+
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0,
+                    reason="root reads a mode-000 file")
+@pytest.mark.parametrize("mode", [(), ("--list-snapshots",), ("--info",)],
+                         ids=["restore", "list-snapshots", "info"])
+def test_a_password_file_that_cannot_be_read_is_one_line(
+    reader, tmp_path: Path, mode: tuple[str, ...],
+) -> None:
+    """There, but mode 000: the restorer cannot be built.  Tier 1 says
+    "cannot read password file" and exits 1."""
+    repo = build_repo(tmp_path, {"a.txt": b"alpha\n"})
+    pw = tmp_path / "pw"
+    pw.write_bytes(PASSWORD + b"\n")
+    pw.chmod(0)
+    try:
+        ran = reader.restore(repo, pw, tmp_path / "out", "--interactive",
+                             "off", *mode)
+    finally:
+        pw.chmod(0o600)
+    assert ran.code == 1, ran.err
+    assert ran.err == (
+        "[lcsas-restore] restore could not start: PermissionError: "
+        f"[Errno 13] Permission denied: {str(pw)!r}\n{_CHECK_PASSWORD}\n")
+    assert "Traceback" not in ran.err
+    assert ran.out == ""
+    assert not (tmp_path / "out").exists()
+
+
+def _no_index(repo: Path) -> None:
+    shutil.rmtree(repo / "index")
+
+
+def _no_key_files(repo: Path) -> None:
+    for kf in (repo / "keys").iterdir():
+        kf.unlink()
+
+
+def _corrupt_key_file(repo: Path) -> None:
+    for kf in (repo / "keys").iterdir():
+        kf.write_text("not a key file")
+
+
+def _wrong_password(repo: Path) -> None:
+    (repo.parent / "pw").write_bytes(b"not-the-password\n")
+
+
+#: (what is wrong, how it is made, exit, the last lines of stderr; a
+#: line that ends in "..." is a prefix).
+_LISTING_ERRORS: list[tuple[str, Callable[[Path], None], int,
+                            Callable[[Path], list[str]]]] = [
+    ("index missing", _no_index, 1, lambda repo: [
+        "[lcsas-restore] restore could not start: FileNotFoundError: "
+        f"Index directory not found: {repo / 'index'}",
+        _CHECK_REPO]),
+    ("no key files", _no_key_files, 1, lambda repo: [
+        "[lcsas-restore] restore could not start: IntegrityError: "
+        f"No key files found in {repo / 'keys'}",
+        _CHECK_PASSWORD]),
+    ("key file corrupt", _corrupt_key_file, 1, lambda repo: [
+        f"[lcsas-restore] restore could not start: No key file in "
+        f"{repo / 'keys'} could be read: all 1 are unreadable or "
+        "corrupt. ..."]),
+    ("wrong password", _wrong_password, fb.EXIT_WRONG_PASSWORD, lambda repo: [
+        "[lcsas-restore] wrong password: Could not decrypt any key file "
+        f"in {repo / 'keys'} \u2014 wrong password? (1 key file(s) "
+        "rejected it)"]),
+]
+
+
+@pytest.mark.parametrize("mode", ["--list-snapshots", "--info"])
+@pytest.mark.parametrize(("fault", "make", "code", "said"), _LISTING_ERRORS,
+                         ids=[row[0] for row in _LISTING_ERRORS])
+def test_listing_a_damaged_repository_is_one_line(
+    reader, tmp_path: Path, mode: str, fault: str,
+    make: Callable[[Path], None], code: int,
+    said: Callable[[Path], list[str]],
+) -> None:
+    """--list-snapshots and --info end as the restore does: the same
+    line and exit (#1164; a traceback and exit 1 before)."""
+    repo = build_repo(tmp_path, {"a.txt": b"alpha\n"})
+    pw = tmp_path / "pw"
+    pw.write_bytes(PASSWORD + b"\n")
+    make(repo)
+
+    ran = reader.restore(repo, pw, tmp_path / "out", "--interactive", "off",
+                         mode)
+
+    assert ran.code == code, ran.err
+    want = said(repo)
+    got = ran.err.splitlines()[-len(want):]
+    for w, g in zip(want, got, strict=True):
+        if w.endswith("..."):
+            assert g.startswith(w[:-3]), ran.err
+        else:
+            assert g == w, ran.err
+    assert "Traceback" not in ran.err
+    assert ran.out == ""
+
+
+@pytest.mark.parametrize(("mode", "method"), [
+    ("--list-snapshots", "list_snapshots"),
+    ("--info", "repo_info"),
+    (None, "__init__"),
+])
+def test_ctrl_c_outside_the_restore_is_one_line(
+    reader, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    mode: str | None, method: str,
+) -> None:
+    """Ctrl-C while listing, or while the restorer is built: the
+    restore's own line and 130 (#1164; a traceback before)."""
+    repo = build_repo(tmp_path, {"a.txt": b"alpha\n"})
+    pw = tmp_path / "pw"
+    pw.write_bytes(PASSWORD + b"\n")
+
+    def interrupted(self, *args, **kwargs):
+        raise KeyboardInterrupt
+
+    # The module bound the class by name: patch the class itself.
+    monkeypatch.setattr(fb.PurePythonRestorer, method, interrupted)
+    ran = reader.restore(repo, pw, tmp_path / "out", "--interactive", "off",
+                         *([mode] if mode else []))
+
+    assert ran.code == 130, ran.err
+    assert ran.err.endswith("\n[lcsas-restore] aborted by user.\n"), ran.err
+    assert ran.err.count("aborted by user") == 1
+    assert "Traceback" not in ran.err
+    assert ran.out == ""
+
+
+def test_ctrl_c_while_the_command_line_is_read_is_one_line(
+    reader, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import lcsas.restore._python_reader_cli as cli
+
+    def interrupted(argv):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "_parse", interrupted)
+    ran = reader("--help")
+    assert ran.code == 130
+    assert ran.err == "\n[lcsas-restore] aborted by user.\n"
+    assert ran.out == ""
