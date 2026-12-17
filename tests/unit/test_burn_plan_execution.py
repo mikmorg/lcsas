@@ -14,10 +14,13 @@
 - one deliberate change (#668): a burn that is refused no longer resets
   a volume left BURNING by a burn killed outright; the next burn that is
   not refused does;
-- the owner's decision of 2026-12-12 (O1 fork 1): every hint that names
-  a burn gives, when ``burn`` refuses that burn for a reason other than
+- the owner's decision of 2026-12-12 (O1 fork 1): six hints that name
+  a burn give, when ``burn`` refuses that burn for a reason other than
   a split, the refusal's fix (its message without "Nothing was
-  burned.", then its hint).
+  burned.", then its hint); the others still name the burn then, as
+  before (``BurnPlan.split_refused``; O1 S5 reworks them);
+- ``burn_session`` itself refuses a session staged before a password
+  split, also with ``skip_burn``: before, only ``lcsas burn`` did.
 
 Real catalogs (``test_burn_keeps_status._setup``); xorriso and the drive
 are faked, and reaching the drive raises :class:`_DriveReachedError`, so a burn that
@@ -39,11 +42,14 @@ from lcsas.burn.next_step import (
     Why,
     plan_burn,
     reburn_hint,
+    reburn_refused_fix,
+    replacement_hint,
+    staged_for_unknown_burn_refusal,
 )
 from lcsas.burn.orchestrator import BurnOrchestrator
 from lcsas.db.locations import list_locations
 from lcsas.db.volume_copies import add_volume_copy
-from lcsas.exceptions import BurnError
+from lcsas.exceptions import BurnError, NothingToStageError
 from tests.unit.test_burn_keeps_status import (
     _burn,
     _left_burning_by_older_lcsas,
@@ -73,17 +79,22 @@ def _utc() -> Iterator[None]:
 
 
 class _DriveReachedError(Exception):
-    """The burn reached the drive: nothing refused it."""
+    """The burn reached the drive: nothing refused it.  Its one argument
+    is the label of the volume the burn asked a blank disc for."""
+
+
+def _stop_at_the_drive(monkeypatch) -> None:
+    def _reached(self, device: str, label: str) -> None:
+        raise _DriveReachedError(label)
+
+    monkeypatch.setattr(BurnOrchestrator, "_assert_blank_media", _reached)
 
 
 @pytest.fixture
 def drive(scenario, monkeypatch):
     """Reaching the drive raises :class:`_DriveReachedError`; only after
     :func:`scenario`, whose burned sessions burn their first discs."""
-    def _reached(self, *args, **kwargs):
-        raise _DriveReachedError
-
-    monkeypatch.setattr(BurnOrchestrator, "_assert_blank_media", _reached)
+    _stop_at_the_drive(monkeypatch)
 
 
 # -- the burn sessions ---------------------------------------------------------
@@ -116,8 +127,20 @@ def _mixed(tmp_path, monkeypatch) -> dict:
     return env
 
 
+def _pair(tmp_path, monkeypatch) -> dict:
+    """Two volumes of one session staged for Home, waiting to be burned:
+    ``volume_id`` is the first, ``other_id`` the second."""
+    env = _setup(tmp_path, monkeypatch, num_packs=3, pack_size=400_000)
+    first, second = env["manifests"]
+    env["label"] = first.volume_label
+    env["volume_id"] = first.volume_id
+    env["other_label"] = second.volume_label
+    env["other_id"] = second.volume_id
+    return env
+
+
 _BASES: dict[str, Callable[..., dict]] = {
-    "waiting": _waiting, "burned": _burned, "mixed": _mixed,
+    "waiting": _waiting, "burned": _burned, "mixed": _mixed, "pair": _pair,
 }
 
 
@@ -162,6 +185,36 @@ def _nothing(env: dict) -> None:
     pass
 
 
+def _both(*steps: Callable[[dict], None]) -> Callable[[dict], None]:
+    def _do(env: dict) -> None:
+        for step in steps:
+            step(env)
+    return _do
+
+
+def _second(step: Callable[[dict], None]) -> Callable[[dict], None]:
+    """*step*, done to the second volume of a :func:`_pair`."""
+    def _do(env: dict) -> None:
+        step({**env, "volume_id": env["other_id"]})
+    return _do
+
+
+def _no_hash_of(env: dict) -> None:
+    env["conn"].execute(
+        "UPDATE session_volumes SET iso_sha256 = '' WHERE volume_id = ?",
+        (env["volume_id"],))
+
+
+def _no_iso_path_of(env: dict) -> None:
+    env["conn"].execute(
+        "UPDATE session_volumes SET iso_path = '' WHERE volume_id = ?",
+        (env["volume_id"],))
+
+
+def _disc_at_home(env: dict) -> None:
+    add_volume_copy(env["conn"], env["volume_id"], "Home")
+
+
 #: name -> (session, what is done to it, location, --reburn, what the
 #: burn refuses with).  The rows of test_burn_plan_characterization.
 SCENARIOS: dict[str, tuple[str, Callable[[dict], None], str, bool,
@@ -202,6 +255,22 @@ SCENARIOS: dict[str, tuple[str, Callable[[dict], None], str, bool,
         (K.SPLIT_NEVER_BURNED, K.SPLIT_BURNED)),
     "#1147 kept session, location not named": (
         "burned", _split_after, ANY_LOCATION, False, (K.SPLIT_BURNED,)),
+    # Two refusals in one session: the burn raises the one master's
+    # burn_session raised first (#665, then #862, then #668, then #905,
+    # then #958).
+    "#665 and CONSOLIDATING": (
+        "pair", _both(_no_hash_of, _second(_status_to("CONSOLIDATING"))),
+        "Home", False, (K.STAGE_INCOMPLETE,)),
+    # Master reset the first volume, then refused; now nothing is reset.
+    "#668 reset and CONSOLIDATING": (
+        "pair", _both(_burning, _second(_status_to("CONSOLIDATING"))),
+        "Home", False, (K.MAY_NOT_BURN,)),
+    "CONSOLIDATING and #958 no ISO path": (
+        "pair", _both(_status_to("CONSOLIDATING"), _second(_no_iso_path_of)),
+        "Home", False, (K.MAY_NOT_BURN,)),
+    "#668 BURNING with a disc and #665": (
+        "pair", _both(_burning, _disc_at_home, _second(_no_hash_of)),
+        "Home", False, (K.STAGE_INCOMPLETE,)),
 }
 
 
@@ -261,8 +330,10 @@ def test_burn_refuses_before_any_write_iff_the_plan_does(scenario, drive):
             [refusal] = plan.refusals
             assert str(exc) == refusal.message
             assert exc.recovery_hint == (refusal.hint or "")
-    except _DriveReachedError:
+    except _DriveReachedError as reached:
         assert not plan.refused
+        # The first volume the plan burns is the one it asks a disc for.
+        assert reached.args == (plan.to_burn[0].label,)
     else:
         # #814: every volume has its verified disc there.
         assert not plan.refused and not plan.to_burn
@@ -291,6 +362,27 @@ def test_skip_burn_reads_no_iso_so_a_blank_path_is_not_refused(
     assert refusal.kind is K.ISO_NOT_HERE
     [receipt] = _burn_there(env, skip_burn=True)
     assert receipt.verify_passed
+
+
+@pytest.mark.parametrize("skip_burn", [False, True])
+def test_burn_session_refuses_a_session_split_after_its_stage(
+        tmp_path, monkeypatch, skip_burn):
+    """Master's burn_session left the split to 'lcsas burn' (#1009):
+    called itself, it went on to the drive, or with skip_burn returned a
+    receipt.  Its burn plan refuses the session now, before any write."""
+    env = _waiting(tmp_path, monkeypatch)
+    _split(env, when=AFTER)
+    env["conn"].commit()
+    env.update(location="Home", reburn=False)
+    _stop_at_the_drive(monkeypatch)
+    [refusal] = plan_burn(env["conn"], env["session_id"], "Home").refusals
+    assert refusal.kind is K.SPLIT_NEVER_BURNED
+    before = env["conn"].total_changes
+    with pytest.raises(BurnError) as refused:
+        _burn_there(env, skip_burn=skip_burn)
+    assert str(refused.value) == refusal.message
+    assert env["conn"].total_changes == before
+    assert _statuses(env) == [(env["label"], "STAGING")]
 
 
 # -- 2. the dry run warns of what the burn refuses with ------------------------
@@ -531,7 +623,7 @@ def test_a_refused_burn_leaves_a_burning_volume_burning(tmp_path, monkeypatch,
     assert _statuses(env) == [(label, "VERIFIED")]
 
 
-# -- 5. O1 fork 1: every hint gives the refusal's fix --------------------------
+# -- 5. O1 fork 1: six hints give the refusal's fix ----------------------------
 
 def test_picker_list_gives_the_fix(tmp_path, monkeypatch, caplog):
     """Two sessions wait; ``burn`` refuses the first (BURNING with a
@@ -579,19 +671,41 @@ def test_partial_line_gives_the_fix(tmp_path, monkeypatch, caplog):
     )
 
 
+def _clean_refusal(env: dict, caplog) -> str:
+    rc, lines = _run(["--config", env["cfg"], "stage", "--clean",
+                      "--session", env["session_id"]], caplog)
+    assert rc == 1
+    [line] = _text(lines, logging.ERROR)
+    return line
+
+
 def test_clean_refusal_gives_the_fix(tmp_path, monkeypatch, caplog):
+    """The killed stage's fix names the abort, so it is not said twice."""
     env = _waiting(tmp_path, monkeypatch)
     sid, label = env["session_id"], env["label"]
     _killed(env)
-    rc, lines = _run(["--config", env["cfg"], "stage", "--clean",
-                      "--session", sid], caplog)
-    assert rc == 1
-    assert _text(lines, logging.ERROR) == [
+    assert _clean_refusal(env, caplog) == (
         f"Session {sid} has 1 volume(s) with no verified disc ({label}) — "
         f"never burned, or burned but post-burn verification failed. "
         f"Cleaning now would permanently strand their packs as falsely "
-        f"'archived'. {_killed_fix(sid)}",
-    ]
+        f"'archived'. Re-burning the session is refused. {_killed_fix(sid)}"
+    )
+
+
+def test_clean_refusal_keeps_the_abort(tmp_path, monkeypatch, caplog):
+    """A fix that does not name the abort: master's "or abort it" stays."""
+    env = _pair(tmp_path, monkeypatch)
+    sid = env["session_id"]
+    force_status(env["conn"], env["other_id"], "CONSOLIDATING")
+    env["conn"].commit()
+    line = _clean_refusal(env, caplog)
+    assert line.startswith(f"Session {sid} has ")
+    assert line.endswith(
+        f"Cleaning now would permanently strand their packs as falsely "
+        f"'archived'. Re-burning the session is refused. "
+        f"{_consolidating_fix(env['other_label'])} Or abort it ('lcsas "
+        f"session abort {sid}') to return the packs to the unarchived pool."
+    )
 
 
 def test_gap_refusal_gives_the_fix(tmp_path, monkeypatch):
@@ -622,3 +736,75 @@ def test_staged_elsewhere_gives_the_fix(tmp_path, monkeypatch, caplog):
         _elsewhere(env["label"]),
         _killed_fix(env["session_id"]),
     ]
+
+
+# -- 6. the other hints still name the burn unless a split refuses it ----------
+
+def _burn_again(sid: str, location: str, *, reburn: bool = False) -> str:
+    flag = " --reburn" if reburn else ""
+    return (f"Its ISO is still in the staging area: burn it again with "
+            f"'lcsas burn --session {sid} --location {location}{flag}'.")
+
+
+def test_replacement_and_receipt_hints_name_the_burn(tmp_path, monkeypatch):
+    """A failed replacement disc's "To try again:" and the receipt's
+    hash-mismatch sentence (reburn_refused_fix): as on master."""
+    env = _burned(tmp_path, monkeypatch)
+    conn, vid, sid = env["conn"], env["volume_id"], env["session_id"]
+    force_status(conn, vid, "CONSOLIDATING")
+    conn.commit()
+    assert plan_burn(conn, sid, "Home", reburn=True).refused
+    assert replacement_hint(conn, vid, "Home") == (
+        "To try again: " + _burn_again(sid, "Home", reburn=True))
+    assert reburn_refused_fix(conn, vid, "Home") is None
+
+
+def _consolidating_sibling(tmp_path, monkeypatch) -> dict:
+    """A waiting session ``burn`` refuses for a CONSOLIDATING volume."""
+    env = _pair(tmp_path, monkeypatch)
+    force_status(env["conn"], env["other_id"], "CONSOLIDATING")
+    env["conn"].commit()
+    [refusal] = plan_burn(env["conn"], env["session_id"]).refusals
+    assert refusal.kind is K.MAY_NOT_BURN
+    return env
+
+
+def test_nothing_to_stage_hint_names_the_burn(tmp_path, monkeypatch):
+    env = _consolidating_sibling(tmp_path, monkeypatch)
+    with pytest.raises(NothingToStageError) as raised:
+        env["orch"].stage()
+    assert raised.value.recovery_hint == (
+        "lcsas burn --session <id> --location <name>, or lcsas session "
+        "abort <id> to discard the waiting ISOs.")
+
+
+def test_rc7_text_names_the_burn(tmp_path, monkeypatch):
+    """#1204: the text for a session staged by rc7 or older."""
+    env = _consolidating_sibling(tmp_path, monkeypatch)
+    sid = env["session_id"]
+    text = staged_for_unknown_burn_refusal(
+        env["conn"], sid, [env["label"], env["other_label"]])
+    assert text is not None
+    assert text.endswith(
+        f"Name the location when you burn them: lcsas burn --session {sid} "
+        f"--location <location>.")
+
+
+def test_stage_holdback_warning_names_the_burn(tmp_path, monkeypatch,
+                                               caplog):
+    """A waiting session ``burn`` refuses (no ISO path for its second
+    volume): plain ``stage``'s warning that it leaves out its packs."""
+    env = _pair(tmp_path, monkeypatch)
+    sid = env["session_id"]
+    _second(_no_iso_path_of)(env)
+    env["conn"].commit()
+    [refusal] = plan_burn(env["conn"], sid).refusals
+    assert refusal.kind is K.ISO_NOT_HERE
+    with caplog.at_level(logging.WARNING):
+        caplog.clear()
+        env["orch"].stage()
+    assert (f"Not staging packs that are already on volumes waiting to be "
+            f"burned: {env['label']} in session {sid}. Burn them with "
+            f"'lcsas burn --session <id>', or 'lcsas session abort <id>' to "
+            f"stage their packs again.") in [r.getMessage()
+                                             for r in caplog.records]

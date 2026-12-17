@@ -403,6 +403,38 @@ def test_the_refusal_names_the_burn_while_the_iso_is_kept(
         "--location Offsite'. " + _OR_FLAG)
 
 
+def test_the_refusal_gives_the_fix_of_a_burn_that_is_refused(
+    tmp_path, monkeypatch, caplog,
+):
+    """O1 fork 1: the new volume's burn is refused (its stage was killed:
+    no session.json), so its fix is given, not the burn, and the flag's
+    line says what it skips."""
+    db, _sources, new = _archive(tmp_path, sources_at=("Home", "Offsite"))
+    iso = tmp_path / "NEW_0.iso"
+    iso.write_bytes(b"iso")
+    conn = get_connection(str(db))
+    try:
+        create_session(conn, "BD25", str(tmp_path), session_id="S-CONS",
+                       commit=False)
+        add_session_volume(conn, "S-CONS", new, str(iso))
+    finally:
+        conn.close()
+    _answer(monkeypatch)
+    caplog.clear()
+
+    assert _deprecate(db, "--yes") == 1
+    assert _error(caplog) == _FEWER + (
+        "A burn of the new volume(s) there is refused. The stage of burn "
+        "session S-CONS did not finish: its staging folder has no "
+        "session.json. Its discs could name a snapshot whose packs are on "
+        "no disc. Remove the session with 'lcsas session abort S-CONS', "
+        "then run 'lcsas stage' again. Or, to deprecate it without that "
+        "burn, run the same command again with --allow-fewer-locations: "
+        "'lcsas stage --for-location Offsite' and a burn put them back "
+        "afterwards; keep the old discs there until then. Nothing was "
+        "deprecated.")
+
+
 def test_allow_fewer_locations_says_so_and_records_it(
     tmp_path, monkeypatch, caplog,
 ):
