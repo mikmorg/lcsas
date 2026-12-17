@@ -190,13 +190,10 @@ def _staged_for_unknown_step(
             f"the packs to the unarchived pool."
         ), False
     plan = plan_burn(conn, session_id, ANY_LOCATION)
-    if plan.refused:
-        # #1150: never a burn that 'burn' refuses: the refusal's fix.
-        # A split's fix ends by staging again, and so do those of a
-        # stage that did not finish or an ISO not here; the others not.
-        return plan.next_step, not any(
-            r.kind in (RefusalKind.BURNING_WITH_DISC,
-                       RefusalKind.MAY_NOT_BURN) for r in plan.refusals)
+    if plan.split_refused:
+        # #1150: never a burn that 'burn' refuses after a password
+        # split: the split's fix, which ends by staging again.
+        return plan.next_step, True
     session = "it" if every else "the session"
     return (
         f"{lead}{'first' if lead else 'First'} burn {it}, naming the "
@@ -224,7 +221,7 @@ def staged_for_unknown_burn_refusal(
     images gone, that step."""
     cases = _staged_for_unknown_cases(conn, session_id, labels)
     if set(cases) == {_WAITING} and not plan_burn(
-            conn, session_id, ANY_LOCATION).refused:
+            conn, session_id, ANY_LOCATION).split_refused:
         return staged_for_unknown_burn_text(conn, session_id, labels,
                                             globals_) + "."
     every = len(cases) == 1
@@ -997,6 +994,18 @@ class BurnPlan:
         return bool(self.refusals)
 
     @property
+    def split_refused(self) -> bool:
+        """Whether ``burn`` refuses this burn as staged before a password
+        split (#1009, #1144).  Its :attr:`refusals` are then all split
+        refusals, and :attr:`next_step` is their fix.
+
+        The hints the owner's decision of 2026-12-12 (O1 fork 1) did not
+        cover ask this, not :attr:`refused`: they name the burn command
+        unless a split refuses it, as before the burn plan knew the
+        other refusals.  O1 S5 reworks those readers."""
+        return any(r.split is not None for r in self.refusals)
+
+    @property
     def to_burn(self) -> tuple[VolumeStep, ...]:
         """The volumes ``burn``'s loop walks, in order: every one it does
         not skip."""
@@ -1226,7 +1235,8 @@ def replacement_hint(
 
     That disc still holds the volume, so nothing is needed.  While the
     session's ISO is in the staging area the burn can be tried again
-    (:func:`reburn_hint`); once it is gone, staging again would stage
+    (:func:`reburn_hint`, but only a split's refusal replaces its burn
+    command: :attr:`BurnPlan.split_refused`); once it is gone, staging again would stage
     nothing for *location*, so no step is named: a failing receipt
     imported then (``receipt_import``) says so.  ``lcsas status`` lists
     a failed replacement only while the ISO is there, so it always gets
@@ -1236,7 +1246,8 @@ def replacement_hint(
     if retained_iso_session(conn, volume_id) is None:
         return (f"Nothing more is needed: the disc recorded at {location} "
                 f"still holds the volume.")
-    return "To try again: " + reburn_hint(conn, volume_id, location)
+    return "To try again: " + _reburn_step(conn, volume_id, location,
+                                           split_only=True)
 
 
 def reburn_hint(
@@ -1253,11 +1264,21 @@ def reburn_hint(
     or any other refusal of its plan), the refusal's fix
     (:attr:`BurnPlan.next_step`) instead.
     """
+    return _reburn_step(conn, volume_id, location, split_only=False)
+
+
+def _reburn_step(
+    conn: sqlite3.Connection, volume_id: int, location: str,
+    *, split_only: bool,
+) -> str:
+    """:func:`reburn_hint`; with *split_only*, only a split's refusal
+    replaces the burn command (:attr:`BurnPlan.split_refused`)."""
     plan = _reburn_plan(conn, volume_id, location)
     if plan is None:
         return restage_hint(location)
-    # #1147: never a burn that 'burn' refuses (staged before a split).
-    if plan.refused:
+    # #1147: never a burn that 'burn' refuses (staged before a split;
+    # O1 fork 1: any refusal of its plan).
+    if plan.split_refused if split_only else plan.refused:
         return plan.next_step
     return (
         f"Its ISO is still in the staging area: burn it again with "
@@ -1269,10 +1290,10 @@ def reburn_refused_fix(
     conn: sqlite3.Connection, volume_id: int, location: str,
 ) -> str | None:
     """What to do instead when ``burn`` refuses to burn *volume_id* again
-    at *location* from its kept ISO (staged before a password split, or
-    any other refusal of its plan): the refusal's fix
-    (:attr:`BurnPlan.next_step`).  None when no ISO of it is kept, or the
-    burn is not refused.
+    at *location* from its kept ISO as staged before a password split:
+    the split's fix (:attr:`BurnPlan.next_step`).  None when no ISO of it
+    is kept, or no split refuses the burn (another refusal leaves the
+    re-burn sentence as it is: :attr:`BurnPlan.split_refused`).
 
     #1159: ``catalog import-receipts`` gives it in place of "re-burn"
     when it refuses a receipt whose ISO hash is not the staged one; that
@@ -1280,7 +1301,8 @@ def reburn_refused_fix(
     the burn plan) folds it into the plan's interface.
     """
     plan = _reburn_plan(conn, volume_id, location)
-    return plan.next_step if plan is not None and plan.refused else None
+    return (plan.next_step if plan is not None and plan.split_refused
+            else None)
 
 
 def _reburn_plan(

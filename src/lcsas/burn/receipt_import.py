@@ -396,8 +396,9 @@ class ReceiptImport:
         else:
             staged_hash, staged_size = staged
             if receipt_hash != staged_hash:
-                # #1159: never a re-burn that 'burn' refuses (the session
-                # was staged before a password split): the split's fix.
+                # #1159: never a re-burn that 'burn' refuses as staged
+                # before a password split: the split's fix.  Another
+                # refusal leaves the sentence as it is (BurnPlan.split_refused).
                 remedy = (reburn_refused_fix(conn, vol.volume_id, location)
                           or "Copy the ISO again, check it with sha256sum, "
                              "and re-burn.")
@@ -636,7 +637,7 @@ class ReceiptImport:
                                      or (failed and not kept))
             if not failed:
                 # A failed disc is not recorded; its message already
-                # gives the split's fix (reburn_hint).
+                # gives the fix of a refused re-burn (reburn_hint).
                 discs_from.setdefault(
                     (session_id, receipt.location), [],
                 ).append((receipt.volume_label, receipt.burn_date))

@@ -324,8 +324,8 @@ def _burn_location(
             ", ".join(v.label for v in elsewhere),
             "was" if len(elsewhere) == 1 else "were", places, location,
         )
-        # #1155: never a burn that 'burn' refuses (staged before a
-        # password split): the split's fix instead, once.
+        # #1155: never a burn that 'burn' refuses: the fix of its
+        # refusal instead (a split's, or any other: O1 fork 1), once.
         here = (plan_burn(conn, session_id, staged_for[0])
                 if len(staged_for) == 1 else None)
         if here is not None:
@@ -403,8 +403,9 @@ def _session_to_burn(
         )
         location = args.location or ANY_LOCATION
         for ws in kept:
-            # #1147: a session staged before a password split gets its
-            # fix, not a burn that 'burn' refuses.
+            # #1147: a session 'burn' refuses (staged before a password
+            # split, or any other refusal: O1 fork 1) gets its fix, not a
+            # burn that 'burn' refuses.
             plan = plan_burn(conn, ws.session_id, location)
             if plan.refused:
                 for refusal in plan.refusals:

@@ -1553,8 +1553,10 @@ class BurnOrchestrator:
                 )
                 held = {s: v for s, v in held.items() if s not in killed}
             if held and packs_to_stage:
-                # #1155: a session 'burn' refuses (staged before a password
-                # split) is said apart, with its fix, never a burn.
+                # #1155: a session 'burn' refuses as staged before a
+                # password split is said apart, with its fix, never a burn.
+                # Another refusal leaves the line as it is (only the six
+                # hints of O1 fork 1 give any refusal's fix).
                 refused = self._refused_burns(held)
                 burnable = {s: v for s, v in held.items()
                             if s not in refused}
@@ -1588,9 +1590,9 @@ class BurnOrchestrator:
             if held:
                 hint = ("lcsas burn --session <id> --location <name>, or "
                         "lcsas session abort <id> to discard the waiting ISOs.")
-                # #1155: never a burn that 'burn' refuses: the fix of each
-                # session it refuses (staged before a password split),
-                # then, for the others, the burn.
+                # #1155: never a burn that 'burn' refuses after a password
+                # split: the fix of each session a split refuses, then,
+                # for the others, the burn.
                 refused = self._refused_burns(held)
                 if refused:
                     fixes = " ".join(p.next_step for p in refused.values())
@@ -2586,8 +2588,8 @@ class BurnOrchestrator:
                     f"(lcsas session abort {session_id}) and stage again."
                 )
                 continue
-            # #1150: never a burn that 'burn' refuses (staged before a
-            # password split): the split's fix instead.
+            # #1150: never a burn that 'burn' refuses: the fix of its
+            # refusal instead, a split's or (O1 fork 1) any other.
             plan = plan_burn(self._conn, session_id, location)
             step = (plan.next_step if plan.refused else
                     f"Burn it first ({plan.command}), or discard it (lcsas "
@@ -3626,8 +3628,12 @@ class BurnOrchestrator:
 
     def _clean_refusal_step(self, session_id: str) -> str:
         """What ``clean_session`` refuses with, after the reason: burn the
-        session again or abort it; or, when ``burn`` refuses that burn
-        (staged before a password split, #1150), the split's fix.
+        session again or abort it.
+
+        When ``burn`` refuses that burn: staged before a password split
+        (#1150), the split's fix, which says what to abort or stage; for
+        any other refusal (O1 fork 1), that the re-burn is refused, the
+        refusal's fix, and the abort, unless the fix already names it.
 
         The burn named has no ``--location``: ``burn`` then takes the
         location the volumes with no disc yet were staged for, which is
@@ -3637,12 +3643,18 @@ class BurnOrchestrator:
         from lcsas.burn.next_step import burn_command, plan_burn
 
         plan = plan_burn(self._conn, session_id)
-        if plan.refused:
+        abort = (f"abort it ('lcsas session abort {session_id}') to return "
+                 f"the packs to the unarchived pool.")
+        if plan.split_refused:
             return plan.next_step
+        if plan.refused:
+            fix = plan.next_step
+            if f"lcsas session abort {session_id}" in fix:
+                return f"Re-burning the session is refused. {fix}"
+            return f"Re-burning the session is refused. {fix} Or {abort}"
         return (
             f"Re-burn the session ('{burn_command(session_id)}'), "
-            f"or abort it ('lcsas session abort {session_id}') to return "
-            f"the packs to the unarchived pool."
+            f"or {abort}"
         )
 
     def _strandable_session_volumes(
@@ -3936,12 +3948,15 @@ class BurnOrchestrator:
         self, held: Mapping[str, list[str]],
     ) -> dict[str, BurnPlan]:
         """The burn plans of the waiting sessions in *held* that ``burn``
-        refuses (staged before a password split, #1155), by session ID in
-        order: each as ``lcsas burn --session <id>`` would burn it."""
+        refuses as staged before a password split (#1155), by session ID
+        in order: each as ``lcsas burn --session <id>`` would burn it.  A
+        plan refused for another reason is not among them
+        (:attr:`~lcsas.burn.next_step.BurnPlan.split_refused`)."""
         from lcsas.burn.next_step import plan_burn
 
         plans = {sid: plan_burn(self._conn, sid) for sid in sorted(held)}
-        return {sid: plan for sid, plan in plans.items() if plan.refused}
+        return {sid: plan for sid, plan in plans.items()
+                if plan.split_refused}
 
     def _hold_back_waiting(
         self, packs: list[Pack],
