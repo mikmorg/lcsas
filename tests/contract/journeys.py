@@ -510,6 +510,10 @@ class Journey(_PerScript):
     #: restore.sh's PATH also holds the host's restic (tier 2b, #1231).
     #: restore.bat runs no tier 2b, and its PATH is left as it is.
     restic_on_path: bool = False
+    #: restore.sh must find no stock restic or rustic on its PATH: one
+    #: there is tier 2b, a restore program (#1171).  The journey is
+    #: skipped on a host that has one in the folders of that PATH.
+    no_host_reader: bool = False
 
 
 # ── The archives: real rustic sets, burned, unpacked ────────────────
@@ -2419,9 +2423,8 @@ JOURNEYS: tuple[Journey, ...] = (
     # The discs are in reach from the start, and the newest data disc
     # question is turned off (LCSAS_NEWEST_DISC_PROMPT=0): that is the
     # disc question, not the set-id rule.  With no restore program
-    # neither script asks for the newest data disc with none in (#631,
-    # #1171: the journey after these two); both would ask about a data
-    # disc already in, such as the retired set's disc here.
+    # neither script asks it (#631, #1171), with no data disc in or with
+    # one in: the two journeys after these.
     Journey(
         name="no restore program: a disc of another archive is still refused",
         archive=NO_TIER_FOREIGN,
@@ -2443,18 +2446,34 @@ JOURNEYS: tuple[Journey, ...] = (
                       never_says=(r"different\s+LCSAS\s+archive",)),
         differs={"bat": Differs(because=("menu by number",))},
     ),
-    # #1171: with no restore program and no data disc in, neither script
-    # asks for the newest data disc: no data disc can be read, so a disc
-    # swap cannot help.  restore.bat has not asked with lcsas-restore.exe
-    # missing since #631 (e7c6c290); restore.sh asked, and stopped with
-    # exit 64 only after the swap.  Both now stop at once, before the
-    # folder question.
+    # #1171: with no restore program, neither script asks for the newest
+    # data disc, nor whether a data disc in is the highest: no data disc
+    # can be read, so a disc swap cannot help.  restore.bat has not asked
+    # with lcsas-restore.exe missing since #631 (e7c6c290); restore.sh
+    # asked, and stopped with exit 64 only after the swap.  Both now stop
+    # at once, before the folder question.  They still differ with tier
+    # 1 missing and another tier here: restore.sh asks, restore.bat does
+    # not (#1274).  No journey meets that (restore.bat's archives keep
+    # lcsas-restore.exe, or have no restore program at all), so it is
+    # not in DIFFERENCES.
     Journey(
         name="no restore program: the newest data disc is not asked for",
         archive=NO_TIER_FOREIGN,
         env={"LCSAS_ALLOW_PYTHON_TIER": "0"},
         typed=(),
         expect=Expect(exit=ScriptExit.NO_RECOVERY_BIN, asked=()),
+        no_host_reader=True,
+    ),
+    Journey(
+        name="no restore program: the data disc in is not asked about",
+        archive=NO_TIER_RETIRED,
+        env={"LCSAS_ALLOW_PYTHON_TIER": "0"},
+        in_drive="oldest",
+        typed=(Pick(RETIRED),),
+        expect=Expect(exit=ScriptExit.NO_RECOVERY_BIN, asked=("which set",),
+                      says=(_RETIRED_SENTENCE,)),
+        differs={"bat": Differs(because=("menu by number",))},
+        no_host_reader=True,
     ),
     # rc14 Q9 (a): a set added after the META disc was built, its
     # password split.  The old META disc, and the highest-numbered disc

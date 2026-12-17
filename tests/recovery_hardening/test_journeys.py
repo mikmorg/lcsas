@@ -56,6 +56,10 @@ from tests.recovery_hardening.test_restore_bat_journey_wine import (  # noqa: F4
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WIN_BIN = REPO_ROOT / "recovery" / "bin" / "x86_64-windows"
+#: The PATH run_journey_sh gives restore.sh (build_restore_env's), and
+#: the stock readers on it that would be tier 2b (Journey.no_host_reader).
+_SH_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
+_HOST_READERS = ("restic", "rustic")
 
 _ARCHIVE_TOOLS = all(shutil.which(t) for t in ("rustic", "xorriso"))
 _WINE_OK = shutil.which("wine") is not None and all(
@@ -124,6 +128,11 @@ def test_journey_restore_sh(journey: Journey, archives: _Archives,
                             tmp_path: Path) -> None:
     if journey.restic_on_path and shutil.which("restic") is None:
         pytest.skip("the journey runs restore.sh with a restic on PATH (tier 2b)")
+    if journey.no_host_reader:
+        found = [t for t in _HOST_READERS if shutil.which(t, path=_SH_PATH)]
+        if found:
+            pytest.skip(f"{found[0]} is on restore.sh's PATH ({_SH_PATH}) on this "
+                        "host: tier 2b would be here")
     archive = archives[journey.archive]
     result = run_journey_sh(journey, archive, tmp_path)
     _check(journey, result, archive)
