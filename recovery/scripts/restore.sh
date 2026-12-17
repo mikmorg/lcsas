@@ -2491,11 +2491,12 @@ say_disc_taken() {
     printf '  (Q then ENTER) and start again with that disc in.\n' >&2
 }
 # With no restore program here (#1171), no data disc can be read: the
-# newest one is not asked for, so the reader is not sent to swap discs
-# for nothing, and the no-recovery-binary guard below stops the run
-# (exit 64), as restore.bat does without lcsas-restore.exe (#631).  A
-# data disc in with no label is not asked about either (it would be, in
-# the question for the highest one): restore.bat does not ask then.
+# newest one is not asked for, nor the highest one about a data disc in
+# (labelled or not), so the reader is not sent to swap discs for
+# nothing, and the no-recovery-binary guard below stops the run (exit
+# 64), as restore.bat does without lcsas-restore.exe (#631).  Nor is
+# the META disc said to be free to come out (below): no program will
+# ask for a data disc.
 _nd_asked=0
 _nd_want=0
 if newest_disc_wanted; then
@@ -2503,8 +2504,6 @@ if newest_disc_wanted; then
     a_tier_is_here || _nd_want=none
 fi
 if [ "$_nd_want" = none ]; then
-    # Nor is the META disc said to be free to come out (below): no
-    # program will ask for a data disc.
     _nd_asked=none
 elif [ "$_nd_want" = 1 ]; then
     _nd_asked=1
@@ -2571,7 +2570,11 @@ EOF
         say_no_data_disc meta
     done
 elif highest_disc_wanted; then
-    highest_disc_question
+    if a_tier_is_here; then
+        highest_disc_question
+    else
+        _nd_asked=none
+    fi
 fi
 
 # Relocated off the META disc and not asked for the newest data disc
