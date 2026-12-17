@@ -38,9 +38,9 @@ from lcsas.log import get_logger, log_to_stderr
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from lcsas.burn.orchestrator import PasswordChange
     from lcsas.config.settings import LCSASConfig
     from lcsas.db.models import Pack, Volume
+    from lcsas.db.password_state import PasswordChange
     from lcsas.db.volume_copies import LostDisc
 
 logger = get_logger()
@@ -431,37 +431,19 @@ def _password_changes(
     is not touched.  Each other mirror is placed without touching the
     file system, and its ``keys/`` is probed with a time bound
     (:data:`MIRROR_PROBE_TIMEOUT_S`) before it is read; one that does not
-    answer in time says nothing, so a stale mount cannot hang ``status``.
+    answer in time says nothing, so a stale mount cannot hang ``status``
+    (``keys="active"``).
     """
-    from pathlib import Path
-
-    from lcsas.burn.orchestrator import password_changes
     from lcsas.config.table_join import Reads, TableJoin
-    from lcsas.db.repos import REPO_STATUS_RETIRED
-    from lcsas.utils.fs import is_dir_bounded
+    from lcsas.db.password_state import password_states
 
-    mirrors: dict[str, Path] = {}
-    names: dict[str, str] = {}
     # The config join, reading nothing: a resolve() would be a stat()
     # of every mirror.
     join = TableJoin.of(conn, config, reads=Reads.NONE)
-    for repo in join.repositories:
-        if repo.status == REPO_STATUS_RETIRED:
-            continue
-        cfg = join.table(repo.repo_id)
-        if cfg is not None:
-            path = cfg.mirror_path
-            names[repo.repo_id] = cfg.name
-        elif repo.mirror_path:
-            path = Path(repo.mirror_path)
-        else:
-            continue
-        if is_dir_bounded(path / "keys", MIRROR_PROBE_TIMEOUT_S) is not True:
-            logger.debug("Password check: %s/keys is not there or did not "
-                         "answer; nothing is said of '%s'.", path, repo.name)
-            continue
-        mirrors[repo.repo_id] = path
-    return password_changes(conn, mirrors, names)
+    return password_states(
+        conn, config, join, keys="active",
+        probe_timeout=MIRROR_PROBE_TIMEOUT_S,
+    ).password_changes()
 
 
 class UnregisteredTable(NamedTuple):
@@ -884,11 +866,9 @@ def cmd_status(args: argparse.Namespace) -> int:
 
 
 def _cmd_status(args: argparse.Namespace) -> int:
-    from lcsas.burn.orchestrator import (
-        KEEP_OLD_PASSWORD,
-        unfinished_stage_refusal,
-    )
+    from lcsas.burn.orchestrator import unfinished_stage_refusal
     from lcsas.db.lifecycle import VolumeLifecycle
+    from lcsas.db.password_state import KEEP_OLD_PASSWORD
     from lcsas.db.queries import (
         get_archive_status_summary,
         get_ghost_volumes,

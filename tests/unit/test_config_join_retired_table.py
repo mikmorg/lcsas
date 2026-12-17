@@ -32,13 +32,10 @@ from lcsas.config.mirrors import retired_mirror_line, retired_table_step
 from lcsas.config.settings import LCSASConfig, RepositoryConfig
 from lcsas.config.table_join import Reads, TableJoin, TableRefusedError
 from lcsas.db.connection import get_connection, get_memory_connection
-from lcsas.db.key_escrow import (
-    get_split_for_repo,
-    record_split,
-    recorded_splits_by_name,
-)
+from lcsas.db.password_state import password_states
 from lcsas.db.repos import get_repo, register_repo, set_repo_status
 from lcsas.db.schema import create_all
+from tests.unit.split_rows import write_split_row
 
 
 def _state_s(tmp_path: Path, *, key: str = "") -> tuple[
@@ -196,12 +193,13 @@ def test_the_estate_card_reads_the_recorded_split(tmp_path: Path) -> None:
     from lcsas.cli.commands.estate import card_catalog_facts
 
     conn, config, _mirror = _state_s(tmp_path)
-    record_split(conn, "id-old", 2, 3, 1)
+    write_split_row(conn, "id-old", 2, 3, 1)
     join = TableJoin.of(conn, config, reads=Reads.NONE)
     assert "photos" in join.refused
     # The table says 2-of-4; the record (2-of-3) wins, on the table's
     # line, though the table is refused.
-    assert recorded_splits_by_name(conn, join) == {"photos": (2, 3)}
+    assert password_states(conn, config, join).card_recorded_kn() == {
+        "photos": (2, 3)}
     _discs, recorded, _retired = card_catalog_facts(conn, config)
     assert recorded == {"photos": (2, 3)}
 
@@ -215,7 +213,7 @@ def test_the_estate_card_in_state_s_with_an_active_set(
 
     conn, config, _mirror = _state_s(tmp_path)
     register_repo(conn, "id-docs", "docs", "", "d" * 64)
-    record_split(conn, "id-old", 2, 3, 1)
+    write_split_row(conn, "id-old", 2, 3, 1)
     docs = tmp_path / "docs"
     docs.mkdir()
     config = LCSASConfig(
@@ -380,8 +378,8 @@ def _cli_split_state(tmp_path: Path) -> tuple[Path, Path, Path]:
 def _split_of(db: Path, repo_id: str) -> tuple[int, int] | None:
     conn = get_connection(db)
     try:
-        record = get_split_for_repo(conn, repo_id)
-        return None if record is None else (record.threshold, record.shares)
+        record = password_states(conn).record_for(repo_id)
+        return None if record is None else (record.k, record.n)
     finally:
         conn.close()
 

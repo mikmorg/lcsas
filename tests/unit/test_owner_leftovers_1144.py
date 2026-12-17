@@ -21,7 +21,7 @@ import pytest
 
 from lcsas.burn.next_step import burned_split_after_stage
 from lcsas.cli.main import main
-from lcsas.db.key_escrow import record_split
+from tests.unit.split_rows import write_split_row
 from tests.unit.test_burn_keeps_status import _burn, _setup
 from tests.unit.test_cli_key import _config_file
 
@@ -36,7 +36,7 @@ def _messages(caplog: pytest.LogCaptureFixture) -> str:
 def _split(env: dict, *, when: str) -> None:
     conn = env["conn"]
     (repo_id,) = conn.execute("SELECT repo_id FROM repositories").fetchone()
-    record_split(conn, repo_id, 2, 3, 12345, split_at=when)
+    write_split_row(conn, repo_id, 2, 3, 12345, split_at=when)
     conn.commit()
 
 

@@ -2,9 +2,11 @@
 
 Built with the catalog's stable writers and raw ``key_escrow`` rows, and
 driven through ``main([...])``, so the tests that use it import nothing
-the password state refactor moves or renames (``lcsas.db.key_escrow``,
-``KeyEscrow``, ``EscrowDriftError``, the orchestrator's ``allow_*``
-argument).  xorriso is faked; the staged tree is the disc.
+the password state refactor moves or renames (it replaced
+``lcsas.db.key_escrow`` and ``KeyEscrow`` with ``lcsas.db.password_state``
+and renamed ``EscrowDriftError`` to ``SplitDriftError``; the
+orchestrator's ``allow_*`` argument may follow).  xorriso is faked; the
+staged tree is the disc.
 """
 
 from __future__ import annotations

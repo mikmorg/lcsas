@@ -46,11 +46,7 @@ from lcsas.config.table_join import (
     TableRefusedError,
 )
 from lcsas.db.connection import get_connection, get_memory_connection
-from lcsas.db.key_escrow import (
-    get_split_for_repo,
-    record_split,
-    recorded_splits_by_name,
-)
+from lcsas.db.password_state import password_states
 from lcsas.db.repos import (
     get_repo,
     list_repos,
@@ -58,6 +54,7 @@ from lcsas.db.repos import (
     set_repo_status,
 )
 from lcsas.db.schema import create_all
+from tests.unit.split_rows import write_split_row
 
 from .test_cli_key import KEY0, _config_file
 
@@ -121,7 +118,7 @@ def _state_pa(tmp_path: Path) -> tuple[sqlite3.Connection, LCSASConfig]:
     conn = get_memory_connection()
     create_all(conn)
     register_repo(conn, "id-old", "photos", "", KOLD)
-    record_split(conn, "id-old", 2, 3, 1)
+    write_split_row(conn, "id-old", 2, 3, 1)
     set_repo_status(conn, "id-old", "retired")
     register_repo(conn, "id-new", "photos-2", "", KNEW)
     config = LCSASConfig(
@@ -187,7 +184,7 @@ def test_the_scan_joins_it_by_its_key_file(tmp_path: Path) -> None:
     found = join.find("photos")
     assert found is not None and found.repo_id == "id-new"
     assert join.ref("id-old") == "id-old"
-    assert recorded_splits_by_name(conn, join) == {}
+    assert password_states(conn, None, join).card_recorded_kn() == {}
     assert retired_mirror_line(join, get_repo(conn, "id-old")) == (
         "Its mirror is gone, so no new disc of it can be made.")
 
@@ -233,7 +230,7 @@ def _cli_state(tmp_path: Path, *, new_set: bool = True) -> tuple[Path, Path]:
     try:
         register_repo(conn, "id-old", "photos",
                       "" if new_set else str(tmp_path / "X"), KOLD)
-        record_split(conn, "id-old", 2, 3, 1)
+        write_split_row(conn, "id-old", 2, 3, 1)
         set_repo_status(conn, "id-old", "retired")
         if new_set:
             register_repo(conn, "id-new", "photos-2", "", KNEW)
@@ -270,9 +267,9 @@ def test_password_split_is_refused_and_writes_nothing(
     assert not out.exists()
     conn = get_connection(db)
     try:
-        old = get_split_for_repo(conn, "id-old")
-        assert old is not None and (old.threshold, old.shares) == (2, 3)
-        assert get_split_for_repo(conn, "id-new") is None
+        old = password_states(conn).record_for("id-old")
+        assert old is not None and (old.k, old.n) == (2, 3)
+        assert password_states(conn).record_for("id-new") is None
         assert get_repo(conn, "id-old").encryption_key_id == KOLD
     finally:
         conn.close()
@@ -323,7 +320,7 @@ def test_activate_and_unsplit_by_the_table_name_are_refused(
     conn = get_connection(db)
     try:
         assert get_repo(conn, "id-old").status == "retired"
-        assert get_split_for_repo(conn, "id-old") is not None
+        assert password_states(conn).record_for("id-old") is not None
     finally:
         conn.close()
 
@@ -580,7 +577,7 @@ def test_a_split_whose_password_opens_another_sets_key_file_is_refused(
     assert not out.exists()
     conn = get_connection(db)
     try:
-        assert get_split_for_repo(conn, alpha) is None
+        assert password_states(conn).record_for(alpha) is None
         assert get_repo(conn, alpha).encryption_key_id == "c" * 64
     finally:
         conn.close()
@@ -608,8 +605,8 @@ def test_activate_by_the_catalog_id_reads_the_named_tables_key_files(
     conn = get_connection(db)
     try:
         assert get_repo(conn, "id-old").status == "retired"
-        old = get_split_for_repo(conn, "id-old")
-        assert old is not None and (old.threshold, old.shares) == (2, 3)
+        old = password_states(conn).record_for("id-old")
+        assert old is not None and (old.k, old.n) == (2, 3)
         assert get_repo(conn, "id-old").encryption_key_id == KOLD
     finally:
         conn.close()
@@ -681,12 +678,11 @@ def test_activate_by_the_catalog_id_in_the_ordinary_collision(
 def _rebuilt_split_state(tmp_path: Path) -> tuple[Path, Path]:
     """State pA as files, as just rebuilt: no split recorded on id-old,
     and [repos.photos] says its password is split 2-of-3."""
-    from lcsas.db.key_escrow import clear_split
-
     db, cfg = _cli_state(tmp_path)
     conn = get_connection(db)
     try:
-        clear_split(conn, "id-old")
+        conn.execute("DELETE FROM key_escrow WHERE repo_id = 'id-old'")
+        conn.commit()
     finally:
         conn.close()
     cfg.write_text(cfg.read_text() + "split = true\nsplit_threshold = 2\n"
@@ -730,8 +726,8 @@ def test_the_rebuild_split_warning_gives_the_scan_first(
     # Nothing was written.
     conn = get_connection(db)
     try:
-        assert get_split_for_repo(conn, "id-old") is None
-        assert get_split_for_repo(conn, "id-new") is None
+        assert password_states(conn).record_for("id-old") is None
+        assert password_states(conn).record_for("id-new") is None
     finally:
         conn.close()
 
@@ -788,6 +784,6 @@ def test_record_existing_by_the_catalog_id_names_the_refused_table(
     ) in caplog.text
     conn = get_connection(db)
     try:
-        assert get_split_for_repo(conn, "id-old") is None
+        assert password_states(conn).record_for("id-old") is None
     finally:
         conn.close()

@@ -16,7 +16,7 @@ import pytest
 
 from lcsas.config.table_join import Reads, TableJoin
 from lcsas.db.connection import get_memory_connection
-from lcsas.db.key_escrow import detect_escrow_drift, get_split_for_repo
+from lcsas.db.password_state import password_states
 from lcsas.db.repos import register_repo
 from lcsas.db.schema import create_all
 from lcsas.keyshare import (
@@ -81,20 +81,17 @@ def test_recorded_split_matches_cards_and_passes_drift(
     mnemonics = [extract_mnemonic(c.read_text()) for c in cards]
     assert decode_master_secret(combine_mnemonics(mnemonics)) == _SECRET
     # Recorded under alpha's id, found by its name.
-    record = get_split_for_repo(conn, _IDS["alpha"])
+    record = password_states(conn).record_for(_IDS["alpha"])
     assert record is not None
-    assert (record.threshold, record.shares) == (2, 3)
-    assert record.slip39_id == share_identifier(mnemonics[0])
-    assert get_split_for_repo(conn, _IDS["bravo"]) is None
-    assert get_split_for_repo(conn, "alpha") is None
+    assert (record.k, record.n) == (2, 3)
+    assert record.split_id == share_identifier(mnemonics[0])
+    assert password_states(conn).record_for(_IDS["bravo"]) is None
+    assert password_states(conn).record_for("alpha") is None
 
     config = _setup._fixture_config()
-    assert detect_escrow_drift(
-        conn, list(_IDS.values()), config_split=False, config_threshold=2,
-        config_shares=5, split_for=config.repo_split,
-        config_names=TableJoin.of(
-            conn, config, reads=Reads.NONE).config_names(),
-    ) is None
+    assert password_states(
+        conn, config, TableJoin.of(conn, config, reads=Reads.NONE),
+    ).first_drift(within=list(_IDS.values())) is None
 
 
 @pytest.mark.parametrize("script, needle", [

@@ -41,8 +41,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from lcsas.config.settings import LCSASConfig
-from lcsas.db.key_escrow import can_record_splits, get_split_for_repo
-from lcsas.db.models import KeyEscrow
+from lcsas.db.password_state import Split, password_states
 
 _logger = logging.getLogger(__name__)
 
@@ -155,7 +154,7 @@ def make_repo_marker(
     *,
     config_name: str | None = None,
     catalog_name: str | None = None,
-    record: KeyEscrow | None = None,
+    record: Split | None = None,
     config_split: tuple[bool, int, int] | None = None,
 ) -> RepoMarker:
     """The marker for one repository, by C1's precedence rules.
@@ -179,8 +178,8 @@ def make_repo_marker(
     split: tuple[int, int] | None = None
     split_id: int | None = None
     if record is not None:
-        split = (record.threshold, record.shares)
-        split_id = record.slip39_id
+        split = (record.k, record.n)
+        split_id = record.split_id
     elif config_split is not None and config_split[0]:
         split = (config_split[1], config_split[2])
     return RepoMarker(repo_id=repo_id, name=name, split=split, split_id=split_id)
@@ -257,28 +256,6 @@ def read_repo_marker(repo_dir: Path) -> dict[str, str] | None:
     return fields
 
 
-def _catalog_repo_names(conn: sqlite3.Connection) -> dict[str, str]:
-    """``repo_id`` -> ``repositories.name``; empty for a catalog without names.
-
-    Hand-rolled and legacy catalogs (meta-disc tests, partial catalogs)
-    may have a ``repositories`` table with no ``name`` column, or none.
-    """
-    try:
-        cols = {
-            row[1] for row in
-            conn.execute("PRAGMA table_info(repositories)").fetchall()
-        }
-        if "name" not in cols:
-            return {}
-        return {
-            str(row[0]): str(row[1]) for row in
-            conn.execute("SELECT repo_id, name FROM repositories").fetchall()
-            if row[1] is not None
-        }
-    except sqlite3.DatabaseError:
-        return {}
-
-
 def repo_markers(
     conn: sqlite3.Connection,
     repo_ids: Iterable[str],
@@ -288,10 +265,13 @@ def repo_markers(
 ) -> dict[str, RepoMarker]:
     """Each repository's marker, by repo_id, for the data and meta discs.
 
-    *conn* is the catalog, opened with ``sqlite3.Row`` rows (the split
-    reader needs them).  A catalog without ``key_escrow`` or without a
-    ``name`` column is fine.  *config_names* maps repo_id to table name
-    (the config join's ``config_names()``).
+    *conn* is the catalog, read with
+    :func:`lcsas.db.password_state.password_states`.  A catalog without
+    ``key_escrow`` or without a ``name`` column is fine; a part of it
+    sqlite cannot read is read as empty (``tolerate_damage``): no names,
+    or no record (``split=none`` while ``key_escrow`` is there).
+    *config_names* maps
+    repo_id to table name (the config join's ``config_names()``).
 
     Split: a catalog that can record splits (it has ``key_escrow``,
     schema v9+) decides alone.  A record gives ``K-of-N`` and the split
@@ -308,19 +288,15 @@ def repo_markers(
     with a warning: restore works without the marker.
     """
     names = config_names or {}
-    catalog = _catalog_repo_names(conn)
-    try:
-        records_known = can_record_splits(conn)
-    except sqlite3.DatabaseError:
-        records_known = False
+    states = password_states(conn, config, config_names=names,
+                             tolerate_damage=True)
+    records_known = states.can_record
     out: dict[str, RepoMarker] = {}
     for repo_id in repo_ids:
-        catalog_name = catalog.get(repo_id)
+        state = states.get(repo_id)
+        catalog_name = state.catalog_name if state is not None else None
         key = names.get(repo_id)
-        try:
-            record = get_split_for_repo(conn, repo_id)
-        except sqlite3.DatabaseError:
-            record = None
+        record = states.record_for(repo_id)
         config_split = (
             config.repo_split(key) if key is not None
             else (config.key_split, config.key_threshold, config.key_shares)

@@ -31,15 +31,12 @@ from lcsas.config.settings import (
 )
 from lcsas.config.table_join import Reads, TableJoin
 from lcsas.db.connection import get_connection, get_memory_connection
-from lcsas.db.key_escrow import (
-    detect_escrow_drift,
-    record_split,
-    recorded_splits_by_name,
-)
+from lcsas.db.password_state import password_states
 from lcsas.db.repos import register_repo
 from lcsas.db.schema import create_all, ensure_schema
 from lcsas.meta.builder import MetaVolumeBuilder
 from lcsas.staging.metadata import HolographicInjector, split_view
+from tests.unit.split_rows import write_split_row
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -139,25 +136,29 @@ def _catalog_with_split(conn: sqlite3.Connection) -> list[str]:
     create_all(conn)
     register_repo(conn, "uuid-photos", "photos", "/m/photos")
     register_repo(conn, "uuid-documents", "documents", "/m/documents")
-    record_split(conn, "uuid-photos", 2, 3, 4242)
+    write_split_row(conn, "uuid-photos", 2, 3, 4242)
     return ["uuid-photos", "uuid-documents"]
+
+
+def _drift_text(
+    conn: sqlite3.Connection, config: LCSASConfig, repo_ids: list[str],
+) -> str | None:
+    """The drift sentence ``stage`` refuses with for *repo_ids*, or None."""
+    drift = password_states(
+        conn, config, TableJoin.of(conn, config, reads=Reads.NONE),
+    ).first_drift(within=repo_ids)
+    return None if drift is None else drift.text
 
 
 def test_mixed_archive_has_no_drift(tmp_path: Path) -> None:
     conn = get_memory_connection()
     repo_ids = _catalog_with_split(conn)
     config = _mixed_config(tmp_path)
-    assert detect_escrow_drift(
-        conn, repo_ids, config_split=False, config_threshold=2,
-        config_shares=5, split_for=config.repo_split,
-        config_names=TableJoin.of(
-            conn, config, reads=Reads.NONE).config_names(),
-    ) is None
-    # Without the per-repository resolver, the archive-wide [defaults] say
+    assert _drift_text(conn, config, repo_ids) is None
+    # Without the repository tables, the archive-wide [defaults] say
     # "not split" and the recorded photos split is drift, as before #587.
-    assert detect_escrow_drift(
-        conn, repo_ids, config_split=False, config_threshold=2,
-        config_shares=5,
+    assert _drift_text(
+        conn, dataclasses.replace(config, repositories={}), repo_ids,
     ) is not None
 
 
@@ -173,12 +174,7 @@ def test_per_repo_kn_mismatch_is_drift_naming_the_table(tmp_path: Path) -> None:
             "documents": _repo(tmp_path, "documents"),
         },
     )
-    msg = detect_escrow_drift(
-        conn, repo_ids, config_split=False, config_threshold=2,
-        config_shares=5, split_for=config.repo_split,
-        config_names=TableJoin.of(
-            conn, config, reads=Reads.NONE).config_names(),
-    )
+    msg = _drift_text(conn, config, repo_ids)
     assert msg is not None
     assert "'photos'" in msg and "2-of-4" in msg and "2-of-3" in msg
     assert "[repos.photos] or [defaults]" in msg
@@ -187,14 +183,9 @@ def test_per_repo_kn_mismatch_is_drift_naming_the_table(tmp_path: Path) -> None:
 def test_unsplit_repo_with_a_record_is_still_drift(tmp_path: Path) -> None:
     conn = get_memory_connection()
     repo_ids = _catalog_with_split(conn)
-    record_split(conn, "uuid-documents", 2, 5, 99)
+    write_split_row(conn, "uuid-documents", 2, 5, 99)
     config = _mixed_config(tmp_path)
-    msg = detect_escrow_drift(
-        conn, repo_ids, config_split=False, config_threshold=2,
-        config_shares=5, split_for=config.repo_split,
-        config_names=TableJoin.of(
-            conn, config, reads=Reads.NONE).config_names(),
-    )
+    msg = _drift_text(conn, config, repo_ids)
     assert msg is not None and "'documents'" in msg and "split=false" in msg
 
 
@@ -208,14 +199,14 @@ def _join(conn: sqlite3.Connection, **mirrors: str) -> TableJoin:
     ), reads=Reads.NONE)
 
 
-def test_recorded_splits_by_name() -> None:
+def test_card_recorded_kn() -> None:
     conn = get_memory_connection()
     _catalog_with_split(conn)
     # Pre-#571 records were keyed by the repository's name.
-    record_split(conn, "legacy", 3, 5, 7)
+    write_split_row(conn, "legacy", 3, 5, 7)
     join = _join(conn, photos="/m/photos", documents="/m/documents",
                  legacy="/m/legacy")
-    assert recorded_splits_by_name(conn, join) == {
+    assert password_states(conn, None, join).card_recorded_kn() == {
         "photos": (2, 3), "legacy": (3, 5),
     }
 
@@ -225,11 +216,12 @@ def test_catalog_name_may_differ_from_the_config_key() -> None:
     conn = get_memory_connection()
     create_all(conn)
     register_repo(conn, "uuid-p", "Family Photos", "/m/photos")
-    record_split(conn, "uuid-p", 2, 3, 1)
+    write_split_row(conn, "uuid-p", 2, 3, 1)
     assert _join(conn, photos="/m/photos/").config_names() == {
         "uuid-p": "photos",
     }
-    assert recorded_splits_by_name(conn, _join(conn, photos="/m/photos")) == {
+    assert password_states(
+            conn, None, _join(conn, photos="/m/photos")).card_recorded_kn() == {
         "photos": (2, 3),
     }
     # Name fallbacks when the mirror path doesn't match: exact, then any case.
@@ -367,7 +359,7 @@ def _catalog_file(tmp_path: Path) -> Path:
     ensure_schema(conn)
     register_repo(conn, "uuid-photos", "photos", "/m/photos")
     register_repo(conn, "uuid-documents", "documents", "/m/documents")
-    record_split(conn, "uuid-photos", 3, 4, 4242)
+    write_split_row(conn, "uuid-photos", 3, 4, 4242)
     conn.commit()
     conn.close()
     return db
@@ -459,7 +451,7 @@ def test_estate_card_cli_mixed_archive_uses_the_record(tmp_path: Path) -> None:
     register_repo(conn, "uuid-photos", "photos", str(tmp_path / "p"))
     # #1184: the card lists the sets the catalog holds.
     register_repo(conn, "uuid-documents", "documents", str(tmp_path / "d"))
-    record_split(conn, "uuid-photos", 3, 4, 1)
+    write_split_row(conn, "uuid-photos", 3, 4, 1)
     conn.commit()
     conn.close()
     out = tmp_path / "card.txt"
@@ -483,7 +475,7 @@ def test_estate_card_cli_uniform_archive_prints_recorded_kn(
     conn = get_connection(tmp_path / "catalog.db")
     ensure_schema(conn)
     register_repo(conn, "uuid-photos", "photos", str(tmp_path / "p"))
-    record_split(conn, "uuid-photos", 3, 5, 1)
+    write_split_row(conn, "uuid-photos", 3, 5, 1)
     conn.commit()
     conn.close()
     out = tmp_path / "card.txt"

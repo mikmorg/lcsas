@@ -24,7 +24,6 @@ from pathlib import Path
 
 import pytest
 
-from lcsas.burn.orchestrator import password_changes
 from lcsas.config.mirrors import (
     mirror_path,
     mirror_paths,
@@ -33,17 +32,15 @@ from lcsas.config.mirrors import (
 from lcsas.config.settings import LCSASConfig, RepositoryConfig
 from lcsas.config.table_join import Reads, TableJoin
 from lcsas.db.connection import get_memory_connection
-from lcsas.db.key_escrow import (
-    record_split,
-    recorded_splits_by_name,
-)
 from lcsas.db.models import Repository
+from lcsas.db.password_state import password_states
 from lcsas.db.repos import (
     get_repo,
     register_repo,
     set_repo_status,
 )
 from lcsas.db.schema import create_all
+from tests.unit.split_rows import write_split_row
 
 KEY_A = "a" * 64
 KEY_B = "b" * 64
@@ -148,8 +145,9 @@ def test_stage_preflight_reports_no_password_change_for_the_retired_set(
     """``_password_change_preflight``'s call: before the fix it reported
     id-old with photos-2's key, which a stage would then write into
     id-old's row."""
-    changes = password_changes(
-        reused.conn, mirror_paths(_join(reused)), {})
+    changes = password_states(
+        reused.conn, None, _join(reused), keys="carried",
+    ).password_changes()
     assert [c for c in changes if c.repo_id == "id-old"] == []
 
 
@@ -158,9 +156,9 @@ def test_the_retired_sets_split_is_not_handed_to_the_new_table(
 ) -> None:
     """Read by the estate card and the meta disc: before the fix the new,
     unsplit 'photos' would be called split 2-of-3."""
-    record_split(reused.conn, "id-old", 2, 3, 1)
-    assert "photos" not in recorded_splits_by_name(
-        reused.conn, _join(reused, Reads.NONE))
+    write_split_row(reused.conn, "id-old", 2, 3, 1)
+    assert "photos" not in password_states(
+        reused.conn, None, _join(reused, Reads.NONE)).card_recorded_kn()
 
 
 def test_retired_mirror_line_does_not_name_the_new_mirror(

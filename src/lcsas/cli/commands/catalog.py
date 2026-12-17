@@ -395,7 +395,7 @@ def _warn_unrecorded_splits(args: argparse.Namespace, output_db: Path) -> None:
     ``--config`` to know which repositories are split.
     """
     from lcsas.config.table_join import Reads, TableJoin
-    from lcsas.db.key_escrow import get_split_for_repo
+    from lcsas.db.password_state import password_states
 
     config = _load_config_opt(args)
     if config is None or not output_db.is_file():
@@ -408,13 +408,14 @@ def _warn_unrecorded_splits(args: argparse.Namespace, output_db: Path) -> None:
     conn.row_factory = sqlite3.Row
     try:
         join = TableJoin.of(conn, config, reads=Reads.NONE)
+        states = password_states(conn)
         for name in split_repos:
             try:
                 repo = join.find(name)
             except ValueError as exc:
                 _warn_refused_split_table(conn, join, config, name, exc)
                 continue
-            if repo is None or get_split_for_repo(conn, repo.repo_id) is not None:
+            if repo is None or states.record_for(repo.repo_id) is not None:
                 continue
             _, k, n = config.repo_split(name)
             logger.warning(
@@ -447,7 +448,7 @@ def _warn_refused_split_table(
     scan joins it to another repository, that one's own split (from its
     own cards) is the one to record."""
     from lcsas.config.table_join import SCAN_IF
-    from lcsas.db.key_escrow import get_split_for_repo
+    from lcsas.db.password_state import password_states
 
     rows = join.named_rows(name)
     if len(rows) != 1:
@@ -457,7 +458,7 @@ def _warn_refused_split_table(
             "checked: %s", name, refusal)
         return
     repo = rows[0]
-    if get_split_for_repo(conn, repo.repo_id) is not None:
+    if password_states(conn).record_for(repo.repo_id) is not None:
         return
     _, k, n = config.repo_split(name)
     scan = SCAN_IF if join.named_scan(name) else ""

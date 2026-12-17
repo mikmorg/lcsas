@@ -413,11 +413,11 @@ def test_a_burned_unrecorded_disc_names_verify(rc7, caplog):
 def test_staged_before_a_split_no_line_names_a_burn(rc7, caplog):
     """#1150: 'burn' refuses a session staged before a password split, so
     neither status nor stage names that burn; both give the split's fix."""
-    from lcsas.db.key_escrow import record_split
+    from tests.unit.split_rows import write_split_row
 
     conn = get_connection(rc7["db"])
-    record_split(conn, "fam", 2, 3, 12345,
-                 split_at="2026-11-10T00:00:00.000+00:00")
+    write_split_row(conn, "fam", 2, 3, 12345,
+                    split_at="2026-11-10T00:00:00.000+00:00")
     conn.close()
     status, stage = _status_and_stage(rc7, caplog)
     burns = [_plain_burn(rc7, caplog, *extra)

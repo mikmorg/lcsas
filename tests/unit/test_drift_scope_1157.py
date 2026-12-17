@@ -1,7 +1,7 @@
 """Characterization tests for #1157: the split drift guard's scope.
 
 ``stage()`` runs the drift guard (``_escrow_preflight`` ->
-``detect_escrow_drift``) only on the repositories with packs in the
+``PasswordStates.first_drift(within=...)``) only on the repositories with packs in the
 stage, but every disc states a split for every active repository: the
 marker from the record, the heir's pages from the config.  Owner
 decision 2026-12-12: stage REFUSES whenever any active repository's
@@ -40,7 +40,12 @@ from lcsas.burn.orchestrator import BurnOrchestrator
 from lcsas.config.media import MediaType
 from lcsas.config.settings import LCSASConfig, RepositoryConfig
 from lcsas.db.connection import get_memory_connection
-from lcsas.db.key_escrow import EscrowDriftError, record_split
+from lcsas.db.password_state import (
+    Split,
+    SplitDate,
+    SplitDriftError,
+    set_split,
+)
 from lcsas.db.repos import register_repo
 from tests.unit.password_state_archive import (
     SPLIT_2_OF_3,
@@ -95,7 +100,7 @@ def _archive(
     _mixed_catalog(conn, mirror)
     register_repo(conn, VIDEOS, "videos", str(mirror / "videos"))
     if recorded:
-        record_split(conn, VIDEOS, 2, 3, 777)
+        set_split(conn, VIDEOS, Split(2, 3, 777, SplitDate.now()))
     _mirror_repo(mirror / "videos")
     _seed_repo_packs(conn, PHOTOS, mirror / "photos", 1)
     _seed_repo_packs(conn, DOCUMENTS, mirror / "documents", 10)
@@ -112,7 +117,7 @@ def _drift_refusal(config: LCSASConfig, conn: sqlite3.Connection) -> str | None:
     )
     try:
         orch.stage(media_type=MediaType.TEST_TINY)
-    except EscrowDriftError as exc:
+    except SplitDriftError as exc:
         return str(exc)
     return None
 

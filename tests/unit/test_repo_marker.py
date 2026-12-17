@@ -43,9 +43,8 @@ from lcsas.config.media import MediaType
 from lcsas.config.settings import LCSASConfig, RepositoryConfig
 from lcsas.config.table_join import Reads, TableJoin
 from lcsas.db.connection import get_connection, get_memory_connection
-from lcsas.db.key_escrow import record_split
-from lcsas.db.models import KeyEscrow
 from lcsas.db.packs import register_pack
+from lcsas.db.password_state import Split, SplitDate, set_split
 from lcsas.db.repos import register_repo
 from lcsas.db.schema import create_all
 from lcsas.meta.builder import MetaVolumeBuilder
@@ -70,11 +69,8 @@ DOCUMENTS = "a9c4e2d7-1b6f-4a83-9e5d-7c2b0f4e8a61"
 CMD_SAFE = re.compile(r"[A-Za-z0-9 ._+,-]{1,64}")
 
 
-def _record(repo_id: str, k: int = 2, n: int = 3, slip39_id: int = 42) -> KeyEscrow:
-    return KeyEscrow(
-        repo_id=repo_id, threshold=k, shares=n, slip39_id=slip39_id,
-        split_at="2026-11-03T00:00:00+00:00",
-    )
+def _record(repo_id: str, k: int = 2, n: int = 3, slip39_id: int = 42) -> Split:
+    return Split(k, n, slip39_id, SplitDate("2026-11-03T00:00:00+00:00"))
 
 
 # ---------------------------------------------------------------------------
@@ -349,7 +345,7 @@ def _mixed_catalog(conn: sqlite3.Connection, mirror: Path) -> None:
     create_all(conn)
     register_repo(conn, PHOTOS, "Family Photos", str(mirror / "photos"))
     register_repo(conn, DOCUMENTS, "Scans & Papers", str(mirror / "documents"))
-    record_split(conn, PHOTOS, 2, 3, 4242)
+    set_split(conn, PHOTOS, Split(2, 3, 4242, SplitDate.now()))
 
 
 def test_repo_markers_from_a_mixed_catalog(tmp_path: Path) -> None:
@@ -410,6 +406,48 @@ def test_repo_markers_from_a_catalog_without_names_or_records(tmp_path: Path) ->
     assert repo_markers(conn, [PHOTOS], config=config) == {
         PHOTOS: RepoMarker(PHOTOS, PHOTOS, (3, 5), None)
     }
+
+
+def test_repo_markers_with_an_unreadable_key_escrow_say_none(
+    tmp_path: Path,
+) -> None:
+    """The catalog has key_escrow (it can record splits) but sqlite
+    cannot read it, while repositories reads fine: no record, so
+    split=none, and the catalog name still names the set.  Never the
+    config's split, and never the markers of no catalog."""
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        "CREATE TABLE repositories (repo_id TEXT, name TEXT, mirror_path TEXT)")
+    conn.execute("INSERT INTO repositories VALUES (?, ?, ?)",
+                 (PHOTOS, "Family Photos", "/m/p"))
+    conn.execute("CREATE TABLE key_escrow (x TEXT)")  # its columns: unreadable
+    config = LCSASConfig(
+        mirror_base_path=tmp_path, staging_path=tmp_path, db_path=tmp_path / "a.db",
+        key_split=True, key_threshold=3, key_shares=5,
+    )
+    markers = repo_markers(conn, [PHOTOS], config=config)
+    assert markers == {PHOTOS: RepoMarker(PHOTOS, "Family Photos", None, None)}
+    assert "\nsplit=none\nsplit_id=\n" in render_repo_marker(markers[PHOTOS])
+
+
+def test_repo_markers_name_a_twice_listed_id_as_before(tmp_path: Path) -> None:
+    """A hand-built catalog listing one repo_id twice: the marker takes
+    the last name that is not NULL, and the #571 record lookup the
+    first row's name, as the readers before the password_state move."""
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        "CREATE TABLE repositories (repo_id TEXT, name TEXT, mirror_path TEXT)")
+    for name in ("first", "last", None):
+        conn.execute("INSERT INTO repositories VALUES (?, ?, ?)",
+                     (PHOTOS, name, "/m/p"))
+    conn.execute("CREATE TABLE key_escrow (repo_id TEXT, threshold INTEGER, "
+                 "shares INTEGER, slip39_id INTEGER, split_at TEXT)")
+    conn.execute("INSERT INTO key_escrow VALUES ('first', 2, 3, 7, ?)",
+                 ("2026-01-01T00:00:00+00:00",))
+    assert repo_markers(conn, [PHOTOS]) == {
+        PHOTOS: RepoMarker(PHOTOS, "last", (2, 3), 7)}
 
 
 def test_repo_markers_skips_an_id_it_cannot_write(
@@ -845,3 +883,26 @@ def test_standalone_script_ignores_the_marker(tmp_path: Path) -> None:
     assert (target / "standalone_test.txt").read_bytes() == (
         b"Standalone subprocess test data!\n"
     )
+
+
+def test_a_malformed_split_row_costs_only_its_own_key(tmp_path: Path) -> None:
+    """#1160 C2 PR1 review: a hand-edited key_escrow row whose numbers
+    are not numbers (the schema says NOT NULL; a hand-built table need
+    not) must not stop the marker of another repository, as the old
+    one-key-at-a-time reader never let it."""
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        "CREATE TABLE repositories (repo_id TEXT, name TEXT, mirror_path TEXT)")
+    conn.execute("INSERT INTO repositories VALUES (?, ?, ?)",
+                 (PHOTOS, "Family Photos", "/m/p"))
+    conn.execute("CREATE TABLE key_escrow (repo_id TEXT, threshold INTEGER, "
+                 "shares INTEGER, slip39_id INTEGER, split_at TEXT)")
+    at = "2026-01-01T00:00:00+00:00"
+    conn.execute("INSERT INTO key_escrow VALUES (?, 2, 3, 11, ?)", (PHOTOS, at))
+    for bad in ((None, 3, 5), (2, None, 5), (2, 3, None), (2, 3, "x")):
+        conn.execute("INSERT INTO key_escrow VALUES ('zzz', ?, ?, ?, ?)",
+                     (*bad, at))
+        assert repo_markers(conn, [PHOTOS]) == {
+            PHOTOS: RepoMarker(PHOTOS, "Family Photos", (2, 3), 11)}, bad
+        conn.execute("DELETE FROM key_escrow WHERE repo_id = 'zzz'")

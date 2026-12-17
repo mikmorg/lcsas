@@ -327,12 +327,15 @@ def test_status_does_not_call_a_destroyed_disc_lost(two_places, caplog):
 # -- a changed password: the cards may be made already ----------------------
 
 def test_stage_does_not_say_the_cards_were_written_before_today(caplog):
-    from lcsas.burn.orchestrator import BurnOrchestrator, PasswordChange
+    from lcsas.burn.orchestrator import BurnOrchestrator
+    from lcsas.db.password_state import PasswordChange
 
     fake = MagicMock()
     change = PasswordChange("r1", "family", None, "k2")
-    with patch("lcsas.burn.orchestrator.password_changes",
-               return_value=[change]):
+    states = MagicMock()
+    states.password_changes.return_value = [change]
+    with patch("lcsas.burn.orchestrator.password_states",
+               return_value=states):
         caplog.clear()
         with caplog.at_level(logging.WARNING):
             updates = BurnOrchestrator._password_change_preflight(fake)
@@ -345,8 +348,8 @@ def test_stage_does_not_say_the_cards_were_written_before_today(caplog):
 
 
 def test_status_asks_for_a_card_only_if_none_was_made_since(tmp_path, caplog):
-    from lcsas.burn.orchestrator import PasswordChange
     from lcsas.db.connection import get_connection
+    from lcsas.db.password_state import PasswordChange
     from lcsas.db.schema import create_all
 
     db = tmp_path / "catalog.db"

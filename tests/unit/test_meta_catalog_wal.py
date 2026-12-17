@@ -22,10 +22,10 @@ from lcsas.burn.operator import NullOperatorPrompt
 from lcsas.burn.orchestrator import BurnOrchestrator
 from lcsas.config.settings import LCSASConfig, RepositoryConfig
 from lcsas.db.connection import get_connection
-from lcsas.db.key_escrow import record_split
 from lcsas.db.repos import register_repo
 from lcsas.db.schema import create_all, ensure_schema
 from lcsas.meta.builder import MetaVolumeBuilder, read_catalog
+from tests.unit.split_rows import write_split_row
 from tests.unit.test_session_pipeline import _make_config, _seed_packs
 
 #: A key file's name: a 64-character hex id, as rustic names it.
@@ -58,7 +58,7 @@ def _writer_with_rows_in_the_wal(tmp_path: Path) -> tuple[sqlite3.Connection, Pa
     ensure_schema(writer)
     register_repo(writer, "uuid-photos", "photos",
                   str(_mirror(tmp_path, "photos")))
-    record_split(writer, "uuid-photos", 3, 4, 4242)
+    write_split_row(writer, "uuid-photos", 3, 4, 4242)
     writer.commit()
     assert _wal(db).stat().st_size > 0
     # What the old reader saw: the main file has no tables yet.

@@ -18,18 +18,23 @@ from pathlib import Path
 import pytest
 
 from lcsas.cli.main import _resolve_repo_names_to_ids, main
-from lcsas.config.settings import load_config
+from lcsas.config.settings import LCSASConfig, load_config
 from lcsas.db.connection import get_connection, get_memory_connection
-from lcsas.db.key_escrow import (
-    detect_escrow_drift,
-    get_split,
-    get_split_for_repo,
-    record_split,
-)
 from lcsas.db.packs import register_pack
+from lcsas.db.password_state import password_states
 from lcsas.db.repos import list_repos, register_repo
 from lcsas.db.schema import create_all
+from tests.unit.split_rows import read_split_row, write_split_row
 from tests.unit.test_cli_key import PASSWORD, _make_key_file, _write_pw_file
+
+
+def _unsplit_config(tmp_path: Path) -> LCSASConfig:
+    """[defaults] split=false 2-of-5, and no repository tables."""
+    return LCSASConfig(
+        mirror_base_path=tmp_path, staging_path=tmp_path,
+        db_path=tmp_path / "catalog.db",
+        key_split=False, key_threshold=2, key_shares=5,
+    )
 
 # --------------------------------------------------------------------------
 # #685: duplicates
@@ -196,8 +201,8 @@ def test_renamed_repository_resolves_the_same_in_key_split_and_stage(
     assert main(["--config", str(cfg), "password", "split", "--repo", "pics",
                  "-k", "2", "-n", "3", "--output", str(tmp_path / "cards")]) == 0
     conn = get_connection(db)
-    record = get_split(conn, repo_id)
-    assert record is not None and (record.threshold, record.shares) == (2, 3)
+    record = read_split_row(conn, repo_id)
+    assert record is not None and (record.k, record.n) == (2, 3)
 
     # stage --repo pics selects the same repository.
     assert _resolve_repo_names_to_ids(conn, ["pics"], load_config(cfg)) == [repo_id]
@@ -250,7 +255,7 @@ def test_other_repositorys_cards_do_not_block_a_split(tmp_path):
 def _split_recorded(tmp_path: Path) -> tuple[Path, Path, str]:
     cfg, db, repo_id = _renamed_setup(tmp_path)
     conn = get_connection(db)
-    record_split(conn, repo_id, 2, 3, 12345)
+    write_split_row(conn, repo_id, 2, 3, 12345)
     conn.close()
     return cfg, db, repo_id
 
@@ -266,12 +271,10 @@ def test_unsplit_clears_the_record_and_writes_an_audit_line(tmp_path, capsys):
     assert "AUDIT" in out and "password unsplit" in out and "2-of-3" in out
     assert repo_id in out
     conn = get_connection(db)
-    assert get_split_for_repo(conn, repo_id) is None
+    assert password_states(conn).record_for(repo_id) is None
     # With the record gone, key_split=false is consistent: no drift.
-    assert detect_escrow_drift(
-        conn, [repo_id], config_split=False, config_threshold=2,
-        config_shares=5,
-    ) is None
+    assert password_states(conn, _unsplit_config(tmp_path)).first_drift(
+        within=[repo_id]) is None
     conn.close()
 
 
@@ -282,7 +285,7 @@ def test_unsplit_asks_first(tmp_path, monkeypatch):
     assert main(["--config", str(cfg), "password", "unsplit", "--repo", "pics"]) == 0
 
     conn = get_connection(db)
-    assert get_split_for_repo(conn, repo_id) is not None
+    assert password_states(conn).record_for(repo_id) is not None
     conn.close()
 
 
@@ -290,14 +293,14 @@ def test_unsplit_also_clears_a_record_kept_under_the_name(tmp_path):
     """Builds before #571 recorded the split under the repository name."""
     cfg, db, repo_id = _renamed_setup(tmp_path)
     conn = get_connection(db)
-    record_split(conn, "photos", 2, 3, 1)
+    write_split_row(conn, "photos", 2, 3, 1)
     conn.close()
 
     assert main(["--config", str(cfg), "password", "unsplit", "--repo", "photos",
                  "--yes"]) == 0
 
     conn = get_connection(db)
-    assert get_split_for_repo(conn, repo_id) is None
+    assert password_states(conn).record_for(repo_id) is None
     conn.close()
 
 
@@ -308,15 +311,15 @@ def test_unsplit_with_no_record_is_a_no_op(tmp_path, capsys):
     assert "Nothing to clear" in capsys.readouterr().out
 
 
-def test_drift_message_names_key_unsplit():
+def test_drift_message_names_key_unsplit(tmp_path):
     conn = get_memory_connection()
     create_all(conn)
     register_repo(conn, "id-a", "photos", "/m/photos")
-    record_split(conn, "id-a", 2, 3, 7)
+    write_split_row(conn, "id-a", 2, 3, 7)
 
-    msg = detect_escrow_drift(
-        conn, ["id-a"], config_split=False, config_threshold=2, config_shares=5,
-    )
+    drift = password_states(conn, _unsplit_config(tmp_path)).first_drift(
+        within=["id-a"])
+    msg = None if drift is None else drift.text
 
     assert msg is not None
     assert "password unsplit --repo photos" in msg

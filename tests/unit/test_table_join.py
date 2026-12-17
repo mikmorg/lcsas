@@ -1004,7 +1004,7 @@ def test_any_catalog_vintage(tmp_path: Path) -> None:
 
 
 def test_unplaced_tables_are_neither_placed_nor_refused(tmp_path: Path) -> None:
-    """The #571 name lookup of recorded_splits_by_name reads these."""
+    """The #571 name lookup of PasswordStates.card_recorded_kn reads these."""
     conn = catalog(("id-p", "photos", "/m/photos", ""))
     join = TableJoin.of(conn, config(
         tmp_path, family="/m/photos", photos="/m/x", legacy="/m/legacy"),
