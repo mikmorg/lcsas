@@ -40,7 +40,7 @@ if TYPE_CHECKING:
 
     from lcsas.config.settings import LCSASConfig
     from lcsas.db.models import Pack, Volume
-    from lcsas.db.password_state import PasswordChange
+    from lcsas.db.password_state import PasswordChange, SplitDate
     from lcsas.db.volume_copies import LostDisc
 
 logger = get_logger()
@@ -668,7 +668,9 @@ def _status_json(
                         "older_than_days": older_than_days},
         "stage_running": stage_running,
         "password_changed": [
-            {"repository": c.name, "split_on": c.split_on}
+            {"repository": c.name,
+             "split_on": (None if c.split_on is None
+                          else _split_on_json(c.split_on))}
             for c in password_changed or []
         ],
         # #1009: the meta discs in service; null on a catalog older than
@@ -701,15 +703,24 @@ def _staged_before_split(
     the newest split's date.
     """
     merged: dict[str, dict[str, Any]] = {}
+    newest: dict[str, SplitDate] = {}
     for f in split_late:
-        entry = merged.setdefault(f.session.session_id, {
-            "session_id": f.session.session_id, "labels": [],
-            "repositories": [], "split_on": f.split_on,
+        sid = f.session.session_id
+        entry = merged.setdefault(sid, {
+            "session_id": sid, "labels": [], "repositories": [],
+            "split_on": None,
         })
         entry["labels"] = sorted({*entry["labels"], *f.session.labels})
         entry["repositories"] = sorted({*entry["repositories"], *f.names})
-        entry["split_on"] = max(entry["split_on"], f.split_on)
+        newest[sid] = max(newest.get(sid, f.split_on), f.split_on)
+        entry["split_on"] = _split_on_json(newest[sid])
     return list(merged.values())
+
+
+def _split_on_json(made: SplitDate) -> str:
+    """``split_on`` in ``status --json``: ``YYYY-MM-DD``, or ``unknown``
+    for a split recorded from a card that prints no date (#1159)."""
+    return "unknown" if made.precision == "unknown" else made.day_text
 
 
 def _partial_step(conn: sqlite3.Connection, session_id: str) -> str:

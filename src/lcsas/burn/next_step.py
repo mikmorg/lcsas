@@ -10,6 +10,10 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from lcsas.db.password_state import SplitDate
 
 
 @dataclass
@@ -412,8 +416,9 @@ class SplitAfterStage:
     session: WaitingSession
     #: The repositories split since, by name.
     names: list[str]
-    #: The date (YYYY-MM-DD) of the newest of those splits.
-    split_on: str
+    #: When the newest of those splits was made (printed with
+    #: :attr:`~lcsas.db.password_state.SplitDate.day_text`).
+    split_on: SplitDate
     #: #1144: the volumes were burned before, and the burn would burn
     #: their kept ISOs again (``--reburn``, or a disc for another
     #: location).  ``session.location`` is then that burn's location.
@@ -440,14 +445,19 @@ ANY_LOCATION = "<location>"
 def _splits_since(
     conn: sqlite3.Connection, session_id: str,
     *, burned_at: str | None = None,
-) -> tuple[list[str], str] | None:
+) -> tuple[list[str], SplitDate] | None:
     """The repositories (by name) whose password was split after
-    *session_id* was created, and the date of the newest of those
-    splits; None when there is none.
+    *session_id* was created, and when the newest of those splits was
+    made; None when there is none, or the catalog cannot record splits.
 
     The recorded splits against ``burn_sessions.created_at``
-    (:meth:`lcsas.db.password_state.PasswordStates.split_since`).  The
-    caller checks ``can_record_splits``.
+    (:meth:`lcsas.db.password_state.PasswordStates.split_since`), to the
+    precision each was recorded with (#1159): a split recorded from a
+    card's day (``password split --record-existing``) counts for a
+    session staged on that day, in the owner's time zone, unless the
+    session was staged after the record was written; one from a card
+    that prints no date counts for every session staged before the
+    record.
 
     #1152: with *burned_at* (a UTC ISO-8601 time), only the splits made
     before it: a disc burned before a split is like any disc burned
@@ -464,7 +474,7 @@ def _splits_since(
     since = password_states(conn).split_since(session[0], burned_at=burned_at)
     if since is None:
         return None
-    return since.names, since.newest.day_text
+    return since.names, since.newest
 
 
 def split_after_stage(
@@ -476,9 +486,7 @@ def split_after_stage(
     A split undone (``password unsplit``) leaves no record, so it is not
     seen here.  A catalog with no ``key_escrow`` table has no split.
     """
-    from lcsas.db.password_state import can_record_splits
-
-    if not sessions or not can_record_splits(conn):
+    if not sessions:
         return []
     found: list[SplitAfterStage] = []
     for session in sessions:
@@ -506,10 +514,10 @@ def burned_split_after_stage(
     #1147: *location* :data:`ANY_LOCATION` is a burn for a location not
     named yet; no disc is recorded there, so every such volume counts.
     """
-    from lcsas.db.password_state import can_record_splits
     from lcsas.db.volume_copies import discs_of_volume_at, has_verified_disc_at
 
-    if not can_record_splits(conn):
+    since = _splits_since(conn, session_id)
+    if since is None:  # also a catalog that cannot record splits
         return None
     labels: list[str] = []
     replacing: list[str] = []
@@ -532,9 +540,6 @@ def burned_split_after_stage(
         if discs_of_volume_at(conn, vid, location, ("ACTIVE",)):
             replacing.append(str(row["label"]))
     if not labels:
-        return None
-    since = _splits_since(conn, session_id)
-    if since is None:
         return None
     return SplitAfterStage(WaitingSession(session_id, location, labels),
                            *since, burned=True, replacing=replacing,
@@ -574,19 +579,19 @@ def imported_split_after_stage(
     receipt comes before ``session abort``; *refused* are the labels
     whose receipts this run refused.
 
-    ``password split --record-existing`` records a split at midnight of
-    the date on its cards, so a disc burned earlier that day is warned of
-    too.  That is kept on purpose: a false warning costs a disc, a missed
-    one leaves a disc whose texts give the wrong split.
+    ``password split --record-existing`` knows a split only to the day
+    its cards print, in the owner's time zone (#1159): a disc burned on
+    that day counts, even one burned before the split.  A card that
+    prints no date counts for every disc burned after the stage, when
+    the session was staged before the record.  That is kept on purpose:
+    a false warning costs a disc, a missed one leaves a disc whose texts
+    give the wrong split.
     """
-    from lcsas.db.password_state import can_record_splits
     from lcsas.utils.timestamps import to_utc_iso
 
-    if not can_record_splits(conn):
-        return None
     found: set[str] = set()
     names: set[str] = set()
-    split_on = ""
+    split_on: SplitDate | None = None
     for label, burn_date in discs:
         since = _splits_since(conn, session_id,
                               burned_at=to_utc_iso(burn_date))
@@ -594,8 +599,8 @@ def imported_split_after_stage(
             continue
         found.add(label)  # a volume burned twice there is named once
         names.update(since[0])
-        split_on = max(split_on, since[1])
-    if not found:
+        split_on = since[1] if split_on is None else max(split_on, since[1])
+    if not found or split_on is None:
         return None
     labels = sorted(found)
     unburned = _unburned_labels(conn, session_id)
@@ -654,7 +659,8 @@ def split_after_stage_text(found: SplitAfterStage) -> str:
     s = found.session
     head = (
         f"Burn session {s.session_id} ({', '.join(s.labels)}) was staged "
-        f"before the password of {names} was split ({found.split_on}): "
+        f"before the password of {names} was split "
+        f"({found.split_on.day_text}): "
         f"its discs do not show that split, so an heir reading them would "
         f"not know which share cards rebuild the password."
     )

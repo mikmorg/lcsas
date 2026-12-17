@@ -1,13 +1,15 @@
-"""Reproductions for #1159: when a split recorded from a card was made.
+"""#1159: when a split recorded from a card was made.
 
 ``password split --record-existing`` knows the split's date only to the
 day (the date printed on the card), or not at all (a card with no
-date).  Today it stores midnight UTC of that date, or the time of the
-recording, and every check compares instants.  So a burn session staged
-on the card's day, a disc burned before an undated card was recorded,
-and a day that differs between the owner's time zone and UTC are all
-missed: ``burn`` does not refuse and ``catalog import-receipts`` does
-not warn.
+date).  Before rc16 it stored midnight UTC of that date, or the time of
+the recording, and every check compared instants.  So a burn session
+staged on the card's day, a disc burned before an undated card was
+recorded, and a day that differs between the owner's time zone and UTC
+were all missed: ``burn`` did not refuse and ``catalog import-receipts``
+did not warn.  It now stores the card's day and when the record was
+written (``D/R``), or only the latter (``../R``), and compares to that
+precision (``SplitDate``, #1160 C2 PR3).
 
 Owner decisions (2026-12-12, #1160): a split recorded with day precision
 is compared day against day, in the owner's time zone; the card's day
@@ -16,15 +18,13 @@ card with no date is unknown, which also warns or refuses; and (decision
 9) a session staged on the card's day but after the record was written
 counts as staged after the split.
 
-The xfail tests assert those decisions and are marked
-``xfail(strict=True, raises=AssertionError)``: they fail today on their
-own assert, and turn into an XPASS failure when the fix lands; the
-fixing PR removes the mark.  The archive and the cards are made by
-helpers that raise ``RuntimeError``, never ``AssertionError``, so a
-broken setup is a hard failure and not a quiet xfail.  The tests with no
-mark pass today and must keep passing: they are what the fix must not
-overdo (a session staged the day after the card's day, in the owner's
-time zone, is not refused).
+The tests assert those decisions.  They began as reproductions marked
+``xfail(strict=True)``, which the fix removed; the others passed before
+the fix and still must: they are what the fix must not overdo (a session
+staged the day after the card's day, in the owner's time zone, is not
+refused).  The archive and the cards are made by helpers that raise
+``RuntimeError``, never ``AssertionError``, so a broken setup is a hard
+failure.
 
 Everything runs through ``main([...])``; the time zone is the process's
 (``TZ`` and ``time.tzset()``), as it is for the owner.
@@ -50,12 +50,6 @@ from tests.unit.password_state_archive import (
     archive,
     said,
     share_card,
-)
-
-XFAIL_1159 = pytest.mark.xfail(
-    strict=True, raises=AssertionError,
-    reason="#1159: a split recorded from a card is compared as midnight "
-           "UTC of its date, or as the time it was recorded",
 )
 
 #: The date the dated card prints.
@@ -174,7 +168,7 @@ class Staged:
 
 #: (time zone, when the session was staged there, why).  The card's day
 #: is 2021-06-01 in that zone; the session counts as staged before the
-#: split, and today it does not.
+#: split, and before rc16 it did not.
 MISSED = [
     pytest.param(
         "UTC", "2021-06-01 15:00", id="UTC: the card's day, afternoon"),
@@ -188,7 +182,7 @@ MISSED = [
         id="Kiritimati: the card's day, evening"),
 ]
 
-#: Seen today, and still seen after the fix.
+#: Seen before rc16, and still seen.
 SEEN = [
     pytest.param("UTC", "2021-05-31 15:00", id="UTC: the day before"),
     pytest.param("America/Adak", "2021-05-31 12:00",
@@ -221,7 +215,6 @@ def _dated(
     return s
 
 
-@XFAIL_1159
 @pytest.mark.parametrize(("zone_name", "staged_local"), MISSED)
 def test_a_session_staged_on_the_cards_day_is_refused(
     tmp_path: Path, caplog: pytest.LogCaptureFixture,
@@ -279,14 +272,13 @@ def test_a_session_staged_on_the_cards_day_after_the_record_is_not_refused(
 # ---------------------------------------------------------------------------
 
 
-@XFAIL_1159
 def test_a_disc_burned_on_the_cards_day_is_warned_of_at_import(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, zone: SetZone,
 ) -> None:
     """Kiritimati: staged on 30 May, burned at 09:00 on 1 June, the
     card's day.  09:00 there is 19:00 on 31 May UTC, before the midnight
-    UTC that is stored, so today the disc counts as burned before the
-    split (in UTC a disc burned that morning is warned of)."""
+    UTC rc15 stored, so it took the disc for one burned before the split
+    (in UTC a disc burned that morning was warned of)."""
     kiritimati = "Pacific/Kiritimati"
     zone(kiritimati)
     s = Staged(tmp_path)
@@ -321,14 +313,13 @@ def test_a_disc_is_warned_of_at_import_from_the_cards_day_on(
 # ---------------------------------------------------------------------------
 
 
-@XFAIL_1159
 def test_a_disc_burned_before_an_undated_card_was_recorded_is_warned_of(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, zone: SetZone,
 ) -> None:
     """Staged in May 2021, burned in June 2021; the undated card is
     recorded now.  When the split was made is unknown, so it may lie
-    between the stage and the burn.  Today the split is stored as made
-    now, after the burn, and nothing is said."""
+    between the stage and the burn.  rc15 stored the split as made now,
+    after the burn, and said nothing."""
     zone("UTC")
     s = Staged(tmp_path)
     s.staged_at("2021-05-20T10:00:00.000+00:00")

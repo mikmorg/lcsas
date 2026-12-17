@@ -17,15 +17,18 @@ repository's name; such a record is still honoured
 from __future__ import annotations
 
 import dataclasses
+import functools
 import logging
+import re
 import shlex
 import sqlite3
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, overload
 
-from lcsas.utils.timestamps import utc_now
+from lcsas.utils.timestamps import parse_utc, utc_now
 
 if TYPE_CHECKING:
     # Types only: nothing under db/ imports config at module level.
@@ -59,16 +62,53 @@ class SplitDriftError(RuntimeError):
 #: How ``password split --record-existing`` stored the date of a card
 #: before rc16: midnight UTC of that day.
 _LEGACY_MIDNIGHT = "T00:00:00.000+00:00"
+#: A card's day, as the card prints it and ``split_at`` stores it.
+_DAY = re.compile(r"\d{4}-\d\d-\d\d")
+#: What a split of unknown date prints as ("split on an unknown date").
+_UNKNOWN_ON = "an unknown date"
 
 
+def _read_day(text: str) -> date | None:
+    """*text* (``YYYY-MM-DD``) as a date, or None."""
+    if not _DAY.fullmatch(text):
+        return None
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def _local_day(when: datetime) -> date:
+    """The day *when* falls on in the process's time zone: the zone
+    ``date.today()`` dated the share card in."""
+    return when.astimezone().date()
+
+
+def _local_day_end(day: date) -> datetime:
+    """The first instant after the local *day*, in UTC."""
+    return datetime.combine(day + timedelta(days=1), time()).astimezone(UTC)
+
+
+@functools.total_ordering
 @dataclass(frozen=True)
 class SplitDate:
     """When a recorded split was made, as far as the catalog knows.
 
-    This slice reads two forms of ``key_escrow.split_at``: an instant
-    (``utc_now``'s form, written by ``password split``) and the midnight
-    UTC of a share card's day (``DT00:00:00.000+00:00``, written by
-    ``--record-existing``).  Both print as stored.
+    ``key_escrow.split_at`` holds one of (#1159, #1160 C2):
+
+    - an instant, ``utc_now``'s form (``password split``);
+    - a card's day ``D/R`` (``password split --record-existing``, an
+      ISO 8601 interval): made on the local day *D* the card prints,
+      and before *R*, the instant the record was written;
+    - an unknown date ``../R`` (a card that prints no date): made
+      before *R*;
+    - before rc16, a card's day as midnight UTC of it
+      (``DT00:00:00.000+00:00``): read as the day *D*, with no *R*.
+
+    ``julianday()`` reads neither ``D/R`` nor ``../R``; nothing but the
+    catalog rebuild's freshness reads ``split_at`` in SQL, and it skips
+    them.  Instants and rc15 days print as stored.  Two dates order by
+    the latest instant each split may have been made.
     """
 
     #: ``key_escrow.split_at`` as stored.
@@ -79,19 +119,146 @@ class SplitDate:
         """An instant: now (``password split``)."""
         return cls(utc_now())
 
+    @classmethod
+    def from_card(
+        cls, day: str | None, *, recorded_at: str | None = None,
+    ) -> SplitDate:
+        """A split recorded from its share cards (``--record-existing``):
+        *day*, the ``YYYY-MM-DD`` the cards print, or None when they print
+        none (or none that reads as a date: it is never claimed).
+        *recorded_at*: when the record is written, in the catalog's UTC
+        form; None is now."""
+        recorded = utc_now() if recorded_at is None else recorded_at
+        if parse_utc(recorded) is None:
+            raise ValueError(f"not a time: {recorded_at!r}")
+        if day is not None and _read_day(day) is not None:
+            return cls(f"{day}/{recorded}")
+        return cls(f"../{recorded}")
+
+    def _parts(
+        self,
+    ) -> tuple[Literal["instant", "day", "unknown"],
+               datetime | None, date | None, datetime | None]:
+        """``(precision, instant, day, recorded)``: the instant of an
+        instant; the day (and the recording instant, unless rc15's form)
+        of a day; the recording instant of an unknown date.  A text none
+        of these reads is an instant with no instant."""
+        text = self.stored
+        if "/" in text:
+            start, _, end = text.partition("/")
+            recorded = parse_utc(end)
+            if recorded is not None and start == "..":
+                return "unknown", None, None, recorded
+            day = _read_day(start)
+            if recorded is not None and day is not None:
+                return "day", None, day, recorded
+            return "instant", None, None, None
+        if text.endswith(_LEGACY_MIDNIGHT) and len(text) == 10 + len(
+                _LEGACY_MIDNIGHT):
+            day = _read_day(text[:10])
+            if day is not None:
+                return "day", None, day, None
+        return "instant", parse_utc(text), None, None
+
     @property
-    def precision(self) -> Literal["instant", "day"]:
-        """``day`` for the midnight of a card's day, else ``instant``."""
-        return "day" if self.stored.endswith(_LEGACY_MIDNIGHT) else "instant"
+    def precision(self) -> Literal["instant", "day", "unknown"]:
+        """``instant``: when the split was made; ``day``: the local day it
+        was made on; ``unknown``: only that it was made before it was
+        recorded."""
+        return self._parts()[0]
 
     @property
     def day_text(self) -> str:
-        """The day of the split, ``YYYY-MM-DD``."""
+        """The "(X)" and JSON form: the day of the split, ``YYYY-MM-DD``
+        (an instant's UTC day, as stored), or ``date unknown``."""
+        precision, _, day, _ = self._parts()
+        if precision == "unknown":
+            return "date unknown"
+        if day is not None:
+            return day.isoformat()
         return self.stored[:10]
 
+    @property
+    def on_day(self) -> str:
+        """The "split on X" form cut to the day: ``YYYY-MM-DD`` (an
+        instant's UTC day, as stored), or ``an unknown date``."""
+        if self.precision == "unknown":
+            return _UNKNOWN_ON
+        return self.day_text
+
     def __str__(self) -> str:
-        """The "split on X" form: the stored text, verbatim."""
+        """The "split on X" form: an instant and an rc15 day as stored, a
+        day ``YYYY-MM-DD``, an unknown date ``an unknown date``."""
+        precision, _, day, recorded = self._parts()
+        if precision == "unknown":
+            return _UNKNOWN_ON
+        if day is not None and recorded is not None:
+            return day.isoformat()
         return self.stored
+
+    def may_follow(self, instant: str) -> bool:
+        """Whether the split may have been made after *instant* (a UTC
+        ISO 8601 time, as the catalog writes it).
+
+        An instant: after it.  A day: *instant* falls on that local day
+        or before it, and before the record was written (a stage after
+        the record read it, #1160 fork 3).  An unknown date: *instant* is
+        before the record was written.  An *instant* that does not read
+        as a time: True; a ``split_at`` that does not: False.
+        """
+        when = parse_utc(instant)
+        precision, made, day, recorded = self._parts()
+        if precision == "instant" and made is None:
+            return False
+        if when is None:
+            return True
+        if made is not None:
+            return made > when
+        if day is not None and _local_day(when) > day:
+            return False
+        return recorded is None or when < recorded
+
+    def may_precede(self, instant: str) -> bool:
+        """Whether the split may have been made before *instant*.
+
+        An instant: before it.  A day: *instant* falls on that local day
+        or after it.  An unknown date: always.  An *instant* that does
+        not read as a time: True; a ``split_at`` that does not: False.
+        """
+        when = parse_utc(instant)
+        precision, made, day, _ = self._parts()
+        if precision == "instant" and made is None:
+            return False
+        if when is None:
+            return True
+        if made is not None:
+            return made < when
+        if day is not None:
+            return _local_day(when) >= day
+        return True
+
+    def _latest(self) -> datetime:
+        """The latest instant the split may have been made: an instant
+        itself; a day's end (local), or its recording if earlier; an
+        unknown date's recording.  A ``split_at`` no form reads: the
+        earliest of all."""
+        _, made, day, recorded = self._parts()
+        if made is not None:
+            return made
+        if day is not None:
+            end = _local_day_end(day)
+            return end if recorded is None else min(end, recorded)
+        if recorded is not None:
+            return recorded
+        return datetime.min.replace(tzinfo=UTC)
+
+    def __lt__(self, other: object) -> bool:
+        """Ordered by the latest instant each split may have been made
+        (the newest split is the greatest); the stored text breaks a
+        tie, so the order agrees with ``==``."""
+        if not isinstance(other, SplitDate):
+            return NotImplemented
+        return (self._latest(), self.stored) < (other._latest(), other.stored)
 
 
 @dataclass(frozen=True)
@@ -184,16 +351,18 @@ class PasswordChange:
 
     repo_id: str
     name: str
-    #: The date of the recorded split; None when the password is not split.
-    split_on: str | None
+    #: When the recorded split was made; None when the password is not
+    #: split.
+    split_on: SplitDate | None
     #: The mirror's first key file now.
     key: str
 
     def split_text(self) -> str:
         """What ``stage`` and ``status`` say of a changed split password."""
+        on = None if self.split_on is None else self.split_on.on_day
         return (
             f"The password of '{self.name}' was changed after it was "
-            f"split on {self.split_on}: the share cards "
+            f"split on {on}: the share cards "
             f"rebuild a password that no longer opens new discs. "
             f"Split the new password (lcsas password split --repo "
             f"{self.name}) and hand out new cards, or clear the record "
@@ -496,25 +665,31 @@ class PasswordStates(Sequence[PasswordState]):
         those made before it (#1152); None when there is none, or the
         catalog cannot record splits.
 
-        ``split_at`` is compared with ``julianday``, as the two may be
-        written in different forms.  A record keyed by a repository's
-        name (#571) counts for that repository.
+        A split counts when it may have been made after *staged_at*
+        (:meth:`SplitDate.may_follow`) and, with *burned_at*, before it
+        (:meth:`SplitDate.may_precede`), to the precision it is recorded
+        with (#1159): a split recorded from a card's day counts for a
+        session staged on that day (in the owner's time zone) before the
+        record was written, and one from an undated card for every
+        session staged before the record.  A ``split_at`` that does not
+        read as a time counts for none.  A record keyed by a
+        repository's name (#571) counts for that repository.
         """
         if self._conn is None or not self.can_record:
             return None
-        rows = self._conn.execute(
-            """SELECT r.name, ke.split_at FROM key_escrow ke
-               JOIN repositories r
-                 ON ke.repo_id = r.repo_id OR ke.repo_id = r.name
-               WHERE julianday(ke.split_at) > julianday(?)
-                 AND (? IS NULL OR julianday(ke.split_at) < julianday(?))
-               ORDER BY julianday(ke.split_at), r.name""",
-            (staged_at, burned_at, burned_at),
-        ).fetchall()
-        if not rows:
+        found = [
+            (str(r[0]), made) for r in self._conn.execute(
+                """SELECT r.name, ke.split_at FROM key_escrow ke
+                   JOIN repositories r
+                     ON ke.repo_id = r.repo_id OR ke.repo_id = r.name"""
+            ).fetchall()
+            if (made := SplitDate(str(r[1]))).may_follow(staged_at or "")
+            and (burned_at is None or made.may_precede(burned_at))
+        ]
+        if not found:
             return None
-        return SplitSince(sorted({str(r[0]) for r in rows}),
-                          SplitDate(str(rows[-1][1])))
+        return SplitSince(sorted({name for name, _ in found}),
+                          max(made for _, made in found))
 
     # -- building ---------------------------------------------------------
 
@@ -669,7 +844,7 @@ class PasswordStates(Sequence[PasswordState]):
             record = self.record_for(repo_id)
             changes.append(PasswordChange(
                 repo_id, names.get(repo_id, repo.name),
-                None if record is None else str(record.made)[:10], found[0],
+                None if record is None else record.made, found[0],
             ))
         return changes
 
@@ -754,6 +929,8 @@ def set_split(
     if split is None:
         conn.execute("DELETE FROM key_escrow WHERE repo_id = ?", (repo_id,))
     else:
+        # The stored form, not ``str()``: a card's day prints as the day.
+        assert split.made is not None  # noqa: S101 - checked above
         conn.execute(
             """INSERT INTO key_escrow
                    (repo_id, threshold, shares, slip39_id, split_at)
@@ -763,7 +940,7 @@ def set_split(
                    shares    = excluded.shares,
                    slip39_id = excluded.slip39_id,
                    split_at  = excluded.split_at""",
-            (repo_id, split.k, split.n, split.split_id, str(split.made)),
+            (repo_id, split.k, split.n, split.split_id, split.made.stored),
         )
     if legacy_key is not None:
         if conn.execute(

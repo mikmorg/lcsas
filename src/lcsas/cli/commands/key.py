@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from lcsas.config.settings import LCSASConfig
     from lcsas.config.table_join import TableJoin
     from lcsas.db.models import Repository
-    from lcsas.db.password_state import Split
+    from lcsas.db.password_state import Split, SplitDate
 
 logger = get_logger()
 
@@ -636,7 +636,7 @@ def _confirm_replacing_split(
 
     was = (f"a {old.k}-of-{old.n} split of repository "
            f"'{repo.name}' (split ID {old.split_id:05d}, split on "
-           f"{str(old.made)[:10]})")
+           f"{old.made.on_day if old.made is not None else None})")
     if _password_changed(repo.encryption_key_id, mirror_path):
         logger.warning(
             "The catalog already records %s. The key file recorded for "
@@ -755,7 +755,7 @@ def _record_split_by_name(
     config: LCSASConfig | None = None,
     key_file: str | None = None,
     *,
-    split_at: str | None = None,
+    made: SplitDate | None = None,
 ) -> str:
     """Record a split under the catalog repo_id of the repository *name*.
 
@@ -765,7 +765,7 @@ def _record_split_by_name(
     repository.  *key_file*, the key file the split password opens, goes
     into ``repositories.encryption_key_id``: ``stage`` refuses once it is
     gone from the mirror (#956).  Returns the repository's repo_id.
-    *split_at*: the split's date as the catalog stores it; None is now.
+    *made*: when the split was made (:class:`SplitDate`); None is now.
     """
     from lcsas.config.table_join import Reads, TableJoin
     from lcsas.db.password_state import Split, SplitDate, set_split
@@ -780,7 +780,8 @@ def _record_split_by_name(
         raise ValueError(doubt)
     _say_old_discs_need_old_password(
         name, repo.encryption_key_id, _table_mirror(join, repo.repo_id))
-    made = SplitDate.now() if split_at is None else SplitDate(split_at)
+    if made is None:
+        made = SplitDate.now()
     # C2 later: drop the record under the catalog name (set_split's own rule).
     set_split(conn, repo.repo_id, Split(threshold, shares, split_id, made),
               legacy_key=name, commit=False)
@@ -818,7 +819,7 @@ def _record_existing_split(args: argparse.Namespace) -> int:
     password and checks that it unlocks the repository.
     """
     from lcsas.config.table_join import Reads, TableJoin
-    from lcsas.db.password_state import password_states
+    from lcsas.db.password_state import SplitDate, password_states
     from lcsas.keyshare import (
         KeyShareError,
         check_share,
@@ -1045,12 +1046,12 @@ def _record_existing_split(args: argparse.Namespace) -> int:
                 record.split_id, str(record.made), name,
             )
             return 1
-        # The split's own date, from the card, in the catalog's timestamp
-        # form (utc_now's); now when the card prints none.
+        # The split's own date: the day the cards print, else unknown;
+        # either way made before now, when it is recorded (#1159).
         when = next(iter(split_on)) if split_on else None
         _record_split_by_name(
             conn, name, k, n, split_id, config, key_file,
-            split_at=f"{when}T00:00:00.000+00:00" if when else None,
+            made=SplitDate.from_card(when),
         )
 
     from lcsas.utils.timestamps import utc_now
@@ -1338,7 +1339,8 @@ def cmd_key_split(args: argparse.Namespace) -> int:
                 "" if replaced is None else
                 f" It replaces the {replaced.k}-of-"
                 f"{replaced.n} split recorded on "
-                f"{str(replaced.made)[:10]} (split ID "
+                f"{replaced.made.on_day if replaced.made is not None else None}"
+                " (split ID "
                 f"{replaced.split_id:05d}).",
             )
     else:
@@ -1758,7 +1760,8 @@ def _say_other_split(
         "unsplit --repo %s, then lcsas%s password split --repo %s "
         "--record-existing --share-file %s",
         split_id, record.split_id, args.repo, record.k,
-        record.n, str(record.made)[:10], record.split_id,
+        record.n, record.made.on_day if record.made is not None else None,
+        record.split_id,
         record.split_id, record.split_id, globals_, name, globals_, name,
         shlex.quote(str(args.share_files[0])),
     )

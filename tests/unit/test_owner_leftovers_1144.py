@@ -87,7 +87,7 @@ def test_found_for_another_location_and_for_reburn_only(burned):
     assert home.burned and home.replacing == [burned["label"]]
     assert bank.burned and bank.replacing == []
     assert bank.session.labels == [burned["label"]]
-    assert bank.names == ["Family"] and bank.split_on == "2999-01-01"
+    assert bank.names == ["Family"] and bank.split_on.day_text == "2999-01-01"
 
 
 def test_a_split_before_the_stage_or_a_cleaned_iso_is_not(burned):
