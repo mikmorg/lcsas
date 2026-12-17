@@ -383,6 +383,10 @@ def test_the_refusal_names_the_burn_while_the_iso_is_kept(
     db, _sources, new = _archive(tmp_path, sources_at=("Home", "Offsite"))
     iso = tmp_path / "NEW_0.iso"
     iso.write_bytes(b"iso")
+    # A finished stage leaves its session.json; the burn refuses a
+    # staging folder without one (#862), and so does every hint over
+    # its burn plan.
+    (tmp_path / "session.json").write_text("{}\n")
     conn = get_connection(str(db))
     try:
         create_session(conn, "BD25", str(tmp_path), session_id="S-CONS",
