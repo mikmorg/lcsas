@@ -159,8 +159,11 @@ def test_large_index_moves_packs_to_more_volumes(tmp_path, monkeypatch):
     # TEST_TINY disc kept 203,146 bytes, less than one of these packs
     # takes on the disc (205,824).  With 580,000 it keeps 225,674.
     # 560,000 since #1241/#1187 (tier 3 grew by 8,192 bytes on the
-    # disc, and 580,000 left less than one pack's room).
-    _big_index(config, 560_000)
+    # disc, and 580,000 left less than one pack's room).  540,000 since
+    # R3 slice 1 (#1160: the Repository class, about 4 KB more tier 3;
+    # with 560,000 a TEST_TINY disc kept 204,976 bytes, less than one
+    # of these packs takes on the disc, 205,824).
+    _big_index(config, 540_000)
     plans = orch.plan_volumes(get_unarchived_packs(conn),
                               MediaType.TEST_TINY)
     assert len(plans) > before
@@ -180,7 +183,10 @@ def test_large_index_every_real_iso_fits(tmp_path, monkeypatch):
         tmp_path, monkeypatch, reserve=0, packs=8, pack_size=180_000,
         xorriso=SubprocessXorrisoRunner(),
     )
-    _big_index(config, 500_000, files=40)
+    # 480,000 since R3 slice 1 (#1160: about 4 KB more tier 3; with
+    # 500,000 a disc kept 181,568 bytes, less than one 180,000-byte
+    # pack takes on the disc, 185,344).
+    _big_index(config, 480_000, files=40)
     result = orch.stage()
     assert len(result.iso_paths) >= 2
     for iso in result.iso_paths:
