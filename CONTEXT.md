@@ -305,13 +305,16 @@ taken) and with the retired ones named in RETIRED_SETS.txt (restore.sh:
 disc_foreign, in_archive, disc_all_retired; restore.bat: :disc_foreign,
 :df_one, :retired_line). They read only those files, and decide for the discs
 in reach before they choose a recovery tier, so the answer does not depend on
-any tier running. Each script asks for the newest data disc, or whether a data
-disc in is the highest, only when one of its own recovery tiers could read a
-data disc (restore.bat: tier 1 or tier 2); with none, it asks neither (#631,
-#1171, #1274), so it judges only the discs already in a drive. A disc that is
-not one is refused: its backup sets are not listed, its metadata is not copied
-and its catalog is not taken. Whether a catalog serves the backup set being
-restored is a separate question, the readers'.
+any tier running. With no data disc in, each script asks for the newest data
+disc only when one of its own recovery tiers could read one (restore.bat:
+tier 1 or tier 2; #631, #1171, #1274). With a data disc in, restore.sh asks
+whether it is the highest when any tier is here, and restore.bat only with
+tier 1: restore.bat's tier 2 reads the set from one place and asks for no disc,
+so it keeps the disc in (#1274). Where no question is asked, the script judges
+only the discs already in a drive. A disc that is not one is refused: its
+backup sets are not listed, its metadata is not copied and its catalog is not
+taken. Whether a catalog serves the backup set being restored is a separate
+question, the readers'.
 _Avoid_: archive id (a disc has none), catalog for this backup set (the
 readers' question)
 

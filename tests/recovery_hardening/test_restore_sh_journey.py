@@ -937,9 +937,9 @@ def test_with_no_restore_program_the_data_disc_in_is_not_asked_about(
     program here that could read one, the question whether it is the
     highest is not asked either, labelled or not, relocated or run from
     the META disc itself: the run stops at once with exit 64, as
-    restore.bat's :newest_in does with neither lcsas-restore.exe nor
-    rustic-static.exe (#631, #1274), and does not say the META disc may
-    come out.  With tier 1 the question stays (the end of the input is
+    restore.bat's :newest_in does without lcsas-restore.exe (#631; with
+    rustic-static.exe alone too, #1274), and does not say the META disc
+    may come out.  With tier 1 the question stays (the end of the input is
     ENTER, and the run goes on)."""
     meta, recovery = _single_drive(tmp_path)
     if not tier:
