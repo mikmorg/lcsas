@@ -46,7 +46,12 @@ is placed or written.
 What a join may read besides the catalog and lcsas.toml is the caller's
 to say (:class:`Reads`): ``status`` and the ``--repo`` words read nothing
 (#427, #1003); the burn resolves mirror paths; ``scan`` and ``volume
-impact`` also list ``keys/`` (#982, #997).  Only when its join leaves a
+impact`` also list ``keys/`` (#982, #997).  ``stage`` and ``meta
+build`` resolve mirror paths and, with a time bound, list ``keys/`` of
+each table placed by its name (a catalog name, never a catalog ID), for
+rule (b) only (*name_key_files*, #1167): a table at another set's
+mirror is refused before they write that set's packs, key id or
+metadata as the table's, and no table is placed by its key files there.  Only when its join leaves a
 table unplaced does ``status`` resolve mirror paths, each probed first
 within one time bound and never a retired repository's, to tell a table
 never registered from one at a symlink of a registered mirror (#1184,
@@ -228,6 +233,7 @@ class TableJoin:
         undecided: Mapping[str, tuple[str, ...]] | None = None,
         out_of_time: Iterable[str] = (),
         probe_timeout: float | None = None,
+        name_key_files: float | None = None,
     ) -> None:
         self.reads = reads
         #: Every catalog row, any status, sorted by name.
@@ -257,6 +263,7 @@ class TableJoin:
         #: so never said not to answer (a subset of :attr:`undecided`).
         self.out_of_time: frozenset[str] = frozenset(out_of_time)
         self._probe_timeout = probe_timeout
+        self._name_key_files = name_key_files
 
     # -- making one -----------------------------------------------------
 
@@ -268,6 +275,7 @@ class TableJoin:
         *,
         reads: Reads,
         probe_timeout: float | None = None,
+        name_key_files: float | None = None,
     ) -> TableJoin:
         """Join *config*'s repository tables to *conn*'s catalog rows.
 
@@ -289,20 +297,43 @@ class TableJoin:
         with the path the catalog records for it, as it is ('repo add'
         records it resolved).  For a command that reads no mirror itself
         (the ``--repo`` warning, ``status``).
+
+        *name_key_files* (``Reads.PATHS``; #1167): also apply rule (b)
+        of the key-file step, and only it: list ``keys/`` of each table
+        placed by its name (a catalog name, exactly or ignoring case;
+        never one placed by its catalog ID), all within this one time
+        bound in seconds (with *probe_timeout*, within that one), and
+        refuse a table whose mirror holds the key file of exactly one
+        other row, with the sentence a join at ``Reads.KEY_FILES`` gives
+        it.  Whether that sentence offers the other row's catalog ID as
+        the table name is decided as that join would: when no placed
+        table holds that row, the ``keys/`` of the tables left unplaced
+        are listed too, within the same bound, only to tell whether the
+        key-file step would join one of them to it (never to place it);
+        one that cannot be read or does not answer may, so the offer is
+        left out.  A ``keys/`` that cannot be read, or does not answer
+        in time, leaves its table placed by its name, as without it.  No
+        table is placed by its key files, and every wording that tells
+        whether the key files were read is that of ``Reads.PATHS``.  For the
+        commands that write every repository's metadata onto discs
+        (``stage``, its pack sync, ``meta build``).
         """
         rows = _read_rows(conn)
         tables: dict[str, RepositoryConfig] = (
             dict(config.repositories) if config is not None else {})
-        return cls._made(rows, tables, reads, probe_timeout)
+        return cls._made(rows, tables, reads, probe_timeout, name_key_files)
 
     @classmethod
     def _made(
         cls, rows: list[Repository], tables: dict[str, RepositoryConfig],
         reads: Reads, probe_timeout: float | None,
+        name_key_files: float | None = None,
     ) -> TableJoin:
         return cls(reads, tuple(rows), tables,
-                   *_Placement(rows, tables, reads, probe_timeout).run(),
-                   probe_timeout=probe_timeout)
+                   *_Placement(rows, tables, reads, probe_timeout,
+                               name_key_files).run(),
+                   probe_timeout=probe_timeout,
+                   name_key_files=name_key_files)
 
     def with_status(self, repo_id: str, status: str) -> TableJoin:
         """This join as it will be once the catalog repository *repo_id*
@@ -313,7 +344,7 @@ class TableJoin:
         rows = [replace(r, status=status) if r.repo_id == repo_id else r
                 for r in self.repositories]
         return self._made(rows, dict(self._tables), self.reads,
-                          self._probe_timeout)
+                          self._probe_timeout, self._name_key_files)
 
     def refuse_any(self, nothing: str) -> None:
         """Raise :class:`RefusedTablesError` naming every refused table,
@@ -659,11 +690,14 @@ class _Placement:
         tables: Mapping[str, RepositoryConfig],
         reads: Reads,
         probe_timeout: float | None = None,
+        name_key_files: float | None = None,
     ) -> None:
         self.rows = rows
         self.tables = tables
         self.reads = reads
         self.probe_timeout = probe_timeout
+        #: Rule (b) only, at Reads.PATHS, within this bound (#1167).
+        self.name_key_files = name_key_files
         self.placed: dict[str, tuple[Repository, Evidence]] = {}
         self.refused: dict[str, str] = {}
         #: Table -> the retired rows its name reached (placed nothing).
@@ -675,6 +709,10 @@ class _Placement:
         self._outweighed: dict[str, tuple[str, Repository, Repository]] = {}
         #: Table -> its ``keys/`` listing; None when it could not be read.
         self._keys: dict[str, list[str] | None] = {}
+        #: Unplaced table -> its ``keys/`` listing, read only to word
+        #: rule (b) at Reads.PATHS (#1167); None when it could not be
+        #: read, did not answer or was not asked in time.
+        self._peeked: dict[str, list[str] | None] = {}
         #: TableJoin.unanswered, .undecided and .out_of_time.
         self.unanswered: set[str] = set()
         self.undecided: dict[str, tuple[str, ...]] = {}
@@ -700,6 +738,12 @@ class _Placement:
         if self.reads >= Reads.KEY_FILES:
             self._names_against_key_files()
             self._round(self._key_file)
+        elif self.name_key_files is not None:
+            # #1167: rule (b) only.  The paths are resolved by now, so
+            # this bound starts here and covers only these listings.
+            if self._deadline is None:
+                self._deadline = time.monotonic() + self.name_key_files
+            self._names_against_key_files()
         for table, (step, repo, other) in self._outweighed.items():
             self.refused[table] = self._outweighed_sentence(
                 table, step, repo, other)
@@ -951,6 +995,9 @@ class _Placement:
         mirror = self.tables[table].mirror_path
         held = any(r.repo_id == other.repo_id
                    for r, _e in self.placed.values())
+        if (not held and self.reads < Reads.KEY_FILES
+                and self.name_key_files is not None):
+            held = self._key_file_step_may_hold(other)
         rename = ("If" if held else
                   f"If it is '{other.name}', name the table "
                   f"[repos.{other.repo_id}]; if")
@@ -963,6 +1010,38 @@ class _Placement:
             f"[repos.{table}]. {rename} it is '{repo.name}', "
             f"point its mirror_path at the mirror of '{repo.name}'."
         )
+
+    def _key_file_step_may_hold(self, repo: Repository) -> bool:
+        """At ``Reads.PATHS`` with *name_key_files* (#1167): whether the
+        key-file step, had it run, would join a table to *repo*, so that
+        rule (b)'s sentence is worded as at ``Reads.KEY_FILES``.  It
+        would when exactly one table left open holds *repo*'s recorded
+        key file and no other row's (two such tables are both refused).
+        A table whose ``keys/`` could not be listed in time, or at all,
+        may hold it: then True, so the catalog ID is not offered as the
+        table name on a guess.  Places nothing."""
+        reaching = 0
+        for table in self._open():
+            key_ids = self._peek_key_ids(table)
+            if key_ids is None:
+                return True
+            matches = [r for r in self.rows if holds_recorded_key(r, key_ids)]
+            if len(matches) == 1 and matches[0].repo_id == repo.repo_id:
+                reaching += 1
+        return reaching == 1
+
+    def _peek_key_ids(self, table: str) -> list[str] | None:
+        """*table*'s ``keys/`` listing within what is left of the join's
+        bound, read once, for :meth:`_key_file_step_may_hold` only: it
+        marks nothing unanswered or undecided (the table is not placed
+        by it).  None when it could not be read, did not answer, or too
+        little time was left to ask."""
+        if table not in self._peeked:
+            left = self._left()
+            self._peeked[table] = (
+                None if left == 0 else
+                _list_keys(Path(self.tables[table].mirror_path), left)[0])
+        return self._peeked[table]
 
     def _key_file(self, table: str) -> _Candidate | None:
         mirror = self.tables[table].mirror_path

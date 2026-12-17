@@ -1285,12 +1285,26 @@ class BurnOrchestrator:
                 )
             check_repo_recoverable(mirror, password_file)
 
-    def _join(self) -> TableJoin:
+    def _join(self, *, name_key_files: bool = False) -> TableJoin:
         """The config join of this config and catalog, as they are now
         (:class:`lcsas.config.table_join.TableJoin`): the one answer to
         which ``[repos.<name>]`` table each catalog repository has.  It
-        may resolve mirror paths (``Reads.PATHS``)."""
-        return TableJoin.of(self._conn, self._config, reads=Reads.PATHS)
+        may resolve mirror paths (``Reads.PATHS``).
+
+        With *name_key_files* it also lists ``keys/`` of each table
+        placed by its name, within one time bound (#427), and refuses a
+        table whose mirror holds another repository's key file (rule (b)
+        of the join, #1167): :meth:`check_active_mirrors` only, the
+        stage's first check.  Each such join lists every one of those
+        ``keys/`` once, within its own bound; ``lcsas stage`` makes it
+        twice (before its pack sync, which makes its own, and in
+        :meth:`stage`), the other joins of a stage none."""
+        if not name_key_files:
+            return TableJoin.of(self._conn, self._config, reads=Reads.PATHS)
+        from lcsas.utils.fs import MIRROR_PROBE_TIMEOUT_S
+
+        return TableJoin.of(self._conn, self._config, reads=Reads.PATHS,
+                            name_key_files=MIRROR_PROBE_TIMEOUT_S)
 
     def _get_mirror_paths(
         self, join: TableJoin | None = None,
@@ -1356,14 +1370,20 @@ class BurnOrchestrator:
         First, owner decision 4 (#1160): a ``[repos.<name>]`` table the
         config join refuses stops the stage, naming every refused table
         (:class:`lcsas.config.table_join.RefusedTablesError`): which
-        repository's metadata its mirror holds would be a guess.
+        repository's metadata its mirror holds would be a guess.  That
+        join applies rule (b) too (#1167): a table placed by its name
+        whose mirror holds another repository's key file is refused, as
+        ``lcsas scan`` refuses it, before the stage registers that
+        repository's packs, records its key id or writes its metadata
+        as the table's.  The later joins of the stage then place every
+        table as this one does.
         """
         from lcsas.config.mirrors import mirror_path
         from lcsas.config.settings import refuse_password_files_in_mirrors
         from lcsas.db.repos import REPO_STATUS_RETIRED
 
         refuse_password_files_in_mirrors(self._config, command)
-        join = self._join()
+        join = self._join(name_key_files=True)
         join.refuse_any("Nothing was staged.")
         for repo in sorted(join.repositories, key=lambda r: r.name):
             if repo.status == REPO_STATUS_RETIRED:
