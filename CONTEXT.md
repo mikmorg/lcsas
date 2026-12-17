@@ -180,6 +180,47 @@ _Avoid_: Tier 1, warm tier
 The volumes staged and burned together in one run.
 _Avoid_: batch, disc set, session (in heir-facing text)
 
+**Waiting burn session**:
+A burn session with a volume never burned whose stage finished and whose ISO
+image is still in the staging area. A plain `lcsas burn` takes it. A session
+whose stage was killed is not one.
+_Avoid_: pending session, queued session
+
+**Kept ISO image**:
+An ISO image left in the staging area after its volume was burned, so the
+same volume can be burned for another location. `lcsas stage --clean`
+removes it.
+_Avoid_: cached ISO, leftover ISO
+
+**Staged-for location**:
+The location a volume was staged for. Its first disc is recorded there;
+where its discs really are is in the discs' locations.
+_Avoid_: target location, home location
+
+**Incomplete stage**:
+A volume whose ISO image has no recorded hash. It was never burned.
+
+**Unfinished stage**:
+A burn session whose staging folder has no session.json: a stage killed
+hard. Its volumes were never burned.
+
+**Burn plan**:
+What `lcsas burn` would do with one burn session at one location: for each
+volume, burn, skip or stop; whether the burn is refused and why; and the one
+next step the owner types. The burn, its dry run, status and the hints all
+read it (`burn/next_step.py`).
+_Avoid_: burn preflight (for the whole), burn mode
+
+**Staged before a split**:
+A burn session created before a repository's password was split. Its discs'
+texts do not show that split, so burn refuses it.
+_Avoid_: stale session, split-stale
+
+**Re-burn**:
+A new disc that replaces the disc recorded at a location (`--reburn`).
+Another disc of a burned volume, for a location that has none, is not a
+re-burn.
+
 **Catalog**:
 The database that records every repository, pack, volume, disc and location
 in the archive.
@@ -301,8 +342,37 @@ _Avoid_: key file
 **Split**:
 Dividing a password into N shares, any K of which rebuild it. The catalog
 records only that a split happened, with its K and N; it holds no share. The
-catalog's record of a split (its K, N and date) is the split record.
+catalog's record of a split (its K, N and date) is the split record. A catalog
+from before schema v9 cannot hold one.
 _Avoid_: key escrow, escrow
+
+**Split date**:
+When a split was made, to the precision known: to the second for `password
+split`; for `password split --record-existing`, the day printed on the share
+card, or unknown when the card prints no date. On the card's day, a stage or
+burn counts as after the split.
+
+**Split ID**:
+The identifier SLIP-39 gives one split. It is printed on each of its share
+cards and kept with the split record.
+
+**Split drift**:
+lcsas.toml and the split record disagree about a repository's password:
+whether it is split, or its K and N. Stage refuses while any active
+repository has split drift, unless `--allow-split-drift` is given. Retired
+repositories are not checked.
+_Avoid_: escrow drift
+
+**Stated split**:
+What discs and cards say about one repository's password: split K-of-N, or
+not split. It is the split record on a catalog that can hold one, else the
+config's. The backup set marker, PASSWORD_INFO.txt, START_HERE and the
+estate card all state it.
+
+**Password change**:
+The key the password opened when it was registered or split is no longer in
+the mirror. Stage refuses while the password is split, and warns otherwise.
+Discs burned before the change open only with the old password.
 
 **Share**:
 One of the N pieces a password is split into; any K of them rebuild it.
