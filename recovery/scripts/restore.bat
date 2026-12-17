@@ -703,8 +703,13 @@ REM (tier 2), which restores a set whose packs are all on one data disc
 REM in a drive (:t2_place, #1231).  restore.bat runs no tier 2b or 3, so
 REM these two files are its a_tier_is_here (restore.sh).  They are the
 REM files :t2_place and the banner look for: keep the three in step.
-REM With a data disc in, :newest_in asks only with lcsas-restore.exe.
+REM With a labelled data disc in (or any, staying on the disc),
+REM :newest_in asks only with lcsas-restore.exe.
 if not exist "%RECOVERY%\bin\%ARCH%\lcsas-restore.exe" if not exist "%RECOVERY%\bin\%ARCH%\rustic-static.exe" goto :newest_done
+REM --list-snapshots: only lcsas-restore.exe lists them (the banner
+REM stops such a run with 64 without it), so rustic-static.exe alone
+REM is no reason to swap discs either.
+if defined LIST_SNAPSHOTS if not exist "%RECOVERY%\bin\%ARCH%\lcsas-restore.exe" goto :newest_done
 if defined STAYING_ON_DISC goto :newest_done
 echo.
 echo  Take the META disc out and put in your NEWEST data disc: the
