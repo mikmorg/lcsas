@@ -2343,6 +2343,38 @@ newest_disc_wanted() {
     top_disc
     [ -z "$TOP_LABEL" ]
 }
+# a_tier_is_here (#1171): 0 when a restore program here may read a data
+# disc: tier 1's, tier 2's, a stock restic or rustic (tier 2b), or
+# python_reader.py with a Python (tier 3).  By what is there only, never
+# run (the no-recovery-binary guard below learns whether a Python runs),
+# so it may say yes where the guard then stops, never the other way
+# round.  Tier 2 counts here even when its set's folder has no pack list
+# yet: the newest data disc brings one.  The files are the guard's; keep
+# the two in step.
+a_tier_is_here() {
+    _at_bin="$RECOVERY/bin/$TARGET"
+    if [ -z "$OLD_ARM" ]; then
+        if [ -x "$_at_bin/lcsas-restore" ] || [ -x "$_at_bin/rustic-static" ]; then
+            return 0
+        fi
+    fi
+    if [ -x "$_at_bin/restic" ] || [ -x "$_at_bin/restic.exe" ] \
+       || command -v restic >/dev/null 2>&1 \
+       || command -v rustic >/dev/null 2>&1; then
+        return 0
+    fi
+    [ "${LCSAS_ALLOW_PYTHON_TIER:-1}" = 1 ] || return 1
+    [ -f "$RECOVERY/../python_reader.py" ] \
+        || [ -f "$RECOVERY/python_reader.py" ] \
+        || [ -f "$SCRIPT_DIR/../python_reader.py" ] || return 1
+    if [ -z "$OLD_ARM" ]; then
+        if [ -x "$_at_bin/python/bin/python3" ] || [ -x "$_at_bin/python/python.exe" ] \
+           || [ -x "$_at_bin/python/bin/python" ]; then
+            return 0
+        fi
+    fi
+    command -v python3 >/dev/null 2>&1 || command -v python >/dev/null 2>&1
+}
 # top_disc: TOP_LABEL, the label of the newest data disc in now, and
 # TOP_DIR, where it is; TOP_LABEL is empty with no data disc in, or none
 # with a label.
@@ -2458,8 +2490,23 @@ say_disc_taken() {
     printf '  missing: if you have a disc numbered higher than that one, quit\n' >&2
     printf '  (Q then ENTER) and start again with that disc in.\n' >&2
 }
+# With no restore program here (#1171), no data disc can be read: the
+# newest one is not asked for, so the reader is not sent to swap discs
+# for nothing, and the no-recovery-binary guard below stops the run
+# (exit 64), as restore.bat does without lcsas-restore.exe (#631).  A
+# data disc in with no label is not asked about either (it would be, in
+# the question for the highest one): restore.bat does not ask then.
 _nd_asked=0
+_nd_want=0
 if newest_disc_wanted; then
+    _nd_want=1
+    a_tier_is_here || _nd_want=none
+fi
+if [ "$_nd_want" = none ]; then
+    # Nor is the META disc said to be free to come out (below): no
+    # program will ask for a data disc.
+    _nd_asked=none
+elif [ "$_nd_want" = 1 ]; then
     _nd_asked=1
     printf '\n========================================================================\n' >&2
     if [ -n "${META_DISC:-}" ]; then
@@ -3814,6 +3861,8 @@ EXIT_NO_RECOVERY_BIN=64
 
 # Compute paths the same way the tier-dispatch block does so the
 # diagnostic shows the heir the EXACT path the script looked at.
+# a_tier_is_here (the newest data disc question, #1171) looks for the
+# same files as the probes below: keep the two in step.
 # $TARGET is the rust-triple at this point; the caller-supplied target
 # directory was renamed to $RESTORE_FOLDER earlier.
 _RESTORE_BIN_PROBE="$RECOVERY/bin/$TARGET/lcsas-restore"
