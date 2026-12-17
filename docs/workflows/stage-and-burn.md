@@ -707,7 +707,13 @@ use `lcsas stage --dry-run` instead (next section).
 **Test coverage:**
 
 - Argparse: `tests/unit/test_cli.py` covers `--dry-run` parsing.
-- Gaps: no end-to-end CLI test asserts the exact dry-run log lines.
+- `tests/unit/test_burn_plan_characterization.py` pins the exact
+  dry-run lines per scenario: a session burn refuses after a password
+  split gets a `WARNING:` line with the fix and no "To burn:" command
+  (#1155); otherwise "To burn:" carries `--allow-other-location` when
+  it was given and `--create-location` when the location is new.
+- Gaps: the dry run of a killed stage or a CONSOLIDATING volume still
+  prints "To burn:" though the burn refuses it (strict xfails; O1 S4).
 
 **Source refs:** `cmd_burn_session` (dry-run branch) in
 `src/lcsas/cli/commands/burn.py`.
