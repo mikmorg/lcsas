@@ -22,7 +22,7 @@ import logging
 
 import pytest
 
-from lcsas.burn.next_step import kept_split_after_stage
+from lcsas.burn.next_step import ANY_LOCATION, burn_plans
 from lcsas.burn.orchestrator import WaitingSessionGapError
 from lcsas.cli.main import main
 from lcsas.db.sessions import create_session
@@ -126,7 +126,8 @@ def test_single_disc_line_keeps_the_burn_of_a_session_not_refused(burned,
                            "'3000-01-01T00:00:00.000+00:00'")
     burned["conn"].commit()
     _split(burned, when=AFTER)
-    assert kept_split_after_stage(burned["conn"]) == []
+    assert [plan.refusals for plan in burn_plans(burned["conn"],
+                                                 ANY_LOCATION)] == [()]
     line = _line(_status(burned, caplog), "WARNING: 3 pack(s)")
     assert "'lcsas burn --session <id> --location <location>'" in line
 

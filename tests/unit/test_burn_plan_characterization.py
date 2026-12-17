@@ -401,7 +401,8 @@ def test_dry_run_warns_of_the_split(waiting, caplog):
         "  Location: Home (the discs would be recorded there)",
         f"  Device:   {waiting['db']}",
         f"  {label}  status=STAGING",
-        "  Blank discs needed: 1 x TEST_TINY (TEST)",
+        # O1 S5: a burn that is refused needs no blank disc.
+        "  Blank discs needed: none",
     ]
     assert text[5] == (f"WARNING: {_never_burned_fix(sid, label)} A burn "
                        f"refuses this session.")
@@ -619,7 +620,7 @@ def test_mixed_session_dry_run_warns_of_the_never_burned(mixed, caplog):
     assert text[3:7] == [
         f"  {first}  status=VERIFIED  (verified disc at Home: skipped)",
         f"  {second}  status=STAGING",
-        "  Blank discs needed: 1 x TEST_TINY (TEST)",
+        "  Blank discs needed: none",  # O1 S5: refused
         "  Skipped: 1 volume(s) already have a verified disc at Home "
         "(--reburn burns them again).",
     ]

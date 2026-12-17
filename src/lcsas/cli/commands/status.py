@@ -9,18 +9,16 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from lcsas.burn.next_step import (
     ANY_LOCATION,
-    SplitAfterStage,
-    burn_command,
-    kept_sessions,
-    kept_split_after_stage,
+    BurnPlan,
+    RefusalKind,
+    StagedBeforeSplit,
+    burn_plans,
     off_disc_clause,
     plan_burn,
     reburn_hint,
     replacement_hint,
-    split_after_stage,
     stageable_pack_count,
     staged_for_unknown_burn_text,
-    waiting_sessions,
 )
 from lcsas.cli.common import (
     _load_config_opt,
@@ -597,7 +595,7 @@ def _status_json(
     stage_running: dict[str, Any] | None = None,
     password_changed: list[PasswordChange] | None = None,
     meta_discs: list[dict[str, Any]] | None = None,
-    split_late: list[SplitAfterStage] | None = None,
+    split_late: list[StagedBeforeSplit] | None = None,
     split_drift: list[SplitDrift] | None = None,
     unregistered: list[UnregisteredTable] | None = None,
     unchecked: list[UnregisteredTable] | None = None,
@@ -760,7 +758,7 @@ def _status_json(
 
 
 def _staged_before_split(
-    split_late: list[SplitAfterStage],
+    split_late: list[StagedBeforeSplit],
 ) -> list[dict[str, Any]]:
     """``status --json``'s ``staged_before_split``: one entry per burn
     session (#1150), in the order the text warns of them.
@@ -772,13 +770,14 @@ def _staged_before_split(
     merged: dict[str, dict[str, Any]] = {}
     newest: dict[str, SplitDate] = {}
     for f in split_late:
-        sid = f.session.session_id
+        sid = f.session_id
         entry = merged.setdefault(sid, {
             "session_id": sid, "labels": [], "repositories": [],
             "split_on": None,
         })
-        entry["labels"] = sorted({*entry["labels"], *f.session.labels})
-        entry["repositories"] = sorted({*entry["repositories"], *f.names})
+        entry["labels"] = sorted({*entry["labels"], *f.labels})
+        entry["repositories"] = sorted({*entry["repositories"],
+                                        *f.repositories})
         newest[sid] = max(newest.get(sid, f.split_on), f.split_on)
         entry["split_on"] = _split_on_json(newest[sid])
     return list(merged.values())
@@ -801,9 +800,9 @@ def _partial_step(conn: sqlite3.Connection, session_id: str) -> str:
 
 
 def _single_disc_burn(
-    conn: sqlite3.Connection,
     single_disc_packs: list[Pack],
     live_map: dict[int, list[Volume]],
+    anywhere: list[BurnPlan],
 ) -> bool:
     """Whether the single-disc warning may name a burn of a kept session.
 
@@ -811,14 +810,13 @@ def _single_disc_burn(
     is one ``burn`` refuses (staged before a password split, #1150); its
     own warning gives the fix.  With no such session the line is as it
     always was: it names the burn only for when the ISOs are kept.
+    *anywhere* are the burn plans of the sessions that keep ISOs, at a
+    location not named yet.
     """
     labels = {v.label for p in single_disc_packs
               for v in live_map.get(p.pack_id, [])}
-    holders = [ws for ws in kept_sessions(conn) if labels & set(ws.labels)]
-    return not holders or any(
-        not plan_burn(conn, ws.session_id, ANY_LOCATION).split_refused
-        for ws in holders
-    )
+    holders = [plan for plan in anywhere if labels & set(plan.kept)]
+    return not holders or any(not plan.split_refused for plan in holders)
 
 
 class _LostDiscs(NamedTuple):
@@ -1010,6 +1008,14 @@ def _cmd_status(args: argparse.Namespace) -> int:
         partial_sessions = list_sessions(conn, status_filter="PARTIAL")
         # #647: never-burned volumes split by whether their ISO is still in
         # the staging area (waiting to be burned) or gone (a ghost).
+        # Not the burn plan's Why (lcsas.burn.next_step), on purpose: Why
+        # says what one burn of one session does with each volume at one
+        # location.  This sorts every never-burned volume of the catalog
+        # once, by what the owner should do with it: burned but not
+        # recorded (#751), unknown after a rebuild (#758), being staged
+        # now (#968), incomplete (#665), killed (#862), needing a re-burn
+        # (#671: its disc failed, where Why says RETRY), waiting, or a
+        # ghost.
         # BURN-05: a volume whose newest verify result at a location is a
         # failure needs a re-burn there (#671: other events, such as the
         # BURN_RECEIPT_IMPORTED written after a failed receipt, don't count).
@@ -1145,38 +1151,49 @@ def _cmd_status(args: argparse.Namespace) -> int:
         unregistered, unchecked = _unregistered_tables(config, status_join)
         # #1009: the next step as a full command, and whether the packs
         # of never-burned volumes are on discs elsewhere.
+        # The burn plans of the sessions that wait (at the location their
+        # waiting volumes were staged for) or keep ISOs, and of each at a
+        # location not named yet (#1147).
+        plans = burn_plans(conn)
+        # A session that only keeps ISOs is planned there already.
+        anywhere = [plan if plan.location == ANY_LOCATION
+                    else plan_burn(conn, plan.session_id, ANY_LOCATION)
+                    for plan in plans]
         burn_cmds = [
-            (ws, [label for label in ws.labels if label in waiting])
-            for ws in waiting_sessions(conn)
+            (plan, [label for label in plan.waiting if label in waiting])
+            for plan in plans if plan.waiting
         ]
-        burn_cmds = [(ws, labels) for ws, labels in burn_cmds if labels]
-        split_late = split_after_stage(conn, [ws for ws, _ in burn_cmds])
-        # #1147: and the kept ISOs of burned volumes, which 'burn' refuses
+        burn_cmds = [(plan, labels) for plan, labels in burn_cmds if labels]
+        # The never-burned volumes of those sessions that 'burn' refuses as
+        # staged before a password split, at their staged-for location;
+        split_late = [r for plan, _ in burn_cmds for r in plan.refusals
+                      if r.kind is RefusalKind.SPLIT_NEVER_BURNED]
+        # #1147: then the kept ISOs of burned volumes, which 'burn' refuses
         # to burn again for the same reason.  One list for the text and
         # the JSON.
-        split_late += kept_split_after_stage(conn)
+        split_late += [r for plan in anywhere for r in plan.refusals
+                       if r.kind is RefusalKind.SPLIT_BURNED]
         # #1150: no line names a burn that 'burn' refuses for that reason.
         # A waiting session it refuses is left out of "Burn them with:";
         # its split warning (split_late) gives the fix.  Only a split's
-        # refusal: no warning here gives another refusal's fix (O1 S5).
-        burn_cmds = [
-            (ws, labels) for ws, labels in burn_cmds
-            if not plan_burn(conn, ws.session_id, ws.location).split_refused
-        ]
+        # refusal: no warning here gives another refusal's fix (an owner
+        # question since O1 S5).
+        burn_cmds = [(plan, labels) for plan, labels in burn_cmds
+                     if not plan.split_refused]
         # #1204: sessions staged by rc7 or older, whose location is not
         # known.  After the #1150 filter: a session 'burn' refuses gets
         # its split warning, never a burn line.
         unknown_texts = [
-            staged_for_unknown_burn_text(conn, ws.session_id, labels,
+            staged_for_unknown_burn_text(conn, plan.session_id, labels,
                                          _typed_globals(args))
-            for ws, labels in burn_cmds if ws.location_unknown
+            for plan, labels in burn_cmds if plan.location_unknown
         ]
         partial_steps = {
             s.session_id: _partial_step(conn, s.session_id)
             for s in partial_sessions if s.session_id not in covered_sessions
         }
-        single_disc_burn = _single_disc_burn(conn, single_disc_packs,
-                                             live_map)
+        single_disc_burn = _single_disc_burn(single_disc_packs, live_map,
+                                             anywhere)
         waiting_off_disc = off_disc_clause(conn, waiting) if waiting else ""
         unknown_ids = staged_for_unknown_ids(conn)
         incomplete_off_disc = (off_disc_clause(conn, incomplete)
@@ -1218,7 +1235,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
                     k: v for k, v in running.items() if k != "holder"},
                 password_changed=password_changed,
                 meta_discs=meta_json,
-                split_late=split_late,
+                split_late=[r.split for r in split_late
+                            if r.split is not None],
                 split_drift=split_drift,
                 unregistered=unregistered,
                 unchecked=unchecked,
@@ -1318,9 +1336,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
         )
         if burn_cmds:
             logger.warning("  Burn them with:")
-            for ws, _labels in burn_cmds:
-                logger.warning("    %s", burn_command(ws.session_id,
-                                                      ws.location))
+            for plan, _labels in burn_cmds:
+                logger.warning("    %s", plan.command)
             logger.warning(
                 "  Or burn the ISOs elsewhere with 'lcsas burn-iso "
                 "--emit-receipt' and import the receipts with 'lcsas "
@@ -1329,7 +1346,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
         for text in unknown_texts:  # #1204
             logger.warning("WARNING: %s.", text)
     for late in split_late:  # #1009
-        logger.warning("WARNING: %s", late.text)
+        logger.warning("WARNING: %s", late.fix)
     if ghost_labels:
         logger.warning(
             "WARNING: %d volume(s) were staged but never burned, and their "

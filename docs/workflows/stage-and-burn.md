@@ -555,8 +555,8 @@ the same volumes to a different location.
 - `--config <path>` (`cmd_burn_session`).
 - `--session <id|latest>` names the session; the ref is resolved by
   `resolve_session_id` (UUID or `latest`). Without it, `burn` takes the
-  one session waiting to be burned (`waiting_sessions` in
-  `src/lcsas/burn/next_step.py`); with none or several waiting it burns
+  one session waiting to be burned (`burn_plans` in
+  `src/lcsas/burn/next_step.py`, `BurnPlan.waiting`); with none or several waiting it burns
   nothing and prints the full command for each. Stage first to create one.
 - Staged ISO files must still exist on disk; deleted ISOs raise
   `FileNotFoundError` (`BurnOrchestrator.burn_session`).
@@ -569,7 +569,8 @@ the same volumes to a different location.
   cards rebuild the password. The error names the remedy: `lcsas session
   abort <id>`, then `lcsas stage --for-location <name>`. `lcsas status`
   and `lcsas burn --dry-run` warn of the same session
-  (`split_after_stage` in `src/lcsas/burn/next_step.py`).
+  (a `SPLIT_NEVER_BURNED` refusal of `plan_burn` in
+  `src/lcsas/burn/next_step.py`).
   `BurnOrchestrator.burn_session` refuses it itself too, before any
   catalog write, also with `skip_burn` (O1 S4: its burn plan refuses
   it); before, only `lcsas burn` checked, and a direct call went on to
@@ -577,12 +578,12 @@ the same volumes to a different location.
   burn-iso` opens no catalog, so it cannot tell. `lcsas catalog
   import-receipts` records a disc that `burn-iso` burned from such a
   session after the split, and then warns with the burned-volume fix
-  below (#1152, `imported_split_after_stage`; see
+  below (#1152, `imported_split_warning`; see
   `burn-iso-portable.md`).
   A volume of such a session that was already burned is refused the
   same way when the burn would burn its kept ISO again: with `--reburn`,
-  or for a location where it has no verified disc (#1144,
-  `burned_split_after_stage`). A burned volume cannot be aborted, so the
+  or for a location where it has no verified disc (#1144, a
+  `SPLIT_BURNED` refusal of `plan_burn`). A burned volume cannot be aborted, so the
   error says to stage its packs again with `lcsas stage --for-location
   <name>` (after `lcsas disc deprecate <label> <name>` when a disc of it
   is in service there, since that disc holds the packs at that
@@ -617,7 +618,7 @@ the same volumes to a different location.
   volumes were not staged for, and `lcsas catalog import-receipts`'s
   refusal of a receipt whose ISO hash is not the staged one, which
   otherwise ends "Copy the ISO again, check it with sha256sum, and
-  re-burn." (#1159, `reburn_refused_fix`).
+  re-burn." (#1159, `reburn_plan`).
   When `lcsas burn` refuses that burn for another reason (a stage that
   did not finish, a volume `BURNING` with a disc recorded, a volume that
   may not be burned such as a `CONSOLIDATING` one, an ISO not on this
@@ -632,11 +633,11 @@ the same volumes to a different location.
   --deprecate`'s refusal when the new volumes have no disc at a
   location yet asks the burn plan the same way), and `lcsas burn`'s
   refusal of a `--location` the volumes were not staged for. The others name the burn as before
-  for any refusal but a split's (`BurnPlan.split_refused`; O1 S5
-  reworks them): `lcsas stage`'s warning and "No packs need staging"
+  for any refusal but a split's (`BurnPlan.split_refused`; whether they
+  should give any refusal's fix is an owner question): `lcsas stage`'s warning and "No packs need staging"
   hint, the "To try again:" of a failed replacement disc
   (`replacement_hint`), `catalog import-receipts`'s hash-mismatch
-  sentence (`reburn_refused_fix`), the texts for a session staged by
+  sentence (`reburn_plan`), the texts for a session staged by
   rc7 or older (#1204), and `lcsas status`'s "Burn them with:" list and
   single-disc line.
   `lcsas burn --dry-run` warns of the
@@ -650,7 +651,7 @@ the same volumes to a different location.
   `lcsas status` (and
   `status --json`'s `staged_before_split`) also warns of every session
   not cleaned whose burned volumes' kept ISOs predate a split
-  (`kept_split_after_stage`).
+  (the `SPLIT_BURNED` refusals of `burn_plans` at `<location>`).
 
 **Steps:**
 
@@ -744,7 +745,8 @@ use `lcsas stage --dry-run` instead (next section).
   (`plan_burn`): for every refusal of the burn it prints `WARNING:`, the
   refusal's fix and "A burn refuses this session.", then "[DRY RUN]
   Nothing was burned." with no "To burn:" command. It exits 0 either
-  way (owner decision 2026-12-12).
+  way (owner decision 2026-12-12). A burn it refuses needs no blank
+  disc: "Blank discs needed: none", whatever the refusal (O1 S5).
 
 **Variant axes that apply:**
 

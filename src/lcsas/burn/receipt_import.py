@@ -231,8 +231,13 @@ class ReceiptImport:
         # (volume_id, receipt file, receipt, failed, a disc of the volume
         # stays in service at the receipt's location) of each import.
         self._recorded: list[tuple[int, Path, ReceiptFile, bool, bool]] = []
-        # #1152: the volume labels of the receipts refused.
+        # #1152: the volume labels of the receipts refused, but for a
+        # refusal whose message ends with the split's fix (#1265: the
+        # warning would otherwise say to do that fix, then its own).
         self._refused: set[str] = set()
+        # #1265: the refusal of the receipt being imported ended with the
+        # split's fix.
+        self._split_fix_said = False
 
     def import_file(self, receipt_file: str | Path) -> Imported:
         """Import the receipt file *receipt_file*.
@@ -245,8 +250,9 @@ class ReceiptImport:
         except InvalidReceiptError as e:
             logger.warning(str(e))
             return Imported.REFUSED
+        self._split_fix_said = False
         result = self._import(receipt_file, receipt)
-        if result is Imported.REFUSED:
+        if result is Imported.REFUSED and not self._split_fix_said:
             self._refused.add(receipt.volume_label)
         return result
 
@@ -255,7 +261,7 @@ class ReceiptImport:
     ) -> Imported:
         from lcsas.burn.next_step import (
             reburn_hint,
-            reburn_refused_fix,
+            reburn_plan,
             replacement_hint,
         )
         from lcsas.db.first_disc import (
@@ -397,11 +403,16 @@ class ReceiptImport:
             staged_hash, staged_size = staged
             if receipt_hash != staged_hash:
                 # #1159: never a re-burn that 'burn' refuses as staged
-                # before a password split: the split's fix.  Another
-                # refusal leaves the sentence as it is (BurnPlan.split_refused).
-                remedy = (reburn_refused_fix(conn, vol.volume_id, location)
-                          or "Copy the ISO again, check it with sha256sum, "
-                             "and re-burn.")
+                # before a password split: the split's fix (#1265: after
+                # the other volumes' receipts).  Another refusal leaves
+                # the sentence as it is (BurnPlan.split_refused).
+                again = reburn_plan(conn, vol.volume_id, location)
+                self._split_fix_said = (again is not None
+                                        and again.split_refused)
+                remedy = (again.receipt_step(vol.volume_id)
+                          if again is not None and again.split_refused
+                          else "Copy the ISO again, check it with sha256sum, "
+                               "and re-burn.")
                 logger.error(
                     f"Receipt '{receipt_file}' iso_sha256 {receipt_hash} "
                     f"does not match the ISO staged for volume "
@@ -551,14 +562,16 @@ class ReceiptImport:
                     f"FAILED verification at {location} and was not "
                     f"recorded.  The disc of it already recorded at "
                     f"{location} is unchanged and still in service.  "
-                    + replacement_hint(conn, vol.volume_id, location)
+                    + replacement_hint(conn, vol.volume_id, location,
+                                       receipt=True)
                 )
             else:
                 logger.warning(
                     f"Receipt '{receipt_file}': the disc for '{label}' "
                     f"FAILED verification at {location}.  No disc was "
                     "recorded; that location still needs this volume.  "
-                    + reburn_hint(conn, vol.volume_id, location)
+                    + reburn_hint(conn, vol.volume_id, location,
+                                  receipt=True)
                 )
         elif verify_passed:
             lifecycle.passing_receipt_imported(
@@ -680,11 +693,12 @@ class ReceiptImport:
         it whose receipt came later in the run is burned too).  The
         session's volumes with no disc recorded whose receipts this run
         refused are named, so the warning's 'session abort' comes after
-        their own fix."""
-        from lcsas.burn.next_step import imported_split_after_stage
+        their own fix; not one whose refusal already ended with the
+        split's fix (#1265), which the warning's own fix covers."""
+        from lcsas.burn.next_step import imported_split_warning
 
         for (session_id, location), discs in sorted(discs_from.items()):
-            found = imported_split_after_stage(
+            text = imported_split_warning(
                 self._conn, session_id, location, discs, self._refused)
-            if found is not None:
-                logger.warning("WARNING: %s", found.text)
+            if text is not None:
+                logger.warning("WARNING: %s", text)

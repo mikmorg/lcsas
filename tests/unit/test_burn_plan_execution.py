@@ -42,7 +42,7 @@ from lcsas.burn.next_step import (
     Why,
     plan_burn,
     reburn_hint,
-    reburn_refused_fix,
+    reburn_plan,
     replacement_hint,
     staged_for_unknown_burn_refusal,
 )
@@ -482,6 +482,7 @@ def _warning(fix: str) -> str:
 
 
 def test_dry_run_of_a_killed_stage(tmp_path, monkeypatch, caplog):
+    """O1 S5: a refused burn needs no blank disc, whatever the refusal."""
     env = _waiting(tmp_path, monkeypatch)
     _killed(env)
     rc, lines = _run(_burn_argv(env, "--location", "Home", "--dry-run"),
@@ -489,7 +490,7 @@ def test_dry_run_of_a_killed_stage(tmp_path, monkeypatch, caplog):
     assert rc == 0
     assert _text(lines) == [
         *_head(env, "Home", "STAGING"),
-        "  Blank discs needed: 1 x TEST_TINY (TEST)",
+        "  Blank discs needed: none",
         _warning(_killed_fix(env["session_id"])),
         DRY_DONE,
     ]
@@ -520,7 +521,7 @@ def test_dry_run_of_a_consolidating_volume(tmp_path, monkeypatch, caplog):
     assert rc == 0
     assert _text(lines) == [
         *_head(env, "Bank", "CONSOLIDATING"),
-        "  Blank discs needed: 1 x TEST_TINY (TEST)",
+        "  Blank discs needed: none",  # O1 S5: refused
         _warning(_consolidating_fix(env["label"])),
         DRY_DONE,
     ]
@@ -566,6 +567,39 @@ def test_dry_run_of_a_burning_volume_with_a_disc(tmp_path, monkeypatch,
         _warning(_burning_fix(env["label"])),
         DRY_DONE,
     ]
+
+
+@pytest.mark.parametrize(("base", "prep", "location", "kind"), [
+    ("waiting", _split_after, "Home", K.SPLIT_NEVER_BURNED),
+    ("burned", _split_after, "Bank", K.SPLIT_BURNED),
+    ("waiting", _killed, "Home", K.STAGE_UNFINISHED),
+    ("waiting", _no_hash, "Home", K.STAGE_INCOMPLETE),
+    ("burned", _status_to("CONSOLIDATING"), "Bank", K.MAY_NOT_BURN),
+    ("burned", _status_to("BURNING"), "Home", K.BURNING_WITH_DISC),
+    ("pair", _second(_no_iso_path_of), "Home", K.ISO_NOT_HERE),
+])
+def test_a_refused_burn_needs_no_blank_disc(tmp_path, monkeypatch, caplog,
+                                            base, prep, location, kind):
+    """O1 S5: "Blank discs needed" counts only the volumes a burn that is
+    not refused would burn, whatever the refusal; before, only an
+    incomplete stage (#665) gave "none"."""
+    env = _BASES[base](tmp_path, monkeypatch)
+    prep(env)
+    env["conn"].commit()
+    plan = plan_burn(env["conn"], env["session_id"], location)
+    assert [r.kind for r in plan.refusals] == [kind]
+    assert plan.blanks() == {}
+    rc, lines = _run(_burn_argv(env, "--location", location, "--dry-run"),
+                     caplog)
+    assert rc == 0
+    assert "  Blank discs needed: none" in _text(lines)
+
+
+def test_a_burn_not_refused_counts_its_blank_discs(tmp_path, monkeypatch):
+    env = _pair(tmp_path, monkeypatch)
+    plan = plan_burn(env["conn"], env["session_id"], "Home")
+    assert not plan.refused
+    assert plan.blanks() == {"TEST_TINY": 2}
 
 
 def test_a_skipped_volume_whose_iso_is_gone_is_skipped(tmp_path,
@@ -746,9 +780,11 @@ def _burn_again(sid: str, location: str, *, reburn: bool = False) -> str:
             f"'lcsas burn --session {sid} --location {location}{flag}'.")
 
 
-def test_replacement_and_receipt_hints_name_the_burn(tmp_path, monkeypatch):
+def test_replacement_and_receipt_hints_name_the_burn(tmp_path, monkeypatch,
+                                                     caplog):
     """A failed replacement disc's "To try again:" and the receipt's
-    hash-mismatch sentence (reburn_refused_fix): as on master."""
+    hash-mismatch sentence (only a split's refusal replaces its
+    "re-burn": reburn_plan's split_refused): as on master."""
     env = _burned(tmp_path, monkeypatch)
     conn, vid, sid = env["conn"], env["volume_id"], env["session_id"]
     force_status(conn, vid, "CONSOLIDATING")
@@ -756,7 +792,24 @@ def test_replacement_and_receipt_hints_name_the_burn(tmp_path, monkeypatch):
     assert plan_burn(conn, sid, "Home", reburn=True).refused
     assert replacement_hint(conn, vid, "Home") == (
         "To try again: " + _burn_again(sid, "Home", reburn=True))
-    assert reburn_refused_fix(conn, vid, "Home") is None
+    again = reburn_plan(conn, vid, "Home")
+    assert again is not None and again.refused and not again.split_refused
+    # The receipt's hash-mismatch refusal through import-receipts.
+    from lcsas.burn.receipt import BurnReceipt, receipt_now
+
+    receipt = Path(env["db"]).parent / "incoming" / "mismatch.json"
+    BurnReceipt(
+        volume_label=env["label"], session_id=sid, location="Home",
+        device="/dev/sr0", burn_date=receipt_now(), iso_sha256="f" * 64,
+        iso_size_bytes=None, verify_passed=True,
+    ).write(receipt)
+    _rc, lines = _run(["--config", env["cfg"], "catalog", "import-receipts",
+                       str(receipt)], caplog)
+    [refusal] = [m for m in _text(lines, logging.ERROR)
+                 if "does not match the ISO staged" in m]
+    assert refusal.endswith(
+        "rejecting.  Copy the ISO again, check it with sha256sum, and "
+        "re-burn.")
 
 
 def _consolidating_sibling(tmp_path, monkeypatch) -> dict:

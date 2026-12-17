@@ -25,8 +25,9 @@ import pytest
 
 from lcsas.burn.next_step import (
     ANY_LOCATION,
-    burned_split_after_stage,
-    kept_split_after_stage,
+    RefusalKind,
+    burn_plans,
+    plan_burn,
     reburn_hint,
 )
 from lcsas.cli.main import main
@@ -173,7 +174,7 @@ def test_status_is_quiet_once_the_session_is_cleaned(burned, capsys):
     _split(burned, when=AFTER)
     assert main(["--config", burned["cfg"], "stage", "--clean",
                  "--session", burned["session_id"]]) == 0
-    assert kept_split_after_stage(burned["conn"]) == []
+    assert burn_plans(burned["conn"], ANY_LOCATION) == []
     capsys.readouterr()
     assert main(["--config", burned["cfg"], "status", "--json"]) == 0
     doc = json.loads(capsys.readouterr().out)
@@ -227,22 +228,30 @@ def test_status_json_lists_both_kinds_of_one_session(partial, capsys):
 
 # -- 4. the order in a mixed session ---------------------------------------------
 
+def _burned_refusal(conn, sid: str, location: str, *, reburn: bool = False):
+    """The refusal of the session's burned volumes' kept ISOs (#1144)."""
+    plan = plan_burn(conn, sid, location, reburn=reburn)
+    [found] = [r for r in plan.refusals
+               if r.kind is RefusalKind.SPLIT_BURNED]
+    return plan, found
+
+
 def test_mixed_session_says_abort_first(partial):
     conn, sid = partial["conn"], partial["session_id"]
-    first, _second = partial["labels"]
+    first, second = partial["labels"]
     _split(partial, when=AFTER)
-    found = burned_split_after_stage(conn, sid, ANY_LOCATION, reburn=False)
-    assert found is not None and found.unburned_too
-    assert found.session.labels == [first]
-    text = found.text
+    plan, found = _burned_refusal(conn, sid, ANY_LOCATION)
+    # The session also has a volume never burned.
+    assert plan.waiting == (second,)
+    assert found.split is not None and found.split.labels == (first,)
+    text = found.fix
     abort = text.index(f"First run 'lcsas session abort {sid}'.")
     assert abort < text.index("'lcsas stage --for-location <location>'")
     assert "'lcsas stage --clean' refuses the session" in text
     assert f"stage --clean --session {sid}" not in text
     # With a disc to deprecate, that comes after the abort.
-    home = burned_split_after_stage(conn, sid, "Home", reburn=True)
-    assert home is not None
-    text = home.text
+    _plan, home = _burned_refusal(conn, sid, "Home", reburn=True)
+    text = home.fix
     assert (text.index("session abort")
             < text.index(f"'lcsas disc deprecate {first} Home'")
             < text.index("'lcsas stage --for-location Home'"))

@@ -21,9 +21,11 @@ import pytest
 from lcsas.burn.receipt import BurnReceipt, receipt_now
 from lcsas.cli.main import main
 from lcsas.db.sessions import get_staged_iso
+from lcsas.db.volume_copies import add_volume_copy
 from lcsas.db.volumes import get_volume_by_label
 from tests.unit.test_burn_keeps_status import _setup
 from tests.unit.test_owner_leftovers_1144 import AFTER, BEFORE, _split
+from tests.unit.volume_status import force_status
 
 #: The session was staged then; a split at SPLIT is after the stage and
 #: before every receipt's burn date (now).
@@ -199,10 +201,11 @@ def test_a_volume_with_no_disc_yet_puts_its_receipt_before_the_abort(
     assert "This run refused" not in warning
     assert second not in warning
     # status, burn and --dry-run keep their wording (#1147).
-    from lcsas.burn.next_step import kept_split_after_stage
-    [kept] = kept_split_after_stage(two["conn"])
-    assert f"First run 'lcsas session abort {sid}'." in kept.text
-    assert "burn-iso" not in kept.text
+    from lcsas.burn.next_step import ANY_LOCATION, RefusalKind, plan_burn
+    [kept] = [r for r in plan_burn(two["conn"], sid, ANY_LOCATION).refusals
+              if r.kind is RefusalKind.SPLIT_BURNED]
+    assert f"First run 'lcsas session abort {sid}'." in kept.fix
+    assert "burn-iso" not in kept.fix
 
 
 def test_a_receipt_refused_in_the_run_comes_before_the_abort(two, caplog):
@@ -285,3 +288,94 @@ def test_a_receipt_imported_again_says_nothing_more(one, caplog):
     assert code == 0
     assert "already imported" in text
     assert _warnings(caplog) == []
+
+
+# -- #1265: the receipt's own refusal, and the run's warning -------------------
+
+#: The sentence a never-burned volume's split fix leads with in an import,
+#: while another volume of the session has no disc recorded (#1265).
+RECEIPTS_FIRST = (
+    "If a volume of this session that has no disc recorded was burned with "
+    "'lcsas burn-iso', import its receipt first: 'lcsas session abort' "
+    "deletes such a volume. Then discard the session and stage again: "
+    "'lcsas session abort {sid}', then 'lcsas stage --for-location Home'.")
+
+
+def _bad_hash(env: dict, label: str) -> Path:
+    """A receipt of *label* whose ISO hash is not the staged one."""
+    path = _receipt(env, label, name="-bad")
+    path.write_text(path.read_text().replace(
+        get_staged_iso(env["conn"], get_volume_by_label(
+            env["conn"], label).volume_id)[0], "f" * 64))
+    return path
+
+
+@pytest.mark.parametrize("how", ["mismatch", "failed"])
+def test_a_refusal_with_other_volumes_imports_their_receipts_first(
+        two, caplog, how):
+    """#1265: the split's fix of a receipt refused for its ISO hash, or of
+    a disc that failed verification, says to import the other volume's
+    receipt before the abort that would delete it."""
+    sid, (first, second) = two["session_id"], two["labels"]
+    _split(two, when=SPLIT)
+    receipt = (_bad_hash(two, first) if how == "mismatch"
+               else _receipt(two, first, verify_passed=False))
+    _code, text = _import(two, caplog, receipt)
+    assert (f"Burn session {sid} ({first}, {second}) {HEAD} (2021-06-01): "
+            f"its discs do not show that split, so an heir reading them "
+            f"would not know which share cards rebuild the password. "
+            f"{RECEIPTS_FIRST.format(sid=sid)}") in text
+    assert "Discard it and stage again" not in text
+
+
+@pytest.mark.parametrize("how", ["mismatch", "failed"])
+def test_a_refusal_with_no_other_volume_keeps_its_fix(one, caplog, how):
+    """#1265: with no other volume of the session to import, the fix is
+    the split's, as before."""
+    sid, [label] = one["session_id"], one["labels"]
+    _split(one, when=SPLIT)
+    receipt = (_bad_hash(one, label) if how == "mismatch"
+               else _receipt(one, label, verify_passed=False))
+    _code, text = _import(one, caplog, receipt)
+    assert (f"Discard it and stage again: 'lcsas session abort {sid}', then "
+            f"'lcsas stage --for-location Home'.") in text
+    assert "import its receipt first" not in text
+
+
+def test_a_refusal_that_gave_the_split_fix_is_not_named_again(two, caplog):
+    """#1265: the second receipt is refused for its ISO hash, and its
+    message ends with the split's fix (abort, then stage).  The warning
+    for the first disc does not tell the owner to do that first, then
+    its own abort and stage: the packs would be staged twice."""
+    sid, (first, second) = two["session_id"], two["labels"]
+    _split(two, when=SPLIT)
+    code, text = _import(two, caplog, _receipt(two, first),
+                         _bad_hash(two, second))
+    assert code == 1
+    assert f"'lcsas session abort {sid}'" in text
+    [warning] = _warnings(caplog)
+    assert "This run refused" not in warning
+    assert f"Then run 'lcsas session abort {sid}'." in warning
+
+
+def test_a_failed_replacement_disc_imports_the_other_receipts_first(
+        two, caplog):
+    """#1265: the first volume has a disc at Home; a receipt of a new
+    disc of it there failed (#1207: the disc on record stays).  Its "To
+    try again:" gives the split's fix, and says to import the second
+    volume's receipt before the abort that would delete it."""
+    sid, (first, second) = two["session_id"], two["labels"]
+    vol = get_volume_by_label(two["conn"], first)
+    assert vol is not None
+    force_status(two["conn"], vol.volume_id, "VERIFIED")
+    add_volume_copy(two["conn"], vol.volume_id, "Home")
+    two["conn"].commit()
+    _split(two, when=SPLIT)
+    _code, text = _import(two, caplog, _receipt(
+        two, first, verify_passed=False))
+    assert "The disc of it already recorded at Home is unchanged" in text
+    assert (f"To try again: Burn session {sid} ({second}) {HEAD} "
+            f"(2021-06-01): its discs do not show that split, so an heir "
+            f"reading them would not know which share cards rebuild the "
+            f"password. {RECEIPTS_FIRST.format(sid=sid)}") in text
+    assert "Discard it and stage again" not in text

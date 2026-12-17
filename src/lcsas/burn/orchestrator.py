@@ -2589,7 +2589,10 @@ class BurnOrchestrator:
                 )
                 continue
             # #1150: never a burn that 'burn' refuses: the fix of its
-            # refusal instead, a split's or (O1 fork 1) any other.
+            # refusal instead, a split's or (O1 fork 1) any other.  At the
+            # location its waiting volumes were staged for, as before the
+            # burn plan: plan_burn's own (no location) differs when a
+            # BURNED volume of the session was staged for another one.
             plan = plan_burn(self._conn, session_id, location)
             step = (plan.next_step if plan.refused else
                     f"Burn it first ({plan.command}), or discard it (lcsas "
@@ -2660,6 +2663,16 @@ class BurnOrchestrator:
         take only matters when it is on such a volume, whichever path
         left it out (plain stage holds back the finished ones,
         ``--for-location`` every one staged for that location).
+
+        Not the burn plan's :class:`~lcsas.burn.next_step.Why`, on
+        purpose: ``Why`` says what one burn of one session does with
+        each of its volumes at one location; this asks, of every pack,
+        whether a volume that may still be burned holds it, whatever its
+        ISO, its hash or its stage (#665, #862, #968 all still hold it
+        until the session is aborted), and it names the volume's newest
+        session.  A volume whose disc failed verification is left out,
+        where ``Why`` calls it :data:`~lcsas.burn.next_step.Why.RETRY`:
+        its packs count as missing (#642), and a stage takes them again.
         """
         from lcsas.burn.next_step import ANY_LOCATION
         from lcsas.db.first_disc import STAGED_FOR_UNKNOWN_SQL
@@ -3933,7 +3946,16 @@ class BurnOrchestrator:
         self, held: dict[str, list[str]],
     ) -> dict[str, list[str]]:
         """The sessions of *held* whose stage was killed hard (#862):
-        :func:`unfinished_stage_refusal` refuses to burn them."""
+        :func:`unfinished_stage_refusal` refuses to burn them.
+
+        The same check as the burn plan's
+        :data:`~lcsas.burn.next_step.RefusalKind.STAGE_UNFINISHED`, made
+        apart on purpose: a stage needs only this fact of each session
+        it holds back, and says it in its own words (do not burn it,
+        abort it), not as a burn's refusal; the plan would also ask a
+        killed session's other refusals and each volume's
+        :class:`~lcsas.burn.next_step.Why`, which a stage does not
+        need."""
         from lcsas.db.sessions import get_session, recorded_path
 
         killed: dict[str, list[str]] = {}
@@ -3969,6 +3991,16 @@ class BurnOrchestrator:
         (#642), a volume whose disc failed verification does not hold its
         packs back.  Returns the remaining packs and the waiting volumes'
         labels per burn session.
+
+        Not the burn plan's :class:`~lcsas.burn.next_step.Why`, on
+        purpose: this asks, of each pack, whether a volume on its way to
+        a disc holds it, across every session (the volume's newest one),
+        for any location.  ``Why`` asks what one burn at one location
+        does with each volume of one session, and calls a volume whose
+        disc failed verification
+        :data:`~lcsas.burn.next_step.Why.RETRY`, which this does not
+        hold back (#642).  A session whose stage was killed (#862) is
+        held here and said apart (:meth:`_killed_stage_sessions`).
         """
         from lcsas.db.sessions import staged_iso_present, staging_incomplete
         from lcsas.db.volume_events import legacy_iso_check_sql
