@@ -46,10 +46,10 @@ from lcsas.burn.next_step import (
     replacement_hint,
     staged_for_unknown_burn_refusal,
 )
-from lcsas.burn.orchestrator import BurnOrchestrator
+from lcsas.burn.orchestrator import BurnOrchestrator, NothingToStageError
 from lcsas.db.locations import list_locations
 from lcsas.db.volume_copies import add_volume_copy
-from lcsas.exceptions import BurnError, NothingToStageError
+from lcsas.exceptions import BurnError
 from tests.unit.test_burn_keeps_status import (
     _burn,
     _left_burning_by_older_lcsas,
