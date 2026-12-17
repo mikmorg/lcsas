@@ -50,10 +50,9 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
             SubprocessDVDisasterRunner(tmpdir=config.staging_path),
         )
 
-        picked = _session_to_burn(conn, args)
-        if picked is None:
+        session_ref = _session_to_burn(conn, args)
+        if session_ref is None:
             return 1
-        session_ref, _ = picked
         from lcsas.db.sessions import resolve_session_id
         try:
             session_id = resolve_session_id(conn, session_ref)
@@ -349,74 +348,59 @@ def _burn_location(
 
 def _session_to_burn(
     conn: sqlite3.Connection, args: argparse.Namespace,
-) -> tuple[str, str | None] | None:
+) -> str | None:
     """The burn session ``burn`` works on (#1009), or None after saying why.
 
-    ``--session`` names it (an id or 'latest'): ``(ref, None)``.  Without
-    it, the one session waiting to be burned is taken, with the location
-    it was staged for: ``(id, location)``.  With none or several waiting,
-    nothing is guessed: the full command for each is printed.
+    ``--session`` names it (an id or 'latest').  Without it, the one
+    session waiting to be burned is taken.  With none or several
+    waiting, nothing is guessed: the full command for each session that
+    waits, else for each that keeps its ISOs, is printed; a session
+    ``burn`` refuses gets its refusal's fix instead (#1147, #1150; any
+    refusal: O1 fork 1).  Each is its burn plan at ``--location``, else
+    where ``burn`` would take it (:func:`~lcsas.burn.next_step.burn_plans`).
     """
-    from lcsas.burn.next_step import (
-        ANY_LOCATION,
-        kept_sessions,
-        plan_burn,
-        waiting_sessions,
-    )
+    from lcsas.burn.next_step import burn_plans
 
     if args.session:
         # Resolved by the burn itself, as before #1009.
-        return str(args.session), None
-    waiting = waiting_sessions(conn)
+        return str(args.session)
+    plans = burn_plans(conn, args.location or None)
+    waiting = [plan for plan in plans if plan.waiting]
     if len(waiting) == 1:
-        ws = waiting[0]
+        [plan] = waiting
         # #1204: a session staged by rc7 or older is for no known
         # location; _burn_location then asks for --location.
         for_what = ("for a location not known"
-                    if ws.location_unknown and not args.location
-                    else f"for location {args.location or ws.location}")
+                    if plan.location_unknown and not args.location
+                    else f"for location {plan.location}")
         logger.info("Burn session %s is the one waiting to be burned "
-                    "(%s; %s).", ws.session_id, ", ".join(ws.labels),
+                    "(%s; %s).", plan.session_id, ", ".join(plan.waiting),
                     for_what)
-        return ws.session_id, ws.location
+        return plan.session_id
     if waiting:
         logger.error(
             "%d burn sessions are waiting to be burned; name one with "
             "--session:", len(waiting),
         )
-        for ws in waiting:
-            location = args.location or ws.location
-            # #1150: as for the kept sessions below.
-            plan = plan_burn(conn, ws.session_id, location)
-            if plan.refused:
-                for refusal in plan.refusals:
-                    logger.error("  %s", refusal.fix)
-                continue
-            logger.error("  %s    (%s)", plan.command, ", ".join(ws.labels))
-        return None
-    kept = kept_sessions(conn)
-    if kept:
+    elif plans:
         logger.error(
             "No burn session is waiting to be burned. These sessions' ISOs "
             "are still in the staging area, to burn discs for another "
             "location; name one with --session:"
         )
-        location = args.location or ANY_LOCATION
-        for ws in kept:
-            # #1147: a session 'burn' refuses (staged before a password
-            # split, or any other refusal: O1 fork 1) gets its fix, not a
-            # burn that 'burn' refuses.
-            plan = plan_burn(conn, ws.session_id, location)
-            if plan.refused:
-                for refusal in plan.refusals:
-                    logger.error("  %s", refusal.fix)
-                continue
-            logger.error("  %s    (%s)", plan.command, ", ".join(ws.labels))
+    else:
+        logger.error(
+            "No burn session is waiting to be burned. Stage one first with: "
+            "lcsas stage"
+        )
         return None
-    logger.error(
-        "No burn session is waiting to be burned. Stage one first with: "
-        "lcsas stage"
-    )
+    for plan in waiting or plans:
+        if plan.refused:
+            for refusal in plan.refusals:
+                logger.error("  %s", refusal.fix)
+            continue
+        logger.error("  %s    (%s)", plan.command,
+                     ", ".join(plan.waiting or plan.kept))
     return None
 
 
