@@ -756,8 +756,10 @@ class BurnOrchestrator:
 
         # KEY-08: refuse to stage if disc share-instructions would drift from
         # the recorded split.  Runs BEFORE any catalog write or card render so
-        # an abort leaves no wrong-instruction disc behind.
-        drift_msg = self._escrow_preflight(list(packs_by_repo))
+        # an abort leaves no wrong-instruction disc behind.  Every active
+        # repository, packs on this volume or not (#1157): every disc
+        # carries each one's marker and pages.
+        drift_msg = self._escrow_preflight()
 
         done = 0
         for repo_id, repo_packs in packs_by_repo.items():
@@ -1378,17 +1380,20 @@ class BurnOrchestrator:
                     join.table(repo.repo_id),
                 ))
 
-    def _escrow_preflight(self, repo_ids: list[str]) -> str | None:
+    def _escrow_preflight(self) -> str | None:
         """Abort the burn if config split/K/N drifts from the record.
 
         Returns the drift message when ``allow_escrow_drift`` suppresses the
         abort (so callers can log it as a volume event), else None.  Raises
         :class:`SplitDriftError` on drift unless the escape hatch is set.
-        Checks exactly *repo_ids* (the repositories the stage has packs of).
+        Checks every active catalog repository, whether or not the stage
+        has packs of it (#1157): every disc carries each active
+        repository's marker and pages, so a quiet repository's drift
+        would reach the disc too.  A retired repository never refuses.
         """
         drift = password_states(
             self._conn, self._config, self._join(),
-        ).first_drift(within=repo_ids)
+        ).first_drift()
         if drift is None:
             return None
         message = drift.text
@@ -1671,14 +1676,14 @@ class BurnOrchestrator:
         participating_repos = {p.repo_id for _packs, _b in volume_plans
                                for p in _packs}
 
-        # KEY-08: refuse password split drift for every repository of the
-        # plan BEFORE any side effect, so a refused stage leaves no burn
-        # session, staging directory or half-built session behind (#747).
-        # With --allow-split-drift a real stage warns in
-        # _stage_single_volume, which also records the override NOTE on
-        # each volume; a dry run warns here.
+        # KEY-08: refuse password split drift in any active repository,
+        # packs in the plan or not (#1157), BEFORE any side effect, so a
+        # refused stage leaves no burn session, staging directory or
+        # half-built session behind (#747).  With --allow-split-drift a
+        # real stage warns in _stage_single_volume, which also records the
+        # override NOTE on each volume; a dry run warns here.
         if dry_run or not self._allow_escrow_drift:
-            self._escrow_preflight(sorted(participating_repos))
+            self._escrow_preflight()
         # #956: a split password that no longer opens the repository is
         # refused whatever --allow-split-drift says; with no split, a
         # changed password is only reported.

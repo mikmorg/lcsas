@@ -342,3 +342,23 @@ def test_plain_clean_after_the_burn_keeps_the_sources_consolidating(
     assert _clean(cfg) == 0, caplog.text
     statuses = _statuses(db)
     assert statuses["OLD_0"] == statuses["OLD_1"] == "CONSOLIDATING"
+
+
+def test_split_drift_is_a_staging_failure_not_an_unexpected_error(
+    archive, caplog,
+):
+    """#1157: drift in any active repository refuses the stage
+    consolidate runs.  It is reported as a failed stage that changed
+    nothing, with the drift text that says how to fix it, not as
+    "Unexpected error" with a traceback hint."""
+    cfg, db = archive
+    text = Path(cfg).read_text().replace(
+        "[defaults]\n",
+        "[defaults]\nsplit = true\nsplit_threshold = 2\nsplit_shares = 3\n")
+    Path(cfg).write_text(text)
+    rc, _prompt = _consolidate(cfg)
+    assert rc == 1
+    assert "Staging failed: password split drift for repository" in caplog.text
+    assert "The source volumes were not changed." in caplog.text
+    assert "Unexpected error" not in caplog.text
+    assert _statuses(db) == {"OLD_0": "VERIFIED", "OLD_1": "VERIFIED"}

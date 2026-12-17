@@ -732,6 +732,33 @@ def test_the_rebuild_split_warning_gives_the_scan_first(
         conn.close()
 
 
+def test_a_refused_table_is_not_warned_again_from_defaults(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """With [defaults] split too, photos-2 has no table placed on it
+    while [repos.photos] is refused, so its split falls back to
+    [defaults]: the table may well be its own (here it is), so the
+    warning says nothing from [defaults], only the refused table's."""
+    import argparse
+    import logging
+
+    from lcsas.cli.commands.catalog import _warn_unrecorded_splits
+
+    db, cfg = _rebuilt_split_state(tmp_path)
+    cfg.write_text(cfg.read_text().replace(
+        'media_type = "TEST_TINY"\n',
+        'media_type = "TEST_TINY"\nsplit = true\nsplit_threshold = 3\n'
+        'split_shares = 5\n'))
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        _warn_unrecorded_splits(argparse.Namespace(config=str(cfg)), db)
+    (message,) = [r.getMessage() for r in caplog.records]
+    assert message.startswith(
+        "The rebuilt catalog records no password split for retired "
+        "repository 'photos' (id-old)")
+    assert "3-of-5" not in message
+
+
 def test_the_rebuild_split_warning_with_no_key_file_recorded(
     tmp_path: Path, caplog: pytest.LogCaptureFixture,
 ) -> None:
