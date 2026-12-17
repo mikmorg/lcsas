@@ -1008,6 +1008,14 @@ def _cmd_status(args: argparse.Namespace) -> int:
         partial_sessions = list_sessions(conn, status_filter="PARTIAL")
         # #647: never-burned volumes split by whether their ISO is still in
         # the staging area (waiting to be burned) or gone (a ghost).
+        # Not the burn plan's Why (lcsas.burn.next_step), on purpose: Why
+        # says what one burn of one session does with each volume at one
+        # location.  This sorts every never-burned volume of the catalog
+        # once, by what the owner should do with it: burned but not
+        # recorded (#751), unknown after a rebuild (#758), being staged
+        # now (#968), incomplete (#665), killed (#862), needing a re-burn
+        # (#671: its disc failed, where Why says RETRY), waiting, or a
+        # ghost.
         # BURN-05: a volume whose newest verify result at a location is a
         # failure needs a re-burn there (#671: other events, such as the
         # BURN_RECEIPT_IMPORTED written after a failed receipt, don't count).
