@@ -200,10 +200,9 @@ def test_a_volume_with_no_disc_yet_puts_its_receipt_before_the_abort(
     assert second not in warning
     # status, burn and --dry-run keep their wording (#1147).
     from lcsas.burn.next_step import kept_split_after_stage
-    from lcsas.burn.next_step import split_after_stage_text as text
     [kept] = kept_split_after_stage(two["conn"])
-    assert f"First run 'lcsas session abort {sid}'." in text(kept)
-    assert "burn-iso" not in text(kept)
+    assert f"First run 'lcsas session abort {sid}'." in kept.text
+    assert "burn-iso" not in kept.text
 
 
 def test_a_receipt_refused_in_the_run_comes_before_the_abort(two, caplog):

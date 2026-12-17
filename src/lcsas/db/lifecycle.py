@@ -591,7 +591,7 @@ def _fewer_locations_text(
     """The refusal for a volume whose deprecation would leave a location
     where it has a disc with none of some of its packs: what to burn
     there first, or the flag that allows it and how to undo it."""
-    from lcsas.burn.next_step import split_after_stage_text, split_refusals
+    from lcsas.burn.next_step import plan_burn
     from lcsas.db.sessions import retained_iso_session
 
     where = ", ".join(f"{len(packs)} at {loc}"
@@ -606,11 +606,9 @@ def _fewer_locations_text(
             # password split): its fix instead, as reburn_hint gives.
             # Not --reburn: the volume has no disc in service there (a
             # disc there would be in to_verify, not here).
-            refused = split_refusals(conn, session, location, reburn=False)
-            step = (" ".join(split_after_stage_text(f) for f in refused)
-                    if refused else
-                    f"'lcsas burn --session {session} --location "
-                    f"{location}'")
+            plan = plan_burn(conn, session, location)
+            step = (plan.next_step if plan.refused
+                    else f"'{plan.command}'")
             if step not in steps:
                 steps.append(step)
     text = (

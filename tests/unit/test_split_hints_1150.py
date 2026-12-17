@@ -1,8 +1,8 @@
 """#1150: the rest of the hints that named a burn ``burn`` refuses after a
 password split (#1147 fixed ``reburn_hint`` and ``burn``'s kept list).
 
-Each place asks ``split_refusals``, as ``burn`` does, and gives the
-split's fix instead of a burn it refuses:
+Each place asks ``plan_burn``, as ``burn`` does, and gives the split's
+fix instead of a burn it refuses:
 
 - ``status``: the PARTIAL-session line, the single-disc line, and the
   "Burn them with:" list of sessions waiting to be burned;

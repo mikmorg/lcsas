@@ -9,8 +9,11 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass, field
+from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+from lcsas.exceptions import BurnError
 
 if TYPE_CHECKING:
     from lcsas.db.password_state import SplitDate
@@ -31,9 +34,28 @@ class WaitingSession:
     location_unknown: bool = False
 
 
-def burn_command(session_id: str, location: str) -> str:
-    """The full ``lcsas burn`` command for *session_id* at *location*."""
-    return f"lcsas burn --session {session_id} --location {location}"
+def burn_command(
+    session_id: str, location: str | None = None, *, reburn: bool = False,
+    allow_other_location: bool = False, create_location: bool = False,
+) -> str:
+    """The full ``lcsas burn`` command for *session_id* at *location*.
+
+    The one builder of a ``lcsas burn`` command a hint prints.  With no
+    *location* it has no ``--location``: ``burn`` then takes the location
+    the volumes with no disc yet were staged for.  The flags follow it in
+    this order: ``--reburn``, ``--allow-other-location`` and
+    ``--create-location``.
+    """
+    words = [f"lcsas burn --session {session_id}"]
+    if location is not None:
+        words.append(f"--location {location}")
+    if reburn:
+        words.append("--reburn")
+    if allow_other_location:
+        words.append("--allow-other-location")
+    if create_location:
+        words.append("--create-location")
+    return " ".join(words)
 
 
 def staged_for_unknown_head(
@@ -167,10 +189,10 @@ def _staged_for_unknown_step(
             f"{'its volumes' if every else it} from the catalog and returns "
             f"the packs to the unarchived pool."
         ), False
-    refused = split_refusals(conn, session_id, ANY_LOCATION, reburn=False)
-    if refused:
+    plan = plan_burn(conn, session_id, ANY_LOCATION)
+    if plan.refused:
         # #1150: never a burn that 'burn' refuses: the split's fix.
-        return " ".join(split_after_stage_text(f) for f in refused), True
+        return plan.next_step, True
     session = "it" if every else "the session"
     return (
         f"{lead}{'first' if lead else 'First'} burn {it}, naming the "
@@ -197,8 +219,8 @@ def staged_for_unknown_burn_refusal(
     burned but not recorded, or a stage that did not finish, or ISO
     images gone, that step."""
     cases = _staged_for_unknown_cases(conn, session_id, labels)
-    if set(cases) == {_WAITING} and not split_refusals(
-            conn, session_id, ANY_LOCATION, reburn=False):
+    if set(cases) == {_WAITING} and not plan_burn(
+            conn, session_id, ANY_LOCATION).refused:
         return staged_for_unknown_burn_text(conn, session_id, labels,
                                             globals_) + "."
     every = len(cases) == 1
@@ -437,6 +459,12 @@ class SplitAfterStage:
     #: what to do).
     refused: list[str] | None = None
 
+    @property
+    def text(self) -> str:
+        """What ``status``, ``burn --dry-run`` and ``catalog
+        import-receipts`` warn of, and ``burn`` refuses."""
+        return _split_after_stage_text(self)
+
 
 #: The location a hint names when it does not know one (#1147).
 ANY_LOCATION = "<location>"
@@ -612,7 +640,7 @@ def imported_split_after_stage(
                            refused=sorted(refused.intersection(unburned)))
 
 
-def split_refusals(
+def _split_refusals(
     conn: sqlite3.Connection, session_id: str, location: str,
     *, reburn: bool,
 ) -> list[SplitAfterStage]:
@@ -622,8 +650,8 @@ def split_refusals(
     Its volumes that never burned, as ``status`` sees them (``session
     abort`` removes those), and #1144 its burned volumes that a burn at
     *location* would burn again from their kept ISOs.  #1147: a hint
-    that would name that burn (``status``, ``catalog import-receipts``,
-    ``burn``'s list of kept sessions) gives these texts instead.
+    that would name that burn gives these texts instead
+    (:func:`plan_burn`).
     """
     found = split_after_stage(conn, [
         ws for ws in waiting_sessions(conn) if ws.session_id == session_id])
@@ -652,9 +680,9 @@ def kept_split_after_stage(
     return found
 
 
-def split_after_stage_text(found: SplitAfterStage) -> str:
+def _split_after_stage_text(found: SplitAfterStage) -> str:
     """What ``status``, ``burn --dry-run`` and ``catalog import-receipts``
-    warn of, and ``burn`` refuses."""
+    warn of, and ``burn`` refuses (:attr:`SplitAfterStage.text`)."""
     names = " and ".join(f"'{n}'" for n in found.names)
     s = found.session
     head = (
@@ -717,6 +745,129 @@ def split_after_stage_text(found: SplitAfterStage) -> str:
     )
 
 
+class RefusalKind(Enum):
+    """Why ``burn`` refuses a burn session (#1155): it was staged before
+    a password split, and a volume of it never burned waits to be burned
+    (:data:`SPLIT_NEVER_BURNED`), or a burned volume of it would be
+    burned again from its kept ISO (:data:`SPLIT_BURNED`, #1144)."""
+
+    SPLIT_NEVER_BURNED = "split_never_burned"
+    SPLIT_BURNED = "split_burned"
+
+
+@dataclass(frozen=True)
+class Refusal:
+    """One reason ``burn`` refuses a burn plan, and what to do instead."""
+
+    kind: RefusalKind
+    #: What ``burn`` says, exactly: for a split, its text and "Nothing
+    #: was burned."
+    message: str
+    #: What ``burn`` prints after it ("Hint: ..."); None for a split.
+    hint: str | None
+    #: What any other message prints in place of a burn command (for a
+    #: split, its text).
+    fix: str
+    #: For a split: the session, its labels, the repositories split
+    #: since and when (``status --json``'s ``staged_before_split``).
+    split: SplitAfterStage | None = None
+
+    def error(self) -> BurnError:
+        """The error ``burn`` stops with."""
+        return BurnError(self.message, self.hint or "")
+
+
+@dataclass(frozen=True)
+class BurnPlan:
+    """What ``lcsas burn --session`` *session_id* ``--location``
+    *location* would do, as far as every hint that names it needs:
+    whether it refuses, and the one next step the owner types (#1155).
+
+    A hint prints :attr:`next_step`, or, when it puts the command in a
+    sentence of its own, :attr:`command` when the plan is not
+    :attr:`refused`: never a burn that ``burn`` refuses.
+    """
+
+    session_id: str
+    #: The location the burn records the discs at; :data:`ANY_LOCATION`
+    #: for a location not named yet.
+    location: str
+    reburn: bool
+    #: What ``burn`` refuses with, in its order; empty when it burns.
+    refusals: tuple[Refusal, ...] = ()
+
+    @property
+    def refused(self) -> bool:
+        """Whether ``burn`` refuses this burn."""
+        return bool(self.refusals)
+
+    @property
+    def command(self) -> str:
+        """The ``lcsas burn`` command for this burn."""
+        return burn_command(self.session_id, self.location,
+                            reburn=self.reburn)
+
+    @property
+    def next_step(self) -> str:
+        """The burn command; when ``burn`` refuses it, the fix of each
+        refusal instead."""
+        if self.refused:
+            return " ".join(r.fix for r in self.refusals)
+        return self.command
+
+
+def _staged_for_location(conn: sqlite3.Connection, session_id: str) -> str:
+    """The location ``lcsas burn --session`` *session_id* with no
+    ``--location`` records the first discs at: the one the volumes with
+    no disc yet were staged for, else :data:`ANY_LOCATION` (none, several,
+    or not known, #1204)."""
+    from lcsas.db.first_disc import staged_for
+    from lcsas.db.sessions import get_session_volumes
+    from lcsas.db.volumes import get_volume_by_id
+
+    where = sorted({
+        loc for loc in (
+            staged_for(conn, get_volume_by_id(conn, sv.volume_id))
+            for sv in get_session_volumes(conn, session_id))
+        if loc is not None
+    })
+    return where[0] if len(where) == 1 else ANY_LOCATION
+
+
+def plan_burn(
+    conn: sqlite3.Connection, session_id: str, location: str | None = None,
+    *, reburn: bool = False,
+) -> BurnPlan:
+    """The burn plan of *session_id* at *location*, with *reburn*.
+
+    *location* None is the burn with no ``--location``: the location the
+    volumes with no disc yet were staged for, else :data:`ANY_LOCATION`.
+    Its refusals are those of a session staged before a password split
+    (#1009, #1144, #1147): first its volumes never burned, then its
+    burned volumes that the burn would burn again.  It reads the catalog
+    and the staging area, and changes nothing.  An unknown session
+    raises ``ValueError``.
+    """
+    from lcsas.db.sessions import resolve_session_id
+
+    session_id = resolve_session_id(conn, session_id)
+    if location is None:
+        location = _staged_for_location(conn, session_id)
+    refusals = tuple(
+        Refusal(
+            RefusalKind.SPLIT_BURNED if found.burned
+            else RefusalKind.SPLIT_NEVER_BURNED,
+            message=f"{found.text} Nothing was burned.",
+            hint=None,
+            fix=found.text,
+            split=found,
+        )
+        for found in _split_refusals(conn, session_id, location,
+                                     reburn=reburn)
+    )
+    return BurnPlan(session_id, location, reburn, refusals)
+
+
 def restage_hint(location: str) -> str:
     """The one next step for a disc that failed verification (#671).
 
@@ -763,7 +914,7 @@ def reburn_hint(
     the volume and its label.  Once the ISO is gone, stage the packs again
     for that location (:func:`restage_hint`).  #1147: when ``burn``
     refuses that burn (the session was staged before a password split),
-    the split's fix (:func:`split_after_stage_text`) instead.
+    the split's fix (:attr:`BurnPlan.next_step`) instead.
     """
     from lcsas.db.sessions import retained_iso_session
     from lcsas.db.volume_copies import has_verified_disc_at
@@ -775,12 +926,10 @@ def reburn_hint(
     # recorded as verified, unless --reburn.
     again = has_verified_disc_at(conn, volume_id, location)
     # #1147: never a burn that 'burn' refuses (staged before a split).
-    refused = split_refusals(conn, session_id, location, reburn=again)
-    if refused:
-        return " ".join(split_after_stage_text(f) for f in refused)
-    reburn = " --reburn" if again else ""
+    plan = plan_burn(conn, session_id, location, reburn=again)
+    if plan.refused:
+        return plan.next_step
     return (
         f"Its ISO is still in the staging area: burn it again with "
-        f"'lcsas burn --session {session_id} --location {location}"
-        f"{reburn}'."
+        f"'{plan.command}'."
     )

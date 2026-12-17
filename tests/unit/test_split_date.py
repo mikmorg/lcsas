@@ -25,7 +25,6 @@ import pytest
 from lcsas.burn.next_step import (
     SplitAfterStage,
     WaitingSession,
-    split_after_stage_text,
 )
 from lcsas.cli.commands.status import _staged_before_split
 from lcsas.db.connection import get_memory_connection
@@ -335,11 +334,9 @@ def _late(made: SplitDate, session: str = "s1") -> SplitAfterStage:
 
 
 def test_the_staged_before_split_text() -> None:
-    assert "was split (2021-06-01): " in split_after_stage_text(_late(INSTANT))
-    assert "was split (2021-06-01): " in split_after_stage_text(
-        _late(CARD_DAY))
-    assert "was split (date unknown): " in split_after_stage_text(
-        _late(UNDATED))
+    assert "was split (2021-06-01): " in _late(INSTANT).text
+    assert "was split (2021-06-01): " in _late(CARD_DAY).text
+    assert "was split (date unknown): " in _late(UNDATED).text
 
 
 def test_status_json_split_on(zone: SetZone) -> None:

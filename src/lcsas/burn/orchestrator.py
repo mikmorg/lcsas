@@ -18,6 +18,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from lcsas.burn import planning, tool_versions
 from lcsas.burn.device_verify import read_device_sha256
@@ -131,6 +132,9 @@ from lcsas.utils.labels import (
     generate_volume_label,
 )
 from lcsas.utils.timestamps import utc_now
+
+if TYPE_CHECKING:
+    from lcsas.burn.next_step import BurnPlan
 
 _logger = logging.getLogger(__name__)
 
@@ -1549,12 +1553,26 @@ class BurnOrchestrator:
                 )
                 held = {s: v for s, v in held.items() if s not in killed}
             if held and packs_to_stage:
-                logger.warning(
-                    "Not staging packs that are already on volumes waiting "
-                    "to be burned: %s. Burn them with 'lcsas burn --session "
-                    "<id>', or 'lcsas session abort <id>' to stage their "
-                    "packs again.", _describe_waiting(held),
-                )
+                # #1155: a session 'burn' refuses (staged before a password
+                # split) is said apart, with its fix, never a burn.
+                refused = self._refused_burns(held)
+                burnable = {s: v for s, v in held.items()
+                            if s not in refused}
+                if burnable:
+                    logger.warning(
+                        "Not staging packs that are already on volumes "
+                        "waiting to be burned: %s. Burn them with 'lcsas "
+                        "burn --session <id>', or 'lcsas session abort "
+                        "<id>' to stage their packs again.",
+                        _describe_waiting(burnable),
+                    )
+                if refused:
+                    logger.warning(
+                        "Not staging packs that are already on volumes "
+                        "waiting to be burned: %s. %s",
+                        _describe_waiting({s: held[s] for s in refused}),
+                        " ".join(p.next_step for p in refused.values()),
+                    )
 
         if not packs_to_stage:
             # #1003: a changed password is reported (split: refused) on a
@@ -1568,13 +1586,20 @@ class BurnOrchestrator:
                     f"({_describe_waiting(killed)}).",
                 )
             if held:
+                hint = ("lcsas burn --session <id> --location <name>, or "
+                        "lcsas session abort <id> to discard the waiting ISOs.")
+                # #1155: never a burn that 'burn' refuses: the fix of each
+                # session it refuses (staged before a password split),
+                # then, for the others, the burn.
+                refused = self._refused_burns(held)
+                if refused:
+                    fixes = " ".join(p.next_step for p in refused.values())
+                    hint = (fixes if len(refused) == len(held)
+                            else f"{fixes} {hint}")
                 raise NothingToStageError(
                     "No packs need staging: every unarchived pack is on a "
                     f"volume waiting to be burned ({_describe_waiting(held)}).",
-                    recovery_hint=(
-                        "lcsas burn --session <id> --location <name>, or "
-                        "lcsas session abort <id> to discard the waiting ISOs."
-                    ),
+                    recovery_hint=hint,
                 )
             if retired_left_out:
                 names = _and_names([f"'{n}'" for n in retired_left_out])
@@ -2537,7 +2562,7 @@ class BurnOrchestrator:
                         name, set()).add(snap_id)
         if not gaps:
             return
-        from lcsas.burn.next_step import split_after_stage_text, split_refusals
+        from lcsas.burn.next_step import plan_burn
 
         labels: dict[str, set[str]] = {}
         locations: dict[str, set[str]] = {}
@@ -2563,13 +2588,10 @@ class BurnOrchestrator:
                 continue
             # #1150: never a burn that 'burn' refuses (staged before a
             # password split): the split's fix instead.
-            refused = split_refusals(self._conn, session_id, location,
-                                     reburn=False)
-            step = (" ".join(split_after_stage_text(f) for f in refused)
-                    if refused else
-                    f"Burn it first (lcsas burn --session {session_id} "
-                    f"--location {location}), or discard it (lcsas session "
-                    f"abort {session_id}) and stage again.")
+            plan = plan_burn(self._conn, session_id, location)
+            step = (plan.next_step if plan.refused else
+                    f"Burn it first ({plan.command}), or discard it (lcsas "
+                    f"session abort {session_id}) and stage again.")
             parts.append(
                 f"Session {session_id} "
                 f"({', '.join(sorted(labels[session_id]))}) is staged and "
@@ -3394,7 +3416,7 @@ class BurnOrchestrator:
                 f"no verified disc ({labels}) — never burned, or burned "
                 f"but post-burn verification failed. Cleaning now would "
                 f"permanently strand their packs as falsely 'archived'. "
-                f"{self._clean_refusal_step(session_id, session_vols)}"
+                f"{self._clean_refusal_step(session_id)}"
             )
 
         if dry_run:
@@ -3672,38 +3694,23 @@ class BurnOrchestrator:
         )
         return summary
 
-    def _clean_refusal_step(
-        self, session_id: str, session_vols: Sequence[SessionVolume],
-    ) -> str:
+    def _clean_refusal_step(self, session_id: str) -> str:
         """What ``clean_session`` refuses with, after the reason: burn the
         session again or abort it; or, when ``burn`` refuses that burn
         (staged before a password split, #1150), the split's fix.
 
         The burn named has no ``--location``: ``burn`` then takes the
-        location the volumes with no disc yet were staged for.
+        location the volumes with no disc yet were staged for, which is
+        where its plan is made (#1204: none known, a location not named
+        yet).
         """
-        from lcsas.burn.next_step import (
-            ANY_LOCATION,
-            split_after_stage_text,
-            split_refusals,
-        )
-        from lcsas.db.first_disc import staged_for as staged_for_of
+        from lcsas.burn.next_step import burn_command, plan_burn
 
-        # #1204: a volume staged by rc7 or older is for no known location.
-        staged_for = sorted({
-            where for where in (
-                staged_for_of(self._conn,
-                              get_volume_by_id(self._conn, sv.volume_id))
-                for sv in session_vols)
-            if where is not None
-        })
-        location = staged_for[0] if len(staged_for) == 1 else ANY_LOCATION
-        refused = split_refusals(self._conn, session_id, location,
-                                 reburn=False)
-        if refused:
-            return " ".join(split_after_stage_text(f) for f in refused)
+        plan = plan_burn(self._conn, session_id)
+        if plan.refused:
+            return plan.next_step
         return (
-            f"Re-burn the session ('lcsas burn --session {session_id}'), "
+            f"Re-burn the session ('{burn_command(session_id)}'), "
             f"or abort it ('lcsas session abort {session_id}') to return "
             f"the packs to the unarchived pool."
         )
@@ -3994,6 +4001,17 @@ class BurnOrchestrator:
                     and unfinished_stage_refusal(session_dir, sid) is not None):
                 killed[sid] = labels
         return killed
+
+    def _refused_burns(
+        self, held: Mapping[str, list[str]],
+    ) -> dict[str, BurnPlan]:
+        """The burn plans of the waiting sessions in *held* that ``burn``
+        refuses (staged before a password split, #1155), by session ID in
+        order: each as ``lcsas burn --session <id>`` would burn it."""
+        from lcsas.burn.next_step import plan_burn
+
+        plans = {sid: plan_burn(self._conn, sid) for sid in sorted(held)}
+        return {sid: plan for sid, plan in plans.items() if plan.refused}
 
     def _hold_back_waiting(
         self, packs: list[Pack],
