@@ -56,10 +56,21 @@ def sync_unscanned_packs(
     *dry_run* nothing is written; the counts are still reported.  Each
     mirror is where *config* says, else where the catalog last saw it
     (:func:`lcsas.config.mirrors.mirror_path`, #958).
+
+    Raises :class:`lcsas.config.table_join.RefusedTablesError` before
+    anything is registered when the config join refuses a table, as the
+    stage's first check does (owner decision 4).  Its join applies rule
+    (b) too (#1167): a table placed by its name whose mirror holds
+    another repository's key file would register that repository's
+    packs under the table's catalog ID.
     """
+    from lcsas.utils.fs import MIRROR_PROBE_TIMEOUT_S
+
     result = MirrorSyncResult()
     wanted = set(repo_ids) if repo_ids else None
-    join = TableJoin.of(conn, config, reads=Reads.PATHS)
+    join = TableJoin.of(conn, config, reads=Reads.PATHS,
+                        name_key_files=MIRROR_PROBE_TIMEOUT_S)
+    join.refuse_any("Nothing was staged.")
     for repo in join.repositories:
         if repo.status != "active":
             continue
