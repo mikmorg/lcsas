@@ -16,6 +16,9 @@ from lcsas.db.volume_packs import bulk_link_packs
 from lcsas.db.volumes import create_volume
 from lcsas.utils.labels import generate_uuid
 
+# The ``reader`` fixture: the Python reader's command line, in-process.
+pytest_plugins = ["tests.python_reader_cli"]
+
 # ---------------------------------------------------------------------------
 # Markers for conditional test skipping
 # ---------------------------------------------------------------------------
