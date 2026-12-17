@@ -191,8 +191,12 @@ def _staged_for_unknown_step(
         ), False
     plan = plan_burn(conn, session_id, ANY_LOCATION)
     if plan.refused:
-        # #1150: never a burn that 'burn' refuses: the split's fix.
-        return plan.next_step, True
+        # #1150: never a burn that 'burn' refuses: the refusal's fix.
+        # A split's fix ends by staging again, and so do those of a
+        # stage that did not finish or an ISO not here; the others not.
+        return plan.next_step, not any(
+            r.kind in (RefusalKind.BURNING_WITH_DISC,
+                       RefusalKind.MAY_NOT_BURN) for r in plan.refusals)
     session = "it" if every else "the session"
     return (
         f"{lead}{'first' if lead else 'First'} burn {it}, naming the "
@@ -821,14 +825,113 @@ def _stale_steps(
             f"the new volumes.")
 
 
+class Why(Enum):
+    """Why the burn plan burns, skips or stops at one volume of a burn
+    session: the first that applies, in this order.
+
+    A volume skipped (:data:`DONE`, #814) is skipped whether or not its
+    ISO is still here, as ``burn`` always did: a burn for a location
+    that has its discs burns nothing, even once ``stage --clean`` has
+    removed the ISOs.
+    """
+
+    #: Never burned, and its ISO has no recorded hash (#665).
+    STAGE_INCOMPLETE = "stage_incomplete"
+    #: A verified disc of it is in service at the location, and no
+    #: ``--reburn`` (#814): skipped.
+    DONE = "done"
+    #: Its ISO is not in the staging area (#968), or no ISO path is
+    #: recorded (a catalog rebuilt from discs, #958).
+    ISO_GONE = "iso_gone"
+    #: Never burned, and a disc of it failed verification (BURN-05).
+    RETRY = "retry"
+    #: Never burned, its stage finished, its ISO here.
+    FIRST_DISC = "first_disc"
+    #: A verified disc of it at the location, and ``--reburn``: a new
+    #: disc replaces it.
+    REPLACE = "replace"
+    #: Burned, with no verified disc at the location: one more disc.
+    ANOTHER_DISC = "another_disc"
+
+
+class Action(Enum):
+    """What ``burn`` does with a volume (:attr:`VolumeStep.action`)."""
+
+    BURN = "burn"
+    SKIP = "skip"
+    #: The loop stops there: a stage that did not finish is refused
+    #: before it, and an ISO that is gone stops the burn (#968).
+    STOP = "stop"
+
+
+@dataclass(frozen=True)
+class VolumeStep:
+    """One volume of a burn plan: what ``burn`` does with it, and why."""
+
+    volume_id: int
+    label: str
+    media_type: str
+    why: Why
+    #: The location the plan burns for (the notes name it).
+    location: str
+    #: Its ISO file is in the staging area.
+    iso_here: bool
+    #: BURNING with no disc recorded, left by a burn killed outright:
+    #: ``burn`` puts it back to the status it had before that burn
+    #: (#668), once nothing refuses the burn.  It goes back to STAGING
+    #: or BURNED, and both may be burned, so it is not asked
+    #: :meth:`~lcsas.db.lifecycle.VolumeLifecycle.may_burn`.
+    resets: bool = False
+
+    @property
+    def action(self) -> Action:
+        """Burn it, skip it, or stop there."""
+        if self.why is Why.DONE:
+            return Action.SKIP
+        if self.why in (Why.ISO_GONE, Why.STAGE_INCOMPLETE):
+            return Action.STOP
+        return Action.BURN
+
+    @property
+    def note(self) -> str:
+        """What ``burn --dry-run`` says after the volume's status: why it
+        is skipped (#814), or that its ISO is gone (#968); else ''."""
+        if self.why is Why.DONE:
+            return f"  (verified disc at {self.location}: skipped)"
+        if self.why is Why.ISO_GONE:
+            return (
+                "  (its ISO is gone: the session's staging area was "
+                "cleaned; a burn stops here. Stage it again with "
+                f"'lcsas stage --for-location {self.location}')"
+            )
+        return ""
+
+
 class RefusalKind(Enum):
-    """Why ``burn`` refuses a burn session (#1155): it was staged before
-    a password split, and a volume of it never burned waits to be burned
-    (:data:`SPLIT_NEVER_BURNED`), or a burned volume of it would be
-    burned again from its kept ISO (:data:`SPLIT_BURNED`, #1144)."""
+    """Why ``burn`` refuses a burn session.
+
+    #1155: it was staged before a password split, and a volume of it
+    never burned waits to be burned (:data:`SPLIT_NEVER_BURNED`), or a
+    burned volume of it would be burned again from its kept ISO
+    (:data:`SPLIT_BURNED`, #1144).  Else at most one of the others, in
+    this order: its stage did not finish (:data:`STAGE_INCOMPLETE`, #665;
+    :data:`STAGE_UNFINISHED`, #862), a volume is BURNING with a disc
+    recorded (#668), a volume it would burn may not be burned
+    (:data:`MAY_NOT_BURN`, #905), or the ISO of one is not on this
+    computer (:data:`ISO_NOT_HERE`, #958).
+    """
 
     SPLIT_NEVER_BURNED = "split_never_burned"
     SPLIT_BURNED = "split_burned"
+    STAGE_INCOMPLETE = "stage_incomplete"
+    STAGE_UNFINISHED = "stage_unfinished"
+    BURNING_WITH_DISC = "burning_with_disc"
+    MAY_NOT_BURN = "may_not_burn"
+    ISO_NOT_HERE = "iso_not_here"
+
+
+#: The sentence every refusal of ``burn`` says; a fix leaves it out.
+_NOTHING_BURNED = " Nothing was burned."
 
 
 @dataclass(frozen=True)
@@ -841,8 +944,9 @@ class Refusal:
     message: str
     #: What ``burn`` prints after it ("Hint: ..."); None for a split.
     hint: str | None
-    #: What any other message prints in place of a burn command (for a
-    #: split, its text).
+    #: What any other message prints in place of a burn command: for a
+    #: split, its text; else the message without "Nothing was burned.",
+    #: then the hint.
     fix: str
     #: For a split: the session, its labels, the repositories split
     #: since and when (``status --json``'s ``staged_before_split``).
@@ -853,15 +957,28 @@ class Refusal:
         return BurnError(self.message, self.hint or "")
 
 
+def _refusal(kind: RefusalKind, message: str,
+             hint: str | None = None) -> Refusal:
+    """A refusal that is not a split's: its fix is what it says, without
+    "Nothing was burned.", then its hint (owner decision 2026-12-12: no
+    hint names a burn that ``burn`` refuses)."""
+    fix = message.replace(_NOTHING_BURNED, "")
+    if hint:
+        fix = f"{fix} {hint}"
+    return Refusal(kind, message, hint, fix)
+
+
 @dataclass(frozen=True)
 class BurnPlan:
     """What ``lcsas burn --session`` *session_id* ``--location``
-    *location* would do, as far as every hint that names it needs:
-    whether it refuses, and the one next step the owner types (#1155).
+    *location* would do: for each volume, burn, skip or stop; whether it
+    refuses, and the one next step the owner types (#1155).
 
-    A hint prints :attr:`next_step`, or, when it puts the command in a
-    sentence of its own, :attr:`command` when the plan is not
-    :attr:`refused`: never a burn that ``burn`` refuses.
+    ``burn`` itself (:meth:`~lcsas.burn.orchestrator.BurnOrchestrator.burn_session`)
+    and ``burn --dry-run`` carry it out.  A hint prints :attr:`next_step`,
+    or, when it puts the command in a sentence of its own,
+    :attr:`command` when the plan is not :attr:`refused`: never a burn
+    that ``burn`` refuses.
     """
 
     session_id: str
@@ -871,11 +988,27 @@ class BurnPlan:
     reburn: bool
     #: What ``burn`` refuses with, in its order; empty when it burns.
     refusals: tuple[Refusal, ...] = ()
+    #: The session's volumes, in session order.
+    volumes: tuple[VolumeStep, ...] = ()
 
     @property
     def refused(self) -> bool:
         """Whether ``burn`` refuses this burn."""
         return bool(self.refusals)
+
+    @property
+    def to_burn(self) -> tuple[VolumeStep, ...]:
+        """The volumes ``burn``'s loop walks, in order: every one it does
+        not skip."""
+        return tuple(v for v in self.volumes if v.action is not Action.SKIP)
+
+    def blanks(self) -> dict[str, int]:
+        """How many blank discs of each media type the burn needs."""
+        need: dict[str, int] = {}
+        for v in self.volumes:
+            if v.action is Action.BURN:
+                need[v.media_type] = need.get(v.media_type, 0) + 1
+        return need
 
     @property
     def command(self) -> str:
@@ -920,28 +1053,155 @@ def plan_burn(
     volumes with no disc yet were staged for, else :data:`ANY_LOCATION`.
     Its refusals are those of a session staged before a password split
     (#1009, #1144, #1147): first its volumes never burned, then its
-    burned volumes that the burn would burn again.  It reads the catalog
-    and the staging area, and changes nothing.  An unknown session
-    raises ``ValueError``.
+    burned volumes that the burn would burn again.  With none, at most
+    one other (:class:`RefusalKind`).  It reads the catalog and the
+    staging area, and changes nothing.  An unknown session raises
+    ``ValueError``.
     """
     from lcsas.db.sessions import resolve_session_id
 
     session_id = resolve_session_id(conn, session_id)
     if location is None:
         location = _staged_for_location(conn, session_id)
+    volumes = _volume_steps(conn, session_id, location, reburn=reburn)
     refusals = tuple(
         Refusal(
             RefusalKind.SPLIT_BURNED if found.burned
             else RefusalKind.SPLIT_NEVER_BURNED,
-            message=f"{found.text} Nothing was burned.",
+            message=f"{found.text}{_NOTHING_BURNED}",
             hint=None,
             fix=found.text,
             split=found,
         )
         for found in _split_refusals(conn, session_id, location,
                                      reburn=reburn)
-    )
-    return BurnPlan(session_id, location, reburn, refusals)
+    ) or _other_refusal(conn, session_id, location, volumes)
+    return BurnPlan(session_id, location, reburn, refusals, volumes)
+
+
+def _volume_steps(
+    conn: sqlite3.Connection, session_id: str, location: str,
+    *, reburn: bool,
+) -> tuple[VolumeStep, ...]:
+    """What the burn does with each volume of *session_id* at
+    *location* (:class:`Why`), in session order."""
+    from lcsas.db.sessions import get_session_volumes, recorded_path
+    from lcsas.db.volume_copies import get_copies_for_volume, has_verified_disc_at
+    from lcsas.db.volumes import get_volume_by_id
+
+    steps = []
+    for sv in get_session_volumes(conn, session_id):
+        vid = sv.volume_id
+        vol = get_volume_by_id(conn, vid)
+        never = vol.status in ("STAGING", "BURNING")
+        path = recorded_path(sv.iso_path)
+        iso_here = path is not None and path.is_file()
+        verified_here = has_verified_disc_at(conn, vid, location)
+        if never and not sv.iso_sha256:
+            why = Why.STAGE_INCOMPLETE
+        elif verified_here and not reburn:
+            why = Why.DONE
+        elif not iso_here:
+            why = Why.ISO_GONE
+        elif never:
+            why = Why.RETRY if _verify_failed(conn, vid) else Why.FIRST_DISC
+        elif verified_here:
+            why = Why.REPLACE
+        else:
+            why = Why.ANOTHER_DISC
+        resets = vol.status == "BURNING" and not get_copies_for_volume(
+            conn, vid, active_only=False)
+        steps.append(VolumeStep(vid, vol.label, vol.media_type, why,
+                                location, iso_here, resets))
+    return tuple(steps)
+
+
+def _verify_failed(conn: sqlite3.Connection, volume_id: int) -> bool:
+    """Whether a disc of *volume_id* failed verification (BURN-05), as
+    ``stage`` counts one (not an ISO check of before schema v12)."""
+    from lcsas.db.volume_events import legacy_iso_check_sql
+
+    return conn.execute(
+        f"""SELECT 1 FROM volume_events e
+            WHERE e.volume_id = ? AND e.event_type = 'VERIFY_FAIL'
+              AND NOT {legacy_iso_check_sql("e")} LIMIT 1""",
+        (volume_id,),
+    ).fetchone() is not None
+
+
+def _other_refusal(
+    conn: sqlite3.Connection, session_id: str, location: str,
+    volumes: tuple[VolumeStep, ...],
+) -> tuple[Refusal, ...]:
+    """The first refusal of the burn that is not a split's, as a tuple of
+    none or one.  The texts are those ``burn`` always gave.
+
+    #665, #862 and a BURNING volume with a disc are asked of the whole
+    session, a skipped volume too; #905 and #958 only of the volumes the
+    burn would burn (:attr:`BurnPlan.to_burn`).
+    """
+    from lcsas.burn.orchestrator import unfinished_stage_refusal
+    from lcsas.db.lifecycle import VolumeLifecycle
+    from lcsas.db.sessions import get_session, get_session_volumes, recorded_path
+    from lcsas.db.volumes import get_volume_by_id
+
+    # #665: a stage killed during mastering or ECC; its ISO may lack its
+    # RS03 data, so it is never burned.
+    incomplete = [v.label for v in volumes if v.why is Why.STAGE_INCOMPLETE]
+    if incomplete:
+        return (_refusal(
+            RefusalKind.STAGE_INCOMPLETE,
+            f"Staging of {', '.join(incomplete)} did not finish: the "
+            f"ISO has no recorded hash and may lack its error-correction "
+            f"data. Nothing was burned.",
+            f"lcsas session abort {session_id}, then lcsas stage again.",
+        ),)
+    # #862: a stage killed hard left no session.json.  #958: a blank
+    # staging folder is not on this computer; its ISOs are not here.
+    folder = recorded_path(get_session(conn, session_id).staging_dir)
+    unfinished = (unfinished_stage_refusal(folder, session_id)
+                  if folder is not None else None)
+    if unfinished is not None:
+        return (_refusal(RefusalKind.STAGE_UNFINISHED, unfinished),)
+    # #668: BURNING with a disc recorded is not a state the burn writes;
+    # refused rather than guessed.
+    for v in volumes:
+        if not v.resets and get_volume_by_id(
+                conn, v.volume_id).status == "BURNING":
+            return (_refusal(
+                RefusalKind.BURNING_WITH_DISC,
+                f"Volume {v.label} is BURNING but already has a disc "
+                f"recorded. Nothing was burned.",
+                f"Check it with 'lcsas catalog reconcile' and "
+                f"'lcsas verify {v.label} --disc'.",
+            ),)
+    to_burn = [v for v in volumes if v.action is not Action.SKIP]
+    # #905: CONSOLIDATING, DEPRECATED or DESTROYED.
+    lifecycle = VolumeLifecycle(conn)
+    for v in to_burn:
+        if v.resets:
+            continue
+        why = lifecycle.may_burn(v.volume_id)
+        if why is not None:
+            return (_refusal(RefusalKind.MAY_NOT_BURN,
+                             f"{why}{_NOTHING_BURNED}"),)
+    # #958: no ISO path recorded (a catalog rebuilt from discs, which
+    # carry no paths): the ISO is not on this computer.
+    blank = {sv.volume_id for sv in get_session_volumes(conn, session_id)
+             if recorded_path(sv.iso_path) is None}
+    not_here = [v.label for v in to_burn if v.volume_id in blank]
+    if not_here:
+        return (_refusal(
+            RefusalKind.ISO_NOT_HERE,
+            f"The ISO of {', '.join(not_here)} is not on this "
+            f"computer: the catalog records no ISO path for it (a "
+            f"catalog rebuilt from discs has none). Nothing was "
+            f"burned.",
+            f"To burn another disc of these volumes, stage them "
+            f"again: lcsas stage --for-location {location}, then "
+            f"lcsas burn --session latest --location {location}.",
+        ),)
+    return ()
 
 
 def restage_hint(location: str) -> str:
@@ -989,8 +1249,9 @@ def reburn_hint(
     session again: the step the burn command itself prints, and it keeps
     the volume and its label.  Once the ISO is gone, stage the packs again
     for that location (:func:`restage_hint`).  #1147: when ``burn``
-    refuses that burn (the session was staged before a password split),
-    the split's fix (:attr:`BurnPlan.next_step`) instead.
+    refuses that burn (the session was staged before a password split,
+    or any other refusal of its plan), the refusal's fix
+    (:attr:`BurnPlan.next_step`) instead.
     """
     plan = _reburn_plan(conn, volume_id, location)
     if plan is None:
@@ -1008,9 +1269,10 @@ def reburn_refused_fix(
     conn: sqlite3.Connection, volume_id: int, location: str,
 ) -> str | None:
     """What to do instead when ``burn`` refuses to burn *volume_id* again
-    at *location* from its kept ISO (staged before a password split): the
-    split's fix (:attr:`BurnPlan.next_step`).  None when no ISO of it is
-    kept, or the burn is not refused.
+    at *location* from its kept ISO (staged before a password split, or
+    any other refusal of its plan): the refusal's fix
+    (:attr:`BurnPlan.next_step`).  None when no ISO of it is kept, or the
+    burn is not refused.
 
     #1159: ``catalog import-receipts`` gives it in place of "re-burn"
     when it refuses a receipt whose ISO hash is not the staged one; that

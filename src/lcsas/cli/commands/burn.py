@@ -105,13 +105,16 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
         # #1009 (lead decision 2026-12-10): a session staged before its
         # password was split is refused, with no override: its discs would
         # give the heir out-of-date password instructions, and staging
-        # again costs little.
+        # again costs little.  Said before the drive is looked for; the
+        # plan's other refusals are raised by the burn itself, after it,
+        # with their hints.
         from lcsas.burn.next_step import plan_burn
 
         plan = plan_burn(conn, session_id, location,
                          reburn=getattr(args, "reburn", False))
-        if plan.refused:
-            for refusal in plan.refusals:
+        split = [r for r in plan.refusals if r.split is not None]
+        if split:
+            for refusal in split:
                 logger.error("%s", refusal.message)
             return 1
 
@@ -427,27 +430,29 @@ def _burn_dry_run(
 ) -> int:
     """``burn --dry-run``: what a real run would do (#814, #968, #1009).
 
-    The location the discs would be recorded at, the drive, each volume
-    with its media type and whether it would be skipped, and how many
-    blank discs of which type the burn needs.  Nothing is touched.
+    It renders the burn plan the burn itself carries out
+    (:func:`~lcsas.burn.next_step.plan_burn`): the location the discs
+    would be recorded at, the drive, each volume with its media type and
+    whether it would be skipped, and how many blank discs of which type
+    the burn needs.  Nothing is touched.
 
     #1155: when the burn would be refused (staged before a password
-    split), it says so and names no burn; otherwise it ends with the
-    command to run, with the flags the burn needs.  Either way it exits
-    0: the dry run itself succeeded (owner decision 2026-12-12).
+    split, a stage that did not finish, ...), it says so with each
+    refusal's fix and names no burn; otherwise it ends with the command
+    to run, with the flags the burn needs.  Either way it exits 0: the
+    dry run itself succeeded (owner decision 2026-12-12).
     """
-    from lcsas.burn.next_step import burn_command, plan_burn
+    from lcsas.burn.next_step import Why, burn_command, plan_burn
     from lcsas.config.media import MediaType
     from lcsas.db.queries import get_lost_volume_ids, volume_display_status
-    from lcsas.db.sessions import get_session_volumes
-    from lcsas.db.volume_copies import has_verified_disc_at
     from lcsas.db.volumes import get_volume_by_id
 
-    vols = get_session_volumes(conn, session_id)
-    lost_ids = get_lost_volume_ids(conn)
     reburn = getattr(args, "reburn", False)
+    plan = plan_burn(conn, session_id, location, reburn=reburn)
+    lost_ids = get_lost_volume_ids(conn)
     device = _resolve_device(args, config)
-    logger.info(f"[DRY RUN] Session {session_id}: {len(vols)} volume(s)")
+    logger.info(f"[DRY RUN] Session {session_id}: {len(plan.volumes)} "
+                f"volume(s)")
     logger.info(f"  Location: {location} (the discs would be recorded there)")
     if new_location:
         # #1086: a dry run creates nothing.
@@ -456,31 +461,11 @@ def _burn_dry_run(
     drive = "" if os.path.exists(device) else (
         "  (that path does not exist now: a burn would stop)")
     logger.info(f"  Device:   {device}{drive}")
-    blanks: dict[str, int] = {}
-    skipped = 0
-    stops = 0
-    for sv in vols:
-        vol = get_volume_by_id(conn, sv.volume_id)
-        shown = volume_display_status(vol, lost_ids)
-        # #814: what a real run would skip.
-        skip = (
-            "" if reburn
-            or not has_verified_disc_at(conn, sv.volume_id, location)
-            else f"  (verified disc at {location}: skipped)"
-        )
-        if skip:
-            skipped += 1
-        elif not Path(sv.iso_path).is_file():
-            # #968: what the real burn stops on.
-            stops += 1
-            skip = (
-                "  (its ISO is gone: the session's staging area was "
-                "cleaned; a burn stops here. Stage it again with "
-                f"'lcsas stage --for-location {location}')"
-            )
-        else:
-            blanks[vol.media_type] = blanks.get(vol.media_type, 0) + 1
-        logger.info(f"  {vol.label}  status={shown}{skip}")
+    for step in plan.volumes:
+        shown = volume_display_status(get_volume_by_id(conn, step.volume_id),
+                                      lost_ids)
+        logger.info(f"  {step.label}  status={shown}{step.note}")
+    blanks = plan.blanks()
     if blanks:
         def _kind(name: str) -> str:
             try:
@@ -492,14 +477,14 @@ def _burn_dry_run(
         logger.info(f"  Blank discs needed: {need}")
     else:
         logger.info("  Blank discs needed: none")
+    skipped = sum(1 for step in plan.volumes if step.why is Why.DONE)
     if skipped:
         logger.info(f"  Skipped: {skipped} volume(s) already have a verified "
                     f"disc at {location} (--reburn burns them again).")
+    stops = sum(1 for step in plan.volumes if step.why is Why.ISO_GONE)
     if stops:
         logger.info(f"  Stops: {stops} volume(s) have no ISO to burn.")
-    # #1009: discs whose texts predate a password split; the real burn
-    # refuses the session.
-    plan = plan_burn(conn, session_id, location, reburn=reburn)
+    # #1009: what the real burn refuses the session with.
     for refusal in plan.refusals:
         logger.warning("WARNING: %s A burn refuses this session.",
                        refusal.fix)

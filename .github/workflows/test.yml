@@ -152,12 +152,13 @@ jobs:
         # count.  Master push 49853413245 (ea52c4c3, 2026-12-16): 7033
         # passed / 3 skipped / 15 xfailed.  Floor 6892 (2% below).
         # --max-xfailed (#1223): the strict characterization xfails.  The
-        # 15 of #1157 and #1159 are fixed (C2, #1259/#1260); the 2 left
-        # are O1 S4's (burn --dry-run of a killed stage and of a
-        # CONSOLIDATING volume, test_burn_plan_characterization).  Xfails
-        # left the skip count in #1162, so this ceiling bounds them: a new
-        # xfail raises it in the same PR, like a new skip, and a fixed one
-        # lowers it.  Every other step here has none (0).
+        # 15 of #1157 and #1159 are fixed (C2, #1259/#1260), and the last
+        # 2 by O1 S4 (burn --dry-run of a killed stage and of a
+        # CONSOLIDATING volume, test_burn_plan_characterization): none is
+        # left.  Xfails left the skip count in #1162, so this ceiling
+        # bounds them: a new xfail raises it in the same PR, like a new
+        # skip, and a fixed one lowers it.  Every other step here has
+        # none (0).
         # Branch protection does not require a PR to be up to date, so two
         # PRs that each stay under the 5% line can cross it together once
         # both merge: master's test run then fails "floor stale" and so
@@ -166,7 +167,7 @@ jobs:
         # one-line floor change the message prints.
         # ci_min_passed prints the values a re-baseline would use; copy
         # them from a known-good run, never chase a flake.
-        run: python3 scripts/ci_min_passed.py /tmp/unit.xml --min-passed 6892 --max-skipped 10 --max-xfailed 2
+        run: python3 scripts/ci_min_passed.py /tmp/unit.xml --min-passed 6892 --max-skipped 10 --max-xfailed 0
 
       - name: Lifecycle reach check (without --cov)
         # test_every_status_write_is_reached_by_a_row traces the status

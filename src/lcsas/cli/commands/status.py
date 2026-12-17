@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from lcsas.burn.next_step import (
     ANY_LOCATION,
+    BurnPlan,
     SplitAfterStage,
     burn_command,
     kept_sessions,
@@ -816,9 +817,20 @@ def _single_disc_burn(
               for v in live_map.get(p.pack_id, [])}
     holders = [ws for ws in kept_sessions(conn) if labels & set(ws.labels)]
     return not holders or any(
-        not plan_burn(conn, ws.session_id, ANY_LOCATION).refused
+        not _split_refused(plan_burn(conn, ws.session_id, ANY_LOCATION))
         for ws in holders
     )
+
+
+def _split_refused(plan: BurnPlan) -> bool:
+    """Whether ``burn`` refuses *plan* as staged before a password split
+    (#1150): status gives that split's fix in a warning of its own.
+
+    A plan refused for another reason (a stage that did not finish, a
+    CONSOLIDATING volume, ...) is not left out here: no warning of
+    status's would give its fix.  O1 S5 builds these lines from the burn
+    plans."""
+    return any(r.split is not None for r in plan.refusals)
 
 
 class _LostDiscs(NamedTuple):
@@ -1160,7 +1172,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
         # its split warning (split_late) gives the fix.
         burn_cmds = [
             (ws, labels) for ws, labels in burn_cmds
-            if not plan_burn(conn, ws.session_id, ws.location).refused
+            if not _split_refused(plan_burn(conn, ws.session_id, ws.location))
         ]
         # #1204: sessions staged by rc7 or older, whose location is not
         # known.  After the #1150 filter: a session 'burn' refuses gets

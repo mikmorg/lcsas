@@ -2707,6 +2707,12 @@ class BurnOrchestrator:
         the volumes that still need a disc there.  *reburn* burns those
         volumes again too (a new disc replaces the one recorded there).
 
+        It carries out :func:`~lcsas.burn.next_step.plan_burn`: it raises
+        ``BurnError`` before any catalog write when that plan is refused
+        (with *skip_burn*, an ISO not on this computer is not refused).
+        A volume whose ISO file is gone stops the burn when it is reached
+        (``FileNotFoundError``, #968): the file is looked for then.
+
         Args:
             session_ref: Burn session ID or 'latest'.
             location: The location where the discs burned now will be kept.
@@ -2721,7 +2727,6 @@ class BurnOrchestrator:
             List of BurnReceipt objects.
         """
         session_id = resolve_session_id(self._conn, session_ref)
-        session_vols = get_session_volumes(self._conn, session_id)
         device = device or self._config.optical_device
 
         # skip_burn never touches a disc, so it implies non-interactive
@@ -2731,67 +2736,62 @@ class BurnOrchestrator:
             else NullOperatorPrompt()
         )
 
-        # Check every volume BEFORE the first prompt for a blank disc.
-        self._burn_preflight(session_id, session_vols)
+        # The burn plan (#1155) is what this burn does, and what 'burn
+        # --dry-run' and every hint that names this burn say.  Its
+        # refusals come before any write and before the first prompt for
+        # a blank disc: a session staged before a password split (#1009),
+        # a stage that did not finish (#665, #862), a volume BURNING with
+        # a disc recorded (#668), one that may not be burned (#905), an
+        # ISO not on this computer (#958; skip_burn reads no ISO).
+        from lcsas.burn.next_step import RefusalKind, Why, plan_burn
+
+        plan = plan_burn(self._conn, session_id, location, reburn=reburn)
+        refusals = [r for r in plan.refusals
+                    if not (skip_burn and r.kind is RefusalKind.ISO_NOT_HERE)]
+        split = [r for r in refusals if r.split is not None]
+        if split:
+            raise BurnError(" ".join(r.message for r in split))
+        if refusals:
+            raise refusals[0].error()
+
+        # #668: a burn interrupted hard (killed, power loss) leaves its
+        # volume in BURNING.  With no disc recorded it goes back to the
+        # status it had before that burn, so this run burns it: STAGING,
+        # or BURNED when an older LCSAS moved a BURNED volume to BURNING
+        # (#810).  Only a burn that is not refused does that.
+        for planned in plan.volumes:
+            if planned.resets:
+                recovered = VolumeLifecycle(
+                    self._conn).burn_interrupted_recovered(planned.volume_id)
+                _logger.warning(
+                    "Volume %s was left BURNING by an interrupted burn; "
+                    "resetting it to %s and burning it again.", planned.label,
+                    recovered.status,
+                )
 
         # #814: a volume with a verified disc at this location is done.
         if not reburn:
-            from lcsas.db.volume_copies import has_verified_disc_at
-
-            done = [
-                sv for sv in session_vols
-                if has_verified_disc_at(self._conn, sv.volume_id, location)
-            ]
-            for sv in done:
-                _logger.info(
-                    "Volume %s already has a verified disc at %s; not "
-                    "burning it again (use --reburn to replace that disc).",
-                    get_volume_by_id(self._conn, sv.volume_id).label,
-                    location,
-                )
-            session_vols = [sv for sv in session_vols if sv not in done]
-            if not session_vols:
+            for planned in plan.volumes:
+                if planned.why is Why.DONE:
+                    _logger.info(
+                        "Volume %s already has a verified disc at %s; not "
+                        "burning it again (use --reburn to replace that "
+                        "disc).", planned.label, location,
+                    )
+            if not plan.to_burn:
                 _logger.info(
                     "Every volume of burn session %s already has a verified "
                     "disc at %s. Nothing to burn.", session_id, location,
                 )
                 return []
 
-        # #905: a volume no disc of which may be burned (CONSOLIDATING,
-        # DEPRECATED, DESTROYED) is refused with its reason, before the
-        # first disc prompt.  Volumes skipped above are not asked.
-        lifecycle = VolumeLifecycle(self._conn)
-        for sv in session_vols:
-            refusal = lifecycle.may_burn(sv.volume_id)
-            if refusal is not None:
-                raise BurnError(f"{refusal} Nothing was burned.")
-
-        # #958: a blank ISO path (a catalog rebuilt from discs, which
-        # carry no paths) means the ISO is not on this computer.  Said
-        # before the first disc prompt.
-        if not skip_burn:
-            from lcsas.db.sessions import recorded_path
-
-            not_here = [
-                get_volume_by_id(self._conn, sv.volume_id).label
-                for sv in session_vols if recorded_path(sv.iso_path) is None
-            ]
-            if not_here:
-                raise BurnError(
-                    f"The ISO of {', '.join(not_here)} is not on this "
-                    f"computer: the catalog records no ISO path for it (a "
-                    f"catalog rebuilt from discs has none). Nothing was "
-                    f"burned.",
-                    recovery_hint=(
-                        f"To burn another disc of these volumes, stage them "
-                        f"again: lcsas stage --for-location {location}, then "
-                        f"lcsas burn --session latest --location {location}."
-                    ),
-                )
-
         # The location is created (--create-location) only once every
         # check above has passed (#1086).
         ensure_location(self._conn, location)
+
+        recorded_sv = {sv.volume_id: sv
+                       for sv in get_session_volumes(self._conn, session_id)}
+        session_vols = [recorded_sv[planned.volume_id] for planned in plan.to_burn]
 
         receipts: list[BurnReceipt] = []
         total = len(session_vols)
@@ -3131,76 +3131,6 @@ class BurnOrchestrator:
         )
         return True
 
-    def _burn_preflight(
-        self, session_id: str, session_vols: list[SessionVolume],
-    ) -> None:
-        """Refuse a session that cannot be burned, before any disc prompt.
-
-        #665: a never-burned volume whose ISO hash is empty was staged by
-        a ``lcsas stage`` that did not finish (killed during mastering or
-        ECC).  Its ISO may lack RS03 data, so it is never burned.
-
-        #862: a session whose staging folder has no session.json was
-        staged by a ``lcsas stage`` that was killed
-        (:func:`unfinished_stage_refusal`).
-        """
-        from lcsas.db.sessions import get_session, recorded_path
-
-        vols = [(sv, get_volume_by_id(self._conn, sv.volume_id))
-                for sv in session_vols]
-        incomplete = [
-            vol.label for sv, vol in vols
-            if vol.status in ("STAGING", "BURNING") and not sv.iso_sha256
-        ]
-        if incomplete:
-            raise BurnError(
-                f"Staging of {', '.join(incomplete)} did not finish: the "
-                f"ISO has no recorded hash and may lack its error-correction "
-                f"data. Nothing was burned.",
-                recovery_hint=(
-                    f"lcsas session abort {session_id}, then lcsas stage "
-                    f"again."
-                ),
-            )
-        # #958: a blank staging folder is not on this computer; the burn
-        # says its ISOs are not here.
-        session_dir = recorded_path(get_session(self._conn, session_id).staging_dir)
-        refusal = (unfinished_stage_refusal(session_dir, session_id)
-                   if session_dir is not None else None)
-        if refusal is not None:
-            raise BurnError(refusal)
-
-        # #668: a burn interrupted hard (killed, power loss) leaves its
-        # volume in BURNING.  With no disc recorded it goes back to the
-        # status it had before that burn, so this run burns it: STAGING,
-        # or BURNED when an older LCSAS moved a BURNED volume to BURNING
-        # (#810).  BURNING with a disc recorded is not a state the burn
-        # writes; refuse it rather than guess.
-        from lcsas.db.volume_copies import get_copies_for_volume
-
-        for sv, vol in vols:
-            if vol.status != "BURNING":
-                continue
-            if get_copies_for_volume(
-                self._conn, sv.volume_id, active_only=False,
-            ):
-                raise BurnError(
-                    f"Volume {vol.label} is BURNING but already has a disc "
-                    f"recorded. Nothing was burned.",
-                    recovery_hint=(
-                        f"Check it with 'lcsas catalog reconcile' and "
-                        f"'lcsas verify {vol.label} --disc'."
-                    ),
-                )
-            recovered = VolumeLifecycle(self._conn).burn_interrupted_recovered(
-                sv.volume_id,
-            )
-            _logger.warning(
-                "Volume %s was left BURNING by an interrupted burn; "
-                "resetting it to %s and burning it again.", vol.label,
-                recovered.status,
-            )
-
     def _assert_blank_media(self, device: str, label: str) -> None:
         """Refuse to burn onto a disc that already carries data (FUP-01).
 
@@ -3276,7 +3206,7 @@ class BurnOrchestrator:
             expected_hash = sv.iso_sha256
             if not expected_hash:
                 if iso_path.exists():
-                    # Only a re-burn reaches this: _burn_preflight refuses
+                    # Only a re-burn reaches this: the burn plan refuses
                     # a never-burned volume with no hash (#665), so the
                     # #370 crash case never burns.  A VERIFIED volume from
                     # a pre-Phase-13 session has no hash but may still

@@ -16,19 +16,18 @@ burn that ``burn`` refuses once a password was split after the stage
 (the hold-back warning, the hint, the staged-elsewhere lines and the
 dry run's "To burn:" line), and the dry run's "To burn:" carries
 ``--allow-other-location`` and ``--create-location``.  They were strict
-xfails before the fix.  The ``XFAIL_S4`` tests assert that the dry run
-of a session ``burn`` refuses for another reason (a stage killed hard,
-a CONSOLIDATING volume) does not print "To burn:" either; that is the
-burn plan's later slice, which makes the dry run run the burn's own
-checks.  They are ``xfail(strict=True, raises=AssertionError)``: setup
-goes through :func:`_must`, which raises ``RuntimeError``, so a broken
-setup is a hard failure and never a quiet xfail.
+xfails before the fix.  The dry run of a session ``burn`` refuses for
+another reason (a stage killed hard, a CONSOLIDATING volume) does not
+print "To burn:" either: O1 S4 made the dry run render the burn plan
+the burn itself carries out (``test_burn_plan_execution``).  Those two
+were strict xfails until then.  Setup goes through :func:`_must`, which
+raises ``RuntimeError``, so a broken setup is a hard failure.
 
 Not here, and why:
 
 - #668 (a volume left BURNING by a burn that stopped): ``burn`` resets
   it while it burns, which needs the burn itself; covered by
-  ``test_burn_keeps_status``.
+  ``test_burn_keeps_status`` and ``test_burn_plan_execution``.
 - #968's real burn: with its ISO gone the burn gets as far as the
   drive (xorriso), which a unit test has no stub for here; its dry run
   is pinned.
@@ -63,11 +62,6 @@ from tests.unit.test_burn_keeps_status import _burn, _setup
 from tests.unit.test_owner_leftovers_1144 import AFTER, _split
 from tests.unit.test_session_pipeline import _pack_content
 from tests.unit.volume_status import force_status
-
-XFAIL_S4 = pytest.mark.xfail(
-    strict=True, raises=AssertionError,
-    reason="O1 S4: 'burn --dry-run' does not run the burn's own refusals",
-)
 
 #: The day of the split :func:`_split` records with ``AFTER``.
 DAY = "2999-01-01"
@@ -674,7 +668,6 @@ def test_burn_refuses_an_unfinished_stage(waiting, no_drive, caplog):
     ]
 
 
-@XFAIL_S4
 def test_dry_run_of_an_unfinished_stage_names_no_burn(waiting, caplog):
     folder = Path(waiting["conn"].execute(
         "SELECT staging_dir FROM burn_sessions").fetchone()[0])
@@ -698,7 +691,6 @@ def test_burn_refuses_a_consolidating_volume(burned, no_drive, caplog):
     ]
 
 
-@XFAIL_S4
 def test_dry_run_of_a_consolidating_volume_names_no_burn(burned, caplog):
     force_status(burned["conn"], burned["volume_id"], "CONSOLIDATING")
     burned["conn"].commit()
