@@ -249,6 +249,7 @@ output of plain `lcsas status` is unchanged.
   "lost_discs": [],
   "meta_discs": [{"burn_date": "2026-11-12T09:30:00+00:00", "disc_number": 1, "location": "Home_Shelf", "lcsas_version": "1.0.0"}],
   "staged_before_split": [],
+  "split_drift": [],
   "unregistered_tables": [],
   "unchecked_tables": []
 }
@@ -322,6 +323,16 @@ output of plain `lcsas status` is unchanged.
   newest split; for it, `lcsas session abort ID` comes first, since
   `stage --clean` refuses the session while a volume of it was never
   burned, and the abort removes all its ISOs.
+- `split_drift` lists each active repository whose split in lcsas.toml
+  disagrees with the split the catalog records (split drift), as
+  `{"repository": NAME, "text": TEXT}` (#1160): `NAME` is its catalog
+  name, and `TEXT` is the sentence the next `lcsas stage` refuses with,
+  its commands written with the `--config` you typed. The text output
+  gives the same sentence on a `WARNING:` line. The discs and the
+  estate card state the split the catalog records, so fix lcsas.toml
+  (or record or clear the split, as the sentence says) before the next
+  stage. A retired repository is never listed, and a catalog older than
+  schema v9 (which records no split) lists none.
 - `unregistered_tables` lists each `[repos.<name>]` table that no
   catalog repository is joined to by its mirror path, its name or its
   catalog ID, as `{"table": NAME, "mirror_path": PATH, "scan_first":

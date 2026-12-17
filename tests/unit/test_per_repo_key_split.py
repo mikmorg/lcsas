@@ -31,11 +31,15 @@ from lcsas.config.settings import (
 )
 from lcsas.config.table_join import Reads, TableJoin
 from lcsas.db.connection import get_connection, get_memory_connection
-from lcsas.db.password_state import password_states
+from lcsas.db.password_state import PasswordStates, password_states
 from lcsas.db.repos import register_repo
 from lcsas.db.schema import create_all, ensure_schema
 from lcsas.meta.builder import MetaVolumeBuilder
-from lcsas.staging.metadata import HolographicInjector, split_view
+from lcsas.staging.metadata import (
+    HolographicInjector,
+    share_recovery_lines,
+    split_view,
+)
 from tests.unit.split_rows import write_split_row
 
 # ---------------------------------------------------------------------------
@@ -71,12 +75,29 @@ def _mixed_config(tmp_path: Path) -> LCSASConfig:
     )
 
 
-def _render(tmp_path: Path, config: LCSASConfig, name: str, **kw) -> dict:
+def _states(config: LCSASConfig, **records: tuple[int, int]) -> PasswordStates:
+    """The password states of a v9+ catalog that registers each table of
+    *config* (as ``uuid-<name>``, at its mirror path) and records the
+    splits *records* gives (name -> K/N), read by the config join."""
+    conn = get_memory_connection()
+    create_all(conn)
+    for name, repo in sorted(config.repositories.items()):
+        register_repo(conn, f"uuid-{name}", name, str(repo.mirror_path))
+    for split_id, (name, (k, n)) in enumerate(sorted(records.items()), 1):
+        write_split_row(conn, f"uuid-{name}", k, n, split_id)
+    return password_states(
+        conn, config, TableJoin.of(conn, config, reads=Reads.NONE))
+
+
+def _render(
+    tmp_path: Path, config: LCSASConfig, name: str,
+    states: PasswordStates | None = None,
+) -> dict:
     root = tmp_path / name
     root.mkdir()
     injector = HolographicInjector(root)
-    injector.write_start_here(config, **kw)
-    injector.write_key_info(config, **kw)
+    injector.write_start_here(config, states)
+    injector.write_key_info(config, states)
     return {
         f: (root / f).read_text(encoding="utf-8")
         for f in ("START_HERE.txt", "PASSWORD_INFO.txt")
@@ -260,9 +281,8 @@ def test_mixed_archive_disc_text_names_each_repository(tmp_path: Path) -> None:
 
 
 def test_recorded_kn_wins_per_repository(tmp_path: Path) -> None:
-    texts = _render(
-        tmp_path, _mixed_config(tmp_path), "rec", recorded={"photos": (3, 4)},
-    )
+    config = _mixed_config(tmp_path)
+    texts = _render(tmp_path, config, "rec", _states(config, photos=(3, 4)))
     for text in texts.values():
         assert "photos : any 3 of 4 share cards" in text
         assert "any 2 of 3" not in text
@@ -271,25 +291,44 @@ def test_recorded_kn_wins_per_repository(tmp_path: Path) -> None:
 def test_unrecorded_set_never_borrows_another_sets_record(
     tmp_path: Path,
 ) -> None:
-    """#626: two split sets, only photos has a record (3 of 4).  The burn
-    passes that record as ``escrow_override`` too (the first record on
-    the volume).  videos has no record: its text gives its config K/N
-    (3 of 5), never photos' 3 of 4."""
+    """#626: two split sets, only photos has a record (3 of 4).  Before
+    #1160 fork 1 the burn also passed that record as one archive-wide
+    K/N (``escrow_override``), which a set with no record of its own
+    could borrow.  Now each page states each set's own stated split
+    (``state.split``) and nothing else: no page writer takes an
+    archive-wide K/N, so the borrowing cannot be expressed."""
+    import inspect
+
+    for writer in (split_view, share_recovery_lines,
+                   HolographicInjector.write_start_here,
+                   HolographicInjector.write_key_info):
+        params = inspect.signature(writer).parameters
+        assert "escrow_override" not in params, writer.__name__
+        assert "recorded" not in params, writer.__name__
+        assert "states" in params, writer.__name__
+
     config = _mixed_config(tmp_path)
     config.repositories["videos"] = _repo(
         tmp_path, "videos", key_split=True, key_threshold=3, key_shares=5,
     )
-    kw = {"recorded": {"photos": (3, 4)}, "escrow_override": (3, 4)}
-    view = split_view(config, **kw)
+    # The record wins (v9+): videos has none, so it is not split (split
+    # drift, which 'stage' refuses), and never shows photos' 3 of 4.
+    states = _states(config, photos=(3, 4))
+    view = split_view(config, states)
     assert view is not None
-    assert view.by_repo == {"photos": (3, 4), "videos": (3, 5)}
-    texts = _render(tmp_path, config, "borrow", **kw)
+    assert view.by_repo == {"photos": (3, 4)}
+    texts = _render(tmp_path, config, "borrow", states)
     info = texts["PASSWORD_INFO.txt"]
     for text in texts.values():
         assert "photos : any 3 of 4 share cards" in text
-        assert "videos : any 3 of 5 share cards" in text
+        assert "videos : any" not in text
     videos = info[info.index("Backup set: videos"):]
-    assert "Password: SPLIT into 5 share cards (any 3 rebuild it)" in videos
+    videos = videos[:videos.index("\n\n")]
+    assert "Password: an ordinary password (not split)" in videos
+    # No catalog: each set's own config split, never another's.
+    view = split_view(config)
+    assert view is not None
+    assert view.by_repo == {"photos": (2, 3), "videos": (3, 5)}
 
 
 def test_repositories_split_differently_get_the_list(tmp_path: Path) -> None:
@@ -402,7 +441,7 @@ def test_meta_pages_name_no_backup_set_or_split(tmp_path: Path) -> None:
                 "every backup set.") in flat, (name, text)
         assert "PASSWORD_INFO.txt" in flat, name
     # What the META pages leave out is on every data disc.
-    data = _render(tmp_path, config, "data", recorded={"photos": (3, 4)})
+    data = _render(tmp_path, config, "data", _states(config, photos=(3, 4)))
     assert "photos : any 3 of 4 share cards" in data["START_HERE.txt"]
     assert "Backup set: documents" in data["PASSWORD_INFO.txt"]
     assert "lcsas-shares" in data["PASSWORD_INFO.txt"]

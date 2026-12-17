@@ -126,9 +126,11 @@ theft.
   > `[defaults]`) disagree with its recorded split — so discs
   > can never print instructions that contradict the real split (e.g. config
   > says "any 2" while the split was 3-of-5, or `split=true` with no split
-  > ever performed). The disc's K/N is taken from the recorded split when one
-  > exists. `--allow-split-drift` overrides the abort for multi-config edge
-  > cases (logged as a volume event).
+  > ever performed). Every page of a disc, its backup set markers and the
+  > estate card state the split the catalog records: whether a password is
+  > split, and its K/N (#1160). `lcsas status`, `lcsas estate card` and
+  > `lcsas meta build` warn of drift. `--allow-split-drift` overrides the
+  > abort for multi-config edge cases (logged as a volume event).
   >
   > If you abandon a split and go back to a single password, set
   > `split = false` and run `lcsas --config ... password unsplit --repo R`.

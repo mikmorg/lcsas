@@ -26,6 +26,7 @@ from lcsas.log import get_logger
 if TYPE_CHECKING:
     from lcsas.config.settings import LCSASConfig
     from lcsas.config.table_join import Reads
+    from lcsas.db.password_state import PasswordStates
 
 logger = get_logger()
 
@@ -51,10 +52,10 @@ def cmd_estate_card(args: argparse.Namespace) -> int:
     )
 
     disc_count: int | None = None
-    recorded: dict[str, tuple[int, int]] = {}
-    card_recorded: dict[str, tuple[int, int]] = {}
+    # No catalog: the config's split (password_states(None, config)).
+    states: PasswordStates | None = None
+    card_states: PasswordStates | None = None
     retired: tuple[str, ...] = ()
-    record_wins = False
     drift: list[str] = []
     # No catalog yet: no table is joined to anything, and the card names
     # the tables of lcsas.toml, as it always did.
@@ -64,33 +65,32 @@ def cmd_estate_card(args: argparse.Namespace) -> int:
         # #684: ensure_schema may migrate the catalog, so it runs under
         # the catalog lock like every other writer.
         with _open_catalog(args, db_path=db_path) as conn:
-            disc_count, recorded, retired = card_catalog_facts(conn, config)
-            # #1160 decision 7 (#1212): the card shows the split the
-            # catalog records, and says where lcsas.toml disagrees.
+            disc_count, states, retired = card_catalog_facts(conn, config)
+            # #1160 decision 7 (#1212), fork 1: the card shows the split
+            # the catalog records (each set's stated split), and says
+            # where lcsas.toml disagrees.
             from lcsas.db.password_state import (
                 can_record_splits,
                 password_states,
             )
-            record_wins = can_record_splits(conn)
             drift = (split_drift(conn, config, _typed_globals(args))
-                     if record_wins else [])
+                     if can_record_splits(conn) else [])
             # The stage's join depth, so the card lists what the discs do;
             # and the join 'status' makes, to compare with (#427).
             from lcsas.config.table_join import Reads, TableJoin
             sets_config = card_sets_config(conn, config, reads=Reads.PATHS)
             status_config = card_sets_config(conn, config, reads=Reads.NONE)
-            # The records by the card's own join (#1212): with the record
+            # The states by the card's own join (#1212): with the record
             # winning, a table the PATHS join places and the NONE join
             # does not (a symlink of the mirror path, before the first
             # scan) must still find its repository's record.
-            card_recorded = password_states(
+            card_states = password_states(
                 conn, config, TableJoin.of(conn, config, reads=Reads.PATHS),
-            ).card_recorded_kn()
+            )
 
-    card = _render_card(sets_config, disc_count=disc_count,
-                        recorded=card_recorded, retired=retired,
-                        card_date=date.today().isoformat(),
-                        record_wins=record_wins)
+    card = _render_card(sets_config, states=card_states,
+                        disc_count=disc_count, retired=retired,
+                        card_date=date.today().isoformat())
 
     if args.output is not None:
         args.output.write_text(card, encoding="utf-8")
@@ -107,17 +107,19 @@ def cmd_estate_card(args: argparse.Namespace) -> int:
         # printed card is out of date.
         _record_card_printed(
             db_path, date.today().isoformat(),
-            _fingerprint(sets_config, card_recorded, retired, record_wins),
-            _fingerprint(status_config, recorded, retired, record_wins),
+            _fingerprint(sets_config, card_states, retired),
+            _fingerprint(status_config, states, retired),
         )
     if drift:
         # On stderr: with no --output the card itself is on stdout.
         from lcsas.log import log_to_stderr
         with log_to_stderr():
             for message in drift:
+                # #1160 fork 1: a WARNING line, as 'status' and the
+                # meta build give it.
                 logger.warning(
-                    "%s Print the estate card again once lcsas.toml and the "
-                    "catalog agree.", message,
+                    "WARNING: %s Print the estate card again once "
+                    "lcsas.toml and the catalog agree.", message,
                 )
     return 0
 
@@ -134,22 +136,14 @@ def split_drift(
     the card's own join has said why."""
     from lcsas.config.table_join import Reads, TableJoin
     from lcsas.db.password_state import password_states
-    from lcsas.db.repos import REPO_STATUS_RETIRED
 
     try:
         join = TableJoin.of(conn, config, reads=Reads.PATHS)
-        states = password_states(conn, config, join)
-        out: list[str] = []
-        for repo in sorted(join.repositories, key=lambda r: r.name):
-            if repo.status == REPO_STATUS_RETIRED:
-                continue
-            drift = states.first_drift(within=[repo.repo_id])
-            if drift is not None:
-                out.append(drift.message(commands))
+        drifts = password_states(conn, config, join).drifts()
     except (sqlite3.Error, ValueError) as e:
         logger.debug("Split drift check skipped: %s", e)
         return []
-    return out
+    return [drift.message(commands) for drift in drifts]
 
 
 def card_sets_config(
@@ -176,10 +170,11 @@ def card_sets_config(
 
 def card_catalog_facts(
     conn: sqlite3.Connection, config: LCSASConfig,
-) -> tuple[int | None, dict[str, tuple[int, int]], tuple[str, ...]]:
+) -> tuple[int | None, PasswordStates, tuple[str, ...]]:
     """What the estate card reads from the catalog: the number of data
-    discs the heir can hold, the splits recorded by set name, and one
-    sentence per retired backup set."""
+    discs the heir can hold, the password states by the join 'status'
+    makes (``Reads.NONE``: each set's stated split), and one sentence
+    per retired backup set."""
     from lcsas.constants import (
         STATUS_BURNED,
         STATUS_CONSOLIDATING,
@@ -217,33 +212,33 @@ def card_catalog_facts(
     # config's K/N.
     from lcsas.config.table_join import Reads, TableJoin
     from lcsas.db.password_state import password_states
-    recorded = password_states(
-        conn, config, TableJoin.of(conn, config, reads=Reads.NONE),
-    ).card_recorded_kn()
-    return disc_count, recorded, retired
+    states = password_states(
+        conn, config, TableJoin.of(conn, config, reads=Reads.NONE))
+    return disc_count, states, retired
 
 
 def _render_card(
     config: LCSASConfig,
     *,
+    states: PasswordStates | None = None,
     disc_count: int | None,
-    recorded: dict[str, tuple[int, int]],
     retired: tuple[str, ...],
     card_date: str,
-    record_wins: bool = False,
 ) -> str:
     """The estate card text for *config* and the catalog facts.
 
-    *record_wins*: a catalog that records splits is there, and the card
-    shows each backup set split exactly as it records (#1160 decision 7,
-    #1212); without one, the config's split."""
+    *states*: the password states, read with the join *config* came
+    from.  The card states each backup set's stated split, as the disc
+    pages do (``split_view``): on a catalog that records splits, each set
+    split exactly as it records (#1160 decision 7, #1212, fork 1); before
+    v9, or with no catalog (None), the config's split."""
     # The card text is frozen in main.py; imported here, not at the top,
     # because main.py imports this module.
     from lcsas.cli.main import _estate_card_text
     from lcsas.config.owner_text import OwnerText
     from lcsas.staging.metadata import split_view
 
-    view = split_view(config, recorded=recorded, record_wins=record_wins)
+    view = split_view(config, states)
     uniform = view.uniform if view is not None else None
     mixed = view is not None and uniform is None
     owner_text = OwnerText.of(config)
@@ -267,9 +262,8 @@ def _render_card(
 
 def _fingerprint(
     config: LCSASConfig,
-    recorded: dict[str, tuple[int, int]],
+    states: PasswordStates | None,
     retired: tuple[str, ...],
-    record_wins: bool = False,
 ) -> str:
     """A hash of the card without its date and disc count (#1044).
 
@@ -278,9 +272,8 @@ def _fingerprint(
     Not with each burn: the disc count goes up with every disc, and the
     heir starts from the highest-numbered disc whatever the card says.
     """
-    text = _render_card(config, disc_count=None, recorded=recorded,
-                        retired=retired, card_date="",
-                        record_wins=record_wins)
+    text = _render_card(config, states=states, disc_count=None,
+                        retired=retired, card_date="")
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -329,12 +322,11 @@ def estate_card_out_of_date(
     the first burn, or by an LCSAS that kept no record, counts as none).
     """
     from lcsas.config.table_join import Reads
-    from lcsas.db.password_state import can_record_splits
 
     try:
-        disc_count, recorded, retired = card_catalog_facts(conn, config)
+        disc_count, states, retired = card_catalog_facts(conn, config)
         now = _fingerprint(card_sets_config(conn, config, reads=Reads.NONE),
-                           recorded, retired, can_record_splits(conn))
+                           states, retired)
     except (sqlite3.Error, ValueError) as e:
         logger.debug("Estate card check skipped: %s", e)
         return None

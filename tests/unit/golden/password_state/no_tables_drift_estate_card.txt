@@ -30,14 +30,16 @@ FIRST STEP — start the restore
   lists them): the newest data disc, the backup set, the folder
   to restore into, then the password.
 
-THE PASSWORD IS SPLIT INTO SHARE CARDS
-  Any 2 of 3 share cards reconstruct the
-  password; fewer reveal nothing.  Share holders:
+SOME PASSWORDS ARE SPLIT INTO SHARE CARDS
+  photos: any 3 of 5 share cards rebuild its password
+  documents: an ordinary password (not split)
+  Fewer cards reveal nothing.  Share holders (and backup set):
     1. ______________________   2. ______________________
-    3. ______________________
-  When the restore gets to the password, it asks for the share
-  cards instead: type the words of one card at each question
-  (each share card says how).
+    3. ______________________   4. ______________________
+    5. ______________________
+  For a split backup set, when the restore gets to the
+  password it asks for the share cards instead: type the words
+  of one card at each question (each share card says how).
   If the restore does not ask for the cards, rebuild the
   password by hand: put each card's words in a text file,
   then on the LCSAS_META disc run
