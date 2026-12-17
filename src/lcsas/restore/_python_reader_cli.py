@@ -19,7 +19,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from lcsas.restore.restic_fallback import (
@@ -176,7 +176,9 @@ def _aborted() -> int:
 def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
     """The command line, or argparse's SystemExit: ``--help``, or a
     usage error (exit 2) for a bad argument or a missing --repo
-    folder or password file."""
+    folder or password file.  A path that cannot be checked (#1164: a
+    folder above it that cannot be searched) is left to the run
+    phase, which says what stops it."""
     parser = build_parser(None if argv is None else PROG)
     tokens = sys.argv[1:] if argv is None else list(argv)
 
@@ -195,11 +197,25 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
     repo_path = Path(args.repo)
     pw_file = Path(args.password_file)
 
-    if not repo_path.is_dir():
+    if _not_there(repo_path.is_dir):
         parser.error(f"Repository path not found: {repo_path}")
-    if not pw_file.is_file():
+    if _not_there(pw_file.is_file):
         parser.error(f"Password file not found: {pw_file}")
     return args
+
+
+def _not_there(check: Callable[[], bool]) -> bool:
+    """True when *check* (a path's is_dir or is_file) says no.
+
+    On Python 3.11 and 3.12 those raise PermissionError (or another
+    OSError) where a folder above the path cannot be searched.  That
+    is no "not found" (exit 2, a usage error): the run phase opens the
+    path and says "restore could not start", exit 1, as tier 1 says it
+    cannot read the file (#1164)."""
+    try:
+        return not check()
+    except OSError:
+        return False
 
 
 def _run(args: argparse.Namespace) -> int:

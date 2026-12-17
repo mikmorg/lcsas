@@ -340,3 +340,40 @@ def test_a_catalog_that_cannot_be_checked_is_not_used(
     assert "could not start" not in ran.err
     assert "Traceback" not in ran.err
     assert (tmp_path / "out" / "a.txt").read_bytes() == b"alpha\n"
+
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0,
+                    reason="root searches a mode-000 folder")
+@pytest.mark.parametrize("which", ["password file", "repository"])
+def test_a_path_under_a_folder_that_cannot_be_searched_is_one_line(
+    reader, tmp_path: Path, which: str,
+) -> None:
+    """The parse's is_file()/is_dir() raise there (Python 3.11, 3.12):
+    not "not found" (exit 2), but the run phase's line, exit 1, as tier
+    1 cannot read it either (#1164 review; a traceback before)."""
+    repo = build_repo(tmp_path, {"a.txt": b"alpha\n"})
+    pw = tmp_path / "pw"
+    pw.write_bytes(PASSWORD + b"\n")
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    if which == "password file":
+        pw = locked / "pw"
+        pw.write_bytes(PASSWORD + b"\n")
+        first = f"[Errno 13] Permission denied: {str(pw)!r}"
+    else:
+        repo = repo.rename(locked / "repo")
+        first = f"[Errno 13] Permission denied: {str(repo / 'keys')!r}"
+    locked.chmod(0)
+    try:
+        ran = reader.restore(repo, pw, tmp_path / "out", "--interactive",
+                             "off")
+    finally:
+        locked.chmod(0o700)
+    assert ran.code == 1, ran.err
+    assert ran.err.splitlines()[-2:] == [
+        f"[lcsas-restore] restore could not start: PermissionError: {first}",
+        _CHECK_PASSWORD,
+    ], ran.err
+    assert "Traceback" not in ran.err
+    assert "error:" not in ran.err
+    assert ran.out == ""
