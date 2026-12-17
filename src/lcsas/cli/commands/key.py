@@ -1049,9 +1049,9 @@ def _record_existing_split(args: argparse.Namespace) -> int:
         # The split's own date: the day the cards print, else unknown;
         # either way made before now, when it is recorded (#1159).
         when = next(iter(split_on)) if split_on else None
+        made = SplitDate.from_card(when)
         _record_split_by_name(
-            conn, name, k, n, split_id, config, key_file,
-            made=SplitDate.from_card(when),
+            conn, name, k, n, split_id, config, key_file, made=made,
         )
 
     from lcsas.utils.timestamps import utc_now
@@ -1060,7 +1060,7 @@ def _record_existing_split(args: argparse.Namespace) -> int:
         "%d-of-%d split of repository '%s' (split ID %05d%s) from its cards. "
         "No shares were made.",
         utc_now(), k, n, name,
-        split_id, f", split on {when}" if when else "",
+        split_id, f", split on {when}" if made.precision == "day" else "",
     )
     print(
         f"Recorded the existing {k}-of-{n} split of repository '{name}' "
