@@ -546,6 +546,9 @@ class TestDisplays:
             conn.close()
         (tmp_path / "mirror_base").mkdir()
         (tmp_path / "staging").mkdir()
+        # A finished stage's session.json (#862): the dry run renders the
+        # burn plan, which refuses a staging folder without one.
+        (tmp_path / "staging" / "session.json").write_text("{}\n")
         cfg = tmp_path / "lcsas.toml"
         cfg.write_text("\n".join([
             "[paths]",

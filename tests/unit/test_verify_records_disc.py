@@ -70,6 +70,9 @@ def _catalog(tmp_path: Path, status: str = "VERIFIED",
         iso = tmp_path / "staging" / f"{LABEL}.iso"
         iso.parent.mkdir()
         iso.write_bytes(b"\0" * 4096)
+        # A finished stage leaves its session.json (#862): without it
+        # the burn, and every hint over its plan, refuses the session.
+        (iso.parent / "session.json").write_text("{}\n")
         create_session(conn, "BD25", str(iso.parent), session_id="s1")
         add_session_volume(conn, "s1", vol.volume_id, str(iso),
                            iso_sha256="ab" * 32, iso_size_bytes=4096)

@@ -289,8 +289,8 @@ class TestVerifyAndBurnFailure:
         iso_sha256='' while its ISO is still on disk.  Verify must RE-HASH
         the ISO and do the full read-back comparison, not downgrade to
         readability-only (which would pass any readable disc).  A
-        never-burned volume with no hash is refused earlier, by
-        _burn_preflight (#665)."""
+        never-burned volume with no hash is refused earlier, by the
+        burn plan (#665)."""
         from lcsas.db.models import SessionVolume
         from lcsas.utils.hashing import sha256_file
 

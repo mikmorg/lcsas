@@ -792,8 +792,8 @@ def _split_on_json(made: SplitDate) -> str:
 
 def _partial_step(conn: sqlite3.Connection, session_id: str) -> str:
     """The step a PARTIAL session's warning names: burn it again, or,
-    when ``burn`` refuses that (staged before a password split, #1150),
-    the split's fix."""
+    when ``burn`` refuses that, the refusal's fix (a split's, #1150, or
+    any other: O1 fork 1)."""
     plan = plan_burn(conn, session_id, ANY_LOCATION)
     if plan.refused:
         return plan.next_step
@@ -816,7 +816,7 @@ def _single_disc_burn(
               for v in live_map.get(p.pack_id, [])}
     holders = [ws for ws in kept_sessions(conn) if labels & set(ws.labels)]
     return not holders or any(
-        not plan_burn(conn, ws.session_id, ANY_LOCATION).refused
+        not plan_burn(conn, ws.session_id, ANY_LOCATION).split_refused
         for ws in holders
     )
 
@@ -1157,10 +1157,11 @@ def _cmd_status(args: argparse.Namespace) -> int:
         split_late += kept_split_after_stage(conn)
         # #1150: no line names a burn that 'burn' refuses for that reason.
         # A waiting session it refuses is left out of "Burn them with:";
-        # its split warning (split_late) gives the fix.
+        # its split warning (split_late) gives the fix.  Only a split's
+        # refusal: no warning here gives another refusal's fix (O1 S5).
         burn_cmds = [
             (ws, labels) for ws, labels in burn_cmds
-            if not plan_burn(conn, ws.session_id, ws.location).refused
+            if not plan_burn(conn, ws.session_id, ws.location).split_refused
         ]
         # #1204: sessions staged by rc7 or older, whose location is not
         # known.  After the #1150 filter: a session 'burn' refuses gets

@@ -569,7 +569,11 @@ the same volumes to a different location.
   cards rebuild the password. The error names the remedy: `lcsas session
   abort <id>`, then `lcsas stage --for-location <name>`. `lcsas status`
   and `lcsas burn --dry-run` warn of the same session
-  (`split_after_stage` in `src/lcsas/burn/next_step.py`). `lcsas
+  (`split_after_stage` in `src/lcsas/burn/next_step.py`).
+  `BurnOrchestrator.burn_session` refuses it itself too, before any
+  catalog write, also with `skip_burn` (O1 S4: its burn plan refuses
+  it); before, only `lcsas burn` checked, and a direct call went on to
+  the drive, or with `skip_burn` returned a receipt. `lcsas
   burn-iso` opens no catalog, so it cannot tell. `lcsas catalog
   import-receipts` records a disc that `burn-iso` burned from such a
   session after the split, and then warns with the burned-volume fix
@@ -614,6 +618,27 @@ the same volumes to a different location.
   refusal of a receipt whose ISO hash is not the staged one, which
   otherwise ends "Copy the ISO again, check it with sha256sum, and
   re-burn." (#1159, `reburn_refused_fix`).
+  When `lcsas burn` refuses that burn for another reason (a stage that
+  did not finish, a volume `BURNING` with a disc recorded, a volume that
+  may not be burned such as a `CONSOLIDATING` one, an ISO not on this
+  computer), six of these hints give that refusal's fix: its message
+  without "Nothing was burned.", then its hint (owner decision
+  2026-12-12, O1 S4). They are the lists `lcsas burn` prints without
+  `--session`, `lcsas status`'s PARTIAL-session line, the refusal of
+  `lcsas stage --clean` (which says "Re-burning the session is
+  refused.", the fix, and "Or abort it (...)" unless the fix already
+  names the abort), the refusal of `lcsas stage` while a session
+  waits, the needs-re-burn lines (`reburn_hint`; `consolidate
+  --deprecate`'s refusal when the new volumes have no disc at a
+  location yet asks the burn plan the same way), and `lcsas burn`'s
+  refusal of a `--location` the volumes were not staged for. The others name the burn as before
+  for any refusal but a split's (`BurnPlan.split_refused`; O1 S5
+  reworks them): `lcsas stage`'s warning and "No packs need staging"
+  hint, the "To try again:" of a failed replacement disc
+  (`replacement_hint`), `catalog import-receipts`'s hash-mismatch
+  sentence (`reburn_refused_fix`), the texts for a session staged by
+  rc7 or older (#1204), and `lcsas status`'s "Burn them with:" list and
+  single-disc line.
   `lcsas burn --dry-run` warns of the
   refusal and then names no burn ("[DRY RUN] Nothing was burned.");
   otherwise its "To burn:" command carries the `--reburn` and
@@ -715,6 +740,11 @@ use `lcsas stage --dry-run` instead (next section).
 
 - Log lines like `[DRY RUN] Session <sid>: N volume(s)` followed by
   per-volume status. No catalog mutation, no device I/O.
+- The dry run renders the burn plan the burn itself carries out
+  (`plan_burn`): for every refusal of the burn it prints `WARNING:`, the
+  refusal's fix and "A burn refuses this session.", then "[DRY RUN]
+  Nothing was burned." with no "To burn:" command. It exits 0 either
+  way (owner decision 2026-12-12).
 
 **Variant axes that apply:**
 
@@ -730,8 +760,11 @@ use `lcsas stage --dry-run` instead (next section).
   split gets a `WARNING:` line with the fix and no "To burn:" command
   (#1155); otherwise "To burn:" carries `--allow-other-location` when
   it was given and `--create-location` when the location is new.
-- Gaps: the dry run of a killed stage or a CONSOLIDATING volume still
-  prints "To burn:" though the burn refuses it (strict xfails; O1 S4).
+- `tests/unit/test_burn_plan_execution.py` pins that the dry run warns
+  of exactly what the burn refuses with (a killed or incomplete stage, a
+  `CONSOLIDATING` volume, a blank ISO path, a volume `BURNING` with a
+  disc), and that `burn_session` refuses, before any catalog write, if
+  and only if its burn plan does.
 
 **Source refs:** `cmd_burn_session` (dry-run branch) in
 `src/lcsas/cli/commands/burn.py`.
@@ -1021,7 +1054,8 @@ Volume statuses (set by the `VolumeLifecycle` events in
   no disc recorded back to the status it had before that burn (`STAGING`,
   or `BURNED` when an older LCSAS moved a `BURNED` volume to `BURNING`)
   and burns it, and it checks this before it asks for a blank disc (#668,
-  #810).
+  #810). A burn that is refused (for any reason in its burn plan) puts
+  nothing back: the next burn that is not refused does (O1 S4).
 - **`BURNED`** — a disc of the volume exists, but no verified disc is
   recorded: a catalog rebuilt from discs records the newest discs like
   this (no disc record), and `catalog import-receipts` records a disc

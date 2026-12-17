@@ -596,33 +596,41 @@ def _fewer_locations_text(
 
     where = ", ".join(f"{len(packs)} at {loc}"
                       for loc, packs in short.fewer_locations.items())
-    steps: list[str] = []
+    commands: list[str] = []
+    fixes: list[str] = []
     for location, vids in short.successors.items():
         for vid in vids:
             session = retained_iso_session(conn, vid)
             if session is None:
                 continue
-            # #1147: never a burn that 'burn' refuses (staged before a
-            # password split): its fix instead, as reburn_hint gives.
-            # Not --reburn: the volume has no disc in service there (a
-            # disc there would be in to_verify, not here).
+            # #1147: never a burn that 'burn' refuses: the fix of its
+            # refusal instead (a split's, or any other: O1 fork 1), as
+            # reburn_hint gives.  Not --reburn: the volume has no disc in
+            # service there (a disc there would be in to_verify, not here).
             plan = plan_burn(conn, session, location)
-            step = (plan.next_step if plan.refused
-                    else f"'{plan.command}'")
-            if step not in steps:
-                steps.append(step)
+            if plan.refused:
+                if plan.next_step not in fixes:
+                    fixes.append(plan.next_step)
+            elif f"'{plan.command}'" not in commands:
+                commands.append(f"'{plan.command}'")
     text = (
         f"Cannot deprecate volume {label}: no other disc in service at the "
         f"same location holds some of its packs ({where}), so retiring its "
         f"disc(s) there would leave that location without them. "
     )
-    if steps:
-        text += f"Burn the new volume(s) there first: {', '.join(steps)}. "
-    else:
+    if commands:
+        text += f"Burn the new volume(s) there first: {', '.join(commands)}. "
+    if fixes:
+        # Each fix is sentences of its own, ending with a full stop.
+        text += (f"{'Another' if commands else 'A'} burn of the new "
+                 f"volume(s) there is refused. {' '.join(fixes)} ")
+    if not commands and not fixes:
         text += ("No ISO image of the volume(s) holding them is left in "
                  "the staging area to burn a disc there from. ")
+    again = ("Or, to deprecate it without that burn, run the same command "
+             "again" if fixes else "Or run it again")
     return text + (
-        f"Or run it again with --allow-fewer-locations: "
+        f"{again} with --allow-fewer-locations: "
         f"{stage_back_text(list(short.fewer_locations))}.")
 
 

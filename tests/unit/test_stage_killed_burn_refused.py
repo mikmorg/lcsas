@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from lcsas.burn.next_step import plan_burn
 from lcsas.burn.orchestrator import (
     SESSION_MANIFEST,
     unfinished_stage_refusal,
@@ -150,7 +151,7 @@ def test_a_finished_stage_and_a_cleaned_partial_stage_have_the_marker(
     session_dir = Path(sv.iso_path).parent
     assert (session_dir / SESSION_MANIFEST).is_file()
     assert unfinished_stage_refusal(session_dir, session_id) is None
-    orch._burn_preflight(session_id, [sv])  # does not raise
+    assert plan_burn(conn, session_id).refusals == ()  # burnable
 
 
 def test_no_staging_folder_is_left_to_the_iso_check(tmp_path):
