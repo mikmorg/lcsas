@@ -868,21 +868,33 @@ class MetaVolumeBuilder:
             "Fix the cause and run 'lcsas meta build' again.\n",
         )
 
-    def _join(self, conn: sqlite3.Connection) -> TableJoin:
+    def _join(
+        self, conn: sqlite3.Connection, *, name_key_files: bool = False,
+    ) -> TableJoin:
         """The config join of the build's config and *conn*: the one
         answer to which ``[repos.<name>]`` table each catalog repository
         has, for both its mirror and its marker.  It may resolve mirror
-        paths (``Reads.PATHS``)."""
+        paths (``Reads.PATHS``).  With *name_key_files* it also applies
+        rule (b) of the join, with a time bound (#1167, #427):
+        :meth:`_require_joinable_tables` only."""
         from lcsas.config.table_join import Reads, TableJoin
 
-        return TableJoin.of(conn, self._config, reads=Reads.PATHS)
+        if not name_key_files:
+            return TableJoin.of(conn, self._config, reads=Reads.PATHS)
+        from lcsas.utils.fs import MIRROR_PROBE_TIMEOUT_S
+
+        return TableJoin.of(conn, self._config, reads=Reads.PATHS,
+                            name_key_files=MIRROR_PROBE_TIMEOUT_S)
 
     def _require_joinable_tables(self) -> None:
         """Owner decision 4 (#1160): a ``[repos.<name>]`` table the config
         join refuses stops the build before anything is written, naming
         every refused table: which repository's metadata and marker its
         mirror gives would be a guess.  Nothing to check without a config
-        or a catalog."""
+        or a catalog.  That join applies rule (b) too (#1167): a table
+        placed by its name whose mirror holds another repository's key
+        file is refused, or the META disc would carry that repository's
+        metadata and marker as the table's."""
         if self._config is None or self._catalog_db_path is None:
             return
         src = Path(self._catalog_db_path)
@@ -894,7 +906,7 @@ class MetaVolumeBuilder:
 
         try:
             with read_catalog(src) as conn:
-                join = self._join(conn)
+                join = self._join(conn, name_key_files=True)
         except sqlite3.DatabaseError:
             return  # _bundle_metadata says what it cannot read
         try:
