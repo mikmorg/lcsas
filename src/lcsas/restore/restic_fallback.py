@@ -999,6 +999,10 @@ _PARSE_ERRORS: tuple[type[BaseException], ...] = (
     ValueError, TypeError, KeyError, AttributeError, *_ZSTD_ERRORS,
 )
 
+#: The same, for the owner side's checks of a mirror (#1277), which may
+#: not import a private name (tests/unit/test_import_boundaries.py).
+PARSE_ERRORS = _PARSE_ERRORS
+
 _T = TypeVar("_T")
 
 
@@ -1540,7 +1544,7 @@ class Repository:
         # _log is looked up at each call, so a replaced _log is used.
         self._search = search if search is not None else DiscSearch(
             [path / "data"], repo_data=path / "data", interactive=False,
-            log=lambda msg: _log(msg),
+            log=lambda msg: _log(msg), prompt_out=_say_unless_quiet,
         )
         self._skip_damaged = skip_damaged
         self._blob_index: dict[str, BlobLocation] = {}
@@ -1868,12 +1872,17 @@ class Repository:
             )
         except FileNotFoundError as exc:
             # A copy that was found but could not be read is set aside
-            # and the search ends here too: it is unreadable, not missing.
-            why = ("pack unreadable"
-                   if self._search.pack_was_unreadable(loc.pack_id)
-                   else "pack not found")
-            _with_reason(exc, f"{why}: {loc.pack_id}")
-            raise
+            # and the search ends here too: it is unreadable, not missing,
+            # on screen (#1277) as in RESTORE_FAILURES.txt.
+            if not self._search.pack_was_unreadable(loc.pack_id):
+                _with_reason(exc, f"pack not found: {loc.pack_id}")
+                raise
+            unreadable = FileNotFoundError(
+                f"Pack file unreadable: {loc.pack_id} (a copy was found "
+                "but could not be read)")
+            unreadable.__dict__.update(exc.__dict__)
+            raise _with_reason(
+                unreadable, f"pack unreadable: {loc.pack_id}") from exc
         except OSError as exc:
             _with_reason(exc, f"pack unreadable: {loc.pack_id}")
             raise
@@ -3672,3 +3681,14 @@ def _log(msg: str) -> None:
     if _QUIET:
         return
     print(f"[restic-fallback] {msg}", file=sys.stderr, flush=True)
+
+
+def _say_unless_quiet(text: str) -> None:
+    """The disc search's own lines (tier 1's words, "the copy at ... is
+    damaged") for a repository made with no search: to stderr, but
+    silenced by :func:`quiet_log` as :func:`_log` is (#1277), so the
+    owner side's checks of a mirror print no restore-tool line."""
+    if _QUIET:
+        return
+    sys.stderr.write(text)
+    sys.stderr.flush()

@@ -400,7 +400,9 @@ def test_live_pack_ids_damaged_index_file_raises(tmp_path: Path) -> None:
     damage(repo / "index" / layout[f"index-{b_pack}"][0], _IN_CIPHERTEXT)
     with pytest.raises(fb.IntegrityError) as exc:
         live_pack_ids(repo, _password_file(tmp_path))
+    # #1277: the file is named, in the words of the reader's index load.
     assert str(exc.value) == (
+        f"index file {layout[f'index-{b_pack}'][0]} failed authentication: "
         "MAC verification failed — wrong key or corrupted data")
 
 

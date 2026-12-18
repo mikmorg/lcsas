@@ -34,6 +34,7 @@ from lcsas.db.connection import get_memory_connection
 from lcsas.db.packs import register_pack
 from lcsas.db.repos import register_repo
 from lcsas.db.schema import create_all
+from lcsas.restore.restic_fallback import PARSE_ERRORS
 
 # Reuse the audited crypto helpers from the fallback test module.
 from tests.unit.test_restic_fallback import (
@@ -213,6 +214,30 @@ def test_undecodable_config_refused_verbatim(tmp_path):
         f"{_MAC_FAILED}. Refusing to burn.")
 
 
+@pytest.mark.parametrize("plain", [
+    # A v2 config marked zstd whose frame is garbage: a zstd error.
+    b"\x02\x28\xb5\x2f\xfd" + b"\xff" * 16,
+    # A config that is JSON but not an object.
+    json.dumps([2]).encode(),
+], ids=["bad-zstd-frame", "json-list"])
+def test_a_config_that_will_not_parse_is_refused_as_format_drift(
+    tmp_path, plain,
+):
+    """#1277: a MAC-valid config that will not parse is refused as the
+    FormatDriftError it is, not raised as a raw parse error ("Unexpected
+    error", #1009)."""
+    repo = tmp_path / "repo"
+    _build_repo(repo)
+    (repo / "config").write_bytes(_encrypt_with_master(plain))
+    with pytest.raises(FormatDriftError) as exc:
+        check_repo_recoverable(repo, _password_file(tmp_path))
+    assert str(exc.value).startswith(
+        f"repository config at {repo / 'config'} could not be decoded: ")
+    assert str(exc.value).endswith(". Refusing to burn.")
+    cause = exc.value.__cause__
+    assert cause is None or isinstance(cause, PARSE_ERRORS)
+
+
 def test_damaged_index_file_refused_and_named(tmp_path):
     repo = tmp_path / "repo"
     _build_repo(repo)
@@ -270,6 +295,40 @@ def test_a_pack_missing_from_the_mirror_is_not_sampled(tmp_path):
     for pack_id in {p for ids in layout.values() for p in ids} - {root_pack}:
         (repo / "data" / pack_id[:2] / pack_id).unlink()
     assert check_repo_recoverable(repo, _password_file(tmp_path)) is None
+
+
+def test_a_mirror_with_none_of_its_pack_files_skips_the_blob_proof(
+    tmp_path, caplog, capsys,
+):
+    """#1277: with not one pack file of the index in the mirror, the
+    blob proof is skipped with a warning; it is mirror damage, which
+    scan reports, not a format the readers cannot decode.  No line of
+    the restore tool is printed."""
+    layout: dict[str, list[str]] = {}
+    repo = build_repo(tmp_path, {"a": b"alpha\n", "b": b"bravo\n"},
+                      pack_per_blob=True, layout=layout)
+    for pack_id in {p for ids in layout.values() for p in ids}:
+        (repo / "data" / pack_id[:2] / pack_id).unlink()
+    with caplog.at_level(logging.INFO, logger="lcsas"):
+        assert check_repo_recoverable(repo, _password_file(tmp_path)) is None
+    assert caplog.messages == [
+        f"repository at {repo} holds none of the pack files its index "
+        "lists — blob decode proof skipped (version 2 + index decoded "
+        "cleanly); 'lcsas scan' reports the missing packs"]
+    assert capsys.readouterr().err == ""
+
+
+def test_a_damaged_sample_prints_no_restore_tool_line(tmp_path, capsys):
+    """#1277: the disc search's "the copy at ... is damaged" line is
+    silenced with the reader's log: the burn prints only its refusal."""
+    layout: dict[str, list[str]] = {}
+    repo = build_repo(tmp_path, {"a": b"alpha\n"},
+                      pack_per_blob=True, layout=layout)
+    for pack_id in {p for ids in layout.values() for p in ids}:
+        damage(repo / "data" / pack_id[:2] / pack_id, _IN_CIPHERTEXT)
+    with pytest.raises(FormatDriftError):
+        check_repo_recoverable(repo, _password_file(tmp_path))
+    assert capsys.readouterr().err == ""
 
 
 def test_supported_versions_contract():
