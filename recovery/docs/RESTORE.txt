@@ -408,7 +408,9 @@ LIST AVAILABLE SNAPSHOTS
 
 The simplest way: restore.sh lists them, with their dates, and
 restores nothing.  It asks for the newest data disc, the backup set
-and its password as usual:
+and its password as usual.  Only tier 1 (lcsas-restore) and tier 3
+(the Python reader) list them: with only rustic or restic here it
+asks for no data disc and says "No reader here can list them".
 
   sh /mnt/restore.sh --list-snapshots
 

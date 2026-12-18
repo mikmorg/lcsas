@@ -4104,6 +4104,14 @@ then
         } >&2
         exit "$EXIT_NO_RECOVERY_BIN"
     fi
+    if [ "$LIST_SNAPSHOTS" = 1 ] \
+       && { [ -x "$_RUSTIC_BIN_PROBE" ] || [ "$_have_stdtool" = 1 ]; }; then
+        # #1276: rustic or restic is here, but neither lists snapshots,
+        # so no data disc would help: the list step's words, and its exit
+        # (restore.bat's too), not the advice to put one in.
+        printf 'No reader here can list them (see RESTORE.txt, LIST AVAILABLE SNAPSHOTS).\n' >&2
+        exit 1
+    fi
     {
         if [ -x "$_RUSTIC_BIN_PROBE" ] || [ "$_have_stdtool" = 1 ]; then
             printf 'ERROR: no restore program here can read this backup set.\n'

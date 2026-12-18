@@ -312,8 +312,9 @@ counts (restore.bat: tier 1; restore.sh: tier 1 or tier 3; #631, #1171,
 #1274, #1276). With a labelled data disc in (or, for restore.bat, any data
 disc in when it runs from the META disc itself because the copy to the
 computer failed), restore.sh asks whether it is the highest when any tier is
-here (for --list-snapshots, one that lists), and restore.bat only with tier 1: restore.bat's tier 2 reads the set from
-one place and asks for no disc, so it keeps the disc in (#1274). Where no
+here (for --list-snapshots, one that lists), and restore.bat only with tier
+1: restore.bat's tier 2 reads the set from one place and asks for no disc, so
+it keeps the disc in (#1274). Where no
 question is asked, the script judges only the discs already in a drive. A disc
 that is not one is refused: its backup sets are not listed, its metadata is
 not copied and its catalog is not taken. Whether a catalog serves the backup
