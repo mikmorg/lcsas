@@ -2350,18 +2350,23 @@ newest_disc_wanted() {
 # so it may say yes where the guard then stops, never the other way
 # round.  Tier 2 counts here even when its set's folder has no pack list
 # yet: the newest data disc brings one.  The files are the guard's; keep
-# the two in step.
+# the two in step.  With --list-snapshots only tier 1 and tier 3 count:
+# only they list (the list step below), so with tier 2 or 2b alone a
+# disc swap would end at "No reader here can list them" (#1276).
 a_tier_is_here() {
     _at_bin="$RECOVERY/bin/$TARGET"
     if [ -z "$OLD_ARM" ]; then
-        if [ -x "$_at_bin/lcsas-restore" ] || [ -x "$_at_bin/rustic-static" ]; then
+        [ -x "$_at_bin/lcsas-restore" ] && return 0
+        if [ "$LIST_SNAPSHOTS" != 1 ] && [ -x "$_at_bin/rustic-static" ]; then
             return 0
         fi
     fi
-    if [ -x "$_at_bin/restic" ] || [ -x "$_at_bin/restic.exe" ] \
-       || command -v restic >/dev/null 2>&1 \
-       || command -v rustic >/dev/null 2>&1; then
-        return 0
+    if [ "$LIST_SNAPSHOTS" != 1 ]; then
+        if [ -x "$_at_bin/restic" ] || [ -x "$_at_bin/restic.exe" ] \
+           || command -v restic >/dev/null 2>&1 \
+           || command -v rustic >/dev/null 2>&1; then
+            return 0
+        fi
     fi
     [ "${LCSAS_ALLOW_PYTHON_TIER:-1}" = 1 ] || return 1
     [ -f "$RECOVERY/../python_reader.py" ] \
@@ -4098,6 +4103,14 @@ then
                    "$EXIT_NO_RECOVERY_BIN"
         } >&2
         exit "$EXIT_NO_RECOVERY_BIN"
+    fi
+    if [ "$LIST_SNAPSHOTS" = 1 ] \
+       && { [ -x "$_RUSTIC_BIN_PROBE" ] || [ "$_have_stdtool" = 1 ]; }; then
+        # #1276: rustic or restic is here, but neither lists snapshots,
+        # so no data disc would help: the list step's words, and its exit
+        # (restore.bat's too), not the advice to put one in.
+        printf 'No reader here can list them (see RESTORE.txt, LIST AVAILABLE SNAPSHOTS).\n' >&2
+        exit 1
     fi
     {
         if [ -x "$_RUSTIC_BIN_PROBE" ] || [ "$_have_stdtool" = 1 ]; then

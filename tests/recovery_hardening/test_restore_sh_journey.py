@@ -213,9 +213,11 @@ def _env(tmp_path: Path, **extra: str) -> dict[str, str]:
 
 
 def _run(recovery: Path, target: Path, env: dict[str, str], stdin: str = "",
+         args: tuple[str, ...] = (),
          ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["sh", str(RESTORE_SH), "--restore-folder", str(target), str(recovery)],
+        ["sh", str(RESTORE_SH), "--restore-folder", str(target), *args,
+         str(recovery)],
         input=stdin, capture_output=True, text=True, env=env, timeout=30,
     )
 
@@ -765,6 +767,63 @@ def test_with_no_restore_program_the_newest_disc_is_not_asked_for(
     assert "ENTER, S or Q" not in res.stderr
     assert "highest-numbered data disc" not in res.stderr
     assert "has no label" not in res.stderr
+    assert "you may eject the META disc" not in res.stderr
+    assert not _runs(tmp_path)
+
+
+@pytest.mark.parametrize(("here", "asked"), [
+    ("rustic-static", False),
+    ("restic on PATH", False),
+    ("python_reader.py and python3", True),
+    ("tier 1", True),
+])
+def test_list_snapshots_asks_for_the_newest_disc_only_with_a_lister(
+    tmp_path: Path, here: str, asked: bool,
+) -> None:
+    """#1276: --list-snapshots lists only with tier 1 or tier 3 (the
+    list step).  Run off the META disc with no data disc in and only
+    tier 2 (rustic-static) or tier 2b (restic on PATH), the newest data
+    disc is not asked for: no swap lets those list.  The run stops at
+    once with the list step's words and exit ("No reader here can list
+    them", 1; restore.bat's too), where it used to ask the heir to take
+    the META disc out first, and not with the guard's advice to put in
+    the newest data disc.  restore.bat does not ask either without
+    lcsas-restore.exe (#1274).  With
+    python_reader.py and a python3, or with tier 1, the question stays:
+    Q (here the end of the input) stops it with 65."""
+    meta, recovery = _single_drive(tmp_path)
+    tier1 = recovery / "bin" / HOST_TARGET / "lcsas-restore"
+    extra = {"LCSAS_ALLOW_PYTHON_TIER": "0"}
+    stubs: list[str] = []
+    if here == "rustic-static":
+        tier1.rename(tier1.with_name("rustic-static"))
+    elif here != "tier 1":
+        tier1.unlink()
+    if here == "restic on PATH":
+        stubs.append("restic")
+    elif here == "python_reader.py and python3":
+        # Neither is run: the run stops at the question.
+        (meta / "python_reader.py").write_text("# python_reader.py\n")
+        stubs.append("python3")
+        extra["LCSAS_ALLOW_PYTHON_TIER"] = "1"
+    # A host's own restic or rustic (tier 2b) lists nothing either, so
+    # no row skips for one.
+    path = _no_tier_path(tmp_path, *stubs, no_tier=False)
+    res = _run(recovery, tmp_path / "out",
+               _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_RELOCATED=str(meta),
+                    LCSAS_PASSWORD=GOOD_PW, LCSAS_BACKUP_SET=DOCS_ID, PATH=path,
+                    **extra),
+               args=("--list-snapshots",))
+    if asked:
+        assert res.returncode == 65, res.stderr
+        assert "put in your NEWEST data disc" in res.stderr, res.stderr
+        assert "Stopped at your request." in res.stderr
+        return
+    assert res.returncode == 1, res.stderr
+    assert "No reader here can list them" in res.stderr, res.stderr
+    assert _NO_BIN not in res.stderr, res.stderr
+    assert "newest data disc" not in res.stderr.lower(), res.stderr
+    assert "ENTER, S or Q" not in res.stderr
     assert "you may eject the META disc" not in res.stderr
     assert not _runs(tmp_path)
 
