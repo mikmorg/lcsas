@@ -307,6 +307,8 @@ def test_a_staged_disc_and_the_card_state_the_markers_split(
     start = (disc / "START_HERE.txt").read_text(encoding="utf-8")
     info = (disc / "PASSWORD_INFO.txt").read_text(encoding="utf-8")
     assert "  Backup sets on these discs: documents, photos\n" in start
+    summary = (disc / "CONFIG_SUMMARY.txt").read_text(encoding="utf-8")
+    assert "BACKUP SETS\n-----------\n  documents\n  photos\n" in summary
     for text in (start, info):
         assert "      documents : any 3 of 5 share cards\n" in text
         assert "      photos    : any 2 of 3 share cards\n" in text

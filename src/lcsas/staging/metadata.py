@@ -2192,6 +2192,7 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
         self, config: LCSASConfig, *,
         restore_doc: str = "RESTORE_INSTRUCTIONS.txt",
         list_sets: bool = True,
+        states: PasswordStates | None = None,
     ) -> None:
         """Write a sanitized config summary to the staging root.
 
@@ -2207,6 +2208,10 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
                 RESTORE_INSTRUCTIONS.txt).
             list_sets: False on the META disc, which names no backup set
                 (#1032 Q7a): one added after it was made would be missing.
+            states: the password states the other pages were written
+                with: an active catalog repository with no table is
+                listed too (#1261, :func:`backup_set_names`), as on
+                START_HERE.txt.
         """
         lines = [
             "LCSAS CONFIGURATION SUMMARY",
@@ -2236,12 +2241,14 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
         if owner_text.archive_owner or owner_text.archive_description:
             lines.append("")
 
-        if list_sets and config.repositories:
+        names = backup_set_names(config, states) if list_sets else []
+        if names:
             lines.append("BACKUP SETS")
             lines.append("-----------")
-            for name, repo in sorted(config.repositories.items()):
+            for name in names:
                 lines.append(f"  {name}")
-                if repo.encryption_key_id:
+                repo = config.repositories.get(name)
+                if repo is not None and repo.encryption_key_id:
                     lines.append(f"    Key ID: {repo.encryption_key_id}")
             lines.append("")
 
