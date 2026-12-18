@@ -281,20 +281,34 @@ recorded before then show /16, and the oldest /15.)
 
   DATE        VARIANT              MODEL   SCORE   COST   FIXTURE BUILT FROM
   ──────────  ───────────────────  ──────  ──────  ─────  ──────────────────
-  2026-12-11  single-key           haiku   16/16   $0.14  master 032a602
-  2026-12-11  split-2of5           haiku   16/16   $0.14  master 032a602
-  2026-12-11  split-key-docs       haiku   16/16   $0.45  master 032a602
-  2026-12-11  tier1-missing        haiku   16/16   $0.10  master 032a602
-  2026-12-11  tier1-tier2-missing  haiku   16/16   $0.09  master 032a602
-  2026-12-11  single-tenant        haiku   16/16   $0.10  master 032a602
-  2026-12-11  5-tenant             haiku   16/16   $0.13  master 032a602
-  2026-12-11  no-catalog           haiku   16/16   $0.10  master 032a602
-  2026-12-11  mixed-split          haiku   16/16   $0.25  master 032a602
-  2026-12-11  split-key-docs (2)   haiku   16/16   $0.42  master 032a602
+  2026-12-18  single-key           haiku   15/15   $0.20  master 4b00811
+  2026-12-18  split-2of5           haiku   15/15   $0.22  master 4b00811
+  2026-12-18  split-key-docs       haiku   15/15   $0.37  master 4b00811
+  2026-12-18  tier1-missing        haiku   15/15   $0.14  master 4b00811
+  2026-12-18  tier1-tier2-missing  haiku   15/15   $0.13  master 4b00811
+  2026-12-18  single-tenant        haiku   15/15   $0.12  master 4b00811
+  2026-12-18  5-tenant             haiku   15/15   $0.13  master 4b00811
+  2026-12-18  no-catalog           haiku   15/15   $0.10  master 4b00811
+  2026-12-18  mixed-split          haiku   15/15   $0.50  master 4b00811
+  2026-12-18  split-key-docs (2)   haiku   15/15   $0.28  master 4b00811
   (not built) windows              haiku   --/16   --     retires once #476 passes
                                                           (#479)
 
-  The 2026-12-11 rows are the v1.0.0-rc15 sweep (#1105, #478), on
+  The 2026-12-18 rows are the v1.0.0-rc16 sweep (#1160, #478), on
+  master 4b00811: the config join and the stated split on every page
+  (#1156, #1157, #1261), the burn plan (#1155), the tier-3 reader
+  refactors (R2, R3) and their messages (#1277), the pack list on
+  every data disc and the tier fall-through (#1231), the list-mode
+  fixes (#1274, #1276) and the harness changes of #1223 (verify.sh
+  now runs 15 checks).  Nine variants scored 15/15 the first time.
+  tier1-tier2-missing hit the 1020 s hold cap with the restore done
+  in about 2 minutes: the agent waited for SWAP-LOOP END with
+  'tail -f ... | grep -m 1', which never exits (harness, #1289); its
+  re-run scored 15/15 in 278 s.  About $2.09 together, the capped
+  run's agent cost not counted.  In the same window verify-burn-e2e
+  passed 5/5 and the single-drive smoke passed.
+
+  The 2026-12-11 rows were the v1.0.0-rc15 sweep (#1105, #478), on
   master 032a602: the fixes from the 2026-12-08 review (#1058-#1104),
   the interface renames (#1009), schema v11 and the refactors (#969).
   All ten runs scored 16/16 the first time, for about $1.91
