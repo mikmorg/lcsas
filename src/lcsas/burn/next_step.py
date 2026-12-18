@@ -1101,8 +1101,9 @@ class BurnPlan:
         The hints the owner's decision of 2026-12-12 (O1 fork 1) did not
         cover ask this, not :attr:`refused`: they name the burn command
         unless a split refuses it, as before the burn plan knew the
-        other refusals.  Whether they should ask :attr:`refused` is an
-        owner question."""
+        other refusals.  ``lcsas status``'s "Burn them with:" list asks
+        :attr:`refused` (owner, 2026-12-18): it names no burn that
+        ``burn`` refuses, and gives the refusal's fix instead."""
         return any(r.split is not None for r in self.refusals)
 
     @property

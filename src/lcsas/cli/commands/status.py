@@ -43,6 +43,12 @@ if TYPE_CHECKING:
 
 logger = get_logger()
 
+#: The refusals of a stage that did not finish (#665, #862): ``status``
+#: warns of those volumes with their fix already, so a waiting session
+#: ``burn`` refuses for one gets no second warning.
+_STAGE_REFUSALS = frozenset({RefusalKind.STAGE_INCOMPLETE,
+                             RefusalKind.STAGE_UNFINISHED})
+
 
 def _print_stale_copies(conn: sqlite3.Connection, older_than_days: int) -> int:
     """Report ACTIVE discs overdue for re-verification (FMA-05)."""
@@ -1173,16 +1179,22 @@ def _cmd_status(args: argparse.Namespace) -> int:
         # the JSON.
         split_late += [r for plan in anywhere for r in plan.refusals
                        if r.kind is RefusalKind.SPLIT_BURNED]
-        # #1150: no line names a burn that 'burn' refuses for that reason.
-        # A waiting session it refuses is left out of "Burn them with:";
-        # its split warning (split_late) gives the fix.  Only a split's
-        # refusal: no warning here gives another refusal's fix (an owner
-        # question since O1 S5).
+        # #1150: no line names a burn that 'burn' refuses.  A waiting
+        # session it refuses is left out of "Burn them with:".  A split's
+        # refusal gets its split warning (split_late); any other gets its
+        # fix in place of the burn line (owner, 2026-12-18, the O1 S5
+        # question), but not a stage that did not finish: the INCOMPLETE
+        # and killed-stage warnings below give that fix already.
+        refused_fixes = list(dict.fromkeys(
+            r.fix for plan, _ in burn_cmds if not plan.split_refused
+            for r in plan.refusals
+            if r.kind not in _STAGE_REFUSALS
+        ))
         burn_cmds = [(plan, labels) for plan, labels in burn_cmds
-                     if not plan.split_refused]
+                     if not plan.refused]
         # #1204: sessions staged by rc7 or older, whose location is not
         # known.  After the #1150 filter: a session 'burn' refuses gets
-        # its split warning, never a burn line.
+        # its refusal's warning, never a burn line.
         unknown_texts = [
             staged_for_unknown_burn_text(conn, plan.session_id, labels,
                                          _typed_globals(args))
@@ -1343,6 +1355,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
                 "--emit-receipt' and import the receipts with 'lcsas "
                 "catalog import-receipts'."
             )
+        for fix in refused_fixes:  # the O1 S5 question
+            logger.warning("WARNING: %s", fix)
         for text in unknown_texts:  # #1204
             logger.warning("WARNING: %s.", text)
     for late in split_late:  # #1009
