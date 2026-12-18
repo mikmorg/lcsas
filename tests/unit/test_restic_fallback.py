@@ -3024,8 +3024,8 @@ class TestTolerantTraversal:
     ):
         # #909: a copy of the pack is there but cannot be read (mode
         # 000).  The search sets it aside and ends "not found", but the
-        # row says "pack unreadable", as tier 1's does; the on-screen
-        # message is still "Pack file not found".
+        # row says "pack unreadable", as tier 1's does; #1277: and so
+        # does the on-screen message.
         files = {"a.txt": b"alpha\n"}
         repo = _build_multifile_repo(tmp_path, files=files)
         packs = [p for p in (repo / "data").rglob("*") if p.is_file()]
@@ -3044,7 +3044,11 @@ class TestTolerantTraversal:
         assert re.search(r"\tpack unreadable: [0-9a-f]{64}\t", manifest), (
             manifest)
         assert "pack not found" not in manifest
-        assert "Pack file not found" in capsys.readouterr().err
+        err = capsys.readouterr().err
+        assert re.search(r"FAILED \(continuing\): \S+ — Pack file "
+                         r"unreadable: [0-9a-f]{64} \(a copy was found "
+                         r"but could not be read\)", err), err
+        assert "Pack file not found" not in err
 
     def test_partial_file_not_left_behind(self, tmp_path, password_file):
         # A 2-chunk file whose SECOND chunk is corrupt: the first chunk

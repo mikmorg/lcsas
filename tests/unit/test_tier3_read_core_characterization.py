@@ -400,7 +400,9 @@ def test_live_pack_ids_damaged_index_file_raises(tmp_path: Path) -> None:
     damage(repo / "index" / layout[f"index-{b_pack}"][0], _IN_CIPHERTEXT)
     with pytest.raises(fb.IntegrityError) as exc:
         live_pack_ids(repo, _password_file(tmp_path))
+    # #1277: the file is named, in the words of the reader's index load.
     assert str(exc.value) == (
+        f"index file {layout[f'index-{b_pack}'][0]} failed authentication: "
         "MAC verification failed — wrong key or corrupted data")
 
 
@@ -408,11 +410,12 @@ def test_live_pack_ids_damaged_index_file_raises(tmp_path: Path) -> None:
 
 
 def test_unreadable_tree_packs_names_a_damaged_tree_pack(
-    tmp_path: Path,
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
     """#947: the tree of folder d cannot be read; the pack the index
     places it in is named, and the snapshot is left out even with every
-    pack held."""
+    pack held.  #1277: the walk prints no line of the restore tool
+    ("the copy at ... is damaged") on the way."""
     layout: dict[str, list[str]] = {}
     repo = build_repo(tmp_path, {"d": {"x": b"x\n"}, "y": b"y\n"},
                       pack_per_blob=True, layout=layout)
@@ -426,6 +429,7 @@ def test_unreadable_tree_packs_names_a_damaged_tree_pack(
     assert len(missing) == 1
     assert next(iter(missing)).startswith("?tree:")
     assert [s.snapshot_id for s in cov.left_out] == [snap_id]
+    assert capsys.readouterr().err == ""
 
 
 def test_snapshot_packs_wrong_password(tmp_path: Path) -> None:

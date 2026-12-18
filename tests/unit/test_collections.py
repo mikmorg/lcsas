@@ -417,10 +417,12 @@ class TestMinFill:
         assert _volumes(db) == []
 
     def test_full_volume_meets_min_fill(self, tmp_path):
-        cfg, db = _setup(tmp_path, sizes={"fam": [750_000, 750_000],
+        # 740_000, not 750_000: the disc metadata (the reader copied onto
+        # every disc) grew with #1277, and 2 x 750_000 left no room.
+        cfg, db = _setup(tmp_path, sizes={"fam": [740_000, 740_000],
                                           "work": []})
         assert _stage(cfg, "--media", "TEST_TINY", "--min-fill", "90") == 0
-        assert len(_volumes(db)) == 1  # 95.4% of its pack space
+        assert len(_volumes(db)) == 1  # 94.1% of its pack space
 
     def test_collection_min_fill_applies(self, tmp_path, capsys):
         cfg, db = _setup(tmp_path, _BANK + "min_fill_pct = 90\n",

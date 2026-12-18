@@ -20,9 +20,11 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 
 from lcsas.exceptions import StagingError
 from lcsas.restore.restic_fallback import (
+    PARSE_ERRORS,
     IntegrityError,
     MasterKey,
     Repository,
@@ -41,8 +43,14 @@ def live_pack_ids(mirror_path: Path, password_file: Path) -> set[str]:
 
     Read from every index file that no other index file supersedes, under
     ``packs`` only: ``packs_to_delete`` (marked by a prune, deleted by a
-    later one) are not live.  Raises whatever the reader raises when the
-    repository cannot be opened (wrong password, unreadable index).
+    later one) are not live.
+
+    Raises:
+        ValueError: the password_file does not open the repository.
+        IntegrityError: an index file cannot be read, named in the
+            reader's words ("index file X failed authentication: ...",
+            #1277).
+        OSError: the ``index/`` folder cannot be listed.
     """
     password = read_password_file(password_file)
     with quiet_log():
@@ -57,21 +65,42 @@ def live_pack_ids(mirror_path: Path, password_file: Path) -> set[str]:
         # which keeps no pack without a blob and no file name.
         repo = Repository(mirror_path, key)
         index_dir = mirror_path / "index"
-        docs: list[tuple[str, dict[str, object]]] = []
+        docs: list[tuple[str, dict[str, Any]]] = []
         superseded: set[str] = set()
         for f in sorted(index_dir.iterdir()):
             if not f.is_file():
                 continue
-            doc = repo.read_doc(f"index/{f.name}")
+            doc = _read_index_file(repo, f.name)
             docs.append((f.name, doc))
             superseded.update(doc.get("supersedes") or [])
     live: set[str] = set()
     for name, doc in docs:
         if name in superseded:
             continue
-        for entry in doc.get("packs") or []:  # type: ignore[attr-defined]
+        for entry in doc.get("packs") or []:
             live.add(str(entry["id"]))
     return live
+
+
+def _read_index_file(repo: Repository, name: str) -> dict[str, Any]:
+    """The parsed index file *name*, or IntegrityError naming it, in the
+    words the reader's own index load uses (#1277)."""
+    why: str
+    err: BaseException
+    try:
+        doc = repo.read_doc(f"index/{name}")
+    except IntegrityError as exc:
+        why, err = "failed authentication", exc
+    except OSError as exc:
+        why, err = "could not be read", exc
+    except PARSE_ERRORS as exc:
+        why, err = "is corrupt", exc
+    else:
+        if isinstance(doc, dict):
+            return doc
+        raise IntegrityError(
+            f"index file {name} is corrupt: not a JSON object")
+    raise IntegrityError(f"index file {name} {why}: {err}") from err
 
 
 def discs_holding(

@@ -35,6 +35,7 @@ from pathlib import Path
 # nothing else in restore/ (tests/unit/test_import_boundaries.py).
 from lcsas.exceptions import StagingError
 from lcsas.restore.restic_fallback import (
+    PARSE_ERRORS,
     IntegrityError,
     MasterKey,
     Repository,
@@ -50,6 +51,12 @@ _logger = logging.getLogger(__name__)
 # decode.  v1 and v2 only.  Bumping this is a deliberate cross-tier change,
 # not an owner-side rustic upgrade — see docs/RESTIC_FORMAT_SPEC.md.
 SUPPORTED_REPO_VERSIONS = (1, 2)
+
+# What reading the config raises when it cannot be decoded: a failed MAC,
+# a read error, or (#1277) any parse error, a bad zstd frame included.
+_CONFIG_ERRORS: tuple[type[BaseException], ...] = (
+    IntegrityError, OSError, *PARSE_ERRORS,
+)
 
 
 class FormatDriftError(StagingError):
@@ -166,8 +173,19 @@ def _check_repo_recoverable(mirror_path: Path, password_file: Path) -> None:
         (bid for bid, loc in blob_index.items()
          if (data / loc.pack_id[:2] / loc.pack_id).is_file()
          or (data / loc.pack_id).is_file()),
-        next(iter(blob_index)),
+        None,
     )
+    if sample_blob_id is None:
+        # #1277: not one pack file the index lists is in the mirror.
+        # That is mirror damage too, not format drift, and there is
+        # nothing in the mirror to burn from this repository.
+        _logger.warning(
+            "repository at %s holds none of the pack files its index "
+            "lists — blob decode proof skipped (version %s + index "
+            "decoded cleanly); 'lcsas scan' reports the missing packs",
+            mirror_path, version,
+        )
+        return
     try:
         repo.read_blob(sample_blob_id)
     except (IntegrityError, ValueError, KeyError, OSError) as exc:
@@ -202,11 +220,18 @@ def _read_config_version(repo: Repository, mirror_path: Path) -> int:
         )
     try:
         config_doc = repo.read_doc("config")
-    except (IntegrityError, ValueError, OSError) as exc:
+    except _CONFIG_ERRORS as exc:
+        # #1277: every parse error, not only ValueError: an unknown
+        # framing is what this check names.
         raise FormatDriftError(
             f"repository config at {config_path} could not be decoded: {exc}. "
             f"Refusing to burn."
         ) from exc
+    if not isinstance(config_doc, dict):
+        raise FormatDriftError(
+            f"repository config at {config_path} could not be decoded: it "
+            f"is not a JSON object. Refusing to burn."
+        )
 
     raw_version = config_doc.get("version")
     if not isinstance(raw_version, int):

@@ -480,8 +480,9 @@ def _disk_full_abort(path: Path, exc: OSError) -> RestoreAbortedError:
 
 
 #: The attribute a blob-read error carries its RESTORE_FAILURES.txt
-#: reason in (#909).  The error itself, its class and its message are
-#: unchanged, so every ``except`` and every printed line stay as they were.
+#: reason in (#909).  The error itself and its class are unchanged, so
+#: every ``except`` stays as it was (#1277: a pack found but unreadable
+#: is raised with its own message, as a FileNotFoundError still).
 _REASON_ATTR = "lcsas_reason"
 
 
@@ -998,6 +999,10 @@ def _decrypt_authenticated(
 _PARSE_ERRORS: tuple[type[BaseException], ...] = (
     ValueError, TypeError, KeyError, AttributeError, *_ZSTD_ERRORS,
 )
+
+#: The same, for the owner side's checks of a mirror (#1277), which may
+#: not import a private name (tests/unit/test_import_boundaries.py).
+PARSE_ERRORS = _PARSE_ERRORS
 
 _T = TypeVar("_T")
 
@@ -1540,7 +1545,7 @@ class Repository:
         # _log is looked up at each call, so a replaced _log is used.
         self._search = search if search is not None else DiscSearch(
             [path / "data"], repo_data=path / "data", interactive=False,
-            log=lambda msg: _log(msg),
+            log=lambda msg: _log(msg), prompt_out=say_unless_quiet,
         )
         self._skip_damaged = skip_damaged
         self._blob_index: dict[str, BlobLocation] = {}
@@ -1868,12 +1873,17 @@ class Repository:
             )
         except FileNotFoundError as exc:
             # A copy that was found but could not be read is set aside
-            # and the search ends here too: it is unreadable, not missing.
-            why = ("pack unreadable"
-                   if self._search.pack_was_unreadable(loc.pack_id)
-                   else "pack not found")
-            _with_reason(exc, f"{why}: {loc.pack_id}")
-            raise
+            # and the search ends here too: it is unreadable, not missing,
+            # on screen (#1277) as in RESTORE_FAILURES.txt.
+            if not self._search.pack_was_unreadable(loc.pack_id):
+                _with_reason(exc, f"pack not found: {loc.pack_id}")
+                raise
+            unreadable = FileNotFoundError(
+                f"Pack file unreadable: {loc.pack_id} (a copy was found "
+                "but could not be read)")
+            unreadable.__dict__.update(exc.__dict__)
+            raise _with_reason(
+                unreadable, f"pack unreadable: {loc.pack_id}") from exc
         except OSError as exc:
             _with_reason(exc, f"pack unreadable: {loc.pack_id}")
             raise
@@ -3672,3 +3682,17 @@ def _log(msg: str) -> None:
     if _QUIET:
         return
     print(f"[restic-fallback] {msg}", file=sys.stderr, flush=True)
+
+
+def say_unless_quiet(text: str) -> None:
+    """The disc search's own lines (tier 1's words, "the copy at ... is
+    damaged") when the reader is used as a library: to stderr, but
+    silenced by :func:`quiet_log` as :func:`_log` is (#1277), so the
+    owner side's checks of a mirror print no restore-tool line.  The
+    default for a repository made with no search; a restorer that is
+    never interactive passes it as ``prompt_out``.  Not for a restore
+    that can ask for a disc: its prompt must always show."""
+    if _QUIET:
+        return
+    sys.stderr.write(text)
+    sys.stderr.flush()
