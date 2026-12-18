@@ -43,9 +43,9 @@ if TYPE_CHECKING:
 
 logger = get_logger()
 
-#: The refusals of a stage that did not finish (#665, #862): ``status``
-#: warns of those volumes with their fix already, so a waiting session
-#: ``burn`` refuses for one gets no second warning.
+#: The refusals of a stage that did not finish (#665, #862): when
+#: ``status`` warns of that session as INCOMPLETE or killed, the warning
+#: gives the fix already, so the refusal gets no second warning.
 _STAGE_REFUSALS = frozenset({RefusalKind.STAGE_INCOMPLETE,
                              RefusalKind.STAGE_UNFINISHED})
 
@@ -1183,18 +1183,32 @@ def _cmd_status(args: argparse.Namespace) -> int:
         # session it refuses is left out of "Burn them with:".  A split's
         # refusal gets its split warning (split_late); any other gets its
         # fix in place of the burn line (owner, 2026-12-18, the O1 S5
-        # question), but not a stage that did not finish: the INCOMPLETE
-        # and killed-stage warnings below give that fix already.
+        # question), once, and only where no other line gives it: a
+        # needs-re-burn line or a PARTIAL session's line (their sessions)
+        # or the INCOMPLETE and killed-stage warnings (a stage that did
+        # not finish, of their sessions).  A session staged by rc7 or
+        # older (#1204) keeps its text, which names the location the
+        # burn needs: its plan at no location refuses volumes a burn at
+        # the right location would skip.
+        said = covered_sessions | {s.session_id for s in partial_sessions}
+        stage_warned = {*incomplete_sessions, *killed_ids}
+
+        def _gives_its_fix(plan: BurnPlan) -> bool:
+            return plan.refused and not (plan.split_refused
+                                         or plan.location_unknown)
+
         refused_fixes = list(dict.fromkeys(
-            r.fix for plan, _ in burn_cmds if not plan.split_refused
+            r.fix for plan, _ in burn_cmds
+            if _gives_its_fix(plan) and plan.session_id not in said
             for r in plan.refusals
-            if r.kind not in _STAGE_REFUSALS
+            if not (r.kind in _STAGE_REFUSALS
+                    and plan.session_id in stage_warned)
         ))
         burn_cmds = [(plan, labels) for plan, labels in burn_cmds
-                     if not plan.refused]
+                     if not (plan.split_refused or _gives_its_fix(plan))]
         # #1204: sessions staged by rc7 or older, whose location is not
-        # known.  After the #1150 filter: a session 'burn' refuses gets
-        # its refusal's warning, never a burn line.
+        # known.  After the #1150 filter: a session a split refuses gets
+        # its split warning, never this text.
         unknown_texts = [
             staged_for_unknown_burn_text(conn, plan.session_id, labels,
                                          _typed_globals(args))

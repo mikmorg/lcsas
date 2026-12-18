@@ -638,8 +638,12 @@ the same volumes to a different location.
   hint, the "To try again:" of a failed replacement disc
   (`replacement_hint`), `catalog import-receipts`'s hash-mismatch
   sentence (`reburn_plan`), the texts for a session staged by
-  rc7 or older (#1204), and `lcsas status`'s "Burn them with:" list and
-  single-disc line.
+  rc7 or older (#1204: they name the location the burn needs), and
+  `lcsas status`'s single-disc line. `lcsas status`'s "Burn them with:"
+  list (owner, 2026-12-18) names no burn that `burn` refuses: it leaves
+  out such a session and prints the refusal's fix, unless another
+  line of `status` already gives it (a needs-re-burn line, a PARTIAL
+  session's line, or the INCOMPLETE and killed-stage warnings).
   `lcsas burn --dry-run` warns of the
   refusal and then names no burn ("[DRY RUN] Nothing was burned.");
   otherwise its "To burn:" command carries the `--reburn` and

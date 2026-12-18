@@ -827,6 +827,28 @@ def test_status_gives_no_second_fix_for_an_unfinished_stage(
                                             "INCOMPLETE")]
 
 
+def test_status_gives_a_stage_refusal_no_other_line_gives(
+        tmp_path, monkeypatch, caplog):
+    """Review of the O1 S5 change: a never-finished stage of a volume
+    that status does not list as INCOMPLETE (BURNING with a disc
+    recorded) still refuses the burn: its fix is printed, not lost."""
+    env = _pair(tmp_path, monkeypatch)
+    sid = env["session_id"]
+    _second(_no_disc_home)(env)
+    _second(_no_hash_of)(env)
+    env["conn"].commit()
+    [refusal] = plan_burn(env["conn"], sid).refusals
+    assert refusal.kind is K.STAGE_INCOMPLETE
+    rc, lines = _run(["--config", env["cfg"], "status"], caplog)
+    assert rc == 0
+    text = _text(lines)
+    assert not [x for x in text if x.startswith("WARNING: 1 volume(s) are "
+                                                "INCOMPLETE")]
+    assert "  Burn them with:" not in text
+    assert not [x for x in text if f"lcsas burn --session {sid} " in x]
+    assert text.count(f"WARNING: {refusal.fix}") == 1
+
+
 # -- 6. the other hints still name the burn unless a split refuses it ----------
 
 def _burn_again(sid: str, location: str, *, reburn: bool = False) -> str:
