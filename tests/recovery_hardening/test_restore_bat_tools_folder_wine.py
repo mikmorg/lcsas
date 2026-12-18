@@ -226,8 +226,7 @@ def fx(tmp_path: Path):
     test_e2e.build_repo(repo, PASSWORD, FILES, split_packs=3)
     reader = PurePythonRestorer(repo, password=PASSWORD.encode(),
                                 interactive=False)
-    reader._ensure_loaded()
-    index = reader._blob_index
+    index = reader.repository.index()
     tree_pack = next(loc.pack_id for loc in index.values()
                      if loc.blob_type == "tree")
     on_a = {tree_pack, index[_sha(FILES["a0.txt"])].pack_id}

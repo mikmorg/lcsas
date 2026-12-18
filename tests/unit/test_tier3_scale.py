@@ -103,20 +103,21 @@ def test_index_memory_per_blob(
     (tmp_path / "index").mkdir()
     for i in range(_FILES):
         (tmp_path / "index" / f"{i:064x}").write_bytes(b"-")
-    monkeypatch.setattr(fb.PurePythonRestorer, "_read_json_file",
-                        lambda self, path: _index_doc(int(path.name, 16)))
-    restorer = fb.PurePythonRestorer(tmp_path, password=PASSWORD)
+    monkeypatch.setattr(
+        fb.Repository, "read_doc",
+        lambda self, name: _index_doc(int(name.split("/")[1], 16)))
+    # read_doc is replaced, so the key is never used.
+    repo = fb.Repository(tmp_path, fb.MasterKey(b"", b"", b""))
     tracemalloc.start()
     try:
-        restorer._load_index()
+        index = repo.index()
         _now, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
     blobs = _FILES * _PER_FILE
-    assert restorer._blob_index is not None
-    assert len(restorer._blob_index) == blobs
+    assert len(index) == blobs
     assert peak / blobs < 380, peak / blobs
-    loc = restorer._blob_index[f"{3:04x}{7:060x}"]
+    loc = index[f"{3:04x}{7:060x}"]
     assert (loc.pack_id, loc.offset, loc.length, loc.blob_type,
             loc.uncompressed_length) == (f"{3:02x}" + "a" * 62, 700, 100,
                                          "data", 200)

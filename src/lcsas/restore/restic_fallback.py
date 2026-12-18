@@ -58,10 +58,18 @@ import stat
 import struct
 import sys
 import time
-from collections.abc import Callable, Collection, Generator, Iterator, Sequence
+from collections.abc import (
+    Callable,
+    Collection,
+    Generator,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, TypeVar
 
 from lcsas.restore._aes_fast import FastAesCtr
@@ -1465,6 +1473,490 @@ class SnapshotMeta:
     total_bytes: int | None = None
 
 
+def _read_or_skip(  # noqa: UP047 — the reader must run on Python 3.10
+    read: Callable[[], Any], name: str, what: str,
+    parse: Callable[[Any], _T], skip: bool,
+) -> _T | None:
+    """#1064: ``parse`` of what *read* returns (the decrypted JSON of the
+    *what* file, ``"index"`` or ``"snapshot"``, named *name*), or
+    ``None`` after a warning naming it, in tier 1's words (repo.c), when
+    it cannot be read: one damaged file is skipped, not the end of the
+    restore.  A file whose MAC passes but will not parse is skipped too
+    (tier 1 stops there and points to tier 2; this reader is the last
+    resort).  Without *skip*: raised, as IntegrityError naming the file.
+    """
+    err: BaseException
+    try:
+        return parse(read())
+    except IntegrityError as exc:
+        why, err = "failed authentication", exc
+    except OSError as exc:
+        why, err = "could not be read", exc
+    except _PARSE_ERRORS as exc:
+        why, err = "is corrupt", exc
+    if not skip:
+        raise IntegrityError(
+            f"{what} file {name} {why}: {err}") from err
+    _log(f"WARNING: {what} file {name} {why}; skipping")
+    return None
+
+
+class Repository:
+    """One repository, read through its index: the Python reader's core.
+
+    The restorer reads its repository through one, and so do the owner
+    side's checks of a mirror (the burn's format check, the mirror
+    damage scan, the snapshot walk of ``lcsas stage``).  It is made with
+    a master key already unlocked (:func:`try_keys`) and reads nothing
+    until :meth:`index` or :meth:`read_blob` is first called.
+
+    The index is the repository's map from each blob to the pack and
+    place it is stored in.  Every blob is found through it.
+    """
+
+    def __init__(
+        self,
+        path: Path,
+        key: MasterKey,
+        search: DiscSearch | None = None,
+        *,
+        skip_damaged: bool = False,
+    ) -> None:
+        """No file is read here.
+
+        Args:
+            path: The repository folder (``config``, ``index/``,
+                ``snapshots/``, ``data/``).
+            key: Its master key, from :func:`try_keys`.
+            search: Where packs are found.  ``None`` (the default):
+                ``path/data`` only, with no disc prompt, no pack cache
+                and no disc catalog, so the search holds nothing to close.
+            skip_damaged: #1064: an index file that cannot be read is
+                skipped and named (a restore).  False (the default): it
+                is raised, as IntegrityError naming the file.
+        """
+        self._path = path
+        self._key = key
+        # _log is looked up at each call, so a replaced _log is used.
+        self._search = search if search is not None else DiscSearch(
+            [path / "data"], repo_data=path / "data", interactive=False,
+            log=lambda msg: _log(msg),
+        )
+        self._skip_damaged = skip_damaged
+        self._blob_index: dict[str, BlobLocation] = {}
+        # #1241: every location of a blob the index lists in more than
+        # one pack, in the order they are tried (see _merge_index).
+        self._blob_more: dict[str, list[BlobLocation]] = {}
+        # The loaded index, read-only; None until it has loaded whole.
+        self._view: Mapping[str, BlobLocation] | None = None
+        # The search is told this repository's pack ids before its
+        # first read (see read_blob).
+        self._index_packs_set = False
+
+    # ── Interface ────────────────────────────────────────────────
+
+    def index(self) -> Mapping[str, BlobLocation]:
+        """Each blob's location, by blob ID: a read-only view.
+
+        Loaded on the first call (or the first :meth:`read_blob`) and
+        kept once it has loaded whole.  A blob the index files list more
+        than once maps to its last entry (#1241: :meth:`read_blob` tries
+        every one).
+
+        Raises:
+            FileNotFoundError: the repository has no ``index/`` folder
+                ("Index directory not found: ...").
+            IntegrityError: an index file cannot be read and
+                ``skip_damaged`` is False ("index file X <why>: <err>").
+            OSError: the ``index/`` folder cannot be listed.
+        """
+        if self._view is None:
+            self._load_index()
+        assert self._view is not None
+        return self._view
+
+    def read_blob(self, blob_id: str) -> bytes:
+        """The blob *blob_id*: read from its pack, authenticated (MAC),
+        decrypted, decompressed when the index says so and checked
+        against its ID (SHA-256).
+
+        Each error carries the reason RESTORE_FAILURES.txt lists it with
+        (``lcsas_reason``, #909).
+
+        Raises:
+            KeyError: "blob not in index: <id>".
+            FileNotFoundError: "pack not found: <pack>", or "pack
+                unreadable: <pack>" when a copy was found but could not
+                be read.
+            OSError: "pack unreadable: <pack>".
+            IntegrityError: "pack damaged: <pack>" (in every copy found).
+            RestoreAbortedError: the reader stopped at the disc prompt.
+        """
+        self.index()
+        if blob_id not in self._blob_index:
+            raise _with_reason(
+                KeyError(f"Blob not found in index: {blob_id}"),
+                f"blob not in index: {blob_id}",
+            )
+
+        if not self._index_packs_set:
+            # Only this repository's packs are copied into the cache
+            # (#1241: every pack a blob is listed in).
+            self._search.set_index_packs(
+                b.pack_id
+                for part in (self._blob_index.values(),
+                             *self._blob_more.values())
+                for b in part)
+            self._index_packs_set = True
+        locs = self._blob_more.get(blob_id)
+        if locs is None:
+            return self._read_blob_at(blob_id, self._blob_index[blob_id])
+        return self._read_blob_any(blob_id, locs)
+
+    def read_doc(self, name: str) -> Any:
+        """The parsed JSON of the repository file *name* (``"config"``,
+        ``"index/<id>"``, ``"snapshots/<id>"``): decrypted, decompressed,
+        with a pure-AES second attempt when it will not parse (#793).
+
+        Raises:
+            IntegrityError: the MAC check failed.
+            OSError: the file cannot be read.
+            One of ``_PARSE_ERRORS``: it will not parse.
+        """
+        path = self._path / name
+        mk = self._key
+        return _decrypt_and_parse(
+            mk.encrypt, mk.mac_k, mk.mac_r, path.read_bytes(),
+            lambda plain: json.loads(_unpack_repo_file(plain)),
+            f"{path.parent.name}/{path.name[:12]}",
+        )
+
+    # ── The index ────────────────────────────────────────────────
+
+    def _load_index(self) -> None:
+        """Read and decrypt all index files → build blob location map.
+
+        #1064: a damaged index file is skipped and named with
+        ``skip_damaged``, as tier 1 does; the blobs only it knew are
+        then listed as not in the index."""
+        index_dir = self._path / "index"
+        if not index_dir.is_dir():
+            raise FileNotFoundError(f"Index directory not found: {index_dir}")
+
+        self._blob_index = {}
+        self._blob_more = {}
+        supersedes: set[str] = set()
+        index_data: list[tuple[str, list[tuple[str, BlobLocation]]]] = []
+        skipped = 0
+
+        def records(
+            doc: Any,
+        ) -> tuple[list[str], list[tuple[str, BlobLocation]]]:
+            # Read whole here, so a malformed file is skipped as a whole.
+            # #1127: every field is checked here, so a file of the wrong
+            # shape is skipped ("is corrupt") rather than failing later,
+            # outside this parse.  A list may be absent or null (Go's
+            # empty list).
+            def items(value: Any) -> list[Any]:
+                if value is None:
+                    return []
+                if not isinstance(value, list):
+                    raise TypeError("not a list")
+                return value
+
+            def whole(value: Any, least: int) -> int:
+                if not _plain_int(value) or value < least:
+                    raise ValueError(f"bad offset or length: {value!r}")
+                return int(value)
+
+            if not isinstance(doc, dict):
+                raise TypeError("index is not a JSON object")
+            supersedes = items(doc.get("supersedes"))
+            if not all(isinstance(s, str) for s in supersedes):
+                raise TypeError("supersedes is not a list of ids")
+            got: list[tuple[str, BlobLocation]] = []
+            for pack_entry in items(doc.get("packs")):
+                pack_id = pack_entry["id"]
+                if not isinstance(pack_id, str):
+                    raise TypeError("pack id is not a string")
+                for blob in items(pack_entry.get("blobs")):
+                    blob_id, blob_type = blob["id"], blob["type"]
+                    ulen = blob.get("uncompressed_length")
+                    if not (isinstance(blob_id, str)
+                            and isinstance(blob_type, str)):
+                        raise TypeError("blob id or type is not a string")
+                    got.append((blob_id, BlobLocation(
+                        pack_id=pack_id,
+                        offset=whole(blob["offset"], 0),
+                        length=whole(blob["length"], 1),
+                        # One "data" and one "tree" string, not one each.
+                        blob_type=sys.intern(blob_type),
+                        uncompressed_length=(
+                            None if ulen is None else whole(ulen, 0)),
+                    )))
+            return list(supersedes), got
+
+        def read(name: str) -> Callable[[], Any]:
+            # read_doc is looked up on the instance at each call, so a
+            # replaced read_doc is used.
+            return lambda: self.read_doc(f"index/{name}")
+
+        # #1077: one pass over the files, each parsed document dropped
+        # once its entries are read; the superseded files are dropped
+        # once every "supersedes" list is known.
+        for idx_file in sorted(index_dir.iterdir()):
+            if not idx_file.is_file():
+                continue
+            parsed = _read_or_skip(read(idx_file.name), idx_file.name,
+                                   "index", records, self._skip_damaged)
+            if parsed is None:
+                skipped += 1
+                continue
+            supersedes.update(parsed[0])
+            index_data.append((idx_file.name, parsed[1]))
+
+        files = len(index_data)
+        for i, (idx_name, recs) in enumerate(index_data):
+            index_data[i] = (idx_name, [])  # #1077: freed as it is merged
+            if idx_name not in supersedes:
+                self._merge_index(recs)
+            del recs
+        self._order_locations()
+        self._view = MappingProxyType(self._blob_index)
+
+        if skipped:
+            _log(f"{skipped} index file(s) failed authentication and were "
+                 "skipped")
+        _log(f"Loaded index: {len(self._blob_index)} blobs "
+             f"across {files} index files.")
+
+    def _merge_index(self, recs: list[tuple[str, BlobLocation]]) -> None:
+        """Add one index file's entries to the blob index.
+
+        The last entry of a blob stays the one in ``_blob_index`` (what
+        ``lcsas stage`` reads).  #1241: a blob listed more than once
+        (after a prune that repacked, or a backup that wrote it again)
+        also gets every entry in ``_blob_more``; when none is listed
+        twice (the usual case) the dict is updated at C speed."""
+        index = self._blob_index
+        ids = [blob_id for blob_id, _loc in recs]
+        if index.keys().isdisjoint(ids):
+            before = len(index)
+            index.update(recs)
+            if len(index) - before == len(recs):
+                return
+            # Listed twice in this one file.
+            mine: dict[str, list[BlobLocation]] = {}
+            for blob_id, loc in recs:
+                mine.setdefault(blob_id, []).append(loc)
+            for blob_id, locs in mine.items():
+                if len(locs) > 1:
+                    self._blob_more[blob_id] = locs
+            return
+        for blob_id, loc in recs:
+            old = index.get(blob_id)
+            if old is not None:
+                self._blob_more.setdefault(blob_id, [old]).append(loc)
+            index[blob_id] = loc
+
+    def _order_locations(self) -> None:
+        """#1241: the locations of a blob listed more than once, in the
+        order they are tried: by pack id, then offset, one per pack
+        (tier 1: blob_id_qsort_cmp, lcsas_blob_index_next).  A blob left
+        with one pack is dropped from ``_blob_more``."""
+        for blob_id in list(self._blob_more):
+            locs = sorted(self._blob_more[blob_id],
+                          key=lambda loc: (loc.pack_id, loc.offset))
+            one: list[BlobLocation] = []
+            for loc in locs:
+                if not one or one[-1].pack_id != loc.pack_id:
+                    one.append(loc)
+            if len(one) > 1:
+                self._blob_more[blob_id] = one
+            else:
+                del self._blob_more[blob_id]
+
+    # ── Blobs ────────────────────────────────────────────────────
+
+    def _read_blob_any(self, blob_id: str, locs: list[BlobLocation]) -> bytes:
+        """#1241: the blob from the first of its locations (by pack id;
+        the first ``_BLOB_LOCS_MAX``, and a line says so when there are
+        more) whose pack is found and serves it.  Every pack is first
+        looked for without asking for a disc, so no disc is asked for
+        while another pack of the blob is in a drive.  Then, at a
+        terminal, discs are asked for in the same order: for each pack
+        the catalog places on a disc, by its discs (for a pack whose copy
+        was damaged or unreadable, another copy, as for a blob in one
+        pack; that copy's damage is not said again); a pack it places on
+        none (a pack a prune removed, or no catalog yet) only when it
+        places none of them, and only the first such pack not found,
+        since an 's' at a box that names no disc stops all asking.  Last,
+        the packs not asked for are looked for once more in the drives.
+        When none serves, the worst failure is raised (damaged, then
+        unreadable, then not found; of packs not found, one that was
+        asked for; else the first location with it).  Tier 1 does the
+        same (repo.c, lcsas_repo_read_blob_any)."""
+        search = self._search
+        if len(locs) > _BLOB_LOCS_MAX:
+            _log(f"the index lists a blob in more than {_BLOB_LOCS_MAX} "
+                 f"packs; the first {_BLOB_LOCS_MAX} are tried.")
+            locs = locs[:_BLOB_LOCS_MAX]
+        asks = search.interactive
+        rounds = 2 if asks and not search.stop_asking else 1
+        failures: list[BaseException] = []
+        asked = [False] * len(locs)
+        try:
+            search.interactive = asks and rounds == 1
+            for loc in locs:
+                try:
+                    return self._read_blob_at(blob_id, loc)
+                except (IntegrityError, OSError) as exc:
+                    failures.append(exc)
+            if rounds == 2:
+                search.interactive = True
+                named = [search.names_a_disc(loc.pack_id) for loc in locs]
+                missing = [_failure_rank(exc) == 1 for exc in failures]
+                if any(named):
+                    asked = named
+                elif True in missing:
+                    first = missing.index(True)
+                    asked = [k == first for k in range(len(locs))]
+                for k, loc in enumerate(locs):
+                    if not asked[k]:
+                        continue
+                    search.quiet_set_aside = isinstance(
+                        failures[k], IntegrityError)
+                    try:
+                        return self._read_blob_at(blob_id, loc)
+                    except (IntegrityError, OSError) as exc:
+                        failures[k] = exc
+                    finally:
+                        search.quiet_set_aside = False
+                # The packs not asked for, once more in the drives only:
+                # a disc may have gone in at the prompt.
+                search.interactive = False
+                stop_asking = search.stop_asking
+                search.stop_asking = False
+                try:
+                    for k, loc in enumerate(locs):
+                        if asked[k] or _failure_rank(failures[k]) != 1:
+                            continue
+                        try:
+                            return self._read_blob_at(blob_id, loc)
+                        except (IntegrityError, OSError) as exc:
+                            failures[k] = exc
+                finally:
+                    search.stop_asking = stop_asking
+        finally:
+            search.interactive = asks
+        worst = max(range(len(failures)),
+                    key=lambda k: (_failure_rank(failures[k]), asked[k], -k))
+        raise failures[worst]
+
+    def _read_blob_at(self, blob_id: str, loc: BlobLocation) -> bytes:
+        """Read the blob *blob_id* at *loc*: one pack, every copy of it
+        (#1072), with the reason a failure is listed with."""
+        try:
+            # #1072: a copy whose bytes fail authentication is set aside
+            # and another copy is read; when none is left, the first
+            # failure is raised here (the pack is damaged).
+            return self._search.read_blob(
+                loc.pack_id, loc.offset, loc.length,
+                lambda encrypted: self._decrypt_and_decode(
+                    blob_id, loc, encrypted),
+                (IntegrityError,),
+            )
+        except FileNotFoundError as exc:
+            # A copy that was found but could not be read is set aside
+            # and the search ends here too: it is unreadable, not missing.
+            why = ("pack unreadable"
+                   if self._search.pack_was_unreadable(loc.pack_id)
+                   else "pack not found")
+            _with_reason(exc, f"{why}: {loc.pack_id}")
+            raise
+        except OSError as exc:
+            _with_reason(exc, f"pack unreadable: {loc.pack_id}")
+            raise
+        except IntegrityError as exc:
+            # A short pack, a MAC that fails, a bad zstd frame and a
+            # wrong content hash all say the same: the stored bytes are
+            # not what was written (in every copy found).
+            _with_reason(exc, f"pack damaged: {loc.pack_id}")
+            raise
+
+    def _decrypt_and_decode(
+        self, blob_id: str, loc: BlobLocation, encrypted: bytes,
+    ) -> bytes:
+        """Decrypt, decompress and hash-check the bytes of one blob."""
+        mk = self._key
+        plaintext = _decrypt_authenticated(
+            mk.encrypt, mk.mac_k, mk.mac_r, encrypted)
+        try:
+            return self._decode_blob(blob_id, loc, plaintext)
+        except IntegrityError:
+            # The MAC passed, so the ciphertext is what was written.  If a
+            # native AES did the decryption, get a second opinion from the
+            # pure code before calling the blob bad: a backend that turned
+            # wrong after its self-test must not cost files.
+            if not _aes_ctr_fast().is_native(len(encrypted) - 32):
+                raise
+            second = _decrypt_authenticated(
+                mk.encrypt, mk.mac_k, mk.mac_r, encrypted, pure=True)
+            if second == plaintext:
+                raise
+            decoded = self._decode_blob(blob_id, loc, second)
+            _aes_ctr_fast().disable(
+                f"gave wrong output for blob {blob_id[:12]}"
+            )
+            return decoded
+
+    def _decode_blob(
+        self, blob_id: str, loc: BlobLocation, plaintext: bytes,
+    ) -> bytes:
+        """Decompress (if the index says so) and hash-check a blob."""
+        # Handle zstd compression.  The restic repository-v2 index contract is
+        # the discriminator: a blob is compressed iff its index entry
+        # carries `uncompressed_length`.  Auto-compression stores
+        # incompressible blobs (e.g. an archived `.zst` file) UNcompressed,
+        # and those can legitimately begin with the zstd magic — so never
+        # infer compression from leading bytes when the index has spoken.
+        try:
+            if loc.uncompressed_length is not None:
+                plaintext = _decompress_zstd(
+                    plaintext, max_output_size=loc.uncompressed_length
+                )
+            elif (
+                plaintext[:4] == _ZSTD_MAGIC
+                and hashlib.sha256(plaintext).hexdigest() != blob_id
+            ):
+                # Index silent (v1 repository / legacy index): the raw SHA-256 is
+                # authoritative.  Only decompress if the raw bytes do not
+                # already hash to the blob id.
+                plaintext = _decompress_zstd(
+                    plaintext, max_output_size=len(plaintext) * 20
+                )
+        except _ZSTD_ERRORS as exc:
+            # A blob that decrypts (MAC-valid) but whose zstd frame is
+            # corrupt must count as a BAD BLOB, not an abort: raise
+            # IntegrityError so tolerant tier-3 restore records the failure
+            # and continues, honouring the 'one bad blob never aborts'
+            # contract (#374).  Strict mode still surfaces it (as an
+            # IntegrityError) exactly like a hash mismatch.
+            raise IntegrityError(
+                f"Blob {blob_id} failed zstd decompression: {exc}"
+            ) from exc
+
+        # Verify content hash
+        actual_hash = hashlib.sha256(plaintext).hexdigest()
+        if actual_hash != blob_id:
+            raise IntegrityError(
+                f"Blob content hash mismatch: expected {blob_id}, "
+                f"got {actual_hash}"
+            )
+
+        return plaintext
+
+
 class PurePythonRestorer:
     """Tier 3, the Python reader: a restic repository restore engine.
 
@@ -1597,17 +2089,13 @@ class PurePythonRestorer:
             raise ValueError("Provide either password_file or password")
 
         self._master_key: MasterKey | None = None
-        self._blob_index: dict[str, BlobLocation] | None = None
-        # #1241: every location of a blob the index lists in more than
-        # one pack, in the order they are tried (see _merge_index).
-        self._blob_more: dict[str, list[BlobLocation]] = {}
+        # The repository, read through its index (see _ensure_loaded).
+        self._repo: Repository | None = None
         # Tree blobs kept from the count pass for the restore pass
         # (#602); emptied when restore() returns.
         self._tree_cache: dict[str, bytes] = {}
         self._tree_cache_bytes = 0
         self._snapshots: list[SnapshotMeta] | None = None
-        # #1064: skip a damaged index or snapshot file (see _ensure_loaded).
-        self._skip_damaged = False
         # #1064: the snapshot files that could not be read.
         self._unreadable_snapshots: list[str] = []
         # #1064: the walk of the snapshot's tree began (see walk_started).
@@ -1637,9 +2125,6 @@ class PurePythonRestorer:
             prompt_out=prompt_out,
             repo_id=repo_id,
         )
-        # The search is told this repository's pack ids before its
-        # first read (see _read_blob).
-        self._index_packs_set = False
 
         # Progress reporting state — reset at the top of every
         # restore() call.  _progress_enabled is read from the env once
@@ -1983,222 +2468,40 @@ class PurePythonRestorer:
 
     # ── Loading / Initialization ─────────────────────────────────
 
+    @property
+    def repository(self) -> Repository:
+        """The repository read, its key, index and snapshots loaded
+        (#1064: a damaged index file skipped and named unless
+        ``strict``)."""
+        self._ensure_loaded()
+        assert self._repo is not None
+        return self._repo
+
     def _ensure_loaded(self) -> None:
         """Load key, index, and snapshots if not already done.
 
-        #1064: loaded here (for a restore, a listing, a walk), a damaged
-        index or snapshot file is skipped and named unless ``strict``.
-        Called directly (the burn's format check), ``_load_index`` and
-        ``_load_snapshots`` raise on one, as before.
+        #1064: a damaged index or snapshot file is skipped and named
+        unless ``strict``.  The log keeps this order, which the reader
+        sees: the key line, the index lines, the snapshot lines, then
+        restore()'s "Restoring the backup of ..." line.
         """
         if self._master_key is None:
             self._load_key()
-        self._skip_damaged = not self._strict
-        try:
-            if self._blob_index is None:
-                self._load_index()
-            if self._snapshots is None:
-                self._load_snapshots()
-        finally:
-            self._skip_damaged = False
+        if self._repo is None:
+            assert self._master_key is not None
+            self._repo = Repository(
+                self.repo_path, self._master_key, self._search,
+                skip_damaged=not self._strict,
+            )
+        self._repo.index()
+        if self._snapshots is None:
+            self._load_snapshots()
 
     def _load_key(self) -> None:
         """Decrypt the master key from the repository's key files."""
         keys_dir = self.repo_path / "keys"
         self._master_key = try_keys(keys_dir, self._password)
         _log("Master key decrypted successfully.")
-
-    def _decrypt(self, encrypted: bytes, *, pure: bool = False) -> bytes:
-        """Decrypt data using the master key."""
-        assert self._master_key is not None
-        mk = self._master_key
-        return _decrypt_authenticated(
-            mk.encrypt, mk.mac_k, mk.mac_r, encrypted, pure=pure,
-        )
-
-    def _decrypt_file(self, path: Path) -> bytes:
-        """Read, decrypt, and (if needed) decompress a repository file.
-
-        See ``_unpack_repo_file`` for the compression byte.  No second
-        AES attempt here: ``_read_json_file`` is the reader with one.
-        """
-        return _unpack_repo_file(self._decrypt(path.read_bytes()))
-
-    def _read_json_file(self, path: Path) -> Any:
-        """Decrypt, decompress and parse an index, snapshot or config file.
-
-        With a pure-AES second attempt when it will not parse (#793).
-        """
-        assert self._master_key is not None
-        mk = self._master_key
-        return _decrypt_and_parse(
-            mk.encrypt, mk.mac_k, mk.mac_r, path.read_bytes(),
-            lambda plain: json.loads(_unpack_repo_file(plain)),
-            f"{path.parent.name}/{path.name[:12]}",
-        )
-
-    def _read_repo_doc(
-        self, path: Path, what: str, parse: Callable[[Any], _T],
-    ) -> _T | None:
-        """#1064: ``parse`` of the decrypted JSON of the *what* file
-        (``"index"`` or ``"snapshot"``) at *path*, or ``None`` after a
-        warning naming it, in tier 1's words (repo.c), when it cannot be
-        read: one damaged file is skipped, not the end of the restore.
-        A file whose MAC passes but will not parse is skipped too (tier
-        1 stops there and points to tier 2; this reader is the last
-        resort).  Outside ``_ensure_loaded`` or with ``strict``: raised,
-        as IntegrityError naming the file.
-        """
-        err: BaseException
-        try:
-            return parse(self._read_json_file(path))
-        except IntegrityError as exc:
-            why, err = "failed authentication", exc
-        except OSError as exc:
-            why, err = "could not be read", exc
-        except _PARSE_ERRORS as exc:
-            why, err = "is corrupt", exc
-        if not self._skip_damaged:
-            raise IntegrityError(
-                f"{what} file {path.name} {why}: {err}") from err
-        _log(f"WARNING: {what} file {path.name} {why}; skipping")
-        return None
-
-    def _load_index(self) -> None:
-        """Read and decrypt all index files → build blob location map.
-
-        #1064: a damaged index file is skipped and named, as tier 1 does;
-        the blobs only it knew are then listed as not in the index."""
-        index_dir = self.repo_path / "index"
-        if not index_dir.is_dir():
-            raise FileNotFoundError(f"Index directory not found: {index_dir}")
-
-        self._blob_index = {}
-        self._blob_more = {}
-        supersedes: set[str] = set()
-        index_data: list[tuple[str, list[tuple[str, BlobLocation]]]] = []
-        skipped = 0
-
-        def records(
-            doc: Any,
-        ) -> tuple[list[str], list[tuple[str, BlobLocation]]]:
-            # Read whole here, so a malformed file is skipped as a whole.
-            # #1127: every field is checked here, so a file of the wrong
-            # shape is skipped ("is corrupt") rather than failing later,
-            # outside this parse.  A list may be absent or null (Go's
-            # empty list).
-            def items(value: Any) -> list[Any]:
-                if value is None:
-                    return []
-                if not isinstance(value, list):
-                    raise TypeError("not a list")
-                return value
-
-            def whole(value: Any, least: int) -> int:
-                if not _plain_int(value) or value < least:
-                    raise ValueError(f"bad offset or length: {value!r}")
-                return int(value)
-
-            if not isinstance(doc, dict):
-                raise TypeError("index is not a JSON object")
-            supersedes = items(doc.get("supersedes"))
-            if not all(isinstance(s, str) for s in supersedes):
-                raise TypeError("supersedes is not a list of ids")
-            got: list[tuple[str, BlobLocation]] = []
-            for pack_entry in items(doc.get("packs")):
-                pack_id = pack_entry["id"]
-                if not isinstance(pack_id, str):
-                    raise TypeError("pack id is not a string")
-                for blob in items(pack_entry.get("blobs")):
-                    blob_id, blob_type = blob["id"], blob["type"]
-                    ulen = blob.get("uncompressed_length")
-                    if not (isinstance(blob_id, str)
-                            and isinstance(blob_type, str)):
-                        raise TypeError("blob id or type is not a string")
-                    got.append((blob_id, BlobLocation(
-                        pack_id=pack_id,
-                        offset=whole(blob["offset"], 0),
-                        length=whole(blob["length"], 1),
-                        # One "data" and one "tree" string, not one each.
-                        blob_type=sys.intern(blob_type),
-                        uncompressed_length=(
-                            None if ulen is None else whole(ulen, 0)),
-                    )))
-            return list(supersedes), got
-
-        # #1077: one pass over the files, each parsed document dropped
-        # once its entries are read; the superseded files are dropped
-        # once every "supersedes" list is known.
-        for idx_file in sorted(index_dir.iterdir()):
-            if not idx_file.is_file():
-                continue
-            parsed = self._read_repo_doc(idx_file, "index", records)
-            if parsed is None:
-                skipped += 1
-                continue
-            supersedes.update(parsed[0])
-            index_data.append((idx_file.name, parsed[1]))
-
-        files = len(index_data)
-        for i, (idx_name, recs) in enumerate(index_data):
-            index_data[i] = (idx_name, [])  # #1077: freed as it is merged
-            if idx_name not in supersedes:
-                self._merge_index(recs)
-            del recs
-        self._order_locations()
-
-        if skipped:
-            _log(f"{skipped} index file(s) failed authentication and were "
-                 "skipped")
-        _log(f"Loaded index: {len(self._blob_index)} blobs "
-             f"across {files} index files.")
-
-    def _merge_index(self, recs: list[tuple[str, BlobLocation]]) -> None:
-        """Add one index file's entries to the blob index.
-
-        The last entry of a blob stays the one in ``_blob_index`` (what
-        ``lcsas stage`` reads).  #1241: a blob listed more than once
-        (after a prune that repacked, or a backup that wrote it again)
-        also gets every entry in ``_blob_more``; when none is listed
-        twice (the usual case) the dict is updated at C speed."""
-        index = self._blob_index
-        assert index is not None
-        ids = [blob_id for blob_id, _loc in recs]
-        if index.keys().isdisjoint(ids):
-            before = len(index)
-            index.update(recs)
-            if len(index) - before == len(recs):
-                return
-            # Listed twice in this one file.
-            mine: dict[str, list[BlobLocation]] = {}
-            for blob_id, loc in recs:
-                mine.setdefault(blob_id, []).append(loc)
-            for blob_id, locs in mine.items():
-                if len(locs) > 1:
-                    self._blob_more[blob_id] = locs
-            return
-        for blob_id, loc in recs:
-            old = index.get(blob_id)
-            if old is not None:
-                self._blob_more.setdefault(blob_id, [old]).append(loc)
-            index[blob_id] = loc
-
-    def _order_locations(self) -> None:
-        """#1241: the locations of a blob listed more than once, in the
-        order they are tried: by pack id, then offset, one per pack
-        (tier 1: blob_id_qsort_cmp, lcsas_blob_index_next).  A blob left
-        with one pack is dropped from ``_blob_more``."""
-        for blob_id in list(self._blob_more):
-            locs = sorted(self._blob_more[blob_id],
-                          key=lambda loc: (loc.pack_id, loc.offset))
-            one: list[BlobLocation] = []
-            for loc in locs:
-                if not one or one[-1].pack_id != loc.pack_id:
-                    one.append(loc)
-            if len(one) > 1:
-                self._blob_more[blob_id] = one
-            else:
-                del self._blob_more[blob_id]
 
     def _load_snapshots(self) -> None:
         """Read and decrypt all snapshot files.
@@ -2209,6 +2512,12 @@ class PurePythonRestorer:
         snap_dir = self.repo_path / "snapshots"
         if not snap_dir.is_dir():
             raise FileNotFoundError(f"Snapshots directory not found: {snap_dir}")
+
+        repo = self._repo
+        assert repo is not None
+
+        def read(name: str) -> Callable[[], Any]:
+            return lambda: repo.read_doc(f"snapshots/{name}")
 
         def meta(name: str) -> Callable[[Any], SnapshotMeta]:
             def parse(snap_doc: Any) -> SnapshotMeta:
@@ -2237,8 +2546,9 @@ class PurePythonRestorer:
         for snap_file in sorted(snap_dir.iterdir()):
             if not snap_file.is_file():
                 continue
-            snap = self._read_repo_doc(snap_file, "snapshot",
-                                       meta(snap_file.name))
+            snap = _read_or_skip(read(snap_file.name), snap_file.name,
+                                 "snapshot", meta(snap_file.name),
+                                 not self._strict)
             if snap is None:
                 self._unreadable_snapshots.append(snap_file.name)
                 continue
@@ -2287,212 +2597,13 @@ class PurePythonRestorer:
     # ── Blob Reading ─────────────────────────────────────────────
 
     def _read_blob(self, blob_id: str) -> bytes:
-        """Read, decrypt, and (optionally) decompress a blob.
-
-        Also verifies the SHA-256 of the decrypted content matches
-        the blob ID.
-
-        Returns:
-            Raw blob content (file data or tree JSON).
-        """
+        """The blob *blob_id* (see ``Repository.read_blob``): a tree the
+        count pass read and checked comes from the tree cache (#602)."""
         cached = self._tree_cache.get(blob_id)
         if cached is not None:
-            return cached  # a tree the count pass read and checked (#602)
-        assert self._blob_index is not None
-        if blob_id not in self._blob_index:
-            raise _with_reason(
-                KeyError(f"Blob not found in index: {blob_id}"),
-                f"blob not in index: {blob_id}",
-            )
-
-        if not self._index_packs_set:
-            # Only this repository's packs are copied into the cache
-            # (#1241: every pack a blob is listed in).
-            self._search.set_index_packs(
-                b.pack_id
-                for part in (self._blob_index.values(),
-                             *self._blob_more.values())
-                for b in part)
-            self._index_packs_set = True
-        locs = self._blob_more.get(blob_id)
-        if locs is None:
-            return self._read_blob_at(blob_id, self._blob_index[blob_id])
-        return self._read_blob_any(blob_id, locs)
-
-    def _read_blob_any(self, blob_id: str, locs: list[BlobLocation]) -> bytes:
-        """#1241: the blob from the first of its locations (by pack id;
-        the first ``_BLOB_LOCS_MAX``, and a line says so when there are
-        more) whose pack is found and serves it.  Every pack is first
-        looked for without asking for a disc, so no disc is asked for
-        while another pack of the blob is in a drive.  Then, at a
-        terminal, discs are asked for in the same order: for each pack
-        the catalog places on a disc, by its discs (for a pack whose copy
-        was damaged or unreadable, another copy, as for a blob in one
-        pack; that copy's damage is not said again); a pack it places on
-        none (a pack a prune removed, or no catalog yet) only when it
-        places none of them, and only the first such pack not found,
-        since an 's' at a box that names no disc stops all asking.  Last,
-        the packs not asked for are looked for once more in the drives.
-        When none serves, the worst failure is raised (damaged, then
-        unreadable, then not found; of packs not found, one that was
-        asked for; else the first location with it).  Tier 1 does the
-        same (repo.c, lcsas_repo_read_blob_any)."""
-        search = self._search
-        if len(locs) > _BLOB_LOCS_MAX:
-            _log(f"the index lists a blob in more than {_BLOB_LOCS_MAX} "
-                 f"packs; the first {_BLOB_LOCS_MAX} are tried.")
-            locs = locs[:_BLOB_LOCS_MAX]
-        asks = search.interactive
-        rounds = 2 if asks and not search.stop_asking else 1
-        failures: list[BaseException] = []
-        asked = [False] * len(locs)
-        try:
-            search.interactive = asks and rounds == 1
-            for loc in locs:
-                try:
-                    return self._read_blob_at(blob_id, loc)
-                except (IntegrityError, OSError) as exc:
-                    failures.append(exc)
-            if rounds == 2:
-                search.interactive = True
-                named = [search.names_a_disc(loc.pack_id) for loc in locs]
-                missing = [_failure_rank(exc) == 1 for exc in failures]
-                if any(named):
-                    asked = named
-                elif True in missing:
-                    first = missing.index(True)
-                    asked = [k == first for k in range(len(locs))]
-                for k, loc in enumerate(locs):
-                    if not asked[k]:
-                        continue
-                    search.quiet_set_aside = isinstance(
-                        failures[k], IntegrityError)
-                    try:
-                        return self._read_blob_at(blob_id, loc)
-                    except (IntegrityError, OSError) as exc:
-                        failures[k] = exc
-                    finally:
-                        search.quiet_set_aside = False
-                # The packs not asked for, once more in the drives only:
-                # a disc may have gone in at the prompt.
-                search.interactive = False
-                stop_asking = search.stop_asking
-                search.stop_asking = False
-                try:
-                    for k, loc in enumerate(locs):
-                        if asked[k] or _failure_rank(failures[k]) != 1:
-                            continue
-                        try:
-                            return self._read_blob_at(blob_id, loc)
-                        except (IntegrityError, OSError) as exc:
-                            failures[k] = exc
-                finally:
-                    search.stop_asking = stop_asking
-        finally:
-            search.interactive = asks
-        worst = max(range(len(failures)),
-                    key=lambda k: (_failure_rank(failures[k]), asked[k], -k))
-        raise failures[worst]
-
-    def _read_blob_at(self, blob_id: str, loc: BlobLocation) -> bytes:
-        """Read the blob *blob_id* at *loc*: one pack, every copy of it
-        (#1072), with the reason a failure is listed with."""
-        try:
-            # #1072: a copy whose bytes fail authentication is set aside
-            # and another copy is read; when none is left, the first
-            # failure is raised here (the pack is damaged).
-            return self._search.read_blob(
-                loc.pack_id, loc.offset, loc.length,
-                lambda encrypted: self._decrypt_and_decode(
-                    blob_id, loc, encrypted),
-                (IntegrityError,),
-            )
-        except FileNotFoundError as exc:
-            # A copy that was found but could not be read is set aside
-            # and the search ends here too: it is unreadable, not missing.
-            why = ("pack unreadable"
-                   if self._search.pack_was_unreadable(loc.pack_id)
-                   else "pack not found")
-            _with_reason(exc, f"{why}: {loc.pack_id}")
-            raise
-        except OSError as exc:
-            _with_reason(exc, f"pack unreadable: {loc.pack_id}")
-            raise
-        except IntegrityError as exc:
-            # A short pack, a MAC that fails, a bad zstd frame and a
-            # wrong content hash all say the same: the stored bytes are
-            # not what was written (in every copy found).
-            _with_reason(exc, f"pack damaged: {loc.pack_id}")
-            raise
-
-    def _decrypt_and_decode(
-        self, blob_id: str, loc: BlobLocation, encrypted: bytes,
-    ) -> bytes:
-        """Decrypt, decompress and hash-check the bytes of one blob."""
-        plaintext = self._decrypt(encrypted)
-        try:
-            return self._decode_blob(blob_id, loc, plaintext)
-        except IntegrityError:
-            # The MAC passed, so the ciphertext is what was written.  If a
-            # native AES did the decryption, get a second opinion from the
-            # pure code before calling the blob bad: a backend that turned
-            # wrong after its self-test must not cost files.
-            if not _aes_ctr_fast().is_native(len(encrypted) - 32):
-                raise
-            second = self._decrypt(encrypted, pure=True)
-            if second == plaintext:
-                raise
-            decoded = self._decode_blob(blob_id, loc, second)
-            _aes_ctr_fast().disable(
-                f"gave wrong output for blob {blob_id[:12]}"
-            )
-            return decoded
-
-    def _decode_blob(
-        self, blob_id: str, loc: BlobLocation, plaintext: bytes,
-    ) -> bytes:
-        """Decompress (if the index says so) and hash-check a blob."""
-        # Handle zstd compression.  The restic repository-v2 index contract is
-        # the discriminator: a blob is compressed iff its index entry
-        # carries `uncompressed_length`.  Auto-compression stores
-        # incompressible blobs (e.g. an archived `.zst` file) UNcompressed,
-        # and those can legitimately begin with the zstd magic — so never
-        # infer compression from leading bytes when the index has spoken.
-        try:
-            if loc.uncompressed_length is not None:
-                plaintext = _decompress_zstd(
-                    plaintext, max_output_size=loc.uncompressed_length
-                )
-            elif (
-                plaintext[:4] == _ZSTD_MAGIC
-                and hashlib.sha256(plaintext).hexdigest() != blob_id
-            ):
-                # Index silent (v1 repository / legacy index): the raw SHA-256 is
-                # authoritative.  Only decompress if the raw bytes do not
-                # already hash to the blob id.
-                plaintext = _decompress_zstd(
-                    plaintext, max_output_size=len(plaintext) * 20
-                )
-        except _ZSTD_ERRORS as exc:
-            # A blob that decrypts (MAC-valid) but whose zstd frame is
-            # corrupt must count as a BAD BLOB, not an abort: raise
-            # IntegrityError so tolerant tier-3 restore records the failure
-            # and continues, honouring the 'one bad blob never aborts'
-            # contract (#374).  Strict mode still surfaces it (as an
-            # IntegrityError) exactly like a hash mismatch.
-            raise IntegrityError(
-                f"Blob {blob_id} failed zstd decompression: {exc}"
-            ) from exc
-
-        # Verify content hash
-        actual_hash = hashlib.sha256(plaintext).hexdigest()
-        if actual_hash != blob_id:
-            raise IntegrityError(
-                f"Blob content hash mismatch: expected {blob_id}, "
-                f"got {actual_hash}"
-            )
-
-        return plaintext
+            return cached
+        assert self._repo is not None
+        return self._repo.read_blob(blob_id)
 
     # ── Tree Traversal & File Extraction ─────────────────────────
 
@@ -3104,8 +3215,9 @@ class PurePythonRestorer:
         read, never file data.
         """
         self._ensure_loaded()
-        assert self._blob_index is not None
+        assert self._repo is not None
         assert self._snapshots is not None
+        index = self._repo.index()
         if self._unreadable_snapshots:
             # A snapshot left out of the walk would go unnoticed.
             raise IntegrityError(
@@ -3116,7 +3228,7 @@ class PurePythonRestorer:
         memo: dict[str, frozenset[str]] = {}
 
         def blob_pack_missing(blob_id: str) -> str | None:
-            loc = self._blob_index.get(blob_id) if self._blob_index else None
+            loc = index.get(blob_id)
             if loc is None:
                 return f"?blob:{blob_id}"
             return None if loc.pack_id in held else loc.pack_id
@@ -3316,21 +3428,22 @@ class PurePythonRestorer:
     def repo_info(self) -> dict[str, Any]:
         """Return basic repository information (config + snapshot count)."""
         self._ensure_loaded()
+        repo = self._repo
+        assert repo is not None
 
         config_path = self.repo_path / "config"
         config_doc = {}
         if config_path.is_file():
             import contextlib
             with contextlib.suppress(Exception):
-                config_doc = self._read_json_file(config_path)
+                config_doc = repo.read_doc("config")
 
         assert self._snapshots is not None
-        assert self._blob_index is not None
         return {
             "repository_id": config_doc.get("id", "unknown"),
             "version": config_doc.get("version", "unknown"),
             "snapshots": len(self._snapshots),
-            "indexed_blobs": len(self._blob_index),
+            "indexed_blobs": len(repo.index()),
             "has_zstd": _HAS_ZSTD,
         }
 

@@ -22,7 +22,14 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from lcsas.exceptions import StagingError
-from lcsas.restore.restic_fallback import PurePythonRestorer, quiet_log
+from lcsas.restore.restic_fallback import (
+    IntegrityError,
+    MasterKey,
+    Repository,
+    quiet_log,
+    read_password_file,
+    try_keys,
+)
 
 
 class MirrorDamageError(StagingError):
@@ -37,20 +44,25 @@ def live_pack_ids(mirror_path: Path, password_file: Path) -> set[str]:
     later one) are not live.  Raises whatever the reader raises when the
     repository cannot be opened (wrong password, unreadable index).
     """
-    restorer = PurePythonRestorer(
-        mirror_path, password_file=password_file, interactive=False,
-        strict=True,
-    )
+    password = read_password_file(password_file)
     with quiet_log():
-        if not restorer.verify_key():
+        key: MasterKey | None
+        try:
+            key = try_keys(mirror_path / "keys", password)
+        except IntegrityError:
+            key = None
+        if key is None:
             raise ValueError("the password_file does not open the repository")
+        # Its own reading of the index files, not Repository.index(),
+        # which keeps no pack without a blob and no file name.
+        repo = Repository(mirror_path, key)
         index_dir = mirror_path / "index"
         docs: list[tuple[str, dict[str, object]]] = []
         superseded: set[str] = set()
         for f in sorted(index_dir.iterdir()):
             if not f.is_file():
                 continue
-            doc = restorer._read_json_file(f)
+            doc = repo.read_doc(f"index/{f.name}")
             docs.append((f.name, doc))
             superseded.update(doc.get("supersedes") or [])
     live: set[str] = set()

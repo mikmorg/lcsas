@@ -10,8 +10,9 @@ owner's live test-restores would keep passing because they use the same
 live rustic that wrote the data.  The drift is silently masked.
 
 This module proves, *before any ISO is mastered*, that the mirror still
-decodes with the pinned readers.  It uses :class:`PurePythonRestorer` — the
-tier-3 Python reader — because it is the one reader importable in a plain
+decodes with the pinned readers.  It uses the tier-3 Python reader (its
+:class:`~lcsas.restore.restic_fallback.Repository`), because it is the one
+reader importable in a plain
 ``pip install lcsas`` (the tier-1 C binaries are not shipped with the wheel)
 and it exercises the same v1/v2 assumptions tier-1 hard-codes:
 
@@ -33,7 +34,14 @@ from pathlib import Path
 # imports nothing from LCSAS but its pure-Python helpers, so burn depends on
 # nothing else in restore/ (tests/unit/test_import_boundaries.py).
 from lcsas.exceptions import StagingError
-from lcsas.restore.restic_fallback import IntegrityError, PurePythonRestorer, quiet_log
+from lcsas.restore.restic_fallback import (
+    IntegrityError,
+    MasterKey,
+    Repository,
+    quiet_log,
+    read_password_file,
+    try_keys,
+)
 
 _logger = logging.getLogger(__name__)
 
@@ -94,23 +102,25 @@ def _check_repo_recoverable(mirror_path: Path, password_file: Path) -> None:
             f"discs burned from {mirror_path} will be restorable."
         )
 
-    restorer = PurePythonRestorer(
-        mirror_path,
-        password_file=password_file,
-        interactive=False,
-    )
+    password = read_password_file(password_file)
 
     # Step 0 — the password must unlock the master key.  Without it we cannot
     # decrypt config/index/blobs at all, so we cannot prove anything.
-    if not restorer.verify_key():
+    key: MasterKey | None
+    try:
+        key = try_keys(mirror_path / "keys", password)
+    except IntegrityError:
+        key = None
+    if key is None:
         raise FormatDriftError(
             f"repository at {mirror_path} could not be unlocked with the "
             f"configured password_file ({password_file}). Discs burned now "
             f"cannot be proven restorable. Check the password_file."
         )
+    repo = Repository(mirror_path, key)
 
     # Step 1 — config version must be a frozen-contract version.
-    version = _read_config_version(restorer, mirror_path)
+    version = _read_config_version(repo, mirror_path)
     if version not in SUPPORTED_REPO_VERSIONS:
         raise FormatDriftError(
             f"repository at {mirror_path} is format version {version}; the "
@@ -125,7 +135,7 @@ def _check_repo_recoverable(mirror_path: Path, password_file: Path) -> None:
     # no blobs yet) cannot be decode-proven, but its version is already known
     # good, so we proceed and log that the byte-level proof was skipped.
     try:
-        restorer._load_index()
+        blob_index = repo.index()
     except FileNotFoundError:
         _logger.info(
             "repository at %s has no index yet — decode proof skipped (version "
@@ -141,7 +151,6 @@ def _check_repo_recoverable(mirror_path: Path, password_file: Path) -> None:
             f"See docs/RESTIC_FORMAT_SPEC.md."
         ) from exc
 
-    blob_index = restorer._blob_index
     if not blob_index:
         _logger.info(
             "repository at %s has no blobs yet — blob decode proof skipped "
@@ -160,7 +169,7 @@ def _check_repo_recoverable(mirror_path: Path, password_file: Path) -> None:
         next(iter(blob_index)),
     )
     try:
-        restorer._read_blob(sample_blob_id)
+        repo.read_blob(sample_blob_id)
     except (IntegrityError, ValueError, KeyError, OSError) as exc:
         raise FormatDriftError(
             f"repository at {mirror_path} (version {version}) has a blob the "
@@ -176,14 +185,15 @@ def _check_repo_recoverable(mirror_path: Path, password_file: Path) -> None:
     )
 
 
-def _read_config_version(restorer: PurePythonRestorer, mirror_path: Path) -> int:
+def _read_config_version(repo: Repository, mirror_path: Path) -> int:
     """Decrypt + parse the repository ``config`` and return its ``version`` as int.
+
+    The reader's pure-AES second attempt applies (#793): a native AES that
+    gives wrong output is not taken for an undecodable config.
 
     Raises FormatDriftError if the config is absent, undecryptable, or carries
     a non-integer version.
     """
-    import json
-
     config_path = mirror_path / "config"
     if not config_path.is_file():
         raise FormatDriftError(
@@ -191,7 +201,7 @@ def _read_config_version(restorer: PurePythonRestorer, mirror_path: Path) -> int
             f"its format version. Refusing to burn."
         )
     try:
-        config_doc = json.loads(restorer._decrypt_file(config_path))
+        config_doc = repo.read_doc("config")
     except (IntegrityError, ValueError, OSError) as exc:
         raise FormatDriftError(
             f"repository config at {config_path} could not be decoded: {exc}. "
