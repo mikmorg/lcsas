@@ -465,12 +465,21 @@ class TestSnapshotOrder:
         self, tmp_path: Path, times: dict[str, str],
     ) -> PurePythonRestorer:
         """A repository with one snapshot per entry of *times*: its
-        label (kept as the snapshot's only tag) -> its time."""
+        label (kept as the snapshot's only tag) -> its time.  Each
+        snapshot file is renamed to its label repeated (the id is the
+        file's name), so the files sort in label order and only the
+        time sort can put them in any other."""
         from .tier3_repo_builder import build_repo
 
         repo = build_repo(tmp_path, {"f": b"x"}, snapshots=[
             {"time": time, "tags": [label]} for label, time in times.items()
         ])
+        snap_dir = repo / "snapshots"
+        first = PurePythonRestorer(repo_path=repo, password=PASSWORD,
+                                   interactive=False)
+        for snap in first.list_snapshots():
+            (snap_dir / snap.snapshot_id).rename(
+                snap_dir / (snap.tags[0] * 32))
         return PurePythonRestorer(repo_path=repo, password=PASSWORD,
                                   interactive=False)
 
@@ -1984,13 +1993,20 @@ class TestSnapshotLookupErrorPaths:
             restorer.restore(tmp_path / "out")
 
     def test_find_snapshot_exact_match(self, tmp_path):
-        """An exact snapshot_id restores that snapshot."""
-        repo = _build_test_repo(tmp_path)
+        """An exact snapshot_id restores that snapshot, not the latest."""
+        from .tier3_repo_builder import build_repo
+
+        repo = build_repo(tmp_path, {"f": b"x"}, snapshots=[
+            {"time": "2026-01-01T00:00:00Z", "tags": ["older"]},
+            {"time": "2026-01-02T00:00:00Z", "tags": ["newer"]},
+        ])
         restorer = PurePythonRestorer(repo, password=PASSWORD)
-        snaps = restorer.list_snapshots()
-        exact_id = snaps[0].snapshot_id
-        found = restorer.restore(tmp_path / "out", snapshot_id=exact_id)
-        assert found.snapshot_id == exact_id
+        older, newer = restorer.list_snapshots()
+        assert (older.tags, newer.tags) == (["older"], ["newer"])
+        found = restorer.restore(tmp_path / "out",
+                                 snapshot_id=older.snapshot_id)
+        assert found.snapshot_id == older.snapshot_id
+        assert found.tags == ["older"]
 
     def test_find_snapshot_ambiguous_prefix_raises(self, tmp_path):
         """A prefix that two snapshot ids share raises ValueError."""
