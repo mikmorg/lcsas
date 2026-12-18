@@ -10,7 +10,7 @@ WHAT THIS IS
   be decrypted — nobody can restore the files.
 
 WHAT IS ON THE DISCS
-  Backup sets : photos
+  Backup sets : documents, photos
   Data discs  : ______________________________, labeled T_*
                 (discs with the same label hold the same data)
   META disc   : LCSAS_META, the restore tools (use the newest)
@@ -29,6 +29,26 @@ FIRST STEP — start the restore
   Then answer its questions (START_HERE.txt on the META disc
   lists them): the newest data disc, the backup set, the folder
   to restore into, then the password.
+
+SOME PASSWORDS ARE SPLIT INTO SHARE CARDS
+  documents: any 3 of 5 share cards rebuild its password
+  photos: an ordinary password (not split)
+  Fewer cards reveal nothing.  Share holders (and backup set):
+    1. ______________________   2. ______________________
+    3. ______________________   4. ______________________
+    5. ______________________
+  For a split backup set, when the restore gets to the
+  password it asks for the share cards instead: type the words
+  of one card at each question (each share card says how).
+  If the restore does not ask for the cards, rebuild the
+  password by hand: put each card's words in a text file,
+  then on the LCSAS_META disc run
+      recovery/bin/<machine>/lcsas-shares <card1> <card2>
+  or, if that will not run,
+      python3 combine_shares.py <card1> <card2>
+  (RESTORE.txt or RESTORE_WINDOWS.txt names <machine>).
+  If you rebuilt the password by hand, type P at the
+  share-card question and then the password.
 
 IF YOU GET STUCK
   A disc that will not read can often be repaired: see

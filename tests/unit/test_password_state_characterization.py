@@ -391,7 +391,8 @@ CASES: dict[str, Case] = {
         [Repo("photos", None, record=(3, 5, 4242)), Repo("documents", None)],
         defaults=SPLIT_2_OF_3, drift=True),
     # One table, split with no record, beside a set with no table whose
-    # record differs (#626).
+    # record differs (#626).  #1261 moved these pages on purpose: the
+    # set with no table is listed, with its own record.
     "one_table_drift": Case(
         [Repo("photos", SPLIT_2_OF_3),
          Repo("documents", None, record=(3, 5, 311))],
@@ -501,9 +502,21 @@ def test_what_the_golden_pages_say() -> None:
         assert ("Every other backup set (documents) has an ordinary "
                 "password.") in text, name
         assert "ANY 2 of them" not in text, name
-        # photos has no record: not split.  documents' record (3-of-5)
-        # is never borrowed; it has no table, so no page lists it.
-        assert "share card" not in page("one_table_drift", name), name
+        # photos has no record: not split, and never borrows documents'
+        # record (3-of-5).  documents has no table: #1261 lists it by
+        # its catalog name with its own record, as its marker does.
+        text = page("one_table_drift", name)
+        assert "      documents : any 3 of 5 share cards\n" in text, name
+        assert ("Every other backup set (photos) has an ordinary "
+                "password.") in text, name
+        assert "photos : any" not in text, name
+    assert "  Backup sets on these discs: documents, photos\n" in page(
+        "one_table_drift", "START_HERE.txt")
+    # #1261: no table, and the split section names the sets.
+    assert "No backup sets are configured." not in page(
+        "no_tables_drift", "PASSWORD_INFO.txt")
+    assert "No backup sets are configured." in page(
+        "no_tables", "PASSWORD_INFO.txt")
     info = page("drift", "PASSWORD_INFO.txt")
     documents = info[info.index("Backup set: documents"):]
     assert documents.split("\n")[2] == (
@@ -519,7 +532,10 @@ def test_what_the_golden_pages_say() -> None:
     assert "  photos: any 3 of 5 share cards rebuild its password\n" in card
     assert "  documents: an ordinary password (not split)\n" in card
     assert "Any 2 of 3 share cards" not in card
-    assert "share card" not in page("one_table_drift", "estate_card.txt")
+    card = page("one_table_drift", "estate_card.txt")
+    assert "  Backup sets : documents, photos\n" in card
+    assert "  documents: any 3 of 5 share cards rebuild its password\n" in card
+    assert "  photos: an ordinary password (not split)\n" in card
 
 
 def test_the_estate_card_before_there_is_a_catalog(tmp_path: Path) -> None:

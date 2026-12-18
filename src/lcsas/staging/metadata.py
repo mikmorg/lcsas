@@ -38,7 +38,7 @@ from lcsas.utils.pack_layout import (
 from lcsas.utils.timestamps import parse_utc
 
 if TYPE_CHECKING:
-    from lcsas.db.password_state import PasswordStates
+    from lcsas.db.password_state import PasswordState, PasswordStates
 
 # restore.standalone_builder is a stdlib-only leaf that generates the tier-3 reader
 # copied onto every disc; staging depends on nothing else in restore/
@@ -358,11 +358,13 @@ class SplitView:
     """Which repositories' passwords are split into share cards (#587).
 
     ``uniform`` is the ``(K, N)`` when the whole archive is split alike —
-    every configured repository split with the same K/N, or a config with
-    no repositories and ``key_split`` set.  The heir text is then exactly
-    the archive-wide text it always was.  Otherwise (``uniform`` None) the
-    text names each split repository with its own K/N (``by_repo``) and the
-    repositories with an ordinary password (``unsplit``).
+    every backup set the pages list (each repository table, and each
+    active catalog repository with no table: :func:`untabled_sets`)
+    split with the same K/N, or a config with no repositories and
+    ``key_split`` set.  The heir text is then exactly the archive-wide
+    text it always was.  Otherwise (``uniform`` None) the text names each
+    split backup set with its own K/N (``by_repo``) and the backup sets
+    with an ordinary password (``unsplit``).
     """
 
     by_repo: dict[str, tuple[int, int]]
@@ -390,6 +392,12 @@ def split_view(
     has (``state.config_name``).  *states*: the password states, read
     with the same join; None is no catalog, the config's split.
 
+    Beside the tables, the active catalog repositories with no table
+    (:func:`untabled_sets`; stage allows one only with
+    ``allow_unverified_repo_format``), each by its catalog name with its
+    stated split, as its marker names it (#1261).  One K/N for the whole
+    archive only when every set listed is split alike.
+
     A config with no repository table states the split of the active
     catalog repositories: one K/N for the whole archive when they all
     agree; otherwise (only split drift can make them disagree) each by
@@ -404,22 +412,57 @@ def split_view(
         return _untabled_view(config, states)
     stated = {s.config_name: s.split for s in states
               if s.config_name is not None}
-    by_repo: dict[str, tuple[int, int]] = {}
+    listed: dict[str, tuple[int, int] | None] = {}
     for name in sorted(config.repositories):
         if name in stated:
             split = stated[name]
-            if split is not None:
-                by_repo[name] = (split.k, split.n)
+            listed[name] = None if split is None else (split.k, split.n)
             continue
         says, k, n = config.repo_split(name)
-        if says:
-            by_repo[name] = (k, n)
+        listed[name] = (k, n) if says else None
+    # #1261: the sets with no table, whose markers are on the disc too.
+    for state in untabled_sets(config, states):
+        split = state.split
+        listed[state.name] = None if split is None else (split.k, split.n)
+    by_repo = {name: kn for name, kn in sorted(listed.items())
+               if kn is not None}
     if not by_repo:
         return None
-    unsplit = tuple(sorted(set(config.repositories) - set(by_repo)))
+    unsplit = tuple(sorted(set(listed) - set(by_repo)))
     kns = set(by_repo.values())
     uniform = next(iter(kns)) if not unsplit and len(kns) == 1 else None
     return SplitView(by_repo=by_repo, unsplit=unsplit, uniform=uniform)
+
+
+def untabled_sets(
+    config: LCSASConfig, states: PasswordStates | None,
+) -> tuple[PasswordState, ...]:
+    """The active catalog repositories with no repository table, by
+    name, when *config* has tables (#1261); none when it has none.
+
+    Stage allows such a repository only with
+    ``allow_unverified_repo_format``.  Its backup set marker is on every
+    disc (every active repository's is), so the pages that list the
+    backup sets list it too, by its catalog name (``state.name``), as
+    its marker names it.  A config with no table at all is
+    :func:`_untabled_view`'s, and its pages list no set by name.
+    """
+    if not config.repositories or states is None:
+        return ()
+    return tuple(sorted(
+        (s for s in states
+         if s.repo_id is not None and s.active and s.config_name is None
+         and s.name not in config.repositories),
+        key=lambda s: s.name))
+
+
+def backup_set_names(
+    config: LCSASConfig, states: PasswordStates | None,
+) -> list[str]:
+    """The backup sets a page names, sorted: *config*'s tables (the
+    config join's ``heir_config``) and :func:`untabled_sets` (#1261)."""
+    return sorted({*config.repositories,
+                   *(s.name for s in untabled_sets(config, states))})
 
 
 def _untabled_view(
@@ -1041,7 +1084,7 @@ def keep_pack_list_labels(path: Path, keep: Collection[str]) -> bool:
     return True
 
 
-def _password_note(config: LCSASConfig) -> list[str]:
+def _password_note(config: LCSASConfig, untabled: int = 0) -> list[str]:
     """PASSWORD_INFO.txt's NOTE on how the repositories' passwords relate.
 
     It may tell the heir that one password opens every repository only
@@ -1053,8 +1096,13 @@ def _password_note(config: LCSASConfig) -> list[str]:
     files can share a name), normalised lexically only: the config loader
     already made them absolute, and touching the filesystem here could
     hang on a stale mount (#427).
+
+    *untabled*: how many backup sets listed have no table
+    (:func:`untabled_sets`, #1261).  The config names no password file
+    for them, so it proves nothing about theirs.
     """
     files = [repo.password_file for repo in config.repositories.values()]
+    files += [None] * untabled
     if len(files) < 2:
         return []
     known = [os.path.normpath(str(f)) for f in files if f is not None]
@@ -1895,6 +1943,9 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
                 with the config join *config* came from; the split-password
                 block states each set's ``state.split`` (``split_view``,
                 #1160 fork 1).  None: no catalog, the config's split.
+                With tables, the backup sets line names the active
+                catalog repositories with no table too
+                (``backup_set_names``, #1261).
             retired: the retired backup sets (#959).
         """
         from lcsas.config.owner_text import OwnerText
@@ -1931,7 +1982,9 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
             "",
         ]
         if config.repositories:
-            names = ", ".join(sorted(config.repositories))
+            # #1261: with the sets that have no table, as their markers
+            # on this disc name them.
+            names = ", ".join(backup_set_names(config, states))
             lines += [
                 *wrap_text(names, "    ",
                             first="  Backup sets on these discs: "),
@@ -2043,6 +2096,12 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
                 with the config join *config* came from; the page states
                 each set's ``state.split`` (``split_view``, #1160 fork 1).
                 None: no catalog, the config's split.
+
+        With tables, an active catalog repository with no table gets an
+        entry too, by its catalog name (``backup_set_names``, #1261).
+        With no table, the page lists no set by name; when the split
+        section names sets (split drift), its first sentence points
+        there instead of saying none is configured.
         """
         view = split_view(config, states)
         # A mixed archive (#587) says, in each repository's own entry,
@@ -2058,14 +2117,24 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
         ]
 
         if not config.repositories:
-            lines.append("No backup sets are configured.")
+            if view is not None and (view.by_repo or view.unsplit):
+                # #1261: no table, but the split section below names
+                # the sets (each split as its catalog records).
+                lines.append("The backup sets on these discs are named "
+                             "below,")
+                lines.append("under SPLIT PASSWORDS.")
+            else:
+                lines.append("No backup sets are configured.")
             lines.append("")
         else:
-            for name, repo in sorted(config.repositories.items()):
+            # #1261: a set with no table is listed too, by its catalog
+            # name; the config names no key or password file for it.
+            for name in backup_set_names(config, states):
+                repo = config.repositories.get(name)
                 lines.append(f"Backup set: {name}")
-                if repo.encryption_key_id:
+                if repo is not None and repo.encryption_key_id:
                     lines.append(f"  Key ID: {repo.encryption_key_id}")
-                if repo.password_file:
+                if repo is not None and repo.password_file:
                     # #955: the owner's file, which the heir does not
                     # have; the heir types the password itself.
                     # Wrapped (#1010 pre-tag): a long file name ran past
@@ -2100,7 +2169,7 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
         # #491: say that one password opens every repository ONLY when the
         # config proves it.  Otherwise the sentence sends an heir to try one
         # password on repositories it does not open.
-        note = _password_note(config)
+        note = _password_note(config, len(untabled_sets(config, states)))
         if note:
             lines.extend(note)
             lines.append("")
