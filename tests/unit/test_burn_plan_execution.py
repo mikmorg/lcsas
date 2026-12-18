@@ -18,7 +18,9 @@
   a burn give, when ``burn`` refuses that burn for a reason other than
   a split, the refusal's fix (its message without "Nothing was
   burned.", then its hint); the others still name the burn then, as
-  before (``BurnPlan.split_refused``; O1 S5 reworks them);
+  before (``BurnPlan.split_refused``; O1 S5 reworks them), but for
+  ``lcsas status``'s "Burn them with:" list (owner, 2026-12-18): it
+  names no burn that ``burn`` refuses, and gives the refusal's fix;
 - ``burn_session`` itself refuses a session staged before a password
   split, also with ``skip_burn``: before, only ``lcsas burn`` did.
 
@@ -770,6 +772,81 @@ def test_staged_elsewhere_gives_the_fix(tmp_path, monkeypatch, caplog):
         _elsewhere(env["label"]),
         _killed_fix(env["session_id"]),
     ]
+
+
+def _no_disc_home(env: dict) -> None:
+    """The first volume of a :func:`_pair` BURNING with a disc recorded."""
+    update_status(env["conn"], env["volume_id"], "BURNING")
+    add_volume_copy(env["conn"], env["volume_id"], "Home")
+
+
+@pytest.mark.parametrize(("step", "kind", "fix"), [
+    (_second(_status_to("CONSOLIDATING")), K.MAY_NOT_BURN,
+     lambda env: _consolidating_fix(env["other_label"])),
+    (_second(_no_iso_path_of), K.ISO_NOT_HERE,
+     lambda env: _not_here_fix(env["other_label"])),
+    (_no_disc_home, K.BURNING_WITH_DISC,
+     lambda env: _burning_fix(env["label"])),
+], ids=["consolidating", "iso-not-here", "burning-with-disc"])
+def test_status_gives_the_fix_of_a_refused_burn(tmp_path, monkeypatch,
+                                                caplog, step, kind, fix):
+    """Owner, 2026-12-18 (the O1 S5 question): a waiting session that
+    ``burn`` refuses for a reason other than a split is left out of
+    "Burn them with:", and ``status`` gives the refusal's fix, once."""
+    env = _pair(tmp_path, monkeypatch)
+    sid = env["session_id"]
+    step(env)
+    env["conn"].commit()
+    [refusal] = plan_burn(env["conn"], sid).refusals
+    assert refusal.kind is kind
+    rc, lines = _run(["--config", env["cfg"], "status"], caplog)
+    assert rc == 0
+    text = _text(lines)
+    assert "  Burn them with:" not in text
+    assert not [x for x in text if f"lcsas burn --session {sid} " in x]
+    assert text.count(f"WARNING: {fix(env)}") == 1
+
+
+def test_status_gives_no_second_fix_for_an_unfinished_stage(
+        tmp_path, monkeypatch, caplog):
+    """A waiting session refused as its stage did not finish: the
+    INCOMPLETE warning gives the fix, and no burn line names it."""
+    env = _pair(tmp_path, monkeypatch)
+    sid = env["session_id"]
+    _second(_no_hash_of)(env)
+    env["conn"].commit()
+    [refusal] = plan_burn(env["conn"], sid).refusals
+    assert refusal.kind is K.STAGE_INCOMPLETE
+    rc, lines = _run(["--config", env["cfg"], "status"], caplog)
+    assert rc == 0
+    text = _text(lines)
+    assert "  Burn them with:" not in text
+    assert not [x for x in text if f"lcsas burn --session {sid} " in x]
+    assert f"WARNING: {refusal.fix}" not in text
+    assert [x for x in text if x.startswith("WARNING: 1 volume(s) are "
+                                            "INCOMPLETE")]
+
+
+def test_status_gives_a_stage_refusal_no_other_line_gives(
+        tmp_path, monkeypatch, caplog):
+    """Review of the O1 S5 change: a never-finished stage of a volume
+    that status does not list as INCOMPLETE (BURNING with a disc
+    recorded) still refuses the burn: its fix is printed, not lost."""
+    env = _pair(tmp_path, monkeypatch)
+    sid = env["session_id"]
+    _second(_no_disc_home)(env)
+    _second(_no_hash_of)(env)
+    env["conn"].commit()
+    [refusal] = plan_burn(env["conn"], sid).refusals
+    assert refusal.kind is K.STAGE_INCOMPLETE
+    rc, lines = _run(["--config", env["cfg"], "status"], caplog)
+    assert rc == 0
+    text = _text(lines)
+    assert not [x for x in text if x.startswith("WARNING: 1 volume(s) are "
+                                                "INCOMPLETE")]
+    assert "  Burn them with:" not in text
+    assert not [x for x in text if f"lcsas burn --session {sid} " in x]
+    assert text.count(f"WARNING: {refusal.fix}") == 1
 
 
 # -- 6. the other hints still name the burn unless a split refuses it ----------
