@@ -164,7 +164,10 @@ snapshot, usually the latest.
 
 **Repository metadata**:
 A repository's index, snapshot and key files, copied onto every disc so that
-any one disc describes its repository. "Meta" alone means only the meta disc.
+any one disc describes its repository. The index maps each blob to the pack,
+and the place in that pack, that holds it. Every reader finds a blob's pack
+through the index; the burn's format check and the mirror damage scan read it
+too. "Meta" alone means only the meta disc.
 _Avoid_: meta, rustic metadata
 
 **Prune**:

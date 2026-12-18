@@ -464,45 +464,40 @@ class TestSnapshotOrder:
     def _restorer_with_times(
         self, tmp_path: Path, times: dict[str, str],
     ) -> PurePythonRestorer:
-        repo = tmp_path / "repo"
-        (repo / "snapshots").mkdir(parents=True)
-        for name in times:
-            (repo / "snapshots" / name).write_bytes(b"")
-        r = PurePythonRestorer(repo_path=repo, password=PASSWORD)
+        """A repository with one snapshot per entry of *times*: its
+        label (kept as the snapshot's only tag) -> its time."""
+        from .tier3_repo_builder import build_repo
 
-        def _fake_read(name: str) -> dict[str, str]:
-            snap = name.split("/")[1]
-            return {"time": times[snap], "tree": "t" + snap}
-
-        r._repo = _repository(repo)
-        r._repo.read_doc = _fake_read  # type: ignore[method-assign]
-        r._load_snapshots()
-        return r
+        repo = build_repo(tmp_path, {"f": b"x"}, snapshots=[
+            {"time": time, "tags": [label]} for label, time in times.items()
+        ])
+        return PurePythonRestorer(repo_path=repo, password=PASSWORD,
+                                  interactive=False)
 
     def test_mixed_offsets_pick_the_later_instant(self, tmp_path):
         # 01:30-04:00 is 05:30 UTC; 01:10-05:00 is 06:10 UTC.  As strings
         # the first sorts last; as instants the second is newer.
         r = self._restorer_with_times(tmp_path, {
-            "aa" * 32: "2026-11-01T01:10:00-05:00",
-            "bb" * 32: "2026-11-01T01:30:00-04:00",
+            "aa": "2026-11-01T01:10:00-05:00",
+            "bb": "2026-11-01T01:30:00-04:00",
         })
-        assert r._latest_snapshot().snapshot_id == "aa" * 32
+        assert r.restore(tmp_path / "out").tags == ["aa"]
 
     def test_utc_container_next_to_local_host(self, tmp_path):
         r = self._restorer_with_times(tmp_path, {
-            "aa" * 32: "2026-06-01T12:00:00.5Z",
-            "bb" * 32: "2026-06-01T13:30:00+02:00",  # 11:30 UTC
-            "cc" * 32: "2026-06-01T08:15:00.25-04:00",  # 12:15 UTC
+            "aa": "2026-06-01T12:00:00.5Z",
+            "bb": "2026-06-01T13:30:00+02:00",  # 11:30 UTC
+            "cc": "2026-06-01T08:15:00.25-04:00",  # 12:15 UTC
         })
-        assert [s.snapshot_id[:2] for s in r._snapshots] == ["bb", "aa", "cc"]
+        assert [s.tags[0] for s in r.list_snapshots()] == ["bb", "aa", "cc"]
 
     def test_unparseable_time_is_never_latest(self, tmp_path):
         r = self._restorer_with_times(tmp_path, {
-            "aa" * 32: "2026-06-01T12:00:00Z",
-            "bb" * 32: "",
-            "cc" * 32: "not a time",
+            "aa": "2026-06-01T12:00:00Z",
+            "bb": "",
+            "cc": "not a time",
         })
-        assert r._latest_snapshot().snapshot_id == "aa" * 32
+        assert r.restore(tmp_path / "out").tags == ["aa"]
 
 
 # ── Key Derivation Tests ────────────────────────────────────────
@@ -1351,8 +1346,8 @@ class TestUnsupportedNodeType:
         )
 
         restorer = PurePythonRestorer(repo, password=PASSWORD)
-        restorer.list_snapshots()
-        snap = restorer._find_snapshot(snap_id)
+        (snap,) = [s for s in restorer.list_snapshots()
+                   if s.snapshot_id == snap_id]
         assert restorer._count_files(snap.tree) == 1
         target = tmp_path / "restored_untyped"
         restorer.restore(target=target, snapshot_id=snap_id)
@@ -1944,10 +1939,10 @@ class TestLoadIndexErrorPaths:
         assert dict(index) == {}
 
 
-# ── _load_snapshots Error Path Tests ────────────────────────────
+# ── Snapshot loading error paths (list_snapshots) ───────────────
 
 class TestLoadSnapshotsErrorPaths:
-    """Cover _load_snapshots error paths (lines 536, 541)."""
+    """Cover the error paths of loading the snapshot files."""
 
     def test_missing_snapshots_dir_raises(self, tmp_path):
         """Line 536: FileNotFoundError when snapshots directory absent."""
@@ -1973,43 +1968,48 @@ class TestLoadSnapshotsErrorPaths:
         assert len(snaps) == 1
 
 
-# ── _latest_snapshot / _find_snapshot Error Paths ───────────────
+# ── Snapshot lookup error paths (restore's snapshot_id) ─────────
 
 class TestSnapshotLookupErrorPaths:
-    """Cover snapshot lookup error paths (lines 563, 572, 581)."""
+    """Cover restore()'s snapshot lookup: latest and by id or prefix."""
 
     def test_latest_snapshot_empty_raises(self, tmp_path):
-        """Line 563: ValueError when no snapshots exist."""
+        """ValueError when the snapshots directory holds no snapshot."""
         repo = _build_test_repo(tmp_path)
+        for snap_file in (repo / "snapshots").iterdir():
+            snap_file.unlink()
         restorer = PurePythonRestorer(repo, password=PASSWORD)
-        restorer._ensure_loaded()
-        # Wipe snapshots in memory
-        restorer._snapshots = []
+        assert restorer.list_snapshots() == []
         with pytest.raises(ValueError, match="No snapshots found"):
-            restorer._latest_snapshot()
+            restorer.restore(tmp_path / "out")
 
     def test_find_snapshot_exact_match(self, tmp_path):
-        """Line 572: exact snapshot_id match returns snapshot."""
+        """An exact snapshot_id restores that snapshot."""
         repo = _build_test_repo(tmp_path)
         restorer = PurePythonRestorer(repo, password=PASSWORD)
         snaps = restorer.list_snapshots()
         exact_id = snaps[0].snapshot_id
-        found = restorer._find_snapshot(exact_id)
+        found = restorer.restore(tmp_path / "out", snapshot_id=exact_id)
         assert found.snapshot_id == exact_id
 
     def test_find_snapshot_ambiguous_prefix_raises(self, tmp_path):
-        """Line 581: ambiguous prefix raises ValueError."""
-        repo = _build_test_repo(tmp_path)
+        """A prefix that two snapshot ids share raises ValueError."""
+        from .tier3_repo_builder import build_repo
+
+        repo = build_repo(tmp_path, {"f": b"x"}, snapshots=[
+            {"time": "2026-01-01T00:00:00Z"},
+            {"time": "2026-01-02T00:00:00Z"},
+        ])
+        # The snapshot id is the file's name: give the two files names
+        # that share a prefix.
+        snap_dir = repo / "snapshots"
+        first, second = sorted(snap_dir.iterdir())
+        first.rename(snap_dir / ("aabbcc" + "0" * 58))
+        second.rename(snap_dir / ("aabbcc" + "0" * 57 + "1"))
         restorer = PurePythonRestorer(repo, password=PASSWORD)
-        restorer._ensure_loaded()
-        # Inject two fake snapshots with IDs sharing a common prefix
-        from lcsas.restore.restic_fallback import SnapshotMeta
-        restorer._snapshots = [
-            SnapshotMeta(snapshot_id="aabbcc0001", time="2026-01-01T00:00:00Z", tree="t1"),
-            SnapshotMeta(snapshot_id="aabbcc0002", time="2026-01-02T00:00:00Z", tree="t2"),
-        ]
+        assert len(restorer.list_snapshots()) == 2
         with pytest.raises(ValueError, match="Ambiguous snapshot prefix"):
-            restorer._find_snapshot("aabbcc")
+            restorer.restore(tmp_path / "out", snapshot_id="aabbcc")
 
 
 # ── Pack search / _read_blob Error Paths ─────────────────────────
@@ -2031,15 +2031,14 @@ class TestReadBlobErrorPaths:
             if pack.is_file():
                 pack.unlink()
         with pytest.raises(FileNotFoundError, match="Pack file not found"):
-            restorer._read_blob(next(iter(index)))
+            restorer.repository.read_blob(next(iter(index)))
 
     def test_blob_not_in_index_raises(self, tmp_path):
-        """Line 619: KeyError when blob_id absent from index."""
+        """KeyError when blob_id is absent from the index."""
         repo = _build_test_repo(tmp_path)
         restorer = PurePythonRestorer(repo, password=PASSWORD)
-        restorer._ensure_loaded()
         with pytest.raises(KeyError, match="Blob not found in index"):
-            restorer._read_blob("b" * 64)
+            restorer.repository.read_blob("b" * 64)
 
     def test_blob_hash_mismatch_raises(self, tmp_path):
         """IntegrityError when the blob's content hash doesn't match its id."""
@@ -2480,9 +2479,8 @@ class TestProgressPrePassReadError:
     def test_count_files_stops_at_the_unreadable_tree(self, tmp_path, monkeypatch):
         repo = _build_test_repo(tmp_path)
         restorer = PurePythonRestorer(repo, password=PASSWORD)
-        restorer.list_snapshots()
+        root = restorer.list_snapshots()[-1].tree
         self._eio_on_subdir_tree(restorer, monkeypatch)
-        root = restorer._latest_snapshot().tree
         assert restorer._count_files(root) == 1
 
     def test_restore_with_progress_on_restores_the_rest(self, tmp_path, monkeypatch):
