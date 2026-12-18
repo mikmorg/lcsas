@@ -52,6 +52,12 @@ _logger = logging.getLogger(__name__)
 # not an owner-side rustic upgrade — see docs/RESTIC_FORMAT_SPEC.md.
 SUPPORTED_REPO_VERSIONS = (1, 2)
 
+# What reading the config raises when it cannot be decoded: a failed MAC,
+# a read error, or (#1277) any parse error, a bad zstd frame included.
+_CONFIG_ERRORS: tuple[type[BaseException], ...] = (
+    IntegrityError, OSError, *PARSE_ERRORS,
+)
+
 
 class FormatDriftError(StagingError):
     """The mirror cannot be proven restorable by the pinned recovery readers.
@@ -214,9 +220,9 @@ def _read_config_version(repo: Repository, mirror_path: Path) -> int:
         )
     try:
         config_doc = repo.read_doc("config")
-    except (IntegrityError, OSError, *PARSE_ERRORS) as exc:
-        # #1277: every parse error (a bad zstd frame included), not only
-        # ValueError: an unknown framing is what this check names.
+    except _CONFIG_ERRORS as exc:
+        # #1277: every parse error, not only ValueError: an unknown
+        # framing is what this check names.
         raise FormatDriftError(
             f"repository config at {config_path} could not be decoded: {exc}. "
             f"Refusing to burn."
