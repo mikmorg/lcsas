@@ -218,14 +218,15 @@ def test_snapshot_source(hostname: object, paths: object,
 
 
 def test_paths_and_hostnames_are_shown_escaped(
-    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    latest = _snap("n", "2026-12-01T02:00:41Z", ["/b"], "desk")
-    evil = _snap("e", "2026-12-01T02:00:00Z", ["/b"], "x\x1b[2J")
-    other = _snap("o", "2026-12-01T01:00:00Z", ["/a\nb"], "desk")
-    restorer = fb.PurePythonRestorer.__new__(fb.PurePythonRestorer)
-    restorer._snapshots = [other, evil, latest]
-    restorer._say_other_sources(latest)
+    latest: dict[str, object] = {"time": "2026-12-01T02:00:41Z",
+                                 "paths": ["/b"], "hostname": "desk"}
+    evil: dict[str, object] = {"time": "2026-12-01T02:00:00Z",
+                               "paths": ["/b"], "hostname": "x\x1b[2J"}
+    other: dict[str, object] = {"time": "2026-12-01T01:00:00Z",
+                                "paths": ["/a\nb"], "hostname": "desk"}
+    _restore(tmp_path, [other, evil, latest])
     note = _note(capsys.readouterr().err)
     assert note[3:5] == [
         "        /b on computer x\\x1b[2J  (2026-12-01 02:00)",
