@@ -696,9 +696,20 @@ call :find_newest
 if defined NEWEST_ROOT goto :newest_in
 if defined STAYING_ON_DISC if defined DATA_SEEN goto :newest_in
 if "%LCSAS_NEWEST_DISC_PROMPT%"=="0" goto :newest_done
-REM Without lcsas-restore.exe no data disc can be read (#631): do not ask
-REM the reader to swap discs first; the banner below says what is wrong.
-if not exist "%RECOVERY%\bin\%ARCH%\lcsas-restore.exe" goto :newest_done
+REM With no program here that can read a data disc (#631, #1274), the
+REM reader is not asked to swap discs first; the banner below says what
+REM is wrong.  Two can: lcsas-restore.exe, and since rc16 rustic-static.exe
+REM (tier 2), which restores a set whose packs are all on one data disc
+REM in a drive (:t2_place, #1231).  restore.bat runs no tier 2b or 3, so
+REM these two files are its a_tier_is_here (restore.sh).  They are the
+REM files :t2_place and the banner look for: keep the three in step.
+REM With a labelled data disc in (or any, staying on the disc),
+REM :newest_in asks only with lcsas-restore.exe.
+if not exist "%RECOVERY%\bin\%ARCH%\lcsas-restore.exe" if not exist "%RECOVERY%\bin\%ARCH%\rustic-static.exe" goto :newest_done
+REM --list-snapshots: only lcsas-restore.exe lists them (the banner
+REM stops such a run with 64 without it), so rustic-static.exe alone
+REM is no reason to swap discs either.
+if defined LIST_SNAPSHOTS if not exist "%RECOVERY%\bin\%ARCH%\lcsas-restore.exe" goto :newest_done
 if defined STAYING_ON_DISC goto :newest_done
 echo.
 echo  Take the META disc out and put in your NEWEST data disc: the
@@ -745,6 +756,10 @@ goto :newest_done
 :newest_in
 REM A data disc is in (rc14 Q7a, Q10; see above).  With
 REM LCSAS_NEWEST_DISC_PROMPT=0, or no lcsas-restore.exe: no question.
+REM rustic-static.exe alone is not enough here (#1274): tier 2 reads a
+REM set from one place and asks for no disc, so the disc that is in is
+REM kept.  A higher-numbered disc put in for it might not hold the set,
+REM where the disc in does.  restore.sh asks here with any tier.
 REM One with no label is said, and the question asked (see above).
 if "%LCSAS_NEWEST_DISC_PROMPT%"=="0" goto :newest_found
 if not exist "%RECOVERY%\bin\%ARCH%\lcsas-restore.exe" goto :newest_found

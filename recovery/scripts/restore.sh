@@ -2494,9 +2494,11 @@ say_disc_taken() {
 # newest one is not asked for, nor the highest one about a data disc in
 # (labelled or not), so the reader is not sent to swap discs for
 # nothing, and the no-recovery-binary guard below stops the run (exit
-# 64), as restore.bat does without lcsas-restore.exe (#631).  Nor is
-# the META disc said to be free to come out (below): no program will
-# ask for a data disc.
+# 64).  restore.bat does not ask either (#631, #1274): not for the
+# newest disc with neither lcsas-restore.exe nor rustic-static.exe, and
+# not about a labelled disc in with no lcsas-restore.exe, as its tier 2
+# keeps the disc in.  Nor is the META disc said to be free to come out
+# (below): no program will ask for a data disc.
 _nd_asked=0
 _nd_want=0
 if newest_disc_wanted; then

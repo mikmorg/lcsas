@@ -2448,14 +2448,21 @@ JOURNEYS: tuple[Journey, ...] = (
     ),
     # #1171: with no restore program, neither script asks for the newest
     # data disc, nor whether a data disc in is the highest: no data disc
-    # can be read, so a disc swap cannot help.  restore.bat has not asked
-    # with lcsas-restore.exe missing since #631 (e7c6c290); restore.sh
+    # can be read, so a disc swap cannot help.  restore.bat did not ask
+    # with lcsas-restore.exe missing from #631 (e7c6c290); restore.sh
     # asked, and stopped with exit 64 only after the swap.  Both now stop
-    # at once, before the folder question.  They still differ with tier
-    # 1 missing and another tier here: restore.sh asks, restore.bat does
-    # not (#1274).  No journey meets that (restore.bat's archives keep
-    # lcsas-restore.exe, or have no restore program at all), so it is
-    # not in DIFFERENCES.
+    # at once, before the folder question.  With tier 1 missing and
+    # another of its own tiers here, and no labelled data disc in, each
+    # asks for the newest one: restore.bat since #1274 when
+    # rustic-static.exe is here (it runs no tier 2b or 3; not for
+    # --list-snapshots), as restore.sh does for any tier it runs
+    # (a_tier_is_here).  With a labelled data disc in they still differ:
+    # restore.sh asks whether it is the highest with any tier, restore.bat
+    # only with tier 1, as its tier 2 reads the disc in and asks for no
+    # disc (#1274).  No journey meets that (restore.bat's archives keep
+    # lcsas-restore.exe, or have no restore program at all), so it is not
+    # in DIFFERENCES; restore.bat's side is pinned under wine
+    # (test_restore_bat_journey_wine.py, test_tier1_missing_*).
     Journey(
         name="no restore program: the newest data disc is not asked for",
         archive=NO_TIER_FOREIGN,

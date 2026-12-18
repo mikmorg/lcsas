@@ -2130,10 +2130,12 @@ function Invoke-SplitCardsLeg {
 #     script refuses the folder.
 #
 # Run: the copy's restore.bat, LCSAS_NO_RELOCATE=1, the set named in
-# LCSAS_BACKUP_SET.  With no lcsas-restore.exe the newest-data-disc
-# question is not asked (restore.bat :newest_in, #631), so the answers
-# are the folder, the password, then blank lines for "another set?" and
-# the closing pause.
+# LCSAS_BACKUP_SET.  The data disc ISOs are mounted, so a labelled data
+# disc is in and restore.bat goes to :newest_in, which asks nothing
+# without lcsas-restore.exe (#631): tier 2 reads from one place, so the
+# disc in is kept (#1274; only the box with no data disc in asks with
+# rustic-static.exe alone).  So the answers are the folder, the
+# password, then blank lines for "another set?" and the closing pause.
 #
 # Checks: exit 0; the banner and the "[tier 2]" lines say tier 2 read the
 # pack cache, and tier 1 never ran; the tree byte-exact; no tier2-repo
@@ -2379,7 +2381,8 @@ function Invoke-Tier2JunctionLeg {
     }
     # -cmatch: the question is "Newest data disc: "; the line the run
     # prints when it finds that disc by itself is "[lcsas-restore] newest
-    # data disc: ..." (lower case), which is no question.
+    # data disc: ..." (lower case), which is no question.  Not asked with
+    # a data disc in and no lcsas-restore.exe (:newest_in, #631, #1274).
     if ($out -cmatch 'Newest data disc: ') {
         $problems.Add('restore.bat asked for the newest data disc, so the answers went to the wrong questions')
     }
