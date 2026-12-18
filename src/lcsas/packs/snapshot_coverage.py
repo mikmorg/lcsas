@@ -34,6 +34,7 @@ from lcsas.restore.restic_fallback import (
     SnapshotMeta,
     other_sources,
     quiet_log,
+    say_unless_quiet,
     snapshot_source,
     time_sort_key,
 )
@@ -99,7 +100,7 @@ def snapshot_coverage(
     """
     restorer = PurePythonRestorer(
         mirror_path, password_file=password_file, interactive=False,
-        strict=True,
+        strict=True, prompt_out=say_unless_quiet,
     )
     result = SnapshotCoverage()
     with quiet_log():
@@ -269,7 +270,7 @@ def snapshot_packs(mirror_path: Path, password_file: Path) -> list[SnapshotPacks
     try:
         restorer = PurePythonRestorer(
             mirror_path, password_file=password_file, interactive=False,
-            strict=True,
+            strict=True, prompt_out=say_unless_quiet,
         )
         with quiet_log():
             walked = restorer.missing_packs_by_snapshot(set())

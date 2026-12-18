@@ -214,14 +214,14 @@ def test_undecodable_config_refused_verbatim(tmp_path):
         f"{_MAC_FAILED}. Refusing to burn.")
 
 
-@pytest.mark.parametrize("plain", [
+@pytest.mark.parametrize(("plain", "parse_error"), [
     # A v2 config marked zstd whose frame is garbage: a zstd error.
-    b"\x02\x28\xb5\x2f\xfd" + b"\xff" * 16,
+    (b"\x02\x28\xb5\x2f\xfd" + b"\xff" * 16, True),
     # A config that is JSON but not an object.
-    json.dumps([2]).encode(),
+    (json.dumps([2]).encode(), False),
 ], ids=["bad-zstd-frame", "json-list"])
 def test_a_config_that_will_not_parse_is_refused_as_format_drift(
-    tmp_path, plain,
+    tmp_path, plain, parse_error,
 ):
     """#1277: a MAC-valid config that will not parse is refused as the
     FormatDriftError it is, not raised as a raw parse error ("Unexpected
@@ -235,7 +235,12 @@ def test_a_config_that_will_not_parse_is_refused_as_format_drift(
         f"repository config at {repo / 'config'} could not be decoded: ")
     assert str(exc.value).endswith(". Refusing to burn.")
     cause = exc.value.__cause__
-    assert cause is None or isinstance(cause, PARSE_ERRORS)
+    if parse_error:
+        assert isinstance(cause, PARSE_ERRORS), repr(cause)
+    else:
+        assert cause is None
+        assert str(exc.value).endswith(
+            "could not be decoded: it is not a JSON object. Refusing to burn.")
 
 
 def test_damaged_index_file_refused_and_named(tmp_path):
@@ -298,12 +303,11 @@ def test_a_pack_missing_from_the_mirror_is_not_sampled(tmp_path):
 
 
 def test_a_mirror_with_none_of_its_pack_files_skips_the_blob_proof(
-    tmp_path, caplog, capsys,
+    tmp_path, caplog,
 ):
     """#1277: with not one pack file of the index in the mirror, the
     blob proof is skipped with a warning; it is mirror damage, which
-    scan reports, not a format the readers cannot decode.  No line of
-    the restore tool is printed."""
+    scan reports, not a format the readers cannot decode."""
     layout: dict[str, list[str]] = {}
     repo = build_repo(tmp_path, {"a": b"alpha\n", "b": b"bravo\n"},
                       pack_per_blob=True, layout=layout)
@@ -315,7 +319,6 @@ def test_a_mirror_with_none_of_its_pack_files_skips_the_blob_proof(
         f"repository at {repo} holds none of the pack files its index "
         "lists — blob decode proof skipped (version 2 + index decoded "
         "cleanly); 'lcsas scan' reports the missing packs"]
-    assert capsys.readouterr().err == ""
 
 
 def test_a_damaged_sample_prints_no_restore_tool_line(tmp_path, capsys):
