@@ -528,7 +528,10 @@ class TableJoin:
         backup sets (a data disc's START_HERE.txt, PASSWORD_INFO.txt and
         CONFIG_SUMMARY.txt, the estate card) is given, never the raw
         lcsas.toml tables.  *config* is the config this join was made
-        of."""
+        of.  START_HERE.txt, PASSWORD_INFO.txt and the estate card also
+        name each active catalog repository with no table, from the
+        password states (``lcsas.staging.metadata.backup_set_names``,
+        #1261)."""
         from dataclasses import replace
 
         return replace(config, repositories={

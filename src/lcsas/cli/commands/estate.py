@@ -231,12 +231,14 @@ def _render_card(
     from.  The card states each backup set's stated split, as the disc
     pages do (``split_view``): on a catalog that records splits, each set
     split exactly as it records (#1160 decision 7, #1212, fork 1); before
-    v9, or with no catalog (None), the config's split."""
+    v9, or with no catalog (None), the config's split.  Its backup sets
+    are the pages' (``backup_set_names``): with tables, an active
+    catalog repository with no table is named too (#1261)."""
     # The card text is frozen in main.py; imported here, not at the top,
     # because main.py imports this module.
     from lcsas.cli.main import _estate_card_text
     from lcsas.config.owner_text import OwnerText
-    from lcsas.staging.metadata import split_view
+    from lcsas.staging.metadata import backup_set_names, split_view
 
     view = split_view(config, states)
     uniform = view.uniform if view is not None else None
@@ -246,7 +248,7 @@ def _render_card(
         owner=owner_text.archive_owner,
         description=owner_text.archive_description,
         technical_contact=owner_text.technical_contact,
-        repositories=sorted(config.repositories),
+        repositories=backup_set_names(config, states),
         key_storage_hints=owner_text.password_hints,
         key_split=uniform is not None,
         key_threshold=uniform[0] if uniform else config.key_threshold,
