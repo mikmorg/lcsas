@@ -783,9 +783,11 @@ def test_list_snapshots_asks_for_the_newest_disc_only_with_a_lister(
     """#1276: --list-snapshots lists only with tier 1 or tier 3 (the
     list step).  Run off the META disc with no data disc in and only
     tier 2 (rustic-static) or tier 2b (restic on PATH), the newest data
-    disc is not asked for: after the swap the run would say "No reader
-    here can list them" anyway, which it now says at once (exit 1).
-    restore.bat does the same without lcsas-restore.exe (#1274).  With
+    disc is not asked for: no swap lets those list.  The run stops at
+    once at the no-recovery-binary guard (exit 64), as with no program at
+    all (#1171), where it used to ask the heir to take the META disc out
+    first.  restore.bat does not ask either without lcsas-restore.exe
+    (#1274).  With
     python_reader.py and a python3, or with tier 1, the question stays:
     Q (here the end of the input) stops it with 65."""
     meta, recovery = _single_drive(tmp_path)
@@ -816,8 +818,8 @@ def test_list_snapshots_asks_for_the_newest_disc_only_with_a_lister(
         assert "put in your NEWEST data disc" in res.stderr, res.stderr
         assert "Stopped at your request." in res.stderr
         return
-    assert res.returncode == 1, res.stderr
-    assert "No reader here can list them" in res.stderr, res.stderr
+    assert res.returncode == 64, res.stderr
+    assert _NO_BIN in res.stderr, res.stderr
     assert "NEWEST data disc" not in res.stderr, res.stderr
     assert "ENTER, S or Q" not in res.stderr
     assert "you may eject the META disc" not in res.stderr
