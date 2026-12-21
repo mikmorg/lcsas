@@ -32,6 +32,7 @@ from lcsas.db.volume_copies import (
 )
 from lcsas.db.volumes import create_volume
 from tests.unit.test_burn_keeps_status import _setup
+from tests.unit.tiny_media import tiny_pack_size
 
 _HASH = "ab" * 32
 
@@ -291,7 +292,8 @@ _BURN = "lcsas.burn.orchestrator.BurnOrchestrator.burn_session"
 
 @pytest.fixture
 def burn_env(tmp_path, monkeypatch):
-    env = _setup(tmp_path, monkeypatch, num_packs=3, pack_size=400_000)
+    env = _setup(tmp_path, monkeypatch, num_packs=3,
+                 pack_size=tiny_pack_size(2))
     assert len(env["manifests"]) == 2
     yield env
     env["conn"].close()

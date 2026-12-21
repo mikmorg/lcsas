@@ -29,6 +29,7 @@ from lcsas.db.schema import create_all
 from lcsas.db.volumes import list_volumes
 from lcsas.packs.snapshot_coverage import SnapshotCoverage
 from tests.unit.test_session_pipeline import _make_config, _seed_packs
+from tests.unit.tiny_media import tiny_pack_size
 
 _Usage = namedtuple("_Usage", "total used free")
 
@@ -58,11 +59,10 @@ def _env(tmp_path, monkeypatch, *, fail_on: int | None = None,
     conn = get_memory_connection()
     create_all(conn)
     register_repo(conn, "family", "Family", str(repo.mirror_path))
-    # Two packs overfill one TEST_TINY volume, so each gets its own.
-    # The size leaves room for the disc metadata reserve to grow: it
-    # counts the Python reader, and 900_000-byte packs stopped fitting
-    # when the reader grew in #1072.
-    _seed_packs(conn, config, num_packs=3, pack_size=600_000)
+    # Two packs overfill one TEST_TINY volume, so each gets its own,
+    # sized from the disc metadata (#1284: it grows with the Python
+    # reader, and hand-sized packs stopped fitting each time).
+    _seed_packs(conn, config, num_packs=3, pack_size=tiny_pack_size(1))
 
     xorriso = MagicMock()
     calls = {"n": 0}

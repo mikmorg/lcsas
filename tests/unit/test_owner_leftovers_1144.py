@@ -24,6 +24,7 @@ from lcsas.cli.main import main
 from tests.unit.split_rows import write_split_row
 from tests.unit.test_burn_keeps_status import _burn, _setup
 from tests.unit.test_cli_key import _config_file
+from tests.unit.tiny_media import tiny_pack_size
 
 AFTER = "2999-01-01T00:00:00.000+00:00"
 BEFORE = "2000-01-01T00:00:00.000+00:00"
@@ -195,7 +196,8 @@ def test_dry_run_warns_for_the_reburn(burned, caplog):
 def partial(tmp_path, monkeypatch):
     """Two volumes of one session: the first burned at Home, the second
     never burned (its burn failed verification and recorded no disc)."""
-    env = _setup(tmp_path, monkeypatch, num_packs=3, pack_size=400_000)
+    env = _setup(tmp_path, monkeypatch, num_packs=3,
+                 pack_size=tiny_pack_size(2))
     first, second = (m.volume_label for m in env["manifests"])
     env["bad"].add(second)
     _burn(env)

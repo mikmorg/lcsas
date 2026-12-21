@@ -61,6 +61,7 @@ from tests.unit.split_rows import write_split_row
 from tests.unit.test_burn_keeps_status import _burn, _setup
 from tests.unit.test_owner_leftovers_1144 import AFTER, _split
 from tests.unit.test_session_pipeline import _pack_content
+from tests.unit.tiny_media import tiny_pack_size
 from tests.unit.volume_status import force_status
 
 #: The day of the split :func:`_split` records with ``AFTER``.
@@ -489,7 +490,8 @@ def test_clean_and_gap_refusals_give_the_split_fix(waiting, caplog):
 def two(tmp_path, monkeypatch):
     """Two burn sessions waiting to be burned, one volume each; the
     second (``sess-2``) was made after the split the tests record."""
-    env = _setup(tmp_path, monkeypatch, num_packs=3, pack_size=400_000)
+    env = _setup(tmp_path, monkeypatch, num_packs=3,
+                 pack_size=tiny_pack_size(2))
     conn = env["conn"]
     first, second = env["manifests"]
     create_session(conn, media_type="TEST_TINY",
@@ -591,7 +593,8 @@ def mixed(tmp_path, monkeypatch):
     """#1147: two volumes of one session staged for Home, the first
     burned and verified there, the second never burned (its disc failed
     verification and was not recorded)."""
-    env = _setup(tmp_path, monkeypatch, num_packs=3, pack_size=400_000)
+    env = _setup(tmp_path, monkeypatch, num_packs=3,
+                 pack_size=tiny_pack_size(2))
     first, second = (m.volume_label for m in env["manifests"])
     env["bad"].add(second)
     _burn(env)

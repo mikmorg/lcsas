@@ -39,6 +39,7 @@ from tests.unit.test_session_pipeline import (
     _seed_packs,
     _wire_drive_identity,
 )
+from tests.unit.tiny_media import tiny_pack_size
 from tests.unit.volume_status import force_status, update_status
 
 
@@ -117,9 +118,10 @@ def one(tmp_path, monkeypatch):
 @pytest.fixture
 def two(tmp_path, monkeypatch):
     """Two staged volumes of one burn session (TEST_TINY is 2 MB)."""
-    # 400 KB packs: two fit a TEST_TINY volume beside its disc metadata
-    # (#811), three do not.
-    env = _setup(tmp_path, monkeypatch, num_packs=3, pack_size=400_000)
+    # Two packs fit a TEST_TINY volume beside its disc metadata (#811),
+    # three do not, sized from its measurement (#1284).
+    env = _setup(tmp_path, monkeypatch, num_packs=3,
+                 pack_size=tiny_pack_size(2))
     assert len(env["manifests"]) == 2
     yield env
     env["conn"].close()

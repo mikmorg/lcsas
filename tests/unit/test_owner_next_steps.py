@@ -29,6 +29,7 @@ from lcsas.cli.main import main
 from lcsas.db.sessions import create_session
 from lcsas.iso.xorriso import MediaStatus
 from tests.unit.test_burn_keeps_status import _burn, _setup
+from tests.unit.tiny_media import tiny_pack_size
 
 _RUNNER = "lcsas.iso.xorriso.SubprocessXorrisoRunner"
 
@@ -36,7 +37,8 @@ _RUNNER = "lcsas.iso.xorriso.SubprocessXorrisoRunner"
 @pytest.fixture
 def two(tmp_path, monkeypatch):
     """Two staged volumes of one burn session (TEST_TINY is 2 MB)."""
-    env = _setup(tmp_path, monkeypatch, num_packs=3, pack_size=400_000)
+    env = _setup(tmp_path, monkeypatch, num_packs=3,
+                 pack_size=tiny_pack_size(2))
     assert len(env["manifests"]) == 2
     yield env
     env["conn"].close()
