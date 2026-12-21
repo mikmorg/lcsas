@@ -456,7 +456,13 @@ by staging and burning *only* the packs that location is missing.
 6. The remaining pipeline is identical to a fresh burn: FFD bin-pack
    (`plan_volumes()` in `src/lcsas/burn/planning.py`), staging-dir build with
    disc catalog injection, ISO image mastering via xorriso, ECC via
-   DVDisaster, then `burn_session()`.
+   DVDisaster, then `burn_session()`. One difference (#1292): the new
+   discs carry only the snapshots whose packs are all on discs in
+   service at this location or in this burn session, and their pack
+   lists (`LCSAS_PACKS.txt`) name only those discs. A pack that only
+   another location's discs hold does not count, so the discs a
+   location keeps restore every snapshot they name on their own. A
+   stage with no location counts a disc at any location, as before.
 
 7. `burn_session(..., location=<name>)`
    (`BurnOrchestrator.burn_session()`) burns each ISO image and calls
