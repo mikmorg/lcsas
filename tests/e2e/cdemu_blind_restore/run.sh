@@ -225,20 +225,27 @@ process_tree() {
 }
 
 # End the agent launch $1 and everything under it: TERM, then KILL what
-# is left after 5 s.  The processes are the agent user's (and sudo's), so
-# through sudo, as stop_agent does.
+# is left after 5 s.  The KILL goes to every pid seen under it, even one
+# whose parent the TERM ended (it then hangs under init, out of the
+# tree).  The processes are the agent user's (and sudo's), so through
+# sudo, as stop_agent does.
 end_process_tree() {
-    local sig pids
-    for sig in TERM KILL; do
-        pids="$(process_tree "$1" | tr '\n' ' ')"
-        [ -n "${pids// /}" ] || return 0
-        # shellcheck disable=SC2086  # one word per pid
-        sudo -n kill -s "$sig" $pids 2>/dev/null || true
-        for _ in 1 2 3 4 5; do
-            [ -n "$(process_tree "$1")" ] || return 0
-            sleep 1
+    local seen="" pid left
+    for pid in $(process_tree "$1"); do seen="$seen $pid"; done
+    [ -n "$seen" ] || return 0
+    # shellcheck disable=SC2086  # one word per pid
+    sudo -n kill -s TERM $seen 2>/dev/null || true
+    for _ in 1 2 3 4 5; do
+        for pid in $(process_tree "$1"); do
+            case " $seen " in *" $pid "*) ;; *) seen="$seen $pid" ;; esac
         done
+        left=""
+        for pid in $seen; do running "$pid" && left="$left $pid"; done
+        [ -n "$left" ] || return 0
+        sleep 1
     done
+    # shellcheck disable=SC2086
+    sudo -n kill -s KILL $left 2>/dev/null || true
 }
 
 # Whether process $1 is running: there, and not a zombie (a run.sh
@@ -301,8 +308,13 @@ WATCH_PID=$!
 agent_rc=0
 wait "$AGENT_PID" || agent_rc=$?
 trap - TERM INT HUP
-kill "$WATCH_PID" 2>/dev/null || true
-wait "$WATCH_PID" 2>/dev/null || true
+if [ -e "$ENDED_MARK" ]; then
+    # The watcher ended the agent: let it finish (its KILL round).
+    wait "$WATCH_PID" 2>/dev/null || true
+else
+    kill "$WATCH_PID" 2>/dev/null || true
+    wait "$WATCH_PID" 2>/dev/null || true
+fi
 if [ -s "$ENDED_MARK" ]; then
     # Ended by the watcher after its final answer: the run is scored.
     echo "run.sh: the agent was ended after its final answer (exit $agent_rc)" >&2

@@ -63,7 +63,11 @@ if [ -n "$agent" ]; then
     # leftover background task that would keep it up.
     if [ -f "$STUB_DIR/agent.out" ]; then
         cat "$STUB_DIR/agent.out"
-        sleep 300 &
+        if [ -n "${STUB_LEFTOVER_IGNORES_TERM:-}" ]; then
+            sh -c 'trap "" TERM; exec sleep 300' &
+        else
+            sleep 300 &
+        fi
         echo $! > "$STUB_DIR/leftover.pid"
     fi
     exec sleep 300
@@ -337,6 +341,23 @@ def test_run_sh_ends_the_agent_after_its_final_answer(rig: Rig) -> None:
     assert _wait_until(lambda: not _alive(agent), 10), "the agent outlived run.sh"
     assert _wait_until(lambda: not _alive(leftover), 10), "its background task outlived run.sh"
     assert (rig.runs / "run" / "ended-after-final-answer.txt").is_file()
+    assert rig.lock_free(), out
+
+
+def test_run_sh_kills_a_leftover_task_that_ignores_term(rig: Rig) -> None:
+    """A leftover task that ignores TERM outlives its parent, which the
+    TERM ends: it hangs under init then, out of the agent's tree, and is
+    still KILLed, as one of the processes run.sh saw under the agent."""
+    _agent_says(rig, "RESTORE COMPLETE")
+    rig.env["STUB_LEFTOVER_IGNORES_TERM"] = "1"
+    p = _start(rig, ["timeout", "--foreground", str(CAP), str(rig.here / "run.sh")])
+    agent = rig.agent_pid(p)
+    leftover = _leftover_pid(rig)
+    out, _ = p.communicate(timeout=_scaled_timeout(30))
+    assert p.returncode == 0, out
+    assert _wait_until(lambda: not _alive(agent), 10), "the agent outlived run.sh"
+    assert _wait_until(lambda: not _alive(leftover), 10), (
+        "a background task that ignores TERM outlived run.sh")
     assert rig.lock_free(), out
 
 

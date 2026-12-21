@@ -132,9 +132,11 @@ class Transcript:
 
 
 # The prompts end a run with one of two lines: `RESTORE COMPLETE`, or
-# `RESTORE FAILED: <reason>`.  At the start of a line of the result,
-# after any Markdown emphasis or heading marks.
-_FINAL_LINE = re.compile(r"^[\s*_`#>]*RESTORE (?:COMPLETE|FAILED)\b")
+# `RESTORE FAILED: <reason>`.  A whole line of the result, give or take
+# Markdown marks and a closing mark or emoji: "RESTORE COMPLETE for
+# alpha, now bravo" (two-copies) is no final answer.
+_FINAL_LINE = re.compile(
+    r"^[\s*_`#>]*RESTORE (?:COMPLETE\W*|FAILED(?:\s*:.*|\W*))$")
 
 
 def final_answer(events: list[dict[str, Any]]) -> bool:

@@ -331,9 +331,10 @@ def _system(subtype: str) -> dict:
     [_result(text="Done.\n\n**RESTORE COMPLETE** ✅")],
     [_result(text="restore.sh exited 1.\nRESTORE FAILED: wrong password")],
     [_result(text="## RESTORE COMPLETE")],
+    [_result(text="RESTORE COMPLETE.")],
     # The CLI ended the run at its turn limit.
     [_bash("ls"), {"type": "result", "subtype": "error_max_turns", "num_turns": 350}],
-], ids=["1289-run", "markdown", "failed", "heading", "max-turns"])
+], ids=["1289-run", "markdown", "failed", "heading", "full-stop", "max-turns"])
 def test_final_answer_given(tmp_path: Path, events: list[dict]) -> None:
     assert transcript.final_answer(events)
     path = _write(tmp_path, *events)
@@ -351,11 +352,14 @@ def test_final_answer_given(tmp_path: Path, events: list[dict]) -> None:
                    "It will notify me when the restore is complete.")],
     # The phrase quoted, not said: not at the start of a line.
     [_result(text="I will wait for `SWAP-LOOP END: RESTORE COMPLETE`.")],
+    # two-copies: one set done, the other still to restore.
+    [_result(text="RESTORE COMPLETE for alpha; now restoring bravo.")],
     # A final answer, and then the agent went on (woken by a task).
     [_result(text="RESTORE COMPLETE"), _system("task_notification"),
      _said("The background task finished; checking again."),
      _bash("ls ~/restored")],
-], ids=["empty", "no-result", "waiting", "background", "quoted", "went-on"])
+], ids=["empty", "no-result", "waiting", "background", "quoted", "one-set",
+        "went-on"])
 def test_no_final_answer_yet(tmp_path: Path, events: list[dict]) -> None:
     assert not transcript.final_answer(events)
     path = _write(tmp_path, *events, "not json {")
