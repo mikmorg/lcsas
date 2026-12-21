@@ -35,12 +35,19 @@ if [ "${LCSAS_VARIANT:-}" = "split-key-2of5" ] \
    && [ -f "$HERE/agent_prompt_split.txt" ]; then
     PROMPT_SRC="$HERE/agent_prompt_split.txt"
 elif { [ "${LCSAS_VARIANT:-}" = "split-key-docs" ] \
-        || [ "${LCSAS_VARIANT:-}" = "mixed-split" ]; } \
+        || [ "${LCSAS_VARIANT:-}" = "mixed-split" ] \
+        || [ "${LCSAS_VARIANT:-}" = "split-alike" ]; } \
    && [ -f "$HERE/agent_prompt_split_docs.txt" ]; then
     # KEY-04: docs-driven gate — scenario only, no command spoon-feed.
-    # mixed-split (#587) gives the same 2 alpha cards; only the discs
-    # differ (per-repository split text, config-built meta disc).
+    # mixed-split (#587) and split-alike (#1297) give the same 2 alpha
+    # cards; only the discs differ (per-repository split text,
+    # config-built meta disc).
     PROMPT_SRC="$HERE/agent_prompt_split_docs.txt"
+elif [ "${LCSAS_VARIANT:-}" = "two-copies" ] \
+   && [ -f "$HERE/agent_prompt_two_copies.txt" ]; then
+    # #1297: one location's discs, both sets restored, each into its own
+    # folder.
+    PROMPT_SRC="$HERE/agent_prompt_two_copies.txt"
 fi
 cp "$PROMPT_SRC" "$RUN_DIR/prompt.txt"
 
@@ -70,6 +77,8 @@ sudo env OPERATOR_HOME="$OPERATOR_HOME" bash -c '
     umount /dev/sr0 2>/dev/null || true
     umount /home/lcsas-blind/mnt 2>/dev/null || true
     rm -rf /home/lcsas-blind/restored/* /home/lcsas-blind/mnt/* 2>/dev/null || true
+    # two-copies restores bravo into a folder of its own (#1297).
+    rm -rf /home/lcsas-blind/restored-bravo 2>/dev/null || true
     # The restore.sh tools folder (#609) is kept after a run that does
     # not succeed; a stale one would hand this run its pack cache.
     rm -rf /home/lcsas-blind/lcsas-tools /home/lcsas-blind/lcsas-restore-tools 2>/dev/null || true

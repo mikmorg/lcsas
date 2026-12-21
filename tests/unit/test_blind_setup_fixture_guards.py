@@ -323,7 +323,7 @@ def test_split_variants_build_the_meta_disc_from_the_config() -> None:
     assert 'in SPLIT_VARIANTS' in body
     assert "config=_fixture_config() if split else None" in body
     assert 'PASSWORD_INFO.txt' in body
-    assert set(_setup.SPLIT_VARIANTS) == {"mixed-split", "split-key-docs"}
+    assert set(_setup.SPLIT_VARIANTS) == {"mixed-split", "split-key-docs", "split-alike"}
 
 
 def test_split_key_docs_prompt_names_password_info() -> None:

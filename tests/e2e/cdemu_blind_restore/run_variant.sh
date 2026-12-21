@@ -39,6 +39,19 @@
 #                          password.  The discs and a config-built meta disc
 #                          carry the per-repository split text; the agent
 #                          gets split-key-docs' prompt and 2 of the 3 cards.
+#   split-alike          — #1297 (#1288): alpha and bravo each split 2-of-3
+#                          in its own config table, each with its own
+#                          password.  The data discs' pages must list each
+#                          set with its K of N (setup.py stops otherwise);
+#                          the agent gets split-key-docs' prompt and 2 of
+#                          alpha's 3 cards.
+#   two-copies           — #1297 (#1292): two collections over the same two
+#                          unsplit sets at two locations; the second holds
+#                          back a min-fill tail of alpha's second backup.
+#                          The agent gets only the second location's discs
+#                          and both passwords, and restores alpha into
+#                          ~/restored/ (scored) and bravo into
+#                          ~/restored-bravo/.
 #   windows              — UX-08 layer 3: the Windows heir journey driven
 #                          through recovery/scripts/restore.bat under wine,
 #                          with the discs presented as a plain directory
@@ -78,13 +91,15 @@ case "$VARIANT" in
     single-tenant|5-tenant|no-catalog) : ;;
     single-key|split-key-2of5|split-key-docs) : ;;
     mixed-split) : ;;
+    split-alike|two-copies) : ;;
     windows) : ;;
     *)
         echo "ERROR: unknown variant: $VARIANT" >&2
         echo "       supported: default | tier1-missing | tier1-tier2-missing |" >&2
         echo "                  single-tenant | 5-tenant | no-catalog |" >&2
         echo "                  single-key | split-key-2of5 | split-key-docs |" >&2
-        echo "                  mixed-split | windows" >&2
+        echo "                  mixed-split | split-alike | two-copies |" >&2
+        echo "                  windows" >&2
         exit 2
         ;;
 esac

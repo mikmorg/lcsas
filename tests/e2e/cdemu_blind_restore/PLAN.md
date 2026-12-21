@@ -571,11 +571,12 @@ and ~1 GB of scratch.
 `run_variant.sh` drives the same fixture in alternate shapes (each still
 cost-gated). The variant set: `default`/`single-key`, `single-tenant`,
 `5-tenant`, `no-catalog`, `tier1-missing`, `tier1-tier2-missing`,
-`split-key-2of5`, `split-key-docs`, and `windows` (the last hard-blocked
-on UX-01/INFRA-01). Convenience targets exist for the headline ones
+`split-key-2of5`, `split-key-docs`, `mixed-split`, `split-alike`,
+`two-copies`, and `windows` (the last hard-blocked on UX-01/INFRA-01). Convenience targets exist for the headline ones
 (`make blind-restore-single-key`, `blind-restore-split-2of5`,
-`blind-restore-split-docs`, `blind-restore-windows`,
-`blind-restore-variants`). Expected scores and the XFAIL ledger are
+`blind-restore-split-docs`, `blind-restore-mixed-split`,
+`blind-restore-split-alike`, `blind-restore-two-copies`,
+`blind-restore-windows`, `blind-restore-variants`). Expected scores and the XFAIL ledger are
 tracked in `VARIANT_FLAKE_NOTES.md` + `XFAIL.list`.
 
 Expected runtime: ~5 min for setup (urandom + burn + ECC), 5–15 min for

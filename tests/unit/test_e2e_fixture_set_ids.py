@@ -375,8 +375,11 @@ def test_blind_setup_checks_every_disc_before_mastering_it() -> None:
     import inspect
 
     # stage() injects the catalog and masters the ISO in one call, so the
-    # data-disc hook wraps xorriso's create_iso (#699).
-    burn = inspect.getsource(_setup._run_burn_pipeline)
+    # data-disc hook wraps xorriso's create_iso (#699).  Every burn and
+    # stage of the fixture makes its orchestrator there (#1297).
+    burn = inspect.getsource(_setup._orchestrator)
+    assert "_orchestrator(conn)" in inspect.getsource(_setup._run_burn_pipeline)
+    assert "_orchestrator(conn)" in inspect.getsource(_setup._stage_at_location)
     check = burn.index("_check_set_markers(Path(source_dir), require_all=False)")
     assert burn.index("_apply_data_disc_variant_mutations(") < check
     assert check < burn.index("return self._inner.create_iso(")
