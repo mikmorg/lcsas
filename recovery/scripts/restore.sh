@@ -3773,10 +3773,53 @@ t2_assemble() {
     return 0
 }
 
-# T2_ASK_MAX: the most disc labels the prompt names, as tier 1's names
-# at most 8 discs for a pack (disc_locator.c, vols[8]); the rest are
-# counted on one more row.
+# T2_ASK_MAX: about the most disc labels the prompt names.  The labels
+# are pooled from every pack not found, so with two collections they are
+# of two kinds (PREFIX_MEDIA, the label less its _YYYY_NNNN).  Each kind
+# gets its share of T2_ASK_MAX, at least 2, and the slots a kind leaves
+# go to the next ones: every kind is named however many discs the
+# others have (#1295).  The rest of a kind are counted on a row of their
+# own, after every label.
 T2_ASK_MAX=8
+
+# t2_ask_rows: the rows of the prompt's label list, one per line, from
+# the labels on stdin (sorted, one each): the first labels of each kind,
+# then for each kind with more "and N more discs labelled KIND_*".  The
+# labels come first, one to a row, as tier 1 has them: the restore
+# drivers read the labels up to the first row that is not one.
+t2_ask_rows() {
+    awk -v max="$T2_ASK_MAX" '
+        function kind(l,  k) {
+            k = l
+            if (sub(/_[0-9]+_[0-9]+$/, "", k)) return k
+            return l
+        }
+        $0 != "" {
+            k = kind($0)
+            if (!(k in n)) { order[++g] = k; n[k] = 0 }
+            n[k]++; lab[k, n[k]] = $0; total++
+        }
+        END {
+            per = int(max / (g ? g : 1)); if (per < 2) per = 2
+            spare = max
+            for (i = 1; i <= g; i++) {
+                k = order[i]; show[k] = (n[k] < per) ? n[k] : per
+                spare -= show[k]
+            }
+            for (i = 1; i <= g && spare > 0; i++) {
+                k = order[i]; while (show[k] < n[k] && spare > 0) { show[k]++; spare-- }
+            }
+            for (i = 1; i <= g; i++) {
+                k = order[i]
+                for (j = 1; j <= show[k]; j++) print lab[k, j]
+            }
+            for (i = 1; i <= g; i++) {
+                k = order[i]; m = n[k] - show[k]
+                if (m == 1) print "and 1 more disc labelled " k "_*"
+                else if (m > 1) print "and " m " more discs labelled " k "_*"
+            }
+        }'
+}
 
 # t2_ask PLAN: ask for the discs that hold the packs of PLAN not found,
 # with tier 1's disc prompt (disc_locator.c print_prompt: the restore
@@ -3798,27 +3841,20 @@ t2_ask() {
     printf '\n[tier 2] %s pack(s) of the backup set are on discs not in a drive.  A disc\n' "$_tq_n" >&2
     printf '         named below that you do not have, or that was never made (a burn\n' >&2
     printf '         session stopped before it was burned), can be skipped with s.\n' >&2
+    printf '         A pack is often on more than one disc: any one of its discs is\n' >&2
+    printf '         enough, so you do not need every disc named below.\n' >&2
     {
         printf '\n'
         printf '+----------------------------------------------------------+\n'
         printf '| A disc is required for the next file.                    |\n'
         printf '| It is on any disc labelled:                              |\n'
-        _tq_ifs="$IFS"; IFS=$NL
-        _tq_i=0
-        for _tq_l in $_tq_labels; do
-            _tq_i=$(( _tq_i + 1 ))
-            [ "$_tq_i" -gt "$T2_ASK_MAX" ] || t2_row "$_tq_l"
+        printf '%s\n' "$_tq_labels" | t2_ask_rows | while IFS= read -r _tq_l; do
+            t2_row "$_tq_l"
         done
-        IFS="$_tq_ifs"
-        if [ "$_tq_i" -eq $(( T2_ASK_MAX + 1 )) ]; then
-            t2_row "and 1 more disc"
-        elif [ "$_tq_i" -gt "$T2_ASK_MAX" ]; then
-            t2_row "and $(( _tq_i - T2_ASK_MAX )) more discs"
-        fi
         printf '|                                                          |\n'
         printf '| Currently searching:                                     |\n'
         _tq_any=""
-        IFS=":"
+        _tq_ifs="$IFS"; IFS=":"
         for _tq_p in $LCSAS_MOUNT_DIRS_EFFECTIVE; do
             IFS="$_tq_ifs"
             if [ -n "$_tq_p" ] && [ -d "$_tq_p" ]; then t2_row "$_tq_p"; _tq_any=1; fi
