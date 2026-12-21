@@ -16,8 +16,9 @@ Decided fix (owner, 2026-12-21):
    either location's discs alone are enough;
 2. a line saying each backup set has its own password, whenever the
    archive has more than one backup set;
-3. the same-label sentence also says that another location's discs have
-   other labels and hold the same backups packed differently.
+3. the same-label sentence also says that discs with other labels may be
+   another location's discs, which hold the same backups packed
+   differently.
 """
 
 from __future__ import annotations
@@ -181,10 +182,10 @@ def test_the_same_label_sentence_speaks_of_other_locations() -> None:
         key_threshold=2, key_shares=3, label_prefix="FAM", disc_count=None,
         card_date="2026-01-01")
     flat = " ".join(card.split())
-    assert ("(discs with the same label hold the same data; another "
-            "location's discs have other labels: they hold the same backups "
-            "packed differently, and are enough on their own for the "
-            "backup sets kept there)") in flat
+    assert ("(discs with the same label hold the same data; discs with "
+            "other labels may be another location's discs: they hold the "
+            "same backups packed differently, and that location's discs are "
+            "enough on their own for the backup sets kept there)") in flat
 
 
 def test_the_disc_page_says_it_too() -> None:
@@ -198,10 +199,10 @@ def test_the_disc_page_says_it_too() -> None:
         status="STAGING", created_at="2026-01-01T00:00:00+00:00",
         closed_at=None, verified_at=None))
     flat = " ".join(text.split())
-    assert ("so any one of them will do. Another location's discs have "
-            "other labels: they hold the same backups packed differently, "
-            "and are enough on their own for the backup sets kept "
-            "there.") in flat
+    assert ("so any one of them will do. Discs with other labels may be "
+            "another location's discs: they hold the same backups packed "
+            "differently, and that location's discs are enough on their own "
+            "for the backup sets kept there.") in flat
 
 
 def test_counts_and_completeness_do_not_date_the_card(
