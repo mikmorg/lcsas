@@ -357,14 +357,18 @@ def measure_disc_metadata(
 class SplitView:
     """Which repositories' passwords are split into share cards (#587).
 
-    ``uniform`` is the ``(K, N)`` when the whole archive is split alike —
-    every backup set the pages list (each repository table, and each
-    active catalog repository with no table: :func:`untabled_sets`)
-    split with the same K/N, or a config with no repositories and
-    ``key_split`` set.  The heir text is then exactly the archive-wide
-    text it always was.  Otherwise (``uniform`` None) the text names each
-    split backup set with its own K/N (``by_repo``) and the backup sets
-    with an ordinary password (``unsplit``).
+    ``uniform`` is the ``(K, N)`` when the archive has one password and
+    it is split: exactly ONE backup set is listed (a repository table,
+    or an active catalog repository with no table:
+    :func:`untabled_sets`) and it is split, or a config with no
+    repositories, no catalog repository and ``key_split`` set.  The heir
+    text is then exactly the single-password text it always was.
+    Otherwise (``uniform`` None) the text names each split backup set
+    with its own K/N (``by_repo``) and the backup sets with an ordinary
+    password (``unsplit``).  Several sets split alike are listed one by
+    one too (#1288, owner decision (a)): each set has its own password
+    and its own share cards, so two sets split 2-of-3 are six cards in
+    two groups, not three cards for one password.
     """
 
     by_repo: dict[str, tuple[int, int]]
@@ -396,13 +400,13 @@ def split_view(
     (:func:`untabled_sets`; stage allows one only with
     ``allow_unverified_repo_format``), each by its catalog name with its
     stated split, as its marker names it (#1261).  One K/N for the whole
-    archive only when every set listed is split alike.
+    archive only when exactly one set is listed and it is split
+    (#1288): several sets split alike are each listed by name.
 
     A config with no repository table states the split of the active
-    catalog repositories: one K/N for the whole archive when they all
-    agree; otherwise (only split drift can make them disagree) each by
-    its name, as its marker names it.  With no catalog repository,
-    ``[defaults]``.
+    catalog repositories: one K/N for the whole archive when there is
+    exactly one; otherwise each by its name, as its marker names it
+    (#1288).  With no catalog repository, ``[defaults]``.
     """
     if states is None:
         from lcsas.db.password_state import password_states
@@ -429,8 +433,9 @@ def split_view(
     if not by_repo:
         return None
     unsplit = tuple(sorted(set(listed) - set(by_repo)))
-    kns = set(by_repo.values())
-    uniform = next(iter(kns)) if not unsplit and len(kns) == 1 else None
+    # #1288: one password only when one set is listed; each set has its
+    # own cards, however alike their splits are.
+    uniform = next(iter(by_repo.values())) if len(listed) == 1 else None
     return SplitView(by_repo=by_repo, unsplit=unsplit, uniform=uniform)
 
 
@@ -483,9 +488,10 @@ def _untabled_view(
     if not by_repo:
         return None
     unsplit = tuple(sorted({s.name for s in catalog} - set(by_repo)))
-    kns = set(by_repo.values())
-    if not unsplit and len(kns) == 1:
-        return SplitView(by_repo={}, unsplit=(), uniform=next(iter(kns)))
+    if len(catalog) == 1:
+        # #1288: one set, so one password: the single-password text.
+        return SplitView(by_repo={}, unsplit=(),
+                         uniform=next(iter(by_repo.values())))
     return SplitView(by_repo=by_repo, unsplit=unsplit, uniform=None)
 
 
@@ -749,8 +755,9 @@ def share_recovery_lines(
     then a blank line.  Only
     emitted when a password is actually split (``split_view``); called
     without a split it shows the config's archive-wide K/N.  An archive
-    split alike throughout gets the archive-wide text; a mixed archive
-    (#587) gets a list of the split repositories, each with its own K/N.
+    of one split backup set gets the single-password text; any other
+    (#587, #1288: several sets, even split alike) gets a list of the
+    split repositories, each with its own K/N.
 
     Each K/N is the stated split of *states* (``split_view``: the record
     on a catalog that can record splits, KEY-08, #1160 fork 1), so the

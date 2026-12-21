@@ -347,9 +347,11 @@ def _estate_card_text(
     ``locations``: where the data discs are (#1294), one line each in
     WHERE THE DISCS ARE; empty leaves a fill-in blank.
 
-    ``key_split``/``key_threshold``/``key_shares`` describe an archive split
-    alike throughout.  A mixed archive (#587) passes ``split_repos`` (name ->
-    K/N) and ``unsplit_repos`` instead, and the card lists each backup set.
+    ``key_split``/``key_threshold``/``key_shares`` describe an archive with
+    one split password (one backup set, :func:`split_view`).  Any other
+    split archive (#587; #1288: several sets, even split alike) passes
+    ``split_repos`` (name -> K/N) and ``unsplit_repos`` instead, and the
+    card lists each backup set.
 
     Unlike the per-repo password card (``password card``, which records ONE
     password), this is the heir's starting sheet for the entire estate: who

@@ -129,14 +129,18 @@ def test_the_split_view_adds_the_set_with_no_table(tmp_path: Path) -> None:
     assert view.uniform is None
 
 
-def test_one_kn_only_when_every_listed_set_is_split_alike(
+def test_one_kn_only_when_one_set_is_listed(
     tmp_path: Path,
 ) -> None:
+    # #1288: two sets split alike are two passwords, each with its own
+    # cards: each listed, no archive-wide K/N.
     config = _config(tmp_path, {"photos": (True, 3, 5)})
     alike = _states(tmp_path, config, ("photos", "documents"),
                     photos=(3, 5), documents=(3, 5))
     view = split_view(config, alike)
-    assert view is not None and view.uniform == (3, 5)
+    assert view is not None and view.uniform is None
+    assert view.by_repo == {"documents": (3, 5), "photos": (3, 5)}
+    assert view.unsplit == ()
 
     # documents (no table) has no record: not split, so no archive-wide
     # K/N, though the one table is split.
@@ -222,7 +226,8 @@ def test_an_unsplit_table_beside_a_split_set_with_no_table(
 
 
 def test_a_table_for_every_set_lists_no_extra_set(tmp_path: Path) -> None:
-    """Every catalog set has a table: the pages are what they were."""
+    """Every catalog set has a table: no extra set.  Split alike, each
+    set is listed with its own cards (#1288)."""
     config = _config(tmp_path, {"photos": (True, 2, 3),
                                 "documents": (True, 2, 3)})
     states = _states(tmp_path, config, ("photos", "documents"),
@@ -232,8 +237,10 @@ def test_a_table_for_every_set_lists_no_extra_set(tmp_path: Path) -> None:
     assert "  Backup sets on these discs: documents, photos\n" in pages[
         "START_HERE.txt"]
     for text in pages.values():
-        assert "This archive's password is SPLIT into 3 share cards." in text
-        assert "ANY 2 of them" in text
+        assert "This archive's password is SPLIT" not in text
+        assert "ANY 2 of them" not in text
+        assert "      documents : any 2 of 3 share cards\n" in text
+        assert "      photos    : any 2 of 3 share cards\n" in text
 
 
 def test_the_estate_card_names_the_set_with_no_table(tmp_path: Path) -> None:
@@ -270,14 +277,31 @@ def test_no_table_with_a_mixed_split_points_at_the_split_section(
     assert "      photos : any 3 of 5 share cards\n" in info
 
 
-def test_no_table_split_alike_still_says_none_is_configured(
+def test_no_table_split_alike_names_each_set(
     tmp_path: Path,
 ) -> None:
-    """No table, every set split alike: the archive-wide text names no
-    set, and the page is what it was."""
+    """No table, two sets split alike: each set has its own cards, so
+    the split section names both (#1288), and the page points there
+    instead of saying none is configured."""
     config = _config(tmp_path, {}, defaults=(True, 2, 3))
     states = _states(tmp_path, config, ("photos", "documents"),
                      photos=(2, 3), documents=(2, 3))
+    info = _pages(tmp_path, config, states)["PASSWORD_INFO.txt"]
+    assert "No backup sets are configured." not in info
+    assert ("The backup sets on these discs are named below,\n"
+            "under SPLIT PASSWORDS.\n") in info
+    assert "This archive's password is SPLIT" not in info
+    assert "      documents : any 2 of 3 share cards\n" in info
+    assert "      photos    : any 2 of 3 share cards\n" in info
+
+
+def test_no_table_one_set_split_says_none_is_configured(
+    tmp_path: Path,
+) -> None:
+    """No table, one set split: the single-password text names no set,
+    and the page is what it was (#1288 leaves one set alone)."""
+    config = _config(tmp_path, {}, defaults=(True, 2, 3))
+    states = _states(tmp_path, config, ("photos",), photos=(2, 3))
     info = _pages(tmp_path, config, states)["PASSWORD_INFO.txt"]
     assert "No backup sets are configured.\n" in info
     assert "named below" not in info

@@ -27,11 +27,18 @@ WHAT TO DO NEXT
     RESTORE_INSTRUCTIONS.txt on this disc has step-by-step
     manual restore instructions.
 
-YOUR PASSWORD IS SPLIT INTO 3 SHARE CARDS
+SOME PASSWORDS ARE SPLIT INTO SHARE CARDS
 -----------------------------------------
 
-  This archive's password is SPLIT into 3 share cards.
-  You need ANY 2 of them.  Fewer than 2 cards reveal nothing.
+  The password of each backup set listed here is SPLIT into
+  share cards:
+
+      documents : any 2 of 3 share cards
+      photos    : any 2 of 3 share cards
+
+  Each share card names its backup set: use the cards of the
+  backup set you are restoring.  Fewer cards than it needs
+  reveal nothing.
 
   The restore (restore.sh or restore.bat, on the META disc)
   asks for the share cards itself.  Only if it asks for a
