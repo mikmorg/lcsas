@@ -27,7 +27,13 @@ or rustic fails rather than skips.
 
 ``RELEASES`` lists the release tags this runs: the newest ones, for
 which the script's owner commands and config keys are the same as
-today's.  Add each new release tag.
+today's.  Add each new release tag, newest first, and name the newest
+in old-release.yml's ``--require`` (its ``--min-passed`` is the number
+of tags; test_old_release_workflow.py checks both).  rc15 renamed
+commands and flags (#1009, ADR 0005), but none the script uses: it runs
+``init``, ``repo add``, ``scan`` and ``stage`` with no flag but the
+global ``--config``, and writes config keys rc11 named (#934), so one
+script drives every listed release.  There was no rc14 tag.
 """
 
 from __future__ import annotations
@@ -48,7 +54,7 @@ ROOT = Path(__file__).resolve().parents[2]
 BUILDER = ROOT / "tests" / "fixtures" / "old_release" / "build_archive.py"
 
 #: Release tags whose archive HEAD must restore: the newest first.
-RELEASES = ["v1.0.0-rc13", "v1.0.0-rc12"]
+RELEASES = ["v1.0.0-rc16", "v1.0.0-rc15", "v1.0.0-rc13", "v1.0.0-rc12"]
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("LCSAS_OLD_RELEASE") != "1",

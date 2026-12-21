@@ -58,5 +58,5 @@ jobs:
       - name: Every release ran (not skipped)
         # One test per release in RELEASES.
         run: |
-          python3 scripts/ci_min_passed.py /tmp/old-release.xml --min-passed 2 --max-skipped 0 \
-            --require "tests/recovery_hardening/test_old_release_restore.py::test_heads_readers_restore_an_old_releases_archive[v1.0.0-rc13]"
+          python3 scripts/ci_min_passed.py /tmp/old-release.xml --min-passed 4 --max-skipped 0 \
+            --require "tests/recovery_hardening/test_old_release_restore.py::test_heads_readers_restore_an_old_releases_archive[v1.0.0-rc16]"
