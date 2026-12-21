@@ -1,0 +1,242 @@
+"""#1294: the estate card says where the discs are.
+
+The card described one set of discs: ``Data discs: N`` counted every
+location's discs together, named no location or media type, and said
+"(discs with the same label hold the same data)", as if different labels
+meant different data.  Label numbers run across the whole archive, so
+an heir holding one location's discs sees a count that does not match
+and gaps in the numbers, and may think discs are lost.
+
+Decided fix (owner, 2026-12-21):
+
+1. a WHERE THE DISCS ARE block: one line per location that keeps an
+   in-service data disc, with its name, the media types there, the drive
+   they need (BDXL for 100 GB media) and how many discs are kept there;
+   when more than one location holds every backup set, a line saying
+   either location's discs alone are enough;
+2. a line saying each backup set has its own password, whenever the
+   archive has more than one backup set;
+3. the same-label sentence also says that another location's discs have
+   other labels and hold the same backups packed differently.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from lcsas.cli.main import _estate_card_text, main
+from lcsas.db.connection import get_connection
+from lcsas.db.locations import create_location
+from lcsas.db.packs import register_pack
+from lcsas.db.repos import register_repo
+from lcsas.db.schema import ensure_schema
+from lcsas.db.volume_copies import add_volume_copy, destroy_copy
+from lcsas.db.volume_packs import bulk_link_packs
+from lcsas.db.volumes import create_volume
+from tests.unit.test_recovery_card import _write_config
+
+PER_SET = ("  Each backup set has its own password: one password card for "
+           "each\n  backup set, or its share cards if it is split.\n")
+EITHER = ("  The data discs at home shelf and at offsite each hold every\n"
+          "  backup set: either location's discs alone are enough.\n")
+
+
+def _archive(
+    tmp_path: Path,
+    discs: list[tuple[str, str, str, tuple[int, ...]]],
+    *,
+    packs: int = 2,
+    repos: tuple[str, ...] = ("alpha",),
+    locations: tuple[str, ...] = ("home shelf", "offsite"),
+) -> Path:
+    """A config and a catalog: *packs* packs of the first repository and,
+    for each (label, media type, location, pack numbers) of *discs*, a
+    VERIFIED volume holding those packs with one disc at the location."""
+    cfg = _write_config(tmp_path, split=False, repos=repos)
+    conn = get_connection(tmp_path / "catalog.db")
+    ensure_schema(conn)
+    for loc in locations:
+        create_location(conn, loc)
+    for name in repos:
+        register_repo(conn, f"repo-{name}", name,
+                      str(tmp_path / f"mirror-{name}"))
+    pack_ids = [register_pack(conn, sha256=f"{i:064x}", size_bytes=64,
+                              repo_id=f"repo-{repos[0]}").pack_id
+                for i in range(packs)]
+    for n, (label, media, location, held) in enumerate(discs):
+        vol = create_volume(conn, label, f"uuid-{n}", media, 25_000_000_000,
+                            status="VERIFIED")
+        bulk_link_packs(conn, vol.volume_id, [pack_ids[i] for i in held],
+                        commit=False)
+        add_volume_copy(conn, vol.volume_id, location)
+    conn.commit()
+    conn.close()
+    return cfg
+
+
+def _card(cfg: Path, tmp_path: Path) -> str:
+    out = tmp_path / "card.txt"
+    assert main(["--config", str(cfg), "estate", "card", "--output",
+                 str(out)]) == 0
+    return out.read_text(encoding="utf-8")
+
+
+def _block(card: str) -> str:
+    """The WHERE THE DISCS ARE block, up to the next heading."""
+    start = card.index("WHERE THE DISCS ARE\n")
+    return card[start:card.index("\n\nWHERE THE PASSWORD IS KEPT")]
+
+
+def test_each_location_with_its_count_media_and_drive(tmp_path: Path) -> None:
+    cfg = _archive(tmp_path, [
+        ("SMITH_BD25_2026_0001", "BD25", "home shelf", (0,)),
+        ("SMITH_BD25_2026_0002", "BD25", "home shelf", (1,)),
+        ("SMITH_MDISC100_2026_0003", "MDISC100", "offsite", (0, 1)),
+    ])
+    card = _card(cfg, tmp_path)
+    assert _block(card) == (
+        "WHERE THE DISCS ARE\n"
+        "  home shelf: 2 data discs\n"
+        "    BD25 (25.0 GB BD-R); needs a Blu-ray drive\n"
+        "  offsite: 1 data disc\n"
+        "    MDISC100 (100.1 GB M-DISC XL); needs a BDXL drive\n"
+        + EITHER.rstrip("\n")
+    )
+    assert "  Data discs  : 3, labeled SMITH_*\n" in card
+    assert max(len(line) for line in card.splitlines()) <= 66
+
+
+def test_a_location_holding_only_part_is_not_called_enough(
+    tmp_path: Path,
+) -> None:
+    """offsite lacks pack 1: no line says its discs alone are enough."""
+    cfg = _archive(tmp_path, [
+        ("SMITH_BD25_2026_0001", "BD25", "home shelf", (0, 1)),
+        ("SMITH_BD25_2026_0002", "BD25", "offsite", (0,)),
+    ])
+    block = _block(_card(cfg, tmp_path))
+    assert "  offsite: 1 data disc\n" in block
+    assert "alone are enough" not in block
+
+
+def test_a_location_with_no_disc_in_service_is_left_out(
+    tmp_path: Path,
+) -> None:
+    cfg = _archive(tmp_path, [
+        ("SMITH_BD25_2026_0001", "BD25", "home shelf", (0, 1)),
+        ("SMITH_BD25_2026_0002", "BD25", "offsite", (0, 1)),
+    ], locations=("home shelf", "offsite", "garage"))
+    conn = get_connection(tmp_path / "catalog.db")
+    vol = conn.execute("SELECT volume_id FROM volumes WHERE label = ?",
+                       ("SMITH_BD25_2026_0002",)).fetchone()[0]
+    destroy_copy(conn, vol, "offsite")
+    conn.commit()
+    conn.close()
+    block = _block(_card(cfg, tmp_path))
+    assert "home shelf" in block
+    assert "offsite" not in block
+    assert "garage" not in block
+
+
+def test_mixed_media_at_one_location_needs_the_bdxl_drive(
+    tmp_path: Path,
+) -> None:
+    cfg = _archive(tmp_path, [
+        ("SMITH_BD25_2026_0001", "BD25", "home shelf", (0,)),
+        ("SMITH_BDXL100_2026_0002", "BDXL100", "home shelf", (1,)),
+    ])
+    block = _block(_card(cfg, tmp_path))
+    assert ("    BD25 (25.0 GB BD-R), BDXL100 (100.1 GB BD-R XL); needs a "
+            "BDXL\n    drive") in block
+
+
+def test_before_the_first_burn_the_block_is_a_fill_in_blank(
+    tmp_path: Path,
+) -> None:
+    cfg = _archive(tmp_path, [])
+    assert _block(_card(cfg, tmp_path)) == (
+        "WHERE THE DISCS ARE\n  ______________________________")
+
+
+@pytest.mark.parametrize(("repos", "said"), [
+    (("alpha",), False), (("alpha", "beta"), True)])
+def test_one_password_per_backup_set(
+    tmp_path: Path, repos: tuple[str, ...], said: bool,
+) -> None:
+    cfg = _archive(tmp_path, [], repos=repos)
+    card = _card(cfg, tmp_path)
+    assert (PER_SET in card) is said
+    # Under its heading, before the owner's hint.
+    if said:
+        assert ("WHERE THE PASSWORD IS KEPT\n" + PER_SET
+                + "  Safe deposit box #1234; home safe\n") in card
+
+
+def test_the_same_label_sentence_speaks_of_other_locations() -> None:
+    card = _estate_card_text(
+        owner="", description="", technical_contact="",
+        repositories=["photos"], key_storage_hints="", key_split=False,
+        key_threshold=2, key_shares=3, label_prefix="FAM", disc_count=None,
+        card_date="2026-01-01")
+    flat = " ".join(card.split())
+    assert ("(discs with the same label hold the same data; another "
+            "location's discs have other labels: they hold the same backups "
+            "packed differently, and are enough on their own for the "
+            "backup sets kept there)") in flat
+
+
+def test_the_disc_page_says_it_too() -> None:
+    """VOLUME_INFO.txt, the same sentence on every data disc."""
+    from lcsas.db.models import Volume
+    from lcsas.staging.metadata import render_volume_info_txt
+
+    text = render_volume_info_txt(Volume(
+        volume_id=1, label="FAM_BD25_2026_0001", uuid="u", media_type="BD25",
+        capacity_bytes=1, used_bytes=0, location="home shelf",
+        status="STAGING", created_at="2026-01-01T00:00:00+00:00",
+        closed_at=None, verified_at=None))
+    flat = " ".join(text.split())
+    assert ("so any one of them will do. Another location's discs have "
+            "other labels: they hold the same backups packed differently, "
+            "and are enough on their own for the backup sets kept "
+            "there.") in flat
+
+
+def test_counts_and_completeness_do_not_date_the_card(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#1044: another burn at a location already on the card, even one
+    that leaves it behind the other for a while, does not make
+    ``status`` call the printed card out of date; discs at a new
+    location do."""
+    cfg = _archive(tmp_path, [
+        ("SMITH_BD25_2026_0001", "BD25", "home shelf", (0, 1)),
+        ("SMITH_BD25_2026_0002", "BD25", "offsite", (0, 1)),
+    ], locations=("home shelf", "offsite", "garage"))
+    assert EITHER in _card(cfg, tmp_path)
+
+    def status() -> str:
+        capsys.readouterr()
+        assert main(["--config", str(cfg), "status"]) == 0
+        got = capsys.readouterr()
+        return got.out + got.err
+
+    assert "estate card" not in status()
+    conn = get_connection(tmp_path / "catalog.db")
+    pack = register_pack(conn, sha256="f" * 64, size_bytes=64,
+                         repo_id="repo-alpha")
+    vol = create_volume(conn, "SMITH_BD25_2026_0003", "uuid-3", "BD25",
+                        25_000_000_000, status="VERIFIED")
+    bulk_link_packs(conn, vol.volume_id, [pack.pack_id], commit=False)
+    add_volume_copy(conn, vol.volume_id, "home shelf")
+    conn.commit()
+    conn.close()
+    assert "estate card" not in status()
+
+    conn = get_connection(tmp_path / "catalog.db")
+    add_volume_copy(conn, vol.volume_id, "garage")
+    conn.commit()
+    conn.close()
+    assert "is out of date" in status()

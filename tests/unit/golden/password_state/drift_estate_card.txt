@@ -12,10 +12,19 @@ WHAT THIS IS
 WHAT IS ON THE DISCS
   Backup sets : documents, photos, videos
   Data discs  : ______________________________, labeled T_*
-                (discs with the same label hold the same data)
+                (discs with the same label hold the same data;
+                another location's discs have other labels:
+                they hold the same backups packed differently,
+                and are enough on their own for the backup
+                sets kept there)
   META disc   : LCSAS_META, the restore tools (use the newest)
 
+WHERE THE DISCS ARE
+  ______________________________
+
 WHERE THE PASSWORD IS KEPT
+  Each backup set has its own password: one password card for each
+  backup set, or its share cards if it is split.
   In the fire safe, top shelf
 
 FIRST STEP — start the restore

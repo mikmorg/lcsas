@@ -11,6 +11,7 @@ import json
 import os
 import sqlite3
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -52,6 +53,7 @@ def cmd_estate_card(args: argparse.Namespace) -> int:
     )
 
     disc_count: int | None = None
+    locations: tuple[DiscLocation, ...] = ()
     # No catalog: the config's split (password_states(None, config)).
     states: PasswordStates | None = None
     card_states: PasswordStates | None = None
@@ -66,6 +68,7 @@ def cmd_estate_card(args: argparse.Namespace) -> int:
         # the catalog lock like every other writer.
         with _open_catalog(args, db_path=db_path) as conn:
             disc_count, states, retired = card_catalog_facts(conn, config)
+            locations = card_disc_locations(conn)
             # #1160 decision 7 (#1212), fork 1: the card shows the split
             # the catalog records (each set's stated split), and says
             # where lcsas.toml disagrees.
@@ -90,7 +93,8 @@ def cmd_estate_card(args: argparse.Namespace) -> int:
 
     card = _render_card(sets_config, states=card_states,
                         disc_count=disc_count, retired=retired,
-                        card_date=date.today().isoformat())
+                        card_date=date.today().isoformat(),
+                        locations=locations)
 
     if args.output is not None:
         args.output.write_text(card, encoding="utf-8")
@@ -107,8 +111,8 @@ def cmd_estate_card(args: argparse.Namespace) -> int:
         # printed card is out of date.
         _record_card_printed(
             db_path, date.today().isoformat(),
-            _fingerprint(sets_config, card_states, retired),
-            _fingerprint(status_config, states, retired),
+            _fingerprint(sets_config, card_states, retired, locations),
+            _fingerprint(status_config, states, retired, locations),
         )
     if drift:
         # On stderr: with no --output the card itself is on stdout.
@@ -168,6 +172,80 @@ def card_sets_config(
     return TableJoin.of(conn, config, reads=reads).heir_config(config)
 
 
+@dataclass(frozen=True)
+class DiscLocation:
+    """One line of the estate card's WHERE THE DISCS ARE block (#1294):
+    a location that keeps an in-service data disc."""
+
+    name: str
+    #: In-service data discs kept there; None on the card's fingerprint,
+    #: which every burn must not change (#1044).
+    discs: int | None
+    #: The ``volumes.media_type`` names of those discs, sorted.
+    media_types: tuple[str, ...]
+    #: The location holds every archived pack (none missing there):
+    #: its discs alone hold every backup set.
+    complete: bool = False
+
+    def unburned(self) -> DiscLocation:
+        """This location as the fingerprint sees it: no count, and no
+        claim that it is complete, which comes and goes as one
+        location's burns run ahead of another's."""
+        return DiscLocation(self.name, None, self.media_types)
+
+
+def card_disc_locations(
+    conn: sqlite3.Connection,
+) -> tuple[DiscLocation, ...]:
+    """Each location that keeps an in-service data disc, by name (#1294).
+
+    The discs counted are the ones the card's ``Data discs`` line
+    counts (:func:`card_catalog_facts`): an ACTIVE disc of a burned
+    volume, or of one burned and later deprecated.  A location with
+    none is left out: heir text names no location that holds no disc
+    (#1020).  Empty on a catalog that cannot answer."""
+    from lcsas.constants import (
+        STATUS_BURNED,
+        STATUS_CONSOLIDATING,
+        STATUS_DEPRECATED,
+        STATUS_VERIFIED,
+    )
+    from lcsas.db.queries import get_location_summary
+
+    burned = (
+        STATUS_BURNED, STATUS_VERIFIED, STATUS_CONSOLIDATING,
+        STATUS_DEPRECATED,
+    )
+    try:
+        rows = conn.execute(
+            "SELECT c.location, v.media_type, COUNT(*) "
+            "FROM volume_copies c "
+            "JOIN volumes v ON v.volume_id = c.volume_id "
+            "WHERE c.status = 'ACTIVE' "
+            f"  AND v.status IN ({', '.join('?' * len(burned))}) "
+            "GROUP BY c.location, v.media_type",
+            burned,
+        ).fetchall()
+        summary = get_location_summary(conn)
+    except sqlite3.Error as e:
+        logger.debug("Disc locations for the estate card skipped: %s", e)
+        return ()
+    discs: dict[str, int] = {}
+    media: dict[str, set[str]] = {}
+    for name, media_type, count in rows:
+        discs[str(name)] = discs.get(str(name), 0) + int(count)
+        media.setdefault(str(name), set()).add(str(media_type))
+    complete = {
+        str(s["location"]) for s in summary
+        if s["packs"] > 0 and s["missing"] == 0
+    }
+    return tuple(
+        DiscLocation(name, discs[name], tuple(sorted(media[name])),
+                     complete=name in complete)
+        for name in sorted(discs)
+    )
+
+
 def card_catalog_facts(
     conn: sqlite3.Connection, config: LCSASConfig,
 ) -> tuple[int | None, PasswordStates, tuple[str, ...]]:
@@ -224,8 +302,13 @@ def _render_card(
     disc_count: int | None,
     retired: tuple[str, ...],
     card_date: str,
+    locations: tuple[DiscLocation, ...] = (),
 ) -> str:
     """The estate card text for *config* and the catalog facts.
+
+    *locations*: where the data discs are (#1294,
+    :func:`card_disc_locations`); empty leaves the block a fill-in
+    blank.
 
     *states*: the password states, read with the join *config* came
     from.  The card states each backup set's stated split, as the disc
@@ -259,6 +342,7 @@ def _render_card(
         split_repos=view.by_repo if mixed and view is not None else None,
         unsplit_repos=view.unsplit if mixed and view is not None else (),
         retired_sets=retired,
+        locations=locations,
     )
 
 
@@ -266,16 +350,21 @@ def _fingerprint(
     config: LCSASConfig,
     states: PasswordStates | None,
     retired: tuple[str, ...],
+    locations: tuple[DiscLocation, ...] = (),
 ) -> str:
-    """A hash of the card without its date and disc count (#1044).
+    """A hash of the card without its date and disc counts (#1044).
 
     It changes with what the heir reads on the card: the backup sets,
-    how each password is kept, the retired sets, the owner's fields.
-    Not with each burn: the disc count goes up with every disc, and the
-    heir starts from the highest-numbered disc whatever the card says.
+    how each password is kept, the retired sets, the owner's fields,
+    and which locations keep discs on which media (#1294).  Not with
+    each burn: the disc counts go up with every disc, and the heir
+    starts from the highest-numbered disc whatever the card says; nor
+    with whether each location holds every pack yet, which comes and
+    goes while one location's burns run ahead of another's.
     """
     text = _render_card(config, states=states, disc_count=None,
-                        retired=retired, card_date="")
+                        retired=retired, card_date="",
+                        locations=tuple(loc.unburned() for loc in locations))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -328,7 +417,7 @@ def estate_card_out_of_date(
     try:
         disc_count, states, retired = card_catalog_facts(conn, config)
         now = _fingerprint(card_sets_config(conn, config, reads=Reads.NONE),
-                           states, retired)
+                           states, retired, card_disc_locations(conn))
     except (sqlite3.Error, ValueError) as e:
         logger.debug("Estate card check skipped: %s", e)
         return None
@@ -345,5 +434,5 @@ def estate_card_out_of_date(
     if now in (before, before_status):
         return None
     return (f"The estate card printed on {printed} is out of date: a backup "
-            "set, a password split, a retired set or the archive details in "
-            "lcsas.toml changed since.")
+            "set, a password split, a retired set, where the discs are or "
+            "the archive details in lcsas.toml changed since.")

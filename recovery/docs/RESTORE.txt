@@ -688,6 +688,9 @@ you cannot give it one of them:
 
   1. Every disc with the same label holds the same data.  If there is
      another copy of that label (another box, another place), use it.
+     Another location's discs have other labels: they hold the same
+     backups packed differently, and are enough on their own for the
+     backup sets kept there.
   2. If you have no copy, type s then ENTER at the prompt.  The discs
      it named are skipped for the rest of the restore: the files that
      need them are not restored, everything the other discs hold is,
