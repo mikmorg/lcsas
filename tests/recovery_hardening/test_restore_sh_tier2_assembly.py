@@ -551,8 +551,8 @@ def test_no_media_type_hides_another(tmp_path: Path, prefix: str) -> None:
     discs".  Now every kind is named: both MD100 labels, the BD25 ones
     up to the rest of the 8, then how many more BD25 discs, after every
     label (the restore drivers read the labels up to the first row that
-    is not one).  A line above the box says one disc of a pack is
-    enough.  A prefix with "_" in it (#1094) groups the same way."""
+    is not one).  Lines above the box say any one disc of a pack is
+    enough for it.  A prefix with "_" in it (#1094) groups the same way."""
     bd = [f"{prefix}_BD25_2026_{n:04d}" for n in range(3, 13)]
     md = [f"{prefix}_MD100_2026_{n:04d}" for n in (1, 2)]
     ghosts = {}
@@ -567,7 +567,8 @@ def test_no_media_type_hides_another(tmp_path: Path, prefix: str) -> None:
     assert rows == [*bd[:6], *md, f"and 4 more discs labelled {prefix}_BD25_*"], rows
     box = res.stderr.split("+---")[1].split("\n+---")[0].splitlines()[1:]
     assert {len(row) for row in box} == {60}, box
-    assert "any one of its discs is\n         enough" in res.stderr, res.stderr
+    assert ("A pack may be on more than one disc: any one of them is enough\n"
+            "         for that pack." in res.stderr), res.stderr
     start = res.stderr.index("It is on any disc labelled:")
     assert _box_labels(res.stderr[start:].encode()) == [*bd[:6], *md]
 

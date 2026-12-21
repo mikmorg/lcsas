@@ -98,8 +98,8 @@ LIST").  restore.sh uses it to put the set together before tier 2:
      with the same framed prompt as tier 1, naming their labels
      (about 8 at most, and some of each media type in them, so the
      discs of one collection never hide another's; then how many more
-     of each).  A line above it says that any one disc a pack is on
-     is enough.  ENTER looks again; q stops
+     of each).  Lines above it say that any one disc a pack is on is
+     enough for that pack.  ENTER looks again; q stops
      with exit 75 (the copies stay: resume.sh carries on); s skips
      tiers 2 and 2b and the restore goes on with tier 3 (when tier 3
      cannot run here, the prompt says the restore stops instead).  As

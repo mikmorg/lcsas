@@ -3841,8 +3841,9 @@ t2_ask() {
     printf '\n[tier 2] %s pack(s) of the backup set are on discs not in a drive.  A disc\n' "$_tq_n" >&2
     printf '         named below that you do not have, or that was never made (a burn\n' >&2
     printf '         session stopped before it was burned), can be skipped with s.\n' >&2
-    printf '         A pack is often on more than one disc: any one of its discs is\n' >&2
-    printf '         enough, so you do not need every disc named below.\n' >&2
+    printf '         A pack may be on more than one disc: any one of them is enough\n' >&2
+    printf '         for that pack.  Put in the discs named below that you have; the\n' >&2
+    printf '         box asks again for any still needed.\n' >&2
     {
         printf '\n'
         printf '+----------------------------------------------------------+\n'

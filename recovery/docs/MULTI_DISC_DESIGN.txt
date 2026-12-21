@@ -722,7 +722,7 @@ restore.sh drives the swaps for them:
     box's s line says the restore goes on with tier 3 (or, when
     tier 3 cannot run here, that it stops); lines above the box say
     a disc that was never made can be skipped with s, and that any
-    one disc a pack is on is enough.  The box names about 8 labels,
+    one disc a pack is on is enough for it.  The box names about 8 labels,
     grouped by the label less its year and number (its prefix and
     media type), some of each group so the discs of one collection
     never hide another's (#1295), then how many more of each group,
