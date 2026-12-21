@@ -20,6 +20,7 @@ unchanged.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections import namedtuple
 from dataclasses import replace
@@ -54,36 +55,38 @@ from tests.unit.test_session_pipeline import _make_config, _seed_packs
 _Usage = namedtuple("_Usage", "total used free")
 
 HOME, BANK = "Home_Shelf", "Bank_Box"
-#: OLD needs no pack; FIRST the pack of the first planned volume; LAST
-#: the pack of the last; ALL every pack.
+#: Of each backup set: OLD needs no pack; FIRST the set's pack on the
+#: first planned volume that has one; LAST its pack on the last; ALL
+#: every pack of the set.
 OLD, FIRST, LAST, ALL = "a" * 64, "b" * 64, "c" * 64, "d" * 64
 
 
-def _env(tmp_path, monkeypatch, *, home_burned: int = 0):
-    """Three packs of one set, one per TEST_TINY volume, and the four
-    snapshots above.  The first *home_burned* packs of the plan are on a
-    VERIFIED volume with a disc in service at HOME only (the home
-    collection, burned)."""
+def _env(tmp_path, monkeypatch, *, home_burned: int = 0, sets: int = 1):
+    """Three packs, one per TEST_TINY volume, of one set ("family"), or
+    of two (*sets* 2: "family" has the first and third, "personal" the
+    second), and the four snapshots above in each set.  The first
+    *home_burned* packs of the plan are on a VERIFIED volume with a disc
+    in service at HOME only (the home collection, burned)."""
     monkeypatch.setattr(
         "lcsas.burn.orchestrator.shutil.disk_usage",
         lambda _p: _Usage(10**13, 0, 10**13),
     )
-    config = _make_config(tmp_path, num_repos=1)
-    pw = tmp_path / "family.pw"
+    config = _make_config(tmp_path, num_repos=sets)
+    pw = tmp_path / "set.pw"
     pw.write_text("synthetic\n")
-    repo = config.repositories["family"]
     config = replace(config, repositories={
-        "family": replace(repo, password_file=pw)})
-    snaps = repo.mirror_path / "snapshots"
-    for sid in (OLD, FIRST, LAST, ALL):
-        (snaps / sid).write_text("{}")
-
+        name: replace(repo, password_file=pw)
+        for name, repo in config.repositories.items()})
     conn = get_memory_connection()
     create_all(conn)
-    register_repo(conn, "family", "Family", str(repo.mirror_path))
+    for name, repo in config.repositories.items():
+        for sid in (OLD, FIRST, LAST, ALL):
+            (repo.mirror_path / "snapshots" / sid).write_text("{}")
+        register_repo(conn, name, name.title(), str(repo.mirror_path))
     create_location(conn, HOME)
     create_location(conn, BANK)
-    _seed_packs(conn, config, num_packs=3, pack_size=600_000)
+    owner = {p.sha256: p.repo_id for p in _seed_packs(
+        conn, config, num_packs=3, pack_size=600_000)}
 
     xorriso = MagicMock()
 
@@ -114,8 +117,9 @@ def _env(tmp_path, monkeypatch, *, home_burned: int = 0):
         add_volume_copy(conn, vol.volume_id, HOME)
 
     def _coverage(mirror, password_file, held):
-        need = {OLD: frozenset(), FIRST: frozenset(order[:1]),
-                LAST: frozenset(order[2:]), ALL: frozenset(order)}
+        mine = [sha for sha in order if owner[sha] == mirror.name]
+        need = {OLD: frozenset(), FIRST: frozenset(mine[:1]),
+                LAST: frozenset(mine[-1:]), ALL: frozenset(mine)}
         cov = SnapshotCoverage()
         for sid, packs in need.items():
             cov.missing[sid] = frozenset(packs - held)
@@ -131,14 +135,15 @@ def _env(tmp_path, monkeypatch, *, home_burned: int = 0):
     return orch, conn, order, home_label
 
 
-def _disc_snapshots(staging_root: Path) -> set[str]:
-    [repo_dir] = [p for p in (staging_root / "metadata").iterdir()
-                  if p.is_dir()]
-    return {p.name for p in (repo_dir / "snapshots").iterdir()}
+def _disc_snapshots(staging_root: Path, repo_id: str = "family") -> set[str]:
+    snaps = staging_root / "metadata" / repo_id / "snapshots"
+    return {p.name for p in snaps.iterdir()}
 
 
-def _pack_list_labels(staging_root: Path) -> dict[str, list[str]]:
-    [path] = sorted((staging_root / "metadata").glob(f"*/{PACK_LIST}"))
+def _pack_list_labels(
+    staging_root: Path, repo_id: str = "family",
+) -> dict[str, list[str]]:
+    path = staging_root / "metadata" / repo_id / PACK_LIST
     return {sha: labels for sha, (_size, labels)
             in read_pack_list(path).packs.items()}
 
@@ -228,6 +233,72 @@ def test_a_whole_bank_stage_carries_every_snapshot(tmp_path, monkeypatch):
     for tree in trees:
         assert _disc_snapshots(tree) == {OLD, FIRST, LAST, ALL}
         assert set(_pack_list_labels(tree)) == set(order)
+
+
+def test_a_set_the_stage_does_not_stage_keeps_discs_anywhere(
+    tmp_path, monkeypatch,
+):
+    """A collection that holds "family" only: its discs carry the
+    metadata of "personal" too, but cannot restore it alone whatever
+    they carry.  For that set a disc anywhere still counts, as before,
+    so the newest disc keeps carrying its newest snapshot on discs."""
+    orch, conn, _order, home_label = _env(tmp_path, monkeypatch,
+                                          home_burned=3, sets=2)
+    result = orch.stage(for_location=BANK, repo_ids=["family"],
+                        max_volumes=1)
+    [manifest] = result.manifests
+    tree = manifest.staging_path
+    # family: one of its two packs was trimmed, and the home disc does
+    # not count for it at the bank.
+    family = _disc_snapshots(tree, "family")
+    assert OLD in family and ALL not in family
+    assert home_label not in {
+        lab for on in _pack_list_labels(tree, "family").values()
+        for lab in on}
+    # personal: its pack is only on the home disc, which counts.
+    [personal_pack] = [str(r[0]) for r in conn.execute(
+        "SELECT sha256 FROM packs WHERE repo_id = 'personal'")]
+    assert _disc_snapshots(tree, "personal") == {OLD, FIRST, LAST, ALL}
+    assert _pack_list_labels(tree, "personal") == {
+        personal_pack: [home_label]}
+    assert result.snapshots_left_out_at == {"Family": BANK}
+
+
+def test_the_left_out_warning_names_the_location(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from lcsas.cli.commands.stage import _report_snapshot_coverage
+    from lcsas.packs.snapshot_coverage import LeftOutSnapshot
+
+    class _Result:
+        snapshots_left_out = {
+            "Family": [LeftOutSnapshot(ALL, "2026-12-21T00:00:00Z", 1)],
+            "Personal": [LeftOutSnapshot(LAST, "2026-12-20T00:00:00Z", 2)],
+        }
+        snapshots_left_out_at = {"Family": BANK}
+        snapshots_unchecked: dict[str, str] = {}
+        snapshot_source_gaps: dict[str, object] = {}
+
+    with caplog.at_level(logging.WARNING, logger="lcsas"):
+        _report_snapshot_coverage(_Result())
+    assert [r.getMessage() for r in caplog.records] == [
+        "Repository 'Family': 1 snapshot(s) are NOT on these discs, "
+        "because some of their packs are not on any disc at Bank_Box yet:",
+        f"  {ALL[:8]}  2026-12-21T00:00:00Z  (1 pack(s) not on a disc at "
+        "Bank_Box)",
+        "  Their packs are not staged for Bank_Box yet (held back by "
+        "--min-fill or --max-volumes); a later stage for Bank_Box stages "
+        "them, and its discs carry these snapshots. Discs kept at another "
+        "location do not count: the discs at Bank_Box restore every "
+        "snapshot they carry without them.",
+        # A set judged by discs anywhere: as before #1292.
+        "Repository 'Personal': 1 snapshot(s) are NOT on these discs, "
+        "because some of their packs are not on any disc yet:",
+        f"  {LAST[:8]}  2026-12-20T00:00:00Z  (2 pack(s) not on a disc)",
+        "  Their packs are not staged yet (held back by --min-fill or "
+        "--max-volumes, or not selected by --repo); a later 'lcsas "
+        "stage' stages them, and its discs carry these snapshots.",
+    ]
 
 
 # ── #946 with a location ─────────────────────────────────────────────

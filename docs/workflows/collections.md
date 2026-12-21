@@ -18,7 +18,9 @@ staged), and their pack lists name only that location's discs (#1292).
 A snapshot that needs a pack held back by the minimum fill or
 `max_volumes` is left off the new discs until a later stage for that
 location carries the pack, even when another collection's discs hold
-it.
+it. For a repository the collection does not hold (its discs carry
+every repository's metadata), a disc at any location still counts, as
+before: those discs could not restore it alone anyway.
 
 A collection chooses which repositories' **packs** go to a location. It
 does not choose what each disc describes: like every LCSAS disc, a

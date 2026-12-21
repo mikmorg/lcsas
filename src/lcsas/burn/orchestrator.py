@@ -538,6 +538,10 @@ class StageResult:
     # because their packs are not all on discs yet.
     snapshots_left_out: dict[str, list[LeftOutSnapshot]] = field(
         default_factory=dict)
+    # #1292: per repository name of snapshots_left_out, the location
+    # whose discs alone counted (a stage with a location, for a set it
+    # stages): their packs may be on discs elsewhere.
+    snapshots_left_out_at: dict[str, str] = field(default_factory=dict)
     # #657: repositories whose snapshots could not be checked (no
     # password_file, or the walk failed); every snapshot was copied.
     # Only with allow_unverified_repo_format, or a retired repository:
@@ -671,10 +675,12 @@ class BurnOrchestrator:
         self._index_packs: dict[str, frozenset[str]] = {}
         self._session_packs: dict[str, tuple[Pack, list[str]]] | None = None
         # #1292: set by stage() for a stage with a location
-        # (--collection, --for-location): the #657 snapshot filter, the
-        # #946 gap check and the pack lists then count only the packs
-        # held at that location.  None: held anywhere, as before.
+        # (--collection, --for-location): for the backup sets it stages
+        # (_located_repos), the #657 snapshot filter, the #946 gap check
+        # and the pack lists count only the packs held at that location.
+        # None: held anywhere, as before.  See _location_of.
         self._held_location: str | None = None
+        self._located_repos: frozenset[str] = frozenset()
         self._xorriso = xorriso
         self._dvdisaster = dvdisaster
         # FUP-01: injectable owner-interaction seam.  Defaults to the
@@ -1520,6 +1526,9 @@ class BurnOrchestrator:
         # volumes go, often [defaults]'s, not a copy the owner chose.
         self._held_location = (for_location if pack_sha256s is None
                                else None)
+        self._located_repos = (
+            self._staged_sets(repo_ids) if self._held_location is not None
+            else frozenset())
         if max_volumes is not None and max_volumes < 1:
             raise ValueError(f"max_volumes must be 1 or more, not {max_volumes}")
 
@@ -1784,6 +1793,7 @@ class BurnOrchestrator:
         checked_index, recorded_snaps = self._metadata_names()
         snapshot_needs, left_out, unchecked, source_gaps = (
             self._snapshot_coverage(session_packs))
+        left_out_at = self._left_out_at(snapshot_needs, left_out)
         self._refuse_index_changed(checked_index, snapshot_needs)
 
         # #946: refuse a stage whose discs would lack, for good, a
@@ -1883,6 +1893,7 @@ class BurnOrchestrator:
             manifests=manifests,
             iso_paths=iso_paths,
             snapshots_left_out=left_out,
+            snapshots_left_out_at=left_out_at,
             snapshots_unchecked=unchecked,
             snapshot_source_gaps=source_gaps,
         )
@@ -1991,6 +2002,48 @@ class BurnOrchestrator:
         self._held_location = None
         self._index_packs = {}
 
+    def _staged_sets(self, repo_ids: list[str] | None) -> frozenset[str]:
+        """#1292: the backup sets a stage with a location stages: those
+        of *repo_ids* (a collection's, or --repo), else every active one
+        (a retired set is never staged again, #1020)."""
+        if repo_ids:
+            return frozenset(repo_ids)
+        from lcsas.db.repos import REPO_STATUS_RETIRED, list_repos
+        return frozenset(r.repo_id for r in list_repos(self._conn)
+                         if r.status != REPO_STATUS_RETIRED)
+
+    def _left_out_at(
+        self, snapshot_needs: Mapping[str, object],
+        left_out: Mapping[str, object],
+    ) -> dict[str, str]:
+        """#1292: :attr:`StageResult.snapshots_left_out_at`: by repository
+        name, the location whose discs alone counted for each set with
+        snapshots left out."""
+        from lcsas.db.repos import get_repo
+
+        found: dict[str, str] = {}
+        for repo_id in snapshot_needs:
+            location = self._location_of(repo_id)
+            name = get_repo(self._conn, repo_id).name
+            if location is not None and name in left_out:
+                found[name] = location
+        return found
+
+    def _location_of(self, repo_id: str) -> str | None:
+        """#1292: the location whose discs alone count as holding the
+        packs of *repo_id* in this stage, or None (a disc anywhere).
+
+        The location of a stage with one (--collection, --for-location)
+        for each backup set it stages: the discs kept there are then a
+        full copy of that set on their own.  None for the other sets
+        (every disc carries every set's metadata): a collection that
+        does not hold a set cannot restore it alone whatever its discs
+        carry, and its newest disc keeps carrying the set's newest
+        snapshot that discs anywhere hold, as before."""
+        if self._held_location is not None and repo_id in self._located_repos:
+            return self._held_location
+        return None
+
     def _pack_lists(
         self,
         mirror_paths: Mapping[str, Path],
@@ -2022,8 +2075,7 @@ class BurnOrchestrator:
         list names, so a pack only another location holds would make
         them ask the heir for a disc kept there.
         """
-        location = (self._held_location if self._session_packs is not None
-                    else None)
+        in_stage = self._session_packs is not None
         session: dict[str, tuple[Pack, list[str]]] = {
             sha: (pack, list(labels))
             for sha, (pack, labels) in (self._session_packs or {}).items()
@@ -2033,19 +2085,21 @@ class BurnOrchestrator:
             if vol_label not in labels:
                 labels.append(vol_label)
 
-        every: dict[str, tuple[int, list[str]]] | None = None
+        every: dict[str | None, dict[str, tuple[int, list[str]]]] = {}
         lists: dict[str, dict[str, tuple[int, list[str]]]] = {}
         for repo_id in mirror_paths:
             index = self._index_packs.get(repo_id)
+            location = self._location_of(repo_id) if in_stage else None
             if index is None:
                 found = archived_pack_labels(self._conn, repo_id, location)
                 mine = {sha: v for sha, v in session.items()
                         if v[0].repo_id == repo_id}
             else:
-                if every is None:
-                    every = archived_pack_labels(self._conn, None, location)
+                if location not in every:
+                    every[location] = archived_pack_labels(
+                        self._conn, None, location)
                 found = {sha: (size, list(labels))
-                         for sha, (size, labels) in every.items()
+                         for sha, (size, labels) in every[location].items()
                          if sha in index}
                 mine = {sha: v for sha, v in session.items() if sha in index}
             for sha, (pack, labels) in mine.items():
@@ -2519,9 +2573,10 @@ class BurnOrchestrator:
             on_discs = get_archived_pack_ids(self._conn, repo_id)
             # #1292: a stage with a location counts only the packs held
             # there, so its discs name only snapshots they restore alone.
-            held = (on_discs if self._held_location is None
+            location = self._location_of(repo_id)
+            held = (on_discs if location is None
                     else get_archived_pack_ids(self._conn, repo_id,
-                                               self._held_location))
+                                               location))
             try:
                 cov = snapshot_coverage(mirror, password_file, held)
             except (IntegrityError, OSError, ValueError, KeyError) as exc:
@@ -2594,21 +2649,29 @@ class BurnOrchestrator:
         (or unreadable, ``?tree:``) is not refused here: a later stage
         carries it once those packs are staged.
 
-        #1292: in a stage with a location only the volumes waiting to be
-        burned for that location count.  A pack that waits only for
+        #1292: in a stage with a location, for the sets it stages
+        (:meth:`_location_of`), only the volumes waiting to be burned
+        for that location count.  A pack that waits only for
         another location is in this location's pool (#642 holds back
         only its own), so when it is missing here a ``--min-fill`` or
         ``--max-volumes`` trim kept it off, and the next stage for this
         location takes it: no gap for good.
         """
-        waiting = self._waiting_pack_holders(self._held_location)
-        if not waiting:
+        waiting_by: dict[str | None, dict[str, tuple[str, str, str]]] = {}
+
+        def waiting_for(location: str | None) -> dict[str, tuple[str, str, str]]:
+            if location not in waiting_by:
+                waiting_by[location] = self._waiting_pack_holders(location)
+            return waiting_by[location]
+
+        if not waiting_for(None):
             return
         from lcsas.db.repos import get_repo
 
         # waiting session -> repository name -> snapshot IDs it keeps off
         gaps: dict[str, dict[str, set[str]]] = {}
         for repo_id, needs in sorted(snapshot_needs.items()):
+            waiting = waiting_for(self._location_of(repo_id))
             for snap_id, need in needs.items():
                 missing = need - session_packs
                 if not missing or not all(m in waiting for m in missing):
@@ -2624,9 +2687,10 @@ class BurnOrchestrator:
 
         labels: dict[str, set[str]] = {}
         locations: dict[str, set[str]] = {}
-        for label, session_id, location in waiting.values():
-            labels.setdefault(session_id, set()).add(label)
-            locations.setdefault(session_id, set()).add(location)
+        for holders in waiting_by.values():
+            for label, session_id, location in holders.values():
+                labels.setdefault(session_id, set()).add(label)
+                locations.setdefault(session_id, set()).add(location)
         parts: list[str] = []
         for session_id, per_repo in sorted(gaps.items()):
             sets = ", ".join(f"{len(snaps)} snapshot(s) of '{name}'"

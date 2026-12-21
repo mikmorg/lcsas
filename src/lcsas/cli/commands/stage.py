@@ -455,7 +455,13 @@ def _report_snapshot_coverage(result: Any) -> None:
     later ``lcsas stage``
     stages.
     """
+    left_out_at = getattr(result, "snapshots_left_out_at", {})
     for repo_name, snaps in sorted(result.snapshots_left_out.items()):
+        at = left_out_at.get(repo_name)
+        if at is not None:
+            # #1292: only the discs at the stage's location counted.
+            _report_left_out_at(repo_name, snaps, at)
+            continue
         logger.warning(
             "Repository '%s': %d snapshot(s) are NOT on these discs, "
             "because some of their packs are not on any disc yet:",
@@ -479,6 +485,29 @@ def _report_snapshot_coverage(result: Any) -> None:
             repo_name, reason,
         )
     _report_source_gaps(getattr(result, "snapshot_source_gaps", {}))
+
+
+def _report_left_out_at(repo_name: str, snaps: Any, location: str) -> None:
+    """#1292: the snapshots a stage for *location* left off its discs.
+    Only the discs at *location* count, so the discs kept there restore
+    what they carry on their own; the packs may be on discs elsewhere."""
+    logger.warning(
+        "Repository '%s': %d snapshot(s) are NOT on these discs, "
+        "because some of their packs are not on any disc at %s yet:",
+        repo_name, len(snaps), location,
+    )
+    for snap in snaps:
+        logger.warning(
+            "  %s  %s  (%d pack(s) not on a disc at %s)",
+            snap.snapshot_id[:8], snap.time, snap.missing_packs, location,
+        )
+    logger.warning(
+        "  Their packs are not staged for %s yet (held back by --min-fill "
+        "or --max-volumes); a later stage for %s stages them, and its "
+        "discs carry these snapshots. Discs kept at another location do "
+        "not count: the discs at %s restore every snapshot they carry "
+        "without them.", location, location, location,
+    )
 
 
 def _report_source_gaps(gaps: Any) -> None:

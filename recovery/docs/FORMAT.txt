@@ -341,12 +341,13 @@ PACK LIST (metadata/<repo_id>/LCSAS_PACKS.txt)
   says complete=no; the snapshots were not checked either, and one
   may need a pack on no disc yet.
   A disc staged for one location (since rc17, #1292: stage
-  --collection or --for-location) counts only the durable volumes
-  with a disc in service at that location: its list names only those
-  and its own session's volumes, and its snapshots/ holds only
-  snapshots whose packs are all on them.  The discs kept at one
-  location then restore every snapshot they carry without the discs
-  of another.
+  --collection or --for-location) counts, for each backup set that
+  stage stages, only the durable volumes with a disc in service at
+  that location: the set's list names only those and its own
+  session's volumes, and its snapshots/ holds only snapshots whose
+  packs are all on them.  The discs kept at one location then
+  restore every snapshot of those sets they carry without the discs
+  of another.  A set the stage does not stage is listed as above.
   No line after the comments: none of the set's packs is on a disc.
 
   A planned label may never exist.  A stage that stops part-way

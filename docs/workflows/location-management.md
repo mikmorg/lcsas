@@ -461,8 +461,12 @@ by staging and burning *only* the packs that location is missing.
    service at this location or in this burn session, and their pack
    lists (`LCSAS_PACKS.txt`) name only those discs. A pack that only
    another location's discs hold does not count, so the discs a
-   location keeps restore every snapshot they name on their own. A
-   stage with no location counts a disc at any location, as before.
+   location keeps restore every snapshot they name on their own. This
+   holds for each repository the stage stages; for the others, and in
+   a stage with no location, a disc at any location counts, as before.
+   For those repositories the #946 check that refuses a stage while
+   another session waits counts only sessions staged for the same
+   location.
 
 7. `burn_session(..., location=<name>)`
    (`BurnOrchestrator.burn_session()`) burns each ISO image and calls
