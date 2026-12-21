@@ -948,8 +948,11 @@ class BurnOrchestrator:
             sets_config = join.heir_config(self._config)
             injector.write_start_here(sets_config, states, retired=retired)
             injector.write_key_info(sets_config, states)
-            injector.write_config_summary(sets_config, states=states)
-            injector.write_disc_care(self._config)
+            # #1293: this volume's own media type (a collection's may
+            # differ from [defaults]'s), as VOLUME_INFO.txt says it.
+            injector.write_config_summary(sets_config, states=states,
+                                          media_type=media_type)
+            injector.write_disc_care(media_type=media_type)
             # #969: the staged tree is checked against the stated list
             # of what a data disc carries before it is mastered.
             incomplete = missing_data_disc_contents(

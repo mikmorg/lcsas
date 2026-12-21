@@ -2193,6 +2193,7 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
         restore_doc: str = "RESTORE_INSTRUCTIONS.txt",
         list_sets: bool = True,
         states: PasswordStates | None = None,
+        media_type: MediaType | None = None,
     ) -> None:
         """Write a sanitized config summary to the staging root.
 
@@ -2212,12 +2213,17 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
                 with: an active catalog repository with no table is
                 listed too (#1261, :func:`backup_set_names`), as on
                 START_HERE.txt.
+            media_type: a data disc's own media type, the volume's
+                (#1293): a collection's volume is staged on the
+                collection's media type, not ``[defaults]``'s.  None
+                (the META disc) names ``[defaults] media_type``.
         """
+        shown = media_type or config.default_media_type
         lines = [
             "LCSAS CONFIGURATION SUMMARY",
             "===========================",
             "",
-            f"Media type:      {config.default_media_type.name}",
+            f"Media type:      {shown.name}",
             # Not default_ecc_redundancy_pct: that key is ignored (#699).
             "ECC:             dvdisaster RS03, filling the disc",
             f"Label prefix:    {config.label_prefix}",
@@ -2259,24 +2265,37 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
 
         self._write_text("CONFIG_SUMMARY.txt", "\n".join(lines))
 
-    def write_disc_care(self, config: LCSASConfig | None = None) -> None:
+    def write_disc_care(
+        self, config: LCSASConfig | None = None, *,
+        media_type: MediaType | None = None,
+    ) -> None:
         """Write DISC_CARE.txt with media storage guidance.
 
         This standalone file provides detailed disc care instructions
-        beyond the brief summary in START_HERE.txt.
+        beyond the brief summary in START_HERE.txt.  When the discs
+        it speaks for use a 100 GB BDXL media type (``BDXL100`` /
+        ``MDISC100``), the DRIVE AVAILABILITY section leads with a hard
+        warning that a BDXL-capable drive is mandatory; the generic
+        BDXL caveat is always there.
 
         Args:
-            config: LCSAS configuration.  When the archive's
-                ``default_media_type`` is a 100 GB BDXL media type
-                (``BDXL100`` / ``MDISC100``), the DRIVE AVAILABILITY
-                section leads with a hard warning that a BDXL-capable
-                drive is mandatory.  ``None`` (meta disc callers
-                without config) yields only the generic BDXL caveat.
+            config: the META disc's config (#1293): it speaks for every
+                disc of the archive, so it warns when ``[defaults]`` or
+                any ``[collections.<name>]`` uses 100 GB media.  Ignored
+                when *media_type* is given.  ``None`` (a META disc built
+                without config) yields only the generic caveat.
+            media_type: a data disc's own media type, the volume's
+                (#1293): it warns when that disc is 100 GB media,
+                whatever ``[defaults]`` says.
         """
-        uses_bdxl = config is not None and config.default_media_type in (
-            MediaType.BDXL100,
-            MediaType.MDISC100,
-        )
+        if media_type is not None:
+            uses_bdxl = media_type.needs_bdxl
+        elif config is not None:
+            uses_bdxl = config.default_media_type.needs_bdxl or any(
+                (c.media_type or config.default_media_type).needs_bdxl
+                for c in config.collections.values())
+        else:
+            uses_bdxl = False
 
         text = """\
 DISC CARE & STORAGE GUIDE

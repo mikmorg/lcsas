@@ -2332,6 +2332,8 @@ class MetaVolumeBuilder:
         from lcsas.staging.metadata import HolographicInjector
 
         injector = HolographicInjector(self._output)
+        # #1293: the META disc speaks for every data disc, so it warns of
+        # 100 GB media when [defaults] or any collection uses it.
         injector.write_disc_care(self._config)
         if self._config is not None:
             _write_and_sync(self._output / "PASSWORD_INFO.txt",

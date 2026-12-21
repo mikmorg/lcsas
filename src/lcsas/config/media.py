@@ -114,6 +114,12 @@ class MediaType(Enum):
         return self.name.startswith("TEST")
 
     @property
+    def needs_bdxl(self) -> bool:
+        """Whether a disc of this media type is 100 GB BDXL media, which
+        only a BDXL-capable drive reads (#1293, #1294)."""
+        return self in (MediaType.BDXL100, MediaType.MDISC100)
+
+    @property
     def label_name(self) -> str:
         """Short media token used in volume labels.
 
