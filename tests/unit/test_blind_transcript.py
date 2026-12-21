@@ -312,3 +312,59 @@ def test_clauses_split_each_shell_command_once(tmp_path: Path) -> None:
     t = transcript.load(_write(tmp_path, _bash("ls && df"), _bash("sudo umount /media")))
     got = [(c.words, c.call.index) for c in t.clauses()]
     assert got == [(["ls"], 0), (["df"], 0), (["umount", "/media"], 1)]
+
+
+# --- final_answer: when run.sh may end the agent (#1289) ----------------------
+
+def _system(subtype: str) -> dict:
+    return {"type": "system", "subtype": subtype}
+
+
+@pytest.mark.parametrize("events", [
+    # The #1289 run: RESTORE COMPLETE, then only the CLI's own events (a
+    # background task ended) while a stray `tail -f` kept claude up.
+    [_bash("restore-shell swap-loop"),
+     _result(text="All files are in ~/restored/.\n\nRESTORE COMPLETE"),
+     _system("task_notification"), _system("task_updated"),
+     _system("background_tasks_changed")],
+    # Markdown around the line, and the failure line.
+    [_result(text="Done.\n\n**RESTORE COMPLETE** ✅")],
+    [_result(text="restore.sh exited 1.\nRESTORE FAILED: wrong password")],
+    [_result(text="## RESTORE COMPLETE")],
+    # The CLI ended the run at its turn limit.
+    [_bash("ls"), {"type": "result", "subtype": "error_max_turns", "num_turns": 350}],
+], ids=["1289-run", "markdown", "failed", "heading", "max-turns"])
+def test_final_answer_given(tmp_path: Path, events: list[dict]) -> None:
+    assert transcript.final_answer(events)
+    path = _write(tmp_path, *events)
+    assert transcript.load(path).final_answer()
+    assert transcript.main(["transcript.py", "final-answer", str(path)]) == 0
+
+
+@pytest.mark.parametrize("events", [
+    [],
+    [_bash("restore-shell start sh /mnt/restore.sh")],
+    # A stretch ended while the swap-loop runs in the background: the CLI
+    # wakes the agent again when it ends (kept runs of rc16's sweep).
+    [_bash("restore-shell swap-loop"), _result(text="Waiting for restore to complete...")],
+    [_result(text="I've started the disc-swap loop running in the background. "
+                   "It will notify me when the restore is complete.")],
+    # The phrase quoted, not said: not at the start of a line.
+    [_result(text="I will wait for `SWAP-LOOP END: RESTORE COMPLETE`.")],
+    # A final answer, and then the agent went on (woken by a task).
+    [_result(text="RESTORE COMPLETE"), _system("task_notification"),
+     _said("The background task finished; checking again."),
+     _bash("ls ~/restored")],
+], ids=["empty", "no-result", "waiting", "background", "quoted", "went-on"])
+def test_no_final_answer_yet(tmp_path: Path, events: list[dict]) -> None:
+    assert not transcript.final_answer(events)
+    path = _write(tmp_path, *events, "not json {")
+    assert not transcript.load(path).final_answer()
+    assert transcript.main(["transcript.py", "final-answer", str(path)]) == 1
+
+
+def test_final_answer_command_line(tmp_path: Path) -> None:
+    assert transcript.main(["transcript.py", "final-answer",
+                            str(tmp_path / "missing.jsonl")]) == 1
+    assert transcript.main(["transcript.py"]) == 2
+    assert transcript.main(["transcript.py", "other", "x"]) == 2
