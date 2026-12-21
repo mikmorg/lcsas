@@ -846,6 +846,44 @@ def _two_copies_problem(
     return None
 
 
+def _disc_snapshot_names(iso: Path, repo_id: str) -> set[str]:
+    """The snapshot files of backup set *repo_id* on the disc image
+    *iso* (``metadata/<id>/snapshots/``), read with xorriso."""
+    out = FIXTURE / "disc_snapshots"
+    if out.exists():
+        shutil.rmtree(out)
+    subprocess.run(
+        ["xorriso", "-osirrox", "on", "-indev", str(iso),
+         "-extract", f"/metadata/{repo_id}/snapshots", str(out)],
+        check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    names = {p.name for p in out.iterdir()} if out.is_dir() else set()
+    if out.exists():
+        shutil.rmtree(out)
+    return names
+
+
+def _listed_backups_problem(
+    label: str, listed: set[str], restored: set[str], newest: set[str],
+) -> str | None:
+    """Why the disc *label* at the second location names the wrong
+    backups of alpha, or None (two-copies, #1292).
+
+    *listed*: the snapshot files on it; *restored*: the backup the agent
+    restores (the first), whole on that location's discs; *newest*: the
+    second, which needs packs only the first location's discs hold.  A
+    collection's discs must name only backups it can restore alone: a
+    disc that names the second sends the heir to the first location's
+    discs."""
+    if listed & newest:
+        return (f"{label} names alpha's newest backup, whose held-back "
+                "packs only the first location's discs hold (#1292 is not "
+                "in this build)")
+    if not restored <= listed:
+        return f"{label} does not name the alpha backup the agent restores"
+    return None
+
+
 def _check_burned_fixture(conn, iso_files: list[Path]) -> None:
     """#829: every pack is on a disc, and the data ISOs are exactly the
     volumes the catalog recorded, before anything is handed to an agent."""
@@ -1783,8 +1821,9 @@ def _burn_two_copies_fixture() -> tuple[list[Path], Path, list[str]]:
           it makes discs and holds back the last, under-filled volume,
           whose packs only the first location's discs hold.
     The second location's newest discs must then name only the backups
-    they hold whole (#1292): alpha's first, and bravo's.  The agent
-    restores both, from the second location's discs alone.
+    they hold whole (#1292): alpha's first, and bravo's; setup stops
+    otherwise (_listed_backups_problem).  The agent restores both, from
+    the second location's discs alone.
     """
     offsite = _fixture_config().collections["offsite"]
 
@@ -1807,7 +1846,11 @@ def _burn_two_copies_fixture() -> tuple[list[Path], Path, list[str]]:
     tree_manifest.write(SOURCES / "bravo", FIXTURE / "bravo_manifest.json")
 
     banner("4c. alpha's second backup")
+    snapshots = MIRROR / "alpha" / "snapshots"
+    first_ids = {p.name for p in snapshots.iterdir()}
     _second_alpha_backup(conn, write_manifest=False)
+    newest_ids = {p.name for p in snapshots.iterdir()} - first_ids
+    alpha_id = _repo_id(conn, "alpha")
 
     banner("4d. LCSAS burn — alpha's second backup, at the first location")
     home2 = _run_burn_pipeline(conn)
@@ -1828,6 +1871,15 @@ def _burn_two_copies_fixture() -> tuple[list[Path], Path, list[str]]:
         raise SystemExit(
             f"setup.py: the two-copies layout does not test what it is "
             f"for: {problem}.  The setup stops here, before any agent runs.")
+    for iso in tail:
+        problem = _listed_backups_problem(
+            iso.stem, _disc_snapshot_names(iso, alpha_id), first_ids,
+            newest_ids)
+        if problem is not None:
+            raise SystemExit(
+                f"setup.py: {problem}.  An heir with only these discs would "
+                "be asked for discs kept elsewhere.  The setup stops here, "
+                "before any agent runs.")
     agent_isos = sorted([*away, *tail], key=lambda p: p.stem)
     _check_newest_disc_discloses_staleness(agent_isos)
     print(f"  total: {len(every_iso)} data ISOs; the agent gets the "

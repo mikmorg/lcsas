@@ -219,6 +219,10 @@ def test_two_copies_prompt_restores_both_sets_apart() -> None:
     ("run.sh", '|| [ "${LCSAS_VARIANT:-}" = "split-alike" ]; }'),
     ("run.sh", '[ "${LCSAS_VARIANT:-}" = "two-copies" ]'),
     ("run.sh", 'PROMPT_SRC="$HERE/agent_prompt_two_copies.txt"'),
+    # bravo's restore, compared for the record (verify.sh reads only
+    # ~/restored/).
+    ("run_variant.sh", "/var/lib/lcsas-blind-test/bravo_manifest.json"),
+    ("run_variant.sh", 'echo "NOTE (not scored): bravo'),
 ])
 def test_variant_is_wired(script: str, needle: str) -> None:
     assert needle in (HARNESS / script).read_text(encoding="utf-8")
@@ -230,3 +234,19 @@ def test_make_target_runs_the_variant(variant: str) -> None:
     assert f"\nblind-restore-{variant}:\n" in text
     assert f"run_variant.sh {variant} \\\n" in text
     assert f"blind-restore-{variant} " in text.splitlines()[0]
+
+
+@pytest.mark.parametrize("listed, verdict", [
+    ({"s1"}, None),                       # with #1292: the first only
+    ({"s1", "s2"}, "names alpha's newest backup"),  # before #1292
+    ({"s2"}, "names alpha's newest backup"),
+    (set(), "does not name the alpha backup"),
+])
+def test_two_copies_discs_name_only_whole_backups(listed, verdict) -> None:
+    problem = _setup._listed_backups_problem(
+        "LCSAS_TEST_TINY_0012", listed, {"s1"}, {"s2"})
+    if verdict is None:
+        assert problem is None, problem
+    else:
+        assert problem is not None and verdict in problem, problem
+        assert "LCSAS_TEST_TINY_0012" in problem

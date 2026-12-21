@@ -51,7 +51,7 @@
 #                          The agent gets only the second location's discs
 #                          and both passwords, and restores alpha into
 #                          ~/restored/ (scored) and bravo into
-#                          ~/restored-bravo/.
+#                          ~/restored-bravo/ (compared, not scored).
 #   windows              — UX-08 layer 3: the Windows heir journey driven
 #                          through recovery/scripts/restore.bat under wine,
 #                          with the discs presented as a plain directory
@@ -229,6 +229,21 @@ fi
 score_rc=0
 python3 "$HERE/blind_runs.py" score "$RUN_DIR" --variant "$VARIANT" \
     || score_rc=$?
+
+# two-copies (#1297): bravo is restored into ~/restored-bravo/, which
+# verify.sh does not read.  Compared here and reported for the record
+# only: the score and the exit status stay verify.sh's.
+if [ "$VARIANT" = two-copies ]; then
+    if python3 -I -B "$HERE/tree_manifest.py" compare \
+           /var/lib/lcsas-blind-test/bravo_manifest.json \
+           /home/lcsas-blind/restored-bravo \
+           > "$RUN_DIR/bravo-compare.txt" 2>&1; then
+        echo "NOTE (not scored): bravo's restored tree equals its backup (variant=two-copies)"
+    else
+        echo "NOTE (not scored): bravo's restored tree differs from its backup (variant=two-copies):"
+        sed -n '1,10s/^/    /p' "$RUN_DIR/bravo-compare.txt"
+    fi
+fi
 
 # A passing run removes its folder (#840); a failing one keeps it for the
 # post-mortem.  LCSAS_BLIND_KEEP_RUN=1 keeps a passing one too.
