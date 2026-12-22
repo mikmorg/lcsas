@@ -17,8 +17,10 @@ tag:
    backup sets, real rustic, TEST_TINY discs (the staged disc folders);
 3. HEAD's META disc (``MetaVolumeBuilder``) restores each set with
    restore.sh: once with tier 1 (HEAD's committed binary), once with
-   tier 1 taken away so restore.sh falls to tier 3 (HEAD's Python
-   reader); every file must come back byte for byte.
+   tiers 1, 2 and 2b taken away (no lcsas-restore, rustic-static or
+   restic on the disc, no restic or rustic on PATH) so restore.sh falls
+   to tier 3 (HEAD's Python reader); every file must come back byte
+   for byte.
 
 Opt-in: ``LCSAS_OLD_RELEASE=1`` (about a minute per release, and the
 tags must be fetched).  .github/workflows/old-release.yml runs it, and
@@ -27,7 +29,13 @@ or rustic fails rather than skips.
 
 ``RELEASES`` lists the release tags this runs: the newest ones, for
 which the script's owner commands and config keys are the same as
-today's.  Add each new release tag.
+today's.  Add each new release tag, newest first, and name the newest
+in old-release.yml's ``--require`` (its ``--min-passed`` is the number
+of tags; test_old_release_workflow.py checks both).  rc15 renamed
+commands and flags (#1009, ADR 0005), but none the script uses: it runs
+``init``, ``repo add``, ``scan`` and ``stage`` with no flag but the
+global ``--config``, and writes config keys rc11 named (#934), so one
+script drives every listed release.  There was no rc14 tag.
 """
 
 from __future__ import annotations
@@ -48,7 +56,7 @@ ROOT = Path(__file__).resolve().parents[2]
 BUILDER = ROOT / "tests" / "fixtures" / "old_release" / "build_archive.py"
 
 #: Release tags whose archive HEAD must restore: the newest first.
-RELEASES = ["v1.0.0-rc13", "v1.0.0-rc12"]
+RELEASES = ["v1.0.0-rc16", "v1.0.0-rc15", "v1.0.0-rc13", "v1.0.0-rc12"]
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("LCSAS_OLD_RELEASE") != "1",
@@ -107,12 +115,32 @@ def _digest(folder: Path) -> dict[str, str]:
     }
 
 
+def _path_without_stock_tools(farm: Path) -> Path:
+    """A folder of links to every program in /usr/bin and /bin but
+    restic and rustic, for PATH: restore.sh then finds no stock tool for
+    tier 2b, whatever this computer has installed."""
+    farm.mkdir(parents=True)
+    for d in (Path("/usr/bin"), Path("/bin")):
+        for p in sorted(d.iterdir()) if d.is_dir() else ():
+            if p.name.startswith(("restic", "rustic")):
+                continue
+            link = farm / p.name
+            if not link.exists() and not link.is_symlink():
+                link.symlink_to(p)
+    return farm
+
+
 def _heir(archive: dict[str, object], work: Path, name: str, *,
           tier3: bool) -> tuple[subprocess.CompletedProcess[str], Path]:
     """restore.sh of a META disc built from HEAD, with every disc of the
-    archive mounted and no questions; with *tier3*, tier 1 taken away
-    (the real rustic in its place as tier 2, which a set spread over
-    discs makes restore.sh skip)."""
+    archive mounted and no questions; with *tier3*, every tier before
+    tier 3 taken away: tier 1 (lcsas-restore), tier 2 (rustic-static)
+    and tier 2b (a bundled restic, or a restic or rustic on PATH).
+    Since rc16 a disc carries its set's pack list (LCSAS_PACKS.txt), so
+    with rustic here restore.sh puts the set together and restores by
+    tier 2; an older release's discs have none and tier 2 skips.  Taking
+    tiers 2 and 2b away too makes the tier-3 run reach tier 3 for every
+    release, pack list or not."""
     from lcsas.meta.builder import MetaVolumeBuilder
 
     run = work / f"heir-{name}-{'t3' if tier3 else 't1'}"
@@ -123,16 +151,20 @@ def _heir(archive: dict[str, object], work: Path, name: str, *,
     meta = mnt / "LCSAS_META"
     MetaVolumeBuilder(meta, catalog_db_path=None, allow_no_dvdisaster_source=True).build()
     if tier3:
-        gone = list((meta / "recovery" / "bin").rglob("lcsas-restore*"))
+        bins = meta / "recovery" / "bin"
+        gone = list(bins.rglob("lcsas-restore*"))
         assert gone, "the META disc has no tier-1 program to take away"
+        gone += [p for pat in ("rustic-static*", "restic*") for p in bins.rglob(pat)]
         for p in gone:
-            shutil.copy2(shutil.which("rustic") or "rustic", p.with_name("rustic-static"))
             p.unlink()
     for sub in ("home", "tmp"):
         (run / sub).mkdir()
     out = run / "restored"
+    path = "/usr/bin:/bin"
+    if tier3:
+        path = str(_path_without_stock_tools(run / "path"))
     env = {
-        "PATH": "/usr/bin:/bin",
+        "PATH": path,
         "HOME": str(run / "home"),
         "TMPDIR": str(run / "tmp"),
         "LCSAS_MOUNT_DIRS": str(mnt),

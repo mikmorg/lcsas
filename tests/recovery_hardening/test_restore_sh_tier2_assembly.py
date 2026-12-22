@@ -44,6 +44,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.e2e.restore_sh_driver import _box_labels
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RESTORE_SH = REPO_ROOT / "recovery" / "scripts" / "restore.sh"
 HOST_TARGET = "x86_64-unknown-linux-musl"
@@ -510,8 +512,9 @@ def test_a_link_to_nothing_is_not_a_pack(tmp_path: Path) -> None:
     (10, "and 3 more discs"), (8, "and 1 more disc "),
 ])
 def test_the_box_names_at_most_8_discs(tmp_path: Path, n_ghosts: int, more: str) -> None:
-    """Packs on 11 (or 9) discs not in a drive: 8 labels, then how many
-    more, as tier 1 names at most 8 discs; the box keeps its width."""
+    """Packs on 11 (or 9) discs of one kind not in a drive: 8 labels,
+    then how many more, as tier 1 names at most 8 discs; the box keeps
+    its width."""
     ghosts = {}
     for n in range(3, 3 + n_ghosts):
         sha = _sha(f"ghost {n}".encode())
@@ -524,6 +527,69 @@ def test_the_box_names_at_most_8_discs(tmp_path: Path, n_ghosts: int, more: str)
     assert len(names) == 8, box
     assert f"|   {more}" in "\n".join(box), box
     assert {len(row) for row in box} == {60}, box
+
+
+def _box_rows(stderr: str) -> list[str]:
+    """The rows of the label list in the first box: after "It is on any
+    disc labelled:", up to the blank row."""
+    box = stderr.split("+---")[1].split("\n+---")[0].splitlines()[1:]
+    i = next(n for n, row in enumerate(box) if "It is on any disc labelled:" in row)
+    rows = []
+    for row in box[i + 1:]:
+        if not row[1:-1].strip():
+            break
+        rows.append(row[1:-1].strip())
+    return rows
+
+
+@pytest.mark.parametrize("prefix", ["LCSAS", "MY_ARCH"])
+def test_no_media_type_hides_another(tmp_path: Path, prefix: str) -> None:
+    """#1295: two collections, so each pack's list row names a disc of
+    each: 10 BD25 discs (they sort first) and 2 MD100 discs, none in a
+    drive.  Before, the first 8 labels were all BD25 and the MD100
+    discs, maybe the only ones the heir holds, hid behind "and N more
+    discs".  Now every kind is named: both MD100 labels, the BD25 ones
+    up to the rest of the 8, then how many more BD25 discs, after every
+    label (the restore drivers read the labels up to the first row that
+    is not one).  Lines above the box say any one disc of a pack is
+    enough for it.  A prefix with "_" in it (#1094) groups the same way."""
+    bd = [f"{prefix}_BD25_2026_{n:04d}" for n in range(3, 13)]
+    md = [f"{prefix}_MD100_2026_{n:04d}" for n in (1, 2)]
+    ghosts = {}
+    for i, label in enumerate(bd):
+        sha = _sha(f"ghost {i}".encode())
+        ghosts[sha] = f"{sha}|12|{label} {md[i % 2]}"
+    fx = _fixture(tmp_path, extra=ghosts)
+    res = _run(fx, stdin="s\n", LCSAS_INTERACTIVE="on")
+    assert res.returncode == 0, res.stderr
+    _box(res.stderr)
+    rows = _box_rows(res.stderr)
+    assert rows == [*bd[:6], *md, f"and 4 more discs labelled {prefix}_BD25_*"], rows
+    box = res.stderr.split("+---")[1].split("\n+---")[0].splitlines()[1:]
+    assert {len(row) for row in box} == {60}, box
+    assert ("A pack may be on more than one disc: any one of them is enough\n"
+            "         for that pack." in res.stderr), res.stderr
+    start = res.stderr.index("It is on any disc labelled:")
+    assert _box_labels(res.stderr[start:].encode()) == [*bd[:6], *md]
+
+
+def test_many_kinds_each_named(tmp_path: Path) -> None:
+    """More kinds than the 8 slots share out evenly: each kind still
+    gets 2 labels, so none is hidden, and each kind with more has its
+    own "and N more" row."""
+    labels = [f"LCSAS_{m}_2026_{n:04d}" for m in ("BD25", "BD50", "CD700", "MD25", "MD50")
+              for n in range(1, 4)]
+    ghosts = {}
+    for i, label in enumerate(labels):
+        sha = _sha(f"kind {i}".encode())
+        ghosts[sha] = f"{sha}|12|{label}"
+    fx = _fixture(tmp_path, extra=ghosts)
+    res = _run(fx, stdin="s\n", LCSAS_INTERACTIVE="on")
+    assert res.returncode == 0, res.stderr
+    rows = _box_rows(res.stderr)
+    kinds = ("BD25", "BD50", "CD700", "MD25", "MD50")
+    assert rows == [*(f"LCSAS_{m}_2026_{n:04d}" for m in kinds for n in (1, 2)),
+                    *(f"and 1 more disc labelled LCSAS_{m}_*" for m in kinds)], rows
 
 
 def test_no_tier_3_the_box_says_the_restore_stops(tmp_path: Path) -> None:

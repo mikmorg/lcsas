@@ -720,8 +720,13 @@ restore.sh drives the swaps for them:
     for with tier 1's framed prompt (the box is the same, word for
     word, so the restore drivers and the reader see one prompt).  The
     box's s line says the restore goes on with tier 3 (or, when
-    tier 3 cannot run here, that it stops); a line above the box says
-    a disc that was never made can be skipped with s.  ENTER looks
+    tier 3 cannot run here, that it stops); lines above the box say
+    a disc that was never made can be skipped with s, and that any
+    one disc a pack is on is enough for it.  The box names about 8 labels,
+    grouped by the label less its year and number (its prefix and
+    media type), some of each group so the discs of one collection
+    never hide another's (#1295), then how many more of each group,
+    after every label.  ENTER looks
     again, q stops with exit 75 and the copies stay for resume.sh, s
     (or no one at the terminal) skips tiers 2 and 2b.
   - A copy that does not match its name is deleted, and the pack is

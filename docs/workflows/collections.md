@@ -11,7 +11,19 @@ files that must agree with `lcsas.toml`. Nothing checks that they do.
 With collections, `lcsas config check` checks them.
 
 Two collections that hold the same repositories make two full copies of
-the archive, at two locations, possibly on two media types.
+the archive, at two locations, possibly on two media types. Each copy
+restores on its own: a collection's discs name only the snapshots whose
+packs are all on discs at its location (or in the burn session being
+staged), and their pack lists name only that location's discs (#1292).
+A snapshot that needs a pack held back by the minimum fill or
+`max_volumes` is left off the new discs until a later stage for that
+location carries the pack, even when another collection's discs hold
+it. For a repository the collection does not hold (its discs carry
+every repository's metadata), a disc at any location still counts, as
+before: those discs could not restore it alone anyway. Consolidation
+(`lcsas consolidate --execute`) does not apply this rule: the discs it
+makes may name snapshots, and pack-list labels, that need another
+location's discs, even when its `--location` is a collection's.
 
 A collection chooses which repositories' **packs** go to a location. It
 does not choose what each disc describes: like every LCSAS disc, a
@@ -72,6 +84,10 @@ repos        = ["family"]
 | `media_type` | no | The media type of the volumes. Default: `[defaults] media_type`. |
 | `min_fill_pct` | no | 0 to 100. A last volume filled less than this is not staged. Default: 0 (no minimum). |
 | `max_volumes` | no | 1 or more. Stage at most this many volumes per run; the rest of the packs wait for the next run ([stage-and-burn.md](stage-and-burn.md#staging-space-and---max-volumes)). `--max-volumes` overrides it. Default: no limit. |
+
+The location's name is printed on the estate card and on the discs, so
+register an offsite location under a neutral name (`offsite`, not the
+name or address of the place).
 
 `sources` in a `[repos.<name>]` table is optional: the folders backed up
 into that repository, as a list of strings. **It is descriptive only.**
@@ -416,6 +432,11 @@ Exit codes of `stage --collection`, for a script:
   volume, fill against pack space: `::TestMinFill`.
 - `[covered]` `status --json` shape, stdout only JSON, text unchanged:
   `::TestStatusJson`.
+- `[covered]` Each collection a full copy on its own (#1292): a stage
+  for one location counts only the packs on discs there, with a
+  minimum-fill tail or a `max_volumes` trim, and a volume waiting for
+  another location does not refuse it:
+  `tests/unit/test_stage_full_copy_1292.py`.
 - `[gap]` A real burn of a collection's session with production media.
 
 ## Source refs
