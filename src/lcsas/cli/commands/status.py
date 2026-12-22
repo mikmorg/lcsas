@@ -1378,8 +1378,13 @@ def _cmd_status(args: argparse.Namespace) -> int:
         logger.warning("WARNING: %s", late.fix)
     if ghost_labels:
         logger.warning(
-            "WARNING: %d volume(s) were staged but never burned, and their "
-            "ISOs are gone: %s. 'lcsas catalog reconcile --fix' deletes them "
+            # #1299: discs burned elsewhere leave the same trace here, and
+            # a volume --fix deleted cannot take its receipt any more.
+            "WARNING: %d volume(s) were staged but no disc of them is "
+            "recorded, and their ISOs are gone: %s. If they were burned on "
+            "another computer, import their receipts first ('lcsas catalog "
+            "import-receipts <receipt files>'). Only if they were never "
+            "burned: 'lcsas catalog reconcile --fix' deletes them "
             "from the catalog and returns their packs to the unarchived "
             "pool for the next 'lcsas stage'.",
             len(ghost_labels), ", ".join(ghost_labels),

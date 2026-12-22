@@ -328,6 +328,12 @@ def cmd_catalog_reconcile(args: argparse.Namespace) -> int:
                 "  %s  (status=%s, created %s) — %s",
                 v.label, v.status, v.created_at, per_repo,
             )
+        # #1299: before the question: a deleted volume takes no receipt.
+        logger.warning(
+            "If any of them was burned on another computer, import its "
+            "receipt first ('lcsas catalog import-receipts <receipt "
+            "files>'): --fix deletes the volume, and its receipt is then "
+            "refused.")
         # #1231: a ghost staged beside volumes that were burned is named
         # in their discs' pack lists; said before the question.
         from lcsas.burn.orchestrator import burned_siblings_warning

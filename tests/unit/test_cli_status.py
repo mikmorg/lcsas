@@ -175,6 +175,15 @@ def test_status_names_what_reconcile_fix_deletes_once_the_iso_is_gone(
     assert "ISOs are gone: GHOST_VOL" in out
     assert "'lcsas catalog reconcile --fix' deletes them" in out
     assert "waiting to be burned" not in out
+    # #1299: a disc burned elsewhere leaves the same trace, and a deleted
+    # volume takes no receipt: the receipts come first.
+    assert out.index("import their receipts first") < out.index(
+        "catalog reconcile --fix")
+    assert main(["--catalog", str(db), "catalog", "reconcile",
+                 "--older-than-hours", "0"]) == 1
+    out = capsys.readouterr().out
+    assert out.index("import its receipt first") < out.index(
+        "Run 'lcsas catalog reconcile --fix'")
 
 
 def test_status_names_a_killed_stage_with_its_way_out(tmp_path, capsys):
