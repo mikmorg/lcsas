@@ -167,7 +167,7 @@ jobs:
         # one-line floor change the message prints.
         # ci_min_passed prints the values a re-baseline would use; copy
         # them from a known-good run, never chase a flake.
-        run: python3 scripts/ci_min_passed.py /tmp/unit.xml --min-passed 7187 --max-skipped 10 --max-xfailed 0
+        run: python3 scripts/ci_min_passed.py /tmp/unit.xml --min-passed 7435 --max-skipped 10 --max-xfailed 0
 
       - name: Lifecycle reach check (without --cov)
         # test_every_status_write_is_reached_by_a_row traces the status
