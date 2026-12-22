@@ -46,7 +46,11 @@ from tests.unit.test_collections import (
     _unstaged,
     _volumes,
 )
-from tests.unit.test_disc_pages_media_type_1293 import WARNING, _pages
+from tests.unit.test_disc_pages_media_type_1293 import (
+    SOME_WARNING,
+    WARNING,
+    _pages,
+)
 from tests.unit.tiny_media import smallest_measurement
 
 GB = 10**9
@@ -365,7 +369,8 @@ class TestConfig:
 
     def test_the_meta_disc_warns_for_any_listed_100_gb_type(self, tmp_path):
         """The META disc speaks for every disc: a collection that lists a
-        100 GB type among smaller ones needs a BDXL drive."""
+        100 GB type among smaller ones needs a BDXL drive for some of
+        its discs (#1313: the warning for a mixed archive)."""
         def config(*listed: MediaType) -> LCSASConfig:
             return LCSASConfig(
                 mirror_base_path=tmp_path / "mirror",
@@ -377,9 +382,11 @@ class TestConfig:
                     media_types=listed)},
             )
         _summary, care = _pages(tmp_path / "a", config(M25, M100), None)
-        assert WARNING in care
+        assert SOME_WARNING in care
+        assert WARNING not in care
         _summary, care = _pages(tmp_path / "b", config(M50, M25), None)
         assert WARNING not in care
+        assert SOME_WARNING not in care
 
 
 # --- lcsas stage: each volume's own type ----------------------------------

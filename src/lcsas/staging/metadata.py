@@ -864,9 +864,16 @@ def render_volume_info_txt(
         "\n"
         "This disc is part of an LCSAS backup archive.  Every disc with\n"
         "the same label holds the same data, so any one of them will do.\n"
-        "Discs with other labels may be another location's discs: they\n"
-        "hold the same backups packed differently, and that location's\n"
-        "discs are enough on their own for the backup sets kept there.\n"
+        # #1313: a disc cannot know whether its location's discs are
+        # complete later, so it says what they are made for, and what
+        # to do when they are behind.
+        "Discs with other labels may be another location's discs.  Each\n"
+        "location's discs are made to hold the same backups, packed\n"
+        "differently, and to be enough on their own for the backup sets\n"
+        "kept there.  A location's discs can be behind for a time: if\n"
+        "the disc you start with lists no backup of your backup set, or\n"
+        "an older backup than you expect, start again with the\n"
+        "highest-numbered disc kept at another location.\n"
         "Labels are numbered in order.  Some numbers are never used (set\n"
         "aside for a disc that was not made), so a gap in the numbers does\n"
         "not by itself mean that a disc is missing.\n"
@@ -1776,7 +1783,8 @@ program, and it asks for each data disc it needs.
 1. Put in your NEWEST data disc: the latest year in its label, then
    the highest number.  Each disc knows only the backups made before it
    was burned, so an older disc restores an older backup, and nothing
-   says so.  Most computers open the disc by themselves, at
+   says so.  (With discs from two locations, read VOLUME_INFO.txt on
+   this disc first.)  Most computers open the disc by themselves, at
    /media/$USER/ and its label (on some, /run/media/$USER/; on a Mac,
    /Volumes/): DISC in these steps stands for that folder.  If it does
    not open, mount it and use /mnt for DISC:
@@ -1825,9 +1833,10 @@ packs from one folder, so the packs of every disc are copied into it
 first: that needs as much free space as the discs hold.
 
 1. Put in your NEWEST data disc: the latest year in its label, then
-   the highest number.  DISC stands for the folder it opens in, as in
-   "HOW TO RESTORE (pure Python)" above; if it does not open, mount it
-   and use /mnt for DISC:
+   the highest number.  (With discs from two locations, read
+   VOLUME_INFO.txt on this disc first.)  DISC stands for the folder it
+   opens in, as in "HOW TO RESTORE (pure Python)" above; if it does not
+   open, mount it and use /mnt for DISC:
        sudo mount /dev/sr0 /mnt
    For a disc image (an .iso file) instead of a disc, extract it into
    a folder of its own and use that folder for DISC:
@@ -2038,10 +2047,12 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
             "     Where to find the password:",
             *wrap_text(key_hints, "     "),
             "",
-            "  2. You need ALL of the discs (or at least the ones containing",
-            "     the files you want).  If one is missing, the restore can",
-            "     skip it: see A DISC IS MISSING in RESTORE.txt on the META",
-            "     disc.",
+            # #1313: one location's discs, not every disc there is.
+            "  2. You need all the data discs kept at one location (or at",
+            "     least the ones containing the files you want).",
+            "     VOLUME_INFO.txt on this disc says more about locations.",
+            "     If a disc is missing, the restore can skip it: see A DISC",
+            "     IS MISSING in RESTORE.txt on the META disc.",
             "",
             "  3. You need a computer running Windows, macOS, or Linux",
             "     (or someone who can help you use one).",
@@ -2274,21 +2285,32 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
         Args:
             config: the META disc's config (#1293): it speaks for every
                 disc of the archive, so it warns when ``[defaults]`` or
-                any ``[collections.<name>]`` uses 100 GB media.  Ignored
-                when *media_type* is given.  ``None`` (a META disc built
-                without config) yields only the generic caveat.
+                any ``[collections.<name>]`` uses 100 GB media.  #1313:
+                when only some of those types are 100 GB media (a
+                ``media_types`` list counts type by type), it says that
+                some discs are, and that a drive without BDXL support
+                reads the others.  Ignored when *media_type* is given.
+                ``None`` (a META disc built without config) yields only
+                the generic caveat.
             media_type: a data disc's own media type, the volume's
                 (#1293): it warns when that disc is 100 GB media,
-                whatever ``[defaults]`` says.
+                whatever ``[defaults]`` says.  It speaks of that disc
+                only (#1313): it cannot know the other discs' types.
         """
+        # uses_bdxl: every disc is 100 GB media (or, for a data disc,
+        # this one is); some_bdxl: some discs of the archive are.
+        some_bdxl = False
         if media_type is not None:
             uses_bdxl = media_type.needs_bdxl
         elif config is not None:
             # #1312: any type a collection lists, not only its largest.
-            uses_bdxl = config.default_media_type.needs_bdxl or any(
-                media.needs_bdxl
+            listed = {config.default_media_type, *(
+                media
                 for c in config.collections.values()
-                for media in c.media_for(config.default_media_type))
+                for media in c.media_for(config.default_media_type))}
+            uses_bdxl = all(media.needs_bdxl for media in listed)
+            some_bdxl = not uses_bdxl and any(
+                media.needs_bdxl for media in listed)
         else:
             uses_bdxl = False
 
@@ -2379,11 +2401,24 @@ DRIVE AVAILABILITY
 ------------------
 """
 
-        if uses_bdxl:
+        if uses_bdxl and media_type is not None:
+            text += """\
+
+  THIS ARCHIVE USES 100 GB BDXL MEDIA.  The binder drive MUST
+  list BDXL support, or it will not read this disc.
+"""
+        elif uses_bdxl:
             text += """\
 
   THIS ARCHIVE USES 100 GB BDXL MEDIA.  The binder drive MUST
   list BDXL support, or it will read none of these discs.
+"""
+        elif some_bdxl:
+            text += """\
+
+  SOME DISCS OF THIS ARCHIVE ARE 100 GB BDXL DISCS.  A drive
+  without BDXL support cannot read those, and reads the others.
+  The binder drive should list BDXL support.
 """
 
         text += """\

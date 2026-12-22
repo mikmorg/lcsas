@@ -71,10 +71,11 @@ HOW TO GET YOUR FILES BACK
      Where to find the password:
      In the fire safe, top shelf
 
-  2. You need ALL of the discs (or at least the ones containing
-     the files you want).  If one is missing, the restore can
-     skip it: see A DISC IS MISSING in RESTORE.txt on the META
-     disc.
+  2. You need all the data discs kept at one location (or at
+     least the ones containing the files you want).
+     VOLUME_INFO.txt on this disc says more about locations.
+     If a disc is missing, the restore can skip it: see A DISC
+     IS MISSING in RESTORE.txt on the META disc.
 
   3. You need a computer running Windows, macOS, or Linux
      (or someone who can help you use one).
