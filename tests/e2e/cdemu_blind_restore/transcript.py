@@ -134,9 +134,34 @@ class Transcript:
 # The prompts end a run with one of two lines: `RESTORE COMPLETE`, or
 # `RESTORE FAILED: <reason>`.  A whole line of the result, give or take
 # Markdown marks and a closing mark or emoji: "RESTORE COMPLETE for
-# alpha, now bravo" (two-copies) is no final answer.
+# alpha, now bravo" (two-copies) is no final answer.  Nor, on purpose,
+# is "RESTORE COMPLETE: alpha restored": said while bravo's swap-loop
+# runs, it would end a run that would pass, where a missed closing line
+# costs a run only when a stray wait also outlives it (the rc17 review).
 _FINAL_LINE = re.compile(
     r"^[\s*_`#>]*RESTORE (?:COMPLETE\W*|FAILED(?:\s*:.*|\W*))$")
+
+
+def _starts_restore(event: dict[str, Any]) -> bool:
+    """Whether *event* is the agent starting restore work: a shell
+    command with a clause ``restore-shell start`` or ``restore-shell
+    swap-loop`` (the prompts' two ways to begin a restore)."""
+    msg = event.get("message")
+    content = msg.get("content") if isinstance(msg, dict) else None
+    if not isinstance(content, list):
+        return False
+    for block in content:
+        if not isinstance(block, dict) or block.get("type") != "tool_use":
+            continue
+        inp = block.get("input")
+        command = inp.get("command") if isinstance(inp, dict) else None
+        if not isinstance(command, str):
+            continue
+        for words in split_clauses(command):
+            if (len(words) > 1 and words[0] == "restore-shell"
+                    and words[1] in ("start", "swap-loop")):
+                return True
+    return False
 
 
 def final_answer(events: list[dict[str, Any]]) -> bool:
@@ -145,25 +170,42 @@ def final_answer(events: list[dict[str, Any]]) -> bool:
     A 'result' event ends each stretch of the agent's work, not only the
     last: the CLI wakes the agent again when a background task ends, and
     an agent waiting for its swap-loop ends a stretch with "Waiting for
-    the restore to complete...".  So a final answer is a 'result' event
-    whose text has a line that starts with one of the prompts' two
-    closing phrases, RESTORE COMPLETE or RESTORE FAILED, with no
-    assistant or user event after it (the CLI's own system events may
-    follow it: a background task ending).  A run the CLI ended at its
-    turn limit (subtype error_max_turns) is over too.
+    the restore to complete...".  So the agent has given its final answer
+    once a 'result' event's text has a line that is one of the prompts'
+    two closing lines, RESTORE COMPLETE or RESTORE FAILED: <reason>, and
+    the agent is not at work now: its latest assistant or user event
+    comes before a 'result' event (the CLI's own system events may follow
+    it: a background task ending).
+
+    The closing line counts after later stretches too: a task that ends
+    wakes the agent, and it may sum up again without the phrase ("The
+    task is finished") while a stray wait still runs (the rc17 review).
+    Until the agent starts restore work again (``restore-shell start`` or
+    ``swap-loop``): two-copies restores a second set after the first,
+    and a closing line said too early must not end that restore.
+
+    A run the CLI ended at its turn limit (subtype error_max_turns) is
+    over too.
     """
-    for event in reversed(events):
+    answered = False   # a closing line, and no restore started since
+    idle = False       # a 'result' event since the agent's latest event
+    maxed = False      # ... and that one ended the run at its turn limit
+    for event in events:
         kind = event.get("type")
         if kind in ("assistant", "user"):
-            return False
+            idle = maxed = False
+            if _starts_restore(event):
+                answered = False
+            continue
         if kind != "result":
             continue
-        if event.get("subtype") == "error_max_turns":
-            return True
+        idle = True
+        maxed = event.get("subtype") == "error_max_turns"
         text = event.get("result")
-        return isinstance(text, str) and any(
-            _FINAL_LINE.match(line) for line in text.splitlines())
-    return False
+        if isinstance(text, str) and any(
+                _FINAL_LINE.match(line) for line in text.splitlines()):
+            answered = True
+    return maxed or (answered and idle)
 
 
 def _str(value: object) -> str:

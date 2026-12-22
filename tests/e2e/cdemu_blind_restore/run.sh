@@ -195,9 +195,10 @@ on_stop_signal() {
 # that had restored everything, and said so, up until the sweep's cap,
 # with nothing scored.  A watcher reads the transcript every
 # FINAL_ANSWER_POLL seconds; once the agent has given its final answer
-# (transcript.py final-answer: a 'result' event with RESTORE COMPLETE or
-# RESTORE FAILED, and nothing from the agent after it) and has not gone
-# on for FINAL_ANSWER_GRACE seconds, it ends the agent and every process
+# (transcript.py final-answer: a 'result' event with a RESTORE COMPLETE
+# or RESTORE FAILED line, no restore started since, and the agent's
+# latest stretch ended) and has not gone on for FINAL_ANSWER_GRACE
+# seconds, it ends the agent and every process
 # under it.  Only the processes run.sh started: the agent launch's pid
 # and its descendants, found by pid in the process table: sudo may run
 # its command in a session of its own and claude its background tasks in
