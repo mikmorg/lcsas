@@ -19,8 +19,15 @@ You do NOT need:
 You DO need:
 
   * A USB Blu-ray reader (or any optical drive that reads the disc
-    format your archive uses).
+    format your archive uses).  100 GB discs (BDXL, M-DISC 100) need
+    a drive that says it reads BDXL: many Blu-ray drives do not.
   * The password.
+  * Free disk space of about the size of the whole archive, plus
+    the size of the files you restore.  While it runs, the restore
+    keeps a copy of the packs of each data disc it reads, and that
+    copy can grow to the size of the discs it reads (see "RESTORE
+    FOLDER NOTES" below).  START_HERE.txt on the META disc gives an
+    estimate of the archive's size.
 
 ────────────────────────────────────────────────────────────────────
 QUICK START (90 SECONDS)
@@ -1340,11 +1347,24 @@ If the disc itself is unreadable (cracks, scratches, drive errors):
      they retry weak sectors).
   2. The discs include RS03 error-correction data (~15% of capacity),
      and the META disc ships its OWN repair tool -- lcsas-ecc.exe --
-     so you do NOT need to install dvdisaster or any other program.
+     so you do NOT need to install dvdisaster.  The one extra
+     program you need is a disc-imaging program, for step a:
+     Windows cannot copy a whole disc into an image file by itself,
+     and restore.bat --check-disc works on an image file, not on
+     the drive.
 
-     a. Make an image of the scratched disc.  Use any imaging tool;
-        the free, open-source ImgBurn (Read mode: Disc -> Image) is a
-        common choice on Windows.  Save it as, e.g., C:\temp\disc.iso.
+     a. Make an image of the scratched disc with a disc-imaging
+        program.  ImgBurn (Read mode: Disc -> Image) is one example:
+        it is free, but it is NOT open-source.  Any program that
+        reads a disc into an .iso image file will do.  Save it as,
+        e.g., C:\temp\disc.iso.
+        A damaged disc makes the program report read errors.  When
+        it asks what to do about a sector it cannot read, choose to
+        continue or ignore (in ImgBurn: Ignore), every time it
+        asks.  The unreadable sectors then stay blank in the image,
+        and the repair in step b fills them in from the repair data.
+        Do not choose to stop (Cancel or Abort): that leaves no
+        image to repair.
         An image is as big as the disc (about 25 GB for a 25 GB
         Blu-ray disc, 100 GB for a 100 GB one), and the repair writes
         a second copy next to it before it replaces the first: the

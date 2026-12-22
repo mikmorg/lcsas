@@ -47,6 +47,10 @@ PREREQUISITES (the human running this needs)
     4 and 5: each is as big as the disc, and a repair needs room for
     one more copy (RESTORE.txt, "REPAIRING A DAMAGED DISC").
   - Optional: GNU ddrescue, for the second image in step 4.
+  - For STEP 4W: a Windows 10 or 11 computer that reads the disc
+    (the same drive will do), with a disc-imaging program (ImgBurn
+    is one: free, not open-source), Python 3, and free space of
+    twice the disc's size on one drive.
 
 PROCEDURE
 
@@ -273,6 +277,46 @@ PROCEDURE
     is covered by test_ecc_repair.py and
     test_ecc_selfrepair_no_dvdisaster.py).
 
+  STEP 4W -- THE SAME DAMAGED DISC, IMAGED AND REPAIRED ON WINDOWS
+    An heir on Windows has no dd: RESTORE_WINDOWS.txt, "PHYSICAL
+    DISC PROBLEMS", has them image the disc with a disc-imaging
+    program, because restore.bat --check-disc takes an image file,
+    not the drive letter.  Follow that section as an heir, on the
+    Windows computer, with the Drill_Below disc damaged in STEP 4.
+
+    Image the disc with the imaging program (in ImgBurn: Read mode,
+    Disc -> Image) to C:\temp\disc.iso.  At each read error,
+    choose to continue or ignore, as the guide says (in ImgBurn:
+    Ignore).  Note in the run log the program and its version, what
+    each read-error question said, and how many sectors it could
+    not read.  A program that will not go on past a read error, or
+    that leaves no image, is a finding: the guide must then name one
+    that does.
+
+    Take the damaged disc out and put the META disc in.  From a CMD
+    prompt at the META disc's root (its drive letter, e.g. E:):
+
+      restore.bat --check-disc C:\temp\disc.iso
+
+    It must say DAMAGE DETECTED, then ask "Repair it now using the
+    burned ECC parity? [y/N]": answer y.  It must then say the
+    repair succeeded and exit 0.  "no damage found" is not a pass:
+    the imaging program may have read the damaged sectors after
+    all (note how many it could not read), or the damage missed
+    the written ring; image the disc again with another program or
+    drive, or damage the ring more and repeat STEP 4 first.
+
+    Mount the repaired image (right-click C:\temp\disc.iso ->
+    Mount) and restore photos from it with restore.bat, as the
+    guide's next step says, into a new, empty folder,
+    C:\restored-win-photos, with n at "Restore another backup set
+    from these discs? [y/N]".  Copy <kit>\manifest.json and
+    tests\e2e\drill_kit\verify_restore.py from <checkout> to the
+    Windows computer and check the folder (Windows keeps no modes,
+    symlinks or hardlinks, hence --no-metadata); it must exit 0:
+
+      python verify_restore.py manifest.json C:\restored-win-photos --repo photos --no-metadata
+
   STEP 5 -- DAMAGE ABOVE THE THRESHOLD (FAILS LOUD)
     Damage the written ring of the Drill_Above disc beyond the
     redundancy threshold (see WHERE TO DAMAGE A DISC): heavy damage
@@ -356,6 +400,7 @@ ACCEPTANCE-CRITERIA MAP (issue #302)
   [manual]  AC #1 documented procedure   -> THIS FILE
   [manual]  AC #2 physical blind restore -> STEP 3 (needs hardware)
   [manual]  AC #3/#4 on PHYSICAL media   -> STEPS 4-5 (needs hardware)
+  [manual]  the Windows repair path      -> STEP 4W (needs hardware)
 
 RUN LOG TEMPLATE (copy into tests/e2e/ when executed)
 
@@ -375,6 +420,10 @@ RUN LOG TEMPLATE (copy into tests/e2e/ when executed)
   STEP 4 --check-disc "repair succeeded", exit 0?         [ ] yes  [ ] no  notes: ____
   STEP 4 lcsas-ecc fix --map exit 0?    [ ] yes  [ ] no  [ ] n/a  notes: ____
   STEP 4 restore and verify_restore.py exit 0, each image and set?  [ ] yes  [ ] no  notes: ____
+  STEP 4W imaging program and version, sectors it could not read:  ____
+  STEP 4W it went on past every read error, and left an image?     [ ] yes  [ ] no  notes: ____
+  STEP 4W restore.bat --check-disc "DAMAGE DETECTED", repair succeeded, exit 0?  [ ] yes  [ ] no  notes: ____
+  STEP 4W restore of photos and verify_restore.py exit 0?          [ ] yes  [ ] no  notes: ____
   STEP 5 where the damage is, how much of the ring:       ____
   STEP 5 --check-disc printed "DAMAGE DETECTED", answered y?  [ ] yes  [ ] no  exit code (1 or 5): ____
   STEP 5 photos: restore exit code ____  verify_restore.py exit code ____
