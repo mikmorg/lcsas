@@ -20,6 +20,7 @@ on:
     paths:
       - ".github/workflows/old-release.yml"
       - "tests/recovery_hardening/test_old_release_restore.py"
+      - "tests/unit/test_old_release_workflow.py"
       - "tests/fixtures/old_release/**"
   workflow_dispatch: {}
   workflow_call: {}
@@ -49,6 +50,14 @@ jobs:
           xorriso -version
       - name: Install LCSAS (editable, with dev deps)
         run: make dev
+      - name: Every release tag is in RELEASES
+        # test.yml's shallow clone has no tags, so the check skips there;
+        # this checkout has them, and a skip fails here.
+        run: |
+          pytest "tests/unit/test_old_release_workflow.py::test_every_tag_since_rc12_is_listed" -v \
+            --junitxml=/tmp/old-release-tags.xml
+          python3 scripts/ci_min_passed.py /tmp/old-release-tags.xml --min-passed 1 --max-skipped 0 \
+            --require "tests/unit/test_old_release_workflow.py::test_every_tag_since_rc12_is_listed"
       - name: Old releases' archives, restored by HEAD
         env:
           LCSAS_OLD_RELEASE: "1"
@@ -58,5 +67,5 @@ jobs:
       - name: Every release ran (not skipped)
         # One test per release in RELEASES.
         run: |
-          python3 scripts/ci_min_passed.py /tmp/old-release.xml --min-passed 2 --max-skipped 0 \
-            --require "tests/recovery_hardening/test_old_release_restore.py::test_heads_readers_restore_an_old_releases_archive[v1.0.0-rc13]"
+          python3 scripts/ci_min_passed.py /tmp/old-release.xml --min-passed 4 --max-skipped 0 \
+            --require "tests/recovery_hardening/test_old_release_restore.py::test_heads_readers_restore_an_old_releases_archive[v1.0.0-rc16]"

@@ -35,12 +35,19 @@ if [ "${LCSAS_VARIANT:-}" = "split-key-2of5" ] \
    && [ -f "$HERE/agent_prompt_split.txt" ]; then
     PROMPT_SRC="$HERE/agent_prompt_split.txt"
 elif { [ "${LCSAS_VARIANT:-}" = "split-key-docs" ] \
-        || [ "${LCSAS_VARIANT:-}" = "mixed-split" ]; } \
+        || [ "${LCSAS_VARIANT:-}" = "mixed-split" ] \
+        || [ "${LCSAS_VARIANT:-}" = "split-alike" ]; } \
    && [ -f "$HERE/agent_prompt_split_docs.txt" ]; then
     # KEY-04: docs-driven gate — scenario only, no command spoon-feed.
-    # mixed-split (#587) gives the same 2 alpha cards; only the discs
-    # differ (per-repository split text, config-built meta disc).
+    # mixed-split (#587) and split-alike (#1297) give the same 2 alpha
+    # cards; only the discs differ (per-repository split text,
+    # config-built meta disc).
     PROMPT_SRC="$HERE/agent_prompt_split_docs.txt"
+elif [ "${LCSAS_VARIANT:-}" = "two-copies" ] \
+   && [ -f "$HERE/agent_prompt_two_copies.txt" ]; then
+    # #1297: one location's discs, both sets restored, each into its own
+    # folder.
+    PROMPT_SRC="$HERE/agent_prompt_two_copies.txt"
 fi
 cp "$PROMPT_SRC" "$RUN_DIR/prompt.txt"
 
@@ -70,6 +77,8 @@ sudo env OPERATOR_HOME="$OPERATOR_HOME" bash -c '
     umount /dev/sr0 2>/dev/null || true
     umount /home/lcsas-blind/mnt 2>/dev/null || true
     rm -rf /home/lcsas-blind/restored/* /home/lcsas-blind/mnt/* 2>/dev/null || true
+    # two-copies restores bravo into a folder of its own (#1297).
+    rm -rf /home/lcsas-blind/restored-bravo 2>/dev/null || true
     # The restore.sh tools folder (#609) is kept after a run that does
     # not succeed; a stale one would hand this run its pack cache.
     rm -rf /home/lcsas-blind/lcsas-tools /home/lcsas-blind/lcsas-restore-tools 2>/dev/null || true
@@ -173,8 +182,102 @@ stop_agent() {
 on_stop_signal() {
     trap - TERM INT HUP
     echo "run.sh: stopped by SIG$1; ending the agent" >&2
+    if [ -n "${WATCH_PID:-}" ]; then
+        kill "$WATCH_PID" 2>/dev/null || true
+    fi
     stop_agent
     exit "$2"
+}
+
+# #1289: the agent's final answer ends the run.  claude stays up while any
+# background task of the agent runs, and a wait that never ends (#942
+# `until grep`, #1030 `tail -1`, #1289 `tail -f | grep -m 1`) kept a run
+# that had restored everything, and said so, up until the sweep's cap,
+# with nothing scored.  A watcher reads the transcript every
+# FINAL_ANSWER_POLL seconds; once the agent has given its final answer
+# (transcript.py final-answer: a 'result' event with a RESTORE COMPLETE
+# or RESTORE FAILED line, no restore started since, and the agent's
+# latest stretch ended) and has not gone on for FINAL_ANSWER_GRACE
+# seconds, it ends the agent and every process
+# under it.  Only the processes run.sh started: the agent launch's pid
+# and its descendants, found by pid in the process table: sudo may run
+# its command in a session of its own and claude its background tasks in
+# process groups of their own, so no one process group holds them all.
+# Never by name or pattern.
+FINAL_ANSWER_POLL="${FINAL_ANSWER_POLL:-5}"
+FINAL_ANSWER_GRACE="${FINAL_ANSWER_GRACE:-30}"
+ENDED_MARK="$RUN_DIR/ended-after-final-answer.txt"
+rm -f "$ENDED_MARK"
+
+# The pids of $1 and every process under it, from one look at the
+# process table.
+process_tree() {
+    ps -e -o pid= -o ppid= | awk -v root="$1" '
+        { parent[$1] = $2 }
+        END {
+            keep[root] = 1
+            do {
+                grown = 0
+                for (p in parent)
+                    if (!(p in keep) && (parent[p] in keep)) { keep[p] = 1; grown = 1 }
+            } while (grown)
+            for (p in keep) if (p in parent) print p
+        }'
+}
+
+# End the agent launch $1 and everything under it: TERM, then KILL what
+# is left after 5 s.  The KILL goes to every pid seen under it, even one
+# whose parent the TERM ended (it then hangs under init, out of the
+# tree).  The processes are the agent user's (and sudo's), so through
+# sudo, as stop_agent does.
+end_process_tree() {
+    local seen="" pid left
+    for pid in $(process_tree "$1"); do seen="$seen $pid"; done
+    [ -n "$seen" ] || return 0
+    # shellcheck disable=SC2086  # one word per pid
+    sudo -n kill -s TERM $seen 2>/dev/null || true
+    for _ in 1 2 3 4 5; do
+        for pid in $(process_tree "$1"); do
+            case " $seen " in *" $pid "*) ;; *) seen="$seen $pid" ;; esac
+        done
+        left=""
+        for pid in $seen; do running "$pid" && left="$left $pid"; done
+        [ -n "$left" ] || return 0
+        sleep 1
+    done
+    # shellcheck disable=SC2086
+    sudo -n kill -s KILL $left 2>/dev/null || true
+}
+
+# Whether process $1 is running: there, and not a zombie (a run.sh
+# killed outright stays one until its caller reaps it).
+running() {
+    local stat
+    stat="$(cat "/proc/$1/stat" 2>/dev/null)" || return 1
+    stat="${stat##*) }"
+    [ "${stat%% *}" != Z ]
+}
+
+# Run in the background beside the agent; ends when the agent has gone,
+# or run.sh has (it must not keep run.sh's output open after it).
+watch_for_final_answer() {
+    local agent="$1" parent="$2" since=""
+    while sleep "$FINAL_ANSWER_POLL"; do
+        running "$parent" || return 0
+        running "$agent" || return 0
+        if python3 -B "$HERE/transcript.py" final-answer \
+                "$RUN_DIR/transcript.jsonl"; then
+            since="${since:-$SECONDS}"
+            if [ $((SECONDS - since)) -ge "$FINAL_ANSWER_GRACE" ]; then
+                echo "run.sh: the agent has given its final answer; ending it and its leftover background tasks (#1289)" >&2
+                date -u +%Y-%m-%dT%H:%M:%SZ > "$ENDED_MARK"
+                end_process_tree "$agent"
+                return 0
+            fi
+        else
+            since=""
+        fi
+    done
 }
 trap 'on_stop_signal TERM 143' TERM
 trap 'on_stop_signal INT 130' INT
@@ -200,10 +303,24 @@ sudo -u lcsas-blind -H bash -lc "
         $MODEL_FLAG
 " > "$RUN_DIR/transcript.jsonl" 2> "$RUN_DIR/agent-stderr.log" 9<&- <&0 &
 AGENT_PID=$!
+# The watcher never holds the run lock (fd 9), as the agent does not.
+watch_for_final_answer "$AGENT_PID" "$$" 9<&- </dev/null &
+WATCH_PID=$!
 agent_rc=0
 wait "$AGENT_PID" || agent_rc=$?
 trap - TERM INT HUP
-if [ "$agent_rc" -ne 0 ]; then
+if [ -e "$ENDED_MARK" ]; then
+    # The watcher ended the agent: let it finish (its KILL round).
+    wait "$WATCH_PID" 2>/dev/null || true
+else
+    kill "$WATCH_PID" 2>/dev/null || true
+    wait "$WATCH_PID" 2>/dev/null || true
+fi
+if [ -s "$ENDED_MARK" ]; then
+    # Ended by the watcher after its final answer: the run is scored.
+    echo "run.sh: the agent was ended after its final answer (exit $agent_rc)" >&2
+    agent_rc=0
+elif [ "$agent_rc" -ne 0 ]; then
     echo "claude exited non-zero (see agent-stderr.log)" >&2
 fi
 

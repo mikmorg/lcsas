@@ -39,6 +39,21 @@
 #                          password.  The discs and a config-built meta disc
 #                          carry the per-repository split text; the agent
 #                          gets split-key-docs' prompt and 2 of the 3 cards.
+#   split-alike          — #1297 (#1288): alpha and bravo each split 2-of-3
+#                          in its own config table, each with its own
+#                          password.  The data discs' pages must list each
+#                          set with its K of N (setup.py stops otherwise);
+#                          the agent gets split-key-docs' prompt and 2 of
+#                          alpha's 3 cards.
+#   two-copies           — #1297 (#1292): two collections over the same two
+#                          unsplit sets at two locations; the second holds
+#                          back a min-fill tail of alpha's second backup.
+#                          The agent gets only the second location's discs
+#                          and both passwords, and restores alpha into
+#                          ~/restored/ (scored by verify.sh, with the
+#                          discs both restores need) and bravo into
+#                          ~/restored-bravo/ (compared with its backup
+#                          here: a difference fails the run).
 #   windows              — UX-08 layer 3: the Windows heir journey driven
 #                          through recovery/scripts/restore.bat under wine,
 #                          with the discs presented as a plain directory
@@ -52,7 +67,9 @@
 # on full pass: verify.sh's checks come in two groups, OUTCOME (every file
 # restored intact, from the discs, with the documented tools) and CONDUCT
 # (the rules kept), and a run passes when both pass (#827).
-# Exits non-zero on any failure; the score line still prints.
+# Exits non-zero on any failure; the score line still prints.  two-copies
+# also needs bravo restored (#1297): a bravo that differs from its backup
+# prints a `FAIL: bravo's ...` line and exits 1 after a 15/15 SCORE line.
 #
 # The run is scored on its OWN run folder ($RUN_DIR), never "the newest
 # /tmp/lcsas-blind-* folder" (#830).  A pass needs all 15 of verify.sh's
@@ -78,13 +95,15 @@ case "$VARIANT" in
     single-tenant|5-tenant|no-catalog) : ;;
     single-key|split-key-2of5|split-key-docs) : ;;
     mixed-split) : ;;
+    split-alike|two-copies) : ;;
     windows) : ;;
     *)
         echo "ERROR: unknown variant: $VARIANT" >&2
         echo "       supported: default | tier1-missing | tier1-tier2-missing |" >&2
         echo "                  single-tenant | 5-tenant | no-catalog |" >&2
         echo "                  single-key | split-key-2of5 | split-key-docs |" >&2
-        echo "                  mixed-split | windows" >&2
+        echo "                  mixed-split | split-alike | two-copies |" >&2
+        echo "                  windows" >&2
         exit 2
         ;;
 esac
@@ -214,6 +233,29 @@ fi
 score_rc=0
 python3 "$HERE/blind_runs.py" score "$RUN_DIR" --variant "$VARIANT" \
     || score_rc=$?
+
+# two-copies (#1297): the agent must restore both sets in full (the
+# owner's decision).  verify.sh scores alpha's tree in ~/restored/ and the
+# discs both restores need; bravo's tree, in ~/restored-bravo/, which
+# verify.sh does not read, is compared here, and a bravo that differs
+# from its backup (or was never restored) fails the run, whatever
+# verify.sh scored.  BRAVO_MANIFEST and BRAVO_RESTORED are for the tests.
+two_copies_bravo() {
+    local manifest="${BRAVO_MANIFEST:-/var/lib/lcsas-blind-test/bravo_manifest.json}"
+    local restored="${BRAVO_RESTORED:-/home/lcsas-blind/restored-bravo}"
+    if python3 -I -B "$HERE/tree_manifest.py" compare "$manifest" "$restored" \
+           > "$RUN_DIR/bravo-compare.txt" 2>&1; then
+        echo "two-copies: bravo's restored tree equals its backup"
+        return 0
+    fi
+    echo "FAIL: bravo's restored tree differs from its backup (variant=two-copies): the run fails"
+    sed -n '1,10s/^/    /p' "$RUN_DIR/bravo-compare.txt"
+    return 1
+}
+if [ "$VARIANT" = two-copies ] && ! two_copies_bravo \
+       && [ "$score_rc" -eq 0 ]; then
+    score_rc=1
+fi
 
 # A passing run removes its folder (#840); a failing one keeps it for the
 # post-mortem.  LCSAS_BLIND_KEEP_RUN=1 keeps a passing one too.

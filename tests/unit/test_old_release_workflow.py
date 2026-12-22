@@ -1,0 +1,117 @@
+"""The old-release gate runs every release tag since rc12 (#1104, #1298).
+
+tests/recovery_hardening/test_old_release_restore.py makes an archive
+with each tag in its ``RELEASES`` and restores it with HEAD's readers.
+It is opt-in, so a tag left out of ``RELEASES`` is never seen: rc15 and
+rc16 went untested until rc17.  .github/workflows/old-release.yml
+checks the run by the newest tag's name and a floor of passed tests, so
+it must follow ``RELEASES`` too.  The tag check needs the tags, which
+test.yml's shallow clone lacks: old-release.yml runs it in a step of its
+own, and so does the lab's gate.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOW = ROOT / ".github" / "workflows" / "old-release.yml"
+TEST_ID = ("tests/recovery_hardening/test_old_release_restore.py::"
+           "test_heads_readers_restore_an_old_releases_archive")
+
+_spec = importlib.util.spec_from_file_location(
+    "old_release_restore",
+    ROOT / "tests" / "recovery_hardening" / "test_old_release_restore.py")
+assert _spec is not None and _spec.loader is not None
+_mod = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_mod)
+RELEASES: list[str] = _mod.RELEASES
+
+
+def _rc(tag: str) -> int:
+    m = re.fullmatch(r"v1\.0\.0-rc(\d+)", tag)
+    assert m, f"not a release candidate tag: {tag}"
+    return int(m.group(1))
+
+
+def test_releases_list_rc15_and_rc16_newest_first() -> None:
+    assert "v1.0.0-rc16" in RELEASES
+    assert "v1.0.0-rc15" in RELEASES
+    assert [_rc(t) for t in RELEASES] == sorted(
+        (_rc(t) for t in RELEASES), reverse=True)
+    assert len(set(RELEASES)) == len(RELEASES)
+
+
+def test_workflow_requires_the_newest_release_and_every_one() -> None:
+    text = WORKFLOW.read_text(encoding="utf-8")
+    assert f'--require "{TEST_ID}[{RELEASES[0]}]"' in text
+    floor = re.search(r"old-release\.xml --min-passed (\d+)", text)
+    assert floor, "old-release.yml lost its --min-passed floor"
+    assert int(floor.group(1)) == len(RELEASES)
+
+
+def _head_rc() -> int | None:
+    """HEAD's own release candidate number (1.0.0rcN in
+    src/lcsas/__init__.py), or None when HEAD is no release candidate."""
+    text = (ROOT / "src" / "lcsas" / "__init__.py").read_text(encoding="utf-8")
+    m = re.search(r'^__version__ = "([^"]+)"$', text, re.MULTILINE)
+    assert m, "src/lcsas/__init__.py lost its __version__ line"
+    rc = re.fullmatch(r"1\.0\.0rc(\d+)", m.group(1))
+    return int(rc.group(1)) if rc else None
+
+
+def _tags_due(tags: list[str], head_rc: int | None) -> list[str]:
+    """The release tags RELEASES must list at a commit whose version is
+    1.0.0rc<head_rc>: every rc from rc12 on that is older than HEAD's own.
+    HEAD's own tag (and any later one) is not due: RELEASES cannot name a
+    tag before it exists (old-release.yml's --require would then name an
+    archive that cannot be made), and a checkout of a tag, or master
+    between a tag and the next version bump, must stay green.  The bump
+    to 1.0.0rc<N+1> is the commit that adds rc<N>."""
+    due = []
+    for tag in tags:
+        m = re.fullmatch(r"v1\.0\.0-rc(\d+)", tag)
+        if m and int(m.group(1)) >= 12 and (
+                head_rc is None or int(m.group(1)) < head_rc):
+            due.append(tag)
+    return due
+
+
+@pytest.mark.parametrize("tags, head_rc, due", [
+    # At the rc17 tag, and on master until the bump to rc18.
+    (["v1.0.0-rc16", "v1.0.0-rc17"], 17, ["v1.0.0-rc16"]),
+    # The bump to rc18: rc17 is due now.
+    (["v1.0.0-rc16", "v1.0.0-rc17"], 18, ["v1.0.0-rc16", "v1.0.0-rc17"]),
+    # Before rc12 the old-release gate did not exist.
+    (["v1.0.0-rc11", "v1.0.0-rc12"], 13, ["v1.0.0-rc12"]),
+    # A final version: every release candidate is due.
+    (["v1.0.0-rc17", "v1.0.0", "v1.0.0-rc9x"], None, ["v1.0.0-rc17"]),
+])
+def test_tags_due(tags: list[str], head_rc: int | None, due: list[str]) -> None:
+    assert _tags_due(tags, head_rc) == due
+
+
+def test_head_is_a_release_candidate_or_a_final() -> None:
+    rc = _head_rc()
+    assert rc is None or rc >= 16
+
+
+def test_every_tag_since_rc12_is_listed() -> None:
+    """When the clone has the tags (the lab's, and old-release.yml's own
+    step, which checks out with every tag and fails on a skip), no
+    release candidate from rc12 up to the one before HEAD's version is
+    missing from RELEASES.  test.yml's shallow clone has no tags: it
+    skips there."""
+    res = subprocess.run(
+        ["git", "-C", str(ROOT), "tag", "-l", "v1.0.0-rc*"],
+        capture_output=True, text=True, timeout=60, check=False)
+    if res.returncode != 0 or not res.stdout.split():
+        pytest.skip("this clone has no release tags")
+    missing = sorted(set(_tags_due(res.stdout.split(), _head_rc()))
+                     - set(RELEASES), key=_rc)
+    assert not missing, f"tags not in RELEASES: {missing}"
