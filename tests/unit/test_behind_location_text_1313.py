@@ -243,11 +243,12 @@ def test_meta_start_here_has_the_two_location_case(tmp_path: Path) -> None:
     flat = _flat(text)
     assert ("1. Your NEWEST data disc: take this disc out and put that one "
             "in (the latest year in its label, then the highest number). "
-            "With discs from two locations, take the highest-numbered disc "
-            "of each; if they list different backups, use the one with the "
-            'newer backup (see "WHICH DISC DO I START WITH?" in '
-            'recovery/docs/RESTORE.txt; on Windows, "THE NEWEST DATA DISC '
-            'FIRST" in recovery/docs/RESTORE_WINDOWS.txt).') in flat
+            'Discs from two locations: read "WHICH DISC DO I START WITH?" '
+            'in recovery/docs/RESTORE.txt first (on Windows, "THE NEWEST '
+            'DATA DISC FIRST" in recovery/docs/RESTORE_WINDOWS.txt).') in flat
+    # The page cannot tell the heir which disc lists the newer backup:
+    # it sends them to the section that says how to find out.
+    assert "use the one with the newer backup" not in flat
     # "It knows the newest backups." had no condition.
     assert "It knows the newest backups." not in flat
     assert ("It knows the newest backups, unless the discs kept at its "

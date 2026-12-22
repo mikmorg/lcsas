@@ -714,6 +714,32 @@ backup set: files of the two sets with the same names would be mixed.
 Type YES to restore into it anyway; anything else stops (exit code
 65), and nothing is written.  Choose a new, empty folder instead.
 
+A data disc that lists no backup at all of the set you chose is not
+used.  After the menu, before the folder and the password,
+the script names it and asks for another data disc:
+
+     The data disc labelled LCSAS_CD700_2026_0007 lists no backup of 'photos'.
+     When it was made, the discs kept at its location did not hold a
+     whole backup of this backup set.  Another data disc may list one.
+
+     Take it out and put in another data disc: the highest-numbered one
+     kept at another location or, failing that, a lower-numbered one.
+     ENTER: another disc is in: look at it.
+     Q then ENTER: quit.
+
+Put the other disc in, wait until File Explorer shows it, then press
+Enter.  A disc that lists a backup of the set is used, and the
+restore goes on; one that lists none either is named in its turn.  Q
+then Enter stops (exit code 65).  After the third Enter in a row with
+the same disc still in, or the fifth with no data disc in, the run
+ends with nothing restored (exit code 1).  When a data disc that
+lists a backup of the set is in another drive already, the script
+names it and uses it, and asks nothing.  A disc lists no backup of
+a set while the discs kept at its location are behind, or when it was
+made before the set's first backup: see "THE NEWEST DATA DISC FIRST".
+Not asked when you named a backup with --snapshot, for
+--list-snapshots, or when a stopped restore carries on.
+
 A data disc that knows fewer backups of a set than the copy in hand
 (the META disc's, or one read from a newer disc) is not used without a
 word:
@@ -752,32 +778,6 @@ whose sets were all retired (the META disc's
 metadata\RETIRED_SETS.txt names them) is this archive's: it is used,
 and the script says which disc each retired set is restored from.
 See RESTORE.txt, "A WRONG OR MIXED-UP DISC".
-
-A data disc that lists no backup at all of the set you chose is not
-used either.  After the menu, before the folder and the password,
-the script names it and asks for another data disc:
-
-     The data disc labelled LCSAS_CD700_2026_0007 lists no backup of 'photos'.
-     When it was made, the discs kept at its location did not hold a
-     whole backup of this backup set.  Another data disc may list one.
-
-     Take it out and put in another data disc: the highest-numbered one
-     kept at another location or, failing that, a lower-numbered one.
-     ENTER: another disc is in: look at it.
-     Q then ENTER: quit.
-
-Put the other disc in, wait until File Explorer shows it, then press
-Enter.  A disc that lists a backup of the set is used, and the
-restore goes on; one that lists none either is named in its turn.  Q
-then Enter stops (exit code 65).  After the third Enter in a row with
-the same disc still in, or the fifth with no data disc in, the run
-ends with nothing restored (exit code 1).  When a data disc that
-lists a backup of the set is in another drive already, the script
-names it and uses it, and asks nothing.  A disc lists no backup of
-a set while the discs kept at its location are behind, or when it was
-made before the set's first backup: see "THE NEWEST DATA DISC FIRST".
-Not asked when you named a backup with --snapshot, for
---list-snapshots, or when a stopped restore carries on.
 
 ────────────────────────────────────────────────────────────────────
 RESTORE FOLDER NOTES
