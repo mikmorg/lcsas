@@ -22,6 +22,7 @@ from lcsas.config.restage import (
     next_stage_command,
     stage_command,
     use_collections,
+    with_collections,
 )
 from lcsas.config.settings import CollectionConfig, LCSASConfig
 from lcsas.db.connection import get_connection
@@ -76,7 +77,11 @@ def test_the_texts_of_the_burn_plan_name_it(tmp_path: Path) -> None:
     use_collections(_config(tmp_path, bank="Bank_Box"))
     want = "'lcsas stage --collection bank'"
     assert want in restage_hint("Bank_Box")
-    assert want in stage_back_text(["Bank_Box"])
+    # lcsas.db's text, as consolidate prints it.
+    back = stage_back_text(["Attic", "Bank_Box"])
+    assert with_collections(back) == back.replace(
+        "--for-location Bank_Box", "--collection bank")
+    assert "'lcsas stage --for-location Attic'" in with_collections(back)
     gone = VolumeStep(1, "V1", "BD25", Why.ISO_GONE, "Bank_Box", False)
     assert want in gone.note
     # Discs at two places: a command for each, as they differ.

@@ -17,6 +17,7 @@ the ``--for-location`` one, as before.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
@@ -56,6 +57,14 @@ def stage_command(location: str) -> str:
     if names:
         return f"lcsas stage --collection {_collection_word(names)}"
     return f"lcsas stage --for-location {location}"
+
+
+def with_collections(text: str) -> str:
+    """*text* with each quoted ``lcsas stage --for-location LOC`` in it as
+    :func:`stage_command` names it.  For the texts of ``lcsas.db``: its
+    source is copied onto every disc, so it does not name the config."""
+    return re.sub(r"'lcsas stage --for-location ([^' ]+)'",
+                  lambda m: f"'{stage_command(m[1])}'", text)
 
 
 def next_stage_command() -> str:
