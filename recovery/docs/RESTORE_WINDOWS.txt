@@ -26,8 +26,8 @@ You DO need:
     the size of the files you restore.  While it runs, the restore
     keeps a copy of the packs of each data disc it reads, and that
     copy can grow to the size of the discs it reads (see "RESTORE
-    FOLDER NOTES" below).  START_HERE.txt on the META disc gives an
-    estimate of the archive's size.
+    FOLDER NOTES" below).  START_HERE.txt on the META disc may give
+    an estimate of the archive's size.
 
 ────────────────────────────────────────────────────────────────────
 QUICK START (90 SECONDS)

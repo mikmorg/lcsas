@@ -136,7 +136,7 @@ def test_restore_windows_you_do_need() -> None:
     assert "need a drive that says it reads BDXL" in need
     assert ("Free disk space of about the size of the whole archive, plus "
             "the size of the files you restore.") in need
-    assert "START_HERE.txt on the META disc gives an estimate" in need
+    assert "START_HERE.txt on the META disc may give an estimate" in need
 
 
 def test_restore_txt_prerequisites() -> None:
@@ -154,5 +154,7 @@ def test_drill_473_has_a_windows_repair_step() -> None:
     assert "      restore.bat --check-disc C:\\temp\\disc.iso\n" in step
     flat = _flat(step)
     assert "choose to continue or ignore" in flat
+    # A pack cache left by an earlier run would make it pass falsely.
+    assert 'rmdir /s /q "%LOCALAPPDATA%\\lcsas-tools"' in step
     assert "--no-metadata" in flat
     assert "STEP 4W restore.bat --check-disc" in text  # in the run log

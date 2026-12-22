@@ -33,8 +33,8 @@ You will need:
     The pack cache can grow to the size of the discs it copies (see
     "THE TOOLS FOLDER"), up to the size of the whole archive, so plan
     on free space of about the archive's size plus the files you
-    restore.  START_HERE.txt on the META disc gives an estimate of
-    the archive's size.
+    restore.  START_HERE.txt on the META disc may give an estimate
+    of the archive's size.
 
 WHAT'S ON THE META DISC
 

@@ -54,9 +54,10 @@ PREREQUISITES (the human running this needs)
 
 PROCEDURE
 
-  NOT YET VALIDATED.  Steps 1-5 were rewritten for #1223 and have not
-  been run against a real writer.  Note every place the screen and
-  this file disagree, and fix this file with the run log.
+  NOT YET VALIDATED.  Steps 1-5 were rewritten for #1223, and STEP
+  4W added for #1296; they have not been run against a real writer.
+  Note every place the screen and this file disagree, and fix this
+  file with the run log.
 
   The steps make the disc the way an owner does, with the burn
   command of LCSAS, and read and repair it the way an heir does
@@ -306,11 +307,18 @@ PROCEDURE
     the written ring; image the disc again with another program or
     drive, or damage the ring more and repeat STEP 4 first.
 
+    Remove the tools folder an earlier run (#476) may have left: a
+    pack cache there would feed the restore packs that never came
+    off this image.  At the CMD prompt:
+
+      rmdir /s /q "%LOCALAPPDATA%\lcsas-tools"
+
     Mount the repaired image (right-click C:\temp\disc.iso ->
     Mount) and restore photos from it with restore.bat, as the
     guide's next step says, into a new, empty folder,
     C:\restored-win-photos, with n at "Restore another backup set
-    from these discs? [y/N]".  Copy <kit>\manifest.json and
+    from these discs? [y/N]".  photos needs 2 of the 3 share cards
+    in <kit>\cards\photos-shares\.  Copy <kit>\manifest.json and
     tests\e2e\drill_kit\verify_restore.py from <checkout> to the
     Windows computer and check the folder (Windows keeps no modes,
     symlinks or hardlinks, hence --no-metadata); it must exit 0:
