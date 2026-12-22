@@ -252,7 +252,9 @@ every three years. That page also says how long a disc takes.
    the check, and shows the old number as `deprecated`. It is the same disc:
    keep it. Give its `--media-batch` again if it had one.
 
-5. **A disc that failed:** do not import its receipt. On the server:
+5. **A disc that failed:** do not import its receipt. Delete it from
+   `~/burn/receipts/`, if there is one, or the next copy to the server takes
+   it along. On the server:
 
    ```bash
    lcsas verify ARCHIVE_BD25_2026_0002 --mark-failed --location home-shelf --detail "read error on the writer computer"

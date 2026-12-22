@@ -115,9 +115,10 @@ The wrappers read these variables, when they are set:
 | `LCSAS_SRC` | the folders `rustic-c` may back up (read only), separated by spaces | `/srv/data` |
 | `LCSAS_HOSTNAME` | the computer name in each backup | the server's name |
 
-Set `LCSAS_SRC` where the backup runs, for example
-`export LCSAS_SRC="/srv/documents /srv/photos"`. A cron job does not read
-your profile: set the variable in the crontab too.
+Set `LCSAS_SRC` before any `rustic-c` command, `rustic-c init` in step 4
+included, for example `export LCSAS_SRC="/srv/documents /srv/photos"`. The
+folders must exist. A cron job does not read your profile: set the variable
+in the crontab too.
 
 ### 4. Set up the archive
 
@@ -356,7 +357,9 @@ it that end in `-wal` and `-shm`, in the same go as the key. Until then
 every command stops and says so.
 
 In scripts: `lcsas key` was renamed to `lcsas password`, `--db` to `--catalog`,
-and `lcsas restore standalone` was renamed to `lcsas restore from-disc`.
+`lcsas restore standalone` was renamed to `lcsas restore from-disc`,
+`--target-media` to `--media-type`, and `--allow-escrow-drift` to
+`--allow-split-drift`.
 
 ### v1.0.0-rc15: commands and flags
 

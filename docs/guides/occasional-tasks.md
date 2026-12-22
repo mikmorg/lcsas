@@ -892,7 +892,8 @@ as it was at the newest disc; the next backup adds what is newer.
    ```
 
    Run it with the newest disc in, then with each disc it still names, until
-   it prints nothing:
+   it prints nothing. After each swap, set `DISC` again to the folder of the
+   disc that is in:
 
    ```bash
    sh ~/gather.sh "$NEW" "$DISC"
