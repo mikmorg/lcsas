@@ -120,8 +120,11 @@ def _load_config_opt(args: argparse.Namespace) -> LCSASConfig | None:
     ConfigError instead of a bare traceback or a silent fallback to a
     different catalog.
     """
+    from lcsas.config.restage import use_collections
+
     cfg = getattr(args, "config", None)
     if not cfg:
+        use_collections(None)
         return None
 
     import tomllib
@@ -133,7 +136,10 @@ def _load_config_opt(args: argparse.Namespace) -> LCSASConfig | None:
     # Let load_config do the opening — a stat() first would only add a
     # TOCTOU gap for the same answer.
     try:
-        return load_config(cfg_path)
+        config = load_config(cfg_path)
+        # #1299: the hints name the collection kept at a location.
+        use_collections(config)
+        return config
     except FileNotFoundError as e:
         if getattr(args, "config_source", None) == "LCSAS_CONFIG":
             raise ConfigError(

@@ -11,6 +11,7 @@ from lcsas.cli.common import (
     _open_catalog,
     _validate_config_or_exit,
 )
+from lcsas.config.restage import next_stage_command
 from lcsas.log import get_logger
 
 if TYPE_CHECKING:
@@ -447,7 +448,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
         # #1009: the next step.
         logger.info(
             f"Next: stage the {to_stage} pack(s) that are on no disc yet "
-            "with 'lcsas stage', then burn."
+            f"with '{next_stage_command()}', then burn."
         )
     return 0
 

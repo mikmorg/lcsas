@@ -401,8 +401,11 @@ If you keep two discs of one volume at the same location, each of these
 commands asks which one you mean: `lcsas location discs Home_Shelf` lists
 them with their disc numbers, and `--disc-number N` names one.
 
-Each command says how many packs the location now lacks. Then burn that
-location a replacement, and clear the staging area:
+Each command says how many packs the location now lacks, and names the
+stage to run. If a collection in `lcsas.toml` names the location, that is
+`lcsas stage --collection NAME` (add `--partial` when the replacement is
+below its minimum fill), not the `--for-location` line below. Then burn
+that location a replacement, and clear the staging area:
 
 ```bash
 lcsas stage --for-location Home_Shelf

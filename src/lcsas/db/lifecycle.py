@@ -579,8 +579,9 @@ def stage_back_text(locations: list[str]) -> str:
     with the sources deprecated, ``stage --for-location`` counts them as
     missing there.  Before, it stages nothing (the CONSOLIDATING sources
     still count as holding them)."""
-    commands = ", ".join(f"'lcsas stage --for-location {loc}'"
-                         for loc in locations)
+    from lcsas.config.restage import stage_command
+
+    commands = ", ".join(f"'{stage_command(loc)}'" for loc in locations)
     return (f"{commands} and a burn put them back afterwards; keep the old "
             f"discs there until then")
 

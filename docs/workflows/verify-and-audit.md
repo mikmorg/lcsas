@@ -367,6 +367,8 @@ Follow this schedule while you, the owner, maintain the archive.
    lcsas --config lcsas.toml burn --session latest --location <LOCATION>
    ```
 
+   If a collection names the location, stage with `--collection <NAME> --partial` instead of `--for-location <LOCATION>`: that keeps the collection's media type and backup sets, and `--partial` stages the replacement even when it is below the collection's minimum fill.
+
    `stage --for-location` stages every pack that has no in-service disc at that location, but it skips pruned packs (see [location-management.md](location-management.md#multi-copy-sync-via---for-location)).
 
 3. **Every month, run a test restore** of the latest snapshot into a scratch directory, and check that it exits 0. First list the discs it needs:

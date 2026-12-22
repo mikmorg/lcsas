@@ -28,6 +28,7 @@ from lcsas.cli.common import (
     _typed_globals,
     estate_card_reminder,
 )
+from lcsas.config.restage import next_stage_command, stage_command
 from lcsas.constants import SESSION_CLEANED
 from lcsas.db.first_disc import staged_for_unknown_ids
 from lcsas.log import get_logger, log_to_stderr
@@ -874,8 +875,8 @@ def _log_lost_discs(lost: _LostDiscs) -> None:
         )
         return
     steps = "; ".join(
-        f"{loc} lacks {n} of their pack(s): run 'lcsas stage "
-        f"--for-location {loc}' and burn the new volume"
+        f"{loc} lacks {n} of their pack(s): run '{stage_command(loc)}' "
+        f"and burn the new volume"
         for loc, n in lost.lacking.items()
     )
     logger.warning(
@@ -1452,10 +1453,10 @@ def _cmd_status(args: argparse.Namespace) -> int:
                 "WARNING: %s needs re-burn at %s: %s failed "
                 "verification. Check it with 'lcsas verify %s --location "
                 "%s%s'; if it is bad, record it with 'lcsas disc deprecate "
-                "%s %s%s', then stage it again with 'lcsas stage "
-                "--for-location %s' and burn the new volume.",
+                "%s %s%s', then stage it again with '%s' and burn the new "
+                "volume.",
                 label, loc, which, label, loc, number, label, loc, number,
-                loc,
+                stage_command(loc),
             )
         else:
             logger.warning(
@@ -1470,22 +1471,24 @@ def _cmd_status(args: argparse.Namespace) -> int:
             "session's ISOs are kept, burn the same volumes there with "
             "'lcsas burn --session <id> --location <location>' (the discs "
             "keep their labels); otherwise stage new volumes for it with "
-            "'lcsas stage --for-location <location>' and burn them. 'lcsas "
+            "'%s' and burn them. 'lcsas "
             "status --redundancy' lists them by volume.",
             len(single_disc_packs),
             _size_text(sum(p.size_bytes for p in single_disc_packs)),
+            stage_command(ANY_LOCATION),
         )
     elif single_disc_packs:
         # #1150: 'burn' refuses every kept session that holds them.
         logger.warning(
             "WARNING: %d pack(s) (%s) exist on only one disc. To put them "
             "on a second disc at another location, stage new volumes for "
-            "that location with 'lcsas stage --for-location <location>' and "
+            "that location with '%s' and "
             "burn them. Their burn session's ISOs in the staging area were "
             "staged before a password split, so do not burn them again. "
             "'lcsas status --redundancy' lists them by volume.",
             len(single_disc_packs),
             _size_text(sum(p.size_bytes for p in single_disc_packs)),
+            stage_command(ANY_LOCATION),
         )
     if stale_count > 0:
         logger.warning(
@@ -1506,7 +1509,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
     if to_stage:
         logger.info(
             "Next: %d pack(s) are on no disc and on no staged volume yet: "
-            "stage them with 'lcsas stage', then burn.", to_stage,
+            "stage them with '%s', then burn.", to_stage,
+            next_stage_command(),
         )
     elif not (waiting or incomplete or ghost_labels or burned_unrecorded
               or burn_unknown or killed or needs_reburn or partial_sessions
@@ -1514,8 +1518,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
               or unchecked):
         logger.info(
             "Nothing waits to be staged or burned. After the next backup, "
-            "run 'lcsas stage': it registers the new pack files in the "
-            "mirrors first."
+            "run '%s': it registers the new pack files in the "
+            "mirrors first.", next_stage_command(),
         )
     if card_line is not None:
         # #1032 Q7/Q11: the reminder 'repo add', 'password split' and

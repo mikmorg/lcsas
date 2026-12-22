@@ -162,6 +162,18 @@ anything, when:
   warns about a name it cannot find; a collection does not, so a
   repository is never left off the collection's discs without a word.
 
+A stage without `--collection` while the config has collections uses the
+`[defaults]` media type, every repository and no minimum fill; it says so
+and names the command that applies the collection (#1299). A stage with
+`--for-location` for a location no collection names says nothing.
+
+The same holds after a disc fails, is lost or is destroyed: `lcsas
+status`, `lcsas disc`, `lcsas burn` and `lcsas catalog import-receipts`
+name `lcsas stage --collection bank` to replace the discs of `Bank_Box`,
+and `--for-location` only for a location with no collection. When what is
+missing is below the minimum fill, that stage says so and stages nothing
+until you add `--partial`.
+
 Then burn the session for the same location:
 
 ```bash
