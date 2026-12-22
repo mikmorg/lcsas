@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from lcsas.config.restage import ANY_LOCATION as ANY_LOCATION
-from lcsas.config.restage import stage_command
+from lcsas.config.restage import restage_command
 from lcsas.exceptions import BurnError
 
 if TYPE_CHECKING:
@@ -787,7 +787,7 @@ def _split_after_stage_text(found: _SplitAfterStage) -> str:
     if not found.burned:
         return (
             f"{head} Discard it and stage again: 'lcsas session "
-            f"abort {s.session_id}', then '{stage_command(s.location)}'."
+            f"abort {s.session_id}', then '{restage_command(s.location)}'."
         )
     # #1144: a burned volume is never discarded; its packs are staged
     # again on new volumes, whose discs show the split.
@@ -798,7 +798,7 @@ def _split_after_stage_text(found: _SplitAfterStage) -> str:
                           for label in found.replacing)
         first = (f"record {'its disc' if one else 'their discs'} at "
                  f"{s.location} as deprecated ({steps}), then ")
-    restage = (f"stage the packs again with '{stage_command(s.location)}' "
+    restage = (f"stage the packs again with '{restage_command(s.location)}' "
                f"and burn the new volumes.")
     if found.stale:
         # #1159: a disc burned after the split (a receipt imported, #1152)
@@ -858,7 +858,7 @@ def _receipts_first_text(found: _SplitAfterStage) -> str | None:
         f"recorded was burned with 'lcsas burn-iso', import its receipt "
         f"first: 'lcsas session abort' deletes such a volume. Then discard "
         f"the session and stage again: 'lcsas session abort "
-        f"{s.session_id}', then '{stage_command(s.location)}'."
+        f"{s.session_id}', then '{restage_command(s.location)}'."
     )
 
 
@@ -886,9 +886,9 @@ def _stale_steps(
     if len(places) == 1:
         return (f"record {disc} at {places[0]} as deprecated ({steps}), "
                 f"then ",
-                f"stage the packs again with '{stage_command(places[0])}' "
+                f"stage the packs again with '{restage_command(places[0])}' "
                 f"and burn the new volumes.")
-    commands = [stage_command(place) for place in places]
+    commands = [restage_command(place) for place in places]
     quoted = ", ".join(f"'{c}'" for c in commands[:-1])
     if any("--collection" in command for command in commands):
         # #1299: a collection's stage has no --for-location to fill in.
@@ -982,7 +982,7 @@ class VolumeStep:
             return (
                 "  (its ISO is gone: the session's staging area was "
                 "cleaned; a burn stops here. Stage it again with "
-                f"'{stage_command(self.location)}')"
+                f"'{restage_command(self.location)}')"
             )
         return ""
 
@@ -1387,7 +1387,7 @@ def _other_refusal(
             f"catalog rebuilt from discs has none). Nothing was "
             f"burned.",
             f"To burn another disc of these volumes, stage them "
-            f"again: {stage_command(location)}, then "
+            f"again: {restage_command(location)}, then "
             f"lcsas burn --session latest --location {location}.",
         ),)
     return ()
@@ -1397,14 +1397,14 @@ def restage_hint(location: str) -> str:
     """The one next step for a disc that failed verification (#671).
 
     It is what `lcsas stage --for-location` (or `--collection`, #1299:
-    :func:`~lcsas.config.restage.stage_command`) already does: packs of a
+    :func:`~lcsas.config.restage.restage_command`) already does: packs of a
     volume whose disc failed verification count as missing at that
     location (``get_unarchived_or_missing_at_location``), so they are
     staged again on a new volume.
     """
     return (
         f"Stage it again for that location with "
-        f"'{stage_command(location)}', then burn the new volume."
+        f"'{restage_command(location)}', then burn the new volume."
     )
 
 

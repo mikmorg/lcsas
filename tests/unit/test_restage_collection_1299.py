@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -17,9 +19,11 @@ from lcsas.burn.next_step import (
     _stale_steps,
     restage_hint,
 )
+from lcsas.burn.orchestrator import BurnOrchestrator
 from lcsas.cli.main import main
 from lcsas.config.restage import (
     next_stage_command,
+    restage_command,
     stage_command,
     use_collections,
     with_collections,
@@ -28,10 +32,16 @@ from lcsas.config.settings import CollectionConfig, LCSASConfig
 from lcsas.db.connection import get_connection
 from lcsas.db.lifecycle import stage_back_text
 from lcsas.db.packs import list_packs
+from lcsas.db.sessions import (
+    add_session_volume,
+    create_session,
+    get_latest_session,
+    get_session_volumes,
+)
 from lcsas.db.volume_copies import add_volume_copy
 from lcsas.db.volume_packs import bulk_link_packs
-from lcsas.db.volumes import create_volume
-from tests.unit.test_collections import _BANK, _setup
+from lcsas.db.volumes import create_volume, list_volumes
+from tests.unit.test_collections import _BANK, _setup, _stage
 
 
 def _config(tmp_path: Path, **kept: str) -> LCSASConfig:
@@ -145,3 +155,63 @@ def test_a_config_without_collections_does_not_warn(
     cfg, _db = _setup(tmp_path)
     assert main(["--config", str(cfg), "stage", "--dry-run"]) == 0
     assert "uses no collection" not in capsys.readouterr().out
+
+
+def test_a_replacement_passes_the_minimum_fill(tmp_path: Path) -> None:
+    """--partial is named to replace a disc, and only by a collection with
+    a minimum fill; a stage of new packs keeps waiting for that fill."""
+    config = _config(tmp_path, bank="Bank_Box", home="Home_Shelf")
+    config.collections["bank"] = replace(
+        config.collections["bank"], min_fill_pct=50.0)
+    use_collections(config)
+    want = "lcsas stage --collection bank --partial"
+    assert restage_command("Bank_Box") == want
+    assert f"'{want}'" in restage_hint("Bank_Box")
+    assert f"'{want}'" in with_collections(stage_back_text(["Bank_Box"]))
+    assert restage_command("Home_Shelf") == "lcsas stage --collection home"
+    assert restage_command("Attic") == "lcsas stage --for-location Attic"
+    assert stage_command("Bank_Box") == "lcsas stage --collection bank"
+    assert next_stage_command() == "lcsas stage --collection <bank|home>"
+    use_collections(None)
+    assert restage_command("Bank_Box") == (
+        "lcsas stage --for-location Bank_Box")
+
+
+@pytest.mark.parametrize("path_recorded", [True, False])
+def test_the_stage_before_burn_latest_stages_a_small_replacement(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], path_recorded: bool,
+) -> None:
+    """A burn at the bank finds the ISO gone.  The stage it names must
+    stage the packs although they are below the minimum fill: held back,
+    it exits 0 and the 'burn --session latest' after it burns an older
+    session."""
+    cfg, db = _setup(tmp_path, _BANK + "min_fill_pct = 90\n",
+                     locations=("Bank_Box", "Home_Shelf"))
+    _with_disc(db, "Home_Shelf")
+    conn = get_connection(db)
+    [volume] = list_volumes(conn)
+    create_session(conn, "TEST_TINY", str(tmp_path / "cleaned"), "S1")
+    conn.execute("UPDATE burn_sessions SET created_at = "
+                 "'2026-12-01T09:00:00.000+00:00'")
+    add_session_volume(
+        conn, "S1", volume.volume_id,
+        str(tmp_path / "cleaned" / "gone.iso") if path_recorded else "",
+        iso_sha256="0" * 64)
+    conn.commit()
+    conn.close()
+
+    with patch.object(BurnOrchestrator, "_assert_blank_media"):
+        assert main(["--config", str(cfg), "burn", "--session", "latest",
+                     "--location", "Bank_Box", "--no-prompt"]) == 1
+    said = capsys.readouterr()
+    found = re.search(
+        r"lcsas (stage [^&,]*?)(?:,| &&) (?:then )?"
+        r"lcsas burn --session latest --location Bank_Box",
+        said.out + said.err)
+    assert found is not None, said
+    assert _stage(cfg, *found.group(1).split()[1:]) == 0
+    conn = get_connection(db)
+    latest = get_latest_session(conn).session_id
+    assert latest != "S1"
+    assert get_session_volumes(conn, latest)
+    conn.close()

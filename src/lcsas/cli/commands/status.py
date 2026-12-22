@@ -29,7 +29,11 @@ from lcsas.cli.common import (
     _typed_globals,
     estate_card_reminder,
 )
-from lcsas.config.restage import next_stage_command, stage_command
+from lcsas.config.restage import (
+    next_stage_command,
+    restage_command,
+    stage_command,
+)
 from lcsas.constants import SESSION_CLEANED
 from lcsas.db.first_disc import staged_for_unknown_ids
 from lcsas.log import get_logger, log_to_stderr
@@ -876,7 +880,7 @@ def _log_lost_discs(lost: _LostDiscs) -> None:
         )
         return
     steps = "; ".join(
-        f"{loc} lacks {n} of their pack(s): run '{stage_command(loc)}' "
+        f"{loc} lacks {n} of their pack(s): run '{restage_command(loc)}' "
         f"and burn the new volume"
         for loc, n in lost.lacking.items()
     )
@@ -1462,7 +1466,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
                 "%s %s%s', then stage it again with '%s' and burn the new "
                 "volume.",
                 label, loc, which, label, loc, number, label, loc, number,
-                stage_command(loc),
+                restage_command(loc),
             )
         else:
             logger.warning(

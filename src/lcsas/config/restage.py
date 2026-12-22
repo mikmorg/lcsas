@@ -4,8 +4,9 @@ Every hint that says to stage a location's packs again printed ``lcsas
 stage --for-location LOC``.  With ``[collections.<name>]`` tables that
 command leaves out the collection's media type, its backup sets and its
 minimum fill, so a replacement disc of a location that keeps M-DISCs was
-staged on the ``[defaults]`` medium.  :func:`stage_command` is the one
-builder of that command: it names the collection kept at the location.
+staged on the ``[defaults]`` medium.  :func:`stage_command` names the
+collection kept at the location instead; :func:`restage_command`, for
+packs whose disc failed or is gone, also gets them past the minimum fill.
 
 The hints are made deep in code that reads only the catalog, so the
 collections of the config in use are kept here for the process, as
@@ -30,15 +31,21 @@ ANY_LOCATION = "<location>"
 # Location -> the names of the collections kept there.
 _COLLECTIONS: dict[str, list[str]] = {}
 
+# The names of the collections with a minimum fill.
+_MIN_FILL: set[str] = set()
+
 
 def use_collections(config: LCSASConfig | None) -> None:
     """Name *config*'s collections in the hints from now on; None: name
     no collection."""
     _COLLECTIONS.clear()
+    _MIN_FILL.clear()
     if config is None:
         return
     for name, collection in sorted(config.collections.items()):
         _COLLECTIONS.setdefault(collection.location, []).append(name)
+        if collection.min_fill_pct > 0:
+            _MIN_FILL.add(name)
 
 
 def _collection_word(names: Iterable[str]) -> str:
@@ -47,29 +54,45 @@ def _collection_word(names: Iterable[str]) -> str:
     return found[0] if len(found) == 1 else f"<{'|'.join(found)}>"
 
 
+def _names_at(location: str) -> list[str]:
+    """The collections kept at *location*; for :data:`ANY_LOCATION`, all."""
+    if location == ANY_LOCATION:
+        return [n for found in _COLLECTIONS.values() for n in found]
+    return _COLLECTIONS.get(location, [])
+
+
 def stage_command(location: str) -> str:
     """The ``lcsas stage`` command that stages what *location* lacks:
     ``--collection`` with the collection kept there, else
     ``--for-location``.  For :data:`ANY_LOCATION`, any of the
     collections."""
-    names = ([n for found in _COLLECTIONS.values() for n in found]
-             if location == ANY_LOCATION else _COLLECTIONS.get(location, []))
+    names = _names_at(location)
     if names:
         return f"lcsas stage --collection {_collection_word(names)}"
     return f"lcsas stage --for-location {location}"
 
 
+def restage_command(location: str) -> str:
+    """:func:`stage_command` for packs that had a volume or a disc and
+    need a new one: with ``--partial`` when the collection has a minimum
+    fill.  A replacement is often small; held back, that stage exits 0
+    with nothing staged, and the ``burn --session latest`` a hint names
+    next would burn an older session."""
+    partial = " --partial" if _MIN_FILL.intersection(_names_at(location)) else ""
+    return stage_command(location) + partial
+
+
 def with_collections(text: str) -> str:
     """*text* with each quoted ``lcsas stage --for-location LOC`` in it as
-    :func:`stage_command` names it.  For the texts of ``lcsas.db``: its
+    :func:`restage_command` names it.  For the texts of ``lcsas.db``: its
     source is copied onto every disc, so it does not name the config."""
     return re.sub(r"'lcsas stage --for-location ([^' ]+)'",
-                  lambda m: f"'{stage_command(m[1])}'", text)
+                  lambda m: f"'{restage_command(m[1])}'", text)
 
 
 def next_stage_command() -> str:
     """The ``lcsas stage`` a "Next:" line names: with collections, one of
     them; else the plain stage."""
-    names = [n for found in _COLLECTIONS.values() for n in found]
+    names = _names_at(ANY_LOCATION)
     return (f"lcsas stage --collection {_collection_word(names)}" if names
             else "lcsas stage")

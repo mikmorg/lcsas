@@ -44,7 +44,7 @@ from lcsas.burn.planning import PlannedVolume, UnderfilledVolume
 from lcsas.burn.receipt import BurnReceipt, durable_name_of
 from lcsas.burn.tool_versions import ToolPreflight
 from lcsas.config.media import MediaType
-from lcsas.config.restage import stage_command
+from lcsas.config.restage import restage_command
 from lcsas.config.settings import LCSASConfig, RepositoryConfig
 from lcsas.config.table_join import Reads, TableJoin
 from lcsas.db.label_mark import (
@@ -3017,7 +3017,7 @@ class BurnOrchestrator:
                     f"('lcsas stage --clean') or the file was removed "
                     f"manually. To burn another disc, re-stage for the "
                     f"target location: "
-                    f"{stage_command(location)} && "
+                    f"{restage_command(location)} && "
                     f"lcsas burn --session latest --location {location}"
                 )
 

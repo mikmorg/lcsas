@@ -170,9 +170,11 @@ and names the command that applies the collection (#1299). A stage with
 The same holds after a disc fails, is lost or is destroyed: `lcsas
 status`, `lcsas disc`, `lcsas burn` and `lcsas catalog import-receipts`
 name `lcsas stage --collection bank` to replace the discs of `Bank_Box`,
-and `--for-location` only for a location with no collection. When what is
-missing is below the minimum fill, that stage says so and stages nothing
-until you add `--partial`.
+and `--for-location` only for a location with no collection. For a
+collection with a minimum fill the command they name ends in `--partial`:
+a replacement is often below that fill, and without the flag the stage
+would stage nothing. It also stages new packs that were waiting for a
+fuller disc.
 
 Then burn the session for the same location:
 
