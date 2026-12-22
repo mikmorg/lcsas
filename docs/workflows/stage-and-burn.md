@@ -497,8 +497,14 @@ created (`BurnOrchestrator._refuse_waiting_gap`, on every path: plain,
 
     Session S1 (LCSAS_..._0002) is staged and waits to be burned. Staging
     now would leave 1 snapshot(s) of 'alpha' off the new discs for good.
-    Burn it first (lcsas burn --session S1 --location Home_Shelf), or
-    discard it (lcsas session abort S1) and stage again.
+    Burn it first (lcsas burn --session S1 --location Home_Shelf). If its
+    discs were burned on another computer, import their receipts instead
+    (lcsas catalog import-receipts <receipt files>). Only if none of its
+    discs was burned, you can discard it (lcsas session abort S1). Then
+    stage again.
+
+A stage for one location does not say "for good": the next stage for it
+that has new packs carries the snapshot too.
 
 There is no override.  Staging a second location while the first
 location's session waits is not refused: that session holds every pack

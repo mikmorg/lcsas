@@ -2704,6 +2704,10 @@ class BurnOrchestrator:
             for label, session_id, location in holders.values():
                 labels.setdefault(session_id, set()).add(label)
                 locations.setdefault(session_id, set()).add(location)
+        # #1299: with a location, a later stage for it that has new packs
+        # carries these snapshots too, so not "for good".
+        off = ("off the new discs" if self._held_location is not None
+               else "off the new discs for good")
         parts: list[str] = []
         for session_id, per_repo in sorted(gaps.items()):
             sets = ", ".join(f"{len(snaps)} snapshot(s) of '{name}'"
@@ -2717,7 +2721,7 @@ class BurnOrchestrator:
                     f"The stage of burn session {session_id} "
                     f"({', '.join(sorted(labels[session_id]))}) did not "
                     f"finish, so it must not be burned. Staging now would "
-                    f"leave {sets} off the new discs for good. Remove it "
+                    f"leave {sets} {off}. Remove it "
                     f"(lcsas session abort {session_id}) and stage again."
                 )
                 continue
@@ -2727,14 +2731,22 @@ class BurnOrchestrator:
             # burn plan: plan_burn's own (no location) differs when a
             # BURNED volume of the session was staged for another one.
             plan = plan_burn(self._conn, session_id, location)
-            step = (plan.next_step if plan.refused else
-                    f"Burn it first ({plan.command}), or discard it (lcsas "
-                    f"session abort {session_id}) and stage again.")
+            # #1299: its discs may have been burned with burn-iso, their
+            # receipts not imported yet; 'session abort' would then delete
+            # volumes that are on discs.
+            step = (" ".join(r.receipt_fix or r.fix for r in plan.refusals)
+                    if plan.refused else
+                    f"Burn it first ({plan.command}). If its discs were "
+                    f"burned on another computer, import their receipts "
+                    f"instead (lcsas catalog import-receipts <receipt "
+                    f"files>). Only if none of its discs was burned, you "
+                    f"can discard it (lcsas session abort {session_id}). "
+                    f"Then stage again.")
             parts.append(
                 f"Session {session_id} "
                 f"({', '.join(sorted(labels[session_id]))}) is staged and "
-                f"waits to be burned. Staging now would leave {sets} off "
-                f"the new discs for good. {step}"
+                f"waits to be burned. Staging now would leave {sets} {off}. "
+                f"{step}"
             )
         raise WaitingSessionGapError(" ".join(parts))
 
