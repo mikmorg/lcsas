@@ -1,0 +1,393 @@
+# Run LCSAS from the Docker image
+
+This page is for an owner whose server cannot run LCSAS itself: its Python
+is older than 3.11, or you do not want to install the tools on it. The
+image holds LCSAS, rustic, xorriso and dvdisaster. It keeps the mirrors,
+the master catalog and the staging area on the server. It has no disc
+drive, so the discs are burned and read on another computer, the
+**writer computer**.
+
+- [What runs where](#what-runs-where)
+- [Install](#install)
+- [Upgrade](#upgrade)
+- [Go back to the old release](#go-back-to-the-old-release)
+- [What changed in each release](#what-changed-in-each-release)
+
+After the install, the page you use is
+[two-media-routine.md](two-media-routine.md): back up, stage, burn on the
+writer computer, record.
+
+The examples use the folder `/srv/lcsas`, the repositories `documents` and
+`photos`, the locations `home-shelf` and `offsite`, and the release
+`1.0.0`. Change them to yours.
+
+## What runs where
+
+| On the server, from the image | On the writer computer, LCSAS installed as in [getting-started.md](getting-started.md), step 1 |
+|---|---|
+| `rustic-c` (backups), `lcsas scan`, `stage`, `status`, `session`, `location`, `disc`, `catalog import-receipts`, `catalog backup`, `password`, `estate card`, `meta record`, `verify LABEL --iso` | `lcsas burn-iso`, `restore from-disc`, `catalog rebuild` from discs, `meta verify` of a disc, `meta build` |
+
+`lcsas burn`, and `lcsas verify` without `--iso`, need a drive: they do not
+work from the image.
+
+**Every path you type to `lcsas` on the server must be inside
+`/srv/lcsas`.** The container sees only that folder (`LCSAS_ROOT`) and the
+folders you name in `LCSAS_EXTRA`. A file written anywhere else is written
+inside the container and is gone when the command ends.
+
+## Install
+
+### 1. Build the image
+
+On any 64-bit Intel or AMD computer with Docker, from a clean copy of the
+release. `git tag --list 'v*'` lists the releases; the newest one without
+`rc` in its name is the one to use.
+
+```bash
+git clone https://github.com/mikmorg/lcsas.git ~/lcsas-image
+cd ~/lcsas-image
+git checkout v1.0.0
+docker build -t lcsas:1.0.0 -f docker/Dockerfile.host-a .
+docker/smoke-test lcsas:1.0.0
+```
+
+The smoke test must end with `PASSED: lcsas:1.0.0`. It needs about 3 GB
+under `$TMPDIR` (default `/tmp`); do not run it as root.
+
+Give every image its release as its tag, and never build a second time
+under the same tag: the Debian packages in the image are those of the day
+it was built.
+
+### 2. Save it and copy it to the server
+
+```bash
+docker save lcsas:1.0.0 | gzip > lcsas-1.0.0.tar.gz
+sha256sum lcsas-1.0.0.tar.gz > lcsas-1.0.0.tar.gz.sha256
+```
+
+Copy to the server these two files and the two wrapper scripts,
+`docker/lcsas` and `docker/rustic-c`. **Keep the `.tar.gz` of every release
+you have used**, also somewhere off the server: it is the only exact copy
+of that image, and going back needs it.
+
+On the server:
+
+```bash
+sha256sum -c lcsas-1.0.0.tar.gz.sha256
+docker load -i lcsas-1.0.0.tar.gz
+docker tag lcsas:1.0.0 lcsas:host-a
+mkdir -p ~/bin
+install -m 0755 ./lcsas ./rustic-c ~/bin/
+```
+
+The wrappers run the image called `lcsas:host-a`; that name always points
+at the release in use. They do not run until the folder of step 3 exists.
+
+### 3. Make the folders
+
+Do this, and everything after it, as the user who will always run LCSAS:
+
+```bash
+sudo mkdir -p /srv/lcsas
+sudo chown "$(id -un)": /srv/lcsas
+mkdir -p /srv/lcsas/mirror /srv/lcsas/staging /srv/lcsas/passwords /srv/lcsas/cards /srv/lcsas/incoming /srv/lcsas/transfer /srv/lcsas/backup
+chmod 700 /srv/lcsas/passwords /srv/lcsas/cards
+lcsas --version
+```
+
+The last line must print the release, `lcsas 1.0.0`. If it says
+`command not found`, put `~/bin` on your `PATH`.
+
+- The wrappers run the container as the user who types the command, so the
+  files stay yours. Use the same user for backups, for `lcsas` and for
+  cron. It must be allowed to run Docker, and to read what you back up.
+- Keep the mirrors and the staging area both under `/srv/lcsas`, on one
+  filesystem. Mounted apart, every volume is copied instead of linked.
+
+The wrappers read these variables, when they are set:
+
+| Variable | What it is | Default |
+|---|---|---|
+| `LCSAS_ROOT` | the folder both wrappers mount | `/srv/lcsas` |
+| `LCSAS_CONFIG` | the config | `lcsas.toml` in `LCSAS_ROOT` |
+| `LCSAS_IMAGE` | the image | `lcsas:host-a` |
+| `LCSAS_EXTRA` | more folders `lcsas` may read and write, separated by spaces | none |
+| `LCSAS_SRC` | the folders `rustic-c` may back up (read only), separated by spaces | `/srv/data` |
+| `LCSAS_HOSTNAME` | the computer name in each backup | the server's name |
+
+Set `LCSAS_SRC` before any `rustic-c` command, `rustic-c init` in step 4
+included, for example `export LCSAS_SRC="/srv/documents /srv/photos"`. The
+folders must exist. A cron job does not read your profile: set the variable
+in the crontab too.
+
+### 4. Set up the archive
+
+The steps are those of [getting-started.md](getting-started.md), with
+`/srv/lcsas/` instead of `~/lcsas/` in every path, and `rustic-c` instead of
+`rustic`. First its step 3 (make a password) and step 4 (`rustic-c init`),
+once for each repository. For `documents`:
+
+```bash
+rustic-c init --repo /srv/lcsas/mirror/documents --password-file /srv/lcsas/passwords/documents.txt
+```
+
+Then write the config, `/srv/lcsas/lcsas.toml`; the wrapper finds it there.
+This config has two collections: every set at home on 25 GB BD-R, and every
+set offsite on 100 GB M-DISC. [collections.md](../workflows/collections.md)
+explains each key.
+
+```toml
+[paths]
+mirror_base = "/srv/lcsas/mirror"
+staging     = "/srv/lcsas/staging"
+catalog     = "/srv/lcsas/catalog.db"
+
+[defaults]
+media_type          = "BD25"
+location            = "home-shelf"
+label_prefix        = "ARCHIVE"
+metadata_reserve_mb = 100
+
+[survivability]
+archive_owner       = "EDIT ME: your full name"
+archive_description = "Family documents and photos"
+technical_contact   = "EDIT ME: a name and how to reach them"
+# WHO keeps the password: a person, never a place a thief could look in.
+password_hints      = "EDIT ME: for example, Ask my sister Ann"
+
+[repos.documents]
+mirror_path   = "/srv/lcsas/mirror/documents"
+password_file = "/srv/lcsas/passwords/documents.txt"
+sources       = ["/srv/documents"]
+
+[repos.photos]
+mirror_path   = "/srv/lcsas/mirror/photos"
+password_file = "/srv/lcsas/passwords/photos.txt"
+sources       = ["/srv/photos"]
+
+[collections.home]
+location   = "home-shelf"
+media_type = "BD25"
+repos      = ["documents", "photos"]
+
+[collections.offsite]
+location     = "offsite"
+media_type   = "MDISC100"
+min_fill_pct = 50
+repos        = ["documents", "photos"]
+```
+
+Replace each `EDIT ME` text, then:
+
+```bash
+lcsas init
+lcsas location add offsite
+lcsas repo add documents /srv/lcsas/mirror/documents
+lcsas repo add photos /srv/lcsas/mirror/photos
+lcsas config check
+```
+
+It must end with `Configuration is valid.` A location's name can be read by
+anyone who finds a disc: call the offsite one `offsite`, not by the name of
+the place.
+
+Last, make the cards (step 10 of the getting-started page) before you stage
+anything. Then go on with [two-media-routine.md](two-media-routine.md).
+
+## Upgrade
+
+### Before
+
+1. **Finish what waits.** Burn every waiting burn session, import its
+   receipts and clean it, with the release that staged it. Nothing may wait:
+
+   ```bash
+   lcsas status
+   lcsas session list --status STAGED
+   lcsas session list --status PARTIAL
+   ```
+
+2. Read [What changed in each release](#what-changed-in-each-release), every
+   entry between your release and the new one.
+
+3. Stop the cron jobs that run `lcsas` or `rustic-c`.
+
+4. Copy the catalog and the config:
+
+   ```bash
+   lcsas catalog backup /srv/lcsas/backup/catalog-before-1.0.1.db
+   cp /srv/lcsas/lcsas.toml /srv/lcsas/backup/lcsas-before-1.0.1.toml
+   ```
+
+   A release older than v1.0.0-rc15 has no `catalog backup`. There, while no
+   `lcsas` command runs, copy the catalog file, and the files beside it that
+   end in `-wal` and `-shm` when they are there.
+
+### The upgrade
+
+Build, check, save, copy and load the new image as in
+[Install](#install), steps 1 and 2, with the new release (here `1.0.1`)
+everywhere. The step that switches the server over is:
+
+```bash
+docker tag lcsas:1.0.1 lcsas:host-a
+lcsas --version
+```
+
+Copy the two wrapper scripts of the new release as well. Then make the
+changes the release notes ask for, and check:
+
+```bash
+lcsas config check
+lcsas scan
+lcsas status
+```
+
+`config check` must say `Configuration is valid.` It names every key still
+under an old name.
+
+**The catalog is upgraded by the first command that writes it**, when the
+release changes its format. That command says so, and first saves the
+catalog as it was beside it, for example
+`/srv/lcsas/catalog.db.v11-before-upgrade`. Keep that file.
+
+### After
+
+1. Start the cron jobs again.
+2. Install the same release on the writer computer
+   ([occasional-tasks.md](occasional-tasks.md#make-a-new-meta-disc) has the
+   commands).
+3. Burn the META disc of the new release, one for each location, and record
+   each ([meta-disc.md](../workflows/meta-disc.md#the-owners-meta-disc)).
+4. Print the estate card again when `lcsas status` asks for it.
+5. Keep the old image (`docker images lcsas`) and its `.tar.gz`.
+
+## Go back to the old release
+
+Go back only when **nothing was staged since the upgrade**. The old catalog
+does not know the new volumes: it would give their labels out a second time.
+When something was staged, stay on the new release and report the problem.
+
+If the old image is no longer on the server, load it from its `.tar.gz`
+first. Then, while no `lcsas` command runs, go back to the old image **and
+the old config**, always both: the old release does not know a key that was
+renamed since, and would look for the catalog somewhere else.
+
+```bash
+docker tag lcsas:1.0.0 lcsas:host-a
+cp /srv/lcsas/backup/lcsas-before-1.0.1.toml /srv/lcsas/lcsas.toml
+grep -E '^ *(catalog|database) *=' /srv/lcsas/lcsas.toml
+```
+
+Put the old wrapper scripts back too. The `grep` prints the file in which
+the old release looks for its catalog: `catalog.db`, or `archive.db` for a
+release before v1.0.0-rc11. The catalog must be there under that name. What
+to do depends on whether the upgrade left a `-before-upgrade` file of that
+day in `/srv/lcsas`.
+
+**There is one.** The new release changed the catalog's format, and the old
+one refuses it. The saved copy takes its place. Type the file that `grep`
+printed after `OLD=`, and the name of your saved copy in the last line:
+
+```bash
+OLD=/srv/lcsas/catalog.db
+mkdir /srv/lcsas/catalog-new-release
+mv /srv/lcsas/catalog.db /srv/lcsas/catalog-new-release/
+mv /srv/lcsas/catalog.db-wal /srv/lcsas/catalog.db-shm /srv/lcsas/catalog-new-release/
+cp /srv/lcsas/catalog.db.v11-before-upgrade "$OLD"
+```
+
+**There is none.** The catalog stays as it is. Only when `grep` printed
+`archive.db` and you renamed that file for the upgrade, give it its old name
+again:
+
+```bash
+mv /srv/lcsas/catalog.db /srv/lcsas/archive.db
+mv /srv/lcsas/catalog.db-wal /srv/lcsas/archive.db-wal
+mv /srv/lcsas/catalog.db-shm /srv/lcsas/archive.db-shm
+```
+
+In both cases, `mv` says `cannot stat` for a `-wal` or `-shm` file that is
+not there; that is fine. Then check:
+
+```bash
+lcsas --version
+lcsas status
+```
+
+`status` must list your volumes. If it says `No catalog at ...`, the catalog
+is not under the name in the config: put that right. **Never run `lcsas init`
+here**, whatever the message suggests: it makes an empty catalog.
+
+## What changed in each release
+
+Read from your release down to the new one. The steps are the same for an
+install without Docker. An old name is never read: the command stops with
+`... was renamed: use ...`, or `... was removed: ...`, and does nothing.
+
+"Catalog" is the format (schema) the release writes. An older release cannot
+open a newer one.
+
+| Release | Catalog | What you do |
+|---|---|---|
+| up to v1.0.0-rc10 | v10 | |
+| v1.0.0-rc11 | v10 | Names, [below](#v100-rc11-names) |
+| v1.0.0-rc12 | v10 | Give a real `password_hints`. Split again a password that was changed after its split. `repo remove` refuses a repository with packs on burned discs: use `repo retire`. |
+| v1.0.0-rc13 | v10 | Nothing |
+| v1.0.0-rc15 (there was no rc14) | **v11** | Commands and flags, [below](#v100-rc15-commands-and-flags) |
+| v1.0.0-rc16 | **v12** | Flags and new refusals, [below](#v100-rc16-flags-and-refusals) |
+| v1.0.0-rc17 | v12 | No name and no format changes. A dvdisaster older than 0.79.6 is refused; the image has 0.79.10. An image built from an earlier release cannot stage 100 GB discs. |
+| v1.0.0 | v12 | The last release candidate with the version changed |
+
+Every release: make a new META disc. No disc already burned has to be burned
+again: every release reads every older disc.
+
+### v1.0.0-rc11: names
+
+In `lcsas.toml`:
+
+| Old key | New key |
+|---|---|
+| `[paths] database` | `[paths] catalog` |
+| `key_split`, `key_threshold`, `key_shares` | `split`, `split_threshold`, `split_shares` |
+| `key_storage_hints` | `password_hints` |
+
+Rename the catalog file `archive.db` to `catalog.db`, with the files beside
+it that end in `-wal` and `-shm`, in the same go as the key. Until then
+every command stops and says so.
+
+In scripts: `lcsas key` was renamed to `lcsas password`, `--db` to `--catalog`,
+`lcsas restore standalone` was renamed to `lcsas restore from-disc`,
+`--target-media` to `--media-type`, and `--allow-escrow-drift` to
+`--allow-split-drift`.
+
+### v1.0.0-rc15: commands and flags
+
+- `lcsas copy` was renamed to `lcsas disc`; `--stale-copies` to
+  `--stale-discs`; `--out` to `--output`; `init --catalog-path` to
+  `--catalog`.
+- `verify` reads the disc unless told otherwise. On a server without a drive,
+  a cron `verify --all` becomes `verify --all --iso`.
+- `consolidate` asks before it acts; a script passes `--yes`.
+- An `EDIT ME` left in `[survivability]` stops `stage` and the cards.
+- Record the META discs you have, once per disc:
+  `lcsas meta record --location home-shelf --burn-date 2026-12-01`.
+
+### v1.0.0-rc16: flags and refusals
+
+- Every flag must be typed in full. `scan --yes`, for one, no longer means
+  `scan --yes-prune`.
+- Removed: `stage --force` (use `lcsas session abort ID`), `burn --media`,
+  `burn --repo`, `restore from-disc --skip-verify`.
+- `stage` refuses a `password_file` that lies inside a mirror. Move the file
+  and change the config. A session staged before that may carry the file onto
+  its discs: abort it and stage again.
+- `scan` exits 1 for a `[repos.NAME]` table that was never registered: run
+  `lcsas repo add NAME MIRROR`.
+- `verify --mark-failed` needs `--location` when the volume has discs at more
+  than one.
+- A waiting burn session staged by v1.0.0-rc7 or older does not say which
+  location it is for:
+  [occasional-tasks.md](occasional-tasks.md#make-a-new-meta-disc) says what
+  to do.
+- Do not let `rustic forget --prune` run while `lcsas stage` runs.

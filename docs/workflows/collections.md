@@ -408,6 +408,12 @@ elsewhere with `lcsas burn-iso --emit-receipt` and import the receipts
 and its disc recorded, the next stage for that location leaves its
 packs out.
 
+With two collections, stage the one with a minimum fill first, and the one
+with fewer repositories before the one with more: a stage can be refused
+while packs it leaves out wait on another burn session's volumes. The owner's
+page for two collections burned on another computer, with every command in
+order, is [two-media-routine.md](../guides/two-media-routine.md).
+
 Exit codes of `stage --collection`, for a script:
 
 - 0: volumes were staged, or the only volume was below the minimum fill

@@ -396,6 +396,17 @@ Follow this schedule while you, the owner, maintain the archive.
 
    Exit code 0 and an `OK:` line mean they still work.
 
+#### When the server has no drive
+
+The commands above need a disc drive on the computer that holds the catalog. When the discs are burned and read on another computer (the writer computer, `burn-iso`), the same checks are done there and only the result is recorded in the catalog:
+
+- **Discs kept at home:** read every one once a year, on the writer computer. Record each with a `burn-iso --verify-only` receipt.
+- **Discs kept offsite:** read them on each visit, and every one at least once in three years. Take a computer with a drive along (for 100 GB discs, a BDXL drive), or bring some of the discs home and return them on the next visit. `lcsas status` warns about any disc not read for 365 days, so it will list offsite discs that are on this schedule: that is expected.
+- **The monthly test restore:** on the writer computer, from the META disc (`restore.sh` or `restore.bat`), as an heir would.
+- **The META disc:** `lcsas meta verify <MOUNT>` on the writer computer, whenever you read the discs of its location.
+
+The commands, and what to do when a disc fails, are in [two-media-routine.md](../guides/two-media-routine.md#read-the-discs-back).
+
 ### Long-term schedule
 
 For whoever holds the archive after the owner. Every disc carries this schedule in `DISC_CARE.txt` (written by `HolographicInjector.write_disc_care()` in `src/lcsas/staging/metadata.py`), so the two must say the same thing:
@@ -409,7 +420,15 @@ For the owner, re-burning all the data is `lcsas consolidate --all --execute`, t
 **Variant axes that apply:**
 - **Media type:** Both schedules apply to every media type. No disc is re-burned because of its age, whatever its media type; a disc still in service is re-burned only after a read error. LCSAS does not set a shorter schedule for BD-R LTH (organic dye) than for M-DISC; an owner who wants one can read those discs more often.
 - **Multi-repository:** The schedules are per disc, not per repository. Reading a disc back covers every repository with packs on it.
-- **Optical drive count:** Drive count sets how long the reading takes. With one drive at ~10 min/disc, a twelfth of 1000 discs (about 83) takes about 14 hours a month, and a full sweep of 1000 discs takes about a week.
+- **Optical drive count:** Drive count and media type set how long the reading takes. 1x Blu-ray is 4.5 MB/s, so reading a full disc once takes about:
+
+  | Disc | at 2x (9 MB/s) | at 4x (18 MB/s) |
+  |---|---|---|
+  | 25 GB | 45 minutes | 25 minutes |
+  | 50 GB | 1.5 hours | 45 minutes |
+  | 100 GB | 3 hours | 1.5 hours |
+
+  These are worked out from the drive speeds, not measured. Many drives read 100 GB discs slowly, so time your first one. Making the ISO image from the disc first (`dd`) and then checking the disc with it reads the disc twice. With one drive at 4x, a twelfth of 1000 discs of 25 GB (about 83) takes about 35 hours a month.
 - **Multi-copy:** Do not take both discs of a volume out of storage at the same time; that defeats having a second disc.
 - **ECC:** The RS03 margin is for restoring from a damaged disc, not a reason to keep using it. Any read error means re-burn, even when RS03 could still repair the disc.
 - **Storage stage:** These schedules cover the discs only; the mirror is checked continuously by Rustic itself.

@@ -11,6 +11,12 @@ each year, and what to do when something changes or goes wrong.
 
 ## Before you start
 
+This page is for one computer that has a disc writer. If your server has no
+drive or cannot run LCSAS itself, install the Docker image instead
+([docker-install.md](docker-install.md)), and burn on another computer
+([two-media-routine.md](two-media-routine.md)). Those pages send you back here
+for the steps they share.
+
 You need:
 
 - A Linux computer with Python 3.11 or newer, on which you may install

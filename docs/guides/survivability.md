@@ -63,9 +63,9 @@ and `volume_info.json`.
 stored on any disc for security"* but never says WHERE the owner
 put it.  Password storage strategy exists only in the owner's head.
 
-**Fix:** Add `password_hints` to config (e.g. "Paper copy in the
-home safe, USB copy in safe deposit box #1234 at First National Bank").
-Embed in `START_HERE.txt`.
+**Fix:** Add `password_hints` to config (e.g. "Ask my sister
+Ann": a person, never a place a thief could look in, and never where discs
+are kept).  Embed in `START_HERE.txt`.
 
 ### 1.4 No "get a tech person" advice — P1 ✅ (resolved)
 

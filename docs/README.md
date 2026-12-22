@@ -35,10 +35,16 @@ Task-oriented walkthroughs for running an archive and restoring from it:
 - [guides/getting-started.md](guides/getting-started.md) — for an owner,
   the first time: install, the config, the cards, the first burned and
   checked discs, the META disc. Every step is a command.
+- [guides/docker-install.md](guides/docker-install.md) — for an owner whose
+  server runs LCSAS from the Docker image: install, upgrade, going back, and
+  what changed in each release (also without Docker).
+- [guides/two-media-routine.md](guides/two-media-routine.md) — for an owner
+  with two collections on two media types, burned on another computer: the
+  monthly cycle, reading discs back, the test restore.
 - [guides/occasional-tasks.md](guides/occasional-tasks.md) — for an owner,
   afterwards: the monthly and yearly checks, a new repository or location,
-  a damaged or lost disc, a password change, a lost master catalog,
-  consolidation, a new META disc.
+  a damaged or lost disc, a password change, a lost master catalog, a lost
+  mirror, a lost computer, consolidation, a new META disc.
 - [guides/recovery-runbook.md](guides/recovery-runbook.md) — owner-side Linux
   restore context. The heir's steps are `recovery/docs/RESTORE.txt`.
 - [TROUBLESHOOTING.md](TROUBLESHOOTING.md) — diagnosing and
@@ -62,6 +68,8 @@ Task-oriented walkthroughs for running an archive and restoring from it:
 
 ## Development
 
+- [development/maintaining.md](development/maintaining.md) — who maintains
+  LCSAS after v1.0.0, how a fix is released, and when a drill runs again.
 - [development/roadmap.md](development/roadmap.md) — phased development plan and
   roadmap.
 - [adr/](adr/) — architecture decision records:
