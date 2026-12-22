@@ -31,6 +31,20 @@ _HAS_DURABLE_LINK = f"""EXISTS (
       AND v.status IN {_DURABLE_SQL}
 )"""
 
+# #1292: "an ACTIVE disc at location L belongs to durable volume hv".
+# Boolean SQL over a ``volumes`` row aliased ``hv``; it takes one
+# positional ``?``, the location name.  The one test of "at L" that
+# _HELD_AT_LOCATION and the #657 snapshot filter of a location stage
+# (get_archived_pack_ids, archived_pack_labels with a location) share,
+# so the packs a location stage counts as held are exactly those its
+# pool leaves out.
+_DISC_AT_LOCATION = f"""(hv.status IN {_DURABLE_SQL} AND EXISTS (
+    SELECT 1 FROM volume_copies hvc
+    WHERE hvc.volume_id = hv.volume_id
+      AND hvc.location = ?
+      AND hvc.status = 'ACTIVE'
+))"""
+
 # #680: the ONE definition of "pack p is held at location L".  Boolean
 # SQL over a ``packs`` row aliased ``p``; it takes one positional ``?``,
 # the location name.  Held = p is not pruned and an ACTIVE disc at L
@@ -41,11 +55,8 @@ _HAS_DURABLE_LINK = f"""EXISTS (
 _HELD_AT_LOCATION = f"""(p.is_pruned = 0 AND EXISTS (
     SELECT 1 FROM volume_packs hvp
     JOIN volumes hv ON hv.volume_id = hvp.volume_id
-    JOIN volume_copies hvc ON hvc.volume_id = hv.volume_id
     WHERE hvp.pack_id = p.pack_id
-      AND hvc.location = ?
-      AND hvc.status = 'ACTIVE'
-      AND hv.status IN {_DURABLE_SQL}
+      AND {_DISC_AT_LOCATION}
 ))"""
 
 # Q33 / ADR 0003: the ONE definition of a lost volume, "a burned volume
@@ -976,24 +987,44 @@ def get_location_summary(
 # ---------------------------------------------------------------------------
 
 
-def get_archived_pack_ids(conn: sqlite3.Connection, repo_id: str) -> set[str]:
+def get_archived_pack_ids(
+    conn: sqlite3.Connection, repo_id: str, location: str | None = None,
+) -> set[str]:
     """Pack IDs (file names) of a repository that are on a durable volume.
 
     #657: ``lcsas stage`` puts a snapshot on a disc only when every pack
     it needs is on a durable volume or in the session being staged.
     Pruned packs are included: a pack on a burned disc is still there.
+
+    #1292: with *location*, only the durable volumes with a disc in
+    service (ACTIVE) at *location* count (``_DISC_AT_LOCATION``), so a
+    stage for one location (``--collection``, ``--for-location``) puts
+    on its discs only the snapshots that location's discs restore alone.
     """
-    rows = conn.execute(
-        f"""SELECT p.sha256 FROM packs p
-           WHERE p.repo_id = ?
-             AND {_HAS_DURABLE_LINK}""",
-        (repo_id,),
-    ).fetchall()
+    if location is None:
+        rows = conn.execute(
+            f"""SELECT p.sha256 FROM packs p
+               WHERE p.repo_id = ?
+                 AND {_HAS_DURABLE_LINK}""",
+            (repo_id,),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            f"""SELECT p.sha256 FROM packs p
+               WHERE p.repo_id = ?
+                 AND EXISTS (
+                     SELECT 1 FROM volume_packs hvp
+                     JOIN volumes hv ON hv.volume_id = hvp.volume_id
+                     WHERE hvp.pack_id = p.pack_id
+                       AND {_DISC_AT_LOCATION})""",
+            (repo_id, location),
+        ).fetchall()
     return {r[0] for r in rows}
 
 
 def archived_pack_labels(
     conn: sqlite3.Connection, repo_id: str | None,
+    location: str | None = None,
 ) -> dict[str, tuple[int, list[str]]]:
     """#1231: each pack of a repository that is on a durable volume, with
     its size and the labels of those volumes; with *repo_id* None, of
@@ -1007,15 +1038,27 @@ def archived_pack_labels(
     was replaced by consolidation (or lost), and a DESTROYED one is gone:
     none of them is named.  Pruned packs are included, as there; the
     caller leaves out those the set's index no longer lists.
+
+    #1292: with *location*, as :func:`get_archived_pack_ids` with it:
+    only the durable volumes with a disc in service at *location*, for
+    the packs and for the labels.  A pack list on a disc of a location
+    stage then names only discs that location has: tiers 2 and 2b of
+    restore.sh gather every pack a list names, and would ask the heir
+    for discs kept at another location.
     """
+    at_location = "" if location is None else f"AND {_DISC_AT_LOCATION}"
+    params: tuple[str | None, ...] = (repo_id, repo_id)
+    if location is not None:
+        params += (location,)
     rows = conn.execute(
-        f"""SELECT p.sha256, p.size_bytes, v.label
+        f"""SELECT p.sha256, p.size_bytes, hv.label
            FROM packs p
            JOIN volume_packs vp ON vp.pack_id = p.pack_id
-           JOIN volumes v ON v.volume_id = vp.volume_id
+           JOIN volumes hv ON hv.volume_id = vp.volume_id
            WHERE (? IS NULL OR p.repo_id = ?)
-             AND v.status IN {_DURABLE_SQL}""",
-        (repo_id, repo_id),
+             AND hv.status IN {_DURABLE_SQL}
+             {at_location}""",
+        params,
     ).fetchall()
     found: dict[str, tuple[int, list[str]]] = {}
     for sha256, size, label in rows:
