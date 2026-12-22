@@ -80,8 +80,8 @@ def test_the_full_names_still_parse() -> None:
 
 _BURN_MEDIA = ("lcsas: lcsas burn --media was removed: a burn session keeps "
                "the media type it was staged with; choose it with lcsas "
-               "stage --media, or with the media_type of lcsas stage "
-               "--collection")
+               "stage --media, or with the media_type or media_types of "
+               "lcsas stage --collection")
 _BURN_REPO = ("lcsas: lcsas burn --repo was removed: a burn session burns "
               "every volume it was staged with; choose the repositories "
               "with lcsas stage --repo")
