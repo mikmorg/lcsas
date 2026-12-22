@@ -312,6 +312,18 @@ class ReceiptImport:
                     "number first, as 'The master catalog is lost' in "
                     "docs/guides/occasional-tasks.md says, then import the "
                     "receipts again.")
+            elif seq is not None:
+                # #1299: a number this archive gave out: its volume was
+                # deleted, so the disc is one the catalog will never know.
+                logger.warning(
+                    f"Volume '{label}' not found, skipping. This archive "
+                    "has given out that label number, so the volume was "
+                    "deleted since it was staged ('lcsas session abort' or "
+                    "'lcsas catalog reconcile --fix'), or the disc is of "
+                    "another archive. If it was deleted, its packs go on a "
+                    "volume with a new label, and the disc counts at no "
+                    "location: do not keep it with the others. Mark it "
+                    "void or destroy it, and delete that copy of the ISO.")
             else:
                 logger.warning(f"Volume '{label}' not found, skipping.")
             return Imported.REFUSED

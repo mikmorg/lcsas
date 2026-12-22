@@ -371,6 +371,32 @@ def test_import_of_a_receipt_above_the_mark_names_the_rebuild(
         conn.close()
 
 
+def test_import_of_a_receipt_of_a_deleted_volume_says_what_the_disc_is(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+):
+    """#1299: a disc burned from an ISO left over from an aborted session.
+    Its number was given out, so the volume was deleted: the refusal says
+    not to keep the disc with the others."""
+    config = _make_config(tmp_path, num_repos=1)
+    db = _new_catalog(config)
+    _stage_volume(db, 4)
+    conn = get_connection(db)
+    try:
+        conn.execute("DELETE FROM volume_copies")
+        conn.execute("DELETE FROM volumes")
+        conn.commit()
+        run = ReceiptImport(conn)
+        with caplog.at_level("WARNING"):
+            assert run.import_file(_write_receipt(
+                tmp_path / "elsewhere", 4)) is Imported.REFUSED
+        assert f"Volume '{_label(4)}' not found, skipping." in caplog.text
+        assert "the volume was deleted" in caplog.text
+        assert "do not keep it with the others" in caplog.text
+        assert "above every label" not in caplog.text
+    finally:
+        conn.close()
+
+
 # ---------------------------------------------------------------------------
 # #1205: the guide's restore leaves a dead command's -wal behind
 # ---------------------------------------------------------------------------
