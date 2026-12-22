@@ -146,16 +146,29 @@ rustic backup "$LCSAS_SRC"
 iso="$(staged_iso CD700)"
 label="$(basename "$iso" .iso)"
 echo "staged: $label.iso, $(stat -c %s "$iso") bytes"
-"$HERE/lcsas" verify "$label" --iso
-in_image dvdisaster -i "$iso" -t > /dev/null || fail "dvdisaster -t refuses the ISO image"
-
 copy="$LCSAS_ROOT/damaged.iso"
 cp "$iso" "$copy"
 # 2 MB of zeros over the pack data: well under what RS03 repairs here.
 dd if=/dev/zero of="$copy" bs=1M seek=1 count=2 conv=notrunc status=none
-! in_image dvdisaster -i "$copy" -t > /dev/null || fail "dvdisaster -t passes a damaged ISO image"
-in_image dvdisaster -i "$copy" -f > /dev/null || true  # exits 1 on a good repair too (#305)
-cmp "$iso" "$copy" || fail "dvdisaster did not repair the damaged ISO image"
-echo "a damaged copy was repaired to the same bytes"
+
+# Each pass over a CD takes minutes.  The checks of the good image only read
+# it, and the repair works on its own copy, so they run at the same time.
+check_good_image() {
+    "$HERE/lcsas" verify "$label" --iso || fail "lcsas verify --iso refuses the ISO image"
+    in_image dvdisaster -i "$iso" -t > /dev/null || fail "dvdisaster -t refuses the ISO image"
+    echo "dvdisaster accepts the ISO image"
+}
+check_repair() {
+    ! in_image dvdisaster -i "$copy" -t > /dev/null || fail "dvdisaster -t passes a damaged ISO image"
+    in_image dvdisaster -i "$copy" -f > /dev/null || true  # exits 1 on a good repair too (#305)
+    cmp "$iso" "$copy" || fail "dvdisaster did not repair the damaged ISO image"
+    echo "a damaged copy was repaired to the same bytes"
+}
+check_good_image & good=$!
+check_repair & repair=$!
+failed=0
+wait "$good" || failed=1
+wait "$repair" || failed=1
+[ "$failed" -eq 0 ] || exit 1
 
 say "PASSED: $LCSAS_IMAGE"
