@@ -294,7 +294,11 @@ def _where_the_discs_are_lines(
     that keeps a data disc, with how many, on which media and the drive
     they need; a fill-in blank before the first burn.  Label numbers run
     across the whole archive, so one location's discs skip numbers; the
-    count tells the heir whether that location's discs are all there."""
+    count tells the heir whether that location's discs are all there.
+
+    #1313: a location whose discs do not hold every backup (it is
+    behind another, lost a disc, or keeps only some backup sets) is
+    named, with the discs to use instead and the disc to start with."""
     from lcsas.config.media import media_type_text
 
     lines = ["", "WHERE THE DISCS ARE"]
@@ -313,12 +317,64 @@ def _where_the_discs_are_lines(
                              "    ", "    ")
     complete = [loc.name for loc in locations if loc.complete]
     if len(complete) > 1:
-        places = (", at ".join(complete[:-1])) + f" and at {complete[-1]}"
         either = "either" if len(complete) == 2 else "any one"
         lines += _card_lines(
-            f"The data discs at {places} each hold every backup set: "
-            f"{either} location's discs alone are enough.", "  ", "  ")
+            f"The data discs at {_at_each(complete, 'and')} each hold "
+            f"every backup set: {either} location's discs alone are "
+            "enough.", "  ", "  ")
+    # #1313: a location whose discs lack what other discs hold is
+    # named, with the discs to use instead.
+    behind = [loc.name for loc in locations if not loc.complete]
+    if behind and complete:
+        every = ("both locations'" if len(locations) == 2
+                 else "every location's")
+        lines += _card_lines(
+            f"The data discs at {_at_each(behind, 'and')} do not hold "
+            f"every backup: use the discs at {_at_each(complete, 'or')}, "
+            f"or {every} discs together.  Start with the "
+            "highest-numbered disc kept at "
+            f"{_at_each(complete, 'or')}.", "  ", "  ")
+    elif len(behind) > 1:
+        lines += _card_lines(
+            "No location's discs hold every backup on their own: use "
+            "every location's discs together.", "  ", "  ")
+    elif behind:
+        lines += _card_lines(
+            f"The data discs at {behind[0]} do not hold every backup: "
+            "use every data disc you have.", "  ", "  ")
     return lines
+
+
+def _at_each(names: Sequence[str], joiner: str) -> str:
+    """``A``, ``A and at B``, ``A, at B and at C`` (*joiner*: and, or):
+    the names after "at" in a sentence of the estate card."""
+    if len(names) == 1:
+        return names[0]
+    return ", at ".join(names[:-1]) + f" {joiner} at {names[-1]}"
+
+
+def _other_labels_lines(locations: Sequence[DiscLocation]) -> list[str]:
+    """The estate card's lines on discs with other labels (#1294).
+
+    #1313: "that location's discs are enough on their own" is printed
+    only while every location listed holds every backup set.  With a
+    location that does not, or none listed yet, the line points at
+    WHERE THE DISCS ARE, which names it (or is the blank to fill in).
+    """
+    if locations and all(loc.complete for loc in locations):
+        return [
+            "                (discs with the same label hold the same data;",
+            "                discs with other labels may be another",
+            "                location's discs: they hold the same backups",
+            "                packed differently, and that location's discs",
+            "                are enough on their own for the backup sets",
+            "                kept there)",
+        ]
+    return [
+        "                (discs with the same label hold the same data;",
+        "                discs with other labels may be another",
+        "                location's discs: see WHERE THE DISCS ARE)",
+    ]
 
 
 def _estate_card_text(
@@ -391,12 +447,7 @@ def _estate_card_text(
         *_card_lines(repos_line, "  Backup sets : ", " " * 16),
         f"  Data discs  : {count}, labeled {label_prefix}_*",
         # #1294: a location's discs are labeled apart from another's.
-        "                (discs with the same label hold the same data;",
-        "                discs with other labels may be another",
-        "                location's discs: they hold the same backups",
-        "                packed differently, and that location's discs",
-        "                are enough on their own for the backup sets",
-        "                kept there)",
+        *_other_labels_lines(locations),
         "  META disc   : LCSAS_META, the restore tools (use the newest)",
         *_retired_card_lines(retired_sets),
         *_where_the_discs_are_lines(locations, blank),
@@ -447,7 +498,9 @@ def _estate_card_text(
     if split_repos:
         lines += [
             "",
-            "SOME PASSWORDS ARE SPLIT INTO SHARE CARDS",
+            # #1313: "SOME" only when a backup set is not split.
+            ("SOME PASSWORDS ARE SPLIT INTO SHARE CARDS" if unsplit_repos
+             else "EVERY PASSWORD IS SPLIT INTO SHARE CARDS"),
             *[
                 line
                 for name, (k, n) in split_repos.items()
