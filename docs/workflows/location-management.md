@@ -34,6 +34,11 @@ disc is in hand.
 **Purpose:** Register a named location so disc records (`volume_copies` rows)
 can reference it via foreign key.
 
+**Choosing the name:** the name is printed on the estate card and on the
+discs, so give an offsite location a neutral name (`offsite`, not the
+name or address of the place) that tells whoever finds a disc nothing
+about where the other discs are kept.
+
 **Prerequisites:**
 - `--config` pointing at a valid LCSAS config (the command refuses to run
   without it — the config check at the top of `cmd_location()`,

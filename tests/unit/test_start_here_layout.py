@@ -86,8 +86,14 @@ def test_margin_and_width(tmp_path, split):
     plain.mkdir()
     root = plain / "staging"
     root.mkdir()
+    # The same two sets (indented, so not compared): two sets split
+    # alike get the per-set heading (#1288), whatever the inserts.
     HolographicInjector(root).write_start_here(LCSASConfig(
         mirror_base_path=plain, staging_path=root, db_path=plain / "db",
+        repositories={
+            name: RepositoryConfig(name=name, mirror_path=plain / name)
+            for name in ("family", "work")
+        },
         **kw,
     ))
     fixed = {line for line in
@@ -101,7 +107,10 @@ def test_margin_and_width(tmp_path, split):
     assert ("or any computer repair shop that knows Linux and can read the "
             "RESTORE_INSTRUCTIONS.txt file") in flat
     if split:
-        assert "YOUR PASSWORD IS SPLIT INTO 3 SHARE CARDS" in lines
+        # #1288: two sets split alike, each with its own cards.
+        assert "SOME PASSWORDS ARE SPLIT INTO SHARE CARDS" in lines
+        assert "      family : any 2 of 3 share cards" in lines
+        assert "      work   : any 2 of 3 share cards" in lines
 
 
 def test_box_is_square(tmp_path):

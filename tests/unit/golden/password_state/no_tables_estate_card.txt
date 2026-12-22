@@ -12,8 +12,16 @@ WHAT THIS IS
 WHAT IS ON THE DISCS
   Backup sets : ______________________________
   Data discs  : ______________________________, labeled T_*
-                (discs with the same label hold the same data)
+                (discs with the same label hold the same data;
+                discs with other labels may be another
+                location's discs: they hold the same backups
+                packed differently, and that location's discs
+                are enough on their own for the backup sets
+                kept there)
   META disc   : LCSAS_META, the restore tools (use the newest)
+
+WHERE THE DISCS ARE
+  ______________________________
 
 WHERE THE PASSWORD IS KEPT
   In the fire safe, top shelf
@@ -30,14 +38,16 @@ FIRST STEP — start the restore
   lists them): the newest data disc, the backup set, the folder
   to restore into, then the password.
 
-THE PASSWORD IS SPLIT INTO SHARE CARDS
-  Any 2 of 3 share cards reconstruct the
-  password; fewer reveal nothing.  Share holders:
+SOME PASSWORDS ARE SPLIT INTO SHARE CARDS
+  documents: any 2 of 3 share cards rebuild its password
+  photos: any 2 of 3 share cards rebuild its password
+  Fewer cards reveal nothing.  Share holders (and backup set):
     1. ______________________   2. ______________________
-    3. ______________________
-  When the restore gets to the password, it asks for the share
-  cards instead: type the words of one card at each question
-  (each share card says how).
+    3. ______________________   4. ______________________
+    5. ______________________   6. ______________________
+  For a split backup set, when the restore gets to the
+  password it asks for the share cards instead: type the words
+  of one card at each question (each share card says how).
   If the restore does not ask for the cards, rebuild the
   password by hand: put each card's words in a text file,
   then on the LCSAS_META disc run

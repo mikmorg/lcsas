@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from lcsas.config.media import MediaType
+from lcsas.config.media import MediaType, human_bytes, media_type_text
 from lcsas.config.settings import LCSASConfig
 from lcsas.db.models import Pack, Volume
 from lcsas.db.repos import RetiredSet
@@ -357,14 +357,18 @@ def measure_disc_metadata(
 class SplitView:
     """Which repositories' passwords are split into share cards (#587).
 
-    ``uniform`` is the ``(K, N)`` when the whole archive is split alike —
-    every backup set the pages list (each repository table, and each
-    active catalog repository with no table: :func:`untabled_sets`)
-    split with the same K/N, or a config with no repositories and
-    ``key_split`` set.  The heir text is then exactly the archive-wide
-    text it always was.  Otherwise (``uniform`` None) the text names each
-    split backup set with its own K/N (``by_repo``) and the backup sets
-    with an ordinary password (``unsplit``).
+    ``uniform`` is the ``(K, N)`` when the archive has one password and
+    it is split: exactly ONE backup set is listed (a repository table,
+    or an active catalog repository with no table:
+    :func:`untabled_sets`) and it is split, or a config with no
+    repositories, no catalog repository and ``key_split`` set.  The heir
+    text is then exactly the single-password text it always was.
+    Otherwise (``uniform`` None) the text names each split backup set
+    with its own K/N (``by_repo``) and the backup sets with an ordinary
+    password (``unsplit``).  Several sets split alike are listed one by
+    one too (#1288, owner decision (a)): each set has its own password
+    and its own share cards, so two sets split 2-of-3 are six cards in
+    two groups, not three cards for one password.
     """
 
     by_repo: dict[str, tuple[int, int]]
@@ -396,13 +400,13 @@ def split_view(
     (:func:`untabled_sets`; stage allows one only with
     ``allow_unverified_repo_format``), each by its catalog name with its
     stated split, as its marker names it (#1261).  One K/N for the whole
-    archive only when every set listed is split alike.
+    archive only when exactly one set is listed and it is split
+    (#1288): several sets split alike are each listed by name.
 
     A config with no repository table states the split of the active
-    catalog repositories: one K/N for the whole archive when they all
-    agree; otherwise (only split drift can make them disagree) each by
-    its name, as its marker names it.  With no catalog repository,
-    ``[defaults]``.
+    catalog repositories: one K/N for the whole archive when there is
+    exactly one; otherwise each by its name, as its marker names it
+    (#1288).  With no catalog repository, ``[defaults]``.
     """
     if states is None:
         from lcsas.db.password_state import password_states
@@ -429,8 +433,9 @@ def split_view(
     if not by_repo:
         return None
     unsplit = tuple(sorted(set(listed) - set(by_repo)))
-    kns = set(by_repo.values())
-    uniform = next(iter(kns)) if not unsplit and len(kns) == 1 else None
+    # #1288: one password only when one set is listed; each set has its
+    # own cards, however alike their splits are.
+    uniform = next(iter(by_repo.values())) if len(listed) == 1 else None
     return SplitView(by_repo=by_repo, unsplit=unsplit, uniform=uniform)
 
 
@@ -483,9 +488,10 @@ def _untabled_view(
     if not by_repo:
         return None
     unsplit = tuple(sorted({s.name for s in catalog} - set(by_repo)))
-    kns = set(by_repo.values())
-    if not unsplit and len(kns) == 1:
-        return SplitView(by_repo={}, unsplit=(), uniform=next(iter(kns)))
+    if len(catalog) == 1:
+        # #1288: one set, so one password: the single-password text.
+        return SplitView(by_repo={}, unsplit=(),
+                         uniform=next(iter(by_repo.values())))
     return SplitView(by_repo=by_repo, unsplit=unsplit, uniform=None)
 
 
@@ -749,8 +755,9 @@ def share_recovery_lines(
     then a blank line.  Only
     emitted when a password is actually split (``split_view``); called
     without a split it shows the config's archive-wide K/N.  An archive
-    split alike throughout gets the archive-wide text; a mixed archive
-    (#587) gets a list of the split repositories, each with its own K/N.
+    of one split backup set gets the single-password text; any other
+    (#587, #1288: several sets, even split alike) gets a list of the
+    split repositories, each with its own K/N.
 
     Each K/N is the stated split of *states* (``split_view``: the record
     on a catalog that can record splits, KEY-08, #1160 fork 1), so the
@@ -764,25 +771,8 @@ def share_recovery_lines(
     return [*_share_card_section(view, disc=disc), ""]
 
 
-def _human_bytes(n: int) -> str:
-    """A byte count in the units an heir reads on a disc box (GB, MB, KB)."""
-    for unit, size in (("GB", 10**9), ("MB", 10**6), ("KB", 10**3)):
-        if n >= size:
-            return f"{n / size:.1f} {unit}"
-    return f"{n:,} bytes"
-
-
 def _packs_text(count: int) -> str:
     return f"{count:,} pack" if count == 1 else f"{count:,} packs"
-
-
-def _media_type_text(name: str) -> str:
-    """``BD25`` -> ``BD25 (25.0 GB BD-R)``; an unknown name is shown as is."""
-    try:
-        media = MediaType[name]
-    except KeyError:
-        return name
-    return f"{name} ({_human_bytes(media.capacity_bytes)} {media.family})"
 
 
 def _prepared_text(created_at: str | None) -> str:
@@ -847,7 +837,7 @@ def render_volume_info_txt(
         names = repo_names or {}
         repo_rows: list[str] = []
         for repo, (count, size) in sorted(per_repo.items()):
-            amount = f"{_packs_text(count)}, {_human_bytes(size)}"
+            amount = f"{_packs_text(count)}, {human_bytes(size)}"
             name = (names.get(repo) or "").strip()
             # The name (wrapped: it may be 128 characters), then the ID
             # (a UUID is 36) and the amount on lines of their own, so
@@ -863,7 +853,7 @@ def render_volume_info_txt(
         repo_rows = repo_rows or ["(not recorded)"]
         repo_text = f"\n{pad}".join(repo_rows)
         total = sum(p.size_bytes for p in packs)
-        pack_text = f"{_packs_text(len(packs))}, {_human_bytes(total)} in all"
+        pack_text = f"{_packs_text(len(packs))}, {human_bytes(total)} in all"
     else:
         repo_text = "(not listed in this file)"
         pack_text = "(not listed in this file)"
@@ -874,6 +864,9 @@ def render_volume_info_txt(
         "\n"
         "This disc is part of an LCSAS backup archive.  Every disc with\n"
         "the same label holds the same data, so any one of them will do.\n"
+        "Discs with other labels may be another location's discs: they\n"
+        "hold the same backups packed differently, and that location's\n"
+        "discs are enough on their own for the backup sets kept there.\n"
         "Labels are numbered in order.  Some numbers are never used (set\n"
         "aside for a disc that was not made), so a gap in the numbers does\n"
         "not by itself mean that a disc is missing.\n"
@@ -882,7 +875,7 @@ def render_volume_info_txt(
         f"{place_line}"
         f"  Prepared on:   {prepared}\n"
         f"  Made with:     LCSAS version {__version__}\n"
-        f"  Media type:    {_media_type_text(volume.media_type)}\n"
+        f"  Media type:    {media_type_text(volume.media_type)}\n"
         f"  Backup sets:   {repo_text}\n"
         f"  Packs:         {pack_text}\n"
         "\n"
@@ -2193,6 +2186,7 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
         restore_doc: str = "RESTORE_INSTRUCTIONS.txt",
         list_sets: bool = True,
         states: PasswordStates | None = None,
+        media_type: MediaType | None = None,
     ) -> None:
         """Write a sanitized config summary to the staging root.
 
@@ -2212,12 +2206,17 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
                 with: an active catalog repository with no table is
                 listed too (#1261, :func:`backup_set_names`), as on
                 START_HERE.txt.
+            media_type: a data disc's own media type, the volume's
+                (#1293): a collection's volume is staged on the
+                collection's media type, not ``[defaults]``'s.  None
+                (the META disc) names ``[defaults] media_type``.
         """
+        shown = media_type or config.default_media_type
         lines = [
             "LCSAS CONFIGURATION SUMMARY",
             "===========================",
             "",
-            f"Media type:      {config.default_media_type.name}",
+            f"Media type:      {shown.name}",
             # Not default_ecc_redundancy_pct: that key is ignored (#699).
             "ECC:             dvdisaster RS03, filling the disc",
             f"Label prefix:    {config.label_prefix}",
@@ -2259,24 +2258,37 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
 
         self._write_text("CONFIG_SUMMARY.txt", "\n".join(lines))
 
-    def write_disc_care(self, config: LCSASConfig | None = None) -> None:
+    def write_disc_care(
+        self, config: LCSASConfig | None = None, *,
+        media_type: MediaType | None = None,
+    ) -> None:
         """Write DISC_CARE.txt with media storage guidance.
 
         This standalone file provides detailed disc care instructions
-        beyond the brief summary in START_HERE.txt.
+        beyond the brief summary in START_HERE.txt.  When the discs
+        it speaks for use a 100 GB BDXL media type (``BDXL100`` /
+        ``MDISC100``), the DRIVE AVAILABILITY section leads with a hard
+        warning that a BDXL-capable drive is mandatory; the generic
+        BDXL caveat is always there.
 
         Args:
-            config: LCSAS configuration.  When the archive's
-                ``default_media_type`` is a 100 GB BDXL media type
-                (``BDXL100`` / ``MDISC100``), the DRIVE AVAILABILITY
-                section leads with a hard warning that a BDXL-capable
-                drive is mandatory.  ``None`` (meta disc callers
-                without config) yields only the generic BDXL caveat.
+            config: the META disc's config (#1293): it speaks for every
+                disc of the archive, so it warns when ``[defaults]`` or
+                any ``[collections.<name>]`` uses 100 GB media.  Ignored
+                when *media_type* is given.  ``None`` (a META disc built
+                without config) yields only the generic caveat.
+            media_type: a data disc's own media type, the volume's
+                (#1293): it warns when that disc is 100 GB media,
+                whatever ``[defaults]`` says.
         """
-        uses_bdxl = config is not None and config.default_media_type in (
-            MediaType.BDXL100,
-            MediaType.MDISC100,
-        )
+        if media_type is not None:
+            uses_bdxl = media_type.needs_bdxl
+        elif config is not None:
+            uses_bdxl = config.default_media_type.needs_bdxl or any(
+                (c.media_type or config.default_media_type).needs_bdxl
+                for c in config.collections.values())
+        else:
+            uses_bdxl = False
 
         text = """\
 DISC CARE & STORAGE GUIDE

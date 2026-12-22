@@ -268,6 +268,17 @@ DEV_ONLY_RECOVERY_FILES = frozenset({
 DEV_ONLY_DOC_DIRS = frozenset({"development/recovery"})
 
 
+def about_size(n: int) -> str:
+    """*n* bytes as the heir pages round a size: one decimal in TB or
+    GB, whole MB below 1 GB (#1296)."""
+    for unit, size in (("TB", 10**12), ("GB", 10**9)):
+        if n >= size:
+            return f"{n / size:.1f} {unit}"
+    if n >= 10**6:
+        return f"{n // 10**6} MB"
+    return "less than 1 MB"
+
+
 def _skip_relpaths(
     src_root: Path, skipped: Collection[str],
 ) -> Callable[[str, list[str]], set[str]]:
@@ -2027,6 +2038,32 @@ class MetaVolumeBuilder:
         except Exception:  # pragma: no cover - malformed catalog
             return {}
 
+    def _archive_bytes(self) -> int | None:
+        """The archive's size when this disc is built, from the catalog
+        (#1296): every pack on a disc that still exists, each counted
+        once (another location's discs hold the same packs packed
+        differently).  The packs are what the restore's pack cache
+        copies.  None with no catalog, no pack on a disc, or a catalog
+        that cannot say: a catalog oddity must never block a meta disc.
+        Not filtered on ``packs.is_pruned``, like
+        :meth:`_read_packs_on_discs`: a pruned pack still on a disc is
+        still read."""
+        if self._catalog_db_path is None:
+            return None
+        try:
+            with read_catalog(Path(self._catalog_db_path)) as conn:
+                row = conn.execute(
+                    "SELECT COALESCE(SUM(size_bytes), 0) FROM packs "
+                    "WHERE pack_id IN ("
+                    " SELECT vp.pack_id FROM volume_packs vp"
+                    " JOIN volumes v ON v.volume_id = vp.volume_id"
+                    " WHERE v.status != 'DESTROYED')"
+                ).fetchone()
+        except Exception:  # a catalog without the pack tables
+            return None
+        total = int(row[0]) if row is not None else 0
+        return total or None
+
     def _record_metadata_skip(
         self, repo_id: str, mirror_path: str, detail: str,
         retired: bool = False, packs_on_discs: int = 0,
@@ -2334,6 +2371,8 @@ class MetaVolumeBuilder:
         from lcsas.staging.metadata import HolographicInjector
 
         injector = HolographicInjector(self._output)
+        # #1293: the META disc speaks for every data disc, so it warns of
+        # 100 GB media when [defaults] or any collection uses it.
         injector.write_disc_care(self._config)
         if self._config is not None:
             _write_and_sync(self._output / "PASSWORD_INFO.txt",
@@ -2453,6 +2492,18 @@ class MetaVolumeBuilder:
         about_block = ""
         key_hints_block = ""
         contact_block = ""
+        # #1296: the free space a restore takes: the pack cache grows
+        # toward the whole archive's size, on top of the restored files.
+        # The size is the catalog's at build time: an estimate, since
+        # discs added later make it grow.
+        archive_bytes = self._archive_bytes()
+        if archive_bytes is None:
+            size_block = "    Typical archives are 10 GB to several TB.\n"
+        else:
+            size_block = (
+                "    When this disc was made, the archive was about\n"
+                f"    {about_size(archive_bytes)}; more if discs were added "
+                "since.\n")
         if config is not None:
             owner_text = OwnerText.of(config)
             owner = (owner_text.archive_owner
@@ -2573,10 +2624,13 @@ WHAT YOU NEED
     password split into share cards, how to rebuild it by hand.
     This disc does not list them: a backup set added after it
     was made would be missing.
-  * Enough free disk space on your computer for the restored
-    files.  Typical archives are 10 GB to several TB.
-  * A USB Blu-ray reader (or any optical drive that can read
-    the disc format used by this archive).
+  * Enough free disk space on your computer: about the size of
+    the whole archive (the restore keeps a copy of what it reads
+    from the discs), plus the size of the files you restore.
+{size_block}  * A USB Blu-ray reader (or any optical drive that can read
+    the disc format used by this archive).  100 GB discs (BDXL,
+    M-DISC 100) need a drive that says it reads BDXL: many
+    Blu-ray drives do not.
 
 IF A DISC WILL NOT READ
 
