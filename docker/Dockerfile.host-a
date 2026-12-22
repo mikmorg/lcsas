@@ -5,30 +5,88 @@
 # (buster) NAS: buster ships Python 3.7, and LCSAS requires >= 3.11
 # (tomllib in config/settings.py, StrEnum in iso/xorriso.py).
 #
-# Debian 12 supplies every external tool at or above its enforced floor,
-# so nothing here is compiled from source:
+# Where each external tool comes from, and the oldest version LCSAS takes:
 #
-#   python3     3.11.2   >= 3.11    pyproject.toml requires-python
-#   xorriso     1.5.4    >= 1.4.0   burn/orchestrator.py (check_binary_version)
-#   dvdisaster  0.79.5   >= 0.79.0  burn/orchestrator.py (check_binary_version)
+#   python3     3.11.2        >= 3.11    Debian 12   pyproject.toml requires-python
+#   xorriso     1.5.4         >= 1.4.0   Debian 12   burn/tool_versions.py
+#   dvdisaster  0.79.10-pl6   >= 0.79.6  built here  burn/tool_versions.py
+#   rustic      0.11.2                   downloaded  (absent from Debian)
 #
-# Only rustic is absent from Debian; it is pinned below.
+# Debian 12's own dvdisaster is 0.79.5, which does not know 100 GB media
+# (BDXL triple layer came in 0.79.6), so every stage on them failed (#1300).
+# The first build stage below compiles the source release pinned in
+# recovery/UPSTREAM.sha256 instead.
+#
+# What a rebuild gives (#1300): the base image is pinned by digest, and
+# rustic and dvdisaster by SHA-256.  The apt packages are not pinned (Debian
+# drops the old version of a package when it updates it); the build prints
+# their versions, and docker/smoke-test prints them again from the finished
+# image.  To keep one exact image, keep its `docker save` tarball.
+#
+# After any change here run docker/smoke-test; CI builds the image and runs
+# it too (.github/workflows/docker-image.yml).
 #
 # This image is host A ONLY.  It never touches optical hardware, so it
 # needs no device passthrough and runs fine unprivileged.  Burning happens
 # on the host with the drive via `lcsas burn-iso`, which needs no catalog
 # and no mirror.  See docs/workflows/burn-iso-portable.md.
 
-FROM debian:12-slim
+# debian:12-slim, its multi-architecture index digest read on 2026-12-22.  To
+# move to a newer one, take the digest from
+# `docker buildx imagetools inspect debian:12-slim`, rebuild and run the
+# smoke test.
+ARG DEBIAN_BASE=debian:12-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 
+# ---- dvdisaster, command-line build ----------------------------------------
+FROM ${DEBIAN_BASE} AS dvdisaster-build
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        gcc \
+        libc6-dev \
+        libglib2.0-dev \
+        make \
+        pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+
+# The SAME source tarball recovery/UPSTREAM.sha256 pins and the meta disc
+# carries (test_dockerfile_dvdisaster_pin_parity.py holds the two together).
+ARG DVDISASTER_VERSION=0.79.10-pl6
+ARG DVDISASTER_TARBALL=dvdisaster-0.79.10-pl6.tar.gz
+ARG DVDISASTER_SHA256=f302b92df53abde1fb239230fc4c8b1fc425405c0ba59da3e2ba85c30f5320cc
+
+# --with-gui=no leaves out GTK; glib is still needed (its CHANGELOG, 0.79.10).
+# --with-nls=no: no translations, so no gettext.  --with-embedded-src-path=no:
+# the program does not look for files in this stage's source folder.
+WORKDIR /build
+RUN curl -fsSL -o "/tmp/${DVDISASTER_TARBALL}" \
+      "https://codeload.github.com/speed47/dvdisaster/tar.gz/refs/tags/v${DVDISASTER_VERSION}" \
+ && echo "${DVDISASTER_SHA256}  /tmp/${DVDISASTER_TARBALL}" | sha256sum -c - \
+ && tar -xzf "/tmp/${DVDISASTER_TARBALL}" --strip-components=1 \
+ && ./configure --prefix=/usr/local --with-gui=no --with-nls=no \
+      --with-embedded-src-path=no \
+ && make -j"$(nproc)" \
+ && ./dvdisaster --version
+
+# ---- the image -------------------------------------------------------------
+FROM ${DEBIAN_BASE}
+
+# libglib2.0-0 is the one library the dvdisaster built above needs beyond libc.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         python3 \
         python3-zstandard \
         xorriso \
-        dvdisaster \
+        libglib2.0-0 \
         ca-certificates \
         curl \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && echo "apt packages in this image:" \
+    && dpkg-query -W python3 python3-zstandard xorriso libglib2.0-0 libc6
+
+COPY --from=dvdisaster-build /build/dvdisaster /usr/local/bin/dvdisaster
+COPY --from=dvdisaster-build /build/COPYING /usr/local/share/doc/dvdisaster/COPYING
+RUN dvdisaster --version
 
 # rustic v0.11.2, static musl — deliberately the SAME artifact pinned in
 # recovery/UPSTREAM.sha256 as the tier-2 recovery reader bundled onto the

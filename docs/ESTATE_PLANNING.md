@@ -56,11 +56,19 @@ This document provides a checklist and templates to make that possible.
   threat model, the entropy table, and why changing the password later does
   nothing for discs already burned.
 
-- [ ] **Store the password in several places**:
-  - Paper printout in a fireproof safe at home
-  - USB drive in a bank safe deposit box
-  - Password manager entry (shared, or with emergency access for an heir)
-  - Sealed envelope with your attorney or executor
+- [ ] **Store the password in several places, never where discs are kept.**
+  Whoever finds a disc and its password together can read everything. Check
+  each place against your list of disc locations (`lcsas location list`):
+  - Good: a sealed envelope with your attorney or executor; a trusted relative
+    who keeps no discs; a password manager entry (shared, or with emergency
+    access for an heir).
+  - Not good: the home safe when discs are kept at home; the bank safe deposit
+    box when the offsite discs are in it.
+  - Example: with discs at home and in a bank box, one card is with the attorney
+    and one with a sister. None is at home. (The password files on the
+    server stay there: the backups need them.)
+  - The same holds for share cards: no location may hold as many cards as the
+    split needs, and best none.
 
 - [ ] **Label the password clearly**:
   - "LCSAS Archive Password"
@@ -95,8 +103,8 @@ theft.
 
   This writes `N` share files plus a plain-language **share card** for each.
   Hand the cards to separate trusted share holders or places (e.g. three
-  relatives, one safe deposit box, one attorney). No single share holder can
-  read the archive.
+  relatives, a friend, one attorney), never to a place where discs are kept.
+  No single share holder can read the archive.
   With `--config`, the split's **K/N and identifier are recorded in the
   catalog** so disc instructions can be derived from the split you actually
   performed (and the next-step reminder is printed).
@@ -338,8 +346,8 @@ files — family photos, financial records, creative work, etc.].
 To access the files on these discs:
 
 1. Find the password:
-   [Describe WHERE you stored it — "the blue USB drive in the home
-   safe", "sealed envelope at Smith & Jones Law Firm", etc.]
+   [Name WHO keeps it, never a place near these discs — "ask Ann, my
+   sister", "a sealed envelope at Smith & Jones Law Firm", etc.]
 
 2. Find the newest META disc in this binder.  It contains all the software
    needed to restore the files.  If its tools will not run, use the META
@@ -436,6 +444,52 @@ carries `combine_shares.py`, so share cards can be combined with no META disc.
 - [ ] **If your archive uses 100 GB BDXL media, check the stored drive is
   BDXL-capable** — many ordinary BD drives are NOT, and a non-BDXL drive
   reads none of the 100 GB discs
+
+---
+
+## If You Cannot Act, and Who Comes After the First Heir
+
+The checklist above covers your death. Plan for these as well.
+
+### You are alive but cannot act (illness, an accident)
+
+- [ ] **Give one person a power of attorney that holds while you cannot act**,
+  and says that it covers your computers, your data and the box where the
+  offsite discs are. An executor's powers start only at death. Ask an attorney
+  what your law requires.
+- [ ] **Write down for that person what to do with the server:** where it is,
+  who may turn it off, and that nothing is lost when it is off. The backups
+  stop, and nobody has to go on burning: the discs already made stay good.
+- [ ] **Say what must stay paid:** the box rent, above all. A box that is not
+  paid for can be opened and emptied.
+
+### The offsite box
+
+- [ ] **Make sure the heir can open it.** Put the heir (or the person with the
+  power of attorney) on the box contract as a co-renter or deputy, and show
+  them once how it is opened. A bank may keep a box closed for weeks after a
+  death, and may accept neither a power of attorney nor a will by itself: ask
+  yours.
+- [ ] **Never let the offsite discs be the only complete set.** The discs at
+  home must restore everything too, so that a closed box is a delay and not a
+  loss. `lcsas location list` must show no location behind for long.
+- [ ] Put in the letter: which bank, which box, where the key is, who may open
+  it. Keep that out of `lcsas.toml`: the location's name is printed on discs.
+
+### The heir is gone too
+
+- [ ] **Name a second heir**, and a third person who knows that the archive
+  exists. One accident can take two people of one household: choose someone who
+  does not live with you.
+- [ ] **Give the second heir a way to the password that does not pass through
+  the first.** With one password card, that is a second card in another place.
+  With share cards, count without the first heir's card: the cards left must
+  still be as many as the split needs.
+- [ ] **File a copy of the letter and the estate card with your will.** The
+  estate card holds no secret. The executor then learns of the discs even if
+  nobody else is left.
+- [ ] **Look at the names once a year**, with the yearly check of the cards:
+  are they alive, willing, and at the same address?
 
 ---
 

@@ -277,7 +277,8 @@ machines, or when staging in advance for an unattended burn.
   that. If a mirror cannot be read completely, stage stops and names
   `lcsas scan`. `--dry-run` only reports the unscanned pack files.
 - `xorriso ≥ 1.4.0` on `PATH`. For production media (any `MediaType`
-  with `ecc_overhead_pct > 0`), `dvdisaster ≥ 0.79` is also required.
+  with `ecc_overhead_pct > 0`), `dvdisaster ≥ 0.79.6` is also required
+  (0.79.5, in Debian 12 and Ubuntu 22.04, cannot make 100 GB media).
   `stage` invokes them for ISO + ECC. Before it writes anything it
   checks their versions and stops with an error naming the tool when
   one is missing or too old (#731). dvdisaster is checked only when

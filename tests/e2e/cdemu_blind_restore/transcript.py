@@ -13,7 +13,14 @@ Every check and report asks it for what it needs:
     t.texts                         # what the agent said
     t.output(call)                  # what a call printed (its tool_result)
     t.cost_usd(), t.turns()         # from the CLI's 'result' events
+    t.final_answer()                # has the agent given its final answer?
     t.events                        # every event, for the timeline
+
+run.sh asks the last one while the agent runs (#1289):
+
+    python3 -B transcript.py final-answer TRANSCRIPT
+        exit 0 when the agent has given its final answer, 1 when not
+        (or the file cannot be read), 2 on a usage error.
 
 ``load`` never raises on a malformed line or an odd event shape: a line
 that is not JSON, an event that is not an object, a ``message`` that is
@@ -36,6 +43,7 @@ from __future__ import annotations
 import json
 import re
 import shlex
+import sys
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from os import PathLike
@@ -116,6 +124,88 @@ class Transcript:
             and not isinstance(event.get("num_turns"), bool)
         ]
         return max(counts) if counts else None
+
+    def final_answer(self) -> bool:
+        """Whether the agent has given its final answer (#1289):
+        see :func:`final_answer`."""
+        return final_answer(self.events)
+
+
+# The prompts end a run with one of two lines: `RESTORE COMPLETE`, or
+# `RESTORE FAILED: <reason>`.  A whole line of the result, give or take
+# Markdown marks and a closing mark or emoji: "RESTORE COMPLETE for
+# alpha, now bravo" (two-copies) is no final answer.  Nor, on purpose,
+# is "RESTORE COMPLETE: alpha restored": said while bravo's swap-loop
+# runs, it would end a run that would pass, where a missed closing line
+# costs a run only when a stray wait also outlives it (the rc17 review).
+_FINAL_LINE = re.compile(
+    r"^[\s*_`#>]*RESTORE (?:COMPLETE\W*|FAILED(?:\s*:.*|\W*))$")
+
+
+def _starts_restore(event: dict[str, Any]) -> bool:
+    """Whether *event* is the agent starting restore work: a shell
+    command with a clause ``restore-shell start`` or ``restore-shell
+    swap-loop`` (the prompts' two ways to begin a restore)."""
+    msg = event.get("message")
+    content = msg.get("content") if isinstance(msg, dict) else None
+    if not isinstance(content, list):
+        return False
+    for block in content:
+        if not isinstance(block, dict) or block.get("type") != "tool_use":
+            continue
+        inp = block.get("input")
+        command = inp.get("command") if isinstance(inp, dict) else None
+        if not isinstance(command, str):
+            continue
+        for words in split_clauses(command):
+            if (len(words) > 1 and words[0] == "restore-shell"
+                    and words[1] in ("start", "swap-loop")):
+                return True
+    return False
+
+
+def final_answer(events: list[dict[str, Any]]) -> bool:
+    """Whether the agent has given its final answer (#1289).
+
+    A 'result' event ends each stretch of the agent's work, not only the
+    last: the CLI wakes the agent again when a background task ends, and
+    an agent waiting for its swap-loop ends a stretch with "Waiting for
+    the restore to complete...".  So the agent has given its final answer
+    once a 'result' event's text has a line that is one of the prompts'
+    two closing lines, RESTORE COMPLETE or RESTORE FAILED: <reason>, and
+    the agent is not at work now: its latest assistant or user event
+    comes before a 'result' event (the CLI's own system events may follow
+    it: a background task ending).
+
+    The closing line counts after later stretches too: a task that ends
+    wakes the agent, and it may sum up again without the phrase ("The
+    task is finished") while a stray wait still runs (the rc17 review).
+    Until the agent starts restore work again (``restore-shell start`` or
+    ``swap-loop``): two-copies restores a second set after the first,
+    and a closing line said too early must not end that restore.
+
+    A run the CLI ended at its turn limit (subtype error_max_turns) is
+    over too.
+    """
+    answered = False   # a closing line, and no restore started since
+    idle = False       # a 'result' event since the agent's latest event
+    maxed = False      # ... and that one ended the run at its turn limit
+    for event in events:
+        kind = event.get("type")
+        if kind in ("assistant", "user"):
+            idle = maxed = False
+            if _starts_restore(event):
+                answered = False
+            continue
+        if kind != "result":
+            continue
+        idle = True
+        maxed = event.get("subtype") == "error_max_turns"
+        text = event.get("result")
+        if isinstance(text, str) and any(
+                _FINAL_LINE.match(line) for line in text.splitlines()):
+            answered = True
+    return maxed or (answered and idle)
 
 
 def _str(value: object) -> str:
@@ -287,3 +377,22 @@ def split_clauses(text: str) -> Iterator[list[str]]:
         words = command_words(clause)
         if words:
             yield words
+
+
+# --- command line -----------------------------------------------------------
+
+def main(argv: list[str]) -> int:
+    """``final-answer TRANSCRIPT``: exit 0 when the agent has given its
+    final answer, 1 when not or when the file cannot be read; 2 on a
+    usage error."""
+    if len(argv) != 3 or argv[1] != "final-answer":
+        print("usage: transcript.py final-answer TRANSCRIPT", file=sys.stderr)
+        return 2
+    try:
+        return 0 if load(argv[2]).final_answer() else 1
+    except OSError:
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

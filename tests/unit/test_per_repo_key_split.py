@@ -348,9 +348,11 @@ def test_repositories_split_differently_get_the_list(tmp_path: Path) -> None:
     assert "Every other repository" not in start
 
 
-def test_split_alike_renders_the_archive_wide_text(tmp_path: Path) -> None:
+def test_split_alike_renders_what_defaults_renders(tmp_path: Path) -> None:
     """Per-repository tables that split every repository alike render
-    byte-for-byte what [defaults] key_split always rendered."""
+    byte-for-byte what [defaults] key_split renders.  Two sets are two
+    passwords, each with its own cards: both list each set (#1288,
+    owner decision (a)), never one archive-wide password."""
     per_repo = LCSASConfig(
         mirror_base_path=tmp_path, staging_path=tmp_path,
         db_path=tmp_path / "a.db",
@@ -369,10 +371,30 @@ def test_split_alike_renders_the_archive_wide_text(tmp_path: Path) -> None:
     a = _render(tmp_path, per_repo, "per_repo")
     b = _render(tmp_path, archive_wide, "archive_wide")
     assert a == b
-    assert "This archive's password is SPLIT into 5 share cards." in a[
-        "PASSWORD_INFO.txt"
-    ]
-    assert "SOME PASSWORDS" not in a["START_HERE.txt"]
+    assert "This archive's password" not in a["PASSWORD_INFO.txt"]
+    assert "      alpha : any 3 of 5 share cards\n" in a["PASSWORD_INFO.txt"]
+    assert "      bravo : any 3 of 5 share cards\n" in a["PASSWORD_INFO.txt"]
+    assert "SOME PASSWORDS ARE SPLIT INTO SHARE CARDS" in a["START_HERE.txt"]
+
+
+def test_one_split_set_renders_the_single_password_text(
+    tmp_path: Path,
+) -> None:
+    """#1288: exactly one set, split: the single-password text."""
+    config = LCSASConfig(
+        mirror_base_path=tmp_path, staging_path=tmp_path,
+        db_path=tmp_path / "a.db",
+        repositories={"alpha": _repo(tmp_path, "alpha", key_split=True,
+                                     key_threshold=3, key_shares=5)},
+    )
+    view = split_view(config)
+    assert view is not None and view.uniform == (3, 5)
+    pages = _render(tmp_path, config, "one")
+    assert "This archive's password is SPLIT into 5 share cards." in pages[
+        "PASSWORD_INFO.txt"]
+    assert "YOUR PASSWORD IS SPLIT INTO 5 SHARE CARDS" in pages[
+        "START_HERE.txt"]
+    assert "SOME PASSWORDS" not in pages["START_HERE.txt"]
 
 
 def test_no_split_anywhere_shows_no_share_text(tmp_path: Path) -> None:

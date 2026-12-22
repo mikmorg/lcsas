@@ -25,6 +25,8 @@ name: weekly
 #                                         FAT32 and exFAT targets (#1104)
 #   old-release      old-release.yml      HEAD's readers restore archives made
 #                                         by old release tags (#1104)
+#   docker-image     docker-image.yml     the host-A Docker image builds, and
+#                                         stages and repairs inside (#1300)
 #
 # The canary jobs have no `needs:` between them, so one red canary never
 # stops another.  Only the watchdog waits for all of them.
@@ -97,6 +99,9 @@ jobs:
   old-release:
     uses: ./.github/workflows/old-release.yml
 
+  docker-image:
+    uses: ./.github/workflows/docker-image.yml
+
   canary-watchdog:
     # The one scheduled-canary watchdog (#420, #693).  Scheduled-run
     # failures only email the workflow author: canaries rotted for weeks
@@ -123,6 +128,7 @@ jobs:
       - opt-in-gates
       - target-fs
       - old-release
+      - docker-image
     # Runs after every scheduled run, red or green, and decides from the
     # run's own job list (#1083): a cancelled matrix leg inside a reusable
     # workflow (macos-e2e's arm64 restore leg, "not acquired by Runner")
@@ -241,6 +247,12 @@ jobs:
                 title="old-release: an old release's archive no longer restores"
                 detail=$(cat <<'EOF'
           An archive made by an old release tag (its own owner commands, real rustic) did not come back byte for byte through today's restore.sh with tier 1 or tier 3.  Every disc an heir holds was written by some old release: a reader change that breaks one must not ship.
+          EOF
+                ) ;;
+              docker-image)
+                title="docker-image: the host-A Docker image no longer builds or stages"
+                detail=$(cat <<'EOF'
+          `docker/Dockerfile.host-a` did not build from its pinned inputs, or `docker/smoke-test` failed inside the image (tool versions, the RS03 layout on 100 GB media, a TEST_TINY stage, a CD700 stage with an RS03 repair).  An owner who runs LCSAS from this image must not rebuild it until this is green again; an image already built keeps working.
           EOF
                 ) ;;
               *)

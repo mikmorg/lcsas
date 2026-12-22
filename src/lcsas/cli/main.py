@@ -30,7 +30,9 @@ from lcsas.cli.parser import build_parser, renamed_message
 from lcsas.log import get_logger, setup_logging, silence_stdout, stdout_closed
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
+
+    from lcsas.cli.commands.estate import DiscLocation
 
 logger = get_logger()
 
@@ -269,6 +271,56 @@ def _retired_card_lines(sentences: tuple[str, ...]) -> list[str]:
     return lines
 
 
+def _drive_needed(media_types: Sequence[str]) -> str:
+    """The drive that reads every one of *media_types* (``volumes.media_type``
+    names), as the estate card says it (#1294): 100 GB media need a BDXL
+    drive.  Empty for test media or a name this LCSAS does not know."""
+    from lcsas.config.media import MediaType
+
+    known = [MediaType[n] for n in media_types if n in MediaType.__members__]
+    if any(m.needs_bdxl for m in known):
+        return "needs a BDXL drive"
+    if any(m.family.startswith(("BD", "M-DISC")) for m in known):
+        return "needs a Blu-ray drive"
+    if any(m.family.startswith("CD") for m in known):
+        return "needs a CD or Blu-ray drive"
+    return ""
+
+
+def _where_the_discs_are_lines(
+    locations: Sequence[DiscLocation], blank: str,
+) -> list[str]:
+    """The estate card's WHERE THE DISCS ARE block (#1294): each location
+    that keeps a data disc, with how many, on which media and the drive
+    they need; a fill-in blank before the first burn.  Label numbers run
+    across the whole archive, so one location's discs skip numbers; the
+    count tells the heir whether that location's discs are all there."""
+    from lcsas.config.media import media_type_text
+
+    lines = ["", "WHERE THE DISCS ARE"]
+    if not locations:
+        return [*lines, f"  {blank}"]
+    for loc in locations:
+        if loc.discs is None:
+            count = "data discs"
+        else:
+            count = (f"{loc.discs} data disc"
+                     + ("" if loc.discs == 1 else "s"))
+        lines += _card_lines(f"{loc.name}: {count}", "  ", "    ")
+        media = ", ".join(media_type_text(n) for n in loc.media_types)
+        drive = _drive_needed(loc.media_types)
+        lines += _card_lines(f"{media}; {drive}" if drive else media,
+                             "    ", "    ")
+    complete = [loc.name for loc in locations if loc.complete]
+    if len(complete) > 1:
+        places = (", at ".join(complete[:-1])) + f" and at {complete[-1]}"
+        either = "either" if len(complete) == 2 else "any one"
+        lines += _card_lines(
+            f"The data discs at {places} each hold every backup set: "
+            f"{either} location's discs alone are enough.", "  ", "  ")
+    return lines
+
+
 def _estate_card_text(
     *,
     owner: str,
@@ -285,15 +337,21 @@ def _estate_card_text(
     split_repos: dict[str, tuple[int, int]] | None = None,
     unsplit_repos: tuple[str, ...] = (),
     retired_sets: tuple[str, ...] = (),
+    locations: Sequence[DiscLocation] = (),
 ) -> str:
     """Build the one-page whole-archive estate card (UX-09).
 
     ``retired_sets``: one sentence per retired backup set, naming the
     disc it is restored from (#959; ``RetiredSet.sentence``).
 
-    ``key_split``/``key_threshold``/``key_shares`` describe an archive split
-    alike throughout.  A mixed archive (#587) passes ``split_repos`` (name ->
-    K/N) and ``unsplit_repos`` instead, and the card lists each backup set.
+    ``locations``: where the data discs are (#1294), one line each in
+    WHERE THE DISCS ARE; empty leaves a fill-in blank.
+
+    ``key_split``/``key_threshold``/``key_shares`` describe an archive with
+    one split password (one backup set, :func:`split_view`).  Any other
+    split archive (#587; #1288: several sets, even split alike) passes
+    ``split_repos`` (name -> K/N) and ``unsplit_repos`` instead, and the
+    card lists each backup set.
 
     Unlike the per-repo password card (``password card``, which records ONE
     password), this is the heir's starting sheet for the entire estate: who
@@ -332,11 +390,27 @@ def _estate_card_text(
         "WHAT IS ON THE DISCS",
         *_card_lines(repos_line, "  Backup sets : ", " " * 16),
         f"  Data discs  : {count}, labeled {label_prefix}_*",
-        "                (discs with the same label hold the same data)",
+        # #1294: a location's discs are labeled apart from another's.
+        "                (discs with the same label hold the same data;",
+        "                discs with other labels may be another",
+        "                location's discs: they hold the same backups",
+        "                packed differently, and that location's discs",
+        "                are enough on their own for the backup sets",
+        "                kept there)",
         "  META disc   : LCSAS_META, the restore tools (use the newest)",
         *_retired_card_lines(retired_sets),
+        *_where_the_discs_are_lines(locations, blank),
         "",
         "WHERE THE PASSWORD IS KEPT",
+        # #1294: one password, and one card, for each backup set, when
+        # the archive has more than one.  Share cards are named only when
+        # a set is split: a card for an unsplit archive says nothing of them.
+        *(_card_lines(
+            "Each backup set has its own password: one password card "
+            "for each backup set"
+            + (", or its share cards if it is split."
+               if key_split or split_repos else "."),
+            "  ", "  ") if len(repositories) > 1 else []),
         *_card_lines(or_blank(key_storage_hints), "  ", "  "),
         "",
         "FIRST STEP — start the restore",

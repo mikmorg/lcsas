@@ -11,6 +11,12 @@ each year, and what to do when something changes or goes wrong.
 
 ## Before you start
 
+This page is for one computer that has a disc writer. If your server has no
+drive or cannot run LCSAS itself, install the Docker image instead
+([docker-install.md](docker-install.md)), and burn on another computer
+([two-media-routine.md](two-media-routine.md)). Those pages send you back here
+for the steps they share.
+
 You need:
 
 - A Linux computer with Python 3.11 or newer, on which you may install
@@ -70,6 +76,12 @@ The first line must show 3.11 or newer; with an older Python, LCSAS does
 not run, and you need a newer system. The second line is for Debian and
 Ubuntu; on another system install the same packages with its own package
 manager. (`wamerican` is a word list, used in step 3.)
+
+`dvdisaster --version` must show 0.79.6 or newer: `lcsas stage` refuses an
+older one. Debian 13 and Ubuntu 24.04 have 0.79.10; Debian 12 and Ubuntu
+22.04 have 0.79.5, which is too old: use a newer system, build dvdisaster
+from source, or use the Docker image (both are in the
+[README](../../README.md#install-dvdisaster)).
 
 Install rustic 0.11.2, the version LCSAS is tested with. The `sha256sum`
 line must print `OK`.

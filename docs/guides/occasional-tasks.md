@@ -13,6 +13,8 @@ for the first time, follow [getting-started.md](getting-started.md) first.
 - [Retire a repository](#retire-a-repository)
 - [Back up the master catalog](#back-up-the-master-catalog)
 - [The master catalog is lost](#the-master-catalog-is-lost)
+- [The mirror of a repository is lost](#the-mirror-of-a-repository-is-lost)
+- [The computer is lost](#the-computer-is-lost)
 - [Consolidate old volumes](#consolidate-old-volumes)
 - [Re-burn the archive onto fresh discs](#re-burn-the-archive-onto-fresh-discs)
 - [Make a new META disc](#make-a-new-meta-disc)
@@ -36,6 +38,12 @@ page writes that path. If yours is not, mount it with
 `sudo mount -o ro /dev/sr0 /mnt/disc` and use `/mnt/disc` instead.
 `lcsas verify` takes no path: it reads the disc straight from the
 drive.
+
+**When the discs are burned on another computer.** The tasks that read a
+disc then run on the computer with the drive, not on the one that holds the
+catalog. The cycle, the monthly checks and the test restore for that shape
+are in [two-media-routine.md](two-media-routine.md); the install from the
+Docker image is in [docker-install.md](docker-install.md).
 
 Two kinds of output lines can be ignored: lines from rustic that start
 with `[INFO]`, and lines from LCSAS that start with `[restic-fallback]`,
@@ -384,7 +392,7 @@ A disc that you destroyed yourself:
 lcsas disc destroy ARCHIVE_BD25_2026_0001 Home_Shelf
 ```
 
-When the disc is the last disc of its volume still in service, `copy
+When the disc is the last disc of its volume still in service, `disc
 deprecate` and `disc destroy` first say so and ask you to type `yes`:
 the volume becomes a lost volume. (A script with no terminal adds
 `--yes`.)
@@ -682,6 +690,20 @@ replace a file that is already there; add `--force` to replace an older
 backup. Do not copy `catalog.db` by hand while a command runs: the copy can
 miss the latest changes, which are kept in a second file beside it.
 
+The discs do not carry everything you need to go on if the computer is
+lost. Keep these on that stick too, and renew them after each cycle:
+
+| What | Why |
+|---|---|
+| the catalog backup | it knows what happened after the newest disc was made |
+| `lcsas.toml` | no disc holds it: the collections, the locations, the texts |
+| the burn receipts (`~/lcsas/receipts/`) | they record the discs burned since the catalog backup |
+| your backup scripts and cron lines | each backup must name the same folders as before |
+| the Docker image (`lcsas-1.0.0.tar.gz`) and the META disc's ISO image, if you use them | the exact tools you ran |
+
+The stick may be kept with the discs. **Never put a password file on it**:
+the password cards, or the share cards, bring those back.
+
 ## The master catalog is lost
 
 A backup made with `lcsas catalog backup` can take its place if no
@@ -808,6 +830,152 @@ copy of the catalog as it was when that disc was made.
 
 The README's section "The master catalog is lost" gives the same rebuild
 command in short.
+
+### With no drive on the catalog computer
+
+Rebuild on the computer with the drive, where LCSAS is installed, and copy the
+result. Put the data disc with the highest number in and run:
+
+```bash
+mkdir ~/catalog-rebuilt
+lcsas catalog rebuild /media/$USER/ARCHIVE_BD25_2026_0005 --output ~/catalog-rebuilt/catalog.db
+```
+
+It lists the discs it has no record of. For each one, with that disc in the
+drive, and its own label and location:
+
+```bash
+lcsas --catalog ~/catalog-rebuilt/catalog.db verify ARCHIVE_BD25_2026_0005 --location Home_Shelf
+```
+
+Then copy `~/catalog-rebuilt/catalog.db` to the catalog's place on the other
+computer, after you have moved the old files aside as in step 1 above. Import
+the burn receipts you kept on this computer, which adds the discs burned
+later: `lcsas catalog import-receipts`. Go on with step 3.
+
+## The mirror of a repository is lost
+
+The folder `~/lcsas/mirror/family` is gone or its disk has failed, and the
+catalog is still there. If you have another copy of the mirror, put it back at
+the same path and run `lcsas scan`; you are done.
+
+**Never run `rustic init` at that path.** It makes a different repository
+with new keys. LCSAS may take it for the old one: new discs would then carry
+its key files under the old name, and every file would be burned again.
+
+Without another copy, put the mirror together from the discs. It comes back
+as it was at the newest disc; the next backup adds what is newer.
+
+1. Put the newest data disc in (the highest number) and find the repository's
+   folder on it. Each `metadata/` folder says which repository it is:
+
+   ```bash
+   DISC=/media/$USER/ARCHIVE_BD25_2026_0005
+   grep -H '^name=' "$DISC"/metadata/*/LCSAS_BACKUP_SET.txt
+   ```
+
+2. Copy its key, index and snapshot files, with the name that `grep` printed
+   between `metadata/` and `/LCSAS_BACKUP_SET.txt` in place of `ID`:
+
+   ```bash
+   NEW=~/lcsas/rebuilt/family
+   mkdir -p "$NEW"
+   cp -R "$DISC"/metadata/ID/{config,index,keys,snapshots} "$NEW"/
+   cp "$DISC"/metadata/ID/LCSAS_PACKS.txt "$NEW".packs
+   chmod -R u+w "$NEW"
+   ```
+
+3. Copy its packs. A disc holds packs of every repository, and only those on
+   the list may go into this mirror. Save this as `~/gather.sh`:
+
+   ```bash
+   # usage: sh gather.sh NEW_MIRROR DISC
+   grep -v '^#' "$1.packs" | while IFS='|' read -r id size labels; do
+       [ -n "$id" ] || continue
+       d=data/$(printf %.2s "$id")
+       if [ ! -f "$1/$d/$id" ] && [ -f "$2/$d/$id" ]; then
+           mkdir -p "$1/$d"
+           cp "$2/$d/$id" "$1/$d/"
+       fi
+       [ -f "$1/$d/$id" ] || echo "still missing: $id, on $labels"
+   done
+   ```
+
+   Run it with the newest disc in, then with each disc it still names, until
+   it prints nothing. After each swap, set `DISC` again to the folder of the
+   disc that is in:
+
+   ```bash
+   sh ~/gather.sh "$NEW" "$DISC"
+   ```
+
+   When a disc cannot be read, use another disc that holds the pack.
+
+4. Check it. Every pack is read:
+
+   ```bash
+   rustic check --read-data --repo "$NEW" --password-file ~/lcsas/passwords/family.txt
+   ```
+
+   It must report no `ERROR`. One that says a pack `is referenced by the
+   index` but `not present` is a pack that was never on a disc: run
+   `rustic repair index` with the same `--repo` and `--password-file`, then
+   check again.
+
+5. Put it in place (copy it to the server first, when you built it on the
+   computer with the drive), back up, and look:
+
+   ```bash
+   mv "$NEW" ~/lcsas/mirror/family
+   lcsas config check
+   lcsas scan
+   rustic backup --repo ~/lcsas/mirror/family --password-file ~/lcsas/passwords/family.txt ~/Documents
+   lcsas scan
+   lcsas status
+   ```
+
+   Do not run `lcsas repo add`: the catalog still knows the repository. The
+   first `scan` records the packs that were on no disc as pruned; when there
+   are many it stops with exit code 75 and asks for `lcsas scan --yes-prune`,
+   which is right here. `status` must still list every volume; the packs it
+   shows as `unarchived` are what the new backup added.
+
+## The computer is lost
+
+Everything on it is gone: your files, the mirrors, the catalog, the config
+and the password files. You have the discs, the cards and, if you kept one,
+the stick of [Back up the master catalog](#back-up-the-master-catalog). Do
+this in order:
+
+1. **Your files first.** Restore each backup set from the discs of one
+   location with the META disc, as an heir does (`START_HERE.txt` on it), and
+   put the files back at their old paths. A backup made before the files are
+   back would record empty folders as the newest state, and an heir's
+   restore takes the newest.
+2. **LCSAS.** Install the release you had, from
+   [getting-started.md](getting-started.md), steps 1 and 2, or from the
+   [Docker image](docker-install.md). Use the same paths as before.
+3. **The password files.** Type each password from its card into its file, on
+   one line, and `chmod 600` it. For share cards, `lcsas password combine`
+   makes the file. Check a password card with its code:
+
+   ```bash
+   lcsas password card --check ~/lcsas/passwords/family.txt --code 0000
+   ```
+
+4. **The config.** Copy `lcsas.toml` from the stick. Without it, write it again
+   (getting-started, step 5) with the same repository names and label prefix,
+   which are in `CONFIG_SUMMARY.txt` on each data disc, and the same location
+   names, which you wrote on the discs.
+5. **The catalog.** Copy the backup from the stick, or rebuild it from the
+   newest disc: see [The master catalog is lost](#the-master-catalog-is-lost).
+   Do not run `lcsas init`.
+6. **The mirrors.** Put each one together from the discs: see
+   [The mirror of a repository is lost](#the-mirror-of-a-repository-is-lost).
+   Do not run `rustic init`.
+7. **Check, then start again.** `lcsas config check`, `lcsas scan`,
+   `lcsas status` and `lcsas location list` must show the volumes you hold,
+   where you hold them. Then run the cycle.
 
 ## Consolidate old volumes
 
@@ -949,7 +1117,12 @@ status` lists them), and burn each group before staging the next.
 ## Make a new META disc
 
 Make a new META disc after every LCSAS upgrade, and when you add a
-repository or change a password. Keep the old META discs with the others:
+repository or change a password. (The
+[generic META disc](../workflows/meta-disc.md#the-owners-meta-disc), built
+without your config, needs a new one only after an upgrade.) Before you
+upgrade, read [docker-install.md](docker-install.md#upgrade): what to finish
+first, what changed in each release, and how to go back. It holds for an
+install without Docker too. Keep the old META discs with the others:
 an heir uses the newest, and an older one if the newest will not run.
 
 LCSAS was installed from a source folder, `~/lcsas-src`, into

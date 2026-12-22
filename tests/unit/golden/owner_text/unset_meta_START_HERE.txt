@@ -105,10 +105,14 @@ WHAT YOU NEED
     password split into share cards, how to rebuild it by hand.
     This disc does not list them: a backup set added after it
     was made would be missing.
-  * Enough free disk space on your computer for the restored
-    files.  Typical archives are 10 GB to several TB.
+  * Enough free disk space on your computer: about the size of
+    the whole archive (the restore keeps a copy of what it reads
+    from the discs), plus the size of the files you restore.
+    Typical archives are 10 GB to several TB.
   * A USB Blu-ray reader (or any optical drive that can read
-    the disc format used by this archive).
+    the disc format used by this archive).  100 GB discs (BDXL,
+    M-DISC 100) need a drive that says it reads BDXL: many
+    Blu-ray drives do not.
 
 IF A DISC WILL NOT READ
 

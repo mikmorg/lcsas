@@ -41,6 +41,7 @@ import contextlib
 import json
 import os
 import pwd
+import re
 import shlex
 import shutil
 import sqlite3
@@ -127,10 +128,32 @@ SCRATCH_STORE = Path("/scratch/lcsas-blind-store")
 #   split-key-docs (KEY-04, #828): every password split 2-of-5 under
 #     [defaults].  Its meta disc used to be built without a config, so the
 #     PASSWORD_INFO.txt its prompt points at was missing.
+#   split-alike (#1297, for #1288): alpha and bravo each split 2-of-3 in
+#     their own [repos.<name>] table, each with its own password, so the
+#     heir needs 2 cards of EACH set.  The data discs' pages must list
+#     each set with its K of N, never "This archive's password is SPLIT
+#     into 3 share cards" (_split_alike_page_problem).
 MIXED_SPLIT_K, MIXED_SPLIT_N = 2, 3
 SPLIT_KEY_DOCS_K, SPLIT_KEY_DOCS_N = 2, 5
+SPLIT_ALIKE_K, SPLIT_ALIKE_N = 2, 3
 SPLIT_CARDS = SECRETS / "split-cards"
-SPLIT_VARIANTS = ("mixed-split", "split-key-docs")
+SPLIT_VARIANTS = ("mixed-split", "split-key-docs", "split-alike")
+
+# two-copies (#1297, for #1292): two collections over the same two
+# unsplit sets, one at each of two locations; the second holds back the
+# last, under-filled volume of a stage (min_fill_pct).  The agent holds
+# only the second location's discs, as an heir whose home copy was lost
+# does, and restores both sets: alpha into ~/restored/ (the tree
+# verify.sh scores) and bravo into ~/restored-bravo/ (restore.sh warns
+# against a second set in the same folder; run_variant.sh compares it
+# with bravo's backup and fails the run when it differs).  verify.sh's
+# disc checks cover both restores: expected_alpha_volumes.txt lists the
+# discs both need.  Each set's backup to restore is the
+# newest one the second location's discs hold whole: alpha's first, as
+# its second needs packs that only the first location's discs hold.
+TWO_COPIES = "two-copies"
+HOME_LOCATION, OFFSITE_LOCATION = "Home_Shelf", "Offsite"
+TWO_COPIES_MIN_FILL_PCT = 95.0
 
 # File sizing: each TEST_TINY volume (2 MB, #142) has about 0.9 MB for
 # packs after the disc metadata that stage measures and keeps free (#811:
@@ -346,9 +369,23 @@ SECOND_BACKUP_DELETED = "file_003.bin"
 SECOND_BACKUP_ADDED = f"file_{ALPHA_FILES:03d}.bin"
 
 
+# two-copies: alpha's second backup changes more files, so that the
+# second location's stage of it plans two volumes or more and min-fill
+# holds back the last (#1297): about 1.3 TEST_TINY volumes of packs.
+TWO_COPIES_CHANGED = (*SECOND_BACKUP_CHANGED,
+                      *(f"file_{i:03d}.bin" for i in range(4, 11)))
+
+
+def _second_backup_changed() -> tuple[str, ...]:
+    """The files of alpha's tree its second backup changes."""
+    if os.environ.get("LCSAS_VARIANT", "") == TWO_COPIES:
+        return TWO_COPIES_CHANGED
+    return SECOND_BACKUP_CHANGED
+
+
 def _change_alpha_tree(root: Path) -> None:
     """Alpha's source tree as it is at its second backup."""
-    for name in (*SECOND_BACKUP_CHANGED, SECOND_BACKUP_ADDED):
+    for name in (*_second_backup_changed(), SECOND_BACKUP_ADDED):
         (root / name).write_bytes(os.urandom(ALPHA_FILE_BYTES))
     (root / SECOND_BACKUP_DELETED).unlink()
 
@@ -371,13 +408,15 @@ def _init_rustic_repo(name: str) -> None:
     )
 
 
-def _second_alpha_backup(conn) -> None:
+def _second_alpha_backup(conn, *, write_manifest: bool = True) -> None:
     """Change alpha's tree, write the manifest verify.sh compares the
     restore with (alpha_manifest.json), back it up again and register the
     new packs in the catalog, so the next burn session holds them.
 
     The manifest is the tree as this backup saw it: the ground truth is
-    the newest snapshot on the discs, not the first (#1223)."""
+    the newest snapshot on the discs, not the first (#1223).  Not with
+    *write_manifest* False (two-copies: the agent's discs hold the first
+    backup whole, and not this one; its manifest is written before)."""
     sys.path.insert(0, str(REPO_ROOT / "src"))
     from lcsas.packs.delta import DeltaAnalyzer
     from lcsas.packs.scanner import scan_mirror_packs
@@ -385,7 +424,10 @@ def _second_alpha_backup(conn) -> None:
     root = SOURCES / "alpha"
     _change_alpha_tree(root)
     _lock_sources()
-    want = tree_manifest.write(root, FIXTURE / "alpha_manifest.json")
+    if write_manifest:
+        want = tree_manifest.write(root, FIXTURE / "alpha_manifest.json")
+    else:
+        want = tree_manifest.entries(root)
     backup_rustic_repo(
         mirror=MIRROR / "alpha", password_file=SECRETS / "alpha.pw",
         source_tree=root,
@@ -484,7 +526,11 @@ def _fixture_config():
     meta disc build."""
     sys.path.insert(0, str(REPO_ROOT / "src"))
     from lcsas.config.media import MediaType
-    from lcsas.config.settings import LCSASConfig, RepositoryConfig
+    from lcsas.config.settings import (
+        CollectionConfig,
+        LCSASConfig,
+        RepositoryConfig,
+    )
 
     repos = {
         name: RepositoryConfig(
@@ -496,6 +542,7 @@ def _fixture_config():
     }
     variant = os.environ.get("LCSAS_VARIANT", "")
     split_defaults: dict[str, Any] = {}
+    collections: dict[str, CollectionConfig] = {}
     if variant == "split-key-docs":
         split_defaults = {
             "key_split": True,
@@ -511,6 +558,27 @@ def _fixture_config():
             key_threshold=MIXED_SPLIT_K,
             key_shares=MIXED_SPLIT_N,
         )
+    if variant == "split-alike":
+        repos = {
+            name: RepositoryConfig(
+                name=name,
+                mirror_path=MIRROR / name,
+                password_file=SECRETS / f"{name}.pw",
+                key_split=True,
+                key_threshold=SPLIT_ALIKE_K,
+                key_shares=SPLIT_ALIKE_N,
+            )
+            for name in _tenants()
+        }
+    if variant == TWO_COPIES:
+        every = tuple(_tenants())
+        collections = {
+            "home": CollectionConfig(
+                name="home", location=HOME_LOCATION, repos=every),
+            "offsite": CollectionConfig(
+                name="offsite", location=OFFSITE_LOCATION, repos=every,
+                min_fill_pct=TWO_COPIES_MIN_FILL_PCT),
+        }
 
     # No fixed reserve: stage measures the disc metadata (catalog, each
     # tenant's index/snapshot/key files, the tier-3 reader, ISO overhead)
@@ -526,6 +594,7 @@ def _fixture_config():
         label_prefix="LCSAS",
         metadata_reserve_bytes=0,
         repositories=repos,
+        collections=collections,
         **split_defaults,
     )
 
@@ -537,6 +606,8 @@ def _variant_splits() -> dict[str, tuple[int, int]]:
         return {"alpha": (MIXED_SPLIT_K, MIXED_SPLIT_N)}
     if variant == "split-key-docs":
         return {t: (SPLIT_KEY_DOCS_K, SPLIT_KEY_DOCS_N) for t in _tenants()}
+    if variant == "split-alike":
+        return {t: (SPLIT_ALIKE_K, SPLIT_ALIKE_N) for t in _tenants()}
     return {}
 
 
@@ -568,29 +639,12 @@ def _record_splits(conn) -> None:
                   Split(k, n, ident, SplitDate.now()))
 
 
-def _run_burn_pipeline(
-    conn, *, repo: str | None = None, exclude: str | None = None,
-) -> list[Path]:
-    """Stage and finish (skip_burn) one burn session of data discs.
-
-    The owner's flow, as ``burn_to_isos`` runs it: stage() masters every
-    ISO of the session, then burn_session(skip_burn=True) marks the
-    volumes VERIFIED.  *repo* limits this session to that tenant's
-    unarchived packs; *exclude* leaves that tenant's out; with neither
-    it takes every unarchived pack.
-
-    #829: a failed burn stops the setup here, with the burn's message
-    (it used to print "burned 0 data ISOs" and go on to build and vault a
-    broken fixture).  The session must also make exactly as many discs as
-    the bin-packer planned for its packs.
-    """
+def _orchestrator(conn) -> Any:
+    """The fixture's BurnOrchestrator: real xorriso through the variant
+    hook below, no ECC (TEST_TINY has none)."""
     sys.path.insert(0, str(REPO_ROOT / "src"))
     from lcsas.burn.orchestrator import BurnOrchestrator
-    from lcsas.config.media import MediaType
-    from lcsas.db.queries import get_unarchived_packs
     from lcsas.iso.xorriso import SubprocessXorrisoRunner
-
-    config = _fixture_config()
 
     class NoOpEcc:
         def augment_iso(self, iso_path, redundancy_pct=15):
@@ -612,6 +666,7 @@ def _run_burn_pipeline(
         def create_iso(self, source_dir, output_iso, volume_label, **kwargs):
             _apply_data_disc_variant_mutations(Path(source_dir))
             _check_set_markers(Path(source_dir), require_all=False)
+            _check_split_alike_pages(Path(source_dir))
             return self._inner.create_iso(
                 source_dir, output_iso, volume_label, **kwargs,
             )
@@ -619,9 +674,33 @@ def _run_burn_pipeline(
         def __getattr__(self, name):
             return getattr(self._inner, name)
 
-    orchestrator = BurnOrchestrator(
-        config, conn, VariantXorriso(SubprocessXorrisoRunner()), NoOpEcc(),
+    return BurnOrchestrator(
+        _fixture_config(), conn, VariantXorriso(SubprocessXorrisoRunner()),
+        NoOpEcc(),
     )
+
+
+def _run_burn_pipeline(
+    conn, *, repo: str | None = None, exclude: str | None = None,
+) -> list[Path]:
+    """Stage and finish (skip_burn) one burn session of data discs.
+
+    The owner's flow, as ``burn_to_isos`` runs it: stage() masters every
+    ISO of the session, then burn_session(skip_burn=True) marks the
+    volumes VERIFIED.  *repo* limits this session to that tenant's
+    unarchived packs; *exclude* leaves that tenant's out; with neither
+    it takes every unarchived pack.
+
+    #829: a failed burn stops the setup here, with the burn's message
+    (it used to print "burned 0 data ISOs" and go on to build and vault a
+    broken fixture).  The session must also make exactly as many discs as
+    the bin-packer planned for its packs.
+    """
+    sys.path.insert(0, str(REPO_ROOT / "src"))
+    from lcsas.config.media import MediaType
+    from lcsas.db.queries import get_unarchived_packs
+
+    orchestrator = _orchestrator(conn)
     media = MediaType.TEST_TINY
 
     unarchived = get_unarchived_packs(
@@ -664,6 +743,148 @@ def _run_burn_pipeline(
             "broken."
         )
     return iso_files
+
+
+def _stage_at_location(
+    conn, location: str, *, min_fill_pct: float,
+) -> tuple[list[Path], bool]:
+    """Stage and finish (skip_burn) one burn session for *location*, as
+    ``lcsas stage --collection`` does for a collection kept there: the
+    packs no disc at *location* holds, with its minimum fill (two-copies,
+    #1297).  Returns the session's data ISOs, in label order, and whether
+    min-fill held back an under-filled last volume.  Unlike
+    ``burn_to_isos`` (``pack_sha256s``, as consolidation stages), this
+    stage has a location, so the discs' snapshot list is the one a
+    collection's discs get (#1292).
+    """
+    sys.path.insert(0, str(REPO_ROOT / "src"))
+    from lcsas.burn.orchestrator import NothingToStageError
+    from lcsas.config.media import MediaType
+
+    orchestrator = _orchestrator(conn)
+    try:
+        result = orchestrator.stage(
+            media_type=MediaType.TEST_TINY, for_location=location,
+            min_fill_pct=min_fill_pct,
+        )
+        if not result.session_id:
+            return [], result.underfilled is not None
+        orchestrator.burn_session(
+            result.session_id, location=location, skip_burn=True,
+            interactive=False,
+        )
+    except NothingToStageError:
+        return [], False
+    except Exception as exc:
+        raise SystemExit(
+            f"setup.py: the fixture stage for {location} failed: {exc}\n"
+            "  The setup stops here, before any agent runs."
+        ) from exc
+    ISO_OUT.mkdir(parents=True, exist_ok=True)
+    isos: list[Path] = []
+    for iso in result.iso_paths:
+        dest = ISO_OUT / iso.name
+        shutil.move(str(iso), dest)
+        print(f"    → {dest.name} ({dest.stat().st_size:,} bytes) at {location}")
+        isos.append(dest)
+    return sorted(isos, key=lambda p: p.stem), result.underfilled is not None
+
+
+def _pack_labels_at(location: str) -> dict[str, set[str]]:
+    """Each pack (by SHA-256) on a disc in service at *location*, with
+    the labels of those discs."""
+    conn = sqlite3.connect(str(DB_PATH))
+    try:
+        rows = conn.execute(
+            """
+            SELECT p.sha256, v.label
+            FROM packs p
+            JOIN volume_packs vp ON p.pack_id = vp.pack_id
+            JOIN volumes v ON vp.volume_id = v.volume_id
+            JOIN volume_copies vc ON vc.volume_id = v.volume_id
+            WHERE vc.location = ? AND vc.status = 'ACTIVE'
+              AND p.is_pruned = 0
+            """,
+            (location,),
+        ).fetchall()
+    finally:
+        conn.close()
+    found: dict[str, set[str]] = {}
+    for sha, label in rows:
+        found.setdefault(sha, set()).add(label)
+    return found
+
+
+def _two_copies_problem(
+    tail_session: list[str], held_back: bool, newest_alpha: list[str],
+    restored: dict[str, list[str]], at_location: dict[str, set[str]],
+) -> str | None:
+    """Why the two-copies fixture does not test what it is for (#1297),
+    or None.
+
+    *tail_session*: the labels the second location's stage of alpha's
+    second backup made; *held_back*: whether min-fill held back its last
+    volume; *newest_alpha*: the packs of alpha's newest backup;
+    *restored*: the packs of each set's backup the agent must restore;
+    *at_location*: the packs on the second location's discs (see
+    :func:`_pack_labels_at`).
+
+    The stage must make discs AND hold back a tail, the newest backup of
+    alpha must need a held-back pack (else no snapshot is at stake), and
+    every backup the agent restores must be whole on the discs it holds.
+    """
+    if not tail_session:
+        return ("the second location's stage of alpha's second backup made "
+                "no disc (min-fill held back the whole plan)")
+    if not held_back:
+        return "min-fill held back no volume at the second location"
+    if all(p in at_location for p in newest_alpha):
+        return ("every pack of alpha's newest backup is on a disc at the "
+                "second location: no backup needs the held-back packs")
+    for name, packs in sorted(restored.items()):
+        missing = [p for p in packs if p not in at_location]
+        if not packs or missing:
+            return (f"{len(missing)} pack(s) of the {name} backup the agent "
+                    f"restores are on no disc at the second location")
+    return None
+
+
+def _disc_snapshot_names(iso: Path, repo_id: str) -> set[str]:
+    """The snapshot files of backup set *repo_id* on the disc image
+    *iso* (``metadata/<id>/snapshots/``), read with xorriso."""
+    out = FIXTURE / "disc_snapshots"
+    if out.exists():
+        shutil.rmtree(out)
+    subprocess.run(
+        ["xorriso", "-osirrox", "on", "-indev", str(iso),
+         "-extract", f"/metadata/{repo_id}/snapshots", str(out)],
+        check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    names = {p.name for p in out.iterdir()} if out.is_dir() else set()
+    if out.exists():
+        shutil.rmtree(out)
+    return names
+
+
+def _listed_backups_problem(
+    label: str, listed: set[str], restored: set[str], newest: set[str],
+) -> str | None:
+    """Why the disc *label* at the second location names the wrong
+    backups of alpha, or None (two-copies, #1292).
+
+    *listed*: the snapshot files on it; *restored*: the backup the agent
+    restores (the first), whole on that location's discs; *newest*: the
+    second, which needs packs only the first location's discs hold.  A
+    collection's discs must name only backups it can restore alone: a
+    disc that names the second sends the heir to the first location's
+    discs."""
+    if listed & newest:
+        return (f"{label} names alpha's newest backup, whose held-back "
+                "packs only the first location's discs hold (#1292 is not "
+                "in this build)")
+    if not restored <= listed:
+        return f"{label} does not name the alpha backup the agent restores"
+    return None
 
 
 def _check_burned_fixture(conn, iso_files: list[Path]) -> None:
@@ -727,6 +948,7 @@ def _thrash_allowance(
 def _thrash_layout_problem(
     needed: list[str], data_labels: list[str], tenant_count: int,
     *, boxes_name_discs: bool = True, fetched: list[str] | None = None,
+    every_set: bool = False,
 ) -> str | None:
     """Why verify.sh's thrash check would be meaningless on this fixture
     (#836), or None.
@@ -741,7 +963,9 @@ def _thrash_layout_problem(
     A single-tenant archive has only alpha discs, so the check cannot fail
     there whatever the layout; that is the variant, not the layout, and is
     allowed.  So is a fixture whose boxes name no disc (no-catalog): its
-    label-order sweep may rightly insert every disc.
+    label-order sweep may rightly insert every disc.  So is one whose
+    agent restores *every_set* (two-copies): its discs are those of one
+    location, and each holds a pack of a set it restores.
     """
     data = sorted(data_labels)
     alpha = set(needed)
@@ -752,7 +976,8 @@ def _thrash_layout_problem(
                 "the multi-disc journey is not tested")
     allowed = _thrash_allowance(
         needed, data_labels, boxes_name_discs=boxes_name_discs, fetched=fetched)
-    if tenant_count > 1 and boxes_name_discs and len(data) <= allowed:
+    if (tenant_count > 1 and boxes_name_discs and not every_set
+            and len(data) <= allowed):
         return (f"a correct restore inserts {allowed} of the {len(data)} "
                 f"data discs (alpha needs {sorted(alpha)}, and the newest "
                 f"is {data[-1]}): the thrash check can never fail")
@@ -761,7 +986,7 @@ def _thrash_layout_problem(
 
 def _check_thrash_layout(
     needed: list[str], iso_files: list[Path],
-    fetched: list[str] | None = None,
+    fetched: list[str] | None = None, *, every_set: bool = False,
 ) -> None:
     """Stop the setup on a layout that makes the thrash check meaningless,
     else write the allowance verify.sh reads (thrash_allowance.txt) and
@@ -771,7 +996,7 @@ def _check_thrash_layout(
     named = _boxes_name_discs()
     problem = _thrash_layout_problem(
         needed, data_labels, len(_tenants()), boxes_name_discs=named,
-        fetched=fetched)
+        fetched=fetched, every_set=every_set)
     if problem is not None:
         raise SystemExit(
             f"setup.py: the fixture's disc layout makes verify.sh's thrash "
@@ -783,7 +1008,7 @@ def _check_thrash_layout(
     (FIXTURE / "thrash_allowance.txt").write_text(f"{allowed}\n")
     (FIXTURE / "boxes_name_discs.txt").write_text(
         "yes\n" if named else "no\n")
-    print(f"  thrash check: {len(needed)} alpha discs, "
+    print(f"  thrash check: {len(needed)} needed discs, "
           f"{allowed} allowed, {len(data_labels)} data discs")
 
 
@@ -922,6 +1147,50 @@ def _check_newest_disc_discloses_staleness(iso_files: list[Path]) -> None:
     problem = _start_here_problem(text)
     if problem is not None:
         raise SystemExit(f"setup.py: the newest data disc {newest.stem} {problem}.")
+
+
+# split-alike (#1297): the data disc pages that state the split.
+SPLIT_ALIKE_PAGES = ("PASSWORD_INFO.txt", "START_HERE.txt")
+# The archive-wide sentence, right only for one split set (#1288).
+ONE_PASSWORD_SENTENCE = "This archive's password is SPLIT into"
+
+
+def _split_alike_page_problem(
+    name: str, text: str, splits: dict[str, tuple[int, int]],
+) -> str | None:
+    """Why the data disc page *name* (its *text*) does not show the
+    per-set list for *splits* (set name -> K, N), or None (#1288).
+
+    Several sets split alike are several passwords: the page must list
+    each set with its own K of N ("alpha : any 2 of 3 share cards"), and
+    never say the archive has one split password."""
+    if ONE_PASSWORD_SENTENCE in text:
+        return (f"{name} says the archive has one split password "
+                f"({ONE_PASSWORD_SENTENCE!r}), but {len(splits)} sets "
+                "are each split with a password of their own (#1288)")
+    for repo, (k, n) in sorted(splits.items()):
+        line = re.compile(
+            rf"^\s*{re.escape(repo)}\s*: any {k} of {n} share cards$", re.M)
+        if not line.search(text):
+            return (f"{name} does not list set {repo} as "
+                    f"'{repo} : any {k} of {n} share cards' (#1288)")
+    return None
+
+
+def _check_split_alike_pages(stage: Path) -> None:
+    """split-alike: stop the setup unless the data disc staged at *stage*
+    shows the per-set list on each page that states the split."""
+    if os.environ.get("LCSAS_VARIANT", "") != "split-alike":
+        return
+    for name in SPLIT_ALIKE_PAGES:
+        page = stage / name
+        text = page.read_text(errors="replace") if page.is_file() else ""
+        problem = _split_alike_page_problem(name, text, _variant_splits())
+        if problem is not None:
+            raise SystemExit(
+                f"setup.py: the data disc {stage.name}: {problem}.  The "
+                "setup stops here, before any agent runs."
+            )
 
 
 def _apply_variant_mutations(stage: Path) -> list[str]:
@@ -1327,10 +1596,13 @@ def _create_agent_user(labels: list[str]) -> None:
             os.chmod(card_dst, 0o600)
             secret_files.append(card_dst)
     else:
-        alpha_pw_dst = AGENT_HOME / "tenant-alpha.pw"
-        shutil.copy2(SECRETS / "alpha.pw", alpha_pw_dst)
-        os.chmod(alpha_pw_dst, 0o600)
-        secret_files.append(alpha_pw_dst)
+        # two-copies (#1297) restores both sets: both passwords.
+        names = ("alpha", "bravo") if variant == TWO_COPIES else ("alpha",)
+        for name in names:
+            pw_dst = AGENT_HOME / f"tenant-{name}.pw"
+            shutil.copy2(SECRETS / f"{name}.pw", pw_dst)
+            os.chmod(pw_dst, 0o600)
+            secret_files.append(pw_dst)
 
     labels_file = AGENT_HOME / "disc-labels.txt"
     lines = ["LCSAS_META", *sorted(lbl for lbl in labels if lbl != "LCSAS_META")]
@@ -1537,6 +1809,98 @@ def _lock_sources() -> None:
     os.chmod(SOURCES, 0o700)
 
 
+def _burn_two_copies_fixture() -> tuple[list[Path], Path, list[str]]:
+    """two-copies (#1297): two collections over the same two sets, at
+    two locations.  Returns (the second location's data ISOs, the only
+    ones the agent gets; meta ISO; the disc labels its restores need).
+
+      4a. every pack on discs at the first location (collection home);
+      4b. every pack on discs at the second (collection offsite);
+      5.  the meta disc, and the manifests of both sets' trees: the
+          backups the agent restores;
+      4c. alpha's second backup, larger than the default fixture's;
+      4d. its packs on discs at the first location;
+      4e. the second location's stage of them, with its min_fill_pct:
+          it makes discs and holds back the last, under-filled volume,
+          whose packs only the first location's discs hold.
+    The second location's newest discs must then name only the backups
+    they hold whole (#1292): alpha's first, and bravo's; setup stops
+    otherwise (_listed_backups_problem).  The agent restores both, from
+    the second location's discs alone.
+    """
+    offsite = _fixture_config().collections["offsite"]
+
+    banner("4a. LCSAS burn — every pack, at the first location")
+    conn = _init_burn_db()
+    home = _run_burn_pipeline(conn)
+    print(f"  burned {len(home)} data ISOs at {HOME_LOCATION}")
+
+    banner("4b. LCSAS stage — every pack, at the second location")
+    away, _held = _stage_at_location(conn, offsite.location, min_fill_pct=0.0)
+    if not away:
+        raise SystemExit("setup.py: the second location's first stage made "
+                         "no disc: the fixture is broken.")
+
+    banner("5. build production meta disc, and the trees to restore")
+    meta_iso = _build_meta_iso()
+    print(f"  meta ISO: {meta_iso}")
+    restored = {name: _snapshot_pack_ids(name) for name in _tenants()}
+    tree_manifest.write(SOURCES / "alpha", FIXTURE / "alpha_manifest.json")
+    tree_manifest.write(SOURCES / "bravo", FIXTURE / "bravo_manifest.json")
+
+    banner("4c. alpha's second backup")
+    snapshots = MIRROR / "alpha" / "snapshots"
+    first_ids = {p.name for p in snapshots.iterdir()}
+    _second_alpha_backup(conn, write_manifest=False)
+    newest_ids = {p.name for p in snapshots.iterdir()} - first_ids
+    alpha_id = _repo_id(conn, "alpha")
+
+    banner("4d. LCSAS burn — alpha's second backup, at the first location")
+    home2 = _run_burn_pipeline(conn)
+    print(f"  burned {len(home2)} data ISOs at {HOME_LOCATION}")
+
+    banner("4e. LCSAS stage — alpha's second backup, at the second "
+           f"location (min_fill_pct {offsite.min_fill_pct:g})")
+    tail, held_back = _stage_at_location(
+        conn, offsite.location, min_fill_pct=offsite.min_fill_pct)
+    every_iso = [*home, *away, *home2, *tail]
+    _check_burned_fixture(conn, every_iso)
+    conn.close()
+    at_offsite = _pack_labels_at(offsite.location)
+    problem = _two_copies_problem(
+        [p.stem for p in tail], held_back, _snapshot_pack_ids("alpha"),
+        restored, at_offsite)
+    if problem is not None:
+        raise SystemExit(
+            f"setup.py: the two-copies layout does not test what it is "
+            f"for: {problem}.  The setup stops here, before any agent runs.")
+    for iso in tail:
+        problem = _listed_backups_problem(
+            iso.stem, _disc_snapshot_names(iso, alpha_id), first_ids,
+            newest_ids)
+        if problem is not None:
+            raise SystemExit(
+                f"setup.py: {problem}.  An heir with only these discs would "
+                "be asked for discs kept elsewhere.  The setup stops here, "
+                "before any agent runs.")
+    agent_isos = sorted([*away, *tail], key=lambda p: p.stem)
+    _check_newest_disc_discloses_staleness(agent_isos)
+    print(f"  total: {len(every_iso)} data ISOs; the agent gets the "
+          f"{len(agent_isos)} at {offsite.location}")
+
+    banner("7. compute the discs the restores need")
+    needed = sorted({label for packs in restored.values() for p in packs
+                     for label in at_offsite[p]})
+    (FIXTURE / "expected_alpha_volumes.txt").write_text(
+        "\n".join(needed) + "\n")
+    print(f"  both restores need {len(needed)} of the {len(agent_isos)} "
+          f"discs at {offsite.location}")
+    # Tier 1 (the META disc has it) asks only for the discs the restored
+    # backups need.
+    _check_thrash_layout(needed, agent_isos, every_set=True)
+    return agent_isos, meta_iso, needed
+
+
 def _burn_fixture() -> tuple[list[Path], Path, list[str]]:
     """Steps 4-7: the data discs, the meta disc, and the checks that stop
     the setup before any agent runs when the fixture is broken (#829) or
@@ -1556,7 +1920,11 @@ def _burn_fixture() -> tuple[list[Path], Path, list[str]]:
       4d. alpha's second backup's discs, the newest.
     The agent must restore the second backup, the newest on the discs.
     Returns (data ISOs, meta ISO, the disc labels it needs).
+
+    two-copies builds its own layout: :func:`_burn_two_copies_fixture`.
     """
+    if os.environ.get("LCSAS_VARIANT", "") == TWO_COPIES:
+        return _burn_two_copies_fixture()
     banner("4a. LCSAS burn — the other tenants' discs")
     conn = _init_burn_db()
     _record_splits(conn)

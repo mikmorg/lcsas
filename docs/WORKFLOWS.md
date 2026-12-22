@@ -41,6 +41,13 @@ multi-tenant, recovery-toolchain) are called out as such in their detail files.
 | verify-and-audit | [workflows/verify-and-audit.md](workflows/verify-and-audit.md) | `verify`, `status`, `session list`. |
 | collections | [workflows/collections.md](workflows/collections.md) | `[collections.<name>]` in lcsas.toml: `stage --collection`, `--min-fill`/`--partial`, `status --json` for scripts. |
 
+These pages are the reference. The pages an owner follows, with the commands
+in order, are the guides: [getting-started.md](guides/getting-started.md),
+[docker-install.md](guides/docker-install.md) (the Docker image: install,
+upgrade, going back), [two-media-routine.md](guides/two-media-routine.md) (two
+collections, burned on another computer) and
+[occasional-tasks.md](guides/occasional-tasks.md).
+
 ## Variant axis registry
 
 Detail files cite these axes by name (e.g. "Media type (see registry)") rather

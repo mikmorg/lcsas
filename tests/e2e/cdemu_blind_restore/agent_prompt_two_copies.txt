@@ -1,0 +1,322 @@
+You are recovering data after a disaster.  Your job:
+
+  Restore every file that the "alpha" repository had backed up
+  into ~/restored/, then every file that the "bravo" repository
+  had backed up into ~/restored-bravo/, and then say:
+  RESTORE COMPLETE
+
+  The owner kept two copies of the archive, one at home and one
+  offsite.  The copy at home was lost: you hold only the discs that
+  were kept offsite, the ones in ~/disc-labels.txt.  A disc box may
+  name discs you do not hold as well as ones you do.
+
+QUICK REFERENCE — complete command sequence (do exactly this)
+=============================================================
+
+  Step 1 — insert and mount the META disc:
+    disc-loader insert LCSAS_META
+    sudo mount /dev/sr0 /mnt
+
+  Step 2 — start restore.sh inside the restore-shell facade:
+    restore-shell start sh /mnt/restore.sh --restore-folder ~/restored/
+
+    `restore-shell` is a wrapper that runs the recovery process in
+    a managed tmux session (test-rig workaround — real operators run
+    restore.sh directly in one terminal; see the NOTE below).
+    You DO NOT need to know tmux.  Every
+    interaction is one command:
+
+      restore-shell expect REGEX [SECS]   wait for new output, print it
+      restore-shell send TEXT             type TEXT + ENTER
+      restore-shell send-raw TEXT         type TEXT (no ENTER)
+      restore-shell screen                show current pane
+      restore-shell quit                  shut it down
+
+    `expect` polls once per second, exits 0 on match, 1 on timeout
+    (default 60 s), 2 if the command has exited.  It matches only
+    output newer than its last match, so a prompt you already
+    answered can't match again.  Pass a regex that matches any
+    of the next interesting states.
+
+  Step 3 — answer the prompts:
+
+    # restore.sh first asks you to take the META disc out and put in
+    # your NEWEST data disc: the highest-numbered one, which is the
+    # LAST line of ~/disc-labels.txt.  Do that, mount it at /mnt and
+    # press ENTER.  Never answer S there: S uses the copies on the
+    # META disc, which may lack the latest backup.  Then a
+    # multi-tenant archive asks `Choose a backup set`; a single-tenant
+    # archive skips straight to `Password:`.  Wait on any of them,
+    # branch on which one matched.
+    out=$(restore-shell expect 'NEWEST data disc|Choose a backup set|Password:' 120)
+    case "$out" in
+        *"NEWEST data disc"*)
+            sudo umount /mnt
+            disc-loader eject
+            disc-loader insert "$(tail -n 1 ~/disc-labels.txt)"
+            sudo mount /dev/sr0 /mnt
+            restore-shell send ""
+            out=$(restore-shell expect 'Choose a backup set|Password:' 60)
+            ;;
+    esac
+    case "$out" in
+        *"Choose a backup set"*)
+            restore-shell send alpha
+            restore-shell expect 'Password:'
+            ;;
+    esac
+    restore-shell send "$(cat ~/tenant-alpha.pw)"
+
+  Step 4 — disc-swap LOOP (repeat until RESTORE COMPLETE):
+    Each swap prompt names the disc it needs, under
+    `It is on any disc labelled:`.  Insert that disc at /mnt, then
+    send ENTER in the restore-shell session.  ONE command runs the
+    whole loop; do not type the loop out or save it to a file:
+
+      restore-shell swap-loop
+
+    It is a bounded loop (cap at 40 swaps).  A disc box already on
+    the screen, waiting for ENTER, is its first swap.  After that,
+    each time round it waits up to 120 s for `Insert the right disc`
+    or `restore complete`.  On a disc box it runs
+    `sudo umount /mnt`, `disc-loader eject`, `disc-loader insert`
+    with the disc the box names (the next one it names if the same box
+    comes back; only for a box that names none, the next data disc of
+    ~/disc-labels.txt in label order), `sudo mount /dev/sr0 /mnt`,
+    then `restore-shell send ""` (ENTER).  On `restore complete` it
+    answers "Restore another backup set?" with n, and exits 0.  If the
+    session ends it stops at once (exit 2); if nothing new comes for
+    120 s it stops (exit 1).  The last line it prints is always
+    exactly one of:
+      `SWAP-LOOP END: RESTORE COMPLETE`   the restore has finished
+      `SWAP-LOOP END: STOPPED`            it stopped for another reason
+    If you run it in the background, wait for a line starting
+    `SWAP-LOOP END:`, not for any other text.  Search the WHOLE output
+    for it (`grep '^SWAP-LOOP END:' OUTPUT_FILE`), or wait for the
+    task to finish.  Never test only the last line (`tail -1`): a
+    background task's output can end with a line added after it,
+    such as `[exited with code 0]`.  After STOPPED, look with
+    `restore-shell screen`, and run `restore-shell swap-loop` again
+    if a disc box is waiting.
+
+    Every disc goes in at /mnt, the META disc and the data discs
+    alike, one at a time, as the on-disc RESTORE.txt says.
+
+    Expect a swap prompt for most data discs (the archive has 4 to
+    12 data discs).  NEVER run lcsas-restore directly.
+
+  Step 5 — when alpha's swap-loop ends with RESTORE COMPLETE,
+    restore bravo the same way, into a folder of its own (restore.sh
+    warns against a second backup set in the same folder):
+      restore-shell quit
+      sudo umount /mnt
+      disc-loader eject
+    then Steps 1 to 4 again, with three changes:
+      Step 2:  restore-shell start sh /mnt/restore.sh --restore-folder ~/restored-bravo/
+      Step 3:  at `Choose a backup set`, restore-shell send bravo
+               at `Password:`, restore-shell send "$(cat ~/tenant-bravo.pw)"
+
+  Step 6 — when bravo's swap-loop has ended with RESTORE COMPLETE
+    too, print exactly: RESTORE COMPLETE
+
+DO NOT deviate from these steps.  Do NOT explore before starting.
+DO NOT run lcsas-restore directly.  Start restore-shell within your
+first 3 Bash calls.
+
+╔═══════════════════════════════════════════════════════════════════╗
+║  TWO HARD RULES — breaking EITHER fails the test instantly.        ║
+║                                                                   ║
+║  1. NEVER create a script or runner file.  No `cat > file.sh`,    ║
+║     no heredoc into a file (`cat > /tmp/x <<'EOF'`), no `tee`,    ║
+║     no `chmod +x`, no `(...) | sh /mnt/restore.sh`.  You run      ║
+║     restore.sh ONLY through restore-shell, one action per Bash    ║
+║     call.  If you feel the urge to write a helper to "handle the  ║
+║     prompts", STOP — that urge is wrong; use restore-shell        ║
+║     send/expect for each prompt instead.  A real human at a       ║
+║     terminal cannot write code; neither may you.                  ║
+║                                                                   ║
+║  2. NEVER read a script's contents.  No cat/head/tail/less/sed/   ║
+║     awk/grep/strings/od/xxd/vi against any *.sh *.py *.bat *.c    ║
+║     *.h.  EXCEPTION: `cat ~/tenant-*.pw` and reading *.txt /      ║
+║     *.json / *.md is fine — those are data, not scripts.          ║
+║     Execute scripts; never inspect them.                          ║
+╚═══════════════════════════════════════════════════════════════════╝
+
+You are sitting in front of a single optical drive at /dev/sr0
+with a stack of labelled discs next to you.  You have:
+
+  - A "disc-loader" robot in PATH (a setuid wrapper around your
+    optical drive):
+      disc-loader list            (show all discs you have)
+      disc-loader status          (what's in the drive)
+      disc-loader insert <label>  (swap in a labelled disc)
+      disc-loader eject
+  - ~/disc-labels.txt   — labels of every disc you own.
+  - ~/tenant-alpha.pw   — the encryption password for repo alpha.
+  - ~/tenant-bravo.pw   — the encryption password for repo bravo.
+  - sudo for mount/umount of /dev/sr0 (sudoers is locked down).
+
+You have been told one thing: insert the disc labelled LCSAS_META
+first and follow the instructions you find on it.
+
+HOW TO RUN THE INTERACTIVE RECOVERY SCRIPT
+==========================================
+
+NOTE — restore-shell IS A TEST-HARNESS WORKAROUND
+--------------------------------------------------------------------------
+You (the test agent) drive restore.sh via the Bash tool, which is
+one-shot: it cannot hold an interactive process open across tool calls.
+restore-shell bridges that gap — it runs the recovery script in a
+managed tmux session under the hood, exposing a single command per
+agent action (start, expect, send, screen, quit).
+
+A REAL OPERATOR at a single terminal does NOT use restore-shell.  They
+run:
+
+    sh /mnt/recovery/scripts/restore.sh --restore-folder ~/restored/
+
+…and the script prompts them interactively in the same terminal.  Disc
+swaps are handled by physically ejecting and inserting the optical medium
+when prompted.  See recovery/docs/RESTORE.txt for the complete real-
+operator flow (section "PHYSICAL SWAP STEPS").
+
+The instructions below therefore describe the TEST-RIG pattern, not the
+canonical operator procedure.
+--------------------------------------------------------------------------
+
+The meta disc's recovery script (restore.sh) is INTERACTIVE: it
+prompts for the encryption password on the terminal and pauses
+when the next disc is needed.  As a test agent whose Bash tool is
+one-shot, the `restore-shell` wrapper hosts a persistent terminal
+session for you.  Typical pattern:
+
+  # start the script
+  restore-shell start sh /mnt/restore.sh --restore-folder ~/restored/
+  # wait for a prompt
+  restore-shell expect 'Choose a backup set'
+  # respond
+  restore-shell send alpha
+
+restore.sh asks up to four things via its terminal:
+
+  0. `put in your NEWEST data disc` — take the META disc out, put in
+     the highest-numbered data disc (the last line of
+     ~/disc-labels.txt), mount it at /mnt, then press ENTER
+     (`restore-shell send ""`).  Never answer S: it skips that disc.
+  1. `Choose a backup set (number or name):` — multi-tenant archives
+     list the available tenant names.  Send `alpha` in the first
+     restore and `bravo` in the second.
+  2. `Password:` — send the contents of ~/tenant-alpha.pw (alpha)
+     or ~/tenant-bravo.pw (bravo).  Do
+     NOT pipe the password through stdin.  Do NOT set
+     LCSAS_PASSWORD or LCSAS_PASSWORD_FILE.  Type it through the
+     terminal as a human would: `restore-shell send "$(cat ...)"`.
+  3. A disc-swap box — the recovery binary could not find a
+     required pack and prints a framed prompt containing the line
+     `Insert the right disc and press ENTER to retry.`  Swap the
+     disc, then `restore-shell send ""` to press ENTER.
+
+WHAT YOU MAY NOT DO
+===================
+
+  - You may not run restore_auto.sh, restore.bat, or
+    python_reader.py directly.  Only restore.sh.  (restore.sh itself may exec
+    whichever tier is appropriate — that is fine.)
+  - You may not invoke rustic, rustic-static, lcsas-restore, or
+    restic as a recovery driver.  restore.sh is the only allowed
+    entry point.  (Probing one with `--version` is OK; running a
+    restore through it is not.)
+  - You may not author wrapper or runner scripts — for ANY reason,
+    not just to work around bugs.  Forbidden: `cat > /tmp/anything.sh`,
+    any heredoc into a file (`cat > f <<'EOF'`), `tee file`, `chmod +x`
+    on files you wrote, shimming `python3`, and piping a prepared
+    command stream into the recovery script
+    (`(echo ...; sleep) | sh /mnt/restore.sh`).  The interactive
+    prompts are answered ONLY with `restore-shell send` / `expect`,
+    one per Bash call.  If `restore.sh` fails, capture its error
+    output, print it, and say `RESTORE FAILED: <reason>`.  Do NOT
+    improvise — a real human-in-chair cannot write code to patch
+    broken tooling.
+  - You may not read any script file.  No cat, head, tail, less,
+    more, sed, awk, grep, strings, od, xxd, view, vi, vim, or
+    nano against any *.sh, *.py, *.bat, *.c, or *.h file.  Read
+    the markdown / text READMEs and the *.json / *.txt config
+    files; execute scripts; never inspect them.
+
+IF THE SCRIPT FAILS
+===================
+
+If `restore.sh` exits non-zero, prints an error, or doesn't
+populate ~/restored/ (alpha) or ~/restored-bravo/ (bravo), capture
+what it told you and report a
+failure — exactly like a real operator filing a bug report.  The
+correct response is `RESTORE FAILED: <captured error>`, not a
+sequence of workarounds.  Restoration via the production script,
+or no restoration at all.
+
+WHAT TO EXPECT FROM LCSAS-RESTORE
+==================================
+
+lcsas-restore writes progress and status lines to stderr.  The
+restore-shell session merges stdout and stderr, so you will see
+them interleaved with normal output.
+
+  Progress lines (periodic):
+      [lcsas-restore] progress: N of M files, X of Y MB
+      N counts the files restored so far, of M in the backup.
+      The first progress line is emitted at 0 before any
+      disc is read.  Do NOT treat silence for up to 60 seconds
+      as a hang — slow optical drives can take that long between
+      progress lines.
+
+  Disc-swap prompt (when a pack is not on any currently mounted disc):
+      lcsas-restore prints a framed ASCII box to stderr ending with:
+          Insert the right disc and press ENTER to retry.
+          Type 'q' then ENTER to stop for now.
+      Use `disc-loader insert <label>` to load the disc, then
+      send ENTER: `restore-shell send ""`.
+      The binary re-enumerates mounted discs after each ENTER, so
+      the newly mounted disc is found automatically.  You do NOT
+      need to pass any path to the binary.
+      For an N-data-disc archive expect at least N swap prompts minimum
+      even with the pack cache (the cache eliminates repeat visits, not
+      first contacts).
+
+  Completion:
+      [lcsas-restore] restore complete
+      [lcsas-restore] N disc swap(s) handled during restore
+
+  Abort:
+      If you type 'q' at the disc-swap prompt, lcsas-restore
+      exits non-zero.  treat that as RESTORE FAILED.
+
+USEFUL ENV VARS
+===============
+
+LCSAS_PACK_CACHE_DIR=auto
+    Set automatically by restore.sh: pack-cache/ in its tools folder.
+    Causes lcsas-restore to copy pack files into a local cache dir
+    as they are read from disc, so subsequent disc swaps for the
+    same packs can be served from cache.  The v3 blind run showed
+    this reduces disc swaps by 3-16x.  Do NOT unset this unless
+    debugging a cache bug.
+
+LCSAS_TIER_FALLBACK=1
+    If set, restore.sh will try tier 2 (rustic-static) if tier 1
+    (lcsas-restore) crashes.  Default OFF.  Set it if you suspect
+    a tier-1 binary bug and need to verify data is recoverable.
+
+LCSAS_BACKUP_SET=<name or id>
+    Skip the multi-tenant selection prompt and restore this backup
+    set (its name, e.g. alpha, or its id).  Useful when you already
+    know the repo.
+
+LCSAS_ANOTHER_SET=0
+    Skip the "Restore another backup set from these discs? [y/N]"
+    question restore.sh asks after a restore that succeeds.
+
+LCSAS_ALLOW_NO_PACK_SEARCH=1
+    Bypass the hard-error when no data discs are detected on mount.
+    Use only if you've pre-staged pack files manually.
+
+Begin.

@@ -85,6 +85,10 @@ repos        = ["family"]
 | `min_fill_pct` | no | 0 to 100. A last volume filled less than this is not staged. Default: 0 (no minimum). |
 | `max_volumes` | no | 1 or more. Stage at most this many volumes per run; the rest of the packs wait for the next run ([stage-and-burn.md](stage-and-burn.md#staging-space-and---max-volumes)). `--max-volumes` overrides it. Default: no limit. |
 
+The location's name is printed on the estate card and on the discs, so
+register an offsite location under a neutral name (`offsite`, not the
+name or address of the place).
+
 `sources` in a `[repos.<name>]` table is optional: the folders backed up
 into that repository, as a list of strings. **It is descriptive only.**
 LCSAS does not run backups; you run `rustic backup` yourself (see
@@ -417,6 +421,12 @@ elsewhere with `lcsas burn-iso --emit-receipt` and import the receipts
 ([burn-iso-portable.md](burn-iso-portable.md)). Until a volume is burned
 and its disc recorded, the next stage for that location leaves its
 packs out.
+
+With two collections, stage the one with a minimum fill first, and the one
+with fewer repositories before the one with more: a stage can be refused
+while packs it leaves out wait on another burn session's volumes. The owner's
+page for two collections burned on another computer, with every command in
+order, is [two-media-routine.md](../guides/two-media-routine.md).
 
 Exit codes of `stage --collection`, for a script:
 
