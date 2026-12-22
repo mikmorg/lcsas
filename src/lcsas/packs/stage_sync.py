@@ -62,7 +62,8 @@ def sync_unscanned_packs(
     stage's first check does (owner decision 4).  Its join applies rule
     (b) too (#1167): a table placed by its name whose mirror holds
     another repository's key file would register that repository's
-    packs under the table's catalog ID.
+    packs under the table's catalog ID.  A table whose name is another
+    catalog repository's is refused too (#1287).
     """
     from lcsas.utils.fs import MIRROR_PROBE_TIMEOUT_S
 

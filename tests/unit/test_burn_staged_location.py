@@ -22,6 +22,7 @@ import pytest
 
 from lcsas.cli.main import main
 from tests.unit.test_burn_keeps_status import _burn, _setup
+from tests.unit.tiny_media import tiny_pack_size
 from tests.unit.volume_status import force_status
 
 _BURN = "lcsas.burn.orchestrator.BurnOrchestrator.burn_session"
@@ -31,7 +32,8 @@ _BURN = "lcsas.burn.orchestrator.BurnOrchestrator.burn_session"
 def env(tmp_path, monkeypatch):
     """Two volumes of one burn session, staged for Bank (the config's
     default location is Home_Shelf)."""
-    env = _setup(tmp_path, monkeypatch, num_packs=3, pack_size=400_000)
+    env = _setup(tmp_path, monkeypatch, num_packs=3,
+                 pack_size=tiny_pack_size(2))
     assert len(env["manifests"]) == 2
     env["conn"].execute("UPDATE volumes SET location = 'Bank'")
     env["conn"].commit()

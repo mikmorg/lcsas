@@ -34,6 +34,7 @@ from lcsas.staging.builder import (
     StagingBuilder,
 )
 from tests.unit.test_session_pipeline import _wire_drive_identity
+from tests.unit.tiny_media import tiny_pack_size
 from tests.unit.volume_status import update_status
 
 # ---------------------------------------------------------------------------
@@ -1207,8 +1208,11 @@ class FakeOperatorPrompt:
         self.messages.append(message)
 
 
-def _seed_multi_vol(conn, config, num_packs=5, pack_size=400_000):
-    """Seed packs sized so a TEST_TINY (2 MB) session needs >1 volume."""
+def _seed_multi_vol(conn, config, num_packs=5, pack_size=None):
+    """Seed packs sized so a TEST_TINY (2 MB) session needs >1 volume:
+    two fit a volume beside its disc metadata (#1284)."""
+    if pack_size is None:
+        pack_size = tiny_pack_size(2)
     config.db_path.parent.mkdir(parents=True, exist_ok=True)
     config.db_path.write_bytes(b"sqlite_placeholder")
     register_repo(conn, "family", "Family Photos",
@@ -1224,8 +1228,8 @@ def _seed_multi_vol(conn, config, num_packs=5, pack_size=400_000):
 
 @pytest.fixture
 def multi_vol_env(tmp_path):
-    """Three-volume session on TEST_TINY (5 packs @ 400 KB: two fit a
-    volume beside its measured disc metadata, #811 → 3 discs)."""
+    """Three-volume session on TEST_TINY (5 packs, two fit a volume
+    beside its measured disc metadata, #811 → 3 discs)."""
     config = _make_config(tmp_path)
     conn = get_memory_connection()
     create_all(conn)

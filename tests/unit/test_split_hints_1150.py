@@ -28,6 +28,7 @@ from lcsas.cli.main import main
 from lcsas.db.sessions import create_session
 from tests.unit.test_burn_keeps_status import _burn, _setup
 from tests.unit.test_owner_leftovers_1144 import AFTER, _split
+from tests.unit.tiny_media import tiny_pack_size
 
 #: The head of every split text.
 _LATE = "was staged before the password of 'Family' was split (2999-01-01)"
@@ -71,7 +72,8 @@ def burned(waiting):
 def two(tmp_path, monkeypatch):
     """Two burn sessions waiting to be burned, one volume each; the
     second (``sess-2``) was made after the split the tests record."""
-    env = _setup(tmp_path, monkeypatch, num_packs=3, pack_size=400_000)
+    env = _setup(tmp_path, monkeypatch, num_packs=3,
+                 pack_size=tiny_pack_size(2))
     conn = env["conn"]
     _first, second = env["manifests"]
     create_session(conn, media_type="TEST_TINY",
@@ -167,7 +169,8 @@ def test_waiting_list_changes_only_the_refused_session(two, caplog):
 
 def test_json_has_one_entry_per_session(tmp_path, monkeypatch, capsys):
     """A session with a burned volume and one waiting to be burned."""
-    env = _setup(tmp_path, monkeypatch, num_packs=3, pack_size=400_000)
+    env = _setup(tmp_path, monkeypatch, num_packs=3,
+                 pack_size=tiny_pack_size(2))
     first, second = (m.volume_label for m in env["manifests"])
     env["bad"].add(second)
     _burn(env)

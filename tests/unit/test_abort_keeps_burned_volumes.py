@@ -37,6 +37,7 @@ from lcsas.db.sessions import get_session
 from lcsas.db.volume_events import add_event, iso_check_detail
 from lcsas.db.volume_packs import get_pack_ids_for_volume
 from lcsas.db.volumes import get_volume_by_label
+from tests.unit.tiny_media import tiny_pack_size
 from tests.unit.volume_status import force_status
 
 
@@ -108,7 +109,7 @@ def rebuilt(tmp_path):
     _add_packs(conn, config, 1, 1, 50)
     session_a = orch.stage()
     orch.burn_session(session_a.session_id, location="Home", skip_burn=True)
-    _add_packs(conn, config, 2, 3, 400_000)  # two volumes (#811)
+    _add_packs(conn, config, 2, 3, tiny_pack_size(2))  # two volumes (#811)
     session_b = orch.stage()
     assert len(session_b.manifests) == 2
     conn.close()
@@ -534,7 +535,7 @@ def test_mixed_session_deletes_nothing(tmp_path):
     register_repo(conn, "family", "Family",
                   str(config.repositories["family"].mirror_path))
     conn.commit()
-    _add_packs(conn, config, 1, 3, 400_000)  # two volumes (#811)
+    _add_packs(conn, config, 1, 3, tiny_pack_size(2))  # two volumes (#811)
     orch = _orchestrator(config, conn)
     result = orch.stage()
     first, second = result.manifests

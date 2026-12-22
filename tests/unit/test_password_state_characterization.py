@@ -1347,10 +1347,16 @@ CLEARED = (
     "password unsplit: cleared the recorded 2-of-3 split of repository "
     f"'photos' (id {PHOTOS}, split ID 04242, split on {{at}})."
 )
+#: #1291: both cases, as unsplit is also the first step of recording the
+#: same split again (then split stays true).  *cfg*: the --config typed.
 UNSPLIT_NEXT = (
-    "NEXT STEP: make sure split is false for this repository in lcsas.toml "
-    "([repos.photos], else [defaults]), so the config and the catalog "
-    "agree.\n"
+    "NEXT STEP: if the password is no longer split, make sure split is "
+    "false for this repository in lcsas.toml ([repos.photos], else "
+    "[defaults]), so the config and the catalog agree. If you are "
+    "recording the same split again, leave split = true and record it now "
+    "from one of its cards (this makes no new shares): lcsas --config "
+    "{cfg} password split --repo photos --record-existing --share-file "
+    "<one of its cards>\n"
 )
 DIFFERENT_SPLIT = (
     "The catalog records a different split of repository 'photos' (2-of-3, "
@@ -1396,7 +1402,7 @@ def test_the_lines_that_print_when_a_split_was_made(
     stamp, _, rest = audit[1].removeprefix("AUDIT ").partition(" ")
     assert audit[1].startswith("AUDIT ") and len(stamp) == 25, audit[1]
     assert rest == CLEARED.format(at=at)
-    assert printed.endswith(UNSPLIT_NEXT)
+    assert printed.endswith(UNSPLIT_NEXT.format(cfg=shlex.quote(str(a.cfg))))
     assert a.sql("SELECT COUNT(*) FROM key_escrow") == [(0,)]
 
 

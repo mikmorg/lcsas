@@ -18,8 +18,6 @@ from lcsas.log import get_logger
 
 if TYPE_CHECKING:
     from lcsas.config.settings import LCSASConfig
-    from lcsas.config.table_join import TableJoin
-    from lcsas.db.models import Repository
 
 logger = get_logger()
 
@@ -148,7 +146,7 @@ def _warn_repo_names(args: argparse.Namespace, config: LCSASConfig) -> None:
         if key in join.refused:
             continue  # _config_check_repo_tables reports it
         repo = join.repository(key)
-        if repo is not None and _name_clash(join, key, repo) is not None:
+        if repo is not None and join.name_clash(key) is not None:
             continue  # _config_check_repo_tables reports it (#1186)
         if (repo is not None and repo.name != key
                 and join.evidence(key) == "mirror path"):
@@ -160,32 +158,6 @@ def _warn_repo_names(args: argparse.Namespace, config: LCSASConfig) -> None:
                 f"table was renamed, rename it back to "
                 f"[repos.{repo.name}]."
             )
-
-
-def _name_clash(
-    join: TableJoin, table: str, repo: Repository,
-) -> Repository | None:
-    """Another catalog repository whose catalog name is *table*, the
-    name of the table joined to *repo* by its mirror path; None when
-    there is none (#1186).  (The key-file step runs only in ``scan``,
-    which then records the table's mirror path.)  The discs and the estate
-    card name a backup set by its table name, so the two would share
-    one name: the table kept after a retired repository's name, its
-    mirror now a new repository's, is the way in.  A retired repository
-    is named by its catalog name (RETIRED_SETS.txt, the retired lists);
-    an active one with a table of its own by that table's name, so it is
-    no clash."""
-    from lcsas.db.repos import REPO_STATUS_RETIRED
-
-    if join.evidence(table) != "mirror path":
-        return None
-    if repo.name == table:
-        return None
-    others = [r for r in join.repositories
-              if r.name == table and r.repo_id != repo.repo_id
-              and (r.status == REPO_STATUS_RETIRED
-                   or join.table(r.repo_id) is None)]
-    return others[0] if others else None
 
 
 def _config_check_repo_tables(
@@ -217,18 +189,9 @@ def _config_check_repo_tables(
     gaps = missing_repo_tables(join)
     errors: list[str] = [join.refused[t] for t in sorted(join.refused)]
     errors += [join.unplaced_sentence(t) for t in join.unplaced_tables()]
-    for table in sorted(config.repositories):
-        repo = join.repository(table) if table not in join.refused else None
-        other = (_name_clash(join, table, repo) if repo is not None
-                 else None)
-        if repo is not None and other is not None:
-            errors.append(
-                f"[repos.{table}] is catalog repository '{repo.name}' "
-                f"({repo.repo_id}), joined by its {join.evidence(table)}, "
-                f"but its name is the name of {other.status} catalog "
-                f"repository '{other.name}' ({other.repo_id}): new discs "
-                f"and the estate card would name two backup sets "
-                f"'{table}'. Rename the table to [repos.{repo.name}].")
+    # #1186; stage, consolidate --execute and meta build refuse the same
+    # (TableJoin.refuse_any, #1287).
+    errors += [sentence for _t, sentence in join.name_clashes()]
     for gap in gaps:
         base = (f"repository '{gap.name}' is registered in the catalog, "
                 f"but {gap.what()}")

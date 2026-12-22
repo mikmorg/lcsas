@@ -33,6 +33,7 @@ from lcsas.burn.next_step import (
 from lcsas.cli.main import main
 from tests.unit.test_burn_keeps_status import _burn, _setup
 from tests.unit.test_owner_leftovers_1144 import AFTER, _split
+from tests.unit.tiny_media import tiny_pack_size
 
 
 def _messages(caplog: pytest.LogCaptureFixture) -> str:
@@ -61,7 +62,8 @@ def partial(tmp_path, monkeypatch):
     """Two volumes of one session: the first burned and verified at Home,
     the second's disc failed verification (no disc recorded, never
     burned)."""
-    env = _setup(tmp_path, monkeypatch, num_packs=3, pack_size=400_000)
+    env = _setup(tmp_path, monkeypatch, num_packs=3,
+                 pack_size=tiny_pack_size(2))
     first, second = (m.volume_label for m in env["manifests"])
     env["bad"].add(second)
     _burn(env)

@@ -66,6 +66,7 @@ from tests.unit.test_burn_plan_characterization import (
     _text,
 )
 from tests.unit.test_owner_leftovers_1144 import AFTER, BEFORE, _split
+from tests.unit.tiny_media import tiny_pack_size
 from tests.unit.volume_status import force_status, update_status
 
 K = RefusalKind
@@ -120,7 +121,8 @@ def _burned(tmp_path, monkeypatch) -> dict:
 def _mixed(tmp_path, monkeypatch) -> dict:
     """Two volumes of one session staged for Home: the first burned and
     verified there, the second never burned (its disc failed)."""
-    env = _setup(tmp_path, monkeypatch, num_packs=3, pack_size=400_000)
+    env = _setup(tmp_path, monkeypatch, num_packs=3,
+                 pack_size=tiny_pack_size(2))
     first, second = env["manifests"]
     env["bad"].add(second.volume_label)
     _burn(env)
@@ -132,7 +134,8 @@ def _mixed(tmp_path, monkeypatch) -> dict:
 def _pair(tmp_path, monkeypatch) -> dict:
     """Two volumes of one session staged for Home, waiting to be burned:
     ``volume_id`` is the first, ``other_id`` the second."""
-    env = _setup(tmp_path, monkeypatch, num_packs=3, pack_size=400_000)
+    env = _setup(tmp_path, monkeypatch, num_packs=3,
+                 pack_size=tiny_pack_size(2))
     first, second = env["manifests"]
     env["label"] = first.volume_label
     env["volume_id"] = first.volume_id
@@ -664,7 +667,8 @@ def test_a_refused_burn_leaves_a_burning_volume_burning(tmp_path, monkeypatch,
 def test_picker_list_gives_the_fix(tmp_path, monkeypatch, caplog):
     """Two sessions wait; ``burn`` refuses the first (BURNING with a
     disc recorded)."""
-    env = _setup(tmp_path, monkeypatch, num_packs=3, pack_size=400_000)
+    env = _setup(tmp_path, monkeypatch, num_packs=3,
+                 pack_size=tiny_pack_size(2))
     conn = env["conn"]
     first, second = env["manifests"]
     from lcsas.db.sessions import create_session

@@ -38,6 +38,7 @@ from lcsas.db.volume_copies import (
 from lcsas.db.volumes import get_volume_by_label
 from tests.unit.test_burn_keeps_status import _burn, _setup
 from tests.unit.test_owner_leftovers_1144 import AFTER, BEFORE, _split
+from tests.unit.tiny_media import tiny_pack_size
 from tests.unit.volume_status import force_status
 
 #: Receipt tests: the session was staged then, and split at SPLIT, after
@@ -247,7 +248,7 @@ def _kept_env(tmp_path, monkeypatch, *, volumes: int, late: bool,
     recorded).  *late*: the split is after the stage and before the
     discs were burned; else after the discs."""
     env = _setup(tmp_path, monkeypatch, num_packs=3,
-                 pack_size=50 if volumes == 1 else 400_000)
+                 pack_size=50 if volumes == 1 else tiny_pack_size(2))
     env["labels"] = [m.volume_label for m in env["manifests"]]
     env["volume_ids"] = [m.volume_id for m in env["manifests"]]
     _must(len(env["labels"]) == volumes, f"{volumes} volume(s)")

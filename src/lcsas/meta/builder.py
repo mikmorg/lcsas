@@ -894,7 +894,9 @@ class MetaVolumeBuilder:
         or a catalog.  That join applies rule (b) too (#1167): a table
         placed by its name whose mirror holds another repository's key
         file is refused, or the META disc would carry that repository's
-        metadata and marker as the table's."""
+        metadata and marker as the table's.  So is a table whose name is
+        another catalog repository's, as ``config check`` reports it
+        (#1186, #1287)."""
         if self._config is None or self._catalog_db_path is None:
             return
         src = Path(self._catalog_db_path)

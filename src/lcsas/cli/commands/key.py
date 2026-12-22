@@ -1506,10 +1506,22 @@ def cmd_key_unsplit(args: argparse.Namespace) -> int:
         if config is not None and args.repo in config.repositories
         else f"the repository's [repos.<name>] table ('{repo.name}' in the catalog)"
     )
+    # #1291: unsplit is also the first step of recording the same split
+    # again (a split recorded by rc15 or older from cards that print no
+    # date), and then split must stay true: name both cases.
+    import shlex
+
+    again = (
+        f"lcsas{_typed_globals(args, config_loaded=config is not None)} "
+        f"password split --repo {shlex.quote(args.repo)} --record-existing "
+        "--share-file <one of its cards>"
+    )
     print(
-        f"NEXT STEP: make sure split is false for this repository in "
-        f"lcsas.toml ({table}, else [defaults]), so the config and the "
-        f"catalog agree."
+        f"NEXT STEP: if the password is no longer split, make sure split is "
+        f"false for this repository in lcsas.toml ({table}, else "
+        f"[defaults]), so the config and the catalog agree. If you are "
+        f"recording the same split again, leave split = true and record it "
+        f"now from one of its cards (this makes no new shares): {again}"
     )
     return 0
 

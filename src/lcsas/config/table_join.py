@@ -104,7 +104,8 @@ class TableRefusedError(ValueError):
 class RefusedTablesError(ConfigError):
     """A command that writes every repository's metadata onto discs
     (``stage``, ``meta build``) met a refused table (owner decision 4,
-    #1160): it stops before any side effect, naming every one."""
+    #1160), or a table whose name is another catalog repository's
+    (#1186, #1287): it stops before any side effect, naming every one."""
 
 
 #: Which step of the rule placed a table.
@@ -348,8 +349,16 @@ class TableJoin:
 
     def refuse_any(self, nothing: str) -> None:
         """Raise :class:`RefusedTablesError` naming every refused table,
-        when there is one; *nothing* ends it ("Nothing was staged.")."""
+        when there is one; *nothing* ends it ("Nothing was staged.").
+
+        Else raise it naming every table whose name is another catalog
+        repository's (:meth:`name_clashes`, #1186), when there is one:
+        the discs and the estate card would name two backup sets alike
+        (owner decision on #1287: the commands that write every
+        repository's metadata onto discs refuse what ``config check``
+        reports)."""
         if not self.refused:
+            self._refuse_name_clashes(nothing)
             return
         lines = "\n".join(f"  {self.refused[t]}" for t in sorted(self.refused))
         raise RefusedTablesError(
@@ -358,6 +367,65 @@ class TableJoin:
             f"carries every repository's metadata:\n{lines}\n{nothing}",
             recovery_hint=self._refused_hint(),
         )
+
+    def _refuse_name_clashes(self, nothing: str) -> None:
+        """:meth:`refuse_any` for the tables of :meth:`name_clashes`."""
+        clashes = self.name_clashes()
+        if not clashes:
+            return
+        lines = "\n".join(f"  {sentence}" for _t, sentence in clashes)
+        raise RefusedTablesError(
+            f"lcsas.toml has {len(clashes)} repository table(s) whose name "
+            f"is the name of another catalog repository, and new discs and "
+            f"the estate card name each backup set by its table name:\n"
+            f"{lines}\n{nothing}",
+            recovery_hint=("Rename each table as its line above says. Then "
+                           "run the command again."),
+        )
+
+    def name_clash(self, table: str) -> Repository | None:
+        """Another catalog repository whose catalog name is *table*, the
+        name of the table joined to its repository by its mirror path;
+        None when there is none, or *table* is not placed (#1186).  (The
+        key-file step runs only in ``scan``, which then records the
+        table's mirror path.)  The discs and the estate card name a
+        backup set by its table name, so the two would share one name:
+        the table kept after a retired repository's name, its mirror now
+        a new repository's, is the way in.  A retired repository is
+        named by its catalog name (RETIRED_SETS.txt, the retired lists);
+        an active one with a table of its own by that table's name, so
+        it is no clash."""
+        hit = self._placed.get(table)
+        if hit is None or hit[1] != "mirror path":
+            return None
+        repo = hit[0]
+        if repo.name == table:
+            return None
+        others = [r for r in self.repositories
+                  if r.name == table and r.repo_id != repo.repo_id
+                  and (r.status == REPO_STATUS_RETIRED
+                       or self.table(r.repo_id) is None)]
+        return others[0] if others else None
+
+    def name_clashes(self) -> list[tuple[str, str]]:
+        """``(table, sentence)`` for each table of :meth:`name_clash`,
+        sorted by table: what ``config check`` reports, and ``stage``,
+        ``consolidate --execute`` and ``meta build`` refuse
+        (:meth:`refuse_any`, #1287)."""
+        out: list[tuple[str, str]] = []
+        for table in sorted(self._tables):
+            other = self.name_clash(table)
+            if other is None:
+                continue
+            repo = self._placed[table][0]
+            out.append((table, (
+                f"[repos.{table}] is catalog repository '{repo.name}' "
+                f"({repo.repo_id}), joined by its {self.evidence(table)}, "
+                f"but its name is the name of {other.status} catalog "
+                f"repository '{other.name}' ({other.repo_id}): new discs "
+                f"and the estate card would name two backup sets "
+                f"'{table}'. Rename the table to [repos.{repo.name}].")))
+        return out
 
     def _refused_hint(self) -> str:
         """What to do about :attr:`refused`: for a table named after a

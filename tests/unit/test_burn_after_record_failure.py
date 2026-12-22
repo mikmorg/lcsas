@@ -23,6 +23,7 @@ from lcsas.db.volume_copies import has_verified_disc_at
 from lcsas.exceptions import BurnError
 from lcsas.iso.xorriso import MediaStatus, SubprocessXorrisoRunner
 from tests.unit.test_burn_keeps_status import _setup
+from tests.unit.tiny_media import tiny_pack_size
 
 _ORCH = "lcsas.burn.orchestrator.BurnOrchestrator"
 _RUNNER = "lcsas.iso.xorriso.SubprocessXorrisoRunner"
@@ -44,7 +45,8 @@ def one(tmp_path, monkeypatch):
 
 @pytest.fixture
 def two(tmp_path, monkeypatch):
-    env = _setup(tmp_path, monkeypatch, num_packs=3, pack_size=400_000)
+    env = _setup(tmp_path, monkeypatch, num_packs=3,
+                 pack_size=tiny_pack_size(2))
     assert len(env["manifests"]) == 2
     yield env
     env["conn"].close()

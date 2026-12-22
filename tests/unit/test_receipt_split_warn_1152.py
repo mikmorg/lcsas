@@ -25,6 +25,7 @@ from lcsas.db.volume_copies import add_volume_copy
 from lcsas.db.volumes import get_volume_by_label
 from tests.unit.test_burn_keeps_status import _setup
 from tests.unit.test_owner_leftovers_1144 import AFTER, BEFORE, _split
+from tests.unit.tiny_media import tiny_pack_size
 from tests.unit.volume_status import force_status
 
 #: The session was staged then; a split at SPLIT is after the stage and
@@ -38,7 +39,7 @@ def _env(tmp_path, monkeypatch, volumes: int):
     """*volumes* volumes of one session staged for Home, never burned in
     this catalog."""
     env = _setup(tmp_path, monkeypatch, num_packs=3,
-                 pack_size=50 if volumes == 1 else 400_000)
+                 pack_size=50 if volumes == 1 else tiny_pack_size(2))
     env["conn"].execute("UPDATE burn_sessions SET created_at = ?", (STAGED,))
     env["conn"].commit()
     env["labels"] = [m.volume_label for m in env["manifests"]]

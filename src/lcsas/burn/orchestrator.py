@@ -1376,7 +1376,9 @@ class BurnOrchestrator:
         ``lcsas scan`` refuses it, before the stage registers that
         repository's packs, records its key id or writes its metadata
         as the table's.  The later joins of the stage then place every
-        table as this one does.
+        table as this one does.  It also refuses a table whose name is
+        another catalog repository's, as ``config check`` reports it
+        (#1186, #1287): the discs would name two backup sets alike.
         """
         from lcsas.config.mirrors import mirror_path
         from lcsas.config.settings import refuse_password_files_in_mirrors

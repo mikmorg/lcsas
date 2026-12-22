@@ -30,10 +30,26 @@ from lcsas.db.repos import register_repo
 from lcsas.db.schema import create_all
 from lcsas.db.volume_packs import get_pack_ids_for_volume
 from lcsas.db.volumes import list_volumes
+from tests.unit.tiny_media import (
+    smallest_measurement,
+    tiny_fill_size,
+    tiny_pack_space,
+)
 
-# TEST_TINY: 2 MiB, no ECC share; with metadata_reserve_mb = 0.5 a volume's
-# pack space is 2,097,152 - 524,288 = 1,572,864 bytes.
-BIG = 700_000  # two fit on a volume (89.0%), the third goes on the next
+
+def _min_fill_space() -> int:
+    """A TEST_TINY volume's pack space in :class:`TestMinFill`: its
+    usable 2 MiB less the reserve of the disc metadata it pins (the
+    smallest archive's real measurement, more than the configured 0.5
+    MB).  Measured, not a hand-set byte count (#1284): the metadata
+    grows with every release, and the hand-sized packs left a volume
+    over its usable bytes each time it did."""
+    return tiny_pack_space(max(524_288, smallest_measurement().reserve))
+
+
+def _big() -> int:
+    """Two fit on a volume (89.0%), the third goes on the next."""
+    return tiny_fill_size(0.445, space=_min_fill_space())
 
 
 def _pack(data_dir: Path, i: int, size: int) -> str:
@@ -356,44 +372,45 @@ class TestStageCollection:
 
 
 class TestMinFill:
-    SIZES = {"fam": [BIG, BIG, BIG], "work": []}
+    @staticmethod
+    def _sizes() -> dict[str, list[int]]:
+        return {"fam": [_big(), _big(), _big()], "work": []}
 
     @pytest.fixture(autouse=True)
     def _small_measurement(self, monkeypatch):
-        """Pin the reserve to the configured 0.5 MB: these tests pin the
-        min-fill arithmetic, and the measured disc metadata (#811, tested
-        in test_disc_metadata_reserve.py) would otherwise set it."""
-        from lcsas.staging.metadata import DiscMetadataSize
-
+        """Pin the disc metadata to the smallest archive's measurement:
+        these tests pin the min-fill arithmetic, and the measured disc
+        metadata (#811, tested in test_disc_metadata_reserve.py) of each
+        test's catalog would otherwise move it.  A real measurement, so
+        it stays more than what the stage writes (#1284)."""
+        measured = smallest_measurement()
         monkeypatch.setattr(
             "lcsas.burn.orchestrator.measure_disc_metadata",
-            lambda *a, **k: DiscMetadataSize(
-                catalog=0, repositories=0, tools=0, texts=0,
-                iso_overhead=100_000),
+            lambda *a, **k: measured,
         )
 
     def test_last_volume_below_min_fill_is_held_back(self, tmp_path, capsys):
-        cfg, db = _setup(tmp_path, sizes=self.SIZES)
+        cfg, db = _setup(tmp_path, sizes=self._sizes())
         assert _stage(cfg, "--media", "TEST_TINY", "--min-fill", "80") == 0
         out = capsys.readouterr().out
         [(_label, _m, _loc, _r)] = _volumes(db)
         assert _unstaged(db) == 1
         assert "Not staging the last volume" in out
-        assert "1 pack(s), 700,000 bytes" in out
+        assert f"1 pack(s), {_big():,} bytes" in out
         assert "44.5% of a TEST_TINY volume's pack space" in out
         assert "below the minimum fill of 80%" in out
         assert "--partial" in out
         assert "Staged 1 volume(s)" in out
 
     def test_partial_stages_it(self, tmp_path):
-        cfg, db = _setup(tmp_path, sizes=self.SIZES)
+        cfg, db = _setup(tmp_path, sizes=self._sizes())
         assert _stage(cfg, "--media", "TEST_TINY", "--min-fill", "80",
                       "--partial") == 0
         assert len(_volumes(db)) == 2
         assert _unstaged(db) == 0
 
     def test_only_volume_below_min_fill_stages_nothing(self, tmp_path, capsys):
-        cfg, db = _setup(tmp_path, sizes={"fam": [BIG], "work": []})
+        cfg, db = _setup(tmp_path, sizes={"fam": [_big()], "work": []})
         assert _stage(cfg, "--media", "TEST_TINY", "--min-fill", "90") == 0
         out = capsys.readouterr().out
         assert "Nothing staged" in out
@@ -407,7 +424,7 @@ class TestMinFill:
             conn.close()
 
     def test_dry_run_reports_the_hold_back(self, tmp_path, capsys):
-        cfg, db = _setup(tmp_path, sizes=self.SIZES)
+        cfg, db = _setup(tmp_path, sizes=self._sizes())
         assert _stage(cfg, "--media", "TEST_TINY", "--min-fill", "80",
                       "--dry-run") == 0
         out = capsys.readouterr().out
@@ -417,16 +434,17 @@ class TestMinFill:
         assert _volumes(db) == []
 
     def test_full_volume_meets_min_fill(self, tmp_path):
-        # 740_000, not 750_000: the disc metadata (the reader copied onto
-        # every disc) grew with #1277, and 2 x 750_000 left no room.
-        cfg, db = _setup(tmp_path, sizes={"fam": [740_000, 740_000],
+        # 94.0% of its pack space, sized from the measured disc metadata
+        # (#1284; by hand it went from 95.4% to 94.1% as it grew).
+        full = tiny_fill_size(0.47, space=_min_fill_space())
+        cfg, db = _setup(tmp_path, sizes={"fam": [full, full],
                                           "work": []})
         assert _stage(cfg, "--media", "TEST_TINY", "--min-fill", "90") == 0
-        assert len(_volumes(db)) == 1  # 94.1% of its pack space
+        assert len(_volumes(db)) == 1
 
     def test_collection_min_fill_applies(self, tmp_path, capsys):
         cfg, db = _setup(tmp_path, _BANK + "min_fill_pct = 90\n",
-                         sizes=self.SIZES)
+                         sizes=self._sizes())
         assert _stage(cfg, "--collection", "bank") == 0
         # Only the last volume is checked: 89.0% is staged, 44.5% waits.
         assert len(_volumes(db)) == 1
@@ -436,7 +454,7 @@ class TestMinFill:
     def test_collection_max_volumes_applies(self, tmp_path, capsys):
         """#965: the collection's max_volumes caps the volumes staged."""
         cfg, db = _setup(tmp_path, _BANK + "max_volumes = 1\n",
-                         sizes=self.SIZES)
+                         sizes=self._sizes())
         assert load_config(cfg).collections["bank"].max_volumes == 1
         assert _stage(cfg, "--collection", "bank") == 0
         assert len(_volumes(db)) == 1
@@ -446,14 +464,14 @@ class TestMinFill:
 
     def test_max_volumes_flag_overrides_the_collection(self, tmp_path):
         cfg, db = _setup(tmp_path, _BANK + "max_volumes = 1\n",
-                         sizes=self.SIZES)
+                         sizes=self._sizes())
         assert _stage(cfg, "--collection", "bank", "--max-volumes", "2") == 0
         assert len(_volumes(db)) == 2
         assert _unstaged(db) == 0
 
     def test_min_fill_flag_overrides_the_collection(self, tmp_path):
         cfg, db = _setup(tmp_path, _BANK + "min_fill_pct = 90\n",
-                         sizes=self.SIZES)
+                         sizes=self._sizes())
         assert _stage(cfg, "--collection", "bank", "--min-fill", "40") == 0
         assert len(_volumes(db)) == 2
         assert _unstaged(db) == 0
