@@ -856,6 +856,53 @@ Where the two scripts differ:
   * LCSAS_NEWEST_DISC_PROMPT=0 skips the step in both; a resumed
     restore skips it too, so it carries on with the same snapshot.
 
+Discs kept at two locations (rc17, #1313).  Since #1292 a disc staged
+for a location carries, for the sets that stage names, only the
+snapshots whose packs are all on that location's discs, and label
+numbers run across the locations.  While one location is behind (a
+last volume left out for its fill, a --max-volumes round, a lost
+disc), its newest disc, which may be the highest-numbered disc of the
+archive, lists an older backup than the other location's newest disc,
+or none (snapshots/ is there and empty).  So:
+
+  * Both questions above add one sentence: "With discs from two
+    locations, the other location's highest-numbered disc may list a
+    newer backup", with the guide's section to read.
+  * The older-disc question (#952) adds, under "It may be an older
+    disc, ...": "Or the backups it lacks are only on another
+    location's discs."
+  * After the set menu, before the folder and the password, a copy of
+    the chosen set that lists no backup, and is on a labelled data
+    disc or was read from one, is not used: the disc is named
+    ("The data disc labelled <LABEL> lists no backup of '<SET>'."),
+    with the reason, and another data disc asked for.  The newest
+    labelled data disc in a drive that lists a backup of the set is
+    used (restore.sh: the set's folder on it, and the tools folder's
+    copy loses its .from tag so the later merge replaces it;
+    restore.bat: the tools folder's copy is made again from it with
+    :merge_set, else the set's folder on the disc): with no question
+    when one is in already (two drives, or both locations' discs
+    copied to folders), else after ENTER.  The newest disc in then,
+    when it lists none either, is named in its turn.  Q stops with 65 (in
+    the next set's run: no other set, 0).  The third ENTER in a row
+    with the same disc still in, or the fifth with no data disc in,
+    ends the run with 1 and nothing restored; the end of the input
+    counts as ENTER in both scripts.  restore.sh with nobody to answer
+    (LCSAS_INTERACTIVE) says the same and ends with 1 at once.
+  * Not asked for --snapshot ID (the reader says "No snapshot of ...
+    starts with ..."), for --list-snapshots, in a resumed run, for
+    the META disc's own copy or a disc with no label, or when no
+    restore program is here.
+  * Not changed: copies of a set are still ranked by label (two
+    discs in at once; the tools folder's copy, tagged with the disc
+    it was read from, against a disc put in later).  So a
+    lower-numbered disc of the other location that lists a NEWER
+    backup does not replace a list, not empty, read from a
+    higher-numbered disc, and nothing is asked: snapshot files carry
+    no date that can be read without the password.  The guides tell
+    the reader to start with one disc only and, to start again with
+    the other location's disc, to delete the tools folder first.
+
 ────────────────────────────────────────────────────────────────────
 THE TOOLS FOLDER AND CARRYING ON (rc6, #609)
 ────────────────────────────────────────────────────────────────────

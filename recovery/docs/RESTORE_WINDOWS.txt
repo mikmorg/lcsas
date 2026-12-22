@@ -168,6 +168,9 @@ first:
      highest-numbered one you have.  It knows every backup set.  File
      Explorer shows only the first 16 characters of the label; the full
      label is printed on the disc.
+     With discs from two locations, the other location's highest-numbered
+     disc may list a newer backup: see "THE NEWEST DATA DISC FIRST" in
+     RESTORE_WINDOWS.txt.
 
      Press ENTER when it is in; S then ENTER to skip (use the copies
      on the META disc); Q then ENTER to quit.
@@ -226,6 +229,43 @@ If the disc you put in may be an older one (it knows fewer backups
 of a set than the copy in hand), the script says so and asks what to
 do: see the end of "MORE THAN ONE BACKUP SET" below.
 
+Discs kept at two locations.  An archive can keep its data discs at
+two locations (the estate card names them under WHERE THE DISCS ARE).
+Each location's discs are made to hold the same backups, packed
+differently, and to be enough on their own for the backup sets kept
+there.  But the labels are numbered across both locations, and one
+location's discs can be behind the other's for a time: its latest
+discs were not made yet, or one was lost.  A disc lists only the
+backups that the discs kept at its own location hold in full.  So the
+highest-numbered disc of all may list an older backup than the other
+location's highest-numbered disc, or no backup of a set at all.  With
+discs from two locations:
+
+  * Take the highest-numbered disc of each location.  If the estate
+    card says that one location's discs do not hold every backup,
+    start with the other location's disc; otherwise with the
+    higher-numbered of the two.  Put in that one disc only.
+  * If the script says that this disc "lists no backup of" your set,
+    put the other location's disc in when it asks (see the end of
+    "MORE THAN ONE BACKUP SET" below).
+  * Before it restores, the restore names the backup by its date
+    ("Restoring the backup of ..., the newest on this disc.").  If
+    that is older than you expect, the other location's disc may
+    list a newer one.  Stop (Q then Enter at a disc box) and take
+    the disc out.  Delete the tools folder, which keeps the list of
+    backups read from that disc: the folder
+        %LOCALAPPDATA%\lcsas-tools
+    and the file "Resume LCSAS restore.bat" on your Desktop.  Then
+    run restore.bat from the META disc again, with the other
+    location's disc in and no other data disc.  When it names that
+    disc and asks whether it is the highest, press Enter to keep it.
+    Without that step the script goes on with the list it read from
+    the higher-numbered disc (it says that it is keeping the backup
+    sets read from that disc), and restores the same backup again.
+  * The restore then asks for the discs it needs by their labels.
+    When the data is on a disc of each location it names both: any
+    one of them will do.
+
 ────────────────────────────────────────────────────────────────────
 SWAPPING DISCS
 ────────────────────────────────────────────────────────────────────
@@ -267,9 +307,13 @@ you cannot give it one of them:
 
   1. Every disc with the same label holds the same data.  If there is
      another copy of that label, use it.  Discs with other labels may
-     be another location's discs: they hold the same backups packed
-     differently, and that location's discs are enough on their own
-     for the backup sets kept there.
+     be another location's discs.  Each location's discs are made to
+     hold the same backups, packed differently, and to be enough on
+     their own for the backup sets kept there.  A location's discs
+     can be behind for a time: if the disc you started with lists no
+     backup of your backup set, or an older backup than you expect,
+     start again with the highest-numbered disc kept at another
+     location (see "THE NEWEST DATA DISC FIRST").
   2. If you have no copy, type S and press Enter at the disc box.  The
      discs it named are skipped for the rest of the restore: the files
      that need them are not restored, everything the other discs hold
@@ -676,6 +720,7 @@ word:
 
      This disc carries 1 backup of 'documents'; the copy from the META disc knows 2.
      It may be an older disc, or a newer one from which a backup was removed.
+     Or the backups it lacks are only on another location's discs.
 
 It then asks, and each key means one thing:
 
@@ -698,12 +743,41 @@ backup set restored from the same tools folder.  S then ENTER uses
 the copy in hand (the newest backup).  The META disc's copy may name
 a backup that is on no disc, as its S line says: if that backup's
 files are on no disc either, the restore asks for a disc that does
-not exist.  A disc of ANOTHER LCSAS archive, none of whose backup
+not exist.  When the backups the disc lacks are only on another
+location's discs (its own location's discs are behind), the newer
+disc to put in is the highest-numbered disc kept at the other
+location.  A disc of ANOTHER LCSAS archive, none of whose backup
 sets is this archive's, is refused: its sets are not listed.  A disc
 whose sets were all retired (the META disc's
 metadata\RETIRED_SETS.txt names them) is this archive's: it is used,
 and the script says which disc each retired set is restored from.
 See RESTORE.txt, "A WRONG OR MIXED-UP DISC".
+
+A data disc that lists no backup at all of the set you chose is not
+used either.  After the menu, before the folder and the password,
+the script names it and asks for another data disc:
+
+     The data disc labelled LCSAS_CD700_2026_0007 lists no backup of 'photos'.
+     When it was made, the discs kept at its location did not hold a
+     whole backup of this backup set.  Another data disc may list one.
+
+     Take it out and put in another data disc: the highest-numbered one
+     kept at another location or, failing that, a lower-numbered one.
+     ENTER: another disc is in: look at it.
+     Q then ENTER: quit.
+
+Put the other disc in, wait until File Explorer shows it, then press
+Enter.  A disc that lists a backup of the set is used, and the
+restore goes on; one that lists none either is named in its turn.  Q
+then Enter stops (exit code 65).  After the third Enter in a row with
+the same disc still in, or the fifth with no data disc in, the run
+ends with nothing restored (exit code 1).  When a data disc that
+lists a backup of the set is in another drive already, the script
+names it and uses it, and asks nothing.  A disc lists no backup of
+a set while the discs kept at its location are behind, or when it was
+made before the set's first backup: see "THE NEWEST DATA DISC FIRST".
+Not asked when you named a backup with --snapshot, for
+--list-snapshots, or when a stopped restore carries on.
 
 ────────────────────────────────────────────────────────────────────
 RESTORE FOLDER NOTES
@@ -1167,7 +1241,8 @@ same as for restore.sh; see RESTORE.txt):
 
     0   the restore finished: every backup set you chose
     1   a failure; the message above it says what (for example not
-        enough free space, after any answer but y)
+        enough free space, after any answer but y; or a data disc
+        that lists no backup of the set, with no other disc put in)
     2   restore.bat was called wrongly: an argument it does not
         take (it lists the ones it does), --backup-set without a name,
         --restore-folder without a folder, --password-file without a
@@ -1193,7 +1268,8 @@ same as for restore.sh; see RESTORE.txt):
         it), so the backup set cannot be read from the discs; see
         "WHAT IF restore.bat DOES NOT RUN?", CASE E
     65  you typed Q at a question restore.bat asked (the newest data
-        disc, the backup set, the restore folder), or you did not
+        disc, the backup set, another data disc for one that lists no
+        backup of the set, the restore folder), or you did not
         type YES at the warning about a folder that is not empty
     74  the disk is full: free some space (or restore to a bigger
         disk), then carry on as the message says

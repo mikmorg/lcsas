@@ -116,6 +116,12 @@ example `LCSAS_TEST_TINY_2026_0003` is newer than
 `S` then Enter skips this and uses the copies on the META disc (they
 may lack the latest backups).  `Q` then Enter stops (exit code 65).
 
+With discs kept at two locations, the highest-numbered disc of all can
+be one of a location whose discs are behind: it then lists an older
+backup than the other location's highest-numbered disc, or none.  The
+question says so in one sentence; "WHICH DISC DO I START WITH?" in
+`RESTORE.txt` says how to tell and what to do.
+
 ### `The disc in the drive is LCSAS_...`
 
 When a data disc is already in, the script names it and asks whether
@@ -150,6 +156,33 @@ under `metadata/`) and press Enter.
 
 To pre-select non-interactively, set `LCSAS_BACKUP_SET=alpha` in your
 environment before launching the script.
+
+### `The data disc labelled LCSAS_... lists no backup of ...`
+
+Asked only when the data disc in use lists no backup of the set you
+chose: the discs kept at its location were behind when it was made, or
+it was made before the set's first backup.
+
+```
+The data disc labelled LCSAS_TEST_TINY_2026_0007 lists no backup of 'alpha'.
+When it was made, the discs kept at its location did not hold a
+whole backup of this backup set.  Another data disc may list one.
+
+Take it out and put in another data disc: the highest-numbered one
+kept at another location or, failing that, a lower-numbered one.
+ENTER: another disc is in: look at it.
+Q then ENTER: quit.
+ENTER or Q:
+```
+
+Put the other disc in, then press Enter.  A disc that lists a backup of
+the set is used and the restore goes on.  `Q` then Enter stops (exit
+code 65).  After the third Enter with the same disc still in, or the
+fifth with no data disc in, the run ends with nothing restored (exit
+code 1); a run with nobody to answer ends so at once.  When a data disc
+that lists a backup of the set is mounted already (two drives, or the
+discs copied to folders), the script names it and uses it, and asks
+nothing.
 
 ### `Password:`
 

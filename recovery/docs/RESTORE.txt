@@ -186,6 +186,14 @@ in this order.  Each one says how to answer.
      year: LCSAS_CD700_2026_0020 is newer than LCSAS_CD700_2025_0019.
      The name the computer shows for a disc may be cut short; the full
      label is printed on the disc and in its VOLUME_INFO.txt.
+     One case is different: discs kept at two locations.  A disc then
+     lists only the backups that the discs kept at its own location
+     hold in full, and the highest-numbered disc of all may list an
+     older backup than the other location's highest-numbered disc, or
+     none.  Take the highest-numbered disc of each location; if they
+     list different backups, use the one with the newer backup.
+     restore.sh says so in one sentence at this question; see "WHICH
+     DISC DO I START WITH?" for how to tell.
 
      When no data disc is in yet, it asks you to take the META disc
      out and put that disc in.  Press ENTER once the disc is in (if it
@@ -243,6 +251,31 @@ in this order.  Each one says how to answer.
      the run ends with 0.  After question 6 a set restored already
      is marked:
          1) documents (already restored)
+
+     When the data disc in use lists no backup of the set you chose,
+     restore.sh says so next, before the folder and the password, and
+     asks for another data disc:
+         The data disc labelled LCSAS_CD700_2026_0007 lists no backup of 'photos'.
+         When it was made, the discs kept at its location did not hold a
+         whole backup of this backup set.  Another data disc may list one.
+
+         Take it out and put in another data disc: the highest-numbered one
+         kept at another location or, failing that, a lower-numbered one.
+         ENTER: another disc is in: look at it.
+         Q then ENTER: quit.
+     Put the other disc in, then press ENTER.  A disc that lists a
+     backup of the set is used, and the restore goes on; one that
+     lists none either is named in its turn.  Q then ENTER stops (exit
+     code 65).  After the third ENTER in a row with the same disc
+     still in, or the fifth with no data disc in, the run ends with
+     nothing restored (exit code 1); with nobody to answer it ends so
+     at once.  When a data disc that lists a backup of the set is in
+     another drive already, restore.sh names it and uses it, and asks
+     nothing.  A disc lists no backup of a set while the discs kept at
+     its location are behind, or when it was made before the set's
+     first backup: see "WHICH DISC DO I START WITH?".  Not asked when
+     you named a backup with --snapshot, for --list-snapshots, or by
+     resume.sh.
 
   3. The folder to restore into.  restore.sh offers one:
          Restore to which folder? (ENTER: /home/alice/restored; Q then ENTER: stop):
@@ -696,9 +729,14 @@ you cannot give it one of them:
 
   1. Every disc with the same label holds the same data.  If there is
      another copy of that label (another box, another place), use it.
-     Discs with other labels may be another location's discs: they
-     hold the same backups packed differently, and that location's
-     discs are enough on their own for the backup sets kept there.
+     Discs with other labels may be another location's discs.  Each
+     location's discs are made to hold the same backups, packed
+     differently, and to be enough on their own for the backup sets
+     kept there.  A location's discs can be behind for a time: if the
+     disc you started with lists no backup of your backup set, or an
+     older backup than you expect, start again with the
+     highest-numbered disc kept at another location (see "WHICH DISC
+     DO I START WITH?").
   2. If you have no copy, type s then ENTER at the prompt.  The discs
      it named are skipped for the rest of the restore: the files that
      need them are not restored, everything the other discs hold is,
@@ -725,8 +763,8 @@ You can stop a restore at any time:
   * At a disc prompt, type q then ENTER.  restore.sh exits with code
     75 ("stopped at the disc prompt at your request").
   * At a question restore.sh asks, type q then ENTER: exit code 65 at
-    the newest data disc or the backup set, 77 at the password or a
-    share card.
+    the newest data disc, the backup set or the question for another
+    data disc, 77 at the password or a share card.
   * Anywhere else, press Ctrl-C.  restore.sh exits with code 130.
 
 Once a backup set is restored there is nothing to carry on: stopping
@@ -1058,13 +1096,14 @@ the META disc.
 A WRONG OR MIXED-UP DISC
 
 The restore takes each backup set's list of backups from the newest
-data disc in reach.  Two things can go wrong, and the script says so:
+data disc in reach.  Three things can go wrong, and the script says so:
 
   * A disc that knows fewer backups of a set than the copy in hand
     (the META disc's, or one read from a newer disc):
 
         This disc carries 1 backup of 'documents'; the copy from the META disc knows 2.
         It may be an older disc, or a newer one from which a backup was removed.
+        Or the backups it lacks are only on another location's discs.
 
     It then asks, and each key means one thing:
 
@@ -1094,7 +1133,14 @@ data disc in reach.  Two things can go wrong, and the script says so:
     disc either, the restore asks for a disc that does not exist, as
     for S at the newest data disc question.  The script cannot tell an
     older disc from a newer one from which the owner removed a backup,
-    so it asks.  With nobody to answer, the disc is used.
+    nor from a disc of a location whose discs are behind (with discs
+    kept at two locations, a disc lists only the backups its own
+    location's discs hold in full), so it asks.  In that last case
+    the newer disc to put in is the highest-numbered disc kept at the
+    other location.  With nobody to answer, the disc is used.
+  * A disc that lists no backup at all of the set you chose: the
+    script names it and asks for another data disc (see question 2
+    of "WHAT restore.sh ASKS").
   * A disc of ANOTHER LCSAS archive (none of its backup sets is this
     archive's): it is refused, its backup sets are not listed and its
     catalog is not used.  Take it out and put in a disc of this
@@ -1151,8 +1197,10 @@ EXIT CODES
     0  -- success (whichever tier ran)
     1  -- a failure the message above it names: no backup set found,
           an unsupported computer, not enough free space (see
-          PREREQUISITES), "no recovery method available", or the tier
-          that ran failed (also when that tier reported a usage error)
+          PREREQUISITES), "no recovery method available", a data disc
+          that lists no backup of the set with no other disc put in
+          (question 2 of "WHAT restore.sh ASKS"), or the tier that ran
+          failed (also when that tier reported a usage error)
     2  -- usage error: restore.sh was called wrongly
     3  -- --check-disc only: no image, no recovery folder or no
           lcsas-ecc for this computer, or the image could not be read
@@ -1175,7 +1223,8 @@ EXIT CODES
           (for example, data discs written before rc16, or none in a
           drive) and tier 3 cannot run (see below)
     65 -- you stopped at a question restore.sh asked (the newest
-          data disc, the backup set, the overwrite warning for a
+          data disc, the backup set, another data disc for one that
+          lists no backup of the set, the overwrite warning for a
           folder that is not empty, or "Continue restoring into RAM
           anyway?"), or
           the folder to restore into is inside the tools folder
@@ -1327,6 +1376,41 @@ restore sees every backup set and needs fewer disc swaps.  Any data
 disc still works.  Go by the label, not by when a disc was burned: a
 disc burned later to replace a damaged one keeps the old label and
 still carries the old catalog.
+
+Discs kept at two locations.  An archive can keep its data discs at
+two locations (the estate card names them under WHERE THE DISCS ARE).
+Each location's discs are made to hold the same backups, packed
+differently, and to be enough on their own for the backup sets kept
+there.  But the labels are numbered across both locations, and one
+location's discs can be behind the other's for a time: its latest
+discs were not made yet, or one was lost.  A disc lists only the
+backups that the discs kept at its own location hold in full.  So the
+highest-numbered disc of all may list an older backup than the other
+location's highest-numbered disc, or no backup of a set at all.  With
+discs from two locations:
+
+  * Take the highest-numbered disc of each location.  If the estate
+    card says that one location's discs do not hold every backup,
+    start with the other location's disc; otherwise with the
+    higher-numbered of the two.  Put in that one disc only.
+  * If restore.sh says that this disc "lists no backup of" your set,
+    put the other location's disc in when it asks.
+  * Before it restores, the restore names the backup by its date
+    ("Restoring the backup of ..., the newest on this disc.").  If
+    that is older than you expect, the other location's disc may
+    list a newer one.  Stop (q then ENTER at a disc prompt, or
+    Ctrl-C) and take the disc out.  Delete the tools folder, which
+    keeps the list of backups read from that disc (see "THE TOOLS
+    FOLDER"):
+        rm -rf ~/lcsas-tools
+    Then run restore.sh from the META disc again, with the other
+    location's disc in and no other data disc.  When it names that
+    disc and asks whether it is the highest, press ENTER to keep it.
+    Without that step restore.sh goes on with the list it read from
+    the higher-numbered disc, and restores the same backup again.
+  * The restore then asks for the discs it needs by their labels.
+    When the data is on a disc of each location it names both: any
+    one of them will do.
 
   1. Insert the META disc and mount it:
          sudo mount /dev/sr0 /mnt

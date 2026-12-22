@@ -74,7 +74,9 @@ Mount the newest META disc and run `restore.sh` from it. It asks you to
 swap the META disc for your NEWEST data disc (the latest year in its label,
 then the highest number), or, with a data disc already in, whether that disc
 is the highest-numbered one you have; if that disc may be an older one, it asks what to
-do (see "A WRONG OR MIXED-UP DISC" in `RESTORE.txt`). Then it asks for the
+do (see "A WRONG OR MIXED-UP DISC" in `RESTORE.txt`). With discs kept at two
+locations, the highest-numbered disc can be one of a location whose discs are
+behind: see "WHICH DISC DO I START WITH?" there. Then it asks for the
 backup set, the folder to restore into and the password (or the share
 cards), and then for each further data disc it needs, by its label. The
 exact commands, the questions it asks, and how to resume a

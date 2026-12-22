@@ -279,11 +279,20 @@ layout) or several.
    highest-numbered one you have.  It knows every backup set.  File
    Explorer shows only the first 16 characters of the label; the full
    label is printed on the disc.
+   With discs from two locations, the other location's highest-numbered
+   disc may list a newer backup: see "THE NEWEST DATA DISC FIRST" in
+   RESTORE_WINDOWS.txt.
 
    Press ENTER when it is in; S then ENTER to skip (use the copies
    on the META disc); Q then ENTER to quit.
    Newest data disc:
    ```
+
+   The `With discs from two locations` sentence (`:say_two_locations`,
+   #1313) is printed once before the next question too: label numbers
+   run across the locations, and a disc lists only the backups its own
+   location's discs hold in full (#1292), so the highest-numbered disc
+   can be one of a location that is behind.
 
    With a labelled data disc already in (rc14 Q7a, Q10; `:newest_in`)
    it names the newest of the discs in and asks:
@@ -363,6 +372,37 @@ layout) or several.
    (`:menu_quit`). `LCSAS_BACKUP_SET` picks a set without the menu, by its
    id or `name_cmd` (`:match_set`), else by its `name=` line
    (`:match_name`, case-blind); no match exits 1 with the list.
+
+   **A disc that lists no backup of the set** (`:empty_list`, #1313).
+   When the chosen set's `snapshots\` holds no file, and that copy is
+   on a labelled data disc or was read from one (`<id>.from.txt` beside
+   it), the script says so before the folder question and asks for
+   another data disc:
+
+   ```
+   The data disc labelled LCSAS_CD700_2026_0007 lists no backup of 'photos'.
+   When it was made, the discs kept at its location did not hold a
+   whole backup of this backup set.  Another data disc may list one.
+
+   Take it out and put in another data disc: the highest-numbered one
+   kept at another location or, failing that, a lower-numbered one.
+   ENTER: another disc is in: look at it.
+   Q then ENTER: quit.
+   ENTER or Q:
+   ```
+
+   The newest labelled data disc in a drive that lists a backup of the
+   set (`:find_listing`) is used: the tools folder's copy is made again
+   from it (`:merge_set`), else the set's folder on the disc is `REPO`.
+   With such a disc in another drive already, nothing is asked. Else
+   ENTER looks again; the newest disc in then (`:find_newest`), when it
+   lists none either, is named in its turn. `Q` stops with exit 65 (`:menu_quit`; after a set
+   was restored it ends the run with 0). The third empty answer in a
+   row with the same disc still in, or the fifth with no data disc in,
+   ends the run with exit 1 and nothing restored (`:empty_fail`). Not
+   asked for `--snapshot ID`, for `--list-snapshots`, by a resumed run,
+   for the META disc's own copy, or with neither `lcsas-restore.exe`
+   nor `rustic-static.exe`.
 8. **The folder** (section "Ask for target directory", `:ask_target`).
    `Type a folder, or ENTER for the one in brackets; Q then ENTER
    quits.` then `Restore to which folder? [<default>]:`. The default is
@@ -558,13 +598,13 @@ passed too, and searched once the META disc is out.
 | Code | Meaning |
 |------|---------|
 | 0  | The restore finished: every backup set the reader chose. |
-| 1  | A failure: unsupported processor, a tools folder that is not the restore's own, no backup set found, `LCSAS_BACKUP_SET` matches nothing, the target cannot be made, or no tier works. The message says which. |
+| 1  | A failure: unsupported processor, a tools folder that is not the restore's own, no backup set found, `LCSAS_BACKUP_SET` matches nothing, a data disc that lists no backup of the set with no other disc put in, the target cannot be made, or no tier works. The message says which. |
 | 2  | `--snapshot` without an ID, or with something that is not one; `--backup-set` or `--restore-folder` without a value; a flag or environment variable that was renamed (the message names the new one). |
 | 3  | `--check-disc` only: no image, no `lcsas-ecc.exe`, or a read error. |
 | 4  | The restore finished, but some items could not be restored: they are listed in `RESTORE_FAILURES.txt` in the restore folder. |
 | 5  | `--check-disc` only: no ECC data `lcsas-ecc` can use (no RS03 layer, or one too damaged to trust); the image is unchanged. |
 | 64 | `lcsas-restore.exe` is missing, so a set with no `data\` cannot be read from the discs. |
-| 65 | The reader typed Q at a question `restore.bat` asked (the newest data disc, the backup set, the folder), or did not type YES at the non-empty-folder warning. |
+| 65 | The reader typed Q at a question `restore.bat` asked (the newest data disc, the backup set, another data disc for one that lists no backup of the set, the folder), or did not type YES at the non-empty-folder warning. |
 | 74 | The disk is full. Free some space, then carry on with the launcher. |
 | 75 | The reader typed q at tier 1's disc box. Carry on with the launcher. |
 | 77 | Wrong password, or Q (or three empty answers) at the password or a share card. |
