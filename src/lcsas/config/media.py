@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from enum import Enum
 
 # Max single-extent ISO 9660 file section: 4 GiB - 2 KiB.  A file larger than
@@ -61,6 +62,11 @@ class MediaType(Enum):
     # the bare-minimum ISO right at the 1 MB ceiling with zero pack budget,
     # which broke e2e on dev hosts every time the catalog or reader grew.
     TEST_TINY = (2_097_152, 0, "TEST")              # 2 MB — fast unit tests
+    # A second test size (#1312), so a test can stage one collection on
+    # two media types (``media_types``): its volumes are planned on
+    # TEST_SMALL and the last one goes on TEST_TINY when it fits there.
+    # Twice TEST_TINY, and no ECC, like it.
+    TEST_SMALL = (4_194_304, 0, "TEST")             # 4 MB — mixed-size tests
 
     # CD700 note — two things to know before choosing it.
     #
@@ -126,6 +132,19 @@ class MediaType(Enum):
         Defaults to the enum member name.
         """
         return self.name
+
+
+def largest_media_type(media_types: Sequence[MediaType]) -> MediaType:
+    """The largest of *media_types* by capacity; of several of that
+    size, the one listed first (#1312).
+
+    A collection that lists several media types plans its volumes on
+    this one; only the last volume of a stage may go on a smaller one.
+    """
+    if not media_types:
+        raise ValueError("no media type listed")
+    # max() keeps the first of equal items.
+    return max(media_types, key=lambda m: m.capacity_bytes)
 
 
 def human_bytes(n: int) -> str:

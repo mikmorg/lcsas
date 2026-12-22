@@ -115,7 +115,8 @@ _REMOVED_FLAGS: dict[tuple[str, ...], dict[str, str]] = {
     ("burn",): {
         "--media": "a burn session keeps the media type it was staged "
                    "with; choose it with lcsas stage --media, or with "
-                   "the media_type of lcsas stage --collection",
+                   "the media_type or media_types of lcsas stage "
+                   "--collection",
         "--repo": "a burn session burns every volume it was staged "
                   "with; choose the repositories with lcsas stage --repo",
     },
@@ -460,7 +461,9 @@ def build_parser() -> argparse.ArgumentParser:
                          metavar="NAME",
                          help="Stage the [collections.NAME] of the config: "
                               "its repos, for its location (as "
-                              "--for-location), on its media_type, with "
+                              "--for-location), on its media_type (or "
+                              "its media_types: the last volume on the "
+                              "smallest listed type that holds it), with "
                               "its min_fill_pct and max_volumes. Not "
                               "with --repo, "
                               "--for-location or --media.")
@@ -469,6 +472,8 @@ def build_parser() -> argparse.ArgumentParser:
                          help="Do not stage a last volume whose packs fill "
                               "less than PCT%% of its pack space (0-100); "
                               "the full volumes before it are staged. "
+                              "Default: 0, the last volume is staged "
+                              "however full. "
                               "Overrides a collection's min_fill_pct.")
     stage_p.add_argument("--max-volumes", type=int, default=None,
                          metavar="N",

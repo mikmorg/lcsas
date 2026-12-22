@@ -135,6 +135,33 @@ def _stage_max_volumes(
     return int(max_volumes)
 
 
+def _stage_again_command(
+    args: argparse.Namespace, collection: CollectionConfig | None,
+) -> str:
+    """The command that runs this stage again (#1312), for the messages
+    that name it: a last volume left out for its fill, the next round
+    of ``--max-volumes``.  The collection, or the flags that choose the
+    packs and the media type, and the ``--min-fill`` and
+    ``--max-volumes`` typed; never ``--partial`` or ``--dry-run``."""
+    words = ["lcsas stage"]
+    if collection is not None:
+        words.append(f"--collection {collection.name}")
+    else:
+        if getattr(args, "for_location", None):
+            words.append(f"--for-location {args.for_location}")
+        if getattr(args, "repo", None):
+            words.append("--repo " + " ".join(args.repo))
+        if getattr(args, "media", None):
+            words.append(f"--media {args.media}")
+    min_fill = getattr(args, "min_fill", None)
+    if min_fill is not None:
+        words.append(f"--min-fill {min_fill:g}")
+    max_volumes = getattr(args, "max_volumes", None)
+    if max_volumes is not None:
+        words.append(f"--max-volumes {max_volumes}")
+    return " ".join(words)
+
+
 def _collection_catalog_check(
     conn: sqlite3.Connection,
     config: LCSASConfig,
@@ -310,6 +337,7 @@ def cmd_stage(args: argparse.Namespace) -> int:
         )
 
         media_type = None
+        media_types = None
         if args.media:
             try:
                 media_type = MediaType[args.media]
@@ -332,7 +360,12 @@ def cmd_stage(args: argparse.Namespace) -> int:
                     logger.error("%s", problem)
                 return 1
             for_location = collection.location
-            media_type = collection.media_type
+            # #1312: a list of disc types: the volumes are planned on
+            # the largest, the last one on the smallest that holds it.
+            if collection.media_types:
+                media_types = list(collection.media_types)
+            else:
+                media_type = collection.media_type
         else:
             if for_location is not None:
                 location_problem = _for_location_check(conn, for_location)
@@ -389,6 +422,8 @@ def cmd_stage(args: argparse.Namespace) -> int:
                     min_fill_pct=min_fill,
                     partial=getattr(args, "partial", False),
                     max_volumes=max_volumes,
+                    media_types=media_types,
+                    again=_stage_again_command(args, collection),
                 )
             except KeyboardInterrupt:
                 # #968: stage() names the volumes it kept; with none kept,
@@ -422,11 +457,14 @@ def cmd_stage(args: argparse.Namespace) -> int:
 
             logger.info(f"Session: {result.session_id}")
             logger.info(f"Staged {len(result.manifests)} volume(s):")
+            # #1312: each volume's own media type: the last may be on a
+            # smaller one, and the burn needs that blank.
             for m in result.manifests:
                 iso_size = m.iso_path.stat().st_size if m.iso_path and m.iso_path.exists() else 0
                 logger.info(
-                    "  %s  (%s, %d packs)",
+                    "  %s  (%s, %d packs) on %s",
                     m.iso_path, _size_text(iso_size), len(m.selected_packs),
+                    m.media_type.name,
                 )
             logger.info(f"Manifest: {result.staging_dir / 'session.json'}")
             logger.info(

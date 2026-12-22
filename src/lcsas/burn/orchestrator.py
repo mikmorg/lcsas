@@ -40,11 +40,15 @@ from lcsas.burn.operator import (
 from lcsas.burn.planning import (  # DiscMetadataTooLargeError: re-exported
     DiscMetadataTooLargeError as DiscMetadataTooLargeError,
 )
-from lcsas.burn.planning import PlannedVolume, UnderfilledVolume
+from lcsas.burn.planning import MediaSpace, PlannedVolume, UnderfilledVolume
 from lcsas.burn.receipt import BurnReceipt, durable_name_of
 from lcsas.burn.tool_versions import ToolPreflight
-from lcsas.config.media import MediaType
-from lcsas.config.restage import restage_command
+from lcsas.config.media import (
+    MediaType,
+    largest_media_type,
+    media_type_text,
+)
+from lcsas.config.restage import restage_command, stage_command
 from lcsas.config.settings import LCSASConfig, RepositoryConfig
 from lcsas.config.table_join import Reads, TableJoin
 from lcsas.db.label_mark import (
@@ -72,6 +76,7 @@ from lcsas.db.sessions import (
     add_session_volume,
     create_session,
     delete_empty_session,
+    get_session,
     get_session_volumes,
     resolve_session_id,
     update_session_status,
@@ -368,6 +373,23 @@ def _and_names(items: list[str]) -> str:
     return ", ".join(items[:-1]) + " and " + items[-1]
 
 
+def _tail_left_out_text(location: str | None, again: str) -> str:
+    """What a stage says after naming the last volume it left out for
+    its fill (#701): how to stage it.  #1312: for a stage with a
+    *location*, also that the location's discs do not restore the
+    newest backup until then, and both ways on; *again* is the command
+    that runs the stage again."""
+    if location is None:
+        return ("Its packs wait for a later stage; pass --partial to stage "
+                "it now.")
+    return (
+        f"Its packs wait for a later stage. Until it is staged and burned, "
+        f"the discs at {location} do not restore the newest backup. "
+        f"Either wait for more data and run '{again}' again, or pass "
+        f"--partial to stage it now: {again} --partial"
+    )
+
+
 def _unrecorded_burn_refusal(
     what: str, volumes: list[tuple[str, str]],
 ) -> str:
@@ -549,6 +571,9 @@ class StageResult:
     """Result of a multi-volume staging operation."""
 
     session_id: str
+    # The media type the volumes were planned on, which the burn session
+    # records.  #1312: the last volume may be on a smaller one; each
+    # manifest has its volume's own.
     media_type: MediaType
     staging_dir: Path
     manifests: list[BurnManifest] = field(default_factory=list)
@@ -1527,6 +1552,8 @@ class BurnOrchestrator:
         min_fill_pct: float = 0.0,
         partial: bool = False,
         max_volumes: int | None = None,
+        media_types: Sequence[MediaType] | None = None,
+        again: str | None = None,
     ) -> StageResult:
         """Stage all unarchived packs into ISOs, creating a burn session.
 
@@ -1553,11 +1580,25 @@ class BurnOrchestrator:
             min_fill_pct: If above 0, the last planned volume is not staged
                 when its packs fill less than this percent of its pack
                 space (#701); the volumes before it are.  Its packs wait
-                for a later stage.
+                for a later stage.  Measured on the media type that
+                volume would go on (see ``media_types``).
             partial: Stage the last volume even below ``min_fill_pct``.
             max_volumes: If set, stage only the first this many volumes
                 of the plan (made after ``min_fill_pct``); the packs of
                 the rest stay unarchived for the next stage (#965).
+            media_types: The disc types there are blanks for (#1312), in
+                place of ``media_type``.  The volumes are planned on the
+                largest (of several of that size, the one listed first);
+                the last volume of the plan goes on the smallest listed
+                type that holds it.  Each volume's label, catalog row,
+                ECC layout and pages follow its own type; the burn
+                session records the largest.
+            again: The command that runs this stage again, for the
+                messages that name it (a tail left out by
+                ``min_fill_pct``, the next round of ``max_volumes``).
+                Default: the stage of ``for_location``'s collection
+                (:func:`~lcsas.config.restage.stage_command`), or
+                ``lcsas stage``.
 
         Returns:
             StageResult with burn session ID, manifests, and ISO paths.
@@ -1565,7 +1606,10 @@ class BurnOrchestrator:
         from lcsas.log import get_logger
         logger = get_logger()
 
-        mt = media_type or self._config.default_media_type
+        mt, smaller_types = self._stage_media_types(media_type, media_types)
+        if again is None:
+            again = (stage_command(for_location) if for_location is not None
+                     else "lcsas stage")
         # #1292: a stage for one location (--collection, --for-location)
         # makes discs that location restores alone: a pack counts as on
         # discs only when a disc in service there holds it.  Not for
@@ -1720,32 +1764,52 @@ class BurnOrchestrator:
             measured.describe(), f"{reserve:,}", mt.name,
             f"{self._config.metadata_reserve_bytes:,}",
         )
+        # #1312: the other disc types there are blanks for, each with the
+        # reserve a stage on it would keep (never less than this stage
+        # needs: a stage wholly on a smaller type makes more volumes).
+        smaller = [
+            MediaSpace(other, planning.metadata_reserve(
+                packs_to_stage, other,
+                configured_bytes=self._config.metadata_reserve_bytes,
+                measure=self._measure(other),
+            )[0])
+            for other in smaller_types
+        ]
         # #701: a last volume below the minimum fill waits for more data.
-        # Decided on the plan, before any side effect.
+        # Decided on the plan, before any side effect.  #1312: the last
+        # volume goes on the smallest listed type that holds it, and its
+        # fill is measured there.
         plan = planning.plan_volumes(
             packs_to_stage, mt, reserve=reserve, measured=measured,
             configured_bytes=self._config.metadata_reserve_bytes,
-            min_fill_pct=min_fill_pct, partial=partial,
+            min_fill_pct=min_fill_pct, partial=partial, smaller=smaller,
         )
         volume_plans, underfilled = plan.volumes, plan.underfilled
+        # #1312: each volume's own media type, and the reserve kept on it.
+        media = plan.media(MediaSpace(mt, reserve))
+        # #1312: a stage for a location that leaves packs out (a tail
+        # below the minimum fill, a --max-volumes round) makes discs
+        # that do not restore the newest backup; said with each message
+        # below, and the sets left with no backup at all named after.
+        located = self._held_location
         if not volume_plans:
             self._password_change_preflight()  # #1003, as above
             logger.info(
-                "%sNothing staged: the only volume would hold %s. Its "
-                "packs wait for a later stage; pass --partial to stage "
-                "it now.", "[DRY RUN] " if dry_run else "",
-                underfilled.describe(mt.name) if underfilled else "",
+                "%sNothing staged: the only volume would hold %s. %s",
+                "[DRY RUN] " if dry_run else "",
+                underfilled.describe() if underfilled else "",
+                _tail_left_out_text(located, again),
             )
+            self._warn_sets_without_backup(set(), dry_run=dry_run)
             return StageResult(
                 session_id="", media_type=mt, staging_dir=Path("/dev/null"),
                 underfilled=underfilled,
             )
         if underfilled is not None:
             logger.warning(
-                "%sNot staging the last volume: it would hold %s. Its "
-                "packs wait for a later stage; pass --partial to stage "
-                "it now.", "[DRY RUN] " if dry_run else "",
-                underfilled.describe(mt.name),
+                "%sNot staging the last volume: it would hold %s. %s",
+                "[DRY RUN] " if dry_run else "",
+                underfilled.describe(), _tail_left_out_text(located, again),
             )
 
         # #965: only the first max_volumes volumes are staged.  The rest
@@ -1753,16 +1817,22 @@ class BurnOrchestrator:
         # A snapshot that needs them is left off these discs and carried
         # by a later one (#657), and #946 refuses a later stage that would
         # leave it off for good while these volumes wait to be burned.
-        if max_volumes is not None and len(volume_plans) > max_volumes:
+        trimmed = max_volumes is not None and len(volume_plans) > max_volumes
+        if max_volumes is not None and trimmed:
             logger.info(
                 "%sStaging %d of the %d planned volumes (--max-volumes %d). "
-                "The packs of %d more volume(s) stay unarchived: burn these "
-                "discs, then run 'lcsas stage' again for the next ones.",
+                "The packs of %d more volume(s) stay unarchived. Until "
+                "every round is staged and burned, %s not restore the "
+                "newest backup: burn these discs, then run '%s' again "
+                "for the next ones.",
                 "[DRY RUN] " if dry_run else "", max_volumes,
                 len(volume_plans), max_volumes,
                 len(volume_plans) - max_volumes,
+                f"the discs at {located} do" if located is not None
+                else "the discs do", again,
             )
             volume_plans = volume_plans[:max_volumes]
+            media = media[:max_volumes]
 
         participating_repos = {p.repo_id for _packs, _b in volume_plans
                                for p in _packs}
@@ -1783,19 +1853,25 @@ class BurnOrchestrator:
         # --- Dry-run: report the plan without side effects ---
         if dry_run:
             total_bytes = sum(b for _, b in volume_plans)
+            # #1312: the last volume may be on a smaller type than the
+            # others; each line names its volume's own.
+            last = media[-1].media_type
             logger.info(f"[DRY RUN] {len(volume_plans)} volume(s) planned "
-                        f"on {mt.name}")
-            pack_space = planning.pack_space_bytes(mt, reserve)
-            for i, (packs, vol_bytes) in enumerate(volume_plans, 1):
-                fill_pct = (vol_bytes / mt.capacity_bytes) * 100
-                space_pct = vol_bytes / pack_space * 100
+                        f"on {mt.name}"
+                        + (f", the last on {last.name}" if last is not mt
+                           else ""))
+            for i, ((packs, vol_bytes), on) in enumerate(
+                    zip(volume_plans, media, strict=True), 1):
+                fill_pct = (vol_bytes / on.media_type.capacity_bytes) * 100
+                space_pct = vol_bytes / on.pack_space_bytes * 100
                 logger.info(f"  Volume {i}: {len(packs)} packs, "
-                            f"{vol_bytes:,} bytes ({fill_pct:.1f}% fill, "
+                            f"{vol_bytes:,} bytes on {on.media_type.name} "
+                            f"({fill_pct:.1f}% fill, "
                             f"{space_pct:.1f}% of its pack space)")
             logger.info(f"  Total data: {total_bytes:,} bytes")
             # #965: the space the real run needs, and what is free now.
             required, copied = self._staging_space_needed(
-                volume_plans, mt, reserve)
+                volume_plans, media)
             where = _nearest_existing(self._config.staging_path)
             try:
                 free = f"{_size_text(shutil.disk_usage(where).free)}"
@@ -1811,15 +1887,20 @@ class BurnOrchestrator:
                 "failed (another file system, another mount of it, or a "
                 "link the system refuses)." if copied else "",
             )
+            if underfilled is not None or trimmed:
+                self._warn_sets_without_backup(
+                    {p.sha256 for _packs, _b in volume_plans
+                     for p in _packs}, dry_run=True)
             return StageResult(
                 session_id="dry-run", media_type=mt,
-                staging_dir=Path("/dev/null"),
+                staging_dir=Path("/dev/null"), underfilled=underfilled,
             )
 
         # #731: the tools must be new enough, checked before any side
         # effect (a dry run never runs them, so it does not need them).
-        self._tool_preflight(self._xorriso, self._dvdisaster,
-                             apply_ecc=mt.ecc_overhead_pct > 0)
+        self._tool_preflight(
+            self._xorriso, self._dvdisaster,
+            apply_ecc=any(m.media_type.ecc_overhead_pct > 0 for m in media))
 
         # FMT-03: prove every participating repository decodes with the pinned
         # recovery readers BEFORE any burn-session/staging/ISO side effect.  A
@@ -1842,6 +1923,9 @@ class BurnOrchestrator:
             self._snapshot_coverage(session_packs))
         left_out_at = self._left_out_at(snapshot_needs, left_out)
         self._refuse_index_changed(checked_index, snapshot_needs)
+        if underfilled is not None or trimmed:
+            self._warn_sets_without_backup(
+                session_packs, snapshot_needs=snapshot_needs)
 
         # #946: refuse a stage whose discs would lack, for good, a
         # snapshot that only a waiting volume's packs keep off them.
@@ -1854,7 +1938,7 @@ class BurnOrchestrator:
 
         # 3. Disk space pre-flight check [BURN-07]
         required_bytes, _copied = self._staging_space_needed(
-            volume_plans, mt, reserve)
+            volume_plans, media)
         staging_usage = shutil.disk_usage(self._config.staging_path)
         if staging_usage.free < required_bytes:
             avail_gb = staging_usage.free / 1e9
@@ -1914,9 +1998,9 @@ class BurnOrchestrator:
         try:
             ensure_dir(session_dir)
             self._stage_volumes(
-                volume_plans, mt, session_id, session_dir, for_location,
-                snapshot_needs, manifests, iso_paths, checked_index,
-                recorded_snaps,
+                volume_plans, [m.media_type for m in media], session_id,
+                session_dir, for_location, snapshot_needs, manifests,
+                iso_paths, checked_index, recorded_snaps,
             )
         except BaseException:
             self._snapshot_allow = None
@@ -1926,7 +2010,7 @@ class BurnOrchestrator:
             self._index_packs = {}
             self._after_failed_stage(
                 session_id, session_dir, manifests, len(volume_plans),
-                snapshot_needs, mt, key_before,
+                snapshot_needs, key_before,
             )
             raise
 
@@ -1943,12 +2027,81 @@ class BurnOrchestrator:
             snapshots_left_out_at=left_out_at,
             snapshots_unchecked=unchecked,
             snapshot_source_gaps=source_gaps,
+            underfilled=underfilled,
+        )
+
+    def _stage_media_types(
+        self,
+        media_type: MediaType | None,
+        media_types: Sequence[MediaType] | None,
+    ) -> tuple[MediaType, list[MediaType]]:
+        """#1312: the media type a stage plans its volumes on, and the
+        other listed types its last volume may go on, in the order
+        listed.  With no list: *media_type*, else the ``[defaults]``
+        one, and no other."""
+        if media_types is None:
+            return media_type or self._config.default_media_type, []
+        if media_type is not None:
+            raise ValueError("pass media_type or media_types, not both")
+        if not media_types:
+            raise ValueError("media_types must name at least one media type")
+        main = largest_media_type(media_types)
+        return main, [m for m in dict.fromkeys(media_types) if m is not main]
+
+    def _warn_sets_without_backup(
+        self,
+        session_packs: set[str],
+        *,
+        snapshot_needs: Mapping[str, Mapping[str, frozenset[str]]] | None = None,
+        dry_run: bool = False,
+    ) -> None:
+        """#1312: name the backup sets that have no backup at all on the
+        discs of the stage's location, after a stage that left packs out
+        (a tail below the minimum fill, a ``--max-volumes`` round).
+
+        A set this stage stages for its location (:meth:`_location_of`)
+        with snapshots, none of which the location's discs and
+        *session_packs* (the packs staged now) hold in full: the first
+        backup of a new set, mostly.  Says nothing for a stage with no
+        location, or when every set has a snapshot there.
+
+        *snapshot_needs* is the #657 walk of a real stage.  A dry run,
+        and a stage that stages nothing, have none: the walk is made
+        here, and when it cannot be made (a set it cannot read, which a
+        real stage refuses with its own message) nothing is said.
+        """
+        from lcsas.db.repos import get_repo
+
+        location = self._held_location
+        if location is None:
+            return
+        if snapshot_needs is None:
+            try:
+                snapshot_needs = self._snapshot_coverage(session_packs)[0]
+            except (StagingError, OSError):
+                return
+            finally:
+                self._index_packs = {}
+        without = sorted(
+            get_repo(self._conn, repo_id).name
+            for repo_id, needs in snapshot_needs.items()
+            if needs and self._location_of(repo_id) is not None
+            and not any(need <= session_packs for need in needs.values())
+        )
+        if not without:
+            return
+        _logger.warning(
+            "%sWARNING: until those packs are staged and burned too, the "
+            "discs at %s hold no backup at all of %s %s.",
+            "[DRY RUN] " if dry_run else "", location,
+            "backup set" if len(without) == 1 else "backup sets",
+            _and_names([f"'{n}'" for n in without]),
         )
 
     def _stage_volumes(
         self,
         volume_plans: list[tuple[list[Pack], int]],
-        mt: MediaType,
+        media: Sequence[MediaType],
         session_id: str,
         session_dir: Path,
         for_location: str | None,
@@ -1963,6 +2116,10 @@ class BurnOrchestrator:
         Appends each finished volume to *manifests* and *iso_paths* as it
         is done, so a caller that catches a failure knows which volumes
         were kept.
+
+        *media* is each volume's own media type (#1312: the last may be
+        on a smaller one than the others): its label, its catalog row,
+        its ECC layout and its pages follow it.
 
         *snapshot_needs* is, per repo_id, each snapshot's packs that are
         on no durable volume (:meth:`_snapshot_coverage`).  Every volume
@@ -2001,10 +2158,11 @@ class BurnOrchestrator:
 
         # #1231: every volume's label, planned now, so the pack list on
         # each disc of the session names the discs staged after it too.
+        # #1312: each with its own volume's media token.
         labels = [
             generate_volume_label(
-                self._config.label_prefix, mt.label_name, seq + i)
-            for i in range(len(volume_plans))
+                self._config.label_prefix, on.label_name, seq + i)
+            for i, on in enumerate(media)
         ]
         self._session_packs = {}
         for (packs, _b), label in zip(volume_plans, labels, strict=True):
@@ -2026,7 +2184,7 @@ class BurnOrchestrator:
             manifest = self._stage_single_volume(
                 selected_packs=selected_packs,
                 total_bytes=total_bytes,
-                media_type=mt,
+                media_type=media[i],
                 vol_label=vol_label,
                 vol_uuid=vol_uuid,
                 staging_root=staging_root,
@@ -2195,8 +2353,7 @@ class BurnOrchestrator:
     def _staging_space_needed(
         self,
         volume_plans: list[tuple[list[Pack], int]],
-        mt: MediaType,
-        reserve: int,
+        media: Sequence[MediaSpace],
     ) -> tuple[int, bool]:
         """Free bytes :meth:`stage` needs in the staging area [BURN-07].
 
@@ -2211,12 +2368,16 @@ class BurnOrchestrator:
         extra copy of the largest padded ISO.  The packs themselves count
         only when they are copied, not hardlinked (#965).  Returns the
         bytes and whether the packs are copied.  No side effect.
+
+        *media* is each volume's own media type and reserve (#1312): a
+        last volume on a smaller type pads up to that type's rungs.
         """
         copied = self._packs_copied(volume_plans)
-        apply_ecc = mt.ecc_overhead_pct > 0
         required = 0
-        max_padded_iso = 0
-        for _, vol_bytes in volume_plans:
+        max_padded_iso = 0  # of the volumes dvdisaster augments
+        for (_packs, vol_bytes), on in zip(volume_plans, media, strict=True):
+            mt, reserve = on.media_type, on.reserve
+            apply_ecc = mt.ecc_overhead_pct > 0
             # ~5% ISO 9660 filesystem overhead on top of the staged tree.
             est_iso = int(vol_bytes * 1.05) + reserve
             padded_iso = (
@@ -2224,9 +2385,9 @@ class BurnOrchestrator:
                 if apply_ecc else est_iso
             )
             required += (vol_bytes if copied else 0) + reserve + padded_iso
-            max_padded_iso = max(max_padded_iso, padded_iso)
-        if apply_ecc:
-            required += max_padded_iso  # augment_iso temp copy
+            if apply_ecc:
+                max_padded_iso = max(max_padded_iso, padded_iso)
+        required += max_padded_iso  # augment_iso temp copy
         return required, copied
 
     def _mirror_preflight(
@@ -2286,7 +2447,6 @@ class BurnOrchestrator:
         manifests: list[BurnManifest],
         planned: int,
         snapshot_needs: dict[str, dict[str, frozenset[str]]],
-        media_type: MediaType,
         key_before: Mapping[str, str] | None = None,
     ) -> None:
         """Clean up after :meth:`stage` failed inside its session (#753).
@@ -2311,8 +2471,7 @@ class BurnOrchestrator:
         """
         try:
             self._conn.rollback()
-            self._refinalise_kept(session_id, session_dir, snapshot_needs,
-                                  media_type)
+            self._refinalise_kept(session_id, session_dir, snapshot_needs)
             kept = [
                 str(r[0]) for r in self._conn.execute(
                     "SELECT v.label FROM session_volumes sv "
@@ -2376,7 +2535,6 @@ class BurnOrchestrator:
         session_id: str,
         session_dir: Path,
         snapshot_needs: dict[str, dict[str, frozenset[str]]],
-        media_type: MediaType,
     ) -> None:
         """Take off the kept volumes of a stopped stage the snapshots they
         cannot restore (#813), and the discs never made from their pack
@@ -2393,7 +2551,8 @@ class BurnOrchestrator:
         its recorded ISO hash is blanked first (an interrupted re-master
         is then refused by the burn, #665), the snapshot files are
         removed from its staging tree and its pack lists rewritten, and
-        the ISO is mastered again (ECC included).  A volume that cannot
+        the ISO is mastered again (ECC included), for the media type its
+        catalog row records (#1312: its own, not the session's).  A volume that cannot
         be mastered again is deleted, as a failed volume is; the kept
         set is then smaller, so the others are checked again against it
         (and mastered again if they change), until no volume is deleted.
@@ -2402,7 +2561,7 @@ class BurnOrchestrator:
         keeps its snapshots.
         """
         while self._refinalise_round(session_id, session_dir,
-                                     snapshot_needs, media_type):
+                                     snapshot_needs):
             pass
 
     def _refinalise_round(
@@ -2410,13 +2569,13 @@ class BurnOrchestrator:
         session_id: str,
         session_dir: Path,
         snapshot_needs: dict[str, dict[str, frozenset[str]]],
-        media_type: MediaType,
     ) -> bool:
         """One round of :meth:`_refinalise_kept` over the volumes kept
         now.  True when a volume could not be mastered again and was
         deleted (stopping the round): the caller runs another."""
         rows = self._conn.execute(
-            "SELECT sv.volume_id, sv.iso_path, v.label FROM session_volumes sv "
+            "SELECT sv.volume_id, sv.iso_path, v.label, v.media_type "
+            "FROM session_volumes sv "
             "JOIN volumes v USING (volume_id) "
             "WHERE sv.session_id = ? ORDER BY v.label",
             (session_id,),
@@ -2441,7 +2600,7 @@ class BurnOrchestrator:
                 DURABLE_VOLUME_STATUSES,
             )
         }
-        for volume_id, iso_path, label in rows:
+        for volume_id, iso_path, label, media_name in rows:
             staging_root = session_dir / str(label)
             iso_output = Path(iso_path)
             try:
@@ -2473,7 +2632,7 @@ class BurnOrchestrator:
                     keep_pack_list_labels(path, discs)
                 self._master_volume(
                     staging_root, iso_output, str(label), volume_id,
-                    media_type, session_id,
+                    MediaType[str(media_name)], session_id,
                 )
             except Exception as exc:
                 self._conn.rollback()
@@ -3007,9 +3166,12 @@ class BurnOrchestrator:
             # FUP-01: owner checkpoint + blank-media pre-check BEFORE
             # the physical burn.  Both are no-ops under skip_burn.
             if not skip_burn:
+                # #1312: the volumes of one session may be on different
+                # disc sizes, so the blank is named with each.
                 prompt.checkpoint(
                     f"=== Disc {idx} of {total} — volume {vol.label} ===\n"
-                    f"Insert a BLANK disc into {device}."
+                    f"Insert a BLANK disc into {device}: "
+                    f"{media_type_text(vol.media_type)}."
                 )
                 self._assert_blank_media(device, vol.label)
 
@@ -4291,17 +4453,22 @@ class BurnOrchestrator:
         Written last by :meth:`stage` (and by :meth:`_after_failed_stage`
         for the volumes it keeps), it marks the session's stage finished
         (:func:`unfinished_stage_refusal`).
+
+        Its ``media_type`` is the burn session's: the type the volumes
+        were planned on.  #1312: each volume has its own beside it, as
+        the last one may be on a smaller type.
         """
         manifest_data = {
             "session_id": session_id,
             "created_at": datetime.now(UTC).isoformat(),
-            "media_type": manifests[0].media_type.name if manifests else "",
+            "media_type": get_session(self._conn, session_id).media_type,
             "status": "STAGED",
             "volumes": [
                 {
                     "volume_id": m.volume_id,
                     "label": m.volume_label,
                     "uuid": m.volume_uuid,
+                    "media_type": m.media_type.name,
                     "iso_path": str(m.iso_path) if m.iso_path else "",
                     "staging_path": str(m.staging_path),
                     "total_data_bytes": m.total_data_bytes,
@@ -4348,6 +4515,7 @@ class BurnOrchestrator:
                 location=get_volume_by_id(self._conn, m.volume_id).location or "",
                 iso_sha256=sv.iso_sha256,
                 iso_size_bytes=sv.iso_size_bytes,
+                media_type=m.media_type.name,
             ).write(m.iso_path)
 
     def _write_receipts(

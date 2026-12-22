@@ -2284,9 +2284,11 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
         if media_type is not None:
             uses_bdxl = media_type.needs_bdxl
         elif config is not None:
+            # #1312: any type a collection lists, not only its largest.
             uses_bdxl = config.default_media_type.needs_bdxl or any(
-                (c.media_type or config.default_media_type).needs_bdxl
-                for c in config.collections.values())
+                media.needs_bdxl
+                for c in config.collections.values()
+                for media in c.media_for(config.default_media_type))
         else:
             uses_bdxl = False
 
