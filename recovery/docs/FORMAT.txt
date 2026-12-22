@@ -348,8 +348,8 @@ PACK LIST (metadata/<repo_id>/LCSAS_PACKS.txt)
   packs are all on them.  The discs kept at one location then
   restore every snapshot of those sets they carry without the discs
   of another.  A set the stage does not stage is listed as above,
-  and so is every set on a disc 'lcsas consolidate' made: that disc
-  may name the discs of another location.
+  and so is every set on a disc made by 'lcsas consolidate VOLUME...':
+  that disc may name the discs of another location.
   No line after the comments: none of the set's packs is on a disc.
 
   A planned label may never exist.  A stage that stops part-way
