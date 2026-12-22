@@ -8,6 +8,7 @@ prepare()/execute()/abort() path was removed in #699.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import json
 import logging
 import os
@@ -110,8 +111,10 @@ from lcsas.packs.recreated_mirror import (
 )
 from lcsas.packs.snapshot_coverage import (
     LeftOutSnapshot,
+    NewerLeftOff,
     SourceGap,
     latest_source_gap,
+    newer_left_off,
     snapshot_coverage,
 )
 from lcsas.staging.builder import (
@@ -128,6 +131,7 @@ from lcsas.staging.metadata import (
     MIRROR_INDEX_CHANGED_HINT,
     DiscMetadataSize,
     HolographicInjector,
+    LeftOffNote,
     MirrorIndexChangedError,
     check_index_kept,
     keep_pack_list_labels,
@@ -706,6 +710,13 @@ class BurnOrchestrator:
         self._conn = conn
         # #657: set by stage() for the session being staged.
         self._snapshot_allow: dict[str, set[str]] | None = None
+        # #1317: set by the #657 walk: each walked repository's snapshot
+        # times, by snapshot ID; and, for a stage with a location, what
+        # the list on this session's discs leaves out of each backup set
+        # staged for it (newer than every backup listed), with that
+        # location.  Every disc of the session says so.
+        self._snapshot_times: dict[str, dict[str, str]] = {}
+        self._left_off: dict[str, tuple[NewerLeftOff, str]] = {}
         # #1177: set by stage(): each mirror's index file names, taken
         # just before the snapshot check.  Only these index files are
         # copied onto the discs, and all of them must be.  None: the
@@ -862,6 +873,15 @@ class BurnOrchestrator:
             self._conn, mirror_paths,
             config=self._config, config_names=config_names,
         )
+        # #1317: a set whose list on this disc leaves out newer backups
+        # says so in its marker, where the restore scripts read it with
+        # no password.  No entry (the usual case): the marker is byte
+        # for byte what it was.
+        for repo_id, (note, _location) in self._left_off.items():
+            if repo_id in markers:
+                markers[repo_id] = dataclasses.replace(
+                    markers[repo_id], left_off=note.count,
+                    left_off_newest=note.newest)
 
         # 2. Inject repository metadata — strict for every active
         #    repository (Q6: every disc describes each one; stage()
@@ -997,6 +1017,15 @@ class BurnOrchestrator:
                 burn_session_position=burn_session_position,
                 repo_names={rid: m.name for rid, m in markers.items()},
                 retired=retired,
+                # #1317: and in the disc's own pages, for a person.
+                left_off=[
+                    LeftOffNote(
+                        repo_id=rid, name=markers[rid].name,
+                        count=note.count, newest=note.newest,
+                        location=where)
+                    for rid, (note, where) in self._left_off.items()
+                    if rid in markers
+                ],
             )
             # #992: the same sets by id, for the restore scripts.
             injector.write_retired_sets(retired)
@@ -2008,6 +2037,8 @@ class BurnOrchestrator:
             self._session_packs = None
             self._held_location = None
             self._index_packs = {}
+            self._snapshot_times = {}
+            self._left_off = {}
             self._after_failed_stage(
                 session_id, session_dir, manifests, len(volume_plans),
                 snapshot_needs, key_before,
@@ -2082,6 +2113,7 @@ class BurnOrchestrator:
                 return
             finally:
                 self._index_packs = {}
+                self._snapshot_times = {}
         without = sorted(
             get_repo(self._conn, repo_id).name
             for repo_id, needs in snapshot_needs.items()
@@ -2150,6 +2182,8 @@ class BurnOrchestrator:
         session_packs = {p.sha256 for packs, _b in volume_plans for p in packs}
         self._snapshot_allow = _complete_snapshots(snapshot_needs,
                                                    session_packs)
+        # #1317: what that leaves out, for the sets staged for a location.
+        self._left_off = self._newer_left_off(snapshot_needs, session_packs)
         # #1177: and these, the names taken before the walk.
         for repo_id, names in recorded_snaps.items():
             if repo_id not in snapshot_needs:
@@ -2206,6 +2240,36 @@ class BurnOrchestrator:
         self._session_packs = None
         self._held_location = None
         self._index_packs = {}
+        self._snapshot_times = {}
+        self._left_off = {}
+
+    def _newer_left_off(
+        self,
+        snapshot_needs: Mapping[str, Mapping[str, frozenset[str]]],
+        session_packs: set[str],
+    ) -> dict[str, tuple[NewerLeftOff, str]]:
+        """#1317: by repo_id, the backups this session's discs leave off
+        their list that are newer than every backup they list, and the
+        location whose discs alone counted (:meth:`_location_of`).
+
+        Only for a backup set staged for a location (#1292): its discs
+        there list what they restore alone, so "latest" on them can be
+        older than the newest backup on discs elsewhere, and nothing on
+        the disc said so.  A stage with no location, and a set the
+        stage did not check against the location, get no entry: those
+        discs stay as they were.  So does a set with nothing newer left
+        off (:func:`~lcsas.packs.snapshot_coverage.newer_left_off`).
+        """
+        found: dict[str, tuple[NewerLeftOff, str]] = {}
+        for repo_id, needs in snapshot_needs.items():
+            location = self._location_of(repo_id)
+            if location is None:
+                continue
+            note = newer_left_off(
+                needs, session_packs, self._snapshot_times.get(repo_id, {}))
+            if note is not None:
+                found[repo_id] = (note, location)
+        return found
 
     def _staged_sets(self, repo_ids: list[str] | None) -> frozenset[str]:
         """#1292: the backup sets a stage with a location stages: those
@@ -2757,6 +2821,8 @@ class BurnOrchestrator:
         # #1231: the pack lists leave out what the walked index does not
         # list (a prune took it out of the set).
         self._index_packs = {}
+        # #1317: each walked repository's snapshot times.
+        self._snapshot_times = {}
         join = self._join()
         for repo_id, mirror in sorted(self._get_mirror_paths(join).items()):
             repo = get_repo(self._conn, repo_id)
@@ -2821,6 +2887,7 @@ class BurnOrchestrator:
                     unreadable=True,
                 ))
             needs[repo_id] = dict(cov.missing)
+            self._snapshot_times[repo_id] = dict(cov.times)
             if cov.index_packs is not None:
                 self._index_packs[repo_id] = cov.index_packs
             rest = [

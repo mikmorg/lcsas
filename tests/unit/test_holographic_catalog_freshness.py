@@ -186,14 +186,15 @@ class TestStalenessDisclosure:
     def test_start_here_discloses_catalog_staleness(self, staged):
         """The gap must be disclosed wherever it exists: every staged
         tree's START_HERE.txt carries the staleness NOTE pointing the
-        heir at the printed receipt / a newer disc's catalog."""
+        heir at a newer disc's catalog.  #1317: not at a "printed
+        receipt filed with the discs": the routine prints none."""
         for manifest in staged["result"].manifests:
             text = (manifest.staging_path / "START_HERE.txt").read_text(
                 encoding="utf-8"
             )
             assert "catalog was written BEFORE this disc" in text
-            assert "the catalog on any NEWER disc" in text
-            assert "printed receipt" in text
+            assert "The catalog on any NEWER disc" in text
+            assert "printed receipt" not in text
 
 
 def _journal_header(db: Path) -> tuple[int, int]:

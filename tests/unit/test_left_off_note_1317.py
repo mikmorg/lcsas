@@ -1,0 +1,414 @@
+"""#1317: a data disc says what its list of backups leaves out.
+
+A stage for a location lists on its discs only the backups that the
+discs kept at that location hold in full (#1292).  While the location
+is behind, its newest disc, which can be the highest-numbered disc of
+the whole archive, lists an older backup than the mirror held, and
+nothing on the disc said so: the restore ended "Restore complete".
+
+The stage now writes, for each such backup set, two more lines in the
+set's marker (``LCSAS_BACKUP_SET.txt``), which restore.sh and
+restore.bat read with no password::
+
+    left_off=<N>
+    left_off_newest=<YYYY-MM-DD HH:MM>
+
+and one sentence in VOLUME_INFO.txt (``backups_left_off`` in
+volume_info.json).  N counts only backups NEWER than every backup the
+disc lists: a prune can leave an older one off, and "N newer backups"
+must be true.  With nothing newer left off, every file is byte for byte
+what it was.
+
+Also here: the page sentences of the same issue (items 6, 8 and 9).
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from lcsas.config.settings import LCSASConfig
+from lcsas.db.models import Volume
+from lcsas.packs.snapshot_coverage import (
+    NewerLeftOff,
+    SnapshotCoverage,
+    newer_left_off,
+)
+from lcsas.staging.metadata import (
+    HolographicInjector,
+    LeftOffNote,
+    left_off_text,
+    render_volume_info_txt,
+)
+from lcsas.staging.repo_marker import (
+    MARKER_FILENAME,
+    RepoMarker,
+    parse_repo_marker,
+    render_repo_marker,
+)
+from tests.unit.test_stage_full_copy_1292 import (
+    ALL,
+    BANK,
+    FIRST,
+    LAST,
+    OLD,
+    _disc_snapshots,
+    _env,
+)
+
+#: The four snapshots of the #1292 harness, oldest first.
+TIMES = {
+    OLD: "2026-12-01T08:00:00+01:00",
+    FIRST: "2026-12-05T09:30:00+01:00",
+    LAST: "2026-12-19T10:15:00+01:00",
+    ALL: "2026-12-20T14:02:00+01:00",
+}
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+# -- newer_left_off ----------------------------------------------------------
+
+
+def test_nothing_left_off_is_no_note() -> None:
+    needs = {OLD: frozenset(), FIRST: frozenset({"p1"})}
+    assert newer_left_off(needs, {"p1"}, TIMES) is None
+
+
+def test_the_newer_backups_left_off_are_counted() -> None:
+    """LAST and ALL need a pack the location's discs do not hold: both
+    are newer than FIRST, the newest backup listed."""
+    needs = {OLD: frozenset(), FIRST: frozenset({"p1"}),
+             LAST: frozenset({"p3"}), ALL: frozenset({"p1", "p3"})}
+    assert newer_left_off(needs, {"p1"}, TIMES) == NewerLeftOff(
+        count=2, newest="2026-12-20 14:02")
+
+
+def test_an_older_backup_left_off_is_not_counted() -> None:
+    """Only OLD is left off (a prune took its pack off the mirror, say):
+    the disc still lists the newest backup, so it says nothing."""
+    needs = {OLD: frozenset({"gone"}), FIRST: frozenset(),
+             ALL: frozenset({"p1"})}
+    assert newer_left_off(needs, {"p1"}, TIMES) is None
+
+
+def test_only_the_backups_newer_than_the_list_count() -> None:
+    needs = {OLD: frozenset({"gone"}), FIRST: frozenset(),
+             LAST: frozenset({"p3"}), ALL: frozenset({"p3"})}
+    assert newer_left_off(needs, set(), TIMES) == NewerLeftOff(
+        count=2, newest="2026-12-20 14:02")
+
+
+def test_a_disc_that_lists_none_counts_every_backup_left_off() -> None:
+    needs = {sid: frozenset({"p"}) for sid in TIMES}
+    assert newer_left_off(needs, set(), TIMES) == NewerLeftOff(
+        count=4, newest="2026-12-20 14:02")
+
+
+def test_a_date_of_another_form_is_left_out() -> None:
+    """The marker line is read by two scripts: a date they could not
+    show as it is does not go in."""
+    needs = {FIRST: frozenset({"p"})}
+    assert newer_left_off(needs, set(), {FIRST: "yesterday"}) == NewerLeftOff(
+        count=1, newest="")
+    assert newer_left_off(needs, set(), {}) == NewerLeftOff(
+        count=1, newest="")
+
+
+# -- the marker --------------------------------------------------------------
+
+
+def test_a_marker_with_nothing_left_off_is_what_it_was() -> None:
+    plain = render_repo_marker(RepoMarker(repo_id="family", name="Family"))
+    assert "left_off" not in plain
+    assert plain == render_repo_marker(RepoMarker(
+        repo_id="family", name="Family", left_off=0, left_off_newest=""))
+
+
+def test_the_marker_carries_the_count_and_the_date() -> None:
+    plain = render_repo_marker(RepoMarker(repo_id="family", name="Family"))
+    text = render_repo_marker(RepoMarker(
+        repo_id="family", name="Family", left_off=3,
+        left_off_newest="2026-12-20 14:02"))
+    # The lines are added at the end: the rest is what it was.
+    assert text == plain + "left_off=3\nleft_off_newest=2026-12-20 14:02\n"
+    fields = parse_repo_marker(text)
+    assert fields["left_off"] == "3"
+    assert fields["left_off_newest"] == "2026-12-20 14:02"
+    assert fields["id"] == "family"
+
+
+def test_the_marker_without_a_date_has_no_date_line() -> None:
+    text = render_repo_marker(RepoMarker(
+        repo_id="family", name="Family", left_off=1))
+    assert text.endswith("left_off=1\n")
+    assert "left_off_newest" not in text
+
+
+def test_no_marker_key_starts_with_n() -> None:
+    """restore.bat reads the marker with ``for /f "eol=n"`` (it skips
+    the ``name=`` line, which can hold characters cmd would act on), so
+    a key that starts with "n" would never be read there."""
+    text = render_repo_marker(RepoMarker(
+        repo_id="family", name="Family", left_off=2,
+        left_off_newest="2026-12-20 14:02"))
+    keys = [line.split("=", 1)[0] for line in text.splitlines()
+            if "=" in line and not line.startswith("#")]
+    assert [k for k in keys if k.startswith("n")] == ["name", "name_cmd"]
+    assert "left_off" in keys and "left_off_newest" in keys
+
+
+@pytest.mark.parametrize(("count", "newest"), [
+    (-1, ""),
+    (3, "20 December 2026"),
+    (3, "2026-12-20 14:02\nid=other"),
+    (0, "2026-12-20 14:02"),
+])
+def test_a_marker_refuses_what_the_scripts_could_not_read(
+    count: int, newest: str,
+) -> None:
+    with pytest.raises(ValueError):
+        RepoMarker(repo_id="family", name="Family", left_off=count,
+                   left_off_newest=newest)
+
+
+# -- VOLUME_INFO.txt and volume_info.json ------------------------------------
+
+
+def _volume() -> Volume:
+    return Volume(
+        volume_id=1, label="FAM_BD25_2026_0005", uuid="u", media_type="BD25",
+        capacity_bytes=1, used_bytes=0, location="bank box",
+        status="STAGING", created_at="2026-12-21T00:00:00+00:00",
+        closed_at=None, verified_at=None)
+
+
+def test_the_page_sentence_is_a_fact_about_when_the_disc_was_made() -> None:
+    note = LeftOffNote(repo_id="family", name="family photos", count=3,
+                       newest="2026-12-20 14:02", location="bank box")
+    text = left_off_text([note])
+    assert _flat(text) == (
+        "When this disc was made, 3 newer backups of 'family photos', the "
+        "newest of 2026-12-20 14:02, were not yet on the discs kept at "
+        "bank box. This disc does not list them. The discs kept at another "
+        "location, or a later disc, may hold them.")
+    assert max(len(line) for line in text.splitlines()) <= 66
+
+
+def test_the_page_sentence_for_one_backup_and_for_no_date() -> None:
+    one = LeftOffNote(repo_id="docs", name="documents", count=1,
+                      newest="2026-12-19 09:00", location="bank box")
+    assert _flat(left_off_text([one])) == (
+        "When this disc was made, 1 newer backup of 'documents', of "
+        "2026-12-19 09:00, was not yet on the discs kept at bank box. "
+        "This disc does not list it. The discs kept at another location, "
+        "or a later disc, may hold it.")
+    undated = LeftOffNote(repo_id="docs", name="documents", count=2,
+                          newest="", location="bank box")
+    assert _flat(left_off_text([undated])).startswith(
+        "When this disc was made, 2 newer backups of 'documents' were not "
+        "yet on the discs kept at bank box.")
+
+
+def test_volume_info_says_it_once_for_each_set_and_only_then() -> None:
+    plain = render_volume_info_txt(_volume())
+    assert "When this disc was made" not in plain
+    assert plain == render_volume_info_txt(_volume(), left_off=())
+    notes = [
+        LeftOffNote(repo_id="photos", name="photos", count=2,
+                    newest="2026-12-20 14:02", location="bank box"),
+        LeftOffNote(repo_id="docs", name="documents", count=1,
+                    newest="2026-12-19 09:00", location="bank box"),
+    ]
+    text = render_volume_info_txt(_volume(), left_off=notes)
+    assert text.count("When this disc was made") == 2
+    assert _flat(text).index("backup of 'documents'") \
+        < _flat(text).index("backups of 'photos'")
+    assert max(len(line) for line in text.splitlines()) <= 72
+    # Everything else on the page is what it was.
+    assert text.replace(left_off_text(notes), "") == plain
+
+
+def test_volume_info_names_a_lower_numbered_disc_of_the_same_location(
+) -> None:
+    """Item 8 (#1317): with one location, or a disc that lists none
+    while an older disc of the same location does, "another location"
+    alone was no step to take."""
+    flat = _flat(render_volume_info_txt(_volume()))
+    assert ("start again with the highest-numbered disc kept at another "
+            "location, or a lower-numbered disc kept at the same location."
+            ) in flat
+
+
+def test_volume_info_json_carries_the_note_only_when_there_is_one(
+    tmp_path: Path,
+) -> None:
+    plain_root = tmp_path / "plain"
+    plain_root.mkdir()
+    HolographicInjector(plain_root).write_volume_info(_volume())
+    plain = json.loads((plain_root / "volume_info.json").read_text())
+    assert "backups_left_off" not in plain
+
+    root = tmp_path / "behind"
+    root.mkdir()
+    HolographicInjector(root).write_volume_info(_volume(), left_off=[
+        LeftOffNote(repo_id="family", name="family photos", count=3,
+                    newest="2026-12-20 14:02", location="bank box")])
+    info = json.loads((root / "volume_info.json").read_text())
+    assert info["backups_left_off"] == [{
+        "repo_id": "family", "name": "family photos", "count": 3,
+        "newest": "2026-12-20 14:02", "location": "bank box"}]
+    # The keys the readers fetch are where they were.
+    assert {k: v for k, v in info.items() if k != "backups_left_off"} == plain
+    assert "When this disc was made, 3 newer backups" in _flat(
+        (root / "VOLUME_INFO.txt").read_text(encoding="utf-8"))
+
+
+# -- the stage ---------------------------------------------------------------
+
+
+def _dated_coverage(monkeypatch, order: list[str]) -> None:
+    """The #1292 harness's walk, with a date of its own for each
+    snapshot (its own gives them all one date)."""
+    def _coverage(mirror, password_file, held):
+        need = {OLD: frozenset(), FIRST: frozenset(order[:1]),
+                LAST: frozenset(order[-1:]), ALL: frozenset(order)}
+        cov = SnapshotCoverage()
+        for sid, packs in need.items():
+            cov.missing[sid] = frozenset(packs - held)
+            cov.times[sid] = TIMES[sid]
+        return cov
+
+    monkeypatch.setattr("lcsas.burn.orchestrator.snapshot_coverage",
+                        _coverage)
+
+
+def _marker(tree: Path, repo_id: str = "family") -> str:
+    return (tree / "metadata" / repo_id / MARKER_FILENAME).read_text(
+        encoding="utf-8")
+
+
+def test_a_stage_for_a_location_that_is_behind_writes_the_note(
+    tmp_path, monkeypatch,
+) -> None:
+    """Every pack is on the home discs.  The bank stage holds back its
+    last volume (min fill), so the bank discs list OLD and FIRST and
+    leave LAST and ALL off: each bank disc says so, in the marker, in
+    VOLUME_INFO.txt and in volume_info.json."""
+    orch, _conn, order, _home = _env(tmp_path, monkeypatch, home_burned=3)
+    _dated_coverage(monkeypatch, order)
+    result = orch.stage(for_location=BANK, min_fill_pct=99.0)
+    trees = [m.staging_path for m in result.manifests]
+    assert len(trees) == 2
+    for tree in trees:
+        assert _disc_snapshots(tree) == {OLD, FIRST}
+        fields = parse_repo_marker(_marker(tree))
+        assert fields["left_off"] == "2"
+        assert fields["left_off_newest"] == "2026-12-20 14:02"
+        page = _flat((tree / "VOLUME_INFO.txt").read_text(encoding="utf-8"))
+        assert ("When this disc was made, 2 newer backups of "
+                f"'{fields['name']}', the newest of 2026-12-20 14:02, were "
+                f"not yet on the discs kept at {BANK}.") in page
+        info = json.loads((tree / "volume_info.json").read_text())
+        assert info["backups_left_off"] == [{
+            "repo_id": "family", "name": fields["name"], "count": 2,
+            "newest": "2026-12-20 14:02", "location": BANK}]
+
+
+def test_a_stage_for_a_location_that_is_up_to_date_writes_nothing(
+    tmp_path, monkeypatch,
+) -> None:
+    """The bank stage takes every pack: its discs list every backup, so
+    no marker gains a line and no page a sentence."""
+    orch, _conn, order, _home = _env(tmp_path, monkeypatch, home_burned=3)
+    _dated_coverage(monkeypatch, order)
+    result = orch.stage(for_location=BANK)
+    trees = [m.staging_path for m in result.manifests]
+    assert len(trees) == 3
+    for tree in trees:
+        assert _disc_snapshots(tree) == {OLD, FIRST, LAST, ALL}
+        assert "left_off" not in _marker(tree)
+        assert "When this disc was made" not in (
+            tree / "VOLUME_INFO.txt").read_text(encoding="utf-8")
+        assert "backups_left_off" not in json.loads(
+            (tree / "volume_info.json").read_text())
+
+
+def test_a_stage_with_no_location_writes_nothing(
+    tmp_path, monkeypatch,
+) -> None:
+    """With no location the #657 filter counts every disc of the
+    archive, as before #1292: these discs are not one location's list,
+    and say nothing."""
+    orch, _conn, order, _home = _env(tmp_path, monkeypatch, home_burned=1)
+    _dated_coverage(monkeypatch, order)
+    result = orch.stage(max_volumes=1)
+    [manifest] = result.manifests
+    assert ALL not in _disc_snapshots(manifest.staging_path)
+    for tree in [manifest.staging_path]:
+        assert "left_off" not in _marker(tree)
+        assert "When this disc was made" not in (
+            tree / "VOLUME_INFO.txt").read_text(encoding="utf-8")
+        assert "backups_left_off" not in json.loads(
+            (tree / "volume_info.json").read_text())
+
+
+# -- the pages: items 6 and 9 ------------------------------------------------
+
+
+def _start_here(tmp_path: Path) -> str:
+    root = tmp_path / "disc"
+    root.mkdir()
+    HolographicInjector(root).write_start_here(LCSASConfig(
+        mirror_base_path=tmp_path / "mirror", staging_path=root,
+        db_path=tmp_path / "db.db"))
+    return (root / "START_HERE.txt").read_text(encoding="utf-8")
+
+
+def test_the_data_disc_sends_the_reader_to_the_meta_discs_page(
+    tmp_path: Path,
+) -> None:
+    """Item 6: "it has a script called restore.sh" sent a Windows reader
+    to a file that does not run there; the META disc's START_HERE.txt
+    says what to run on each computer."""
+    text = _start_here(tmp_path)
+    flat = _flat(text)
+    assert "a script called" not in flat
+    assert "restore.sh" not in flat
+    assert ('Look for a disc labeled "META" — it contains the recovery '
+            "tools. Put it in and open START_HERE.txt on it: that page says "
+            "what to run on your computer. If you find more than one META "
+            "disc, use the newest.") in flat
+    assert max(len(line) for line in text.splitlines()) <= 72
+
+
+def test_the_data_disc_names_no_printed_receipt(tmp_path: Path) -> None:
+    """Item 9: the routine prints no receipt, so the page does not send
+    the reader to one."""
+    flat = _flat(_start_here(tmp_path))
+    assert "printed receipt" not in flat
+    assert "receipt" not in flat
+    assert ("It cannot list where the discs burned with this one are kept. "
+            "The catalog on any NEWER disc (one whose label has a later "
+            "year or a higher number) can.") in flat
+
+
+def test_disc_care_names_no_lcsas_command_and_no_usb_promise(
+    tmp_path: Path,
+) -> None:
+    """Item 9: DISC_CARE.txt is read by a person who may not have LCSAS
+    (the command needs the owner's catalog and configuration), and
+    nobody can promise what drives will be sold or what USB will be."""
+    root = tmp_path / "disc"
+    root.mkdir()
+    HolographicInjector(root).write_disc_care(None)
+    text = (root / "DISC_CARE.txt").read_text(encoding="utf-8")
+    assert "lcsas verify" not in text
+    assert "lcsas " not in text
+    assert "widely available and affordable" not in text
+    assert "ensures future compatibility" not in text
+    assert "Use dvdisaster to check ECC integrity" in text

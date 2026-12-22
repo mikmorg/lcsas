@@ -792,11 +792,61 @@ def _prepared_text(created_at: str | None) -> str:
     return when.strftime("%Y-%m-%d %H:%M UTC")
 
 
+#: #1317: heir-facing sentences on a disc's pages stay inside 66 columns.
+LEFT_OFF_WIDTH = 66
+
+
+@dataclass(frozen=True)
+class LeftOffNote:
+    """#1317: what one backup set's list on a data disc leaves out.
+
+    ``count`` backups of the set ``name`` (``repo_id``), newer than
+    every backup the disc lists, were left off its list, the newest of
+    ``newest`` ("YYYY-MM-DD HH:MM", or "" when not known): the discs
+    kept at ``location``, the only ones the stage counted (#1292), did
+    not hold them in full.  The same count and date are in the set's
+    marker (``repo_marker.RepoMarker.left_off``), which the restore
+    scripts read.
+    """
+
+    repo_id: str
+    name: str
+    count: int
+    newest: str
+    location: str
+
+
+def left_off_text(notes: Sequence[LeftOffNote]) -> str:
+    """VOLUME_INFO.txt's sentences for the backups left off this disc
+    (#1317), one paragraph for each backup set, or "" for none.
+
+    A fact about the moment the disc was made, never a claim about now:
+    the disc cannot know what was burned after it.
+    """
+    out: list[str] = []
+    for note in sorted(notes, key=lambda n: (n.name, n.repo_id)):
+        one = note.count == 1
+        of = (f", {'' if one else 'the newest '}of {note.newest},"
+              if note.newest else "")
+        text = (
+            f"When this disc was made, {note.count} newer "
+            f"{'backup' if one else 'backups'} of '{note.name}'{of} "
+            f"{'was' if one else 'were'} not yet on the discs kept at "
+            f"{note.location}.  This disc does not list "
+            f"{'it' if one else 'them'}.  The discs kept at another "
+            f"location, or a later disc, may hold "
+            f"{'it' if one else 'them'}."
+        )
+        out += [*wrap_text(text, "", width=LEFT_OFF_WIDTH), ""]
+    return "".join(f"{line}\n" for line in out)
+
+
 def render_volume_info_txt(
     volume: Volume,
     packs: Sequence[Pack] = (),
     burn_session_position: tuple[int, int] | None = None,
     repo_names: Mapping[str, str] | None = None,
+    left_off: Sequence[LeftOffNote] = (),
 ) -> str:
     """The text of a data disc's VOLUME_INFO.txt (#491, UX 010).
 
@@ -814,6 +864,10 @@ def render_volume_info_txt(
     listed by name, then ``ID <id>`` and its pack count on lines of
     their own, so a UUID folder name can be matched to the set's name
     and every line stays inside 72 columns.
+
+    ``left_off`` (#1317): the backup sets whose list on this disc leaves
+    out newer backups; each gets a paragraph (:func:`left_off_text`).
+    None: the text is what it was.
     """
     from lcsas import __version__
 
@@ -873,7 +927,10 @@ def render_volume_info_txt(
         "kept there.  A location's discs can be behind for a time: if\n"
         "the disc you start with lists no backup of your backup set, or\n"
         "an older backup than you expect, start again with the\n"
-        "highest-numbered disc kept at another location.\n"
+        # #1317: a round after a prune can list fewer backups than the
+        # same location's earlier discs.
+        "highest-numbered disc kept at another location, or a\n"
+        "lower-numbered disc kept at the same location.\n"
         "Labels are numbered in order.  Some numbers are never used (set\n"
         "aside for a disc that was not made), so a gap in the numbers does\n"
         "not by itself mean that a disc is missing.\n"
@@ -886,6 +943,7 @@ def render_volume_info_txt(
         f"  Backup sets:   {repo_text}\n"
         f"  Packs:         {pack_text}\n"
         "\n"
+        f"{left_off_text(left_off)}"
         "This file was written when the volume was prepared, before the\n"
         "disc was burned.\n"
         "\n"
@@ -1541,6 +1599,7 @@ class HolographicInjector:
         burn_session_position: tuple[int, int] | None = None,
         repo_names: Mapping[str, str] | None = None,
         retired: Sequence[RetiredSet] = (),
+        left_off: Sequence[LeftOffNote] = (),
     ) -> None:
         """Write volume_info.json and VOLUME_INFO.txt to the staging root.
 
@@ -1560,6 +1619,10 @@ class HolographicInjector:
             repo_names: Optional ``{repo_id: name}``, the names in the
                 repositories' ``LCSAS_BACKUP_SET.txt``.  Only the text file
                 shows them.
+            left_off: #1317: the backup sets whose list on this disc
+                leaves out newer backups.  The text file says so in a
+                sentence each, the JSON in ``backups_left_off``; with
+                none, neither file changes.
         """
         # This file (like the disc catalog) is written BEFORE the burn:
         # ``status`` is always STAGING here, and the catalog's
@@ -1598,10 +1661,20 @@ class HolographicInjector:
                 for rs in retired
             ]
 
+        # #1317: the backups this disc's lists leave out.  ``location``
+        # is the one whose discs the stage counted (#1292), a fact of
+        # the stage; it is not where this disc went (BURN-08, above).
+        if left_off:
+            info["backups_left_off"] = [
+                {"repo_id": n.repo_id, "name": n.name, "count": n.count,
+                 "newest": n.newest, "location": n.location}
+                for n in sorted(left_off, key=lambda n: (n.name, n.repo_id))
+            ]
+
         self._write_text("volume_info.json", json.dumps(info, indent=2))
 
         text = render_volume_info_txt(
-            volume, packs, burn_session_position, repo_names
+            volume, packs, burn_session_position, repo_names, left_off
         )
         text += _retired_sets_text(retired)
         self._write_text("VOLUME_INFO.txt", text)
@@ -2013,9 +2086,12 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
             "WHAT TO DO NEXT",
             "----------------",
             "",
+            # #1317: not "a script called restore.sh": on Windows it
+            # is restore.bat, and the META disc's own page says which.
             "  - Look for a disc labeled \"META\" — it contains the recovery",
-            "    tools and a script called restore.sh that automates",
-            "    everything.  If you find more than one, use the newest.",
+            "    tools.  Put it in and open START_HERE.txt on it: that",
+            "    page says what to run on your computer.  If you find",
+            "    more than one META disc, use the newest.",
             "",
             "  - If you cannot find the META disc, the file",
             "    RESTORE_INSTRUCTIONS.txt on this disc has step-by-step",
@@ -2070,11 +2146,12 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
             "ABOUT THIS DISC'S CATALOG",
             "-------------------------",
             "",
+            # #1317: no "printed receipt filed with the discs": the
+            # routine prints none.
             "  NOTE: this disc's catalog was written BEFORE this disc",
             "  was burned.  It cannot list where the discs burned with",
-            "  this one are kept.  Check the printed receipt filed with",
-            "  the discs, or the catalog on any NEWER disc (one whose",
-            "  label has a later year or a higher number).",
+            "  this one are kept.  The catalog on any NEWER disc (one",
+            "  whose label has a later year or a higher number) can.",
             "",
             "DISC CARE",
             "---------",
@@ -2386,16 +2463,12 @@ PERIODIC VERIFICATION
     discs at once.  Discs from the same media batch may be
     failing together.
 
-  Use the LCSAS verify command:
-
-    lcsas verify --all --disc
-
-  Or use dvdisaster to check ECC integrity:
+  Use dvdisaster to check ECC integrity:
 
     dvdisaster -i /dev/sr0 -t
 
-  Any error either check reports counts as a read error, even
-  one that dvdisaster can still repair.
+  Any error it reports counts as a read error, even one that
+  dvdisaster can still repair.
 
 DRIVE AVAILABILITY
 ------------------
@@ -2433,8 +2506,6 @@ DRIVE AVAILABILITY
   - A 100 GB disc concentrates 4x the data of a BD25, so any
     single 100 GB disc lost takes 4x as much with it -- keep
     at least the same copy count you would for BD25.
-  - USB external BD drives are widely available and affordable.
-  - Standard USB interface ensures future compatibility.
   - Internal SATA BD drives with a USB-SATA adapter also work.
 """
         self._write_text("DISC_CARE.txt", text)
