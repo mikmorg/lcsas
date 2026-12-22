@@ -551,6 +551,12 @@ disc and the old password.
    password card if you have not made one since the change, until a
    `lcsas stage` has staged a volume after the change.
 
+   With collections, stage each one with `--partial`
+   (`lcsas stage --collection NAME --partial`): a collection held back by
+   its minimum fill would otherwise get no disc that opens with the new
+   password, and the warning in `lcsas status` ends as soon as any one
+   location has been staged.
+
    Then put that newest disc in the drive, mount it at a fixed place, and
    restore from it with the new password file:
 
@@ -901,6 +907,21 @@ lcsas consolidate --deprecate --all
 lcsas stage --clean --session latest
 lcsas status
 ```
+
+**With collections on different media types**, `--all` would put
+everything on one medium at every location. Do it once for each collection
+instead: name the volumes kept at its location (`lcsas location discs
+Bank_Box` lists them), its media type and its location, and finish one
+collection before you start the next:
+
+```bash
+lcsas consolidate LABEL LABEL --media-type MDISC100 --location Bank_Box --execute
+lcsas burn --session latest --location Bank_Box
+lcsas consolidate --deprecate LABEL LABEL
+```
+
+A volume with discs at two locations belongs to both: `--deprecate` then
+refuses until each location holds its packs on new discs.
 
 With `--deprecate`, `--all` takes every `CONSOLIDATING` volume: the old
 volumes the `--execute` step marked, not the new ones. It refuses, and

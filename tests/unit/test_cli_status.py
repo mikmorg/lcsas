@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from lcsas.cli.main import main
 from lcsas.db.connection import get_connection
 from lcsas.db.schema import create_all
@@ -440,6 +442,26 @@ class TestStatusRedundancy:
         out = captured.out + captured.err
         assert "exist on only one disc" in out
         assert "lcsas status --redundancy" in out
+
+        # #1299: it says for how long, here and per location.
+        conn = get_connection(str(db))
+        try:
+            conn.execute("UPDATE packs SET created_at = "
+                         "strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now', "
+                         "'-200 days', '-1 hour')")
+            conn.commit()
+        finally:
+            conn.close()
+        assert main(["--catalog", str(db), "status"]) == 0
+        captured = capsys.readouterr()
+        out = captured.out + captured.err
+        assert re.search(r"The oldest was recorded \d{4}-\d\d-\d\d, "
+                         r"200 days ago\.", out), out
+        assert main(["--catalog", str(db), "location", "status",
+                     "Offsite_Safe"]) == 0
+        assert re.search(r"packs \(.* GB\), the oldest recorded "
+                         r"\d{4}-\d\d-\d\d, 200 days ago",
+                         capsys.readouterr().out)
 
         # Fully replicate VOL_SINGLE → the warning must disappear.
         conn = get_connection(str(db))

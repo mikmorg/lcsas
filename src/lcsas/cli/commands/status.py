@@ -22,6 +22,7 @@ from lcsas.burn.next_step import (
 )
 from lcsas.cli.common import (
     _load_config_opt,
+    _oldest_pack_text,
     _open_catalog,
     _resolve_db_path,
     _size_text,
@@ -1469,6 +1470,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
                 "verification and no disc of it is recorded there. %s",
                 label, loc, reburn_hints[(label, loc)],
             )
+    # #1299: how long the second location has lagged.
+    oldest_single = _oldest_pack_text(single_disc_packs)
     if single_disc_packs and single_disc_burn:
         logger.warning(
             "WARNING: %d pack(s) (%s) exist on only one disc. To put them "
@@ -1477,10 +1480,11 @@ def _cmd_status(args: argparse.Namespace) -> int:
             "'lcsas burn --session <id> --location <location>' (the discs "
             "keep their labels); otherwise stage new volumes for it with "
             "'%s' and burn them. 'lcsas "
-            "status --redundancy' lists them by volume.",
+            "status --redundancy' lists them by volume.%s",
             len(single_disc_packs),
             _size_text(sum(p.size_bytes for p in single_disc_packs)),
             stage_command(ANY_LOCATION),
+            f" The oldest was {oldest_single}." if oldest_single else "",
         )
     elif single_disc_packs:
         # #1150: 'burn' refuses every kept session that holds them.
@@ -1490,10 +1494,11 @@ def _cmd_status(args: argparse.Namespace) -> int:
             "that location with '%s' and "
             "burn them. Their burn session's ISOs in the staging area were "
             "staged before a password split, so do not burn them again. "
-            "'lcsas status --redundancy' lists them by volume.",
+            "'lcsas status --redundancy' lists them by volume.%s",
             len(single_disc_packs),
             _size_text(sum(p.size_bytes for p in single_disc_packs)),
             stage_command(ANY_LOCATION),
+            f" The oldest was {oldest_single}." if oldest_single else "",
         )
     if stale_count > 0:
         logger.warning(

@@ -130,6 +130,11 @@ airgapped machines, and split-machine "stage here, burn there" pipelines.
 disc already in the drive is checked as in step 7 and a receipt is
 written for it with `verify_only: true`. Use it when a receipt was lost
 (see "Missing receipt" below). It cannot be combined with `--no-verify`.
+It is not a re-check of a disc the catalog already records: an imported
+receipt that failed is recorded as a failed new burn, and the disc on
+record stays in service (#1216). When such a disc fails its read-back on
+the burner, record it on A with `lcsas verify <label> --mark-failed
+--location <location>`.
 
 **Expected outcome:**
 
