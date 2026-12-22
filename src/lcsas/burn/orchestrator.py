@@ -109,7 +109,11 @@ from lcsas.packs.snapshot_coverage import (
     latest_source_gap,
     snapshot_coverage,
 )
-from lcsas.staging.builder import MirrorUnavailableError, StagingBuilder
+from lcsas.staging.builder import (
+    CorruptPacksError,
+    MirrorUnavailableError,
+    StagingBuilder,
+)
 from lcsas.staging.data_disc_contents import (
     PACK_LIST,
     missing_data_disc_contents,
@@ -801,8 +805,20 @@ class BurnOrchestrator:
                 raise MirrorUnavailableError(
                     repo_id, mirror_path, [p.sha256[:12] for p in repo_packs],
                 )
-            builder.stage_packs(repo_packs, data_dir, done_before=done,
-                                volume_total=len(selected_packs))
+            try:
+                builder.stage_packs(repo_packs, data_dir, done_before=done,
+                                    volume_total=len(selected_packs))
+            except CorruptPacksError as exc:
+                # #1299: name the discs that hold a good copy.
+                from lcsas.db.repos import get_repo
+                from lcsas.packs.mirror_damage import (
+                    CorruptMirrorPacksError,
+                    discs_holding,
+                )
+                raise CorruptMirrorPacksError(
+                    get_repo(self._conn, repo_id).name, exc.corrupt,
+                    discs_holding(self._conn, [sha for sha, _ in exc.corrupt]),
+                ) from exc
             done += len(repo_packs)
 
         # Post-stage invariant: every selected pack must be present in the

@@ -32,6 +32,7 @@ from lcsas.restore.restic_fallback import (
     read_password_file,
     try_keys,
 )
+from lcsas.staging.builder import CorruptPacksError
 
 
 class MirrorDamageError(StagingError):
@@ -122,6 +123,38 @@ def discs_holding(
         ).fetchall()
         held[sha] = [str(r[0]) for r in rows]
     return held
+
+
+class CorruptMirrorPacksError(CorruptPacksError, StagingError):
+    """``stage`` found packs in a mirror whose bytes are not their pack
+    ID's (#1299): the message lists each with the discs that hold a good
+    copy, and what to do with one on no disc."""
+
+    def __init__(
+        self, repo_name: str, corrupt: list[tuple[str, str]],
+        discs: dict[str, list[str]],
+    ) -> None:
+        lines = [f"Mirror of '{repo_name}' is damaged: {len(discs)} pack "
+                 f"file(s) are CORRUPT (the content does not match the pack "
+                 f"ID in the file name):"]
+        for sha, labels in sorted(discs.items()):
+            where = (f"on disc(s) {', '.join(labels)}" if labels
+                     else "on no disc")
+            lines.append(f"  {sha}  (data/{sha[:2]}/{sha}, {where})")
+        if any(discs.values()):
+            lines.append("Copy a pack that is on a disc back from it over the "
+                         "file in the mirror (the path shown, on both).")
+        if not all(discs.values()):
+            lines.append("For a pack on no disc the mirror's own backup is "
+                         "the only good copy. Without one, move the file out "
+                         "of the mirror (keep it), run 'rustic repair index', "
+                         "and back up again with 'rustic backup --force': "
+                         "what your files still hold is stored again.")
+        lines.append("Then run 'rustic check --read-data', 'lcsas scan' and "
+                     "'lcsas stage' again. See docs/TROUBLESHOOTING.md.")
+        Exception.__init__(self, "\n".join(lines))
+        self.recovery_hint = ""
+        self.corrupt = corrupt
 
 
 def damage_message(

@@ -323,6 +323,31 @@ that needed the pack to be incomplete.
 
 ---
 
+## `Mirror of '<set>' is damaged: N pack file(s) are CORRUPT ...`
+
+(Owner side: `lcsas stage`, consolidation.)  A pack file is in the
+mirror, but its content no longer matches its name: a disk fault, or a
+copy cut short.  `stage` reads every pack before it burns it, so the
+damage does not reach a disc; a pack that is on discs already is not read
+again until something stages it.  The message lists each pack with the
+discs that hold a good copy.
+
+- **On a disc:** mount that disc and copy the file back over the bad one,
+  as for a missing pack above.
+- **On no disc:** take the file from the mirror's own backup.  Without
+  one, move it out of the mirror (keep it: part of it may be readable),
+  run `rustic repair index`, then back up again with `rustic backup
+  --force` (it reads every file again); what your files still hold is
+  stored again, and older snapshots that needed the pack stay
+  incomplete.
+
+Then run `rustic check --read-data`, `lcsas scan` and `lcsas stage`.  To
+find such damage while discs and files can still repair it, read a part
+of the mirror each month, for example
+`rustic check --read-data-subset 1/12` in January, `2/12` in February.
+
+---
+
 ## When everything fails — the bare-metal escape hatch
 
 The on-disc data format is documented in
