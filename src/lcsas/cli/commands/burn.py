@@ -504,7 +504,34 @@ def cmd_burn_iso(args: argparse.Namespace) -> int:
 
     emit_receipt = getattr(args, "emit_receipt", None)
     verify_only = bool(getattr(args, "verify_only", False))
-    if emit_receipt is not None and not args.location:
+    # #1299: the staged ISO's hash and location, when they came with it.
+    from lcsas.burn.iso_sidecar import (
+        IsoSidecarError,
+        read_sidecar,
+        sidecar_path,
+    )
+    try:
+        staged = read_sidecar(iso_path)
+    except IsoSidecarError as exc:
+        logger.error(
+            "%s. It says what the staged ISO must be, so the ISO may be "
+            "damaged too: copy both files again from the computer that "
+            "staged them. Nothing was burned or checked.", exc,
+        )
+        return 1
+    location = args.location or (staged.location if staged else "") or None
+    if (staged is not None and staged.location and location != staged.location
+            and not getattr(args, "allow_other_location", False)):
+        logger.error(
+            "--location says %s, but this ISO was staged for location %s "
+            "(%s). Leave out --location to use %s. If this disc really is "
+            "for %s, run again with --allow-other-location. Nothing was "
+            "burned or checked.",
+            location, staged.location, sidecar_path(iso_path),
+            staged.location, location,
+        )
+        return 1
+    if emit_receipt is not None and not location:
         logger.error("--location is required when --emit-receipt is given.")
         return 1
     if verify_only and not args.verify:
@@ -539,16 +566,36 @@ def cmd_burn_iso(args: argparse.Namespace) -> int:
     # us, and the hash the disc is read back against (#664).
     iso_sha256 = ""
     iso_size_bytes: int | None = None
-    if emit_receipt is not None or args.verify:
+    if emit_receipt is not None or args.verify or staged is not None:
         from lcsas.utils.hashing import sha256_file
         iso_sha256 = sha256_file(iso_path)
         iso_size_bytes = iso_path.stat().st_size
+    # #1299: a copy damaged on its way here would pass its own read-back,
+    # and only the import would refuse it, after the disc is spent.
+    if staged is not None and iso_sha256 != staged.iso_sha256:
+        logger.error(
+            "%s is not the ISO that was staged: its SHA-256 is %s, and %s "
+            "says %s. The copy is damaged or is another ISO. Copy it again "
+            "from the computer that staged it. Nothing was burned or "
+            "checked.",
+            iso_path, iso_sha256, sidecar_path(iso_path), staged.iso_sha256,
+        )
+        return 1
 
     # #514: the parent directory was the default label, but `lcsas stage`
     # writes <session>/<LABEL>.iso, so that gave the session name and the
     # identity check below then failed.  The ISO's PVD volume ID is the
     # label it was mastered with, wherever the file sits.
     label = args.label or _iso_volume_id(iso_path) or iso_path.parent.name
+    from lcsas.db.meta_discs import META_LABEL
+
+    if staged is None and label != META_LABEL:
+        logger.warning(
+            "WARNING: there is no %s beside the ISO, so this copy cannot be "
+            "checked against the ISO that was staged. If the ISO was copied "
+            "from another computer, compare its sha256sum on both before "
+            "you burn it.", sidecar_path(iso_path).name,
+        )
 
     # #675: settle where the receipt goes, and refuse a clash, BEFORE the
     # burn: a refusal after it would leave a disc with no receipt.
@@ -556,9 +603,9 @@ def cmd_burn_iso(args: argparse.Namespace) -> int:
     if emit_receipt is not None:
         from lcsas.burn.receipt import burn_iso_receipt_path, overwrite_refusal
 
-        out_path = burn_iso_receipt_path(str(emit_receipt), label,
-                                         args.location)
-        refusal = overwrite_refusal(out_path, label, args.location)
+        assert location is not None  # refused above
+        out_path = burn_iso_receipt_path(str(emit_receipt), label, location)
+        refusal = overwrite_refusal(out_path, label, location)
         if refusal is not None:
             logger.error(refusal)
             return 1
@@ -622,10 +669,12 @@ def cmd_burn_iso(args: argparse.Namespace) -> int:
     if out_path is not None:
         from lcsas.burn.receipt import BurnIsoCheck, BurnReceipt, receipt_now
 
+        assert location is not None  # refused above
         BurnReceipt(
             volume_label=label,
-            session_id=args.session,
-            location=args.location,
+            session_id=(args.session
+                        or (staged.session_id if staged is not None else "")),
+            location=location,
             device=device,
             # A receipt is a file, not the catalog: its burn date keeps the
             # format receipts always had (microseconds), and import copies
@@ -640,8 +689,16 @@ def cmd_burn_iso(args: argparse.Namespace) -> int:
         logger.info(f"Receipt written: {out_path}")
 
     if verify_passed is False:
+        if not verify_only:
+            logger.error("Do not write a label on this disc and do not keep "
+                         "it with the others: it failed its check.")
         return 1
+    # #1299: last, where it is read: 'burn' says it after each disc, and
+    # an heir finds the newest disc by what is written on it.
+    from lcsas.burn.orchestrator import write_on_disc_text
 
+    if label != META_LABEL:
+        logger.info(write_on_disc_text(label, location))
     return 0
 
 

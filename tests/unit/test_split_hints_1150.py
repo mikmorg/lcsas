@@ -260,16 +260,18 @@ def _gap(env: dict) -> str:
 def test_stage_refusal_gives_the_split_fix(waiting):
     sid, label = waiting["session_id"], waiting["label"]
     before = _gap(waiting)
-    assert (f"Burn it first (lcsas burn --session {sid} --location Home), "
-            f"or discard it (lcsas session abort {sid}) and stage "
-            f"again.") in before
+    assert (f"Burn it first (lcsas burn --session {sid} --location "
+            f"Home).") in before
+    assert f"discard it (lcsas session abort {sid}). Then stage again." in before
     _split(waiting, when=AFTER)
     after = _gap(waiting)
-    assert "lcsas burn" not in after
+    assert "lcsas burn --session" not in after
     assert after.startswith(f"Session {sid} ({label}) is staged and waits "
                             f"to be burned. Staging now would leave")
     assert (f"Burn session {sid} ({label}) {_LATE}: its discs do not show "
             f"that split") in after
-    assert after.endswith(f"Discard it and stage again: 'lcsas session "
-                          f"abort {sid}', then 'lcsas stage --for-location "
-                          f"Home'.")
+    # #1299: the receipts of discs burned with burn-iso come first (#1265).
+    assert "import its receipt first" in after
+    assert after.endswith(f"Then discard the session and stage again: 'lcsas "
+                          f"session abort {sid}', then 'lcsas stage "
+                          f"--for-location Home'.")

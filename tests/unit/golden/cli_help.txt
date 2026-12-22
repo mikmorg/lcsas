@@ -281,7 +281,7 @@ extra full read of all staged data, e.g. ~14 minutes for 25 GB at 30 MB/s.
 usage: lcsas burn-iso [-h] [--device DEVICE] [--verify | --no-verify]
                       [--verify-only] [--emit-receipt EMIT_RECEIPT]
                       [--label LABEL] [--location LOCATION]
-                      [--session SESSION]
+                      [--allow-other-location] [--session SESSION]
                       iso_path
 
 Burn a single ISO to disc. Useful for split-machine workflows: stage on one
@@ -309,8 +309,13 @@ options:
   --label LABEL         Volume label for the receipt. Defaults to the ISO's
                         volume ID (the label `lcsas stage` mastered it with);
                         for an ISO with none, the name of its folder.
-  --location LOCATION   Location tag for the receipt (required with --emit-
-                        receipt).
+  --location LOCATION   Location the disc goes to, for the receipt. Defaults
+                        to the location the ISO was staged for, read from the
+                        <ISO name>.staged file beside it; with no such file it
+                        is required with --emit-receipt.
+  --allow-other-location
+                        Take --location even though the ISO was staged for
+                        another location (without this it is refused).
   --session SESSION     Optional burn session ID to record in the receipt, as
                         printed or as its staging folder is named.
 ===== lcsas staging --help =====

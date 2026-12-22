@@ -13,6 +13,7 @@ from lcsas.cli.common import (
     _size_text,
     _unknown_location_msg,
 )
+from lcsas.config.restage import with_collections
 from lcsas.log import get_logger
 
 logger = get_logger()
@@ -361,7 +362,7 @@ def _deprecate(conn: Any, merger: Any, args: argparse.Namespace) -> int:
                 vid, allow_fewer_locations=allow_fewer)
     except ValueError as e:
         conn.rollback()
-        logger.error("%s Nothing was deprecated.", e)
+        logger.error("%s Nothing was deprecated.", with_collections(str(e)))
         return 1
     conn.rollback()
     labels = [get_volume_by_id(conn, vid).label for vid in args.volume_ids]
@@ -388,7 +389,7 @@ def _deprecate(conn: Any, merger: Any, args: argparse.Namespace) -> int:
             "%s.",
             " and ".join(f"{location} will no longer hold {len(packs)}"
                          for location, packs in sorted(fewer.items())),
-            stage_back_text(sorted(fewer)),
+            with_collections(stage_back_text(sorted(fewer))),
         )
     asked = _ask_yes(args, "Nothing was deprecated.")
     if asked is not None:
@@ -397,7 +398,7 @@ def _deprecate(conn: Any, merger: Any, args: argparse.Namespace) -> int:
         merger.deprecate_sources(args.volume_ids,
                                  allow_fewer_locations=allow_fewer)
     except ValueError as e:
-        logger.error("%s Nothing was deprecated.", e)
+        logger.error("%s Nothing was deprecated.", with_collections(str(e)))
         return 1
     logger.info("Marked %d source volume(s) as DEPRECATED%s.",
                 len(labels),

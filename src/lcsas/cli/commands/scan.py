@@ -11,6 +11,7 @@ from lcsas.cli.common import (
     _open_catalog,
     _validate_config_or_exit,
 )
+from lcsas.config.restage import next_stage_command
 from lcsas.log import get_logger
 
 if TYPE_CHECKING:
@@ -33,6 +34,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
     from lcsas.db.queries import get_archive_status_summary
     from lcsas.db.repos import refresh_mirror_path
     from lcsas.packs.delta import DeltaAnalyzer
+    from lcsas.packs.recreated_mirror import recreated_mirror_text
     from lcsas.packs.scanner import scan_mirror_packs
 
     config = _load_config_opt(args)
@@ -59,6 +61,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
         # backup is what should notice a half-mounted mirror.
         repos_incomplete: list[str] = []
         repos_prune_refused: list[str] = []
+        # #1299: tables whose mirror was made again as another repository.
+        repos_recreated: list[str] = []
 
         # An unknown --repo name is a typo, not a skip: scanning the rest and
         # exiting 0 hid it (#516).
@@ -131,9 +135,18 @@ def cmd_scan(args: argparse.Namespace) -> int:
                     )
                 repos_unregistered.append(repo_name)
                 continue
+            mirror_path = repo_cfg.mirror_path
+            # #1299: before anything is recorded: a new repository made at
+            # the path of a lost mirror is not this one.
+            recreated = (None if db_repo is None else recreated_mirror_text(
+                conn, db_repo, mirror_path, repo_name,
+                join.ref(db_repo.repo_id)))
+            if recreated is not None:
+                logger.error("%s", recreated)
+                repos_recreated.append(repo_name)
+                continue
             repos_db[repo_name] = db_repo_id
 
-            mirror_path = repo_cfg.mirror_path
             # #958: the config owns the mirror's path; the catalog keeps
             # the last one scan saw, for the commands with no config.
             if db_repo is not None and refresh_mirror_path(
@@ -278,6 +291,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
                     )
                     continue
 
+                if repo_name in repos_recreated:
+                    continue  # refused above, with its reason
                 repo_id = repos_db.get(repo_name)
                 if repo_id is None:
                     logger.warning(
@@ -409,6 +424,12 @@ def cmd_scan(args: argparse.Namespace) -> int:
             ", ".join(f"[repos.{n}]" for n in repos_refused),
         )
         return 1
+    if repos_recreated:
+        logger.error(
+            "Not scanned, the mirror holds another repository (see above): "
+            "%s.", ", ".join(f"[repos.{n}]" for n in repos_recreated),
+        )
+        return 1
     if snapshot_failures:
         return 1
     # #1184: an unplaced table exits 1, but the closing lines below (the
@@ -447,7 +468,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
         # #1009: the next step.
         logger.info(
             f"Next: stage the {to_stage} pack(s) that are on no disc yet "
-            "with 'lcsas stage', then burn."
+            f"with '{next_stage_command()}', then burn."
         )
     return 0
 

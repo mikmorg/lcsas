@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from lcsas.cli.main import main
 from lcsas.db.connection import get_connection
 from lcsas.db.schema import create_all
@@ -175,6 +177,15 @@ def test_status_names_what_reconcile_fix_deletes_once_the_iso_is_gone(
     assert "ISOs are gone: GHOST_VOL" in out
     assert "'lcsas catalog reconcile --fix' deletes them" in out
     assert "waiting to be burned" not in out
+    # #1299: a disc burned elsewhere leaves the same trace, and a deleted
+    # volume takes no receipt: the receipts come first.
+    assert out.index("import their receipts first") < out.index(
+        "catalog reconcile --fix")
+    assert main(["--catalog", str(db), "catalog", "reconcile",
+                 "--older-than-hours", "0"]) == 1
+    out = capsys.readouterr().out
+    assert out.index("import its receipt first") < out.index(
+        "Run 'lcsas catalog reconcile --fix'")
 
 
 def test_status_names_a_killed_stage_with_its_way_out(tmp_path, capsys):
@@ -431,6 +442,26 @@ class TestStatusRedundancy:
         out = captured.out + captured.err
         assert "exist on only one disc" in out
         assert "lcsas status --redundancy" in out
+
+        # #1299: it says for how long, here and per location.
+        conn = get_connection(str(db))
+        try:
+            conn.execute("UPDATE packs SET created_at = "
+                         "strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now', "
+                         "'-200 days', '-1 hour')")
+            conn.commit()
+        finally:
+            conn.close()
+        assert main(["--catalog", str(db), "status"]) == 0
+        captured = capsys.readouterr()
+        out = captured.out + captured.err
+        assert re.search(r"The oldest was recorded \d{4}-\d\d-\d\d, "
+                         r"200 days ago\.", out), out
+        assert main(["--catalog", str(db), "location", "status",
+                     "Offsite_Safe"]) == 0
+        assert re.search(r"packs \(.* GB\), the oldest recorded "
+                         r"\d{4}-\d\d-\d\d, 200 days ago",
+                         capsys.readouterr().out)
 
         # Fully replicate VOL_SINGLE → the warning must disappear.
         conn = get_connection(str(db))

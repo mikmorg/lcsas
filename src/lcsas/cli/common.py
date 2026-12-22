@@ -15,7 +15,10 @@ from typing import TYPE_CHECKING, Any, Literal
 from lcsas.log import get_logger
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from lcsas.config.settings import LCSASConfig
+    from lcsas.db.models import Pack
 
 logger = get_logger()
 
@@ -120,8 +123,11 @@ def _load_config_opt(args: argparse.Namespace) -> LCSASConfig | None:
     ConfigError instead of a bare traceback or a silent fallback to a
     different catalog.
     """
+    from lcsas.config.restage import use_collections
+
     cfg = getattr(args, "config", None)
     if not cfg:
+        use_collections(None)
         return None
 
     import tomllib
@@ -133,7 +139,10 @@ def _load_config_opt(args: argparse.Namespace) -> LCSASConfig | None:
     # Let load_config do the opening — a stat() first would only add a
     # TOCTOU gap for the same answer.
     try:
-        return load_config(cfg_path)
+        config = load_config(cfg_path)
+        # #1299: the hints name the collection kept at a location.
+        use_collections(config)
+        return config
     except FileNotFoundError as e:
         if getattr(args, "config_source", None) == "LCSAS_CONFIG":
             raise ConfigError(
@@ -540,6 +549,23 @@ def _resolve_repo_names_to_ids(
             f"{', '.join(names)} (see above). Nothing was done."
         )
     return ids
+
+
+def _oldest_pack_text(packs: Iterable[Pack]) -> str:
+    """How long the oldest of *packs* has been in the catalog (#1299), as
+    "recorded 2026-03-01, 120 days ago": how far a location lags.  "" when
+    no date can be read."""
+    from datetime import UTC, datetime
+
+    from lcsas.utils.timestamps import parse_utc
+
+    dates = [d for p in packs if (d := parse_utc(p.created_at)) is not None]
+    if not dates:
+        return ""
+    oldest = min(dates)
+    days = max(0, (datetime.now(UTC) - oldest).days)
+    return (f"recorded {oldest.date().isoformat()}, {days} "
+            f"day{'' if days == 1 else 's'} ago")
 
 
 def _config_if_loadable(args: argparse.Namespace) -> LCSASConfig | None:

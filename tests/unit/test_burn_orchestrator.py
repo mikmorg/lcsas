@@ -26,6 +26,7 @@ from lcsas.db.repos import register_repo
 from lcsas.db.schema import create_all
 from lcsas.db.volume_packs import get_pack_ids_for_volume
 from lcsas.db.volumes import get_volume_by_id, list_volumes
+from lcsas.exceptions import StagingError
 from lcsas.iso.xorriso import MediaStatus
 from lcsas.staging.builder import (
     CorruptPacksError,
@@ -646,12 +647,35 @@ class TestStageCorruptPackCommitsNothing:
         rotted[0] ^= 0xFF
         victim_path.write_bytes(bytes(rotted))
 
-        with pytest.raises(CorruptPacksError, match="CORRUPT"):
+        with pytest.raises(CorruptPacksError, match="CORRUPT") as excinfo:
             orch.stage()
+
+        # #1299: the owner reads the file to repair, and that no disc
+        # holds it, not "Unexpected error".
+        text = str(excinfo.value)
+        assert isinstance(excinfo.value, StagingError)
+        assert (f"{victim.sha256}  (data/{victim.sha256[:2]}/"
+                f"{victim.sha256}, on no disc)") in text
+        assert "rustic repair index" in text
+        assert "Copy a pack that is on a disc" not in text
 
         # Nothing committed: no volume row, every pack still unarchived.
         assert list_volumes(conn) == []
         assert len(get_unarchived_packs(conn)) == len(packs)
+
+    def test_the_message_names_the_discs_with_a_good_copy(self):
+        """#1299: a re-stage of a pack that discs hold."""
+        from lcsas.packs.mirror_damage import CorruptMirrorPacksError
+
+        sha = "ab" * 32
+        text = str(CorruptMirrorPacksError(
+            "photos", [(sha, "cd" * 32)],
+            {sha: ["LCSAS_BD25_2026_0001", "LCSAS_BD25_2026_0004"]}))
+        assert "Mirror of 'photos' is damaged: 1 pack file(s)" in text
+        assert (f"data/ab/{sha}, on disc(s) LCSAS_BD25_2026_0001, "
+                "LCSAS_BD25_2026_0004") in text
+        assert "Copy a pack that is on a disc back from it" in text
+        assert "on no disc" not in text
 
 
 # =========================================================================

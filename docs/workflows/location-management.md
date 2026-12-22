@@ -178,8 +178,8 @@ which packs are present there, which ones are missing, grouped by repository.
 Location: Offsite_Safe
   Packs archived here: 1245
   Packs missing: 73
-    family: 52 packs (5.4 GB)
-    work: 21 packs (1.9 GB)
+    family: 52 packs (5.4 GB), the oldest recorded 2026-03-01, 45 days ago
+    work: 21 packs (1.9 GB), the oldest recorded 2026-04-02, 13 days ago
 ```
 
 **Variant axes that apply:**

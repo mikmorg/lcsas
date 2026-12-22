@@ -68,7 +68,9 @@ tmp_path_retention_policy = "none"
 xfail_strict = true
 
 [tool.ruff]
-target-version = "py312"
+# The floor of requires-python: ruff then reports syntax that Python 3.11
+# cannot read, which a check run on 3.12 does not see (#1299).
+target-version = "py311"
 line-length = 100
 src = ["src", "tests"]
 

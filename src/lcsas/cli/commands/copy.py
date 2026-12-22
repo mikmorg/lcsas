@@ -12,6 +12,7 @@ from lcsas.cli.common import (
     _open_catalog,
     _resolve_db_path,
 )
+from lcsas.config.restage import restage_command
 from lcsas.log import get_logger
 
 if TYPE_CHECKING:
@@ -215,8 +216,8 @@ def cmd_copy(args: argparse.Namespace) -> int:
             _warn_retired_on_no_disc(conn, config, vol.volume_id)
             logger.info(
                 "  To also bring %s back up to date, run: "
-                "lcsas stage --for-location %s",
-                args.location, args.location,
+                "%s",
+                args.location, restage_command(args.location),
             )
         else:
             # #968: another disc keeps the volume in service, so a plain
@@ -230,8 +231,9 @@ def cmd_copy(args: argparse.Namespace) -> int:
                     "  %s now lacks %d pack(s) that discs elsewhere hold. "
                     "A plain 'lcsas stage' does not burn them again; to "
                     "bring %s back up to date, run: "
-                    "lcsas stage --for-location %s",
-                    args.location, len(behind), args.location, args.location,
+                    "%s",
+                    args.location, len(behind), args.location,
+                    restage_command(args.location),
                 )
                 _say_retired_not_burned(conn, behind)
     return 0

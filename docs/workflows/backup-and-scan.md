@@ -425,6 +425,18 @@ mark them as pruned" step.
   `tests/unit/test_cli_scan.py::TestPruneSyncGuards`; a table never
   registered with `repo add` exits 1 and the 75 lines are still said
   (`tests/unit/test_unregistered_table_1184.py::test_an_unplaced_table_wins_over_75`).
+- **A mirror made again at the same path is refused** (#1299): when the
+  recorded key file, every pack and every snapshot the catalog knows of a
+  repository are all gone from its mirror, the mirror holds another
+  repository (`rustic init` after the old one was lost). `scan` skips that
+  table and exits 1, also with `--yes-prune`; `stage` refuses, whichever
+  repositories it was asked for, since every disc carries every
+  repository's metadata. The message names both ways out: put the old
+  mirror back, or give the new repository its own folder and name. A
+  password change, a prune, a moved mirror, a mirror put together from the
+  discs and a first scan are not refused
+  (`src/lcsas/packs/recreated_mirror.py`,
+  `tests/unit/test_recreated_mirror_1299.py`).
 - Note that `DeltaAnalyzer.detect_pruned` additionally bails out with a
   warning if the scanner result is *empty* (totally unreachable mirror),
   treating it as "cannot detect pruned packs" rather than "every pack is

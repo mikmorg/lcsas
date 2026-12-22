@@ -15,6 +15,7 @@ from lcsas.cli.common import (
     _typed_globals,
     _validate_config_or_exit,
 )
+from lcsas.config.restage import ANY_LOCATION, stage_command
 from lcsas.log import get_logger
 
 if TYPE_CHECKING:
@@ -220,6 +221,25 @@ def _for_location_check(conn: sqlite3.Connection, location: str) -> str | None:
     return None
 
 
+def _warn_no_collection(config: LCSASConfig, for_location: str | None) -> None:
+    """#1299: a stage without ``--collection`` while the config has
+    collections leaves out what the collection sets; say so, with the
+    command that applies it.  A location no collection keeps discs at
+    says nothing."""
+    where = for_location or config.default_location
+    owned = sorted(c.name for c in config.collections.values()
+                   if c.location == where)
+    if not config.collections or (for_location is not None and not owned):
+        return
+    logger.warning(
+        "WARNING: this stage uses no collection, so the media type, the "
+        "repositories and the minimum fill of [collections.%s] do not "
+        "apply. To use them, run: %s",
+        "], [collections.".join(owned or sorted(config.collections)),
+        stage_command(where if owned else ANY_LOCATION),
+    )
+
+
 def cmd_stage(args: argparse.Namespace) -> int:
     """Stage ISOs for deferred burning."""
     from lcsas.burn.orchestrator import BurnOrchestrator
@@ -319,6 +339,7 @@ def cmd_stage(args: argparse.Namespace) -> int:
                 if location_problem is not None:
                     logger.error("%s", location_problem)
                     return 1
+            _warn_no_collection(config, for_location)
             try:
                 repo_ids = _resolve_repo_names_to_ids(
                     conn, args.repo, config,
@@ -408,6 +429,11 @@ def cmd_stage(args: argparse.Namespace) -> int:
                     m.iso_path, _size_text(iso_size), len(m.selected_packs),
                 )
             logger.info(f"Manifest: {result.staging_dir / 'session.json'}")
+            logger.info(
+                "To burn on another computer with 'lcsas burn-iso', copy "
+                "each ISO with the .iso.staged file beside it: it holds the "
+                "ISO's hash and location."
+            )
             _report_snapshot_coverage(result)
             # #1009: the next step, as the full command.
             from lcsas.burn.next_step import burn_command

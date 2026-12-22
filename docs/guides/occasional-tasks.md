@@ -409,8 +409,12 @@ If you keep two discs of one volume at the same location, each of these
 commands asks which one you mean: `lcsas location discs Home_Shelf` lists
 them with their disc numbers, and `--disc-number N` names one.
 
-Each command says how many packs the location now lacks. Then burn that
-location a replacement, and clear the staging area:
+Each command says how many packs the location now lacks, and names the
+stage to run. If a collection in `lcsas.toml` names the location, that is
+`lcsas stage --collection NAME` (with `--partial` when the collection has
+a minimum fill, which a replacement is often below), not the
+`--for-location` line below. Then burn that location a replacement, and
+clear the staging area:
 
 ```bash
 lcsas stage --for-location Home_Shelf
@@ -555,6 +559,12 @@ disc and the old password.
    status` shows a warning that the password changed, and asks for a new
    password card if you have not made one since the change, until a
    `lcsas stage` has staged a volume after the change.
+
+   With collections, stage each one with `--partial`
+   (`lcsas stage --collection NAME --partial`): a collection held back by
+   its minimum fill would otherwise get no disc that opens with the new
+   password, and the warning in `lcsas status` ends as soon as any one
+   location has been staged.
 
    Then put that newest disc in the drive, mount it at a fixed place, and
    restore from it with the new password file:
@@ -1066,6 +1076,21 @@ lcsas consolidate --deprecate --all
 lcsas stage --clean --session latest
 lcsas status
 ```
+
+**With collections on different media types**, `--all` would put
+everything on one medium at every location. Do it once for each collection
+instead: name the volumes kept at its location (`lcsas location discs
+Bank_Box` lists them), its media type and its location, and finish one
+collection before you start the next:
+
+```bash
+lcsas consolidate LABEL LABEL --media-type MDISC100 --location Bank_Box --execute
+lcsas burn --session latest --location Bank_Box
+lcsas consolidate --deprecate LABEL LABEL
+```
+
+A volume with discs at two locations belongs to both: `--deprecate` then
+refuses until each location holds its packs on new discs.
 
 With `--deprecate`, `--all` takes every `CONSOLIDATING` volume: the old
 volumes the `--execute` step marked, not the new ones. It refuses, and

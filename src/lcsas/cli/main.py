@@ -519,6 +519,9 @@ def main(argv: list[str] | None = None) -> int:
     # waiter can name the holder.
     from lcsas.db.connection import set_lock_holder_label
     set_lock_holder_label(_holder_label(args))
+    # #1299: set again when the command loads its config.
+    from lcsas.config.restage import use_collections
+    use_collections(None)
 
     try:
         _use_config_lookup(args)
@@ -565,6 +568,8 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 logger.error("Run with --verbose for a full traceback.")
         return 1
+    finally:
+        use_collections(None)
 
 
 if __name__ == "__main__":

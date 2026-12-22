@@ -351,7 +351,9 @@ lcsas stage --media MDISC100
 #   rsync -avP /mnt/staging/<session>/ burner:/tmp/session/
 #
 #   # On the burner machine (no catalog needed). --emit-receipt
-#   # writes a burn-receipt JSON; --location is required with it:
+#   # writes a burn-receipt JSON. The .iso.staged file beside each ISO
+#   # says which copy and location to expect; without it, --location is
+#   # required:
 #   lcsas burn-iso /tmp/session/ARCHIVE_MD100_2026_0001.iso \
 #     --device /dev/sr0 \
 #     --emit-receipt /tmp/session/receipts/ --location Home_Shelf
@@ -932,7 +934,9 @@ volume in full. They also run as the invoking user, so nothing is left
 root-owned, and pin the container cwd to `LCSAS_ROOT` so relative paths
 resolve somewhere predictable. Override with `LCSAS_IMAGE`, `LCSAS_ROOT`,
 `LCSAS_CONFIG`, `LCSAS_SRC` (rustic-c source mounts, read-only) and
-`LCSAS_EXTRA` (lcsas restore targets). `rustic-c` also gives its container
+`LCSAS_EXTRA` (lcsas restore targets, and any other folder outside
+`LCSAS_ROOT`: `docker/lcsas` refuses a path in neither, since a file written
+there would be lost with the container). `rustic-c` also gives its container
 this host's name (`--hostname`; override with `LCSAS_HOSTNAME`), so each
 snapshot records the same computer rather than a new container ID per run.
 Back up every folder of a repository in one `rustic-c ... backup` command,

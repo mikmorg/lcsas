@@ -44,6 +44,7 @@ from lcsas.burn.planning import PlannedVolume, UnderfilledVolume
 from lcsas.burn.receipt import BurnReceipt, durable_name_of
 from lcsas.burn.tool_versions import ToolPreflight
 from lcsas.config.media import MediaType
+from lcsas.config.restage import restage_command
 from lcsas.config.settings import LCSASConfig, RepositoryConfig
 from lcsas.config.table_join import Reads, TableJoin
 from lcsas.db.label_mark import (
@@ -98,13 +99,21 @@ from lcsas.iso.xorriso import (
     SubprocessXorrisoRunner,
     XorrisoRunner,
 )
+from lcsas.packs.recreated_mirror import (
+    RecreatedMirrorError,
+    recreated_mirror_text,
+)
 from lcsas.packs.snapshot_coverage import (
     LeftOutSnapshot,
     SourceGap,
     latest_source_gap,
     snapshot_coverage,
 )
-from lcsas.staging.builder import MirrorUnavailableError, StagingBuilder
+from lcsas.staging.builder import (
+    CorruptPacksError,
+    MirrorUnavailableError,
+    StagingBuilder,
+)
 from lcsas.staging.data_disc_contents import (
     PACK_LIST,
     missing_data_disc_contents,
@@ -452,6 +461,16 @@ def unfinished_iso_path(iso_path: Path) -> Path:
     return iso_path.with_suffix(".unfinished")
 
 
+def write_on_disc_text(label: str, location: str | None) -> str:
+    """What to write by hand on a disc just burned (FUP-01), as ``burn``
+    and ``burn-iso`` (#1299) say it: the label is the only link from the
+    disc back to the catalog, and an heir picks the disc with the highest
+    number by it."""
+    where = f"        (location: {location})" if location else ""
+    return ("Remove the disc and write on it now, with a soft felt-tip "
+            f"marker:\n    {label}{where}")
+
+
 #: Written into a burn session's staging folder when ``lcsas stage``
 #: finished it: every volume staged, or the kept volumes of a stage that
 #: stopped part-way made consistent (#813).  Its absence marks a stage
@@ -786,8 +805,20 @@ class BurnOrchestrator:
                 raise MirrorUnavailableError(
                     repo_id, mirror_path, [p.sha256[:12] for p in repo_packs],
                 )
-            builder.stage_packs(repo_packs, data_dir, done_before=done,
-                                volume_total=len(selected_packs))
+            try:
+                builder.stage_packs(repo_packs, data_dir, done_before=done,
+                                    volume_total=len(selected_packs))
+            except CorruptPacksError as exc:
+                # #1299: name the discs that hold a good copy.
+                from lcsas.db.repos import get_repo
+                from lcsas.packs.mirror_damage import (
+                    CorruptMirrorPacksError,
+                    discs_holding,
+                )
+                raise CorruptMirrorPacksError(
+                    get_repo(self._conn, repo_id).name, exc.corrupt,
+                    discs_holding(self._conn, [sha for sha, _ in exc.corrupt]),
+                ) from exc
             done += len(repo_packs)
 
         # Post-stage invariant: every selected pack must be present in the
@@ -1393,6 +1424,10 @@ class BurnOrchestrator:
         table as this one does.  It also refuses a table whose name is
         another catalog repository's, as ``config check`` reports it
         (#1186, #1287): the discs would name two backup sets alike.
+
+        #1299: a mirror made again at the same path, so that it holds
+        another repository, is refused too
+        (:mod:`lcsas.packs.recreated_mirror`).
         """
         from lcsas.config.mirrors import mirror_path
         from lcsas.config.settings import refuse_password_files_in_mirrors
@@ -1412,6 +1447,13 @@ class BurnOrchestrator:
                     repo.name, mirror, problem or "",
                     join.table(repo.repo_id),
                 ))
+            # #1299: a new repository at the same path is not this one.
+            cfg = join.table(repo.repo_id)
+            recreated = recreated_mirror_text(
+                self._conn, repo, mirror, cfg.name if cfg else None,
+                join.ref(repo.repo_id))
+            if recreated is not None:
+                raise RecreatedMirrorError(f"{recreated} Nothing was staged.")
 
     def _escrow_preflight(self) -> str | None:
         """Abort the burn if config split/K/N drifts from the record.
@@ -2696,6 +2738,10 @@ class BurnOrchestrator:
             for label, session_id, location in holders.values():
                 labels.setdefault(session_id, set()).add(label)
                 locations.setdefault(session_id, set()).add(location)
+        # #1299: with a location, a later stage for it that has new packs
+        # carries these snapshots too, so not "for good".
+        off = ("off the new discs" if self._held_location is not None
+               else "off the new discs for good")
         parts: list[str] = []
         for session_id, per_repo in sorted(gaps.items()):
             sets = ", ".join(f"{len(snaps)} snapshot(s) of '{name}'"
@@ -2709,7 +2755,7 @@ class BurnOrchestrator:
                     f"The stage of burn session {session_id} "
                     f"({', '.join(sorted(labels[session_id]))}) did not "
                     f"finish, so it must not be burned. Staging now would "
-                    f"leave {sets} off the new discs for good. Remove it "
+                    f"leave {sets} {off}. Remove it "
                     f"(lcsas session abort {session_id}) and stage again."
                 )
                 continue
@@ -2719,14 +2765,22 @@ class BurnOrchestrator:
             # burn plan: plan_burn's own (no location) differs when a
             # BURNED volume of the session was staged for another one.
             plan = plan_burn(self._conn, session_id, location)
-            step = (plan.next_step if plan.refused else
-                    f"Burn it first ({plan.command}), or discard it (lcsas "
-                    f"session abort {session_id}) and stage again.")
+            # #1299: its discs may have been burned with burn-iso, their
+            # receipts not imported yet; 'session abort' would then delete
+            # volumes that are on discs.
+            step = (" ".join(r.receipt_fix or r.fix for r in plan.refusals)
+                    if plan.refused else
+                    f"Burn it first ({plan.command}). If its discs were "
+                    f"burned on another computer, import their receipts "
+                    f"instead (lcsas catalog import-receipts <receipt "
+                    f"files>). Only if none of its discs was burned, you "
+                    f"can discard it (lcsas session abort {session_id}). "
+                    f"Then stage again.")
             parts.append(
                 f"Session {session_id} "
                 f"({', '.join(sorted(labels[session_id]))}) is staged and "
-                f"waits to be burned. Staging now would leave {sets} off "
-                f"the new discs for good. {step}"
+                f"waits to be burned. Staging now would leave {sets} {off}. "
+                f"{step}"
             )
         raise WaitingSessionGapError(" ".join(parts))
 
@@ -2966,7 +3020,7 @@ class BurnOrchestrator:
                     f"('lcsas stage --clean') or the file was removed "
                     f"manually. To burn another disc, re-stage for the "
                     f"target location: "
-                    f"lcsas stage --for-location {location} && "
+                    f"{restage_command(location)} && "
                     f"lcsas burn --session latest --location {location}"
                 )
 
@@ -3214,6 +3268,13 @@ class BurnOrchestrator:
             done = (f"The disc of {label} was burned and verified, and is "
                     f"recorded at {location} in the catalog")
             receipt_dir = self.receipts_dir()
+            # #1299: burn-iso refuses a location other than the staged-for
+            # one, which a disc for one more location has.
+            from lcsas.db.volumes import get_volume_by_label
+
+            vol = get_volume_by_label(self._conn, label)
+            other = (" --allow-other-location" if vol is not None
+                     and vol.location and vol.location != location else "")
             hints = [
                 "This disc does not need burning again.",
                 f"Its burn receipt (the copy of this record that survives "
@@ -3221,7 +3282,7 @@ class BurnOrchestrator:
                 f"the disc back in the drive and write it: lcsas burn-iso "
                 f"{iso_path} --verify-only --device {device} --emit-receipt "
                 f"{receipt_dir}{os.sep} --location {location} --session "
-                f"{session_id}",
+                f"{session_id}{other}",
             ]
         elif disc_kept:
             done = (f"The new disc of {label} failed verification and is "
@@ -3305,11 +3366,7 @@ class BurnOrchestrator:
         self, prompt: OperatorPrompt, label: str, location: str,
     ) -> None:
         """Tell the owner what to hand-write on the disc just burned."""
-        prompt.checkpoint(
-            "Burn VERIFIED. Remove the disc and write on it now, with a "
-            "soft felt-tip marker:\n"
-            f"    {label}        (location: {location})"
-        )
+        prompt.checkpoint(f"Burn VERIFIED. {write_on_disc_text(label, location)}")
 
     def _verify_burned_disc(
         self,
@@ -4254,6 +4311,10 @@ class BurnOrchestrator:
                 for m in manifests
             ],
         }
+        # #1299: before session.json, which marks the stage finished: each
+        # ISO's hash and staged-for location, for a burn on another
+        # computer (burn-iso opens no catalog).
+        self._write_iso_sidecars(session_id, manifests)
         # Written under another name and renamed: the file marks a
         # finished stage (#862), so a half-written one must never exist.
         manifest_path = session_dir / SESSION_MANIFEST
@@ -4264,6 +4325,30 @@ class BurnOrchestrator:
             os.fsync(f.fileno())
         os.replace(work, manifest_path)
         return manifest_path
+
+    def _write_iso_sidecars(
+        self, session_id: str, manifests: list[BurnManifest],
+    ) -> None:
+        """#1299: the ``.iso.staged`` file beside each finished ISO, from
+        what the catalog records of it (:mod:`lcsas.burn.iso_sidecar`).
+
+        The location is the one ``catalog import-receipts`` asks of the
+        volume's first disc."""
+        from lcsas.burn.iso_sidecar import IsoSidecar
+
+        recorded = {sv.volume_id: sv
+                    for sv in get_session_volumes(self._conn, session_id)}
+        for m in manifests:
+            sv = recorded.get(m.volume_id)
+            if m.iso_path is None or sv is None or not sv.iso_sha256:
+                continue
+            IsoSidecar(
+                volume_label=m.volume_label,
+                session_id=session_id,
+                location=get_volume_by_id(self._conn, m.volume_id).location or "",
+                iso_sha256=sv.iso_sha256,
+                iso_size_bytes=sv.iso_size_bytes,
+            ).write(m.iso_path)
 
     def _write_receipts(
         self,

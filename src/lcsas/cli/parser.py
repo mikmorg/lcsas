@@ -555,8 +555,16 @@ def build_parser() -> argparse.ArgumentParser:
                                 "mastered it with); for an ISO with none, "
                                 "the name of its folder.")
     burniso_p.add_argument("--location", type=str, default=None,
-                           help="Location tag for the receipt "
-                                "(required with --emit-receipt).")
+                           help="Location the disc goes to, for the receipt. "
+                                "Defaults to the location the ISO was staged "
+                                "for, read from the <ISO name>.staged file "
+                                "beside it; with no such file it is required "
+                                "with --emit-receipt.")
+    burniso_p.add_argument("--allow-other-location", action="store_true",
+                           default=False,
+                           help="Take --location even though the ISO was "
+                                "staged for another location (without this it "
+                                "is refused).")
     burniso_p.add_argument("--session", type=str, default="",
                            help="Optional burn session ID to record in the "
                                 "receipt, as printed or as its staging "

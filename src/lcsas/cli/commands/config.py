@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import stat
 from contextlib import ExitStack
 from typing import TYPE_CHECKING
 
@@ -17,6 +18,8 @@ from lcsas.cli.common import (
 from lcsas.log import get_logger
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from lcsas.config.settings import LCSASConfig
 
 logger = get_logger()
@@ -40,6 +43,15 @@ def cmd_config_check(args: argparse.Namespace) -> int:
     # #1200: the commands that put mirrors on discs refuse this; the
     # check reports it as an error too.
     errors.extend(password_files_in_mirrors(config))
+    for name, cfg in sorted(config.repositories.items()):
+        exposed = _others_can_read(cfg.password_file)
+        if exposed is not None:
+            logger.warning(
+                "WARNING: repository '%s': other users of this computer can "
+                "read its password file %s (mode %s). A password cannot be "
+                "changed on discs already burned. Run: chmod 600 %s",
+                name, cfg.password_file, exposed, cfg.password_file,
+            )
     # Every other command only warns about an unknown key, so a typo never
     # blocks it; the check is where a typo must not read as "valid" (#515).
     # load_config has already printed each one as a warning.
@@ -79,6 +91,32 @@ def cmd_config_check(args: argparse.Namespace) -> int:
     for err in errors:
         logger.error(f"  {err}")
     return 1
+
+
+def _folders_above(path: Path) -> list[Path]:
+    return list(path.parents)
+
+
+def _others_can_read(path: Path | None) -> str | None:
+    """The mode of the password file *path* ("0644") when its group or
+    every user of this computer can read it, else None (#1299).
+
+    A folder above it that the same users cannot enter protects it.  A
+    file that is not there, or cannot be looked at, is reported by the
+    checks that read it."""
+    if path is None:
+        return None
+    try:
+        real = path.resolve()
+        mode = stat.S_IMODE(real.stat().st_mode)
+        folders = [p.stat().st_mode for p in _folders_above(real)]
+    except OSError:
+        return None
+    for read, enter in ((stat.S_IRGRP, stat.S_IXGRP),
+                        (stat.S_IROTH, stat.S_IXOTH)):
+        if mode & read and all(m & enter for m in folders):
+            return f"{mode:04o}"
+    return None
 
 
 def _config_check_default_location(

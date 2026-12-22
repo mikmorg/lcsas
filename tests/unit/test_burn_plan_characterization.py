@@ -321,8 +321,10 @@ def test_clean_and_gap_refusals_name_the_burn(waiting, caplog):
         f"Session {sid} ({label}) is staged and waits to be burned. "
         f"Staging now would leave 1 snapshot(s) of 'Family' off the new "
         f"discs for good. Burn it first (lcsas burn --session {sid} "
-        f"--location Home), or discard it (lcsas session abort {sid}) and "
-        f"stage again.")
+        f"--location Home). If its discs were burned on another computer, "
+        f"import their receipts instead (lcsas catalog import-receipts "
+        f"<receipt files>). Only if none of its discs was burned, you can "
+        f"discard it (lcsas session abort {sid}). Then stage again.")
 
 
 def test_status_names_the_burn(waiting, caplog):
@@ -483,7 +485,11 @@ def test_clean_and_gap_refusals_give_the_split_fix(waiting, caplog):
     assert _gap(waiting) == (
         f"Session {sid} ({label}) is staged and waits to be burned. "
         f"Staging now would leave 1 snapshot(s) of 'Family' off the new "
-        f"discs for good. {_never_burned_fix(sid, label)}")
+        f"discs for good. {_head(sid, label)} If a volume of this session "
+        f"that has no disc recorded was burned with 'lcsas burn-iso', "
+        f"import its receipt first: 'lcsas session abort' deletes such a "
+        f"volume. Then discard the session and stage again: 'lcsas session "
+        f"abort {sid}', then 'lcsas stage --for-location Home'.")
 
 
 @pytest.fixture

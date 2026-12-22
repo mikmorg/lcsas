@@ -5,7 +5,12 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from lcsas.cli.common import _load_config_opt, _log_no_config, _open_catalog
+from lcsas.cli.common import (
+    _load_config_opt,
+    _log_no_config,
+    _oldest_pack_text,
+    _open_catalog,
+)
 from lcsas.log import get_logger
 
 logger = get_logger()
@@ -114,7 +119,12 @@ def cmd_location(args: argparse.Namespace) -> int:
                     by_repo.setdefault(repo, []).append(p)
                 for repo, packs in sorted(by_repo.items()):
                     total_size = sum(p.size_bytes for p in packs)
-                    logger.info(f"    {repo}: {len(packs)} packs ({total_size / 1e9:.1f} GB)")
+                    # #1299: how far this location lags for that set.
+                    oldest = _oldest_pack_text(packs)
+                    logger.info(
+                        f"    {repo}: {len(packs)} packs "
+                        f"({total_size / 1e9:.1f} GB)"
+                        + (f", the oldest {oldest}" if oldest else ""))
             _log_packs_on_no_disc(conn, "  ")
 
         elif args.location_command == "discs":
