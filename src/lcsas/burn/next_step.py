@@ -889,11 +889,11 @@ def _stale_steps(
                 f"stage the packs again with '{stage_command(places[0])}' "
                 f"and burn the new volumes.")
     commands = [stage_command(place) for place in places]
+    quoted = ", ".join(f"'{c}'" for c in commands[:-1])
     if any("--collection" in command for command in commands):
         # #1299: a collection's stage has no --for-location to fill in.
         return (f"record {disc} as deprecated ({steps}), then ",
-                f"stage the packs again with "
-                f"{', '.join(f"'{c}'" for c in commands[:-1])} and "
+                f"stage the packs again with {quoted} and "
                 f"'{commands[-1]}', and burn the new volumes.")
     return (f"record {disc} as deprecated ({steps}), then ",
             f"stage the packs again with 'lcsas stage --for-location "
