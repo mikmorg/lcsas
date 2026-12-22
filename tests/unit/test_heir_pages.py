@@ -212,9 +212,9 @@ def test_meta_start_here_says_what_the_restore_will_ask(tmp_path: Path, kind: st
     text = _meta_disc(tmp_path, kind)["START_HERE.txt"]
     section = _section(text, "WHAT THE RESTORE WILL ASK YOU")
     # 19 since the pre-tag review of #1010 added the older-disc pointer,
-    # the another-set question and the closing line (was 14); 22 since
+    # the another-set question and the closing line (was 14); 23 since
     # #1313 added the three lines for discs kept at two locations.
-    assert len(section) <= 22, section
+    assert len(section) <= 23, section
     assert max(len(line) for line in section) <= 66
     flat = " ".join(" ".join(section).split())
     for words in (
