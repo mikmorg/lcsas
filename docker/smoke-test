@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+#
+# smoke-test — check a built host-A image before it does real work (#1300).
+#
+#   docker build -t lcsas:host-a -f docker/Dockerfile.host-a .
+#   docker/smoke-test [IMAGE]                          (default: lcsas:host-a)
+#
+# CI runs it on every change to docker/ and every week
+# (.github/workflows/docker-image.yml).  It uses docker/lcsas and
+# docker/rustic-c, the wrappers the owner uses, so the container runs as
+# your own uid, which the image has no user for.  Do not run it as root.
+#
+#   1. Versions: dvdisaster is the release the Dockerfile names, and LCSAS's
+#      own version check takes the image's xorriso and dvdisaster.
+#   2. 100 GB media: dvdisaster gives a 60 GB image the RS03 layout LCSAS
+#      expects.  Debian's 0.79.5, which knew no 100 GB medium, was why this
+#      test exists.  The image is a sparse file and dvdisaster is stopped
+#      before it writes, so this takes seconds and no disk space.
+#   3. A TEST_TINY stage: backup, init, repo add, scan, stage, and every file is yours.
+#   4. A CD700 stage: the smallest media with error correction.  The ISO
+#      image passes `lcsas verify --iso`; a damaged copy fails and is
+#      repaired to the same bytes.
+#
+# It works in a new folder under ${TMPDIR:-/tmp}, needs about 3 GB there,
+# and removes it at the end.
+
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export LCSAS_IMAGE="${1:-lcsas:host-a}"
+
+say()  { printf '\n== %s\n' "$*"; }
+fail() { printf 'smoke-test: FAILED: %s\n' "$*" >&2; exit 1; }
+
+[ "$(id -u)" -ne 0 ] || fail "run it as an ordinary user, not root"
+
+ROOT="$(mktemp -d "${TMPDIR:-/tmp}/lcsas-smoke.XXXXXX")"
+trap 'rm -rf "$ROOT"' EXIT
+export LCSAS_ROOT="$ROOT/lcsas" LCSAS_SRC="$ROOT/source"
+export LCSAS_CONFIG="$LCSAS_ROOT/lcsas.toml"
+unset LCSAS_EXTRA
+mkdir -p "$LCSAS_ROOT"/{mirror,staging,passwords} "$LCSAS_SRC"
+
+# Any other program of the image, as the same user and with the same mount.
+in_image() {
+    local program="$1"; shift
+    docker run --rm -u "$(id -u):$(id -g)" -v "$LCSAS_ROOT:$LCSAS_ROOT" \
+        -w "$LCSAS_ROOT" --entrypoint "$program" "$LCSAS_IMAGE" "$@"
+}
+rustic() {
+    "$HERE/rustic-c" -r "$LCSAS_ROOT/mirror/documents" \
+        --password-file "$LCSAS_ROOT/passwords/documents.txt" "$@"
+}
+# The one ISO image staged on media type $1.
+staged_iso() {
+    local label found
+    label="$(in_image python3 -c '
+import sqlite3, sys
+for row in sqlite3.connect(sys.argv[1]).execute(
+        "SELECT label FROM volumes WHERE media_type = ?", (sys.argv[2],)):
+    print(row[0])' "$LCSAS_ROOT/catalog.db" "$1")"
+    [ "$(wc -w <<< "$label")" -eq 1 ] || fail "$1: expected one volume, got: $label"
+    found="$(find "$LCSAS_ROOT/staging" -name "$label.iso")"
+    [ -f "$found" ] || fail "$1: no ISO image of $label in the staging area"
+    printf '%s\n' "$found"
+}
+
+say "1. Versions"
+in_image python3 --version
+in_image dpkg-query -W python3 python3-zstandard xorriso libglib2.0-0 libc6
+in_image rustic --version
+version="$(in_image dvdisaster --version)"
+printf '%s\n' "$version"
+# 0.79.10-pl6 -> "dvdisaster 0.79.10 (unofficial patchlevel 6)"
+pin="$(sed -n 's/^ARG DVDISASTER_VERSION=//p' "$HERE/Dockerfile.host-a")"
+want="dvdisaster ${pin%-pl*} (unofficial patchlevel ${pin#*-pl})"
+grep -qF "$want" <<< "$version" || fail "dvdisaster is not '$want'"
+in_image python3 -c '
+from lcsas.burn.tool_versions import check_tool_versions
+from lcsas.ecc.dvdisaster import SubprocessDVDisasterRunner
+from lcsas.iso.xorriso import SubprocessXorrisoRunner
+check_tool_versions(SubprocessXorrisoRunner(), SubprocessDVDisasterRunner(),
+                    apply_ecc=True)
+print("lcsas takes these versions")'
+
+say "2. RS03 on 100 GB media"
+# dvdisaster prints the layout it chose, then extends the image.  The file
+# size limit (ulimit, in 512-byte blocks) stops it there.
+truncate -s 60000000000 "$LCSAS_ROOT/big.iso"
+# shellcheck disable=SC2016  # the container's shell does the sum
+layout="$(in_image sh -c '
+    ulimit -f $((60000000000 / 512))
+    timeout 120 dvdisaster -i big.iso -mRS03 -c 2>&1' || true)"
+rm -f "$LCSAS_ROOT/big.iso"
+roots="$(in_image python3 -c '
+from lcsas.ecc import dvdisaster as d
+n = 60_000_000_000 // d.RS03_SECTOR_BYTES
+rung = d._rs03_rung(n)
+assert rung == len(d.RS03_MEDIUM_SECTORS) - 1, rung
+print(d._rs03_roots(n, d.RS03_MEDIUM_SECTORS[rung]))')"
+printf '%s\n' "$layout" | tail -n 3
+grep -qF "($roots roots;" <<< "$layout" \
+    || fail "dvdisaster did not lay out a 60 GB image on 100 GB media ($roots roots)"
+
+say "3. A TEST_TINY stage"
+echo "smoke test password" > "$LCSAS_ROOT/passwords/documents.txt"
+chmod 600 "$LCSAS_ROOT/passwords/documents.txt"
+cat > "$LCSAS_CONFIG" <<TOML
+[paths]
+mirror_base = "$LCSAS_ROOT/mirror"
+staging     = "$LCSAS_ROOT/staging"
+catalog     = "$LCSAS_ROOT/catalog.db"
+
+[defaults]
+media_type          = "TEST_TINY"
+label_prefix        = "SMOKE"
+metadata_reserve_mb = 0
+
+[survivability]
+password_hints = "Smoke test: no real archive"
+
+[repos.documents]
+mirror_path   = "$LCSAS_ROOT/mirror/documents"
+password_file = "$LCSAS_ROOT/passwords/documents.txt"
+TOML
+head -c 20000 /dev/urandom > "$LCSAS_SRC/first.bin"
+rustic init
+rustic backup "$LCSAS_SRC"
+"$HERE/lcsas" init
+"$HERE/lcsas" repo add documents "$LCSAS_ROOT/mirror/documents"
+"$HERE/lcsas" scan
+"$HERE/lcsas" stage
+iso="$(staged_iso TEST_TINY)"
+echo "staged: ${iso##*/}, $(stat -c %s "$iso") bytes"
+others="$(find "$LCSAS_ROOT" ! -uid "$(id -u)")"
+[ -z "$others" ] || fail "files that are not yours: $others"
+
+say "4. A CD700 stage, with RS03"
+head -c 3000000 /dev/urandom > "$LCSAS_SRC/second.bin"
+rustic backup "$LCSAS_SRC"
+"$HERE/lcsas" stage --media CD700
+iso="$(staged_iso CD700)"
+label="$(basename "$iso" .iso)"
+echo "staged: $label.iso, $(stat -c %s "$iso") bytes"
+"$HERE/lcsas" verify "$label" --iso
+in_image dvdisaster -i "$iso" -t > /dev/null || fail "dvdisaster -t refuses the ISO image"
+
+copy="$LCSAS_ROOT/damaged.iso"
+cp "$iso" "$copy"
+# 2 MB of zeros over the pack data: well under what RS03 repairs here.
+dd if=/dev/zero of="$copy" bs=1M seek=1 count=2 conv=notrunc status=none
+! in_image dvdisaster -i "$copy" -t > /dev/null || fail "dvdisaster -t passes a damaged ISO image"
+in_image dvdisaster -i "$copy" -f > /dev/null || true  # exits 1 on a good repair too (#305)
+cmp "$iso" "$copy" || fail "dvdisaster did not repair the damaged ISO image"
+echo "a damaged copy was repaired to the same bytes"
+
+say "PASSED: $LCSAS_IMAGE"

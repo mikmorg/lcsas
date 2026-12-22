@@ -71,6 +71,10 @@ not run, and you need a newer system. The second line is for Debian and
 Ubuntu; on another system install the same packages with its own package
 manager. (`wamerican` is a word list, used in step 3.)
 
+`dvdisaster --version` must show 0.79.6 or newer: `lcsas stage` refuses an
+older one. Debian 13 and Ubuntu 24.04 have 0.79.10; Debian 12 and Ubuntu
+22.04 have 0.79.5, which is too old.
+
 Install rustic 0.11.2, the version LCSAS is tested with. The `sha256sum`
 line must print `OK`.
 

@@ -1,0 +1,47 @@
+name: docker-image
+
+# The host-A image (docker/Dockerfile.host-a) builds, and does its work
+# (#1300).  Until this job nothing built or ran the image: it carried a
+# dvdisaster that could not make 100 GB media, and only the owner's first
+# such stage would have shown it.
+#
+# docker/smoke-test does the checking, through the owner's own wrappers and
+# as the runner's uid, which the image has no user for: the versions, the
+# RS03 layout on 100 GB media, a TEST_TINY stage, and a CD700 stage whose
+# RS03 repairs a damaged copy.  Any failed step fails the job; nothing in
+# it skips.
+#
+# The weekly run matters although the base image and the dvdisaster and
+# rustic downloads are pinned: the apt packages are not, and a pinned
+# download can disappear.
+#
+# No `schedule:` here (#462): weekly.yml calls this file every Monday.
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/docker-image.yml"
+      - "docker/**"
+      # The version floors the image must meet, and how LCSAS calls the
+      # two tools.
+      - "src/lcsas/burn/tool_versions.py"
+      - "src/lcsas/ecc/**"
+      - "src/lcsas/iso/**"
+      # The pins the Dockerfile copies.
+      - "recovery/UPSTREAM.sha256"
+  workflow_dispatch: {}
+  workflow_call: {}
+
+permissions:
+  contents: read
+
+jobs:
+  docker-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image (the log lists its apt package versions)
+        run: docker build --progress=plain -t lcsas:host-a -f docker/Dockerfile.host-a .
+      - name: Smoke test inside the image
+        run: TMPDIR="$RUNNER_TEMP" docker/smoke-test lcsas:host-a
