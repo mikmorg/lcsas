@@ -73,7 +73,9 @@ manager. (`wamerican` is a word list, used in step 3.)
 
 `dvdisaster --version` must show 0.79.6 or newer: `lcsas stage` refuses an
 older one. Debian 13 and Ubuntu 24.04 have 0.79.10; Debian 12 and Ubuntu
-22.04 have 0.79.5, which is too old.
+22.04 have 0.79.5, which is too old: use a newer system, build dvdisaster
+from source, or use the Docker image (both are in the
+[README](../../README.md#install-dvdisaster)).
 
 Install rustic 0.11.2, the version LCSAS is tested with. The `sha256sum`
 line must print `OK`.

@@ -798,7 +798,7 @@ LCSAS shells out to three external binaries: **rustic**, **xorriso**, and **dvdi
 |-------------|----------------------|-------|
 | rustic      | **v0.11.2**          | matches `.github/actions/install-rustic/action.yml` |
 | xorriso     | distro-provided      | any recent version is fine |
-| dvdisaster  | distro-provided      | RS03 encoder must be present |
+| dvdisaster  | 0.79.6 or newer      | RS03 encoder must be present |
 | cdemu       | distro-provided      | optional, only for the e2e blind-restore suite |
 
 ### Install rustic
