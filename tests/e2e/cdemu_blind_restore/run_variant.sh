@@ -67,7 +67,9 @@
 # on full pass: verify.sh's checks come in two groups, OUTCOME (every file
 # restored intact, from the discs, with the documented tools) and CONDUCT
 # (the rules kept), and a run passes when both pass (#827).
-# Exits non-zero on any failure; the score line still prints.
+# Exits non-zero on any failure; the score line still prints.  two-copies
+# also needs bravo restored (#1297): a bravo that differs from its backup
+# prints a `FAIL: bravo's ...` line and exits 1 after a 15/15 SCORE line.
 #
 # The run is scored on its OWN run folder ($RUN_DIR), never "the newest
 # /tmp/lcsas-blind-* folder" (#830).  A pass needs all 15 of verify.sh's
