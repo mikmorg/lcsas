@@ -20,7 +20,10 @@ A snapshot that needs a pack held back by the minimum fill or
 location carries the pack, even when another collection's discs hold
 it. For a repository the collection does not hold (its discs carry
 every repository's metadata), a disc at any location still counts, as
-before: those discs could not restore it alone anyway.
+before: those discs could not restore it alone anyway. Consolidation
+(`lcsas consolidate --execute`) does not apply this rule: the discs it
+makes may name snapshots, and pack-list labels, that need another
+location's discs, even when its `--location` is a collection's.
 
 A collection chooses which repositories' **packs** go to a location. It
 does not choose what each disc describes: like every LCSAS disc, a

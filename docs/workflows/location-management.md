@@ -462,11 +462,15 @@ by staging and burning *only* the packs that location is missing.
    lists (`LCSAS_PACKS.txt`) name only those discs. A pack that only
    another location's discs hold does not count, so the discs a
    location keeps restore every snapshot they name on their own. This
-   holds for each repository the stage stages; for the others, and in
-   a stage with no location, a disc at any location counts, as before.
-   For those repositories the #946 check that refuses a stage while
-   another session waits counts only sessions staged for the same
-   location.
+   holds for each repository the stage stages, and for those
+   repositories the #946 check that refuses a stage while another
+   session waits counts only sessions staged for the same location.
+   For the other repositories, and in a stage with no location, a disc
+   at any location counts and the #946 check counts sessions waiting
+   at every location, as before. Consolidation (`lcsas consolidate
+   --execute`) does not apply this rule, `--location` or not: its new
+   discs may name snapshots, and pack-list labels, that need another
+   location's discs.
 
 7. `burn_session(..., location=<name>)`
    (`BurnOrchestrator.burn_session()`) burns each ISO image and calls
