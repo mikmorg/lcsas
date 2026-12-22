@@ -32,6 +32,7 @@ export LCSAS_IMAGE="${1:-lcsas:host-a}"
 say()  { printf '\n== %s\n' "$*"; }
 fail() { printf 'smoke-test: FAILED: %s\n' "$*" >&2; exit 1; }
 
+exec < /dev/null    # a question fails the test instead of waiting
 [ "$(id -u)" -ne 0 ] || fail "run it as an ordinary user, not root"
 
 ROOT="$(mktemp -d "${TMPDIR:-/tmp}/lcsas-smoke.XXXXXX")"
@@ -89,6 +90,7 @@ say "2. RS03 on 100 GB media"
 truncate -s 60000000000 "$LCSAS_ROOT/big.iso"
 # shellcheck disable=SC2016  # the container's shell does the sum
 layout="$(in_image sh -c '
+    ulimit -c 0
     ulimit -f $((60000000000 / 512))
     timeout 120 dvdisaster -i big.iso -mRS03 -c 2>&1' || true)"
 rm -f "$LCSAS_ROOT/big.iso"
@@ -136,6 +138,8 @@ others="$(find "$LCSAS_ROOT" ! -uid "$(id -u)")"
 [ -z "$others" ] || fail "files that are not yours: $others"
 
 say "4. A CD700 stage, with RS03"
+# LCSAS stages nothing new while a session waits to be burned.
+"$HERE/lcsas" session abort --yes "$(basename "$(dirname "$iso")")"
 head -c 3000000 /dev/urandom > "$LCSAS_SRC/second.bin"
 rustic backup "$LCSAS_SRC"
 "$HERE/lcsas" stage --media CD700
