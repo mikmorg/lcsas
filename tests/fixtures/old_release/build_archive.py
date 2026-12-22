@@ -32,12 +32,18 @@ import subprocess
 import sys
 from pathlib import Path
 
-#: Set name -> {relative path: size in bytes}.  About 3 MB in all, in
-#: packs of 256-512 KiB: 2-3 TEST_TINY (2 MB) discs.
+#: Set name -> {relative path: size in bytes}.  About 3 MB in all, so
+#: the archive spreads over 2+ TEST_TINY (2 MB) discs at every listed
+#: release.  No file is over 150 KB: a file under rustic's smallest chunk
+#: (512 KiB) is one blob, and a blob never splits across packs, so a big
+#: file makes a pack as big.  The disc metadata grows each release (#1284:
+#: at rc16 a TEST_TINY disc has 809,853 bytes left for packs, and a
+#: 900 KB file's pack no longer fit); with 128 KiB packs, a pack stays
+#: under about 280 KB.
 SETS: dict[str, dict[str, int]] = {
-    "alpha": {"photos/one.jpg": 700_000, "photos/two.jpg": 650_000,
+    "alpha": {**{f"photos/{i:02d}.jpg": 150_000 - 3_000 * i for i in range(10)},
               "letters/note.txt": 2_000, "empty.txt": 0},
-    "beta": {"tax/2025.pdf": 900_000, "tax/2024.pdf": 600_000,
+    "beta": {**{f"tax/{2016 + i}.pdf": 150_000 - 2_000 * i for i in range(10)},
              "readme.md": 3_000},
 }
 PASSWORD = {"alpha": "old-release-alpha-pw", "beta": "old-release-beta-pw"}
@@ -110,7 +116,7 @@ def main(argv: list[str] | None = None) -> int:
         (root / "keys" / f"{name}.key").write_text(PASSWORD[name] + "\n")
         _rustic(root, name, "init")
         _rustic(root, name, "config",
-                "--set-datapack-size", "256KiB", "--set-datapack-size-limit", "512KiB",
+                "--set-datapack-size", "128KiB", "--set-datapack-size-limit", "256KiB",
                 "--set-treepack-size", "128KiB", "--set-treepack-size-limit", "256KiB")
         for rel, size in files.items():
             path = root / "data" / name / rel
