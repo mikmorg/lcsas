@@ -1684,3 +1684,89 @@ def test_restore_bat_never_deletes_through_the_tier2_junction():
     whole = [ln for ln in code
              if re.search(r'rmdir /s /q "(%TOOLS%|%%TOOLS%%)"', ln)]
     assert len(whole) == 2 and all(".done" in ln for ln in whole), whole
+
+
+def test_restore_bat_two_locations_and_a_disc_that_lists_no_backup_1313():
+    """#1313: with discs kept at two locations the highest-numbered disc
+    can be one of a location that is behind.  Both questions about the
+    newest data disc say so in one sentence; the older-disc note names
+    another location's discs; and a copy of the chosen set that lists no
+    backup, on a labelled data disc or read from one, is asked about
+    before the folder and the password, in restore.sh's words.
+    Functional proof: test_restore_bat_empty_list_1313_wine.py."""
+    content = RESTORE_BAT.read_text()
+    code = _code(content)
+    restore_sh = (RESTORE_BAT.parent / "restore.sh").read_text()
+
+    # One sentence, in the box and once before the question with a disc in.
+    say = _label_body(content, ":say_two_locations")
+    assert say[1:-1] == [
+        "echo  With discs from two locations, the other location's highest-numbered",
+        'echo  disc may list a newer backup: see "THE NEWEST DATA DISC FIRST" in',
+        "echo  RESTORE_WINDOWS.txt.",
+    ], say
+    assert code.count("call :say_two_locations") == 2
+    box = code.index("echo  label is printed on the disc.")
+    assert code[box + 1] == "call :say_two_locations"
+    newest_in = code.index(":newest_in")
+    asked = code.index(":newest_in_ask")
+    assert newest_in < code.index("call :say_two_locations", box + 2) < asked
+    assert "With discs from two locations, the other location's highest-numbered" in restore_sh
+
+    # The older-disc note.
+    note = code.index("echo  It may be an older disc, or a newer one from which "
+                      "a backup was removed.")
+    assert code[note + 1] == ("echo  Or the backups it lacks are only on another "
+                              "location's discs.")
+    assert "Or the backups it lacks are only on another location's discs." in restore_sh
+
+    # Asked after the set is chosen, before the folder question.
+    chosen = code.index(":repo_selected")
+    call = code.index("call :empty_list")
+    ask = code.index('set /p "TARGET=Restore to which folder? [%DEFAULT_TARGET%]: "')
+    assert chosen < call < ask
+    assert code[call + 1:call + 3] == ["if defined EL_QUIT goto :menu_quit",
+                                       "if defined EL_FAIL goto :empty_fail"]
+    assert _label_body(content, ":empty_fail")[-1] == "exit /b 1"
+
+    # When it is not asked.
+    start = code.index(":empty_list")
+    guards = code[start + 1:start + 10]
+    for line in (
+        "if defined RESUME goto :eof",
+        "if defined LIST_SNAPSHOTS goto :eof",
+        'if /i not "!SNAP!"=="latest" goto :eof',
+        'if not exist "!REPO!\\snapshots\\" goto :eof',
+        "if defined SL_ANY goto :eof",
+        "if not defined EL_LABEL goto :eof",
+    ):
+        assert line in guards, (line, guards)
+
+    # The words, the same as restore.sh's.
+    for words in (
+        "When it was made, the discs kept at its location did not hold a",
+        "whole backup of this backup set.  Another data disc may list one.",
+        "Take it out and put in another data disc: the highest-numbered one",
+        "kept at another location or, failing that, a lower-numbered one.",
+        "ENTER: another disc is in: look at it.",
+        "Q then ENTER: quit.",
+        "Press ENTER, or type Q then ENTER.",
+        "No other data disc after three tries: nothing was restored.",
+        "No data disc after five tries: nothing was restored.",
+    ):
+        assert f"echo  {words}" in code, words
+        assert words in restore_sh, words
+    assert ("echo  The data disc labelled !EL_LABEL! lists no backup of "
+            "'!SET_NAME!'.") in code
+    assert "The data disc labelled %s lists no backup of '%s'." in restore_sh
+    assert 'set /p "EL_ANS=ENTER or Q: "' in code
+    assert "printf 'ENTER or Q: ' >&2" in restore_sh
+
+    # A disc in a drive that lists a backup of the set is looked for
+    # first, before the question and at each ENTER.
+    assert code.count('call :find_listing "%SET_ID%"') == 2
+    listing = code.index(":find_listing")
+    assert code[listing + 1:listing + 3] == ['set "FN_SET=%~1"', "goto :find_newest_go"]
+    newest = code.index(":find_newest")
+    assert code[newest + 1:newest + 3] == ['set "FN_SET="', ":find_newest_go"]
+    assert 'call :snapshots_listed "%1:\\metadata\\%FN_SET%"' in code

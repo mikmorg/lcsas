@@ -548,6 +548,12 @@ def test_newest_data_disc_first_on_one_drive(fresh: _Wine, tmp_path: Path) -> No
               " Explorer shows only the first 16 characters of the label; the full\r\n"
               " label is printed on the disc.")
         assert c7 in step, step
+        # #1313: discs from two locations, one sentence in the box.
+        assert (" label is printed on the disc.\r\n"
+                " With discs from two locations, the other location's "
+                "highest-numbered\r\n"
+                " disc may list a newer backup: see \"THE NEWEST DATA DISC FIRST\" in\r\n"
+                " RESTORE_WINDOWS.txt.\r\n") in step, step
         assert ("Press ENTER when it is in; S then ENTER to skip (use the copies\r\n"
                 " on the META disc); Q then ENTER to quit.") in step, step
         assert "Restore to which folder?" not in out, out

@@ -52,6 +52,9 @@ def _make_repo_skeleton(root: Path, name: str) -> Path:
     (repo / "data").mkdir()
     (repo / "snapshots").mkdir()
     (repo / "keys" / "stub_key").write_text("stub")
+    # #1313: a copy on a labelled data disc that lists no backup is not
+    # used (the script asks for another disc), so each copy lists one.
+    (repo / "snapshots" / "stub_snapshot").write_text("stub")
     return repo
 
 
