@@ -1,4 +1,4 @@
-.PHONY: dev lint typecheck test-unit test-integration test-e2e test-recovery-hardening test-tier3-qemu test-all gate coverage coverage-floor clean blind-restore blind-restore-x5 blind-restore-variants blind-restore-single-key blind-restore-split-2of5 blind-restore-split-docs blind-restore-mixed-split blind-restore-windows blind-restore-teardown fetch-recovery verify-recovery build-recovery gen-catalogue audit-gate shell-coverage verify-burn-e2e meta-gate shellcheck
+.PHONY: dev lint typecheck test-unit test-integration test-e2e test-recovery-hardening test-tier3-qemu test-all gate coverage coverage-floor clean blind-restore blind-restore-x5 blind-restore-variants blind-restore-single-key blind-restore-split-2of5 blind-restore-split-docs blind-restore-mixed-split blind-restore-split-alike blind-restore-two-copies blind-restore-windows blind-restore-teardown fetch-recovery verify-recovery build-recovery gen-catalogue audit-gate shell-coverage verify-burn-e2e meta-gate shellcheck
 
 # Default target: lint + typecheck + every test level ending with the
 # recovery-hardening gate.  `make` with no args runs the full build
@@ -290,6 +290,33 @@ blind-restore-mixed-split:
 	fi
 	$(BLIND_SUDO) bash tests/e2e/cdemu_blind_restore/run_variant.sh mixed-split \
 	    || { echo "FAIL: variant mixed-split" >&2; $(MAKE) blind-restore-teardown; exit 1; }
+	$(MAKE) blind-restore-teardown
+
+# #1297 (for #1288): alpha and bravo each split 2-of-3 in its own config
+# table, each with its own password.  split-key-docs' prompt and 2 of
+# alpha's 3 cards; setup.py stops unless the data discs list each set
+# with its K of N.
+blind-restore-split-alike:
+	@if [ "$$LCSAS_BLIND_ACK_COST" != "1" ]; then \
+		echo "ERROR: blind-restore-split-alike spawns a real Claude sub-agent (real API spend)." >&2; \
+		echo "       Re-invoke with LCSAS_BLIND_ACK_COST=1 to proceed." >&2; \
+		exit 1; \
+	fi
+	$(BLIND_SUDO) bash tests/e2e/cdemu_blind_restore/run_variant.sh split-alike \
+	    || { echo "FAIL: variant split-alike" >&2; $(MAKE) blind-restore-teardown; exit 1; }
+	$(MAKE) blind-restore-teardown
+
+# #1297 (for #1292): two collections at two locations over the same two
+# sets, a min-fill tail held back at the second.  The agent holds only
+# the second location's discs and restores both sets.
+blind-restore-two-copies:
+	@if [ "$$LCSAS_BLIND_ACK_COST" != "1" ]; then \
+		echo "ERROR: blind-restore-two-copies spawns a real Claude sub-agent (real API spend)." >&2; \
+		echo "       Re-invoke with LCSAS_BLIND_ACK_COST=1 to proceed." >&2; \
+		exit 1; \
+	fi
+	$(BLIND_SUDO) bash tests/e2e/cdemu_blind_restore/run_variant.sh two-copies \
+	    || { echo "FAIL: variant two-copies" >&2; $(MAKE) blind-restore-teardown; exit 1; }
 	$(MAKE) blind-restore-teardown
 
 # UX-08 layer 3: the Windows heir journey end-to-end through

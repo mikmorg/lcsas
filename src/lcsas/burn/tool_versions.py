@@ -15,9 +15,11 @@ from lcsas.iso.xorriso import XorrisoRunner
 
 # The oldest tool versions stage() accepts (docs/workflows/
 # stage-and-burn.md).  xorriso 1.4.0 for reliable ISO 9660 level 3;
-# dvdisaster 0.79 for RS03 augmented images (only on ECC media).
+# dvdisaster 0.79 for RS03 augmented images, and 0.79.6 for the 100 GB
+# media (BDXL triple layer, #1300): 0.79.5, in Debian 12 and Ubuntu 22.04,
+# has no medium above 50 GB (only checked on ECC media).
 XORRISO_MIN_VERSION: tuple[int, ...] = (1, 4, 0)
-DVDISASTER_MIN_VERSION: tuple[int, ...] = (0, 79, 0)
+DVDISASTER_MIN_VERSION: tuple[int, ...] = (0, 79, 6)
 
 
 class ToolPreflight(Protocol):

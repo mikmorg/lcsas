@@ -12,7 +12,7 @@ unannounced:
   the volume NOTE that ``--allow-split-drift`` leaves, and the warning
   and ``split_drift`` JSON key of ``status`` (#1160 fork 2);
 * ``PASSWORD_INFO.txt``, ``START_HERE.txt``, each backup set marker and
-  the estate card of seven archives (``tests/unit/golden/password_state/``);
+  the estate card of eight archives (``tests/unit/golden/password_state/``);
 * the meta disc's markers for each catalog vintage;
 * what ``stage`` and ``status`` say of a changed password, and that
   ``status`` reads no retired mirror and does not wait on a stale mount;
@@ -359,10 +359,19 @@ class Case:
 
 
 CASES: dict[str, Case] = {
-    # Every set split alike, under [defaults]: the archive-wide text.
+    # Every set split alike, under [defaults].  Until rc17 this got the
+    # archive-wide text ("This archive's password is SPLIT into 3 share
+    # cards"); each set has its own cards, so #1288 (owner decision
+    # (a)) moved these pages on purpose: each set is listed with its
+    # own K/N.
     "uniform": Case(
         [Repo("photos", record=(2, 3, 4242)),
          Repo("documents", record=(2, 3, 311))],
+        defaults=SPLIT_2_OF_3),
+    # #1288: exactly one set, split: the single-password text, as it
+    # always was (these pages must never move).
+    "one_set": Case(
+        [Repo("photos", record=(2, 3, 4242))],
         defaults=SPLIT_2_OF_3),
     # #587: one set split 2-of-3, one 3-of-5 (recorded under its name,
     # #571, and with nothing new to stage), one with an ordinary password.
@@ -373,7 +382,8 @@ CASES: dict[str, Case] = {
              packs=0),
     ]),
     "unsplit": Case([Repo("photos"), Repo("documents")]),
-    # No [repos] table at all: [defaults] and the records.
+    # No [repos] table at all: [defaults] and the records.  Two sets
+    # split alike: each by its catalog name since #1288.
     "no_tables": Case(
         [Repo("photos", None, record=(2, 3, 4242)),
          Repo("documents", None, record=(2, 3, 311))],
@@ -469,10 +479,33 @@ def test_what_the_golden_pages_say() -> None:
         return (GOLDEN / f"{case}_{name}").read_text(encoding="utf-8")
 
     for name in ("PASSWORD_INFO.txt", "START_HERE.txt"):
+        # #1288: one set split: the single-password text.
+        assert ("This archive's password is SPLIT into 3 share cards."
+                in page("one_set", name)), name
+        assert "ANY 2 of them" in page("one_set", name), name
+        # Two sets split alike: each listed with its own cards, never
+        # one password of 3 cards.
         for case in ("uniform", "no_tables"):
-            assert "SPLIT into 3 share cards" in page(case, name), (case, name)
-            assert "ANY 2 of them" in page(case, name), (case, name)
+            text = page(case, name)
+            assert "This archive's password" not in text, (case, name)
+            assert "ANY 2 of them" not in text, (case, name)
+            assert "      documents : any 2 of 3 share cards\n" in text, (
+                case, name)
+            assert "      photos    : any 2 of 3 share cards\n" in text, (
+                case, name)
         assert "share card" not in page("unsplit", name)
+    assert _marker_splits("one_set") == {"photos": ("2-of-3", "04242")}
+    assert "THE PASSWORD IS SPLIT INTO SHARE CARDS\n" in page(
+        "one_set", "estate_card.txt")
+    for case in ("uniform", "no_tables"):
+        card = page(case, "estate_card.txt")
+        assert "THE PASSWORD IS SPLIT INTO SHARE CARDS" not in card, case
+        assert ("  documents: any 2 of 3 share cards rebuild its password\n"
+                in card), case
+        assert ("  photos: any 2 of 3 share cards rebuild its password\n"
+                in card), case
+        # Six holder lines: two groups of three cards.
+        assert "6. ______________________" in card, case
     info = page("mixed", "PASSWORD_INFO.txt")
     assert "      photos : any 2 of 3 share cards\n" in info
     assert "      videos : any 3 of 5 share cards\n" in info
@@ -515,8 +548,11 @@ def test_what_the_golden_pages_say() -> None:
     # #1261: no table, and the split section names the sets.
     assert "No backup sets are configured." not in page(
         "no_tables_drift", "PASSWORD_INFO.txt")
-    assert "No backup sets are configured." in page(
+    # #1288: two sets split alike are named there too.
+    assert "No backup sets are configured." not in page(
         "no_tables", "PASSWORD_INFO.txt")
+    assert ("The backup sets on these discs are named below,\n"
+            "under SPLIT PASSWORDS.\n") in page("no_tables", "PASSWORD_INFO.txt")
     info = page("drift", "PASSWORD_INFO.txt")
     documents = info[info.index("Backup set: documents"):]
     assert documents.split("\n")[2] == (

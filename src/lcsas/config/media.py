@@ -114,9 +114,35 @@ class MediaType(Enum):
         return self.name.startswith("TEST")
 
     @property
+    def needs_bdxl(self) -> bool:
+        """Whether a disc of this media type is 100 GB BDXL media, which
+        only a BDXL-capable drive reads (#1293, #1294)."""
+        return self in (MediaType.BDXL100, MediaType.MDISC100)
+
+    @property
     def label_name(self) -> str:
         """Short media token used in volume labels.
 
         Defaults to the enum member name.
         """
         return self.name
+
+
+def human_bytes(n: int) -> str:
+    """A byte count in the units an heir reads on a disc box (GB, MB, KB)."""
+    for unit, size in (("GB", 10**9), ("MB", 10**6), ("KB", 10**3)):
+        if n >= size:
+            return f"{n / size:.1f} {unit}"
+    return f"{n:,} bytes"
+
+
+def media_type_text(name: str) -> str:
+    """``BD25`` -> ``BD25 (25.0 GB BD-R)``; an unknown name is shown as is.
+
+    Shared by a data disc's pages (#1293) and the estate card's WHERE THE
+    DISCS ARE block (#1294), so both name a media type the same way."""
+    try:
+        media = MediaType[name]
+    except KeyError:
+        return name
+    return f"{name} ({human_bytes(media.capacity_bytes)} {media.family})"

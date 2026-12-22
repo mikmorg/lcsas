@@ -12,6 +12,9 @@ PREREQUISITES
 
 You will need:
   - The LCSAS META disc (BD-R / DVD), labelled LCSAS_META.
+  - An optical drive that reads the archive's discs.  100 GB discs
+    (BDXL, M-DISC 100) need a drive that says it reads BDXL: many
+    Blu-ray drives do not.
   - The backup set's password (set when the archive was created).
   - A restore folder with free space of AT LEAST the size of the
     backup set you restore (the size shown by `lcsas restore plan`,
@@ -27,6 +30,11 @@ You will need:
     exit code 74); anything else, or no terminal, stops it (exit
     code 1).  A restore that carries on counts what it already wrote.
     Override with LCSAS_SKIP_SPACE_CHECK=1 if you know better.
+    The pack cache can grow to the size of the discs it copies (see
+    "THE TOOLS FOLDER"), up to the size of the whole archive, so plan
+    on free space of about the archive's size plus the files you
+    restore.  START_HERE.txt on the META disc may give an estimate
+    of the archive's size.
 
 WHAT'S ON THE META DISC
 
@@ -688,6 +696,9 @@ you cannot give it one of them:
 
   1. Every disc with the same label holds the same data.  If there is
      another copy of that label (another box, another place), use it.
+     Discs with other labels may be another location's discs: they
+     hold the same backups packed differently, and that location's
+     discs are enough on their own for the backup sets kept there.
   2. If you have no copy, type s then ENTER at the prompt.  The discs
      it named are skipped for the rest of the restore: the files that
      need them are not restored, everything the other discs hold is,

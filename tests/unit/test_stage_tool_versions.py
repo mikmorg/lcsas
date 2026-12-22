@@ -57,7 +57,7 @@ def _runners(
 
 def test_minimums_are_the_documented_ones():
     assert XORRISO_MIN_VERSION == (1, 4, 0)
-    assert DVDISASTER_MIN_VERSION == (0, 79, 0)
+    assert DVDISASTER_MIN_VERSION == (0, 79, 6)
 
 
 def test_old_xorriso_is_refused(tmp_path):
@@ -72,10 +72,32 @@ def test_old_dvdisaster_is_refused_only_with_ecc(tmp_path):
     bins = tmp_path / "bin"
     tools = _runners(_tool(bins, "xorriso", "xorriso 1.5.6 : RockRidge"),
                      _tool(bins, "dvdisaster", "dvdisaster 0.72.4"))
-    with pytest.raises(BinaryError, match=r"version 0\.72\.4 is too old; 0\.79\.0\+"):
+    with pytest.raises(BinaryError, match=r"version 0\.72\.4 is too old; 0\.79\.6\+"):
         check_tool_versions(*tools, apply_ecc=True)
     # No ECC on this media: dvdisaster is not run, so not checked.
     check_tool_versions(*tools, apply_ecc=False)
+
+
+def test_dvdisaster_without_100_gb_media_is_refused(tmp_path):
+    """#1300: Debian 12's 0.79.5 passed the old 0.79.0 floor, and then
+    every stage on 100 GB media failed: they came in 0.79.6."""
+    bins = tmp_path / "bin"
+    tools = _runners(_tool(bins, "xorriso", "xorriso 1.5.4 : RockRidge"),
+                     _tool(bins, "dvdisaster", "dvdisaster 0.79.5 (unstable)"))
+    with pytest.raises(BinaryError, match=r"version 0\.79\.5 is too old; 0\.79\.6\+"):
+        check_tool_versions(*tools, apply_ecc=True)
+
+
+@pytest.mark.parametrize("banner", [
+    "dvdisaster 0.79.6 (devel)",
+    # What docker/Dockerfile.host-a builds.
+    "dvdisaster 0.79.10 (unofficial patchlevel 6) build NOGUI-speed47.build1",
+])
+def test_dvdisaster_with_100_gb_media_passes(tmp_path, banner):
+    bins = tmp_path / "bin"
+    tools = _runners(_tool(bins, "xorriso", "xorriso 1.5.4 : RockRidge"),
+                     _tool(bins, "dvdisaster", banner))
+    check_tool_versions(*tools, apply_ecc=True)
 
 
 def test_new_enough_tools_pass(tmp_path):

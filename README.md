@@ -798,7 +798,7 @@ LCSAS shells out to three external binaries: **rustic**, **xorriso**, and **dvdi
 |-------------|----------------------|-------|
 | rustic      | **v0.11.2**          | matches `.github/actions/install-rustic/action.yml` |
 | xorriso     | distro-provided      | any recent version is fine |
-| dvdisaster  | distro-provided      | RS03 encoder must be present |
+| dvdisaster  | 0.79.6 or newer      | RS03 encoder must be present |
 | cdemu       | distro-provided      | optional, only for the e2e blind-restore suite |
 
 ### Install rustic
@@ -841,8 +841,12 @@ brew install xorriso
 ### Install dvdisaster
 
 ```bash
-# Debian / Ubuntu
+# Debian 13 / Ubuntu 24.04 or newer
 sudo apt-get install -y dvdisaster
+dvdisaster --version        # LCSAS needs 0.79.6 or newer
+
+# Debian 12 / Ubuntu 22.04 package 0.79.5, which cannot make 100 GB media;
+# `lcsas stage` refuses it. Build from source, or use the Docker image below.
 
 # Fedora / RHEL — not in default repos; build from source:
 #   https://dvdisaster.jcea.es/
@@ -873,10 +877,11 @@ is the background.
 LCSAS requires Python ≥ 3.11 (`tomllib`, `StrEnum`), which rules out older
 distributions — Debian 10 ships Python 3.7. `docker/Dockerfile.host-a` packages
 the assembly half of the pipeline so such a host can still scan, bin-pack,
-stage, master ISOs, and apply ECC. Debian 12 supplies every external tool at or
-above its enforced floor (python 3.11.2, xorriso 1.5.4, dvdisaster 0.79.5), so
-nothing is built from source; only rustic is pinned, to the same v0.11.2 musl
-artifact listed in `recovery/UPSTREAM.sha256` as the tier-2 recovery reader.
+stage, master ISOs, and apply ECC. Debian 12 supplies python 3.11.2 and xorriso
+1.5.4. Its dvdisaster 0.79.5 predates 100 GB media, so the build compiles
+dvdisaster 0.79.10-pl6 (command line only) from the source tarball pinned in
+`recovery/UPSTREAM.sha256`. rustic is the v0.11.2 musl artifact pinned there as
+the tier-2 recovery reader.
 
 The image is **host A only** — it never touches optical hardware, so it needs no
 device passthrough and runs unprivileged. Burning happens on the host with the
@@ -885,6 +890,22 @@ drive via `lcsas burn-iso`, which requires no catalog and no mirror. See
 
 ```bash
 docker build -t lcsas:host-a -f docker/Dockerfile.host-a .
+docker/smoke-test
+```
+
+`docker/smoke-test` checks the new image before you use it: the tool versions,
+the error correction layout for 100 GB media, a small stage as your own user,
+and a CD-size stage whose error correction repairs a damaged copy. It needs
+about 3 GB under `$TMPDIR` (default `/tmp`), touches nothing in `LCSAS_ROOT`,
+and ends with `PASSED`.
+
+The base image is pinned by digest, and dvdisaster and rustic by SHA-256. The
+apt packages (python3, xorriso and the libraries) are whatever Debian 12 has on
+the day: the build prints their versions, and so does `docker/smoke-test`. To
+be able to go back to one exact image, keep a copy of it:
+
+```bash
+docker save lcsas:host-a | gzip > lcsas-host-a.tar.gz
 ```
 
 Two wrappers ship alongside it — symlink them onto `PATH`:
@@ -943,7 +964,7 @@ push to master (a tag push starts no workflow):
 `.github/workflows/weekly.yml` is the only scheduled workflow. Every
 Monday it calls the slow canaries (bin-parity, the ECC repair proof, the
 macOS and Windows restore journeys, the upstream and format canaries, the
-live-USB drill and the opt-in hardening gates in `opt-in-gates.yml`) and
-files an issue for each one that goes red.
+live-USB drill, the Docker image smoke test and the opt-in hardening gates in
+`opt-in-gates.yml`) and files an issue for each one that goes red.
 
 The e2e blind-restore suite is intentionally excluded from CI (cdemu/vhba unavailable on GitHub runners). Run it locally before cutting a release.

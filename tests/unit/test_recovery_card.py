@@ -141,7 +141,23 @@ def test_cli_split_to_file(tmp_path: Path, capsys) -> None:
     assert "Jane Smith" in text
     assert "Safe deposit box #1234" in text
     assert "alpha, gamma" in text
-    assert "Any 2 of 5 share cards" in text
+    # #1288 (a): two sets split alike are listed set by set, each with
+    # its own cards; "Any 2 of 5" (one password) is for one set only.
+    assert "alpha: any 2 of 5 share cards rebuild its password" in text
+    assert "gamma: any 2 of 5 share cards rebuild its password" in text
+    assert "Any 2 of 5 share cards" not in text
+
+
+def test_cli_split_one_set_says_any_k_of_n(tmp_path: Path) -> None:
+    """#1288 (a): with exactly one set listed the card keeps the
+    single-password text."""
+    cfg = _write_config(tmp_path, split=True, repos=("alpha",))
+    out = tmp_path / "card.txt"
+    rc = main(["--config", str(cfg), "estate", "card", "--output", str(out)])
+    assert rc == 0
+    text = out.read_text(encoding="utf-8")
+    assert "Any 2 of 5 share cards reconstruct the" in text
+    assert "own password" not in text
 
 
 def test_cli_non_split_to_stdout(tmp_path: Path, capsys) -> None:

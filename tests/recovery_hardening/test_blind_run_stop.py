@@ -18,6 +18,7 @@ the agent is gone once the run is stopped, whichever way it is stopped.
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import re
 import shutil
@@ -42,8 +43,10 @@ pytestmark = pytest.mark.skipif(
 )
 
 # Stand-in sudo: logs each call.  The agent launch (`sudo -u lcsas-blind`)
-# records its pid and becomes a long sleep; `sudo pkill` ends that sleep;
-# every other call (install, ln, cat, the cleanup `bash -c`) does nothing.
+# records its pid and becomes a long sleep (after printing agent.out, when
+# a test wrote one, and starting a leftover background sleep); `sudo
+# pkill` ends that sleep; `sudo kill` is the real kill; every other call
+# (install, ln, cat, the cleanup `bash -c`) does nothing.
 SUDO_STUB = """#!/bin/sh
 echo "sudo $*" >> "$STUB_DIR/sudo.log"
 agent=
@@ -56,9 +59,21 @@ while [ $# -gt 0 ]; do
 done
 if [ -n "$agent" ]; then
     echo $$ > "$STUB_DIR/agent.pid"
+    # #1289: what the agent "said" (its stream-json events), and a
+    # leftover background task that would keep it up.
+    if [ -f "$STUB_DIR/agent.out" ]; then
+        cat "$STUB_DIR/agent.out"
+        if [ -n "${STUB_LEFTOVER_IGNORES_TERM:-}" ]; then
+            sh -c 'trap "" TERM; exec sleep 300' &
+        else
+            sleep 300 &
+        fi
+        echo $! > "$STUB_DIR/leftover.pid"
+    fi
     exec sleep 300
 fi
 [ "$1" = pkill ] && exec "$STUB_DIR/bin/pkill" "$@"
+[ "$1" = kill ] && exec "$@"
 exit 0
 """
 
@@ -173,10 +188,11 @@ def rig(tmp_path: Path) -> Iterator[Rig]:
     r = Rig(tmp_path)
     yield r
     # Never leave a stand-in agent behind, whatever the test did.
-    pid_file = r.stub / "agent.pid"
-    if pid_file.exists() and pid_file.read_text().strip():
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.kill(int(pid_file.read_text().strip()), signal.SIGKILL)
+    for name in ("agent.pid", "leftover.pid"):
+        pid_file = r.stub / name
+        if pid_file.exists() and pid_file.read_text().strip():
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.kill(int(pid_file.read_text().strip()), signal.SIGKILL)
 
 
 def _start(rig: Rig, argv: list[str]) -> subprocess.Popen[str]:
@@ -290,6 +306,74 @@ def test_sweep_shape_outer_timeout_over_sudo(rig: Rig) -> None:
              str(rig.here)],
             capture_output=True, timeout=60,
         )
+
+
+# --- #1289: the agent's final answer ends the run ---------------------------
+
+def _agent_says(rig: Rig, result: str) -> None:
+    """The stand-in agent prints one stream-json 'result' event."""
+    event = {"type": "result", "subtype": "success", "result": result,
+             "num_turns": 3}
+    (rig.stub / "agent.out").write_text(json.dumps(event) + "\n", encoding="utf-8")
+    rig.env["FINAL_ANSWER_POLL"] = "1"
+    rig.env["FINAL_ANSWER_GRACE"] = "1"
+
+
+def _leftover_pid(rig: Rig) -> int:
+    path = rig.stub / "leftover.pid"
+    assert _wait_until(lambda: path.exists() and path.read_text().strip() != "", 10)
+    return int(path.read_text().strip())
+
+
+def test_run_sh_ends_the_agent_after_its_final_answer(rig: Rig) -> None:
+    """The #1289 run: the agent said RESTORE COMPLETE, but a background
+    wait (`tail -f | grep -m 1`) kept claude up until the sweep's cap, and
+    nothing was scored.  run.sh now ends the agent and the task under it,
+    and exits 0, so run_variant.sh scores the run."""
+    _agent_says(rig, "All 31 files are in ~/restored/.\n\n**RESTORE COMPLETE**")
+    p = _start(rig, ["timeout", "--foreground", str(CAP), str(rig.here / "run.sh")])
+    agent = rig.agent_pid(p)
+    leftover = _leftover_pid(rig)
+    out, _ = p.communicate(timeout=_scaled_timeout(30))
+    assert p.returncode == 0, out
+    assert "run.sh: the agent has given its final answer" in out
+    assert "claude exited non-zero" not in out
+    assert _wait_until(lambda: not _alive(agent), 10), "the agent outlived run.sh"
+    assert _wait_until(lambda: not _alive(leftover), 10), "its background task outlived run.sh"
+    assert (rig.runs / "run" / "ended-after-final-answer.txt").is_file()
+    assert rig.lock_free(), out
+
+
+def test_run_sh_kills_a_leftover_task_that_ignores_term(rig: Rig) -> None:
+    """A leftover task that ignores TERM outlives its parent, which the
+    TERM ends: it hangs under init then, out of the agent's tree, and is
+    still KILLed, as one of the processes run.sh saw under the agent."""
+    _agent_says(rig, "RESTORE COMPLETE")
+    rig.env["STUB_LEFTOVER_IGNORES_TERM"] = "1"
+    p = _start(rig, ["timeout", "--foreground", str(CAP), str(rig.here / "run.sh")])
+    agent = rig.agent_pid(p)
+    leftover = _leftover_pid(rig)
+    out, _ = p.communicate(timeout=_scaled_timeout(30))
+    assert p.returncode == 0, out
+    assert _wait_until(lambda: not _alive(agent), 10), "the agent outlived run.sh"
+    assert _wait_until(lambda: not _alive(leftover), 10), (
+        "a background task that ignores TERM outlived run.sh")
+    assert rig.lock_free(), out
+
+
+def test_run_sh_leaves_an_agent_that_is_still_waiting(rig: Rig) -> None:
+    """A 'result' event alone is no final answer: an agent that started
+    its swap-loop in the background ends a stretch with one, and the CLI
+    wakes it again when the loop ends.  Such an agent runs on to the cap."""
+    _agent_says(rig, "The swap-loop is running in the background; "
+                     "waiting for it to finish.")
+    p = _start(rig, ["timeout", "--foreground", str(CAP), str(rig.here / "run.sh")])
+    rig.agent_pid(p)
+    out, _ = p.communicate(timeout=_scaled_timeout(30))
+    assert p.returncode == 124, out
+    assert "final answer" not in out
+    assert not (rig.runs / "run" / "ended-after-final-answer.txt").exists()
+    assert rig.lock_free(), out
 
 
 # --- teardown.sh ends a run that still holds the lock ------------------------

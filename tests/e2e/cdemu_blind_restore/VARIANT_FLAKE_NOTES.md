@@ -12,7 +12,8 @@ checks; they are kept as recorded.
 The full variant set driven by `run_variant.sh` is: `default`
 (== `single-key`), `single-tenant`, `5-tenant`, `no-catalog`,
 `tier1-missing`, `tier1-tier2-missing`, `split-key-2of5`,
-`split-key-docs`, `mixed-split`, and `windows`. Every variant is cost-gated behind
+`split-key-docs`, `mixed-split`, `split-alike`, `two-copies`, and `windows`.
+Every variant is cost-gated behind
 `LCSAS_BLIND_ACK_COST=1` (it spawns a real headless Claude agent and
 burns API credits — see the `make blind-restore*` targets).
 
@@ -29,6 +30,8 @@ burns API credits — see the `make blind-restore*` targets).
 | `split-key-2of5` | tooling smoke | scripted prompt spoon-feeds the combiner + restore commands; cheap regression catcher for the share-reconstruction tools |
 | `split-key-docs` | acceptance gate | KEY-04 docs-driven; scenario-only prompt + 2 production `-card.txt` artifacts, agent derives every command from on-disc text. Must pass every check (15/15 today) twice consecutively before any heir-contract change merges |
 | `mixed-split` | 16/16 in the rc9 sweep (one run) | added 2026-11 (#587); one archive: alpha split 2-of-3 in `[repos.alpha]`, bravo ordinary; split-key-docs' prompt and 2 cards, but the data discs and a config-built meta disc carry the per-repository split text |
+| `split-alike` | new in rc17, not yet run | added 2026-12 (#1297, tests #1288): alpha and bravo each split 2-of-3 in `[repos.<name>]`, each with its own password; split-key-docs' prompt and 2 of alpha's 3 cards. setup.py stops unless every data disc's PASSWORD_INFO.txt and START_HERE.txt list each set ("alpha : any 2 of 3 share cards"), so it cannot pass before #1288 lands |
+| `two-copies` | new in rc17, not yet run | added 2026-12 (#1297, tests #1292): collections `home` and `offsite` over the same two unsplit sets; `offsite` holds back a min-fill tail of alpha's second backup. The agent gets only the offsite discs and both password files, and restores alpha into `~/restored/` (what verify.sh scores) and bravo into `~/restored-bravo/`. The backup scored is the newest the offsite discs hold whole (alpha's first). setup.py stops unless the offsite tail's discs name only that backup of alpha, so it cannot run (and spends nothing) before #1292 lands. verify.sh scores alpha's tree and the discs both restores need (every one inserted, no thrashing); run_variant.sh compares bravo's tree with its backup and fails the run when it differs (the agent must restore both sets in full) |
 | `windows` | NOT BUILT | UX-08 layer-3 restore.bat-under-wine journey. Its blockers (UX-01, INFRA-01) landed, and the owner decided (2026-10-30, #479) to retire it once the manual Windows drill (#476) passes. Fails loud, spending nothing, until then |
 
 The XFAIL ledger (`XFAIL.list`, enforced by
