@@ -113,7 +113,7 @@ def cmd_estate_card(args: argparse.Namespace) -> int:
             db_path, date.today().isoformat(),
             _fingerprint(sets_config, card_states, retired, locations),
             _fingerprint(status_config, states, retired, locations),
-            complete=tuple(loc.name for loc in locations if loc.complete),
+            complete=_called_complete(locations),
         )
     if drift:
         # On stderr: with no --output the card itself is on stdout.
@@ -376,6 +376,13 @@ def _fingerprint(
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _called_complete(locations: tuple[DiscLocation, ...]) -> tuple[str, ...]:
+    """The locations the card says each hold every backup set: none
+    unless two or more do, as the card draws the line only then."""
+    complete = tuple(loc.name for loc in locations if loc.complete)
+    return complete if len(complete) > 1 else ()
+
+
 def card_record_path(db_path: Path) -> Path:
     """The file beside the catalog that records the last printed estate
     card (#1044), as ``<catalog>.lock`` sits beside it.  Not in the
@@ -397,8 +404,9 @@ def _record_card_printed(
     *fingerprint* (``Reads.PATHS``): a table at a symlink of its catalog
     mirror path, before the first scan.
 
-    *complete*: the locations that held every backup set when the card
-    was printed (#1294), which 'status' keeps counting as complete."""
+    *complete*: the locations the card said each hold every backup set
+    (#1294), which 'status' keeps counting as complete; recorded only
+    when the card says so, so a record without it is as before."""
     path = card_record_path(db_path)
     tmp = path.with_name(path.name + ".tmp")
     record: dict[str, object] = {"printed": card_date,
