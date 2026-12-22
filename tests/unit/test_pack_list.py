@@ -420,9 +420,12 @@ def test_a_stage_that_stops_names_only_the_discs_it_kept(
                        if p.is_dir())
     got = _parse((session_dir / kept.label / "metadata" / "family"
                   / PACK_LIST).read_text(encoding="ascii"))
-    [own] = [r[0] for r in conn.execute(
-        "SELECT p.sha256 FROM volume_packs JOIN packs p USING (pack_id)")]
-    assert got == {own: (600_000, [kept.label])}
+    # The fixture sizes its packs from the disc metadata (#1284), so
+    # the size is the catalog's, not a constant.
+    [(own, size)] = conn.execute(
+        "SELECT p.sha256, p.size_bytes FROM volume_packs"
+        " JOIN packs p USING (pack_id)").fetchall()
+    assert got == {own: (size, [kept.label])}
     assert xorriso.create_iso.call_count == 3
 
 
@@ -477,9 +480,10 @@ def test_a_kept_volume_that_cannot_be_mastered_again_leaves_the_lists(
     text = (tree / "metadata" / "family" / PACK_LIST).read_text(
         encoding="ascii")
     assert text.startswith("# lcsas-pack-list 1 complete=yes\n")
-    [own] = [r[0] for r in conn.execute(
-        "SELECT p.sha256 FROM volume_packs JOIN packs p USING (pack_id)")]
-    assert _parse(text) == {own: (600_000, [first])}
+    [(own, size)] = conn.execute(
+        "SELECT p.sha256, p.size_bytes FROM volume_packs"
+        " JOIN packs p USING (pack_id)").fetchall()
+    assert _parse(text) == {own: (size, [first])}
     assert _disc_snapshots(tree) == {OLD, FIRST}
     assert (session_dir / f"{first}.iso").read_bytes() == b"remastered"
 
