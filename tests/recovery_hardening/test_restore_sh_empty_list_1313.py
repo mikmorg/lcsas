@@ -389,7 +389,10 @@ def test_a_disc_that_lists_none_when_the_meta_disc_knows_a_backup(
     res = _run(recovery, tmp_path / "out", _answered(tmp_path), stdin="s\n")
     assert res.returncode == 0, res.stderr
     assert "lists no backup" not in res.stderr, res.stderr
-    assert f"repo={meta}/metadata/{DOCS_ID} " in _runs(tmp_path)[0], res.stderr
+    # The META disc's copy (however its folder is spelled), not the disc's.
+    run = _runs(tmp_path)[0]
+    assert f"/metadata/{DOCS_ID} " in run and f"/{BEHIND}/" not in run, run
+    assert str(meta) in run, run
 
 
 # ── the questions about the newest data disc ────────────────────────
