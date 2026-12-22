@@ -99,6 +99,10 @@ from lcsas.iso.xorriso import (
     SubprocessXorrisoRunner,
     XorrisoRunner,
 )
+from lcsas.packs.recreated_mirror import (
+    RecreatedMirrorError,
+    recreated_mirror_text,
+)
 from lcsas.packs.snapshot_coverage import (
     LeftOutSnapshot,
     SourceGap,
@@ -1401,6 +1405,10 @@ class BurnOrchestrator:
         table as this one does.  It also refuses a table whose name is
         another catalog repository's, as ``config check`` reports it
         (#1186, #1287): the discs would name two backup sets alike.
+
+        #1299: a mirror made again at the same path, so that it holds
+        another repository, is refused too
+        (:mod:`lcsas.packs.recreated_mirror`).
         """
         from lcsas.config.mirrors import mirror_path
         from lcsas.config.settings import refuse_password_files_in_mirrors
@@ -1420,6 +1428,13 @@ class BurnOrchestrator:
                     repo.name, mirror, problem or "",
                     join.table(repo.repo_id),
                 ))
+            # #1299: a new repository at the same path is not this one.
+            cfg = join.table(repo.repo_id)
+            recreated = recreated_mirror_text(
+                self._conn, repo, mirror, cfg.name if cfg else None,
+                join.ref(repo.repo_id))
+            if recreated is not None:
+                raise RecreatedMirrorError(f"{recreated} Nothing was staged.")
 
     def _escrow_preflight(self) -> str | None:
         """Abort the burn if config split/K/N drifts from the record.
