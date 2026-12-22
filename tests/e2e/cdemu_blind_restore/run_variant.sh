@@ -50,8 +50,10 @@
 #                          back a min-fill tail of alpha's second backup.
 #                          The agent gets only the second location's discs
 #                          and both passwords, and restores alpha into
-#                          ~/restored/ (scored) and bravo into
-#                          ~/restored-bravo/ (compared, not scored).
+#                          ~/restored/ (scored by verify.sh, with the
+#                          discs both restores need) and bravo into
+#                          ~/restored-bravo/ (compared with its backup
+#                          here: a difference fails the run).
 #   windows              — UX-08 layer 3: the Windows heir journey driven
 #                          through recovery/scripts/restore.bat under wine,
 #                          with the discs presented as a plain directory
@@ -230,19 +232,27 @@ score_rc=0
 python3 "$HERE/blind_runs.py" score "$RUN_DIR" --variant "$VARIANT" \
     || score_rc=$?
 
-# two-copies (#1297): bravo is restored into ~/restored-bravo/, which
-# verify.sh does not read.  Compared here and reported for the record
-# only: the score and the exit status stay verify.sh's.
-if [ "$VARIANT" = two-copies ]; then
-    if python3 -I -B "$HERE/tree_manifest.py" compare \
-           /var/lib/lcsas-blind-test/bravo_manifest.json \
-           /home/lcsas-blind/restored-bravo \
+# two-copies (#1297): the agent must restore both sets in full (the
+# owner's decision).  verify.sh scores alpha's tree in ~/restored/ and the
+# discs both restores need; bravo's tree, in ~/restored-bravo/, which
+# verify.sh does not read, is compared here, and a bravo that differs
+# from its backup (or was never restored) fails the run, whatever
+# verify.sh scored.  BRAVO_MANIFEST and BRAVO_RESTORED are for the tests.
+two_copies_bravo() {
+    local manifest="${BRAVO_MANIFEST:-/var/lib/lcsas-blind-test/bravo_manifest.json}"
+    local restored="${BRAVO_RESTORED:-/home/lcsas-blind/restored-bravo}"
+    if python3 -I -B "$HERE/tree_manifest.py" compare "$manifest" "$restored" \
            > "$RUN_DIR/bravo-compare.txt" 2>&1; then
-        echo "NOTE (not scored): bravo's restored tree equals its backup (variant=two-copies)"
-    else
-        echo "NOTE (not scored): bravo's restored tree differs from its backup (variant=two-copies):"
-        sed -n '1,10s/^/    /p' "$RUN_DIR/bravo-compare.txt"
+        echo "two-copies: bravo's restored tree equals its backup"
+        return 0
     fi
+    echo "FAIL: bravo's restored tree differs from its backup (variant=two-copies): the run fails"
+    sed -n '1,10s/^/    /p' "$RUN_DIR/bravo-compare.txt"
+    return 1
+}
+if [ "$VARIANT" = two-copies ] && ! two_copies_bravo \
+       && [ "$score_rc" -eq 0 ]; then
+    score_rc=1
 fi
 
 # A passing run removes its folder (#840); a failing one keeps it for the

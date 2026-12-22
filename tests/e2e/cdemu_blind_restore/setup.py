@@ -143,9 +143,12 @@ SPLIT_VARIANTS = ("mixed-split", "split-key-docs", "split-alike")
 # unsplit sets, one at each of two locations; the second holds back the
 # last, under-filled volume of a stage (min_fill_pct).  The agent holds
 # only the second location's discs, as an heir whose home copy was lost
-# does, and restores both sets: alpha into ~/restored/ (what verify.sh
-# scores) and bravo into ~/restored-bravo/ (restore.sh warns against a
-# second set in the same folder).  Each set's backup to restore is the
+# does, and restores both sets: alpha into ~/restored/ (the tree
+# verify.sh scores) and bravo into ~/restored-bravo/ (restore.sh warns
+# against a second set in the same folder; run_variant.sh compares it
+# with bravo's backup and fails the run when it differs).  verify.sh's
+# disc checks cover both restores: expected_alpha_volumes.txt lists the
+# discs both need.  Each set's backup to restore is the
 # newest one the second location's discs hold whole: alpha's first, as
 # its second needs packs that only the first location's discs hold.
 TWO_COPIES = "two-copies"

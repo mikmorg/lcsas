@@ -17,6 +17,8 @@ blind runs (real API spend), run by hand in the sweep.
 from __future__ import annotations
 
 import importlib.util
+import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -219,13 +221,107 @@ def test_two_copies_prompt_restores_both_sets_apart() -> None:
     ("run.sh", '|| [ "${LCSAS_VARIANT:-}" = "split-alike" ]; }'),
     ("run.sh", '[ "${LCSAS_VARIANT:-}" = "two-copies" ]'),
     ("run.sh", 'PROMPT_SRC="$HERE/agent_prompt_two_copies.txt"'),
-    # bravo's restore, compared for the record (verify.sh reads only
+    # bravo's restore, compared with its backup (verify.sh reads only
     # ~/restored/).
     ("run_variant.sh", "/var/lib/lcsas-blind-test/bravo_manifest.json"),
-    ("run_variant.sh", 'echo "NOTE (not scored): bravo'),
+    ("run_variant.sh", 'echo "FAIL: bravo'),
 ])
 def test_variant_is_wired(script: str, needle: str) -> None:
     assert needle in (HARNESS / script).read_text(encoding="utf-8")
+
+
+# --- two-copies: bravo's restore decides the run too (rc17 review) ---------
+
+def _bravo_block() -> str:
+    text = (HARNESS / "run_variant.sh").read_text(encoding="utf-8")
+    m = re.search(r"^two_copies_bravo\(\) \{.*?^fi\n", text,
+                  re.MULTILINE | re.DOTALL)
+    assert m, "run_variant.sh lost its two_copies_bravo block"
+    return m.group(0)
+
+
+def _run_bravo_block(tmp_path: Path, restored: Path, variant: str,
+                     score_rc: int) -> tuple[int, str]:
+    """The block on a hand-made bravo backup: the score_rc it leaves."""
+    backup = tmp_path / "backup" / "bravo"
+    backup.mkdir(parents=True)
+    (backup / "notes.txt").write_text("bravo\n", encoding="utf-8")
+    manifest = tmp_path / "bravo_manifest.json"
+    subprocess.run(["python3", str(HARNESS / "tree_manifest.py"), "write",
+                    str(tmp_path / "backup"), str(manifest)],
+                   check=True, timeout=60)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    script = tmp_path / "block.sh"
+    script.write_text(
+        "#!/usr/bin/env bash\nset -uo pipefail\n"
+        f'HERE="{HARNESS}"\nRUN_DIR="{run_dir}"\n'
+        f'VARIANT="{variant}"\nscore_rc={score_rc}\n'
+        f'BRAVO_MANIFEST="{manifest}"\nBRAVO_RESTORED="{restored}"\n'
+        + _bravo_block() + 'echo "score_rc=$score_rc"\n',
+        encoding="utf-8")
+    r = subprocess.run(["bash", str(script)], capture_output=True, text=True,
+                       timeout=60)
+    assert r.returncode == 0, r.stdout + r.stderr
+    last = r.stdout.strip().splitlines()[-1]
+    assert last.startswith("score_rc="), r.stdout
+    return int(last.split("=", 1)[1]), r.stdout
+
+
+def test_two_copies_fails_when_bravo_was_not_restored(tmp_path: Path) -> None:
+    """#1297's decision: the agent must restore both sets in full.  A run
+    whose alpha scored 15/15 but whose bravo is missing fails."""
+    rc, out = _run_bravo_block(tmp_path, tmp_path / "restored-bravo",
+                               "two-copies", 0)
+    assert rc == 1, out
+    assert "FAIL: bravo's restored tree differs from its backup" in out
+
+
+def test_two_copies_fails_when_bravo_differs(tmp_path: Path) -> None:
+    restored = tmp_path / "restored-bravo" / "backup" / "bravo"
+    restored.mkdir(parents=True)
+    (restored / "notes.txt").write_text("not bravo\n", encoding="utf-8")
+    rc, out = _run_bravo_block(tmp_path, tmp_path / "restored-bravo",
+                               "two-copies", 0)
+    assert rc == 1, out
+
+
+def test_two_copies_passes_when_bravo_equals_its_backup(tmp_path: Path) -> None:
+    restored = tmp_path / "restored-bravo" / "backup" / "bravo"
+    restored.mkdir(parents=True)
+    (restored / "notes.txt").write_text("bravo\n", encoding="utf-8")
+    rc, out = _run_bravo_block(tmp_path, tmp_path / "restored-bravo",
+                               "two-copies", 0)
+    assert rc == 0, out
+    assert "bravo's restored tree equals its backup" in out
+
+
+@pytest.mark.parametrize("variant, score_rc, want", [
+    ("two-copies", 2, 2),   # not scored stays not scored
+    ("two-copies", 1, 1),
+    ("default", 0, 0),      # another variant: bravo is not looked at
+])
+def test_bravo_never_turns_a_score_into_a_pass(
+    tmp_path: Path, variant: str, score_rc: int, want: int,
+) -> None:
+    rc, _ = _run_bravo_block(tmp_path, tmp_path / "restored-bravo",
+                             variant, score_rc)
+    assert rc == want
+
+
+def test_two_copies_docs_say_bravo_is_scored() -> None:
+    """The first cut reported bravo on a `NOTE (not scored)` line and the
+    notes said verify.sh scores alpha only, while verify.sh's disc checks
+    already covered bravo's discs (expected_alpha_volumes.txt lists the
+    discs both restores need)."""
+    for name in ("run_variant.sh", "VARIANT_FLAKE_NOTES.md", "setup.py"):
+        text = (HARNESS / name).read_text(encoding="utf-8")
+        assert "not scored): bravo" not in text, name
+        assert "compared, not scored" not in text, name
+        assert "verify.sh scores alpha only" not in text, name
+    notes = (HARNESS / "VARIANT_FLAKE_NOTES.md").read_text(encoding="utf-8")
+    assert "the discs both restores need" in notes
+    assert "fails the run when it differs" in notes
 
 
 @pytest.mark.parametrize("variant", ["split-alike", "two-copies"])
