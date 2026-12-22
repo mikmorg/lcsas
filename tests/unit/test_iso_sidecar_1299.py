@@ -1,0 +1,187 @@
+"""#1299: a staged ISO's hash and location travel with it to ``burn-iso``.
+
+``stage`` writes ``<label>.iso.staged`` beside each ISO; ``burn-iso``
+refuses a copy with another hash before it burns, takes ``--location``
+from the file, and ends with what to write on the disc.
+
+The "drive" is a plain file (as in ``test_burn_iso_readback.py``); only the
+xorriso calls are mocked.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+from collections.abc import Iterator
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from lcsas.burn.iso_sidecar import (
+    IsoSidecar,
+    IsoSidecarError,
+    read_sidecar,
+    sidecar_path,
+)
+from lcsas.cli.main import main
+from lcsas.iso.xorriso import MediaStatus
+from lcsas.utils.hashing import sha256_file
+
+_RUNNER = "lcsas.iso.xorriso.SubprocessXorrisoRunner"
+_LABEL = "LCSAS_BD25_2026_0007"
+_SESSION = "2026-12-01T10:00:00.000+00:00-abcd1234"
+
+
+@contextlib.contextmanager
+def _drive(disc_id: str = _LABEL) -> Iterator[MagicMock]:
+    with contextlib.ExitStack() as stack:
+        burn = stack.enter_context(patch(f"{_RUNNER}.burn_iso"))
+        stack.enter_context(patch(f"{_RUNNER}.media_status",
+                                  return_value=MediaStatus.BLANK))
+        stack.enter_context(patch(f"{_RUNNER}.read_disc_volume_id",
+                                  return_value=disc_id))
+        yield burn
+
+
+@pytest.fixture
+def iso(tmp_path: Path) -> Path:
+    path = tmp_path / "carried" / f"{_LABEL}.iso"
+    path.parent.mkdir()
+    path.write_bytes(bytes(i % 251 for i in range(64 * 2048)))
+    return path
+
+
+def _staged(iso: Path, location: str = "Bank_Box") -> None:
+    IsoSidecar(_LABEL, _SESSION, location, sha256_file(iso),
+               iso.stat().st_size).write(iso)
+
+
+def _run(iso: Path, tmp_path: Path, *extra: str, disc: bytes | None = None) -> int:
+    device = tmp_path / "drive.img"
+    device.write_bytes(iso.read_bytes() if disc is None else disc)
+    return main(["burn-iso", str(iso), "--device", str(device),
+                 "--label", _LABEL, *extra])
+
+
+def test_the_file_round_trips(iso: Path) -> None:
+    assert read_sidecar(iso) is None
+    _staged(iso)
+    assert sidecar_path(iso).name == f"{_LABEL}.iso.staged"
+    assert read_sidecar(iso) == IsoSidecar(
+        _LABEL, _SESSION, "Bank_Box", sha256_file(iso), 64 * 2048)
+
+
+@pytest.mark.parametrize("text", [
+    "", "[]", "{}", '{"iso_sha256": 5}', '{"iso_sha256": "abc"}',
+    json.dumps({"iso_sha256": "0" * 64, "iso_size_bytes": "9"}),
+])
+def test_a_damaged_file_is_an_error(iso: Path, text: str) -> None:
+    sidecar_path(iso).write_text(text)
+    with pytest.raises(IsoSidecarError):
+        read_sidecar(iso)
+
+
+def test_a_damaged_copy_is_refused_before_the_burn(
+    iso: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    _staged(iso)
+    data = bytearray(iso.read_bytes())
+    data[5000] ^= 1
+    iso.write_bytes(bytes(data))
+    with _drive() as burn:
+        assert _run(iso, tmp_path, "--no-verify") == 1
+    burn.assert_not_called()
+    out = capsys.readouterr().out
+    assert "is not the ISO that was staged" in out
+    assert "Nothing was burned" in out
+
+
+def test_an_unreadable_file_is_refused_before_the_burn(
+    iso: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    sidecar_path(iso).write_text("{")
+    with _drive() as burn:
+        assert _run(iso, tmp_path) == 1
+    burn.assert_not_called()
+    assert "copy both files again" in capsys.readouterr().out
+
+
+def test_the_location_and_session_come_from_the_file(
+    iso: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    _staged(iso)
+    out = tmp_path / "receipts"
+    with _drive() as burn:
+        assert _run(iso, tmp_path, "--emit-receipt", f"{out}/") == 0
+    burn.assert_called_once()
+    receipt = json.loads((out / f"{_LABEL}_Bank_Box.json").read_text())
+    assert receipt["location"] == "Bank_Box"
+    assert receipt["session_id"] == _SESSION
+    text = capsys.readouterr().out
+    assert "write on it now" in text
+    assert f"{_LABEL}        (location: Bank_Box)" in text
+    assert "no LCSAS_BD25" not in text
+
+
+def test_another_location_is_an_error_naming_both(
+    iso: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    _staged(iso)
+    out = tmp_path / "receipts"
+    args = ("--emit-receipt", f"{out}/", "--location", "Bankbox")
+    with _drive() as burn:
+        assert _run(iso, tmp_path, *args) == 1
+    burn.assert_not_called()
+    text = capsys.readouterr().out
+    assert "Bankbox" in text and "Bank_Box" in text
+    # A disc for one more location is asked for by name.
+    with _drive() as burn:
+        assert _run(iso, tmp_path, *args, "--allow-other-location") == 0
+    burn.assert_called_once()
+    receipt = json.loads((out / f"{_LABEL}_Bankbox.json").read_text())
+    assert receipt["location"] == "Bankbox"
+
+
+def test_the_same_location_is_no_conflict(iso: Path, tmp_path: Path) -> None:
+    _staged(iso)
+    with _drive():
+        assert _run(iso, tmp_path, "--location", "Bank_Box") == 0
+
+
+def test_an_iso_with_no_file_warns_and_burns_as_before(
+    iso: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    out = tmp_path / "receipts"
+    with _drive() as burn:
+        assert _run(iso, tmp_path, "--emit-receipt", f"{out}/") == 1
+        burn.assert_not_called()  # no location known: --location needed
+        assert "--location is required" in capsys.readouterr().out
+        assert _run(iso, tmp_path, "--emit-receipt", f"{out}/",
+                    "--location", "Home_Shelf") == 0
+    burn.assert_called_once()
+    text = capsys.readouterr().out
+    assert f"there is no {_LABEL}.iso.staged beside the ISO" in text
+    assert f"{_LABEL}        (location: Home_Shelf)" in text
+
+
+def test_a_meta_disc_iso_gets_neither_line(
+    iso: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A META ISO is not staged; its guide says what to write on it."""
+    with _drive("LCSAS_META"):
+        assert _run(iso, tmp_path, "--label", "LCSAS_META") == 0
+    text = capsys.readouterr().out
+    assert ".staged" not in text
+    assert "write on it now" not in text
+
+
+def test_a_failed_disc_is_not_to_be_labelled(
+    iso: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    _staged(iso)
+    with _drive():
+        assert _run(iso, tmp_path, disc=bytes(iso.stat().st_size)) == 1
+    text = capsys.readouterr().out
+    assert "write on it now" not in text
+    assert "Do not write a label on this disc" in text

@@ -408,6 +408,11 @@ def cmd_stage(args: argparse.Namespace) -> int:
                     m.iso_path, _size_text(iso_size), len(m.selected_packs),
                 )
             logger.info(f"Manifest: {result.staging_dir / 'session.json'}")
+            logger.info(
+                "To burn on another computer with 'lcsas burn-iso', copy "
+                "each ISO with the .iso.staged file beside it: it holds the "
+                "ISO's hash and location."
+            )
             _report_snapshot_coverage(result)
             # #1009: the next step, as the full command.
             from lcsas.burn.next_step import burn_command

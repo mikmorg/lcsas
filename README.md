@@ -351,7 +351,9 @@ lcsas stage --media MDISC100
 #   rsync -avP /mnt/staging/<session>/ burner:/tmp/session/
 #
 #   # On the burner machine (no catalog needed). --emit-receipt
-#   # writes a burn-receipt JSON; --location is required with it:
+#   # writes a burn-receipt JSON. The .iso.staged file beside each ISO
+#   # says which copy and location to expect; without it, --location is
+#   # required:
 #   lcsas burn-iso /tmp/session/ARCHIVE_MD100_2026_0001.iso \
 #     --device /dev/sr0 \
 #     --emit-receipt /tmp/session/receipts/ --location Home_Shelf

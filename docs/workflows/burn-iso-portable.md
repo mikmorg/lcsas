@@ -55,23 +55,36 @@ airgapped machines, and split-machine "stage here, burn there" pipelines.
 - A target optical drive (`/dev/sr0` by default).
 - For receipt emission: a known **volume label** (defaults to the ISO's
   own PVD volume ID, i.e. the label it was mastered with, then to the
-  parent directory name for a non-ISO file — #514) and a
-  **location tag** that names the physical
-  destination of the disc (required when `--emit-receipt` is given —
-  `cmd_burn_iso`).
+  parent directory name for a non-ISO file — #514) and the
+  **location** the disc goes to. The location is read from the
+  `<label>.iso.staged` file beside the ISO; without that file,
+  `--location` is required when `--emit-receipt` is given
+  (`cmd_burn_iso`).
 - **No** config file, **no** catalog, **no** mirror access is required.
 
 **Steps:**
 
 1. Check that the ISO exists; bail out early if it does not
    (`cmd_burn_iso`).
-2. If `--emit-receipt` is requested without `--location`, refuse the run
-   so that downstream import has a destination to write
+2. Read the `<label>.iso.staged` file beside the ISO, when there is one
+   (#1299, `src/lcsas/burn/iso_sidecar.py`). `lcsas stage` writes it: the
+   ISO's SHA-256 and size, the location the volume was staged for and the
+   burn session. The location and the session go on the receipt unless
+   `--location` or `--session` is given. A `--location` other than the
+   staged-for one is refused, naming both, unless
+   `--allow-other-location` is given (a disc for one more location). A
+   file that cannot be read is refused. With no such file (an ISO staged
+   by an older LCSAS, or copied alone) `burn-iso` warns that it cannot
+   check the copy and goes on.
+   If `--emit-receipt` is requested and no location is known, refuse the
+   run so that downstream import has a destination to write
    (`cmd_burn_iso`).
 3. Hash the ISO with SHA-256 **before** the burn, so the receipt records
    exactly the bits that went to disc even if the file is later
    replaced, and the disc can be compared with them (`cmd_burn_iso`,
-   `src/lcsas/utils/hashing.py`).
+   `src/lcsas/utils/hashing.py`). A hash other than the one in the
+   `.iso.staged` file is refused before anything is burned: the copy was
+   damaged on its way, and its disc would be refused at the import.
 4. If `--emit-receipt` was given, work out the receipt file (step 8) and
    refuse the run, before anything is burned, if a file is already there
    that is not a receipt of this volume at this location, or if a file
@@ -110,7 +123,8 @@ airgapped machines, and split-machine "stage here, burn there" pipelines.
    the burner (`cmd_burn_iso`).
 9. Exit non-zero if `--verify` was on and verification failed — but the
    receipt is still written so the failure is recorded
-   (`cmd_burn_iso`).
+   (`cmd_burn_iso`). Otherwise end with the label and the location to
+   write on the disc, as `lcsas burn` does.
 
 **`--verify-only`** (#673): skip steps 5 and 6. Nothing is burned; the
 disc already in the drive is checked as in step 7 and a receipt is
@@ -143,6 +157,7 @@ written for it with `verify_only: true`. Use it when a receipt was lost
   collisions are avoided when locations differ).
 - **Multi-copy:** Re-burns of the same volume to additional locations
   are handled by running `burn-iso` again with a different `--location`
+  and `--allow-other-location`
   (each produces a distinct receipt; on import the catalog detects the
   already-VERIFIED volume and only records another disc — see "Receipt
   ingestion" below).
@@ -166,6 +181,9 @@ command.
   inference; receipt path is honoured as a file (not a directory).
 - `tests/unit/test_cli_burn.py::TestCmdBurnIso::test_burn_iso_receipt_records_verify_failure` — failed verify still
   emits a receipt with `verify_passed: false` and exits 1.
+- `tests/unit/test_iso_sidecar_1299.py` — the `.iso.staged` file: a
+  damaged copy and another location are refused before the burn, an ISO
+  without the file warns, and the label to write is said last.
 - `tests/unit/test_xorriso.py::test_burn_iso_args` — underlying xorriso command
   shape.
 - `tests/unit/test_subprocess_timeouts.py::test_burn_iso_timeout_raises_runtime_error` — timeout handling.
@@ -258,16 +276,20 @@ where its discs will be kept (B).
    ISO path, UUID, and set of pack row numbers (`pack_ids`)
    (`src/lcsas/burn/orchestrator.py`). This is the manifest you
    ship alongside the ISOs.
-3. **Transport.** Copy each `<volume_label>.iso` from A to B. Optional
-   but recommended: also copy `session.json` and the per-volume
+3. **Transport.** Copy each `<volume_label>.iso` from A to B with the
+   `<volume_label>.iso.staged` file beside it (`<volume_label>.iso*`
+   names both): B then refuses a damaged copy before the burn and knows
+   the location. Optional: also copy `session.json` and the per-volume
    directory's `volume_info.json` so whoever runs the burner can sanity-check
    what they are about to write. The ISO already embeds the disc
    catalog and the tier-3 Python reader
    (`src/lcsas/staging/metadata.py`), so the disc is self-describing
    regardless of which host burns it.
 4. **On B — burn.** For each ISO, run `lcsas burn-iso <iso> --device
-   /dev/srN --emit-receipt <receipts-dir> --location <location-name>
-   [--label <volume_label>] [--session <session-id>]`. `--label` defaults
+   /dev/srN --emit-receipt <receipts-dir> [--location <location-name>]
+   [--label <volume_label>] [--session <session-id>]`. `--location` and
+   `--session` come from the `.iso.staged` file when it is beside the
+   ISO. `--label` defaults
    to the ISO's PVD volume ID, the label it was mastered with, so it can
    be left out for ISOs from `lcsas stage` (#514; before that the default
    was the session directory's name and the identity check failed).

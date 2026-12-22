@@ -264,6 +264,29 @@ class TestStage:
         assert manifest["session_id"] == result.session_id
         assert len(manifest["volumes"]) == 1
 
+    def test_stage_writes_each_isos_hash_and_location_beside_it(
+        self, multi_vol_env,
+    ):
+        """#1299: what ``burn-iso`` checks an ISO carried to it against."""
+        from lcsas.burn.iso_sidecar import read_sidecar
+
+        result = multi_vol_env["orch"].stage()
+
+        conn = multi_vol_env["conn"]
+        recorded = {sv.iso_path: sv for sv in
+                    get_session_volumes(conn, result.session_id)}
+        assert len(result.iso_paths) >= 2
+        for m in result.manifests:
+            found = read_sidecar(m.iso_path)
+            sv = recorded[str(m.iso_path)]
+            assert found is not None
+            assert found.iso_sha256 == sv.iso_sha256 != ""
+            assert found.iso_size_bytes == sv.iso_size_bytes
+            assert found.volume_label == m.volume_label
+            assert found.session_id == result.session_id
+            assert found.location == get_volume_by_id(
+                conn, m.volume_id).location
+
     def test_stage_multi_volume(self, multi_vol_env):
         """Data exceeding one disc creates multiple volumes."""
         result = multi_vol_env["orch"].stage()

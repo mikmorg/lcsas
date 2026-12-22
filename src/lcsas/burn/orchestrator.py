@@ -452,6 +452,16 @@ def unfinished_iso_path(iso_path: Path) -> Path:
     return iso_path.with_suffix(".unfinished")
 
 
+def write_on_disc_text(label: str, location: str | None) -> str:
+    """What to write by hand on a disc just burned (FUP-01), as ``burn``
+    and ``burn-iso`` (#1299) say it: the label is the only link from the
+    disc back to the catalog, and an heir picks the disc with the highest
+    number by it."""
+    where = f"        (location: {location})" if location else ""
+    return ("Remove the disc and write on it now, with a soft felt-tip "
+            f"marker:\n    {label}{where}")
+
+
 #: Written into a burn session's staging folder when ``lcsas stage``
 #: finished it: every volume staged, or the kept volumes of a stage that
 #: stopped part-way made consistent (#813).  Its absence marks a stage
@@ -3211,6 +3221,13 @@ class BurnOrchestrator:
             done = (f"The disc of {label} was burned and verified, and is "
                     f"recorded at {location} in the catalog")
             receipt_dir = self.receipts_dir()
+            # #1299: burn-iso refuses a location other than the staged-for
+            # one, which a disc for one more location has.
+            from lcsas.db.volumes import get_volume_by_label
+
+            vol = get_volume_by_label(self._conn, label)
+            other = (" --allow-other-location" if vol is not None
+                     and vol.location and vol.location != location else "")
             hints = [
                 "This disc does not need burning again.",
                 f"Its burn receipt (the copy of this record that survives "
@@ -3218,7 +3235,7 @@ class BurnOrchestrator:
                 f"the disc back in the drive and write it: lcsas burn-iso "
                 f"{iso_path} --verify-only --device {device} --emit-receipt "
                 f"{receipt_dir}{os.sep} --location {location} --session "
-                f"{session_id}",
+                f"{session_id}{other}",
             ]
         elif disc_kept:
             done = (f"The new disc of {label} failed verification and is "
@@ -3302,11 +3319,7 @@ class BurnOrchestrator:
         self, prompt: OperatorPrompt, label: str, location: str,
     ) -> None:
         """Tell the owner what to hand-write on the disc just burned."""
-        prompt.checkpoint(
-            "Burn VERIFIED. Remove the disc and write on it now, with a "
-            "soft felt-tip marker:\n"
-            f"    {label}        (location: {location})"
-        )
+        prompt.checkpoint(f"Burn VERIFIED. {write_on_disc_text(label, location)}")
 
     def _verify_burned_disc(
         self,
@@ -4251,6 +4264,10 @@ class BurnOrchestrator:
                 for m in manifests
             ],
         }
+        # #1299: before session.json, which marks the stage finished: each
+        # ISO's hash and staged-for location, for a burn on another
+        # computer (burn-iso opens no catalog).
+        self._write_iso_sidecars(session_id, manifests)
         # Written under another name and renamed: the file marks a
         # finished stage (#862), so a half-written one must never exist.
         manifest_path = session_dir / SESSION_MANIFEST
@@ -4261,6 +4278,30 @@ class BurnOrchestrator:
             os.fsync(f.fileno())
         os.replace(work, manifest_path)
         return manifest_path
+
+    def _write_iso_sidecars(
+        self, session_id: str, manifests: list[BurnManifest],
+    ) -> None:
+        """#1299: the ``.iso.staged`` file beside each finished ISO, from
+        what the catalog records of it (:mod:`lcsas.burn.iso_sidecar`).
+
+        The location is the one ``catalog import-receipts`` asks of the
+        volume's first disc."""
+        from lcsas.burn.iso_sidecar import IsoSidecar
+
+        recorded = {sv.volume_id: sv
+                    for sv in get_session_volumes(self._conn, session_id)}
+        for m in manifests:
+            sv = recorded.get(m.volume_id)
+            if m.iso_path is None or sv is None or not sv.iso_sha256:
+                continue
+            IsoSidecar(
+                volume_label=m.volume_label,
+                session_id=session_id,
+                location=get_volume_by_id(self._conn, m.volume_id).location or "",
+                iso_sha256=sv.iso_sha256,
+                iso_size_bytes=sv.iso_size_bytes,
+            ).write(m.iso_path)
 
     def _write_receipts(
         self,
