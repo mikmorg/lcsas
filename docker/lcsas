@@ -19,6 +19,9 @@
 #   LCSAS_CONFIG  TOML config                          (default: $LCSAS_ROOT/lcsas.toml)
 #   LCSAS_EXTRA   space-separated extra read-write mounts, e.g. a restore target
 #
+# An absolute path argument outside LCSAS_ROOT and LCSAS_EXTRA is refused: a file
+# written there would vanish with the container.
+#
 # --config is injected when the LCSAS_CONFIG file exists and you passed none:
 # the container sees neither this LCSAS_CONFIG nor ~/.config/lcsas, where the
 # CLI looks for its config by default, so it would otherwise find no config.
@@ -38,7 +41,7 @@ ROOT="${LCSAS_ROOT:-/srv/lcsas}"
 CONFIG="${LCSAS_CONFIG:-$ROOT/lcsas.toml}"
 
 if [ "$#" -eq 0 ]; then
-    sed -n '3,30p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,33p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
 fi
 
@@ -77,6 +80,55 @@ for path in ${LCSAS_EXTRA:-}; do
         exit 1
     }
     args+=( -v "$path:$path" )
+done
+
+# #1299: a path outside the mounts is a path inside the throwaway container.
+# What is written there is gone when the command ends, though the command said
+# it was written; what is read there is not found.  So refuse an absolute path
+# argument (alone or after --option=) that no mount holds.  "." and ".." are
+# resolved as text; symlinks are not, as the container cannot follow one out
+# of a mount either.  /dev is left to LCSAS, which names a missing drive.
+clean_path() {
+    local part out="" IFS=/
+    set -f
+    for part in $1; do
+        case "$part" in
+            ''|.) ;;
+            ..) out="${out%/*}" ;;
+            *) out="$out/$part" ;;
+        esac
+    done
+    set +f
+    printf '%s\n' "${out:-/}"
+}
+
+in_a_mount() {
+    local path mount
+    path="$(clean_path "$1")"
+    # shellcheck disable=SC2086  # LCSAS_EXTRA is a list
+    for mount in "$ROOT" ${LCSAS_EXTRA:-} /dev; do
+        mount="$(clean_path "$mount")"
+        case "${path%/}/" in "${mount%/}"/*) return 0 ;; esac
+    done
+    return 1
+}
+
+for arg in "$@"; do
+    case "$arg" in
+        /*) path="$arg" ;;
+        --*=/*) path="${arg#*=}" ;;
+        ../*) path="$ROOT/$arg" ;;          # the container starts in $ROOT
+        --*=../*) path="$ROOT/${arg#*=}" ;;
+        *) continue ;;
+    esac
+    in_a_mount "$path" || {
+        echo "lcsas: $path is outside the folders the container sees, so" \
+             "nothing there can be read and a file written there would be lost." >&2
+        echo "  Use a path under LCSAS_ROOT ($ROOT), or add its folder to" \
+             "LCSAS_EXTRA:" >&2
+        echo "  LCSAS_EXTRA=\"${LCSAS_EXTRA:+$LCSAS_EXTRA }<folder>\" lcsas ..." >&2
+        exit 2
+    }
 done
 
 # Inject --config unless the caller supplied one.  It is a global option, so
