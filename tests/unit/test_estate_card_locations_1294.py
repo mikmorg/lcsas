@@ -59,7 +59,9 @@ def _archive(
 ) -> Path:
     """A config and a catalog: *packs* packs of the first repository and,
     for each (label, media type, location, pack numbers) of *discs*, a
-    VERIFIED volume holding those packs with one disc at the location."""
+    VERIFIED volume holding those packs with one disc at the location.
+    *split* splits every set's password 2-of-5 with ``password split``:
+    the card follows the catalog's record, not lcsas.toml alone."""
     cfg = _write_config(tmp_path, split=split, repos=repos)
     conn = get_connection(tmp_path / "catalog.db")
     ensure_schema(conn)
@@ -79,6 +81,10 @@ def _archive(
         add_volume_copy(conn, vol.volume_id, location)
     conn.commit()
     conn.close()
+    for name in repos if split else ():
+        assert main(["--config", str(cfg), "password", "split", "--repo",
+                     name, "--output", str(tmp_path / f"cards-{name}"),
+                     "--no-verify-repo"]) == 0
     return cfg
 
 
