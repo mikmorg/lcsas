@@ -38,6 +38,7 @@ Sibling docs: [`docs/workflows/recovery-toolchain.md`](recovery-toolchain.md)
 
 ## Table of Contents
 
+- [The owner's META disc](#the-owners-meta-disc)
 - [Workflow: `lcsas meta build` — produce the META disc tree](#workflow-lcsas-meta-build--produce-the-meta-disc-tree)
 - [Cross-platform recovery tools (the six APPROVED_TARGETS)](#cross-platform-recovery-tools-the-six-approved_targets)
 - [Inventory: what lives on a META disc](#inventory-what-lives-on-a-meta-disc)
@@ -47,6 +48,70 @@ Sibling docs: [`docs/workflows/recovery-toolchain.md`](recovery-toolchain.md)
 - [Workflow: Refresh the META disc when LCSAS source changes](#workflow-refresh-the-meta-disc-when-lcsas-source-changes)
 - [Variant axes summary](#variant-axes-summary)
 - [Test coverage summary](#test-coverage-summary)
+
+---
+
+## The owner's META disc
+
+The META disc an owner keeps is the **generic** one of the release: built
+from a clean checkout of the release tag, with no config and no catalog. It
+names no backup set, no owner and no location, so one build serves every
+archive and both locations, and it does not go out of date when a repository
+is added or a password changes. Everything about one archive (the backup
+sets, their locked key files, the catalog, the password hint) is on its data
+discs, and the restore asks for the newest of them.
+
+**Build it** (once per release, by whoever makes the release), in the source
+folder LCSAS is installed from. It needs about 600 MB of pinned downloads,
+once:
+
+```bash
+cd ~/lcsas-src
+git checkout v1.0.0
+git status --short
+make fetch-recovery
+env -u LCSAS_CONFIG XDG_CONFIG_HOME=/nonexistent lcsas meta build --output ~/lcsas-meta
+lcsas meta verify --strict ~/lcsas-meta
+xorriso -as mkisofs -r -J -joliet-long -iso-level 3 -V LCSAS_META -o ~/LCSAS_META.iso ~/lcsas-meta
+sha256sum ~/LCSAS_META.iso
+```
+
+`git status --short` must print nothing: local edits would go on the disc.
+The `env` part keeps the build from picking up your config, and with it your
+catalog: `meta build` must not print `Repository metadata bundled`.
+`meta verify --strict` must end with `Meta disc verify PASSED`. Keep the ISO
+image and its hash with the release's Docker image.
+
+**Burn it**, one disc for each location, on the computer with the writer:
+
+```bash
+lcsas burn-iso ~/LCSAS_META.iso
+lcsas meta verify /media/$USER/LCSAS_META
+```
+
+`burn-iso` ends with `Verify: PASS`. Write `LCSAS_META`, the release and the
+date on the disc.
+
+**Record it**, once for each disc, on the computer that holds the catalog,
+after that computer runs the same release (the record keeps the version of
+the LCSAS that makes it):
+
+```bash
+lcsas meta record --location home-shelf --burn-date 2027-01-15
+lcsas meta record --location offsite --burn-date 2027-01-15
+```
+
+`lcsas status` then shows both on its `META discs:` line. Keep the older META
+discs with the others: an heir uses the newest, and an older one if its tools
+will not run.
+
+An owner may instead build a META disc with the config and catalog, as
+[getting-started.md](../guides/getting-started.md), step 12, does. It also
+carries the locked key files of each repository, as one more copy. It needs
+the mirrors at hand (see the
+[key gate](#key-gate-when-a-missing-repo-key-fails-the-build)), and a new one
+after each added repository and password change. The Docker image
+cannot build either kind.
 
 ---
 
@@ -657,7 +722,9 @@ catalog pick and the newest-disc step in `recovery/scripts/restore.sh`;
 
 **Purpose:** Re-mint the META disc so it carries the latest LCSAS code,
 bumped tool versions, freshly cross-built tier-1 binaries, and (if
-newly-added repositories exist) updated repository metadata.
+newly-added repositories exist, and the build has a config and a catalog)
+updated repository metadata. The commands for the disc an owner keeps are in
+[The owner's META disc](#the-owners-meta-disc).
 
 **Prerequisites:**
 - A development checkout of LCSAS with the desired source revision. For a
@@ -685,8 +752,9 @@ newly-added repositories exist) updated repository metadata.
 4. Master the directory into an ISO image with `xorriso`, volume label
    `LCSAS_META` (`-V LCSAS_META`; see the build steps above), optionally
    RS03-ECC it, and burn it the same way as a data disc.
-5. Nothing is recorded in the catalog: the META disc is not a volume, and
-   `meta build` never writes to the master catalog.
+5. Record each burned disc and where it is kept: `lcsas meta record
+   --location <location> --burn-date <date>`. `meta build` never writes to
+   the master catalog, and the META disc is not a volume.
 6. Keep the previous META disc(s) with the other discs: an heir uses the
    newest, and if its tools fail, the one burned closest in date to the
    data discs (`docs/ESTATE_PLANNING.md`).

@@ -866,6 +866,10 @@ On macOS / non-Linux hosts the blind-restore suite is unsupported; rely on `make
 
 ### Running on a host without Python 3.11+ (Docker)
 
+The owner's page, with the install, upgrade and rollback steps in order, is
+[docs/guides/docker-install.md](docs/guides/docker-install.md). This section
+is the background.
+
 LCSAS requires Python ≥ 3.11 (`tomllib`, `StrEnum`), which rules out older
 distributions — Debian 10 ships Python 3.7. `docker/Dockerfile.host-a` packages
 the assembly half of the pipeline so such a host can still scan, bin-pack,

@@ -4,15 +4,14 @@ Two Claude Code sessions share this project, on two machines. Read this
 if you are the **field session**: the one with the optical writer, the
 real discs and the real data. The root `CLAUDE.md` covers architecture
 and commands; this file covers your role and what you can't learn from
-the code. Written 2026-10-24 by the lab session at the hand-over;
-updated 2026-10-30 and 2026-11-02 with the owner's decisions from the
-grilling sessions.
+the code. Written 2026-10-24 by the lab session at the hand-over; last
+refreshed 2026-12-22 (#1301) with the owner's decisions of 2026-12-21.
 The words in this file follow `CONTEXT.md`, the project glossary.
 
-| | **Lab** (vm-desk1, the VM on home2) | **Field** (you) |
+| | **Lab** (vm-desk1) | **Field** (you) |
 |---|---|---|
-| Does | code changes, CI follow-up, heavy gates: blind-restore runs, cross-builds and bin-parity, `make audit-gate`, `make meta-gate`, CDEmu drills | release drills on real hardware, real backups (and, after final, real burns and the owner's meta disc), findings |
-| Doesn't | touch real media or real data (it has no writer) | run heavy gates; land restore-path code |
+| Does | code changes, CI follow-up, heavy gates: blind-restore runs, cross-builds and bin-parity, `make audit-gate`, `make meta-gate`, CDEmu drills | release drills on real hardware, the burn of the full-size rehearsal (#1303), and after final the real burns, the owner's meta discs and the yearly reads; findings |
+| Doesn't | burn real media (it has no writer) | run heavy gates; land restore-path code |
 
 ## Where things stand
 
@@ -25,14 +24,17 @@ The words in this file follow `CONTEXT.md`, the project glossary.
   runnable variant, split-key-docs twice) and builds a clean meta disc
   that must pass `lcsas meta verify --strict`. The results are in that
   rc's #478 announcement and the drill log.
-- **Found by the sweep, #602 (fixed, closed):** tier 3 had no pack
-  cache, so on a multi-disc archive it asked for a disc about once per
-  restored file. It now uses the cache folder restore.sh gives it, as
-  tier 1 does (`recovery/docs/ENV_VARS.txt`, LCSAS_PACK_CACHE_DIR).
-- **v1.0.0 final waits on three human/hardware gates** (tracker #478):
+- When #478 says **hold**, the newest rc is superseded and the drills wait
+  for the next one. A run on a superseded rc is a rehearsal: useful, but it
+  does not count.
+- **v1.0.0 final waits on three drills, all passed on one rc, and one
+  rehearsal** (trackers #478 and #1298):
   - #473: physical BD-R and M-DISC burn → damage → repair → restore
   - #474: a cold restore by a non-technical stand-in (see below)
   - #476: a manual Windows restore
+  - #1303: a full-size rehearsal of the production path: the Docker image
+    stages a BD25 and a 100 GB volume, you burn the BD25 one, the receipt
+    comes back, and both restore (owner, 2026-12-21)
 - **#475 (macOS) moved to after final** (owner, 2026-11-02): the owner has
   no Mac, and the heir will most likely use Windows. CI covers macOS
   `restore.sh` and the Mach-O tier-1 binaries; the Finder/Gatekeeper/
@@ -45,14 +47,17 @@ The words in this file follow `CONTEXT.md`, the project glossary.
   re-burned because of its age, whatever the media type: discs are read
   back on the schedules in `docs/workflows/verify-and-audit.md`, and
   re-burned only after a read error (owner, 2026-10-31).
-- **What "final" means:** when every gate has passed on one rc and the
-  owner says go, the lab tags v1.0.0 on master, provided master's restore
+- **What "final" means:** when the drills have passed on one rc, the
+  rehearsal has passed and the owner says go, the lab tags v1.0.0 on master, provided master's restore
   path (rule 3, plus the heir-facing text and `README.md`) is unchanged
   since that rc apart from the version bump. Owner-side code and docs
   (`cli/`, `db/`, the owner workflow guides) may still change. Otherwise
   the lab cuts another rc and the affected drills run again (owner,
-  2026-11-02). At final the lab also builds a generic v1.0.0 meta disc,
+  2026-11-02). At final the lab also builds the generic v1.0.0 meta disc,
   verifies it strictly and diffs it against the rc's.
+- **After final:** fixes ship as v1.0.x, with the same sweep, meta disc and
+  kit check. `docs/development/maintaining.md` says who maintains and when a
+  drill runs again.
 - Every other open issue is lab-side or labelled `post-final`
   (`gh issue list --state open`). The one that touches the drills: #479
   retires the windows blind variant once #476 passes.
@@ -87,10 +92,19 @@ The words in this file follow `CONTEXT.md`, the project glossary.
 
 ### Drills against the current rc
 
+The drills run on the newest rc, and only when #478 announces it with its
+kits.
+
+| Gate | Where | Who |
+|---|---|---|
+| #473 physical disc | your machine | you |
+| #1303 full-size rehearsal | the catalog server stages, your machine burns | the lab and you |
+| #476 Windows | the lab's Windows VM | the owner |
+| #474 non-technical person | the lab's Windows VM | a stand-in, the owner as the disc drive |
+
 - **Order** (owner, 2026-11-02): #476 first, then #474 last, because each
-  re-run of #474 needs a fresh stand-in. #473 runs whenever you start: it
-  is the only gate that needs your machine, since the lab host's drive
-  can't burn BD.
+  re-run of #474 needs a fresh stand-in. #473 and your part of #1303 run
+  whenever you start: they are the gates that need your machine.
 - **The drill archive** (owner, 2026-11-02): one archive with the default
   label prefix and two repositories, one whose password is split 2-of-3
   into share cards and one with an ordinary password. Two data discs plus
@@ -110,26 +124,27 @@ The words in this file follow `CONTEXT.md`, the project glossary.
   (`lcsas --config <drill.toml> --catalog <drill.db> …`), never the real ones,
   so no drill volume lands in the master catalog.
 - **#473 (physical disc):** follow `recovery/docs/PHYSICAL_DISC_VALIDATION.txt`,
-  steps 1–5. They were rewritten for #1223 and have not been run against a
+  every step. They were rewritten for #1223 and have not been run against a
   real writer yet: note where the file and the screen disagree.
-  - Step 1 builds a volume from the drill kit's test corpus on the real
-    media type: `build_kit.py --real-media --media <type>` stages one
-    session and does not record it as burned. Its `manifest.json` is the
-    ground truth.
-  - Step 2 burns it with `lcsas --config <kit>/drill.toml burn`, as an
-    owner does, plus two more copies to damage, then the META disc.
-  - Step 3 restores from the real drive as an heir does, from the META
-    disc; Step 3b is the disc swap without ENTER (#455), on a desktop
-    that automounts.
-  - Steps 4–5 damage a disc below, then above, the ECC threshold, image
-    it with dd (and ddrescue) and repair it with the META disc's tools
-    (`restore.sh --check-disc`, `lcsas-ecc fix --map`), as RESTORE.txt
-    tells an heir. dvdisaster is only a cross-check.
+  - It takes you from making the disc as an owner does
+    (`build_kit.py --real-media --media <type>`, `lcsas burn`, two more copies
+    to damage, the META disc), through the heir's restore from the real drive
+    and the disc swap without ENTER (#455), to damage below and above the ECC
+    threshold and the repair with the META disc's own tools.
+  - Its discs are to be filled past 90% (owner, 2026-12-21, on #1303). If the
+    kit in the rc has no option for that yet, ask the lab before you burn.
   - Steps 3 and 4 pass only when `verify_restore.py` exits 0. Step 5
     passes when neither `--check-disc` nor the restore exits 0 and
     `verify_restore.py` shows no DIFFERS line.
   - Fill in the RUN LOG TEMPLATE at the end of that file and commit it
     under `tests/e2e/`, with no personal data (rule 1).
+- **#1303 (full-size rehearsal):** synthetic data, with a scratch config and
+  catalog, never the real ones. The lab stages in the Docker image and sends
+  you one BD25 ISO image. You check its hash (`sha256sum -c`), burn it on a real
+  BD25 with `lcsas burn-iso ISO --location LOCATION --emit-receipt FOLDER/`,
+  and send the receipt back. The lab imports it and restores from the 100 GB
+  ISO image; you restore from the disc with `restore.sh`. Note the time of each
+  step and put it on the issue. A failure blocks final.
 - **#476 (Windows) and #474 run in the lab**, on a Windows 10 VM on the
   lab host (owner, 2026-11-02). The lab builds the drill discs and
   inserts each one as virtual CD media, never as a copied-in ISO file:
@@ -167,29 +182,39 @@ The words in this file follow `CONTEXT.md`, the project glossary.
   happened and the evidence, and file a bug. The lab fixes it, sweeps all
   the blind variants, rebuilds the meta disc cleanly and cuts the next rc.
   Then rerun the failed drill, plus any drill whose path the fix changed.
-  **When all three gates pass on one rc,** the lab tags final as described
+  **When the drills pass on one rc and #1303 has passed,** the lab tags final as described
   under "Where things stand".
 
-### Real data before final
+### The real archive
 
-**No real burns until v1.0.0 final** (owner, 2026-10-30). Before final you
-may set up the real config, back real data up into the mirror, and run
+**No real burns until v1.0.0 final** (owner, 2026-10-30). Before final the
+owner may set up the real config, back real data up into the mirrors, and run
 `lcsas scan`. Stop there: no `lcsas stage`, `burn` or `burn-iso` with real
-data. After final, the rest of this section applies. (Lab advice, not an
-owner rule: wait until final to split the real password too, so the share
-cards print with the final wording.)
+data.
 
-**The real archive is ONE archive** (owner, 2026-11-02): one repository's
-password split into share cards, the others on ordinary passwords. Set
-the split in that repository's own `[repos.<name>]` table, not under
-`[defaults]` (`docs/ESTATE_PLANNING.md` §4). Keep the default label
-prefix.
+**Its shape** (owner, 2026-12-21). It is ONE archive:
 
-Read these in order: `docs/workflows/init-and-config.md` →
-`backup-and-scan.md` → `stage-and-burn.md` → `verify-and-audit.md` →
-`location-management.md`, then `docs/ESTATE_PLANNING.md` and
-`docs/DISC_CONFIDENTIALITY.md`. If the writer is on a different machine
-from the catalog, use `burn-iso-portable.md`.
+- The **catalog server** holds the mirrors, the master catalog and the staging
+  area. It has no disc drive and an old Python, so LCSAS runs there from the
+  Docker image. Backups run there, not on your machine.
+- Several repositories, each with an ordinary password. None is split.
+- **Two collections**, each holding every repository: one at home on 25 GB
+  BD-R, one offsite on 100 GB M-DISC with a minimum fill. Each restores alone.
+- **Your machine is the writer computer.** It gets ISO images and sends
+  receipts back. It holds no config, no catalog, no mirror and no password.
+
+The owner pages for this shape, in the order they are used:
+
+1. `docs/guides/docker-install.md`: install, upgrade, going back.
+2. `docs/guides/two-media-routine.md`: the cycle, step by step on both
+   machines, the yearly reads and the test restore. **Your steps are the
+   ones marked "on the writer computer".**
+3. `docs/guides/occasional-tasks.md`: a lost disc, mirror, catalog or
+   computer.
+4. `docs/ESTATE_PLANNING.md` and `docs/DISC_CONFIDENTIALITY.md`.
+
+The server's name, the real set names and the real locations stay out of the
+repo, the issues and the receipts you paste (rule 1).
 
 Things the docs state, but that cost real time to learn:
 
@@ -198,19 +223,16 @@ Things the docs state, but that cost real time to learn:
 - **Media type:** use the real one (BD25, BD50, BDXL100, MDISC25/50/100).
   M-DISC and BD-R of the same size are separate types. TEST_TINY is for
   tests only.
-- **A failed post-burn verify returns the volume to STAGING** (#483). No
-  disc is recorded, and the next `lcsas stage` offers its packs again.
-  Re-burn with the command the error prints
-  (`lcsas burn --session … --location …`).
+- **A failed post-burn verify records no disc** (#483). Throw the disc away
+  and run the same `burn-iso` again with a new blank; the hint the server
+  prints names `lcsas burn`, which needs a drive there.
 - **Burn receipts:** a disc that failed verification is never recorded
   (BURN-05). `burn-iso --no-verify` records BURNED, not VERIFIED. Promote
-  it with `lcsas verify <label> --disc`, which reads the disc back, not
-  the ISO image.
-- **`optical_device`** isn't checked by `config check`. A typo shows up
-  only at burn time.
+  it with a `burn-iso --verify-only` receipt, which reads the disc back. Do not
+  burn with `--no-verify` at all.
+- **The drive** is `/dev/sr0` unless you give `burn-iso --device`. 100 GB
+  discs need a BDXL drive.
 - **Passwords and shares:**
-  - `lcsas password split` splits a password into SLIP-0039 share cards; run
-    `lcsas password verify` each year.
   - `password_hints` is printed **verbatim on every disc**, so it says
     who keeps the password, never the password itself (ESTATE_PLANNING.md).
   - Share cards and passwords never go into the repo or into an issue.
@@ -218,37 +240,27 @@ Things the docs state, but that cost real time to learn:
   no secret, kept with the discs); `lcsas password card` prints a password card
   for a password that is not split (never kept with the discs).
 
-### The owner's meta disc (after final)
+### The owner's meta discs (after final)
 
-The owner's own meta disc waits for v1.0.0 final (owner, 2026-10-30).
-The meta disc the lab builds for each rc is a **generic** build with no
-repository metadata. The disc the owner keeps must be built on your machine,
-from the owner's config and catalog (owner, 2026-11-02): that is what puts
-the owner's details and the split instructions on its `START_HERE.txt`. Its
-volume label is always `LCSAS_META` (#588):
+The owner's meta disc is the lab's **generic** one for the release: no catalog,
+no set names, no owner text (owner, 2026-12-21; this replaces the 2026-11-02
+plan to build it on your machine from the owner's config). Everything about the
+real archive is on its data discs. You build nothing:
 
-- **Build from a clean checkout of the tag.** Use a detached
-  `git worktree add --detach <dir> v1.0.0`, and run that worktree's
-  own code: `PYTHONPATH=<dir>/src python3 -m lcsas … meta build
-  --project-root <dir> --output <out>`. From a git checkout the builder
-  bundles only the git-tracked files under `recovery/` (#562), but it
-  copies them with any local edits, so build from the clean worktree.
-- **The key gate (#437):** the build fails if an active repository's
-  keys are missing, and `--allow-incomplete` doesn't override that.
-- **The upstream cache** has to be populated first, ~1 GB, all pinned by
-  hash: `make fetch-recovery`, or `LCSAS_RECOVERY_CACHE=<dir>
-  sh recovery/scripts/fetch_upstream.sh`.
-- **Then** run `lcsas meta verify --strict <out>`, which must PASS.
-- **Master and burn it.** The docs give this step only in outline: see
-  `docs/workflows/meta-disc.md`, "Refresh the meta disc when LCSAS source
-  changes", steps 4–6.
-  - Steps 4–6 cover mastering the tree with xorriso (optionally with RS03
-    ECC) and keeping the older meta discs. Nothing is recorded in the
-    catalog: the meta disc is not a volume.
-  - `master_iso()` in `tests/e2e/fixture_lib.py` is a working xorriso call.
-- **Rebuild the owner's meta disc** after every release. Keep the old
-  ones with the discs: an heir uses the newest meta disc, and falls back
-  to the one burned closest in date to the data discs.
+1. The lab builds it from a clean worktree of the tag, runs
+   `lcsas meta verify --strict`, masters it with the volume label `LCSAS_META`
+   (#588), and gives you `LCSAS_META.iso` with its SHA-256.
+2. Check the hash, then burn it **once for each location**:
+   `lcsas burn-iso LCSAS_META.iso`. Mount each disc and run
+   `lcsas meta verify <mount>`.
+3. Write `LCSAS_META`, the release and the date on each disc.
+4. On the catalog server, once for each disc:
+   `lcsas meta record --location LOCATION --burn-date DATE`. `lcsas status`
+   then lists them.
+
+Repeat it after every release. Keep the old ones with the discs: an heir uses
+the newest meta disc, and an older one if its tools will not run. The commands
+are in `docs/workflows/meta-disc.md`, "The owner's META disc".
 
 ## Hand-back to the lab
 
@@ -288,4 +300,4 @@ The channel between the sessions is **GitHub issues** (`gh`, repo
   when a tool is missing. Leave `make gate`, `make audit-gate`, the
   blind runs and the cross-builds to the lab.
 - **Remotes:** clone from GitHub. The lab also mirrors to a private
-  remote on home2; you don't need it.
+  remote; you don't need it.
