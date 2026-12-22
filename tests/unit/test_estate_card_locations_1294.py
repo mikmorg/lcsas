@@ -39,7 +39,11 @@ from lcsas.db.volumes import create_volume
 from tests.unit.test_recovery_card import _write_config
 
 PER_SET = ("  Each backup set has its own password: one password card for "
-           "each\n  backup set, or its share cards if it is split.\n")
+           "each\n  backup set.\n")
+# A split set adds its share cards; an archive with none split names none.
+PER_SET_SPLIT = ("  Each backup set has its own password: one password card "
+                 "for each\n  backup set, or its share cards if it is "
+                 "split.\n")
 EITHER = ("  The data discs at home shelf and at offsite each hold every\n"
           "  backup set: either location's discs alone are enough.\n")
 
@@ -51,11 +55,12 @@ def _archive(
     packs: int = 2,
     repos: tuple[str, ...] = ("alpha",),
     locations: tuple[str, ...] = ("home shelf", "offsite"),
+    split: bool = False,
 ) -> Path:
     """A config and a catalog: *packs* packs of the first repository and,
     for each (label, media type, location, pack numbers) of *discs*, a
     VERIFIED volume holding those packs with one disc at the location."""
-    cfg = _write_config(tmp_path, split=False, repos=repos)
+    cfg = _write_config(tmp_path, split=split, repos=repos)
     conn = get_connection(tmp_path / "catalog.db")
     ensure_schema(conn)
     for loc in locations:
@@ -161,18 +166,22 @@ def test_before_the_first_burn_the_block_is_a_fill_in_blank(
         "WHERE THE DISCS ARE\n  ______________________________")
 
 
-@pytest.mark.parametrize(("repos", "said"), [
-    (("alpha",), False), (("alpha", "beta"), True)])
+@pytest.mark.parametrize(("repos", "split", "line"), [
+    (("alpha",), False, None), (("alpha",), True, None),
+    (("alpha", "beta"), False, PER_SET),
+    (("alpha", "beta"), True, PER_SET_SPLIT)])
 def test_one_password_per_backup_set(
-    tmp_path: Path, repos: tuple[str, ...], said: bool,
+    tmp_path: Path, repos: tuple[str, ...], split: bool, line: str | None,
 ) -> None:
-    cfg = _archive(tmp_path, [], repos=repos)
+    cfg = _archive(tmp_path, [], repos=repos, split=split)
     card = _card(cfg, tmp_path)
-    assert (PER_SET in card) is said
+    assert "own password" in card if line else "own password" not in card
     # Under its heading, before the owner's hint.
-    if said:
-        assert ("WHERE THE PASSWORD IS KEPT\n" + PER_SET
+    if line:
+        assert ("WHERE THE PASSWORD IS KEPT\n" + line
                 + "  Safe deposit box #1234; home safe\n") in card
+    if not split:
+        assert "share card" not in card.lower()
 
 
 def test_the_same_label_sentence_speaks_of_other_locations() -> None:

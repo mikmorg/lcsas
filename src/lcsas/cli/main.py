@@ -295,7 +295,7 @@ def _where_the_discs_are_lines(
     they need; a fill-in blank before the first burn.  Label numbers run
     across the whole archive, so one location's discs skip numbers; the
     count tells the heir whether that location's discs are all there."""
-    from lcsas.staging.metadata import _media_type_text
+    from lcsas.config.media import media_type_text
 
     lines = ["", "WHERE THE DISCS ARE"]
     if not locations:
@@ -307,7 +307,7 @@ def _where_the_discs_are_lines(
             count = (f"{loc.discs} data disc"
                      + ("" if loc.discs == 1 else "s"))
         lines += _card_lines(f"{loc.name}: {count}", "  ", "    ")
-        media = ", ".join(_media_type_text(n) for n in loc.media_types)
+        media = ", ".join(media_type_text(n) for n in loc.media_types)
         drive = _drive_needed(loc.media_types)
         lines += _card_lines(f"{media}; {drive}" if drive else media,
                              "    ", "    ")
@@ -402,10 +402,14 @@ def _estate_card_text(
         *_where_the_discs_are_lines(locations, blank),
         "",
         "WHERE THE PASSWORD IS KEPT",
-        # #1294: one password, and one card, for each backup set.
+        # #1294: one password, and one card, for each backup set, when
+        # the archive has more than one.  Share cards are named only when
+        # a set is split: a card for an unsplit archive says nothing of them.
         *(_card_lines(
             "Each backup set has its own password: one password card "
-            "for each backup set, or its share cards if it is split.",
+            "for each backup set"
+            + (", or its share cards if it is split."
+               if key_split or split_repos else "."),
             "  ", "  ") if len(repositories) > 1 else []),
         *_card_lines(or_blank(key_storage_hints), "  ", "  "),
         "",

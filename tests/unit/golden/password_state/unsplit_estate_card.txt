@@ -25,7 +25,7 @@ WHERE THE DISCS ARE
 
 WHERE THE PASSWORD IS KEPT
   Each backup set has its own password: one password card for each
-  backup set, or its share cards if it is split.
+  backup set.
   In the fire safe, top shelf
 
 FIRST STEP — start the restore

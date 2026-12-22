@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from lcsas.config.media import MediaType
+from lcsas.config.media import MediaType, human_bytes, media_type_text
 from lcsas.config.settings import LCSASConfig
 from lcsas.db.models import Pack, Volume
 from lcsas.db.repos import RetiredSet
@@ -771,25 +771,8 @@ def share_recovery_lines(
     return [*_share_card_section(view, disc=disc), ""]
 
 
-def _human_bytes(n: int) -> str:
-    """A byte count in the units an heir reads on a disc box (GB, MB, KB)."""
-    for unit, size in (("GB", 10**9), ("MB", 10**6), ("KB", 10**3)):
-        if n >= size:
-            return f"{n / size:.1f} {unit}"
-    return f"{n:,} bytes"
-
-
 def _packs_text(count: int) -> str:
     return f"{count:,} pack" if count == 1 else f"{count:,} packs"
-
-
-def _media_type_text(name: str) -> str:
-    """``BD25`` -> ``BD25 (25.0 GB BD-R)``; an unknown name is shown as is."""
-    try:
-        media = MediaType[name]
-    except KeyError:
-        return name
-    return f"{name} ({_human_bytes(media.capacity_bytes)} {media.family})"
 
 
 def _prepared_text(created_at: str | None) -> str:
@@ -854,7 +837,7 @@ def render_volume_info_txt(
         names = repo_names or {}
         repo_rows: list[str] = []
         for repo, (count, size) in sorted(per_repo.items()):
-            amount = f"{_packs_text(count)}, {_human_bytes(size)}"
+            amount = f"{_packs_text(count)}, {human_bytes(size)}"
             name = (names.get(repo) or "").strip()
             # The name (wrapped: it may be 128 characters), then the ID
             # (a UUID is 36) and the amount on lines of their own, so
@@ -870,7 +853,7 @@ def render_volume_info_txt(
         repo_rows = repo_rows or ["(not recorded)"]
         repo_text = f"\n{pad}".join(repo_rows)
         total = sum(p.size_bytes for p in packs)
-        pack_text = f"{_packs_text(len(packs))}, {_human_bytes(total)} in all"
+        pack_text = f"{_packs_text(len(packs))}, {human_bytes(total)} in all"
     else:
         repo_text = "(not listed in this file)"
         pack_text = "(not listed in this file)"
@@ -892,7 +875,7 @@ def render_volume_info_txt(
         f"{place_line}"
         f"  Prepared on:   {prepared}\n"
         f"  Made with:     LCSAS version {__version__}\n"
-        f"  Media type:    {_media_type_text(volume.media_type)}\n"
+        f"  Media type:    {media_type_text(volume.media_type)}\n"
         f"  Backup sets:   {repo_text}\n"
         f"  Packs:         {pack_text}\n"
         "\n"
