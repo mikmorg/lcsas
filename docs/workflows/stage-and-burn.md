@@ -200,7 +200,10 @@ The end-to-end flow inside a single session:
      refuses it. Run `lcsas session abort <id>`, then `lcsas stage` again.
 6. **Write session manifest** — `session.json` lists volume ids, labels,
    uuids, ISO paths, and pack row numbers (`pack_ids`)
-   (`BurnOrchestrator.stage`). It is written last, so it also marks a
+   (`BurnOrchestrator.stage`). Its `media_type` is the burn session's:
+   the type the volumes were planned on. Each volume has its own
+   `media_type` beside it (#1312: with a collection's `media_types`,
+   the last volume may be on a smaller disc). It is written last, so it also marks a
    finished stage (#862). A stage killed hard (SIGKILL, power loss)
    while it hard-linked the packs of a later volume leaves the earlier
    volumes with snapshot files whose packs are on no disc, and no
@@ -303,12 +306,24 @@ machines, or when staging in advance for an unattended burn.
    dry run or not (`_for_location_check` in `cmd_stage`).
    `--collection <name>` sets `--repo`, `--for-location` and `--media`
    from a `[collections.<name>]` table instead, plus its minimum fill
-   (#701, [collections.md](collections.md)).
-   `--min-fill <pct>` leaves out the last volume when its packs fill
+   (#701, [collections.md](collections.md)). A collection may list
+   several disc types (`media_types`, #1312): the volumes are planned
+   on the largest, and the last volume of the stage goes on the
+   smallest listed type that holds it
+   ([collections.md](collections.md#several-disc-sizes-media_types);
+   `tail_media` in `src/lcsas/burn/planning.py`). `--media` and
+   `[defaults]` take one type.
+   By default the last volume of a stage is staged however full it is.
+   `--min-fill <pct>` leaves it out when its packs fill
    less than that percent of its pack space; the volumes before it are
    staged. `--partial` stages it anyway. If it is the only volume,
    nothing is staged and the exit code is 0
-   (`trim_underfilled` in `src/lcsas/burn/planning.py`).
+   (`trim_underfilled` in `src/lcsas/burn/planning.py`). The fill is
+   measured on the media type the last volume would go on. A stage for
+   a location that leaves it out says that the location's discs do not
+   restore the newest backup until it is staged, names the backup sets
+   with no backup at all there, and names the command to run
+   ([collections.md](collections.md#minimum-fill---min-fill-and---partial)).
    `--max-volumes N` stages only the first N volumes of the plan (made
    after `--min-fill`); the packs of the others stay unarchived for the
    next stage (#965). A collection may set it as `max_volumes`; the flag
@@ -438,7 +453,12 @@ lcsas --config lcsas.toml stage --max-volumes 2              # the next two
 ```
 
 The plan is made for all the packs; only its first N volumes are
-staged, and the stage says how many more the plan had. Their packs stay
+staged, and the stage says how many more the plan had, that the discs
+(of the stage's location, when it has one) do not restore the newest
+backup until every round is staged and burned, and the command for the
+next round: `lcsas stage --collection NAME` for a collection, with the
+`--max-volumes` you typed (#1312). For a location it also names the
+backup sets that have no backup at all there yet. Their packs stay
 unarchived, and the next `stage` plans them again. A snapshot whose
 packs are not all staged yet is left off a batch's discs and carried by
 a later batch, as with `--min-fill`. A first backup that is one snapshot
@@ -986,6 +1006,7 @@ bytes, because dvdisaster uses the BD-R size with defect management. Same-capaci
 | Media        | `capacity_bytes` | `ecc_overhead_pct` | ECC step | Source bundle | Notes |
 |--------------|------------------|--------------------|----------|---------------|-------|
 | `TEST_TINY`  | 2,097,152        | 0  | Skipped (implicit — `ecc_overhead_pct == 0`) | **Skipped** (`is_test`) | 2 MB; canonical test media — fastest unit tests, multi-volume pipeline smoke tests, blind-restore acceptance. |
+| `TEST_SMALL` | 4,194,304        | 0  | Skipped (implicit — `ecc_overhead_pct == 0`) | **Skipped** (`is_test`) | 4 MB; beside `TEST_TINY` in the tests that stage one collection on two disc sizes (`media_types`, #1312). |
 
 ### ECC behaviour, explicitly
 

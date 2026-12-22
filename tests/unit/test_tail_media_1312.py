@@ -327,6 +327,12 @@ class TestConfig:
         pytest.param("media_types = [100, 25]\n",
                      "media_types must be a list of quoted strings",
                      id="numbers"),
+        # The last volume of a real archive never lands on a disc type
+        # with no error correction.
+        pytest.param('media_types = ["MDISC100", "TEST_SMALL"]\n',
+                     "media_types lists TEST_SMALL beside real disc "
+                     "types: a test type gets no error correction",
+                     id="test-type-beside-real"),
     ])
     def test_a_bad_list_fails_config_check_naming_it(
         self, tmp_path, capsys, body, named,

@@ -40,13 +40,14 @@ shows them. The owner accepted this on 2026-11-13. See
 ## Table of contents
 
 1. [The config](#the-config)
-2. [`lcsas config check`](#lcsas-config-check)
-3. [`lcsas stage --collection`](#lcsas-stage---collection)
-4. [Minimum fill: `--min-fill` and `--partial`](#minimum-fill---min-fill-and---partial)
-5. [`status --json`](#status---json)
-6. [A routine](#a-routine)
-7. [Test coverage](#test-coverage)
-8. [Source refs](#source-refs)
+2. [Several disc sizes: `media_types`](#several-disc-sizes-media_types)
+3. [`lcsas config check`](#lcsas-config-check)
+4. [`lcsas stage --collection`](#lcsas-stage---collection)
+5. [Minimum fill: `--min-fill` and `--partial`](#minimum-fill---min-fill-and---partial)
+6. [`status --json`](#status---json)
+7. [A routine](#a-routine)
+8. [Test coverage](#test-coverage)
+9. [Source refs](#source-refs)
 
 ---
 
@@ -82,7 +83,8 @@ repos        = ["family"]
 | `location` | yes | The location the discs are kept at. It must be registered with `lcsas location add`. |
 | `repos` | yes | A non-empty list of `[repos.<name>]` names. |
 | `media_type` | no | The media type of the volumes. Default: `[defaults] media_type`. |
-| `min_fill_pct` | no | 0 to 100. A last volume filled less than this is not staged. Default: 0 (no minimum). |
+| `media_types` | no | In place of `media_type`: a list of the disc types you have blanks for, such as `["MDISC100", "MDISC50", "MDISC25"]`. Volumes are planned on the largest; the last volume of a stage goes on the smallest listed type that holds it ([below](#several-disc-sizes-media_types)). |
+| `min_fill_pct` | no | 0 to 100. A last volume filled less than this is not staged; its packs wait. Default: 0 (no minimum: the last volume is staged however full). |
 | `max_volumes` | no | 1 or more. Stage at most this many volumes per run; the rest of the packs wait for the next run ([stage-and-burn.md](stage-and-burn.md#staging-space-and---max-volumes)). `--max-volumes` overrides it. Default: no limit. |
 
 The location's name is printed on the estate card and on the discs, so
@@ -98,11 +100,67 @@ never written to a disc.
 
 Every command loads the config, so every command refuses one in which a
 collection has no location or no repositories, names a repository with
-no `[repos.<name>]` table, has an unknown media type, a minimum fill
-outside 0 to 100, or a `max_volumes` below 1. The error names the collection and the key.
+no `[repos.<name>]` table, has an unknown media type, both `media_type`
+and `media_types`, a `media_types` list that is empty, names a type
+twice or names a test type (`TEST_TINY`, `TEST_SMALL`) beside real
+ones, a minimum fill outside 0 to 100, or a `max_volumes` below 1. The
+error names the collection and the key.
 
-**Source refs:** `load_config`, `_load_collections`, `CollectionConfig`
+**Source refs:** `load_config`, `_load_collections`,
+`_collection_media_types`, `CollectionConfig`
 (`src/lcsas/config/settings.py`).
+
+---
+
+## Several disc sizes: `media_types`
+
+A stage fills every volume but the last. The last one holds what is
+left over, and on a single media type a few gigabytes can take a whole
+100 GB disc. With a list, that last volume goes on a smaller disc
+(#1312):
+
+```toml
+[collections.bank]
+location     = "Bank_Box"
+media_types  = ["MDISC100", "MDISC50", "MDISC25"]
+repos        = ["family"]
+```
+
+- List the disc types you have blanks for. Each type has its fixed size
+  (`BD25`, `MDISC100` and so on, as for `media_type`). A size cannot be
+  set here: every capacity is a rung of the error-correction layout.
+- The volumes of a stage are planned on the **largest** listed type.
+- The **last** volume of the stage then goes on the **smallest** listed
+  type that holds it: its packs, with the room that type keeps for the
+  disc metadata. When it fits no smaller type, it stays on the largest.
+  Of two listed types of one size (`MDISC25` and `BD25`), the one
+  written first is taken.
+- Only the last volume changes type: the volumes before it are full.
+- `media_type = "X"` is still valid and means a list of one. A table
+  with both keys is refused.
+- `[defaults]` takes no list, and neither does `--media`: a stage
+  without `--collection` uses one media type.
+
+Each volume then follows its own type everywhere: its label
+(`LCSAS_MD25_2026_0008` after `LCSAS_MD100_2026_0007`; the numbers still
+run across the archive, so the highest number is still the newest
+disc), its catalog row, its error-correction layout, the pages on the
+disc, the plan `stage --dry-run` prints, the `.iso.staged` file beside
+the ISO, the blanks `burn --dry-run` counts and the blank each burn
+prompt names, `status`, and the estate card's media of each location.
+A burn session records one media type: the largest, the one its
+volumes were planned on (`lcsas session list`, `session.json`). In
+`session.json` each volume has its own beside it.
+
+The minimum fill (below) is measured on the type the last volume would
+go on. 16 GB is 19% of a 100 GB disc's pack space and 76% of a 25 GB
+disc's: with `min_fill_pct = 70` and the list above it is staged, on an
+`MDISC25`.
+
+**Source refs:** `plan_volumes`, `tail_media`, `MediaSpace`
+(`src/lcsas/burn/planning.py`); `largest_media_type`
+(`src/lcsas/config/media.py`); `BurnOrchestrator.stage`
+(`src/lcsas/burn/orchestrator.py`).
 
 ---
 
@@ -149,7 +207,10 @@ This is `stage --for-location Bank_Box --repo family --media MDISC100
   ([location-management.md](location-management.md)). The new volumes
   are recorded as staged for that location. Packs already on a volume
   waiting to be burned for that location are not staged again.
-- The volumes use the collection's media type.
+- The volumes use the collection's media type. With `media_types`, they
+  are planned on the largest listed type and the last one goes on the
+  smallest that holds it
+  ([above](#several-disc-sizes-media_types)).
 - The collection's minimum fill applies (see the next section).
   `--min-fill` overrides it; `--partial` turns it off for one run.
 - The collection's `max_volumes`, if set, caps the volumes staged;
@@ -202,10 +263,22 @@ These work with or without a collection.
 
 Stage packs the packs into volumes, one after another. Every volume but
 the last is as full as the packs allow. The last one holds what is left
-over, and can be nearly empty. With `--min-fill PCT`, the last volume is
-not staged when its packs fill less than PCT percent of its **pack
+over, and can be nearly empty. **By default it is staged all the same**,
+however full: every backup then reaches the discs at once. (With
+`media_types` it goes on the smallest listed disc that holds it.)
+
+You may choose to skip that last disc and wait for more data. With
+`--min-fill PCT` (or `min_fill_pct` in the collection), the last volume
+is not staged when its packs fill less than PCT percent of its **pack
 space**. The volumes before it are staged. Its packs wait for a later
-stage, when more data has come in.
+stage, when more data has come in. With `media_types`, the fill is
+measured on the type the last volume would go on: the smallest listed
+type that holds it.
+
+Until that volume is staged and burned, the location's discs do not
+restore the newest backup: the snapshots that need its packs are left
+off the new discs (#1292). After a first backup that can be every
+backup set, because the last volume holds the small packs of each.
 
 The pack space is what one volume can hold: the medium's usable bytes,
 after its 15 % error-correction share, less the disc metadata reserve
@@ -220,16 +293,36 @@ Stage says what it held back and why, for example:
 Not staging the last volume: it would hold 3 pack(s), 2,100,000,000 bytes: 9.9% of a BD25 volume's pack space (21,166,659,993 bytes), below the minimum fill of 90%. Its packs wait for a later stage; pass --partial to stage it now.
 ```
 
+A stage for a location (`--collection`, `--for-location`) also says what
+that means for the location's discs, with both ways on, and then names
+the backup sets that have no backup at all on that location's discs, if
+any (#1312). `--dry-run` prints the same, so you can decide before
+anything is staged:
+
+```text
+Not staging the last volume: it would hold 3 pack(s), 2,100,000,000 bytes: 9.9% of a MDISC25 volume's pack space (21,166,659,993 bytes), below the minimum fill of 90%. Its packs wait for a later stage. Until it is staged and burned, the discs at Bank_Box do not restore the newest backup. Either wait for more data and run 'lcsas stage --collection bank' again, or pass --partial to stage it now: lcsas stage --collection bank --partial
+WARNING: until those packs are staged and burned too, the discs at Bank_Box hold no backup at all of backup set 'family'.
+```
+
+To name those backup sets, a dry run and a stage that stages nothing
+read each repository's snapshots, as a real stage does; that can take a
+while on a large repository.
+
 When the held-back volume is the only one, nothing is staged: no burn
 session, no volume. Stage prints `Nothing staged: ...` and exits 0, since
 waiting for more data is the normal case for a scheduled run.
 
+A `max_volumes` round says the same about the location's discs, and
+names the command for the next round
+([stage-and-burn.md](stage-and-burn.md#staging-space-and---max-volumes)).
+
 `--partial` stages the last volume whatever its fill. Use it for the
 final disc before a drill, or when a backup must reach a location now.
 
-**Source refs:** `BurnOrchestrator.stage`; `trim_underfilled`,
-`pack_space_bytes`, `UnderfilledVolume` in `src/lcsas/burn/planning.py`
-(`src/lcsas/burn/orchestrator.py`).
+**Source refs:** `BurnOrchestrator.stage`,
+`_warn_sets_without_backup`, `_tail_left_out_text`
+(`src/lcsas/burn/orchestrator.py`); `trim_underfilled`, `tail_media`,
+`pack_space_bytes`, `UnderfilledVolume` in `src/lcsas/burn/planning.py`.
 
 ---
 
@@ -452,6 +545,14 @@ Exit codes of `stage --collection`, for a script:
   volume, fill against pack space: `::TestMinFill`.
 - `[covered]` `status --json` shape, stdout only JSON, text unchanged:
   `::TestStatusJson`.
+- `[covered]` `media_types` (#1312): the config key and its errors, the
+  last volume on the smallest listed type that holds it, the minimum
+  fill measured on that type, each volume's own type in the label, the
+  catalog, the pages, `session.json`, the `.iso.staged` file, the dry
+  run, `status --json` and the burn plan, and the messages of a stage
+  that leaves packs out: `tests/unit/test_tail_media_1312.py`. Three
+  backup cycles of two collections with the real stage code:
+  `tests/unit/test_stage_cycles_1312.py`.
 - `[covered]` Each collection a full copy on its own (#1292): a stage
   for one location counts only the packs on discs there, with a
   minimum-fill tail or a `max_volumes` trim, and a volume waiting for
@@ -464,9 +565,10 @@ Exit codes of `stage --collection`, for a script:
 - `src/lcsas/config/settings.py`: `CollectionConfig`,
   `_load_collections`, `collection_password_errors`, `unknown_toml_keys`,
   `_type_errors`.
-- `src/lcsas/burn/orchestrator.py`: `BurnOrchestrator.stage`,
-  `trim_underfilled`, `pack_space_bytes`, `UnderfilledVolume`
-  (`src/lcsas/burn/planning.py`).
+- `src/lcsas/burn/orchestrator.py`: `BurnOrchestrator.stage`;
+  `src/lcsas/burn/planning.py`: `plan_volumes`, `tail_media`,
+  `trim_underfilled`, `pack_space_bytes`, `MediaSpace`,
+  `UnderfilledVolume`.
 - `src/lcsas/cli/commands/stage.py`: `cmd_stage`, `_stage_collection_and_fill`,
   `_collection_catalog_check`; `src/lcsas/cli/commands/config.py`:
   `cmd_config_check`, `_config_check_collections`;

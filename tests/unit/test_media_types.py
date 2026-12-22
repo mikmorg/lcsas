@@ -47,7 +47,7 @@ def test_all_declared_tiers_are_iterable() -> None:
     names = {m.name for m in MediaType}
     assert {
         "CD700", "BD25", "BD50", "BDXL100",
-        "MDISC25", "MDISC50", "MDISC100", "TEST_TINY",
+        "MDISC25", "MDISC50", "MDISC100", "TEST_TINY", "TEST_SMALL",
     } <= names
 
 
@@ -75,6 +75,7 @@ def test_usable_bytes_subtracts_ecc_overhead() -> None:
 
 def test_only_test_tiers_are_flagged_is_test() -> None:
     assert MediaType.TEST_TINY.is_test
+    assert MediaType.TEST_SMALL.is_test
     for media in (MediaType.CD700, MediaType.MDISC50, MediaType.BD50):
         assert not media.is_test
 
@@ -83,3 +84,21 @@ def test_new_tiers_resolve_by_name() -> None:
     """Config and CLI both resolve media via ``MediaType[name.upper()]``."""
     assert MediaType["CD700"] is MediaType.CD700
     assert MediaType["MDISC50"] is MediaType.MDISC50
+
+
+def test_the_two_test_tiers_differ_and_get_no_ecc() -> None:
+    """#1312: TEST_SMALL is the larger test type, for a stage on two
+    disc sizes.  It must not alias TEST_TINY, and neither gets ECC."""
+    assert MediaType.TEST_SMALL is not MediaType.TEST_TINY
+    assert MediaType.TEST_SMALL.capacity_bytes > MediaType.TEST_TINY.capacity_bytes
+    assert MediaType.TEST_SMALL.ecc_overhead_pct == 0
+    assert MediaType.TEST_SMALL.label_name != MediaType.TEST_TINY.label_name
+
+
+def test_largest_media_type_takes_the_first_of_equals() -> None:
+    from lcsas.config.media import largest_media_type
+
+    assert largest_media_type(
+        [MediaType.MDISC25, MediaType.MDISC100, MediaType.BDXL100]
+    ) is MediaType.MDISC100
+    assert largest_media_type([MediaType.BD25]) is MediaType.BD25

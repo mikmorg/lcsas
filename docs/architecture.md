@@ -46,7 +46,8 @@ Discs           Optical media (permanent archive)
 | BDXL 100 GB | 100 GB | 15% | ~85 GB | Optical |
 | M-DISC 25 GB | 25 GB | 15% | ~21 GB | Optical |
 | M-DISC 100 GB | 100 GB | 15% | ~85 GB | Optical |
-| TEST_TINY | 1 MB | 0% | 1 MB | Test |
+| TEST_TINY | 2 MB | 0% | 2 MB | Test |
+| TEST_SMALL | 4 MB | 0% | 4 MB | Test |
 
 ---
 

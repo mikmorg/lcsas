@@ -671,8 +671,10 @@ def _collection_media_types(
     The disc types the owner has blanks for.  Each has its fixed size
     (:class:`MediaType`): a size cannot be set here, because every
     capacity is a rung of the error-correction layout.  ``media_type``
-    in the same table, an empty list, an unknown name and a name given
-    twice are errors.
+    in the same table, an empty list, an unknown name, a name given
+    twice and a test type beside a real one are errors: a test type
+    gets no error correction and no LCSAS source, and the last volume
+    of a real archive must never land on one.
     """
     names = cfg.get("media_types")
     if names is None:
@@ -704,6 +706,13 @@ def _collection_media_types(
             )
             continue
         listed.append(media)
+    test = [m.name for m in listed if m.is_test]
+    if test and len(test) < len(listed):
+        errors.append(
+            f"{where} media_types lists {', '.join(test)} beside real "
+            f"disc types: a test type gets no error correction and is "
+            f"for LCSAS's own tests only"
+        )
     return tuple(listed), errors
 
 

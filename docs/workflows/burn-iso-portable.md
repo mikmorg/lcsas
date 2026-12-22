@@ -68,8 +68,11 @@ airgapped machines, and split-machine "stage here, burn there" pipelines.
    (`cmd_burn_iso`).
 2. Read the `<label>.iso.staged` file beside the ISO, when there is one
    (#1299, `src/lcsas/burn/iso_sidecar.py`). `lcsas stage` writes it: the
-   ISO's SHA-256 and size, the location the volume was staged for and the
-   burn session. The location and the session go on the receipt unless
+   ISO's SHA-256 and size, the location the volume was staged for, the
+   burn session and the volume's media type (#1312: the volumes of one
+   session may be on different disc sizes; `burn-iso` says which one
+   this ISO was staged for, so you put in the right blank). The
+   location and the session go on the receipt unless
    `--location` or `--session` is given. A `--location` other than the
    staged-for one is refused, naming both, unless
    `--allow-other-location` is given (a disc for one more location). A
