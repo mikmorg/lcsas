@@ -202,7 +202,8 @@ def test_the_stage_before_burn_latest_stages_a_small_replacement(
 
     with patch.object(BurnOrchestrator, "_assert_blank_media"):
         assert main(["--config", str(cfg), "burn", "--session", "latest",
-                     "--location", "Bank_Box", "--no-prompt"]) == 1
+                     "--device", "/dev/null", "--location", "Bank_Box",
+                     "--no-prompt"]) == 1
     said = capsys.readouterr()
     found = re.search(
         r"lcsas (stage [^&,]*?)(?:,| &&) (?:then )?"
