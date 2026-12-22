@@ -241,3 +241,84 @@ def test_counts_and_completeness_do_not_date_the_card(
     conn.commit()
     conn.close()
     assert "is out of date" in status()
+
+
+def _status(cfg: Path, capsys: pytest.CaptureFixture[str]) -> str:
+    capsys.readouterr()
+    assert main(["--config", str(cfg), "status"]) == 0
+    got = capsys.readouterr()
+    return got.out + got.err
+
+
+def _burn(tmp_path: Path, label: str, location: str, packs: list[int]) -> None:
+    """A VERIFIED volume at *location* holding the packs with those ids."""
+    conn = get_connection(tmp_path / "catalog.db")
+    n = conn.execute("SELECT COUNT(*) FROM volumes").fetchone()[0]
+    vol = create_volume(conn, label, f"uuid-{n}", "BD25", 25_000_000_000,
+                        status="VERIFIED")
+    bulk_link_packs(conn, vol.volume_id, packs, commit=False)
+    add_volume_copy(conn, vol.volume_id, location)
+    conn.commit()
+    conn.close()
+
+
+def _pack_ids(tmp_path: Path) -> list[int]:
+    conn = get_connection(tmp_path / "catalog.db")
+    ids = [int(r[0]) for r in conn.execute(
+        "SELECT pack_id FROM packs ORDER BY pack_id").fetchall()]
+    conn.close()
+    return ids
+
+
+def test_a_location_that_catches_up_dates_a_card_without_the_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Review of #1294: the card is printed while offsite is still behind,
+    so it has no "either ... alone are enough" line.  When offsite catches
+    up, ``status`` must say the card is out of date, or the line never
+    reaches a printed card; once reprinted, a later burn at home that
+    leaves offsite behind again must not date it."""
+    cfg = _archive(tmp_path, [
+        ("SMITH_BD25_2026_0001", "BD25", "home shelf", (0, 1)),
+        ("SMITH_BD25_2026_0002", "BD25", "offsite", (0,)),
+    ])
+    assert "alone are enough" not in _card(cfg, tmp_path)
+    assert "estate card" not in _status(cfg, capsys)
+
+    # offsite catches up: both locations now hold every pack.
+    _burn(tmp_path, "SMITH_BD25_2026_0003", "offsite",
+          [_pack_ids(tmp_path)[1]])
+    assert "is out of date" in _status(cfg, capsys)
+
+    assert EITHER in _card(cfg, tmp_path)
+    assert "estate card" not in _status(cfg, capsys)
+
+    # home burns a new pack first: offsite is behind again, for a while.
+    conn = get_connection(tmp_path / "catalog.db")
+    pack = register_pack(conn, sha256="e" * 64, size_bytes=64,
+                         repo_id="repo-alpha")
+    conn.commit()
+    conn.close()
+    _burn(tmp_path, "SMITH_BD25_2026_0004", "home shelf", [pack.pack_id])
+    assert "estate card" not in _status(cfg, capsys)
+
+
+def test_a_record_from_before_the_review_still_matches(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A record with no ``complete`` key, of a card with no "either" line,
+    matches while no two locations are complete."""
+    import json
+
+    from lcsas.cli.commands.estate import card_record_path
+
+    cfg = _archive(tmp_path, [
+        ("SMITH_BD25_2026_0001", "BD25", "home shelf", (0, 1)),
+        ("SMITH_BD25_2026_0002", "BD25", "offsite", (0,)),
+    ])
+    _card(cfg, tmp_path)
+    path = card_record_path(tmp_path / "catalog.db")
+    record = json.loads(path.read_text(encoding="utf-8"))
+    record.pop("complete", None)
+    path.write_text(json.dumps(record) + "\n", encoding="utf-8")
+    assert "estate card" not in _status(cfg, capsys)

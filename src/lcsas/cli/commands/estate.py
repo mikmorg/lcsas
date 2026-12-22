@@ -11,7 +11,7 @@ import json
 import os
 import sqlite3
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -113,6 +113,7 @@ def cmd_estate_card(args: argparse.Namespace) -> int:
             db_path, date.today().isoformat(),
             _fingerprint(sets_config, card_states, retired, locations),
             _fingerprint(status_config, states, retired, locations),
+            complete=tuple(loc.name for loc in locations if loc.complete),
         )
     if drift:
         # On stderr: with no --output the card itself is on stdout.
@@ -188,10 +189,14 @@ class DiscLocation:
     complete: bool = False
 
     def unburned(self) -> DiscLocation:
-        """This location as the fingerprint sees it: no count, and no
-        claim that it is complete, which comes and goes as one
-        location's burns run ahead of another's."""
-        return DiscLocation(self.name, None, self.media_types)
+        """This location as the fingerprint sees it: no count.  Whether
+        it is complete stays: it decides the card's "either location's
+        discs alone are enough" line (and only that), and
+        :func:`estate_card_out_of_date` counts a location the printed
+        card called complete as complete still, so one location's burns
+        running ahead of another's do not date the card."""
+        return DiscLocation(self.name, None, self.media_types,
+                            complete=self.complete)
 
 
 def card_disc_locations(
@@ -356,11 +361,14 @@ def _fingerprint(
 
     It changes with what the heir reads on the card: the backup sets,
     how each password is kept, the retired sets, the owner's fields,
-    and which locations keep discs on which media (#1294).  Not with
-    each burn: the disc counts go up with every disc, and the heir
-    starts from the highest-numbered disc whatever the card says; nor
-    with whether each location holds every pack yet, which comes and
-    goes while one location's burns run ahead of another's.
+    which locations keep discs on which media, and which of them hold
+    every backup set (#1294).  Not with each burn: the disc counts go up
+    with every disc, and the heir starts from the highest-numbered disc
+    whatever the card says.  Which locations are complete comes and goes
+    while one location's burns run ahead of another's:
+    :func:`estate_card_out_of_date` keeps a location the printed card
+    called complete as complete, so only a location newly complete dates
+    the card.
     """
     text = _render_card(config, states=states, disc_count=None,
                         retired=retired, card_date="",
@@ -378,6 +386,8 @@ def card_record_path(db_path: Path) -> Path:
 def _record_card_printed(
     db_path: Path, card_date: str, fingerprint: str,
     status_fingerprint: str | None = None,
+    *,
+    complete: tuple[str, ...] = (),
 ) -> None:
     """Write the record atomically.  A failure only warns: the card was
     printed, and 'status' then reminds once too often.
@@ -385,12 +395,18 @@ def _record_card_printed(
     *status_fingerprint*, the card's fingerprint by the join 'status'
     makes (``Reads.NONE``), is recorded only when it differs from
     *fingerprint* (``Reads.PATHS``): a table at a symlink of its catalog
-    mirror path, before the first scan."""
+    mirror path, before the first scan.
+
+    *complete*: the locations that held every backup set when the card
+    was printed (#1294), which 'status' keeps counting as complete."""
     path = card_record_path(db_path)
     tmp = path.with_name(path.name + ".tmp")
-    record = {"printed": card_date, "fingerprint": fingerprint}
+    record: dict[str, object] = {"printed": card_date,
+                                 "fingerprint": fingerprint}
     if status_fingerprint is not None and status_fingerprint != fingerprint:
         record["status_fingerprint"] = status_fingerprint
+    if complete:
+        record["complete"] = list(complete)
     try:
         tmp.write_text(json.dumps(record) + "\n", encoding="utf-8")
         os.replace(tmp, path)
@@ -411,13 +427,20 @@ def estate_card_out_of_date(
     'estate card') no longer matches what it would print now.  With no
     record, it reminds only once a disc is burned (a card printed before
     the first burn, or by an LCSAS that kept no record, counts as none).
+
+    A location the printed card called complete (it held every backup
+    set then, #1294) counts as complete still: a burn at one location
+    leaves another behind until its own next burn, and the card is not
+    out of date for that.  A location complete now that the card did not
+    call complete dates it: the card lacks the line saying either
+    location's discs alone are enough.
     """
     from lcsas.config.table_join import Reads
 
     try:
         disc_count, states, retired = card_catalog_facts(conn, config)
-        now = _fingerprint(card_sets_config(conn, config, reads=Reads.NONE),
-                           states, retired, card_disc_locations(conn))
+        sets_config = card_sets_config(conn, config, reads=Reads.NONE)
+        locations = card_disc_locations(conn)
     except (sqlite3.Error, ValueError) as e:
         logger.debug("Estate card check skipped: %s", e)
         return None
@@ -426,11 +449,17 @@ def estate_card_out_of_date(
         printed, before = str(record["printed"]), str(record["fingerprint"])
         # The same card by the join 'status' makes, when it differed.
         before_status = str(record.get("status_fingerprint", before))
+        recorded = record.get("complete", [])
     except (OSError, ValueError, KeyError, TypeError):
         if disc_count is None:
             return None
         return ("No printed estate card is on record for this catalog: the "
                 "heir starts from it.")
+    was_complete = ({str(n) for n in recorded}
+                    if isinstance(recorded, list) else set())
+    now = _fingerprint(sets_config, states, retired, tuple(
+        replace(loc, complete=True) if loc.name in was_complete else loc
+        for loc in locations))
     if now in (before, before_status):
         return None
     return (f"The estate card printed on {printed} is out of date: a backup "
