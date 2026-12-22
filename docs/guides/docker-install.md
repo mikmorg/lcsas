@@ -78,12 +78,10 @@ docker load -i lcsas-1.0.0.tar.gz
 docker tag lcsas:1.0.0 lcsas:host-a
 mkdir -p ~/bin
 install -m 0755 ./lcsas ./rustic-c ~/bin/
-lcsas --version
 ```
 
 The wrappers run the image called `lcsas:host-a`; that name always points
-at the release in use. The last line must print the release, `lcsas 1.0.0`.
-If it says `command not found`, put `~/bin` on your `PATH`.
+at the release in use. They do not run until the folder of step 3 exists.
 
 ### 3. Make the folders
 
@@ -94,7 +92,11 @@ sudo mkdir -p /srv/lcsas
 sudo chown "$(id -un)": /srv/lcsas
 mkdir -p /srv/lcsas/mirror /srv/lcsas/staging /srv/lcsas/passwords /srv/lcsas/cards /srv/lcsas/incoming /srv/lcsas/transfer /srv/lcsas/backup
 chmod 700 /srv/lcsas/passwords /srv/lcsas/cards
+lcsas --version
 ```
+
+The last line must print the release, `lcsas 1.0.0`. If it says
+`command not found`, put `~/bin` on your `PATH`.
 
 - The wrappers run the container as the user who types the command, so the
   files stay yours. Use the same user for backups, for `lcsas` and for
@@ -265,25 +267,56 @@ Go back only when **nothing was staged since the upgrade**. The old catalog
 does not know the new volumes: it would give their labels out a second time.
 When something was staged, stay on the new release and report the problem.
 
-If the new release did not change the catalog's format, no
-`-before-upgrade` file of that day is there, and the first command below is
-enough. If it did, the old release refuses the catalog, and the saved copy
-takes its place. While no `lcsas` command runs:
+If the old image is no longer on the server, load it from its `.tar.gz`
+first. Then, while no `lcsas` command runs, go back to the old image **and
+the old config**, always both: the old release does not know a key that was
+renamed since, and would look for the catalog somewhere else.
 
 ```bash
 docker tag lcsas:1.0.0 lcsas:host-a
+cp /srv/lcsas/backup/lcsas-before-1.0.1.toml /srv/lcsas/lcsas.toml
+grep -E '^ *(catalog|database) *=' /srv/lcsas/lcsas.toml
+```
+
+Put the old wrapper scripts back too. The `grep` prints the file in which
+the old release looks for its catalog: `catalog.db`, or `archive.db` for a
+release before v1.0.0-rc11. The catalog must be there under that name. What
+to do depends on whether the upgrade left a `-before-upgrade` file of that
+day in `/srv/lcsas`.
+
+**There is one.** The new release changed the catalog's format, and the old
+one refuses it. The saved copy takes its place. Type the file that `grep`
+printed after `OLD=`, and the name of your saved copy in the last line:
+
+```bash
+OLD=/srv/lcsas/catalog.db
 mkdir /srv/lcsas/catalog-new-release
 mv /srv/lcsas/catalog.db /srv/lcsas/catalog-new-release/
 mv /srv/lcsas/catalog.db-wal /srv/lcsas/catalog.db-shm /srv/lcsas/catalog-new-release/
-cp /srv/lcsas/catalog.db.v11-before-upgrade /srv/lcsas/catalog.db
-cp /srv/lcsas/backup/lcsas-before-1.0.1.toml /srv/lcsas/lcsas.toml
+cp /srv/lcsas/catalog.db.v11-before-upgrade "$OLD"
+```
+
+**There is none.** The catalog stays as it is. Only when `grep` printed
+`archive.db` and you renamed that file for the upgrade, give it its old name
+again:
+
+```bash
+mv /srv/lcsas/catalog.db /srv/lcsas/archive.db
+mv /srv/lcsas/catalog.db-wal /srv/lcsas/archive.db-wal
+mv /srv/lcsas/catalog.db-shm /srv/lcsas/archive.db-shm
+```
+
+In both cases, `mv` says `cannot stat` for a `-wal` or `-shm` file that is
+not there; that is fine. Then check:
+
+```bash
 lcsas --version
 lcsas status
 ```
 
-The second `mv` says `cannot stat` for a file that is not there; that is
-fine. Put the old wrapper scripts back too. If the old image is no longer on
-the server, load it from its `.tar.gz` first.
+`status` must list your volumes. If it says `No catalog at ...`, the catalog
+is not under the name in the config: put that right. **Never run `lcsas init`
+here**, whatever the message suggests: it makes an empty catalog.
 
 ## What changed in each release
 

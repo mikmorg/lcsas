@@ -861,7 +861,7 @@ as it was at the newest disc; the next backup adds what is newer.
 
    ```bash
    DISC=/media/$USER/ARCHIVE_BD25_2026_0005
-   grep '^name=' "$DISC"/metadata/*/LCSAS_BACKUP_SET.txt
+   grep -H '^name=' "$DISC"/metadata/*/LCSAS_BACKUP_SET.txt
    ```
 
 2. Copy its key, index and snapshot files, with the name that `grep` printed
