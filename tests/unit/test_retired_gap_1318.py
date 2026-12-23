@@ -337,6 +337,7 @@ def test_a_location_behind_for_a_live_set_stays_behind(tmp_path) -> None:
             "Home_Shelf"]
     finally:
         conn.close()
+    (tmp_path / "two").mkdir()
     cfg2, db2 = _setup(tmp_path / "two", _BANK, locations=_PLACES,
                        sizes={"fam": [64, 64, 64], "work": [64]})
     _volume(db2, "T_HOME_0001", "Home_Shelf", ("fam", "work"), 1)
