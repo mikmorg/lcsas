@@ -322,7 +322,7 @@ case "${1:-}" in
             exit 3
         fi
         trap 'rm -f "$SWAP_LOOP_PID"' EXIT
-        trap 'exit 1' HUP INT TERM
+        trap 'exit 2' HUP INT TERM
         echo "$$" > "$SWAP_LOOP_PID"
         RESTORE_SHELL_IN_SWAP_LOOP=1
         export RESTORE_SHELL_IN_SWAP_LOOP
