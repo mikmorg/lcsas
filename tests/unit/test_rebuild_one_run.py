@@ -382,8 +382,8 @@ def test_the_one_drive_way_lists_every_disc_to_record(
     assert (
         f"Labels continue after number 0003 ({_label(3)}), the highest "
         f"number any disc read here knows (discs read: {_label(3)}). If you "
-        f"hold a disc with a higher number, rebuild again from it before "
-        f"staging: move catalog.db, catalog.db-wal and catalog.db-shm "
+        f"hold a disc with a higher number, at any location, rebuild again "
+        f"from it before staging: move catalog.db, catalog.db-wal and catalog.db-shm "
         f"(those that are there) out of {output.parent}, then "
         f"{ONE_DRIVE.format(output=output)}"
     ) in said

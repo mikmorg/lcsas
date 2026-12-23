@@ -774,7 +774,12 @@ copy of the catalog as it was when that disc was made.
    mv ~/lcsas/catalog.db-wal ~/lcsas/catalog.db-shm ~/lcsas/catalog-before-rebuild/
    ```
 
-   Then put the data disc with the highest number in the drive and rebuild:
+   Then take the data disc with the highest number at any location, not
+   only among the discs nearest to you: each location has its own discs,
+   and the newest may be kept at the other one. A catalog rebuilt from a
+   lower number knows nothing of the discs staged after it, and the next
+   stage would give their label numbers to new volumes. Put that disc in
+   the drive and rebuild:
 
    ```bash
    lcsas catalog rebuild /media/$USER/ARCHIVE_BD25_2026_0005 --output ~/lcsas/catalog.db
@@ -850,7 +855,8 @@ command in short.
 ### With no drive on the catalog computer
 
 Rebuild on the computer with the drive, where LCSAS is installed, and copy the
-result. Put the data disc with the highest number in and run:
+result. Put in the data disc with the highest number at any location (the
+newest disc may be kept at the other location) and run:
 
 ```bash
 mkdir ~/catalog-rebuilt

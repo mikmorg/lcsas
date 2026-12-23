@@ -568,7 +568,8 @@ def cmd_catalog_rebuild(args: argparse.Namespace) -> int:
     # rebuild refuses an output that holds records, so the newer disc is
     # read in a new rebuild, once this catalog is moved aside.  The discs
     # are named by label: with one drive, the folders read are one mount
-    # point, holding another disc by now.
+    # point, holding another disc by now.  #1318: "at any location": with
+    # a collection for each location the newest disc may be at the other.
     if result.label_mark:
         from lcsas.db.rebuild import ONE_DRIVE_STEPS
 
@@ -578,7 +579,8 @@ def cmd_catalog_rebuild(args: argparse.Namespace) -> int:
         logger.info(
             "Labels continue after number %04d%s, the highest number any "
             "disc read here knows (discs read: %s). If you hold a disc with "
-            "a higher number, rebuild again from it before staging: move "
+            "a higher number, at any location, rebuild again from it before "
+            "staging: move "
             "%s, %s-wal and %s-shm (those that are there) out of %s, then "
             "%s", result.label_mark, seen,
             ", ".join(sorted(result.discs_read)), name, name, name,
