@@ -3880,25 +3880,31 @@ REM date, a disc made before rc17, and every META disc.  The marker is
 REM text off a disc: a count that is not a number of at most 6 digits,
 REM or a date of another form, is not used; a quote is made "#" first
 REM (see :read_marker).
+REM The lengths are tested on a padded copy (LO_P), one character at a
+REM place that exists: for a place past the end of the text wine's cmd
+REM gives the last character where Windows gives nothing, so
+REM "!MK_LO:~6!"=="" was never true there and no note was said.
 set "LO_N="
 set "LO_DATE="
 call :read_marker "%~1"
 if not defined MK_LO goto :eof
 set "MK_LO=!MK_LO:"=#!"
-if not "!MK_LO:~6!"=="" goto :eof
+set "LO_P=!MK_LO!#######"
+if not "!LO_P:~6,1!"=="#" goto :eof
 call :to_number "%MK_LO%" LO_N
 if not defined LO_N goto :eof
 if "%LO_N%"=="0" set "LO_N="
 if not defined LO_N goto :eof
 if not defined MK_LOD goto :eof
 set "MK_LOD=!MK_LOD:"=#!"
-if not "!MK_LOD:~16!"=="" goto :eof
-if not "!MK_LOD:~4,1!"=="-" goto :eof
-if not "!MK_LOD:~7,1!"=="-" goto :eof
-if not "!MK_LOD:~10,1!"==" " goto :eof
-if not "!MK_LOD:~13,1!"==":" goto :eof
-set "_T=!MK_LOD:~0,4!!MK_LOD:~5,2!!MK_LOD:~8,2!!MK_LOD:~11,2!!MK_LOD:~14,2!"
-if "!_T:~11,1!"=="" goto :eof
+set "LO_P=!MK_LOD!#################"
+if not "!LO_P:~16,1!"=="#" goto :eof
+if not "!LO_P:~0,16!"=="!MK_LOD!" goto :eof
+if not "!LO_P:~4,1!"=="-" goto :eof
+if not "!LO_P:~7,1!"=="-" goto :eof
+if not "!LO_P:~10,1!"==" " goto :eof
+if not "!LO_P:~13,1!"==":" goto :eof
+set "_T=!LO_P:~0,4!!LO_P:~5,2!!LO_P:~8,2!!LO_P:~11,2!!LO_P:~14,2!"
 set "LO_BAD="
 for /f "delims=0123456789" %%x in ("0%_T%") do set "LO_BAD=1"
 if defined LO_BAD goto :eof

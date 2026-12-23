@@ -1796,6 +1796,16 @@ def test_restore_bat_says_what_a_disc_leaves_out_in_restore_shs_words():
     assert 'set "MK_LOD=!MK_LOD:"=#!"' in read
     assert read.index('set "MK_LOD=!MK_LOD:"=#!"') < read.index(
         'for /f "delims=0123456789" %%x in ("0%_T%") do set "LO_BAD=1"')
+    # Their lengths are tested on a padded copy, one character at a
+    # place that exists.  For a place past the end of the text wine's
+    # cmd gives the last character where Windows gives nothing, so a
+    # test such as "!MK_LO:~6!"=="" passes on Windows and never under
+    # wine: the note was not said there (CI, #1319).
+    assert read.index('set "LO_P=!MK_LO!#######"') + 1 == read.index(
+        'if not "!LO_P:~6,1!"=="#" goto :eof')
+    assert read.index('set "LO_P=!MK_LOD!#################"') + 1 == read.index(
+        'if not "!LO_P:~16,1!"=="#" goto :eof')
+    assert not [ln for ln in read if "MK_LO:~" in ln or "MK_LOD:~" in ln], read
     assert "marker_field \"$1\" left_off)" in restore_sh
     assert "marker_field \"$1\" left_off_newest)" in restore_sh
 

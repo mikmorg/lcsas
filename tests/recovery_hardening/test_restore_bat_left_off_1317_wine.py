@@ -146,6 +146,20 @@ def _listed(set_dir: Path) -> list[str]:
     return sorted(p.name for p in (set_dir / "snapshots").iterdir())
 
 
+def _tools(prefix: _Wine, archive: _Archive, name: str) -> Path:
+    """``_tools_folder`` for a META disc that is read-only already.  The
+    copy to the tools folder keeps the modes of what it copies, and a
+    tools folder that cannot be written to is no tools folder: the
+    merge of a data disc's copy fails in it ("could not read ... on
+    that disc").  So the META disc is made read-only after the copy, as
+    the journey module's tests do."""
+    _make_writable(archive.meta)
+    try:
+        return _tools_folder(prefix, archive, name)
+    finally:
+        _make_read_only(archive.meta)
+
+
 class _TwoLocations:
     """The documents set, two backups, on the discs of two locations.
 
@@ -192,7 +206,7 @@ class _TwoLocations:
 
     def tools(self, prefix: _Wine, name: str) -> Path:
         """The tools folder as the copy from the META disc lays it out."""
-        return _tools_folder(prefix, _Archive(
+        return _tools(prefix, _Archive(
             self.meta, {LABEL_A: self.other, LABEL_B: self.behind},
             [self.docs]), name)
 
@@ -527,7 +541,7 @@ class _NoneListed:
                 "LCSAS_PASSWORD": self.docs.password, **extra}
 
     def tools(self, prefix: _Wine, name: str) -> Path:
-        return _tools_folder(prefix, _Archive(
+        return _tools(prefix, _Archive(
             self.meta, {LABEL_A: self.other, LABEL_B: self.behind},
             [self.docs, self.photos]), name)
 
