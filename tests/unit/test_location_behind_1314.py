@@ -87,12 +87,13 @@ def test_status_names_the_location_that_is_behind(tmp_path, capsys) -> None:
     # Not the advice for one set of volumes burned at two places.
     assert "burn the same volumes" not in out
     assert "lcsas burn --session <id> --location <location>" not in out
+    # The stage named is the one that takes them: the bank's, not either.
     assert (
         "WARNING: 3 pack(s) (192 bytes) exist on only one disc. Each "
         "collection has its own volumes, so the second disc comes from a "
-        "stage of the collection that lacks them ('lcsas stage "
-        "--collection <bank|home>'), then a burn; 'lcsas location list' "
-        "shows which location is behind."
+        "stage of the collection whose location is behind ('lcsas stage "
+        "--collection bank'), then a burn. 'lcsas status --redundancy' "
+        "lists them by volume."
     ) in out
 
 
@@ -122,8 +123,19 @@ def test_the_line_never_sends_the_owner_to_an_empty_stage(
     finally:
         conn.close()
     out = _status(cfg, capsys)
-    assert "is behind" not in out
+    assert "Bank_Box is behind" not in out
     assert "lcsas burn --session" in out
+    # No line of status names a stage: not the single-disc warning either
+    # (it named 'lcsas stage --collection <bank|home>').
+    assert "lcsas stage" not in out
+    assert (
+        "WARNING: 3 pack(s) (192 bytes) exist on only one disc. Each "
+        "collection has its own volumes, and no collection's stage takes "
+        "them now: either a volume with them is staged for another "
+        "location and waits for its disc (the burn is named above), or one "
+        "location only is to hold them. 'lcsas status --redundancy' lists "
+        "them by volume."
+    ) in out
     assert _stage(cfg, "--collection", "bank") == 1
     assert "is not up to date" in capsys.readouterr().out
 
@@ -166,9 +178,13 @@ def test_all_current_keeps_the_closing_line(tmp_path, capsys) -> None:
     finally:
         conn.close()
     out = _status(cfg, capsys)
-    assert "is behind" not in out
+    assert "Bank_Box is behind" not in out
     assert "is in no collection" not in out  # 'work' is retired
     assert "Nothing waits to be staged or burned." in out
+    # One collection, one location: the single-disc warning names no
+    # stage, which would answer "No packs need staging".
+    assert "no collection's stage takes them now" in out
+    assert "comes from a stage of the collection" not in out
 
 
 def test_scan_names_the_location_that_is_behind(tmp_path, capsys) -> None:
@@ -195,6 +211,7 @@ def test_scan_names_the_location_that_is_behind(tmp_path, capsys) -> None:
 def test_tables_in_no_collection(tmp_path) -> None:
     cfg, _db = _setup(tmp_path, _BANK)
     assert tables_in_no_collection(load_config(cfg)) == ["work"]
+    (tmp_path / "plain").mkdir()
     plain, _db = _setup(tmp_path / "plain")
     assert tables_in_no_collection(load_config(plain)) == []
 

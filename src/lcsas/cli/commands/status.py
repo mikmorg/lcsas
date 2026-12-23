@@ -1622,16 +1622,29 @@ def _cmd_status(args: argparse.Namespace) -> int:
         # #1314: with collections the same volumes are not burned at the
         # other location: it may keep another media type, other backup
         # sets and a minimum fill.  Each collection is staged by itself.
+        # Only a collection whose stage takes packs now is named
+        # (:func:`locations_behind`): any other stage answers "No packs
+        # need staging" (#1318 item 4).
+        if behind:
+            how = (
+                "so the second disc comes from a stage of the collection "
+                "whose location is behind ("
+                + " or ".join(f"'lcsas stage --collection {b.collection}'"
+                              for b in behind)
+                + "), then a burn.")
+        else:
+            how = (
+                "and no collection's stage takes them now: either a "
+                "volume with them is staged for another location and waits "
+                "for its disc (the burn is named above), or one location "
+                "only is to hold them.")
         logger.warning(
             "WARNING: %d pack(s) (%s) exist on only one disc. Each "
-            "collection has its own volumes, so the second disc comes "
-            "from a stage of the collection that lacks them ('%s'), then "
-            "a burn; 'lcsas location list' shows which location is "
-            "behind. 'lcsas status --redundancy' lists them by volume.%s",
+            "collection has its own volumes, %s 'lcsas status --redundancy' "
+            "lists them by volume.%s",
             len(single_disc_packs),
             _size_text(sum(p.size_bytes for p in single_disc_packs)),
-            stage_command(ANY_LOCATION),
-            single_tail,
+            how, single_tail,
         )
     elif single_disc_packs and single_disc_burn:
         logger.warning(
