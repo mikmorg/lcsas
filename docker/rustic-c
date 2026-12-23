@@ -25,6 +25,16 @@
 # is a new container ID, and every snapshot looks like another computer's
 # to rustic's grouping and to LCSAS (#1191).
 #
+# It runs as you, with every group you are in (--group-add): a file you
+# can read only through one of your groups is backed up, as it would be
+# outside the container (#1314).  A file rustic cannot read is NOT backed
+# up: rustic prints "[WARN] ignoring error ... Permission denied", saves
+# the snapshot without it and exits 0.  Read the output for such a line.
+#
+# rustic runs without its cache here (RUSTIC_NO_CACHE): the container has
+# no home folder to keep one in, and the mirror is a local folder.  To use
+# one, pass --cache-dir with a folder under LCSAS_ROOT.
+#
 # LCSAS_ROOT is a single mount on purpose.  staging/builder.py hardlinks packs
 # out of the mirror, and utils/fs.py silently falls back to a full copy on
 # EXDEV — mounting the mirror and the staging area separately makes the container
@@ -36,7 +46,7 @@ IMAGE="${LCSAS_IMAGE:-lcsas:host-a}"
 ROOT="${LCSAS_ROOT:-/srv/lcsas}"
 
 if [ "$#" -eq 0 ]; then
-    sed -n '3,32p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,42p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
 fi
 
@@ -68,6 +78,26 @@ fi
 # -w pins the container cwd to $ROOT so relative paths resolve somewhere
 # predictable rather than against the container's default working directory.
 args+=( -u "$(id -u):$(id -g)" -v "$ROOT:$ROOT" -w "$ROOT" )
+
+# #1314: "-u uid:gid" alone drops every other group of the user, so a file
+# readable only through a group was skipped in the container with a [WARN]
+# line, in a backup that exited 0.  Give the container each of them.
+primary_group="$(id -g)"
+for group in $(id -G); do
+    [ "$group" = "$primary_group" ] || args+=( --group-add "$group" )
+done
+
+# The image has no user or home folder for your uid, so rustic has nowhere
+# to keep its cache and would say so on every run.  A warning printed every
+# time teaches the reader to skip warnings, and the one that matters is a
+# warning too (above).  So: no cache, unless you name one yourself.
+use_cache=0
+for arg in "$@"; do
+    case "$arg" in
+        --cache-dir|--cache-dir=*|--no-cache) use_cache=1 ;;
+    esac
+done
+[ "$use_cache" -eq 1 ] || args+=( -e RUSTIC_NO_CACHE=true )
 
 # A stable hostname: the one rustic writes into every snapshot (see above).
 args+=( --hostname "${LCSAS_HOSTNAME:-$(uname -n)}" )
