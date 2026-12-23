@@ -435,13 +435,29 @@ from the mirror by the next plain `lcsas stage`.
 
 **A stage never burns a [retired repository](#retire-a-repository)
 again.** If the damaged disc holds packs of a retired repository, the
-replacement carries your live repositories only, and the stage says where
-the retired repository's discs are. To give the location a disc of it while
-its mirror still exists, follow the steps under
+replacement carries your live repositories only, and the stage says so
+and says where the retired repository's discs are. (A stage of a
+collection says it too, though no collection lists a retired repository.)
+From then on the location lacks those packs for good, and LCSAS counts
+them apart instead of calling the location behind:
+
+- `lcsas location list` shows the location as `all current, lacks 2 of a
+  retired set`, and names the location to restore that set from;
+- `lcsas status` no longer asks for a re-burn of the old volume once the
+  replacement is burned, and says the same sentence;
+- the estate card says it in WHERE THE DISCS ARE: `Home_Shelf lacks 2
+  packs of the retired set family: restore it from Offsite_Safe.` Print
+  the card again, as `lcsas status` asks.
+
+To give the location a disc of the retired repository while its mirror
+still exists, follow the steps under
 [Retire a repository](#retire-a-repository). If the damaged disc was the
-last disc in service of some of its packs, `lcsas stage` stops while the
-mirror is still there and prints the commands that burn them, or the
-`--repo` command that stages your other repositories now.
+last disc in service of some of its packs, a plain `lcsas stage` or
+`lcsas stage --for-location` stops while the mirror is still there and
+prints the commands that burn them, or the `--repo` command that stages
+your other repositories now. A stage of a collection does not stop: it
+prints a `WARNING` with the same commands and stages the collection's
+repositories.
 
 If the retired repository's mirror is gone, its packs cannot be burned
 again; the discs of it that are left are the ones to restore it from.

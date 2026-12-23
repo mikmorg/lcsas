@@ -51,7 +51,10 @@ def cmd_location(args: argparse.Namespace) -> int:
     with _open_catalog(args, config, mode="read" if reads else "write") as conn:
         if args.location_command == "list":
             from lcsas.db.locations import list_locations
-            from lcsas.db.queries import get_location_summary
+            from lcsas.db.queries import (
+                get_location_summary,
+                retired_packs_missing,
+            )
 
             locations = list_locations(conn)
             if not locations:
@@ -60,21 +63,39 @@ def cmd_location(args: argparse.Namespace) -> int:
 
             summaries = get_location_summary(conn)
             summary_map = {s["location"]: s for s in summaries}
+            # #1318: a retired set's missing packs are counted apart: no
+            # stage burns them again, so they are not "behind".
+            gaps = retired_packs_missing(conn)
+            retired_missing: dict[str, int] = {}
+            for gap in gaps:
+                retired_missing[gap.location] = (
+                    retired_missing.get(gap.location, 0) + gap.missing)
 
             on_no_disc = _packs_on_no_disc(conn)
             for loc in locations:
                 s = summary_map.get(loc.name, {"volumes": 0, "packs": 0, "missing": 0})
-                if s["missing"]:
-                    status = f"{s['missing']} packs behind"
+                apart = retired_missing.get(loc.name, 0)
+                behind = s["missing"] - apart
+                if behind:
+                    status = f"{behind} packs behind"
                 elif on_no_disc:
                     status = "holds every burned pack"
                 else:
                     status = "all current"
+                if apart and s["packs"]:
+                    status += f", lacks {apart} of a retired set"
                 logger.info(
                     "  %-20s %d volumes, %d packs, %s",
                     loc.name, s["volumes"], s["packs"], status,
                 )
             _log_retired_absent(conn)
+            for gap in gaps:
+                # A location with no disc of the set at all has the line
+                # above (#1020); one with no disc of anything, none.
+                if gap.held:
+                    logger.info(
+                        "%s A stage never burns a retired repository "
+                        "again.", gap.sentence())
             _log_packs_on_no_disc(conn)
 
         elif args.location_command == "add":

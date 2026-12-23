@@ -1704,6 +1704,7 @@ class BurnOrchestrator:
         max_volumes: int | None = None,
         media_types: Sequence[MediaType] | None = None,
         again: str | None = None,
+        collection: str | None = None,
     ) -> StageResult:
         """Stage all unarchived packs into ISOs, creating a burn session.
 
@@ -1801,7 +1802,16 @@ class BurnOrchestrator:
         # #1020: a stage never burns a retired repository again.  Before
         # the dry-run return, so the dry run plans what the real run does.
         retired_left_out: list[str] = []
-        if pack_sha256s is None:
+        if pack_sha256s is None and collection is not None and for_location:
+            # #1318: a collection's stage takes its own repositories
+            # only, so the check saw none of a retired repository's packs
+            # and said nothing of them: the stage ended "No packs need
+            # staging." while the location lacked packs of a retired set.
+            # The check reads what the location lacks, before that filter.
+            _live, retired_left_out = self._leave_out_retired(
+                self._gather_packs_for_staging(for_location=for_location),
+                for_location, None, collection=collection)
+        elif pack_sha256s is None:
             packs_to_stage, retired_left_out = self._leave_out_retired(
                 packs_to_stage, for_location, repo_ids)
 
@@ -4463,8 +4473,17 @@ class BurnOrchestrator:
         packs: list[Pack],
         for_location: str | None,
         repo_ids: list[str] | None,
+        *,
+        collection: str | None = None,
     ) -> tuple[list[Pack], list[str]]:
         """#1020: a stage never burns a retired repository again.
+
+        #1318: for a stage of *collection*, *packs* is everything its
+        location lacks, whatever repository, and nothing is refused: a
+        collection never lists a retired repository, so its stage cannot
+        burn those packs and has no way round a refusal.  Packs on no
+        disc in service whose mirror is still there get a WARNING with
+        the way to burn them.
 
         Its packs on a disc in service (a durable volume: the stage
         pool's own rule) are left out with a line saying where its discs
@@ -4528,6 +4547,21 @@ class BurnOrchestrator:
             path = retired_mirror(join, repo) if unheld else None
             if path is None:
                 continue
+            if collection is not None:
+                logger.warning(
+                    "WARNING: %d pack(s) of retired repository '%s' are on "
+                    "no disc in service, and a stage of collection '%s' "
+                    "does not take them: a stage never burns a retired "
+                    "repository. Its mirror is still at %s. To burn them, "
+                    "%s, run 'lcsas repo activate %s', run 'lcsas stage%s "
+                    "--repo %s' (it uses the [defaults] media type) and "
+                    "burn, then run 'lcsas repo retire %s' and remove the "
+                    "table.",
+                    len(unheld), repo.name, collection, path,
+                    retired_table_step(join, repo), join.ref(rid), flag,
+                    join.ref(rid), join.ref(rid),
+                )
+                continue
             other = (f" To stage your other repositories now, run: lcsas "
                      f"stage{flag} --repo {' '.join(live)}" if live else "")
             raise StagingError(
@@ -4546,7 +4580,8 @@ class BurnOrchestrator:
                       if p.repo_id == rid and p.pack_id not in held_ids]
             held = [p for p in mine
                     if p.repo_id == rid and p.pack_id in held_ids]
-            if unheld:
+            if unheld and (collection is None
+                           or retired_mirror(join, repo) is None):
                 logger.warning(
                     "WARNING: %d pack(s) of retired repository '%s' are on "
                     "no disc in service, and its mirror is gone, so they "
@@ -4563,8 +4598,14 @@ class BurnOrchestrator:
                     "stay on the discs%s. %s",
                     len(held), repo.name,
                     f" for {for_location}" if for_location else "", where,
-                    retired_mirror_line(join, repo, where=where_to,
-                                        again=again),
+                    retired_mirror_line(
+                        join, repo, where=where_to,
+                        # #1318: a collection's stage never takes them,
+                        # active or not: the stage that does is named.
+                        again=again if collection is None else (
+                            f"run 'lcsas stage{flag} --repo "
+                            f"{join.ref(rid)}' (it uses the [defaults] "
+                            f"media type) and burn it")),
                 )
         return ([p for p in packs if p.repo_id not in retired],
                 [retired[rid].name for rid in order])

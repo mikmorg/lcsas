@@ -971,19 +971,25 @@ def get_packs_missing_at_location(
 
 def volume_packs_missing_at(
     conn: sqlite3.Connection, volume_ids: Collection[int], location: str,
+    *, live_only: bool = False,
 ) -> int:
     """How many packs of the volumes *volume_ids* (not pruned) no
     in-service disc at *location* holds (#1009): what *location* lacks of
     them since their discs there went out of service, whether or not
-    another location has them."""
+    another location has them.  With *live_only*, a retired repository's
+    packs are not counted (#1318): no stage burns them again, so they
+    are not what a new volume gives back."""
     if not volume_ids:
         return 0
     marks = ",".join("?" * len(volume_ids))
+    live = ("" if not live_only else
+            " AND p.repo_id NOT IN (SELECT repo_id FROM repositories "
+            "WHERE status = 'retired')")
     return int(conn.execute(
         f"""SELECT COUNT(DISTINCT p.pack_id) FROM packs p
            JOIN volume_packs vp ON vp.pack_id = p.pack_id
            WHERE vp.volume_id IN ({marks}) AND p.is_pruned = 0
-             AND NOT {_HELD_AT_LOCATION}""",
+             AND NOT {_HELD_AT_LOCATION}{live}""",
         (*volume_ids, location),
     ).fetchone()[0])
 
@@ -1035,6 +1041,94 @@ def get_location_summary(
             "missing": int(total_archived) - int(held),
         })
     return out
+
+
+class RetiredMissing(NamedTuple):
+    """#1318: the archived packs of one retired repository that one
+    location does not hold (:func:`retired_packs_missing`)."""
+
+    location: str
+    #: The retired repository's name and catalog ID.
+    name: str
+    repo_id: str
+    #: Its archived packs not held at the location, and those held.
+    missing: int
+    held: int
+    #: The locations that hold every archived pack of it, sorted.
+    complete_at: tuple[str, ...]
+
+    @property
+    def restore_from(self) -> str:
+        """Where an heir restores it from: "A", "A or B", or every
+        location's discs together when none holds all of it."""
+        if not self.complete_at:
+            return "every location's discs together"
+        if len(self.complete_at) == 1:
+            return self.complete_at[0]
+        return (", ".join(self.complete_at[:-1])
+                + f" or {self.complete_at[-1]}")
+
+    def sentence(self, quote: str = "'") -> str:
+        """"X lacks N pack(s) of the retired set 'S': restore it from
+        Y." for the owner; the estate card passes no *quote*."""
+        packs = "pack" if self.missing == 1 else "packs"
+        return (f"{self.location} lacks {self.missing} {packs} of the "
+                f"retired set {quote}{self.name}{quote}: restore it from "
+                f"{self.restore_from}.")
+
+
+def retired_packs_missing(conn: sqlite3.Connection) -> list[RetiredMissing]:
+    """Each location that lacks archived packs of a retired repository,
+    by location, then repository name (#1318).
+
+    A stage never burns a retired repository again (#1020), so these
+    packs stay missing there whatever is staged: a disc that held them
+    was lost or deprecated, or the location never had a disc of the
+    set.  They are counted apart from the packs a stage for the location
+    takes, so that a location that holds every live set does not read as
+    behind for good.  A location is any registered one or one a disc
+    record names; "archived" and "held" are as in
+    :func:`get_location_summary`.  Empty on a catalog with no retired
+    repository.
+    """
+    retired = conn.execute(
+        "SELECT repo_id, name FROM repositories WHERE status = 'retired' "
+        "ORDER BY name, repo_id").fetchall()
+    if not retired:
+        return []
+    names = [str(r[0]) for r in conn.execute(
+        """SELECT name FROM locations
+           UNION
+           SELECT location FROM volume_copies
+           ORDER BY 1""")]
+    found: list[RetiredMissing] = []
+    per_repo: dict[str, dict[str, tuple[int, int]]] = {}
+    for repo_id, _name in retired:
+        total = int(conn.execute(
+            f"""SELECT COUNT(*) FROM packs p
+               WHERE p.repo_id = ? AND p.is_pruned = 0
+                 AND {_HAS_DURABLE_LINK}""", (repo_id,)).fetchone()[0])
+        if not total:
+            continue
+        counts: dict[str, tuple[int, int]] = {}
+        for location in names:
+            held = int(conn.execute(
+                f"""SELECT COUNT(*) FROM packs p
+                   WHERE p.repo_id = ? AND {_HELD_AT_LOCATION}""",
+                (repo_id, location)).fetchone()[0])
+            counts[location] = (total - held, held)
+        per_repo[str(repo_id)] = counts
+    for location in names:
+        for repo_id, name in retired:
+            counts = per_repo.get(str(repo_id), {})
+            missing, held = counts.get(location, (0, 0))
+            if not missing:
+                continue
+            complete = tuple(sorted(
+                loc for loc, (m, h) in counts.items() if m == 0 and h > 0))
+            found.append(RetiredMissing(
+                location, str(name), str(repo_id), missing, held, complete))
+    return found
 
 
 # ---------------------------------------------------------------------------

@@ -186,6 +186,11 @@ class DiscLocation:
     #: The location holds every archived pack (none missing there):
     #: its discs alone hold every backup set.
     complete: bool = False
+    #: #1318: the only packs missing there are a retired set's, which no
+    #: stage burns again: one sentence for each set, "X lacks N packs of
+    #: the retired set S: restore it from Y."  Such a location is not
+    #: complete, and not behind either: it restores every live set.
+    lacks_retired: tuple[str, ...] = ()
 
     def unburned(self) -> DiscLocation:
         """This location as the fingerprint sees it: no count.  Whether
@@ -194,7 +199,8 @@ class DiscLocation:
         (#1313), so a location that turns complete, or falls behind,
         dates the card."""
         return DiscLocation(self.name, None, self.media_types,
-                            complete=self.complete)
+                            complete=self.complete,
+                            lacks_retired=self.lacks_retired)
 
 
 def card_disc_locations(
@@ -213,7 +219,7 @@ def card_disc_locations(
         STATUS_DEPRECATED,
         STATUS_VERIFIED,
     )
-    from lcsas.db.queries import get_location_summary
+    from lcsas.db.queries import get_location_summary, retired_packs_missing
 
     burned = (
         STATUS_BURNED, STATUS_VERIFIED, STATUS_CONSOLIDATING,
@@ -230,6 +236,7 @@ def card_disc_locations(
             burned,
         ).fetchall()
         summary = get_location_summary(conn)
+        gaps = retired_packs_missing(conn)
     except sqlite3.Error as e:
         logger.debug("Disc locations for the estate card skipped: %s", e)
         return ()
@@ -242,9 +249,22 @@ def card_disc_locations(
         str(s["location"]) for s in summary
         if s["packs"] > 0 and s["missing"] == 0
     }
+    # #1318: a location whose missing packs are all a retired set's.
+    missing = {str(s["location"]): int(s["missing"]) for s in summary}
+    retired_missing: dict[str, int] = {}
+    for gap in gaps:
+        retired_missing[gap.location] = (
+            retired_missing.get(gap.location, 0) + gap.missing)
+    lacks = {
+        name: tuple(g.sentence(quote="") for g in gaps
+                    if g.location == name)
+        for name, count in retired_missing.items()
+        if count and count == missing.get(name)
+    }
     return tuple(
         DiscLocation(name, discs[name], tuple(sorted(media[name])),
-                     complete=name in complete)
+                     complete=name in complete,
+                     lacks_retired=lacks.get(name, ()))
         for name in sorted(discs)
     )
 

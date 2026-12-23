@@ -272,7 +272,10 @@ def _reburn_needs(conn: sqlite3.Connection) -> list[ReburnNeed]:
     Once the remedy is done -- the volume's packs were staged again for
     that location (``stage --for-location``) or are on another disc there
     -- a location with no disc of it in service needs nothing more from
-    it and it is not listed.
+    it and it is not listed.  A retired repository's packs do not keep it
+    listed (#1318): no stage burns them again, so the re-burn was asked
+    for good; what the location lacks of a retired set is said apart
+    (:func:`~lcsas.db.queries.retired_packs_missing`).
     """
     from lcsas.db.queries import get_unarchived_or_missing_at_location
     from lcsas.db.sessions import retained_iso_session
@@ -361,9 +364,12 @@ def _reburn_needs(conn: sqlite3.Connection) -> list[ReburnNeed]:
             by_place[(vid, UNKNOWN_LOCATION)] = ("VERIFY_FAIL", label, seq)
 
     missing_at: dict[str, set[int]] = {}
+    retired = {str(r[0]) for r in conn.execute(
+        "SELECT repo_id FROM repositories WHERE status = 'retired'")}
 
     def remedied(vid: int, loc: str) -> bool:
-        """The packs of the volume are all held at *loc* again."""
+        """The packs of the volume that a stage can burn again (not a
+        retired repository's, #1318) are all held at *loc* again."""
         packs = {int(r[0]) for r in conn.execute(
             "SELECT pack_id FROM volume_packs WHERE volume_id = ?", (vid,)
         )}
@@ -371,6 +377,7 @@ def _reburn_needs(conn: sqlite3.Connection) -> list[ReburnNeed]:
             missing_at[loc] = {
                 p.pack_id
                 for p in get_unarchived_or_missing_at_location(conn, loc)
+                if p.repo_id not in retired
             }
         return bool(packs) and not packs & missing_at[loc]
 
@@ -947,9 +954,10 @@ def _lost_discs(conn: sqlite3.Connection) -> _LostDiscs:
     by_location: dict[str, list[int]] = {}
     for d in found:
         by_location.setdefault(d.location, []).append(d.volume_id)
+    # #1318: not a retired repository's packs: no stage gives them back.
     lacking = {
         loc: n for loc, vids in sorted(by_location.items())
-        if (n := volume_packs_missing_at(conn, vids, loc))
+        if (n := volume_packs_missing_at(conn, vids, loc, live_only=True))
     }
     return _LostDiscs(list(found), lacking)
 
@@ -1331,6 +1339,14 @@ def _cmd_status(args: argparse.Namespace) -> int:
         behind = locations_behind(conn, config, status_join)
         # #1318: the active repositories no collection lists.
         outside = _outside_collections(config, status_join)
+        # #1318: what a location that keeps discs lacks of a retired
+        # set, said apart from what a stage gives back.
+        from lcsas.db.queries import retired_packs_missing
+        from lcsas.db.repos import locations_keeping_discs
+
+        keeping = set(locations_keeping_discs(conn))
+        retired_gaps = [g for g in retired_packs_missing(conn)
+                        if g.location in keeping]
         # #1009: how many meta discs are in service, and where.
         from lcsas.db.meta_discs import (
             has_meta_discs_table,
@@ -1634,6 +1650,12 @@ def _cmd_status(args: argparse.Namespace) -> int:
             "WARNING: could not tell whether [repos.%s] is registered: %s. "
             "Check that the mirrors are mounted, then run 'lcsas status' "
             "again.", u.table, u.say)
+    for gap in retired_gaps:
+        # A fact that stays, not a step to take: no WARNING.
+        logger.info(
+            "%s A stage never burns a retired repository again, so no "
+            "new volume gives them back; the estate card says the same.",
+            gap.sentence())
     # #1318: a repository no collection lists reaches no disc.
     from lcsas.config.settings import no_collection_warning
 

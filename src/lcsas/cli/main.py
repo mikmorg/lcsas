@@ -298,7 +298,13 @@ def _where_the_discs_are_lines(
 
     #1313: a location whose discs do not hold every backup (it is
     behind another, lost a disc, or keeps only some backup sets) is
-    named, with the discs to use instead and the disc to start with."""
+    named, with the discs to use instead and the disc to start with.
+
+    #1318: a location that lacks only packs of a retired set is not one
+    of those: it restores every live set, and no stage ever burns a
+    retired set again, so it would be named for good.  It gets one
+    sentence for each such set: what it lacks and where to restore it
+    from."""
     from lcsas.config.media import media_type_text
 
     lines = ["", "WHERE THE DISCS ARE"]
@@ -324,7 +330,11 @@ def _where_the_discs_are_lines(
             "enough.", "  ", "  ")
     # #1313: a location whose discs lack what other discs hold is
     # named, with the discs to use instead.
-    behind = [loc.name for loc in locations if not loc.complete]
+    behind = [loc.name for loc in locations
+              if not loc.complete and not loc.lacks_retired]
+    for loc in locations:
+        for sentence in loc.lacks_retired:
+            lines += _card_lines(sentence, "  ", "  ")
     if behind and complete:
         every = ("both locations'" if len(locations) == 2
                  else "every location's")

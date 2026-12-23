@@ -424,6 +424,7 @@ def cmd_stage(args: argparse.Namespace) -> int:
                     max_volumes=max_volumes,
                     media_types=media_types,
                     again=_stage_again_command(args, collection),
+                    collection=collection.name if collection else None,
                 )
             except KeyboardInterrupt:
                 # #968: stage() names the volumes it kept; with none kept,
