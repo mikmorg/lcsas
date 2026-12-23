@@ -122,7 +122,7 @@ def test_status_names_a_location_with_data_discs_and_no_meta_disc(
     # Office keeps no data disc: nothing is asked of it; and the disc
     # recorded just now is this release's.
     assert "Office keeps data discs" not in flat
-    assert "was made by LCSAS" not in flat
+    assert "was recorded with LCSAS" not in flat
 
     assert _cli(cfg, "meta", "record", "--location", "Home") == 0
     caplog.clear()
@@ -133,23 +133,29 @@ def test_status_names_a_location_with_data_discs_and_no_meta_disc(
 def test_status_names_a_meta_disc_of_another_release(
     cfg: Path, caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """#1318 item 11: the META disc at Home was made by an older
-    release; the one at Office by this one."""
+    """#1318 item 11: the META disc at Home was recorded with an older
+    release; the one at Office with this one.  The catalog knows the
+    release that ran 'meta record', not the one that made the disc, and
+    the words say so."""
     import lcsas
 
     c = get_connection(cfg.parent / "catalog.db")
     try:
-        record_meta_disc(c, "Home", burn_date="2026-03-04",
-                         lcsas_version="0.9.0")
+        old = record_meta_disc(c, "Home", burn_date="2026-03-04",
+                               lcsas_version="0.9.0")
         record_meta_disc(c, "Office", burn_date="2026-05-06",
                          lcsas_version=lcsas.__version__)
         assert meta_disc_warnings(c, lcsas.__version__) == [
             "WARNING: the newest META disc at Home (burned 2026-03-04) was "
-            "made by LCSAS 0.9.0; the release in use is "
+            "recorded with LCSAS 0.9.0; the release in use is "
             f"{lcsas.__version__}. A META disc holds the restore tools of "
             "the release that made it. Make a new one for Home with this "
             "release, keep the old one beside it, and record the new one "
-            "with 'lcsas meta record --location Home'."]
+            "with 'lcsas meta record --location Home'. If the disc there "
+            f"was already made with LCSAS {lcsas.__version__}, record it "
+            "again with that command and --burn-date 2026-03-04, then take "
+            "the old record out of service with 'lcsas disc deprecate "
+            f"LCSAS_META Home --disc-number {old.id}'."]
     finally:
         c.close()
     caplog.clear()
@@ -162,7 +168,59 @@ def test_status_names_a_meta_disc_of_another_release(
     assert _cli(cfg, "meta", "record", "--location", "Home") == 0
     caplog.clear()
     assert _cli(cfg, "status") == 0
-    assert "was made by LCSAS" not in caplog.text
+    assert "was recorded with LCSAS" not in caplog.text
+
+
+def test_a_meta_disc_of_this_release_recorded_again_ends_the_warning(
+    cfg: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The disc at Home is this release's, but was recorded while an
+    older release ran: the warning's second way out, as it prints it.
+    It does not warn for ever."""
+    c = get_connection(cfg.parent / "catalog.db")
+    try:
+        old = record_meta_disc(c, "Home", burn_date="2026-03-04",
+                               lcsas_version="0.9.0")
+    finally:
+        c.close()
+    assert _cli(cfg, "meta", "record", "--location", "Home",
+                "--burn-date", "2026-03-04") == 0
+    assert _cli(cfg, "disc", "deprecate", "LCSAS_META", "Home",
+                "--disc-number", str(old.id), "--yes") == 0
+    caplog.clear()
+    assert _cli(cfg, "status") == 0
+    assert "was recorded with LCSAS" not in caplog.text
+    assert "keeps data discs" not in caplog.text
+
+
+def test_only_a_location_with_a_disc_of_a_durable_volume_is_asked(
+    cfg: Path,
+) -> None:
+    """The locations are those the estate card names
+    (locations_keeping_discs): a disc in service of a volume that is not
+    durable (still STAGING, say) does not make its location one that
+    "keeps data discs"."""
+    from lcsas.db.repos import locations_keeping_discs
+    from lcsas.db.volume_copies import add_volume_copy
+    from lcsas.db.volumes import create_volume
+
+    c = get_connection(cfg.parent / "catalog.db")
+    try:
+        c.execute("INSERT OR IGNORE INTO locations (name) VALUES ('Shed')")
+        vol = create_volume(c, label="NOT_YET_0001", uuid="u-shed",
+                            media_type="TEST_TINY", capacity_bytes=1000,
+                            location="Shed", status="STAGING")
+        add_volume_copy(c, vol.volume_id, "Shed")
+        c.commit()
+        assert "Shed" not in locations_keeping_discs(c)
+        record_meta_disc(c, "Office", lcsas_version="1.0.0")
+        lines = meta_disc_warnings(c, "1.0.0")
+        assert not any("Shed" in line for line in lines)
+        assert [line.split(" keeps ")[0] for line in lines] == [
+            f"WARNING: {loc}" for loc in locations_keeping_discs(c)
+            if loc != "Office"]
+    finally:
+        c.close()
 
 
 def test_no_meta_disc_recorded_asks_for_the_first_record_only(
