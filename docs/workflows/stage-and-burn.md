@@ -339,6 +339,11 @@ machines, or when staging in advance for an unattended burn.
    next stage (#965). A collection may set it as `max_volumes`; the flag
    overrides it. See
    [Staging space and `--max-volumes`](#staging-space-and---max-volumes).
+   The space left on the last volume staged is then filled with extra
+   copies of packs the location already has (#1322), unless
+   `fill_last_volume = false` or `--no-fill` says otherwise. They change
+   nothing in the plan. See
+   [Extra copies on the last disc](collections.md#extra-copies-on-the-last-disc).
 5. `--dry-run` / `-n` — compute the bin-pack plan and report it, with
    the free space the real run needs in the staging area and the space
    free now, then exit without touching the staging area, the catalog,

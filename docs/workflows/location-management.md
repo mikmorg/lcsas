@@ -20,7 +20,7 @@ disc is in hand.
 
 1. [`lcsas location add`](#lcsas-location-add)
 2. [`lcsas location list`](#lcsas-location-list)
-3. [`lcsas location status`](#lcsas-location-status) (and `lcsas location discs`)
+3. [`lcsas location status`](#lcsas-location-status) (and `lcsas location discs`, `lcsas location copies`)
 4. [`lcsas location move`](#lcsas-location-move) (and `lcsas location merge`)
 5. [`lcsas disc deprecate` / `lcsas disc destroy`](#lcsas-copy-deprecate--lcsas-copy-destroy) (and `lcsas disc reinstate`)
 6. [Multi-copy sync via `--for-location`](#multi-copy-sync-via---for-location)
@@ -116,7 +116,10 @@ summary (volume count, pack count, packs behind the whole archive).
    `all current`, `holds every burned pack` (when some packs are on no
    disc at all) or `<N> packs behind` (the `"list"` branch of
    `cmd_location()`). A location with no disc in service shows every
-   archived pack as behind. A last line counts the packs on no disc at
+   archived pack as behind. Under a location that holds packs, a second
+   line says how many of them are on one disc in service there, on two, and
+   on three or more: `copies: 95 packs on 1 disc, 210 on 2, 0 on 3 or more`
+   (#1322, `copies_histogram` in `src/lcsas/db/pack_copies.py`). A last line counts the packs on no disc at
    all, staged or not (#968).
 
    The packs of a retired repository that a location lacks are counted
@@ -211,6 +214,44 @@ Location: Offsite_Safe
   of `cmd_location()` in `src/lcsas/cli/commands/location.py` and `src/lcsas/cli/parser.py`
 - `get_packs_at_location()` and `get_packs_missing_at_location()` in
   `src/lcsas/db/queries.py`
+
+---
+
+## `lcsas location copies`
+
+**Purpose:** Say how many discs at one location hold each pack (#1322).
+`location list` gives the totals for 1, 2, and 3 or more; this command gives
+them for each number, with sizes. For each repository it then gives the
+fewest copies that any pack of its newest backup has there: with 2 or more,
+one bad disc at that location loses nothing of that backup.
+
+```bash
+lcsas location copies Bank_Box
+lcsas location copies Bank_Box --repo family
+lcsas location copies Bank_Box --packs --max 1
+```
+
+- `--repo NAME`: only that repository.
+- `--max N`: only packs on N discs or fewer.
+- `--packs`: one line for each pack, the fewest copies first: the start of
+  its pack ID, its repository, its size, the number of copies, and the
+  labels of the discs there that hold it. A label with two discs there says
+  `(2 discs)`.
+
+A copy is a disc in service at the location, of a volume that is burned.
+Volumes that wait to be burned are not counted.
+
+Which packs the newest backup needs is in the mirror, behind the password.
+Without the config, the mirror or the repository's `password_file`, the
+command says that it cannot tell, and shows the rest.
+
+**Prerequisites:** a readable catalog, as for `location discs`.
+
+**Test coverage:** `tests/unit/test_extra_copies_1322.py::TestLocation`.
+
+**Source refs:** `_log_copies_at` and `_newest_backup_copies` in
+`src/lcsas/cli/commands/location.py`; `pack_discs` in
+`src/lcsas/db/pack_copies.py`.
 
 ---
 

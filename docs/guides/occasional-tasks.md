@@ -103,6 +103,7 @@ More detail, when you want it:
 lcsas location list
 lcsas location status Offsite_Safe
 lcsas location discs Offsite_Safe
+lcsas location copies Offsite_Safe
 lcsas status --redundancy
 lcsas status --stale-discs
 lcsas session list
@@ -111,11 +112,16 @@ lcsas config check
 ```
 
 - `location list` shows, for each location, how many volumes it holds and
-  whether it is `all current` or some packs `behind`.
+  whether it is `all current` or some packs `behind`, and how many of its
+  packs are on one disc there, on two, and on three or more.
 - `location status` shows what one location is missing.
 - `location discs` lists the discs kept at one location, with when each
   was burned and last read back and its media batch: the list to check
   against the shelf or the safe.
+- `location copies` shows the fewest copies that any pack of each
+  repository's newest backup has at one location: with 2 or more, one bad
+  disc there loses nothing of it. `--packs --max 1` lists the packs that
+  are on only one disc there, with its label.
 - `status --redundancy` lists the packs that are on fewer than two discs.
 - `status --stale-discs` lists the discs that were not read back within
   the last year.
