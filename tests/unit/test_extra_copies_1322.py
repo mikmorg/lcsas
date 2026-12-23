@@ -544,6 +544,20 @@ def box(tmp_path: Path) -> tuple[Path, Path]:
     return cfg, db
 
 
+def _without_the_new_pack(cfg: Path, db: Path) -> None:
+    """Take *box*'s 3000-byte pack out again: every pack of fam is then
+    on the disc at Bank_Box."""
+    conn = get_connection(db)
+    try:
+        conn.execute("DELETE FROM packs WHERE size_bytes = 3000")
+        conn.commit()
+    finally:
+        conn.close()
+    [path] = [p for p in (cfg.parent / "mirror" / "fam" / "data").rglob("*")
+              if p.is_file() and p.stat().st_size == 3000]
+    path.unlink()
+
+
 class TestStage:
     def test_the_last_volume_is_filled(self, box, capsys) -> None:
         cfg, db = box
@@ -639,7 +653,10 @@ class TestStage:
         assert 1000 in _sizes_on(db)[1]
 
     def test_a_retired_repository_gets_none(self, box) -> None:
+        """All its packs are on a disc: a stage refuses a retired
+        repository with a pack on none."""
         cfg, db = box
+        _without_the_new_pack(cfg, db)
         conn = get_connection(db)
         try:
             set_repo_status(conn, "fam", "retired")
@@ -659,15 +676,7 @@ class TestStage:
         from lcsas.burn.orchestrator import BurnOrchestrator
 
         cfg, db = box
-        conn = get_connection(db)
-        try:
-            conn.execute("DELETE FROM packs WHERE size_bytes = 3000")
-            conn.commit()
-        finally:
-            conn.close()
-        for p in (cfg.parent / "mirror" / "fam" / "data").rglob("*"):
-            if p.is_file() and p.stat().st_size == 3000:
-                p.unlink()
+        _without_the_new_pack(cfg, db)
         _mirror_pack(cfg.parent / "mirror" / "work" / "data", 70, 4000)
         asked: list[list[str]] = []
 
