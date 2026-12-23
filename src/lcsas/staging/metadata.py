@@ -841,6 +841,20 @@ def left_off_text(notes: Sequence[LeftOffNote]) -> str:
     return "".join(f"{line}\n" for line in out)
 
 
+#: VOLUME_INFO.txt's line just after the left-off sentences, where
+#: :meth:`HolographicInjector.rewrite_left_off` finds them.
+_VOLUME_INFO_WRITTEN = "This file was written when the volume was prepared"
+
+
+def _left_off_json(notes: Sequence[LeftOffNote]) -> list[dict[str, Any]]:
+    """volume_info.json's ``backups_left_off`` for *notes*."""
+    return [
+        {"repo_id": n.repo_id, "name": n.name, "count": n.count,
+         "newest": n.newest, "location": n.location}
+        for n in sorted(notes, key=lambda n: (n.name, n.repo_id))
+    ]
+
+
 def render_volume_info_txt(
     volume: Volume,
     packs: Sequence[Pack] = (),
@@ -1665,11 +1679,7 @@ class HolographicInjector:
         # is the one whose discs the stage counted (#1292), a fact of
         # the stage; it is not where this disc went (BURN-08, above).
         if left_off:
-            info["backups_left_off"] = [
-                {"repo_id": n.repo_id, "name": n.name, "count": n.count,
-                 "newest": n.newest, "location": n.location}
-                for n in sorted(left_off, key=lambda n: (n.name, n.repo_id))
-            ]
+            info["backups_left_off"] = _left_off_json(left_off)
 
         self._write_text("volume_info.json", json.dumps(info, indent=2))
 
@@ -1678,6 +1688,64 @@ class HolographicInjector:
         )
         text += _retired_sets_text(retired)
         self._write_text("VOLUME_INFO.txt", text)
+
+    def left_off_notes(self) -> list[LeftOffNote]:
+        """#1317: the notes this tree's volume_info.json carries
+        (``backups_left_off``), as :meth:`write_volume_info` wrote them;
+        none when the key is not there."""
+        info = json.loads(
+            (self._root / "volume_info.json").read_text(encoding="utf-8"))
+        return [
+            LeftOffNote(
+                repo_id=str(e["repo_id"]), name=str(e["name"]),
+                count=int(e["count"]), newest=str(e["newest"]),
+                location=str(e["location"]))
+            for e in info.get("backups_left_off", [])
+        ]
+
+    def rewrite_left_off(self, left_off: Sequence[LeftOffNote]) -> None:
+        """#1317: make volume_info.json and VOLUME_INFO.txt say *left_off*
+        in place of the notes they carry, and each set's marker the same
+        count and date; a set with no note loses its lines.
+
+        For a volume kept from a stage that stopped part-way
+        (``BurnOrchestrator._refinalise_round``): its lists were cut to
+        what the kept volumes complete after these files were written,
+        so the count they give can be too low, or missing.  Nothing else
+        in the three files changes: with the same notes they are byte
+        for byte what :meth:`write_volume_info` and the marker writer
+        wrote.
+        """
+        from lcsas.staging.repo_marker import rewrite_marker_left_off
+
+        info_path = self._root / "volume_info.json"
+        info = json.loads(info_path.read_text(encoding="utf-8"))
+        old = self.left_off_notes()
+        text = (self._root / "VOLUME_INFO.txt").read_text(encoding="utf-8")
+        head, found, tail = text.partition(_VOLUME_INFO_WRITTEN)
+        old_text = left_off_text(old)
+        if not found or not head.endswith(old_text):
+            raise StagingError(
+                f"VOLUME_INFO.txt in {self._root} is not as it was "
+                "written: its sentences about the backups left off this "
+                "disc cannot be brought up to date."
+            )
+        head = head[:len(head) - len(old_text)]
+        info.pop("backups_left_off", None)
+        if left_off:
+            info["backups_left_off"] = _left_off_json(left_off)
+        by_id = {n.repo_id: n for n in left_off}
+        for repo_id in sorted({n.repo_id for n in old} | set(by_id)):
+            repo_dir = self._metadata_dir / repo_id
+            if not (repo_dir / "LCSAS_BACKUP_SET.txt").is_file():
+                continue
+            note = by_id.get(repo_id)
+            rewrite_marker_left_off(
+                repo_dir, note.count if note else 0,
+                note.newest if note else "")
+        self._write_text("volume_info.json", json.dumps(info, indent=2))
+        self._write_text(
+            "VOLUME_INFO.txt", head + left_off_text(left_off) + found + tail)
 
     def write_retired_sets(self, retired: Sequence[RetiredSet]) -> None:
         """Write metadata/RETIRED_SETS.txt, the retired backup sets by id

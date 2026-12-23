@@ -140,7 +140,7 @@ from lcsas.staging.metadata import (
     mirror_metadata_problem,
     read_pack_list,
 )
-from lcsas.staging.repo_marker import repo_markers
+from lcsas.staging.repo_marker import read_repo_marker, repo_markers
 from lcsas.utils.fs import dir_size_bytes, ensure_dir, safe_remove_tree
 from lcsas.utils.hashing import sha256_file
 from lcsas.utils.labels import (
@@ -155,6 +155,11 @@ if TYPE_CHECKING:
     from lcsas.burn.next_step import BurnPlan
 
 _logger = logging.getLogger(__name__)
+
+#: #1317: what :meth:`BurnOrchestrator._refinalise_kept` needs to work
+#: out again what a kept volume leaves out: the walk's snapshot times by
+#: repo_id, and the location of each set the stage staged for one.
+_LeftOffCtx = tuple[Mapping[str, Mapping[str, str]], Mapping[str, str]]
 
 
 
@@ -2032,6 +2037,16 @@ class BurnOrchestrator:
                 iso_paths, checked_index, recorded_snaps,
             )
         except BaseException:
+            # #1317: the kept volumes' lists are cut to what they
+            # complete (_refinalise_kept), so what they say they leave
+            # out is worked out again, from the walk's snapshot times
+            # and each set's location in this stage: taken before the
+            # session's state goes.
+            left_off_ctx = (
+                self._snapshot_times,
+                {repo_id: where for repo_id in snapshot_needs
+                 if (where := self._location_of(repo_id)) is not None},
+            )
             self._snapshot_allow = None
             self._checked_index = None
             self._session_packs = None
@@ -2041,7 +2056,7 @@ class BurnOrchestrator:
             self._left_off = {}
             self._after_failed_stage(
                 session_id, session_dir, manifests, len(volume_plans),
-                snapshot_needs, key_before,
+                snapshot_needs, key_before, left_off_ctx=left_off_ctx,
             )
             raise
 
@@ -2515,6 +2530,7 @@ class BurnOrchestrator:
         planned: int,
         snapshot_needs: dict[str, dict[str, frozenset[str]]],
         key_before: Mapping[str, str] | None = None,
+        left_off_ctx: _LeftOffCtx | None = None,
     ) -> None:
         """Clean up after :meth:`stage` failed inside its session (#753).
 
@@ -2538,7 +2554,8 @@ class BurnOrchestrator:
         """
         try:
             self._conn.rollback()
-            self._refinalise_kept(session_id, session_dir, snapshot_needs)
+            self._refinalise_kept(session_id, session_dir, snapshot_needs,
+                                  left_off_ctx)
             kept = [
                 str(r[0]) for r in self._conn.execute(
                     "SELECT v.label FROM session_volumes sv "
@@ -2602,6 +2619,7 @@ class BurnOrchestrator:
         session_id: str,
         session_dir: Path,
         snapshot_needs: dict[str, dict[str, frozenset[str]]],
+        left_off_ctx: _LeftOffCtx | None = None,
     ) -> None:
         """Take off the kept volumes of a stopped stage the snapshots they
         cannot restore (#813), and the discs never made from their pack
@@ -2626,9 +2644,19 @@ class BurnOrchestrator:
         That ends: each round but the last deletes a volume.  A
         repository that was not filtered (no entry in *snapshot_needs*)
         keeps its snapshots.
+
+        #1317: a kept volume staged for a location says how many newer
+        backups its lists leave out (the set's marker, VOLUME_INFO.txt,
+        volume_info.json).  Those were written for the whole planned
+        session's list; with the list cut, the count is too low or
+        missing.  *left_off_ctx* (the walk's snapshot times by repo_id,
+        and each set's location in the stage) lets each round work the
+        notes out again for what the kept volumes complete, and a volume
+        whose three files say something else is rewritten and mastered
+        again like the others.
         """
         while self._refinalise_round(session_id, session_dir,
-                                     snapshot_needs):
+                                     snapshot_needs, left_off_ctx):
             pass
 
     def _refinalise_round(
@@ -2636,6 +2664,7 @@ class BurnOrchestrator:
         session_id: str,
         session_dir: Path,
         snapshot_needs: dict[str, dict[str, frozenset[str]]],
+        left_off_ctx: _LeftOffCtx | None = None,
     ) -> bool:
         """One round of :meth:`_refinalise_kept` over the volumes kept
         now.  True when a volume could not be mastered again and was
@@ -2650,6 +2679,7 @@ class BurnOrchestrator:
         if not rows:
             return False
         allow: dict[str, set[str]] = {}
+        kept_packs: set[str] = set()
         if snapshot_needs:
             placeholders = ",".join("?" * len(rows))
             kept_packs = {
@@ -2685,7 +2715,11 @@ class BurnOrchestrator:
                            in read_pack_list(path).packs.values()
                            for lab in labels)
                 ]
-                if not extra and not lists:
+                # #1317: what the volume should say its lists leave
+                # out, when it says something else.
+                notes = self._kept_left_off(
+                    staging_root, snapshot_needs, kept_packs, left_off_ctx)
+                if not extra and not lists and notes is None:
                     continue
                 update_session_volume_iso(
                     self._conn, session_id=session_id, volume_id=volume_id,
@@ -2697,6 +2731,8 @@ class BurnOrchestrator:
                     snap.unlink()
                 for path in lists:
                     keep_pack_list_labels(path, discs)
+                if notes is not None:
+                    HolographicInjector(staging_root).rewrite_left_off(notes)
                 self._master_volume(
                     staging_root, iso_output, str(label), volume_id,
                     MediaType[str(media_name)], session_id,
@@ -2722,6 +2758,46 @@ class BurnOrchestrator:
                 if lists else "",
             )
         return False
+
+    def _kept_left_off(
+        self,
+        staging_root: Path,
+        snapshot_needs: Mapping[str, Mapping[str, frozenset[str]]],
+        kept_packs: set[str],
+        left_off_ctx: _LeftOffCtx | None,
+    ) -> list[LeftOffNote] | None:
+        """#1317: the notes a kept volume's tree should carry now that
+        its lists hold what *kept_packs* complete, or None when it
+        carries exactly those already (also: a stage with no location,
+        whose discs say nothing).
+
+        The same rule as :meth:`_newer_left_off`, for the kept volumes'
+        packs in place of the planned session's.  The set's name is the
+        one in its marker in the tree, as the stage wrote it.
+        """
+        times, located = left_off_ctx or ({}, {})
+        if not located:
+            return None
+        injector = HolographicInjector(staging_root)
+        want: list[LeftOffNote] = []
+        for repo_id, location in sorted(located.items()):
+            needs = snapshot_needs.get(repo_id)
+            marker = read_repo_marker(staging_root / "metadata" / repo_id)
+            if needs is None or marker is None:
+                continue
+            note = newer_left_off(needs, kept_packs, times.get(repo_id, {}))
+            if note is not None:
+                want.append(LeftOffNote(
+                    repo_id=repo_id, name=marker.get("name", repo_id),
+                    count=note.count, newest=note.newest, location=location))
+
+        def _key(note: LeftOffNote) -> tuple[str, str]:
+            return (note.name, note.repo_id)
+
+        if sorted(want, key=_key) == sorted(injector.left_off_notes(),
+                                            key=_key):
+            return None
+        return want
 
     def _metadata_names(
         self,

@@ -31,6 +31,7 @@ import pytest
 
 from lcsas.config.settings import LCSASConfig
 from lcsas.db.models import Volume
+from lcsas.exceptions import StagingError
 from lcsas.packs.snapshot_coverage import (
     NewerLeftOff,
     SnapshotCoverage,
@@ -47,6 +48,7 @@ from lcsas.staging.repo_marker import (
     RepoMarker,
     parse_repo_marker,
     render_repo_marker,
+    write_repo_marker,
 )
 from tests.unit.test_stage_full_copy_1292 import (
     ALL,
@@ -355,6 +357,133 @@ def test_a_stage_with_no_location_writes_nothing(
             tree / "VOLUME_INFO.txt").read_text(encoding="utf-8")
         assert "backups_left_off" not in json.loads(
             (tree / "volume_info.json").read_text())
+
+
+# -- a volume kept from a stage that stopped part-way (review V1) ------------
+
+
+def _written(root: Path) -> list[bytes]:
+    return [(root / name).read_bytes() for name in (
+        "volume_info.json", "VOLUME_INFO.txt",
+        f"metadata/family/{MARKER_FILENAME}")]
+
+
+def _tree(root: Path, notes: list[LeftOffNote]) -> Path:
+    """A staging tree's three files that carry the notes, as a stage
+    writes them."""
+    by_id = {n.repo_id: n for n in notes}
+    note = by_id.get("family")
+    (root / "metadata" / "family").mkdir(parents=True)
+    write_repo_marker(root / "metadata" / "family", RepoMarker(
+        repo_id="family", name="family photos",
+        left_off=note.count if note else 0,
+        left_off_newest=note.newest if note else ""))
+    HolographicInjector(root).write_volume_info(
+        _volume(), repo_names={"family": "family photos"}, left_off=notes)
+    return root
+
+
+@pytest.mark.parametrize("before, after", [
+    (0, 3), (3, 5), (3, 0), (3, 3), (0, 0)])
+def test_rewriting_the_notes_gives_what_a_stage_would_have_written(
+    tmp_path: Path, before: int, after: int,
+) -> None:
+    """The marker, VOLUME_INFO.txt and volume_info.json of a kept tree,
+    brought to another count: byte for byte what a stage with that count
+    writes, whatever they said before."""
+    def notes(count: int) -> list[LeftOffNote]:
+        if not count:
+            return []
+        return [LeftOffNote(repo_id="family", name="family photos",
+                            count=count, newest=f"2026-12-2{count} 14:02",
+                            location="bank box")]
+
+    tree = _tree(tmp_path / "kept", notes(before))
+    injector = HolographicInjector(tree)
+    assert injector.left_off_notes() == notes(before)
+    injector.rewrite_left_off(notes(after))
+    assert _written(tree) == _written(_tree(tmp_path / "fresh", notes(after)))
+    assert injector.left_off_notes() == notes(after)
+
+
+def test_a_page_that_is_not_as_written_is_refused(tmp_path: Path) -> None:
+    tree = _tree(tmp_path / "kept", [])
+    (tree / "VOLUME_INFO.txt").write_text("another page\n", encoding="utf-8")
+    with pytest.raises(StagingError, match="not as it was written"):
+        HolographicInjector(tree).rewrite_left_off([])
+
+
+def _fail_the_second_mastering(orch) -> None:
+    real = orch._xorriso.create_iso.side_effect
+    calls = {"n": 0}
+
+    def _create_iso(source_dir, output_iso, volume_label, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise RuntimeError("xorriso failed")
+        return real(source_dir, output_iso, volume_label, **kwargs)
+
+    orch._xorriso.create_iso.side_effect = _create_iso
+
+
+def _kept_trees(orch, conn) -> list[Path]:
+    """The staging trees of the volumes the session keeps (the catalog
+    says which: the failed volume's tree may still be on disk)."""
+    session_dir = next(p for p in orch._config.staging_path.iterdir()
+                       if p.is_dir())
+    return [session_dir / str(row[0]) for row in conn.execute(
+        "SELECT v.label FROM session_volumes sv JOIN volumes v "
+        "USING (volume_id) ORDER BY v.label")]
+
+
+def test_a_kept_volume_of_a_failed_stage_says_what_its_list_leaves_out(
+    tmp_path, monkeypatch,
+) -> None:
+    """Every pack is on the home discs, and the bank stage plans all
+    three volumes: its discs would list every backup and say nothing.
+    The second volume fails.  The kept first volume's list is cut to
+    OLD and FIRST (#813), so it now leaves LAST and ALL out: its marker,
+    VOLUME_INFO.txt and volume_info.json say so, as a stage that had
+    planned only that volume would have written them."""
+    orch, conn, order, _home = _env(tmp_path, monkeypatch, home_burned=3)
+    _dated_coverage(monkeypatch, order)
+    _fail_the_second_mastering(orch)
+    with pytest.raises(RuntimeError, match="xorriso failed"):
+        orch.stage(for_location=BANK)
+    [tree] = _kept_trees(orch, conn)
+    assert _disc_snapshots(tree) == {OLD, FIRST}
+    fields = parse_repo_marker(_marker(tree))
+    assert fields["left_off"] == "2"
+    assert fields["left_off_newest"] == "2026-12-20 14:02"
+    page = _flat((tree / "VOLUME_INFO.txt").read_text(encoding="utf-8"))
+    assert ("When this disc was made, 2 newer backups of "
+            f"'{fields['name']}', the newest of 2026-12-20 14:02, were "
+            f"not yet on the discs kept at {BANK}.") in page
+    info = json.loads((tree / "volume_info.json").read_text())
+    assert info["backups_left_off"] == [{
+        "repo_id": "family", "name": fields["name"], "count": 2,
+        "newest": "2026-12-20 14:02", "location": BANK}]
+    # Mastered again after the three files changed (the third call).
+    assert orch._xorriso.create_iso.call_count == 3
+
+
+def test_a_kept_volume_of_a_failed_stage_with_no_location_says_nothing(
+    tmp_path, monkeypatch,
+) -> None:
+    """With no location the discs are not one location's list (#1292):
+    the kept volume's list is cut all the same, and nothing is added."""
+    orch, conn, order, _home = _env(tmp_path, monkeypatch)
+    _dated_coverage(monkeypatch, order)
+    _fail_the_second_mastering(orch)
+    with pytest.raises(RuntimeError, match="xorriso failed"):
+        orch.stage()
+    [tree] = _kept_trees(orch, conn)
+    assert _disc_snapshots(tree) == {OLD, FIRST}
+    assert "left_off" not in _marker(tree)
+    assert "When this disc was made" not in (
+        tree / "VOLUME_INFO.txt").read_text(encoding="utf-8")
+    assert "backups_left_off" not in json.loads(
+        (tree / "volume_info.json").read_text())
 
 
 # -- the pages: items 6 and 9 ------------------------------------------------
