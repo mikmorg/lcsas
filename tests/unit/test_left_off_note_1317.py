@@ -392,8 +392,10 @@ def test_the_data_disc_names_no_printed_receipt(tmp_path: Path) -> None:
     flat = _flat(_start_here(tmp_path))
     assert "printed receipt" not in flat
     assert "receipt" not in flat
-    assert ("It cannot list where the discs burned with this one are kept. "
-            "The catalog on any NEWER disc (one whose label has a later "
+    # ("the catalog on any NEWER disc": the blind-restore harness looks
+    # for these words on the newest data disc, BURN-08.)
+    assert ("It cannot list where the discs burned with this one are kept; "
+            "the catalog on any NEWER disc (one whose label has a later "
             "year or a higher number) can.") in flat
 
 

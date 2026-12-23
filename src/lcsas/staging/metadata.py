@@ -2150,7 +2150,7 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
             # routine prints none.
             "  NOTE: this disc's catalog was written BEFORE this disc",
             "  was burned.  It cannot list where the discs burned with",
-            "  this one are kept.  The catalog on any NEWER disc (one",
+            "  this one are kept; the catalog on any NEWER disc (one",
             "  whose label has a later year or a higher number) can.",
             "",
             "DISC CARE",

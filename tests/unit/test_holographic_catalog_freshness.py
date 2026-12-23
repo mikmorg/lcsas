@@ -193,7 +193,7 @@ class TestStalenessDisclosure:
                 encoding="utf-8"
             )
             assert "catalog was written BEFORE this disc" in text
-            assert "The catalog on any NEWER disc" in text
+            assert "the catalog on any NEWER disc" in text
             assert "printed receipt" not in text
 
 
