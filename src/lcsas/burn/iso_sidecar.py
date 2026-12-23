@@ -8,7 +8,8 @@ a write-once disc was spent.
 
 ``lcsas stage`` therefore writes a small JSON file beside each ISO,
 ``<label>.iso.staged``, once the ISO is finished: its SHA-256, its size,
-the location the volume was staged for and the burn session.  ``burn-iso``
+the location the volume was staged for, the burn session and the
+volume's media type (#1312).  ``burn-iso``
 reads it when it is beside the ISO it is given.  It holds no secret, and
 it is in the staging area only, never on a disc.  Its name does not end in
 ``.json``, so ``import-receipts *.json`` in a folder that also holds ISOs
@@ -43,6 +44,10 @@ class IsoSidecar:
     iso_sha256: str
     #: None when the catalog holds no size for it.
     iso_size_bytes: int | None
+    #: The media type the volume was staged for, so the blank to put in
+    #: (#1312: the volumes of one session may differ); "" when the file
+    #: was written before that.
+    media_type: str = ""
 
     def write(self, iso_path: Path) -> Path:
         """Write the file beside *iso_path* (fsynced); returns its path."""
@@ -53,6 +58,7 @@ class IsoSidecar:
             "location": self.location,
             "iso_sha256": self.iso_sha256,
             "iso_size_bytes": self.iso_size_bytes,
+            "media_type": self.media_type,
         }, path)
         return path
 
@@ -80,7 +86,8 @@ def read_sidecar(iso_path: Path) -> IsoSidecar | None:
     if not isinstance(data, dict):
         raise IsoSidecarError(f"{path} is not a JSON object")
     text = {key: data.get(key, "") for key in
-            ("volume_label", "session_id", "location", "iso_sha256")}
+            ("volume_label", "session_id", "location", "iso_sha256",
+             "media_type")}
     bad = [key for key, value in text.items() if not isinstance(value, str)]
     size = data.get("iso_size_bytes")
     if size is not None and (isinstance(size, bool) or not isinstance(size, int)):

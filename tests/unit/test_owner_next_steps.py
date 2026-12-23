@@ -398,7 +398,8 @@ def test_stage_ends_with_the_burn_command_and_sizes_in_mb(two, tmp_path, caplog)
         session_id="S", media_type=MediaType.TEST_TINY,
         staging_dir=iso.parent,
         manifests=[SimpleNamespace(iso_path=iso, selected_packs=[1, 2, 3],
-                                   volume_label="VOL_NEW")],
+                                   volume_label="VOL_NEW",
+                                   media_type=MediaType.TEST_TINY)],
     )
     with patch("lcsas.burn.orchestrator.BurnOrchestrator.stage",
                return_value=result), \
@@ -409,7 +410,8 @@ def test_stage_ends_with_the_burn_command_and_sizes_in_mb(two, tmp_path, caplog)
                      "--allow-no-password-hint"]) == 0
     text = _messages(caplog)
     assert "Session: S" in text
-    assert f"  {iso}  (3.0 KB, 3 packs)" in text
+    # #1312: with the volume's own media type.
+    assert f"  {iso}  (3.0 KB, 3 packs) on TEST_TINY" in text
     assert "0.0 GB" not in text
     assert ("Next: burn the discs with: lcsas burn --session S --location "
             "Bank") in text

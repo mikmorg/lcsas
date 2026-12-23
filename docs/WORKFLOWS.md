@@ -63,9 +63,12 @@ a RAM-relocation pattern for the single-drive case). Its detail file,
 rather than a top-level axis.
 
 - **Media type** — one of `CD700`, `BD25`, `BD50`, `BDXL100`, `MDISC25`,
-  `MDISC50`, `MDISC100`, `TEST_TINY` (defined in
+  `MDISC50`, `MDISC100`, `TEST_TINY`, `TEST_SMALL` (defined in
   `src/lcsas/config/media.py`). The seven production types carry 15% ECC
-  overhead; the test-only `TEST_TINY` carries 0% (see the ECC axis below).
+  overhead; the test-only `TEST_TINY` and `TEST_SMALL` carry 0% (see the
+  ECC axis below). A collection may list several (`media_types`): the
+  last volume of a stage then goes on the smallest listed type that
+  holds it ([workflows/collections.md](workflows/collections.md)).
   `CD700` suits bounded collections and realistic-size testing, not
   decades-scale archival — see the sizing and durability notes in
   `media.py`.

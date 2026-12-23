@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from lcsas.config.media import MediaType
+from lcsas.config.media import MediaType, largest_media_type
 from lcsas.utils.labels import generate_volume_label
 
 _logger = logging.getLogger("lcsas")
@@ -128,17 +128,38 @@ class CollectionConfig:
     repositories go there, on which media type, and how full the last
     volume of a stage must be.  ``lcsas stage --collection <name>``
     applies all four.
+
+    #1312: ``media_types`` lists the disc types the owner has blanks
+    for.  A stage plans its volumes on the largest and puts its last
+    volume on the smallest listed type that holds it.
     """
 
     name: str
     location: str
     repos: tuple[str, ...]
-    # None = the [defaults] media_type.
+    # The type its volumes are planned on: ``media_type``, or the
+    # largest of ``media_types`` (of several of that size, the one
+    # listed first).  None = the [defaults] media_type.
     media_type: MediaType | None = None
     # Percent of a volume's pack space (0 = no minimum).
     min_fill_pct: float = 0.0
     # Volumes staged per run (None = all of the plan, #965).
     max_volumes: int | None = None
+    # #1312: the ``media_types`` list, in the order written.  Empty
+    # when the table has ``media_type`` (a list of one) or neither key.
+    media_types: tuple[MediaType, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.media_types and self.media_type is None:
+            object.__setattr__(
+                self, "media_type", largest_media_type(self.media_types))
+
+    def media_for(self, default: MediaType) -> tuple[MediaType, ...]:
+        """Every media type a volume of this collection may be on, in
+        the order listed; *default* is the ``[defaults]`` media type."""
+        if self.media_types:
+            return self.media_types
+        return (self.media_type or default,)
 
 
 def _xdg_db_path() -> str:
@@ -279,8 +300,8 @@ _REPO_TYPES = {
     "sources": "strlist",
 }
 _COLLECTION_TYPES = {
-    "location": "str", "media_type": "str", "min_fill_pct": "number",
-    "max_volumes": "int", "repos": "strlist",
+    "location": "str", "media_type": "str", "media_types": "strlist",
+    "min_fill_pct": "number", "max_volumes": "int", "repos": "strlist",
 }
 _TYPE_WORDS = {
     "str": "a quoted string",
@@ -417,6 +438,15 @@ def load_config(config_path: Path) -> LCSASConfig:  # noqa: C901
         location = "Bank_Box"
         media_type = "MDISC100"
         min_fill_pct = 90
+        repos = ["family", "work"]
+
+        # Optional (#1312): the disc types there are blanks for, in place
+        # of media_type.  Volumes are planned on the largest; the last
+        # volume of a stage goes on the smallest listed type that holds
+        # it, and min_fill_pct is measured on that type.
+        [collections.shelf]
+        location = "Home_Shelf"
+        media_types = ["MDISC100", "MDISC50", "MDISC25"]
         repos = ["family", "work"]
     """
     config_path = config_path.resolve()
@@ -566,8 +596,9 @@ def _load_collections(
 
     Checked lexically, with no catalog: each collection needs a location
     and at least one repository, every repository it names must have a
-    ``[repos.<name>]`` table, the media type must exist and the minimum
-    fill must be 0 to 100.  Whether the location and the repositories are
+    ``[repos.<name>]`` table, the media type must exist (``media_type``,
+    or each of ``media_types``, #1312: never both, none twice) and the
+    minimum fill must be 0 to 100.  Whether the location and the repositories are
     registered in the catalog is checked by ``lcsas config check`` and by
     ``lcsas stage --collection``.  _type_errors has already checked the
     value types.
@@ -602,6 +633,10 @@ def _load_collections(
                     f"{where} media_type '{media_str}' is unknown. "
                     f"Valid: {valid}"
                 )
+        listed, list_errors = _collection_media_types(where, cfg)
+        errors.extend(list_errors)
+        if listed:
+            media = None  # CollectionConfig takes the largest listed
         min_fill = cfg.get("min_fill_pct", 0)
         if not 0 <= min_fill <= 100:
             errors.append(
@@ -620,10 +655,65 @@ def _load_collections(
             media_type=media,
             min_fill_pct=float(min_fill),
             max_volumes=max_volumes,
+            media_types=listed,
         )
     if errors:
         raise ValueError("; ".join(errors))
     return collections
+
+
+def _collection_media_types(
+    where: str, cfg: dict[str, Any],
+) -> tuple[tuple[MediaType, ...], list[str]]:
+    """The ``media_types`` list of one collection table and what is
+    wrong with it (#1312).
+
+    The disc types the owner has blanks for.  Each has its fixed size
+    (:class:`MediaType`): a size cannot be set here, because every
+    capacity is a rung of the error-correction layout.  ``media_type``
+    in the same table, an empty list, an unknown name, a name given
+    twice and a test type beside a real one are errors: a test type
+    gets no error correction and no LCSAS source, and the last volume
+    of a real archive must never land on one.
+    """
+    names = cfg.get("media_types")
+    if names is None:
+        return (), []
+    errors: list[str] = []
+    if "media_type" in cfg:
+        errors.append(
+            f"{where} has both media_type and media_types: keep one "
+            f"(media_type = \"X\" means media_types = [\"X\"])"
+        )
+    if not names:
+        errors.append(
+            f"{where} media_types is empty (required: at least one media "
+            f"type, like [\"MDISC100\", \"MDISC25\"])"
+        )
+    listed: list[MediaType] = []
+    for name in names:
+        try:
+            media = MediaType[name.upper()]
+        except KeyError:
+            valid = ", ".join(m.name for m in MediaType)
+            errors.append(
+                f"{where} media_types '{name}' is unknown. Valid: {valid}"
+            )
+            continue
+        if media in listed:
+            errors.append(
+                f"{where} media_types names {media.name} more than once"
+            )
+            continue
+        listed.append(media)
+    test = [m.name for m in listed if m.is_test]
+    if test and len(test) < len(listed):
+        errors.append(
+            f"{where} media_types lists {', '.join(test)} beside real "
+            f"disc types: a test type gets no error correction and is "
+            f"for LCSAS's own tests only"
+        )
+    return tuple(listed), errors
 
 
 def collection_password_errors(

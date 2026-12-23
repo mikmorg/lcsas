@@ -213,12 +213,16 @@ password_file = "/root/passwords/personal.txt"
 # Optional: the discs kept at one location. `lcsas stage --collection
 # bank` stages these repositories for Bank_Box on MDISC100, and holds
 # back a last volume that fills less than 90% of its pack space.
+# Without min_fill_pct the last volume is staged however full.
 # Register the location first: lcsas location add Bank_Box
 [collections.bank]
 location     = "Bank_Box"
 media_type   = "MDISC100"
 min_fill_pct = 90
 repos        = ["family", "personal"]
+# In place of media_type, the disc sizes you have blanks for: the last
+# volume of a stage then goes on the smallest that holds it.
+# media_types = ["MDISC100", "MDISC50", "MDISC25"]
 ```
 
 See [docs/workflows/collections.md](docs/workflows/collections.md) for
@@ -339,8 +343,8 @@ lcsas stage --media MDISC100
 # Output:
 #   Session: 2026-02-14T19:30:00+00:00
 #   Staged 2 volumes:
-#     /mnt/staging/.../ARCHIVE_MD100_2026_0001.iso  (94.2 GB, 47 packs)
-#     /mnt/staging/.../ARCHIVE_MD100_2026_0002.iso  (31.8 GB, 16 packs)
+#     /mnt/staging/.../ARCHIVE_MD100_2026_0001.iso  (94.2 GB, 47 packs) on MDISC100
+#     /mnt/staging/.../ARCHIVE_MD100_2026_0002.iso  (31.8 GB, 16 packs) on MDISC100
 #   Manifest: /mnt/staging/.../session.json
 
 # ── Optional: Remote / Deferred Burning ──

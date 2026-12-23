@@ -237,11 +237,14 @@ options:
   --repo [REPO ...]     Names of the repositories to stage (default: all).
   --collection NAME     Stage the [collections.NAME] of the config: its repos,
                         for its location (as --for-location), on its
-                        media_type, with its min_fill_pct and max_volumes. Not
-                        with --repo, --for-location or --media.
+                        media_type (or its media_types: the last volume on the
+                        smallest listed type that holds it), with its
+                        min_fill_pct and max_volumes. Not with --repo, --for-
+                        location or --media.
   --min-fill PCT        Do not stage a last volume whose packs fill less than
                         PCT% of its pack space (0-100); the full volumes
-                        before it are staged. Overrides a collection's
+                        before it are staged. Default: 0, the last volume is
+                        staged however full. Overrides a collection's
                         min_fill_pct.
   --max-volumes N       Stage only the first N volumes of the plan; the other
                         packs stay unarchived for the next stage. Burn these,

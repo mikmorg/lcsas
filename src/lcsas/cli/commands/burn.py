@@ -581,6 +581,11 @@ def cmd_burn_iso(args: argparse.Namespace) -> int:
             iso_path, iso_sha256, sidecar_path(iso_path), staged.iso_sha256,
         )
         return 1
+    # #1312: one session's volumes may be on different disc sizes.
+    if staged is not None and staged.media_type and not verify_only:
+        from lcsas.config.media import media_type_text
+        logger.info("This ISO was staged for the media type %s.",
+                    media_type_text(staged.media_type))
 
     # #514: the parent directory was the default label, but `lcsas stage`
     # writes <session>/<LABEL>.iso, so that gave the session name and the

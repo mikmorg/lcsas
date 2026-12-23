@@ -62,14 +62,28 @@ lcsas stage --collection home
   one collection holds fewer repositories than the other, stage that one
   first.
 - `Nothing staged: ...` is normal for `offsite`: its last disc would be less
-  than half full, so its packs wait for a later cycle.
+  than half full, so its packs wait for a later cycle. So is `Not staging
+  the last volume: ...` after the full discs. Either way the stage says that
+  the discs at `offsite` do not restore the newest backup until that disc is
+  staged, and names the command that stages it now
+  (`lcsas stage --collection offsite --partial`). `home` has no minimum
+  fill: its last disc is made however full it is.
+- When you have blanks of several sizes for a location, list them in its
+  collection: `media_types = ["MDISC100", "MDISC50", "MDISC25"]` in place of
+  `media_type`. The discs are planned on the largest, and the last disc of a
+  stage goes on the smallest size that holds what is left. "Half full" is
+  then half of that smaller disc, so `offsite` waits less often; without
+  `min_fill_pct` it never waits
+  ([collections.md](../workflows/collections.md#several-disc-sizes-media_types)).
 - `No packs need staging.` means the location already has everything.
 - When the space is short, add `--max-volumes 1`, finish the cycle, and stage
   again.
 
 Each stage makes a burn session and prints its ID. `lcsas status` lists the
 new volumes, each with the location it is for: `(for offsite)`. The label
-shows it too: `..._MD100_...` goes offsite, `..._BD25_...` stays home.
+shows it too: `..._MD100_...` goes offsite, `..._BD25_...` stays home. The
+label also shows the size of blank each volume needs: `..._MD25_...` is a
+25 GB M-DISC.
 
 ### 4. Copy the ISO images to the writer computer
 

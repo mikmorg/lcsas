@@ -185,3 +185,46 @@ def test_a_failed_disc_is_not_to_be_labelled(
     text = capsys.readouterr().out
     assert "write on it now" not in text
     assert "Do not write a label on this disc" in text
+
+
+# -- #1312: the volume's media type travels with the ISO ---------------------
+
+def test_the_media_type_round_trips_and_an_older_file_has_none(iso: Path) -> None:
+    IsoSidecar(_LABEL, _SESSION, "Bank_Box", sha256_file(iso),
+               iso.stat().st_size, media_type="MDISC25").write(iso)
+    staged = read_sidecar(iso)
+    assert staged is not None and staged.media_type == "MDISC25"
+
+    # A file an older LCSAS wrote has no such key: it still reads.
+    path = sidecar_path(iso)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    del data["media_type"]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    older = read_sidecar(iso)
+    assert older is not None and older.media_type == ""
+
+    data["media_type"] = 25
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(IsoSidecarError, match="invalid media_type"):
+        read_sidecar(iso)
+
+
+def test_burn_iso_names_the_blank_the_iso_was_staged_for(
+    iso: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """One session's volumes may be on different disc sizes: the writer
+    computer has no catalog, so the file beside the ISO says which."""
+    line = "This ISO was staged for the media type MDISC25 (25.0 GB M-DISC)."
+    IsoSidecar(_LABEL, _SESSION, "Bank_Box", sha256_file(iso),
+               iso.stat().st_size, media_type="MDISC25").write(iso)
+    with caplog.at_level("INFO"), _drive():
+        assert _run(iso, tmp_path) == 0
+    assert line in caplog.text
+
+    # No line from a file with no media type, and none for a check that
+    # burns nothing.
+    caplog.clear()
+    _staged(iso)
+    with caplog.at_level("INFO"), _drive():
+        assert _run(iso, tmp_path) == 0
+    assert "was staged for the media type" not in caplog.text
