@@ -83,9 +83,11 @@ not stop it; any other failure stops it before the collections after it,
 so that none of them gets its numbers ahead of the one that failed. Do
 what the stage says, then run `lcsas-stage-all` again. Its last lines name
 each collection: `done`, `nothing to stage` (its location has everything),
-or `NOT up to date, nothing staged` when volumes staged earlier still wait
-for their discs: burn those, or import their receipts, as that stage said
-above. (It was installed
+or `NOT up to date` with the reason: volumes staged earlier still wait for
+their discs (burn those, or import their receipts, as that stage said
+above), or the stage left its last volume out for the minimum fill (the
+line names the `--partial` stage that takes it now; see below for when).
+(It was installed
 with the wrappers; with LCSAS installed without Docker, it is
 `docker/lcsas-stage-all` in the source folder. By hand, the same is
 `lcsas stage --collection offsite`, then `lcsas stage --collection home`.)

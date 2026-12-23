@@ -34,6 +34,9 @@ case "$3" in
 "stage did not finish (V)." ;;
   retired) none " for X: the only packs it lacks are those of retired repository 'old'." ;;
   bad) echo "Refusing to stage: the mirror cannot be read" >&2; exit 3 ;;
+  tail) echo "Nothing staged: the only volume would hold 12% of a disc. Its packs wait."; exit 0 ;;
+  last) echo "Session: S-last"; echo "Not staging the last volume: it would hold 12%."; exit 0 ;;
+  round) echo "Staging 2 of the 5 planned volumes (--max-volumes 2)."; exit 0 ;;
   *) echo "Session: S-$3"; exit 0 ;;
 esac
 """
@@ -94,6 +97,8 @@ _WAIT = ("NOT up to date, nothing staged: volumes staged earlier wait for "
          "their discs (see its messages above)")
 _KILLED = ("NOT up to date, nothing staged: a stage that did not finish "
            "holds its packs (see its messages above)")
+_CLOSING = ("Not every location is up to date: see the lines marked NOT up "
+            "to date, and what those stages say above.")
 
 
 @pytest.mark.parametrize("nothing,said", [
@@ -109,11 +114,39 @@ def test_a_location_that_is_not_up_to_date_is_not_called_nothing_to_stage(
     assert result.returncode == 0, result.stderr
     assert ran == [f"stage --collection {nothing}", "stage --collection home"]
     assert result.stdout.rstrip().endswith(
-        f"  {nothing}: {said}\n  home: done\n"
-        "Not every location is up to date: burn the waiting volumes or "
-        "import their receipts, as the stages above say, then run "
-        "lcsas-stage-all again.")
+        f"  {nothing}: {said}\n  home: done\n{_CLOSING}")
     assert "nothing to stage" not in result.stdout
+
+
+@pytest.mark.parametrize("left,said", [
+    ("tail", "NOT up to date, nothing staged: its only volume is below the "
+             "minimum fill (to stage it now: lcsas stage --collection tail "
+             "--partial)"),
+    ("last", "NOT up to date: its last volume was left out, below the "
+             "minimum fill (to stage it now: lcsas stage --collection last "
+             "--partial)"),
+    ("round", "NOT up to date: more volumes wait for the next round (burn "
+              "these discs, then stage it again)"),
+])
+def test_a_stage_that_left_packs_out_is_not_called_done(
+    tmp_path: Path, left: str, said: str,
+) -> None:
+    """The stage exits 0 and says it left its last volume out (the
+    minimum fill) or staged only the first volumes of a round: the
+    location's discs do not restore the newest backup, and the summary
+    said "done"."""
+    result, ran = _run(tmp_path, f"{left} home")
+    assert result.returncode == 0, result.stderr
+    assert ran == [f"stage --collection {left}", "stage --collection home"]
+    assert result.stdout.rstrip().endswith(
+        f"  {left}: {said}\n  home: done\n{_CLOSING}")
+    assert f"  {left}: done" not in result.stdout
+
+
+def test_with_every_stage_done_no_closing_line(tmp_path: Path) -> None:
+    result, _ran = _run(tmp_path, "offsite home")
+    assert "NOT up to date" not in result.stdout
+    assert "Not every location" not in result.stdout
 
 
 def test_a_stage_that_fails_stops_the_ones_after_it(tmp_path: Path) -> None:
@@ -172,6 +205,12 @@ def test_every_nothing_to_stage_message_has_the_words_the_script_looks_for(
                   "whose stage did not finish"):
         assert words in " ".join(messages.split()), words
         assert f'*"{words}"*' in script, words
+    # And of a stage that exits 0 with packs left out.
+    for words in ("Nothing staged: the only volume would hold",
+                  "Not staging the last volume",
+                  "planned volumes (--max-volumes"):
+        assert words in " ".join(messages.split()), words
+        assert f'grep -q "{words}"' in script, words
 
 
 def test_the_guides_install_and_name_it() -> None:
