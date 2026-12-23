@@ -1624,9 +1624,12 @@ class BurnOrchestrator:
                 ))
             # #1299: a new repository at the same path is not this one.
             cfg = join.table(repo.repo_id)
+            from lcsas.config.settings import collections_listing
+
             recreated = recreated_mirror_text(
                 self._conn, repo, mirror, cfg.name if cfg else None,
-                join.ref(repo.repo_id))
+                join.ref(repo.repo_id),
+                collections_listing(self._config, cfg.name) if cfg else ())
             if recreated is not None:
                 raise RecreatedMirrorError(f"{recreated} Nothing was staged.")
 

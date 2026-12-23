@@ -66,14 +66,19 @@ class _Archive:
         conn.close()
         assert self.run("repo", "add", "photos", str(self.mirror)) == 0
 
-    def configure(self, mirror: Path, name: str = "photos") -> None:
+    def configure(self, mirror: Path, name: str = "photos",
+                  collections: tuple[str, ...] = ()) -> None:
         self.cfg.write_text(
             f'[paths]\nmirror_base = "{self.root / "mirror"}"\n'
             f'staging = "{self.root / "staging"}"\ncatalog = "{self.db}"\n'
             '[survivability]\npassword_hints = "In the fire safe"\n'
             '[defaults]\nmedia_type = "TEST_TINY"\nmetadata_reserve_mb = 0\n'
             "allow_unverified_repo_format = true\n"
-            f'[repos.{name}]\nmirror_path = "{mirror}"\n')
+            f'[repos.{name}]\nmirror_path = "{mirror}"\n'
+            + "".join(
+                f'[collections.{c}]\nlocation = "Home_Shelf"\n'
+                f'media_type = "TEST_TINY"\nrepos = ["{name}"]\n'
+                for c in collections))
 
     def run(self, *argv: str) -> int:
         return main(["--config", str(self.cfg), *argv])
@@ -130,6 +135,35 @@ def test_a_mirror_made_again_is_refused(
         assert "lcsas repo add <new name> <new folder>" in out
         assert "--yes-prune" not in out
         assert archive.rows() == before, command
+
+
+def test_the_refusal_names_the_collections_that_list_it(
+    archive: _Archive, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#1314 item 6: it named the [repos.photos] table to replace and
+    not the collections' repos lists that name it too: with the table
+    renamed and a list left as it was, the config no longer loads."""
+    _repository(archive.mirror, KEY_NEW, SNAP_NEW, b"three" * 9)
+    capsys.readouterr()
+    assert archive.run("scan", "--no-snapshots") == 1
+    assert "repos list of" not in capsys.readouterr().out
+
+    for collections, named in (
+            (("bank",), "[collections.bank]"),
+            (("bank", "home"), "[collections.bank] and [collections.home]"),
+            (("a", "b", "c"),
+             "[collections.a], [collections.b] and [collections.c]")):
+        archive.configure(archive.mirror, collections=collections)
+        for command in (["scan", "--no-snapshots"],
+                        ["stage", "--collection", collections[0]]):
+            assert archive.run(*command) == 1, command
+            out = " ".join(capsys.readouterr().out.split())
+            assert (
+                "replace the [repos.photos] table with one of a new name "
+                "for that folder, put the new name in place of 'photos' in "
+                f"the repos list of {named}, and run 'lcsas repo add <new "
+                "name> <new folder>'."
+            ) in out, command
 
 
 def test_the_way_out_it_names_works(archive: _Archive) -> None:

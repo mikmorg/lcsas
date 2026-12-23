@@ -24,6 +24,7 @@ the recorded key file, every pack and every snapshot the catalog knows.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Sequence
 from pathlib import Path
 
 from lcsas.db.models import Repository
@@ -81,14 +82,25 @@ def _is_another_repository(
 def recreated_mirror_text(
     conn: sqlite3.Connection, repo: Repository, mirror: Path,
     table: str | None = None, word: str | None = None,
+    collections: Sequence[str] = (),
 ) -> str | None:
     """Why *mirror* is not *repo*'s, and what to do, or None when it is
     (or cannot be told).  *table* is its repository table's name, *word*
-    what a command finds it by (:meth:`~lcsas.config.table_join.TableJoin.ref`)."""
+    what a command finds it by (:meth:`~lcsas.config.table_join.TableJoin.ref`),
+    *collections* the collections whose ``repos`` list names the table
+    (#1314: the list must take the new name too, or the config no longer
+    loads and no collection stages the new repository)."""
     packs = _is_another_repository(conn, repo, mirror)
     if not packs:
         return None
     block = f"[repos.{table or repo.name}]"
+    lists = ""
+    if collections:
+        tables = [f"[collections.{name}]" for name in collections]
+        named = (tables[0] if len(tables) == 1 else
+                 ", ".join(tables[:-1]) + f" and {tables[-1]}")
+        lists = (f"put the new name in place of '{table or repo.name}' in "
+                 f"the repos list of {named}, ")
     retire = ("" if repo.status == "retired" else
               f"run 'lcsas repo retire {word or repo.name}', ")
     return (
@@ -101,6 +113,6 @@ def recreated_mirror_text(
         f"discs, put it back at {mirror}. If it is lost and the new "
         f"repository takes its place: move the new one to another folder, "
         f"{retire}replace the {block} table with one of a new name for that "
-        f"folder, and run 'lcsas repo add <new name> <new folder>'. The old "
-        f"discs are kept and can still be restored."
+        f"folder, {lists}and run 'lcsas repo add <new name> <new folder>'. "
+        f"The old discs are kept and can still be restored."
     )

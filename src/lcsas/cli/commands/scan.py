@@ -138,9 +138,12 @@ def cmd_scan(args: argparse.Namespace) -> int:
             mirror_path = repo_cfg.mirror_path
             # #1299: before anything is recorded: a new repository made at
             # the path of a lost mirror is not this one.
+            from lcsas.config.settings import collections_listing
+
             recreated = (None if db_repo is None else recreated_mirror_text(
                 conn, db_repo, mirror_path, repo_name,
-                join.ref(db_repo.repo_id)))
+                join.ref(db_repo.repo_id),
+                collections_listing(config, repo_name)))
             if recreated is not None:
                 logger.error("%s", recreated)
                 repos_recreated.append(repo_name)

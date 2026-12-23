@@ -733,6 +733,13 @@ def tables_in_no_collection(config: LCSASConfig) -> list[str]:
     return sorted(name for name in config.repositories if name not in listed)
 
 
+def collections_listing(config: LCSASConfig, table: str) -> list[str]:
+    """The names of the collections whose ``repos`` list names the
+    ``[repos.<table>]`` table, sorted (#1314)."""
+    return sorted(name for name, coll in config.collections.items()
+                  if table in coll.repos)
+
+
 def no_collection_warning(name: str) -> str:
     """What ``config check`` and ``status`` say of a table
     :func:`tables_in_no_collection` found."""
