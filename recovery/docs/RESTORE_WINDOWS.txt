@@ -1316,7 +1316,10 @@ same as for restore.sh; see RESTORE.txt):
     65  you typed Q at a question restore.bat asked (the newest data
         disc, the backup set, another data disc for one that lists no
         backup of the set, the restore folder), or you did not
-        type YES at the warning about a folder that is not empty
+        type YES at the warning about a folder that is not empty, or
+        the folder holds LCSAS_NOT_FINISHED.txt: rustic-static.exe did
+        not finish a restore into it, and files in it may be
+        incomplete.  Give a new, empty folder
     74  the disk is full: free some space (or restore to a bigger
         disk), then carry on as the message says
     75  you typed Q at a disc box; carry on with "Resume LCSAS
