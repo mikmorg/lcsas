@@ -2042,11 +2042,12 @@ class BurnOrchestrator:
             # out is worked out again, from the walk's snapshot times
             # and each set's location in this stage: taken before the
             # session's state goes.
-            left_off_ctx = (
-                self._snapshot_times,
-                {repo_id: where for repo_id in snapshot_needs
-                 if (where := self._location_of(repo_id)) is not None},
-            )
+            set_locations: dict[str, str] = {}
+            for repo_id in snapshot_needs:
+                set_location = self._location_of(repo_id)
+                if set_location is not None:
+                    set_locations[repo_id] = set_location
+            left_off_ctx: _LeftOffCtx = (self._snapshot_times, set_locations)
             self._snapshot_allow = None
             self._checked_index = None
             self._session_packs = None
@@ -2776,11 +2777,13 @@ class BurnOrchestrator:
         one the tree's note has for it, else the one in its marker in
         the tree, as the stage wrote it.
         """
-        times, located = left_off_ctx or ({}, {})
+        if left_off_ctx is None:
+            return None
+        times, located = left_off_ctx
         if not located:
             return None
         injector = HolographicInjector(staging_root)
-        have = {note.repo_id: note for note in injector.left_off_notes()}
+        have = {n.repo_id: n for n in injector.left_off_notes()}
         want: list[LeftOffNote] = []
         for repo_id, location in sorted(located.items()):
             needs = snapshot_needs.get(repo_id)
@@ -2794,7 +2797,7 @@ class BurnOrchestrator:
                 want.append(LeftOffNote(
                     repo_id=repo_id, name=name,
                     count=note.count, newest=note.newest, location=location))
-        if {note.repo_id: note for note in want} == have:
+        if {n.repo_id: n for n in want} == have:
             return None
         return want
 
