@@ -43,7 +43,11 @@ class ScratchInstall:
         survivability: str | None = None,
         extra_config: str = "",
         locations: tuple[str, ...] = ("Home_Shelf",),
+        fill_last_volume: bool = False,
     ) -> None:
+        # *fill_last_volume*: extra copies on the last volume (#1322).
+        # Off here, unlike the config's default, so that a disc holds
+        # just the packs a test staged on it.
         self.root = root
         self.repos = repos
         for sub in ("keys", "repos", "data", "db", "mb", "st", "tmp"):
@@ -68,6 +72,7 @@ class ScratchInstall:
             f'location = "{locations[0]}"\n'
             'label_prefix = "LCSAS"\n'
             "metadata_reserve_mb = 0\n"
+            f"fill_last_volume = {str(fill_last_volume).lower()}\n"
             + survivability + extra_config
         )
         for name in repos:

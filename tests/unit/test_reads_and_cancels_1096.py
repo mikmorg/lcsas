@@ -53,6 +53,7 @@ def test_reconcile_fix_cancelled_exits_0(tmp_path, capsys, monkeypatch):
 @pytest.mark.parametrize("argv,expect", [
     (["location", "list"], "Shelf"),
     (["location", "status", "Shelf"], "Location: Shelf"),
+    (["location", "copies", "Shelf"], "No disc in service at Shelf"),
     (["session", "list"], "No sessions found."),
 ])
 def test_reads_run_with_catalog_and_no_config(tmp_path, capsys, argv, expect):
@@ -69,6 +70,7 @@ def test_location_writes_still_need_a_config(tmp_path, capsys):
 
 @pytest.mark.parametrize("argv", [
     ["location", "list"], ["location", "status", "Shelf"],
+    ["location", "copies", "Shelf"],
 ])
 def test_location_reads_take_no_lock(tmp_path, capsys, argv):
     """With the catalog lock held (a burn running, say), the read does
@@ -82,6 +84,7 @@ def test_location_reads_take_no_lock(tmp_path, capsys, argv):
 
 @pytest.mark.parametrize("argv", [
     ["location", "list"], ["location", "status", "Shelf"],
+    ["location", "copies", "Shelf"],
 ])
 def test_location_reads_do_not_migrate(tmp_path, monkeypatch, argv):
     import lcsas.db.schema as schema
