@@ -17,7 +17,7 @@ its list leaves out (``left_off=``, ``left_off_newest=``).  Here:
   so does a resumed run (without the steps);
 - the run again that the steps ask for uses the other location's disc,
   though its number is lower: following the screen alone reaches the
-  newest backup;
+  newest backup; a restore carried on (resume.sh) never changes lists;
 - S at the newest data disc question uses the copies on the META disc
   in a run again too (item 4);
 - when the question for another data disc switches discs, the other
@@ -330,8 +330,11 @@ def _tools_copy(tmp_path: Path, label: str, tags: tuple[str, ...],
                 left_off: int = 0, set_id: str = DOCS_ID,
                 name: str = DOCS) -> Path:
     """The tools folder as an earlier run left it: the set's copy read
-    from the disc *label*."""
+    from the disc *label*, beside the tools copied from the META disc
+    (recovery/: a run that ends early removes a tools folder that holds
+    nothing of them)."""
     tools = tmp_path / "tools"
+    (tools / "recovery").mkdir(parents=True, exist_ok=True)
     for tag in tags or ("none",):
         copy = _set(tools, set_id, name, tag=tag)
     if not tags:
@@ -411,6 +414,12 @@ def test_two_locations_following_the_screen_reaches_the_newest_backup(
                LCSAS_PASSWORD=GOOD_PW, LCSAS_BACKUP_SET=DOCS_ID,
                LCSAS_ANOTHER_SET="0", HOME=str(tmp_path / "home"))
     (tmp_path / "home").mkdir()
+    # The tools folder as the relocation made it: with the tools in it,
+    # it outlives the quit below (an empty one is removed), and the run
+    # again finds the first disc's copy in it.
+    tools = tmp_path / "tools"
+    (tools / "recovery").mkdir(parents=True)
+    (tools / ".lcsas-tools").write_text("")
 
     first = _ShellSession(shell, [str(RESTORE_SH), str(recovery)], env)
     first.expect("highest-numbered one you have.")
@@ -424,6 +433,11 @@ def test_two_locations_following_the_screen_reaches_the_newest_backup(
     first.send("q\n")
     assert first.finish() == 65, first.text
     assert not _runs(tmp_path), first.text
+    # What the run again starts from: the copy read from the first disc.
+    copy = tools / "metadata" / DOCS_ID
+    assert (tools / "metadata" / ".from" / DOCS_ID).read_text().strip() == BEHIND
+    assert "left_off=1\n" in (copy / "LCSAS_BACKUP_SET.txt").read_text()
+    assert _listed(copy) == {"snapshots-old"}
 
     _put_in(tmp_path, None)                            # that disc out
     sentinel.write_text("# the META disc is in\n")     # the META disc in
@@ -435,12 +449,53 @@ def test_two_locations_following_the_screen_reaches_the_newest_backup(
     _put_in(tmp_path, ahead)                           # the other location's
     second.send("\n")
     second.expect(f"Found the data disc labelled {AHEAD}\n")
+    second.expect(f"\nThe list of backups of '{DOCS}' read from the disc labelled\n"
+                  f"{BEHIND} left out newer backups.  The disc labelled\n"
+                  f"{AHEAD} lists more, and its list is used.\n")
     second.expect(" Restore complete.")
     assert second.finish() == 0, second.text
     [run] = _runs(tmp_path)
     assert f"/{AHEAD}/metadata/{DOCS_ID} " in run, second.text
     assert "leaves out" not in second.text, second.text
     assert "restore the OLDER backup on this one" not in second.text, second.text
+
+
+def test_a_restore_carried_on_keeps_its_list_with_the_other_disc_in(
+        tmp_path: Path, shell: list[str]) -> None:
+    """Review V2.  The one-drive journey: the disc's copy of the set is
+    in the tools folder before the set is chosen, so when resume.sh is
+    written the copy is already that disc's.  resume.sh must be tied to
+    it all the same (LCSAS_RESUME=1): it was not, and a restore carried
+    on with the other location's disc in the drive took that disc's
+    list, so "latest" changed in the middle of a restore into one
+    folder.  resume.sh is the one the stopped run wrote."""
+    _meta_root, recovery = _single_drive(tmp_path)
+    _disc(tmp_path / "media", BEHIND, ("old",), left_off=1)
+    ahead = _disc(tmp_path / "shelf", AHEAD, ("old", "new"))
+    tools = tmp_path / "tools"
+    first = _run(shell, recovery, _given(tmp_path, STUB_RC="1"),
+                 target=tmp_path / "out")
+    assert first.returncode == 1, first.stderr
+    copy = tools / "metadata" / DOCS_ID
+    assert (tools / "metadata" / ".from" / DOCS_ID).read_text().strip() == BEHIND
+    resume = tools / "resume.sh"
+    assert "LCSAS_RESUME=1; export LCSAS_RESUME\n" in resume.read_text()
+
+    _put_in(tmp_path, ahead)              # the other location's disc in
+    resumed = subprocess.run(
+        [*shell, str(resume)], input="", capture_output=True, text=True,
+        env=_env(tmp_path, LCSAS_PASSWORD=GOOD_PW), timeout=60)
+    err = resumed.stderr
+    assert resumed.returncode == 0, err
+    assert f"repo={copy} " in _runs(tmp_path)[-1], err
+    assert "lists more, and its list is used" not in err, err
+    assert _listed(copy) == {"snapshots-old"}
+    assert (tools / "metadata" / ".from" / DOCS_ID).read_text().strip() == BEHIND
+    # The same backup, so the note is the first disc's, with the step
+    # for a finished restore.
+    assert "\n" + _note(BEHIND, 1) in err, err
+    assert "To restore the newest backup: quit" not in err, err
+    assert _note(BEHIND, 1, indent=" ") + CLOSING_STEPS in err, err
 
 
 # ── item 4: S, and the endings ──────────────────────────────────────

@@ -5266,6 +5266,16 @@ if [ -n "$TOOLS" ] && [ "$LIST_SNAPSHOTS" != 1 ]; then
                 elif [ -n "$_rs_lab" ] && [ -f "$TOOLS/metadata/.from/${REPO##*/}" ] \
                      && [ "$(clean_text < "$TOOLS/metadata/.from/${REPO##*/}")" = "$_rs_lab" ]; then
                     REPO_COPY="$_rs_copy"
+                    # The copy already holds what $REPO holds, so
+                    # resume.sh is tied to it here too.  On the
+                    # one-drive journey this is the usual case (the
+                    # newest disc's copy was made before the set was
+                    # chosen, so the merge just above left it alone),
+                    # and resume.sh had no LCSAS_RESUME=1: a restore
+                    # carried on with another disc in the drive took
+                    # that disc's list, and "latest" could change in
+                    # the middle of a restore into one folder.
+                    _rs_frozen=1
                 fi
             fi
             unset _rs_lab _rs_copy ;;
