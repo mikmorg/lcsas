@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -32,7 +33,10 @@ from tests.recovery_hardening.test_restore_sh_tier2_assembly import (
     _damage,
     _exe,
     _fixture,
+    _real_fixture,
     _run,
+    _same_files,
+    requires_restic,
 )
 
 STAGE = "LCSAS_NOT_FINISHED"
@@ -352,3 +356,38 @@ def test_no_damaged_pack_no_second_run(tmp_path: Path) -> None:
     log = (tmp_path / "stub.log").read_text()
     assert log.count(" restore latest ") == 2, log
     assert "TIER3_RAN" in res.stdout
+
+
+@pytest.mark.requires_rustic
+@requires_restic
+@pytest.mark.parametrize("second_copy", [False, True], ids=["one copy", "a good copy too"])
+def test_real_restic_on_a_damaged_pack(tmp_path: Path, second_copy: bool) -> None:
+    """The real restic and a damaged data pack.  With no good copy (and
+    no tier 3) nothing it left is at its name; with a good copy on the
+    other disc the restore is complete."""
+    fx, src = _real_fixture(tmp_path)
+    bindir = fx.recovery / "bin" / HOST_TARGET
+    (bindir / "rustic-static").unlink()
+    restic = shutil.which("restic")
+    assert restic
+    shutil.copy2(restic, bindir / "restic")
+    pack = max((p for p in fx.mounts.glob("disc*/data/*/*")), key=lambda p: p.stat().st_size)
+    good = pack.read_bytes()
+    pack.unlink()
+    # The newer disc's copy is linked first: the damaged one.
+    for disc in (1, 2) if second_copy else (2,):
+        path = _pack(fx, disc, pack.name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(good)
+    _damage(_pack(fx, 2, pack.name))
+    res = _run(fx)
+    assert "[tier 2b] using stock restic" in res.stderr, res.stderr
+    if second_copy:
+        assert res.returncode == 0, res.stderr
+        assert "[tier 2b] running restic once more, on the good copies" in res.stderr
+        _same_files(src, fx.target)
+    else:
+        assert res.returncode != 0, res.stderr
+        at_their_names = [p for p in fx.target.rglob("*.bin")
+                          if STAGE not in p.relative_to(fx.target).parts]
+        assert at_their_names == [], res.stderr
