@@ -284,6 +284,20 @@ def cmd_catalog_reconcile(args: argparse.Namespace) -> int:
         ghosts = candidates if include_waiting else [
             v for v in candidates if v not in waiting
         ]
+        # #1318: a ghost that a disc in service at the same location
+        # names is kept unless the owner says so: deleting it leaves that
+        # disc listing backups the location cannot restore.
+        from lcsas.burn.orchestrator import half_burned, half_burned_refusal
+
+        held_back = False
+        if ghosts and not getattr(args, "allow_incomplete_location", False):
+            ghost_ids = [v.volume_id for v in ghosts]
+            kept = {label for case in half_burned(conn, ghost_ids)
+                    for label in case.waiting}
+            if kept:
+                held_back = True
+                logger.warning("%s", half_burned_refusal(conn, ghost_ids))
+                ghosts = [v for v in ghosts if v.label not in kept]
         drifted = get_durable_volumes_without_active_copies(conn)
 
         if drifted:
@@ -300,6 +314,8 @@ def cmd_catalog_reconcile(args: argparse.Namespace) -> int:
                 logger.warning("  %s  status=%s%s  location=%s",
                                v.label, shown, recorded, v.location)
 
+        if not ghosts and held_back:
+            return 1  # said above: the owner has a step to take
         if not ghosts:
             logger.info(
                 "Catalog reconcile: no ghost volumes found "

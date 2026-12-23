@@ -875,6 +875,61 @@ def get_unarchived_or_missing_at_location(
     return [_row_to_pack(r) for r in rows]
 
 
+def waiting_volumes_for_location(
+    conn: sqlite3.Connection,
+    location: str,
+    repo_ids: Collection[str] | None = None,
+) -> list[tuple[str, str, int]]:
+    """The never-burned volumes staged for *location* that hold packs it
+    lacks (#1318): ``(label, burn session, packs)``, by label.
+
+    They are the volumes whose packs
+    :func:`get_unarchived_or_missing_at_location` leaves out of a stage
+    for *location* (#642): their disc is on its way, or was burned on
+    another computer and its receipt is not imported (or was refused),
+    or their stage was killed, or their ISO is gone.  Until a disc of
+    them is recorded, *location* is behind by those packs, and a stage
+    for it takes none of them.  With *repo_ids*, only packs of those
+    repositories count.  The burn session is the volume's newest; ""
+    when it has none.
+    """
+    from lcsas.db.first_disc import STAGED_FOR_UNKNOWN_SQL
+    from lcsas.db.volume_events import legacy_iso_check_sql
+
+    repo_sql, repo_args = "", []
+    if repo_ids is not None:
+        repo_sql = f" AND p.repo_id IN ({','.join('?' * len(repo_ids))})"
+        repo_args = list(repo_ids)
+    rows = conn.execute(
+        f"""SELECT v.label,
+                  COALESCE((SELECT sv.session_id FROM session_volumes sv
+                            JOIN burn_sessions bs USING (session_id)
+                            WHERE sv.volume_id = v.volume_id
+                            ORDER BY julianday(bs.created_at) DESC,
+                                     sv.rowid DESC
+                            LIMIT 1), '') AS session_id,
+                  COUNT(DISTINCT p.pack_id) AS packs
+           FROM volumes v
+           JOIN volume_packs vp ON vp.volume_id = v.volume_id
+           JOIN packs p ON p.pack_id = vp.pack_id
+           WHERE v.location = ?
+             AND v.status IN ('STAGING', 'BURNING')
+             AND NOT {STAGED_FOR_UNKNOWN_SQL}
+             AND NOT EXISTS (
+                 SELECT 1 FROM volume_events e
+                 WHERE e.volume_id = v.volume_id
+                   AND e.event_type = 'VERIFY_FAIL'
+                   AND NOT {legacy_iso_check_sql("e")}
+             )
+             AND p.is_pruned = 0
+             AND NOT {_HELD_AT_LOCATION}{repo_sql}
+           GROUP BY v.volume_id
+           ORDER BY v.label""",
+        (location, location, *repo_args),
+    ).fetchall()
+    return [(str(r[0]), str(r[1]), int(r[2])) for r in rows]
+
+
 # ---------------------------------------------------------------------------
 # Location-aware queries
 # ---------------------------------------------------------------------------

@@ -333,6 +333,99 @@ class TestStageCollection:
         assert "No packs need staging" in out
         assert "Unexpected error" not in out
 
+    def test_second_run_names_the_volume_that_waits(self, tmp_path, capsys):
+        """#1318: with the location's packs on a volume staged for it and
+        not burned yet, the stage said only "No packs need staging."
+        while 'location list' showed the location behind.  It names the
+        volume, its burn session and the step, as the plain stage does."""
+        cfg, db = _setup(tmp_path, _BANK)
+        assert _stage(cfg, "--collection", "bank") == 0
+        [(label, _media, _location, _repos)] = _volumes(db)
+        conn = get_connection(db)
+        try:
+            [sid] = [str(r[0]) for r in conn.execute(
+                "SELECT session_id FROM burn_sessions")]
+        finally:
+            conn.close()
+        capsys.readouterr()
+        assert _stage(cfg, "--collection", "bank") == 1
+        out = " ".join(capsys.readouterr().out.split())
+        assert (
+            f"No packs need staging for Bank_Box now, but Bank_Box is not "
+            f"up to date: 2 pack(s) it lacks are on volume(s) staged for it "
+            f"that have no disc recorded yet ({label} in session {sid}). A "
+            f"stage does not take those packs again while their volumes "
+            f"may still get a disc."
+        ) in out
+        assert (
+            f"Hint: Burn session {sid} ({label}): Burn it (lcsas burn "
+            f"--session {sid} --location Bank_Box); or, if its discs were "
+            f"burned on another computer, import their receipts (lcsas "
+            f"catalog import-receipts <receipt files>); or, only if no disc "
+            f"of it was burned, discard it (lcsas session abort {sid}) and "
+            f"stage again."
+        ) in out
+        assert len(_volumes(db)) == 1
+
+    def test_a_killed_stage_and_a_lost_iso_get_their_own_step(
+            self, tmp_path, capsys):
+        """The same message for the other ways a volume staged for the
+        location has no disc recorded: its stage was killed (abort it),
+        or its ISO is gone (the receipts, else reconcile)."""
+        cfg, db = _setup(tmp_path, _BANK)
+        assert _stage(cfg, "--collection", "bank") == 0
+        conn = get_connection(db)
+        try:
+            [(sid, folder)] = [(str(r[0]), Path(r[1])) for r in conn.execute(
+                "SELECT session_id, staging_dir FROM burn_sessions")]
+        finally:
+            conn.close()
+        manifest = folder / "session.json"
+        kept = manifest.read_bytes()
+        manifest.unlink()
+        capsys.readouterr()
+        assert _stage(cfg, "--collection", "bank") == 1
+        out = " ".join(capsys.readouterr().out.split())
+        assert "but Bank_Box is not up to date: 2 pack(s) it lacks" in out
+        assert (f"Its stage did not finish, so do not burn it: discard the "
+                f"session (lcsas session abort {sid}).") in out
+
+        manifest.write_bytes(kept)
+        for iso in folder.glob("*.iso"):
+            iso.unlink()
+        assert _stage(cfg, "--collection", "bank") == 1
+        out = " ".join(capsys.readouterr().out.split())
+        assert "but Bank_Box is not up to date: 2 pack(s) it lacks" in out
+        assert (
+            "Its ISO images are gone, so it cannot be burned: if the discs "
+            "were burned on another computer, import their receipts (lcsas "
+            "catalog import-receipts <receipt files>); otherwise lcsas "
+            "catalog reconcile --fix deletes its volumes from the catalog "
+            "and returns the packs to the unarchived pool."
+        ) in out
+
+    def test_a_location_with_everything_keeps_the_plain_message(
+            self, tmp_path, capsys):
+        """Its volume has a disc there: nothing waits, nothing is behind."""
+        from lcsas.db.volume_copies import add_volume_copy
+        from tests.unit.volume_status import force_status
+
+        cfg, db = _setup(tmp_path, _BANK)
+        assert _stage(cfg, "--collection", "bank") == 0
+        conn = get_connection(db)
+        try:
+            [vol] = list_volumes(conn)
+            add_volume_copy(conn, vol.volume_id, "Bank_Box")
+            force_status(conn, vol.volume_id, "VERIFIED")
+            conn.commit()
+        finally:
+            conn.close()
+        capsys.readouterr()
+        assert _stage(cfg, "--collection", "bank") == 1
+        out = capsys.readouterr().out
+        assert "No packs need staging." in out
+        assert "is not up to date" not in out
+
     @pytest.mark.parametrize("flag", [
         ["--repo", "work"], ["--for-location", "Bank_Box"], ["--media", "BD25"],
     ])

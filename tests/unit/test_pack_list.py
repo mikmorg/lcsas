@@ -697,25 +697,122 @@ def _lists_warnings(caplog) -> list[str]:
             and "LCSAS_PACKS.txt" in r.getMessage()]
 
 
+def test_an_abort_after_a_partial_burn_is_refused(multi_vol_env, caplog) -> None:  # noqa: F811
+    """#1318: the first disc of the session is in service at the
+    location, the second volume was never burned.  The first disc lists
+    backups whose packs are on the second: with the second deleted, a
+    restore from that location's discs ends with those files not
+    restored, by every tier.  The abort (session, --volume, the plan the
+    question shows, the dry runs) is refused and says so; nothing is
+    deleted."""
+    import logging
+
+    from lcsas.db.volumes import get_volume_by_label
+
+    orch, session_id, first, second = _partly_burned(multi_vol_env)
+    conn = multi_vol_env["conn"]
+    third = next(str(r[0]) for r in conn.execute(
+        "SELECT label FROM volumes WHERE label NOT IN (?, ?)",
+        (first, second)))
+    both = ", ".join(sorted((second, third)))
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="lcsas"):
+        for call in (
+            lambda: orch.abort_session(session_id),
+            lambda: orch.abort_plan(session_id),
+            lambda: orch.clean_session(session_id, force=True, dry_run=True),
+        ):
+            with pytest.raises(ValueError) as refused:
+                call()
+            assert str(refused.value) == (
+                f"Not deleting {both}: staged for Home_Shelf in burn "
+                f"session {session_id} together with {first}, which has a "
+                f"disc in service there. The discs of that session list "
+                f"the backups it staged and name {both} for some of their "
+                f"packs. Without {both}, those backups cannot be restored "
+                f"from the discs at Home_Shelf, by any restore tier, until "
+                f"a new volume with those packs is burned for Home_Shelf. "
+                f"If the ISOs of {both} are still there, burn them "
+                f"('lcsas burn --session {session_id}', or 'lcsas "
+                f"burn-iso' on the computer with the drive); if discs of "
+                f"them were burned on another computer, import their "
+                f"receipts ('lcsas catalog import-receipts <receipt "
+                f"files>'). Only if they cannot be burned any more: run "
+                f"the same command again with --allow-incomplete-location, "
+                f"then at once 'lcsas stage --for-location Home_Shelf' and "
+                f"burn the volume it stages: its disc completes "
+                f"Home_Shelf. (That stage takes these packs only once "
+                f"{both} are deleted.) Nothing was deleted."
+            )
+        for call in (lambda: orch.abort_volume(second),
+                     lambda: orch.abort_volume(second, dry_run=True),
+                     lambda: orch.abortable_volume(second)):
+            with pytest.raises(ValueError) as refused:
+                call()
+            text = str(refused.value)
+            assert text.startswith(
+                f"Not deleting {second}: staged for Home_Shelf in burn "
+                f"session {session_id} together with {first}, which has a "
+                f"disc in service there.")
+            assert f"If the ISO of {second} is still there, burn it " in text
+            assert text.endswith(
+                f"(That stage takes these packs only once {second} is "
+                f"deleted.) Nothing was deleted.")
+    # Refused before a word about deleting.
+    assert _lists_warnings(caplog) == []
+    for label in (first, second, third):
+        assert get_volume_by_label(conn, label) is not None
+
+
+def test_a_disc_out_of_service_or_elsewhere_does_not_refuse_the_abort(
+        multi_vol_env) -> None:  # noqa: F811
+    """Only a disc in service at the location the volumes were staged
+    for holds them: a disc of the sibling kept elsewhere, or one out of
+    service, does not."""
+    from lcsas.burn.orchestrator import half_burned
+
+    orch, session_id, first, second = _partly_burned(multi_vol_env)
+    conn = multi_vol_env["conn"]
+    ids = [int(r[0]) for r in conn.execute(
+        "SELECT volume_id FROM volumes WHERE label != ?", (first,))]
+    [case] = half_burned(conn, ids)
+    assert (case.location, case.session_id, case.burned) == (
+        "Home_Shelf", session_id, (first,))
+    assert second in case.waiting
+    conn.execute("UPDATE volume_copies SET status = 'DEPRECATED'")
+    assert half_burned(conn, ids) == []
+    conn.execute("INSERT INTO locations (name) VALUES ('Elsewhere')")
+    conn.execute("UPDATE volume_copies SET status = 'ACTIVE', "
+                 "location = 'Elsewhere'")
+    assert half_burned(conn, ids) == []
+    assert second in orch.abort_session(session_id).labels
+
+
 def test_an_abort_after_a_partial_burn_warns(multi_vol_env, caplog) -> None:  # noqa: F811
-    """The first disc of the session is burned, the second fails; the
-    abort deletes the second.  The first disc's lists name it, and its
-    label never comes back (#676): the abort is not refused, but says
-    so once, before deleting, and tells the owner to stage and burn
-    again."""
+    """The first disc of the session is burned, the second fails; with
+    --allow-incomplete-location the abort deletes the second.  The first
+    disc's lists name it, and its label never comes back (#676): the
+    abort says so once, before deleting, says that every restore tier is
+    affected (#1318: it named tiers 2 and 2b only), and tells the owner
+    to stage for that location and burn at once."""
     import logging
 
     orch, session_id, first, second = _partly_burned(multi_vol_env)
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger="lcsas"):
-        summary = orch.abort_session(session_id)
+        summary = orch.abort_session(session_id,
+                                     allow_incomplete_location=True)
     assert second in summary.labels
     [warning] = _lists_warnings(caplog)
     assert warning.startswith(f"Burned volume(s) of the same burn session: "
                               f"{first}.")
     assert second in warning
-    assert "tier 3" in warning
-    assert "Stage and burn again soon" in warning
+    assert "by any restore tier" in warning
+    assert "tier 3" not in warning and "tiers 2" not in warning
+    assert warning.endswith(
+        "Stage and burn again at once ('lcsas stage --for-location "
+        "Home_Shelf', then burn it): the newest disc then names where "
+        "those packs went.")
 
 
 def test_the_abort_question_and_dry_runs_show_the_warning(
@@ -730,7 +827,7 @@ def test_the_abort_question_and_dry_runs_show_the_warning(
     from lcsas.cli.commands import session as session_cmd
 
     orch, session_id, first, second = _partly_burned(multi_vol_env)
-    plan = orch.abort_plan(session_id)
+    plan = orch.abort_plan(session_id, allow_incomplete_location=True)
     assert second in plan.lists_warning and first in plan.lists_warning
 
     asked: list[list[str]] = []
@@ -742,7 +839,8 @@ def test_the_abort_question_and_dry_runs_show_the_warning(
     for volume in (None, second):
         caplog.clear()
         asked.clear()
-        args = argparse.Namespace(ref=session_id, volume=volume)
+        args = argparse.Namespace(ref=session_id, volume=volume,
+                                  allow_incomplete_location=True)
         monkeypatch.setattr(session_cmd, "_confirm", _no)
         with caplog.at_level(logging.WARNING, logger="lcsas"):
             assert session_cmd._confirm_abort(
@@ -752,15 +850,18 @@ def test_the_abort_question_and_dry_runs_show_the_warning(
 
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger="lcsas"):
-        orch.clean_session(session_id, force=True, dry_run=True)
-        orch.abort_volume(second, dry_run=True)
+        orch.clean_session(session_id, force=True, dry_run=True,
+                           allow_incomplete_location=True)
+        orch.abort_volume(second, dry_run=True,
+                          allow_incomplete_location=True)
     previews = _lists_warnings(caplog)
     assert len(previews) == 2
     assert all(w.startswith("[DRY RUN] Burned volume(s)") for w in previews)
 
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger="lcsas"):
-        orch.abort_session(session_id, warned=True)
+        orch.abort_session(session_id, warned=True,
+                           allow_incomplete_location=True)
     assert _lists_warnings(caplog) == []
 
 

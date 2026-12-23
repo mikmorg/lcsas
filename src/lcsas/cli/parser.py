@@ -831,6 +831,14 @@ def build_parser() -> argparse.ArgumentParser:
              "for a deleted volume can no longer be imported.",
     )
     cat_reconcile_p.add_argument(
+        "--allow-incomplete-location", action="store_true", default=False,
+        help="With --fix: also delete a ghost volume although a volume of "
+             "the same burn session has a disc in service at the location "
+             "it was staged for (without this it is kept: that disc lists "
+             "backups whose packs are on the ghost, and the location "
+             "cannot restore them until a new stage for it is burned).",
+    )
+    cat_reconcile_p.add_argument(
         "--yes", action="store_true", default=False,
         help="With --fix: skip the interactive confirmation.",
     )
@@ -1163,6 +1171,15 @@ def build_parser() -> argparse.ArgumentParser:
              "rebuild left with no record of whether they were burned, so "
              "they are deleted too. Never deletes a volume that was "
              "burned but has no disc recorded.",
+    )
+    sess_abort_p.add_argument(
+        "--allow-incomplete-location", action="store_true", default=False,
+        help="Delete a never-burned volume although a volume of the same "
+             "burn session has a disc in service at the location it was "
+             "staged for (without this it is refused: that disc lists "
+             "backups whose packs are on the deleted volume, and the "
+             "location cannot restore them until a new stage for it is "
+             "burned).",
     )
 
     # --- config ---

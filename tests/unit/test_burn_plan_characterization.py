@@ -313,9 +313,11 @@ def test_clean_and_gap_refusals_name_the_burn(waiting, caplog):
         f"Session {sid} has 1 volume(s) with no verified disc ({label}) — "
         f"never burned, or burned but post-burn verification failed. "
         f"Cleaning now would permanently strand their packs as falsely "
-        f"'archived'. Re-burn the session ('lcsas burn --session {sid}'), "
-        f"or abort it ('lcsas session abort {sid}') to return the packs "
-        f"to the unarchived pool.",
+        f"'archived'. Re-burn the session ('lcsas burn --session {sid}'); "
+        f"or, if its discs were burned on another computer, import their "
+        f"receipts ('lcsas catalog import-receipts <receipt files>'); or, "
+        f"only if none of its discs was burned, abort it ('lcsas session "
+        f"abort {sid}') to return the packs to the unarchived pool.",
     ]
     assert _gap(waiting) == (
         f"Session {sid} ({label}) is staged and waits to be burned. "

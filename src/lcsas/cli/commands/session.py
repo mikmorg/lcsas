@@ -90,6 +90,9 @@ def cmd_session_abort(args: argparse.Namespace) -> int:
             SubprocessDVDisasterRunner(tmpdir=config.staging_path),
         )
         never_burned = getattr(args, "never_burned", False)
+        # #1318: a volume that a disc in service at the same location
+        # names is deleted only when the owner says so.
+        allow = getattr(args, "allow_incomplete_location", False)
         try:
             if dry_run:
                 # #1237 review: the preview #1085 gave 'stage --clean
@@ -97,11 +100,13 @@ def cmd_session_abort(args: argparse.Namespace) -> int:
                 # then what would go is said; nothing changes, no question.
                 if args.volume:
                     orch.abort_volume(args.volume, never_burned=never_burned,
-                                      dry_run=True)
+                                      dry_run=True,
+                                      allow_incomplete_location=allow)
                 else:
                     orch.clean_session(args.ref, force=True,
                                        never_burned=never_burned,
-                                       dry_run=True)
+                                       dry_run=True,
+                                       allow_incomplete_location=allow)
                 return 0
             if not yes:
                 answer = _confirm_abort(orch, args, never_burned=never_burned)
@@ -111,13 +116,15 @@ def cmd_session_abort(args: argparse.Namespace) -> int:
             # #1231: the question showed the pack-list warning already.
             if args.volume:
                 orch.abort_volume(args.volume, never_burned=never_burned,
-                                  warned=not yes)
+                                  warned=not yes,
+                                  allow_incomplete_location=allow)
             else:
                 # #677: a consolidation session's sources go back to
                 # VERIFIED inside abort_session (clean_session, #817), and
                 # it logs their labels.
                 orch.abort_session(args.ref, never_burned=never_burned,
-                                   warned=not yes)
+                                   warned=not yes,
+                                   allow_incomplete_location=allow)
         except ValueError as e:
             logger.error("%s", e)
             return 1
@@ -137,14 +144,17 @@ def _confirm_abort(
     (``'latest'`` resolved, so what was shown is what goes), or the exit
     code: 0 when the owner cancels, 1 with no terminal.
     """
+    allow = getattr(args, "allow_incomplete_location", False)
     if args.volume:
-        vol = orch.abortable_volume(args.volume, never_burned=never_burned)
+        vol = orch.abortable_volume(args.volume, never_burned=never_burned,
+                                    allow_incomplete_location=allow)
         what = (f"This deletes volume {args.volume} ({vol.status}) and its "
                 "ISO image, and returns its packs to the unarchived pool.")
         lists_warning = orch.burned_siblings_warning([vol.volume_id])
         session_id = str(args.ref)
     else:
-        plan = orch.abort_plan(args.ref, never_burned=never_burned)
+        plan = orch.abort_plan(args.ref, never_burned=never_burned,
+                               allow_incomplete_location=allow)
         session_id = plan.session_id
         if plan.volumes:
             listed = ", ".join(f"{label} ({status})"

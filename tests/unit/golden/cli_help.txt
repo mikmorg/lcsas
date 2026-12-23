@@ -588,7 +588,8 @@ options:
               against the pack ID in its filename (detects bit-rot; reads the
               full data payload of the disc).
 ===== lcsas catalog reconcile --help =====
-usage: lcsas catalog reconcile [-h] [--fix] [--include-waiting] [--yes]
+usage: lcsas catalog reconcile [-h] [--fix] [--include-waiting]
+                               [--allow-incomplete-location] [--yes]
                                [--older-than-hours OLDER_THAN_HOURS]
 
 options:
@@ -602,6 +603,13 @@ options:
                         exists (waiting to be burned, e.g. on another
                         machine). A receipt for a deleted volume can no longer
                         be imported.
+  --allow-incomplete-location
+                        With --fix: also delete a ghost volume although a
+                        volume of the same burn session has a disc in service
+                        at the location it was staged for (without this it is
+                        kept: that disc lists backups whose packs are on the
+                        ghost, and the location cannot restore them until a
+                        new stage for it is burned).
   --yes                 With --fix: skip the interactive confirmation.
   --older-than-hours OLDER_THAN_HOURS
                         Treat STAGING/BURNING volumes as ghosts only when
@@ -850,28 +858,37 @@ options:
                    aborted burn session is recorded as CLEANED.
 ===== lcsas session abort --help =====
 usage: lcsas session abort [-h] [--yes] [--dry-run] [--volume VOLUME]
-                           [--never-burned]
+                           [--never-burned] [--allow-incomplete-location]
                            [ref]
 
 positional arguments:
-  ref              Burn session ID, as printed or as its staging folder is
-                   named, or 'latest' (default).
+  ref                   Burn session ID, as printed or as its staging folder
+                        is named, or 'latest' (default).
 
 options:
-  -h, --help       show this help message and exit
-  --yes            Abort without asking (for scripts); then name the session
-                   by its ID, not 'latest'. Without a terminal, abort needs
-                   --yes.
-  --dry-run, -n    Show what the abort would delete (its volumes never burned,
-                   their packs, ISO images and staging folder, and the volumes
-                   a consolidation returns to VERIFIED), after every check
-                   that would refuse it; delete nothing and ask nothing.
-  --volume VOLUME  Abort a single stranded STAGING volume by label instead of
-                   a whole session (for volumes with no session).
-  --never-burned   Confirm that no disc was ever burned of the volumes a
-                   catalog rebuild left with no record of whether they were
-                   burned, so they are deleted too. Never deletes a volume
-                   that was burned but has no disc recorded.
+  -h, --help            show this help message and exit
+  --yes                 Abort without asking (for scripts); then name the
+                        session by its ID, not 'latest'. Without a terminal,
+                        abort needs --yes.
+  --dry-run, -n         Show what the abort would delete (its volumes never
+                        burned, their packs, ISO images and staging folder,
+                        and the volumes a consolidation returns to VERIFIED),
+                        after every check that would refuse it; delete nothing
+                        and ask nothing.
+  --volume VOLUME       Abort a single stranded STAGING volume by label
+                        instead of a whole session (for volumes with no
+                        session).
+  --never-burned        Confirm that no disc was ever burned of the volumes a
+                        catalog rebuild left with no record of whether they
+                        were burned, so they are deleted too. Never deletes a
+                        volume that was burned but has no disc recorded.
+  --allow-incomplete-location
+                        Delete a never-burned volume although a volume of the
+                        same burn session has a disc in service at the
+                        location it was staged for (without this it is
+                        refused: that disc lists backups whose packs are on
+                        the deleted volume, and the location cannot restore
+                        them until a new stage for it is burned).
 ===== lcsas config --help =====
 usage: lcsas config [-h] {check} ...
 

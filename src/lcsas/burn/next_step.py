@@ -214,6 +214,66 @@ def _staged_for_unknown_step(
 _CASE_ORDER = (_BURNED, _UNFINISHED, _WAITING, _GONE)
 
 
+def on_their_way_steps(
+    conn: sqlite3.Connection, sessions: dict[str, list[str]], location: str,
+) -> str:
+    """What to do with the never-burned volumes staged for *location*
+    that hold the packs it lacks (#1318): for each burn session of
+    *sessions* (session ID -> labels; "" for volumes with no session),
+    the step ``status`` names for it.  A disc burned but not recorded:
+    record it; a stage that did not finish: abort it; ISO images gone:
+    the receipts, else ``catalog reconcile --fix``; waiting: the burn
+    (or, when ``burn`` refuses it, that refusal's fix), the receipts,
+    or the abort."""
+    from lcsas.burn.orchestrator import half_burned
+
+    receipts = "lcsas catalog import-receipts <receipt files>"
+    parts = []
+    for session_id, labels in sorted(sessions.items()):
+        names = ", ".join(labels)
+        if not session_id:
+            parts.append(
+                f"{names}: in no burn session, so it cannot be burned; if "
+                f"a disc of it was burned on another computer, import its "
+                f"receipt ({receipts}); otherwise delete it (lcsas session "
+                f"abort --volume <label>).")
+            continue
+        cases = _staged_for_unknown_cases(conn, session_id, labels)
+        every = len(cases) == 1
+        steps = []
+        for case in _CASE_ORDER:
+            if case not in cases:
+                continue
+            if case != _WAITING:
+                steps.append(_staged_for_unknown_step(
+                    conn, session_id, case, cases[case], every, "")[0])
+                continue
+            plan = plan_burn(conn, session_id, location)
+            lead = "" if every else f"For {', '.join(cases[case])}: "
+            if plan.refused:
+                steps.append(lead + " ".join(
+                    r.receipt_fix or r.fix for r in plan.refusals))
+                continue
+            burn = (f"{lead}{'burn' if lead else 'Burn'} it "
+                    f"({plan.command}); or, if its discs were burned on "
+                    f"another computer, import their receipts ({receipts})")
+            marks = ",".join("?" * len(cases[case]))
+            ids = [int(r[0]) for r in conn.execute(
+                f"SELECT volume_id FROM volumes WHERE label IN ({marks})",
+                cases[case])]
+            if half_burned(conn, ids):
+                # A disc of the session is in service at the location:
+                # the abort is refused, so it is not offered.
+                steps.append(f"{burn}.")
+                continue
+            steps.append(
+                f"{burn}; or, only if no disc of it was burned, discard "
+                f"it (lcsas session abort {session_id}) and stage again.")
+        parts.append(f"Burn session {session_id} ({names}): "
+                     + " ".join(steps))
+    return " ".join(parts)
+
+
 def staged_for_unknown_burn_refusal(
     conn: sqlite3.Connection, session_id: str, labels: list[str],
     globals_: str = "",
