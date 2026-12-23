@@ -382,9 +382,16 @@ every three years. That page also says how long a disc takes.
 
 5. **A disc that failed.** When step 3 ended with `Verify: FAIL`, it still
    wrote a receipt: send it and import it like the others. The import
-   records the failed check against the disc, says so, and prints the two
-   commands that follow: `lcsas disc deprecate` for the disc, then the
-   stage that makes its replacement. The volume keeps its other discs.
+   records the failed check against the disc in service at that location,
+   says so, and prints the two commands that follow: `lcsas disc deprecate`
+   for the disc, then the stage that makes its replacement. The volume
+   keeps its other discs.
+
+   A receipt does not say which disc was in the drive. When the disc you
+   checked was not the one kept at that location (a spoiled disc of an
+   earlier attempt that you still had), throw that disc away and do steps 3
+   and 4 with the disc that is kept there: a check that passes clears the
+   failed one.
 
    When there is no receipt (`dd` could not read the disc), or the import
    refused it in step 4, record the failure by hand on the server:

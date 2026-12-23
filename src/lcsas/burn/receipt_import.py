@@ -55,6 +55,8 @@ from lcsas.burn.receipt import (
 from lcsas.log import get_logger
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from lcsas.db.models import VolumeCopy
 
 logger = get_logger()
@@ -90,6 +92,48 @@ class ImportOptions:
     allow_incomplete_staging: bool = False
     #: --media-batch, cleaned (#1097); "" for none.
     media_batch: str = ""
+
+
+def _failed_check_date(
+    conn: sqlite3.Connection, volume_id: int, location: str,
+    discs: Sequence[VolumeCopy], checked_at: str,
+) -> str:
+    """The date of the VERIFY_FAIL event for a check of *discs* (the
+    discs of the volume in service at *location*) made at *checked_at*
+    (#1318): *checked_at*, unless a pass that the check came after is
+    dated later, then now.
+
+    ``status`` takes the newest check event of a disc as its result.  A
+    receipt's failing check is dated when the disc was read
+    (*checked_at*, #1233), but the VERIFY_PASS of a passing receipt is
+    dated when it was imported.  So when the receipt of the burn and
+    the receipt of a later failing read-back are imported together (the
+    kept receipts replayed onto a rebuilt catalog, or the first receipt
+    imported late), the pass was dated after the failure it came before,
+    and the failed disc counted as passed.  ``last_verified_at`` holds
+    when a disc was last read and passed: only when that is after
+    *checked_at* for every disc is a later-dated pass really later.
+    """
+    from lcsas.utils.timestamps import parse_utc, utc_now
+
+    when = parse_utc(checked_at)
+    if when is None:
+        return checked_at
+
+    def passed_since(disc: VolumeCopy) -> bool:
+        last = parse_utc(disc.last_verified_at)
+        return last is not None and last > when
+
+    if discs and all(passed_since(d) for d in discs):
+        return checked_at
+    row = conn.execute(
+        "SELECT event_date FROM volume_events WHERE volume_id = ? "
+        "AND event_type = 'VERIFY_PASS' "
+        "AND (location = ? OR location IS NULL) "
+        "ORDER BY julianday(event_date) DESC LIMIT 1",
+        (volume_id, location)).fetchone()
+    newest = parse_utc(row[0]) if row is not None else None
+    return utc_now() if newest is not None and newest >= when else checked_at
 
 
 def _receipt_verified_at(burn_date: object) -> str:
@@ -620,10 +664,14 @@ class ReceiptImport:
             # The failure 'verify --mark-failed' records (#1183): against
             # the disc, when the location has one disc of the volume.
             disc = checked[0] if len(checked) == 1 else None
+            checked_at = _receipt_verified_at(burn_date)
+            dated = _failed_check_date(
+                conn, vol.volume_id, location, checked, checked_at)
             add_event(
                 conn, vol.volume_id, "VERIFY_FAIL", location=location,
-                detail=event_detail,
-                event_date=_receipt_verified_at(burn_date),
+                detail=(event_detail if dated == checked_at else
+                        f"{event_detail} (checked {checked_at})"),
+                event_date=dated,
                 disc_id=disc.id if disc is not None else None,
                 commit=False,
             )
@@ -634,10 +682,18 @@ class ReceiptImport:
                 f"Receipt '{receipt_file}': the check of the disc of "
                 f"'{label}' at {location} FAILED (burn-iso --verify-only). "
                 f"The failed check was recorded against the disc in "
-                f"service there ({which}); 'lcsas status' lists it.  If "
-                f"the disc is bad, record it with 'lcsas disc deprecate "
-                f"{label} {location}', then stage it again with "
-                f"'{restage_command(location)}' and burn the new volume."
+                f"service at {location} ({which}); 'lcsas status' lists "
+                f"it.  If that disc is bad, record it with 'lcsas disc "
+                f"deprecate {label} {location}', then stage it again with "
+                f"'{restage_command(location)}' and burn the new volume.  "
+                f"A receipt does not say which disc was in the drive: if "
+                f"the disc you checked is not the one kept at {location} "
+                f"(a spoiled disc of an earlier attempt that you still "
+                f"had), throw that disc away, then check the disc that is "
+                f"kept there the same way ('lcsas burn-iso <ISO file> "
+                f"--verify-only --location {location} --emit-receipt "
+                f"<folder>') and import its receipt: a check that passes "
+                f"clears this one."
             )
         elif verify_failed:
             # #483: no disc is recorded; a BURNING volume's first disc
