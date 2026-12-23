@@ -21,6 +21,7 @@ from lcsas.db.locations import ensure_location
 from lcsas.db.meta_discs import (
     list_meta_discs,
     meta_disc_summary,
+    meta_disc_warnings,
     record_meta_disc,
 )
 from lcsas.db.schema import create_all
@@ -100,6 +101,86 @@ def test_record_two_and_status_says_where(
     assert [(m["disc_number"], m["location"]) for m in doc["meta_discs"]] == [
         (1, "Home"), (2, "Office")]
     assert doc["meta_discs"][0]["burn_date"].startswith("2026-11-01")
+
+
+def test_status_names_a_location_with_data_discs_and_no_meta_disc(
+    cfg: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#1318 item 11: Home keeps the data disc; the one META disc is
+    recorded at Office.  An heir who goes to Home finds no restore
+    tools, and status said nothing."""
+    assert _cli(cfg, "meta", "record", "--location", "Office") == 0
+    caplog.clear()
+    assert _cli(cfg, "status") == 0
+    flat = " ".join(caplog.text.split())
+    assert (
+        "WARNING: Home keeps data discs, but no META disc in service is "
+        "recorded there. A restore from the discs at Home starts with a "
+        "META disc (it holds the restore tools). Keep one there; when one "
+        "is there, record it with 'lcsas meta record --location Home'."
+    ) in flat
+    # Office keeps no data disc: nothing is asked of it; and the disc
+    # recorded just now is this release's.
+    assert "Office keeps data discs" not in flat
+    assert "was made by LCSAS" not in flat
+
+    assert _cli(cfg, "meta", "record", "--location", "Home") == 0
+    caplog.clear()
+    assert _cli(cfg, "status") == 0
+    assert "keeps data discs" not in caplog.text
+
+
+def test_status_names_a_meta_disc_of_another_release(
+    cfg: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#1318 item 11: the META disc at Home was made by an older
+    release; the one at Office by this one."""
+    import lcsas
+
+    c = get_connection(cfg.parent / "catalog.db")
+    try:
+        record_meta_disc(c, "Home", burn_date="2026-03-04",
+                         lcsas_version="0.9.0")
+        record_meta_disc(c, "Office", burn_date="2026-05-06",
+                         lcsas_version=lcsas.__version__)
+        assert meta_disc_warnings(c, lcsas.__version__) == [
+            "WARNING: the newest META disc at Home (burned 2026-03-04) was "
+            "made by LCSAS 0.9.0; the release in use is "
+            f"{lcsas.__version__}. A META disc holds the restore tools of "
+            "the release that made it. Make a new one for Home with this "
+            "release, keep the old one beside it, and record the new one "
+            "with 'lcsas meta record --location Home'."]
+    finally:
+        c.close()
+    caplog.clear()
+    assert _cli(cfg, "status") == 0
+    flat = " ".join(caplog.text.split())
+    assert "WARNING: the newest META disc at Home (burned 2026-03-04)" in flat
+    assert "META disc at Office" not in flat
+
+    # A new one at Home by this release: the old one beside it is fine.
+    assert _cli(cfg, "meta", "record", "--location", "Home") == 0
+    caplog.clear()
+    assert _cli(cfg, "status") == 0
+    assert "was made by LCSAS" not in caplog.text
+
+
+def test_no_meta_disc_recorded_asks_for_the_first_record_only(
+    cfg: Path,
+) -> None:
+    c = get_connection(cfg.parent / "catalog.db")
+    try:
+        assert meta_disc_warnings(c, "1.0.0") == []
+        # A META disc out of service does not count as one kept there.
+        record_meta_disc(c, "Home", lcsas_version="1.0.0")
+        record_meta_disc(c, "Office", lcsas_version="1.0.0")
+        c.execute("UPDATE meta_discs SET status = 'DEPRECATED' "
+                  "WHERE location = 'Home'")
+        c.commit()
+        [line] = meta_disc_warnings(c, "1.0.0")
+        assert line.startswith("WARNING: Home keeps data discs, but no META")
+    finally:
+        c.close()
 
 
 def test_record_refuses_an_unknown_location(

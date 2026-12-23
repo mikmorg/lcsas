@@ -1352,9 +1352,15 @@ def _cmd_status(args: argparse.Namespace) -> int:
             has_meta_discs_table,
             list_meta_discs,
             meta_disc_summary,
+            meta_disc_warnings,
         )
 
         meta_line = meta_disc_summary(conn)
+        # #1318: a location with data discs and no META disc; a META
+        # disc of another release than this one.
+        from lcsas import __version__
+
+        meta_warnings = meta_disc_warnings(conn, __version__)
         meta_json = ([{"disc_number": m.id, "location": m.location,
                        "burn_date": m.burn_date,
                        "lcsas_version": m.lcsas_version}
@@ -1427,6 +1433,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
                     "kept>'.")
     elif meta_line is not None:
         logger.info(f"META discs: {meta_line}")
+    for line in meta_warnings:
+        logger.warning(line)
     if running is not None:
         making = ""
         if running["session_id"] is not None:

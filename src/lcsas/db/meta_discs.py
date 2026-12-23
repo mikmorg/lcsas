@@ -221,3 +221,50 @@ def meta_disc_summary(conn: sqlite3.Connection) -> str | None:
     made = (f"; newest burned {newest.burn_date[:10]} by LCSAS "
             f"{newest.lcsas_version}" if newest.lcsas_version else "")
     return f"{len(kept)} ({where}){made}"
+
+
+def meta_disc_warnings(conn: sqlite3.Connection, version: str) -> list[str]:
+    """What ``lcsas status`` says of the META discs beyond their count
+    (#1318), for the release *version* in use:
+
+    - a location that keeps data discs in service has no META disc in
+      service: a restore from its discs starts with a META disc, and the
+      heir who goes to that location finds none;
+    - the newest META disc in service at a location was recorded by
+      another release: its restore tools are that release's, and the
+      routine is a new META disc for each location after an upgrade.
+
+    Empty when the catalog has no META disc table or records none in
+    service: ``status`` then asks for the first record instead.
+    """
+    if not has_meta_discs_table(conn):
+        return []
+    kept = list_meta_discs(conn, statuses=("ACTIVE",))
+    if not kept:
+        return []
+    newest: dict[str, MetaDisc] = {}
+    for d in kept:
+        best = newest.get(d.location)
+        if best is None or (d.burn_date, d.id) > (best.burn_date, best.id):
+            newest[d.location] = d
+    lines = [
+        f"WARNING: {loc} keeps data discs, but no META disc in service is "
+        f"recorded there. A restore from the discs at {loc} starts with a "
+        f"META disc (it holds the restore tools). Keep one there; when one "
+        f"is there, record it with 'lcsas meta record --location {loc}'."
+        for (loc,) in conn.execute(
+            "SELECT DISTINCT location FROM volume_copies "
+            "WHERE status = 'ACTIVE' ORDER BY location")
+        if str(loc) not in newest
+    ]
+    for loc, disc in sorted(newest.items()):
+        if disc.lcsas_version and disc.lcsas_version != version:
+            lines.append(
+                f"WARNING: the newest META disc at {loc} (burned "
+                f"{disc.burn_date[:10]}) was made by LCSAS "
+                f"{disc.lcsas_version}; the release in use is {version}. "
+                f"A META disc holds the restore tools of the release that "
+                f"made it. Make a new one for {loc} with this release, "
+                f"keep the old one beside it, and record the new one with "
+                f"'lcsas meta record --location {loc}'.")
+    return lines

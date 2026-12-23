@@ -299,4 +299,7 @@ finished, compare a few files with the originals and delete
 Each location needs one META disc of the release you run, the same for both.
 Burn it on the writer computer, check it, and record it on the server:
 [meta-disc.md](../workflows/meta-disc.md#the-owners-meta-disc) has the
-commands. Make new ones after each upgrade.
+commands. Make new ones after each upgrade. `lcsas status` prints a
+`WARNING` for a location that keeps data discs and has no META disc
+recorded, and for a location whose newest META disc was made by another
+release than the one you run.
