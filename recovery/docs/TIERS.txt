@@ -113,6 +113,28 @@ LIST").  restore.sh uses it to put the set together before tier 2:
      pack cache that tiers 1 and 3 trust.
   4. rustic, then restic, restore from <tools>/tier2-repo/<id>/, with
      --no-cache.
+  5. (rc17, #1321)  Packs read in place are not checked first.  When
+     rustic or restic then fails, the SHA-256 of each is checked; a
+     damaged or unreadable copy is left out for a copy on another disc
+     in a drive, and when every pack has a good one the program runs
+     once more.
+
+WHERE RUSTIC AND RESTIC WRITE (rc17, #1321)
+
+On a damaged pack restic exits 1, but leaves the files it could not
+finish at their names, with holes, and with the right size and date.
+Tiers 1 and 3 keep a file with the right size and date unread, so up
+to rc16 a later tier, or a later run, took such a file for a finished
+one and the restore ended 0 with wrong files.  So restore.sh has
+rustic and restic write into LCSAS_NOT_FINISHED/files in the restore
+folder, and moves the files into place (a rename, no copy) only when
+the program exits 0.  When it fails or is stopped, that folder is
+removed and the next tier restores the files; a run that was killed
+leaves it, and the next run removes it.  When no other program can run
+here it is kept, and named on the screen.  Files that were in the
+restore folder before are not touched by a run that failed.  In a
+folder that already holds part of the restore, rustic and restic
+restore every file again, so they need room for the whole set.
 
 The free-space check counts the copies only.  When the restore
 folder is on the same disk, the restored files need room too: at
@@ -179,6 +201,12 @@ and never asks for a disc.
      to), at the start of every run, and before the tools folder
      goes.  While a tier2-repo is still there, in the tools folder or
      in its in-place\ folder, the tools folder is not deleted.
+  5. (rc17, #1321)  rustic-static.exe writes straight into the restore
+     folder.  LCSAS_NOT_FINISHED.txt is in that folder from before it
+     starts until it exits 0.  restore.bat and restore.sh refuse a
+     folder that holds it (exit 65): files in it may be incomplete
+     although their size and date look right.  Restore into a new,
+     empty folder.
 So on Windows a set spread over several data discs, with no pack
 cache that holds all of it, has no tier 2: restore.bat says so
 ("rustic-static.exe cannot restore this backup set either", then the

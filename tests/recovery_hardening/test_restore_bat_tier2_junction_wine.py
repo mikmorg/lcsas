@@ -639,6 +639,40 @@ def test_tier2_that_did_not_restore_with_tier1_missing_stops_with_64(
     assert _no_tier2_folder(ran) == [] or rig.no_unlink, _no_tier2_folder(ran)
 
 
+@pytest.mark.parametrize("tier1_rc", [1, None], ids=["fails", "missing"])
+def test_a_folder_tier2_did_not_finish_is_refused(
+        rig: _Rig, tmp_path: Path, tier1_rc: int | None) -> None:
+    """#1321: rustic-static.exe fails on a set with its own data\\.  It may
+    have left files with holes, with the right size and date, which tier
+    1 would keep: the note stays in the folder, and the next run, with a
+    tier 1 that works, refuses the folder (65) before any program runs."""
+    meta = _meta(tmp_path, rig, tier1_rc=tier1_rc, t2_rc=1)
+    _put_packs(meta.repo, (0, 1, 2, 3))
+    note = meta.root / "restored" / "LCSAS_NOT_FINISHED.txt"
+    ran = _run(rig, meta, {})
+    assert ran.rc not in (0, 65), f"rc={ran.rc}\n{ran.out}"
+    assert "[tier 2] rustic-static.exe did not finish.  Files it left in" in ran.out, ran.out
+    assert note.read_text().startswith("LCSAS: rustic-static.exe did not finish")
+    calls = len(ran.argv)
+
+    _bat_place(rig.wine.stub, meta.bindir / "lcsas-restore.exe", 0)
+    again = _run(rig, meta, {})
+    assert again.rc == 65, f"rc={again.rc}\n{again.out}"
+    assert "from the META disc and give it a new, empty folder." in again.out, again.out
+    assert "[tier 1]" not in again.out and "[tier 2]" not in again.out, again.out
+    assert len(again.argv) == calls, again.argv
+
+
+def test_a_tier2_that_worked_leaves_no_note(rig: _Rig, tmp_path: Path) -> None:
+    meta = _meta(tmp_path, rig, tier1_rc=1, t2_rc=0)
+    _put_packs(meta.repo, (0, 1, 2, 3))
+    ran = _run(rig, meta, {})
+    assert ran.rc == 0, f"rc={ran.rc}\n{ran.out}"
+    assert "Restore complete." in ran.out and NEXT_TIER_RAN in ran.out, ran.out
+    assert (meta.root / "restored").is_dir()
+    assert not (meta.root / "restored" / "LCSAS_NOT_FINISHED.txt").exists()
+
+
 def test_list_snapshots_with_tier1_missing_still_stops_with_64(
         rig: _Rig, tmp_path: Path) -> None:
     """--list-snapshots: only lcsas-restore.exe lists the snapshots, so

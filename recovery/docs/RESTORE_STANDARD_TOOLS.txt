@@ -171,6 +171,12 @@ Then:
 Your files are now under /tmp/restored/.  (rustic, the copy bundled on this
 disc, accepts the exact same commands if you prefer it over restic.)
 
+If restic or rustic reported an error, some of those files may be
+incomplete although their size and date look right.  After a restore
+that reported errors, put the problem right and restore into a new, empty
+folder, also when you go on with restore.sh, restore.bat or the Python
+reader: into the same folder they would keep such files as finished.
+
 --------------------------------------------------------------------------------
 NOTES
 --------------------------------------------------------------------------------

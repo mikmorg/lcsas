@@ -735,6 +735,13 @@ earlier release is removed.  On the next run it keeps every file that
 already has the size and time the backup gives it, and restores the
 rest.
 
+rustic and restic (tiers 2 and 2b) write into a folder of their own,
+LCSAS_NOT_FINISHED in the restore folder, and restore.sh moves the files
+into place only when every one is right.  If you find that folder while
+no restore is running, run the restore again: it removes the folder.  A
+file LCSAS_NOT_FINISHED.txt is from restore.bat: files in that folder
+may be incomplete, so restore into a new, empty folder instead.
+
 The first restore into a folder drops a hidden marker
 (.lcsas-restore-marker) in it, naming the backup set restored there.
 Because the marker is present, every re-run of that set into that SAME
@@ -1263,7 +1270,8 @@ EXIT CODES
           lists no backup of the set, the overwrite warning for a
           folder that is not empty, or "Continue restoring into RAM
           anyway?"), or
-          the folder to restore into is inside the tools folder
+          the folder to restore into is inside the tools folder, or
+          holds LCSAS_NOT_FINISHED.txt (see RETRY SAFETY)
     74 -- the disk you restore to is full: free some space (or use a
           bigger disk), then carry on with resume.sh
     75 -- you typed q at a disc prompt (tier 1, tier 3, or the one

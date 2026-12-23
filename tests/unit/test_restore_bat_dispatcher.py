@@ -1634,6 +1634,47 @@ def test_restore_bat_tier2_reads_a_set_from_one_place_through_a_junction():
         'if "!T2_AFTER!"=="stopped" goto :tier1_stopped'], block[after:after + 3]
 
 
+def test_restore_bat_a_folder_tier2_did_not_finish_is_not_used_again():
+    """#1321: a rustic-static.exe that fails can leave files with holes,
+    with the right size and date, and tier 1 keeps those unread.  A note
+    is in the folder from before rustic starts until it ends with 0 (or
+    refused the password), and a folder with that note is refused before
+    anything is written to it.  Functional proof: the wine tests in
+    test_restore_bat_tier2_junction_wine.py."""
+    code = _code(RESTORE_BAT.read_text())
+    chosen = code.index(":target_chosen")
+    assert code[chosen + 1] == (
+        'if not exist "%TARGET%\\LCSAS_NOT_FINISHED.txt" goto :target_finished')
+    end = code.index(":target_finished")
+    assert "exit /b 65" in code[chosen:end] and "set /p" not in " ".join(code[chosen:end])
+    assert end < code.index('set "MARKER=%TARGET%\\.lcsas-restore-marker"')
+
+    run = code.index(":t2_run")
+    section = code[run:code.index(":t2_not_run")]
+    assert 'set "T2_NOTE=%TARGET%\\LCSAS_NOT_FINISHED.txt"' in section
+    made = next(i for i, ln in enumerate(section) if ln.startswith('(2>nul > "%T2_NOTE%"'))
+    assert section[made].endswith(") 2>nul")
+    assert section[made + 1] == 'if not exist "%T2_NOTE%" goto :t2_no_note'
+    rustic = next(i for i, ln in enumerate(section) if " restore %SNAP% " in ln)
+    assert made < rustic
+    assert section[rustic + 1:rustic + 3] == [
+        'set "RC=%ERRORLEVEL%"', 'if "%RC%"=="0" del /f /q "%T2_NOTE%" >nul 2>nul']
+    gone = [i for i, ln in enumerate(section) if ln.startswith("del ") and "%T2_NOTE%" in ln]
+    assert len(gone) == 1
+    assert section[gone[0] - 1] == "if not defined T2_WRONG goto :t2_failed"
+    # The stop text does not send the reader back into that folder.
+    stopped = code[code.index(":tier1_stopped"):]
+    assert (stopped.index('if exist "%TARGET%\\LCSAS_NOT_FINISHED.txt" goto :stopped_new_folder')
+            < stopped.index("if defined RESUME_CMD ("))
+    # The boxes that name the Python reader, which does not know the note.
+    for label in (":t2_none", ":tier1_crashed"):
+        box = code[code.index(label):]
+        box = box[:box.index("pause")]
+        assert [ln for ln in box if ln.startswith(
+            'if exist "%TARGET%\\LCSAS_NOT_FINISHED.txt" echo  Restore into a new, empty folder')
+        ], label
+
+
 def test_restore_bat_never_deletes_through_the_tier2_junction():
     """#1231: the junction TOOLS\\tier2-repo\\<id>\\data points to the
     pack cache, the reader's own LCSAS_PACK_CACHE_DIR or a data disc.
