@@ -191,6 +191,14 @@ REPO_MARKER_BYTES = 4096
 PACK_LIST_BYTES_PER_PACK = 160
 #: Its comment lines (about 1,100 bytes), with room for the last sector.
 PACK_LIST_HEADER_BYTES = 2048
+#: #1322: what one extra copy adds to the disc metadata besides the pack
+#: file: its catalog row, its line in volume_info.json and its label in
+#: the pack list.  Counted twice over, for the margin the measurement
+#: has (:attr:`DiscMetadataSize.margin`) and its rounding to sectors.
+EXTRA_COPY_METADATA_BYTES = 2 * (
+    CATALOG_BYTES_PER_PACK + VOLUME_INFO_BYTES_PER_PACK
+    + PACK_LIST_BYTES_PER_PACK
+)
 
 
 def iso_file_bytes(size: int) -> int:
@@ -331,6 +339,15 @@ def measure_disc_metadata(
             conn.execute("SELECT COUNT(*) FROM packs").fetchone()[0])
         repositories += ((catalog_packs + pack_count)
                          * PACK_LIST_BYTES_PER_PACK)
+        # #1322: a line has room for two labels.  A pack with extra
+        # copies is on more volumes, and its line names each of them.
+        more_labels, label_bytes = conn.execute(
+            """SELECT COALESCE((SELECT SUM(n - 2) FROM (
+                      SELECT COUNT(*) AS n FROM volume_packs
+                      GROUP BY pack_id HAVING n > 2)), 0),
+                  COALESCE((SELECT MAX(LENGTH(label)) FROM volumes), 0) + 1"""
+        ).fetchone()
+        repositories += int(more_labels) * int(label_bytes)
 
     tools = iso_file_bytes(len(build_standalone().encode("utf-8")))
     # #1001: combine_shares.py, keyshare/ and SHARE_FORMAT.md, on every disc.

@@ -3,11 +3,12 @@
 Pure: it takes the packs, the media type and the measured disc metadata,
 and returns the plan.  With several media types (#1312) the volumes are
 planned on the largest, and the last one goes on the smallest that holds
-it (:func:`tail_media`).  It reads no catalog, no mirror and no file, and
-writes nothing; the caller measures the disc metadata
-(:func:`~lcsas.staging.metadata.measure_disc_metadata`) and passes the
-measurement in as a callable.  The one side effect is the error it logs
-before refusing packs too large for the media type.
+it (:func:`tail_media`).  The space left on the last volume staged is
+filled with extra copies (#1322, :func:`extra_copies`).  It reads no
+catalog, no mirror and no file, and writes nothing; the caller measures
+the disc metadata (:func:`~lcsas.staging.metadata.measure_disc_metadata`)
+and passes the measurement in as a callable.  The one side effect is the
+error it logs before refusing packs too large for the media type.
 
 :meth:`lcsas.burn.orchestrator.BurnOrchestrator.stage` and
 :meth:`~lcsas.burn.orchestrator.BurnOrchestrator.plan_volumes` (which
@@ -18,14 +19,18 @@ same volumes of the same packs.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 
 from lcsas.binpack.algorithm import first_fit_decreasing
 from lcsas.config.media import MediaType
 from lcsas.db.models import Pack
 from lcsas.exceptions import StagingError
-from lcsas.staging.metadata import DiscMetadataSize, pack_disc_bytes
+from lcsas.staging.metadata import (
+    EXTRA_COPY_METADATA_BYTES,
+    DiscMetadataSize,
+    pack_disc_bytes,
+)
 
 _logger = logging.getLogger(__name__)
 
@@ -198,6 +203,44 @@ def tail_media(
         if space.holds(packs):
             return space
     return main
+
+
+def extra_copies(
+    packs: Sequence[Pack],
+    space: MediaSpace,
+    candidates: Iterable[Pack],
+    *,
+    usable: Callable[[Pack], bool] = lambda _pack: True,
+) -> list[Pack]:
+    """#1322: the extra copies that go on a volume holding *packs*: those
+    of *candidates*, in their order, that fit in the space left.
+
+    *space* is the volume's media type and the metadata reserve measured
+    for the stage's new packs.  Each pack is counted as the bin-packing
+    counts it (:func:`~lcsas.staging.metadata.pack_disc_bytes`), and each
+    extra copy with the metadata it adds, so a filled volume fits as a
+    full one does.  A candidate too large for what is left is passed
+    over and the next one tried.  A pack is never taken twice, nor one
+    of *packs*.
+
+    *usable* is asked only of a candidate that fits: whether its file in
+    the mirror can be read (the caller's; this module reads no file).
+    """
+    room = (space.media_type.usable_bytes - space.reserve
+            - sum(pack_disc_bytes(p.size_bytes) for p in packs))
+    least = pack_disc_bytes(0) + EXTRA_COPY_METADATA_BYTES
+    on_volume = {p.sha256 for p in packs}
+    taken: list[Pack] = []
+    for pack in candidates:
+        if room < least:
+            break
+        need = pack_disc_bytes(pack.size_bytes) + EXTRA_COPY_METADATA_BYTES
+        if need > room or pack.sha256 in on_volume or not usable(pack):
+            continue
+        on_volume.add(pack.sha256)
+        taken.append(pack)
+        room -= need
+    return taken
 
 
 def pack_space_bytes(media_type: MediaType, reserve: int) -> int:
