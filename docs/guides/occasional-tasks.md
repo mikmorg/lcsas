@@ -903,10 +903,29 @@ with new keys. LCSAS may take it for the old one: new discs would then carry
 its key files under the old name, and every file would be burned again.
 
 Without another copy, put the mirror together from the discs. It comes back
-as it was at the newest disc; the next backup adds what is newer.
+as it was at the newest disc of the location you build it from; the next
+backup adds what is newer.
 
-1. Put the newest data disc in (the highest number) and find the repository's
-   folder on it. Each `metadata/` folder says which repository it is:
+1. Choose the location to build it from. The catalog is still there, so
+   ask it:
+
+   ```bash
+   lcsas location list
+   lcsas location discs Home_Shelf
+   ```
+
+   Take a location that `location list` shows as `all current` (or as
+   `holds every burned pack`), and of its discs the data disc with the
+   highest number: the second command lists them. Do not take the highest
+   number of all your discs without looking: it can be a disc of a
+   location that is behind. A data disc lists only the backups whose packs
+   are all on the discs of its own location, and its pack list names only
+   those discs, so the newest disc of a location that is behind can list
+   few backups, or none. When no location is `all current`, take the one
+   that is the fewest packs behind; step 4 gets the rest from the others.
+
+   Put that disc in and find the repository's folder on it. Each
+   `metadata/` folder says which repository it is:
 
    ```bash
    DISC=/media/$USER/ARCHIVE_BD25_2026_0005
@@ -922,7 +941,14 @@ as it was at the newest disc; the next backup adds what is newer.
    cp -R "$DISC"/metadata/ID/{config,index,keys,snapshots} "$NEW"/
    cp "$DISC"/metadata/ID/LCSAS_PACKS.txt "$NEW".packs
    chmod -R u+w "$NEW"
+   ls "$NEW"/snapshots | wc -l
    ```
+
+   The last line counts the backups the disc lists. **If it prints 0,
+   stop.** This disc lists no backup of the repository, so a mirror made
+   from it has no history, and the next backup would store every file
+   again. Delete `$NEW` and `$NEW.packs` and start again at step 1 with
+   the newest disc of another location.
 
 3. Copy its packs. A disc holds packs of every repository, and only those on
    the list may go into this mirror. Save this as `~/gather.sh`:
@@ -957,9 +983,24 @@ as it was at the newest disc; the next backup adds what is newer.
    ```
 
    It must report no `ERROR`. One that says a pack `is referenced by the
-   index` but `not present` is a pack that was never on a disc: run
-   `rustic repair index` with the same `--repo` and `--password-file`, then
-   check again.
+   index` but `not present` is a pack that no disc of this location
+   holds. **Do not run `rustic repair index` yet.** A disc at another
+   location may hold that pack: the list you copied in step 2 names only
+   the discs of one location. For each other location, put its newest
+   data disc in, set `DISC` to its folder, copy its list over the one you
+   have, and gather again, from that disc and from each disc it names:
+
+   ```bash
+   cp "$DISC"/metadata/ID/LCSAS_PACKS.txt "$NEW".packs
+   sh ~/gather.sh "$NEW" "$DISC"
+   ```
+
+   Then run the check again. Only a pack that is still `not present`
+   after every location's discs was never on a disc. For those, and only
+   then, run `rustic repair index` with the same `--repo` and
+   `--password-file`, and check again. It takes those packs out of the
+   index: a backup that needed one was not on the discs yet, and the next
+   backup stores its files again.
 
 5. Put it in place (copy it to the server first, when you built it on the
    computer with the drive), back up, and look:
