@@ -72,6 +72,8 @@ def _burn_iso(iso: Path, receipt: Path | str) -> int:
         "--location", "Offsite_Safe",
         "--session", "sess-1",
         "--emit-receipt", str(receipt),
+        # #1318: the ISO has no .iso.staged file beside it.
+        "--allow-no-staged-file",
     ])
 
 
@@ -190,7 +192,7 @@ class TestEmitReceiptMissingFolder:
                 assert main([
                     "burn-iso", str(iso), "--device", _FAKE_DEVICE,
                     "--label", label, "--location", "Offsite_Safe",
-                    "--emit-receipt", str(target),
+                    "--emit-receipt", str(target), "--allow-no-staged-file",
                 ]) == 0
 
         assert sorted(p.name for p in target.iterdir()) == [
@@ -321,7 +323,8 @@ class TestReceiptIsFsynced:
         spy = _FsyncSpy()
 
         with _mock_xorriso(), patch("os.fsync", side_effect=spy):
-            rc = main(["burn-iso", str(iso), "--device", _FAKE_DEVICE, "--label", _LABEL])
+            rc = main(["burn-iso", str(iso), "--device", _FAKE_DEVICE,
+                       "--label", _LABEL, "--allow-no-staged-file"])
 
         assert rc == 0
         assert spy.calls == []

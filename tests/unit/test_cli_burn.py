@@ -45,6 +45,10 @@ def _fake_iso(path: Path, volid: str) -> Path:
     return path
 
 
+#: #1318: these ISOs have no .iso.staged file beside them.
+_NO_STAGED_FILE = "--allow-no-staged-file"
+
+
 def _drive_holding(iso: Path, tmp_path: Path) -> str:
     """A stand-in optical device: a file holding the burned image, which
     burn-iso's read-back (#664) hashes like a real drive."""
@@ -75,7 +79,7 @@ class TestCmdBurnIso:
             patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.read_disc_volume_id",
                   return_value=iso.parent.name),
         ):
-            result = main(["burn-iso", str(iso),
+            result = main(["burn-iso", str(iso), _NO_STAGED_FILE,
                            "--device", _drive_holding(iso, tmp_path)])
 
         assert result == 0
@@ -114,7 +118,7 @@ class TestCmdBurnIso:
                   return_value="LCSAS_TINY_0007"),
         ):
             rc = main(["burn-iso", str(iso), "--emit-receipt", str(out),
-                       "--location", "Home",
+                       "--location", "Home", _NO_STAGED_FILE,
                        "--device", _drive_holding(iso, tmp_path)])
         assert rc == 0
         data = json.loads((out / "LCSAS_TINY_0007_Home.json").read_text())
@@ -127,7 +131,7 @@ class TestCmdBurnIso:
         iso = _fake_iso(tmp_path / "s" / "VOL_X.iso", "VOL_X")
         out = tmp_path / "r.json"
         with patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.burn_iso"):
-            rc = main(["burn-iso", str(iso), "--no-verify",
+            rc = main(["burn-iso", str(iso), "--no-verify", _NO_STAGED_FILE,
                        "--emit-receipt", str(out), "--location", "Home",
                        "--device", _drive_holding(iso, tmp_path)])
         assert rc == 0
@@ -150,7 +154,7 @@ class TestCmdBurnIso:
             patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.read_disc_volume_id",
                   return_value="ARCHIVE_TEST_0001"),
         ):
-            result = main(["burn-iso", str(iso),
+            result = main(["burn-iso", str(iso), _NO_STAGED_FILE,
                            "--emit-receipt", str(out_dir),
                            "--location", "Offsite_Safe",
                            "--device", _drive_holding(iso, tmp_path)])
@@ -182,7 +186,7 @@ class TestCmdBurnIso:
             patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.read_disc_volume_id",
                   return_value="EXPLICIT_LABEL"),
         ):
-            result = main(["burn-iso", str(iso),
+            result = main(["burn-iso", str(iso), _NO_STAGED_FILE,
                            "--emit-receipt", str(out_file),
                            "--label", "EXPLICIT_LABEL",
                            "--location", "Home",
@@ -193,7 +197,8 @@ class TestCmdBurnIso:
         assert data["volume_label"] == "EXPLICIT_LABEL"
 
     def test_burn_iso_receipt_records_verify_failure(self, tmp_path, capsys):
-        """verify_passed=False is recorded when verify_disc returns False."""
+        """verify_passed=False is recorded when the disc read back differs
+        from the ISO."""
         iso = tmp_path / "VOL_002" / "v.iso"
         iso.parent.mkdir()
         iso.write_bytes(b"x" * 50)
@@ -209,12 +214,16 @@ class TestCmdBurnIso:
                   return_value=False),
             patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.media_status",
                   return_value=MediaStatus.BLANK),
+            patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.read_disc_volume_id",
+                  return_value="VOL_002"),
         ):
             # A drive that exists (#1009: burn-iso refuses a missing
-            # path up front) and holds nothing like the ISO.
+            # path up front) and holds other bytes than the ISO.  #1318:
+            # a drive that shows no disc at all is not a failed disc, so
+            # this one names the volume and reads in full.
             drive = tmp_path / "drive.img"
-            drive.write_bytes(b"")
-            result = main(["burn-iso", str(iso),
+            drive.write_bytes(b"y" * 50)
+            result = main(["burn-iso", str(iso), _NO_STAGED_FILE,
                            "--emit-receipt", str(out_dir),
                            "--location", "Test", "--device", str(drive)])
 

@@ -158,6 +158,16 @@ The end-to-end flow inside a single session:
      right after the ISO data, or the stage fails (#1098). A full
      `dvdisaster -t` is not run: about 3 min per CD image, over an hour
      for a BD25.
+     One line is printed before this step (`Adding RS03 error correction
+     to <label> ...: this can take hours`) and one after it with the time
+     it took; nothing in between. The step is stopped as hung only after
+     a limit computed from the image (#1318, `rs03_augment_timeout`): the
+     time to read and write the padded image plus the time to encode it,
+     which grows with the parity share, both on a slow computer, and
+     never less than two hours. A full 100 GB image gets over eight
+     hours; a volume of about 50 GB on a 100 GB disc, the slowest there
+     is, over a day. When the limit is reached the message says to look
+     for what held dvdisaster up and to stage again.
    - Before the hash is taken, the finished ISO and its folder are
      fsynced (#1098). The one read that hashes the whole ISO also
      hashes every pack file inside it, located with one
@@ -655,7 +665,9 @@ the same volumes to a different location.
   `--session`, `lcsas status`'s PARTIAL-session line, the refusal of
   `lcsas stage --clean` (which says "Re-burning the session is
   refused.", the fix, and "Or abort it (...)" unless the fix already
-  names the abort), the refusal of `lcsas stage` while a session
+  names the abort, or a disc of the session is in service at the
+  location its other volumes were staged for, #1318: then it names the
+  receipts and says not to abort), the refusal of `lcsas stage` while a session
   waits, the needs-re-burn lines (`reburn_hint`; `consolidate
   --deprecate`'s refusal when the new volumes have no disc at a
   location yet asks the burn plan the same way), and `lcsas burn`'s
@@ -1170,6 +1182,40 @@ Without a terminal it needs `--yes`, and `--yes` needs the session ID
 that was never burned has nothing to abort: the command cleans it, as
 `stage --clean` would, and says "Cleaned session <id>" (#968).
 
+A half-burned session is not aborted without a flag (#1318). When a
+volume of the session has a disc in service at the location the
+never-burned volumes were staged for, that disc lists the backups the
+session staged and names the never-burned volumes for some of their
+packs. With those volumes deleted, a restore of those backups from that
+location's discs fails with every restore tier, until a later stage for
+the location is burned. So `session abort` (the session, `--volume`,
+`--dry-run`) refuses with "Not deleting <labels>: staged for <location>
+in burn session <id> together with <labels>, which has a disc in service
+there. ...", and `catalog reconcile` keeps such a ghost and exits 1
+(`half_burned`, `half_burned_refusal` in `src/lcsas/burn/orchestrator.py`).
+The refusal says to burn the volume if its ISO is still there, or to
+import the receipt of a disc burned on another computer. Only when it
+cannot be burned any more: `--allow-incomplete-location` on the same
+command deletes it, and the owner then stages what the location lacks
+(`lcsas stage --collection NAME --partial`, or `--for-location`) and
+burns that volume at once. That stage takes the packs only after the
+volume is deleted: until then they count as on their way to the location
+(#642). A disc of the sibling that is out of service, or kept at another
+location, does not hold the volume. Whenever a deleted volume has a
+burned sibling, the warning before the deletion says that the backups
+needing its packs cannot be restored from those discs by any restore
+tier until a later stage is burned (it named tiers 2 and 2b only).
+
+No hint names an abort that is refused. The fix of a session staged
+before a password split is the abort: for a half-burned session it names
+`lcsas session abort <id> --allow-incomplete-location` and says why
+(`abort_flag`, `ABORT_FLAG_WHY` in `src/lcsas/burn/next_step.py`). When
+`burn` refuses the session (a split, an unfinished stage), the abort's
+refusal does not name the burn: it names `lcsas burn --session <id>
+--dry-run`, the receipts, then the flag. The lines of `stage` that offer
+"burn it, or `lcsas session abort <id>`" for waiting sessions add "Burn
+<id>, do not abort it" for a half-burned one (`_no_abort_note`).
+
 ### Cleaning a session
 
 `lcsas stage --clean --session <id|latest>` deletes the staged ISOs and
@@ -1177,10 +1223,14 @@ the staging directory, marks the session `CLEANED` and prints its id
 (`cmd_stage`, `BurnOrchestrator.clean_session`). `lcsas burn --session
 <id> --dry-run` of a cleaned session marks each volume a real burn would
 stop on because its ISO is gone (#968). `stage --clean` refuses a session
-with a volume that has no verified disc; to delete such volumes and return
-their packs to the unarchived pool, abort the session with `lcsas session
-abort <id>`, which asks first (#1096); add `--dry-run` to see what it would
-delete. `stage --clean --force` did the same without asking; it was removed
+with a volume that has no verified disc. The refusal names the burn,
+then the receipts ("if its discs were burned on another computer, import
+their receipts", #1318: a server with no drive can follow no other step),
+then, only for a session none of whose discs was burned, the abort: `lcsas
+session abort <id>` deletes such volumes and returns their packs to the
+unarchived pool; it asks first (#1096); add `--dry-run` to see what it would
+delete. When a disc of the session is in service at the location the
+volumes were staged for, the refusal does not offer the abort (above). `stage --clean --force` did the same without asking; it was removed
 (#1208) and now fails, naming `lcsas session abort`. Volumes that already reached `VERIFIED` keep their catalog
 rows; the disc remains the source of truth. On a consolidation session,
 `lcsas session abort` also returns the source volumes from `CONSOLIDATING`

@@ -74,6 +74,14 @@ fi
 # somewhere predictable.
 args+=( -u "$(id -u):$(id -g)" -v "$ROOT:$ROOT" -w "$ROOT" )
 
+# #1314: "-u uid:gid" alone drops every other group of the user, so a mirror
+# or password file readable only through a group could not be read in the
+# container.  Give the container each of them, as docker/rustic-c does.
+primary_group="$(id -g)"
+for group in $(id -G); do
+    [ "$group" = "$primary_group" ] || args+=( --group-add "$group" )
+done
+
 for path in ${LCSAS_EXTRA:-}; do
     [ -d "$path" ] || {
         echo "lcsas: LCSAS_EXTRA path '$path' not found" >&2

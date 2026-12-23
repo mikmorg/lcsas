@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import NoReturn, Protocol
 
@@ -190,6 +191,98 @@ def rs03_staged_image_bytes(iso_bytes: int, capacity_bytes: int) -> int:
     return smallest_fitting_medium_bytes(target or iso_bytes)
 
 
+#: #1318: the RS03 step is never stopped sooner than this (the fixed
+#: limit it had).
+AUGMENT_TIMEOUT_FLOOR_S = 7200
+# The slowest machine the limit allows for.  Storage: the image is read
+# and its full-medium copy written at 5 MB/s.  Encoding: every data byte
+# goes into each parity root of its codeword, so the work is data bytes
+# times roots, at 75 million of those a second.  Neither rate is
+# measured (#1303 times a real volume): they are set so that a full
+# 100 GB image gets over eight hours and the slowest part-full one over
+# a day, several times what either is expected to need.
+_AUGMENT_IO_BYTES_PER_S = 5_000_000
+_AUGMENT_BYTE_ROOTS_PER_S = 75_000_000
+
+
+def rs03_augment_timeout(image_bytes: int) -> int:
+    """Seconds the RS03 step may take for an image of *image_bytes*
+    before it is taken for hung and stopped (#1318).
+
+    It was a fixed two hours.  RS03 work grows with the parity share: an
+    image is padded to its medium and the padding is parity, so a
+    part-full volume has many more roots than a full one, and each data
+    byte is encoded into every one of them.  A volume of about 50 GB on
+    a 100 GB medium (127 roots) is the slowest image there is, about
+    eight times the work of a full one (8 roots).  So the limit comes
+    from the layout dvdisaster will choose (:func:`_rs03_rung`,
+    :func:`_rs03_roots`): the time to read and write the padded image,
+    plus the time to encode data bytes times roots, both on a slow
+    machine, and never less than :data:`AUGMENT_TIMEOUT_FLOOR_S`.  It is
+    a guard against a hang, not an estimate: a full 100 GB image gets
+    over eight hours, the worst part-full one over a day.
+    """
+    if image_bytes <= 0:
+        return AUGMENT_TIMEOUT_FLOOR_S
+    sectors = -(-image_bytes // RS03_SECTOR_BYTES)
+    try:
+        rung = _rs03_rung(sectors)
+    except ValueError:
+        return AUGMENT_TIMEOUT_FLOOR_S  # too large: the augment says so
+    roots = _rs03_roots(sectors, RS03_MEDIUM_SECTORS[rung])
+    seconds = (
+        _rs03_augmented_bytes_for_rung(rung) / _AUGMENT_IO_BYTES_PER_S
+        + image_bytes * roots / _AUGMENT_BYTE_ROOTS_PER_S
+    )
+    return max(AUGMENT_TIMEOUT_FLOOR_S, int(seconds))
+
+
+def _duration_text(seconds: float) -> str:
+    """A time span for the owner: ``3 h 05 min``, ``12 min`` or ``40 s``."""
+    whole = int(seconds)
+    if whole < 60:
+        return f"{whole} s"
+    hours, minutes = divmod(whole // 60, 60)
+    return f"{hours} h {minutes:02d} min" if hours else f"{minutes} min"
+
+
+def _log_augment_start(iso_path: Path, iso_size: int, timeout: int) -> float:
+    """The one line before the RS03 step (#1318): nothing else is printed
+    for the hours it can take.  Returns the time it started."""
+    _logger.info(
+        "Adding RS03 error correction to %s (%.1f GB of data): this can "
+        "take hours, and nothing is printed until it is done. It is "
+        "stopped as hung after %s.",
+        iso_path.stem, iso_size / 1e9, _duration_text(timeout),
+    )
+    return time.monotonic()
+
+
+def _augment_timed_out(
+    tool: str, iso_path: Path, exc: subprocess.TimeoutExpired,
+) -> NoReturn:
+    """Stop a stage whose RS03 step ran into its limit, and say what to
+    do (#1318).  The limit is generous (:func:`rs03_augment_timeout`), so
+    this is a hang or a machine far too slow, not a large image."""
+    limit = _duration_text(float(exc.timeout))
+    _logger.error(
+        "%s timed out: it had not finished adding RS03 error correction "
+        "to %s after %s, and was stopped. That limit is far above what an "
+        "image of this size needs, so something held it up: look for "
+        "another heavy job on this computer, a failing or very slow disk "
+        "under the staging area, or too little memory. Then run the same "
+        "'lcsas stage' again: it plans this volume again. If it stops "
+        "here once more, report it with this message.",
+        tool, iso_path.stem, limit,
+    )
+    raise RuntimeError(
+        f"{tool} timed out after {limit} during ECC augmentation of "
+        f"{iso_path.stem}. The process was killed. Find what held it up "
+        f"(another heavy job, a failing disk, too little memory), then "
+        f"run the same 'lcsas stage' again."
+    ) from exc
+
+
 def _require_augment_space(iso_path: Path) -> int:
     """Pre-flight for both runners' ``augment_iso``.
 
@@ -253,13 +346,17 @@ class SubprocessDVDisasterRunner(SubprocessRunnerBase):
         self,
         iso_path: Path,
         redundancy_pct: int = 15,
-        timeout: int = 7200,
+        timeout: int | None = None,
     ) -> None:
         """Augment an ISO image with RS03 error correction data.
 
         Operates on a temporary copy to avoid corrupting the ISO if the
         process is interrupted.  On success the augmented copy replaces
         the original atomically via ``os.rename``.
+
+        *timeout* defaults to :func:`rs03_augment_timeout` of the image
+        (#1318).  No thread option is passed: dvdisaster runs as it does
+        by default.
 
         ``redundancy_pct`` is deprecated and **ignored**: RS03 augmented
         images cannot take a redundancy setting — dvdisaster pads the
@@ -272,8 +369,11 @@ class SubprocessDVDisasterRunner(SubprocessRunnerBase):
             raise FileNotFoundError(f"ISO file not found: {iso_path}")
 
         iso_size = _require_augment_space(iso_path)
+        if timeout is None:
+            timeout = rs03_augment_timeout(iso_size)
 
         tmp = iso_path.with_suffix(".iso.ecc.tmp")
+        started = _log_augment_start(iso_path, iso_size, timeout)
         try:
             shutil.copy2(str(iso_path), str(tmp))
             # No -n: RS03 augmented images reject a redundancy setting and
@@ -290,7 +390,7 @@ class SubprocessDVDisasterRunner(SubprocessRunnerBase):
                     env=self._env(), timeout=timeout,
                 )
             except subprocess.TimeoutExpired as exc:
-                self._handle_timeout("dvdisaster", "ECC augmentation", exc)
+                _augment_timed_out("dvdisaster", iso_path, exc)
             except subprocess.CalledProcessError as exc:
                 self._log_stderr("dvdisaster", exc)
                 raise
@@ -302,6 +402,8 @@ class SubprocessDVDisasterRunner(SubprocessRunnerBase):
                 tmp.unlink()
             raise
 
+        _logger.info("RS03 error correction added to %s in %s.",
+                     iso_path.stem, _duration_text(time.monotonic() - started))
         padded_size = iso_path.stat().st_size
         _log_effective_redundancy(padded_size, iso_size)
 
@@ -406,9 +508,12 @@ class LcsasEccRunner(SubprocessRunnerBase):
         self,
         iso_path: Path,
         redundancy_pct: int = 15,
-        timeout: int = 7200,
+        timeout: int | None = None,
     ) -> None:
         """Augment an ISO with RS03 ECC using the in-house ``lcsas-ecc``.
+
+        *timeout* defaults to :func:`rs03_augment_timeout` of the image,
+        as for dvdisaster (#1318).
 
         Writes a dvdisaster-compatible RS03-augmented full-medium image
         (FMT-01 phase 2): the data sectors, the RS03 ECC header, the CRC
@@ -430,9 +535,12 @@ class LcsasEccRunner(SubprocessRunnerBase):
             raise FileNotFoundError(f"ISO file not found: {iso_path}")
 
         iso_size = _require_augment_space(iso_path)
+        if timeout is None:
+            timeout = rs03_augment_timeout(iso_size)
 
         tmp = iso_path.with_suffix(".iso.ecc.tmp")
         cmd = [self._binary, "augment", str(iso_path), "--out", str(tmp)]
+        started = _log_augment_start(iso_path, iso_size, timeout)
         try:
             try:
                 result = subprocess.run(
@@ -440,7 +548,7 @@ class LcsasEccRunner(SubprocessRunnerBase):
                     env=self._env(), timeout=timeout,
                 )
             except subprocess.TimeoutExpired as exc:
-                self._handle_timeout("lcsas-ecc", "ECC augmentation", exc)
+                _augment_timed_out("lcsas-ecc", iso_path, exc)
             if result.returncode != 0:
                 self._raise_for_ecc_error("augment", iso_path, result)
             import os
@@ -450,6 +558,8 @@ class LcsasEccRunner(SubprocessRunnerBase):
                 tmp.unlink()
             raise
 
+        _logger.info("RS03 error correction added to %s in %s.",
+                     iso_path.stem, _duration_text(time.monotonic() - started))
         final_size = iso_path.stat().st_size
         _log_effective_redundancy(final_size, iso_size, tool=" (lcsas-ecc)")
 

@@ -33,7 +33,13 @@ rustic-c backup --repo /srv/lcsas/mirror/documents --password-file /srv/lcsas/pa
 rustic-c backup --repo /srv/lcsas/mirror/photos --password-file /srv/lcsas/passwords/photos.txt /srv/photos
 ```
 
-Each must end by saying that a snapshot was saved.
+Each must end by saying that a snapshot was saved, **and no line may start
+with `[WARN] ignoring error`**. Such a line names a file rustic could not
+read, most often with `Permission denied`: the snapshot is saved without
+that file, and the command still ends as if all went well. Make the file
+readable for the user who runs the backup, or leave it out of the backup
+on purpose, and back up again. (`rustic-c` runs as you, with every group
+you are in.)
 
 ### 2. Scan, on the server
 
@@ -47,20 +53,47 @@ could not be read: mount it and scan again.
 
 ### 3. Stage each collection, on the server
 
-Look at the plan first: it shows the discs and the space it needs.
+**The order matters: stage last the collection whose location takes
+everything.** Labels are numbered in the order the volumes are staged,
+across all collections, and an heir starts a restore with the data disc
+that has the highest number. Here `home` takes everything each time: every
+repository, no minimum fill, no `max_volumes`. Staged last, its newest
+disc has the highest number of the whole archive and lists every backup.
+`offsite` waits for half a disc, so its newest disc can be behind: it must
+not be the highest number.
+
+Set the order once, on the server, in `~/.profile` (and in the crontab,
+when cron stages):
 
 ```bash
-lcsas stage --collection offsite --dry-run
-lcsas stage --collection offsite
-lcsas stage --collection home --dry-run
-lcsas stage --collection home
+export LCSAS_STAGE_ORDER="offsite home"
 ```
 
-- **`offsite` goes first**, because it is the one with a minimum fill. A stage
-  can be refused when packs it holds back are already waiting on another
-  burn session's volumes. `home` stages everything, so it can go last. When
-  one collection holds fewer repositories than the other, stage that one
-  first.
+Then look at the plans (they show the discs and the space each needs),
+and stage:
+
+```bash
+lcsas-stage-all --dry-run
+lcsas-stage-all
+```
+
+`lcsas-stage-all` runs `lcsas stage --collection NAME` for each name in
+`LCSAS_STAGE_ORDER`, in that order. A collection with nothing new does
+not stop it; any other failure stops it before the collections after it,
+so that none of them gets its numbers ahead of the one that failed. Do
+what the stage says, then run `lcsas-stage-all` again. Its last lines name
+each collection: `done`, `nothing to stage` (its location has everything),
+or `NOT up to date` with the reason: volumes staged earlier still wait for
+their discs (burn those, or import their receipts, as that stage said
+above), or the stage left its last volume out for the minimum fill (the
+line names the `--partial` stage that takes it now; see below for when).
+(It was installed
+with the wrappers; with LCSAS installed without Docker, it is
+`docker/lcsas-stage-all` in the source folder. By hand, the same is
+`lcsas stage --collection offsite`, then `lcsas stage --collection home`.)
+
+What the stages print:
+
 - `Nothing staged: ...` is normal for `offsite`: its last disc would be less
   than half full, so its packs wait for a later cycle. So is `Not staging
   the last volume: ...` after the full discs. Either way the stage says that
@@ -68,6 +101,19 @@ lcsas stage --collection home
   staged, and names the command that stages it now
   (`lcsas stage --collection offsite --partial`). `home` has no minimum
   fill: its last disc is made however full it is.
+- **When to answer that with `--partial`.** Let it wait when nothing
+  presses: a part-empty 100 GB disc is the price. Stage it now with
+  `--partial` when you are about to visit `offsite` anyway; when the
+  `offsite is behind` line of `lcsas status` shows an oldest pack older
+  than the limit you set yourself (six months is a fair one); after a
+  password change; and when it replaces a disc that failed or is lost.
+  After a `--partial` stage of `offsite`, stage `home` again too if it has
+  anything new, so that it stays the last one staged.
+- `No packs need staging.` means the location already has everything.
+  `No packs need staging for offsite now, but offsite is not up to date:
+  ...` means that volumes staged for it earlier still have no disc
+  recorded: the lines after it name them and the step for each (burn the
+  session, or import its receipts). Finish that first.
 - When you have blanks of several sizes for a location, list them in its
   collection: `media_types = ["MDISC100", "MDISC50", "MDISC25"]` in place of
   `media_type`. The discs are planned on the largest, and the last disc of a
@@ -75,15 +121,22 @@ lcsas stage --collection home
   then half of that smaller disc, so `offsite` waits less often; without
   `min_fill_pct` it never waits
   ([collections.md](../workflows/collections.md#several-disc-sizes-media_types)).
-- `No packs need staging.` means the location already has everything.
-- When the space is short, add `--max-volumes 1`, finish the cycle, and stage
-  again.
 
 Each stage makes a burn session and prints its ID. `lcsas status` lists the
 new volumes, each with the location it is for: `(for offsite)`. The label
 shows it too: `..._MD100_...` goes offsite, `..._BD25_...` stays home. The
 label also shows the size of blank each volume needs: `..._MD25_...` is a
 25 GB M-DISC.
+
+**Rounds, when the staging area is small.** With `max_volumes = 2` in a
+collection (or `--max-volumes 2` on one stage), a stage makes two volumes
+at most and says `Staging 2 of the 5 planned volumes`. That location then
+needs several rounds: steps 3 to 7, again and again, until the stage no
+longer prints that line and `lcsas location list` shows the location as
+`all current` (for `offsite`, until only the part-full last disc waits).
+**Until the last round is burned, that location's discs do not restore
+the newest backup**; `lcsas status` says so in a line that starts `Next:
+offsite is behind`. Do the rounds one after the other, not a month apart.
 
 ### 4. Copy the ISO images to the writer computer
 
@@ -98,37 +151,64 @@ On the writer computer (`server` is the server's name):
 
 ```bash
 mkdir -p ~/burn
-rsync -av --prune-empty-dirs --include='*/' --include='*.iso' --exclude='*' server:/srv/lcsas/staging/ ~/burn/
+rsync -av --prune-empty-dirs --include='*/' --include='*.iso' --include='*.iso.staged' --exclude='*' server:/srv/lcsas/staging/ ~/burn/
 rsync -av server:/srv/lcsas/transfer/SHA256SUMS ~/burn/
 cd ~/burn
 sha256sum -c SHA256SUMS
 ```
 
-**Every line must say `OK`.** Copy a file that fails again. A disc burned
-from a damaged copy passes the check after the burn and is refused only when
-its receipt is imported, and the disc is wasted.
+**Every line must say `OK`.** Copy a file that fails again.
+
+Beside each ISO image the stage wrote a small file with the same name and
+`.staged` at the end: `ARCHIVE_BD25_2026_0002.iso.staged`. It holds the
+hash of the ISO image, the location the volume is for and its media type.
+The copy takes it along, and `lcsas burn-iso` needs it: it refuses a data
+ISO image with no `.iso.staged` file beside it, and one whose hash differs
+from the file's, before anything is burned. An ISO image whose stage was
+killed has none, on the server either: `lcsas status` there says what to do
+with that burn session.
 
 Copy the files, do not move them: without them on the server, `lcsas status`
 takes the volumes for ones that will never be burned. Never run `lcsas
-catalog reconcile --fix` while discs may have been burned whose receipts are
-not imported.
+catalog reconcile --fix` or `lcsas session abort` while discs may have been
+burned whose receipts are not imported. Both refuse to delete a volume
+while another volume of its burn session has a disc at the same location:
+those discs name it for some of their packs. The refusal says what to do
+first (burn it, or import its receipt); `--allow-incomplete-location` is
+only for a volume that can never be burned.
 
 ### 5. Burn, on the writer computer
 
-One command for each ISO image, with the location that volume is for:
+One command for each ISO image:
 
 ```bash
-lcsas burn-iso ~/burn/SESSION/ARCHIVE_MD100_2026_0001.iso --location offsite --emit-receipt ~/burn/receipts/
-lcsas burn-iso ~/burn/SESSION/ARCHIVE_BD25_2026_0002.iso --location home-shelf --emit-receipt ~/burn/receipts/
+lcsas burn-iso ~/burn/SESSION/ARCHIVE_MD100_2026_0001.iso --emit-receipt ~/burn/receipts/
+lcsas burn-iso ~/burn/SESSION/ARCHIVE_BD25_2026_0002.iso --emit-receipt ~/burn/receipts/
 ```
 
-It burns the disc, reads all of it back and ends with `Verify: PASS` and
-`Receipt written:`. Then write the label and the location on the disc, with a
-soft felt-tip marker. An heir starts from the disc with the highest number, so
-the label must be readable.
+It takes the location from the `.iso.staged` file, so there is none to
+type, and none to get wrong. It first says `This ISO was staged for the
+media type ...`: put in a blank of that kind. Then it burns the disc, reads
+all of the disc back and ends with `Verify: PASS`, `Receipt written:` and
+the words to write on the disc: the label and the location. (Some drives do
+not show a new disc until the tray was opened and closed. Only then it
+opens the tray and reads once more; when the tray does not close by itself
+it says so: push it closed, with the disc in it.) Write them on it with a soft felt-tip marker. An heir starts
+from the disc with the highest number, so the label must be readable. Put
+the disc with the others of its location, not with the other location's.
 
-`Verify: FAIL`: do not label or keep that disc. Run the same command with a
-new blank.
+When it does not end like that:
+
+- `Verify: FAIL`: do not label or keep that disc. Run the same command with
+  a new blank.
+- `The burn to /dev/sr0 failed`: the same. If the drive wrote anything, the
+  disc is spoiled. No receipt was written.
+- `Verify: NOT DONE`, after `The drive /dev/sr0 did not show the disc it has
+  just burned`: the drive still did not show the disc when its tray had been
+  opened and closed, or the tray did not open. The disc may be good. Do not
+  throw it away and do not label it yet. Open and close the tray, wait until
+  the drive is quiet, and run the same command again with `--verify-only`
+  added: it burns nothing and checks that disc.
 
 ### 6. Record the discs, on the server
 
@@ -176,9 +256,13 @@ lcsas location list
 lcsas estate card --output /srv/lcsas/cards/estate-card.txt
 ```
 
-`stage --clean` refuses a session with a volume that has no disc recorded.
-`location list` shows `home-shelf` with nothing behind. `offsite` may be
-behind by the packs that wait for its next disc.
+`stage --clean` refuses a session with a volume that has no disc recorded,
+and says what to do: burn it, or import its receipt.
+`location list` shows `home-shelf` as `all current`. `offsite` may be
+behind by the packs that wait for its next disc; `lcsas status` then has a
+line that starts `Next: offsite is behind`, with the number of packs and the
+date of the oldest. With `max_volumes`, a location that is behind by more
+than that needs the next round now ([step 3](#3-stage-each-collection-on-the-server)).
 
 Print the estate card, one for each location, and keep it with the discs.
 Delete the ISO images in `~/burn`, or keep them for the yearly read
@@ -194,6 +278,30 @@ Copy that file, `lcsas.toml` and the receipts to a stick or to the writer
 computer. [occasional-tasks.md](occasional-tasks.md#back-up-the-master-catalog)
 lists everything the discs do not carry.
 
+### 9. Take the offsite discs there
+
+The cycle is not finished at the desk. From the import in step 6 on, the
+catalog, `lcsas location list` and the estate card all say that the new
+`offsite` discs are at `offsite`. **They are there only when you have
+taken them.** Until then `offsite` really holds what you took on your
+last visit, and the new discs lie in the same house as the `home-shelf`
+discs, where one fire takes both.
+
+So take them soon, and keep them apart from the home discs until you do.
+Take along:
+
+- the new `offsite` discs;
+- the estate card printed in step 7, to replace the one that is there;
+- a META disc, when you made new ones since the last visit
+  ([below](#the-meta-disc));
+- when it is time, what you need to [read the discs back](#read-the-discs-back).
+
+When you are back, write down the date and the highest label you took,
+where you will find it again, for example on the estate card kept at home:
+`offsite: up to ARCHIVE_MD100_2026_0007, taken 2027-01-15`. That line is
+the only record of what `offsite` really holds: the catalog does not know
+whether a disc has travelled yet.
+
 ## The next cycle
 
 The same steps, from 1. What is different:
@@ -203,13 +311,24 @@ The same steps, from 1. What is different:
   burned.
 - The new discs hold only what is new. They go beside the older discs; they
   replace none of them. A restore needs them all.
-- `offsite` gets no disc until half a disc is new. **Twice a year**, on fixed
-  dates, stage it whatever its fill, so that it is never far behind:
+- `offsite` gets no disc until half a disc is new: half of the 100 GB disc,
+  or, with `media_types`, half of the smallest size listed. The full discs
+  of a stage are always made; only a part-full last disc waits, and its
+  packs are planned again by the next stage. **Twice a year**, on fixed
+  dates, stage it whatever its fill, so that it is never far behind, and
+  then `home`, so that `home` stays the last one staged:
 
   ```bash
   lcsas stage --collection offsite --partial
+  lcsas stage --collection home
   ```
 
+  (`lcsas-stage-all --partial` does both.) `lcsas status` says how far
+  behind `offsite` is in the meantime: the number of packs and the date of
+  the oldest.
+- With `max_volumes`, one cycle can be several rounds
+  ([step 3](#3-stage-each-collection-on-the-server)): go on until `lcsas
+  location list` shows the location as `all current`.
 - After a password change ([how](occasional-tasks.md#change-a-password)), stage
   each collection once with `--partial`, as soon as a backup has added
   something: until a location has a disc staged after the change, every disc
@@ -254,7 +373,16 @@ every three years. That page also says how long a disc takes.
    lcsas burn-iso ~/burn/ARCHIVE_BD25_2026_0002.iso --verify-only --location home-shelf --emit-receipt ~/burn/receipts/
    ```
 
-   It burns nothing, and must end with `Verify: PASS`.
+   It burns nothing, and must end with `Verify: PASS`. An image made from
+   the disc has no `.iso.staged` file, so it warns that the copy cannot be
+   checked against the ISO that was staged, and `--location` must be typed:
+   that is expected here. The import in step 4 does that check.
+
+   `Verify: NOT DONE`, after `The drive /dev/sr0 shows no disc`, is no
+   result: the tray was empty, or the drive has not noticed the disc.
+   Nothing was checked and no receipt was written. Check that the disc is
+   in, open and close the tray, wait until the drive is quiet, and run the
+   same command again. Do not discard the disc for it.
 
 4. Send the receipt to the server and import it, as in
    [step 6](#6-record-the-discs-on-the-server). The import compares the hash
@@ -266,17 +394,35 @@ every three years. That page also says how long a disc takes.
    the check, and shows the old number as `deprecated`. It is the same disc:
    keep it. Give its `--media-batch` again if it had one.
 
-5. **A disc that failed:** do not import its receipt. Delete it from
-   `~/burn/receipts/`, if there is one, or the next copy to the server takes
-   it along. On the server:
+5. **A disc that failed.** When step 3 ended with `Verify: FAIL`, it still
+   wrote a receipt: send it and import it like the others. The import
+   records the failed check against the disc in service at that location,
+   says so, and prints the two commands that follow: `lcsas disc deprecate`
+   for the disc, then the stage that makes its replacement. The volume
+   keeps its other discs.
+
+   A receipt does not say which disc was in the drive. When the disc you
+   checked was not the one kept at that location (a spoiled disc of an
+   earlier attempt that you still had), throw that disc away and do steps 3
+   and 4 with the disc that is kept there: a check that passes clears the
+   failed one.
+
+   When there is no receipt (`dd` could not read the disc, or no drive
+   shows the disc at all with the disc in it), or the import refused it in
+   step 4, record the failure by hand on the server:
 
    ```bash
    lcsas verify ARCHIVE_BD25_2026_0002 --mark-failed --location home-shelf --detail "read error on the writer computer"
+   ```
+
+   Then, in both cases:
+
+   ```bash
    lcsas disc deprecate ARCHIVE_BD25_2026_0002 home-shelf
    lcsas stage --collection home --partial
    ```
 
-   Then go on from [step 4](#4-copy-the-iso-images-to-the-writer-computer).
+   Go on from [step 4](#4-copy-the-iso-images-to-the-writer-computer).
    Read the other discs of that lot soon: they may be failing together.
 
 ## The monthly test restore
@@ -299,4 +445,9 @@ finished, compare a few files with the originals and delete
 Each location needs one META disc of the release you run, the same for both.
 Burn it on the writer computer, check it, and record it on the server:
 [meta-disc.md](../workflows/meta-disc.md#the-owners-meta-disc) has the
-commands. Make new ones after each upgrade.
+commands. Make new ones after each upgrade, and record each one after the
+upgrade, not before: the catalog notes the release that records it. `lcsas
+status` prints a `WARNING` for a location that keeps data discs and has no
+META disc recorded, and for a location whose newest META disc was recorded
+with another release than the one you run; that one also says what to do
+when the disc there already is the new release's.

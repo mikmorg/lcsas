@@ -52,3 +52,20 @@ def eject_tray(device: str) -> bool:
     except (OSError, subprocess.TimeoutExpired):
         return False
     return result.returncode == 0
+
+
+def close_tray(device: str) -> bool:
+    """Best-effort tray close (``eject -t <device>``), after
+    :func:`eject_tray` (#1318).
+
+    A drive whose tray is closed by hand (most slim drives) fails it;
+    the caller says so and waits.  Returns True on success.
+    """
+    try:
+        result = subprocess.run(
+            ["eject", "-t", device],
+            capture_output=True, text=True, check=False, timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0

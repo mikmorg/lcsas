@@ -119,6 +119,16 @@ summary (volume count, pack count, packs behind the whole archive).
    archived pack as behind. A last line counts the packs on no disc at
    all, staged or not (#968).
 
+   The packs of a retired repository that a location lacks are counted
+   apart (#1318, `retired_packs_missing` in `src/lcsas/db/queries.py`):
+   no stage burns them again, so they are not "behind". The status then
+   ends `, lacks <N> of a retired set`, and a line after the list says
+   `<location> lacks <N> pack(s) of the retired set '<name>': restore it
+   from <location that holds all of it>.` `lcsas status` says the same
+   sentence and no longer asks for a re-burn on their account, and the
+   estate card prints it in WHERE THE DISCS ARE in place of "do not hold
+   every backup".
+
 **Expected outcome:** One line per registered location:
 `<name>  <N> volumes, <M> packs, all current | holds every burned pack | K packs behind`,
 then `<N> pack(s) are on no disc at all, ...` when there are any.
@@ -457,6 +467,12 @@ by staging and burning *only* the packs that location is missing.
 5. Raises `NothingToStageError("No packs need staging.")` (a
    `ValueError`) if the location is already up to date
    (`BurnOrchestrator.stage()`). The CLI prints the message and exits 1.
+   If the packs the location lacks are on never-burned volumes staged
+   for it (step 3 leaves those out, #642), the message says so instead:
+   "No packs need staging for <location> now, but <location> is not up
+   to date: ...", with the volumes, their burn sessions and, as the
+   hint, the step for each: burn it, import its receipts, or abort it
+   (#1318).
 
 6. The remaining pipeline is identical to a fresh burn: FFD bin-pack
    (`plan_volumes()` in `src/lcsas/burn/planning.py`), staging-dir build with

@@ -356,8 +356,8 @@ lcsas stage --media MDISC100
 #
 #   # On the burner machine (no catalog needed). --emit-receipt
 #   # writes a burn-receipt JSON. The .iso.staged file beside each ISO
-#   # says which copy and location to expect; without it, --location is
-#   # required:
+#   # says which copy and location to expect; burn-iso refuses a data
+#   # ISO without it:
 #   lcsas burn-iso /tmp/session/ARCHIVE_MD100_2026_0001.iso \
 #     --device /dev/sr0 \
 #     --emit-receipt /tmp/session/receipts/ --location Home_Shelf
@@ -551,7 +551,7 @@ rustic restore abc123def456 /srv/restored \
 
 If the master catalog is gone (a dead disk, a deleted file) and the archive already has burned discs, do **not** run `lcsas init`. An empty catalog gives every repository a new id, `scan` then reports every pack as unarchived, and the next `stage` would burn everything again beside the discs that carry the old ids.
 
-Every disc carries a disc catalog, so rebuild the master catalog from the discs. Mount or extract the disc with the highest number (with a drive for each disc, you may name every disc you hold, each once), and name the catalog path from your config as `--output`:
+Every disc carries a disc catalog, so rebuild the master catalog from the discs. Mount or extract the disc with the highest number at any location, since the newest disc may be kept at another location than the one nearest to you (with a drive for each disc, you may name every disc you hold, each once), and name the catalog path from your config as `--output`:
 
 ```bash
 lcsas catalog rebuild /mnt/disc1 /mnt/disc2 \
@@ -921,6 +921,11 @@ Two wrappers ship alongside it — symlink them onto `PATH`:
 | `docker/lcsas` | LCSAS itself; auto-injects `--config` (the container sees neither the host's `LCSAS_CONFIG` nor its `~/.config/lcsas`) |
 | `docker/rustic-c` | the image's pinned rustic, so the mirror is written by the same build the recovery cascade reads |
 
+A third script, `docker/lcsas-stage-all`, runs `lcsas stage --collection NAME`
+for each collection named in `LCSAS_STAGE_ORDER`, in that order: the one whose
+location takes everything last, so that the highest-numbered disc lists every
+backup ([why](docs/guides/two-media-routine.md#3-stage-each-collection-on-the-server)).
+
 ```bash
 ln -s "$PWD/docker/lcsas"    ~/bin/lcsas
 ln -s "$PWD/docker/rustic-c" ~/bin/rustic-c
@@ -934,8 +939,9 @@ rustic-c -r /srv/lcsas/mirror/personal \
 Both mount `LCSAS_ROOT` (default `/srv/lcsas`) as a **single** bind mount, because
 staging hardlinks packs out of the mirror and falls back to a full copy on
 `EXDEV` — two separate mounts read as two devices and silently copy every
-volume in full. They also run as the invoking user, so nothing is left
-root-owned, and pin the container cwd to `LCSAS_ROOT` so relative paths
+volume in full. They also run as the invoking user, with that user's other
+groups (`--group-add`), so nothing is left root-owned and a file readable only
+through a group is not left out of a backup, and pin the container cwd to `LCSAS_ROOT` so relative paths
 resolve somewhere predictable. Override with `LCSAS_IMAGE`, `LCSAS_ROOT`,
 `LCSAS_CONFIG`, `LCSAS_SRC` (rustic-c source mounts, read-only) and
 `LCSAS_EXTRA` (lcsas restore targets, and any other folder outside

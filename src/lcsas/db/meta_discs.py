@@ -221,3 +221,62 @@ def meta_disc_summary(conn: sqlite3.Connection) -> str | None:
     made = (f"; newest burned {newest.burn_date[:10]} by LCSAS "
             f"{newest.lcsas_version}" if newest.lcsas_version else "")
     return f"{len(kept)} ({where}){made}"
+
+
+def meta_disc_warnings(conn: sqlite3.Connection, version: str) -> list[str]:
+    """What ``lcsas status`` says of the META discs beyond their count
+    (#1318), for the release *version* in use:
+
+    - a location that keeps data discs in service (of a durable volume:
+      :func:`~lcsas.db.repos.locations_keeping_discs`, the locations the
+      estate card names) has no META disc in service: a restore from its
+      discs starts with a META disc, and the heir who goes to that
+      location finds none;
+    - the newest META disc in service at a location was recorded with
+      another release.  ``lcsas_version`` is the release that ran ``meta
+      record``, which is taken to be the one that made the disc: the
+      catalog cannot read a META disc.  So the warning says "recorded
+      with", names the routine (a new META disc for each location after
+      an upgrade), and says how to end it when the disc there already is
+      this release's: record it again.  Either way one ``meta record``
+      by the release in use ends it.
+
+    Empty when the catalog has no META disc table or records none in
+    service: ``status`` then asks for the first record instead.
+    """
+    from lcsas.db.repos import locations_keeping_discs
+
+    if not has_meta_discs_table(conn):
+        return []
+    kept = list_meta_discs(conn, statuses=("ACTIVE",))
+    if not kept:
+        return []
+    newest: dict[str, MetaDisc] = {}
+    for d in kept:
+        best = newest.get(d.location)
+        if best is None or (d.burn_date, d.id) > (best.burn_date, best.id):
+            newest[d.location] = d
+    lines = [
+        f"WARNING: {loc} keeps data discs, but no META disc in service is "
+        f"recorded there. A restore from the discs at {loc} starts with a "
+        f"META disc (it holds the restore tools). Keep one there; when one "
+        f"is there, record it with 'lcsas meta record --location {loc}'."
+        for loc in locations_keeping_discs(conn)
+        if loc not in newest
+    ]
+    for loc, disc in sorted(newest.items()):
+        if disc.lcsas_version and disc.lcsas_version != version:
+            day = disc.burn_date[:10]
+            lines.append(
+                f"WARNING: the newest META disc at {loc} (burned {day}) "
+                f"was recorded with LCSAS {disc.lcsas_version}; the "
+                f"release in use is {version}. A META disc holds the "
+                f"restore tools of the release that made it. Make a new "
+                f"one for {loc} with this release, keep the old one beside "
+                f"it, and record the new one with 'lcsas meta record "
+                f"--location {loc}'. If the disc there was already made "
+                f"with LCSAS {version}, record it again with that command "
+                f"and --burn-date {day}, then take the old record out of "
+                f"service with 'lcsas disc deprecate {META_LABEL} {loc} "
+                f"--disc-number {disc.id}'.")
+    return lines

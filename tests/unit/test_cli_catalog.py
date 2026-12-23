@@ -2152,6 +2152,222 @@ class TestFailedBurnNextStep:
                 False,
         }
 
+    def test_a_failed_read_back_of_a_recorded_disc_counts_against_it(
+        self, staged_env, caplog, capsys,
+    ):
+        """#1318: the yearly read-back (burn-iso --verify-only) burns
+        nothing, so its failing receipt is about the disc in service at
+        the location.  It used to be taken for a failed replacement:
+        "still in service.  Nothing more is needed", and the disc went on
+        counting as passed.  Now the failed check is recorded against
+        that disc, as 'verify --mark-failed' records it, the import names
+        the 'disc deprecate' step, and 'status' asks for the re-burn."""
+        from lcsas.db.volume_copies import why_disc_not_passed
+
+        tmp_path, cfg, db = staged_env
+        passed = _good("VOL_NEW", "Bank_Box")
+        assert _run(cfg, _receipt(tmp_path, "pass.json", passed)) == 0
+        caplog.clear()
+        failed = dict(passed, verify_passed=False, verify_only=True,
+                      device_sha256=None,
+                      burn_date="2026-04-20T12:00:00+00:00")
+        assert _run(cfg, _receipt(tmp_path, "fail.json", failed)) == 0
+        conn = get_connection(db)
+        try:
+            vol = get_volume_by_label(conn, "VOL_NEW")
+            assert vol is not None
+            [disc] = get_copies_for_volume(conn, vol.volume_id)
+            assert disc.status == "ACTIVE"
+            [(kind, where, disc_id, when)] = [tuple(r) for r in conn.execute(
+                "SELECT event_type, location, disc_id, event_date "
+                "FROM volume_events WHERE volume_id = ? AND event_type IN "
+                "('VERIFY_FAIL', 'VERIFY_FAIL_REBURN')", (vol.volume_id,))]
+            assert (kind, where, disc_id) == ("VERIFY_FAIL", "Bank_Box",
+                                              disc.id)
+            # The receipt of the burn was imported a moment ago, and its
+            # VERIFY_PASS is dated then: the failed check came after that
+            # burn, so it is dated after that pass, not on the day of the
+            # check months before ('status' takes a disc's newest check
+            # as its result, and listed nothing).
+            [passed_at] = [r[0] for r in conn.execute(
+                "SELECT event_date FROM volume_events WHERE volume_id = ? "
+                "AND event_type = 'VERIFY_PASS'", (vol.volume_id,))]
+            assert when >= passed_at
+            assert "(checked 2026-04-20T12:00:00+00:00)" in conn.execute(
+                "SELECT detail FROM volume_events WHERE volume_id = ? "
+                "AND event_type = 'VERIFY_FAIL'", (vol.volume_id,)
+            ).fetchone()[0]
+            assert why_disc_not_passed(conn, disc) is not None
+            # No disc of it failed its burn: the session is not PARTIAL.
+            assert conn.execute(
+                "SELECT status FROM burn_sessions WHERE session_id = "
+                "'sess-1'").fetchone()[0] == "COMPLETE"
+        finally:
+            conn.close()
+        text = " ".join(caplog.text.split())
+        assert (
+            "the check of the disc of 'VOL_NEW' at Bank_Box FAILED "
+            "(burn-iso --verify-only). The failed check was recorded "
+            "against the disc in service at Bank_Box (disc number "
+            f"{disc.id}); 'lcsas status' lists it. If that disc is bad, "
+            "record it with 'lcsas disc deprecate VOL_NEW Bank_Box', then "
+            "stage it again with 'lcsas stage --for-location Bank_Box' and "
+            "burn the new volume. A receipt does not say which disc was in "
+            "the drive: if the disc you checked is not the one kept at "
+            "Bank_Box (a spoiled disc of an earlier attempt that you still "
+            "had), throw that disc away, then check the disc that is kept "
+            "there the same way ('lcsas burn-iso <ISO file> --verify-only "
+            "--location Bank_Box --emit-receipt <folder>') and import its "
+            "receipt: a check that passes clears this one."
+        ) in text
+        assert "Nothing more is needed" not in text
+        assert "still in service" not in text
+        assert _status(db, "VOL_NEW") == "VERIFIED"
+
+        capsys.readouterr()
+        assert main(["--config", str(cfg), "status"]) == 0
+        out = " ".join(capsys.readouterr().out.split())
+        assert ("VOL_NEW needs re-burn at Bank_Box: its disc there failed "
+                "verification.") in out
+
+        # A second import of the receipt changes nothing.
+        assert _run(cfg, tmp_path / "fail.json") == 0
+        assert "already imported" in capsys.readouterr().out
+
+        # The message's way out when the disc checked was not the one
+        # kept there: a check of that one that passes clears the failure.
+        again = dict(passed, verify_only=True,
+                     burn_date="2026-04-25T12:00:00+00:00")
+        assert _run(cfg, _receipt(tmp_path, "again.json", again)) == 0
+        capsys.readouterr()
+        assert main(["--config", str(cfg), "status"]) == 0
+        assert "needs re-burn" not in capsys.readouterr().out
+
+    @pytest.mark.parametrize("order", [("pass.json", "fail.json"),
+                                       ("fail.json", "pass.json")],
+                             ids=["burn first", "check first"])
+    def test_one_run_gives_the_same_whichever_file_comes_first(
+        self, staged_env, capsys, order,
+    ):
+        """#1318: the receipt of a burn and the receipt of a later
+        read-back of that disc that failed, in one run.  File names sort
+        the FAILED one first in some locales; imported first it found no
+        disc, was taken for a failed first disc, and the burn's pass
+        imported after it looked newer: 'status' listed nothing.  The
+        check is imported after the burn whatever the order of the
+        files, so the outcome is one."""
+        tmp_path, cfg, db = staged_env
+        passed = _good("VOL_NEW", "Bank_Box")
+        failed = dict(passed, verify_passed=False, verify_only=True,
+                      device_sha256=None,
+                      burn_date="2026-04-20T12:00:00+00:00")
+        _receipt(tmp_path, "pass.json", passed)
+        _receipt(tmp_path, "fail.json", failed)
+        capsys.readouterr()
+        assert _run(cfg, *(tmp_path / name for name in order)) == 0
+        out = " ".join(capsys.readouterr().out.split())
+        assert "Imported 2 receipt(s)." in out
+        assert "The failed check was recorded against the disc in service" \
+            in out
+        assert "No disc was recorded" not in out
+        conn = get_connection(db)
+        try:
+            vol = get_volume_by_label(conn, "VOL_NEW")
+            assert vol is not None and vol.status == "VERIFIED"
+            [disc] = get_copies_for_volume(conn, vol.volume_id)
+            assert disc.status == "ACTIVE"
+            assert disc.burn_date.startswith("2026-04-14T12:00:00")
+            assert [tuple(r) for r in conn.execute(
+                "SELECT event_type, disc_id FROM volume_events "
+                "WHERE volume_id = ? AND event_type LIKE 'VERIFY%' "
+                "ORDER BY julianday(event_date), event_id",
+                (vol.volume_id,))] == [
+                    ("VERIFY_PASS", disc.id), ("VERIFY_FAIL", disc.id)]
+            assert conn.execute(
+                "SELECT status FROM burn_sessions WHERE session_id = "
+                "'sess-1'").fetchone()[0] == "COMPLETE"
+        finally:
+            conn.close()
+        assert main(["--config", str(cfg), "status"]) == 0
+        assert ("VOL_NEW needs re-burn at Bank_Box: its disc there failed "
+                "verification.") in " ".join(capsys.readouterr().out.split())
+
+    def test_checks_in_one_run_are_imported_in_the_order_of_their_times(
+        self, staged_env, capsys,
+    ):
+        """A check that failed and a later one that passed, given newest
+        first, before the burn's receipt: the pass is the newest result,
+        so nothing needs a re-burn."""
+        tmp_path, cfg, db = staged_env
+        passed = _good("VOL_NEW", "Bank_Box")
+        _receipt(tmp_path, "pass.json", passed)
+        _receipt(tmp_path, "fail.json", dict(
+            passed, verify_passed=False, verify_only=True,
+            device_sha256=None, burn_date="2026-04-20T12:00:00+00:00"))
+        _receipt(tmp_path, "again.json", dict(
+            passed, verify_only=True,
+            burn_date="2026-04-25T12:00:00+00:00"))
+        assert _run(cfg, *(tmp_path / name for name in (
+            "again.json", "fail.json", "pass.json"))) == 0
+        conn = get_connection(db)
+        try:
+            assert [tuple(r) for r in conn.execute(
+                "SELECT status, burn_date FROM volume_copies ORDER BY id"
+            )] == [("DEPRECATED", "2026-04-14T12:00:00+00:00"),
+                   ("ACTIVE", "2026-04-25T12:00:00+00:00")]
+        finally:
+            conn.close()
+        capsys.readouterr()
+        assert main(["--config", str(cfg), "status"]) == 0
+        assert "needs re-burn" not in capsys.readouterr().out
+
+    def test_a_failed_read_back_long_after_the_pass_keeps_its_date(
+        self, staged_env,
+    ):
+        """The usual case: the receipt of the burn was imported months
+        before the read-back that failed.  The failed check is dated the
+        day of the check, as the receipt says (#1233)."""
+        tmp_path, cfg, db = staged_env
+        passed = _good("VOL_NEW", "Bank_Box")
+        assert _run(cfg, _receipt(tmp_path, "pass.json", passed)) == 0
+        conn = get_connection(db)
+        try:
+            conn.execute(
+                "UPDATE volume_events SET event_date = "
+                "'2026-04-14T12:30:00.000+00:00'")
+            conn.commit()
+        finally:
+            conn.close()
+        failed = dict(passed, verify_passed=False, verify_only=True,
+                      device_sha256=None,
+                      burn_date="2026-04-20T12:00:00+00:00")
+        assert _run(cfg, _receipt(tmp_path, "fail.json", failed)) == 0
+        conn = get_connection(db)
+        try:
+            [(when, detail)] = [tuple(r) for r in conn.execute(
+                "SELECT event_date, detail FROM volume_events "
+                "WHERE event_type = 'VERIFY_FAIL'")]
+        finally:
+            conn.close()
+        assert when.startswith("2026-04-20T12:00:00")
+        assert detail == "Offline burn receipt: fail.json"
+
+    def test_a_failed_check_with_no_disc_there_is_a_failed_first_disc(
+        self, staged_env, caplog,
+    ):
+        """#1318 changes nothing for a --verify-only receipt of a disc
+        that was never recorded (the check after a burn whose read-back
+        the drive could not do): no disc, and the location still needs
+        the volume."""
+        tmp_path, cfg, db = staged_env
+        failed = dict(_good("VOL_NEW", "Bank_Box"), verify_passed=False,
+                      verify_only=True, device_sha256=None)
+        assert _run(cfg, _receipt(tmp_path, "fail.json", failed)) == 0
+        assert ("No disc was recorded; that location still needs this "
+                "volume.") in caplog.text
+        assert "disc deprecate" not in caplog.text
+        assert _status(db, "VOL_NEW") == "STAGING"
+
     def test_failing_receipt_is_dated_at_its_burn(self, env):
         """#1233: a failed burn and the good re-burn, both imported later:
         the failure is dated at its burn, before the good disc's check,

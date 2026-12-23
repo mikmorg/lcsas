@@ -2,7 +2,8 @@
 
 A burn receipt (CONTEXT.md) is the record of one disc's burn: its
 volume, where the disc went, when, and the ISO image's hash.  It is a
-JSON file, printed and filed with the disc, and holds no secret.
+JSON file and holds no secret; a copy of each is kept beside the master
+catalog, and the owner keeps the files on another computer too.
 
 Two commands write one:
 

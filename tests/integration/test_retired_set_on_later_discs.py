@@ -299,7 +299,12 @@ def test_stage_for_a_new_location_leaves_the_retired_set_out(
     with caplog.at_level(logging.INFO):
         assert inst.lcsas("location", "list") == 0
     flat = _flat(caplog.text)
-    assert "Offsite_B 1 volumes, 2 packs, 2 packs behind" in flat, flat
+    # #1318: the retired set's packs are counted apart: no stage burns
+    # them again, so Offsite_B is not "2 packs behind" for good.
+    assert "Offsite_B 1 volumes, 2 packs, 2 packs behind" not in flat, flat
+    assert re.search(r"Offsite_B 1 volumes, 2 packs, (all current|holds "
+                     r"every burned pack), lacks 2 of a retired set",
+                     flat), flat
     assert ("Retired repository 'alpha' has no disc at Offsite_B; its discs "
             "are at Home_Shelf and Offsite_A. A stage never burns a retired "
             "repository again.") in flat, flat

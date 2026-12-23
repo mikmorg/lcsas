@@ -220,7 +220,10 @@ def test_a_partial_session_names_both_remedies(partial, fake_burn, caplog):
                   if r.levelno == logging.ERROR]
     assert fake_burn == []
     never, again = errors
-    assert f"({second})" in never and f"'lcsas session abort {sid}'" in never
+    # #1318: the first volume's disc is in service at Home, so the abort
+    # of the fix carries the flag 'session abort' asks for.
+    assert f"({second})" in never and (
+        f"'lcsas session abort {sid} --allow-incomplete-location'" in never)
     assert f"({first})" in again and "burned before" in again
 
 

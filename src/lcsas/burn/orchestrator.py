@@ -15,7 +15,7 @@ import os
 import shutil
 import sqlite3
 import tempfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -638,6 +638,141 @@ class AbortPlan:
     lists_warning: str = ""
 
 
+#: #1318: the flag that lets ``session abort`` and ``catalog reconcile
+#: --fix`` delete a volume a burned disc of the same location names.
+ALLOW_INCOMPLETE_LOCATION = "--allow-incomplete-location"
+
+
+@dataclass(frozen=True)
+class HalfBurned:
+    """#1318: never-burned volumes of a burn session staged for a
+    location where a volume of the same session has a disc in service."""
+
+    location: str
+    session_id: str
+    #: The never-burned volumes (the ones a deletion would take).
+    waiting: tuple[str, ...]
+    #: The session's volumes with a disc in service at the location.
+    burned: tuple[str, ...]
+
+
+def half_burned(
+    conn: sqlite3.Connection, volume_ids: Sequence[int],
+) -> list[HalfBurned]:
+    """#1318: which of *volume_ids* (never-burned volumes) were staged
+    for a location where a volume of the same burn session has a disc in
+    service; one entry for each location and session, in that order.
+
+    The discs of a burn session list the backups that stage took (the
+    catalog and each set's snapshots on them) and name every volume of
+    the session by its planned label.  Deleting one of those volumes
+    while its sibling's disc is in service leaves the location with a
+    newest disc that lists backups it cannot restore, by any tier, until
+    a later stage for the location is burned.  A volume staged by rc7 or
+    older is for no known location (#1204): any location with a
+    sibling's disc counts.
+    """
+    if not volume_ids:
+        return []
+    from lcsas.db.first_disc import STAGED_FOR_UNKNOWN_SQL
+
+    ids = ",".join("?" * len(volume_ids))
+    rows = conn.execute(
+        f"""SELECT DISTINCT vc.location, sv.session_id, v.label, b.label
+            FROM volumes v
+            JOIN session_volumes sv ON sv.volume_id = v.volume_id
+            JOIN session_volumes bsv ON bsv.session_id = sv.session_id
+            JOIN volumes b ON b.volume_id = bsv.volume_id
+            JOIN volume_copies vc ON vc.volume_id = b.volume_id
+            WHERE v.volume_id IN ({ids})
+              AND b.volume_id NOT IN ({ids})
+              AND vc.status = 'ACTIVE'
+              AND (vc.location = v.location OR {STAGED_FOR_UNKNOWN_SQL})
+            ORDER BY vc.location, sv.session_id, v.label, b.label""",
+        [*volume_ids, *volume_ids]).fetchall()
+    found: dict[tuple[str, str], tuple[list[str], list[str]]] = {}
+    for location, session_id, waiting, burned in rows:
+        mine = found.setdefault((str(location), str(session_id)), ([], []))
+        if waiting not in mine[0]:
+            mine[0].append(str(waiting))
+        if burned not in mine[1]:
+            mine[1].append(str(burned))
+    return [HalfBurned(location, session_id, tuple(w), tuple(b))
+            for (location, session_id), (w, b) in found.items()]
+
+
+def half_burned_refusal(
+    conn: sqlite3.Connection, volume_ids: Sequence[int],
+) -> str:
+    """#1318: why *volume_ids* are not deleted without
+    :data:`ALLOW_INCOMPLETE_LOCATION`, and what to do; "" when
+    :func:`half_burned` finds none."""
+    from lcsas.burn.next_step import plan_burn
+    from lcsas.config.restage import restage_command
+
+    parts = []
+    for case in half_burned(conn, volume_ids):
+        waiting, burned = ", ".join(case.waiting), ", ".join(case.burned)
+        one = len(case.waiting) == 1
+        have = ("has a disc" if len(case.burned) == 1 else "have discs")
+        if plan_burn(conn, case.session_id, case.location).refused:
+            # 'burn' refuses the session (staged before a password
+            # split, its stage unfinished, an ISO changed...): its fix
+            # may be this abort, so the burn is not the step named.
+            parts.append(
+                f"Not deleting {waiting}: staged for {case.location} in "
+                f"burn session {case.session_id} together with {burned}, "
+                f"which {have} in service there. The discs of that "
+                f"session list the backups it staged and name {waiting} "
+                f"for some of their packs. Without {waiting}, those "
+                f"backups cannot be restored from the discs at "
+                f"{case.location}, by any restore tier, until a new volume "
+                f"with those packs is burned for {case.location}. 'lcsas "
+                f"burn' refuses that session as it is ('lcsas burn "
+                f"--session {case.session_id} --dry-run' says why). "
+                + ("If a disc of it was burned on another computer, import "
+                   "its receipt" if one else
+                   "If discs of them were burned on another computer, "
+                   "import their receipts")
+                + " ('lcsas catalog import-receipts <receipt files>'). "
+                f"Otherwise run the same command again with "
+                f"{ALLOW_INCOMPLETE_LOCATION}, then at once "
+                f"'{restage_command(case.location)}' and burn the volume "
+                f"it stages: its disc completes {case.location}. (That "
+                f"stage takes these packs only once {waiting} "
+                + ("is" if one else "are") + " deleted.)"
+            )
+            continue
+        parts.append(
+            f"Not deleting {waiting}: staged for {case.location} in burn "
+            f"session {case.session_id} together with {burned}, which "
+            f"{have} in service there. The discs of that session list the "
+            f"backups it staged and name {waiting} for some of their "
+            f"packs. Without {waiting}, those backups cannot be restored "
+            f"from the discs at {case.location}, by any restore tier, "
+            f"until a new volume with those packs is burned for "
+            f"{case.location}. "
+            + (f"If the ISO of {waiting} is still there, burn it"
+               if one else
+               f"If the ISOs of {waiting} are still there, burn them")
+            + f" ('lcsas burn --session {case.session_id}', or 'lcsas "
+            f"burn-iso' on the computer with the drive); "
+            + ("if a disc of it was burned on another computer, import "
+               "its receipt" if one else
+               "if discs of them were burned on another computer, import "
+               "their receipts")
+            + " ('lcsas catalog import-receipts <receipt files>'). Only if "
+            + ("it" if one else "they")
+            + f" cannot be burned any more: run the same command again "
+            f"with {ALLOW_INCOMPLETE_LOCATION}, then at once "
+            f"'{restage_command(case.location)}' and burn the volume it "
+            f"stages: its disc completes {case.location}. (That stage "
+            f"takes these packs only once {waiting} "
+            + ("is" if one else "are") + " deleted.)"
+        )
+    return " ".join(parts)
+
+
 def burned_siblings_warning(
     conn: sqlite3.Connection, volume_ids: Sequence[int],
 ) -> str:
@@ -645,19 +780,23 @@ def burned_siblings_warning(
     volumes staged in the same burn session were burned; "" when none
     were.
 
-    Each disc of a burn session carries pack lists (LCSAS_PACKS.txt)
-    that name every volume of the session by its planned label.  The
-    deleted volumes' labels are never issued again (#676), so the
-    burned discs name discs that will never exist.  A restore script
-    that runs tiers 2 and 2b only when every listed pack is at hand
-    cannot run them for such a set from those discs; tiers 1 and 3 are
-    not affected.  That lasts until a later stage is burned: its discs'
-    lists name the discs that hold those packs then.  The deletion is
-    not refused (an abort, ``catalog reconcile --fix``), but the owner
-    is told to stage and burn again soon.  Read before the volumes are
-    deleted."""
+    Each disc of a burn session carries the catalog and the snapshots of
+    the backups that stage took, and pack lists (LCSAS_PACKS.txt) that
+    name every volume of the session by its planned label.  The deleted
+    volumes' labels are never issued again (#676), so the burned discs
+    list backups whose packs they place on discs that will never exist.
+    Every restore tier is affected (#1318; it was said of tiers 2 and 2b
+    only): a restore of such a backup from those discs ends with its
+    files not restored.  That lasts until a later stage is burned: its
+    discs name the discs that hold those packs then.  Read before the
+    volumes are deleted.  When a burned sibling's disc is in service at
+    the location the volumes were staged for, the deletion is refused
+    without :data:`ALLOW_INCOMPLETE_LOCATION`
+    (:func:`half_burned_refusal`)."""
     if not volume_ids:
         return ""
+    from lcsas.config.restage import next_stage_command, restage_command
+
     ids = ",".join("?" * len(volume_ids))
     deleted = [str(r[0]) for r in conn.execute(
         f"SELECT label FROM volumes WHERE volume_id IN ({ids}) "
@@ -677,17 +816,28 @@ def burned_siblings_warning(
         [*volume_ids, *volume_ids, *DURABLE_VOLUME_STATUSES])]
     if not burned:
         return ""
-    them = "that disc" if len(deleted) == 1 else "those discs"
+    # The stage that takes the packs again: the one for the location the
+    # deleted volumes were staged for (#1318; not known for a volume
+    # staged by rc7 or older, #1204).
+    from lcsas.db.first_disc import STAGED_FOR_UNKNOWN_SQL
+
+    places = [str(r[0]) for r in conn.execute(
+        f"SELECT DISTINCT v.location FROM volumes v "
+        f"WHERE v.volume_id IN ({ids}) AND v.location != '' "
+        f"AND NOT {STAGED_FOR_UNKNOWN_SQL} ORDER BY 1", list(volume_ids))]
+    stage = (" and ".join(f"'{restage_command(place)}'" for place in places)
+             if places else f"'{next_stage_command()}'")
     return (
         f"Burned volume(s) of the same burn session: {', '.join(burned)}. "
-        f"The pack lists (LCSAS_PACKS.txt) on their discs name "
-        f"{', '.join(deleted)}, which will then never exist (a label is "
-        f"never used twice). Until a later stage is burned, a restore "
-        f"from those discs may not use restore tiers 2 and 2b (rustic, "
-        f"restic) for the backup sets that name {them}: it falls back to "
-        f"tier 3 (tier 1 does not read these lists). Stage and burn again soon "
-        f"('lcsas stage', then 'lcsas burn'): the newest disc's pack "
-        f"list then names where those packs went."
+        f"Their discs list the backups that session staged, and their "
+        f"pack lists (LCSAS_PACKS.txt) name {', '.join(deleted)}, which "
+        f"will then never exist (a label is never used twice). Until a "
+        f"later stage is burned, the backups that need a pack of "
+        f"{', '.join(deleted)} cannot be restored from those discs, by "
+        f"any restore tier: the restore lists them and then cannot find "
+        f"their packs. Older backups are not affected. Stage and burn "
+        f"again at once ({stage}, then burn it): the newest disc then "
+        f"names where those packs went."
     )
 
 
@@ -1508,9 +1658,12 @@ class BurnOrchestrator:
                 ))
             # #1299: a new repository at the same path is not this one.
             cfg = join.table(repo.repo_id)
+            from lcsas.config.settings import collections_listing
+
             recreated = recreated_mirror_text(
                 self._conn, repo, mirror, cfg.name if cfg else None,
-                join.ref(repo.repo_id))
+                join.ref(repo.repo_id),
+                collections_listing(self._config, cfg.name) if cfg else ())
             if recreated is not None:
                 raise RecreatedMirrorError(f"{recreated} Nothing was staged.")
 
@@ -1588,6 +1741,7 @@ class BurnOrchestrator:
         max_volumes: int | None = None,
         media_types: Sequence[MediaType] | None = None,
         again: str | None = None,
+        collection: str | None = None,
     ) -> StageResult:
         """Stage all unarchived packs into ISOs, creating a burn session.
 
@@ -1685,7 +1839,16 @@ class BurnOrchestrator:
         # #1020: a stage never burns a retired repository again.  Before
         # the dry-run return, so the dry run plans what the real run does.
         retired_left_out: list[str] = []
-        if pack_sha256s is None:
+        if pack_sha256s is None and collection is not None and for_location:
+            # #1318: a collection's stage takes its own repositories
+            # only, so the check saw none of a retired repository's packs
+            # and said nothing of them: the stage ended "No packs need
+            # staging." while the location lacked packs of a retired set.
+            # The check reads what the location lacks, before that filter.
+            _live, retired_left_out = self._leave_out_retired(
+                self._gather_packs_for_staging(for_location=for_location),
+                for_location, None, collection=collection)
+        elif pack_sha256s is None:
             packs_to_stage, retired_left_out = self._leave_out_retired(
                 packs_to_stage, for_location, repo_ids)
 
@@ -1731,8 +1894,9 @@ class BurnOrchestrator:
                         "Not staging packs that are already on volumes "
                         "waiting to be burned: %s. Burn them with 'lcsas "
                         "burn --session <id>', or 'lcsas session abort "
-                        "<id>' to stage their packs again.",
+                        "<id>' to stage their packs again.%s",
                         _describe_waiting(burnable),
+                        self._no_abort_note(burnable),
                     )
                 if refused:
                     logger.warning(
@@ -1755,7 +1919,8 @@ class BurnOrchestrator:
                 )
             if held:
                 hint = ("lcsas burn --session <id> --location <name>, or "
-                        "lcsas session abort <id> to discard the waiting ISOs.")
+                        "lcsas session abort <id> to discard the waiting ISOs."
+                        + self._no_abort_note(held))
                 # #1155: never a burn that 'burn' refuses after a password
                 # split: the fix of each session a split refuses, then,
                 # for the others, the burn.
@@ -1769,6 +1934,11 @@ class BurnOrchestrator:
                     f"volume waiting to be burned ({_describe_waiting(held)}).",
                     recovery_hint=hint,
                 )
+            if for_location is not None and pack_sha256s is None:
+                # #1318: "No packs need staging." was all a location
+                # stage said while the packs the location lacks sat on
+                # volumes staged for it with no disc recorded.
+                self._refuse_while_on_their_way(for_location, repo_ids)
             if retired_left_out:
                 names = _and_names([f"'{n}'" for n in retired_left_out])
                 what = (f"retired repositor{'ies' if len(retired_left_out) > 1 else 'y'} "
@@ -3102,6 +3272,44 @@ class BurnOrchestrator:
             )
         raise WaitingSessionGapError(" ".join(parts))
 
+    def _refuse_while_on_their_way(
+        self, for_location: str, repo_ids: Sequence[str] | None,
+    ) -> None:
+        """Raise :class:`NothingToStageError` naming the never-burned
+        volumes staged for *for_location* that hold packs it lacks, and
+        the step for each (#1318); return when there is none.
+
+        A stage for a location leaves those packs out (#642), so with
+        nothing else to stage it said "No packs need staging." while
+        ``location list`` showed the location behind: a session waiting
+        to be burned, a receipt not imported or refused, a killed stage,
+        a volume whose ISO is gone.  The plain stage names its waiting
+        volumes the same way."""
+        from lcsas.burn.next_step import on_their_way_steps
+        from lcsas.db.queries import waiting_volumes_for_location
+
+        found = waiting_volumes_for_location(
+            self._conn, for_location, repo_ids or None)
+        if not found:
+            return
+        sessions: dict[str, list[str]] = {}
+        for label, session_id, _packs in found:
+            sessions.setdefault(session_id, []).append(label)
+        packs = sum(n for _label, _sid, n in found)
+        where = "; ".join(
+            f"{', '.join(labels)} in session {sid}" if sid
+            else f"{', '.join(labels)} in no session"
+            for sid, labels in sorted(sessions.items()))
+        raise NothingToStageError(
+            f"No packs need staging for {for_location} now, but "
+            f"{for_location} is not up to date: {packs} pack(s) it lacks "
+            f"are on volume(s) staged for it that have no disc recorded "
+            f"yet ({where}). A stage does not take those packs again while "
+            f"their volumes may still get a disc.",
+            recovery_hint=on_their_way_steps(
+                self._conn, sessions, for_location),
+        )
+
     def _refuse_staged_for_unknown(
         self, packs: Sequence[Pack], for_location: str,
     ) -> None:
@@ -3823,6 +4031,7 @@ class BurnOrchestrator:
         force: bool = False,
         never_burned: bool = False,
         dry_run: bool = False,
+        allow_incomplete_location: bool = False,
     ) -> list[str]:
         """Remove staged ISOs and staging directories for a burn session.
 
@@ -3873,8 +4082,12 @@ class BurnOrchestrator:
                 f"no verified disc ({labels}) — never burned, or burned "
                 f"but post-burn verification failed. Cleaning now would "
                 f"permanently strand their packs as falsely 'archived'. "
-                f"{self._clean_refusal_step(session_id)}"
+                f"{self._clean_refusal_step(session_id, strandable)}"
             )
+        # #1318: not while a disc in service at the same location names
+        # them, unless the owner says so.
+        self._refuse_half_burned([vid for vid, _label in strandable],
+                                 allow=allow_incomplete_location)
 
         if dry_run:
             return self._clean_preview(session_id, strandable, force=force)
@@ -3954,8 +4167,37 @@ class BurnOrchestrator:
             session_id, never_burned=never_burned,
         )
 
+    def _no_abort_note(self, sessions: Iterable[str]) -> str:
+        """#1318: what a hint that offers ``session abort`` for waiting
+        *sessions* adds for those whose abort is refused
+        (:func:`half_burned`): burn them; "" when there is none."""
+        from lcsas.burn.next_step import abort_flag
+
+        half = sorted(s for s in sessions if abort_flag(self._conn, s))
+        if not half:
+            return ""
+        return (
+            f" Burn {', '.join(half)}, do not abort it: a volume of "
+            f"{'that session' if len(half) == 1 else 'each of those sessions'}"
+            f" has a disc in service at the location its waiting volumes "
+            f"were staged for, and that disc lists backups whose packs are "
+            f"on them ('lcsas session abort' refuses and says more)."
+        )
+
+    def _refuse_half_burned(
+        self, volume_ids: Sequence[int], *, allow: bool,
+    ) -> None:
+        """Raise :func:`half_burned_refusal` for *volume_ids* (ValueError)
+        unless *allow* (#1318)."""
+        if allow:
+            return
+        refusal = half_burned_refusal(self._conn, volume_ids)
+        if refusal:
+            raise ValueError(f"{refusal} Nothing was deleted.")
+
     def abort_plan(
         self, session_ref: str = "latest", *, never_burned: bool = False,
+        allow_incomplete_location: bool = False,
     ) -> AbortPlan:
         """What :meth:`abort_session` would delete, after the refusals it
         would raise (ValueError), changing nothing: for the question
@@ -3967,6 +4209,8 @@ class BurnOrchestrator:
         session = get_session(self._conn, session_id)
         strandable = self._delete_checks(session_id,
                                          never_burned=never_burned)
+        self._refuse_half_burned([vid for vid, _label in strandable],
+                                 allow=allow_incomplete_location)
         statuses = {
             int(r[0]): str(r[1]) for r in self._conn.execute(
                 "SELECT v.volume_id, v.status FROM session_volumes sv "
@@ -4035,7 +4279,7 @@ class BurnOrchestrator:
 
     def abort_session(
         self, session_ref: str = "latest", *, never_burned: bool = False,
-        warned: bool = False,
+        warned: bool = False, allow_incomplete_location: bool = False,
     ) -> AbortSummary:
         """Abort a never-burned burn session: reclaim its packs, then clean it.
 
@@ -4045,7 +4289,10 @@ class BurnOrchestrator:
         Refused, before anything is deleted, when the burn session has a
         volume that was burned but has no disc record, or one a catalog
         rebuild left with no record of whether it was burned unless
-        *never_burned* (see :meth:`clean_session`).  Before deleting, it
+        *never_burned* (see :meth:`clean_session`).  Refused too, unless
+        *allow_incomplete_location*, when a volume of the session has a
+        disc in service at the location the volumes to delete were staged
+        for (#1318, :func:`half_burned_refusal`).  Before deleting, it
         logs :func:`burned_siblings_warning`, unless *warned*: the
         question ``session abort`` asked showed it already.
         """
@@ -4053,9 +4300,12 @@ class BurnOrchestrator:
         logger = get_logger()
 
         session_id = resolve_session_id(self._conn, session_ref)
-        strandable = self._strandable_session_volumes(
-            session_id, never_burned=never_burned,
-        )
+        # The refusals first, so that nothing is said of a deletion
+        # that does not happen.
+        strandable = self._delete_checks(session_id,
+                                         never_burned=never_burned)
+        self._refuse_half_burned([vid for vid, _label in strandable],
+                                 allow=allow_incomplete_location)
         summary = self._reclaim_summary([vid for vid, _label in strandable])
         summary.labels = [label for _vid, label in strandable]
         lists_warning = self.burned_siblings_warning(
@@ -4065,6 +4315,7 @@ class BurnOrchestrator:
 
         summary.sources_released = self.clean_session(
             session_id, force=True, never_burned=never_burned,
+            allow_incomplete_location=allow_incomplete_location,
         )
 
         if not strandable:
@@ -4096,6 +4347,7 @@ class BurnOrchestrator:
 
     def abortable_volume(
         self, label: str, *, never_burned: bool = False,
+        allow_incomplete_location: bool = False,
     ) -> Volume:
         """The volume :meth:`abort_volume` would delete, or the ValueError
         it would refuse with; changes nothing."""
@@ -4108,11 +4360,14 @@ class BurnOrchestrator:
             vol.volume_id, never_burned=never_burned)
         if refusal is not None:
             raise ValueError(_abort_volume_refusal(label, refusal))
+        self._refuse_half_burned([vol.volume_id],
+                                 allow=allow_incomplete_location)
         return vol
 
     def abort_volume(
         self, label: str, *, never_burned: bool = False,
         dry_run: bool = False, warned: bool = False,
+        allow_incomplete_location: bool = False,
     ) -> AbortSummary:
         """Delete a single stranded never-burned volume by label.
 
@@ -4122,12 +4377,16 @@ class BurnOrchestrator:
         of whether it was burned unless *never_burned* (#758).  With
         *dry_run*, says what it would delete and changes nothing.  Both
         log :func:`burned_siblings_warning` first, unless *warned* (the
-        question ``session abort`` asked showed it already).
+        question ``session abort`` asked showed it already).  Refused,
+        unless *allow_incomplete_location*, as :meth:`abort_session` is
+        (#1318).
         """
         from lcsas.log import get_logger
         logger = get_logger()
 
-        vol = self.abortable_volume(label, never_burned=never_burned)
+        vol = self.abortable_volume(
+            label, never_burned=never_burned,
+            allow_incomplete_location=allow_incomplete_location)
         summary = self._reclaim_summary([vol.volume_id])
         summary.labels = [label]
         lists_warning = self.burned_siblings_warning([vol.volume_id])
@@ -4151,9 +4410,20 @@ class BurnOrchestrator:
         )
         return summary
 
-    def _clean_refusal_step(self, session_id: str) -> str:
+    def _clean_refusal_step(
+        self, session_id: str, strandable: Sequence[tuple[int, str]] = (),
+    ) -> str:
         """What ``clean_session`` refuses with, after the reason: burn the
-        session again or abort it.
+        session again, import its receipts, or abort it.
+
+        #1318: the discs may have been burned on another computer, their
+        receipts not imported yet (a server with no drive can follow no
+        other step), so the receipts are named, and the abort only for a
+        session none of whose discs was burned.  When a volume of the
+        session has a disc in service at the location the *strandable*
+        ones were staged for (:func:`half_burned`), the abort is not
+        offered: it would leave that disc listing backups the location
+        cannot restore.
 
         When ``burn`` refuses that burn: staged before a password split
         (#1150), the split's fix, which says what to abort or stage; for
@@ -4170,16 +4440,33 @@ class BurnOrchestrator:
         plan = plan_burn(self._conn, session_id)
         abort = (f"abort it ('lcsas session abort {session_id}') to return "
                  f"the packs to the unarchived pool.")
+        receipts = ("if its discs were burned on another computer, import "
+                    "their receipts ('lcsas catalog import-receipts "
+                    "<receipt files>')")
+        half = half_burned(self._conn, [vid for vid, _label in strandable])
+        keep = ""
+        if half:
+            burned = ", ".join(sorted({b for c in half for b in c.burned}))
+            places = ", ".join(sorted({c.location for c in half}))
+            keep = (f" Do not abort it: {burned} of this session has a "
+                    f"disc at {places}, and that disc lists backups whose "
+                    f"packs are on the volumes not burned yet.")
         if plan.split_refused:
             return plan.next_step
         if plan.refused:
             fix = plan.next_step
             if f"lcsas session abort {session_id}" in fix:
                 return f"Re-burning the session is refused. {fix}"
+            if half:
+                return (f"Re-burning the session is refused. {fix} Or, "
+                        f"{receipts}.{keep}")
             return f"Re-burning the session is refused. {fix} Or {abort}"
+        if half:
+            return (f"Re-burn the session ('{burn_command(session_id)}'), "
+                    f"or, {receipts}.{keep}")
         return (
-            f"Re-burn the session ('{burn_command(session_id)}'), "
-            f"or {abort}"
+            f"Re-burn the session ('{burn_command(session_id)}'); or, "
+            f"{receipts}; or, only if none of its discs was burned, {abort}"
         )
 
     def _strandable_session_volumes(
@@ -4326,8 +4613,17 @@ class BurnOrchestrator:
         packs: list[Pack],
         for_location: str | None,
         repo_ids: list[str] | None,
+        *,
+        collection: str | None = None,
     ) -> tuple[list[Pack], list[str]]:
         """#1020: a stage never burns a retired repository again.
+
+        #1318: for a stage of *collection*, *packs* is everything its
+        location lacks, whatever repository, and nothing is refused: a
+        collection never lists a retired repository, so its stage cannot
+        burn those packs and has no way round a refusal.  Packs on no
+        disc in service whose mirror is still there get a WARNING with
+        the way to burn them.
 
         Its packs on a disc in service (a durable volume: the stage
         pool's own rule) are left out with a line saying where its discs
@@ -4391,6 +4687,20 @@ class BurnOrchestrator:
             path = retired_mirror(join, repo) if unheld else None
             if path is None:
                 continue
+            if collection is not None:
+                logger.warning(
+                    "WARNING: %d pack(s) of retired repository '%s' are on "
+                    "no disc in service, and a stage of collection '%s' "
+                    "does not take them: a stage never burns a retired "
+                    "repository. Its mirror is still at %s. To burn them, "
+                    "%s, run 'lcsas repo activate %s', run 'lcsas stage%s "
+                    "--repo %s --media <media type>' and burn, then run "
+                    "'lcsas repo retire %s' and remove the table.",
+                    len(unheld), repo.name, collection, path,
+                    retired_table_step(join, repo), join.ref(rid), flag,
+                    join.ref(rid), join.ref(rid),
+                )
+                continue
             other = (f" To stage your other repositories now, run: lcsas "
                      f"stage{flag} --repo {' '.join(live)}" if live else "")
             raise StagingError(
@@ -4409,7 +4719,8 @@ class BurnOrchestrator:
                       if p.repo_id == rid and p.pack_id not in held_ids]
             held = [p for p in mine
                     if p.repo_id == rid and p.pack_id in held_ids]
-            if unheld:
+            if unheld and (collection is None
+                           or retired_mirror(join, repo) is None):
                 logger.warning(
                     "WARNING: %d pack(s) of retired repository '%s' are on "
                     "no disc in service, and its mirror is gone, so they "
@@ -4426,8 +4737,14 @@ class BurnOrchestrator:
                     "stay on the discs%s. %s",
                     len(held), repo.name,
                     f" for {for_location}" if for_location else "", where,
-                    retired_mirror_line(join, repo, where=where_to,
-                                        again=again),
+                    retired_mirror_line(
+                        join, repo, where=where_to,
+                        # #1318: a collection's stage never takes them,
+                        # active or not: the stage that does is named.
+                        again=again if collection is None else (
+                            f"run 'lcsas stage{flag} --repo "
+                            f"{join.ref(rid)} --media <media type>' and "
+                            f"burn it")),
                 )
         return ([p for p in packs if p.repo_id not in retired],
                 [retired[rid].name for rid in order])
@@ -4731,8 +5048,11 @@ class BurnOrchestrator:
                 receipt.verify_passed, receipt.burn_date,
             )
             receipt.write(receipt_path)
+            # #1318: a receipt is kept as a file, not printed (CONTEXT.md).
             _logger.info(
-                "Burn receipt: %s — print it and file it with the disc.",
+                "Burn receipt: %s — kept beside the catalog; keep a copy of "
+                "this file on another computer too: it records the disc if "
+                "the catalog is lost.",
                 receipt_path,
             )
             paths.append(receipt_path)

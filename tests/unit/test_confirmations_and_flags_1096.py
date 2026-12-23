@@ -223,7 +223,10 @@ def test_abort_question_names_only_the_volumes_it_deletes(
     # warning names it, as the burned disc whose list names TEST_VOL.
     deletes = out.split("it deletes its volumes that were never burned", 1)[1]
     assert "DONE_VOL" not in deletes.split(")", 2)[0] + ")"
-    assert "pack lists (LCSAS_PACKS.txt) on their discs name TEST_VOL" in out
+    assert ("Burned volume(s) of the same burn session: DONE_VOL. Their "
+            "discs list the backups that session staged, and their pack "
+            "lists (LCSAS_PACKS.txt) name TEST_VOL, which will then never "
+            "exist") in " ".join(out.split())
     assert _volumes(db) == 2
     assert iso.exists()
 

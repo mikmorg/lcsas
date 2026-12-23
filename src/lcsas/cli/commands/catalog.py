@@ -61,8 +61,10 @@ def cmd_catalog_import(args: argparse.Namespace) -> int:
     counts = dict.fromkeys(Imported, 0)
     with _open_catalog(args, config) as conn:
         run = ReceiptImport(conn, options)
-        for receipt_file in args.receipt_files:
-            counts[run.import_file(receipt_file)] += 1
+        # #1318: in the order given, the checks of discs burned earlier
+        # (verify-only) after the receipts of the burns.
+        for done in run.import_files(list(args.receipt_files)):
+            counts[done] += 1
         # #968: leave what a local burn leaves: the session's status, and
         # a durable receipt beside the catalog.
         run.finish(_resolve_db_path(args, config).parent / "receipts")
@@ -284,6 +286,20 @@ def cmd_catalog_reconcile(args: argparse.Namespace) -> int:
         ghosts = candidates if include_waiting else [
             v for v in candidates if v not in waiting
         ]
+        # #1318: a ghost that a disc in service at the same location
+        # names is kept unless the owner says so: deleting it leaves that
+        # disc listing backups the location cannot restore.
+        from lcsas.burn.orchestrator import half_burned, half_burned_refusal
+
+        held_back = False
+        if ghosts and not getattr(args, "allow_incomplete_location", False):
+            ghost_ids = [v.volume_id for v in ghosts]
+            kept = {label for case in half_burned(conn, ghost_ids)
+                    for label in case.waiting}
+            if kept:
+                held_back = True
+                logger.warning("%s", half_burned_refusal(conn, ghost_ids))
+                ghosts = [v for v in ghosts if v.label not in kept]
         drifted = get_durable_volumes_without_active_copies(conn)
 
         if drifted:
@@ -300,6 +316,8 @@ def cmd_catalog_reconcile(args: argparse.Namespace) -> int:
                 logger.warning("  %s  status=%s%s  location=%s",
                                v.label, shown, recorded, v.location)
 
+        if not ghosts and held_back:
+            return 1  # said above: the owner has a step to take
         if not ghosts:
             logger.info(
                 "Catalog reconcile: no ghost volumes found "
@@ -552,7 +570,8 @@ def cmd_catalog_rebuild(args: argparse.Namespace) -> int:
     # rebuild refuses an output that holds records, so the newer disc is
     # read in a new rebuild, once this catalog is moved aside.  The discs
     # are named by label: with one drive, the folders read are one mount
-    # point, holding another disc by now.
+    # point, holding another disc by now.  #1318: "at any location": with
+    # a collection for each location the newest disc may be at the other.
     if result.label_mark:
         from lcsas.db.rebuild import ONE_DRIVE_STEPS
 
@@ -562,7 +581,8 @@ def cmd_catalog_rebuild(args: argparse.Namespace) -> int:
         logger.info(
             "Labels continue after number %04d%s, the highest number any "
             "disc read here knows (discs read: %s). If you hold a disc with "
-            "a higher number, rebuild again from it before staging: move "
+            "a higher number, at any location, rebuild again from it before "
+            "staging: move "
             "%s, %s-wal and %s-shm (those that are there) out of %s, then "
             "%s", result.label_mark, seen,
             ", ".join(sorted(result.discs_read)), name, name, name,

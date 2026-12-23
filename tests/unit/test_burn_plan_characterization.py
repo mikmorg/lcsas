@@ -49,6 +49,7 @@ from pathlib import Path
 
 import pytest
 
+from lcsas.burn.next_step import ABORT_FLAG_WHY
 from lcsas.burn.orchestrator import (
     BurnOrchestrator,
     NothingToStageError,
@@ -313,9 +314,11 @@ def test_clean_and_gap_refusals_name_the_burn(waiting, caplog):
         f"Session {sid} has 1 volume(s) with no verified disc ({label}) — "
         f"never burned, or burned but post-burn verification failed. "
         f"Cleaning now would permanently strand their packs as falsely "
-        f"'archived'. Re-burn the session ('lcsas burn --session {sid}'), "
-        f"or abort it ('lcsas session abort {sid}') to return the packs "
-        f"to the unarchived pool.",
+        f"'archived'. Re-burn the session ('lcsas burn --session {sid}'); "
+        f"or, if its discs were burned on another computer, import their "
+        f"receipts ('lcsas catalog import-receipts <receipt files>'); or, "
+        f"only if none of its discs was burned, abort it ('lcsas session "
+        f"abort {sid}') to return the packs to the unarchived pool.",
     ]
     assert _gap(waiting) == (
         f"Session {sid} ({label}) is staged and waits to be burned. "
@@ -633,9 +636,13 @@ def test_mixed_session_dry_run_warns_of_the_never_burned(mixed, caplog):
         "  Skipped: 1 volume(s) already have a verified disc at Home "
         "(--reburn burns them again).",
     ]
+    # #1318: the first volume's disc is in service at Home, where the
+    # second was to go: the abort of the fix carries the flag it needs.
+    fix = _never_burned_fix(sid, second).replace(
+        f"'lcsas session abort {sid}'",
+        f"'lcsas session abort {sid} --allow-incomplete-location'")
     assert [line for line in text if line.startswith("WARNING:")] == [
-        f"WARNING: {_never_burned_fix(sid, second)} A burn refuses this "
-        f"session."]
+        f"WARNING: {fix}{ABORT_FLAG_WHY} A burn refuses this session."]
 
 
 # == 4. #1155: the dry run's "To burn:" carries what the burn needs =========

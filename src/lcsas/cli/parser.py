@@ -570,6 +570,12 @@ def build_parser() -> argparse.ArgumentParser:
                            help="Take --location even though the ISO was "
                                 "staged for another location (without this it "
                                 "is refused).")
+    burniso_p.add_argument("--allow-no-staged-file", action="store_true",
+                           default=False,
+                           help="Burn a data ISO that has no <ISO name>.staged "
+                                "file beside it (without this it is refused: "
+                                "the copy cannot be checked, and its stage "
+                                "may not have finished).")
     burniso_p.add_argument("--session", type=str, default="",
                            help="Optional burn session ID to record in the "
                                 "receipt, as printed or as its staging "
@@ -768,8 +774,10 @@ def build_parser() -> argparse.ArgumentParser:
     cat_import_p.add_argument(
         "--allow-incomplete-staging", action="store_true", default=False,
         help="Import a receipt for a volume whose staging did not finish "
-             "(no ISO hash recorded; its ISO may lack RS03 error "
-             "correction). Check the disc first.",
+             "(no ISO hash recorded, so its ISO may lack RS03 error "
+             "correction; or its burn session's stage was killed, so the "
+             "disc may list backups whose packs are on no disc). Check the "
+             "disc first.",
     )
     cat_import_p.add_argument(
         "--allow-other-location", action="store_true", default=False,
@@ -821,6 +829,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="With --fix: also delete volumes whose staged ISO still exists "
              "(waiting to be burned, e.g. on another machine). A receipt "
              "for a deleted volume can no longer be imported.",
+    )
+    cat_reconcile_p.add_argument(
+        "--allow-incomplete-location", action="store_true", default=False,
+        help="With --fix: also delete a ghost volume although a volume of "
+             "the same burn session has a disc in service at the location "
+             "it was staged for (without this it is kept: that disc lists "
+             "backups whose packs are on the ghost, and the location "
+             "cannot restore them until a new stage for it is burned).",
     )
     cat_reconcile_p.add_argument(
         "--yes", action="store_true", default=False,
@@ -1155,6 +1171,15 @@ def build_parser() -> argparse.ArgumentParser:
              "rebuild left with no record of whether they were burned, so "
              "they are deleted too. Never deletes a volume that was "
              "burned but has no disc recorded.",
+    )
+    sess_abort_p.add_argument(
+        "--allow-incomplete-location", action="store_true", default=False,
+        help="Delete a never-burned volume although a volume of the same "
+             "burn session has a disc in service at the location it was "
+             "staged for (without this it is refused: that disc lists "
+             "backups whose packs are on the deleted volume, and the "
+             "location cannot restore them until a new stage for it is "
+             "burned).",
     )
 
     # --- config ---

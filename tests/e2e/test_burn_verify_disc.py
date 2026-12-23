@@ -560,10 +560,13 @@ def test_burn_iso_readback_pass_then_altered_image_fails(cdemu_device, tmp_path)
             patch(f"{runner}.burn_iso", side_effect=burn_by_loading),
             patch(f"{runner}.media_status", return_value=MediaStatus.BLANK),
         ):
+            # #1318: this ISO was mastered here, not staged: it has no
+            # .iso.staged file.  The tray is not opened after the "burn"
+            # (tests/conftest.py: on CDEmu, eject unloads the image).
             rc = main([
                 "burn-iso", str(iso), "--device", cdemu_device,
                 "--emit-receipt", f"{receipts}/", "--location", "E2E_Shelf",
-                *extra,
+                "--allow-no-staged-file", *extra,
             ])
         receipt = json.loads((receipts / f"{label}_E2E_Shelf.json").read_text())
         return rc, receipt

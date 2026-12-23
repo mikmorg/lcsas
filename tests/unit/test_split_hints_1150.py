@@ -203,9 +203,12 @@ def _clean(env: dict, caplog: pytest.LogCaptureFixture) -> str:
 def test_clean_refusal_gives_the_split_fix(waiting, caplog):
     sid, label = waiting["session_id"], waiting["label"]
     before = _clean(waiting, caplog)
-    assert (f"Re-burn the session ('lcsas burn --session {sid}'), or abort "
-            f"it ('lcsas session abort {sid}') to return the packs to the "
-            f"unarchived pool.") in before
+    assert (f"Re-burn the session ('lcsas burn --session {sid}'); or, if "
+            f"its discs were burned on another computer, import their "
+            f"receipts ('lcsas catalog import-receipts <receipt files>'); "
+            f"or, only if none of its discs was burned, abort it ('lcsas "
+            f"session abort {sid}') to return the packs to the unarchived "
+            f"pool.") in before
     # #1208: stage --clean has no --force to point at.
     assert "--force" not in before
     _split(waiting, when=AFTER)

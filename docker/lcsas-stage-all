@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+#
+# lcsas-stage-all — stage every collection, in the order you set once.
+#
+# LCSAS numbers the labels in the order the volumes are staged, and an heir
+# starts a restore with the data disc that has the highest number.  So the
+# collection staged LAST must be the one whose location takes everything:
+# every repository, no min_fill_pct, no max_volumes.  Its newest disc then
+# has the highest number of all, and lists every backup.  Typed by hand
+# every month, the order goes wrong once.  Set it once, in ~/.profile (and
+# in the crontab, when cron runs this):
+#
+#   export LCSAS_STAGE_ORDER="offsite home"
+#
+#   lcsas-stage-all --dry-run     show each plan; nothing is staged
+#   lcsas-stage-all               stage each collection, in that order
+#   lcsas-stage-all --partial     the same, with --partial for each
+#
+# The arguments go to each 'lcsas stage --collection NAME'.
+#
+# A collection with nothing new ("No packs need staging") is normal: the
+# next one is staged.  Any other failure STOPS the run before the
+# collections after it, so that none of them is staged ahead of the one
+# that failed.  Do what the stage says, then run lcsas-stage-all again.
+#
+# The summary at the end says "done" or "nothing to stage" only for a
+# collection whose location then has everything.  When the stage staged
+# nothing because volumes staged earlier still wait for their discs, or
+# because a stage that did not finish holds the packs, the summary says
+# so: that location is NOT up to date, and the stage's own messages above
+# say what to do.  The same when a stage left its last volume out (below
+# the collection's minimum fill: --partial stages it) or staged only the
+# first volumes of a --max-volumes round.
+#
+# It runs the 'lcsas' on PATH: the wrapper beside this script, or an
+# installed LCSAS.  LCSAS_CMD names another one.
+#
+# Exit code: 0 when no stage failed; 2 when LCSAS_STAGE_ORDER is not set
+# or an argument is not one for every collection; else the exit code of
+# the stage that failed.
+
+set -euo pipefail
+
+LCSAS="${LCSAS_CMD:-lcsas}"
+
+case "${1:-}" in
+    -h|--help)
+        sed -n '3,40p' "$0" | sed 's/^# \{0,1\}//'
+        exit 0
+        ;;
+esac
+
+read -r -a order <<< "${LCSAS_STAGE_ORDER:-}"
+if [ "${#order[@]}" -eq 0 ]; then
+    echo "lcsas-stage-all: LCSAS_STAGE_ORDER is not set." >&2
+    echo "  Set it to your collections in the order to stage them, the one" \
+         "whose location takes everything LAST, for example:" >&2
+    echo "  export LCSAS_STAGE_ORDER=\"offsite home\"" >&2
+    exit 2
+fi
+
+for arg in "$@"; do
+    case "$arg" in
+        --collection|--collection=*|--for-location|--for-location=*|\
+        --repo|--repo=*|--media|--media=*|--clean|--session|--session=*)
+            echo "lcsas-stage-all: ${arg%%=*} is not for every collection;" \
+                 "run 'lcsas stage' itself with it." >&2
+            exit 2
+            ;;
+    esac
+done
+
+command -v "$LCSAS" >/dev/null 2>&1 || {
+    echo "lcsas-stage-all: '$LCSAS' not found on PATH" >&2
+    exit 127
+}
+
+out="$(mktemp)"
+trap 'rm -f "$out"' EXIT
+
+summary=()
+behind=0
+for i in "${!order[@]}"; do
+    name="${order[$i]}"
+    echo "=== lcsas stage --collection $name${*:+ $*} ==="
+    rc=0
+    "$LCSAS" stage --collection "$name" "$@" 2>&1 | tee "$out" || rc="${PIPESTATUS[0]}"
+    if [ "$rc" -eq 0 ]; then
+        # A stage that leaves packs out for the fill of its last volume,
+        # or for a --max-volumes round, exits 0 and says so.
+        if grep -q "Nothing staged: the only volume would hold" "$out"; then
+            summary+=( "  $name: NOT up to date, nothing staged: its only volume is below the minimum fill (to stage it now: lcsas stage --collection $name --partial)" )
+            behind=1
+        elif grep -q "Not staging the last volume" "$out"; then
+            summary+=( "  $name: NOT up to date: its last volume was left out, below the minimum fill (to stage it now: lcsas stage --collection $name --partial)" )
+            behind=1
+        elif grep -q "planned volumes (--max-volumes" "$out"; then
+            summary+=( "  $name: NOT up to date: more volumes wait for the next round (burn these discs, then stage it again)" )
+            behind=1
+        else
+            summary+=( "  $name: done" )
+        fi
+    elif grep -q "No packs need staging" "$out"; then
+        # Which of the stage's "No packs need staging" messages it was.
+        why="$(grep -m1 "No packs need staging" "$out" || true)"
+        case "$why" in
+            *"is not up to date"*|*"waiting to be burned"*)
+                summary+=( "  $name: NOT up to date, nothing staged: volumes staged earlier wait for their discs (see its messages above)" )
+                behind=1
+                ;;
+            *"whose stage did not finish"*)
+                summary+=( "  $name: NOT up to date, nothing staged: a stage that did not finish holds its packs (see its messages above)" )
+                behind=1
+                ;;
+            *)
+                summary+=( "  $name: nothing to stage" )
+                ;;
+        esac
+    else
+        rest="${order[*]:$((i + 1))}"
+        echo "lcsas-stage-all: the stage of '$name' failed (exit code $rc)." >&2
+        if [ -n "$rest" ]; then
+            echo "  Stopped: not staged after it: $rest. Do what the stage" \
+                 "says above, then run lcsas-stage-all again." >&2
+        fi
+        exit "$rc"
+    fi
+    echo
+done
+
+echo "lcsas-stage-all, in the order of LCSAS_STAGE_ORDER:"
+printf '%s\n' "${summary[@]}"
+if [ "$behind" -eq 1 ]; then
+    echo "Not every location is up to date: see the lines marked NOT up to" \
+         "date, and what those stages say above."
+fi

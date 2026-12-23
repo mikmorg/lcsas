@@ -409,7 +409,12 @@ Do this now, and then every month, or whenever enough has changed.
 rustic backup --repo ~/lcsas/mirror/family --password-file ~/lcsas/passwords/family.txt ~/Documents
 ```
 
-The last lines say that a snapshot was saved.
+The last lines say that a snapshot was saved. **No line may start with
+`[WARN] ignoring error`**: such a line names a file rustic could not read
+(most often `Permission denied`). The snapshot is saved without that file
+and the command still ends as if all went well. Make the file readable
+for the user who runs the backup, or leave it out of the backup on
+purpose, and back up again.
 
 **Scan.** This finds the new backup files in the mirror and records them in
 the master catalog:

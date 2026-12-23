@@ -105,6 +105,18 @@ lcsas meta record --location offsite --burn-date 2027-01-15
 discs with the others: an heir uses the newest, and an older one if its tools
 will not run.
 
+`lcsas status` also prints a `WARNING` for a location that keeps data discs
+in service and has no META disc in service recorded, and for a location
+whose newest META disc in service was recorded with another release than
+the one in use (#1318, `meta_disc_warnings` in `src/lcsas/db/meta_discs.py`).
+The catalog cannot read a META disc: the release it records is the one that
+ran `lcsas meta record`, taken to be the one that made the disc. So record
+a META disc with the release that made it. When a disc of the release in
+use was recorded while an older release ran, the warning says how to end
+it: record the disc again (`--burn-date` with its date) and take the old
+record out of service with `lcsas disc deprecate LCSAS_META LOCATION
+--disc-number N`.
+
 An owner may instead build a META disc with the config and catalog, as
 [getting-started.md](../guides/getting-started.md), step 12, does. It also
 carries the locked key files of each repository, as one more copy. It needs

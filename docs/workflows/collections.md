@@ -185,6 +185,36 @@ they were not done, and still passes. Run it again after `lcsas init`,
 An unknown location or repository fails the check (exit 1). An unknown
 location gets a "did you mean" suggestion.
 
+A `[repos.<name>]` table that no collection lists in `repos` gets a
+warning, and the check still passes (#1318): "repository 'NAME' is in no
+collection: no [collections.<name>] table lists it in repos, so 'lcsas
+stage --collection' never puts its backups on a disc. ...". This is what
+happens when a repository is added later and the `repos` lists are not
+changed. `lcsas status` prints the same warning. A retired repository's
+table is not warned of: a collection must not list one.
+
+### What `status` and `scan` say when a location is behind
+
+With collections, `lcsas status` and `lcsas scan` name each collection
+whose location lacks packs a stage of it would take now (#1314,
+`locations_behind` in `src/lcsas/cli/commands/status.py`):
+
+```
+Next: Bank_Box is behind: 40 pack(s) (1.2 GB) of collection 'bank' are on
+no disc there, the oldest recorded 2026-11-20, 33 days ago. Until they
+are, the discs at Bank_Box do not restore the newest backup. Stage them
+with 'lcsas stage --collection bank', then burn.
+```
+
+A collection with a minimum fill also gets "add --partial to stage it
+now". The packs are counted by the stage's own rule, so packs on a volume
+staged for the location that waits for its disc are not counted: `status`
+names the burn for those. One location can be behind while another holds
+everything; "Nothing waits to be staged or burned" is not printed then.
+The warning for packs on only one disc does not say to burn the same
+volumes at the other location when the config has collections: each
+collection has its own volumes, media type and backup sets.
+
 **Source refs:** `cmd_config_check`, `_config_check_collections`,
 `_collection_catalog_check` (`src/lcsas/cli/commands/config.py` and `src/lcsas/cli/commands/stage.py`);
 `collection_password_errors` (`src/lcsas/config/settings.py`).
@@ -445,7 +475,10 @@ output of plain `lcsas status` is unchanged.
   has one entry, with the labels of both (sorted) and the date of the
   newest split; for it, `lcsas session abort ID` comes first, since
   `stage --clean` refuses the session while a volume of it was never
-  burned, and the abort removes all its ISOs.
+  burned, and the abort removes all its ISOs. The fix names that abort
+  with `--allow-incomplete-location` when a burned volume's disc is in
+  service at the location the never-burned ones were staged for
+  (#1318): without the flag `session abort` refuses.
 - `split_drift` lists each active repository whose split in lcsas.toml
   disagrees with the split the catalog records (split drift), as
   `{"repository": NAME, "text": TEXT}` (#1160): `NAME` is its catalog
@@ -526,8 +559,16 @@ Exit codes of `stage --collection`, for a script:
 - 0: volumes were staged, or the only volume was below the minimum fill
   and nothing was staged (`Nothing staged: ...`);
 - 1: an error, or `No packs need staging.`: every pack of the
-  collection's repositories is already on a disc at the location, or
-  on a volume waiting to be burned for it.
+  collection's repositories is already on a disc at the location. When
+  some of them are instead on a volume staged for the location that has
+  no disc recorded yet (it waits to be burned, its receipt is not
+  imported or was refused, its stage was killed, its ISO is gone), the
+  message is `No packs need staging for <location> now, but <location>
+  is not up to date: N pack(s) it lacks are on volume(s) staged for it
+  that have no disc recorded yet (<label> in session <id>).`, and the
+  `Hint:` line names the step for each burn session (#1318,
+  `_refuse_while_on_their_way`, `on_their_way_steps` in
+  `src/lcsas/burn/next_step.py`). Also exit 1.
 
 ---
 

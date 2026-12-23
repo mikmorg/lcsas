@@ -47,7 +47,9 @@ Docker image is in [docker-install.md](docker-install.md).
 
 Two kinds of output lines can be ignored: lines from rustic that start
 with `[INFO]`, and lines from LCSAS that start with `[restic-fallback]`,
-which are progress messages of its own reader and not errors.
+which are progress messages of its own reader and not errors. A line from
+`rustic backup` that starts with `[WARN] ignoring error` cannot: it names
+a file that was left out of the backup because rustic could not read it.
 
 **The cycle.** Several tasks end with "run the cycle". That is step 11 of
 the getting-started page:
@@ -289,6 +291,13 @@ so no disc would hold it. `lcsas scan` then ends with the `repo add` to run
 and exits 1, and `lcsas stage` and `lcsas status` print a warning naming
 it, until it is registered.
 
+**With collections.** If `lcsas.toml` has `[collections.<name>]` tables,
+also add `"photos"` to the `repos` list of each collection whose location
+is to hold it: `lcsas stage --collection NAME` stages only the
+repositories its list names, so a repository in no list never reaches a
+disc. While no list names it, `lcsas config check` and `lcsas status`
+print `WARNING: repository 'photos' is in no collection`.
+
 `password_hints` in the config is printed on every disc and card, for all
 repositories. If the new password is kept by someone else, change it now,
 before the card and the next `lcsas stage`, so that it names both, for
@@ -435,13 +444,29 @@ from the mirror by the next plain `lcsas stage`.
 
 **A stage never burns a [retired repository](#retire-a-repository)
 again.** If the damaged disc holds packs of a retired repository, the
-replacement carries your live repositories only, and the stage says where
-the retired repository's discs are. To give the location a disc of it while
-its mirror still exists, follow the steps under
+replacement carries your live repositories only, and the stage says so
+and says where the retired repository's discs are. (A stage of a
+collection says it too, though no collection lists a retired repository.)
+From then on the location lacks those packs for good, and LCSAS counts
+them apart instead of calling the location behind:
+
+- `lcsas location list` shows the location as `all current, lacks 2 of a
+  retired set`, and names the location to restore that set from;
+- `lcsas status` no longer asks for a re-burn of the old volume once the
+  replacement is burned, and says the same sentence;
+- the estate card says it in WHERE THE DISCS ARE: `Home_Shelf lacks 2
+  packs of the retired set family: restore it from Offsite_Safe.` Print
+  the card again, as `lcsas status` asks.
+
+To give the location a disc of the retired repository while its mirror
+still exists, follow the steps under
 [Retire a repository](#retire-a-repository). If the damaged disc was the
-last disc in service of some of its packs, `lcsas stage` stops while the
-mirror is still there and prints the commands that burn them, or the
-`--repo` command that stages your other repositories now.
+last disc in service of some of its packs, a plain `lcsas stage` or
+`lcsas stage --for-location` stops while the mirror is still there and
+prints the commands that burn them, or the `--repo` command that stages
+your other repositories now. A stage of a collection does not stop: it
+prints a `WARNING` with the same commands and stages the collection's
+repositories.
 
 If the retired repository's mirror is gone, its packs cannot be burned
 again; the discs of it that are left are the ones to restore it from.
@@ -609,15 +634,22 @@ its mirror. Its discs are kept and can still be restored; nothing is
 deleted from the catalog.
 
 Before you retire it, run `lcsas location list` and see that every
-location is `all current`. If a location is behind, run
-`lcsas stage --for-location <location>` and burn that location's disc
-first, and run the cycle if a backup is not on a disc yet.
+location is `all current`. If a location is behind, stage it and burn
+that location's disc first, and run the cycle if a backup is not on a
+disc yet. The stage is `lcsas stage --collection NAME` when a collection
+in `lcsas.toml` names the location (it uses the collection's media type;
+add `--partial` when the collection has a minimum fill), and
+`lcsas stage --for-location <location>` when none does.
 
 A stage never burns a retired repository again: a new location, or a
 replacement for a lost or damaged disc, gets discs of your live
 repositories only. To give a location a disc of a retired repository
 while its mirror still exists: put back its table, run
-`lcsas repo activate`, stage and burn, then retire it again. When its
+`lcsas repo activate`, stage and burn, then retire it again. With
+collections, that stage is `lcsas stage --for-location <location> --repo
+photos --media <media type>`, with the media type of the location's
+discs: a collection's stage takes a repository only while its `repos`
+list names it. When its
 mirror has moved or the catalog was rebuilt from discs, activate it by
 its catalog ID (`lcsas repo activate <ID>`, the ID from `lcsas repo
 list`): the name is refused then.
@@ -634,8 +666,11 @@ or some are on no disc, it says so and prints the commands that burn them.
 `repo list` shows it as `retired`.
 
 Then open `~/.config/lcsas/lcsas.toml` in an editor and delete the
-`[repos.photos]` table: its heading and the lines under it. Check, and
-make the estate card again, because it names retired repositories:
+`[repos.photos]` table: its heading and the lines under it. If
+`[collections.<name>]` tables list it, take `"photos"` out of each `repos`
+list too: `config check` refuses a list that names a repository with no
+table. Check, and make the estate card again, because it names retired
+repositories:
 
 ```bash
 lcsas config check
@@ -758,7 +793,12 @@ copy of the catalog as it was when that disc was made.
    mv ~/lcsas/catalog.db-wal ~/lcsas/catalog.db-shm ~/lcsas/catalog-before-rebuild/
    ```
 
-   Then put the data disc with the highest number in the drive and rebuild:
+   Then take the data disc with the highest number at any location, not
+   only among the discs nearest to you: each location has its own discs,
+   and the newest may be kept at the other one. A catalog rebuilt from a
+   lower number knows nothing of the discs staged after it, and the next
+   stage would give their label numbers to new volumes. Put that disc in
+   the drive and rebuild:
 
    ```bash
    lcsas catalog rebuild /media/$USER/ARCHIVE_BD25_2026_0005 --output ~/lcsas/catalog.db
@@ -834,7 +874,8 @@ command in short.
 ### With no drive on the catalog computer
 
 Rebuild on the computer with the drive, where LCSAS is installed, and copy the
-result. Put the data disc with the highest number in and run:
+result. Put in the data disc with the highest number at any location (the
+newest disc may be kept at the other location) and run:
 
 ```bash
 mkdir ~/catalog-rebuilt
@@ -864,10 +905,29 @@ with new keys. LCSAS may take it for the old one: new discs would then carry
 its key files under the old name, and every file would be burned again.
 
 Without another copy, put the mirror together from the discs. It comes back
-as it was at the newest disc; the next backup adds what is newer.
+as it was at the newest disc of the location you build it from; the next
+backup adds what is newer.
 
-1. Put the newest data disc in (the highest number) and find the repository's
-   folder on it. Each `metadata/` folder says which repository it is:
+1. Choose the location to build it from. The catalog is still there, so
+   ask it:
+
+   ```bash
+   lcsas location list
+   lcsas location discs Home_Shelf
+   ```
+
+   Take a location that `location list` shows as `all current` (or as
+   `holds every burned pack`), and of its discs the data disc with the
+   highest number: the second command lists them. Do not take the highest
+   number of all your discs without looking: it can be a disc of a
+   location that is behind. A data disc lists only the backups whose packs
+   are all on the discs of its own location, and its pack list names only
+   those discs, so the newest disc of a location that is behind can list
+   few backups, or none. When no location is `all current`, take the one
+   that is the fewest packs behind; step 4 gets the rest from the others.
+
+   Put that disc in and find the repository's folder on it. Each
+   `metadata/` folder says which repository it is:
 
    ```bash
    DISC=/media/$USER/ARCHIVE_BD25_2026_0005
@@ -883,7 +943,14 @@ as it was at the newest disc; the next backup adds what is newer.
    cp -R "$DISC"/metadata/ID/{config,index,keys,snapshots} "$NEW"/
    cp "$DISC"/metadata/ID/LCSAS_PACKS.txt "$NEW".packs
    chmod -R u+w "$NEW"
+   ls "$NEW"/snapshots | wc -l
    ```
+
+   The last line counts the backups the disc lists. **If it prints 0,
+   stop.** This disc lists no backup of the repository, so a mirror made
+   from it has no history, and the next backup would store every file
+   again. Delete `$NEW` and `$NEW.packs` and start again at step 1 with
+   the newest disc of another location.
 
 3. Copy its packs. A disc holds packs of every repository, and only those on
    the list may go into this mirror. Save this as `~/gather.sh`:
@@ -918,9 +985,24 @@ as it was at the newest disc; the next backup adds what is newer.
    ```
 
    It must report no `ERROR`. One that says a pack `is referenced by the
-   index` but `not present` is a pack that was never on a disc: run
-   `rustic repair index` with the same `--repo` and `--password-file`, then
-   check again.
+   index` but `not present` is a pack that no disc of this location
+   holds. **Do not run `rustic repair index` yet.** A disc at another
+   location may hold that pack: the list you copied in step 2 names only
+   the discs of one location. For each other location, put its newest
+   data disc in, set `DISC` to its folder, copy its list over the one you
+   have, and gather again, from that disc and from each disc it names:
+
+   ```bash
+   cp "$DISC"/metadata/ID/LCSAS_PACKS.txt "$NEW".packs
+   sh ~/gather.sh "$NEW" "$DISC"
+   ```
+
+   Then run the check again. Only a pack that is still `not present`
+   after every location's discs was never on a disc. For those, and only
+   then, run `rustic repair index` with the same `--repo` and
+   `--password-file`, and check again. It takes those packs out of the
+   index: a backup that needed one was not on the discs yet, and the next
+   backup stores its files again.
 
 5. Put it in place (copy it to the server first, when you built it on the
    computer with the drive), back up, and look:
@@ -1184,7 +1266,10 @@ to do first, as `lcsas status` does for those volumes:
   `lcsas session abort ID`;
 - it was staged before a password was split: discard it with
   `lcsas session abort ID` and stage again, as for any session staged
-  before a split;
+  before a split (when a volume of it already has a disc at the same
+  location, the message names the abort with
+  `--allow-incomplete-location`: type the command as it is printed, then
+  stage and burn at once);
 - its ISO images are gone: import the receipts of discs burned on
   another computer; otherwise `lcsas catalog reconcile --fix` deletes
   the volumes.

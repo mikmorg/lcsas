@@ -716,6 +716,42 @@ def _collection_media_types(
     return tuple(listed), errors
 
 
+def tables_in_no_collection(config: LCSASConfig) -> list[str]:
+    """The ``[repos.<name>]`` tables no collection lists in ``repos``
+    (#1318), by name; empty when the config has no collections.
+
+    ``lcsas stage --collection NAME`` stages only the repositories its
+    table lists, so a repository added later and named in none reaches
+    no disc: ``config check`` said "valid", ``status`` said to stage, and
+    the stage said "No packs need staging."  The caller leaves out a
+    repository that is retired (a collection must not list one).
+    """
+    if not config.collections:
+        return []
+    listed = {name for coll in config.collections.values()
+              for name in coll.repos}
+    return sorted(name for name in config.repositories if name not in listed)
+
+
+def collections_listing(config: LCSASConfig, table: str) -> list[str]:
+    """The names of the collections whose ``repos`` list names the
+    ``[repos.<table>]`` table, sorted (#1314)."""
+    return sorted(name for name, coll in config.collections.items()
+                  if table in coll.repos)
+
+
+def no_collection_warning(name: str) -> str:
+    """What ``config check`` and ``status`` say of a table
+    :func:`tables_in_no_collection` found."""
+    return (
+        f"repository '{name}' is in no collection: no [collections.<name>] "
+        f"table lists it in repos, so 'lcsas stage --collection' never puts "
+        f"its backups on a disc. Add '{name}' to the repos list of each "
+        f"collection whose location is to hold it, then stage that "
+        f"collection."
+    )
+
+
 def collection_password_errors(
     config: LCSASConfig, names: list[str] | None = None,
 ) -> list[str]:
