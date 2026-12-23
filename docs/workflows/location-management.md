@@ -119,7 +119,9 @@ summary (volume count, pack count, packs behind the whole archive).
    archived pack as behind. Under a location that holds packs, a second
    line says how many of them are on one disc in service there, on two, and
    on three or more: `copies: 95 packs on 1 disc, 210 on 2, 0 on 3 or more`
-   (#1322, `copies_histogram` in `src/lcsas/db/pack_copies.py`). A last line counts the packs on no disc at
+   (#1322, `copies_histogram` in `src/lcsas/db/pack_copies.py`). When some
+   packs are only on discs whose last check failed, a third line says how
+   many (`failed_discs` in `src/lcsas/db/disc_failures.py`). A last line counts the packs on no disc at
    all, staged or not (#968).
 
    The packs of a retired repository that a location lacks are counted
@@ -239,6 +241,9 @@ lcsas location copies Bank_Box --packs --max 1
   `(2 discs)`.
 
 A copy is a disc in service at the location, of a volume that is burned.
+A disc whose last check failed is still counted, until you record it as
+destroyed or deprecated; one line says how many packs are only on such
+discs and names them, and `--packs` marks each: `(last check failed)`.
 Volumes that wait to be burned are not counted.
 
 Which packs the newest backup needs is in the mirror, behind the password.

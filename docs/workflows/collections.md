@@ -396,8 +396,10 @@ Which packs are copied:
   retired, and whose file is in the mirror. Each is on a disc in service
   at the location, or on another volume of the same stage.
 - First those with the fewest copies at the location. A volume that waits
-  to be burned for the location counts as a copy. Then those whose disc
-  was read back, or burned, longest ago. Then the larger ones.
+  to be burned for the location counts as a copy; a disc whose last check
+  failed does not, so a pack that only such discs hold comes first. Then
+  those whose disc was read back, or burned, longest ago. Then the larger
+  ones.
 - Never a pack twice on one volume, and none that is on 6 volumes
   already: a restore names at most 8 discs for a pack.
 - A stage with no location counts the copies on all discs in service.
@@ -405,7 +407,9 @@ Which packs are copied:
 Each pack file is read and checked before it goes on a disc. An extra copy
 whose file in the mirror is damaged is left out, and a warning names the
 file and the discs that hold a good copy. The stage goes on: its new packs
-are not affected.
+are not affected. A repository that does not pass the check stage makes on
+each mirror before it burns new packs of it gets no extra copies, and a
+warning says why.
 
 The stage says what it added, and so does a dry run:
 

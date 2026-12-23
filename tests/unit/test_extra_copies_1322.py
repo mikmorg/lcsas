@@ -32,6 +32,7 @@ from lcsas.cli.main import main
 from lcsas.config.media import MediaType
 from lcsas.config.settings import load_config
 from lcsas.db.connection import get_connection
+from lcsas.db.disc_failures import failed_discs
 from lcsas.db.locations import create_location
 from lcsas.db.models import Pack, Volume
 from lcsas.db.pack_copies import (
@@ -39,6 +40,7 @@ from lcsas.db.pack_copies import (
     copies_text,
     pack_copies,
     pack_discs,
+    packs_only_on_failed,
     packs_released,
 )
 from lcsas.db.packs import mark_pruned, register_pack
@@ -174,6 +176,22 @@ def _vol(
     return vol
 
 
+def _check(
+    conn: sqlite3.Connection, vol: Volume, passed: bool, date: str,
+    location: str = HOME, disc_id: int | None = None,
+) -> None:
+    """A check of a disc of *vol* on *date*, as ``verify`` records it."""
+    add_event(conn, vol.volume_id, "VERIFY_PASS" if passed else "VERIFY_FAIL",
+              location=location, event_date=f"{date}T10:00:00.000+00:00",
+              disc_id=disc_id)
+
+
+def _disc_ids(conn: sqlite3.Connection, vol: Volume) -> list[int]:
+    return [int(r[0]) for r in conn.execute(
+        "SELECT id FROM volume_copies WHERE volume_id = ? ORDER BY id",
+        (vol.volume_id,))]
+
+
 def _counts(conn: sqlite3.Connection, location: str | None) -> dict[str, tuple[int, int]]:
     """``{first letter of the pack: (discs, waiting)}``."""
     return {c.pack.sha256[0]: (c.discs, c.waiting)
@@ -238,6 +256,43 @@ class TestCounts:
         assert _counts(cat, None) == {"a": (1, 0)}
         assert _counts(cat, HOME) == {"a": (0, 0)}
 
+    def test_a_disc_whose_last_check_failed_is_counted_apart(self, cat) -> None:
+        a, b = _reg(cat, "a", "b")
+        v1 = _vol(cat, "V1", [a, b], (HOME, "2026-01-01"), (BANK, "2026-01-02"))
+        _vol(cat, "V2", [a], (HOME, "2026-02-01"))
+        at_home, _at_bank = _disc_ids(cat, v1)
+        assert packs_only_on_failed(cat, HOME) == 0
+        _check(cat, v1, False, "2026-03-01", disc_id=at_home)
+        found = {c.pack.sha256[0]: (c.discs, c.failed)
+                 for c in pack_copies(cat, HOME).values()}
+        assert found == {"a": (2, 1), "b": (1, 1)}
+        assert failed_discs(cat) == {at_home}
+        assert packs_only_on_failed(cat, HOME) == 1
+        assert packs_only_on_failed(cat, BANK) == 0
+        assert copies_histogram(cat, HOME) == {1: (1, 100), 2: (1, 100)}
+        assert [(d.pack.sha256[0], d.only_on_failed, d.labels_text)
+                for d in pack_discs(cat, HOME)] == [
+            ("b", True, "V1 (last check failed)"),
+            ("a", False, "V1 (last check failed), V2")]
+
+    def test_a_failure_that_names_no_disc(self, cat) -> None:
+        """Written before schema v12: about the discs at its location, but
+        not one that passed since."""
+        [a] = _reg(cat, "a")
+        vol = _vol(cat, "V1", [a], (HOME, "2026-01-01"))
+        [first] = _disc_ids(cat, vol)
+        second = int(cat.execute(
+            "INSERT INTO volume_copies (volume_id, location, status, "
+            "burn_date) VALUES (?, ?, 'ACTIVE', '2026-01-02')",
+            (vol.volume_id, HOME)).lastrowid or 0)
+        _check(cat, vol, False, "2026-03-01")
+        assert failed_discs(cat) == {first, second}
+        _check(cat, vol, True, "2026-03-02", disc_id=second)
+        assert failed_discs(cat) == {first}
+        [d] = pack_discs(cat, HOME)
+        assert d.labels_text == "V1 (2 discs, last check of 1 failed)"
+        assert not d.only_on_failed
+
     def test_the_histogram_and_its_text(self, cat) -> None:
         a, b, c = _reg(cat, "a", "b", "c")
         for n, packs in enumerate(([a, b, c], [a, b], [a], [a]), 1):
@@ -299,6 +354,38 @@ class TestWhichPacks:
         _vol(cat, "V3", [a], (HOME, "2026-02-02"))
         assert _choose(cat, mirror, [new]) == "cba"
 
+    def test_a_pack_only_a_failed_disc_holds_comes_first(self, cat, mirror) -> None:
+        a, b, c, new = _reg(cat, "a", "b", "c", "f")
+        _on_disk(mirror, [a, b, c])
+        _vol(cat, "V1", [a], (HOME, "2026-01-01"))
+        bad = _vol(cat, "V2", [b, c], (HOME, "2026-02-01"))
+        _vol(cat, "V3", [c], (HOME, "2026-02-02"))
+        assert _choose(cat, mirror, [new]) == "abc"
+        # At another location: not about the disc here.
+        _check(cat, bad, False, "2026-03-01", location=BANK)
+        assert _choose(cat, mirror, [new]) == "abc"
+        # b has no good copy now, and c one, as a: a's disc is older.
+        [disc] = _disc_ids(cat, bad)
+        _check(cat, bad, False, "2026-03-02", disc_id=disc)
+        assert _choose(cat, mirror, [new]) == "bac"
+        # A later pass clears it.
+        _check(cat, bad, True, "2026-03-03", disc_id=disc)
+        assert _choose(cat, mirror, [new]) == "abc"
+
+    def test_the_summary_says_how_many_only_failed_discs_held(self, cat, mirror) -> None:
+        a, b, new = _reg(cat, "a", "b", "f")
+        _on_disk(mirror, [a, b])
+        bad = _vol(cat, "V1", [a], (HOME, "2026-01-01"))
+        _vol(cat, "V2", [b], (HOME, "2026-01-02"))
+        _check(cat, bad, False, "2026-03-01", disc_id=_disc_ids(cat, bad)[0])
+        chooser = ExtraCopyChooser(
+            cat, [([new], 100)], location=HOME, repo_ids=["r"],
+            mirrors={"r": mirror})
+        assert chooser.summary([a, b]).only_on_failed == 1
+        assert ("1 of them were only on discs there whose last check failed. "
+                "Once these") in chooser.summary([a, b]).describe()
+        assert "last check" not in chooser.summary([b]).describe()
+
     def test_a_waiting_volume_counts_as_a_copy(self, cat, mirror) -> None:
         a, b, new = _reg(cat, "a", "b", "f")
         _on_disk(mirror, [a, b])
@@ -318,12 +405,12 @@ class TestWhichPacks:
                     (first.volume_id,))
         assert _choose(cat, mirror, [new]) == "bca"
 
-    def test_a_disc_with_no_date_counts_as_the_oldest(self, cat, mirror) -> None:
+    def test_a_disc_with_no_readable_date_counts_as_the_oldest(self, cat, mirror) -> None:
         a, b, new = _reg(cat, "a", "b", "f")
         _on_disk(mirror, [a, b])
         _vol(cat, "V1", [a], (HOME, "2026-01-01"))
         undated = _vol(cat, "V2", [b], (HOME, "2026-02-01"))
-        cat.execute("UPDATE volume_copies SET burn_date = NULL "
+        cat.execute("UPDATE volume_copies SET burn_date = '' "
                     "WHERE volume_id = ?", (undated.volume_id,))
         assert _choose(cat, mirror, [new]) == "ba"
 
@@ -563,6 +650,43 @@ class TestStage:
         assert _stage(cfg, "--media", "TEST_TINY", "--fill") == 0
         assert _sizes_on(db)[1] == [4000]
 
+    def test_a_repository_that_fails_the_preflight_gets_none(
+        self, box, capsys, monkeypatch,
+    ) -> None:
+        """fam has only extra copies on the volume: what refuses a stage
+        of its new packs leaves them out, with one line."""
+        from lcsas.burn.format_preflight import FormatDriftError
+        from lcsas.burn.orchestrator import BurnOrchestrator
+
+        cfg, db = box
+        conn = get_connection(db)
+        try:
+            conn.execute("DELETE FROM packs WHERE size_bytes = 3000")
+            conn.commit()
+        finally:
+            conn.close()
+        for p in (cfg.parent / "mirror" / "fam" / "data").rglob("*"):
+            if p.is_file() and p.stat().st_size == 3000:
+                p.unlink()
+        _mirror_pack(cfg.parent / "mirror" / "work" / "data", 70, 4000)
+        asked: list[list[str]] = []
+
+        def preflight(self, repo_ids: list[str]) -> None:
+            asked.append(repo_ids)
+            if "fam" in repo_ids:
+                raise FormatDriftError("the password does not open it.\nmore")
+
+        monkeypatch.setattr(BurnOrchestrator, "_format_preflight", preflight)
+        capsys.readouterr()
+        assert _stage(cfg, "--media", "TEST_TINY", "--fill",
+                      "--for-location", "Bank_Box") == 0
+        assert _sizes_on(db)[1] == [4000]
+        assert asked == [["work"], ["fam"]]
+        out = capsys.readouterr().out
+        assert ("WARNING: no extra copies of repository 'fam' on the last "
+                "volume: the password does not open it.\n") in out
+        assert "Extra copies on" not in out
+
     def test_a_damaged_extra_copy_is_left_out_and_named(self, box, capsys) -> None:
         """Damage in a pack the stage did not need never fails it."""
         cfg, db = box
@@ -772,6 +896,31 @@ class TestLocation:
         assert ("fam: cannot tell how many copies its packs have: the config "
                 "has no password_file for it.") in out
         assert "PACK " not in out
+
+    def test_a_disc_whose_last_check_failed(self, two_copies, capsys) -> None:
+        """The newest disc failed: its new pack is on no good disc."""
+        cfg, db = two_copies
+        base = ["--config", str(cfg), "location"]
+        assert main([*base, "list"]) == 0
+        assert main([*base, "copies", "Bank_Box"]) == 0
+        assert "check failed" not in capsys.readouterr().out
+        conn = get_connection(db)
+        try:
+            newest = max(list_volumes(conn), key=lambda v: v.volume_id)
+            _check(conn, newest, False, "2026-04-01", location="Bank_Box",
+                   disc_id=_disc_ids(conn, newest)[0])
+        finally:
+            conn.close()
+        assert main([*base, "list"]) == 0
+        assert ("copies: 1 pack on 1 disc, 2 on 2, 0 on 3 or more 1 pack(s) "
+                "only on discs whose last check failed") in " ".join(
+            capsys.readouterr().out.split())
+        assert main([*base, "copies", "Bank_Box", "--packs"]) == 0
+        out = capsys.readouterr().out
+        assert ("  1 pack(s) only on discs whose last check failed: "
+                f"{newest.label}\n") in out
+        assert "on 1 disc(s): 1 pack(s)" in out
+        assert out.count(f"{newest.label} (last check failed)") == 3
 
     def test_copies_packs_and_max(self, two_copies, capsys) -> None:
         cfg, _db = two_copies

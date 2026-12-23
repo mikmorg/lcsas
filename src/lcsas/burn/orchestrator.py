@@ -15,7 +15,7 @@ import os
 import shutil
 import sqlite3
 import tempfile
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -2226,6 +2226,11 @@ class BurnOrchestrator:
         # repository whose live rustic has outrun the readers (e.g. a v3
         # format) is refused here, never burned.
         self._format_preflight(sorted(participating_repos))
+        # #1322: a set with only extra copies on the disc is held to the
+        # same proof, but never fails the stage.
+        if chooser is not None:
+            extras = self._extra_copies_proven(
+                chooser, extras, volume_plans, media, participating_repos)
 
         # #657: only snapshots whose packs are all on discs (durable
         # volumes, or this session's volumes) go onto this session's
@@ -2365,6 +2370,41 @@ class BurnOrchestrator:
                 if chooser is not None and manifests[-1].extra_copies
                 else None),
         )
+
+    def _extra_copies_proven(
+        self,
+        chooser: ExtraCopyChooser,
+        extras: list[Pack],
+        volume_plans: list[tuple[list[Pack], int]],
+        media: Sequence[MediaSpace],
+        proven: Collection[str],
+    ) -> list[Pack]:
+        """#1322: *extras* without those of a repository that does not
+        pass :meth:`_format_preflight`, others in their place; a line
+        names each repository left out.  *proven* are the repositories
+        that passed (those with new packs).  Only a repository with extra
+        copies on the volume is checked: the check unlocks it."""
+        from lcsas.db.repos import get_repo
+
+        checked = set(proven)
+        while True:
+            unproven: list[str] = []
+            for repo_id in sorted({p.repo_id for p in extras} - checked):
+                checked.add(repo_id)
+                try:
+                    self._format_preflight([repo_id])
+                except Exception as exc:  # whatever it is, not the stage's
+                    unproven.append(repo_id)
+                    _logger.warning(
+                        "WARNING: no extra copies of repository '%s' on the "
+                        "last volume: %s",
+                        get_repo(self._conn, repo_id).name,
+                        str(exc).partition("\n")[0])
+            if not unproven:
+                return extras
+            chooser.leave_out(unproven)
+            extras = self._extra_copies_with_space(
+                chooser, volume_plans, media, dry_run=False)
 
     def _extra_copies_with_space(
         self,

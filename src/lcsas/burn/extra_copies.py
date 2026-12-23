@@ -18,7 +18,10 @@ The rules:
   be burned is not taken: it would be the location's first copy, which
   the stage's own checks decide (#642, #946).
 - Fewest copies at the location first; a volume waiting to be burned
-  for it, and the stage's other volumes, count as copies.  Then the pack
+  for it, and the stage's other volumes, count as copies.  A disc whose
+  newest check failed (:func:`lcsas.db.disc_failures.failed_discs`) does
+  not: a pack that only such discs hold has none, and comes first.  The
+  copy is made from the mirror, so it is good.  Then the pack
   whose best disc there was read back, or burned, longest ago; the packs
   of the same stage come after those, as their discs are the newest.
   Then the larger pack, then the pack ID.
@@ -58,6 +61,9 @@ class ExtraCopies:
     on_one_disc: int
     #: The same, had the stage made no extra copies.
     on_one_disc_without: int
+    #: Those of ``packs`` that only discs whose newest check failed held
+    #: there.
+    only_on_failed: int = 0
 
     @property
     def total_bytes(self) -> int:
@@ -70,6 +76,10 @@ class ExtraCopies:
         there = "there" if self.location else "in all"
         text = (f"{len(self.packs)} pack(s), "
                 f"{human_bytes(self.total_bytes)}, that {have} also holds. ")
+        if self.only_on_failed:
+            text += (f"{self.only_on_failed} of them were only on discs "
+                     f"{'there ' if self.location else ''}whose last check "
+                     f"failed. ")
         if self.on_one_disc_without == 0:
             return text + (f"No pack is on only one disc {there}, with or "
                            f"without them.")
@@ -105,6 +115,10 @@ class ExtraCopyChooser:
         self._mirrors = mirrors
         self._copies = pack_copies(conn, location)
 
+    def leave_out(self, repo_ids: Collection[str]) -> None:
+        """Take no further extra copies from *repo_ids*."""
+        self._repo_ids -= frozenset(repo_ids)
+
     def choose(self, space: MediaSpace) -> list[Pack]:
         """The packs that fill the last volume, in the order taken;
         *space* is its media type and metadata reserve."""
@@ -126,7 +140,7 @@ class ExtraCopyChooser:
             if held.volumes + here >= MAX_VOLUMES_OF_A_PACK:
                 continue
             ranked.append((
-                (held.discs + held.waiting + here,
+                (held.discs - held.failed + held.waiting + here,
                  0 if held.discs else 1,
                  held.checked if held.checked is not None else 0.0,
                  -held.pack.size_bytes, held.pack.sha256),
@@ -163,11 +177,17 @@ class ExtraCopyChooser:
         discs = Counter({pack_id: held.discs
                          for pack_id, held in self._copies.items()
                          if held.discs})
-        discs.update(p.pack_id for packs, _b in self._volumes for p in packs)
+        staged = {p.pack_id for packs, _b in self._volumes for p in packs}
+        discs.update(staged)
         without = sum(1 for n in discs.values() if n == 1)
         discs.update(p.pack_id for p in extras)
         return ExtraCopies(
             packs=tuple(extras), location=self._location,
             on_one_disc=sum(1 for n in discs.values() if n == 1),
             on_one_disc_without=without,
+            only_on_failed=sum(
+                1 for p in extras
+                if p.pack_id not in staged
+                and (held := self._copies.get(p.pack_id)) is not None
+                and held.discs == held.failed),
         )

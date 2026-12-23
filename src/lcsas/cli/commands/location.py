@@ -58,7 +58,11 @@ def cmd_location(args: argparse.Namespace) -> int:
     with _open_catalog(args, config, mode="read" if reads else "write") as conn:
         if args.location_command == "list":
             from lcsas.db.locations import list_locations
-            from lcsas.db.pack_copies import copies_histogram, copies_text
+            from lcsas.db.pack_copies import (
+                copies_histogram,
+                copies_text,
+                packs_only_on_failed,
+            )
             from lcsas.db.queries import (
                 get_location_summary,
                 retired_packs_missing,
@@ -100,6 +104,11 @@ def cmd_location(args: argparse.Namespace) -> int:
                 if s["packs"]:
                     logger.info("  %-20s copies: %s", "", copies_text(
                         copies_histogram(conn, loc.name)))
+                    bad = packs_only_on_failed(conn, loc.name)
+                    if bad:
+                        logger.info(
+                            "  %-20s %d pack(s) only on discs whose last "
+                            "check failed", "", bad)
             _log_retired_absent(conn)
             for gap in gaps:
                 # A location with no disc of the set at all has the line
@@ -491,6 +500,12 @@ def _log_copies_at(
                     f"{_size_text(size)}")
     if not shown:
         logger.info(f"  None is on {args.max} disc(s) or fewer.")
+    # Of every pack held, whatever --max shows.
+    bad = [d for d in held if d.only_on_failed]
+    if bad:
+        on = sorted({label for d in bad for label, _n, _bad in d.volumes})
+        logger.info(f"  {len(bad)} pack(s) only on discs whose last check "
+                    f"failed: {', '.join(on)}")
 
     names = {r.repo_id: r.name for r in list_repos(conn)}
     copies_of: dict[str, dict[str, int]] = {}

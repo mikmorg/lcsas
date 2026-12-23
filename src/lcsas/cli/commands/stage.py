@@ -157,7 +157,8 @@ def _stage_again_command(
     that name it: a last volume left out for its fill, the next round
     of ``--max-volumes``.  The collection, or the flags that choose the
     packs and the media type, and the ``--min-fill``,
-    ``--max-volumes`` and ``--fill``/``--no-fill`` typed; never ``--partial`` or ``--dry-run``."""
+    ``--max-volumes`` and ``--fill``/``--no-fill`` typed; never
+    ``--partial`` or ``--dry-run``."""
     words = ["lcsas stage"]
     if collection is not None:
         words.append(f"--collection {collection.name}")

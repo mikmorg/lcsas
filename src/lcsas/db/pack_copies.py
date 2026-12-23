@@ -8,6 +8,10 @@ discs of one volume there are two copies.  With no location, every disc
 in service counts, and a durable volume with no disc record at all
 counts as one disc, as in :func:`~lcsas.db.queries.get_redundancy_report`.
 
+A disc whose newest check failed stays in service until the owner says
+otherwise, so it is among these discs; how many of them failed is
+counted apart (:func:`~lcsas.db.disc_failures.failed_discs`).
+
 Nothing is stored: the counts are worked out from ``volume_packs`` and
 ``volume_copies``.
 """
@@ -18,6 +22,7 @@ import sqlite3
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
+from lcsas.db.disc_failures import failed_discs
 from lcsas.db.models import Pack
 from lcsas.db.packs import _row_to_pack
 from lcsas.db.queries import DURABLE_VOLUME_STATUSES
@@ -37,12 +42,20 @@ def _on_its_way_sql(alias: str) -> str:
           AND NOT {legacy_iso_check_sql("e")}))"""
 
 
-def _discs_sql(location: str | None, more: str = "") -> tuple[str, list[str]]:
+def _failed_sql(conn: sqlite3.Connection) -> str:
+    """Boolean SQL over a ``volume_copies`` row ``vc``: it is a disc whose
+    newest check failed."""
+    ids = ",".join(str(n) for n in sorted(failed_discs(conn)))
+    return f"(vc.id IN ({ids}))"
+
+
+def _discs_sql(location: str | None, *more: str) -> tuple[str, list[str]]:
     """A SELECT of ``(volume_id, discs)``, one row for each durable volume
     with a disc in service at *location* (anywhere: None), and its
-    parameters.  *more* is an aggregate over its ``volume_copies`` rows,
-    a third column (NULL for a volume with no disc record)."""
-    extra = f", {more}" if more else ""
+    parameters.  Each of *more* is an aggregate over its
+    ``volume_copies`` rows, a further column (NULL for a volume with no
+    disc record)."""
+    extra = "".join(f", {column}" for column in more)
     where = "" if location is None else " AND vc.location = ?"
     sql = f"""SELECT vc.volume_id AS volume_id, COUNT(*) AS discs{extra}
               FROM volume_copies vc
@@ -53,7 +66,7 @@ def _discs_sql(location: str | None, more: str = "") -> tuple[str, list[str]]:
         return sql, [location]
     return sql + f"""
               UNION ALL
-              SELECT hv.volume_id, 1{", NULL" if more else ""}
+              SELECT hv.volume_id, 1{", NULL" * len(more)}
               FROM volumes hv
               WHERE hv.status IN {_DURABLE_SQL} AND NOT EXISTS (
                   SELECT 1 FROM volume_copies vc
@@ -67,11 +80,14 @@ class PackCopies:
     pack: Pack
     #: Discs in service there that hold it.
     discs: int
+    #: Those of them whose newest check failed.
+    failed: int
     #: Never-burned volumes staged for there that hold it: a disc of
     #: each may still come.
     waiting: int
     #: When the best of those discs was last read back, or burned if it
-    #: never was, as a Julian day.  None: no disc, or no readable date.
+    #: never was, as a Julian day; not a disc whose newest check failed.
+    #: None: no such disc, or no readable date.
     checked: float | None
     #: Volumes that hold it, at any location, in any status but
     #: DESTROYED: how many labels a disc prompt may name.
@@ -92,14 +108,18 @@ def pack_copies(
     """
     from lcsas.db.first_disc import STAGED_FOR_UNKNOWN_SQL
 
+    failed = _failed_sql(conn)
     discs_sql, params = _discs_sql(
         location,
-        "MAX(julianday(COALESCE(vc.last_verified_at, vc.burn_date))) "
-        "AS checked")
-    discs: dict[int, tuple[int, float | None]] = {
-        int(r[0]): (int(r[1]), None if r[2] is None else float(r[2]))
+        f"SUM({failed}) AS failed",
+        f"MAX(CASE WHEN NOT {failed} THEN julianday("
+        f"COALESCE(vc.last_verified_at, vc.burn_date)) END) AS checked")
+    discs: dict[int, tuple[int, int, float | None]] = {
+        int(r[0]): (int(r[1]), int(r[2]),
+                    None if r[3] is None else float(r[3]))
         for r in conn.execute(
-            f"""SELECT vp.pack_id, SUM(h.discs), MAX(h.checked)
+            f"""SELECT vp.pack_id, SUM(h.discs),
+                       COALESCE(SUM(h.failed), 0), MAX(h.checked)
                 FROM ({discs_sql}) h
                 JOIN volume_packs vp ON vp.volume_id = h.volume_id
                 GROUP BY vp.pack_id""", params)
@@ -124,9 +144,10 @@ def pack_copies(
         pack = _row_to_pack(row)
         on_volumes = int(row["on_volumes"])
         if on_volumes:
-            n, checked = discs.get(pack.pack_id, (0, None))
+            n, bad, checked = discs.get(pack.pack_id, (0, 0, None))
             found[pack.pack_id] = PackCopies(
-                pack, n, waiting.get(pack.pack_id, 0), checked, on_volumes)
+                pack, n, bad, waiting.get(pack.pack_id, 0), checked,
+                on_volumes)
     return found
 
 
@@ -153,6 +174,21 @@ def copies_histogram(
     }
 
 
+def packs_only_on_failed(conn: sqlite3.Connection, location: str) -> int:
+    """How many packs (not pruned) held at *location* are only on discs
+    whose newest check failed."""
+    discs_sql, params = _discs_sql(
+        location, f"SUM({_failed_sql(conn)}) AS failed")
+    return int(conn.execute(
+        f"""SELECT COUNT(*) FROM (
+                SELECT p.pack_id FROM ({discs_sql}) h
+                JOIN volume_packs vp ON vp.volume_id = h.volume_id
+                JOIN packs p ON p.pack_id = vp.pack_id
+                WHERE p.is_pruned = 0
+                GROUP BY p.pack_id HAVING SUM(h.discs) = SUM(h.failed))""",
+        params).fetchone()[0])
+
+
 def _repo_filter(
     repo_ids: Collection[str] | None,
 ) -> tuple[str, list[str]]:
@@ -177,14 +213,26 @@ class PackDiscs:
 
     pack: Pack
     copies: int
-    #: ``(label, discs of that volume there)``, by label.
-    volumes: tuple[tuple[str, int], ...]
+    #: ``(label, discs of that volume there, those of them whose newest
+    #: check failed)``, by label.
+    volumes: tuple[tuple[str, int, int], ...]
+
+    @property
+    def only_on_failed(self) -> bool:
+        """No disc there that holds it is good, as far as is known."""
+        return all(n == bad for _label, n, bad in self.volumes)
 
     @property
     def labels_text(self) -> str:
-        """"A, B (2 discs)"."""
-        return ", ".join(label if n == 1 else f"{label} ({n} discs)"
-                         for label, n in self.volumes)
+        """"A, B (2 discs), C (last check failed)"."""
+        def text(label: str, n: int, bad: int) -> str:
+            notes = [f"{n} discs"] if n > 1 else []
+            if bad:
+                notes.append("last check failed" if bad == n
+                             else f"last check of {bad} failed")
+            return f"{label} ({', '.join(notes)})" if notes else label
+
+        return ", ".join(text(*volume) for volume in self.volumes)
 
 
 def pack_discs(
@@ -194,12 +242,14 @@ def pack_discs(
     """The packs (not pruned) held at *location*, each with the labels of
     the discs in service there that hold it: fewest copies first, then by
     pack ID."""
-    discs_sql, params = _discs_sql(location)
+    discs_sql, params = _discs_sql(
+        location, f"SUM({_failed_sql(conn)}) AS failed")
     repos, repo_params = _repo_filter(repo_ids)
     packs: dict[int, Pack] = {}
-    volumes: dict[int, list[tuple[str, int]]] = {}
+    volumes: dict[int, list[tuple[str, int, int]]] = {}
     for row in conn.execute(
-            f"""SELECT p.*, v.label AS on_label, h.discs AS on_discs
+            f"""SELECT p.*, v.label AS on_label, h.discs AS on_discs,
+                       h.failed AS on_failed
                 FROM ({discs_sql}) h
                 JOIN volumes v ON v.volume_id = h.volume_id
                 JOIN volume_packs vp ON vp.volume_id = h.volume_id
@@ -209,9 +259,10 @@ def pack_discs(
         pack = _row_to_pack(row)
         packs.setdefault(pack.pack_id, pack)
         volumes.setdefault(pack.pack_id, []).append(
-            (str(row["on_label"]), int(row["on_discs"])))
+            (str(row["on_label"]), int(row["on_discs"]),
+             int(row["on_failed"])))
     found = [
-        PackDiscs(pack, sum(n for _l, n in volumes[pid]),
+        PackDiscs(pack, sum(n for _l, n, _bad in volumes[pid]),
                   tuple(volumes[pid]))
         for pid, pack in packs.items()
     ]
