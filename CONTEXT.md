@@ -106,7 +106,10 @@ _Avoid_: batch, for a burn session
 
 **Burn receipt**:
 The record of one disc's burn: its volume, where the disc went, when, and the
-ISO image's hash. It is printed and filed with the disc, and holds no secret.
+ISO image's hash. It is a small file and holds no secret. LCSAS keeps a copy
+of each beside the master catalog; the owner keeps the files on another
+computer too, because they record the discs if the catalog is lost. It is not
+printed and not kept with the disc.
 
 ### Backups and burning
 

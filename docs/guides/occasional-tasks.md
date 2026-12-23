@@ -47,7 +47,9 @@ Docker image is in [docker-install.md](docker-install.md).
 
 Two kinds of output lines can be ignored: lines from rustic that start
 with `[INFO]`, and lines from LCSAS that start with `[restic-fallback]`,
-which are progress messages of its own reader and not errors.
+which are progress messages of its own reader and not errors. A line from
+`rustic backup` that starts with `[WARN] ignoring error` cannot: it names
+a file that was left out of the backup because rustic could not read it.
 
 **The cycle.** Several tasks end with "run the cycle". That is step 11 of
 the getting-started page:

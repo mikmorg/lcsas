@@ -921,6 +921,11 @@ Two wrappers ship alongside it — symlink them onto `PATH`:
 | `docker/lcsas` | LCSAS itself; auto-injects `--config` (the container sees neither the host's `LCSAS_CONFIG` nor its `~/.config/lcsas`) |
 | `docker/rustic-c` | the image's pinned rustic, so the mirror is written by the same build the recovery cascade reads |
 
+A third script, `docker/lcsas-stage-all`, runs `lcsas stage --collection NAME`
+for each collection named in `LCSAS_STAGE_ORDER`, in that order: the one whose
+location takes everything last, so that the highest-numbered disc lists every
+backup ([why](docs/guides/two-media-routine.md#3-stage-each-collection-on-the-server)).
+
 ```bash
 ln -s "$PWD/docker/lcsas"    ~/bin/lcsas
 ln -s "$PWD/docker/rustic-c" ~/bin/rustic-c
@@ -934,8 +939,9 @@ rustic-c -r /srv/lcsas/mirror/personal \
 Both mount `LCSAS_ROOT` (default `/srv/lcsas`) as a **single** bind mount, because
 staging hardlinks packs out of the mirror and falls back to a full copy on
 `EXDEV` — two separate mounts read as two devices and silently copy every
-volume in full. They also run as the invoking user, so nothing is left
-root-owned, and pin the container cwd to `LCSAS_ROOT` so relative paths
+volume in full. They also run as the invoking user, with that user's other
+groups (`--group-add`), so nothing is left root-owned and a file readable only
+through a group is not left out of a backup, and pin the container cwd to `LCSAS_ROOT` so relative paths
 resolve somewhere predictable. Override with `LCSAS_IMAGE`, `LCSAS_ROOT`,
 `LCSAS_CONFIG`, `LCSAS_SRC` (rustic-c source mounts, read-only) and
 `LCSAS_EXTRA` (lcsas restore targets, and any other folder outside

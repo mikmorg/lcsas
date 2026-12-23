@@ -4911,8 +4911,11 @@ class BurnOrchestrator:
                 receipt.verify_passed, receipt.burn_date,
             )
             receipt.write(receipt_path)
+            # #1318: a receipt is kept as a file, not printed (CONTEXT.md).
             _logger.info(
-                "Burn receipt: %s — print it and file it with the disc.",
+                "Burn receipt: %s — kept beside the catalog; keep a copy of "
+                "this file on another computer too: it records the disc if "
+                "the catalog is lost.",
                 receipt_path,
             )
             paths.append(receipt_path)

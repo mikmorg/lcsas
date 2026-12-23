@@ -65,8 +65,8 @@ docker save lcsas:1.0.0 | gzip > lcsas-1.0.0.tar.gz
 sha256sum lcsas-1.0.0.tar.gz > lcsas-1.0.0.tar.gz.sha256
 ```
 
-Copy to the server these two files and the two wrapper scripts,
-`docker/lcsas` and `docker/rustic-c`. **Keep the `.tar.gz` of every release
+Copy to the server these two files and the three scripts `docker/lcsas`,
+`docker/rustic-c` (the two wrappers) and `docker/lcsas-stage-all`. **Keep the `.tar.gz` of every release
 you have used**, also somewhere off the server: it is the only exact copy
 of that image, and going back needs it.
 
@@ -77,11 +77,13 @@ sha256sum -c lcsas-1.0.0.tar.gz.sha256
 docker load -i lcsas-1.0.0.tar.gz
 docker tag lcsas:1.0.0 lcsas:host-a
 mkdir -p ~/bin
-install -m 0755 ./lcsas ./rustic-c ~/bin/
+install -m 0755 ./lcsas ./rustic-c ./lcsas-stage-all ~/bin/
 ```
 
 The wrappers run the image called `lcsas:host-a`; that name always points
 at the release in use. They do not run until the folder of step 3 exists.
+`lcsas-stage-all` stages your collections in the order you set once
+([the routine, step 3](two-media-routine.md#3-stage-each-collection-on-the-server)).
 
 ### 3. Make the folders
 
@@ -98,9 +100,12 @@ lcsas --version
 The last line must print the release, `lcsas 1.0.0`. If it says
 `command not found`, put `~/bin` on your `PATH`.
 
-- The wrappers run the container as the user who types the command, so the
-  files stay yours. Use the same user for backups, for `lcsas` and for
-  cron. It must be allowed to run Docker, and to read what you back up.
+- The wrappers run the container as the user who types the command, with
+  every group that user is in, so the files stay yours. Use the same user
+  for backups, for `lcsas` and for cron. It must be allowed to run Docker,
+  and to read what you back up: a file it cannot read is left out of the
+  backup with a `[WARN] ignoring error` line, and the backup still ends
+  well ([the routine, step 1](two-media-routine.md#1-back-up-on-the-server)).
 - Keep the mirrors and the staging area both under `/srv/lcsas`, on one
   filesystem. Mounted apart, every volume is copied instead of linked.
 
@@ -114,11 +119,16 @@ The wrappers read these variables, when they are set:
 | `LCSAS_EXTRA` | more folders `lcsas` may read and write, separated by spaces | none |
 | `LCSAS_SRC` | the folders `rustic-c` may back up (read only), separated by spaces | `/srv/data` |
 | `LCSAS_HOSTNAME` | the computer name in each backup | the server's name |
+| `LCSAS_STAGE_ORDER` | the collections `lcsas-stage-all` stages, in this order, separated by spaces: the one whose location takes everything last | none: it must be set |
 
 Set `LCSAS_SRC` before any `rustic-c` command, `rustic-c init` in step 4
 included, for example `export LCSAS_SRC="/srv/documents /srv/photos"`. The
 folders must exist. A cron job does not read your profile: set the variable
 in the crontab too.
+
+`rustic-c` runs rustic without its cache: the container has no home folder
+to keep one in. To use one, pass `--cache-dir` with a folder under
+`/srv/lcsas`.
 
 ### 4. Set up the archive
 
@@ -190,6 +200,21 @@ lcsas config check
 It must end with `Configuration is valid.` A location's name can be read by
 anyone who finds a disc: call the offsite one `offsite`, not by the name of
 the place.
+
+`home` takes everything each time; `offsite` waits until half a disc is
+new. So `home` is staged last, every time: put this in `~/.profile`, and
+read why in
+[the routine, step 3](two-media-routine.md#3-stage-each-collection-on-the-server):
+
+```bash
+export LCSAS_STAGE_ORDER="offsite home"
+```
+
+Two more keys a collection may have: `media_types`, a list of blank sizes
+in place of `media_type` (the last disc of a stage goes on the smallest
+that holds it), and `max_volumes`, when the staging area holds only a few
+ISO images (a location then needs several rounds of stage and burn).
+[collections.md](../workflows/collections.md) has both.
 
 Last, make the cards (step 10 of the getting-started page) before you stage
 anything. Then go on with [two-media-routine.md](two-media-routine.md).
@@ -336,7 +361,7 @@ open a newer one.
 | v1.0.0-rc13 | v10 | Nothing |
 | v1.0.0-rc15 (there was no rc14) | **v11** | Commands and flags, [below](#v100-rc15-commands-and-flags) |
 | v1.0.0-rc16 | **v12** | Flags and new refusals, [below](#v100-rc16-flags-and-refusals) |
-| v1.0.0-rc17 | v12 | No name and no format changes. A dvdisaster older than 0.79.6 is refused; the image has 0.79.10. An image built from an earlier release cannot stage 100 GB discs. |
+| v1.0.0-rc17 | v12 | No name and no format changes. A dvdisaster older than 0.79.6 is refused; the image has 0.79.10. An image built from an earlier release cannot stage 100 GB discs. New refusals and a changed copy command, [below](#v100-rc17-refusals-and-the-copy-to-the-writer-computer) |
 | v1.0.0 | v12 | The last release candidate with the version changed |
 
 Every release: make a new META disc. No disc already burned has to be burned
@@ -391,3 +416,32 @@ In scripts: `lcsas key` was renamed to `lcsas password`, `--db` to `--catalog`,
   [occasional-tasks.md](occasional-tasks.md#make-a-new-meta-disc) says what
   to do.
 - Do not let `rustic forget --prune` run while `lcsas stage` runs.
+
+### v1.0.0-rc17: refusals and the copy to the writer computer
+
+- **Change the copy command** of
+  [the routine, step 4](two-media-routine.md#4-copy-the-iso-images-to-the-writer-computer):
+  it now takes each `.iso.staged` file with its ISO image
+  (`--include='*.iso.staged'`). `lcsas burn-iso` refuses a data ISO image
+  with no such file beside it. An ISO image staged by an older release has
+  none: burn it with that release before you upgrade, as "Before" says, or
+  add `--allow-no-staged-file`.
+- With that file `burn-iso` knows the location: leave `--location` out of
+  the burns.
+- Copy the wrapper scripts of this release, and the new `lcsas-stage-all`;
+  set `LCSAS_STAGE_ORDER`
+  ([the routine, step 3](two-media-routine.md#3-stage-each-collection-on-the-server)).
+  The wrappers now give the container every group of the user, and
+  `rustic-c` runs rustic without its cache.
+- `lcsas session abort` and `lcsas catalog reconcile --fix` refuse to
+  delete a never-burned volume while another volume of its burn session has
+  a disc at the same location. The refusal says what to do;
+  `--allow-incomplete-location` overrides it.
+- `lcsas catalog import-receipts` refuses the receipt of a disc whose stage
+  was killed, and records a failed `burn-iso --verify-only` against the
+  disc instead of refusing the receipt.
+- `lcsas status` names each location that is behind, a location that keeps
+  data discs and has no META disc recorded, and a META disc made by another
+  release; `lcsas config check` names a repository that is in no
+  collection.
+- New, optional: `media_types` in a collection.

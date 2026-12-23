@@ -9,12 +9,16 @@ Each test runs, or reads the order of, the lines an owner types:
 * the lost-mirror steps print the repository's folder when the disc holds
   one repository only, count the backups the chosen disc lists before
   anything is built from it, and gather from another location's discs
-  before the index is repaired (#1314).
+  before the index is repaired (#1314);
+* the routine's copy to the writer computer takes each ISO image with its
+  ``.iso.staged`` file and nothing else, and its burns type no location
+  (#1314).
 """
 
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -23,6 +27,7 @@ import pytest
 GUIDES = Path(__file__).resolve().parents[2] / "docs" / "guides"
 DOCKER_GUIDE = GUIDES / "docker-install.md"
 TASKS_GUIDE = GUIDES / "occasional-tasks.md"
+ROUTINE_GUIDE = GUIDES / "two-media-routine.md"
 
 
 def _section(page: Path, start: str, end: str) -> str:
@@ -204,3 +209,69 @@ def test_lost_mirror_gathers_from_the_other_location_before_a_repair(
                      .replace("~/gather.sh", f"'{gather}'"))
     assert _sh(script) == ""
     assert have() == {here, both, there}
+
+
+def test_the_routine_copies_each_iso_with_its_staged_file(tmp_path: Path) -> None:
+    """#1314: the page's rsync took ``*.iso`` only, so ``burn-iso`` on
+    the writer computer had no ``.iso.staged`` file: it could check
+    neither the copy nor the location (and since #1318 refuses to burn).
+    The page's own filter runs here over a staging area."""
+    assert shutil.which("rsync"), "this test runs the page's rsync line"
+    staging, burn = tmp_path / "staging", tmp_path / "burn"
+    wanted = set()
+    for session, label in (("2026-12-01T10-00-00-aa", "ARCHIVE_MD100_2026_0001"),
+                           ("2026-12-01T10-05-00-bb", "ARCHIVE_BD25_2026_0002")):
+        folder = staging / session
+        (folder / label / "data" / "ab").mkdir(parents=True)
+        (folder / label / "data" / "ab" / "abcd").write_text("a pack")
+        (folder / label / "START_HERE.txt").write_text("a disc page")
+        (folder / "session.json").write_text("{}")
+        for name in (f"{label}.iso", f"{label}.iso.staged"):
+            (folder / name).write_text(name)
+            wanted.add(f"{session}/{name}")
+    # A stage that was killed: a folder with no ISO image yet.
+    (staging / "2026-12-02T09-00-00-cc" / "ARCHIVE_BD25_2026_0003").mkdir(parents=True)
+    (staging / "orphan.tmp").write_text("x")
+
+    section = _section(ROUTINE_GUIDE, "### 4. Copy the ISO images", "### 5. Burn")
+    [line] = [ln for b in _blocks(section) for ln in b.splitlines()
+              if ln.startswith("rsync") and "staging" in ln]
+    assert "--include='*.iso.staged'" in line
+    command = line.replace("server:/srv/lcsas/staging/", f"{staging}/").replace(
+        "~/burn/", f"{burn}/")
+    assert command != line and "server:" not in command and "~" not in command
+    done = subprocess.run(["bash", "-c", command], capture_output=True,
+                          text=True, timeout=60, check=False)
+    assert done.returncode == 0, done.stderr
+
+    copied = {str(p.relative_to(burn)) for p in burn.rglob("*") if p.is_file()}
+    assert copied == wanted
+    # No empty folder of a session with nothing to burn.
+    assert {p.name for p in burn.iterdir()} == {w.split("/")[0] for w in wanted}
+
+
+def test_the_routine_s_burns_type_no_location() -> None:
+    """The location comes from the ``.iso.staged`` file: typed by hand,
+    a disc of one location got the other's name once."""
+    section = _section(ROUTINE_GUIDE, "### 5. Burn", "### 6. Record the discs")
+    burns = [ln for b in _blocks(section) for ln in b.splitlines()
+             if ln.startswith("lcsas burn-iso")]
+    assert len(burns) == 2
+    for line in burns:
+        assert "--location" not in line, line
+        assert "--emit-receipt ~/burn/receipts/" in line
+    # An image read back from a disc has no .iso.staged file: there the
+    # location is typed.
+    back = _section(ROUTINE_GUIDE, "## Read the discs back", "## The monthly")
+    [check] = [ln for b in _blocks(back) for ln in b.splitlines()
+               if ln.startswith("lcsas burn-iso")]
+    assert "--verify-only --location home-shelf" in check
+
+
+def test_the_backup_steps_say_what_a_warn_line_means() -> None:
+    """#1314: rustic skips a file it cannot read, prints a [WARN] line,
+    saves the snapshot and exits 0.  Each page that shows a backup says
+    that no such line may appear."""
+    for page in (ROUTINE_GUIDE, GUIDES / "getting-started.md"):
+        flat = " ".join(page.read_text(encoding="utf-8").split())
+        assert "`[WARN] ignoring error`" in flat, page.name

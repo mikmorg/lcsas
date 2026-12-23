@@ -758,8 +758,10 @@ class ReceiptImport:
             if target.exists() and target.resolve() == source.resolve():
                 continue
             receipt.write_copy(target, session_id)
+            # #1318: a receipt is kept as a file, not printed (CONTEXT.md).
             logger.info(
-                f"Burn receipt: {target} — print it and file it with the disc."
+                f"Burn receipt: {target} — a copy kept beside the catalog; "
+                f"keep the receipt files on another computer too."
             )
 
         for session_id, failed in sorted(failed_in.items()):
