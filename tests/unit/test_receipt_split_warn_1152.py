@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+from lcsas.burn.next_step import ABORT_FLAG_WHY
 from lcsas.burn.receipt import BurnReceipt, receipt_now
 from lcsas.cli.main import main
 from lcsas.db.sessions import get_staged_iso
@@ -195,7 +196,9 @@ def test_a_volume_with_no_disc_yet_puts_its_receipt_before_the_abort(
         "If one of them was burned with 'lcsas burn-iso', import its "
         "receipt first: 'lcsas session abort' deletes a volume that has "
         "no disc recorded.")
-    abort = warning.index(f"Then run 'lcsas session abort {sid}'.")
+    # #1318: the first volume's disc is now in service at Home, where
+    # the second was to go: the abort is named with the flag it needs.
+    abort = warning.index(f"Then run 'lcsas session abort {sid}{FLAG}'.")
     deprecate = warning.index(f"'lcsas disc deprecate {first} Home'")
     assert receipts < abort < deprecate
     assert "First run" not in warning
@@ -205,7 +208,7 @@ def test_a_volume_with_no_disc_yet_puts_its_receipt_before_the_abort(
     from lcsas.burn.next_step import ANY_LOCATION, RefusalKind, plan_burn
     [kept] = [r for r in plan_burn(two["conn"], sid, ANY_LOCATION).refusals
               if r.kind is RefusalKind.SPLIT_BURNED]
-    assert f"First run 'lcsas session abort {sid}'." in kept.fix
+    assert f"First run 'lcsas session abort {sid}{FLAG}'." in kept.fix
     assert "burn-iso" not in kept.fix
 
 
@@ -224,7 +227,8 @@ def test_a_receipt_refused_in_the_run_comes_before_the_abort(two, caplog):
     refused = warning.index(
         f"This run refused the receipt of {second}: do what its message "
         "says before you abort the session.")
-    assert refused < warning.index(f"Then run 'lcsas session abort {sid}'.")
+    assert refused < warning.index(
+        f"Then run 'lcsas session abort {sid}{FLAG}'.")
     # Done in that order, the second disc is recorded and the abort
     # deletes no volume.
     caplog.clear()
@@ -300,6 +304,9 @@ RECEIPTS_FIRST = (
     "'lcsas burn-iso', import its receipt first: 'lcsas session abort' "
     "deletes such a volume. Then discard the session and stage again: "
     "'lcsas session abort {sid}', then 'lcsas stage --for-location Home'.")
+#: #1318: the flag the abort of a fix carries when a volume of the
+#: session has a disc in service where its never-burned ones were to go.
+FLAG = " --allow-incomplete-location"
 
 
 def _bad_hash(env: dict, label: str) -> Path:
@@ -353,10 +360,10 @@ def test_a_refusal_that_gave_the_split_fix_is_not_named_again(two, caplog):
     code, text = _import(two, caplog, _receipt(two, first),
                          _bad_hash(two, second))
     assert code == 1
-    assert f"'lcsas session abort {sid}'" in text
+    assert f"'lcsas session abort {sid}{FLAG}'" in text
     [warning] = _warnings(caplog)
     assert "This run refused" not in warning
-    assert f"Then run 'lcsas session abort {sid}'." in warning
+    assert f"Then run 'lcsas session abort {sid}{FLAG}'." in warning
 
 
 def test_a_failed_replacement_disc_imports_the_other_receipts_first(
@@ -375,8 +382,10 @@ def test_a_failed_replacement_disc_imports_the_other_receipts_first(
     _code, text = _import(two, caplog, _receipt(
         two, first, verify_passed=False))
     assert "The disc of it already recorded at Home is unchanged" in text
+    # #1318: the disc at Home is of the same session: the abort's flag.
     assert (f"To try again: Burn session {sid} ({second}) {HEAD} "
             f"(2021-06-01): its discs do not show that split, so an heir "
             f"reading them would not know which share cards rebuild the "
-            f"password. {RECEIPTS_FIRST.format(sid=sid)}") in text
+            f"password. {RECEIPTS_FIRST.format(sid=sid + FLAG)}"
+            f"{ABORT_FLAG_WHY}") in text
     assert "Discard it and stage again" not in text

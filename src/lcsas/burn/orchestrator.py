@@ -15,7 +15,7 @@ import os
 import shutil
 import sqlite3
 import tempfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -707,6 +707,7 @@ def half_burned_refusal(
     """#1318: why *volume_ids* are not deleted without
     :data:`ALLOW_INCOMPLETE_LOCATION`, and what to do; "" when
     :func:`half_burned` finds none."""
+    from lcsas.burn.next_step import plan_burn
     from lcsas.config.restage import restage_command
 
     parts = []
@@ -714,6 +715,34 @@ def half_burned_refusal(
         waiting, burned = ", ".join(case.waiting), ", ".join(case.burned)
         one = len(case.waiting) == 1
         have = ("has a disc" if len(case.burned) == 1 else "have discs")
+        if plan_burn(conn, case.session_id, case.location).refused:
+            # 'burn' refuses the session (staged before a password
+            # split, its stage unfinished, an ISO changed...): its fix
+            # may be this abort, so the burn is not the step named.
+            parts.append(
+                f"Not deleting {waiting}: staged for {case.location} in "
+                f"burn session {case.session_id} together with {burned}, "
+                f"which {have} in service there. The discs of that "
+                f"session list the backups it staged and name {waiting} "
+                f"for some of their packs. Without {waiting}, those "
+                f"backups cannot be restored from the discs at "
+                f"{case.location}, by any restore tier, until a new volume "
+                f"with those packs is burned for {case.location}. 'lcsas "
+                f"burn' refuses that session as it is ('lcsas burn "
+                f"--session {case.session_id} --dry-run' says why). "
+                + ("If a disc of it was burned on another computer, import "
+                   "its receipt" if one else
+                   "If discs of them were burned on another computer, "
+                   "import their receipts")
+                + " ('lcsas catalog import-receipts <receipt files>'). "
+                f"Otherwise run the same command again with "
+                f"{ALLOW_INCOMPLETE_LOCATION}, then at once "
+                f"'{restage_command(case.location)}' and burn the volume "
+                f"it stages: its disc completes {case.location}. (That "
+                f"stage takes these packs only once {waiting} "
+                + ("is" if one else "are") + " deleted.)"
+            )
+            continue
         parts.append(
             f"Not deleting {waiting}: staged for {case.location} in burn "
             f"session {case.session_id} together with {burned}, which "
@@ -1865,8 +1894,9 @@ class BurnOrchestrator:
                         "Not staging packs that are already on volumes "
                         "waiting to be burned: %s. Burn them with 'lcsas "
                         "burn --session <id>', or 'lcsas session abort "
-                        "<id>' to stage their packs again.",
+                        "<id>' to stage their packs again.%s",
                         _describe_waiting(burnable),
+                        self._no_abort_note(burnable),
                     )
                 if refused:
                     logger.warning(
@@ -1889,7 +1919,8 @@ class BurnOrchestrator:
                 )
             if held:
                 hint = ("lcsas burn --session <id> --location <name>, or "
-                        "lcsas session abort <id> to discard the waiting ISOs.")
+                        "lcsas session abort <id> to discard the waiting ISOs."
+                        + self._no_abort_note(held))
                 # #1155: never a burn that 'burn' refuses after a password
                 # split: the fix of each session a split refuses, then,
                 # for the others, the burn.
@@ -4123,6 +4154,23 @@ class BurnOrchestrator:
             ))
         return self._strandable_session_volumes(
             session_id, never_burned=never_burned,
+        )
+
+    def _no_abort_note(self, sessions: Iterable[str]) -> str:
+        """#1318: what a hint that offers ``session abort`` for waiting
+        *sessions* adds for those whose abort is refused
+        (:func:`half_burned`): burn them; "" when there is none."""
+        from lcsas.burn.next_step import abort_flag
+
+        half = sorted(s for s in sessions if abort_flag(self._conn, s))
+        if not half:
+            return ""
+        return (
+            f" Burn {', '.join(half)}, do not abort it: a volume of "
+            f"{'that session' if len(half) == 1 else 'each of those sessions'}"
+            f" has a disc in service at the location its waiting volumes "
+            f"were staged for, and that disc lists backups whose packs are "
+            f"on them ('lcsas session abort' refuses and says more)."
         )
 
     def _refuse_half_burned(

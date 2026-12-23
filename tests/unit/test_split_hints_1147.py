@@ -12,7 +12,9 @@ hints that would name such a burn give the split's fix instead:
 
 A session with both burned and never-burned volumes says the order:
 ``session abort`` first, since ``stage --clean`` refuses the session
-while a never-burned volume remains.
+while a never-burned volume remains.  #1318: when the burned volume's
+disc is in service where the never-burned one was to go, that abort is
+refused without ``--allow-incomplete-location``, so the fix names it.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from pathlib import Path
 import pytest
 
 from lcsas.burn.next_step import (
+    ABORT_FLAG_WHY,
     ANY_LOCATION,
     RefusalKind,
     burn_plans,
@@ -34,6 +37,10 @@ from lcsas.cli.main import main
 from tests.unit.test_burn_keeps_status import _burn, _setup
 from tests.unit.test_owner_leftovers_1144 import AFTER, _split
 from tests.unit.tiny_media import tiny_pack_size
+
+#: #1318: what a split's fix says after an abort that needs the flag
+#: (its words: test_mixed_session_says_abort_first).
+FLAG_WHY = ABORT_FLAG_WHY.strip()
 
 
 def _messages(caplog: pytest.LogCaptureFixture) -> str:
@@ -103,8 +110,11 @@ def test_reburn_hint_gives_the_split_fix_for_a_never_burned_volume(partial):
     hint = reburn_hint(conn, _vid(partial, second), "Home")
     assert "lcsas burn" not in hint
     assert f"Burn session {sid} ({second}) was staged before" in hint
-    assert (f"Discard it and stage again: 'lcsas session abort {sid}', "
-            f"then 'lcsas stage --for-location Home'.") in hint
+    # #1318: the first volume's disc is in service at Home, so the abort
+    # is named with the flag it needs.
+    assert (f"Discard it and stage again: 'lcsas session abort {sid} "
+            f"--allow-incomplete-location', then 'lcsas stage "
+            f"--for-location Home'. {FLAG_WHY}") in hint
 
 
 # -- 2. burn's list of kept sessions -------------------------------------------
@@ -198,7 +208,10 @@ def test_status_of_a_mixed_session_names_no_refused_burn(partial, capsys,
     # a burn of this session.)
     assert f"lcsas burn --session {sid}" not in text, text
     assert f"{second} needs re-burn at Home" in text
-    assert f"'lcsas session abort {sid}'" in text
+    assert (f"'lcsas session abort {sid} --allow-incomplete-location'"
+            in text)
+    # No line names the abort as 'session abort' refuses it (#1318).
+    assert f"session abort {sid}'" not in text
     assert f"Burn session {sid} ({first}) was staged before" in text
     capsys.readouterr()
     assert main(["--config", cfg, "status", "--json"]) == 0
@@ -247,9 +260,18 @@ def test_mixed_session_says_abort_first(partial):
     assert plan.waiting == (second,)
     assert found.split is not None and found.split.labels == (first,)
     text = found.fix
-    abort = text.index(f"First run 'lcsas session abort {sid}'.")
+    abort = text.index(f"First run 'lcsas session abort {sid} "
+                       f"--allow-incomplete-location'.")
     assert abort < text.index("'lcsas stage --for-location <location>'")
     assert "'lcsas stage --clean' refuses the session" in text
+    # #1318: why the flag, said once, after what the abort does.
+    assert FLAG_WHY == (
+        "(--allow-incomplete-location is needed: a disc of this session is "
+        "in service where its never-burned volumes were to go, and until "
+        "the new volumes are burned the discs there do not restore the "
+        "newest backups. Stage and burn at once.)")
+    assert (f"while those volumes remain). {FLAG_WHY} Then stage the packs "
+            f"again") in text
     assert f"stage --clean --session {sid}" not in text
     # With a disc to deprecate, that comes after the abort.
     _plan, home = _burned_refusal(conn, sid, "Home", reburn=True)
@@ -259,10 +281,13 @@ def test_mixed_session_says_abort_first(partial):
             < text.index("'lcsas stage --for-location Home'"))
 
 
-def test_the_order_is_what_the_commands_do(partial, caplog):
+def test_the_order_is_what_the_commands_do(partial, caplog, capsys):
     """'stage --clean' refuses while the never-burned volume remains;
-    'session abort' deletes it and removes every ISO of the session,
-    the burned volume's kept one too."""
+    'session abort', as the fix names it, deletes it and removes every
+    ISO of the session, the burned volume's kept one too.  #1318: with
+    the first volume's disc in service at Home the abort is refused
+    without --allow-incomplete-location, and the fix names it with it
+    (test_mixed_session_says_abort_first)."""
     conn, cfg, sid = partial["conn"], partial["cfg"], partial["session_id"]
     first, second = partial["labels"]
     isos = [Path(r[0]) for r in conn.execute(
@@ -274,7 +299,13 @@ def test_the_order_is_what_the_commands_do(partial, caplog):
                      "--session", sid]) == 1
     assert "no verified disc" in caplog.text
     assert all(p.is_file() for p in isos)
-    assert main(["--config", cfg, "session", "abort", "--yes", sid]) == 0
+    capsys.readouterr()
+    assert main(["--config", cfg, "session", "abort", "--yes", sid]) == 1
+    got = capsys.readouterr()
+    assert f"Not deleting {second}: staged for Home" in got.out + got.err
+    assert all(p.is_file() for p in isos)
+    assert main(["--config", cfg, "session", "abort", "--yes", sid,
+                 "--allow-incomplete-location"]) == 0
     assert not any(p.is_file() for p in isos)
     status = dict(conn.execute("SELECT label, status FROM volumes"))
     assert status == {first: "VERIFIED"}

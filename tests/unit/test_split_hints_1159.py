@@ -27,6 +27,7 @@ from pathlib import Path
 
 import pytest
 
+from lcsas.burn.next_step import ABORT_FLAG_WHY
 from lcsas.burn.receipt import BurnReceipt, receipt_now
 from lcsas.cli.main import main
 from lcsas.db.sessions import get_staged_iso
@@ -463,10 +464,11 @@ def _mixed_fix(env: dict, then: str) -> str:
     return (
         f"{_head(sid, first, env['day'])} That volume was burned before, so "
         f"do not burn it again from this session. First run 'lcsas session "
-        f"abort {sid}'. It deletes the session's volumes that were never "
-        f"burned and removes all its ISOs ('lcsas stage --clean' refuses "
-        f"the session while those volumes remain). Then {then} and burn the "
-        f"new volumes."
+        f"abort {sid} --allow-incomplete-location'. It deletes the "
+        f"session's volumes that were never burned and removes all its "
+        f"ISOs ('lcsas stage --clean' refuses the session while those "
+        f"volumes remain).{ABORT_FLAG_WHY} Then {then} and burn the new "
+        f"volumes."
     )
 
 

@@ -1206,6 +1206,16 @@ burned sibling, the warning before the deletion says that the backups
 needing its packs cannot be restored from those discs by any restore
 tier until a later stage is burned (it named tiers 2 and 2b only).
 
+No hint names an abort that is refused. The fix of a session staged
+before a password split is the abort: for a half-burned session it names
+`lcsas session abort <id> --allow-incomplete-location` and says why
+(`abort_flag`, `ABORT_FLAG_WHY` in `src/lcsas/burn/next_step.py`). When
+`burn` refuses the session (a split, an unfinished stage), the abort's
+refusal does not name the burn: it names `lcsas burn --session <id>
+--dry-run`, the receipts, then the flag. The lines of `stage` that offer
+"burn it, or `lcsas session abort <id>`" for waiting sessions add "Burn
+<id>, do not abort it" for a half-burned one (`_no_abort_note`).
+
 ### Cleaning a session
 
 `lcsas stage --clean --session <id|latest>` deletes the staged ISOs and

@@ -475,7 +475,10 @@ output of plain `lcsas status` is unchanged.
   has one entry, with the labels of both (sorted) and the date of the
   newest split; for it, `lcsas session abort ID` comes first, since
   `stage --clean` refuses the session while a volume of it was never
-  burned, and the abort removes all its ISOs.
+  burned, and the abort removes all its ISOs. The fix names that abort
+  with `--allow-incomplete-location` when a burned volume's disc is in
+  service at the location the never-burned ones were staged for
+  (#1318): without the flag `session abort` refuses.
 - `split_drift` lists each active repository whose split in lcsas.toml
   disagrees with the split the catalog records (split drift), as
   `{"repository": NAME, "text": TEXT}` (#1160): `NAME` is its catalog

@@ -578,6 +578,9 @@ class _SplitAfterStage:
     #: location.  The disc number is None unless the volume has another
     #: disc in service there (``disc deprecate`` then needs it).
     stale: list[tuple[str, str, int | None]] = field(default_factory=list)
+    #: #1318: :func:`abort_flag` of the session: what the ``session
+    #: abort`` of the fix needs after the session ID to be accepted.
+    abort_flag: str = ""
 
     @property
     def facts(self) -> StagedBeforeSplit:
@@ -643,7 +646,9 @@ def _split_after_stage(
     for session in sessions:
         since = _splits_since(conn, session.session_id)
         if since is not None:
-            found.append(_SplitAfterStage(session, *since))
+            found.append(_SplitAfterStage(
+                session, *since,
+                abort_flag=abort_flag(conn, session.session_id)))
     return found
 
 
@@ -701,7 +706,8 @@ def _burned_split_after_stage(
     return _SplitAfterStage(_Waiting(session_id, location, labels),
                            *since, burned=True, replacing=replacing,
                            unburned_too=_has_unburned(conn, session_id),
-                           stale=stale)
+                           stale=stale,
+                           abort_flag=abort_flag(conn, session_id))
 
 
 def _stale_discs(
@@ -726,6 +732,40 @@ def _stale_discs(
         shared = sum(1 for d in discs if d.location == disc.location) > 1
         found.append((disc.location, disc.id if shared else None))
     return sorted(found, key=lambda f: (f[0], f[1] or 0))
+
+
+def abort_flag(conn: sqlite3.Connection, session_id: str) -> str:
+    """What a hint adds to ``lcsas session abort`` *session_id* so that
+    the abort is not refused (#1318): " --allow-incomplete-location"
+    when a never-burned volume of the session was staged for a location
+    where a volume of the same session has a disc in service
+    (:func:`~lcsas.burn.orchestrator.half_burned`), else "".
+
+    A hint gives the abort as the fix only where the session cannot be
+    burned any more (staged before a password split): the volumes are
+    then deleted on purpose, and the stage the hint names next completes
+    the location.
+    """
+    from lcsas.burn.orchestrator import ALLOW_INCOMPLETE_LOCATION, half_burned
+
+    ids = [int(row[0]) for row in conn.execute(
+        """SELECT v.volume_id FROM session_volumes sv
+           JOIN volumes v ON v.volume_id = sv.volume_id
+           WHERE sv.session_id = ? AND v.status IN ('STAGING', 'BURNING')
+             AND NOT EXISTS (SELECT 1 FROM volume_copies vc
+                             WHERE vc.volume_id = v.volume_id)""",
+        (session_id,),
+    )]
+    return f" {ALLOW_INCOMPLETE_LOCATION}" if half_burned(conn, ids) else ""
+
+
+#: #1318: what a split's fix says after an abort that needs
+#: :func:`abort_flag`.
+ABORT_FLAG_WHY = (
+    " (--allow-incomplete-location is needed: a disc of this session is in "
+    "service where its never-burned volumes were to go, and until the new "
+    "volumes are burned the discs there do not restore the newest "
+    "backups. Stage and burn at once.)")
 
 
 def _has_unburned(conn: sqlite3.Connection, session_id: str) -> bool:
@@ -791,7 +831,8 @@ def _imported_split_after_stage(
     return _SplitAfterStage(_Waiting(session_id, location, labels),
                            sorted(names), split_on, burned=True,
                            replacing=labels, unburned_too=bool(unburned),
-                           refused=sorted(refused.intersection(unburned)))
+                           refused=sorted(refused.intersection(unburned)),
+                           abort_flag=abort_flag(conn, session_id))
 
 
 def imported_split_warning(
@@ -847,7 +888,9 @@ def _split_after_stage_text(found: _SplitAfterStage) -> str:
     if not found.burned:
         return (
             f"{head} Discard it and stage again: 'lcsas session "
-            f"abort {s.session_id}', then '{restage_command(s.location)}'."
+            f"abort {s.session_id}{found.abort_flag}', then "
+            f"'{restage_command(s.location)}'."
+            + (ABORT_FLAG_WHY if found.abort_flag else "")
         )
     # #1144: a burned volume is never discarded; its packs are staged
     # again on new volumes, whose discs show the split.
@@ -889,10 +932,13 @@ def _split_after_stage_text(found: _SplitAfterStage) -> str:
                     f"{refused} Then run")
             then = "After that,"
         return (
-            f"{burned}. {lead} 'lcsas session abort {s.session_id}'. "
+            f"{burned}. {lead} 'lcsas session abort {s.session_id}"
+            f"{found.abort_flag}'. "
             f"It deletes the session's volumes that were never burned and "
             f"removes all its ISOs ('lcsas stage --clean' refuses the "
-            f"session while those volumes remain). {then} {first}{restage}"
+            f"session while those volumes remain)."
+            + (ABORT_FLAG_WHY if found.abort_flag else "")
+            + f" {then} {first}{restage}"
         )
     return (
         f"{burned}: {first}{restage} 'lcsas stage --clean --session "
@@ -918,7 +964,9 @@ def _receipts_first_text(found: _SplitAfterStage) -> str | None:
         f"recorded was burned with 'lcsas burn-iso', import its receipt "
         f"first: 'lcsas session abort' deletes such a volume. Then discard "
         f"the session and stage again: 'lcsas session abort "
-        f"{s.session_id}', then '{restage_command(s.location)}'."
+        f"{s.session_id}{found.abort_flag}', then "
+        f"'{restage_command(s.location)}'."
+        + (ABORT_FLAG_WHY if found.abort_flag else "")
     )
 
 

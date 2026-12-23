@@ -1266,7 +1266,10 @@ to do first, as `lcsas status` does for those volumes:
   `lcsas session abort ID`;
 - it was staged before a password was split: discard it with
   `lcsas session abort ID` and stage again, as for any session staged
-  before a split;
+  before a split (when a volume of it already has a disc at the same
+  location, the message names the abort with
+  `--allow-incomplete-location`: type the command as it is printed, then
+  stage and burn at once);
 - its ISO images are gone: import the receipts of discs burned on
   another computer; otherwise `lcsas catalog reconcile --fix` deletes
   the volumes.
