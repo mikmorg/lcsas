@@ -136,7 +136,9 @@ airgapped machines, and split-machine "stage here, burn there" pipelines.
    same command again with `--verify-only` added, writes **no** receipt
    and exits 1. A read that got data and then failed, or data that
    differs from the ISO, is a failed disc as before, at the first read.
-   With `--verify-only` every one of these is a failed check.
+   With `--verify-only` a drive that shows no disc at all is `Verify:
+   NOT DONE` too (below); a disc that is seen and reads short is a
+   failed check.
 8. If `--emit-receipt` was given, write the receipt with
    `volume_label` (from `--label`, else the ISO's PVD volume ID),
    `session_id`, `location`, `device`, `burn_date` (UTC ISO 8601),
@@ -159,12 +161,40 @@ airgapped machines, and split-machine "stage here, burn there" pipelines.
 **`--verify-only`** (#673): skip steps 5 and 6. Nothing is burned; the
 disc already in the drive is checked as in step 7 and a receipt is
 written for it with `verify_only: true`. Use it when a receipt was lost
-(see "Missing receipt" below). It cannot be combined with `--no-verify`.
-It is not a re-check of a disc the catalog already records: an imported
-receipt that failed is recorded as a failed new burn, and the disc on
-record stays in service (#1216). When such a disc fails its read-back on
-the burner, record it on A with `lcsas verify <label> --mark-failed
---location <location>`.
+(see "Missing receipt" below), after `Verify: NOT DONE`, and for the
+yearly read-back of a disc the catalog records. It cannot be combined
+with `--no-verify`. The tray is never opened: the owner loaded the disc.
+
+A drive that shows no disc at all (no volume ID: an empty tray, a drive
+that has not noticed the disc) has checked nothing (#1318): `burn-iso`
+says so, prints `Verify: NOT DONE`, writes **no** receipt and exits 1.
+The message says to check that the disc is in and to run the command
+again, and names `lcsas verify <label> --mark-failed --location
+<location>` for a disc that no drive shows. A disc that is seen and is
+another volume's, reads short or differs from the ISO is a failed check,
+with its receipt.
+
+What the import does with a `verify_only` receipt (#1318; before, a
+failing one was recorded as a failed new burn and the disc on record
+stayed in service, #1216):
+
+- passing: the disc is recorded under a new disc number, burned on the
+  day of the check, and the old number is shown as deprecated;
+- failing, while a disc of the volume is in service at that location: a
+  `VERIFY_FAIL` is recorded against that disc, the message names `lcsas
+  disc deprecate <label> <location>` and the stage that replaces it, and
+  `lcsas status` lists the disc as needing a re-burn. A receipt cannot
+  tell which disc was in the drive; the message says how to clear the
+  failure when the disc checked was not the one kept there;
+- failing, with no disc of the volume in service there: a failed first
+  disc, as any failing receipt.
+
+In one `import-receipts` run the `verify_only` receipts are imported
+after the others, in the order of their check times, whatever the order
+of the files (`ReceiptImport.import_files`): a check of a disc comes
+after the receipt of its burn. `lcsas verify <label> --mark-failed
+--location <location>` on A stays the way to record a failed check that
+left no receipt (the disc could not be read at all).
 
 **Expected outcome:**
 

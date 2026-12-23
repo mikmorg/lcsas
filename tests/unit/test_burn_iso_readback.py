@@ -306,9 +306,9 @@ class TestVerifyOnly:
         assert _receipt(out)["verify_passed"] is False
 
     def test_a_short_disc_fails_and_is_recorded(self, tmp_path, iso, capsys):
-        """--verify-only is unchanged by #1318: the disc was loaded by the
-        owner, so a drive that ends early is a failed check, with its
-        receipt."""
+        """The disc was loaded by the owner and the drive shows it (its
+        volume ID was read), so a read that ends early is a failed check,
+        with its receipt."""
         device = tmp_path / "drive.img"
         device.write_bytes(iso.read_bytes()[: 32 * _SECTOR])
         out = tmp_path / "receipts"
@@ -324,17 +324,56 @@ class TestVerifyOnly:
         assert "Verify: FAIL" in text
         assert "did not show the disc" not in text
 
-    def test_a_disc_that_shows_no_volume_id_fails_and_is_recorded(
-        self, tmp_path, iso,
+    def test_a_drive_that_shows_no_disc_has_checked_nothing(
+        self, tmp_path, iso, capsys,
     ):
+        """An empty tray, or a drive that has not noticed the disc: no
+        volume ID.  It wrote a FAILED receipt; imported, that counted
+        against the disc in service, or put the volume back in the pool,
+        and the routine said to discard the disc.  Now: NOT DONE, what
+        to do, exit 1 and no receipt."""
         device = tmp_path / "drive.img"
         device.write_bytes(iso.read_bytes())
         out = tmp_path / "receipts"
 
-        with _drive(disc_id=""):
+        with _drive(disc_id=""), patch(
+            "lcsas.burn.device_verify.read_device_sha256",
+        ) as reader:
+            assert _run(iso, device, out, "--verify-only") == 1
+
+        reader.assert_not_called()
+        assert not out.exists() or not list(out.iterdir())
+        text = " ".join(capsys.readouterr().out.split())
+        assert (
+            f"The drive {device} shows no disc (no volume ID could be "
+            f"read), so nothing was checked. That does not say the disc is "
+            f"bad. Check that the disc is in the drive, open and close the "
+            f"tray, wait until the drive is quiet, then run the same "
+            f"command again. No receipt was written. If the drive, and "
+            f"another one, still shows no disc with the disc in it, the "
+            f"disc cannot be read: record that on the server with 'lcsas "
+            f"verify {_LABEL} --mark-failed --location Offsite_Safe'."
+        ) in text
+        assert "Verify: NOT DONE" in text
+        assert "Verify: FAIL" not in text
+        assert "Wrong disc?" not in text
+
+    def test_another_disc_in_the_drive_fails_and_is_recorded(
+        self, tmp_path, iso, capsys,
+    ):
+        """A disc is seen, and it is not this volume's: a failed check,
+        with its receipt, as before."""
+        device = tmp_path / "drive.img"
+        device.write_bytes(iso.read_bytes())
+        out = tmp_path / "receipts"
+
+        with _drive(disc_id="VOL_OTHER_0009"):
             assert _run(iso, device, out, "--verify-only") == 1
 
         assert _receipt(out)["verify_passed"] is False
+        text = " ".join(capsys.readouterr().out.split())
+        assert "identifies as 'VOL_OTHER_0009'" in text
+        assert "Verify: FAIL" in text
 
     def test_cannot_be_combined_with_no_verify(self, tmp_path, iso, capsys):
         with _drive() as mocks:
@@ -547,11 +586,12 @@ class TestTrayCycle:
 
         assert done == []
 
-    def test_verify_only_of_a_disc_not_seen_fails_with_no_tray_cycle(
-        self, tmp_path, iso, tray,
+    def test_verify_only_on_a_drive_with_no_disc_has_no_tray_cycle(
+        self, tmp_path, iso, tray, capsys,
     ):
-        """--verify-only checks a disc the owner loaded: no tray cycle,
-        and a drive that shows no disc is a failed check, recorded."""
+        """--verify-only checks a disc the owner loaded: the tray is not
+        opened.  A drive that shows no disc has checked nothing: NOT
+        DONE and no receipt (TestVerifyOnly has the words)."""
         done, _state = tray
         device = tmp_path / "drive.img"
         device.write_bytes(iso.read_bytes())
@@ -561,7 +601,10 @@ class TestTrayCycle:
             assert _run(iso, device, out, "--verify-only") == 1
 
         assert done == []
-        assert _receipt(out)["verify_passed"] is False
+        assert not out.exists() or not list(out.iterdir())
+        text = capsys.readouterr().out
+        assert "Verify: NOT DONE" in text
+        assert "Verify: FAIL" not in text
 
     def test_a_plain_file_has_no_tray(self, tmp_path, iso, monkeypatch):
         """Only a block device is a drive: the stand-in files of the other

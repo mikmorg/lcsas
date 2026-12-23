@@ -376,6 +376,12 @@ every three years. That page also says how long a disc takes.
    checked against the ISO that was staged, and `--location` must be typed:
    that is expected here. The import in step 4 does that check.
 
+   `Verify: NOT DONE`, after `The drive /dev/sr0 shows no disc`, is no
+   result: the tray was empty, or the drive has not noticed the disc.
+   Nothing was checked and no receipt was written. Check that the disc is
+   in, open and close the tray, wait until the drive is quiet, and run the
+   same command again. Do not discard the disc for it.
+
 4. Send the receipt to the server and import it, as in
    [step 6](#6-record-the-discs-on-the-server). The import compares the hash
    with the one recorded when the volume was staged, so an image made from a
@@ -399,8 +405,9 @@ every three years. That page also says how long a disc takes.
    and 4 with the disc that is kept there: a check that passes clears the
    failed one.
 
-   When there is no receipt (`dd` could not read the disc), or the import
-   refused it in step 4, record the failure by hand on the server:
+   When there is no receipt (`dd` could not read the disc, or no drive
+   shows the disc at all with the disc in it), or the import refused it in
+   step 4, record the failure by hand on the server:
 
    ```bash
    lcsas verify ARCHIVE_BD25_2026_0002 --mark-failed --location home-shelf --detail "read error on the writer computer"

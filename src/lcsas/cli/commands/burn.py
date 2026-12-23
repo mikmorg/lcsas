@@ -699,12 +699,13 @@ def cmd_burn_iso(args: argparse.Namespace) -> int:
         logger.info(f"Verifying disc on {device} ...")
         verify_passed, device_sha256, unseen = _burn_iso_readback(
             runner, device, label, iso_sha256, iso_size_bytes,
-            just_burned=not verify_only,
+            just_burned=not verify_only, location=location,
         )
         if unseen:
             # #1318: not a failed disc, so no FAILED receipt: imported,
             # it would put the volume back in the pool while a good disc
-            # of it may exist.
+            # of it may exist (after a burn), or count against a disc
+            # that was never read (--verify-only on an empty drive).
             logger.info("  Verify: NOT DONE")
             return 1
         logger.info(f"  Verify: {'PASS' if verify_passed else 'FAIL'}")
@@ -837,6 +838,7 @@ def _burn_iso_readback(
     iso_size_bytes: int | None,
     *,
     just_burned: bool = False,
+    location: str | None = None,
 ) -> tuple[bool, str | None, bool]:
     """burn-iso's check of the disc in *device* against the ISO (#664).
 
@@ -859,6 +861,17 @@ def _burn_iso_readback(
     close the tray and to check the disc with ``--verify-only``, and the
     caller writes no receipt.  A read that got data and found it wrong
     is a failed disc, the first time: the tray is not touched.
+
+    Without *just_burned* (``--verify-only``: a disc the owner put in),
+    a drive that shows no disc at all (no volume ID could be read: an
+    empty tray, a drive that has not noticed the disc) has checked
+    nothing either: *not seen* is True and no receipt is written.  Its
+    receipt, imported, would count as a failed check of the disc in
+    service at *location*, or put the volume back in the pool.  The
+    message says to check the disc is in and to run the command again,
+    and what to do with a disc no drive shows.  The tray is not touched:
+    the owner loaded the disc.  A disc that is seen and reads short or
+    wrong is a failed check, with its receipt.
     """
     from lcsas.burn.disc_check import Found, RecordedImage, check_disc
 
@@ -889,6 +902,20 @@ def _burn_iso_readback(
             "same command again with --verify-only added: it burns "
             "nothing and checks this disc. No receipt was written.",
             device, not_seen,
+        )
+        return False, None, True
+    if (not just_burned and check.found is Found.WRONG_DISC
+            and not check.disc_id):
+        logger.error(
+            "The drive %s shows no disc (no volume ID could be read), so "
+            "nothing was checked. That does not say the disc is bad. "
+            "Check that the disc is in the drive, open and close the "
+            "tray, wait until the drive is quiet, then run the same "
+            "command again. No receipt was written. If the drive, and "
+            "another one, still shows no disc with the disc in it, the "
+            "disc cannot be read: record that on the server with 'lcsas "
+            "verify %s --mark-failed --location %s'.",
+            device, label, location or "<location>",
         )
         return False, None, True
     if check.found is Found.WRONG_DISC:

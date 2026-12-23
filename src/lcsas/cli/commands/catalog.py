@@ -61,8 +61,10 @@ def cmd_catalog_import(args: argparse.Namespace) -> int:
     counts = dict.fromkeys(Imported, 0)
     with _open_catalog(args, config) as conn:
         run = ReceiptImport(conn, options)
-        for receipt_file in args.receipt_files:
-            counts[run.import_file(receipt_file)] += 1
+        # #1318: in the order given, the checks of discs burned earlier
+        # (verify-only) after the receipts of the burns.
+        for done in run.import_files(list(args.receipt_files)):
+            counts[done] += 1
         # #968: leave what a local burn leaves: the session's status, and
         # a durable receipt beside the catalog.
         run.finish(_resolve_db_path(args, config).parent / "receipts")

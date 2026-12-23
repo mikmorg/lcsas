@@ -2243,6 +2243,84 @@ class TestFailedBurnNextStep:
         assert main(["--config", str(cfg), "status"]) == 0
         assert "needs re-burn" not in capsys.readouterr().out
 
+    @pytest.mark.parametrize("order", [("pass.json", "fail.json"),
+                                       ("fail.json", "pass.json")],
+                             ids=["burn first", "check first"])
+    def test_one_run_gives_the_same_whichever_file_comes_first(
+        self, staged_env, capsys, order,
+    ):
+        """#1318: the receipt of a burn and the receipt of a later
+        read-back of that disc that failed, in one run.  File names sort
+        the FAILED one first in some locales; imported first it found no
+        disc, was taken for a failed first disc, and the burn's pass
+        imported after it looked newer: 'status' listed nothing.  The
+        check is imported after the burn whatever the order of the
+        files, so the outcome is one."""
+        tmp_path, cfg, db = staged_env
+        passed = _good("VOL_NEW", "Bank_Box")
+        failed = dict(passed, verify_passed=False, verify_only=True,
+                      device_sha256=None,
+                      burn_date="2026-04-20T12:00:00+00:00")
+        _receipt(tmp_path, "pass.json", passed)
+        _receipt(tmp_path, "fail.json", failed)
+        capsys.readouterr()
+        assert _run(cfg, *(tmp_path / name for name in order)) == 0
+        out = " ".join(capsys.readouterr().out.split())
+        assert "Imported 2 receipt(s)." in out
+        assert "The failed check was recorded against the disc in service" \
+            in out
+        assert "No disc was recorded" not in out
+        conn = get_connection(db)
+        try:
+            vol = get_volume_by_label(conn, "VOL_NEW")
+            assert vol is not None and vol.status == "VERIFIED"
+            [disc] = get_copies_for_volume(conn, vol.volume_id)
+            assert disc.status == "ACTIVE"
+            assert disc.burn_date.startswith("2026-04-14T12:00:00")
+            assert [tuple(r) for r in conn.execute(
+                "SELECT event_type, disc_id FROM volume_events "
+                "WHERE volume_id = ? AND event_type LIKE 'VERIFY%' "
+                "ORDER BY julianday(event_date), event_id",
+                (vol.volume_id,))] == [
+                    ("VERIFY_PASS", disc.id), ("VERIFY_FAIL", disc.id)]
+            assert conn.execute(
+                "SELECT status FROM burn_sessions WHERE session_id = "
+                "'sess-1'").fetchone()[0] == "COMPLETE"
+        finally:
+            conn.close()
+        assert main(["--config", str(cfg), "status"]) == 0
+        assert ("VOL_NEW needs re-burn at Bank_Box: its disc there failed "
+                "verification.") in " ".join(capsys.readouterr().out.split())
+
+    def test_checks_in_one_run_are_imported_in_the_order_of_their_times(
+        self, staged_env, capsys,
+    ):
+        """A check that failed and a later one that passed, given newest
+        first, before the burn's receipt: the pass is the newest result,
+        so nothing needs a re-burn."""
+        tmp_path, cfg, db = staged_env
+        passed = _good("VOL_NEW", "Bank_Box")
+        _receipt(tmp_path, "pass.json", passed)
+        _receipt(tmp_path, "fail.json", dict(
+            passed, verify_passed=False, verify_only=True,
+            device_sha256=None, burn_date="2026-04-20T12:00:00+00:00"))
+        _receipt(tmp_path, "again.json", dict(
+            passed, verify_only=True,
+            burn_date="2026-04-25T12:00:00+00:00"))
+        assert _run(cfg, *(tmp_path / name for name in (
+            "again.json", "fail.json", "pass.json"))) == 0
+        conn = get_connection(db)
+        try:
+            assert [tuple(r) for r in conn.execute(
+                "SELECT status, burn_date FROM volume_copies ORDER BY id"
+            )] == [("DEPRECATED", "2026-04-14T12:00:00+00:00"),
+                   ("ACTIVE", "2026-04-25T12:00:00+00:00")]
+        finally:
+            conn.close()
+        capsys.readouterr()
+        assert main(["--config", str(cfg), "status"]) == 0
+        assert "needs re-burn" not in capsys.readouterr().out
+
     def test_a_failed_read_back_long_after_the_pass_keeps_its_date(
         self, staged_env,
     ):

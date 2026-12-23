@@ -94,6 +94,24 @@ class ImportOptions:
     media_batch: str = ""
 
 
+def _check_only_time(receipt_file: str | Path) -> tuple[bool, float] | None:
+    """For the receipt of a check that burned nothing (``burn-iso
+    --verify-only``): the key its run sorts it by, ``(its check time
+    cannot be read, the check time)``, so that a receipt with no
+    readable time comes last.  None for any other receipt, and for a
+    file that is no receipt (its import says so, in its place)."""
+    from lcsas.utils.timestamps import parse_utc
+
+    try:
+        receipt = read_receipt(receipt_file)
+    except InvalidReceiptError:
+        return None
+    if receipt.raw.get("verify_only") is not True:
+        return None
+    when = parse_utc(receipt.burn_date)
+    return (when is None, when.timestamp() if when is not None else 0.0)
+
+
 def _failed_check_date(
     conn: sqlite3.Connection, volume_id: int, location: str,
     discs: Sequence[VolumeCopy], checked_at: str,
@@ -291,9 +309,10 @@ def killed_stage_of(
 class ReceiptImport:
     """One ``catalog import-receipts`` run on a catalog.
 
-    :meth:`import_file` imports each receipt, in the order given, and
-    commits it; :meth:`finish` then leaves what a local burn leaves.
-    Messages are logged as each receipt is decided.
+    :meth:`import_files` imports the receipts of the run
+    (:meth:`import_file` one of them, and commits it); :meth:`finish`
+    then leaves what a local burn leaves.  Messages are logged as each
+    receipt is decided.
     """
 
     def __init__(self, conn: sqlite3.Connection,
@@ -310,6 +329,36 @@ class ReceiptImport:
         # #1265: the refusal of the receipt being imported ended with the
         # split's fix.
         self._split_fix_said = False
+
+    def import_files(
+        self, receipt_files: Sequence[str | Path],
+    ) -> list[Imported]:
+        """Import *receipt_files*; what was done with each, in the order
+        given.
+
+        They are imported in the order given, but for the receipts of a
+        check that burned nothing (``verify_only``, #1318): those come
+        after all the others, in the order of their check times.  A
+        check is of a disc burned earlier, so the receipt of that burn,
+        when it is in the same run, is imported first, whatever the
+        files are called.  Imported first, a failing check found no disc
+        in service: it was taken for a failed first disc, and the pass
+        of the burn imported after it then looked newer, so ``status``
+        listed nothing although the later check had failed.  The outcome
+        is now that of the burn's receipt first (:func:`_failed_check_date`
+        dates the failure after that pass).
+        """
+        later: list[tuple[bool, float, int]] = []
+        results: dict[int, Imported] = {}
+        for index, receipt_file in enumerate(receipt_files):
+            when = _check_only_time(receipt_file)
+            if when is None:
+                results[index] = self.import_file(receipt_file)
+            else:
+                later.append((*when, index))
+        for _undated, _when, index in sorted(later):
+            results[index] = self.import_file(receipt_files[index])
+        return [results[index] for index in range(len(receipt_files))]
 
     def import_file(self, receipt_file: str | Path) -> Imported:
         """Import the receipt file *receipt_file*.
