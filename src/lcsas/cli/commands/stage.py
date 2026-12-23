@@ -486,7 +486,8 @@ def cmd_stage(args: argparse.Namespace) -> int:
                     "  %s  (%s, %d packs%s) on %s",
                     m.iso_path, _size_text(iso_size),
                     len(m.selected_packs) - extra,
-                    f" + {extra} extra copies" if extra else "",
+                    (f" + {extra} extra cop{'y' if extra == 1 else 'ies'}"
+                     if extra else ""),
                     m.media_type.name,
                 )
             if result.extra_copies is not None:

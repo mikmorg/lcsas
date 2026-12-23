@@ -65,7 +65,7 @@ class ExtraCopies:
 
     def describe(self) -> str:
         """What they are, and what they change at the location."""
-        have = (f"another disc at {self.location}" if self.location
+        have = (f"another disc for {self.location}" if self.location
                 else "another disc")
         there = "there" if self.location else "in all"
         text = (f"{len(self.packs)} pack(s), "
