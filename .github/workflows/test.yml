@@ -312,7 +312,9 @@ jobs:
       # skipped / 1 xfailed.  FLOOR = 1885 (2% below).
       # #1313: PR run 51173567713 (2026-12-22): 1996 passed / 62 skipped
       # / 1 xfailed, more than 5% above 1885.  FLOOR = 1956 (2% below).
-      FLOOR: "1956"
+      # #1317: PR run 51247944106 (2026-12-23): 2129 passed / 62 skipped
+      # / 1 xfailed, more than 5% above 1956.  FLOOR = 2086 (2% below).
+      FLOOR: "2086"
       MAX_SKIPPED: "63"
       # #1223: the xfail ceiling.  That run: 1 xfailed (the restore.bat
       # wine_gap case of test_restore_script_outcomes.py, a strict xfail:
