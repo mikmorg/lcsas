@@ -57,9 +57,9 @@ airgapped machines, and split-machine "stage here, burn there" pipelines.
   own PVD volume ID, i.e. the label it was mastered with, then to the
   parent directory name for a non-ISO file — #514) and the
   **location** the disc goes to. The location is read from the
-  `<label>.iso.staged` file beside the ISO; without that file,
-  `--location` is required when `--emit-receipt` is given
-  (`cmd_burn_iso`).
+  `<label>.iso.staged` file beside the ISO. A data ISO without that file
+  is refused unless `--allow-no-staged-file` is given, and `--location`
+  is then required when `--emit-receipt` is given (`cmd_burn_iso`).
 - **No** config file, **no** catalog, **no** mirror access is required.
 
 **Steps:**
@@ -76,9 +76,15 @@ airgapped machines, and split-machine "stage here, burn there" pipelines.
    `--location` or `--session` is given. A `--location` other than the
    staged-for one is refused, naming both, unless
    `--allow-other-location` is given (a disc for one more location). A
-   file that cannot be read is refused. With no such file (an ISO staged
-   by an older LCSAS, or copied alone) `burn-iso` warns that it cannot
-   check the copy and goes on.
+   file that cannot be read is refused. A data ISO with no such file is
+   refused too, before it is hashed (#1318): `stage` writes the file
+   when the whole stage has finished, just before `session.json`, so an
+   ISO without it cannot be checked and may be one of a stage that was
+   killed, whose disc would list backups with packs on no disc.
+   `--allow-no-staged-file` burns it all the same (an ISO staged by a
+   release before v1.0.0-rc17, or one LCSAS did not stage) and warns
+   that the copy cannot be checked. `--verify-only` and a META ISO need
+   no such file.
    If `--emit-receipt` is requested and no location is known, refuse the
    run so that downstream import has a destination to write
    (`cmd_burn_iso`).
@@ -96,8 +102,16 @@ airgapped machines, and split-machine "stage here, burn there" pipelines.
 5. Unless `--no-verify` is passed, a blank-media pre-check refuses a disc
    that already carries data before the burn begins (`cmd_burn_iso`).
 6. Stream the ISO to the optical device with xorriso in `-as cdrecord
-   -dao` mode (`cmd_burn_iso`, `src/lcsas/iso/xorriso.py`).
-7. Unless `--no-verify` is passed, check the disc against the ISO (#664,
+   -dao` mode (`cmd_burn_iso`, `src/lcsas/iso/xorriso.py`). When the
+   burn fails, the message says that no receipt was written, that a disc
+   the drive wrote on is spoiled, and to run the same command with a new
+   blank (#1314).
+7. Unless `--no-verify` is passed, open and close the tray, best effort,
+   and wait up to three minutes for the drive to show the disc (#1318,
+   `_reload_disc`): many drives report the blank until the disc is
+   loaded anew. A drive whose tray does not close by itself is waited
+   for while you push it closed; one with no motorised tray is read as
+   it is. Then check the disc against the ISO (#664,
    `_burn_iso_readback`, through `check_disc` in
    `src/lcsas/burn/disc_check.py`), with the same steps as `lcsas burn`:
    1. The disc's PVD Volume ID equals the label: it is the right disc.
@@ -111,6 +125,16 @@ airgapped machines, and split-machine "stage here, burn there" pipelines.
 
    `verify_passed` is true only if both pass. The burn's timeout scales
    with the ISO's size (2x BD speed, at least four hours).
+
+   Straight after a burn, a drive that shows no disc (no volume ID),
+   from which nothing at all can be read, or that ends before the
+   image's length has not loaded the new disc (#1318,
+   `_new_disc_not_seen`). That says nothing about the disc: `burn-iso`
+   prints `Verify: NOT DONE`, says to open and close the tray and to run
+   the same command again with `--verify-only` added, writes **no**
+   receipt and exits 1. A read that got data and then failed, or data
+   that differs from the ISO, is a failed disc as before. With
+   `--verify-only` every one of these is a failed check.
 8. If `--emit-receipt` was given, write the receipt with
    `volume_label` (from `--label`, else the ISO's PVD volume ID),
    `session_id`, `location`, `device`, `burn_date` (UTC ISO 8601),
@@ -126,7 +150,8 @@ airgapped machines, and split-machine "stage here, burn there" pipelines.
    the burner (`cmd_burn_iso`).
 9. Exit non-zero if `--verify` was on and verification failed — but the
    receipt is still written so the failure is recorded
-   (`cmd_burn_iso`). Otherwise end with the label and the location to
+   (`cmd_burn_iso`); not when the drive did not show the new disc
+   (step 7), which is no failure of the disc. Otherwise end with the label and the location to
    write on the disc, as `lcsas burn` does.
 
 **`--verify-only`** (#673): skip steps 5 and 6. Nothing is burned; the
@@ -190,8 +215,11 @@ command.
 - `tests/unit/test_cli_burn.py::TestCmdBurnIso::test_burn_iso_receipt_records_verify_failure` — failed verify still
   emits a receipt with `verify_passed: false` and exits 1.
 - `tests/unit/test_iso_sidecar_1299.py` — the `.iso.staged` file: a
-  damaged copy and another location are refused before the burn, an ISO
-  without the file warns, and the label to write is said last.
+  damaged copy and another location are refused before the burn, a data
+  ISO without the file is refused unless `--allow-no-staged-file` is
+  given, and the label to write is said last.
+- `tests/unit/test_burn_iso_readback.py` — the read-back; the tray cycle
+  before it, and a drive that does not show the new disc (#1318).
 - `tests/unit/test_xorriso.py::test_burn_iso_args` — underlying xorriso command
   shape.
 - `tests/unit/test_subprocess_timeouts.py::test_burn_iso_timeout_raises_runtime_error` — timeout handling.
@@ -506,6 +534,14 @@ the command exits non-zero (#669).
       lack RS03 data) is refused unless `--allow-incomplete-staging` is
       given.  The fix is `lcsas session abort <session>` and a new
       `lcsas stage`.
+      Killed stage (#1318): a receipt for a volume with no verified disc
+      whose burn session's staging folder has no `session.json` (the
+      stage was killed hard, #862) is refused the same way, with the
+      same flag: the volumes that stage had finished have an ISO and a
+      hash, but their discs list backups whose packs were planned for
+      volumes never made.  `lcsas burn` refuses that session; a copy of
+      its ISO burned on another computer reaches the catalog only here
+      (`killed_stage_of`).
    6. Staged-ISO guard (#644): compare the receipt's `iso_sha256` and
       `iso_size_bytes` with the values recorded in `session_volumes` when
       the volume's ISO was mastered (its most recent burn session).  On a
@@ -575,6 +611,13 @@ the command exits non-zero (#669).
         (while the session's ISO is in the staging area), not that the
         disc there failed; `consolidate --deprecate` does not count it
         against that disc either.
+        A failing receipt of a check that burned nothing (`verify_only:
+        true`, the yearly read-back) while a disc of the volume is in
+        service there is about that disc (#1318): a `VERIFY_FAIL` naming
+        it is recorded, as `verify --mark-failed` records one, the
+        warning names `lcsas disc deprecate <label> <location>` and the
+        stage that replaces it, and `lcsas status` lists the disc as
+        needing a re-burn.
       An already-`VERIFIED` volume keeps its status. Every passing
       receipt writes a `VERIFY_PASS` event, as the direct burn does,
       naming the disc it recorded (schema v12, #1183), so

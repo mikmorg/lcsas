@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import argparse
 import os
+import stat
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -21,6 +24,7 @@ from lcsas.log import get_logger
 if TYPE_CHECKING:
     import sqlite3
 
+    from lcsas.burn.disc_check import DiscCheck
     from lcsas.config.settings import LCSASConfig
     from lcsas.iso.xorriso import XorrisoRunner
 
@@ -562,6 +566,34 @@ def cmd_burn_iso(args: argparse.Namespace) -> int:
         logger.error("%s", _no_drive_message(device))
         return 1
 
+    # #514: the parent directory was the default label, but `lcsas stage`
+    # writes <session>/<LABEL>.iso, so that gave the session name and the
+    # identity check below then failed.  The ISO's PVD volume ID is the
+    # label it was mastered with, wherever the file sits.
+    label = args.label or _iso_volume_id(iso_path) or iso_path.parent.name
+    from lcsas.db.meta_discs import META_LABEL
+
+    # #1318: 'stage' writes the .iso.staged file when the whole stage has
+    # finished, just before session.json.  A data ISO without it cannot
+    # be checked against what was staged, and may be one of a stage that
+    # was killed: its disc would list backups whose packs are on no disc
+    # (#862), and here no catalog says so.  A META ISO has no such file.
+    if (staged is None and label != META_LABEL and not verify_only
+            and not getattr(args, "allow_no_staged_file", False)):
+        logger.error(
+            "There is no %s beside the ISO. 'lcsas stage' writes that file "
+            "when the stage has finished, so without it this copy cannot "
+            "be checked against the ISO that was staged, and its stage may "
+            "not have finished. Copy the ISO again together with that "
+            "file. If the computer that staged it has no such file either, "
+            "run 'lcsas status' there: it says what to do with that burn "
+            "session. Nothing was burned. To burn the ISO as it is (one "
+            "staged by a release that wrote no such file, or not staged by "
+            "LCSAS), run again with --allow-no-staged-file.",
+            sidecar_path(iso_path).name,
+        )
+        return 1
+
     # Hash before burn — cheap insurance against the file changing under
     # us, and the hash the disc is read back against (#664).
     iso_sha256 = ""
@@ -587,14 +619,8 @@ def cmd_burn_iso(args: argparse.Namespace) -> int:
         logger.info("This ISO was staged for the media type %s.",
                     media_type_text(staged.media_type))
 
-    # #514: the parent directory was the default label, but `lcsas stage`
-    # writes <session>/<LABEL>.iso, so that gave the session name and the
-    # identity check below then failed.  The ISO's PVD volume ID is the
-    # label it was mastered with, wherever the file sits.
-    label = args.label or _iso_volume_id(iso_path) or iso_path.parent.name
-    from lcsas.db.meta_discs import META_LABEL
-
     if staged is None and label != META_LABEL:
+        # Only --verify-only and --allow-no-staged-file come here (#1318).
         logger.warning(
             "WARNING: there is no %s beside the ISO, so this copy cannot be "
             "checked against the ISO that was staged. If the ISO was copied "
@@ -652,13 +678,21 @@ def cmd_burn_iso(args: argparse.Namespace) -> int:
             if not os.path.exists(device):
                 logger.error("%s", _no_drive_message(device))
             else:
+                # #1314: what to do with the disc, as after a failed
+                # read-back.
                 logger.error(
                     "The burn to %s failed (xorriso exit %s; its messages "
-                    "are above).",
+                    "are above). No receipt was written. If the drive "
+                    "wrote anything, that disc is spoiled: do not write a "
+                    "label on it and do not keep it with the others. Run "
+                    "the same command again with a new blank.",
                     device, exc.returncode,
                 )
             return 1
         logger.info("Burn complete.")
+        if args.verify:
+            # #1318: many drives show a new disc only after a tray cycle.
+            _reload_disc(runner, device)
 
     # None = not verified (--no-verify).  It used to default to True, so a
     # disc never read back imported as VERIFIED (#514).
@@ -666,9 +700,16 @@ def cmd_burn_iso(args: argparse.Namespace) -> int:
     device_sha256: str | None = None
     if args.verify:
         logger.info(f"Verifying disc on {device} ...")
-        verify_passed, device_sha256 = _burn_iso_readback(
+        verify_passed, device_sha256, unseen = _burn_iso_readback(
             runner, device, label, iso_sha256, iso_size_bytes,
+            just_burned=not verify_only,
         )
+        if unseen:
+            # #1318: not a failed disc, so no FAILED receipt: imported,
+            # it would put the volume back in the pool while a good disc
+            # of it may exist.
+            logger.info("  Verify: NOT DONE")
+            return 1
         logger.info(f"  Verify: {'PASS' if verify_passed else 'FAIL'}")
 
     if out_path is not None:
@@ -707,13 +748,97 @@ def cmd_burn_iso(args: argparse.Namespace) -> int:
     return 0
 
 
+def _is_block_device(device: str) -> bool:
+    """True when *device* is a block device: a drive, which may have a
+    tray.  A plain file (an image, a test's stand-in) has none."""
+    try:
+        return stat.S_ISBLK(os.stat(device).st_mode)
+    except OSError:
+        return False
+
+
+#: #1318: how long burn-iso waits for the drive to show the disc after
+#: the tray was opened and closed (a 100 GB disc can take a minute to be
+#: recognised; a tray closed by hand takes the owner's time too), and
+#: how often it asks.
+_RELOAD_WAIT_S = 180.0
+_RELOAD_POLL_S = 3.0
+
+
+def _reload_disc(
+    runner: XorrisoRunner,
+    device: str,
+    *,
+    wait_s: float | None = None,
+    poll_s: float | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> bool:
+    """Open and close the tray after a burn, then wait until the drive
+    shows the disc (#1318).
+
+    Many drives keep reporting the blank (its size, no volume ID) until
+    the medium is loaded anew, so a read-back straight after the burn
+    failed on a good disc.  Best effort: a drive with no motorised tray,
+    or a computer without ``eject``, is read as it is, and the read-back
+    says what to do if the drive then shows nothing.  Returns True when
+    the tray was opened.
+    """
+    from lcsas.burn import operator
+
+    if not _is_block_device(device) or not operator.eject_tray(device):
+        return False
+    wait_s = _RELOAD_WAIT_S if wait_s is None else wait_s
+    poll_s = _RELOAD_POLL_S if poll_s is None else poll_s
+    if operator.close_tray(device):
+        logger.info("Opened and closed the tray of %s, so that the drive "
+                    "reads the new disc afresh. Waiting for the disc ...",
+                    device)
+    else:
+        logger.info("The tray of %s is open and does not close by itself: "
+                    "push it closed now. The check starts when the drive "
+                    "shows the disc (it waits up to %d minutes).",
+                    device, int(wait_s // 60))
+    deadline = clock() + wait_s
+    while not runner.read_disc_volume_id(device=device):
+        if clock() >= deadline:
+            break
+        sleep(poll_s)
+    return True
+
+
+def _new_disc_not_seen(check: DiscCheck) -> str | None:
+    """Why a read-back straight after a burn says nothing about the disc
+    (#1318), or None when it does.
+
+    The drive showed no disc (no volume ID could be read), nothing at
+    all could be read from it, or it ended before the image's length (it
+    reports another size than the disc just written has).  That is what
+    a drive gives that has not loaded the new disc yet.  A read that got
+    data and then failed, or data that differs, is a result about the
+    disc.
+    """
+    from lcsas.burn.device_verify import ReadBackError
+    from lcsas.burn.disc_check import Found
+
+    if check.found is Found.WRONG_DISC and not check.disc_id:
+        return "it reports no disc, or one with no volume ID"
+    if check.found is Found.READ_ERROR and isinstance(
+            check.error, ReadBackError) and (
+                check.error.short or check.error.offset == 0):
+        return str(check.error)
+    return None
+
+
 def _burn_iso_readback(
     runner: XorrisoRunner,
     device: str,
     label: str,
     iso_sha256: str,
     iso_size_bytes: int | None,
-) -> tuple[bool, str | None]:
+    *,
+    just_burned: bool = False,
+) -> tuple[bool, str | None, bool]:
     """burn-iso's check of the disc in *device* against the ISO (#664).
 
     The same steps as the direct burn path
@@ -722,8 +847,14 @@ def _burn_iso_readback(
     back from the device must have the ISO's SHA-256.  That read covers
     every byte of the image, so no separate ``xorriso -check_media`` pass
     runs (#1081: it doubled the time and its fixed timeout failed good
-    BD50/BDXL discs).  Returns ``(passed, hash read back)``; the hash is
-    None when the read-back did not run or failed.
+    BD50/BDXL discs).  Returns ``(passed, hash read back, not seen)``;
+    the hash is None when the read-back did not run or failed.
+
+    #1318: with *just_burned* (the read-back straight after the burn),
+    a drive that shows no disc, or not the one just written
+    (:func:`_new_disc_not_seen`), is not a failed disc: *not seen* is
+    True, the message says to open and close the tray and to check the
+    disc with ``--verify-only``, and the caller writes no receipt.
     """
     from lcsas.burn.disc_check import Found, RecordedImage, check_disc
 
@@ -732,30 +863,43 @@ def _burn_iso_readback(
         # An empty ISO has nothing to compare the disc with.
         lambda: RecordedImage(iso_sha256 or None, iso_size_bytes or None),
     )
+    not_seen = _new_disc_not_seen(check) if just_burned else None
+    if not_seen is not None:
+        logger.error(
+            "The drive %s did not show the disc it has just burned: %s. "
+            "That does not say the disc is bad: many drives show a new "
+            "disc only after the tray was opened and closed. Do not throw "
+            "the disc away, and do not write a label on it yet. Open and "
+            "close the tray, wait until the drive is quiet, then run the "
+            "same command again with --verify-only added: it burns "
+            "nothing and checks this disc. No receipt was written.",
+            device, not_seen,
+        )
+        return False, None, True
     if check.found is Found.WRONG_DISC:
         logger.error(
             "Disc in %s identifies as '%s' — expected '%s'. "
             "Wrong disc?", device, check.disc_id, label,
         )
-        return False, None
+        return False, None, False
     if check.found in (Found.NO_HASH, Found.NO_SIZE):
         logger.error("The ISO is empty; there is nothing to compare the "
                      "disc with.")
-        return False, None
+        return False, None, False
     if check.found is Found.READ_ERROR:
         logger.error(f"Reading the disc back from {device} failed: "
                      f"{check.error}")
-        return False, None
+        return False, None, False
     device_sha256 = check.device_sha256 or ""
     if check.found is not Found.MATCH:
         logger.error(
             f"The disc in {device} does not match the ISO: read back "
             f"SHA-256 {device_sha256}, ISO SHA-256 {iso_sha256}."
         )
-        return False, device_sha256
+        return False, device_sha256, False
     logger.info(f"  Read back {iso_size_bytes:,} bytes; SHA-256 matches "
                 f"the ISO ({device_sha256[:16]}..).")
-    return True, device_sha256
+    return True, device_sha256, False
 
 
 def _iso_volume_id(iso_path: Path) -> str | None:

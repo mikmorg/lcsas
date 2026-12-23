@@ -228,6 +228,9 @@ class _SiteB:
                 "--emit-receipt", str(self.receipts),
                 "--location", location,
                 "--session", session,
+                # #1318: host B got the ISO alone, as before v1.0.0-rc17
+                # (no .iso.staged file); burn-iso then needs to be told.
+                "--allow-no-staged-file",
                 *(["--verify-only"] if verify_only else []),
             ])
         written = sorted(self.receipts.glob(f"*_{location}.json"))

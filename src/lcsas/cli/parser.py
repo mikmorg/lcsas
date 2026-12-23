@@ -570,6 +570,12 @@ def build_parser() -> argparse.ArgumentParser:
                            help="Take --location even though the ISO was "
                                 "staged for another location (without this it "
                                 "is refused).")
+    burniso_p.add_argument("--allow-no-staged-file", action="store_true",
+                           default=False,
+                           help="Burn a data ISO that has no <ISO name>.staged "
+                                "file beside it (without this it is refused: "
+                                "the copy cannot be checked, and its stage "
+                                "may not have finished).")
     burniso_p.add_argument("--session", type=str, default="",
                            help="Optional burn session ID to record in the "
                                 "receipt, as printed or as its staging "
@@ -768,8 +774,10 @@ def build_parser() -> argparse.ArgumentParser:
     cat_import_p.add_argument(
         "--allow-incomplete-staging", action="store_true", default=False,
         help="Import a receipt for a volume whose staging did not finish "
-             "(no ISO hash recorded; its ISO may lack RS03 error "
-             "correction). Check the disc first.",
+             "(no ISO hash recorded, so its ISO may lack RS03 error "
+             "correction; or its burn session's stage was killed, so the "
+             "disc may list backups whose packs are on no disc). Check the "
+             "disc first.",
     )
     cat_import_p.add_argument(
         "--allow-other-location", action="store_true", default=False,

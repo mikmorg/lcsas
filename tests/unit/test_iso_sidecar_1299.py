@@ -149,20 +149,62 @@ def test_the_same_location_is_no_conflict(iso: Path, tmp_path: Path) -> None:
         assert _run(iso, tmp_path, "--location", "Bank_Box") == 0
 
 
-def test_an_iso_with_no_file_warns_and_burns_as_before(
+def test_an_iso_with_no_file_is_refused_before_the_burn(
+    iso: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#1318: 'stage' writes the file when the whole stage has finished, so
+    a data ISO without it may be one of a stage that was killed; the
+    routine's copy takes the file along (#1314)."""
+    out = tmp_path / "receipts"
+    with _drive() as burn, patch(
+        "lcsas.utils.hashing.sha256_file",
+    ) as hashed:
+        assert _run(iso, tmp_path, "--emit-receipt", f"{out}/",
+                    "--location", "Home_Shelf") == 1
+    burn.assert_not_called()
+    hashed.assert_not_called()  # refused before the ISO is read
+    assert not out.exists()
+    text = " ".join(capsys.readouterr().out.split())
+    assert (
+        f"There is no {_LABEL}.iso.staged beside the ISO. 'lcsas stage' "
+        "writes that file when the stage has finished, so without it this "
+        "copy cannot be checked against the ISO that was staged, and its "
+        "stage may not have finished. Copy the ISO again together with "
+        "that file. If the computer that staged it has no such file "
+        "either, run 'lcsas status' there: it says what to do with that "
+        "burn session. Nothing was burned. To burn the ISO as it is (one "
+        "staged by a release that wrote no such file, or not staged by "
+        "LCSAS), run again with --allow-no-staged-file."
+    ) in text
+
+
+def test_an_iso_with_no_file_burns_with_the_flag_and_warns(
     iso: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
     out = tmp_path / "receipts"
+    flag = "--allow-no-staged-file"
     with _drive() as burn:
-        assert _run(iso, tmp_path, "--emit-receipt", f"{out}/") == 1
+        assert _run(iso, tmp_path, flag, "--emit-receipt", f"{out}/") == 1
         burn.assert_not_called()  # no location known: --location needed
         assert "--location is required" in capsys.readouterr().out
-        assert _run(iso, tmp_path, "--emit-receipt", f"{out}/",
+        assert _run(iso, tmp_path, flag, "--emit-receipt", f"{out}/",
                     "--location", "Home_Shelf") == 0
     burn.assert_called_once()
     text = capsys.readouterr().out
     assert f"there is no {_LABEL}.iso.staged beside the ISO" in text
     assert f"{_LABEL}        (location: Home_Shelf)" in text
+
+
+def test_a_check_of_a_burned_disc_needs_no_file(
+    iso: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """--verify-only burns nothing; the yearly read-back checks a disc
+    against an image made from it, which has no file beside it."""
+    with _drive() as burn:
+        assert _run(iso, tmp_path, "--verify-only") == 0
+    burn.assert_not_called()
+    assert f"there is no {_LABEL}.iso.staged beside the ISO" in (
+        capsys.readouterr().out)
 
 
 def test_a_meta_disc_iso_gets_neither_line(

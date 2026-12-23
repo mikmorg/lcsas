@@ -22,7 +22,14 @@ Already-VERIFIED volumes (re-burn to a new location) keep their status.
 A disc is recorded for every receipt except verify_passed=false: a disc
 that failed verification is not recorded (BURN-05, as burn_session does),
 so that location still needs the volume.  A re-burn that failed gets a
-VERIFY_FAIL_REBURN event instead (#514).
+VERIFY_FAIL_REBURN event instead (#514).  A failing receipt of a check
+that burned nothing (``burn-iso --verify-only``, the yearly read-back)
+is about the disc in service at its location: a VERIFY_FAIL against that
+disc, as ``verify --mark-failed`` records it (#1318).
+
+A receipt for a volume of a burn session whose stage was killed (no
+session.json in its staging folder, #862) is refused, as ``burn``
+refuses the session (#1318).
 
 Every receipt that cannot be imported is refused with a message, the
 others are still imported (#669).  A receipt imported before is skipped
@@ -216,6 +223,27 @@ def receipt_session(
     return rows[0] if rows else None
 
 
+def killed_stage_of(
+    conn: sqlite3.Connection, volume_id: int, named: object,
+) -> str | None:
+    """The burn session a receipt's disc was burned from, when its stage
+    was killed hard (#862, #1318): its staging folder is there and has
+    no session.json (:func:`~lcsas.burn.orchestrator.unfinished_stage_refusal`,
+    the test ``lcsas burn`` makes).  None when the stage finished, the
+    volume is in no session, or the folder is gone (a cleaned session,
+    a catalog rebuilt from discs)."""
+    from lcsas.burn.orchestrator import unfinished_stage_refusal
+    from lcsas.db.sessions import get_session, recorded_path
+
+    session_id = receipt_session(conn, volume_id, named)
+    if session_id is None:
+        return None
+    folder = recorded_path(get_session(conn, session_id).staging_dir)
+    if folder is None or unfinished_stage_refusal(folder, session_id) is None:
+        return None
+    return session_id
+
+
 class ReceiptImport:
     """One ``catalog import-receipts`` run on a catalog.
 
@@ -264,6 +292,8 @@ class ReceiptImport:
             reburn_plan,
             replacement_hint,
         )
+        from lcsas.burn.orchestrator import SESSION_MANIFEST
+        from lcsas.config.restage import restage_command
         from lcsas.db.first_disc import (
             needs_first_disc,
             stage_unfinished,
@@ -277,6 +307,7 @@ class ReceiptImport:
         )
         from lcsas.db.sessions import get_staged_iso
         from lcsas.db.volume_copies import (
+            discs_of_volume_at,
             fill_missing_iso,
             get_copy_at_location,
             get_disc_retired_at,
@@ -396,6 +427,29 @@ class ReceiptImport:
                 "session ('lcsas session abort <session>') and stage "
                 "again.  If you have checked the disc and want it "
                 "recorded anyway, import again with "
+                "--allow-incomplete-staging."
+            )
+            return Imported.REFUSED
+
+        # #1318: a stage killed hard (#862) leaves the volumes it had
+        # finished with an ISO, a hash and no session.json.  'burn'
+        # refuses them, and so does burn-iso while the ISO is in its
+        # staging folder; a copy burned on another computer reaches the
+        # catalog only here.  Its disc lists backups whose packs were
+        # planned for volumes never made, so it is not recorded as good.
+        killed = (killed_stage_of(conn, vol.volume_id,
+                                  receipt.raw.get("session_id"))
+                  if first_disc else None)
+        if killed is not None and not opts.allow_incomplete_staging:
+            logger.error(
+                f"Receipt '{receipt_file}': the stage of burn session "
+                f"{killed} did not finish (its staging folder has no "
+                f"{SESSION_MANIFEST}: the stage was killed), so the disc "
+                f"of '{label}' may list backups whose packs are on no "
+                "disc; skipping.  Do not keep that disc with the others.  "
+                f"Remove the session with 'lcsas session abort {killed}', "
+                "then stage and burn again.  If you have checked the disc "
+                "and want it recorded anyway, import again with "
                 "--allow-incomplete-staging."
             )
             return Imported.REFUSED
@@ -555,7 +609,37 @@ class ReceiptImport:
         # #1207: a failed re-burn leaves the disc in service there as it is.
         disc_kept = verify_failed and old_copy is not None and (
             old_copy.status == "ACTIVE")
-        if verify_failed:
+        # #1318: a check of a disc burned earlier (burn-iso --verify-only,
+        # the yearly read-back) that failed, while a disc of the volume is
+        # in service there: it is that disc that failed, not a new one.
+        checked = (
+            discs_of_volume_at(conn, vol.volume_id, location, ("ACTIVE",))
+            if verify_failed and receipt.raw.get("verify_only") is True
+            else [])
+        if checked:
+            # The failure 'verify --mark-failed' records (#1183): against
+            # the disc, when the location has one disc of the volume.
+            disc = checked[0] if len(checked) == 1 else None
+            add_event(
+                conn, vol.volume_id, "VERIFY_FAIL", location=location,
+                detail=event_detail,
+                event_date=_receipt_verified_at(burn_date),
+                disc_id=disc.id if disc is not None else None,
+                commit=False,
+            )
+            which = (f"disc number {disc.id}" if disc is not None else
+                     f"one of its {len(checked)} discs in service there; "
+                     "the receipt does not say which")
+            logger.warning(
+                f"Receipt '{receipt_file}': the check of the disc of "
+                f"'{label}' at {location} FAILED (burn-iso --verify-only). "
+                f"The failed check was recorded against the disc in "
+                f"service there ({which}); 'lcsas status' lists it.  If "
+                f"the disc is bad, record it with 'lcsas disc deprecate "
+                f"{label} {location}', then stage it again with "
+                f"'{restage_command(location)}' and burn the new volume."
+            )
+        elif verify_failed:
             # #483: no disc is recorded; a BURNING volume's first disc
             # failing returns it to the status before its burn, so its
             # packs go back to the unarchived pool.  A BURNED volume

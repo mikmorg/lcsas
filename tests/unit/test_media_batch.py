@@ -229,6 +229,9 @@ def test_verify_media_batch_needs_one_disc(tmp_path, caplog, extra):
 def _receipt_env(tmp_path: Path) -> tuple[Path, Path]:
     staging = tmp_path / "staging"
     staging.mkdir()
+    # A finished stage leaves its session.json (#862); without it the
+    # import refuses the receipts as those of a killed stage (#1318).
+    (staging / "session.json").write_text("{}\n")
     db = tmp_path / "catalog.db"
     cfg = tmp_path / "lcsas.toml"
     cfg.write_text(f"""

@@ -284,7 +284,8 @@ extra full read of all staged data, e.g. ~14 minutes for 25 GB at 30 MB/s.
 usage: lcsas burn-iso [-h] [--device DEVICE] [--verify | --no-verify]
                       [--verify-only] [--emit-receipt EMIT_RECEIPT]
                       [--label LABEL] [--location LOCATION]
-                      [--allow-other-location] [--session SESSION]
+                      [--allow-other-location] [--allow-no-staged-file]
+                      [--session SESSION]
                       iso_path
 
 Burn a single ISO to disc. Useful for split-machine workflows: stage on one
@@ -319,6 +320,10 @@ options:
   --allow-other-location
                         Take --location even though the ISO was staged for
                         another location (without this it is refused).
+  --allow-no-staged-file
+                        Burn a data ISO that has no <ISO name>.staged file
+                        beside it (without this it is refused: the copy cannot
+                        be checked, and its stage may not have finished).
   --session SESSION     Optional burn session ID to record in the receipt, as
                         printed or as its staging folder is named.
 ===== lcsas staging --help =====
@@ -561,8 +566,10 @@ options:
                         the disc first.
   --allow-incomplete-staging
                         Import a receipt for a volume whose staging did not
-                        finish (no ISO hash recorded; its ISO may lack RS03
-                        error correction). Check the disc first.
+                        finish (no ISO hash recorded, so its ISO may lack RS03
+                        error correction; or its burn session's stage was
+                        killed, so the disc may list backups whose packs are
+                        on no disc). Check the disc first.
   --allow-other-location
                         Accept a first disc at a location other than the one
                         its volume was staged for.

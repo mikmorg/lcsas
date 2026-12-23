@@ -356,8 +356,8 @@ lcsas stage --media MDISC100
 #
 #   # On the burner machine (no catalog needed). --emit-receipt
 #   # writes a burn-receipt JSON. The .iso.staged file beside each ISO
-#   # says which copy and location to expect; without it, --location is
-#   # required:
+#   # says which copy and location to expect; burn-iso refuses a data
+#   # ISO without it:
 #   lcsas burn-iso /tmp/session/ARCHIVE_MD100_2026_0001.iso \
 #     --device /dev/sr0 \
 #     --emit-receipt /tmp/session/receipts/ --location Home_Shelf

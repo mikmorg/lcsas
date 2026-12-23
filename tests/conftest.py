@@ -78,6 +78,21 @@ def _no_owner_config(tmp_path_factory):  # type: ignore[no-untyped-def]
     mp.undo()
 
 
+@pytest.fixture(autouse=True)
+def _no_real_tray(monkeypatch):  # type: ignore[no-untyped-def]
+    """No test opens the tray of a real drive (#1318).
+
+    ``lcsas burn-iso`` opens and closes the tray after a burn, on a block
+    device.  This computer has drives (CDEmu's, where ``eject`` unloads
+    the image; other projects' too), and a test that mocks the burn but
+    names one of them would open it.  So for every test no path is a
+    block device to ``burn-iso``; the tray tests give it a drive of
+    their own (tests/unit/test_burn_iso_readback.py).
+    """
+    monkeypatch.setattr("lcsas.cli.commands.burn._is_block_device",
+                        lambda _device: False)
+
+
 def pytest_collection_modifyitems(config, items):  # type: ignore[no-untyped-def]
     """Auto-skip tests whose ``requires_*`` marker's binary is absent."""
     for item in items:

@@ -29,6 +29,9 @@ DEVICE_SHA = ISO_SHA
 def env(tmp_path: Path) -> tuple[Path, Path]:
     staging = tmp_path / "staging"
     staging.mkdir()
+    # A finished stage leaves its session.json (#862); without it the
+    # import refuses the receipts as those of a killed stage (#1318).
+    (staging / "session.json").write_text("{}\n")
     mirror = tmp_path / "mirror"
     mirror.mkdir()
     db = tmp_path / "catalog.db"

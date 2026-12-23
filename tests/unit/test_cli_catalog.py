@@ -2152,6 +2152,86 @@ class TestFailedBurnNextStep:
                 False,
         }
 
+    def test_a_failed_read_back_of_a_recorded_disc_counts_against_it(
+        self, staged_env, caplog, capsys,
+    ):
+        """#1318: the yearly read-back (burn-iso --verify-only) burns
+        nothing, so its failing receipt is about the disc in service at
+        the location.  It used to be taken for a failed replacement:
+        "still in service.  Nothing more is needed", and the disc went on
+        counting as passed.  Now the failed check is recorded against
+        that disc, as 'verify --mark-failed' records it, the import names
+        the 'disc deprecate' step, and 'status' asks for the re-burn."""
+        from lcsas.db.volume_copies import why_disc_not_passed
+
+        tmp_path, cfg, db = staged_env
+        passed = _good("VOL_NEW", "Bank_Box")
+        assert _run(cfg, _receipt(tmp_path, "pass.json", passed)) == 0
+        caplog.clear()
+        failed = dict(passed, verify_passed=False, verify_only=True,
+                      device_sha256=None,
+                      burn_date="2026-04-20T12:00:00+00:00")
+        assert _run(cfg, _receipt(tmp_path, "fail.json", failed)) == 0
+        conn = get_connection(db)
+        try:
+            vol = get_volume_by_label(conn, "VOL_NEW")
+            assert vol is not None
+            [disc] = get_copies_for_volume(conn, vol.volume_id)
+            assert disc.status == "ACTIVE"
+            [(kind, where, disc_id, when)] = [tuple(r) for r in conn.execute(
+                "SELECT event_type, location, disc_id, event_date "
+                "FROM volume_events WHERE volume_id = ? AND event_type IN "
+                "('VERIFY_FAIL', 'VERIFY_FAIL_REBURN')", (vol.volume_id,))]
+            assert (kind, where, disc_id) == ("VERIFY_FAIL", "Bank_Box",
+                                              disc.id)
+            assert when.startswith("2026-04-20T12:00:00")
+            assert why_disc_not_passed(conn, disc) is not None
+            # No disc of it failed its burn: the session is not PARTIAL.
+            assert conn.execute(
+                "SELECT status FROM burn_sessions WHERE session_id = "
+                "'sess-1'").fetchone()[0] == "COMPLETE"
+        finally:
+            conn.close()
+        text = " ".join(caplog.text.split())
+        assert (
+            "the check of the disc of 'VOL_NEW' at Bank_Box FAILED "
+            "(burn-iso --verify-only). The failed check was recorded "
+            f"against the disc in service there (disc number {disc.id}); "
+            "'lcsas status' lists it. If the disc is bad, record it with "
+            "'lcsas disc deprecate VOL_NEW Bank_Box', then stage it again "
+            "with 'lcsas stage --for-location Bank_Box' and burn the new "
+            "volume."
+        ) in text
+        assert "Nothing more is needed" not in text
+        assert "still in service" not in text
+        assert _status(db, "VOL_NEW") == "VERIFIED"
+
+        capsys.readouterr()
+        assert main(["--config", str(cfg), "status"]) == 0
+        out = " ".join(capsys.readouterr().out.split())
+        assert ("VOL_NEW needs re-burn at Bank_Box: its disc there failed "
+                "verification.") in out
+
+        # A second import of the receipt changes nothing.
+        assert _run(cfg, tmp_path / "fail.json") == 0
+        assert "already imported" in capsys.readouterr().out
+
+    def test_a_failed_check_with_no_disc_there_is_a_failed_first_disc(
+        self, staged_env, caplog,
+    ):
+        """#1318 changes nothing for a --verify-only receipt of a disc
+        that was never recorded (the check after a burn whose read-back
+        the drive could not do): no disc, and the location still needs
+        the volume."""
+        tmp_path, cfg, db = staged_env
+        failed = dict(_good("VOL_NEW", "Bank_Box"), verify_passed=False,
+                      verify_only=True, device_sha256=None)
+        assert _run(cfg, _receipt(tmp_path, "fail.json", failed)) == 0
+        assert ("No disc was recorded; that location still needs this "
+                "volume.") in caplog.text
+        assert "disc deprecate" not in caplog.text
+        assert _status(db, "VOL_NEW") == "STAGING"
+
     def test_failing_receipt_is_dated_at_its_burn(self, env):
         """#1233: a failed burn and the good re-burn, both imported later:
         the failure is dated at its burn, before the good disc's check,

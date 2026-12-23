@@ -359,9 +359,16 @@ def test_burn_iso_failure_is_one_error(tmp_path, caplog):
     with patch(f"{_RUNNER}.burn_iso", side_effect=failed):
         caplog.clear()
         assert main(["burn-iso", str(iso), "--no-verify", "--device",
-                     str(drive), "--label", "VOL_X"]) == 1
+                     str(drive), "--label", "VOL_X",
+                     "--allow-no-staged-file"]) == 1
+        text = " ".join(_messages(caplog).split())
         assert ("The burn to " + str(drive) + " failed (xorriso exit 5"
-                ) in _messages(caplog)
+                ) in text
+        # #1314: what to do with the disc, as after a failed read-back.
+        assert ("No receipt was written. If the drive wrote anything, that "
+                "disc is spoiled: do not write a label on it and do not "
+                "keep it with the others. Run the same command again with "
+                "a new blank.") in text
         caplog.clear()
         assert main(["burn-iso", str(iso), "--no-verify", "--device",
                      str(tmp_path / "gone"), "--label", "VOL_X"]) == 1
@@ -379,7 +386,7 @@ def test_burn_iso_with_a_drive_still_writes_the_receipt(tmp_path):
     with patch(f"{_RUNNER}.burn_iso"):
         assert main(["burn-iso", str(iso), "--no-verify", "--emit-receipt",
                      str(out), "--location", "Home", "--label", "VOL_X",
-                     "--device", str(drive)]) == 0
+                     "--allow-no-staged-file", "--device", str(drive)]) == 0
     assert json.loads(out.read_text())["verify_passed"] is None
 
 
