@@ -17,14 +17,17 @@ Y."
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import pytest
 
 from lcsas.cli.commands.estate import DiscLocation, card_disc_locations
+from lcsas.cli.commands.repo import _warn_retired_lacking
 from lcsas.cli.commands.status import _reburn_needs
 from lcsas.cli.main import _estate_card_text, main
 from lcsas.config.restage import use_collections
+from lcsas.config.settings import load_config
 from lcsas.db.connection import get_connection
 from lcsas.db.packs import list_packs
 from lcsas.db.queries import (
@@ -339,8 +342,8 @@ def test_the_collection_stage_says_what_it_leaves_out(tmp_path, capsys) -> None:
         "the discs up to T_HOME_0001 at Home_Shelf."
     ) in out
     # Not "run this stage again": a collection's stage never takes them.
-    assert ("run 'lcsas stage --for-location Bank_Box --repo work' (it "
-            "uses the [defaults] media type) and burn it") in out
+    assert ("run 'lcsas stage --for-location Bank_Box --repo work --media "
+            "<media type>' and burn it") in out
     [new] = [v for v in _volumes(db) if v[0] != "T_HOME_0001"]
     assert new[3] == {"fam"}
 
@@ -385,9 +388,34 @@ def test_the_collection_stage_is_not_refused_over_a_retired_set(
         "stage never burns a retired repository. Its mirror is still at "
     ) in out
     assert ("run 'lcsas repo activate work', run 'lcsas stage "
-            "--for-location Bank_Box --repo work' (it uses the [defaults] "
-            "media type) and burn, then run 'lcsas repo retire work' and "
-            "remove the table.") in out
+            "--for-location Bank_Box --repo work --media <media type>' and "
+            "burn, then run 'lcsas repo retire work' and remove the "
+            "table.") in out
     assert "its mirror is gone" not in out
     [(_label, _media, location, repos)] = _volumes(db)
     assert (location, repos) == ("Bank_Box", {"fam"})
+
+
+# -- repo retire --------------------------------------------------------------
+
+def test_the_retire_warning_names_the_collection_s_stage(
+        tmp_path, caplog) -> None:
+    """'repo retire' named 'lcsas stage --for-location LOC' for a
+    location that lacks packs of the set: with a collection that stage
+    uses the [defaults] media type, not the collection's."""
+    cfg, db = _setup(tmp_path, _BANK, locations=_PLACES)
+    _volume(db, "T_HOME_0001", "Home_Shelf", ("fam", "work"), 1)
+    _volume(db, "T_BANK_0002", "Bank_Box", ("work",), 2)
+    use_collections(load_config(cfg))
+    conn = get_connection(db)
+    try:
+        with caplog.at_level(logging.WARNING):
+            _warn_retired_lacking(conn, "fam", "fam")
+    finally:
+        conn.close()
+    flat = " ".join(caplog.text.split())
+    assert "Before you delete its mirror: Bank_Box lacks 2 of its pack(s)." \
+        in flat
+    assert ("run 'lcsas repo activate fam', then 'lcsas stage --collection "
+            "bank', burn, then 'lcsas repo retire fam' again.") in flat
+    assert "--for-location" not in flat

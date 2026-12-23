@@ -4554,9 +4554,8 @@ class BurnOrchestrator:
                     "does not take them: a stage never burns a retired "
                     "repository. Its mirror is still at %s. To burn them, "
                     "%s, run 'lcsas repo activate %s', run 'lcsas stage%s "
-                    "--repo %s' (it uses the [defaults] media type) and "
-                    "burn, then run 'lcsas repo retire %s' and remove the "
-                    "table.",
+                    "--repo %s --media <media type>' and burn, then run "
+                    "'lcsas repo retire %s' and remove the table.",
                     len(unheld), repo.name, collection, path,
                     retired_table_step(join, repo), join.ref(rid), flag,
                     join.ref(rid), join.ref(rid),
@@ -4604,8 +4603,8 @@ class BurnOrchestrator:
                         # active or not: the stage that does is named.
                         again=again if collection is None else (
                             f"run 'lcsas stage{flag} --repo "
-                            f"{join.ref(rid)}' (it uses the [defaults] "
-                            f"media type) and burn it")),
+                            f"{join.ref(rid)} --media <media type>' and "
+                            f"burn it")),
                 )
         return ([p for p in packs if p.repo_id not in retired],
                 [retired[rid].name for rid in order])

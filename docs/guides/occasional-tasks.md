@@ -289,6 +289,13 @@ so no disc would hold it. `lcsas scan` then ends with the `repo add` to run
 and exits 1, and `lcsas stage` and `lcsas status` print a warning naming
 it, until it is registered.
 
+**With collections.** If `lcsas.toml` has `[collections.<name>]` tables,
+also add `"photos"` to the `repos` list of each collection whose location
+is to hold it: `lcsas stage --collection NAME` stages only the
+repositories its list names, so a repository in no list never reaches a
+disc. While no list names it, `lcsas config check` and `lcsas status`
+print `WARNING: repository 'photos' is in no collection`.
+
 `password_hints` in the config is printed on every disc and card, for all
 repositories. If the new password is kept by someone else, change it now,
 before the card and the next `lcsas stage`, so that it names both, for
@@ -625,15 +632,22 @@ its mirror. Its discs are kept and can still be restored; nothing is
 deleted from the catalog.
 
 Before you retire it, run `lcsas location list` and see that every
-location is `all current`. If a location is behind, run
-`lcsas stage --for-location <location>` and burn that location's disc
-first, and run the cycle if a backup is not on a disc yet.
+location is `all current`. If a location is behind, stage it and burn
+that location's disc first, and run the cycle if a backup is not on a
+disc yet. The stage is `lcsas stage --collection NAME` when a collection
+in `lcsas.toml` names the location (it uses the collection's media type;
+add `--partial` when the collection has a minimum fill), and
+`lcsas stage --for-location <location>` when none does.
 
 A stage never burns a retired repository again: a new location, or a
 replacement for a lost or damaged disc, gets discs of your live
 repositories only. To give a location a disc of a retired repository
 while its mirror still exists: put back its table, run
-`lcsas repo activate`, stage and burn, then retire it again. When its
+`lcsas repo activate`, stage and burn, then retire it again. With
+collections, that stage is `lcsas stage --for-location <location> --repo
+photos --media <media type>`, with the media type of the location's
+discs: a collection's stage takes a repository only while its `repos`
+list names it. When its
 mirror has moved or the catalog was rebuilt from discs, activate it by
 its catalog ID (`lcsas repo activate <ID>`, the ID from `lcsas repo
 list`): the name is refused then.
@@ -650,8 +664,11 @@ or some are on no disc, it says so and prints the commands that burn them.
 `repo list` shows it as `retired`.
 
 Then open `~/.config/lcsas/lcsas.toml` in an editor and delete the
-`[repos.photos]` table: its heading and the lines under it. Check, and
-make the estate card again, because it names retired repositories:
+`[repos.photos]` table: its heading and the lines under it. If
+`[collections.<name>]` tables list it, take `"photos"` out of each `repos`
+list too: `config check` refuses a list that names a repository with no
+table. Check, and make the estate card again, because it names retired
+repositories:
 
 ```bash
 lcsas config check

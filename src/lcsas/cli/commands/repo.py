@@ -445,9 +445,14 @@ def _warn_retired_lacking(conn: Any, repo_id: str, name: str) -> None:
             what += f"; {unburned} are on no disc"
     else:
         what = f"{unburned} of its pack(s) are on no disc"
-    stages = [f"'lcsas stage --for-location {loc}'" for loc, _k in lacking]
+    # #1318: with collections, the stage of the location's collection
+    # (its media type; --partial past its minimum fill): the set is
+    # still in its repos list at this point.
+    from lcsas.config.restage import next_stage_command, restage_command
+
+    stages = [f"'{restage_command(loc)}'" for loc, _k in lacking]
     if unburned:
-        stages.append("'lcsas stage'")
+        stages.append(f"'{next_stage_command()}'")
     logger.warning(
         "Before you delete its mirror: %s. A stage never burns a retired "
         "repository again, so burn them now: run 'lcsas repo activate %s', "
