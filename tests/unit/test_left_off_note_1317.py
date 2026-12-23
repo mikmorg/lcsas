@@ -577,6 +577,11 @@ def test_the_guides_say_what_the_scripts_say(guide: str) -> None:
         "highest-numbered disc kept at another location, or a lower-numbered "
         "disc kept at the same location",
         "The run again uses that disc's list, though its number is lower.",
+        # Review V6: the closing lines send the reader to run the
+        # restore again, and its default folder is the one just filled.
+        "After a restore that has finished, the run again goes into a new, "
+        "empty folder, as the frame says: in the folder just restored, a "
+        "file deleted between the two backups would stay.",
         "has no older backup to offer",
         "A disc cannot say that its location got no new discs at all",
     ):

@@ -6185,8 +6185,8 @@ say_restored() {
         # when its copy was taken, and again here, with what to do.
         say_left_off "$LEFT_OFF_LABEL" "$SET_NAME" ' '
         printf ' To restore the newest backup, run the restore again from the META\n' >&2
-        printf ' disc: when it asks for the newest data disc, put in the\n' >&2
-        printf ' highest-numbered disc kept at the other location.\n' >&2
+        printf ' disc, into a new, empty folder: when it asks for the newest data\n' >&2
+        printf ' disc, put in the highest-numbered disc kept at the other location.\n' >&2
     fi
     printf '============================================================\n' >&2
 }

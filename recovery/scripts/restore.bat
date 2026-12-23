@@ -2461,8 +2461,8 @@ REM #1317: the disc said that it leaves out newer backups: said when its
 REM copy was taken, and again here, with what to do.
 if defined LO_N call :say_left_off
 if defined LO_N echo  To restore the newest backup, run the restore again from the META
-if defined LO_N echo  disc: when it asks for the newest data disc, put in the
-if defined LO_N echo  highest-numbered disc kept at the other location.
+if defined LO_N echo  disc, into a new, empty folder: when it asks for the newest data
+if defined LO_N echo  disc, put in the highest-numbered disc kept at the other location.
 echo ============================================================
 goto :restore_asked
 :restore_partial

@@ -101,8 +101,8 @@ STEPS = (
 #: ...and in the closing lines, after "Restore complete".
 CLOSING_STEPS = (
     " To restore the newest backup, run the restore again from the META\n"
-    " disc: when it asks for the newest data disc, put in the\n"
-    " highest-numbered disc kept at the other location.\n")
+    " disc, into a new, empty folder: when it asks for the newest data\n"
+    " disc, put in the highest-numbered disc kept at the other location.\n")
 LIST_STEPS = (
     "To list them, put in the highest-numbered disc kept at the other\n"
     "location and list the snapshots again.\n")
