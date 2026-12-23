@@ -513,6 +513,13 @@ def test_s_uses_the_copies_on_the_meta_disc_in_a_run_again(
     said."""
     meta, recovery = _single_drive(tmp_path)
     copy = _tools_copy(tmp_path, BEHIND, ())
+    # Review V7d: the copy was kept with S at the older-disc question in
+    # an earlier run.  Made again from the META disc, it is no longer
+    # the copy the person chose: left in .kept-sets it would outrank
+    # every data disc in the runs after this one.
+    kept = tmp_path / "tools" / "metadata" / ".kept-sets"
+    if meta_in:
+        kept.write_text(f"{DOCS_ID}\n{PHOTOS_ID}\n")
     env = _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_RELOCATED=str(meta),
                LCSAS_PASSWORD=GOOD_PW, LCSAS_BACKUP_SET=DOCS_ID,
                LCSAS_ANOTHER_SET="0", STUB_RC="1")
@@ -531,6 +538,7 @@ def test_s_uses_the_copies_on_the_meta_disc_in_a_run_again(
         assert len(_runs(tmp_path)) == 1, s.text
         assert _listed(copy) == {"snapshots-meta"}
         assert not tag.exists()
+        assert kept.read_text() == f"{PHOTOS_ID}\n"
         return
     s.expect("The META disc is not in the drive, so the copies read from the\n"
              f"data disc labelled {BEHIND} are used.\n")
@@ -540,6 +548,38 @@ def test_s_uses_the_copies_on_the_meta_disc_in_a_run_again(
     assert s.finish() == 65, s.text
     assert not _runs(tmp_path), s.text
     assert tag.exists() and not _listed(copy)
+
+
+def test_three_tries_with_no_disc_use_the_meta_copies_as_s_does(
+        tmp_path: Path, shell: list[str]) -> None:
+    """A data disc is in at the start and is taken out; the third ENTER
+    with none in "goes on with the copies on the META disc".  In a run
+    again the tools folder's copy read from a data disc went on being
+    used all the same: the copy is now made again from the META disc,
+    as S does."""
+    meta, recovery = _single_drive(tmp_path)
+    copy = _tools_copy(tmp_path, BEHIND, ())
+    (tmp_path / "shelf").mkdir()
+    _disc(tmp_path / "media", SAME, ("old",))
+    env = _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_RELOCATED=str(meta),
+               LCSAS_PASSWORD=GOOD_PW, LCSAS_BACKUP_SET=DOCS_ID,
+               LCSAS_ANOTHER_SET="0", STUB_RC="1")
+    s = _ShellSession(
+        shell, [str(RESTORE_SH), "--restore-folder", str(tmp_path / "out"),
+                str(recovery)], env)
+    s.expect("Otherwise put in the higher one, then press ENTER. ")
+    _put_in(tmp_path, None)
+    for _ in range(2):
+        s.send("\n")
+        s.expect("Put in the highest-numbered data disc you have, then press ENTER. ")
+    s.send("\n")
+    s.expect("No data disc after three tries: the restore goes on with the\n"
+             "copies on the META disc, and asks for the discs it needs.\n")
+    assert s.finish() == 1, s.text
+    assert "lists no backup" not in s.text, s.text
+    assert len(_runs(tmp_path)) == 1, s.text
+    assert _listed(copy) == {"snapshots-meta"}
+    assert not (tmp_path / "tools" / "metadata" / ".from" / DOCS_ID).exists()
 
 
 # ── item 5: the other sets' copies from the disc given up ───────────

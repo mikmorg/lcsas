@@ -15,10 +15,11 @@ of the same files, older):
 - the run again the note asks for works: the other location's disc,
   lower-numbered, replaces the copy, and the newest backup is restored;
 - S at the question for the newest data disc uses the META disc's
-  copies in a run again too, or says that the META disc is out;
+  copies in a run again too, or says that the META disc is out; so do
+  five empty answers there;
 - when the question for another data disc switches discs, the copy of
   ANOTHER set read from the disc given up is read again from the new
-  disc, unless that disc lists fewer backups of it.
+  disc, when that disc lists every backup of the copy and one more.
 
 Wine's cmd is not real cmd (see test_restore_bat_wine_smoke.py); the
 real-Windows runs are the windows-e2e job in CI.  Wine runs the copy to
@@ -618,20 +619,23 @@ def test_the_switch_of_discs_reads_the_other_sets_again(
         discs.done()
 
 
-@pytest.mark.parametrize("meta_in", [True, False])
+@pytest.mark.parametrize("meta_in, how", [
+    (True, "s"), (False, "s"), (True, "enter")])
 def test_s_uses_the_meta_discs_copies_in_a_run_again(
-        request: pytest.FixtureRequest, tmp_path: Path, meta_in: bool) -> None:
+        request: pytest.FixtureRequest, tmp_path: Path, meta_in: bool,
+        how: str) -> None:
     """The only data disc lists no backup of the set: the run ends with
     nothing restored and says the next step, a run again from the META
     disc with S at the question for the newest data disc.  That run
     uses the META disc's copy, which lists a backup: up to rc17 it kept
     the copy read from the data disc, and asked about that disc again.
     With the META disc out of the drive nothing can be read from it:
-    the copy stays, and that is said."""
+    the copy stays, and that is said.  Five empty answers there ("Going
+    on with the copies on the META disc.") do what S does ("enter")."""
     prefix = _prefix(request)
     discs = _NoneListed(tmp_path)
     docs = discs.docs
-    name = f"lcsas-1317m-{int(meta_in)}"
+    name = f"lcsas-1317m-{int(meta_in)}-{how}"
     try:
         tools = discs.tools(prefix, name)
         copy = tools / "metadata" / docs.repo_id
@@ -663,7 +667,11 @@ def test_s_uses_the_meta_discs_copies_in_a_run_again(
         _map_drive(prefix.prefix, "d", discs.meta if meta_in else discs.empty)
         run = _Run(prefix, script, discs.env())
         try:
-            run.answer("Newest data disc: ", "s")
+            if how == "s":
+                run.answer("Newest data disc: ", "s")
+            else:
+                for _ in range(5):
+                    run.answer("Newest data disc: ", "")
             # With the META disc's copy the folder is asked next; with
             # the data disc's, which lists none, another disc is.
             seen = run.answer("Restore to which folder?" if meta_in else ASK, "q")
@@ -674,7 +682,9 @@ def test_s_uses_the_meta_discs_copies_in_a_run_again(
         print(out)
         _assert_clean(out)
         assert rc == 65, f"rc={rc}\n{out}"
-        assert " Using the copies on the META disc.\r\n" in seen, seen
+        said = (" Using the copies on the META disc.\r\n" if how == "s"
+                else " Going on with the copies on the META disc.\r\n")
+        assert said in seen, seen
         if meta_in:
             assert "lists no backup" not in out, out
             assert "The META disc is not in the drive" not in out, out

@@ -759,6 +759,8 @@ REM five tries the restore goes on with the copies on the META disc, so
 REM a run whose input has ended does not ask for ever.
 if %ND_TRIES% lss 5 goto :newest_ask
 echo  Going on with the copies on the META disc.
+REM #1317: as S does, so that the line is true in a run again.
+call :use_meta_copies
 goto :newest_done
 :newest_skip
 echo  Using the copies on the META disc.
@@ -834,6 +836,8 @@ goto :newest_in_ask
 :newest_in_tired
 echo  No data disc after three tries: the restore goes on with the
 echo  copies on the META disc, and asks for the discs it needs.
+REM #1317: as S at the question for the newest data disc does.
+call :use_meta_copies
 goto :newest_done
 :newest_found
 if not defined NEWEST_ROOT goto :newest_done

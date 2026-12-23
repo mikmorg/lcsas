@@ -2549,6 +2549,8 @@ highest_disc_question() {
             if [ "$_hd_n" -ge 3 ]; then
                 printf 'No data disc after three tries: the restore goes on with the\n' >&2
                 printf 'copies on the META disc, and asks for the discs it needs.\n' >&2
+                # #1317: as S at the newest data disc question does.
+                use_meta_copies
                 return 0
             fi
             say_no_data_disc
@@ -2618,7 +2620,23 @@ use_meta_copies() {
             break
         done
         if [ -n "$_um_src" ]; then
-            if copy_tree "$_um_src" "$_um_dst"; then rm -f "$_um_tag"; fi
+            if copy_tree "$_um_src" "$_um_dst"; then
+                rm -f "$_um_tag"
+                # The copy the person chose to keep (S at the
+                # older-disc question, .kept-sets) is gone with it: the
+                # META disc's copy must not outrank every data disc in
+                # the runs after this one.
+                _um_kept="$TOOLS/metadata/.kept-sets"
+                if [ -f "$_um_kept" ]; then
+                    if { grep -vxF -- "$_um_id" "$_um_kept" || true; } \
+                           > "$_um_kept.new" 2>/dev/null; then
+                        mv -f "$_um_kept.new" "$_um_kept" 2>/dev/null \
+                            || rm -f "$_um_kept.new"
+                    else
+                        rm -f "$_um_kept.new"
+                    fi
+                fi
+            fi
         elif [ -n "${META_DISC:-}" ] && ! meta_disc_is_live; then
             _um_out="$(clean_text < "$_um_tag")"
         fi
@@ -2627,7 +2645,7 @@ use_meta_copies() {
         printf 'The META disc is not in the drive, so the copies read from the\n' >&2
         printf 'data disc labelled %s are used.\n' "$_um_out" >&2
     fi
-    unset _um_tag _um_id _um_dst _um_src _um_c _um_out
+    unset _um_tag _um_id _um_dst _um_src _um_c _um_out _um_kept
 }
 # With no restore program here (#1171), no data disc can be read: the
 # newest one is not asked for, nor the highest one about a data disc in
