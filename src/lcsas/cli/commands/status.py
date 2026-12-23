@@ -811,6 +811,102 @@ def _partial_step(conn: sqlite3.Connection, session_id: str) -> str:
     return f"Re-run: {plan.command}"
 
 
+def _outside_collections(
+    config: LCSASConfig | None, join: TableJoin | None,
+) -> list[str]:
+    """#1318: the tables no collection lists, less the retired
+    repositories' (a collection must not list one)."""
+    if config is None or join is None:
+        return []
+    from lcsas.config.settings import tables_in_no_collection
+
+    found = []
+    for name in tables_in_no_collection(config):
+        try:
+            repo = join.find(name)
+        except ValueError:
+            repo = None
+        if repo is None or repo.status == "active":
+            found.append(name)
+    return found
+
+
+class LocationBehind(NamedTuple):
+    """#1314: a collection's location that lacks packs a stage for it
+    would take now."""
+
+    collection: str
+    location: str
+    packs: int
+    size_bytes: int
+    #: :func:`~lcsas.cli.common._oldest_pack_text` of them ("" unknown).
+    oldest: str
+    #: The collection has a minimum fill: a stage may keep a part-full
+    #: last volume for next time.
+    min_fill: bool
+
+    @property
+    def text(self) -> str:
+        """The line ``status`` and ``scan`` print for it."""
+        since = f", the oldest {self.oldest}" if self.oldest else ""
+        tail = (" With its minimum fill the stage may keep a part-full "
+                "last volume for next time; add --partial to stage it now."
+                if self.min_fill else "")
+        return (
+            f"{self.location} is behind: {self.packs} pack(s) "
+            f"({_size_text(self.size_bytes)}) of collection "
+            f"'{self.collection}' are on no disc there{since}. Until they "
+            f"are, the discs at {self.location} do not restore the newest "
+            f"backup. Stage them with 'lcsas stage --collection "
+            f"{self.collection}', then burn.{tail}"
+        )
+
+
+def locations_behind(
+    conn: sqlite3.Connection, config: LCSASConfig | None,
+    join: TableJoin | None = None,
+) -> list[LocationBehind]:
+    """#1314: each collection whose location lacks packs, by collection
+    name; empty without collections.
+
+    ``status`` counted only the packs on no volume anywhere.  With two
+    collections one location can lack packs the other holds: ``status``
+    then ended "Nothing waits to be staged or burned" and ``scan`` named
+    no next step, while that location's discs did not restore the newest
+    backup.  The packs counted are the ones ``lcsas stage --collection
+    NAME`` takes now, by the stage's own rule
+    (:func:`~lcsas.db.queries.get_unarchived_or_missing_at_location`,
+    the collection's active repositories): never the packs of a volume
+    staged for the location that waits for its disc (the burn is named
+    for those), so the line never sends the owner to "No packs need
+    staging."  A collection ``config check`` finds a problem with is
+    left out: the stage would refuse it, and ``config check`` says why.
+    """
+    if config is None or not config.collections:
+        return []
+    from lcsas.cli.commands.stage import _collection_catalog_check
+    from lcsas.db.queries import get_unarchived_or_missing_at_location
+
+    found = []
+    for name, collection in sorted(config.collections.items()):
+        try:
+            repo_ids, problems = _collection_catalog_check(
+                conn, config, collection, join)
+        except (OSError, ValueError):
+            continue
+        if problems or not repo_ids:
+            continue
+        wanted = set(repo_ids)
+        packs = [p for p in get_unarchived_or_missing_at_location(
+            conn, collection.location) if p.repo_id in wanted]
+        if packs:
+            found.append(LocationBehind(
+                name, collection.location, len(packs),
+                sum(p.size_bytes for p in packs), _oldest_pack_text(packs),
+                collection.min_fill_pct > 0))
+    return found
+
+
 def _single_disc_burn(
     single_disc_packs: list[Pack],
     live_map: dict[int, list[Volume]],
@@ -1231,6 +1327,10 @@ def _cmd_status(args: argparse.Namespace) -> int:
         incomplete_off_disc = (off_disc_clause(conn, incomplete)
                                if incomplete else "")
         to_stage = stageable_pack_count(conn)
+        # #1314: the collections whose location lacks packs.
+        behind = locations_behind(conn, config, status_join)
+        # #1318: the active repositories no collection lists.
+        outside = _outside_collections(config, status_join)
         # #1009: how many meta discs are in service, and where.
         from lcsas.db.meta_discs import (
             has_meta_discs_table,
@@ -1476,7 +1576,22 @@ def _cmd_status(args: argparse.Namespace) -> int:
             )
     # #1299: how long the second location has lagged.
     oldest_single = _oldest_pack_text(single_disc_packs)
-    if single_disc_packs and single_disc_burn:
+    if single_disc_packs and config is not None and config.collections:
+        # #1314: with collections the same volumes are not burned at the
+        # other location: it may keep another media type, other backup
+        # sets and a minimum fill.  Each collection is staged by itself.
+        logger.warning(
+            "WARNING: %d pack(s) (%s) exist on only one disc. Each "
+            "collection has its own volumes, so the second disc comes "
+            "from a stage of the collection that lacks them ('%s'), then "
+            "a burn; 'lcsas location list' shows which location is "
+            "behind. 'lcsas status --redundancy' lists them by volume.%s",
+            len(single_disc_packs),
+            _size_text(sum(p.size_bytes for p in single_disc_packs)),
+            stage_command(ANY_LOCATION),
+            f" The oldest was {oldest_single}." if oldest_single else "",
+        )
+    elif single_disc_packs and single_disc_burn:
         logger.warning(
             "WARNING: %d pack(s) (%s) exist on only one disc. To put them "
             "on a second disc at another location: while their burn "
@@ -1519,8 +1634,21 @@ def _cmd_status(args: argparse.Namespace) -> int:
             "WARNING: could not tell whether [repos.%s] is registered: %s. "
             "Check that the mirrors are mounted, then run 'lcsas status' "
             "again.", u.table, u.say)
+    # #1318: a repository no collection lists reaches no disc.
+    from lcsas.config.settings import no_collection_warning
+
+    for name in outside:
+        logger.warning("WARNING: %s", no_collection_warning(name))
     # #1009: name the next step.  A waiting burn is named above.
-    if to_stage:
+    # #1314: with collections, one line for each location that is behind:
+    # they cover the packs on no disc at all (every collection that
+    # lists their repository lacks them).  The packs of a repository no
+    # collection lists have the warning above.
+    for late in behind:
+        logger.info("Next: %s", late.text)
+    if behind or (outside and to_stage):
+        pass  # said above
+    elif to_stage:
         logger.info(
             "Next: %d pack(s) are on no disc and on no staged volume yet: "
             "stage them with '%s', then burn.", to_stage,

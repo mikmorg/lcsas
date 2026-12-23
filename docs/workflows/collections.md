@@ -185,6 +185,36 @@ they were not done, and still passes. Run it again after `lcsas init`,
 An unknown location or repository fails the check (exit 1). An unknown
 location gets a "did you mean" suggestion.
 
+A `[repos.<name>]` table that no collection lists in `repos` gets a
+warning, and the check still passes (#1318): "repository 'NAME' is in no
+collection: no [collections.<name>] table lists it in repos, so 'lcsas
+stage --collection' never puts its backups on a disc. ...". This is what
+happens when a repository is added later and the `repos` lists are not
+changed. `lcsas status` prints the same warning. A retired repository's
+table is not warned of: a collection must not list one.
+
+### What `status` and `scan` say when a location is behind
+
+With collections, `lcsas status` and `lcsas scan` name each collection
+whose location lacks packs a stage of it would take now (#1314,
+`locations_behind` in `src/lcsas/cli/commands/status.py`):
+
+```
+Next: Bank_Box is behind: 40 pack(s) (1.2 GB) of collection 'bank' are on
+no disc there, the oldest recorded 2026-11-20, 33 days ago. Until they
+are, the discs at Bank_Box do not restore the newest backup. Stage them
+with 'lcsas stage --collection bank', then burn.
+```
+
+A collection with a minimum fill also gets "add --partial to stage it
+now". The packs are counted by the stage's own rule, so packs on a volume
+staged for the location that waits for its disc are not counted: `status`
+names the burn for those. One location can be behind while another holds
+everything; "Nothing waits to be staged or burned" is not printed then.
+The warning for packs on only one disc does not say to burn the same
+volumes at the other location when the config has collections: each
+collection has its own volumes, media type and backup sets.
+
 **Source refs:** `cmd_config_check`, `_config_check_collections`,
 `_collection_catalog_check` (`src/lcsas/cli/commands/config.py` and `src/lcsas/cli/commands/stage.py`);
 `collection_password_errors` (`src/lcsas/config/settings.py`).

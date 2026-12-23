@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from lcsas.config.settings import LCSASConfig
+    from lcsas.config.table_join import TableJoin
 
 logger = get_logger()
 
@@ -253,10 +254,17 @@ def _config_check_collections(
     catalog exists, that each location and repository is registered.
     The catalog is never created here.
     """
-    from lcsas.config.settings import collection_password_errors
+    from lcsas.config.settings import (
+        collection_password_errors,
+        no_collection_warning,
+        tables_in_no_collection,
+    )
     from lcsas.exceptions import CatalogError, CatalogUnreadableError
 
     errors = collection_password_errors(config)
+    # #1318: a repository no collection lists reaches no disc.  A
+    # warning: the config is valid, and a set may be left out on purpose.
+    outside = tables_in_no_collection(config)
     db_path = _resolve_db_path(args, config)
     with ExitStack() as stack:
         try:
@@ -274,6 +282,8 @@ def _config_check_collections(
                 "again once the catalog is there.\nHint: %s", db_path,
                 e.recovery_hint or _no_catalog_hint(db_path),
             )
+            for name in outside:
+                logger.warning("WARNING: %s", no_collection_warning(name))
             return errors
         from lcsas.config.table_join import Reads, TableJoin
 
@@ -281,4 +291,17 @@ def _config_check_collections(
         for coll in config.collections.values():
             errors.extend(
                 _collection_catalog_check(conn, config, coll, join)[1])
+        for name in outside:
+            if not _retired_table(join, name):
+                logger.warning("WARNING: %s", no_collection_warning(name))
     return errors
+
+
+def _retired_table(join: TableJoin, name: str) -> bool:
+    """Whether the table *name* is a retired repository's: a collection
+    must not list one, so it is in none on purpose (#1318)."""
+    try:
+        repo = join.find(name)
+    except ValueError:
+        return False
+    return repo is not None and repo.status != "active"

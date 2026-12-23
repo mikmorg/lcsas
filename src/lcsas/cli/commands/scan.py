@@ -367,8 +367,12 @@ def cmd_scan(args: argparse.Namespace) -> int:
         # --repo scan names config tables only, so it says nothing.
         # A new join: this scan recorded mirror paths.
         from lcsas.config.mirrors import missing_repo_tables
-        gaps = [] if repo_filter else missing_repo_tables(
-            TableJoin.of(conn, config, reads=Reads.PATHS))
+        paths_join = TableJoin.of(conn, config, reads=Reads.PATHS)
+        gaps = [] if repo_filter else missing_repo_tables(paths_join)
+        # #1314: with collections, each location that is behind: one can
+        # lack packs the other holds, which "on no disc yet" never counts.
+        from lcsas.cli.commands.status import locations_behind
+        behind = locations_behind(conn, config, paths_join)
 
     # #1184: a table no catalog repository is joined to is in no scan
     # and on no disc: said at the end, where it is read, with the command
@@ -464,7 +468,12 @@ def cmd_scan(args: argparse.Namespace) -> int:
         )
     if gaps or unplaced:
         return 1 if unplaced else 0
-    if to_stage:
+    # #1314: one line for each location that is behind; they cover the
+    # packs on no disc yet (each collection that lists their repository
+    # lacks them).
+    for late in behind:
+        logger.info("Next: %s", late.text)
+    if to_stage and not behind:
         # #1009: the next step.
         logger.info(
             f"Next: stage the {to_stage} pack(s) that are on no disc yet "
