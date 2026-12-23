@@ -253,6 +253,39 @@ def write_repo_marker(repo_dir: Path, marker: RepoMarker) -> Path:
     return path
 
 
+def rewrite_marker_left_off(repo_dir: Path, left_off: int,
+                            left_off_newest: str = "") -> None:
+    """#1317: make the marker in *repo_dir* say what the set's list on
+    its disc leaves out now: ``left_off`` newer backups, the newest of
+    ``left_off_newest``; 0 takes the lines off.
+
+    For a volume kept from a stage that stopped part-way: its list was
+    cut to what the kept volumes complete, after the marker was written.
+    Every other line stays byte for byte, and the two lines go where
+    :func:`render_repo_marker` writes them (last), so the file is what a
+    stage with that list would have written.
+    """
+    if left_off < 0 or (left_off_newest and (
+            left_off == 0 or not LEFT_OFF_DATE.fullmatch(left_off_newest))):
+        raise ValueError(
+            f"bad left_off {left_off!r} / {left_off_newest!r}")
+    path = repo_dir / MARKER_FILENAME
+    lines = [
+        line for line in path.read_text(encoding="utf-8").split("\n")
+        if not line.startswith(("left_off=", "left_off_newest="))
+    ]
+    while lines and not lines[-1]:
+        lines.pop()
+    if left_off > 0:
+        lines.append(f"left_off={left_off}")
+        if left_off_newest:
+            lines.append(f"left_off_newest={left_off_newest}")
+    with open(path, "wb") as fh:
+        fh.write(("\n".join(lines) + "\n").encode("utf-8"))
+        fh.flush()
+        os.fsync(fh.fileno())
+
+
 def parse_repo_marker(text: str) -> dict[str, str]:
     """The ``key=value`` fields of a marker's text, read tolerantly.
 

@@ -15,10 +15,11 @@ of the same files, older):
 - the run again the note asks for works: the other location's disc,
   lower-numbered, replaces the copy, and the newest backup is restored;
 - S at the question for the newest data disc uses the META disc's
-  copies in a run again too, or says that the META disc is out;
+  copies in a run again too, or says that the META disc is out; so do
+  five empty answers there;
 - when the question for another data disc switches discs, the copy of
   ANOTHER set read from the disc given up is read again from the new
-  disc, unless that disc lists fewer backups of it.
+  disc, when that disc lists every backup of the copy and one more.
 
 Wine's cmd is not real cmd (see test_restore_bat_wine_smoke.py); the
 real-Windows runs are the windows-e2e job in CI.  Wine runs the copy to
@@ -87,8 +88,8 @@ STEPS = (
     " at the other location.  With no such disc, go on with this one.\r\n")
 CLOSING_STEPS = (
     " To restore the newest backup, run the restore again from the META\r\n"
-    " disc: when it asks for the newest data disc, put in the\r\n"
-    " highest-numbered disc kept at the other location.\r\n")
+    " disc, into a new, empty folder: when it asks for the newest data\r\n"
+    " disc, put in the highest-numbered disc kept at the other location.\r\n")
 LIST_STEPS = (
     " To list them, put in the highest-numbered disc kept at the other\r\n"
     " location and list the snapshots again.\r\n")
@@ -146,6 +147,20 @@ def _listed(set_dir: Path) -> list[str]:
     return sorted(p.name for p in (set_dir / "snapshots").iterdir())
 
 
+def _tools(prefix: _Wine, archive: _Archive, name: str) -> Path:
+    """``_tools_folder`` for a META disc that is read-only already.  The
+    copy to the tools folder keeps the modes of what it copies, and a
+    tools folder that cannot be written to is no tools folder: the
+    merge of a data disc's copy fails in it ("could not read ... on
+    that disc").  So the META disc is made read-only after the copy, as
+    the journey module's tests do."""
+    _make_writable(archive.meta)
+    try:
+        return _tools_folder(prefix, archive, name)
+    finally:
+        _make_read_only(archive.meta)
+
+
 class _TwoLocations:
     """The documents set, two backups, on the discs of two locations.
 
@@ -192,7 +207,7 @@ class _TwoLocations:
 
     def tools(self, prefix: _Wine, name: str) -> Path:
         """The tools folder as the copy from the META disc lays it out."""
-        return _tools_folder(prefix, _Archive(
+        return _tools(prefix, _Archive(
             self.meta, {LABEL_A: self.other, LABEL_B: self.behind},
             [self.docs]), name)
 
@@ -398,18 +413,29 @@ def test_the_run_again_with_the_other_locations_disc_restores_the_newest(
         discs.done()
 
 
-def test_a_lower_disc_of_the_same_location_changes_nothing(
-        request: pytest.FixtureRequest, tmp_path: Path) -> None:
+@pytest.mark.parametrize("case", ["no-more", "as-far-behind"])
+def test_a_lower_disc_that_is_not_ahead_changes_nothing(
+        request: pytest.FixtureRequest, tmp_path: Path, case: str) -> None:
     """A lower-numbered disc that lists no more than the copy does (the
     same location's earlier disc) leaves the copy as it was read from
-    the higher one, as before rc17."""
+    the higher one, as before rc17.  So does one that lists more but
+    says itself that it leaves out as many backups as the copy's disc
+    did: it is not the disc the reader was sent for (review V4)."""
+    from lcsas.staging.repo_marker import RepoMarker, write_repo_marker
+
     prefix = _prefix(request)
     discs = _TwoLocations(tmp_path)
     docs = discs.docs
     try:
-        # The other disc lists what the behind disc lists, no more.
-        (discs.other / "metadata" / docs.repo_id / "snapshots" / discs.newer).unlink()
-        tools = discs.tools(prefix, "lcsas-1317k")
+        other_set = discs.other / "metadata" / docs.repo_id
+        if case == "no-more":
+            # The other disc lists what the behind disc lists, no more.
+            (other_set / "snapshots" / discs.newer).unlink()
+        else:
+            write_repo_marker(other_set, RepoMarker(
+                repo_id=docs.repo_id, name=docs.name,
+                left_off=1, left_off_newest=NEWEST))
+        tools = discs.tools(prefix, f"lcsas-1317k-{case}")
         copy = tools / "metadata" / docs.repo_id
         shutil.rmtree(copy)
         shutil.copytree(discs.behind / "metadata" / docs.repo_id, copy)
@@ -417,7 +443,8 @@ def test_a_lower_disc_of_the_same_location_changes_nothing(
         tag.write_bytes(f"{LABEL_B}\r\n".encode())
         (tools / "merged-from.txt").write_bytes(f"{LABEL_B}\r\n".encode())
         _map_drive(prefix.prefix, "d", discs.meta)
-        run = _Run(prefix, "C:\\lcsas-1317k\\recovery\\scripts\\restore.bat",
+        run = _Run(prefix,
+                   f"C:\\lcsas-1317k-{case}\\recovery\\scripts\\restore.bat",
                    discs.env(LCSAS_RELOCATED="D:\\"))
         try:
             run.expect("Newest data disc: ")
@@ -527,7 +554,7 @@ class _NoneListed:
                 "LCSAS_PASSWORD": self.docs.password, **extra}
 
     def tools(self, prefix: _Wine, name: str) -> Path:
-        return _tools_folder(prefix, _Archive(
+        return _tools(prefix, _Archive(
             self.meta, {LABEL_A: self.other, LABEL_B: self.behind},
             [self.docs, self.photos]), name)
 
@@ -535,30 +562,32 @@ class _NoneListed:
         _make_writable(self.meta)
 
 
-@pytest.mark.parametrize("case", ["as-many", "fewer"])
+@pytest.mark.parametrize("case", ["more", "as-many", "fewer"])
 def test_the_switch_of_discs_reads_the_other_sets_again(
         request: pytest.FixtureRequest, tmp_path: Path, case: str) -> None:
     """The highest-numbered disc lists no backup of the documents set;
     the other location's disc, put in at the question, does.  Up to rc17
     the photos set's copy stayed as read from the first disc, and
     "Restore another backup set" restored that disc's list of it with
-    nothing said.  It is read again from the disc now used ("as-many").
-    Not when that disc lists fewer backups of the set than the copy
-    ("fewer"): the copy stays, as the older-disc question would leave
-    it."""
+    nothing said.  It is read again from the disc now used when that
+    disc lists every backup the copy lists and one more ("more").  Not
+    when it lists the same backups ("as-many": nothing to gain) or
+    fewer ("fewer"): the copy stays, as the older-disc question would
+    leave it (review V4)."""
     prefix = _prefix(request)
     discs = _NoneListed(tmp_path)
     docs, photos = discs.docs, discs.photos
     try:
+        first = discs.behind / "metadata" / photos.repo_id / "snapshots"
+        other = discs.other / "metadata" / photos.repo_id / "snapshots"
+        if case != "as-many":
+            (newer,) = _listed(photos.repo)
+            older = _add_older_backup(photos)
+            shutil.copy2(photos.repo / "snapshots" / older, other / older)
         if case == "fewer":
             # The first disc lists two backups of the photos set; the
             # other location's disc only the older of them.
-            (newer,) = _listed(photos.repo)
-            older = _add_older_backup(photos)
-            first = discs.behind / "metadata" / photos.repo_id / "snapshots"
             shutil.copy2(photos.repo / "snapshots" / older, first / older)
-            other = discs.other / "metadata" / photos.repo_id / "snapshots"
-            shutil.copy2(photos.repo / "snapshots" / older, other / older)
             (other / newer).unlink()
         tools = discs.tools(prefix, f"lcsas-1317s-{case}")
         _map_drive(prefix.prefix, "d", discs.meta)
@@ -590,34 +619,39 @@ def test_the_switch_of_discs_reads_the_other_sets_again(
         tag = (meta / f"{photos.repo_id}.from.txt").read_text().strip()
         index = [p.name for p in (meta / photos.repo_id / "index").iterdir()]
         reading = f"[lcsas-restore] reading the other backup sets on {LABEL_A}:\r\n"
-        if case == "as-many":
+        if case == "more":
             assert reading in took, took
             assert tag == LABEL_A
             assert "0" * 64 in index, index
+            assert len(_listed(meta / photos.repo_id)) == 2
         else:
             assert reading not in out, out
             assert tag == LABEL_B
             assert "0" * 64 not in index, index
-            assert len(_listed(meta / photos.repo_id)) == 2
+            assert len(_listed(meta / photos.repo_id)) == (
+                2 if case == "fewer" else 1)
         assert not (tools / "metadata-new").exists()
     finally:
         discs.done()
 
 
-@pytest.mark.parametrize("meta_in", [True, False])
+@pytest.mark.parametrize("meta_in, how", [
+    (True, "s"), (False, "s"), (True, "enter")])
 def test_s_uses_the_meta_discs_copies_in_a_run_again(
-        request: pytest.FixtureRequest, tmp_path: Path, meta_in: bool) -> None:
+        request: pytest.FixtureRequest, tmp_path: Path, meta_in: bool,
+        how: str) -> None:
     """The only data disc lists no backup of the set: the run ends with
     nothing restored and says the next step, a run again from the META
     disc with S at the question for the newest data disc.  That run
     uses the META disc's copy, which lists a backup: up to rc17 it kept
     the copy read from the data disc, and asked about that disc again.
     With the META disc out of the drive nothing can be read from it:
-    the copy stays, and that is said."""
+    the copy stays, and that is said.  Five empty answers there ("Going
+    on with the copies on the META disc.") do what S does ("enter")."""
     prefix = _prefix(request)
     discs = _NoneListed(tmp_path)
     docs = discs.docs
-    name = f"lcsas-1317m-{int(meta_in)}"
+    name = f"lcsas-1317m-{int(meta_in)}-{how}"
     try:
         tools = discs.tools(prefix, name)
         copy = tools / "metadata" / docs.repo_id
@@ -649,7 +683,11 @@ def test_s_uses_the_meta_discs_copies_in_a_run_again(
         _map_drive(prefix.prefix, "d", discs.meta if meta_in else discs.empty)
         run = _Run(prefix, script, discs.env())
         try:
-            run.answer("Newest data disc: ", "s")
+            if how == "s":
+                run.answer("Newest data disc: ", "s")
+            else:
+                for _ in range(5):
+                    run.answer("Newest data disc: ", "")
             # With the META disc's copy the folder is asked next; with
             # the data disc's, which lists none, another disc is.
             seen = run.answer("Restore to which folder?" if meta_in else ASK, "q")
@@ -660,7 +698,9 @@ def test_s_uses_the_meta_discs_copies_in_a_run_again(
         print(out)
         _assert_clean(out)
         assert rc == 65, f"rc={rc}\n{out}"
-        assert " Using the copies on the META disc.\r\n" in seen, seen
+        said = (" Using the copies on the META disc.\r\n" if how == "s"
+                else " Going on with the copies on the META disc.\r\n")
+        assert said in seen, seen
         if meta_in:
             assert "lists no backup" not in out, out
             assert "The META disc is not in the drive" not in out, out

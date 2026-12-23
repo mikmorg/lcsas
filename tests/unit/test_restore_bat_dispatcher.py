@@ -1796,6 +1796,16 @@ def test_restore_bat_says_what_a_disc_leaves_out_in_restore_shs_words():
     assert 'set "MK_LOD=!MK_LOD:"=#!"' in read
     assert read.index('set "MK_LOD=!MK_LOD:"=#!"') < read.index(
         'for /f "delims=0123456789" %%x in ("0%_T%") do set "LO_BAD=1"')
+    # Their lengths are tested on a padded copy, one character at a
+    # place that exists.  For a place past the end of the text wine's
+    # cmd gives the last character where Windows gives nothing, so a
+    # test such as "!MK_LO:~6!"=="" passes on Windows and never under
+    # wine: the note was not said there (CI, #1319).
+    assert read.index('set "LO_P=!MK_LO!#######"') + 1 == read.index(
+        'if not "!LO_P:~6,1!"=="#" goto :eof')
+    assert read.index('set "LO_P=!MK_LOD!#################"') + 1 == read.index(
+        'if not "!LO_P:~16,1!"=="#" goto :eof')
+    assert not [ln for ln in read if "MK_LO:~" in ln or "MK_LOD:~" in ln], read
     assert "marker_field \"$1\" left_off)" in restore_sh
     assert "marker_field \"$1\" left_off_newest)" in restore_sh
 
@@ -1807,8 +1817,8 @@ def test_restore_bat_says_what_a_disc_leaves_out_in_restore_shs_words():
         "it asks for the newest data disc, put in the highest-numbered disc kept",
         "at the other location.  With no such disc, go on with this one.",
         "To restore the newest backup, run the restore again from the META",
-        "disc: when it asks for the newest data disc, put in the",
-        "highest-numbered disc kept at the other location.",
+        "disc, into a new, empty folder: when it asks for the newest data",
+        "disc, put in the highest-numbered disc kept at the other location.",
         "To list them, put in the highest-numbered disc kept at the other",
         "location and list the snapshots again.",
         "Run the restore again with another data disc in: the highest-numbered",
@@ -1879,3 +1889,38 @@ def test_restore_bat_says_what_a_disc_leaves_out_in_restore_shs_words():
     assert 'call :merge_set "%~1"' in _label_body(content, ":empty_other")
     assert any('do call :retake_one "%%T"' in ln
                for ln in _label_body(content, ":merge_newest")), "retake"
+
+    # The endings that say "the copies on the META disc" do what S does
+    # (five empty answers; three with the disc taken out).
+    again = _label_body(content, ":newest_again")
+    assert again[again.index(
+        "echo  Going on with the copies on the META disc.") + 1:][:2] == [
+        "call :use_meta_copies", "goto :newest_done"]
+    tired = code.index(":newest_in_tired")
+    assert code[tired + 3:tired + 5] == [
+        "call :use_meta_copies", "goto :newest_done"], code[tired:tired + 5]
+    three = restore_sh.index("No data disc after three tries: the restore goes on")
+    assert "use_meta_copies\n" in restore_sh[three:three + 400]
+
+    # A copy is replaced only by a disc that lists every backup it lists
+    # and at least one more (review V4): in the run again the note asks
+    # for, and when the question for another data disc switches discs.
+    # The run again also needs a disc that says it leaves out fewer.
+    for label in (":retake_one", ":empty_other"):
+        body = _label_body(content, label)
+        files = body.index(
+            "for /f \"delims=\" %%F in ('dir /b /a-d \"%OS_SRC%\\snapshots\" "
+            "2^>nul') do call :older_file \"%%F\"")
+        assert body[files + 1] == "if defined OS_BAD goto :eof", label
+        assert body[files + 3] == "if %OS_M% leq %OS_N% goto :eof", label
+        assert 'set "OS_SRC=%TOOLS%\\metadata\\%~1"' in body, label
+    retake = _label_body(content, ":retake_one")
+    assert retake[retake.index('call :read_left_off "%OS_COPY%"') + 1:][:3] == [
+        "if not defined LO_N goto :retake_take",
+        "if %LO_N% geq %RT_N% goto :eof", ":retake_take"]
+    assert ('fewer_backups "$TOOLS/metadata/$_lo_id" "$TOP_DIR/metadata/$_lo_id" '
+            "|| continue") in restore_sh
+    assert ('fewer_backups "$TOOLS/metadata/$_el_other" "$_el_src" '
+            "|| continue") in restore_sh
+    assert ('if [ -n "$LEFT_OFF_N" ] && [ "$LEFT_OFF_N" -ge "$_lo_n" ]; '
+            "then continue; fi") in restore_sh

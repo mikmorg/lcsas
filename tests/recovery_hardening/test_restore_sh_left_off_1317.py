@@ -17,7 +17,7 @@ its list leaves out (``left_off=``, ``left_off_newest=``).  Here:
   so does a resumed run (without the steps);
 - the run again that the steps ask for uses the other location's disc,
   though its number is lower: following the screen alone reaches the
-  newest backup;
+  newest backup; a restore carried on (resume.sh) never changes lists;
 - S at the newest data disc question uses the copies on the META disc
   in a run again too (item 4);
 - when the question for another data disc switches discs, the other
@@ -101,8 +101,8 @@ STEPS = (
 #: ...and in the closing lines, after "Restore complete".
 CLOSING_STEPS = (
     " To restore the newest backup, run the restore again from the META\n"
-    " disc: when it asks for the newest data disc, put in the\n"
-    " highest-numbered disc kept at the other location.\n")
+    " disc, into a new, empty folder: when it asks for the newest data\n"
+    " disc, put in the highest-numbered disc kept at the other location.\n")
 LIST_STEPS = (
     "To list them, put in the highest-numbered disc kept at the other\n"
     "location and list the snapshots again.\n")
@@ -330,8 +330,11 @@ def _tools_copy(tmp_path: Path, label: str, tags: tuple[str, ...],
                 left_off: int = 0, set_id: str = DOCS_ID,
                 name: str = DOCS) -> Path:
     """The tools folder as an earlier run left it: the set's copy read
-    from the disc *label*."""
+    from the disc *label*, beside the tools copied from the META disc
+    (recovery/: a run that ends early removes a tools folder that holds
+    nothing of them)."""
     tools = tmp_path / "tools"
+    (tools / "recovery").mkdir(parents=True, exist_ok=True)
     for tag in tags or ("none",):
         copy = _set(tools, set_id, name, tag=tag)
     if not tags:
@@ -370,18 +373,41 @@ def test_the_other_locations_disc_replaces_a_copy_that_left_backups_out(
     assert "left_off" not in (copy / "LCSAS_BACKUP_SET.txt").read_text()
 
 
-@pytest.mark.parametrize("case", ["same-location", "nothing-left-off", "other-list"])
+def test_a_disc_that_is_less_behind_replaces_the_copy_and_says_its_own_note(
+        tmp_path: Path, shell: list[str]) -> None:
+    """The disc put in lists more and says it leaves out fewer backups
+    than the copy's disc did: it is used, and its own note is said."""
+    _meta_root, recovery = _single_drive(tmp_path)
+    copy = _tools_copy(tmp_path, BEHIND, ("old",), left_off=3)
+    _disc(tmp_path / "media", AHEAD, ("old", "new"), left_off=2)
+    res = _run(shell, recovery, _given(tmp_path, STUB_RC="1"),
+               target=tmp_path / "out")
+    assert res.returncode == 1, res.stderr
+    assert f"{AHEAD} lists more, and its list is used.\n" in res.stderr, res.stderr
+    assert "\n" + _note(AHEAD, 2) + STEPS in res.stderr, res.stderr
+    assert _listed(copy) == {"snapshots-old", "snapshots-new"}
+    assert "left_off=2\n" in (copy / "LCSAS_BACKUP_SET.txt").read_text()
+
+
+@pytest.mark.parametrize("case", [
+    "same-location", "nothing-left-off", "other-list", "as-far-behind",
+    "further-behind"])
 def test_a_lower_disc_does_not_replace_the_copy_otherwise(
         tmp_path: Path, shell: list[str], case: str) -> None:
     """A lower-numbered disc of the same location lists no more than
     the copy; a copy that left nothing out is the newest word (#952);
-    and a disc that lacks a backup the copy lists is not "more"."""
+    a disc that lacks a backup the copy lists is not "more" (after a
+    prune the two lists can each hold a backup the other lacks); and a
+    disc whose own marker says it leaves out as many backups, or more,
+    is not the disc the person was sent for (review V4)."""
     _meta_root, recovery = _single_drive(tmp_path)
     copy = _tools_copy(tmp_path, BEHIND, ("old",),
                        left_off=0 if case == "nothing-left-off" else 2)
     tags = {"same-location": ("old",), "nothing-left-off": ("old", "new"),
-            "other-list": ("new", "newer")}[case]
-    _disc(tmp_path / "media", SAME, tags)
+            "other-list": ("new", "newer"), "as-far-behind": ("old", "new"),
+            "further-behind": ("old", "new")}[case]
+    _disc(tmp_path / "media", SAME, tags,
+          left_off={"as-far-behind": 2, "further-behind": 5}.get(case, 0))
     res = _run(shell, recovery, _given(tmp_path, STUB_RC="1"),
                target=tmp_path / "out")
     assert res.returncode == 1, res.stderr
@@ -411,6 +437,12 @@ def test_two_locations_following_the_screen_reaches_the_newest_backup(
                LCSAS_PASSWORD=GOOD_PW, LCSAS_BACKUP_SET=DOCS_ID,
                LCSAS_ANOTHER_SET="0", HOME=str(tmp_path / "home"))
     (tmp_path / "home").mkdir()
+    # The tools folder as the relocation made it: with the tools in it,
+    # it outlives the quit below (an empty one is removed), and the run
+    # again finds the first disc's copy in it.
+    tools = tmp_path / "tools"
+    (tools / "recovery").mkdir(parents=True)
+    (tools / ".lcsas-tools").write_text("")
 
     first = _ShellSession(shell, [str(RESTORE_SH), str(recovery)], env)
     first.expect("highest-numbered one you have.")
@@ -424,6 +456,11 @@ def test_two_locations_following_the_screen_reaches_the_newest_backup(
     first.send("q\n")
     assert first.finish() == 65, first.text
     assert not _runs(tmp_path), first.text
+    # What the run again starts from: the copy read from the first disc.
+    copy = tools / "metadata" / DOCS_ID
+    assert (tools / "metadata" / ".from" / DOCS_ID).read_text().strip() == BEHIND
+    assert "left_off=1\n" in (copy / "LCSAS_BACKUP_SET.txt").read_text()
+    assert _listed(copy) == {"snapshots-old"}
 
     _put_in(tmp_path, None)                            # that disc out
     sentinel.write_text("# the META disc is in\n")     # the META disc in
@@ -435,12 +472,53 @@ def test_two_locations_following_the_screen_reaches_the_newest_backup(
     _put_in(tmp_path, ahead)                           # the other location's
     second.send("\n")
     second.expect(f"Found the data disc labelled {AHEAD}\n")
+    second.expect(f"\nThe list of backups of '{DOCS}' read from the disc labelled\n"
+                  f"{BEHIND} left out newer backups.  The disc labelled\n"
+                  f"{AHEAD} lists more, and its list is used.\n")
     second.expect(" Restore complete.")
     assert second.finish() == 0, second.text
     [run] = _runs(tmp_path)
     assert f"/{AHEAD}/metadata/{DOCS_ID} " in run, second.text
     assert "leaves out" not in second.text, second.text
     assert "restore the OLDER backup on this one" not in second.text, second.text
+
+
+def test_a_restore_carried_on_keeps_its_list_with_the_other_disc_in(
+        tmp_path: Path, shell: list[str]) -> None:
+    """Review V2.  The one-drive journey: the disc's copy of the set is
+    in the tools folder before the set is chosen, so when resume.sh is
+    written the copy is already that disc's.  resume.sh must be tied to
+    it all the same (LCSAS_RESUME=1): it was not, and a restore carried
+    on with the other location's disc in the drive took that disc's
+    list, so "latest" changed in the middle of a restore into one
+    folder.  resume.sh is the one the stopped run wrote."""
+    _meta_root, recovery = _single_drive(tmp_path)
+    _disc(tmp_path / "media", BEHIND, ("old",), left_off=1)
+    ahead = _disc(tmp_path / "shelf", AHEAD, ("old", "new"))
+    tools = tmp_path / "tools"
+    first = _run(shell, recovery, _given(tmp_path, STUB_RC="1"),
+                 target=tmp_path / "out")
+    assert first.returncode == 1, first.stderr
+    copy = tools / "metadata" / DOCS_ID
+    assert (tools / "metadata" / ".from" / DOCS_ID).read_text().strip() == BEHIND
+    resume = tools / "resume.sh"
+    assert "LCSAS_RESUME=1; export LCSAS_RESUME\n" in resume.read_text()
+
+    _put_in(tmp_path, ahead)              # the other location's disc in
+    resumed = subprocess.run(
+        [*shell, str(resume)], input="", capture_output=True, text=True,
+        env=_env(tmp_path, LCSAS_PASSWORD=GOOD_PW), timeout=60)
+    err = resumed.stderr
+    assert resumed.returncode == 0, err
+    assert f"repo={copy} " in _runs(tmp_path)[-1], err
+    assert "lists more, and its list is used" not in err, err
+    assert _listed(copy) == {"snapshots-old"}
+    assert (tools / "metadata" / ".from" / DOCS_ID).read_text().strip() == BEHIND
+    # The same backup, so the note is the first disc's, with the step
+    # for a finished restore.
+    assert "\n" + _note(BEHIND, 1) in err, err
+    assert "To restore the newest backup: quit" not in err, err
+    assert _note(BEHIND, 1, indent=" ") + CLOSING_STEPS in err, err
 
 
 # ── item 4: S, and the endings ──────────────────────────────────────
@@ -458,6 +536,13 @@ def test_s_uses_the_copies_on_the_meta_disc_in_a_run_again(
     said."""
     meta, recovery = _single_drive(tmp_path)
     copy = _tools_copy(tmp_path, BEHIND, ())
+    # Review V7d: the copy was kept with S at the older-disc question in
+    # an earlier run.  Made again from the META disc, it is no longer
+    # the copy the person chose: left in .kept-sets it would outrank
+    # every data disc in the runs after this one.
+    kept = tmp_path / "tools" / "metadata" / ".kept-sets"
+    if meta_in:
+        kept.write_text(f"{DOCS_ID}\n{PHOTOS_ID}\n")
     env = _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_RELOCATED=str(meta),
                LCSAS_PASSWORD=GOOD_PW, LCSAS_BACKUP_SET=DOCS_ID,
                LCSAS_ANOTHER_SET="0", STUB_RC="1")
@@ -476,6 +561,7 @@ def test_s_uses_the_copies_on_the_meta_disc_in_a_run_again(
         assert len(_runs(tmp_path)) == 1, s.text
         assert _listed(copy) == {"snapshots-meta"}
         assert not tag.exists()
+        assert kept.read_text() == f"{PHOTOS_ID}\n"
         return
     s.expect("The META disc is not in the drive, so the copies read from the\n"
              f"data disc labelled {BEHIND} are used.\n")
@@ -485,6 +571,38 @@ def test_s_uses_the_copies_on_the_meta_disc_in_a_run_again(
     assert s.finish() == 65, s.text
     assert not _runs(tmp_path), s.text
     assert tag.exists() and not _listed(copy)
+
+
+def test_three_tries_with_no_disc_use_the_meta_copies_as_s_does(
+        tmp_path: Path, shell: list[str]) -> None:
+    """A data disc is in at the start and is taken out; the third ENTER
+    with none in "goes on with the copies on the META disc".  In a run
+    again the tools folder's copy read from a data disc went on being
+    used all the same: the copy is now made again from the META disc,
+    as S does."""
+    meta, recovery = _single_drive(tmp_path)
+    copy = _tools_copy(tmp_path, BEHIND, ())
+    (tmp_path / "shelf").mkdir()
+    _disc(tmp_path / "media", SAME, ("old",))
+    env = _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_RELOCATED=str(meta),
+               LCSAS_PASSWORD=GOOD_PW, LCSAS_BACKUP_SET=DOCS_ID,
+               LCSAS_ANOTHER_SET="0", STUB_RC="1")
+    s = _ShellSession(
+        shell, [str(RESTORE_SH), "--restore-folder", str(tmp_path / "out"),
+                str(recovery)], env)
+    s.expect("Otherwise put in the higher one, then press ENTER. ")
+    _put_in(tmp_path, None)
+    for _ in range(2):
+        s.send("\n")
+        s.expect("Put in the highest-numbered data disc you have, then press ENTER. ")
+    s.send("\n")
+    s.expect("No data disc after three tries: the restore goes on with the\n"
+             "copies on the META disc, and asks for the discs it needs.\n")
+    assert s.finish() == 1, s.text
+    assert "lists no backup" not in s.text, s.text
+    assert len(_runs(tmp_path)) == 1, s.text
+    assert _listed(copy) == {"snapshots-meta"}
+    assert not (tmp_path / "tools" / "metadata" / ".from" / DOCS_ID).exists()
 
 
 # ── item 5: the other sets' copies from the disc given up ───────────
@@ -545,18 +663,28 @@ def test_switching_discs_takes_the_other_sets_from_the_new_disc_too(
         assert want in run, nxt.stderr
 
 
-def test_switching_discs_keeps_a_copy_the_new_disc_lists_less_of(
-        tmp_path: Path, shell: list[str]) -> None:
-    """The disc given up lists MORE backups of the photos than the disc
-    now used: that copy stays the newest word on the photos, as the
-    older-disc question would leave it."""
+@pytest.mark.parametrize("given_up, now_used", [
+    (("old", "new"), ("old",)),
+    (("old",), ("old",)),
+    (("old", "pruned-there"), ("old", "pruned-here")),
+], ids=["fewer", "the-same", "other-ones"])
+def test_switching_discs_keeps_a_copy_the_new_disc_does_not_list_more_of(
+        tmp_path: Path, shell: list[str], given_up: tuple[str, ...],
+        now_used: tuple[str, ...]) -> None:
+    """A copy is replaced only when the disc now used lists every backup
+    it lists and at least one more (review V4).  The disc given up lists
+    MORE backups of the photos, the same ones, or (after a prune) one
+    the disc now used lacks while that disc has one of its own: the
+    copy stays the word on the photos, as the older-disc question would
+    leave it."""
     recovery = _meta(tmp_path / "meta")
     shelf = tmp_path / "shelf"
     behind = _disc(shelf, BEHIND, ())
-    _set(behind, PHOTOS_ID, PHOTOS, tag="old")
-    _set(behind, PHOTOS_ID, PHOTOS, tag="new")
+    for tag in given_up:
+        _set(behind, PHOTOS_ID, PHOTOS, tag=tag)
     ahead = _disc(shelf, AHEAD, ("a",))
-    _set(ahead, PHOTOS_ID, PHOTOS, tag="old")
+    for tag in now_used:
+        _set(ahead, PHOTOS_ID, PHOTOS, tag=tag)
     (tmp_path / "media").mkdir()
     _put_in(tmp_path, behind)
     tools = tmp_path / "tools"
@@ -574,7 +702,7 @@ def test_switching_discs_keeps_a_copy_the_new_disc_lists_less_of(
     assert s.finish() == 1, s.text
     assert (tools / "metadata" / ".from" / PHOTOS_ID).read_text().strip() == BEHIND
     assert _listed(tools / "metadata" / PHOTOS_ID) == {
-        "snapshots-old", "snapshots-new"}
+        f"snapshots-{tag}" for tag in given_up}
 
 
 # ── item 7: a later tier reads the tools folder's copy ──────────────

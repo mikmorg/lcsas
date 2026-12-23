@@ -771,11 +771,13 @@ and the password, the script says so, with what to do:
 The run again uses that disc's list, though its number is lower.  The
 first three lines come again in the frame at the end of the restore,
 with the same step, and under the list of --list-snapshots.  Not said
-when you named a backup with --snapshot.  The count and the date are
-what the disc knew when it was made.  A disc cannot say that its
-location got no new discs at all since then: the estate card says
-where the discs are, and "THE NEWEST DATA DISC FIRST" what to do
-then.
+when you named a backup with --snapshot.  After a restore that has
+finished, the run again goes into a new, empty folder, as the frame
+says: in the folder just restored, a file deleted between the two
+backups would stay.  The count and the date are what the disc knew
+when it was made.  A disc cannot say that its location got no new
+discs at all since then: the estate card says where the discs are,
+and "THE NEWEST DATA DISC FIRST" what to do then.
 
 A data disc that knows fewer backups of a set than the copy in hand
 (the META disc's, or one read from a newer disc) is not used without a

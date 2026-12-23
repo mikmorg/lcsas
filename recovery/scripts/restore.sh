@@ -2549,6 +2549,8 @@ highest_disc_question() {
             if [ "$_hd_n" -ge 3 ]; then
                 printf 'No data disc after three tries: the restore goes on with the\n' >&2
                 printf 'copies on the META disc, and asks for the discs it needs.\n' >&2
+                # #1317: as S at the newest data disc question does.
+                use_meta_copies
                 return 0
             fi
             say_no_data_disc
@@ -2618,7 +2620,23 @@ use_meta_copies() {
             break
         done
         if [ -n "$_um_src" ]; then
-            if copy_tree "$_um_src" "$_um_dst"; then rm -f "$_um_tag"; fi
+            if copy_tree "$_um_src" "$_um_dst"; then
+                rm -f "$_um_tag"
+                # The copy the person chose to keep (S at the
+                # older-disc question, .kept-sets) is gone with it: the
+                # META disc's copy must not outrank every data disc in
+                # the runs after this one.
+                _um_kept="$TOOLS/metadata/.kept-sets"
+                if [ -f "$_um_kept" ]; then
+                    if { grep -vxF -- "$_um_id" "$_um_kept" || true; } \
+                           > "$_um_kept.new" 2>/dev/null; then
+                        mv -f "$_um_kept.new" "$_um_kept" 2>/dev/null \
+                            || rm -f "$_um_kept.new"
+                    else
+                        rm -f "$_um_kept.new"
+                    fi
+                fi
+            fi
         elif [ -n "${META_DISC:-}" ] && ! meta_disc_is_live; then
             _um_out="$(clean_text < "$_um_tag")"
         fi
@@ -2627,7 +2645,7 @@ use_meta_copies() {
         printf 'The META disc is not in the drive, so the copies read from the\n' >&2
         printf 'data disc labelled %s are used.\n' "$_um_out" >&2
     fi
-    unset _um_tag _um_id _um_dst _um_src _um_c _um_out
+    unset _um_tag _um_id _um_dst _um_src _um_c _um_out _um_kept
 }
 # With no restore program here (#1171), no data disc can be read: the
 # newest one is not asked for, nor the highest one about a data disc in
@@ -2876,11 +2894,23 @@ older_sets() {
 # before the older-disc question: when the newest labelled data disc in
 # now is another disc than the one a set's copy was read from, that
 # copy's marker says newer backups were left off it, and the disc in
-# now lists every backup the copy lists and more, the copy's tag goes.
-# The disc's copy then replaces it (below), whatever its number.  A
-# lower-numbered disc of the same location lists no more than the copy
-# does, and changes nothing.  Not in a resumed run, and not for a copy
-# the person chose to keep (S at the older-disc question).
+# now lists every backup the copy lists and at least one more, the
+# copy's tag goes.  The disc's copy then replaces it (below), whatever
+# its number.  Only for a disc whose own marker says it leaves out
+# nothing, or fewer backups than the copy's does: a disc that is as far
+# behind is not the one the person was sent for.
+# What the script cannot see without the password is the DATE of a
+# backup: the disc's extra backups are taken to be newer ones.  A
+# lower-numbered disc of the SAME location usually lists no more than
+# the copy and changes nothing; after a prune it can list a backup the
+# copy no longer does (VOLUME_INFO.txt sends the reader to such a disc
+# when the newest lists none).  When it also lists every backup of the
+# copy it is taken, and the note is not said again.  The backup
+# restored is then the same one, unless a backup newer than it was
+# removed on purpose after that disc was made: a limit of this rule.
+# Not in a resumed run (resume.sh sets LCSAS_RESUME=1 whenever the copy
+# is the one the stopped run used), and not for a copy the person chose
+# to keep (S at the older-disc question).
 if [ -n "$TOOLS" ] && [ "${LCSAS_RESUME:-0}" != 1 ] \
    && [ -d "$TOOLS/metadata/.from" ]; then
     top_disc
@@ -2893,18 +2923,21 @@ if [ -n "$TOOLS" ] && [ "${LCSAS_RESUME:-0}" != 1 ] \
         [ "$_lo_from" != "$TOP_LABEL" ] || continue
         left_off "$TOOLS/metadata/$_lo_id"
         [ -n "$LEFT_OFF_N" ] || continue
+        _lo_n="$LEFT_OFF_N"
         if [ ! -d "$TOP_DIR/metadata/$_lo_id/keys" ] \
            || [ ! -d "$TOP_DIR/metadata/$_lo_id/index" ]; then
             continue
         fi
         fewer_backups "$TOOLS/metadata/$_lo_id" "$TOP_DIR/metadata/$_lo_id" || continue
+        left_off "$TOP_DIR/metadata/$_lo_id"
+        if [ -n "$LEFT_OFF_N" ] && [ "$LEFT_OFF_N" -ge "$_lo_n" ]; then continue; fi
         rm -f "$_lo_tag"
         printf "\nThe list of backups of '%s' read from the disc labelled\n" \
                "$(set_label "$TOP_DIR/metadata/$_lo_id")" >&2
         printf '%s left out newer backups.  The disc labelled\n' "$_lo_from" >&2
         printf '%s lists more, and its list is used.\n' "$TOP_LABEL" >&2
     done
-    unset _lo_tag _lo_id _lo_from
+    unset _lo_tag _lo_id _lo_from _lo_n
 fi
 
 if [ "${LCSAS_RESUME:-0}" != 1 ]; then
@@ -3655,11 +3688,13 @@ if [ -n "$_el_lab" ]; then
     # Tagged with its label, which is the higher one, they went on
     # ranking above the disc now used: "Restore another backup set"
     # restored that disc's older list of the next set with nothing
-    # said.  Each is made again from the disc now used, as if the
-    # restore had started with it.  Not a set of which this disc lists
-    # fewer backups than the copy does (the copy stays the newest word
-    # on that set, as the older-disc question would leave it), nor one
-    # the person chose to keep, nor one this disc does not hold.
+    # said.  Each is made again from the disc now used, when that disc
+    # lists every backup the copy lists and at least one more.  A set
+    # of which it lists the same backups, fewer, or other ones (after a
+    # prune the two lists can each hold a backup the other lacks, and
+    # without the password the script cannot tell which is newer) keeps
+    # its copy, as the older-disc question would leave it; so does one
+    # the person chose to keep, and one this disc does not hold.
     if [ -n "$TOOLS" ] && [ -d "$TOOLS/metadata/.from" ]; then
         for _el_tag in "$TOOLS/metadata/.from"/*; do
             [ -f "$_el_tag" ] || continue
@@ -3669,7 +3704,7 @@ if [ -n "$_el_lab" ]; then
             kept "$_el_other" && continue
             _el_src="$TOP_DIR/metadata/$_el_other"
             if [ ! -d "$_el_src/keys" ] || [ ! -d "$_el_src/index" ]; then continue; fi
-            fewer_backups "$_el_src" "$TOOLS/metadata/$_el_other" && continue
+            fewer_backups "$TOOLS/metadata/$_el_other" "$_el_src" || continue
             rm -f "$_el_tag"
             merge_set_metadata "$_el_src" "$TOP_LABEL" || true
         done
@@ -4288,6 +4323,9 @@ t2_ask() {
                "$(printf '%s\n' "$_tq_labels" | awk 'NR > 1 { printf ", " } { printf "%s", $0 }')" >&2
         return 1
     fi
+    # #1317: from here on the disc in a drive may be another one
+    # (repo_from_copy).
+    T2_ASKED=1
     printf '\n[tier 2] %s pack(s) of the backup set are on discs not in a drive.  A disc\n' "$_tq_n" >&2
     printf '         named below that you do not have, or that was never made (a burn\n' >&2
     printf '         session stopped before it was burned), can be skipped with s.\n' >&2
@@ -5225,13 +5263,14 @@ TARGET_ABS="$(cd "$RESTORE_FOLDER" && pwd)"
 # disc is in.  The first restore program reads the set's lists when it
 # starts, with the starting disc in.  A program started LATER (tier 2
 # after tier 1, tier 3 after tier 1 or after tiers 2 and 2b asked for
-# discs) read the list of the disc in by then: "latest" could be
+# discs, T2_ASKED) read the list of the disc in by then: "latest" could be
 # another backup, and with LCSAS_TIER_FALLBACK=1 a second backup was
 # restored over the first one's files.  repo_from_copy points $REPO at
 # the copy before any such program starts, as a resumed run reads it.
 # Not for a set whose folder holds its own data/ (a repository copied
 # whole, read where it is: the copy has no data/).
 REPO_COPY=""
+T2_ASKED=0
 repo_from_copy() {
     if [ -n "$REPO_COPY" ] && [ ! -d "$REPO/data" ] \
        && [ -d "$REPO_COPY/keys" ] && [ -d "$REPO_COPY/index" ]; then
@@ -5262,6 +5301,16 @@ if [ -n "$TOOLS" ] && [ "$LIST_SNAPSHOTS" != 1 ]; then
                 elif [ -n "$_rs_lab" ] && [ -f "$TOOLS/metadata/.from/${REPO##*/}" ] \
                      && [ "$(clean_text < "$TOOLS/metadata/.from/${REPO##*/}")" = "$_rs_lab" ]; then
                     REPO_COPY="$_rs_copy"
+                    # The copy already holds what $REPO holds, so
+                    # resume.sh is tied to it here too.  On the
+                    # one-drive journey this is the usual case (the
+                    # newest disc's copy was made before the set was
+                    # chosen, so the merge just above left it alone),
+                    # and resume.sh had no LCSAS_RESUME=1: a restore
+                    # carried on with another disc in the drive took
+                    # that disc's list, and "latest" could change in
+                    # the middle of a restore into one folder.
+                    _rs_frozen=1
                 fi
             fi
             unset _rs_lab _rs_copy ;;
@@ -6171,8 +6220,8 @@ say_restored() {
         # when its copy was taken, and again here, with what to do.
         say_left_off "$LEFT_OFF_LABEL" "$SET_NAME" ' '
         printf ' To restore the newest backup, run the restore again from the META\n' >&2
-        printf ' disc: when it asks for the newest data disc, put in the\n' >&2
-        printf ' highest-numbered disc kept at the other location.\n' >&2
+        printf ' disc, into a new, empty folder: when it asks for the newest data\n' >&2
+        printf ' disc, put in the highest-numbered disc kept at the other location.\n' >&2
     fi
     printf '============================================================\n' >&2
 }
@@ -6640,9 +6689,11 @@ if [ -n "$_t2_bin$_t2b_bin" ]; then
         _t2_bin=""; _t2b_bin=""; T2_SKIPPED=1
         printf '         Trying the next tool.\n' >&2
     fi
-    # #1317: t2_assemble asked for discs (and so does tier 2's failure
-    # leave another disc in): tier 3 reads the tools folder's copy.
-    repo_from_copy
+    # #1317: when t2_assemble asked for discs (t2_ask), another disc
+    # may be in by now: tier 3 then reads the tools folder's copy.
+    # Not otherwise: with no tier 1 and no disc asked for, tier 3 is
+    # the first program to read the set, from its own folder.
+    if [ "${T2_ASKED:-0}" = 1 ]; then repo_from_copy; fi
 fi
 if [ -n "$_t2_bin" ]; then
     printf '[tier 2] using vendored rustic-static (%s)\n' "$TARGET" >&2

@@ -297,10 +297,13 @@ in this order.  Each one says how to answer.
      The first three lines come again in the frame at the end of the
      restore, with the same step, and under the list of
      --list-snapshots.  Not said when you named a backup with
-     --snapshot.  The count and the date are what the disc knew when
-     it was made.  A disc cannot say that its location got no new
-     discs at all since then: the estate card says where the discs
-     are, and "WHICH DISC DO I START WITH?" what to do then.
+     --snapshot.  After a restore that has finished, the run again
+     goes into a new, empty folder, as the frame says: in the folder
+     just restored, a file deleted between the two backups would
+     stay.  The count and the date are what the disc knew when it was
+     made.  A disc cannot say that its location got no new discs at
+     all since then: the estate card says where the discs are, and
+     "WHICH DISC DO I START WITH?" what to do then.
 
   3. The folder to restore into.  restore.sh offers one:
          Restore to which folder? (ENTER: /home/alice/restored; Q then ENTER: stop):
