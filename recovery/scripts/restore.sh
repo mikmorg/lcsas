@@ -6610,7 +6610,10 @@ stage_drop() {
         _sd_line=""
         [ ! -f "$STAGE/READ_ME.txt" ] \
             || IFS= read -r _sd_line < "$STAGE/READ_ME.txt" || true
-        [ "$_sd_line" = "$STAGE_NOTE" ] || return 1
+        # An empty note: a power cut can lose what was just written.
+        [ "$_sd_line" = "$STAGE_NOTE" ] \
+            || { [ -f "$STAGE/READ_ME.txt" ] && [ ! -s "$STAGE/READ_ME.txt" ]; } \
+            || return 1
     fi
     # The note goes last: a removal that is stopped can be done again.  A
     # restored folder can be read-only, or closed to its owner.

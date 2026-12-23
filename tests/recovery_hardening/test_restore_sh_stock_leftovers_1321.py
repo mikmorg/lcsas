@@ -174,6 +174,8 @@ def test_a_killed_run_then_a_second_run(tmp_path: Path, reader: str) -> None:
     (fx.recovery / "bin" / HOST_TARGET / "rustic-static").unlink()
     if reader == "tier 1":
         _tier_1(fx)
+        # A power cut can lose what was just written: the note is empty.
+        (fx.target / STAGE / "READ_ME.txt").write_text("")
     res = _go(fx, "fail", LCSAS_TOOLS_DIR=str(tmp_path / "other-tools"),
               LCSAS_FORCE_NONEMPTY_RESTORE_FOLDER="0")
     assert res.returncode == 0, res.stderr
