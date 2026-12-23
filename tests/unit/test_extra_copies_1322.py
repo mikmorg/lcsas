@@ -526,7 +526,9 @@ class TestStage:
         assert len(_sizes_on(db)) == 1
 
     def test_only_the_last_volume_is_filled(self, tmp_path) -> None:
-        big = tiny_pack_space() * 45 // 100
+        # Two to a volume: 40% of the pack space of an archive with no
+        # mirror, more than the space beside the two mirrors here.
+        big = tiny_pack_space() * 40 // 100
         cfg, db = _setup(tmp_path, _BOX, sizes={"fam": [1000], "work": []})
         assert _stage(cfg, "--collection", "box") == 0
         _burned(db)
@@ -578,7 +580,8 @@ class TestStage:
         assert " + 1 extra copy) on TEST_TINY" in out
         # The mirror's file is as it was: only the staged link went.
         assert bad.read_bytes() == b"Z" * 2000
-        assert not list((db.parent / "staging").glob(f"*/*/data/*/{bad.name}"))
+        assert [p.parents[2].name for p in (db.parent / "staging").glob(
+            f"*/*/data/*/{bad.name}")] == ["T_TEST_TINY_2026_0001"]
 
     def test_no_room_in_the_staging_area_drops_them(
         self, box, capsys, monkeypatch,

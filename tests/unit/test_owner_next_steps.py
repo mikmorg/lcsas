@@ -405,6 +405,7 @@ def test_stage_ends_with_the_burn_command_and_sizes_in_mb(two, tmp_path, caplog)
         session_id="S", media_type=MediaType.TEST_TINY,
         staging_dir=iso.parent,
         manifests=[SimpleNamespace(iso_path=iso, selected_packs=[1, 2, 3],
+                                   extra_copies=[],
                                    volume_label="VOL_NEW",
                                    media_type=MediaType.TEST_TINY)],
     )
