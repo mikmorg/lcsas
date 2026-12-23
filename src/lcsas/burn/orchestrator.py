@@ -1316,7 +1316,7 @@ class BurnOrchestrator:
             holding = discs_holding(self._conn, [p.sha256 for p in failed])
             _logger.warning(
                 "WARNING: %d pack file(s) in the mirror are damaged or "
-                "cannot be read, so %s gets no extra copy of them. Its new "
+                "could not be copied, so %s gets no extra copy of them. Its new "
                 "packs are not affected, and the stage goes on. Check the "
                 "mirror with 'rustic check --read-data', and copy each file "
                 "back from a disc that holds the pack:\n%s",
