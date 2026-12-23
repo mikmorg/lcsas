@@ -4288,6 +4288,9 @@ t2_ask() {
                "$(printf '%s\n' "$_tq_labels" | awk 'NR > 1 { printf ", " } { printf "%s", $0 }')" >&2
         return 1
     fi
+    # #1317: from here on the disc in a drive may be another one
+    # (repo_from_copy).
+    T2_ASKED=1
     printf '\n[tier 2] %s pack(s) of the backup set are on discs not in a drive.  A disc\n' "$_tq_n" >&2
     printf '         named below that you do not have, or that was never made (a burn\n' >&2
     printf '         session stopped before it was burned), can be skipped with s.\n' >&2
@@ -5225,13 +5228,14 @@ TARGET_ABS="$(cd "$RESTORE_FOLDER" && pwd)"
 # disc is in.  The first restore program reads the set's lists when it
 # starts, with the starting disc in.  A program started LATER (tier 2
 # after tier 1, tier 3 after tier 1 or after tiers 2 and 2b asked for
-# discs) read the list of the disc in by then: "latest" could be
+# discs, T2_ASKED) read the list of the disc in by then: "latest" could be
 # another backup, and with LCSAS_TIER_FALLBACK=1 a second backup was
 # restored over the first one's files.  repo_from_copy points $REPO at
 # the copy before any such program starts, as a resumed run reads it.
 # Not for a set whose folder holds its own data/ (a repository copied
 # whole, read where it is: the copy has no data/).
 REPO_COPY=""
+T2_ASKED=0
 repo_from_copy() {
     if [ -n "$REPO_COPY" ] && [ ! -d "$REPO/data" ] \
        && [ -d "$REPO_COPY/keys" ] && [ -d "$REPO_COPY/index" ]; then
@@ -6640,9 +6644,11 @@ if [ -n "$_t2_bin$_t2b_bin" ]; then
         _t2_bin=""; _t2b_bin=""; T2_SKIPPED=1
         printf '         Trying the next tool.\n' >&2
     fi
-    # #1317: t2_assemble asked for discs (and so does tier 2's failure
-    # leave another disc in): tier 3 reads the tools folder's copy.
-    repo_from_copy
+    # #1317: when t2_assemble asked for discs (t2_ask), another disc
+    # may be in by now: tier 3 then reads the tools folder's copy.
+    # Not otherwise: with no tier 1 and no disc asked for, tier 3 is
+    # the first program to read the set, from its own folder.
+    if [ "${T2_ASKED:-0}" = 1 ]; then repo_from_copy; fi
 fi
 if [ -n "$_t2_bin" ]; then
     printf '[tier 2] using vendored rustic-static (%s)\n' "$TARGET" >&2
