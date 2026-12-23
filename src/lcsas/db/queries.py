@@ -245,6 +245,73 @@ def get_volumes_for_pack(
     return [_row_to_volume(r) for r in rows]
 
 
+class _Holder(NamedTuple):
+    """A volume a pick list may take a pack from."""
+
+    label: str
+    volume_id: int
+    durable: bool
+
+
+def _holder(row: sqlite3.Row) -> _Holder:
+    return _Holder(str(row["vol_label"]), int(row["volume_id"]),
+                   row["vol_status"] in DURABLE_VOLUME_STATUSES)
+
+
+def _assign_volumes(
+    holders: dict[str, list[_Holder]],
+) -> dict[str, _Holder]:
+    """The volume to take each pack from, for a pick list.
+
+    *holders* lists, per pack ID, the volumes that hold it, the preferred
+    one first.  #1322: with extra copies a pack is on several discs of
+    one location, and the preferred volume of each pack alone could name
+    more discs than the packs need: a verified disc of extra copies, say,
+    beside the disc that has them all.  So two assignments are compared,
+    the preferred volume of each pack and the oldest (the lowest volume
+    ID, where a pack was before it had an extra copy), each without the
+    volumes it does not need; the one that names fewer discs is taken,
+    the first when they are even.  Extra copies thus never make a pick
+    list longer.  A never-burned volume is named only for a pack no
+    durable volume holds.
+    """
+    preferred = {sha: found[0] for sha, found in holders.items()}
+    oldest = {
+        sha: min(found, key=lambda h: (not h.durable, h.volume_id))
+        for sha, found in holders.items()
+    }
+    first, second = (_without_needless(a, holders)
+                     for a in (preferred, oldest))
+    fewer = len(set(second.values())) < len(set(first.values()))
+    return second if fewer else first
+
+
+def _without_needless(
+    assigned: dict[str, _Holder], holders: dict[str, list[_Holder]],
+) -> dict[str, _Holder]:
+    """*assigned* without each volume whose packs the other volumes named
+    hold too, the one with the fewest packs tried first."""
+    groups: dict[_Holder, list[str]] = {}
+    for sha, holder in assigned.items():
+        groups.setdefault(holder, []).append(sha)
+    order = sorted(groups, key=lambda h: h.volume_id, reverse=True)
+    for holder in sorted(order, key=lambda h: len(groups[h])):
+        moved: dict[str, _Holder] = {}
+        for sha in groups[holder]:
+            other = next(
+                (h for h in holders[sha] if h != holder and h in groups
+                 and (h.durable or not holder.durable)), None)
+            if other is None:
+                break
+            moved[sha] = other
+        else:
+            del groups[holder]
+            for sha, other in moved.items():
+                groups[other].append(sha)
+    where = {sha: holder for holder, shas in groups.items() for sha in shas}
+    return {sha: where[sha] for sha in assigned}
+
+
 def get_pick_list(
     conn: sqlite3.Connection,
     pack_sha256_list: list[str],
@@ -257,7 +324,8 @@ def get_pick_list(
 
     Prefers non-DEPRECATED/DESTROYED volumes. If a pack exists on multiple
     volumes, prefers durable (BURNED/VERIFIED/CONSOLIDATING) volumes over
-    never-burned STAGING/BURNING ones, then alphabetical order.
+    never-burned STAGING/BURNING ones, then alphabetical order, unless
+    fewer discs do (:func:`_assign_volumes`).
 
     STAGING/BURNING volumes are deliberately NOT excluded: every disc
     catalog lists its own volume as STAGING (the catalog is
@@ -273,10 +341,9 @@ def get_pick_list(
     if not pack_sha256_list:
         return {}
 
-    # Deduplicate: each pack assigned to one volume only.
     # Process in batches to avoid SQLite variable limit.
-    seen_packs: set[str] = set()
-    result: dict[str, list[Pack]] = {}
+    packs: dict[str, Pack] = {}
+    holders: dict[str, list[_Holder]] = {}
 
     for batch_start in range(0, len(pack_sha256_list), _SQLITE_BATCH):
         batch = pack_sha256_list[batch_start : batch_start + _SQLITE_BATCH]
@@ -300,12 +367,13 @@ def get_pick_list(
 
         for row in rows:
             pack = _row_to_pack(row)
-            if pack.sha256 in seen_packs:
-                continue
-            seen_packs.add(pack.sha256)
-            vol_label = row["vol_label"]
-            result.setdefault(vol_label, []).append(pack)
+            packs.setdefault(pack.sha256, pack)
+            holders.setdefault(pack.sha256, []).append(_holder(row))
 
+    # Each pack is assigned to one volume only.
+    result: dict[str, list[Pack]] = {}
+    for sha, holder in _assign_volumes(holders).items():
+        result.setdefault(holder.label, []).append(packs[sha])
     return result
 
 
@@ -321,7 +389,8 @@ def get_pick_list_with_alternates(
 
     The primary volume is chosen by: durable (BURNED/VERIFIED/
     CONSOLIDATING) before never-burned STAGING/BURNING, then VERIFIED
-    before BURNED, then alphabetical label.
+    before BURNED, then alphabetical label, unless fewer discs do
+    (:func:`_assign_volumes`).
     Alternates are the remaining volumes that also hold the pack.
 
     STAGING volumes are kept as last-resort candidates rather than
@@ -330,9 +399,9 @@ def get_pick_list_with_alternates(
     if not pack_sha256_list:
         return {}
 
-    # Group by pack ID: first row = primary, rest = alternates.
     # Process in batches to avoid SQLite variable limit.
-    result: dict[str, dict[str, Any]] = {}
+    packs: dict[str, Pack] = {}
+    holders: dict[str, list[_Holder]] = {}
 
     for batch_start in range(0, len(pack_sha256_list), _SQLITE_BATCH):
         batch = pack_sha256_list[batch_start : batch_start + _SQLITE_BATCH]
@@ -357,20 +426,18 @@ def get_pick_list_with_alternates(
 
         for row in rows:
             pack = _row_to_pack(row)
-            vol_label = row["vol_label"]
-            vol_id = row["volume_id"]
+            packs.setdefault(pack.sha256, pack)
+            holders.setdefault(pack.sha256, []).append(_holder(row))
 
-            if pack.sha256 not in result:
-                result[pack.sha256] = {
-                    "pack": pack,
-                    "primary_label": vol_label,
-                    "primary_volume_id": vol_id,
-                    "alternates": [],
-                }
-            else:
-                result[pack.sha256]["alternates"].append(vol_label)
-
-    return result
+    return {
+        sha: {
+            "pack": packs[sha],
+            "primary_label": primary.label,
+            "primary_volume_id": primary.volume_id,
+            "alternates": [h.label for h in holders[sha] if h != primary],
+        }
+        for sha, primary in _assign_volumes(holders).items()
+    }
 
 
 def get_unconfirmed_volume_labels(
@@ -875,6 +942,48 @@ def get_unarchived_or_missing_at_location(
     return [_row_to_pack(r) for r in rows]
 
 
+def _waiting_for_location_sql(
+    location: str, repo_ids: Collection[str] | None,
+) -> tuple[str, list[str]]:
+    """The FROM and WHERE of the never-burned volumes ``v`` staged for
+    *location* and their packs ``p`` that it lacks, and the parameters."""
+    from lcsas.db.first_disc import STAGED_FOR_UNKNOWN_SQL
+    from lcsas.db.volume_events import legacy_iso_check_sql
+
+    repo_sql, repo_args = "", []
+    if repo_ids is not None:
+        repo_sql = f" AND p.repo_id IN ({','.join('?' * len(repo_ids))})"
+        repo_args = list(repo_ids)
+    return f"""FROM volumes v
+           JOIN volume_packs vp ON vp.volume_id = v.volume_id
+           JOIN packs p ON p.pack_id = vp.pack_id
+           WHERE v.location = ?
+             AND v.status IN ('STAGING', 'BURNING')
+             AND NOT {STAGED_FOR_UNKNOWN_SQL}
+             AND NOT EXISTS (
+                 SELECT 1 FROM volume_events e
+                 WHERE e.volume_id = v.volume_id
+                   AND e.event_type = 'VERIFY_FAIL'
+                   AND NOT {legacy_iso_check_sql("e")}
+             )
+             AND p.is_pruned = 0
+             AND NOT {_HELD_AT_LOCATION}{repo_sql}""", [
+        location, location, *repo_args]
+
+
+def waiting_pack_count(
+    conn: sqlite3.Connection,
+    location: str,
+    repo_ids: Collection[str] | None = None,
+) -> int:
+    """How many packs *location* lacks are on the volumes of
+    :func:`waiting_volumes_for_location`, each counted once: two of them
+    may hold the same pack (#1322)."""
+    where, args = _waiting_for_location_sql(location, repo_ids)
+    return int(conn.execute(
+        f"SELECT COUNT(DISTINCT p.pack_id) {where}", args).fetchone()[0])
+
+
 def waiting_volumes_for_location(
     conn: sqlite3.Connection,
     location: str,
@@ -893,13 +1002,7 @@ def waiting_volumes_for_location(
     repositories count.  The burn session is the volume's newest; ""
     when it has none.
     """
-    from lcsas.db.first_disc import STAGED_FOR_UNKNOWN_SQL
-    from lcsas.db.volume_events import legacy_iso_check_sql
-
-    repo_sql, repo_args = "", []
-    if repo_ids is not None:
-        repo_sql = f" AND p.repo_id IN ({','.join('?' * len(repo_ids))})"
-        repo_args = list(repo_ids)
+    where, args = _waiting_for_location_sql(location, repo_ids)
     rows = conn.execute(
         f"""SELECT v.label,
                   COALESCE((SELECT sv.session_id FROM session_volumes sv
@@ -909,23 +1012,10 @@ def waiting_volumes_for_location(
                                      sv.rowid DESC
                             LIMIT 1), '') AS session_id,
                   COUNT(DISTINCT p.pack_id) AS packs
-           FROM volumes v
-           JOIN volume_packs vp ON vp.volume_id = v.volume_id
-           JOIN packs p ON p.pack_id = vp.pack_id
-           WHERE v.location = ?
-             AND v.status IN ('STAGING', 'BURNING')
-             AND NOT {STAGED_FOR_UNKNOWN_SQL}
-             AND NOT EXISTS (
-                 SELECT 1 FROM volume_events e
-                 WHERE e.volume_id = v.volume_id
-                   AND e.event_type = 'VERIFY_FAIL'
-                   AND NOT {legacy_iso_check_sql("e")}
-             )
-             AND p.is_pruned = 0
-             AND NOT {_HELD_AT_LOCATION}{repo_sql}
+           {where}
            GROUP BY v.volume_id
            ORDER BY v.label""",
-        (location, location, *repo_args),
+        args,
     ).fetchall()
     return [(str(r[0]), str(r[1]), int(r[2])) for r in rows]
 

@@ -328,17 +328,15 @@ def cmd_catalog_reconcile(args: argparse.Namespace) -> int:
 
         logger.warning(
             "%d ghost volume(s) — staged but with no record of ever being "
-            "burned. Their packs are NOT on any disc:",
+            "burned, so no disc of them holds their packs:",
             len(ghosts),
         )
-        ghost_pack_total = 0
-        ghost_byte_total = 0
+        # #1322: not their extra copies, which another volume holds.
+        from lcsas.db.pack_copies import packs_released
+        ghost_pack_total, ghost_byte_total = packs_released(
+            conn, [v.volume_id for v in ghosts])
         for v in ghosts:
             stats = get_volume_pack_stats_by_repo(conn, v.volume_id)
-            n_packs = sum(c for _r, c, _b in stats)
-            n_bytes = sum(b for _r, _c, b in stats)
-            ghost_pack_total += n_packs
-            ghost_byte_total += n_bytes
             per_repo = "; ".join(
                 f"{repo}: {c} pack(s), {b:,} bytes" for repo, c, b in stats
             ) or "no packs"
@@ -390,20 +388,13 @@ def cmd_catalog_reconcile(args: argparse.Namespace) -> int:
                 logger.info("Reconcile canceled — no changes made.")
                 return 0
 
-        ghost_ids = [v.volume_id for v in ghosts]
-        placeholders = ",".join("?" for _ in ghost_ids)
-        reclaimed = conn.execute(
-            f"SELECT COUNT(DISTINCT pack_id) FROM volume_packs "
-            f"WHERE volume_id IN ({placeholders})",
-            ghost_ids,
-        ).fetchone()[0]
         for v in ghosts:
             logger.info("Deleting ghost volume %s", v.label)
             lifecycle.never_burned_deleted(v.volume_id)
         logger.info(
             "Deleted %d ghost volume(s); %d pack(s) returned to the "
             "unarchived pool (re-run 'lcsas stage' to re-select them).",
-            len(ghosts), int(reclaimed),
+            len(ghosts), ghost_pack_total,
         )
     return 0
 
