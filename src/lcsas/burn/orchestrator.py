@@ -2824,7 +2824,9 @@ class BurnOrchestrator:
         and each set's location in the stage) lets each round work the
         notes out again for what the kept volumes complete, and a volume
         whose three files say something else is rewritten and mastered
-        again like the others.
+        again like the others.  So is one whose VOLUME_INFO.txt gives it
+        a place in a session of another size ("Volume: 1 of 3 in its
+        burn session"): the line is made true for the volumes kept.
         """
         while self._refinalise_round(session_id, session_dir,
                                      snapshot_needs, left_off_ctx):
@@ -2868,9 +2870,14 @@ class BurnOrchestrator:
                 DURABLE_VOLUME_STATUSES,
             )
         }
-        for volume_id, iso_path, label, media_name in rows:
+        for place, (volume_id, iso_path, label, media_name) in enumerate(
+                rows, start=1):
             staging_root = session_dir / str(label)
             iso_output = Path(iso_path)
+            # #1317: the volume's place in the session as it now is (the
+            # volumes kept, in label order): VOLUME_INFO.txt still says
+            # "1 of 3" for a session that ended with fewer.
+            position = (place, len(rows))
             try:
                 extra = [
                     snap
@@ -2890,7 +2897,9 @@ class BurnOrchestrator:
                 # out, when it says something else.
                 notes = self._kept_left_off(
                     staging_root, snapshot_needs, kept_packs, left_off_ctx)
-                if not extra and not lists and notes is None:
+                injector = HolographicInjector(staging_root)
+                moved = injector.session_position() not in (None, position)
+                if not extra and not lists and notes is None and not moved:
                     continue
                 update_session_volume_iso(
                     self._conn, session_id=session_id, volume_id=volume_id,
@@ -2903,7 +2912,9 @@ class BurnOrchestrator:
                 for path in lists:
                     keep_pack_list_labels(path, discs)
                 if notes is not None:
-                    HolographicInjector(staging_root).rewrite_left_off(notes)
+                    injector.rewrite_left_off(notes)
+                if moved:
+                    injector.rewrite_session_position(position)
                 self._master_volume(
                     staging_root, iso_output, str(label), volume_id,
                     MediaType[str(media_name)], session_id,

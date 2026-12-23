@@ -2551,6 +2551,7 @@ highest_disc_question() {
                 printf 'copies on the META disc, and asks for the discs it needs.\n' >&2
                 # #1317: as S at the newest data disc question does.
                 use_meta_copies
+                say_meta_caveat
                 return 0
             fi
             say_no_data_disc
@@ -2597,8 +2598,11 @@ say_disc_taken() {
 # again from the META disc, whole, as the relocation makes it, and its
 # tag goes.  A set the META disc does not hold keeps its copy: there is
 # no other.  With the META disc out of the drive nothing can be read
-# from it: the copies stay, and that is said.
+# from it: the copies stay, and that is said (UM_OUT: the label of the
+# data disc they were read from, for say_meta_caveat).
+UM_OUT=""
 use_meta_copies() {
+    UM_OUT=""
     if [ -z "$TOOLS" ] || [ ! -d "$TOOLS/metadata/.from" ]; then return 0; fi
     _um_out=""
     for _um_tag in "$TOOLS/metadata/.from"/*; do
@@ -2645,7 +2649,19 @@ use_meta_copies() {
         printf 'The META disc is not in the drive, so the copies read from the\n' >&2
         printf 'data disc labelled %s are used.\n' "$_um_out" >&2
     fi
+    UM_OUT="$_um_out"
     unset _um_tag _um_id _um_dst _um_src _um_c _um_out _um_kept
+}
+# say_meta_caveat (#1317): the ending "the restore goes on with the
+# copies on the META disc" is not the person's choice, as S is, and the
+# META disc's copy can be older than the list a data disc gave: said,
+# with the sentence of the older-disc question's S line.  Not when the
+# META disc was out of the drive and the copies read from a data disc
+# stayed (use_meta_copies said so).  restore.bat says the same.
+say_meta_caveat() {
+    [ -z "$UM_OUT" ] || return 0
+    printf 'Those copies may lack the latest backups.\n' >&2
+    printf "The META disc's copy may name a backup that is on no disc.\n" >&2
 }
 # With no restore program here (#1171), no data disc can be read: the
 # newest one is not asked for, nor the highest one about a data disc in

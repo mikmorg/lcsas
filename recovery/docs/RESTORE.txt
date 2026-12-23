@@ -231,7 +231,9 @@ in this order.  Each one says how to answer.
      question above for no data disc in; otherwise it is "Put in the
      highest-numbered data disc you have, then press ENTER.", and
      after the third ENTER with no labelled data disc in, the restore
-     goes on with the copies on the META disc.
+     goes on with the copies on the META disc.  It says what S above
+     costs: those copies may lack the latest backups, and the META
+     disc's copy may name a backup that is on no disc.
      If the disc you put in may be an older one (it knows fewer
      backups of a set than the copy in hand), restore.sh says so and
      asks what to do: see "A WRONG OR MIXED-UP DISC".

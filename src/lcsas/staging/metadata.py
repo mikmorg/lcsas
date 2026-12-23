@@ -855,6 +855,16 @@ def _left_off_json(notes: Sequence[LeftOffNote]) -> list[dict[str, Any]]:
     ]
 
 
+#: VOLUME_INFO.txt's line for the volume's place in its burn session.
+_PLACE_LINE = re.compile(
+    r"^  Volume:        (\d+) of (\d+) in its burn session$", re.MULTILINE)
+
+
+def _place_line(position: tuple[int, int]) -> str:
+    n, m = position
+    return f"  Volume:        {n} of {m} in its burn session"
+
+
 def render_volume_info_txt(
     volume: Volume,
     packs: Sequence[Pack] = (),
@@ -889,8 +899,7 @@ def render_volume_info_txt(
     # (a direct call) the line is left out.
     place_line = ""
     if burn_session_position is not None:
-        n, m = burn_session_position
-        place_line = f"  Volume:        {n} of {m} in its burn session\n"
+        place_line = _place_line(burn_session_position) + "\n"
 
     prepared = _prepared_text(volume.created_at)
 
@@ -1702,6 +1711,39 @@ class HolographicInjector:
                 location=str(e["location"]))
             for e in info.get("backups_left_off", [])
         ]
+
+    def session_position(self) -> tuple[int, int] | None:
+        """The ``(N, M)`` of this tree's VOLUME_INFO.txt ("Volume: N of
+        M in its burn session"), or None when the page has no such
+        line."""
+        try:
+            text = (self._root / "VOLUME_INFO.txt").read_text(
+                encoding="utf-8")
+        except FileNotFoundError:
+            return None
+        found = _PLACE_LINE.search(text)
+        return (int(found[1]), int(found[2])) if found else None
+
+    def rewrite_session_position(self, position: tuple[int, int]) -> None:
+        """Make VOLUME_INFO.txt say *position* in place of the place it
+        gives the volume in its burn session.
+
+        For a volume kept from a stage that stopped part-way
+        (``BurnOrchestrator._refinalise_round``): the line was written
+        for the session as planned ("1 of 3"), and the session now has
+        only the volumes kept.  Nothing else on the page changes, and no
+        other file on the disc gives the session's size
+        (volume_info.json has no such field).
+        """
+        text = (self._root / "VOLUME_INFO.txt").read_text(encoding="utf-8")
+        new, count = _PLACE_LINE.subn(_place_line(position), text, count=1)
+        if not count:
+            raise StagingError(
+                f"VOLUME_INFO.txt in {self._root} is not as it was "
+                "written: it has no line for the volume's place in its "
+                "burn session."
+            )
+        self._write_text("VOLUME_INFO.txt", new)
 
     def rewrite_left_off(self, left_off: Sequence[LeftOffNote]) -> None:
         """#1317: make volume_info.json and VOLUME_INFO.txt say *left_off*

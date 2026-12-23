@@ -698,8 +698,13 @@ def test_s_uses_the_meta_discs_copies_in_a_run_again(
         print(out)
         _assert_clean(out)
         assert rc == 65, f"rc={rc}\n{out}"
+        # Five empty answers are not the reader's choice, as S is: what
+        # those copies may lack is said too.
         said = (" Using the copies on the META disc.\r\n" if how == "s"
-                else " Going on with the copies on the META disc.\r\n")
+                else " Going on with the copies on the META disc.\r\n"
+                     " Those copies may lack the latest backups.\r\n"
+                     " The META disc's copy may name a backup that is on "
+                     "no disc.\r\n")
         assert said in seen, seen
         if meta_in:
             assert "lists no backup" not in out, out

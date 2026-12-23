@@ -759,8 +759,15 @@ REM five tries the restore goes on with the copies on the META disc, so
 REM a run whose input has ended does not ask for ever.
 if %ND_TRIES% lss 5 goto :newest_ask
 echo  Going on with the copies on the META disc.
-REM #1317: as S does, so that the line is true in a run again.
+REM #1317: as S does, so that the line is true in a run again.  This
+REM ending is not the reader's choice, as S is, and the META disc's copy
+REM can be older than the list a data disc gave: said, with the sentence
+REM of the older-disc question's S line.  Not when the META disc was out
+REM of the drive and the copies read from a data disc stayed (UM_OUT;
+REM :use_meta_copies said so).  restore.sh says the same.
 call :use_meta_copies
+if not defined UM_OUT echo  Those copies may lack the latest backups.
+if not defined UM_OUT echo  The META disc's copy may name a backup that is on no disc.
 goto :newest_done
 :newest_skip
 echo  Using the copies on the META disc.
@@ -836,8 +843,11 @@ goto :newest_in_ask
 :newest_in_tired
 echo  No data disc after three tries: the restore goes on with the
 echo  copies on the META disc, and asks for the discs it needs.
-REM #1317: as S at the question for the newest data disc does.
+REM #1317: as S at the question for the newest data disc does, and
+REM what those copies may lack (see :newest_again).
 call :use_meta_copies
+if not defined UM_OUT echo  Those copies may lack the latest backups.
+if not defined UM_OUT echo  The META disc's copy may name a backup that is on no disc.
 goto :newest_done
 :newest_found
 if not defined NEWEST_ROOT goto :newest_done
@@ -3832,9 +3842,9 @@ REM disc.  A set the META disc does not hold keeps its copy: there is no
 REM other.  With the META disc out of the drive nothing can be read from
 REM it: the copies stay, and that is said.  A run that is not relocated
 REM has made no copy yet (TOOLS\in-place is each run's own).
+set "UM_OUT="
 if not defined LCSAS_RELOCATED goto :eof
 if not exist "%TOOLS%\metadata\" goto :eof
-set "UM_OUT="
 for /f "delims=" %%T in ('dir /ad /b "%TOOLS%\metadata" 2^>nul ^<nul') do call :use_meta_one "%%T"
 if exist "%TOOLS%\metadata-new\" rmdir /s /q "%TOOLS%\metadata-new" 2>nul
 if not exist "%TOOLS%\metadata\*.from.txt" del /f /q "%TOOLS%\merged-from.txt" >nul 2>nul

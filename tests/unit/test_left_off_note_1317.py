@@ -413,13 +413,13 @@ def test_a_page_that_is_not_as_written_is_refused(tmp_path: Path) -> None:
         HolographicInjector(tree).rewrite_left_off([])
 
 
-def _fail_the_second_mastering(orch) -> None:
+def _fail_the_second_mastering(orch, nth: int = 2) -> None:
     real = orch._xorriso.create_iso.side_effect
     calls = {"n": 0}
 
     def _create_iso(source_dir, output_iso, volume_label, **kwargs):
         calls["n"] += 1
-        if calls["n"] == 2:
+        if calls["n"] == nth:
             raise RuntimeError("xorriso failed")
         return real(source_dir, output_iso, volume_label, **kwargs)
 
@@ -484,6 +484,28 @@ def test_a_kept_volume_of_a_failed_stage_with_no_location_says_nothing(
         tree / "VOLUME_INFO.txt").read_text(encoding="utf-8")
     assert "backups_left_off" not in json.loads(
         (tree / "volume_info.json").read_text())
+
+
+def test_a_kept_volume_says_its_place_in_the_session_as_it_ended(
+    tmp_path, monkeypatch,
+) -> None:
+    """Three volumes planned, the third fails: VOLUME_INFO.txt on the
+    two kept said "1 of 3" and "2 of 3" in a burn session that now has
+    two volumes.  The line is made true before they are mastered again;
+    the rest of the page is as it was."""
+    orch, conn, order, _home = _env(tmp_path, monkeypatch)
+    _dated_coverage(monkeypatch, order)
+    _fail_the_second_mastering(orch, nth=3)
+    with pytest.raises(RuntimeError, match="xorriso failed"):
+        orch.stage()
+    first, second = _kept_trees(orch, conn)
+    for place, tree in ((1, first), (2, second)):
+        page = (tree / "VOLUME_INFO.txt").read_text(encoding="utf-8")
+        assert f"  Volume:        {place} of 2 in its burn session\n" in page
+        assert "of 3 in its burn session" not in page
+        assert HolographicInjector(tree).session_position() == (place, 2)
+    # Both were mastered again after the line changed (calls 4 and 5).
+    assert orch._xorriso.create_iso.call_count == 5
 
 
 # -- the pages: items 6 and 9 ------------------------------------------------
@@ -583,6 +605,10 @@ def test_the_guides_say_what_the_scripts_say(guide: str) -> None:
         "empty folder, as the frame says: in the folder just restored, a "
         "file deleted between the two backups would stay.",
         "has no older backup to offer",
+        # The endings that go on with the META disc's copies say what
+        # those copies may lack, as the scripts do.
+        "those copies may lack the latest backups, and the META disc's "
+        "copy may name a backup that is on no disc.",
         "A disc cannot say that its location got no new discs at all",
     ):
         assert words in flat, words
