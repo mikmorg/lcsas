@@ -439,9 +439,10 @@ In scripts: `lcsas key` was renamed to `lcsas password`, `--db` to `--catalog`,
   `--allow-incomplete-location` overrides it.
 - `lcsas catalog import-receipts` refuses the receipt of a disc whose stage
   was killed, and records a failed `burn-iso --verify-only` against the
-  disc instead of refusing the receipt.
+  disc in service at that location instead of refusing the receipt.
 - `lcsas status` names each location that is behind, a location that keeps
-  data discs and has no META disc recorded, and a META disc made by another
-  release; `lcsas config check` names a repository that is in no
+  data discs and has no META disc recorded, and a META disc recorded with
+  another release (record the new META discs after the upgrade, not
+  before); `lcsas config check` names a repository that is in no
   collection.
 - New, optional: `media_types` in a collection.
