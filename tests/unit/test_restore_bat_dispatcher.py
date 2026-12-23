@@ -1660,12 +1660,19 @@ def test_restore_bat_a_folder_tier2_did_not_finish_is_not_used_again():
     assert section[rustic + 1:rustic + 3] == [
         'set "RC=%ERRORLEVEL%"', 'if "%RC%"=="0" del /f /q "%T2_NOTE%" >nul 2>nul']
     gone = [i for i, ln in enumerate(section) if ln.startswith("del ") and "%T2_NOTE%" in ln]
-    assert len(gone) == 2
-    assert section[gone[1] - 1] == "if not defined T2_WRONG goto :t2_failed"
+    assert len(gone) == 1
+    assert section[gone[0] - 1] == "if not defined T2_WRONG goto :t2_failed"
     # The stop text does not send the reader back into that folder.
     stopped = code[code.index(":tier1_stopped"):]
     assert (stopped.index('if exist "%TARGET%\\LCSAS_NOT_FINISHED.txt" goto :stopped_new_folder')
             < stopped.index("if defined RESUME_CMD ("))
+    # The boxes that name the Python reader, which does not know the note.
+    for label in (":t2_none", ":tier1_crashed"):
+        box = code[code.index(label):]
+        box = box[:box.index("pause")]
+        assert [ln for ln in box if ln.startswith(
+            'if exist "%TARGET%\\LCSAS_NOT_FINISHED.txt" echo  Restore into a new, empty folder')
+        ], label
 
 
 def test_restore_bat_never_deletes_through_the_tier2_junction():

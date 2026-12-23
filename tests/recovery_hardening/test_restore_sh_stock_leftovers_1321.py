@@ -364,10 +364,11 @@ def test_no_damaged_pack_no_second_run(tmp_path: Path) -> None:
 @requires_restic
 @pytest.mark.parametrize("second_copy", [False, True], ids=["one copy", "a good copy too"])
 def test_real_restic_on_a_damaged_pack(tmp_path: Path, second_copy: bool) -> None:
-    """The real restic and a damaged data pack.  With no good copy (and
-    no tier 3) nothing it left is at its name; with a good copy on the
-    other disc the restore is complete."""
-    fx, src = _real_fixture(tmp_path)
+    """The real restic and one damaged chunk of a file of 12.  With no
+    good copy (and no tier 3) the file it left, of the right size, is
+    not at its name; with a good copy on the other disc the restore is
+    complete."""
+    fx, src = _real_fixture(tmp_path, big=True)
     bindir = fx.recovery / "bin" / HOST_TARGET
     (bindir / "rustic-static").unlink()
     restic = shutil.which("restic")
@@ -381,7 +382,9 @@ def test_real_restic_on_a_damaged_pack(tmp_path: Path, second_copy: bool) -> Non
         path = _pack(fx, disc, pack.name)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(good)
-    _damage(_pack(fx, 2, pack.name))
+    bad = bytearray(good)
+    bad[len(bad) // 2] ^= 0xFF  # in big.bin, which is most of the pack
+    _pack(fx, 2, pack.name).write_bytes(bytes(bad))
     res = _run(fx)
     assert "[tier 2b] using stock restic" in res.stderr, res.stderr
     if second_copy:
@@ -393,3 +396,7 @@ def test_real_restic_on_a_damaged_pack(tmp_path: Path, second_copy: bool) -> Non
         at_their_names = [p for p in fx.target.rglob("*.bin")
                           if STAGE not in p.relative_to(fx.target).parts]
         assert at_their_names == [], res.stderr
+        # What #1321 is about: the right size, not the right bytes.
+        (left,) = (fx.target / STAGE / "files").rglob("big.bin")
+        want = (src / "big.bin").read_bytes()
+        assert left.stat().st_size == len(want) and left.read_bytes() != want

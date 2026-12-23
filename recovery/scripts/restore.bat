@@ -2479,6 +2479,9 @@ echo  A manual restore with the tier-3 Python reader on the disc
 echo  (requires a Python 3 install on this host) is described in
 echo  !RECOVERY!\docs\RESTORE_WINDOWS.txt -- this .bat does not
 echo  launch it for you.
+if exist "%TARGET%\LCSAS_NOT_FINISHED.txt" echo.
+if exist "%TARGET%\LCSAS_NOT_FINISHED.txt" echo  Restore into a new, empty folder, not the one used now: files
+if exist "%TARGET%\LCSAS_NOT_FINISHED.txt" echo  rustic-static.exe left there may be incomplete.
 echo ============================================================
 pause
 exit /b 1
@@ -4647,6 +4650,9 @@ echo  The disc also carries a Python reader that restores the same
 echo  backup without this program: see "MANUAL PYTHON RESTORE" in
 echo    !RECOVERY!\docs\RESTORE_WINDOWS.txt
 echo  Or try the restore on another computer.
+if exist "%TARGET%\LCSAS_NOT_FINISHED.txt" echo.
+if exist "%TARGET%\LCSAS_NOT_FINISHED.txt" echo  Restore into a new, empty folder, not that one: files
+if exist "%TARGET%\LCSAS_NOT_FINISHED.txt" echo  rustic-static.exe left there may be incomplete.
 echo ============================================================
 pause
 exit /b 1

@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import random
 import shutil
 import subprocess
 import textwrap
@@ -1015,19 +1016,25 @@ def test_with_tier_1_here_the_old_rule_holds(tmp_path: Path) -> None:
 # ── A real rustic set over two discs ───────────────────────────────
 
 
-def _real_fixture(tmp_path: Path, mounted: tuple[int, ...] = (1, 2)) -> tuple[Fixture, Path]:
+def _real_fixture(tmp_path: Path, mounted: tuple[int, ...] = (1, 2), *,
+                  big: bool = False) -> tuple[Fixture, Path]:
     """The set alpha backed up by the real rustic, its packs split over
     two discs, each with the set's metadata, a label and the pack list;
-    the host's rustic as rustic-static.  Returns the fixture and the
-    folder backed up."""
+    the host's rustic as rustic-static.  *big*: also big.bin, 3 MB that
+    does not compress, in 12 chunks: most of the one data pack.  Returns
+    the fixture and the folder backed up."""
     src = tmp_path / "src"
     src.mkdir()
     for i in range(4):
         (src / f"file{i}.bin").write_bytes(bytes((i * 37 + j * 13) % 256 for j in range(40000)))
+    chunks: list[list[str]] = []
+    if big:
+        (src / "big.bin").write_bytes(random.Random(1321).randbytes(12 * 256 * 1024))
+        chunks = [["config", "--set-chunker", "fixed_size", "--set-chunk-size", "256KiB"]]
     pw = tmp_path / "pw"
     pw.write_text(PASSWORD + "\n")
     repo = tmp_path / "rustic_repo"
-    for argv in (["init"], ["backup", str(src)]):
+    for argv in (["init"], *chunks, ["backup", str(src)]):
         subprocess.run(["rustic", "-r", str(repo), *argv, "--password-file", str(pw)],
                        capture_output=True, check=True, timeout=120)
     # No tier 3: a tier 2 that fails cannot be covered for by it.
