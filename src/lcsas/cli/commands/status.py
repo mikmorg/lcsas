@@ -1705,8 +1705,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
     # they cover the packs on no disc at all (every collection that
     # lists their repository lacks them).  The packs of a repository no
     # collection lists have the warning above.
-    for late in behind:
-        logger.info("Next: %s", late.text)
+    for lagging in behind:
+        logger.info("Next: %s", lagging.text)
     if behind or (outside and to_stage):
         pass  # said above
     elif to_stage:
