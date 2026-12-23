@@ -1539,6 +1539,9 @@ STOPPED_AT_PASSWORD=0
 # that, a stop (Ctrl-C at the password, say) restored nothing of the
 # set (#1029 item 1).
 TIER_STARTED=0
+# rustic or restic while it writes into the restore folder (stock_run,
+# #1321), else empty: a stop then removes what it wrote so far.
+STAGE_BUSY=""
 # shellcheck disable=SC2317  # runs from the EXIT/INT/TERM trap below
 _restore_exit_handler() {
     rc=$?
@@ -1561,6 +1564,7 @@ _restore_exit_handler() {
     if [ -n "${PWFILE_TMP:-}" ]; then rm -f "$PWFILE_TMP"; fi
     if [ -n "${SHARE_DIR:-}" ]; then rm -rf "$SHARE_DIR"; fi
     if [ -n "${RUN_TMP:-}" ]; then rm_tree "$RUN_TMP"; fi
+    if [ -n "$STAGE_BUSY" ]; then stage_drop; fi
     # #609: the tools folder goes after a restore that succeeded (#508:
     # otherwise every run left ~130 MB behind), and stays after any other
     # exit -- a wrong password, q at the disc prompt, Ctrl-C -- so the
@@ -1626,6 +1630,12 @@ _restore_exit_handler() {
                     printf 'The backup sets restored before it stay restored.\n' >&2
                 fi
                 printf 'The tools copied from the disc stay in\n' >&2
+            elif [ -n "$STAGE_BUSY" ]; then
+                # #1321: they are put in place only when it ends well.
+                printf '\nThe restore stopped before it finished (exit code %s).  What %s\n' \
+                       "$rc" "$STAGE_BUSY" >&2
+                printf 'had written is removed: some of it may be incomplete.  The tools\n' >&2
+                printf 'copied from the disc stay in\n' >&2
             else
                 printf '\nThe restore stopped before it finished (exit code %s).  The files\n' "$rc" >&2
                 printf 'restored so far stay in the target folder, and the tools copied from\n' >&2
@@ -3822,6 +3832,9 @@ T2_META=""
 T2_LIST_WHY=""
 T2_DIR="${STATE_DIR:+$STATE_DIR/tier2-repo}"
 T2_REPO=""
+# 1 when t2_assemble linked the packs where they are, unchecked
+# (t2_recheck).
+T2_IN_PLACE=0
 
 # t2_list_state < FILE: what the pack list FILE is: ok (complete=yes,
 # with at least one pack), empty (complete=yes, no pack), partial
@@ -4204,8 +4217,11 @@ t2_assemble() {
     _ta_plan="$T2_DIR/.plan"
     rm -f "$T2_DIR/.bad" "$T2_DIR/.unread" "$T2_DIR/.damaged"
     t2_scan "$_ta_plan" || { t2_unread; return 1; }
-    # Every pack in the cache or on a disc in a drive: read in place.
+    # Every pack in the cache or on a disc in a drive: read in place, not
+    # checked first (it would read every disc twice); see t2_recheck.
+    T2_IN_PLACE=1
     if ! awk -F'\t' '$4 == "" { exit 1 }' "$_ta_plan"; then
+        T2_IN_PLACE=0
         # Some are on discs not in a drive.  With no one to put them in,
         # nothing is copied.
         if ! is_interactive; then
@@ -4272,6 +4288,57 @@ t2_assemble() {
     rm -f "$_ta_plan" "$T2_DIR/.bad" "$T2_DIR/.unread" "$T2_DIR/.damaged"
     printf '[tier 2] the backup set is put together in %s\n' "$T2_REPO" >&2
     return 0
+}
+
+# t2_recheck: after rustic or restic failed on a set read in place
+# (#1321): check the SHA-256 of every pack linked, set each copy that is
+# damaged or cannot be read aside by its path (.damaged, see t2_scan: a
+# second disc of the same label may hold a good one), and link again.  0
+# when every pack now has a good copy and a link changed: worth running
+# once more.  1 when nothing was bad, when a pack has no good copy in a
+# drive, or when it cannot tell.  Once a run: tier 2b gets the new links.
+t2_recheck() {
+    [ "$T2_IN_PLACE" = 1 ] && [ -n "$T2_HASH" ] || return 1
+    T2_IN_PLACE=0
+    printf '[tier 2] checking every pack on the discs for damage (SHA-256).  This reads\n' >&2
+    printf '         them all again and can take long.\n' >&2
+    _tn_plan="$T2_DIR/.plan"; _tn_done="$T2_DIR/.checked"; _tn_todo="$T2_DIR/.tocheck"
+    rm -f "$T2_DIR/.bad" "$T2_DIR/.unread" "$T2_DIR/.damaged" "$_tn_done"
+    _tn_rc=1; _tn_bad=0
+    # Another copy linked instead is checked too, in the next round.
+    while t2_scan "$_tn_plan"; do
+        awk -F'\t' '$4 == "" { exit 1 }' "$_tn_plan" || break
+        printf '' >> "$_tn_done"
+        awk -F'\t' 'FILENAME == ARGV[1] { seen[$0] = 1; next }
+            !(($1 "\t" $5) in seen) { print $1 "\t" $5 }' \
+            "$_tn_done" "$_tn_plan" > "$_tn_todo"
+        if [ ! -s "$_tn_todo" ]; then
+            [ "$_tn_bad" -eq 0 ] || _tn_rc=0
+            break
+        fi
+        while IFS="$TAB" read -r _tn_id _tn_path; do
+            # shellcheck disable=SC2086  # T2_HASH is a command and its flags
+            _tn_sum="$($T2_HASH 2>/dev/null < "$_tn_path" | awk '{ print $1; exit }')"
+            [ "$_tn_sum" != "$_tn_id" ] || continue
+            _tn_bad=$((_tn_bad + 1))
+            printf '%s\t%s\n' "$_tn_id" "$_tn_path" >> "$T2_DIR/.damaged"
+        done 2>/dev/null < "$_tn_todo"
+        cat "$_tn_todo" >> "$_tn_done"
+    done
+    if [ "$_tn_bad" -eq 0 ]; then
+        printf '[tier 2] no damaged pack was found\n' >&2
+    else
+        printf '[tier 2] damaged or unreadable copies of packs: %s.  ' "$_tn_bad" >&2
+        if [ "$_tn_rc" -eq 0 ]; then
+            printf 'Each has a good copy too.\n' >&2
+            t2_link "$_tn_plan"
+        else
+            printf 'Not all have a good\n         copy on the discs in the drives.\n' >&2
+        fi
+    fi
+    rm -f "$_tn_plan" "$_tn_done" "$_tn_todo" \
+          "$T2_DIR/.bad" "$T2_DIR/.unread" "$T2_DIR/.damaged"
+    return "$_tn_rc"
 }
 
 # T2_ASK_MAX: about the most disc labels the prompt names.  The labels
@@ -5146,6 +5213,20 @@ if [ -n "$STATE_DIR" ] && [ -n "$_tg_probe" ] && path_inside "$_tg_probe" "$STAT
     exit "$EXIT_USER_ABORT"
 fi
 unset _tg_probe
+
+# #1321: restore.bat's rustic-static.exe writes straight into the folder,
+# and leaves this note there until it ends well.  Tiers 1 and 3 would
+# take a file it left with holes for a finished one.
+if [ -f "$RESTORE_FOLDER/LCSAS_NOT_FINISHED.txt" ]; then
+    {
+        printf 'restore.sh: rustic-static.exe (restore.bat) did not finish a restore into\n'
+        printf '    %s\n' "$RESTORE_FOLDER"
+        printf 'Files it left there may be incomplete although their size and date look\n'
+        printf 'right, and this restore would keep them.  Restore into a new, empty\n'
+        printf 'folder instead.\n'
+    } >&2
+    exit "$EXIT_USER_ABORT"
+fi
 
 _tg_other=0
 if [ -s "$MARKER" ] && ! grep -qxF -- "$SET_ID" "$MARKER" 2>/dev/null; then
@@ -6505,6 +6586,166 @@ tier3_replay() {
     printf '[tier 3] --------------------------------------------\n' >&2
 }
 
+# ── Where rustic and restic write (#1321) ─────────────────────────
+#
+# On a damaged pack restic ends with 1, but leaves the files it could not
+# finish at their names, with holes, and with the size and date of the
+# whole file.  Tiers 1 and 3 keep a file with the right size and date
+# unread: right for their own files, which get their name only when they
+# are finished.  So rustic and restic get the same rule: they write into
+# a folder of their own in the restore folder, $STAGE/files, and what is
+# in it is moved into place only when the program ended with 0.  Nothing
+# they left half-done is ever at its name, whatever stopped them (a power
+# cut too) and whatever runs next.  Up to rc16 they wrote straight into
+# the restore folder, and a restore ended 0 with wrong files.
+STAGE="$RESTORE_FOLDER/LCSAS_NOT_FINISHED"
+STAGE_NOTE="LCSAS: the files in this folder are of a restore that did not finish."
+
+# stage_drop: remove $STAGE, if it is there and ours (its note says so,
+# or it is empty: stopped before the note).  1 when it is still there.
+stage_drop() {
+    [ -e "$STAGE" ] || [ -L "$STAGE" ] || return 0
+    [ -d "$STAGE" ] && [ ! -L "$STAGE" ] || return 1
+    if [ -n "$(ls -A "$STAGE" 2>/dev/null)" ]; then
+        _sd_line=""
+        [ ! -f "$STAGE/READ_ME.txt" ] \
+            || IFS= read -r _sd_line < "$STAGE/READ_ME.txt" || true
+        [ "$_sd_line" = "$STAGE_NOTE" ] || return 1
+    fi
+    # The note goes last: a removal that is stopped can be done again.  A
+    # restored folder can be read-only, or closed to its owner.
+    rm -rf "$STAGE/files" 2>/dev/null \
+        || { chmod -R u+rwx "$STAGE/files" 2>/dev/null || true
+             rm -rf "$STAGE/files" 2>/dev/null; } || return 1
+    rm -rf "$STAGE" 2>/dev/null || return 1
+}
+
+# stage_new: make $STAGE/files, empty.
+stage_new() {
+    stage_drop && mkdir "$STAGE" 2>/dev/null || return 1
+    {
+        printf '%s\n' "$STAGE_NOTE"
+        printf 'rustic or restic wrote them.  Some may be incomplete, although their\n'
+        printf 'size and date look right.  When every file is right, restore.sh moves\n'
+        printf 'them all into the folder above this one and removes this folder.\n'
+        printf 'If it is still here and no restore is running, run the restore again:\n'
+        printf 'it removes this folder and restores the files from the discs.\n'
+    } 2>/dev/null > "$STAGE/READ_ME.txt" || return 1
+    mkdir "$STAGE/files" 2>/dev/null
+}
+
+# stage_merge FROM TO: move everything in the folder FROM into the folder
+# TO, on the same disk: each file is renamed, not copied, a hundred to
+# one mv.  A folder that is in both is merged; whatever else is in the
+# way is replaced, a link never followed, but a folder where the backup
+# has a file is left, as at tiers 1 and 3.  STAGE_BAD=1 when something
+# could not be moved.
+stage_merge() {
+    for _sm_e in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+        _sm_to="$2/${_sm_e##*/}"
+        if [ ! -d "$_sm_e" ] || [ -L "$_sm_e" ]; then continue; fi
+        if [ ! -d "$_sm_to" ] || [ -L "$_sm_to" ]; then continue; fi
+        # A backup that holds a folder of this very name at its top.
+        if [ "$_sm_to" = "$STAGE" ]; then STAGE_BAD=1; continue; fi
+        stage_merge_folder "$_sm_e" "$_sm_to"
+    done
+    # The folders in both are done; from here on nothing recurses, so
+    # the names can go into "$@".
+    _sm_from="$1"; _sm_dst="$2"
+    set --
+    for _sm_e in "$_sm_from"/* "$_sm_from"/.[!.]* "$_sm_from"/..?*; do
+        [ -e "$_sm_e" ] || [ -L "$_sm_e" ] || continue
+        _sm_to="$_sm_dst/${_sm_e##*/}"
+        _sm_dir=0
+        if [ -d "$_sm_e" ] && [ ! -L "$_sm_e" ]; then _sm_dir=1; fi
+        if [ -d "$_sm_to" ] && [ ! -L "$_sm_to" ]; then
+            if [ "$_sm_dir" = 0 ]; then
+                printf '[restore.sh] not put in place, a folder with this name is already there:\n' >&2
+                printf '    %s\n' "$_sm_to" >&2
+                STAGE_BAD=1
+            fi
+            continue
+        fi
+        if [ -L "$_sm_to" ] || { [ "$_sm_dir" = 1 ] && [ -e "$_sm_to" ]; }; then
+            rm -f "$_sm_to" || { STAGE_BAD=1; continue; }
+        fi
+        if [ "$_sm_dir" = 1 ] && [ ! -w "$_sm_e" ]; then
+            # A read-only folder cannot be moved to another folder.
+            if chmod u+w "$_sm_e" && mv -f "$_sm_e" "$_sm_dst/"; then
+                chmod u-w "$_sm_to" || true
+            else
+                STAGE_BAD=1
+            fi
+            continue
+        fi
+        set -- "$@" "$_sm_e"
+        if [ "$#" -ge 100 ]; then
+            mv -f "$@" "$_sm_dst/" || STAGE_BAD=1
+            set --
+        fi
+    done
+    [ "$#" -eq 0 ] || mv -f "$@" "$_sm_dst/" || STAGE_BAD=1
+}
+
+# stage_merge_folder FROM TO: stage_merge for a folder in both: TO also
+# gets FROM's owner (as root), mode and times.  ($3 and $4 stay this
+# call's own while stage_merge calls it again.)
+stage_merge_folder() {
+    _sm_n=$((_sm_n + 1))
+    set -- "$1" "$2" "$(stat -c '%u:%g %a' "$1" 2>/dev/null \
+                        || stat -f '%u:%g %Mp%Lp' "$1" 2>/dev/null || true)" \
+           "$STAGE/.time$_sm_n"
+    touch -r "$1" "$4" 2>/dev/null || true
+    chmod u+rwx "$1" "$2" 2>/dev/null || true
+    stage_merge "$1" "$2"
+    if [ -n "$3" ]; then
+        if [ "$(id -u 2>/dev/null)" = 0 ]; then chown "${3% *}" "$2" 2>/dev/null || true; fi
+        chmod "${3#* }" "$2" 2>/dev/null || true
+    fi
+    if [ -e "$4" ]; then touch -r "$4" "$2" 2>/dev/null || true; fi
+}
+
+# stock_run KIND BIN ARGS...: run rustic or restic (stool_run), whose
+# ARGS name $STAGE/files as the folder to restore into, and put the
+# files in place when it ended with 0.  TIER_RC is its exit code, or 1
+# when the files could not be put in place.
+stock_run() {
+    TIER_RC=0
+    if ! stage_new; then
+        printf '[restore.sh] cannot make the folder %s,\n' "$STAGE" >&2
+        printf '             which %s needs for the files it restores\n' "$1" >&2
+        TIER_RC=1
+        return 0
+    fi
+    STAGE_BUSY="$1"
+    stool_run "$@" || TIER_RC=$?
+    if [ "$TIER_RC" -eq 0 ]; then
+        STAGE_BAD=0; _sm_n=0
+        stage_merge "$STAGE/files" "$RESTORE_FOLDER"
+        # (Every pack was read then: none to look for, t2_recheck.)
+        [ "$STAGE_BAD" = 0 ] || { TIER_RC=1; T2_IN_PLACE=0; }
+    fi
+    STAGE_BUSY=""
+    [ "$TIER_RC" -ne 0 ] || stage_drop || true
+}
+
+# stage_failed TIER KIND NEXT: rustic or restic did not restore the set.
+# What it wrote is removed: tier NEXT restores the files again.  When no
+# other program can run here it is all there is, so it is kept, apart.
+stage_failed() {
+    if [ "$3" = 3 ] && ! t2_tier3_here \
+       && [ -n "$(ls -A "$STAGE/files" 2>/dev/null)" ]; then
+        printf '\n[tier %s] %s did not restore everything, and no other restore program can\n' "$1" "$2" >&2
+        printf '         run here.  What it restored is kept in\n' >&2
+        printf '             %s\n' "$STAGE/files" >&2
+        printf '         A file it named in an error above may be incomplete, although its\n' >&2
+        printf '         size and date look right.  Copy what you need from there: the next\n' >&2
+        printf '         restore into this folder removes it and starts again.\n' >&2
+        return 0
+    fi
+    stage_drop || printf '[restore.sh] could not remove %s; do not use the files in it\n' "$STAGE" >&2
+}
+
 # try_tier TIER KIND NEXT CMD...: run tier TIER's program, CMD (KIND as
 # for tier_ended), and act on its exit code (tier_ended).  A failure
 # falls through to tier NEXT with LCSAS_TIER_FALLBACK=1, or when tier 1
@@ -6516,10 +6757,17 @@ tier3_replay() {
 # when a key rejects it and someone is there (#805; tier 1 never sees a
 # wrong password: the check before it asks again).  Tiers 2 and 2b keep
 # the terminal as their stderr for their progress bars, so nothing is
-# copied: tier_ended finds a wrong password by asking them again.
+# copied: tier_ended finds a wrong password by asking them again.  They
+# write into $STAGE first (stock_run, #1321).
 try_tier() {
     _tt_tier="$1"; _tt_kind="$2"; _tt_next="$3"; shift 3
     TIER_STARTED=1
+    if [ -e "$STAGE" ]; then
+        printf '[restore.sh] removing what an earlier, unfinished run of rustic or restic left in\n' >&2
+        printf '    %s\n' "$STAGE" >&2
+        # Left there, it does no harm: no reader looks in it.
+        stage_drop || printf '[restore.sh] could not remove it; do not use the files in it\n' >&2
+    fi
     case "$_tt_kind" in
         lcsas|python)
             tier_err_file
@@ -6554,8 +6802,14 @@ try_tier() {
             [ "$_tt_kind" != python ] || tier3_replay ;;
         *)
             STOOL="$1"
-            TIER_RC=0
-            stool_run "$_tt_kind" "$@" || TIER_RC=$? ;;
+            stock_run "$_tt_kind" "$@"
+            if [ "$TIER_RC" -ne 0 ] && ! rejects_password "$_tt_kind" "$STOOL" \
+               && t2_recheck; then
+                printf '[tier %s] running %s once more, on the good copies\n' \
+                       "$_tt_tier" "$_tt_kind" >&2
+                stock_run "$_tt_kind" "$@"
+            fi
+            [ "$TIER_RC" -eq 0 ] || stage_failed "$_tt_tier" "$_tt_kind" "$_tt_next" ;;
     esac
     tier_ended "$_tt_tier" "$_tt_kind"
     if [ -n "$_tt_next" ] && { [ "$FALLBACK" = "1" ] || [ "$T1_RAN" = 0 ]; }; then
@@ -6682,7 +6936,8 @@ fi
 #
 # They run with the terminal as their stderr (their progress bars need
 # it), so their messages are not copied: a wrong password is found by
-# asking them again (rejects_password, in tier_ended).
+# asking them again (rejects_password, in tier_ended).  Their files go to
+# $STAGE/files, and into place when they end with 0 (#1321).
 
 _t2_bin=""
 if [ -x "$RUSTIC_BIN" ] && ! bin_preflight_ok "$RUSTIC_BIN"; then
@@ -6715,15 +6970,15 @@ if [ -n "$_t2_bin" ]; then
     printf '[tier 2] using vendored rustic-static (%s)\n' "$TARGET" >&2
     _t2_next=3
     [ -z "$_t2b_bin" ] || _t2_next=2b
-    try_tier 2 rustic "$_t2_next" "$_t2_bin" restore "$SNAP" "$RESTORE_FOLDER"
+    try_tier 2 rustic "$_t2_next" "$_t2_bin" restore "$SNAP" "$STAGE/files"
 fi
 if [ -n "$_t2b_bin" ]; then
     _stdtool_kind="$(stdtool_kind "$_t2b_bin")"
     printf '[tier 2b] using stock %s (%s)\n' "$_stdtool_kind" "$_t2b_bin" >&2
     if [ "$_stdtool_kind" = rustic ]; then
-        try_tier 2b rustic 3 "$_t2b_bin" restore "$SNAP" "$RESTORE_FOLDER"
+        try_tier 2b rustic 3 "$_t2b_bin" restore "$SNAP" "$STAGE/files"
     else
-        try_tier 2b restic 3 "$_t2b_bin" restore "$SNAP" --target "$RESTORE_FOLDER"
+        try_tier 2b restic 3 "$_t2b_bin" restore "$SNAP" --target "$STAGE/files"
     fi
 fi
 
