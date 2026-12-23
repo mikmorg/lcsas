@@ -3885,11 +3885,10 @@ set "LO_DATE="
 call :read_marker "%~1"
 if not defined MK_LO goto :eof
 set "MK_LO=!MK_LO:"=#!"
+if not "!MK_LO:~6!"=="" goto :eof
 call :to_number "%MK_LO%" LO_N
 if not defined LO_N goto :eof
 if "%LO_N%"=="0" set "LO_N="
-if not defined LO_N goto :eof
-if not "!LO_N:~6!"=="" set "LO_N="
 if not defined LO_N goto :eof
 if not defined MK_LOD goto :eof
 set "MK_LOD=!MK_LOD:"=#!"

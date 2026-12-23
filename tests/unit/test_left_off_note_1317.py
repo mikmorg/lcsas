@@ -414,3 +414,54 @@ def test_disc_care_names_no_lcsas_command_and_no_usb_promise(
     assert "widely available and affordable" not in text
     assert "ensures future compatibility" not in text
     assert "Use dvdisaster to check ECC integrity" in text
+
+
+# ── the guides on the META disc ──────────────────────────────────────
+
+
+_DOCS = Path(__file__).resolve().parents[2] / "recovery" / "docs"
+
+
+@pytest.mark.parametrize("guide", ["RESTORE.txt", "RESTORE_WINDOWS.txt"])
+def test_the_guides_say_what_the_scripts_say(guide: str) -> None:
+    """Both guides: the note and its steps as the scripts print them;
+    after a disc that lists no backup, the other location's disc or a
+    lower-numbered disc of the same location (item 8); the next step at
+    the endings with nothing restored; no older backup to offer on a
+    disc that lists none."""
+    text = (_DOCS / guide).read_text(encoding="utf-8")
+    flat = " ".join(text.split())
+    for line in (
+        "The discs kept at another location, or a later disc, may hold them.",
+        "To restore the newest backup: quit (Q then ENTER at the next question),",
+        "at the other location.  With no such disc, go on with this one.",
+        "If you have a newer data disc, or the highest-numbered disc kept at",
+        "O then ENTER: I have neither: restore the OLDER backup on this one.",
+    ):
+        assert line in text, line
+    for words in (
+        "highest-numbered disc kept at another location, or a lower-numbered "
+        "disc kept at the same location",
+        "The run again uses that disc's list, though its number is lower.",
+        "has no older backup to offer",
+        "A disc cannot say that its location got no new discs at all",
+    ):
+        assert words in flat, words
+    assert "I have no newer disc" not in text
+    assert "If you have a newer data disc, put it in now." not in text
+
+
+def test_restore_txt_makes_no_promise_about_every_meta_disc() -> None:
+    """Item 9: "every META disc can read every data disc" is a promise
+    about discs not yet made, and "the META disc burned closest in date"
+    asks for a date no META disc shows the reader."""
+    flat = " ".join((_DOCS / "RESTORE.txt").read_text(encoding="utf-8").split())
+    assert "every META disc can read every data disc" not in flat
+    assert "burned closest in date" not in flat
+    assert ("If you have more than one META disc, use the newest one. "
+            "If it fails, try another.") in flat
+    # The ending of RESTORE_WINDOWS.txt's section on backup sets is the
+    # pointer to the older-disc question's own section.
+    windows = (_DOCS / "RESTORE_WINDOWS.txt").read_text(encoding="utf-8")
+    section = windows[windows.index("MORE THAN ONE BACKUP SET"):]
+    assert 'See RESTORE.txt, "A WRONG OR MIXED-UP DISC".' in section
