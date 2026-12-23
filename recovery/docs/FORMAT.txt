@@ -258,7 +258,7 @@ VOLUME LAYOUT (LCSAS data disc)
   /VOLUME_INFO.txt, /CONFIG_SUMMARY.txt, /DISC_CARE.txt
                              notes for a person, in plain text
   /lcsas_src/                LCSAS Python source: restore/, utils/
-                             and db/ (not on TEST_TINY test media)
+                             and db/ (not on test media)
 
   To read one backup set as a restic repository: take
   metadata/<repo_id>/ (config, keys/, index/, snapshots/) from any
@@ -347,9 +347,19 @@ PACK LIST (metadata/<repo_id>/LCSAS_PACKS.txt)
   session's volumes, and its snapshots/ holds only snapshots whose
   packs are all on them.  The discs kept at one location then
   restore every snapshot of those sets they carry without the discs
-  of another.  A set the stage does not stage is listed as above,
-  and so is every set on a disc made by 'lcsas consolidate VOLUME...':
-  that disc may name the discs of another location.
+  of another.  While that location's discs are behind (a last volume
+  left out for its fill, a --max-volumes round, a lost disc), such a
+  set's snapshots/ holds an older snapshot than a disc of another
+  location does, or none: the folder is there and empty (#1313:
+  restore.sh and restore.bat then ask for another data disc).
+  A set the stage does not stage is listed as above, by the discs
+  anywhere.  That is a set the location does not keep (a collection
+  with only some of the archive's sets), which its discs could not
+  restore alone whatever they listed; or a set the location keeps
+  but the stage did not name (--repo), which the stage did not check
+  against that location's discs.  Either way its list and its
+  snapshots/ may need a disc of another location.  So may every set
+  on a disc made by 'lcsas consolidate VOLUME...'.
   No line after the comments: none of the set's packs is on a disc.
 
   A planned label may never exist.  A stage that stops part-way

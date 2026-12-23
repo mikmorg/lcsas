@@ -151,7 +151,10 @@ def test_older_disc_with_nobody_to_answer_is_used_and_said(
     assert res.returncode == 0, res.stderr[-3000:]
     assert ("This disc carries 1 backup of 'documents'; the copy from the "
             "META disc knows 2.") in res.stderr
-    assert "Nobody is here to answer, so this disc" in res.stderr
+    # #1313: or a disc of a location whose discs are behind.
+    assert ("It may be an older disc, or a newer one from which a backup was removed.\n"
+            "Or the backups it lacks are only on another location's discs.\n"
+            "Nobody is here to answer, so this disc") in res.stderr
     assert set(archive.sets[FIRST.format(DOC)].manifest.values()) <= _shas(tmp_path / "out")
     # #1002: no question, and nobody chose: the lines after O are not said.
     assert "ENTER, O, S or Q" not in res.stderr

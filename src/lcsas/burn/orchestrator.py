@@ -2244,7 +2244,10 @@ class BurnOrchestrator:
         (every disc carries every set's metadata): a collection that
         does not hold a set cannot restore it alone whatever its discs
         carry, and its newest disc keeps carrying the set's newest
-        snapshot that discs anywhere hold, as before."""
+        snapshot that discs anywhere hold, as before.  The same goes
+        for a set the location keeps but this stage did not name
+        (``--repo``): the stage did not check it against that
+        location's discs (#1313: FORMAT.txt says both)."""
         if self._held_location is not None and repo_id in self._located_repos:
             return self._held_location
         return None

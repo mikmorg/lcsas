@@ -678,6 +678,15 @@ REM same snapshot.  Not when the script runs from the META disc itself
 REM (the copy failed): that disc cannot come out, so with no data disc in
 REM nothing is asked; a data disc in another drive is asked about.
 REM LCSAS_NEWEST_DISC_PROMPT=0 asks nothing (the discs in are used).
+REM
+REM #1313: an archive can keep its discs at two locations, and label
+REM numbers run across both.  A disc lists only the backups its own
+REM location's discs hold in full, so the highest-numbered disc can be
+REM one of a location that is behind: it lists an older backup than the
+REM other location's highest-numbered disc, or none.  Both questions say
+REM so in one sentence (:say_two_locations) and point at
+REM RESTORE_WINDOWS.txt; a disc that lists no backup of the chosen set is
+REM asked about after the set menu (:empty_list).
 for %%I in ("%RECOVERY%\..") do set "DISC_ROOT=%%~fI"
 set "DISC_ROOT_S=%DISC_ROOT%"
 if not "%DISC_ROOT_S:~-1%"=="\" set "DISC_ROOT_S=%DISC_ROOT_S%\"
@@ -716,6 +725,7 @@ echo  Take the META disc out and put in your NEWEST data disc: the
 echo  highest-numbered one you have.  It knows every backup set.  File
 echo  Explorer shows only the first 16 characters of the label; the full
 echo  label is printed on the disc.
+call :say_two_locations
 set "ND_TRIES=0"
 :newest_ask
 echo.
@@ -771,6 +781,9 @@ set "NI_HIGH=!NEWEST_LABEL!"
 set "NI_Y=%NEWEST_Y%"
 set "NI_S=%NEWEST_S%"
 set "NI_N=0"
+REM Said once, before the question (#1313).
+echo.
+call :say_two_locations
 if defined NEWEST_ROOT goto :newest_in_ask
 echo.
 goto :newest_in_unlabelled
@@ -1153,6 +1166,15 @@ set "SPLIT_K=!CAND_K_%SEL%!"
 set "SPLIT_N=!CAND_N_%SEL%!"
 set "SPLIT_SID=!CAND_SID_%SEL%!"
 set "SPLIT_NONE=!CAND_ONE_%SEL%!"
+REM A data disc that lists no backup of this set (#1313) is asked about
+REM here, before the folder, the password and the restore: :empty_list.
+REM Q quits as at the set menu; no disc that lists one ends the run
+REM with 1 (:empty_fail).
+set "EL_QUIT="
+set "EL_FAIL="
+call :empty_list
+if defined EL_QUIT goto :menu_quit
+if defined EL_FAIL goto :empty_fail
 REM OLDER_LABEL (#1002): the label of the older disc the reader chose
 REM with O at the older-disc question, when this set is one of those the
 REM question named and its newest backup is restored (a backup named
@@ -3063,10 +3085,19 @@ set /a SH_KEPT+=1
 set "SH_ARGS=!SH_ARGS! card%1.txt"
 goto :eof
 
+:find_listing
+REM %~1 = a backup set's id.  As :find_newest, among the data discs
+REM whose copy of that set lists a backup only (#1313): NEWEST_ROOT and
+REM NEWEST_LABEL = the newest of those; nothing when none lists one.
+set "FN_SET=%~1"
+goto :find_newest_go
+
 :find_newest
 REM DATA_SEEN = a drive D: to Z: holds a data disc.  NEWEST_ROOT ("E:\")
 REM and NEWEST_LABEL = the one whose label is newest, by year, then by
 REM number (C2); nothing when no data disc has a label.
+set "FN_SET="
+:find_newest_go
 set "DATA_SEEN="
 set "FOREIGN_ROOT="
 set "NEWEST_ROOT="
@@ -3099,6 +3130,13 @@ call :read_label "%1:\"
 if not defined RL_LABEL goto :eof
 call :parse_label
 if not defined PL_YEAR goto :eof
+if not defined FN_SET goto :consider_rank
+REM :find_listing: only a disc whose copy of that set lists a backup.
+if not exist "%1:\metadata\%FN_SET%\keys\" goto :eof
+if not exist "%1:\metadata\%FN_SET%\index\" goto :eof
+call :snapshots_listed "%1:\metadata\%FN_SET%"
+if not defined SL_ANY goto :eof
+:consider_rank
 if %PL_YEAR% lss %NEWEST_Y% goto :eof
 if %PL_YEAR% gtr %NEWEST_Y% goto :consider_take
 if %PL_SEQ% lss %NEWEST_S% goto :eof
@@ -3268,8 +3306,10 @@ REM backups of a set than the copy in hand: the META disc's, or the one
 REM read from an earlier disc (merged-from.txt).  It is the authority for
 REM the set's snapshots, and they are never merged across discs (a
 REM backup the owner removed would come back), but it may be an older
-REM disc, or a newer one from which a backup was removed: the script
-REM cannot tell, so it asks.  Snapshot files are named by their content,
+REM disc, or a newer one from which a backup was removed, or one of a
+REM location whose discs are behind (#1313: a disc lists only the
+REM backups its own location's discs hold in full): the script cannot
+REM tell, so it asks.  Snapshot files are named by their content,
 REM so the lists compare by name.
 REM No key has two meanings there (#1002), in restore.sh's words.  ENTER
 REM looks again, for a newer disc put in; the same disc still in is said,
@@ -3304,6 +3344,8 @@ set "OC_ROOT=!NEWEST_ROOT!"
 for /f "delims=" %%T in ('dir /ad /b "!NEWEST_ROOT!metadata" 2^>nul ^<nul') do call :older_one "%%T"
 if not defined OC_ANY goto :eof
 echo  It may be an older disc, or a newer one from which a backup was removed.
+REM #1313: or a disc of a location whose discs are behind.
+echo  Or the backups it lacks are only on another location's discs.
 :older_ask
 echo.
 echo  If you have a newer data disc, put it in now.
@@ -3492,6 +3534,189 @@ for /f "tokens=1,* delims=:" %%A in ('findstr /c:"label" "%~1volume_info.json" 2
 )
 :read_label_ok
 call :label_ok
+goto :eof
+
+:say_two_locations
+REM #1313: one sentence at the newest data disc question (see "The
+REM newest data disc" above).
+echo  With discs from two locations, the other location's highest-numbered
+echo  disc may list a newer backup: see "THE NEWEST DATA DISC FIRST" in
+echo  RESTORE_WINDOWS.txt.
+goto :eof
+
+:empty_list
+REM #1313.  An archive can keep its discs at two locations, each meant
+REM to be a whole copy.  A disc lists only the backups that the discs
+REM kept at its own location hold in full (#1292), so while a location is
+REM behind (a last volume left out for its fill, a max_volumes round, a
+REM lost disc) its newest disc can list no backup of a set at all: the
+REM set's snapshots\ folder is there and empty (#657).  So can an early
+REM disc, made before the set's first backup was on the discs.  Label
+REM numbers run across the locations, so such a disc can be the
+REM highest-numbered one, and the copy used.  Up to rc16 the restore went
+REM on to the password and tier 1's "no snapshot" error.
+REM
+REM Now the disc is named, with the reason, and another data disc asked
+REM for, in restore.sh's words.  The reason is one sentence that holds
+REM for a location that is behind, for an early disc and for a set that
+REM is not kept at that location at all.  A labelled data disc in a
+REM drive that lists a backup of the set is used (:empty_take): the
+REM newest such disc (:find_listing), with no question when one is in
+REM already (two drives).  Else ENTER looks again; the newest disc in
+REM then (:find_newest), when it lists none either, is named in its
+REM turn.  Q: EL_QUIT.  cmd cannot tell an empty answer from the end
+REM of its input, so the third empty answer in a row with the same disc
+REM still in, or the fifth with no data disc in, ends the run with 1 and
+REM nothing restored (EL_FAIL): a run whose input has ended does not ask
+REM for ever.  restore.sh counts the same way.
+REM
+REM Only for a copy that is on a labelled data disc, or was read from
+REM one (:copy_disc_label): the META disc's own copy and a disc with no
+REM label say nothing about a location.  Not for --snapshot ID (the
+REM reader named the backup), not for --list-snapshots (the list is the
+REM answer), not when carrying on a stopped restore (the same copy as
+REM before), and not when no program here reads a data disc (the banner
+REM below stops that run).
+if defined RESUME goto :eof
+if defined LIST_SNAPSHOTS goto :eof
+if /i not "!SNAP!"=="latest" goto :eof
+if not exist "!REPO!\snapshots\" goto :eof
+if not exist "%RECOVERY%\bin\%ARCH%\lcsas-restore.exe" if not exist "%RECOVERY%\bin\%ARCH%\rustic-static.exe" goto :eof
+call :snapshots_listed "!REPO!"
+if defined SL_ANY goto :eof
+call :copy_disc_label
+if not defined EL_LABEL goto :eof
+set "EL_SAME=0"
+set "EL_NONE=0"
+call :empty_say
+call :find_listing "%SET_ID%"
+if defined NEWEST_ROOT goto :empty_take
+:empty_ask
+echo.
+echo  Take it out and put in another data disc: the highest-numbered one
+echo  kept at another location or, failing that, a lower-numbered one.
+echo  ENTER: another disc is in: look at it.
+echo  Q then ENTER: quit.
+set "EL_ANS="
+set /p "EL_ANS=ENTER or Q: "
+if /i "!EL_ANS!"=="q" goto :empty_quit
+if not defined EL_ANS goto :empty_look
+echo  Press ENTER, or type Q then ENTER.
+goto :empty_ask
+:empty_look
+call :find_listing "%SET_ID%"
+if defined NEWEST_ROOT goto :empty_take
+call :find_newest
+if not defined NEWEST_ROOT goto :empty_gone
+if "!NEWEST_LABEL!"=="!EL_LABEL!" goto :empty_same
+REM Another disc that lists none either: named in its turn.
+set "EL_LABEL=!NEWEST_LABEL!"
+set "EL_SAME=0"
+set "EL_NONE=0"
+call :empty_say
+goto :empty_ask
+:empty_same
+set "EL_NONE=0"
+set /a EL_SAME+=1
+if %EL_SAME% geq 3 goto :empty_tired
+echo  This is still the disc labelled !EL_LABEL!.
+goto :empty_ask
+:empty_tired
+echo  No other data disc after three tries: nothing was restored.
+set "EL_FAIL=1"
+goto :eof
+:empty_gone
+set "EL_SAME=0"
+set /a EL_NONE+=1
+if %EL_NONE% geq 5 goto :empty_none
+if defined DATA_SEEN goto :empty_unlabelled
+if not defined FOREIGN_ROOT goto :empty_nodisc
+REM #952: a disc of another archive is refused.
+call :say_foreign "!FOREIGN_ROOT!"
+goto :empty_ask
+:empty_nodisc
+echo  No data disc is in a drive now.  Put a data disc in, then press ENTER.
+goto :empty_ask
+:empty_unlabelled
+echo  The disc that is in has no LCSAS label in its VOLUME_INFO.txt, so
+echo  it is not a data disc of this archive.
+goto :empty_ask
+:empty_none
+echo  No data disc after five tries: nothing was restored.
+set "EL_FAIL=1"
+goto :eof
+:empty_quit
+set "EL_QUIT=1"
+goto :eof
+:empty_say
+REM The disc, and why.
+echo.
+echo  The data disc labelled !EL_LABEL! lists no backup of '!SET_NAME!'.
+echo  When it was made, the discs kept at its location did not hold a
+echo  whole backup of this backup set.  Another data disc may list one.
+goto :eof
+:empty_take
+set "EL_SRC=!NEWEST_ROOT!metadata\!SET_ID!"
+echo  Found the data disc labelled !NEWEST_LABEL! in drive !NEWEST_ROOT:~0,2!
+echo  it lists a backup of '!SET_NAME!'.
+REM The set's copy from this disc is the one used.  A copy in the tools
+REM folder's metadata\ (read from the disc that lists none: it has an
+REM <id>.from.txt beside it) is made again from this disc, as the newest
+REM data disc step makes it (:merge_set; it writes <id>.from.txt), so the
+REM tools folder and the launcher on the Desktop carry on with it.  The
+REM reader's choice to keep the copy in hand (S at the older-disc
+REM question), or to use the older backup on the disc that lists none
+REM (O there), was about that copy: it goes.  Any other copy, or a copy
+REM that could not be made again: the set's folder on the disc itself.
+set "KEPT_%SET_ID%="
+set "OLDER_%SET_ID%="
+set "EL_DIR="
+for %%I in ("%REPO%") do set "EL_DIR=%%~dpI"
+if not exist "!EL_DIR!!SET_ID!.from.txt" goto :empty_from_disc
+if not exist "!TOOLS!\metadata\!SET_ID!\" goto :empty_from_disc
+echo [lcsas-restore] reading that backup set on !NEWEST_LABEL!:
+call :merge_set "%SET_ID%"
+if exist "!TOOLS!\metadata-new\" rmdir /s /q "!TOOLS!\metadata-new" 2>nul
+call :snapshots_listed "!TOOLS!\metadata\!SET_ID!"
+if not defined SL_ANY goto :empty_from_disc
+set "REPO=!TOOLS!\metadata\!SET_ID!"
+goto :eof
+:empty_from_disc
+set "REPO=!EL_SRC!"
+goto :eof
+
+:snapshots_listed
+REM %~1 = a backup set's folder.  SL_ANY = 1 when it lists a backup: its
+REM snapshots\ holds a file.
+set "SL_ANY="
+if not exist "%~1\snapshots\" goto :eof
+for /f "delims=" %%F in ('dir /b /a-d "%~1\snapshots" 2^>nul ^<nul') do set "SL_ANY=1"
+goto :eof
+
+:copy_disc_label
+REM EL_LABEL = the label of the data disc the set's copy REPO is on, or
+REM was read from: for a copy in the tools folder, <id>.from.txt beside
+REM it (:merge_set writes it); else the label of the disc whose
+REM metadata\ it is in.  Nothing for any other copy: the META disc's, or
+REM a disc with no label.  A label read from a file is checked as any
+REM (:label_ok; :read_label checks its own).
+set "EL_LABEL="
+set "EL_DIR="
+for %%I in ("%REPO%") do set "EL_DIR=%%~dpI"
+if not defined EL_DIR goto :eof
+if not exist "%EL_DIR%%SET_ID%.from.txt" goto :copy_label_disc
+set "RL_LABEL="
+for /f "usebackq delims=" %%A in ("%EL_DIR%%SET_ID%.from.txt") do if not defined RL_LABEL set "RL_LABEL=%%A"
+call :label_ok
+set "EL_LABEL=!RL_LABEL!"
+goto :eof
+:copy_label_disc
+set "EL_ROOT="
+for %%I in ("%EL_DIR%..") do set "EL_ROOT=%%~fI"
+if not defined EL_ROOT goto :eof
+if not "!EL_ROOT:~-1!"=="\" set "EL_ROOT=!EL_ROOT!\"
+call :read_label "!EL_ROOT!"
+set "EL_LABEL=!RL_LABEL!"
 goto :eof
 
 :older_from_files
@@ -3842,6 +4067,14 @@ REM Reached only via `goto` from the newest-data-disc step: Q (C5: 65).
 echo Stopped; nothing was restored.
 pause
 exit /b 65
+
+REM Reached only via `goto` from :repo_selected (#1313): the data disc
+REM in use lists no backup of the chosen set, and no disc that lists one
+REM was put in (:empty_list said so).  At top level so `exit /b 1`
+REM reaches `cmd /c`, as for :space_short.
+:empty_fail
+pause
+exit /b 1
 
 REM Reached only via `goto` from the free-space check (#660), before the
 REM password and the first disc.  At top level so `exit /b 1` reaches

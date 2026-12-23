@@ -39,8 +39,9 @@
 # Documented exit codes (recovery/docs/RESTORE.txt, "EXIT CODES"):
 #   0    success
 #   1    generic failure (no repository, unsupported OS/arch, not enough
-#        free space, no recovery method available, a tier that failed,
-#        etc.)
+#        free space, no recovery method available, a data disc that
+#        lists no backup of the chosen set with no other disc put in
+#        (#1313), a tier that failed, etc.)
 #   2    usage error: this script was called wrongly
 #   3    --check-disc: no image, no recovery tree or no lcsas-ecc, or the
 #        image could not be read or repaired
@@ -2319,6 +2320,14 @@ fi
 # cannot wait with a timeout, so the reader presses ENTER once the disc
 # is in.
 #
+# #1313: an archive can keep its discs at two locations, and label
+# numbers run across both.  A disc lists only the backups its own
+# location's discs hold in full, so the highest-numbered disc can be one
+# of a location that is behind: it lists an older backup than the other
+# location's highest-numbered disc, or none.  Both questions say so in
+# one sentence, and point at RESTORE.txt; a disc that lists no backup of
+# the chosen set is asked about after the set menu (below).
+#
 # "Run off the META disc": relocated off it (META_DISC), or run where it
 # is from a copy of it that can be written to, such as a USB stick or a
 # folder (LCSAS_NO_RELOCATE=1), whose drive is free for the data discs.
@@ -2432,6 +2441,11 @@ highest_disc_question() {
     _hd_high="$_hd_lab"
     _hd_n=0
     _hd_eof=0
+    # Said once, before the question (#1313): see the box below.
+    printf '\n' >&2
+    printf "With discs from two locations, the other location's highest-numbered\n" >&2
+    printf 'disc may list a newer backup: see "WHICH DISC DO I START WITH?" in\n' >&2
+    printf 'RESTORE.txt.\n' >&2
     if [ -z "$_hd_lab" ]; then
         printf '\n' >&2
         say_no_data_disc
@@ -2521,6 +2535,9 @@ elif [ "$_nd_want" = 1 ]; then
   highest-numbered one you have.  It knows every backup set.  The
   name the computer shows for a disc may be cut short; the full
   label is printed on the disc.
+  With discs from two locations, the other location's highest-numbered
+  disc may list a newer backup: see "WHICH DISC DO I START WITH?" in
+  RESTORE.txt.
 
 EOF
     else
@@ -2528,6 +2545,9 @@ EOF
   Put your NEWEST data disc in the drive: the highest-numbered one
   you have.  It knows every backup set.  The name the computer shows
   for a disc may be cut short; the full label is printed on the disc.
+  With discs from two locations, the other location's highest-numbered
+  disc may list a newer backup: see "WHICH DISC DO I START WITH?" in
+  RESTORE.txt.
 
 EOF
     fi
@@ -2630,8 +2650,10 @@ fi
 # by name, with no password.  When the disc's list is a strict subset of
 # the copy's, and the disc's copy would be used (the copy is the META
 # disc's, or was read from an older disc), the person is asked: it may
-# be an older disc, or a newer one from which a backup was removed, and
-# the script cannot tell which.  No key has two meanings there (#1002):
+# be an older disc, or a newer one from which a backup was removed, or
+# one of a location whose discs are behind (#1313: a disc lists only the
+# backups its own location's discs hold in full), and the script cannot
+# tell which.  No key has two meanings there (#1002):
 # ENTER looks again, for a newer disc put in (the same disc still in is
 # said, and the question asked again); O uses the disc, and its older
 # backup (OLDER_SETS, and <tools>/metadata/.older-sets, so that the
@@ -2755,6 +2777,8 @@ if [ "${LCSAS_RESUME:-0}" != 1 ]; then
 $_od_list
 ODEOF
         printf 'It may be an older disc, or a newer one from which a backup was removed.\n' >&2
+        # #1313: or a disc of a location whose discs are behind.
+        printf "Or the backups it lacks are only on another location's discs.\n" >&2
         if ! is_interactive; then
             printf 'Nobody is here to answer, so this disc (%s) is used.\n' "${_od_lab:-$_od_dir}" >&2
             break
@@ -3267,6 +3291,185 @@ if [ "${LCSAS_RESUME:-0}" = 1 ] && [ -n "$TOOLS" ] \
    && [ -d "$TOOLS/metadata/${REPO##*/}/index" ]; then
     REPO="$TOOLS/metadata/${REPO##*/}"
 fi
+
+# ── A data disc that lists no backup of the chosen set (#1313) ────
+#
+# An archive can keep its discs at two locations, each meant to be a
+# whole copy.  A disc lists only the backups that the discs kept at its
+# own location hold in full (#1292), so while a location is behind (a
+# last volume left out for its fill, a max_volumes round, a lost disc)
+# its newest disc can list no backup of a set at all: the set's
+# snapshots/ folder is there and empty (#657).  So can an early disc,
+# made before the set's first backup was on the discs.  Label numbers
+# run across the locations, so such a disc can be the highest-numbered
+# one, and the copy used.  Up to rc16 the restore went on to the
+# password and the reader's "no snapshot" error.
+#
+# Now, before the folder, the password and every tier: the disc is
+# named, with the reason, and another data disc asked for.  The reason
+# is one sentence that holds for a location that is behind, for an early
+# disc and for a set that is not kept at that location at all.
+#
+# A labelled data disc in a drive that lists a backup of the set is used
+# (its copy of the set, here and in the tools folder): the newest such
+# disc, with no question when one is in already (two drives, or the
+# discs of both locations copied to folders).  Else ENTER looks again;
+# the newest disc in then, when it lists none either, is named in its
+# turn.
+# Q quits (65, as at the set menu; in the next set's run it means no
+# other set, and that run ends with 0).  The end of the input counts as
+# ENTER, as at the older-disc question: the third ENTER in a row with
+# the same disc still in, or the fifth with no data disc in, ends the
+# run with 1 and nothing restored.  With nobody to answer the run ends
+# the same way at once.
+#
+# Only for a copy that is on a labelled data disc, or was read from one
+# (the tools folder's, tagged in metadata/.from/): the META disc's own
+# copy and a disc with no label say nothing about a location.  Not for
+# --snapshot ID (the person named the backup; the reader says when the
+# set has none that starts with it), not for --list-snapshots (the list
+# is the answer), not in a resumed run (it carries on with the copy the
+# stopped run used), and not when no restore program is here (the guard
+# below stops that run with 64).
+
+# snapshots_listed SET_DIR: 0 when the copy of a set at SET_DIR lists a
+# backup: its snapshots/ holds a file.
+snapshots_listed() {
+    for _sl_f in "$1/snapshots"/*; do
+        [ -f "$_sl_f" ] && return 0
+    done
+    return 1
+}
+# copy_disc_label SET_DIR: the label of the data disc the copy of a set
+# at SET_DIR is on, or was read from (the tools folder's copy); nothing
+# for any other copy.
+copy_disc_label() {
+    if [ -n "$TOOLS" ] && [ "$1" = "$TOOLS/metadata/${1##*/}" ]; then
+        if [ -f "$TOOLS/metadata/.from/${1##*/}" ]; then
+            clean_text < "$TOOLS/metadata/.from/${1##*/}"
+        fi
+    elif [ "$(basename "$(dirname "$1")")" = metadata ]; then
+        disc_label "$(dirname "$(dirname "$1")")"
+    fi
+    return 0
+}
+# disc_listing ID: TOP_LABEL and TOP_DIR, as top_disc sets them, of the
+# newest labelled data disc in now whose copy of set ID lists a backup;
+# TOP_LABEL is empty when none does.
+disc_listing() {
+    TOP_LABEL=""
+    TOP_DIR=""
+    _dl_all="$(data_discs)"
+    while IFS= read -r _dl_line; do
+        _dl_dir="${_dl_line#*"$TAB"}"
+        [ -n "$_dl_dir" ] || continue
+        [ -d "$_dl_dir/metadata/$1/keys" ] || continue
+        [ -d "$_dl_dir/metadata/$1/index" ] || continue
+        snapshots_listed "$_dl_dir/metadata/$1" || continue
+        _dl_lab="$(disc_label "$_dl_dir")"
+        [ -n "$_dl_lab" ] || continue
+        TOP_LABEL="$_dl_lab"
+        TOP_DIR="$_dl_dir"
+        break
+    done <<DISCS
+$_dl_all
+DISCS
+    return 0
+}
+# say_no_backup_listed LABEL NAME: the disc, and why.
+say_no_backup_listed() {
+    printf "\nThe data disc labelled %s lists no backup of '%s'.\n" "$1" "$2" >&2
+    printf 'When it was made, the discs kept at its location did not hold a\n' >&2
+    printf 'whole backup of this backup set.  Another data disc may list one.\n' >&2
+}
+
+_el_lab=""
+if [ "$SNAP" = latest ] && [ "$LIST_SNAPSHOTS" != 1 ] \
+   && [ "${LCSAS_RESUME:-0}" != 1 ] && [ -d "$REPO/snapshots" ] \
+   && ! snapshots_listed "$REPO" && a_tier_is_here; then
+    _el_lab="$(copy_disc_label "$REPO")"
+fi
+if [ -n "$_el_lab" ]; then
+    _el_id="${REPO##*/}"
+    _el_name="$(set_label "$REPO")"
+    _el_same=0
+    _el_none=0
+    _el_eof=0
+    say_no_backup_listed "$_el_lab" "$_el_name"
+    disc_listing "$_el_id"
+    if [ -z "$TOP_LABEL" ] && ! is_interactive; then
+        printf 'Nobody is here to answer, so nothing was restored.  Run the restore\n' >&2
+        printf 'again with another data disc in: the highest-numbered one kept at\n' >&2
+        printf 'another location or, failing that, a lower-numbered one.\n' >&2
+        exit 1
+    fi
+    while [ -z "$TOP_LABEL" ]; do
+        printf '\nTake it out and put in another data disc: the highest-numbered one\n' >&2
+        printf 'kept at another location or, failing that, a lower-numbered one.\n' >&2
+        printf 'ENTER: another disc is in: look at it.\n' >&2
+        printf 'Q then ENTER: quit.\n' >&2
+        printf 'ENTER or Q: ' >&2
+        _el_ans=""
+        if [ "$_el_eof" = 1 ] || ! IFS= read -r _el_ans; then
+            # The input ended: an empty answer (see above).
+            printf '\n' >&2
+            _el_ans=""
+            _el_eof=1
+        fi
+        case "$_el_ans" in
+            '') ;;
+            q|Q)
+                # In the next set's run: no other set, as at its menu.
+                another_pass_done
+                printf 'Stopped at your request.\n' >&2
+                exit "$EXIT_USER_ABORT" ;;
+            *)
+                printf 'Press ENTER, or type Q then ENTER.\n' >&2
+                continue ;;
+        esac
+        disc_listing "$_el_id"
+        [ -z "$TOP_LABEL" ] || break
+        top_disc
+        if [ -z "$TOP_LABEL" ]; then
+            _el_same=0
+            _el_none=$((_el_none + 1))
+            if [ "$_el_none" -ge 5 ]; then
+                printf 'No data disc after five tries: nothing was restored.\n' >&2
+                exit 1
+            fi
+            say_no_data_disc
+        elif [ "$TOP_LABEL" = "$_el_lab" ]; then
+            _el_none=0
+            _el_same=$((_el_same + 1))
+            if [ "$_el_same" -ge 3 ]; then
+                printf 'No other data disc after three tries: nothing was restored.\n' >&2
+                exit 1
+            fi
+            printf 'This is still the disc labelled %s.\n' "$_el_lab" >&2
+        else
+            # Another disc that lists none either: named in its turn.
+            _el_lab="$TOP_LABEL"
+            _el_same=0
+            _el_none=0
+            say_no_backup_listed "$_el_lab" "$_el_name"
+        fi
+        # None of them lists a backup: asked again.
+        TOP_LABEL=""
+    done
+    printf 'Found the data disc labelled %s\n' "$TOP_LABEL" >&2
+    printf "  (at %s): it lists a backup of '%s'.\n" "$TOP_DIR" "$_el_name" >&2
+    # The tools folder's copy read from the disc that lists none is no
+    # longer the newest word: without its tag, the copy from this disc
+    # replaces it (merge_set_metadata, below), and the next set's run
+    # ranks this disc above it.
+    if [ -n "$TOOLS" ] && [ -d "$TOOLS/metadata/$_el_id" ] \
+       && ! snapshots_listed "$TOOLS/metadata/$_el_id"; then
+        rm -f "$TOOLS/metadata/.from/$_el_id"
+    fi
+    REPO="$TOP_DIR/metadata/$_el_id"
+    unset _el_id _el_name _el_same _el_none _el_eof _el_ans
+fi
+unset _el_lab
 printf '[restore.sh] using backup set folder %s\n' "$REPO" >&2
 SET_NAME="$(set_label "$REPO")"
 # OLDER_DISC (#1002): the label of the older disc the person chose with

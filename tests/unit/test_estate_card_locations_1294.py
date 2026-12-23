@@ -19,6 +19,14 @@ Decided fix (owner, 2026-12-21):
 3. the same-label sentence also says that discs with other labels may be
    another location's discs, which hold the same backups packed
    differently.
+
+#1313 changed two things here: the card says that a location's discs
+are enough on their own only while every location listed holds every
+backup set, and names each location that does not; and a location that
+falls behind, or catches up, makes the printed card out of date (up to
+rc16 a location the card had called complete counted as complete
+still).  The tests of the new sentences are in
+``test_behind_location_text_1313.py``.
 """
 
 from __future__ import annotations
@@ -128,9 +136,12 @@ def test_a_location_holding_only_part_is_not_called_enough(
         ("SMITH_BD25_2026_0001", "BD25", "home shelf", (0, 1)),
         ("SMITH_BD25_2026_0002", "BD25", "offsite", (0,)),
     ])
-    block = _block(_card(cfg, tmp_path))
+    card = _card(cfg, tmp_path)
+    block = _block(card)
     assert "  offsite: 1 data disc\n" in block
     assert "alone are enough" not in block
+    # #1313: nor does the same-label sentence.
+    assert "enough on their own" not in card
 
 
 def test_a_location_with_no_disc_in_service_is_left_out(
@@ -191,11 +202,15 @@ def test_one_password_per_backup_set(
 
 
 def test_the_same_label_sentence_speaks_of_other_locations() -> None:
+    """While every location listed holds every backup set (#1313)."""
+    from lcsas.cli.commands.estate import DiscLocation
+
     card = _estate_card_text(
         owner="", description="", technical_contact="",
         repositories=["photos"], key_storage_hints="", key_split=False,
         key_threshold=2, key_shares=3, label_prefix="FAM", disc_count=None,
-        card_date="2026-01-01")
+        card_date="2026-01-01",
+        locations=(DiscLocation("home shelf", 2, ("BD25",), complete=True),))
     flat = " ".join(card.split())
     assert ("(discs with the same label hold the same data; discs with "
             "other labels may be another location's discs: they hold the "
@@ -204,7 +219,9 @@ def test_the_same_label_sentence_speaks_of_other_locations() -> None:
 
 
 def test_the_disc_page_says_it_too() -> None:
-    """VOLUME_INFO.txt, the same sentence on every data disc."""
+    """VOLUME_INFO.txt, on every data disc.  #1313: a disc cannot know
+    whether its location's discs are complete later, so it says what
+    they are made for, and what to do when they are behind."""
     from lcsas.db.models import Volume
     from lcsas.staging.metadata import render_volume_info_txt
 
@@ -215,18 +232,24 @@ def test_the_disc_page_says_it_too() -> None:
         closed_at=None, verified_at=None))
     flat = " ".join(text.split())
     assert ("so any one of them will do. Discs with other labels may be "
-            "another location's discs: they hold the same backups packed "
-            "differently, and that location's discs are enough on their own "
-            "for the backup sets kept there.") in flat
+            "another location's discs. Each location's discs are made to "
+            "hold the same backups, packed differently, and to be enough on "
+            "their own for the backup sets kept there. A location's discs "
+            "can be behind for a time: if the disc you start with lists no "
+            "backup of your backup set, or an older backup than you expect, "
+            "start again with the highest-numbered disc kept at another "
+            "location. Labels are numbered in order.") in flat
+    assert "that location's discs are enough on their own" not in flat
+    assert max(len(line) for line in text.splitlines()) <= 72
 
 
-def test_counts_and_completeness_do_not_date_the_card(
+def test_counts_do_not_date_the_card(
     tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """#1044: another burn at a location already on the card, even one
-    that leaves it behind the other for a while, does not make
-    ``status`` call the printed card out of date; discs at a new
-    location do."""
+    """#1044: another burn at a location already on the card does not
+    make ``status`` call the printed card out of date while every
+    location stays as the card says; discs at a new location do.
+    #1313: a burn that leaves a location behind the other does."""
     cfg = _archive(tmp_path, [
         ("SMITH_BD25_2026_0001", "BD25", "home shelf", (0, 1)),
         ("SMITH_BD25_2026_0002", "BD25", "offsite", (0, 1)),
@@ -240,13 +263,27 @@ def test_counts_and_completeness_do_not_date_the_card(
         return got.out + got.err
 
     assert "estate card" not in status()
+    # Another volume at home with a pack both locations hold already:
+    # a count goes up, and nothing the card says changes.
+    _burn(tmp_path, "SMITH_BD25_2026_0003", "home shelf",
+          _pack_ids(tmp_path)[:1])
+    assert "estate card" not in status()
+
+    # A new pack burned at home only: offsite no longer holds every
+    # backup, and the card says its discs alone are enough.
     conn = get_connection(tmp_path / "catalog.db")
     pack = register_pack(conn, sha256="f" * 64, size_bytes=64,
                          repo_id="repo-alpha")
-    vol = create_volume(conn, "SMITH_BD25_2026_0003", "uuid-3", "BD25",
+    vol = create_volume(conn, "SMITH_BD25_2026_0004", "uuid-4", "BD25",
                         25_000_000_000, status="VERIFIED")
     bulk_link_packs(conn, vol.volume_id, [pack.pack_id], commit=False)
     add_volume_copy(conn, vol.volume_id, "home shelf")
+    conn.commit()
+    conn.close()
+    assert "is out of date" in status()
+    # offsite catches up: the locations are as the card says again.
+    conn = get_connection(tmp_path / "catalog.db")
+    add_volume_copy(conn, vol.volume_id, "offsite")
     conn.commit()
     conn.close()
     assert "estate card" not in status()
@@ -291,8 +328,9 @@ def test_a_location_that_catches_up_dates_a_card_without_the_line(
     """Review of #1294: the card is printed while offsite is still behind,
     so it has no "either ... alone are enough" line.  When offsite catches
     up, ``status`` must say the card is out of date, or the line never
-    reaches a printed card; once reprinted, a later burn at home that
-    leaves offsite behind again must not date it."""
+    reaches a printed card.  #1313: once reprinted, a later burn at home
+    that leaves offsite behind again dates it too: the card says that
+    either location's discs alone are enough, and that is no longer so."""
     cfg = _archive(tmp_path, [
         ("SMITH_BD25_2026_0001", "BD25", "home shelf", (0, 1)),
         ("SMITH_BD25_2026_0002", "BD25", "offsite", (0,)),
@@ -315,6 +353,10 @@ def test_a_location_that_catches_up_dates_a_card_without_the_line(
     conn.commit()
     conn.close()
     _burn(tmp_path, "SMITH_BD25_2026_0004", "home shelf", [pack.pack_id])
+    assert "is out of date" in _status(cfg, capsys)
+    # The card printed now names offsite; printing it settles status.
+    assert "The data discs at offsite do not hold every" in _card(
+        cfg, tmp_path)
     assert "estate card" not in _status(cfg, capsys)
 
 
@@ -322,7 +364,8 @@ def test_a_record_from_before_the_review_still_matches(
     tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A record with no ``complete`` key, of a card with no "either" line,
-    matches while no two locations are complete."""
+    matches while the locations stay as that card says.  #1313: a
+    ``complete`` key (rc16 wrote one) is read without it."""
     import json
 
     from lcsas.cli.commands.estate import card_record_path
@@ -334,6 +377,13 @@ def test_a_record_from_before_the_review_still_matches(
     _card(cfg, tmp_path)
     path = card_record_path(tmp_path / "catalog.db")
     record = json.loads(path.read_text(encoding="utf-8"))
-    record.pop("complete", None)
+    assert "complete" not in record
+    assert "estate card" not in _status(cfg, capsys)
+    record["complete"] = ["home shelf", "offsite"]
     path.write_text(json.dumps(record) + "\n", encoding="utf-8")
     assert "estate card" not in _status(cfg, capsys)
+    # offsite counted as complete under rc16's rule would make the card
+    # differ from this record: it is counted as it is.
+    _burn(tmp_path, "SMITH_BD25_2026_0003", "offsite",
+          [_pack_ids(tmp_path)[1]])
+    assert "is out of date" in _status(cfg, capsys)

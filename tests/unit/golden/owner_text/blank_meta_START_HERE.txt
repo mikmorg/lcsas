@@ -53,6 +53,9 @@ WHAT THE RESTORE WILL ASK YOU
 
   1. Your NEWEST data disc: take this disc out and put that one
      in (the latest year in its label, then the highest number).
+     Discs from two locations: read "WHICH DISC DO I START WITH?"
+     in recovery/docs/RESTORE.txt first (on Windows, "THE NEWEST
+     DATA DISC FIRST" in recovery/docs/RESTORE_WINDOWS.txt).
      If it says that disc may be an older one, see "A WRONG OR
      MIXED-UP DISC" in recovery/docs/RESTORE.txt (on Windows, the
      end of "MORE THAN ONE BACKUP SET" in
@@ -136,8 +139,11 @@ INHERITED A WHOLE STACK OF DISCS?
   data discs.  The restore first asks for your newest data
   disc: the latest year in its label, then the highest number
   (the full label is printed on the disc).  It knows the
-  newest backups.  After that the restore tells you which data
-  disc to insert next.
+  newest backups, unless the discs kept at its location were
+  behind when it was made: with discs from two locations,
+  take the highest-numbered disc of each (see item 1 of WHAT
+  THE RESTORE WILL ASK YOU).  After that the restore tells you
+  which data disc to insert next.
 
 NEED HELP?
 

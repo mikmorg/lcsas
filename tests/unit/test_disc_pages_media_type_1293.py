@@ -24,6 +24,8 @@ from lcsas.staging.metadata import HolographicInjector
 from tests.unit.test_collections import _BANK, _setup, _stage
 
 WARNING = "THIS ARCHIVE USES 100 GB BDXL MEDIA"
+#: #1313: the META disc's warning when only some media types are 100 GB.
+SOME_WARNING = "SOME DISCS OF THIS ARCHIVE ARE 100 GB BDXL DISCS"
 GENERIC_CAVEAT = "check the\n    spec sheet before buying a replacement"
 
 
@@ -100,7 +102,10 @@ def test_the_meta_disc_warns_when_any_collection_uses_100_gb_media(
 ) -> None:
     config = _two_collections(tmp_path, offsite=MediaType.MDISC100)
     summary, care = _pages(tmp_path / "meta", config, None)
-    assert WARNING in care
+    # #1313: the home collection is on 25 GB media, so the warning is
+    # the one for a mixed archive, not "none of these discs".
+    assert SOME_WARNING in care
+    assert WARNING not in care
     assert GENERIC_CAVEAT in care
     # The META disc's summary still names [defaults] media_type.
     assert "Media type:      BD25\n" in summary
@@ -112,6 +117,7 @@ def test_the_meta_disc_has_no_warning_when_nothing_uses_100_gb_media(
     config = _two_collections(tmp_path, offsite=MediaType.BD50)
     _summary, care = _pages(tmp_path / "meta", config, None)
     assert WARNING not in care
+    assert SOME_WARNING not in care
     assert GENERIC_CAVEAT in care
 
 
