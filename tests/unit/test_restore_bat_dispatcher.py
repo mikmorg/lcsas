@@ -1312,7 +1312,7 @@ def test_restore_bat_refuses_a_disc_of_another_archive_and_asks_about_an_older_o
     # S keeps the copy; the same words as restore.sh.
     assert 'set /p "OC_ANS=ENTER, O, S or Q: "' in code
     assert "echo  ENTER: I put in another disc: look again." in code
-    assert ("echo  O then ENTER: I have no newer disc: restore the OLDER backup "
+    assert ("echo  O then ENTER: I have neither: restore the OLDER backup "
             "on this one.") in code
     assert 'for %%T in (%OC_LIST%) do set "OLDER_%%T=!OC_LABEL!"' in code
     assert "ENTER: use this disc" not in text
@@ -1770,3 +1770,112 @@ def test_restore_bat_two_locations_and_a_disc_that_lists_no_backup_1313():
     newest = code.index(":find_newest")
     assert code[newest + 1:newest + 3] == ['set "FN_SET="', ":find_newest_go"]
     assert 'call :snapshots_listed "%1:\\metadata\\%FN_SET%"' in code
+
+
+# ── #1317: a location that is behind (third review round) ────────────
+#    Functional proof: test_restore_bat_left_off_1317_wine.py and, for
+#    restore.sh, test_restore_sh_left_off_1317.py.
+
+
+def test_restore_bat_says_what_a_disc_leaves_out_in_restore_shs_words():
+    """A disc of a location that is behind says in the set's marker how
+    many newer backups its list leaves out.  Both scripts read it, say
+    it when the copy is taken, in the closing lines and under the list
+    of --list-snapshots, in the same words."""
+    content = RESTORE_BAT.read_text()
+    code = _code(content)
+    restore_sh = (RESTORE_BAT.parent / "restore.sh").read_text()
+
+    # The two marker lines are read, checked, and never start with "n".
+    marker = "\n".join(_label_body(content, ":read_marker"))
+    assert 'if "%%A"=="left_off" set "MK_LO=%%B"' in marker
+    assert 'if "%%A"=="left_off_newest" set "MK_LOD=%%B"' in marker
+    read = _label_body(content, ":read_left_off")
+    assert 'set "MK_LO=!MK_LO:"=#!"' in read
+    assert 'call :to_number "%MK_LO%" LO_N' in read
+    assert 'set "MK_LOD=!MK_LOD:"=#!"' in read
+    assert read.index('set "MK_LOD=!MK_LOD:"=#!"') < read.index(
+        'for /f "delims=0123456789" %%x in ("0%_T%") do set "LO_BAD=1"')
+    assert "marker_field \"$1\" left_off)" in restore_sh
+    assert "marker_field \"$1\" left_off_newest)" in restore_sh
+
+    # The words, the same as restore.sh's.
+    for words in (
+        "The discs kept at another location, or a later disc, may hold it.",
+        "The discs kept at another location, or a later disc, may hold them.",
+        "take this disc out and run the restore again from the META disc.  When",
+        "it asks for the newest data disc, put in the highest-numbered disc kept",
+        "at the other location.  With no such disc, go on with this one.",
+        "To restore the newest backup, run the restore again from the META",
+        "disc: when it asks for the newest data disc, put in the",
+        "highest-numbered disc kept at the other location.",
+        "To list them, put in the highest-numbered disc kept at the other",
+        "location and list the snapshots again.",
+        "Run the restore again with another data disc in: the highest-numbered",
+        "one kept at another location or, failing that, a lower-numbered one.",
+        "With no other data disc: run it again from the META disc with no data",
+        "disc in, and type S then ENTER when it asks for the newest data disc.",
+        "The restore then uses the copies on the META disc.",
+        "The META disc is not in the drive, so the copies read from the",
+        "If you have a newer data disc, or the highest-numbered disc kept at",
+        "another location, put it in now.",
+        "O then ENTER: I have neither: restore the OLDER backup on this one.",
+        "card or this restore told you to start with another location's disc.",
+        "location, run the restore again with them.",
+    ):
+        assert any(ln.endswith("echo  " + words) for ln in code), words
+        assert words in restore_sh, words
+    assert ("echo  To restore the newest backup: quit ^(Q then ENTER at the "
+            "next question^),") in code
+    assert ("To restore the newest backup: quit (Q then ENTER at the next "
+            "question),") in restore_sh
+    assert "echo  The data disc labelled !LO_LABEL! leaves out" in "\n".join(code)
+    assert "The data disc labelled %s leaves out" in restore_sh
+    assert "echo  !LO_N! newer backups of '!LO_NAME!'!LO_OF!." in "\n".join(code)
+    assert "newer backups of '%s'%s." in restore_sh
+    for words in (
+        "echo disc; a newer data disc, or the highest-numbered disc kept at another",
+        "echo location, may hold a newer one.",
+    ):
+        assert words in code, words
+        assert words[len("echo "):] in restore_sh, words
+    printed = "\n".join(code) + "\n".join(
+        ln for ln in restore_sh.splitlines() if "printf" in ln)
+    assert "a later disc holds a newer one" not in printed
+    assert "I have no newer disc" not in printed
+    assert "run the restore again with it." not in printed
+
+    # Where it is said: after the set is chosen and before the folder
+    # question; in the closing frame; under the list.
+    chosen = code.index(":repo_selected")
+    said = code.index(":left_off_said")
+    ask = code.index('set /p "TARGET=Restore to which folder? [%DEFAULT_TARGET%]: "')
+    assert chosen < code.index('if /i "!SNAP!"=="latest" call :read_left_off "!REPO!"') \
+        < said < ask
+    done = _label_body(content, ":restore_done")
+    frame = done.index("if defined LO_N call :say_left_off")
+    assert done.index("echo  Restore complete.  !RC_N! !RC_F! restored to:") < frame
+    listing = _label_body(content, ":list_snapshots")
+    assert listing.index("set \"LS_RC=%ERRORLEVEL%\"") < listing.index(
+        "call :say_left_off")
+
+    # A disc that lists no backup has no older backup to offer with O.
+    one = _label_body(content, ":older_one")
+    assert one.index("if %OS_M% leq %OS_N% goto :eof") + 1 == one.index(
+        "if %OS_N% equ 0 goto :eof")
+    assert '[ "$FB_DISC" -gt 0 ] || continue' in restore_sh
+
+    # S at the newest data disc question, the endings, the other sets.
+    skip = code.index(":newest_skip")
+    assert code[skip + 1:skip + 4] == [
+        "echo  Using the copies on the META disc.", "call :use_meta_copies",
+        "goto :newest_done"]
+    one_set = _label_body(content, ":use_meta_one")
+    assert 'xcopy /e /i /q /y "!UM_SRC!" "!UM_NEW!" >nul 2>nul <nul' in one_set
+    assert code.count("call :say_empty_next") == 2
+    assert "say_empty_next\n" in restore_sh
+    take = _label_body(content, ":empty_take")
+    assert any('do call :empty_other "%%T"' in ln for ln in take), take
+    assert 'call :merge_set "%~1"' in _label_body(content, ":empty_other")
+    assert any('do call :retake_one "%%T"' in ln
+               for ln in _label_body(content, ":merge_newest")), "retake"

@@ -762,6 +762,7 @@ echo  Going on with the copies on the META disc.
 goto :newest_done
 :newest_skip
 echo  Using the copies on the META disc.
+call :use_meta_copies
 goto :newest_done
 :newest_in
 REM A data disc is in (rc14 Q7a, Q10; see above).  With
@@ -846,7 +847,13 @@ REM named in the question, "If ... is the highest": not said then.)
 if not defined ND_FRESH goto :newest_said
 echo  A backup set added after !NEWEST_LABEL! was made may be
 echo  missing: if you have a disc numbered higher than that one, quit
-echo  ^(Q then ENTER^) and start again with that disc in.
+REM #1317: not when the reader was sent to this disc.  A correct estate
+REM card says "Start with the highest-numbered disc kept at A" while B's
+REM discs, which are behind, carry the higher numbers; and this script
+REM sends the reader to the other location's disc when a disc leaves out
+REM newer backups (:say_left_off).
+echo  ^(Q then ENTER^) and start again with that disc in, unless the estate
+echo  card or this restore told you to start with another location's disc.
 :newest_said
 set "OC_QUIT="
 call :merge_newest
@@ -1081,16 +1088,21 @@ REM name_cmd=), and name_cmd= is fetched alone with findstr.  Real cmd
 REM puts a for variable's text in after it has parsed the command, but
 REM wine puts it in before, so a name with & or | in it would be run
 REM there.  (The "#" lines have no "=": they set nothing.)
-for %%K in (ID NC SPLIT SID K N ONE) do set "MK_%%K="
+REM #1317: MK_LO and MK_LOD = left_off= and left_off_newest=, as they
+REM are in the file: :read_left_off checks them.  (No key may start with
+REM "n": eol=n would skip its line.)
+for %%K in (ID NC SPLIT SID K N ONE LO LOD) do set "MK_%%K="
 if not exist "%~1\LCSAS_BACKUP_SET.txt" goto :eof
 for /f "usebackq eol=n tokens=1,* delims==" %%A in ("%~1\LCSAS_BACKUP_SET.txt") do (
     if "%%A"=="id" set "MK_ID=%%B"
     if "%%A"=="split" set "MK_SPLIT=%%B"
     if "%%A"=="split_id" set "MK_SID=%%B"
+    if "%%A"=="left_off" set "MK_LO=%%B"
+    if "%%A"=="left_off_newest" set "MK_LOD=%%B"
 )
 for /f "tokens=1,* delims==" %%A in ('findstr /c:"name_cmd=" "%~1\LCSAS_BACKUP_SET.txt" 2^>nul') do if "%%A"=="name_cmd" set "MK_NC=%%B"
 if not "!MK_ID!"=="%~nx1" (
-    for %%K in (ID NC SPLIT SID) do set "MK_%%K="
+    for %%K in (ID NC SPLIT SID LO LOD) do set "MK_%%K="
     goto :eof
 )
 REM Any other character leaves a token.  Spaces are taken out first, and
@@ -1226,6 +1238,43 @@ REM long one at the top.
 echo Do not click inside this window: a click pauses the restore, and
 echo the window title then starts with "Select".  Press Esc to go on.
 echo.
+REM ----- A disc that leaves out newer backups of the set (#1317) ----
+REM A disc lists only the backups that the discs kept at its own
+REM location hold in full (#1292).  While that location is behind, its
+REM newest disc lists an older backup than the mirror held, and the
+REM restore said "Restoring the backup of DATE, the newest on this disc."
+REM and ended "Restore complete" with nothing more.  Since rc17 such a
+REM disc says in the set's marker how many newer backups its list leaves
+REM out and the date of the newest (FORMAT.txt, "backup set marker";
+REM :read_left_off).  Said here, when the copy is taken, before the
+REM folder and the password, with what to do; again in the closing
+REM banner (:restore_done); and under the list of --list-snapshots.  The
+REM tools folder's copy read from such a disc carries the marker, so the
+REM next set and a restore that carries on say it too (that one without
+REM the steps: it carries on with the same backup, and the closing lines
+REM say what to do next).  Not for a backup named with --snapshot: the
+REM reader chose it.  The words are restore.sh's.
+REM Limit: a location that simply got no new discs has no disc that says
+REM so; the estate card and the META disc's copy cover that.
+set "LO_N="
+set "LO_DATE="
+set "LO_LABEL="
+set "LO_NAME=!SET_NAME!"
+if /i "!SNAP!"=="latest" call :read_left_off "!REPO!"
+if defined LIST_SNAPSHOTS call :read_left_off "!REPO!"
+if not defined LO_N goto :left_off_said
+call :copy_disc_label
+set "LO_LABEL=!EL_LABEL!"
+if defined LIST_SNAPSHOTS goto :left_off_said
+call :say_left_off
+if defined RESUME goto :left_off_gap
+echo  To restore the newest backup: quit ^(Q then ENTER at the next question^),
+echo  take this disc out and run the restore again from the META disc.  When
+echo  it asks for the newest data disc, put in the highest-numbered disc kept
+echo  at the other location.  With no such disc, go on with this one.
+:left_off_gap
+echo.
+:left_off_said
 REM Tier 1's program missing, for a backup set read from the discs (no
 REM data\ in its folder): tier 2 cannot ask for discs, so nothing here
 REM can restore the set (C5, #631).  Antivirus may have removed the
@@ -2194,8 +2243,11 @@ REM "Restoring the backup of DATE, the newest on this disc" (#1008), so
 REM the two lines agree.
 if not defined OLDER_LABEL goto :older_said
 echo.
+REM #1317: "a later disc holds a newer one" was false when the newer
+REM backup is on another location's lower-numbered discs.
 echo You chose an older disc.  The backup restored next is the newest on THIS
-echo disc; a later disc holds a newer one.
+echo disc; a newer data disc, or the highest-numbered disc kept at another
+echo location, may hold a newer one.
 :older_said
 
 REM ----- Tier 1: prebuilt lcsas-restore.exe -------------------------
@@ -2403,7 +2455,14 @@ echo  Restore complete.  !RC_N! !RC_F! restored to:
 echo     !TARGET!
 REM #1002: nothing after the choice said an older backup was restored.
 if defined OLDER_LABEL echo  This was an OLDER backup ^(disc !OLDER_LABEL!^).  If you find
-if defined OLDER_LABEL echo  a data disc with a later label, run the restore again with it.
+if defined OLDER_LABEL echo  a data disc with a later label, or the discs kept at another
+if defined OLDER_LABEL echo  location, run the restore again with them.
+REM #1317: the disc said that it leaves out newer backups: said when its
+REM copy was taken, and again here, with what to do.
+if defined LO_N call :say_left_off
+if defined LO_N echo  To restore the newest backup, run the restore again from the META
+if defined LO_N echo  disc: when it asks for the newest data disc, put in the
+if defined LO_N echo  highest-numbered disc kept at the other location.
 echo ============================================================
 goto :restore_asked
 :restore_partial
@@ -3348,9 +3407,12 @@ REM #1313: or a disc of a location whose discs are behind.
 echo  Or the backups it lacks are only on another location's discs.
 :older_ask
 echo.
-echo  If you have a newer data disc, put it in now.
+REM #1317: the newer backup may be on a lower-numbered disc, one kept
+REM at another location.
+echo  If you have a newer data disc, or the highest-numbered disc kept at
+echo  another location, put it in now.
 echo  ENTER: I put in another disc: look again.
-echo  O then ENTER: I have no newer disc: restore the OLDER backup on this one.
+echo  O then ENTER: I have neither: restore the OLDER backup on this one.
 REM S keeps the copy in hand, which is not always the META disc's: the
 REM line says which, as the lines above it do (OC_USE); "the copies
 REM named above" when the sets' copies came from different places.
@@ -3475,6 +3537,10 @@ for /f "delims=" %%F in ('dir /b /a-d "%OS_SRC%\snapshots" 2^>nul') do call :old
 if defined OS_BAD goto :eof
 for /f "delims=" %%F in ('dir /b /a-d "%OS_COPY%\snapshots" 2^>nul') do set /a OS_M+=1
 if %OS_M% leq %OS_N% goto :eof
+REM #1317: a disc that lists no backup of the set has no older backup to
+REM offer with O: the question after the set menu (:empty_list, #1313)
+REM asks for another data disc instead.
+if %OS_N% equ 0 goto :eof
 call :read_marker "%OS_SRC%"
 set "OS_NAME=!MK_NC!"
 if not defined OS_NAME set "OS_NAME=%~1"
@@ -3586,6 +3652,9 @@ call :snapshots_listed "!REPO!"
 if defined SL_ANY goto :eof
 call :copy_disc_label
 if not defined EL_LABEL goto :eof
+REM The disc the copy is on, or was read from: the one given up when
+REM another disc is taken (:empty_take, :empty_other).
+set "EL_FIRST=!EL_LABEL!"
 set "EL_SAME=0"
 set "EL_NONE=0"
 call :empty_say
@@ -3623,6 +3692,7 @@ echo  This is still the disc labelled !EL_LABEL!.
 goto :empty_ask
 :empty_tired
 echo  No other data disc after three tries: nothing was restored.
+call :say_empty_next
 set "EL_FAIL=1"
 goto :eof
 :empty_gone
@@ -3643,6 +3713,7 @@ echo  it is not a data disc of this archive.
 goto :empty_ask
 :empty_none
 echo  No data disc after five tries: nothing was restored.
+call :say_empty_next
 set "EL_FAIL=1"
 goto :eof
 :empty_quit
@@ -3670,6 +3741,11 @@ REM (O there), was about that copy: it goes.  Any other copy, or a copy
 REM that could not be made again: the set's folder on the disc itself.
 set "KEPT_%SET_ID%="
 set "OLDER_%SET_ID%="
+REM #1317: so are the other sets' copies read from the disc given up
+REM (:empty_other).
+set "EO_SAID="
+if exist "%TOOLS%\metadata\" for /f "delims=" %%T in ('dir /ad /b "!NEWEST_ROOT!metadata" 2^>nul ^<nul') do call :empty_other "%%T"
+if exist "%TOOLS%\metadata-new\" rmdir /s /q "%TOOLS%\metadata-new" 2>nul
 set "EL_DIR="
 for %%I in ("%REPO%") do set "EL_DIR=%%~dpI"
 if not exist "!EL_DIR!!SET_ID!.from.txt" goto :empty_from_disc
@@ -3683,6 +3759,215 @@ set "REPO=!TOOLS!\metadata\!SET_ID!"
 goto :eof
 :empty_from_disc
 set "REPO=!EL_SRC!"
+goto :eof
+
+:empty_other
+REM %~1 = a backup set's folder name on the disc NEWEST_ROOT, the one
+REM :empty_take now uses.  #1317: the tools folder's copy of ANOTHER set
+REM read from the disc given up (EL_FIRST in its <id>.from.txt) went on
+REM being used: "Restore another backup set" restored that disc's older
+REM list of the next set with nothing said.  It is made again from the
+REM disc now used (:merge_set), as if the restore had started with it,
+REM and a choice of that disc's older backup (O) goes with it.  Not a
+REM set of which this disc lists fewer backups than the copy does (the
+REM copy stays the newest word on that set, as the older-disc question
+REM would leave it), nor one the reader chose to keep (S there), nor
+REM one this disc does not hold.  restore.sh does the same.
+if /i "%~1"=="!SET_ID!" goto :eof
+if "!KEPT_%~1!"=="1" goto :eof
+if not exist "%TOOLS%\metadata\%~1.from.txt" goto :eof
+if not exist "%TOOLS%\metadata\%~1\snapshots\" goto :eof
+set "RL_LABEL="
+for /f "usebackq delims=" %%A in ("%TOOLS%\metadata\%~1.from.txt") do if not defined RL_LABEL set "RL_LABEL=%%A"
+call :label_ok
+if not "!RL_LABEL!"=="!EL_FIRST!" goto :eof
+set "OS_SRC=!NEWEST_ROOT!metadata\%~1"
+set "OS_COPY=%TOOLS%\metadata\%~1"
+if not exist "!OS_SRC!\keys\" goto :eof
+if not exist "!OS_SRC!\index\" goto :eof
+set "OS_N=0"
+set "OS_M=0"
+set "OS_BAD="
+for /f "delims=" %%F in ('dir /b /a-d "%OS_SRC%\snapshots" 2^>nul') do call :older_file "%%F"
+for /f "delims=" %%F in ('dir /b /a-d "%OS_COPY%\snapshots" 2^>nul') do set /a OS_M+=1
+if not defined OS_BAD if %OS_M% gtr %OS_N% goto :eof
+if not defined EO_SAID echo [lcsas-restore] reading the other backup sets on !NEWEST_LABEL!:
+set "EO_SAID=1"
+set "OLDER_%~1="
+call :merge_set "%~1"
+goto :eof
+
+:say_empty_next
+REM #1317: the next step, at each ending of the :empty_list question
+REM with nothing restored, in restore.sh's words.  The run again with S
+REM reaches the META disc's copy since :use_meta_copies.
+echo  Run the restore again with another data disc in: the highest-numbered
+echo  one kept at another location or, failing that, a lower-numbered one.
+echo  With no other data disc: run it again from the META disc with no data
+echo  disc in, and type S then ENTER when it asks for the newest data disc.
+echo  The restore then uses the copies on the META disc.
+goto :eof
+
+:use_meta_copies
+REM #1317.  S at the question for the newest data disc means "use the
+REM copies on the META disc".  In a run again, the tools folder still
+REM held each set's copy as read from a data disc (<id>.from.txt beside
+REM it), and that copy went on being used: the line was not true, and a
+REM set whose disc lists no backup (#1313) could not be restored from
+REM the META disc's list at all.  Each such copy is now made again from
+REM the META disc (LCSAS_RELOCATED is its drive), whole, as the first
+REM copy to the tools folder makes it, and its <id>.from.txt and
+REM <id>.older.txt go; merged-from.txt goes once no copy is from a data
+REM disc.  A set the META disc does not hold keeps its copy: there is no
+REM other.  With the META disc out of the drive nothing can be read from
+REM it: the copies stay, and that is said.  A run that is not relocated
+REM has made no copy yet (TOOLS\in-place is each run's own).
+if not defined LCSAS_RELOCATED goto :eof
+if not exist "%TOOLS%\metadata\" goto :eof
+set "UM_OUT="
+for /f "delims=" %%T in ('dir /ad /b "%TOOLS%\metadata" 2^>nul ^<nul') do call :use_meta_one "%%T"
+if exist "%TOOLS%\metadata-new\" rmdir /s /q "%TOOLS%\metadata-new" 2>nul
+if not exist "%TOOLS%\metadata\*.from.txt" del /f /q "%TOOLS%\merged-from.txt" >nul 2>nul
+if not defined UM_OUT goto :eof
+echo  The META disc is not in the drive, so the copies read from the
+echo  data disc labelled !UM_OUT! are used.
+goto :eof
+
+:use_meta_one
+REM %~1 = a backup set's folder name in the tools folder's metadata\.
+if not exist "%TOOLS%\metadata\%~1.from.txt" goto :eof
+set "UM_SRC=%LCSAS_RELOCATED%metadata\%~1"
+set "UM_DST=%TOOLS%\metadata\%~1"
+set "UM_NEW=%TOOLS%\metadata-new\%~1"
+set "UM_OLD=%TOOLS%\metadata-new\%~1.old"
+if not exist "%LCSAS_RELOCATED%recovery\scripts\restore.bat" goto :use_meta_out
+if not exist "!UM_SRC!\keys\" goto :eof
+if not exist "!UM_SRC!\index\" goto :eof
+rmdir /s /q "!UM_NEW!" 2>nul
+rmdir /s /q "!UM_OLD!" 2>nul
+xcopy /e /i /q /y "!UM_SRC!" "!UM_NEW!" >nul 2>nul <nul
+if errorlevel 2 goto :use_meta_bad
+if not exist "!UM_NEW!\index\" goto :use_meta_bad
+if not exist "!UM_NEW!\keys\" goto :use_meta_bad
+if exist "!UM_DST!\" move "!UM_DST!" "!UM_OLD!" >nul 2>nul
+if exist "!UM_DST!\" goto :use_meta_bad
+move "!UM_NEW!" "!UM_DST!" >nul 2>nul
+if exist "!UM_DST!\index\" goto :use_meta_done
+if exist "!UM_OLD!\" move "!UM_OLD!" "!UM_DST!" >nul 2>nul
+:use_meta_bad
+rmdir /s /q "!UM_NEW!" 2>nul
+goto :eof
+:use_meta_done
+del /f /q "%TOOLS%\metadata\%~1.from.txt" "%TOOLS%\metadata\%~1.older.txt" >nul 2>nul
+goto :eof
+:use_meta_out
+set "RL_LABEL="
+for /f "usebackq delims=" %%A in ("%TOOLS%\metadata\%~1.from.txt") do if not defined RL_LABEL set "RL_LABEL=%%A"
+call :label_ok
+if defined RL_LABEL set "UM_OUT=!RL_LABEL!"
+goto :eof
+
+:read_left_off
+REM %~1 = a backup set's folder.  #1317: what the list of backups in
+REM that copy of the set leaves out, as the disc it is on (or was read
+REM from) says in the set's marker.  LO_N: how many backups, newer than
+REM every backup the copy lists, were left off the list when the disc
+REM was made (left_off=; the discs kept at its location did not hold
+REM them in full, #1292).  LO_DATE: the date of the newest of them
+REM (left_off_newest=, "YYYY-MM-DD HH:MM"), or nothing.  LO_N is empty
+REM when the marker says none: a disc of a location that was up to
+REM date, a disc made before rc17, and every META disc.  The marker is
+REM text off a disc: a count that is not a number of at most 6 digits,
+REM or a date of another form, is not used; a quote is made "#" first
+REM (see :read_marker).
+set "LO_N="
+set "LO_DATE="
+call :read_marker "%~1"
+if not defined MK_LO goto :eof
+set "MK_LO=!MK_LO:"=#!"
+call :to_number "%MK_LO%" LO_N
+if not defined LO_N goto :eof
+if "%LO_N%"=="0" set "LO_N="
+if not defined LO_N goto :eof
+if not "!LO_N:~6!"=="" set "LO_N="
+if not defined LO_N goto :eof
+if not defined MK_LOD goto :eof
+set "MK_LOD=!MK_LOD:"=#!"
+if not "!MK_LOD:~16!"=="" goto :eof
+if not "!MK_LOD:~4,1!"=="-" goto :eof
+if not "!MK_LOD:~7,1!"=="-" goto :eof
+if not "!MK_LOD:~10,1!"==" " goto :eof
+if not "!MK_LOD:~13,1!"==":" goto :eof
+set "_T=!MK_LOD:~0,4!!MK_LOD:~5,2!!MK_LOD:~8,2!!MK_LOD:~11,2!!MK_LOD:~14,2!"
+if "!_T:~11,1!"=="" goto :eof
+set "LO_BAD="
+for /f "delims=0123456789" %%x in ("0%_T%") do set "LO_BAD=1"
+if defined LO_BAD goto :eof
+set "LO_DATE=!MK_LOD!"
+goto :eof
+
+:say_left_off
+REM #1317: the three lines that say what :read_left_off found, for the
+REM set LO_NAME on the disc LO_LABEL (empty: a disc with no label), in
+REM restore.sh's words (say_left_off).
+if defined LO_LABEL echo  The data disc labelled !LO_LABEL! leaves out
+if not defined LO_LABEL echo  This data disc leaves out
+set "LO_OF="
+if defined LO_DATE set "LO_OF=, the newest of !LO_DATE!"
+if "!LO_N!"=="1" if defined LO_DATE set "LO_OF=, of !LO_DATE!"
+if "!LO_N!"=="1" echo  1 newer backup of '!LO_NAME!'!LO_OF!.
+if "!LO_N!"=="1" echo  The discs kept at another location, or a later disc, may hold it.
+if not "!LO_N!"=="1" echo  !LO_N! newer backups of '!LO_NAME!'!LO_OF!.
+if not "!LO_N!"=="1" echo  The discs kept at another location, or a later disc, may hold them.
+goto :eof
+
+:retake_one
+REM %~1 = a backup set's folder name on the disc NEWEST_ROOT, a disc
+REM numbered LOWER than the one the tools folder's copies were read from
+REM (merged-from.txt; :merge_newest).  #1317: a disc of a location that
+REM is behind says how many newer backups its list leaves out, and the
+REM restore then tells the reader to run it again with the
+REM highest-numbered disc kept at the other location.  That disc has a
+REM lower number, so the run again kept the copy read from the first
+REM disc and went on with the same list.  So: when the copy's marker
+REM says newer backups were left off it, and the disc in now lists every
+REM backup the copy lists and more, the set is read again from this
+REM disc (:merge_set).  A lower-numbered disc of the same location lists
+REM no more than the copy does, and changes nothing.  Not for a copy the
+REM reader chose to keep.  restore.sh does the same, in the same words.
+if "!KEPT_%~1!"=="1" goto :eof
+if not exist "%TOOLS%\metadata\%~1.from.txt" goto :eof
+set "OS_SRC=%TOOLS%\metadata\%~1"
+set "OS_COPY=!NEWEST_ROOT!metadata\%~1"
+if not exist "!OS_SRC!\snapshots\" goto :eof
+if not exist "!OS_COPY!\keys\" goto :eof
+if not exist "!OS_COPY!\index\" goto :eof
+if not exist "!OS_COPY!\snapshots\" goto :eof
+call :read_left_off "%OS_SRC%"
+if not defined LO_N goto :eof
+set "OS_N=0"
+set "OS_M=0"
+set "OS_BAD="
+for /f "delims=" %%F in ('dir /b /a-d "%OS_SRC%\snapshots" 2^>nul') do call :older_file "%%F"
+if defined OS_BAD goto :eof
+for /f "delims=" %%F in ('dir /b /a-d "%OS_COPY%\snapshots" 2^>nul') do set /a OS_M+=1
+if %OS_M% leq %OS_N% goto :eof
+set "RL_LABEL="
+for /f "usebackq delims=" %%A in ("%TOOLS%\metadata\%~1.from.txt") do if not defined RL_LABEL set "RL_LABEL=%%A"
+call :label_ok
+if not defined RL_LABEL goto :eof
+if "!RL_LABEL!"=="!NEWEST_LABEL!" goto :eof
+set "RT_FROM=!RL_LABEL!"
+call :read_marker "%OS_COPY%"
+set "RT_NAME=!MK_NC!"
+if not defined RT_NAME set "RT_NAME=%~1"
+echo.
+echo  The list of backups of '!RT_NAME!' read from the disc labelled
+echo  !RT_FROM! left out newer backups.  The disc labelled
+echo  !NEWEST_LABEL! lists more, and its list is used.
+set "RT_ANY=1"
+set "OLDER_%~1="
+call :merge_set "%~1"
 goto :eof
 
 :snapshots_listed
@@ -3828,7 +4113,15 @@ call :parse_label
 if not defined PL_YEAR goto :merge_fresh
 if %PL_YEAR% lss %NEWEST_Y% goto :merge_fresh
 if %PL_YEAR% equ %NEWEST_Y% if %PL_SEQ% leq %NEWEST_S% goto :merge_fresh
-echo [lcsas-restore] keeping the backup sets read from !MF_LABEL!, a newer disc
+REM #1317: but a set whose copy left out newer backups, when this disc
+REM lists them, is read again from this disc (:retake_one).
+set "RT_ANY="
+if not defined RESUME for /f "delims=" %%T in ('dir /ad /b "!NEWEST_ROOT!metadata" 2^>nul ^<nul') do call :retake_one "%%T"
+if exist "%TOOLS%\metadata-new\" rmdir /s /q "%TOOLS%\metadata-new" 2>nul
+set "LO_N="
+set "LO_DATE="
+if not defined RT_ANY echo [lcsas-restore] keeping the backup sets read from !MF_LABEL!, a newer disc
+if defined RT_ANY echo [lcsas-restore] the other backup sets stay as read from !MF_LABEL!
 set "NEWEST_ROOT="
 goto :eof
 :merge_fresh
@@ -4057,6 +4350,12 @@ if not exist "%BIN%" goto :list_done
 echo The snapshots of !SET_NAME! ^(give one to --snapshot ID^):
 "%BIN%" --repo "%REPO%" --password-file "%PWFILE%" --list-snapshots <nul
 set "LS_RC=%ERRORLEVEL%"
+REM #1317: the list is this disc's: what it leaves out, under it.
+if not defined LO_N goto :list_done
+echo.
+call :say_left_off
+echo  To list them, put in the highest-numbered disc kept at the other
+echo  location and list the snapshots again.
 :list_done
 del /f /q "%PWFILE%" >nul 2>nul
 pause

@@ -1698,17 +1698,20 @@ _RETIRED_SENTENCE = r"\s+".join(
 #: #1002: the older-disc question, the same lines in both scripts; the
 #: S line's warning since the owner's decision of 2026-12-14 (#1229).
 _OLDER_QUESTION = (
-    r"If you have a newer data disc, put it in now\.\s+"
+    r"If you have a newer data disc, or the highest-numbered disc kept at\s+"
+    r"another location, put it in now\.\s+"
     r"ENTER: I put in another disc: look again\.\s+"
-    r"O then ENTER: I have no newer disc: restore the OLDER backup on this one\.\s+"
+    r"O then ENTER: I have neither: restore the OLDER backup on this one\.\s+"
     r"S then ENTER: use the copy from the META disc\.\s+"
     r"The META disc's copy may name a backup that is on no disc\.\s+"
     r"Q then ENTER: quit\.")
 #: #1002: after O, said before the restore starts and in the closing banner.
 _OLDER_BEFORE = (r"You chose an older disc\.\s+The backup restored next is the newest "
-                 r"on THIS\s+disc; a later disc holds a newer one\.")
+                 r"on THIS\s+disc; a newer data disc, or the highest-numbered disc "
+                 r"kept at another\s+location, may hold a newer one\.")
 _OLDER_BANNER = (r"This was an OLDER backup \(disc LCSAS_\w+_0001\)\.\s+If you find\s+"
-                 r"a data disc with a later label, run the restore again with it\.")
+                 r"a data disc with a later label, or the discs kept at another\s+"
+                 r"location, run the restore again with them\.")
 #: #1002: ENTER with the same disc still in.
 _SAME_DISC = r"No newer data disc found: this is still the disc labelled LCSAS_\w+_0001\."
 #: #1002: the last lines of a run that ends after a complete restore.
@@ -2497,7 +2500,7 @@ JOURNEYS: tuple[Journey, ...] = (
                              "card, 0 typed", "card, 1 typed", "another set"),
                       restored=LETTERS, tools_folder="removed",
                       disc_asked=True, disc_session=2, says=_LATE_MENU,
-                      never_says=(r"If you have a newer data disc, put it in now",)),
+                      never_says=(r"If you have a newer data disc",)),
         differs={"bat": Differs(because=("menu by number",))},
     ),
     # rc14 Q9 (b): a set of the first session, from the same discs: the
@@ -2512,7 +2515,7 @@ JOURNEYS: tuple[Journey, ...] = (
                              "password", "another set"),
                       restored=DOC, tools_folder="removed",
                       disc_asked=True, disc_session=1, says=_LATE_MENU,
-                      never_says=(r"If you have a newer data disc, put it in now",
+                      never_says=(r"If you have a newer data disc",
                                   r"[Cc]arries \d+ backups? of",
                                   r"OLDER backup")),
         differs={"bat": Differs(because=("menu by number",))},
@@ -2537,7 +2540,7 @@ JOURNEYS: tuple[Journey, ...] = (
                             r"If LCSAS_\w+_0001 is the highest, press ENTER\.",
                             *_LATE_MENU),
                       never_says=(r"is lower-numbered than",
-                                  r"If you have a newer data disc, put it in now")),
+                                  r"If you have a newer data disc")),
         differs={"bat": Differs(because=("menu by number",))},
     ),
     # #966 item 1: an ENTER pressed late (after a disc mounted by itself)

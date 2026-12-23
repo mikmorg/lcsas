@@ -118,22 +118,25 @@ def _run(archive: Archive, tmp: Path, discs: list[Path], *, stdin: str = "",
 #: #1002: the older-disc question, when the copy in hand is the META disc's;
 #: its S line warns that the copy may name a backup on no disc (#1229).
 QUESTION = (
-    "\nIf you have a newer data disc, put it in now.\n"
+    "\nIf you have a newer data disc, or the highest-numbered disc kept at\n"
+    "another location, put it in now.\n"
     "ENTER: I put in another disc: look again.\n"
-    "O then ENTER: I have no newer disc: restore the OLDER backup on this one.\n"
+    "O then ENTER: I have neither: restore the OLDER backup on this one.\n"
     "S then ENTER: use the copy from the META disc.\n"
     "  The META disc's copy may name a backup that is on no disc.\n"
     "Q then ENTER: quit.\n"
     "ENTER, O, S or Q: ")
 #: #1002: said before the restore starts, after O.
 OLDER_BEFORE = ("You chose an older disc.  The backup restored next is the newest "
-                "on THIS\ndisc; a later disc holds a newer one.\n")
+                "on THIS\ndisc; a newer data disc, or the highest-numbered disc "
+                "kept at another\nlocation, may hold a newer one.\n")
 
 
 def _older_banner(label: str) -> str:
     """#1002: the line the closing banner gains after O."""
     return (f" This was an OLDER backup (disc {label}).  If you find\n"
-            " a data disc with a later label, run the restore again with it.\n")
+            " a data disc with a later label, or the discs kept at another\n"
+            " location, run the restore again with them.\n")
 
 
 def _shas(folder: Path) -> set[str]:
@@ -375,7 +378,7 @@ def test_older_disc_s_names_the_copy_it_keeps(archive: Archive, tmp_path: Path) 
     err = res.stderr
     assert (f"This disc carries 1 backup of 'documents'; the copy read from the "
             f"disc labelled {newest.name} knows 2.\n") in err, err[-3000:]
-    assert ("O then ENTER: I have no newer disc: restore the OLDER backup on this one.\n"
+    assert ("O then ENTER: I have neither: restore the OLDER backup on this one.\n"
             f"S then ENTER: use the copy read from the disc labelled {newest.name}.\n"
             "Q then ENTER: quit.\n"
             "ENTER, O, S or Q: ") in err, err[-3000:]
