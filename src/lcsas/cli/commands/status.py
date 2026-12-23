@@ -940,8 +940,11 @@ class _LostDiscs(NamedTuple):
     #: Every lost disc not back in service.
     discs: list[LostDisc]
     #: location -> how many packs of its lost discs' volumes no disc in
-    #: service there holds (only locations that lack some).
+    #: service there holds (only locations that lack some).  #1318: not
+    #: a retired repository's packs, which no stage gives back.
     lacking: dict[str, int]
+    #: A location lacks packs of a retired repository because of them.
+    retired_lacking: bool = False
 
 
 def _lost_discs(conn: sqlite3.Connection) -> _LostDiscs:
@@ -959,7 +962,10 @@ def _lost_discs(conn: sqlite3.Connection) -> _LostDiscs:
         loc: n for loc, vids in sorted(by_location.items())
         if (n := volume_packs_missing_at(conn, vids, loc, live_only=True))
     }
-    return _LostDiscs(list(found), lacking)
+    retired_lacking = any(
+        volume_packs_missing_at(conn, vids, loc)
+        > lacking.get(loc, 0) for loc, vids in by_location.items())
+    return _LostDiscs(list(found), lacking, retired_lacking)
 
 
 def _log_lost_discs(lost: _LostDiscs) -> None:
@@ -979,8 +985,10 @@ def _log_lost_discs(lost: _LostDiscs) -> None:
     if not lost.lacking:
         logger.info(
             "Discs recorded as lost (whereabouts unknown): %s. Every pack "
-            "on them is on another disc in service at the same location.",
+            "on them %sis on another disc in service at the same location.",
             discs,
+            # #1318: the retired set's packs have a line of their own.
+            "that a stage can burn again " if lost.retired_lacking else "",
         )
         return
     steps = "; ".join(
@@ -1347,6 +1355,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
         keeping = set(locations_keeping_discs(conn))
         retired_gaps = [g for g in retired_packs_missing(conn)
                         if g.location in keeping]
+        retired_ids = {str(r[0]) for r in conn.execute(
+            "SELECT repo_id FROM repositories WHERE status = 'retired'")}
         # #1009: how many meta discs are in service, and where.
         from lcsas.db.meta_discs import (
             has_meta_discs_table,
@@ -1600,6 +1610,14 @@ def _cmd_status(args: argparse.Namespace) -> int:
             )
     # #1299: how long the second location has lagged.
     oldest_single = _oldest_pack_text(single_disc_packs)
+    # #1318: the stage each line below names does not take a retired
+    # repository's packs: say how many of them are such.
+    retired_single = sum(1 for p in single_disc_packs
+                         if p.repo_id in retired_ids)
+    single_tail = (
+        (f" The oldest was {oldest_single}." if oldest_single else "")
+        + (f" {retired_single} of them are of a retired repository, which "
+           f"no stage burns again." if retired_single else ""))
     if single_disc_packs and config is not None and config.collections:
         # #1314: with collections the same volumes are not burned at the
         # other location: it may keep another media type, other backup
@@ -1613,7 +1631,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
             len(single_disc_packs),
             _size_text(sum(p.size_bytes for p in single_disc_packs)),
             stage_command(ANY_LOCATION),
-            f" The oldest was {oldest_single}." if oldest_single else "",
+            single_tail,
         )
     elif single_disc_packs and single_disc_burn:
         logger.warning(
@@ -1627,7 +1645,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
             len(single_disc_packs),
             _size_text(sum(p.size_bytes for p in single_disc_packs)),
             stage_command(ANY_LOCATION),
-            f" The oldest was {oldest_single}." if oldest_single else "",
+            single_tail,
         )
     elif single_disc_packs:
         # #1150: 'burn' refuses every kept session that holds them.
@@ -1641,7 +1659,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
             len(single_disc_packs),
             _size_text(sum(p.size_bytes for p in single_disc_packs)),
             stage_command(ANY_LOCATION),
-            f" The oldest was {oldest_single}." if oldest_single else "",
+            single_tail,
         )
     if stale_count > 0:
         logger.warning(

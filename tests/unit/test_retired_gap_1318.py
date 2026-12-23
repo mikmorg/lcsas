@@ -195,6 +195,38 @@ def test_status_stops_asking_for_the_re_burn_once_the_live_sets_are_back(
     assert "Bank_Box is behind" not in out
 
 
+def test_the_lost_disc_line_does_not_speak_for_the_retired_set(
+        tmp_path, capsys) -> None:
+    """The bank's disc is lost, not failed.  Once 'fam' is burned again
+    the line said "Every pack on them is on another disc in service at
+    the same location", or else asked for a stage that stages nothing."""
+    cfg, db = _setup(tmp_path, _BANK, locations=_PLACES)
+    _volume(db, "T_HOME_0001", "Home_Shelf", ("fam", "work"), 1)
+    _volume(db, "T_BANK_0002", "Bank_Box", ("fam", "work"), 2)
+    _retire_work(cfg, db)
+    assert main(["--config", str(cfg), "disc", "destroy", "--lost", "--yes",
+                 "T_BANK_0002", "Bank_Box"]) == 0
+    capsys.readouterr()
+    assert main(["--config", str(cfg), "status"]) == 0
+    # 'fam' (2 packs) is what a stage gives back; 'work' is not counted.
+    assert "Bank_Box lacks 2 of their pack(s): run 'lcsas stage " \
+           "--collection bank' and burn the new volume" in _out(capsys)
+
+    _volume(db, "T_BANK_0003", "Bank_Box", ("fam",), 4)
+    assert main(["--config", str(cfg), "status"]) == 0
+    out = _out(capsys)
+    assert ("Discs recorded as lost (whereabouts unknown): T_BANK_0002 at "
+            "Bank_Box. Every pack on them that a stage can burn again is on "
+            "another disc in service at the same location.") in out
+    assert "of their pack(s)" not in out
+    assert "Bank_Box lacks 1 pack of the retired set 'work'" in out
+    # The pack of 'work' is on one disc only, and the stage that line
+    # names does not take it.
+    assert "WARNING: 1 pack(s) (64 bytes) exist on only one disc." in out
+    assert ("1 of them are of a retired repository, which no stage burns "
+            "again.") in out
+
+
 def test_location_list_counts_the_retired_set_apart(tmp_path, capsys) -> None:
     cfg, db, _failed = _lost_disc_of_a_retired_set(tmp_path)
     _volume(db, "T_BANK_0003", "Bank_Box", ("fam",), 4)
