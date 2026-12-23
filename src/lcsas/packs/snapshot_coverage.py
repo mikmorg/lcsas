@@ -19,10 +19,15 @@ plan``, ``restore exec`` and ``volume impact --snapshots``
 It also records what each snapshot is a backup of (its computer and
 folders), so ``stage`` can warn when the newest snapshot is not the only
 recent backup of the set (:func:`latest_source_gap`, #1191).
+
+And it says how many backups newer than the newest one a disc lists were
+left off that disc, with the date of the newest (:func:`newer_left_off`,
+#1317): a disc of a location that is behind states it.
 """
 from __future__ import annotations
 
-from collections.abc import Collection
+import re
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -32,6 +37,7 @@ from lcsas.restore.restic_fallback import (
     NoKeyUnlockedError,
     PurePythonRestorer,
     SnapshotMeta,
+    backup_date,
     other_sources,
     quiet_log,
     say_unless_quiet,
@@ -136,6 +142,66 @@ def snapshot_coverage(
         else:
             result.complete.add(snap.snapshot_id)
     return result
+
+
+#: #1317: the one form a date takes in a backup set marker: the reader's
+#: ``backup_date`` of a snapshot time it can read.
+_MARKER_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}")
+
+
+@dataclass(frozen=True)
+class NewerLeftOff:
+    """#1317: the backups a disc's list leaves out that are newer than
+    every backup on it.  ``count`` is at least 1.  ``newest`` is the date
+    of the newest of them as the readers print a backup's date
+    ("YYYY-MM-DD HH:MM", the backup computer's own clock), or "" when
+    its time is of another form."""
+
+    count: int
+    newest: str
+
+
+def newer_left_off(
+    needs: Mapping[str, frozenset[str]],
+    held: Collection[str],
+    times: Mapping[str, str],
+) -> NewerLeftOff | None:
+    """#1317: what a disc that lists only some of a set's snapshots
+    leaves out, for the person who restores "latest" from it.
+
+    *needs* is one repository's :attr:`SnapshotCoverage.missing`: per
+    snapshot ID, the packs it needs that the discs counted do not hold.
+    A snapshot is on the disc's list when *held* (the packs of the
+    session being staged) has them all.  *times* is
+    :attr:`SnapshotCoverage.times`.
+
+    Counted: the snapshots left off the list that are newer than the
+    newest one on it, by their instants (``time_sort_key``); all of
+    them when the list is empty.  An older snapshot left off (its packs
+    were written again by a prune, and this round did not take them)
+    does not change what "latest" restores, and is not counted.  A
+    snapshot whose time cannot be read sorts before every real time, as
+    the readers sort it.  None when nothing newer is left off.
+    """
+    have = set(held)
+    listed = [sid for sid, need in needs.items() if need <= have]
+    left = [sid for sid, need in needs.items() if not need <= have]
+    if not left:
+        return None
+
+    def when(sid: str) -> tuple[int, float]:
+        return time_sort_key(times.get(sid, ""))
+
+    if listed:
+        top = max(when(sid) for sid in listed)
+        left = [sid for sid in left if when(sid) > top]
+        if not left:
+            return None
+    date = backup_date(times.get(max(left, key=when), ""))
+    return NewerLeftOff(
+        count=len(left),
+        newest=date if _MARKER_DATE.fullmatch(date) else "",
+    )
 
 
 def _other_locations(restorer: PurePythonRestorer) -> dict[str, set[str]]:

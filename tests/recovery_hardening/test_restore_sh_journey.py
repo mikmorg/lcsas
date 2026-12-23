@@ -1201,7 +1201,8 @@ def _disc_taken(label: str) -> str:
     """#1053: said under a disc put into an empty drive."""
     return (f"  A backup set added after {label} was made may be\n"
             "  missing: if you have a disc numbered higher than that one, quit\n"
-            "  (Q then ENTER) and start again with that disc in.\n")
+            "  (Q then ENTER) and start again with that disc in, unless the estate\n"
+            "  card or this restore told you to start with another location's disc.\n")
 
 
 def test_a_disc_put_into_the_empty_drive_says_what_taking_it_means(

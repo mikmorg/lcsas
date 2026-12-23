@@ -20,8 +20,9 @@ WHAT TO DO NEXT
 ----------------
 
   - Look for a disc labeled "META" — it contains the recovery
-    tools and a script called restore.sh that automates
-    everything.  If you find more than one, use the newest.
+    tools.  Put it in and open START_HERE.txt on it: that
+    page says what to run on your computer.  If you find
+    more than one META disc, use the newest.
 
   - If you cannot find the META disc, the file
     RESTORE_INSTRUCTIONS.txt on this disc has step-by-step
@@ -98,9 +99,8 @@ ABOUT THIS DISC'S CATALOG
 
   NOTE: this disc's catalog was written BEFORE this disc
   was burned.  It cannot list where the discs burned with
-  this one are kept.  Check the printed receipt filed with
-  the discs, or the catalog on any NEWER disc (one whose
-  label has a later year or a higher number).
+  this one are kept; the catalog on any NEWER disc (one
+  whose label has a later year or a higher number) can.
 
 DISC CARE
 ---------

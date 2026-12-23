@@ -218,7 +218,30 @@ VOLUME LAYOUT (LCSAS data disc)
       LCSAS_BACKUP_SET.txt         backup set marker: plain "key=value"
                              lines (format, id, name, name_cmd,
                              split, split_id).  Restore works
-                             without it.
+                             without it.  A reader ignores a key
+                             it does not know.  Since rc17
+                             (#1317) two more lines, only on a
+                             disc whose list of the set's backups
+                             (snapshots/, above) leaves out
+                             backups newer than every backup it
+                             lists, because the discs kept at the
+                             disc's location did not hold them in
+                             full when it was staged:
+                                 left_off=<N>
+                                 left_off_newest=<YYYY-MM-DD HH:MM>
+                             N: how many such backups, 1 or more;
+                             the date: the newest of them, by the
+                             backup computer's own clock, as the
+                             restore prints a backup's date (the
+                             line is left out when the date is not
+                             known).  restore.sh and restore.bat
+                             read both with no password and say
+                             so.  No such line: nothing newer was
+                             left off, or the disc was made before
+                             rc17; a META disc's copy never has
+                             one.  No key starts with "n" but
+                             name and name_cmd: restore.bat skips
+                             such lines.
       LCSAS_PACKS.txt        the set's pack list (since rc16,
                              #1231): each pack of the set on a
                              disc, its size and the discs that
@@ -253,7 +276,15 @@ VOLUME LAYOUT (LCSAS data disc)
                              source/docs/SHARE_FORMAT.md)
   /volume_info.json          this disc: label, uuid, media type,
                              pack count, the repositories with packs
-                             here, and the SHA-256 of every pack
+                             here, and the SHA-256 of every pack.
+                             Since rc17, only on a disc with a
+                             left_off line (above),
+                             "backups_left_off": a list with, for
+                             each such set, repo_id, name, count,
+                             newest and location (the location
+                             whose discs were counted);
+                             VOLUME_INFO.txt says the same in a
+                             sentence
   /START_HERE.txt, /RESTORE_INSTRUCTIONS.txt, /PASSWORD_INFO.txt,
   /VOLUME_INFO.txt, /CONFIG_SUMMARY.txt, /DISC_CARE.txt
                              notes for a person, in plain text

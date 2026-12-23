@@ -18,6 +18,16 @@ Format (contract C1): UTF-8 without a BOM, LF line endings, one
     name_cmd=<cmd-safe name>
     split=none | <K>-of-<N>
     split_id=<5-digit SLIP-39 id as on the share cards, or empty>
+    left_off=<N>
+    left_off_newest=<YYYY-MM-DD HH:MM>
+
+The last two lines (#1317) are written only on a data disc whose list of
+this set's backups leaves out backups newer than every one it lists:
+``left_off`` is how many, ``left_off_newest`` the date of the newest of
+them, as the readers print a backup's date (left out when that date
+cannot be read).  A disc that leaves none out has neither line, and so
+has every META disc.  Neither key starts with ``n``: ``restore.bat``
+reads the marker with ``eol=n`` (it skips ``name=``).
 
 Readers strip a trailing CR, skip lines that start with ``#``, ignore
 unknown keys, and ignore the whole file when ``id`` is not the folder's
@@ -34,6 +44,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import sqlite3
 import string
 from collections.abc import Iterable, Mapping
@@ -48,6 +59,9 @@ _logger = logging.getLogger(__name__)
 MARKER_FILENAME = "LCSAS_BACKUP_SET.txt"
 MARKER_FORMAT = 1
 MARKER_HEADER = "# LCSAS backup set marker. Restore works without this file."
+
+#: #1317: the form of ``left_off_newest``, the readers' date of a backup.
+LEFT_OFF_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}")
 
 NAME_MAX_CHARS = 128
 NAME_CMD_MAX_CHARS = 64
@@ -122,12 +136,18 @@ class RepoMarker:
     ``split`` is ``(K, N)`` or None for an ordinary password.
     ``split_id`` is the SLIP-39 identifier printed on the share cards
     (``Split ID : 01234``); only a recorded split knows it.
+    ``left_off`` (#1317) is how many backups newer than every backup
+    the disc lists were left off its list (0: none, and no line is
+    written); ``left_off_newest`` is the date of the newest of them,
+    "YYYY-MM-DD HH:MM", or "" when it is not known.
     """
 
     repo_id: str
     name: str
     split: tuple[int, int] | None = None
     split_id: int | None = None
+    left_off: int = 0
+    left_off_newest: str = ""
 
     def __post_init__(self) -> None:
         _check_repo_id(self.repo_id)
@@ -143,6 +163,13 @@ class RepoMarker:
             self.split is None or not 0 <= self.split_id <= 99_999
         ):
             raise ValueError(f"bad split_id {self.split_id!r}")
+        if self.left_off < 0:
+            raise ValueError(f"bad left_off {self.left_off!r}")
+        if self.left_off_newest and (
+            self.left_off == 0
+            or not LEFT_OFF_DATE.fullmatch(self.left_off_newest)
+        ):
+            raise ValueError(f"bad left_off_newest {self.left_off_newest!r}")
 
     @property
     def name_cmd(self) -> str:
@@ -198,6 +225,12 @@ def render_repo_marker(marker: RepoMarker) -> str:
         f"split={split}",
         f"split_id={split_id}",
     ]
+    # #1317: only when something was left off, so every other marker is
+    # byte for byte what it was.
+    if marker.left_off > 0:
+        lines.append(f"left_off={marker.left_off}")
+        if marker.left_off_newest:
+            lines.append(f"left_off_newest={marker.left_off_newest}")
     return "\n".join(lines) + "\n"
 
 
@@ -218,6 +251,39 @@ def write_repo_marker(repo_dir: Path, marker: RepoMarker) -> Path:
         fh.flush()
         os.fsync(fh.fileno())
     return path
+
+
+def rewrite_marker_left_off(repo_dir: Path, left_off: int,
+                            left_off_newest: str = "") -> None:
+    """#1317: make the marker in *repo_dir* say what the set's list on
+    its disc leaves out now: ``left_off`` newer backups, the newest of
+    ``left_off_newest``; 0 takes the lines off.
+
+    For a volume kept from a stage that stopped part-way: its list was
+    cut to what the kept volumes complete, after the marker was written.
+    Every other line stays byte for byte, and the two lines go where
+    :func:`render_repo_marker` writes them (last), so the file is what a
+    stage with that list would have written.
+    """
+    if left_off < 0 or (left_off_newest and (
+            left_off == 0 or not LEFT_OFF_DATE.fullmatch(left_off_newest))):
+        raise ValueError(
+            f"bad left_off {left_off!r} / {left_off_newest!r}")
+    path = repo_dir / MARKER_FILENAME
+    lines = [
+        line for line in path.read_text(encoding="utf-8").split("\n")
+        if not line.startswith(("left_off=", "left_off_newest="))
+    ]
+    while lines and not lines[-1]:
+        lines.pop()
+    if left_off > 0:
+        lines.append(f"left_off={left_off}")
+        if left_off_newest:
+            lines.append(f"left_off_newest={left_off_newest}")
+    with open(path, "wb") as fh:
+        fh.write(("\n".join(lines) + "\n").encode("utf-8"))
+        fh.flush()
+        os.fsync(fh.fileno())
 
 
 def parse_repo_marker(text: str) -> dict[str, str]:

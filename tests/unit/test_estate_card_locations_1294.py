@@ -238,7 +238,8 @@ def test_the_disc_page_says_it_too() -> None:
             "can be behind for a time: if the disc you start with lists no "
             "backup of your backup set, or an older backup than you expect, "
             "start again with the highest-numbered disc kept at another "
-            "location. Labels are numbered in order.") in flat
+            "location, or a lower-numbered disc kept at the same location. "
+            "Labels are numbered in order.") in flat
     assert "that location's discs are enough on their own" not in flat
     assert max(len(line) for line in text.splitlines()) <= 72
 

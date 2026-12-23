@@ -69,10 +69,14 @@ QUESTION = (
     "ENTER: another disc is in: look at it.\n"
     "Q then ENTER: quit.\n"
     "ENTER or Q: ")
-NOBODY = (
-    "Nobody is here to answer, so nothing was restored.  Run the restore\n"
-    "again with another data disc in: the highest-numbered one kept at\n"
-    "another location or, failing that, a lower-numbered one.\n")
+#: #1317: the next step, said at each ending with nothing restored.
+NEXT_STEP = (
+    "Run the restore again with another data disc in: the highest-numbered\n"
+    "one kept at another location or, failing that, a lower-numbered one.\n"
+    "With no other data disc: run it again from the META disc with no data\n"
+    "disc in, and type S then ENTER when it asks for the newest data disc.\n"
+    "The restore then uses the copies on the META disc.\n")
+NOBODY = "Nobody is here to answer, so nothing was restored.\n" + NEXT_STEP
 #: #1313 item 2: said in both boxes and once before the disc-in question.
 TWO_LOCATIONS = (
     "With discs from two locations, the other location's highest-numbered\n"
@@ -209,7 +213,8 @@ def test_the_end_of_the_input_is_enter_and_the_third_ends_the_run(
     assert res.returncode == 1, res.stderr
     assert res.stderr.count(QUESTION) == 3, res.stderr
     assert res.stderr.count(f"This is still the disc labelled {BEHIND}.\n") == 2
-    assert "No other data disc after three tries: nothing was restored.\n" in res.stderr
+    assert ("No other data disc after three tries: nothing was restored.\n"
+            + NEXT_STEP) in res.stderr
     assert not _log(tmp_path)
 
 
@@ -224,7 +229,8 @@ def test_no_data_disc_in_is_said_and_the_fifth_enter_ends_the_run(
     rc = s.finish()                  # the input ends: ENTER, each time
     assert rc == 1, s.text
     assert s.text.count("ENTER or Q: ") == 5, s.text
-    assert "No data disc after five tries: nothing was restored.\n" in s.text
+    assert ("No data disc after five tries: nothing was restored.\n"
+            + NEXT_STEP) in s.text
     assert "This is still the disc" not in s.text
     assert not _log(tmp_path)
 
@@ -369,30 +375,34 @@ def test_the_older_disc_note_names_another_locations_discs(tmp_path: Path) -> No
 @pytest.mark.parametrize("answer", ["nobody", "s"])
 def test_a_disc_that_lists_none_when_the_meta_disc_knows_a_backup(
         tmp_path: Path, answer: str) -> None:
-    """The META disc's copy of the set lists a backup and the disc none:
-    the older-disc question comes first.  With nobody to answer the disc
-    is used, as before, and the run then says that it lists no backup
-    and ends with 1.  S keeps the META disc's copy: nothing more is
-    asked."""
-    meta, recovery = _single_drive(tmp_path)
+    """The META disc's copy of the set lists a backup and the disc none.
+    #1317: the older-disc question is not asked about such a disc (up to
+    rc16 it offered "restore the OLDER backup on this one", and the disc
+    has none); the question for another data disc is.  With nobody to
+    answer, the run says that the disc lists no backup and ends with 1.
+    S is no answer there: the ending says how the META disc's copy is
+    reached (a run again, S at the newest data disc question;
+    test_restore_sh_left_off_1317.py)."""
+    _meta_root, recovery = _single_drive(tmp_path)
     _disc(tmp_path / "media", BEHIND, lists=False)
     if answer == "nobody":
         res = _run(recovery, tmp_path / "out",
                    _env(tmp_path, LCSAS_PASSWORD=GOOD_PW, LCSAS_BACKUP_SET=DOCS_ID))
-        assert res.returncode == 1, res.stderr
-        err = res.stderr
-        assert f"This disc carries 0 backups of '{DOCS}'" in err, err
-        assert err.index("Nobody is here to answer, so this disc") < err.index(
-            _no_backup(BEHIND) + NOBODY), err
-        assert not _log(tmp_path)
+    else:
+        res = _run(recovery, tmp_path / "out", _answered(tmp_path), stdin="s\n")
+    assert res.returncode == 1, res.stderr
+    err = res.stderr
+    assert "This disc carries 0 backups" not in err, err
+    assert "restore the OLDER backup on this one" not in err, err
+    assert "Nobody is here to answer, so this disc" not in err, err
+    assert not _log(tmp_path)
+    if answer == "nobody":
+        assert _no_backup(BEHIND) + NOBODY in err, err
         return
-    res = _run(recovery, tmp_path / "out", _answered(tmp_path), stdin="s\n")
-    assert res.returncode == 0, res.stderr
-    assert "lists no backup" not in res.stderr, res.stderr
-    # The META disc's copy (however its folder is spelled), not the disc's.
-    run = _runs(tmp_path)[0]
-    assert f"/metadata/{DOCS_ID} " in run and f"/{BEHIND}/" not in run, run
-    assert str(meta) in run, run
+    assert _no_backup(BEHIND) + QUESTION in err, err
+    assert "Press ENTER, or type Q then ENTER.\n" in err, err
+    assert ("No other data disc after three tries: nothing was restored.\n"
+            + NEXT_STEP) in err, err
 
 
 # ── the questions about the newest data disc ────────────────────────

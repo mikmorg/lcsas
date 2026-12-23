@@ -181,7 +181,9 @@ and only then press Enter: a drive can take half a minute to read a
 disc.  Each Enter
 with no data disc in counts as a try, and after five tries the
 script goes on with the copies on the META disc, just as S does
-(see below).  The script prints the label it read from the disc,
+(see below), and says what that costs: those copies may lack the
+latest backups, and the META disc's copy may name a backup that is
+on no disc.  The script prints the label it read from the disc,
 for example:
 
      [lcsas-restore] newest data disc: LCSAS_CD700_2026_0002 in drive D:
@@ -223,7 +225,8 @@ asks for your newest data disc as when no data disc is in (above), and
 says at the first Enter that the disc in has no label.  Run from the
 META disc itself (the copy to this computer failed), it asks for the
 highest-numbered data disc instead; after the third Enter with no
-labelled data disc in, it goes on with the copies on the META disc.
+labelled data disc in, it goes on with the copies on the META disc,
+and says the same of them.
 
 If the disc you put in may be an older one (it knows fewer backups
 of a set than the copy in hand), the script says so and asks what to
@@ -248,7 +251,17 @@ discs from two locations:
   * If the script says that this disc "lists no backup of" your set,
     put the other location's disc in when it asks (see the end of
     "MORE THAN ONE BACKUP SET" below).
-  * Before it restores, the restore names the backup by its date
+  * A disc made while the discs kept at its location were behind
+    says so itself: the script prints that the disc leaves out newer
+    backups of your set, how many and the date of the newest, with
+    the steps (see "MORE THAN ONE BACKUP SET" below).  Follow them:
+    quit, take the disc out, run restore.bat from the META disc
+    again, and put in the highest-numbered disc kept at the other
+    location when it asks for the newest data disc.  The script then
+    uses that disc's list, though its number is lower.
+  * A disc cannot say that its location got no new discs at all
+    since it was made.  Before it restores, the restore names the
+    backup by its date
     ("Restoring the backup of ..., the newest on this disc.").  If
     that is older than you expect, the other location's disc may
     list a newer one.  Stop (Q then Enter at a disc box) and take
@@ -313,7 +326,8 @@ you cannot give it one of them:
      can be behind for a time: if the disc you started with lists no
      backup of your backup set, or an older backup than you expect,
      start again with the highest-numbered disc kept at another
-     location (see "THE NEWEST DATA DISC FIRST").
+     location, or a lower-numbered disc kept at the same location
+     (see "THE NEWEST DATA DISC FIRST").
   2. If you have no copy, type S and press Enter at the disc box.  The
      discs it named are skipped for the rest of the restore: the files
      that need them are not restored, everything the other discs hold
@@ -732,13 +746,41 @@ Enter.  A disc that lists a backup of the set is used, and the
 restore goes on; one that lists none either is named in its turn.  Q
 then Enter stops (exit code 65).  After the third Enter in a row with
 the same disc still in, or the fifth with no data disc in, the run
-ends with nothing restored (exit code 1).  When a data disc that
+ends with nothing restored (exit code 1), and says the next step: run
+the restore again with another data disc in; or, with no other data
+disc, run it again from the META disc with no data disc in and type S
+then Enter when it asks for the newest data disc, and the restore
+uses the copies on the META disc.  When a data disc that
 lists a backup of the set is in another drive already, the script
 names it and uses it, and asks nothing.  A disc lists no backup of
 a set while the discs kept at its location are behind, or when it was
 made before the set's first backup: see "THE NEWEST DATA DISC FIRST".
 Not asked when you named a backup with --snapshot, for
 --list-snapshots, or when a stopped restore carries on.
+
+A data disc made while the discs kept at its location were behind
+says how many newer backups of a set its list leaves out (since
+rc17).  After the frame that names the backup set, before the folder
+and the password, the script says so, with what to do:
+
+     The data disc labelled LCSAS_CD700_2026_0007 leaves out
+     3 newer backups of 'photos', the newest of 2026-12-20 14:02.
+     The discs kept at another location, or a later disc, may hold them.
+     To restore the newest backup: quit (Q then ENTER at the next question),
+     take this disc out and run the restore again from the META disc.  When
+     it asks for the newest data disc, put in the highest-numbered disc kept
+     at the other location.  With no such disc, go on with this one.
+
+The run again uses that disc's list, though its number is lower.  The
+first three lines come again in the frame at the end of the restore,
+with the same step, and under the list of --list-snapshots.  Not said
+when you named a backup with --snapshot.  After a restore that has
+finished, the run again goes into a new, empty folder, as the frame
+says: in the folder just restored, a file deleted between the two
+backups would stay.  The count and the date are what the disc knew
+when it was made.  A disc cannot say that its location got no new
+discs at all since then: the estate card says where the discs are,
+and "THE NEWEST DATA DISC FIRST" what to do then.
 
 A data disc that knows fewer backups of a set than the copy in hand
 (the META disc's, or one read from a newer disc) is not used without a
@@ -750,9 +792,10 @@ word:
 
 It then asks, and each key means one thing:
 
-     If you have a newer data disc, put it in now.
+     If you have a newer data disc, or the highest-numbered disc kept at
+     another location, put it in now.
      ENTER: I put in another disc: look again.
-     O then ENTER: I have no newer disc: restore the OLDER backup on this one.
+     O then ENTER: I have neither: restore the OLDER backup on this one.
      S then ENTER: use the copy from the META disc.
        The META disc's copy may name a backup that is on no disc.
      Q then ENTER: quit.
@@ -765,7 +808,10 @@ fifth ENTER in a row goes on with the copy in hand, and says so.  O
 uses the disc, and so its older backup: the restore says so before
 it starts and in the frame at its end ("This was an OLDER backup
 (disc ...)."), and so does a restore carried on later, or the next
-backup set restored from the same tools folder.  S then ENTER uses
+backup set restored from the same tools folder.  A disc that lists
+no backup of the set at all has no older backup to offer: this
+question is not asked about it, and the one above for another data
+disc is.  S then ENTER uses
 the copy in hand (the newest backup).  The META disc's copy may name
 a backup that is on no disc, as its S line says: if that backup's
 files are on no disc either, the restore asks for a disc that does

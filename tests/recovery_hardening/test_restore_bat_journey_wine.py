@@ -2136,7 +2136,9 @@ def test_a_disc_put_into_the_empty_drive_says_what_taking_it_means(
     assert (f"newest data disc: {LABEL_A} in drive D:\r\n"
             f" A backup set added after {LABEL_A} was made may be\r\n"
             " missing: if you have a disc numbered higher than that one, quit\r\n"
-            " (Q then ENTER) and start again with that disc in.\r\n") in out, out
+            " (Q then ENTER) and start again with that disc in, unless the estate\r\n"
+            " card or this restore told you to start with another location's disc.\r\n"
+            ) in out, out
 
 
 def test_an_exclamation_mark_in_the_profile_or_a_folder(
