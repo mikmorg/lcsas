@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 from lcsas.burn import planning, tool_versions
 from lcsas.burn.device_verify import read_device_sha256
 from lcsas.burn.disc_check import Found, RecordedImage, check_disc
+from lcsas.burn.extra_copies import ExtraCopies, ExtraCopyChooser
 from lcsas.burn.iso_checks import (
     check_pack_hashes,
     check_rs03_augmented,
@@ -61,6 +62,7 @@ from lcsas.db.label_mark import (
 from lcsas.db.lifecycle import Refusal, VolumeLifecycle
 from lcsas.db.locations import ensure_location
 from lcsas.db.models import Pack, SessionVolume, Volume
+from lcsas.db.pack_copies import packs_released
 from lcsas.db.password_state import (
     KEEP_OLD_PASSWORD,
     SplitDriftError,
@@ -120,6 +122,7 @@ from lcsas.packs.snapshot_coverage import (
 from lcsas.staging.builder import (
     CorruptPacksError,
     MirrorUnavailableError,
+    MissingPacksError,
     StagingBuilder,
 )
 from lcsas.staging.data_disc_contents import (
@@ -367,6 +370,17 @@ def _nearest_existing(path: Path) -> Path:
     return path
 
 
+def _with_extras(
+    volume_plans: list[tuple[list[Pack], int]], extras: Sequence[Pack],
+) -> list[tuple[list[Pack], int]]:
+    """*volume_plans* with the extra copies on the last volume (#1322)."""
+    if not extras:
+        return volume_plans
+    packs, size = volume_plans[-1]
+    return [*volume_plans[:-1],
+            ([*packs, *extras], size + sum(p.size_bytes for p in extras))]
+
+
 def _describe_waiting(held: dict[str, list[str]]) -> str:
     """``LABEL, LABEL in session S; ...`` for the waiting-volume messages."""
     return "; ".join(
@@ -569,6 +583,9 @@ class BurnManifest:
     total_data_bytes: int
     staging_path: Path
     iso_path: Path | None = None
+    # #1322: those of selected_packs that are extra copies: the location
+    # has them on another disc too.  total_data_bytes counts them.
+    extra_copies: list[Pack] = field(default_factory=list)
     # SHA-256 and byte length of the finished (post-ECC) ISO, recorded on
     # the session volume before the ISO gets its final name (#665).
     iso_sha256: str = ""
@@ -608,6 +625,8 @@ class StageResult:
     # its pack space than the minimum fill.  When it was the only
     # volume, nothing is staged: session_id is "" and manifests is empty.
     underfilled: UnderfilledVolume | None = None
+    # #1322: the extra copies on the last volume, None when it has none.
+    extra_copies: ExtraCopies | None = None
 
 
 @dataclass
@@ -934,6 +953,7 @@ class BurnOrchestrator:
         burn_session_position: tuple[int, int],
         location: str | None = None,
         reserve_through: int = 0,
+        extra_copies: Sequence[Pack] = (),
     ) -> BurnManifest:
         """Build staging dir, register volume, inject metadata, create the ISO.
 
@@ -962,6 +982,10 @@ class BurnOrchestrator:
                 the disc's VOLUME_INFO.txt.
             reserve_through: The last label number of the burn session
                 (#957); the label mark is raised to it with this volume.
+            extra_copies: #1322: packs that fill the volume, which the
+                location has on another disc too.  One that cannot be
+                staged is left out with a warning, never a failure; the
+                others are packs of the volume like any other.
 
         Returns:
             BurnManifest describing the staged volume.
@@ -997,8 +1021,9 @@ class BurnOrchestrator:
                     repo_id, mirror_path, [p.sha256[:12] for p in repo_packs],
                 )
             try:
-                builder.stage_packs(repo_packs, data_dir, done_before=done,
-                                    volume_total=len(selected_packs))
+                builder.stage_packs(
+                    repo_packs, data_dir, done_before=done,
+                    volume_total=len(selected_packs) + len(extra_copies))
             except CorruptPacksError as exc:
                 # #1299: name the discs that hold a good copy.
                 from lcsas.db.repos import get_repo
@@ -1011,6 +1036,13 @@ class BurnOrchestrator:
                     discs_holding(self._conn, [sha for sha, _ in exc.corrupt]),
                 ) from exc
             done += len(repo_packs)
+
+        # #1322: the extra copies, then on the volume like its new packs.
+        extras = self._stage_extra_copies(
+            builder, extra_copies, mirror_paths, done, vol_label)
+        if extras:
+            selected_packs = [*selected_packs, *extras]
+            total_bytes += sum(p.size_bytes for p in extras)
 
         # Post-stage invariant: every selected pack must be present in the
         # staging tree before anything is written to the catalog.
@@ -1239,9 +1271,63 @@ class BurnOrchestrator:
             total_data_bytes=total_bytes,
             staging_path=staging_root,
             iso_path=iso_output,
+            extra_copies=extras,
             iso_sha256=iso_sha256,
             iso_size_bytes=iso_size_bytes,
         )
+
+    def _stage_extra_copies(
+        self,
+        builder: StagingBuilder,
+        extras: Sequence[Pack],
+        mirror_paths: Mapping[str, Path],
+        done: int,
+        vol_label: str,
+    ) -> list[Pack]:
+        """#1322: put the extra copies *extras* into the staging tree of
+        *vol_label*, after its *done* new packs, and return those that
+        are there.
+
+        An extra copy never fails the stage: the location has the pack on
+        a disc already.  One whose file is damaged (its content is read
+        and checked here, as every pack's is), gone or unreadable is left
+        off the volume, and the warning names it with the discs that hold
+        a good copy.
+        """
+        from lcsas.packs.mirror_damage import discs_holding
+
+        total = done + len(extras)
+        staged: list[Pack] = []
+        failed: list[Pack] = []
+        for i, pack in enumerate(extras):
+            data_dir = mirror_paths[pack.repo_id] / "data"
+            try:
+                builder.stage_packs([pack], data_dir, done_before=done + i,
+                                    volume_total=total)
+            except (CorruptPacksError, MissingPacksError, OSError) as exc:
+                _logger.debug("Extra copy of %s not staged: %s",
+                              pack.sha256, exc)
+                # A copy cut short must not stay in the tree.
+                builder.discard_pack(pack)
+                failed.append(pack)
+            else:
+                staged.append(pack)
+        if failed:
+            holding = discs_holding(self._conn, [p.sha256 for p in failed])
+            _logger.warning(
+                "WARNING: %d pack file(s) in the mirror are damaged or "
+                "cannot be read, so %s gets no extra copy of them. Its new "
+                "packs are not affected, and the stage goes on. Check the "
+                "mirror with 'rustic check --read-data', and copy each file "
+                "back from a disc that holds the pack:\n%s",
+                len(failed), vol_label,
+                "\n".join(
+                    f"  {mirror_paths[p.repo_id]}/data/{p.sha256[:2]}/"
+                    f"{p.sha256} (on "
+                    f"{', '.join(holding[p.sha256]) or 'the discs of this stage'})"
+                    for p in failed),
+            )
+        return staged
 
     def _master_volume(
         self,
@@ -1742,6 +1828,7 @@ class BurnOrchestrator:
         media_types: Sequence[MediaType] | None = None,
         again: str | None = None,
         collection: str | None = None,
+        fill_last_volume: bool = False,
     ) -> StageResult:
         """Stage all unarchived packs into ISOs, creating a burn session.
 
@@ -1787,6 +1874,14 @@ class BurnOrchestrator:
                 Default: the stage of ``for_location``'s collection
                 (:func:`~lcsas.config.restage.stage_command`), or
                 ``lcsas stage``.
+            fill_last_volume: #1322: fill the space left on the last
+                volume staged with extra copies of packs the location
+                has already (:mod:`lcsas.burn.extra_copies`).  They are
+                no new data: the plan, ``min_fill_pct`` and the snapshots
+                on the discs are those of a stage without them.  Never
+                for ``pack_sha256s``: the discs a consolidation replaces
+                would be counted as copies.  ``lcsas stage`` passes the
+                config's ``fill_last_volume`` (default true).
 
         Returns:
             StageResult with burn session ID, manifests, and ISO paths.
@@ -2041,6 +2136,20 @@ class BurnOrchestrator:
         participating_repos = {p.repo_id for _packs, _b in volume_plans
                                for p in _packs}
 
+        # #1322: the last volume staged is filled with extra copies.
+        # They stay apart from volume_plans, which every check below
+        # reads: only the space the stage needs counts them.
+        chooser: ExtraCopyChooser | None = None
+        extras: list[Pack] = []
+        if fill_last_volume and pack_sha256s is None:
+            chooser = ExtraCopyChooser(
+                self._conn, volume_plans, location=for_location,
+                repo_ids=self._staged_sets(repo_ids) & self._active_repo_ids(),
+                mirrors=self._get_mirror_paths(),
+            )
+            extras = self._extra_copies_with_space(
+                chooser, volume_plans, media, dry_run=dry_run)
+
         # KEY-08: refuse password split drift in any active repository,
         # packs in the plan or not (#1157), BEFORE any side effect, so a
         # refused stage leaves no burn session, staging directory or
@@ -2073,9 +2182,14 @@ class BurnOrchestrator:
                             f"({fill_pct:.1f}% fill, "
                             f"{space_pct:.1f}% of its pack space)")
             logger.info(f"  Total data: {total_bytes:,} bytes")
+            summary = (chooser.summary(extras)
+                       if chooser is not None and extras else None)
+            if summary is not None:
+                logger.info("[DRY RUN] Extra copies on volume %d: %s",
+                            len(volume_plans), summary.describe())
             # #965: the space the real run needs, and what is free now.
             required, copied = self._staging_space_needed(
-                volume_plans, media)
+                _with_extras(volume_plans, extras), media)
             where = _nearest_existing(self._config.staging_path)
             try:
                 free = f"{_size_text(shutil.disk_usage(where).free)}"
@@ -2098,6 +2212,7 @@ class BurnOrchestrator:
             return StageResult(
                 session_id="dry-run", media_type=mt,
                 staging_dir=Path("/dev/null"), underfilled=underfilled,
+                extra_copies=summary,
             )
 
         # #731: the tools must be new enough, checked before any side
@@ -2142,7 +2257,7 @@ class BurnOrchestrator:
 
         # 3. Disk space pre-flight check [BURN-07]
         required_bytes, _copied = self._staging_space_needed(
-            volume_plans, media)
+            _with_extras(volume_plans, extras), media)
         staging_usage = shutil.disk_usage(self._config.staging_path)
         if staging_usage.free < required_bytes:
             avail_gb = staging_usage.free / 1e9
@@ -2204,7 +2319,7 @@ class BurnOrchestrator:
             self._stage_volumes(
                 volume_plans, [m.media_type for m in media], session_id,
                 session_dir, for_location, snapshot_needs, manifests,
-                iso_paths, checked_index, recorded_snaps,
+                iso_paths, checked_index, recorded_snaps, extras,
             )
         except BaseException:
             # #1317: the kept volumes' lists are cut to what they
@@ -2245,7 +2360,47 @@ class BurnOrchestrator:
             snapshots_unchecked=unchecked,
             snapshot_source_gaps=source_gaps,
             underfilled=underfilled,
+            extra_copies=(
+                chooser.summary(manifests[-1].extra_copies)
+                if chooser is not None and manifests[-1].extra_copies
+                else None),
         )
+
+    def _extra_copies_with_space(
+        self,
+        chooser: ExtraCopyChooser,
+        volume_plans: list[tuple[list[Pack], int]],
+        media: Sequence[MediaSpace],
+        *,
+        dry_run: bool,
+    ) -> list[Pack]:
+        """#1322: the extra copies for the last volume, or none, with a
+        line that says so, when the staging area has room for the stage
+        only without them: a filled disc's ISO is as large as a full
+        disc's.  When it has no room without them either, the stage's own
+        space check says that."""
+        extras = chooser.choose(media[-1])
+        if not extras:
+            return []
+        try:
+            free = shutil.disk_usage(
+                _nearest_existing(self._config.staging_path)).free
+        except OSError:
+            return extras
+        need, _copied = self._staging_space_needed(
+            _with_extras(volume_plans, extras), media)
+        if free >= need:
+            return extras
+        without, _copied = self._staging_space_needed(volume_plans, media)
+        if free >= without:
+            _logger.warning(
+                "%sNo extra copies on the last volume: with them the stage "
+                "needs %s free in the staging area, and %s is free. Its new "
+                "packs are staged all the same.",
+                "[DRY RUN] " if dry_run else "", _size_text(need),
+                _size_text(free),
+            )
+        return []
 
     def _stage_media_types(
         self,
@@ -2328,6 +2483,7 @@ class BurnOrchestrator:
         iso_paths: list[Path],
         checked_index: dict[str, frozenset[str]],
         recorded_snaps: dict[str, frozenset[str]],
+        extras: Sequence[Pack] = (),
     ) -> None:
         """Stage each planned volume of a burn session (one :meth:`stage`).
 
@@ -2353,6 +2509,11 @@ class BurnOrchestrator:
         the walk did not filter (no entry in *snapshot_needs*) carries
         the snapshot files of *recorded_snaps*, taken just before, so no
         disc carries a snapshot made later without its index files.
+
+        *extras* are the extra copies that fill the last volume (#1322).
+        Its own pack list and catalog name it for them; the lists on the
+        discs before it do not, as one that cannot be read is left out
+        when that volume is staged, after theirs are written.
         """
         # #676: above every label number ever issued, not only those of
         # the volumes still in the catalog.
@@ -2413,6 +2574,7 @@ class BurnOrchestrator:
                 burn_session_position=(i + 1, len(volume_plans)),
                 location=for_location,
                 reserve_through=reserve_through,
+                extra_copies=(extras if i == len(volume_plans) - 1 else ()),
             )
 
             # The ISO hash + byte length are already on the session
@@ -3286,7 +3448,10 @@ class BurnOrchestrator:
         a volume whose ISO is gone.  The plain stage names its waiting
         volumes the same way."""
         from lcsas.burn.next_step import on_their_way_steps
-        from lcsas.db.queries import waiting_volumes_for_location
+        from lcsas.db.queries import (
+            waiting_pack_count,
+            waiting_volumes_for_location,
+        )
 
         found = waiting_volumes_for_location(
             self._conn, for_location, repo_ids or None)
@@ -3295,7 +3460,7 @@ class BurnOrchestrator:
         sessions: dict[str, list[str]] = {}
         for label, session_id, _packs in found:
             sessions.setdefault(session_id, []).append(label)
-        packs = sum(n for _label, _sid, n in found)
+        packs = waiting_pack_count(self._conn, for_location, repo_ids or None)
         where = "; ".join(
             f"{', '.join(labels)} in session {sid}" if sid
             else f"{', '.join(labels)} in no session"
@@ -3411,7 +3576,8 @@ class BurnOrchestrator:
                        AND NOT {legacy_iso_check_sql("e")}
                  )
                  AND (? IS NULL OR v.location = ?
-                      OR {STAGED_FOR_UNKNOWN_SQL})""",
+                      OR {STAGED_FOR_UNKNOWN_SQL})
+               ORDER BY v.volume_id DESC""",
             (location, location),
         ).fetchall()
         return {
@@ -4243,12 +4409,17 @@ class BurnOrchestrator:
         from lcsas.consolidate.merger import consolidation_sources
         from lcsas.db.sessions import get_session, recorded_path
 
-        for vid, label in strandable:
-            reclaim = self._reclaim_summary([vid])
+        before = 0
+        for i, (_vid, label) in enumerate(strandable, 1):
+            # A pack on two of them goes back with the last one, as when
+            # they are deleted one by one (#1322).
+            total = self._reclaim_summary(
+                [vid for vid, _label in strandable[:i]]).packs_reclaimed
+            returned, before = total - before, total
             _logger.info(
                 "[DRY RUN] Would delete volume %s (no verified disc); %d "
                 "pack(s) would return to the unarchived pool.",
-                label, reclaim.packs_reclaimed,
+                label, returned,
             )
         lists_warning = self.burned_siblings_warning(
             [vid for vid, _label in strandable])
@@ -4560,25 +4731,15 @@ class BurnOrchestrator:
                 for row in rows]
 
     def _reclaim_summary(self, volume_ids: list[int]) -> AbortSummary:
-        """Count the distinct packs/bytes linked to the given volumes."""
-        if not volume_ids:
-            return AbortSummary(
-                volumes_deleted=0, packs_reclaimed=0, bytes_reclaimed=0,
-            )
-        placeholders = ",".join("?" for _ in volume_ids)
-        row = self._conn.execute(
-            f"""SELECT COUNT(*), COALESCE(SUM(size_bytes), 0) FROM (
-                    SELECT DISTINCT p.pack_id, p.size_bytes
-                    FROM packs p
-                    JOIN volume_packs vp ON vp.pack_id = p.pack_id
-                    WHERE vp.volume_id IN ({placeholders})
-                )""",
-            volume_ids,
-        ).fetchone()
+        """The packs and bytes that go back to the unarchived pool when
+        the volumes *volume_ids* are deleted together
+        (:func:`~lcsas.db.pack_copies.packs_released`: not their extra
+        copies, #1322)."""
+        packs, size = packs_released(self._conn, volume_ids)
         return AbortSummary(
             volumes_deleted=len(volume_ids),
-            packs_reclaimed=int(row[0]),
-            bytes_reclaimed=int(row[1]),
+            packs_reclaimed=packs,
+            bytes_reclaimed=size,
         )
 
     # -----------------------------------------------------------------
@@ -4866,8 +5027,11 @@ class BurnOrchestrator:
 
         placeholders = ",".join("?" * len(waiting))
         held_rows = self._conn.execute(
+            # Of two that hold a pack, the older is named: the other
+            # has an extra copy of it (#1322).
             f"SELECT pack_id, volume_id FROM volume_packs "
-            f"WHERE volume_id IN ({placeholders})",
+            f"WHERE volume_id IN ({placeholders}) "
+            f"ORDER BY volume_id DESC",
             list(waiting),
         ).fetchall()
         holder = {int(r["pack_id"]): int(r["volume_id"]) for r in held_rows}
