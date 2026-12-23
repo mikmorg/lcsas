@@ -1393,6 +1393,21 @@ echo  for example C:\restored
 echo.
 goto :ask_target
 :target_chosen
+REM #1321: rustic-static.exe (tier 2) writes straight into the folder.
+REM On a damaged pack it can leave a file with holes under its name, with
+REM the right size and date, and tier 1 keeps such a file unread.  So the
+REM note tier 2 leaves until it ends well (see :t2_run) means: not into
+REM this folder.  Not asked again here: ENTER would give the same folder.
+if not exist "%TARGET%\LCSAS_NOT_FINISHED.txt" goto :target_finished
+echo.
+echo  rustic-static.exe did not finish an earlier restore into
+echo    !TARGET!
+echo  Files it left there may be incomplete although their size and date
+echo  look right, and this restore would keep them.  Run restore.bat again
+echo  from the META disc and give it a new, empty folder.
+pause
+exit /b 65
+:target_finished
 
 REM ----- Non-empty-target guard [UX-07] -----------------------------
 REM Warn BEFORE the password prompt when %TARGET% already holds the
@@ -2392,8 +2407,18 @@ set "T2_RAN=1"
 echo.
 echo [tier 2] running !BIN!
 if defined T2_BUILT echo [tier 2] reading the packs in !T2_PLACE!\data
+REM #1321: a note in the folder, before rustic starts, so a closed window
+REM or a power cut leaves it too.  It goes when rustic ends with 0, or
+REM refused the password (it wrote nothing then).  See :target_chosen;
+REM restore.sh reads the same note.
+set "T2_NOTE=%TARGET%\LCSAS_NOT_FINISHED.txt"
+(2>nul > "%T2_NOTE%" echo LCSAS: rustic-static.exe did not finish restoring into this folder.) 2>nul
+if not exist "%T2_NOTE%" goto :t2_no_note
+>>"%T2_NOTE%" echo Files in it may be incomplete although their size and date look right.
+>>"%T2_NOTE%" echo Restore into a new, empty folder instead.
 "%BIN%" --repository "%T2_REPO%" --password-file "%PWFILE%" %T2_ARGS% restore %SNAP% "%TARGET%"
 set "RC=%ERRORLEVEL%"
+if "%RC%"=="0" del /f /q "%T2_NOTE%" >nul 2>nul
 REM #805: rustic says a wrong password in its own words (exit 1):
 REM ask it again, as restore.sh does, and stop with 77.
 set "T2_WRONG="
@@ -2405,6 +2430,7 @@ if defined T2_BUILT call :t2_clear "%TOOLS%"
 if "%RC%"=="0" goto :restore_done
 del /f /q "%PWFILE%" >nul 2>nul
 if not defined T2_WRONG goto :t2_failed
+del /f /q "%T2_NOTE%" >nul 2>nul
 echo.
 echo ============================================================
 echo  ERROR: could not decrypt the backup set with that password.
@@ -2413,8 +2439,18 @@ if defined RESUME_CMD echo  To try again, run "!RESUME_CMD!"
 echo ============================================================
 pause
 goto :wrong_password
+:t2_no_note
+echo [tier 2] cannot write into !TARGET!, so rustic-static.exe is not run.
+set "RC=1"
+set "T2_WRONG="
+goto :t2_asked
 :t2_failed
 echo [tier 2] failed with exit code !RC!.
+if not exist "%T2_NOTE%" goto :t2_not_run
+echo [tier 2] rustic-static.exe did not finish.  Files it left in
+echo          !TARGET!
+echo          may be incomplete although their size and date look right.
+echo          Restore again into a new, empty folder.
 :t2_not_run
 REM A backup set read from the discs that tier 2 did not restore.  Tier
 REM 1 failed on it: tier 1's stop, with tier 1's code, as before rc16;
@@ -4639,6 +4675,7 @@ echo.
 echo  The files restored so far are kept in:
 echo    !TARGET!
 echo.
+if exist "%TARGET%\LCSAS_NOT_FINISHED.txt" goto :stopped_new_folder
 if defined RESUME_CMD (
     if defined DESK_LAUNCHER echo  To carry on, double-click "Resume LCSAS restore.bat" on
     if defined DESK_LAUNCHER echo  your Desktop, or type this command:
@@ -4651,6 +4688,13 @@ if defined RESUME_CMD (
     echo  choose the same folder.  It skips the files that are already
     echo  there and goes on from where it stopped.
 )
+goto :stopped_said
+:stopped_new_folder
+REM #1321: tier 2 ran after tier 1 and did not finish.
+echo  Do not carry on into that folder: files in it may be incomplete.
+echo  Run restore.bat again from the META disc and give it a new, empty
+echo  folder.
+:stopped_said
 echo ============================================================
 pause
 exit /b %RC%
