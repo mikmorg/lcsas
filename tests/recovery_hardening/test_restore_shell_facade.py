@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -330,6 +331,7 @@ def swap_env(tmux_env: dict[str, str], tmp_path: Path) -> dict[str, str]:
     labels = tmp_path / "disc-labels.txt"
     labels.write_text("LCSAS_META\nLCSAS_D1\nLCSAS_D2\nLCSAS_D3\n")
     return {**tmux_env, "PATH": f"{stubs}:{tmux_env['PATH']}",
+            "HOME": str(tmp_path),
             "RESTORE_SHELL_DISC_LABELS": str(labels), "SWAP_LOG": str(log),
             "RESTORE_SHELL_SWAP_LOG": str(tmp_path / "swaps.log")}
 
@@ -750,3 +752,105 @@ def test_swap_loop_ends_with_the_stopped_line_with_no_data_disc(
     rc = _rs({**swap_env, "RESTORE_SHELL_DISC_LABELS": str(only_meta)}, "swap-loop")
     assert rc.returncode == 2
     assert _last_line(rc.stdout) == _end_line("SWAP_LOOP_STOPPED"), rc.stdout
+
+
+# --- #1325: nothing else swaps while swap-loop runs ----------------------------
+#
+# The 2026-12-23 split-key-docs run started swap-loop in the background,
+# then swapped discs and sent ENTER by hand too.  Each ENTER too many
+# brought the answered box back, and swap-loop went on in label order.
+
+
+def _kill_loop(loop: subprocess.Popen[str]) -> None:
+    """With the `expect` it waits in, which would take the next box."""
+    if loop.poll() is None:
+        os.killpg(loop.pid, signal.SIGKILL)
+    loop.wait(timeout=10)
+
+
+@pytest.fixture
+def running_loop(
+    swap_env: dict[str, str],
+) -> Iterator[subprocess.Popen[str]]:
+    """A swap-loop that waits for a box: the "restore" prints none until
+    it is sent a line."""
+    _start(swap_env, "sh", "-c", 'read x; echo "got $x"; read y')
+    loop = subprocess.Popen(
+        ["sh", str(RESTORE_SHELL), "swap-loop"], env=swap_env, text=True,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        start_new_session=True)
+    pid_file = Path(swap_env["HOME"]) / ".restore-shell-swap-loop.pid"
+    try:
+        deadline = time.monotonic() + 10
+        while not (pid_file.exists() and pid_file.read_text().strip()):
+            assert time.monotonic() < deadline, "swap-loop wrote no pid file"
+            time.sleep(0.1)
+        yield loop
+    finally:
+        _kill_loop(loop)
+
+
+@pytest.mark.parametrize("args", [
+    ("send", ""), ("send-raw", "x"), ("expect", "got", "1"), ("swap-loop",)])
+def test_a_running_swap_loop_is_not_disturbed(
+    args: tuple[str, ...], swap_env: dict[str, str],
+    running_loop: subprocess.Popen[str],
+) -> None:
+    refused = _rs(swap_env, *args)
+    assert refused.returncode == 3, f"{refused.stdout}\n{refused.stderr}"
+    assert "your restore-shell swap-loop is running" in refused.stderr
+    assert "SWAP-LOOP END:" in refused.stderr
+    if args == ("swap-loop",):
+        assert _last_line(refused.stdout) == _end_line("SWAP_LOOP_STOPPED")
+    screen = _rs(swap_env, "screen")
+    assert screen.returncode == 0
+    assert "got" not in screen.stdout
+    assert running_loop.poll() is None
+    # The refused loop left the running one's mark in place.
+    assert _rs(swap_env, "send", "").returncode == 3
+
+
+def test_a_swap_loop_that_ended_or_was_killed_refuses_nothing(
+    swap_env: dict[str, str], running_loop: subprocess.Popen[str],
+) -> None:
+    pid_file = Path(swap_env["HOME"]) / ".restore-shell-swap-loop.pid"
+    _kill_loop(running_loop)
+    assert pid_file.exists()  # killed: no time to remove it
+    assert _rs(swap_env, "send", "hello").returncode == 0
+    _wait_on_screen(swap_env, "got hello")
+    _start(swap_env, "sh", "-c", _fake_restore(1))
+    assert _swap_loop_within(swap_env, 60).returncode == 0
+    assert not pid_file.exists()
+
+
+@pytest.mark.skipif(shutil.which("cc") is None, reason="no C compiler")
+def test_disc_loader_refuses_while_swap_loop_runs(tmp_path: Path) -> None:
+    """The real wrapper, with a stub robot: only the loop's own calls
+    change a disc; ``status`` and ``list`` always work."""
+    robot = tmp_path / "robot"
+    robot.write_text('#!/bin/sh\necho "robot $*"\n')
+    robot.chmod(0o755)
+    loader = tmp_path / "disc-loader"
+    subprocess.run(
+        ["cc", "-Wall", "-Werror", f'-DROBOT_BACKEND="{robot}"',
+         str(RESTORE_SHELL.with_name("disc-loader.c")), "-o", str(loader)],
+        check=True, timeout=60)
+    pid_file = tmp_path / ".restore-shell-swap-loop.pid"
+
+    def run(*args: str, **more: str) -> tuple[int, str]:
+        env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], **more}
+        done = subprocess.run([str(loader), *args], env=env, text=True,
+                              capture_output=True, timeout=10)
+        return done.returncode, done.stdout + done.stderr
+
+    assert run("insert", "LCSAS_D1") == (0, "robot insert LCSAS_D1\n")
+    pid_file.write_text(f"{os.getpid()}\n")
+    for args in (("insert", "LCSAS_D1"), ("eject",)):
+        rc, out = run(*args)
+        assert rc == 3 and "swap-loop is running" in out and "robot" not in out
+        assert run(*args, RESTORE_SHELL_IN_SWAP_LOOP="1")[0] == 0
+    assert run("status")[0] == 0 and run("list")[0] == 0
+    gone = subprocess.Popen(["true"])
+    gone.wait(timeout=10)
+    pid_file.write_text(f"{gone.pid}\n")
+    assert run("eject") == (0, "robot eject\n")

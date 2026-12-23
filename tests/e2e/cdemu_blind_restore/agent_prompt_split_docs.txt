@@ -116,6 +116,9 @@ any data discs one at a time as the recovery process asks for them.
     `[exited with code 0]`.  After STOPPED, look with
     `restore-shell screen`, and run `restore-shell swap-loop` again if a
     disc box is waiting.
+    While it runs, do not change a disc or send ENTER yourself, in the
+    background or not: disc-loader and restore-shell refuse until its
+    `SWAP-LOOP END:` line (`restore-shell screen` still works).
 
   The recovery process may take up to 60 seconds between progress lines
   on a slow drive — do NOT treat silence as a hang.

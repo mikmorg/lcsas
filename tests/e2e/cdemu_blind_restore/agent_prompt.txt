@@ -91,6 +91,9 @@ QUICK REFERENCE — complete command sequence (do exactly this)
     such as `[exited with code 0]`.  After STOPPED, look with
     `restore-shell screen`, and run `restore-shell swap-loop` again
     if a disc box is waiting.
+    While it runs, do not change a disc or send ENTER yourself, in the
+    background or not: disc-loader and restore-shell refuse until its
+    `SWAP-LOOP END:` line (`restore-shell screen` still works).
 
     Every disc goes in at /mnt, the META disc and the data discs
     alike, one at a time, as the on-disc RESTORE.txt says.

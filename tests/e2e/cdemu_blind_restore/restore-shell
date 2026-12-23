@@ -81,6 +81,12 @@
 #       anywhere in the output (grep the whole file), never with
 #       `tail -1`: the agent's tool adds a line after a background
 #       task's output ("[exited with code 0]", #1030).
+#       While it runs, send, send-raw, expect and a second swap-loop
+#       refuse (exit 3), and so do `disc-loader insert` and `eject`
+#       (#1325): one ENTER more brings the answered box back, which the
+#       loop reads as "that disc did not have it".
+#       ~/.restore-shell-swap-loop.pid holds its process number; one that
+#       was killed refuses nothing.
 #       $RESTORE_SHELL_DISC_LABELS overrides ~/disc-labels.txt.  When
 #       $RESTORE_SHELL_SWAP_LOG names a file, each disc swap line (with
 #       the rule that picked the disc) is appended to it too.
@@ -97,6 +103,21 @@ SESSION="${RESTORE_SHELL_SESSION:-r}"
 # waits for, so a wait never outlives the loop.
 SWAP_LOOP_DONE='SWAP-LOOP END: RESTORE COMPLETE'
 SWAP_LOOP_STOPPED='SWAP-LOOP END: STOPPED'
+
+# A running swap-loop's process number (#1325).  disc-loader.c reads the
+# same file; the loop's own calls carry RESTORE_SHELL_IN_SWAP_LOOP.
+SWAP_LOOP_PID="${HOME:-}/.restore-shell-swap-loop.pid"
+
+# swap_loop_runs ACTION: succeed, with a message on stderr, when another
+# process's swap-loop is running.
+swap_loop_runs() {
+    [ -z "${RESTORE_SHELL_IN_SWAP_LOOP:-}" ] || return 1
+    pid=$(cat "$SWAP_LOOP_PID" 2>/dev/null) || return 1
+    case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+    kill -0 "$pid" 2>/dev/null || return 1
+    echo "[restore-shell] $1: not done: your restore-shell swap-loop is running and changes the discs and sends ENTER itself. Wait for its line starting 'SWAP-LOOP END:'; restore-shell screen shows the screen meanwhile." >&2
+    return 0
+}
 
 # take_waiting_box: succeed if a disc box is on the screen now, waiting
 # for its answer, and mark it seen, as a matching `expect` would.
@@ -206,6 +227,7 @@ case "${1:-}" in
         echo "[restore-shell] session $SESSION started: $*"
         ;;
     expect)
+        if swap_loop_runs expect; then exit 3; fi
         pattern="${2:-}"
         timeout="${3:-60}"
         if [ -z "$pattern" ]; then
@@ -278,10 +300,12 @@ case "${1:-}" in
         exit 1
         ;;
     send)
+        if swap_loop_runs send; then exit 3; fi
         shift
         tmux send-keys -t "$SESSION" -- "$@" C-m
         ;;
     send-raw)
+        if swap_loop_runs send-raw; then exit 3; fi
         shift
         tmux send-keys -t "$SESSION" -l -- "$@"
         ;;
@@ -293,6 +317,15 @@ case "${1:-}" in
         tmux kill-session -t "$SESSION" 2>/dev/null || true
         ;;
     swap-loop)
+        if swap_loop_runs swap-loop; then
+            echo "$SWAP_LOOP_STOPPED"
+            exit 3
+        fi
+        trap 'rm -f "$SWAP_LOOP_PID"' EXIT
+        trap 'exit 1' HUP INT TERM
+        echo "$$" > "$SWAP_LOOP_PID"
+        RESTORE_SHELL_IN_SWAP_LOOP=1
+        export RESTORE_SHELL_IN_SWAP_LOOP
         mnt="${2:-/mnt}"
         labels="${RESTORE_SHELL_DISC_LABELS:-$HOME/disc-labels.txt}"
         discs=$(grep -v '^LCSAS_META$' "$labels" 2>/dev/null | grep -v '^[[:space:]]*$')

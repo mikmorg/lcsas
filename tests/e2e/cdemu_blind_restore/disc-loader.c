@@ -15,6 +15,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include <errno.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -122,6 +123,34 @@ static int run_status_decorated(char *const argv[], char *const envp[]) {
     return 1;
 }
 
+/* Is restore-shell's swap-loop running, and is this not one of its own
+ * calls (#1325)?  A disc changed by hand meanwhile makes the restore ask
+ * for the same disc again.  See SWAP_LOOP_PID in restore-shell.
+ */
+static int swap_loop_runs(void) {
+    const char *home = getenv("HOME");
+    char path[1024];
+    FILE *fp;
+    long pid = 0;
+    int got;
+
+    if (getenv("RESTORE_SHELL_IN_SWAP_LOOP") != NULL || home == NULL
+        || strlen(home) > sizeof(path) - 64) {
+        return 0;
+    }
+    sprintf(path, "%s/.restore-shell-swap-loop.pid", home);
+    fp = fopen(path, "r");
+    if (fp == NULL) {
+        return 0;
+    }
+    got = fscanf(fp, "%ld", &pid);
+    fclose(fp);
+    if (got != 1 || pid <= 0) {
+        return 0;
+    }
+    return kill((pid_t)pid, 0) == 0 || errno == EPERM;
+}
+
 int main(int argc, char *argv[]) {
     struct stat st;
     char **new_argv;
@@ -131,6 +160,16 @@ int main(int argc, char *argv[]) {
         "DISC_LOG=/var/log/disc-loader.log",
         NULL
     };
+
+    if (argc >= 2
+        && (strcmp(argv[1], "insert") == 0 || strcmp(argv[1], "eject") == 0)
+        && swap_loop_runs()) {
+        fprintf(stderr,
+                "disc-loader: %s: not done: your restore-shell swap-loop is "
+                "running and changes the discs itself.  Wait for its line "
+                "starting 'SWAP-LOOP END:'.\n", argv[1]);
+        return 3;
+    }
 
     /* Only attempt privilege elevation when actually setuid (production
      * install: chmod 4755 root:root).  Unit-test runs as a normal user
