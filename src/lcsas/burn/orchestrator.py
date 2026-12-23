@@ -2773,12 +2773,14 @@ class BurnOrchestrator:
 
         The same rule as :meth:`_newer_left_off`, for the kept volumes'
         packs in place of the planned session's.  The set's name is the
-        one in its marker in the tree, as the stage wrote it.
+        one the tree's note has for it, else the one in its marker in
+        the tree, as the stage wrote it.
         """
         times, located = left_off_ctx or ({}, {})
         if not located:
             return None
         injector = HolographicInjector(staging_root)
+        have = {note.repo_id: note for note in injector.left_off_notes()}
         want: list[LeftOffNote] = []
         for repo_id, location in sorted(located.items()):
             needs = snapshot_needs.get(repo_id)
@@ -2787,15 +2789,12 @@ class BurnOrchestrator:
                 continue
             note = newer_left_off(needs, kept_packs, times.get(repo_id, {}))
             if note is not None:
+                name = (have[repo_id].name if repo_id in have
+                        else marker.get("name", repo_id))
                 want.append(LeftOffNote(
-                    repo_id=repo_id, name=marker.get("name", repo_id),
+                    repo_id=repo_id, name=name,
                     count=note.count, newest=note.newest, location=location))
-
-        def _key(note: LeftOffNote) -> tuple[str, str]:
-            return (note.name, note.repo_id)
-
-        if sorted(want, key=_key) == sorted(injector.left_off_notes(),
-                                            key=_key):
+        if {note.repo_id: note for note in want} == have:
             return None
         return want
 
