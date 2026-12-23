@@ -690,9 +690,6 @@ def cmd_burn_iso(args: argparse.Namespace) -> int:
                 )
             return 1
         logger.info("Burn complete.")
-        if args.verify:
-            # #1318: many drives show a new disc only after a tray cycle.
-            _reload_disc(runner, device)
 
     # None = not verified (--no-verify).  It used to default to True, so a
     # disc never read back imported as VERIFIED (#514).
@@ -774,15 +771,16 @@ def _reload_disc(
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
 ) -> bool:
-    """Open and close the tray after a burn, then wait until the drive
-    shows the disc (#1318).
+    """Open and close the tray, then wait until the drive shows the disc
+    (#1318): what the read-back does when the drive did not show the disc
+    it has just burned (:func:`_burn_iso_readback`).
 
-    Many drives keep reporting the blank (its size, no volume ID) until
-    the medium is loaded anew, so a read-back straight after the burn
-    failed on a good disc.  Best effort: a drive with no motorised tray,
-    or a computer without ``eject``, is read as it is, and the read-back
-    says what to do if the drive then shows nothing.  Returns True when
-    the tray was opened.
+    Some drives keep reporting the blank (its size, no volume ID) until
+    the medium is loaded anew.  Not done after every burn: the tray of
+    most slim drives is closed by hand, so the owner would push it for
+    every disc.  Best effort: a drive whose tray does not open by
+    command, or a computer without ``eject``, is left as it is.  Returns
+    True when the tray was opened.
     """
     from lcsas.burn import operator
 
@@ -796,8 +794,9 @@ def _reload_disc(
                     device)
     else:
         logger.info("The tray of %s is open and does not close by itself: "
-                    "push it closed now. The check starts when the drive "
-                    "shows the disc (it waits up to %d minutes).",
+                    "push it closed now, with the disc in it. The check "
+                    "starts again when the drive shows the disc (it waits "
+                    "up to %d minutes).",
                     device, int(wait_s // 60))
     deadline = clock() + wait_s
     while not runner.read_disc_volume_id(device=device):
@@ -852,18 +851,34 @@ def _burn_iso_readback(
 
     #1318: with *just_burned* (the read-back straight after the burn),
     a drive that shows no disc, or not the one just written
-    (:func:`_new_disc_not_seen`), is not a failed disc: *not seen* is
-    True, the message says to open and close the tray and to check the
-    disc with ``--verify-only``, and the caller writes no receipt.
+    (:func:`_new_disc_not_seen`), is not a failed disc.  The disc is read
+    at once, as it always was; only when the drive does not show it is
+    the tray opened and closed (:func:`_reload_disc`) and the disc read
+    once more.  If the drive still does not show it (or its tray could
+    not be opened), *not seen* is True, the message says to open and
+    close the tray and to check the disc with ``--verify-only``, and the
+    caller writes no receipt.  A read that got data and found it wrong
+    is a failed disc, the first time: the tray is not touched.
     """
     from lcsas.burn.disc_check import Found, RecordedImage, check_disc
 
-    check = check_disc(
-        runner, device, label,
-        # An empty ISO has nothing to compare the disc with.
-        lambda: RecordedImage(iso_sha256 or None, iso_size_bytes or None),
-    )
+    def read() -> DiscCheck:
+        return check_disc(
+            runner, device, label,
+            # An empty ISO has nothing to compare the disc with.
+            lambda: RecordedImage(iso_sha256 or None, iso_size_bytes or None),
+        )
+
+    check = read()
     not_seen = _new_disc_not_seen(check) if just_burned else None
+    if not_seen is not None:
+        logger.info(
+            "The drive %s does not show the new disc yet (%s).",
+            device, not_seen)
+        if _reload_disc(runner, device):
+            logger.info("Reading the disc once more ...")
+            check = read()
+            not_seen = _new_disc_not_seen(check)
     if not_seen is not None:
         logger.error(
             "The drive %s did not show the disc it has just burned: %s. "

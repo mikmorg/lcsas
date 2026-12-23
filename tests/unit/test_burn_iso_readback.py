@@ -9,7 +9,10 @@ blank check), so the host's optical drive is never touched.
 #1318: straight after a burn, a drive that shows no disc, or not one of
 the image's size, has not loaded the new disc: that is no failed disc, so
 no FAILED receipt is written and the message names ``--verify-only``.
-The tray is opened and closed before the read-back, on a real drive only.
+The disc is read at once; only when the drive does not show it is the
+tray opened and closed (on a real drive only) and the disc read once
+more.  Most slim drives are closed by hand, so the tray is not opened
+after every burn.
 """
 
 from __future__ import annotations
@@ -345,8 +348,9 @@ class TestVerifyOnly:
 
 
 class TestTrayCycle:
-    """#1318: the tray is opened and closed between the burn and the
-    read-back, and the read-back waits for the drive to show the disc."""
+    """#1318: the disc is read at once after the burn.  Only when the
+    drive does not show it is the tray opened and closed, the drive
+    waited for, and the disc read once more."""
 
     @pytest.fixture
     def tray(self, monkeypatch):
@@ -371,75 +375,130 @@ class TestTrayCycle:
         monkeypatch.setattr(burn_cmd, "_RELOAD_POLL_S", 0.0)
         return done, state
 
-    def test_tray_is_cycled_after_the_burn_and_before_the_read_back(
-        self, tmp_path, iso, tray,
+    @staticmethod
+    def _answers(mocks: dict[str, MagicMock], done: list[str],
+                 *volume_ids: str) -> None:
+        """The drive's answers to "which disc is in you?", in order."""
+        answers = iter(volume_ids)
+
+        def volume_id(**_kw: object) -> str:
+            done.append("volume id")
+            return next(answers)
+
+        mocks["burn_iso"].side_effect = lambda *a, **k: done.append("burn")
+        mocks["read_disc_volume_id"].side_effect = volume_id
+
+    def test_a_disc_the_drive_shows_is_read_at_once_with_no_tray_cycle(
+        self, tmp_path, iso, tray, capsys,
     ):
+        """The usual drive: no eject, so nothing to push closed."""
         done, _state = tray
         device = tmp_path / "drive.img"
         device.write_bytes(iso.read_bytes())
         out = tmp_path / "receipts"
 
         with _drive() as mocks:
-            mocks["burn_iso"].side_effect = lambda *a, **k: done.append("burn")
-            mocks["read_disc_volume_id"].side_effect = (
-                lambda **k: (done.append("volume id"), _LABEL)[1])
+            self._answers(mocks, done, _LABEL)
             assert _run(iso, device, out) == 0
 
-        assert done[:3] == ["burn", f"eject {device}", f"close {device}"]
-        assert "volume id" in done[3:]
+        assert done == ["burn", "volume id"]
         assert _receipt(out)["verify_passed"] is True
+        text = capsys.readouterr().out
+        assert "the tray of" not in text
+        assert "does not show the new disc yet" not in text
+        assert "once more" not in text
 
-    def test_it_waits_until_the_drive_shows_the_disc(self, tmp_path, iso, tray):
-        """The drive shows nothing for the first two questions."""
+    def test_tray_is_cycled_when_the_new_disc_is_not_seen(
+        self, tmp_path, iso, tray, capsys,
+    ):
+        """The drive shows nothing at first: eject, close, wait until it
+        shows the disc, then the read-back once more, which passes."""
+        done, _state = tray
         device = tmp_path / "drive.img"
         device.write_bytes(iso.read_bytes())
         out = tmp_path / "receipts"
-        answers = iter(["", "", _LABEL, _LABEL])
 
         with _drive() as mocks:
-            mocks["read_disc_volume_id"].side_effect = lambda **k: next(answers)
+            self._answers(mocks, done, "", _LABEL, _LABEL)
             assert _run(iso, device, out) == 0
 
-        assert mocks["read_disc_volume_id"].call_count == 4
+        assert done == ["burn", "volume id", f"eject {device}",
+                        f"close {device}", "volume id", "volume id"]
+        assert _receipt(out)["verify_passed"] is True
+        text = " ".join(capsys.readouterr().out.split())
+        assert (f"The drive {device} does not show the new disc yet (it "
+                f"reports no disc, or one with no volume ID).") in text
+        assert (f"Opened and closed the tray of {device}, so that the "
+                f"drive reads the new disc afresh.") in text
+        assert "Reading the disc once more ..." in text
+        assert "Verify: PASS" in text
+        assert "did not show the disc it has just burned" not in text
+
+    def test_it_waits_until_the_drive_shows_the_disc(self, tmp_path, iso, tray):
+        """After the tray cycle the drive shows nothing for the first two
+        questions."""
+        done, _state = tray
+        device = tmp_path / "drive.img"
+        device.write_bytes(iso.read_bytes())
+        out = tmp_path / "receipts"
+
+        with _drive() as mocks:
+            self._answers(mocks, done, "", "", "", _LABEL, _LABEL)
+            assert _run(iso, device, out) == 0
+
+        # The first read, three questions while it waits, the second read.
+        assert mocks["read_disc_volume_id"].call_count == 5
         assert _receipt(out)["verify_passed"] is True
 
     def test_a_tray_that_does_not_close_by_itself_is_said(
         self, tmp_path, iso, tray, capsys,
     ):
-        _done, state = tray
+        done, state = tray
         state["closes"] = False
         device = tmp_path / "drive.img"
         device.write_bytes(iso.read_bytes())
 
-        with _drive():
+        with _drive() as mocks:
+            self._answers(mocks, done, "", _LABEL, _LABEL)
             assert _run(iso, device, tmp_path / "receipts") == 0
 
         text = " ".join(capsys.readouterr().out.split())
-        assert "does not close by itself: push it closed now" in text
+        assert ("does not close by itself: push it closed now, with the "
+                "disc in it.") in text
 
-    def test_a_drive_with_no_motorised_tray_is_read_as_it_is(
+    def test_a_tray_that_does_not_open_by_command_ends_not_done(
         self, tmp_path, iso, tray, capsys,
     ):
+        """No tray cycle is possible, so there is no second read: the
+        owner opens and closes it and runs --verify-only."""
         done, state = tray
         state["opens"] = False
         device = tmp_path / "drive.img"
         device.write_bytes(iso.read_bytes())
+        out = tmp_path / "receipts"
 
-        with _drive():
-            assert _run(iso, device, tmp_path / "receipts") == 0
+        with _drive() as mocks:
+            self._answers(mocks, done, "")
+            assert _run(iso, device, out) == 1
 
-        assert done == [f"eject {device}"]
-        text = capsys.readouterr().out
+        assert done == ["burn", "volume id", f"eject {device}"]
+        assert not out.exists() or not list(out.iterdir())
+        text = " ".join(capsys.readouterr().out.split())
         assert "Opened and closed the tray" not in text
         assert "push it closed" not in text
+        assert "once more" not in text
+        assert "--verify-only added" in text
+        assert "Verify: NOT DONE" in text
 
-    def test_the_wait_ends_and_the_read_back_says_what_to_do(
+    def test_a_disc_still_not_seen_after_the_cycle_ends_not_done(
         self, tmp_path, iso, tray, monkeypatch, capsys,
     ):
-        """The drive never shows the disc: the wait runs out, and the
-        read-back gives the --verify-only step, not a failed disc."""
+        """The drive never shows the disc: one tray cycle, the wait runs
+        out, one more read, then the --verify-only step.  Not a failed
+        disc: no receipt."""
         from lcsas.cli.commands import burn as burn_cmd
 
+        done, _state = tray
         monkeypatch.setattr(burn_cmd, "_RELOAD_WAIT_S", 0.0)
         device = tmp_path / "drive.img"
         device.write_bytes(iso.read_bytes())
@@ -448,8 +507,32 @@ class TestTrayCycle:
         with _drive(disc_id=""):
             assert _run(iso, device, out) == 1
 
+        assert done == [f"eject {device}", f"close {device}"]
         assert not out.exists() or not list(out.iterdir())
-        assert "--verify-only added" in " ".join(capsys.readouterr().out.split())
+        text = " ".join(capsys.readouterr().out.split())
+        assert "Reading the disc once more ..." in text
+        assert "did not show the disc it has just burned" in text
+        assert "--verify-only added" in text
+        assert "Verify: NOT DONE" in text
+        assert "Verify: FAIL" not in text
+
+    def test_a_disc_that_differs_fails_at_once_and_the_tray_stays_shut(
+        self, tmp_path, iso, tray,
+    ):
+        """Data was read and is wrong: a failed disc, with its receipt,
+        as before.  A tray cycle would say nothing new."""
+        done, _state = tray
+        data = bytearray(iso.read_bytes())
+        data[20 * _SECTOR:40 * _SECTOR] = bytes(20 * _SECTOR)
+        device = tmp_path / "drive.img"
+        device.write_bytes(bytes(data))
+        out = tmp_path / "receipts"
+
+        with _drive():
+            assert _run(iso, device, out) == 1
+
+        assert done == []
+        assert _receipt(out)["verify_passed"] is False
 
     @pytest.mark.parametrize("extra", ["--verify-only", "--no-verify"])
     def test_no_tray_cycle_without_a_burn_or_without_a_read_back(
@@ -463,6 +546,22 @@ class TestTrayCycle:
             assert _run(iso, device, tmp_path / "receipts", extra) == 0
 
         assert done == []
+
+    def test_verify_only_of_a_disc_not_seen_fails_with_no_tray_cycle(
+        self, tmp_path, iso, tray,
+    ):
+        """--verify-only checks a disc the owner loaded: no tray cycle,
+        and a drive that shows no disc is a failed check, recorded."""
+        done, _state = tray
+        device = tmp_path / "drive.img"
+        device.write_bytes(iso.read_bytes())
+        out = tmp_path / "receipts"
+
+        with _drive(disc_id=""):
+            assert _run(iso, device, out, "--verify-only") == 1
+
+        assert done == []
+        assert _receipt(out)["verify_passed"] is False
 
     def test_a_plain_file_has_no_tray(self, tmp_path, iso, monkeypatch):
         """Only a block device is a drive: the stand-in files of the other

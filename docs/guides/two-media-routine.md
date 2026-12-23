@@ -182,11 +182,12 @@ lcsas burn-iso ~/burn/SESSION/ARCHIVE_BD25_2026_0002.iso --emit-receipt ~/burn/r
 
 It takes the location from the `.iso.staged` file, so there is none to
 type, and none to get wrong. It first says `This ISO was staged for the
-media type ...`: put in a blank of that kind. Then it burns the disc, opens
-and closes the tray (when the tray does not close by itself it says so:
-push it closed), reads all of the disc back and ends with `Verify:
-PASS`, `Receipt written:` and the words to write on the disc: the label and
-the location. Write them on it with a soft felt-tip marker. An heir starts
+media type ...`: put in a blank of that kind. Then it burns the disc, reads
+all of the disc back and ends with `Verify: PASS`, `Receipt written:` and
+the words to write on the disc: the label and the location. (Some drives do
+not show a new disc until the tray was opened and closed. Only then it
+opens the tray and reads once more; when the tray does not close by itself
+it says so: push it closed, with the disc in it.) Write them on it with a soft felt-tip marker. An heir starts
 from the disc with the highest number, so the label must be readable. Put
 the disc with the others of its location, not with the other location's.
 
@@ -197,10 +198,11 @@ When it does not end like that:
 - `The burn to /dev/sr0 failed`: the same. If the drive wrote anything, the
   disc is spoiled. No receipt was written.
 - `Verify: NOT DONE`, after `The drive /dev/sr0 did not show the disc it has
-  just burned`: the disc may be good. Do not throw it away and do not label
-  it yet. Open and close the tray, wait until the drive is quiet, and run
-  the same command again with `--verify-only` added: it burns nothing and
-  checks that disc.
+  just burned`: the drive still did not show the disc when its tray had been
+  opened and closed, or the tray did not open. The disc may be good. Do not
+  throw it away and do not label it yet. Open and close the tray, wait until
+  the drive is quiet, and run the same command again with `--verify-only`
+  added: it burns nothing and checks that disc.
 
 ### 6. Record the discs, on the server
 

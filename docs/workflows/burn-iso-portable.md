@@ -106,13 +106,8 @@ airgapped machines, and split-machine "stage here, burn there" pipelines.
    burn fails, the message says that no receipt was written, that a disc
    the drive wrote on is spoiled, and to run the same command with a new
    blank (#1314).
-7. Unless `--no-verify` is passed, open and close the tray, best effort,
-   and wait up to three minutes for the drive to show the disc (#1318,
-   `_reload_disc`): many drives report the blank until the disc is
-   loaded anew. A drive whose tray does not close by itself is waited
-   for while you push it closed; one with no motorised tray is read as
-   it is. Then check the disc against the ISO (#664,
-   `_burn_iso_readback`, through `check_disc` in
+7. Unless `--no-verify` is passed, check the disc against the ISO at
+   once (#664, `_burn_iso_readback`, through `check_disc` in
    `src/lcsas/burn/disc_check.py`), with the same steps as `lcsas burn`:
    1. The disc's PVD Volume ID equals the label: it is the right disc.
    2. Read back exactly the ISO's length from the device, hash it with
@@ -129,12 +124,19 @@ airgapped machines, and split-machine "stage here, burn there" pipelines.
    Straight after a burn, a drive that shows no disc (no volume ID),
    from which nothing at all can be read, or that ends before the
    image's length has not loaded the new disc (#1318,
-   `_new_disc_not_seen`). That says nothing about the disc: `burn-iso`
-   prints `Verify: NOT DONE`, says to open and close the tray and to run
-   the same command again with `--verify-only` added, writes **no**
-   receipt and exits 1. A read that got data and then failed, or data
-   that differs from the ISO, is a failed disc as before. With
-   `--verify-only` every one of these is a failed check.
+   `_new_disc_not_seen`): some drives report the blank until the disc
+   is loaded anew. That says nothing about the disc. Only then
+   `burn-iso` opens and closes the tray, best effort, waits up to three
+   minutes for the drive to show the disc (`_reload_disc`; a tray that
+   does not close by itself is waited for while you push it closed) and
+   reads the disc once more. The tray is not opened after every burn:
+   most slim drives are closed by hand. If the drive still does not show
+   the disc, or its tray does not open by command, `burn-iso` prints
+   `Verify: NOT DONE`, says to open and close the tray and to run the
+   same command again with `--verify-only` added, writes **no** receipt
+   and exits 1. A read that got data and then failed, or data that
+   differs from the ISO, is a failed disc as before, at the first read.
+   With `--verify-only` every one of these is a failed check.
 8. If `--emit-receipt` was given, write the receipt with
    `volume_label` (from `--label`, else the ISO's PVD volume ID),
    `session_id`, `location`, `device`, `burn_date` (UTC ISO 8601),
