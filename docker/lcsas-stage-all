@@ -23,6 +23,12 @@
 # collections after it, so that none of them is staged ahead of the one
 # that failed.  Do what the stage says, then run lcsas-stage-all again.
 #
+# The summary at the end says "nothing to stage" only for a collection
+# whose location has everything.  When the stage staged nothing because
+# volumes staged earlier still wait for their discs, or because a stage
+# that did not finish holds the packs, the summary says so: that location
+# is NOT up to date, and the stage's own messages above say what to do.
+#
 # It runs the 'lcsas' on PATH: the wrapper beside this script, or an
 # installed LCSAS.  LCSAS_CMD names another one.
 #
@@ -36,7 +42,7 @@ LCSAS="${LCSAS_CMD:-lcsas}"
 
 case "${1:-}" in
     -h|--help)
-        sed -n '3,31p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '3,37p' "$0" | sed 's/^# \{0,1\}//'
         exit 0
         ;;
 esac
@@ -70,6 +76,7 @@ out="$(mktemp)"
 trap 'rm -f "$out"' EXIT
 
 summary=()
+behind=0
 for i in "${!order[@]}"; do
     name="${order[$i]}"
     echo "=== lcsas stage --collection $name${*:+ $*} ==="
@@ -78,7 +85,21 @@ for i in "${!order[@]}"; do
     if [ "$rc" -eq 0 ]; then
         summary+=( "  $name: done" )
     elif grep -q "No packs need staging" "$out"; then
-        summary+=( "  $name: nothing to stage" )
+        # Which of the stage's "No packs need staging" messages it was.
+        why="$(grep -m1 "No packs need staging" "$out" || true)"
+        case "$why" in
+            *"is not up to date"*|*"waiting to be burned"*)
+                summary+=( "  $name: NOT up to date, nothing staged: volumes staged earlier wait for their discs (see its messages above)" )
+                behind=1
+                ;;
+            *"whose stage did not finish"*)
+                summary+=( "  $name: NOT up to date, nothing staged: a stage that did not finish holds its packs (see its messages above)" )
+                behind=1
+                ;;
+            *)
+                summary+=( "  $name: nothing to stage" )
+                ;;
+        esac
     else
         rest="${order[*]:$((i + 1))}"
         echo "lcsas-stage-all: the stage of '$name' failed (exit code $rc)." >&2
@@ -93,3 +114,8 @@ done
 
 echo "lcsas-stage-all, in the order of LCSAS_STAGE_ORDER:"
 printf '%s\n' "${summary[@]}"
+if [ "$behind" -eq 1 ]; then
+    echo "Not every location is up to date: burn the waiting volumes or" \
+         "import their receipts, as the stages above say, then run" \
+         "lcsas-stage-all again."
+fi

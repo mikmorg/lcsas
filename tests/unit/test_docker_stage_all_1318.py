@@ -22,11 +22,17 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "docker" / "lcsas-stage-all"
 
-_STUB = """#!/bin/sh
+_NONE = "No packs need staging"
+_STUB = f"""#!/bin/sh
 echo "$@" >> "$STUB_LOG"
+none() {{ echo "{_NONE}$1"; exit 1; }}
 case "$3" in
-  empty) echo "No packs need staging."; exit 1 ;;
-  waits) echo "No packs need staging for X now, but X is not up to date: 2 pack(s)"; exit 1 ;;
+  empty) none "." ;;
+  waits) none " for X now, but X is not up to date: 2 pack(s)" ;;
+  unburned) none ": every unarchived pack is on a volume waiting to be burned (V)." ;;
+  killed) none ": every unarchived pack is on a volume of a burn session whose "\
+"stage did not finish (V)." ;;
+  retired) none " for X: the only packs it lacks are those of retired repository 'old'." ;;
   bad) echo "Refusing to stage: the mirror cannot be read" >&2; exit 3 ;;
   *) echo "Session: S-$3"; exit 0 ;;
 esac
@@ -69,7 +75,7 @@ def test_the_arguments_go_to_every_stage(tmp_path: Path) -> None:
                    "stage --collection home --dry-run --partial"]
 
 
-@pytest.mark.parametrize("nothing", ["empty", "waits"])
+@pytest.mark.parametrize("nothing", ["empty", "retired"])
 def test_a_collection_with_nothing_new_does_not_stop_the_others(
     tmp_path: Path, nothing: str,
 ) -> None:
@@ -79,7 +85,35 @@ def test_a_collection_with_nothing_new_does_not_stop_the_others(
     assert result.returncode == 0, result.stderr
     assert ran == [f"stage --collection {nothing}", "stage --collection home"]
     assert "No packs need staging" in result.stdout
-    assert f"  {nothing}: nothing to stage\n  home: done" in result.stdout
+    assert result.stdout.rstrip().endswith(
+        f"  {nothing}: nothing to stage\n  home: done")
+    assert "NOT up to date" not in result.stdout
+
+
+_WAIT = ("NOT up to date, nothing staged: volumes staged earlier wait for "
+         "their discs (see its messages above)")
+_KILLED = ("NOT up to date, nothing staged: a stage that did not finish "
+           "holds its packs (see its messages above)")
+
+
+@pytest.mark.parametrize("nothing,said", [
+    ("waits", _WAIT), ("unburned", _WAIT), ("killed", _KILLED)])
+def test_a_location_that_is_not_up_to_date_is_not_called_nothing_to_stage(
+    tmp_path: Path, nothing: str, said: str,
+) -> None:
+    """Review V7c: the stage staged nothing because volumes staged
+    earlier wait for their discs (or a killed stage holds the packs).
+    The run goes on, but the summary does not say "nothing to stage" as
+    for a location that has everything."""
+    result, ran = _run(tmp_path, f"{nothing} home")
+    assert result.returncode == 0, result.stderr
+    assert ran == [f"stage --collection {nothing}", "stage --collection home"]
+    assert result.stdout.rstrip().endswith(
+        f"  {nothing}: {said}\n  home: done\n"
+        "Not every location is up to date: burn the waiting volumes or "
+        "import their receipts, as the stages above say, then run "
+        "lcsas-stage-all again.")
+    assert "nothing to stage" not in result.stdout
 
 
 def test_a_stage_that_fails_stops_the_ones_after_it(tmp_path: Path) -> None:
@@ -115,6 +149,7 @@ def test_help_prints_the_header(tmp_path: Path) -> None:
     assert result.returncode == 0 and ran == []
     assert result.stdout.startswith("lcsas-stage-all")
     assert "LCSAS_STAGE_ORDER" in result.stdout
+    assert "is NOT up to date" in result.stdout
     assert result.stdout.rstrip().endswith("the stage that failed.")
 
 
@@ -128,7 +163,15 @@ def test_every_nothing_to_stage_message_has_the_words_the_script_looks_for(
     assert len(firsts) >= 5, firsts
     for first in firsts:
         assert first.startswith("No packs need staging"), first
-    assert 'grep -q "No packs need staging"' in SCRIPT.read_text()
+    script = SCRIPT.read_text()
+    assert 'grep -q "No packs need staging"' in script
+    # The words that tell a location that is not up to date from one
+    # that has everything are in the messages and in the script.
+    messages = " ".join(re.findall(r'"([^"\n]*)"', source))
+    for words in ("is not up to date", "waiting to be burned",
+                  "whose stage did not finish"):
+        assert words in " ".join(messages.split()), words
+        assert f'*"{words}"*' in script, words
 
 
 def test_the_guides_install_and_name_it() -> None:
