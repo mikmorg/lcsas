@@ -596,8 +596,12 @@ def test_three_tries_with_no_disc_use_the_meta_copies_as_s_does(
         s.send("\n")
         s.expect("Put in the highest-numbered data disc you have, then press ENTER. ")
     s.send("\n")
+    # Not the person's choice, as S is: what those copies may lack is
+    # said, with the sentence of the older-disc question's S line.
     s.expect("No data disc after three tries: the restore goes on with the\n"
-             "copies on the META disc, and asks for the discs it needs.\n")
+             "copies on the META disc, and asks for the discs it needs.\n"
+             "Those copies may lack the latest backups.\n"
+             "The META disc's copy may name a backup that is on no disc.\n")
     assert s.finish() == 1, s.text
     assert "lists no backup" not in s.text, s.text
     assert len(_runs(tmp_path)) == 1, s.text

@@ -605,6 +605,10 @@ def test_the_guides_say_what_the_scripts_say(guide: str) -> None:
         "empty folder, as the frame says: in the folder just restored, a "
         "file deleted between the two backups would stay.",
         "has no older backup to offer",
+        # The endings that go on with the META disc's copies say what
+        # those copies may lack, as the scripts do.
+        "those copies may lack the latest backups, and the META disc's "
+        "copy may name a backup that is on no disc.",
         "A disc cannot say that its location got no new discs at all",
     ):
         assert words in flat, words

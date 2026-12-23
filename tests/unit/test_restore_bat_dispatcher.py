@@ -1892,15 +1892,26 @@ def test_restore_bat_says_what_a_disc_leaves_out_in_restore_shs_words():
 
     # The endings that say "the copies on the META disc" do what S does
     # (five empty answers; three with the disc taken out).
+    # They are not the reader's choice, so they say what those copies
+    # may lack, with the sentence of the older-disc question's S line;
+    # not when the META disc was out and the copies stayed (UM_OUT).
+    caveat = [
+        "if not defined UM_OUT echo  Those copies may lack the latest backups.",
+        "if not defined UM_OUT echo  The META disc's copy may name a backup "
+        "that is on no disc.",
+    ]
+    ending = ["call :use_meta_copies", *caveat, "goto :newest_done"]
     again = _label_body(content, ":newest_again")
     assert again[again.index(
-        "echo  Going on with the copies on the META disc.") + 1:][:2] == [
-        "call :use_meta_copies", "goto :newest_done"]
+        "echo  Going on with the copies on the META disc.") + 1:][:4] == ending
     tired = code.index(":newest_in_tired")
-    assert code[tired + 3:tired + 5] == [
-        "call :use_meta_copies", "goto :newest_done"], code[tired:tired + 5]
+    assert code[tired + 3:tired + 7] == ending, code[tired:tired + 7]
     three = restore_sh.index("No data disc after three tries: the restore goes on")
-    assert "use_meta_copies\n" in restore_sh[three:three + 400]
+    assert "use_meta_copies\n                say_meta_caveat\n" in restore_sh[
+        three:three + 400]
+    assert "printf 'Those copies may lack the latest backups.\\n' >&2" in restore_sh
+    assert restore_sh.count(
+        "The META disc's copy may name a backup that is on no disc.\\n") == 2
 
     # A copy is replaced only by a disc that lists every backup it lists
     # and at least one more (review V4): in the run again the note asks

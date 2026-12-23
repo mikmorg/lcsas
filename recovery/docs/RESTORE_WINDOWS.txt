@@ -181,7 +181,9 @@ and only then press Enter: a drive can take half a minute to read a
 disc.  Each Enter
 with no data disc in counts as a try, and after five tries the
 script goes on with the copies on the META disc, just as S does
-(see below).  The script prints the label it read from the disc,
+(see below), and says what that costs: those copies may lack the
+latest backups, and the META disc's copy may name a backup that is
+on no disc.  The script prints the label it read from the disc,
 for example:
 
      [lcsas-restore] newest data disc: LCSAS_CD700_2026_0002 in drive D:
@@ -223,7 +225,8 @@ asks for your newest data disc as when no data disc is in (above), and
 says at the first Enter that the disc in has no label.  Run from the
 META disc itself (the copy to this computer failed), it asks for the
 highest-numbered data disc instead; after the third Enter with no
-labelled data disc in, it goes on with the copies on the META disc.
+labelled data disc in, it goes on with the copies on the META disc,
+and says the same of them.
 
 If the disc you put in may be an older one (it knows fewer backups
 of a set than the copy in hand), the script says so and asks what to
