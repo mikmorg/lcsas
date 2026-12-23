@@ -1889,3 +1889,38 @@ def test_restore_bat_says_what_a_disc_leaves_out_in_restore_shs_words():
     assert 'call :merge_set "%~1"' in _label_body(content, ":empty_other")
     assert any('do call :retake_one "%%T"' in ln
                for ln in _label_body(content, ":merge_newest")), "retake"
+
+    # The endings that say "the copies on the META disc" do what S does
+    # (five empty answers; three with the disc taken out).
+    again = _label_body(content, ":newest_again")
+    assert again[again.index(
+        "echo  Going on with the copies on the META disc.") + 1:][:2] == [
+        "call :use_meta_copies", "goto :newest_done"]
+    tired = code.index(":newest_in_tired")
+    assert code[tired + 3:tired + 5] == [
+        "call :use_meta_copies", "goto :newest_done"], code[tired:tired + 5]
+    three = restore_sh.index("No data disc after three tries: the restore goes on")
+    assert "use_meta_copies\n" in restore_sh[three:three + 400]
+
+    # A copy is replaced only by a disc that lists every backup it lists
+    # and at least one more (review V4): in the run again the note asks
+    # for, and when the question for another data disc switches discs.
+    # The run again also needs a disc that says it leaves out fewer.
+    for label in (":retake_one", ":empty_other"):
+        body = _label_body(content, label)
+        files = body.index(
+            "for /f \"delims=\" %%F in ('dir /b /a-d \"%OS_SRC%\\snapshots\" "
+            "2^>nul') do call :older_file \"%%F\"")
+        assert body[files + 1] == "if defined OS_BAD goto :eof", label
+        assert body[files + 3] == "if %OS_M% leq %OS_N% goto :eof", label
+        assert 'set "OS_SRC=%TOOLS%\\metadata\\%~1"' in body, label
+    retake = _label_body(content, ":retake_one")
+    assert retake[retake.index('call :read_left_off "%OS_COPY%"') + 1:][:3] == [
+        "if not defined LO_N goto :retake_take",
+        "if %LO_N% geq %RT_N% goto :eof", ":retake_take"]
+    assert ('fewer_backups "$TOOLS/metadata/$_lo_id" "$TOP_DIR/metadata/$_lo_id" '
+            "|| continue") in restore_sh
+    assert ('fewer_backups "$TOOLS/metadata/$_el_other" "$_el_src" '
+            "|| continue") in restore_sh
+    assert ('if [ -n "$LEFT_OFF_N" ] && [ "$LEFT_OFF_N" -ge "$_lo_n" ]; '
+            "then continue; fi") in restore_sh

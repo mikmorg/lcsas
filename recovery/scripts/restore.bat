@@ -3772,11 +3772,14 @@ REM read from the disc given up (EL_FIRST in its <id>.from.txt) went on
 REM being used: "Restore another backup set" restored that disc's older
 REM list of the next set with nothing said.  It is made again from the
 REM disc now used (:merge_set), as if the restore had started with it,
-REM and a choice of that disc's older backup (O) goes with it.  Not a
-REM set of which this disc lists fewer backups than the copy does (the
-REM copy stays the newest word on that set, as the older-disc question
-REM would leave it), nor one the reader chose to keep (S there), nor
-REM one this disc does not hold.  restore.sh does the same.
+REM and a choice of that disc's older backup (O) goes with it: when
+REM that disc lists every backup the copy lists and at least one more.
+REM A set of which it lists the same backups, fewer, or other ones
+REM (after a prune the two lists can each hold a backup the other lacks,
+REM and without the password the script cannot tell which is newer)
+REM keeps its copy, as the older-disc question would leave it; so does
+REM one the reader chose to keep (S there), and one this disc does not
+REM hold.  restore.sh does the same.
 if /i "%~1"=="!SET_ID!" goto :eof
 if "!KEPT_%~1!"=="1" goto :eof
 if not exist "%TOOLS%\metadata\%~1.from.txt" goto :eof
@@ -3785,16 +3788,19 @@ set "RL_LABEL="
 for /f "usebackq delims=" %%A in ("%TOOLS%\metadata\%~1.from.txt") do if not defined RL_LABEL set "RL_LABEL=%%A"
 call :label_ok
 if not "!RL_LABEL!"=="!EL_FIRST!" goto :eof
-set "OS_SRC=!NEWEST_ROOT!metadata\%~1"
-set "OS_COPY=%TOOLS%\metadata\%~1"
-if not exist "!OS_SRC!\keys\" goto :eof
-if not exist "!OS_SRC!\index\" goto :eof
+REM OS_SRC is the copy and OS_COPY the disc here, as in :retake_one:
+REM :older_file counts the copy's backups and looks for each on the disc.
+set "OS_SRC=%TOOLS%\metadata\%~1"
+set "OS_COPY=!NEWEST_ROOT!metadata\%~1"
+if not exist "!OS_COPY!\keys\" goto :eof
+if not exist "!OS_COPY!\index\" goto :eof
 set "OS_N=0"
 set "OS_M=0"
 set "OS_BAD="
 for /f "delims=" %%F in ('dir /b /a-d "%OS_SRC%\snapshots" 2^>nul') do call :older_file "%%F"
+if defined OS_BAD goto :eof
 for /f "delims=" %%F in ('dir /b /a-d "%OS_COPY%\snapshots" 2^>nul') do set /a OS_M+=1
-if not defined OS_BAD if %OS_M% gtr %OS_N% goto :eof
+if %OS_M% leq %OS_N% goto :eof
 if not defined EO_SAID echo [lcsas-restore] reading the other backup sets on !NEWEST_LABEL!:
 set "EO_SAID=1"
 set "OLDER_%~1="
@@ -3940,10 +3946,22 @@ REM highest-numbered disc kept at the other location.  That disc has a
 REM lower number, so the run again kept the copy read from the first
 REM disc and went on with the same list.  So: when the copy's marker
 REM says newer backups were left off it, and the disc in now lists every
-REM backup the copy lists and more, the set is read again from this
-REM disc (:merge_set).  A lower-numbered disc of the same location lists
-REM no more than the copy does, and changes nothing.  Not for a copy the
-REM reader chose to keep.  restore.sh does the same, in the same words.
+REM backup the copy lists and at least one more, the set is read again
+REM from this disc (:merge_set).  Only for a disc whose own marker says
+REM it leaves out nothing, or fewer backups than the copy's does: a disc
+REM that is as far behind is not the one the reader was sent for.
+REM What the script cannot see without the password is the DATE of a
+REM backup: the disc's extra backups are taken to be newer ones.  A
+REM lower-numbered disc of the SAME location usually lists no more than
+REM the copy and changes nothing; after a prune it can list a backup the
+REM copy no longer does (VOLUME_INFO.txt sends the reader to such a disc
+REM when the newest lists none).  When it also lists every backup of the
+REM copy it is taken, and the note is not said again.  The backup
+REM restored is then the same one, unless a backup newer than it was
+REM removed on purpose after that disc was made: a limit of this rule.
+REM Not for a copy the reader chose to keep, and not in a restore
+REM carried on (--resume does not come here).
+REM restore.sh does the same, in the same words.
 if "!KEPT_%~1!"=="1" goto :eof
 if not exist "%TOOLS%\metadata\%~1.from.txt" goto :eof
 set "OS_SRC=%TOOLS%\metadata\%~1"
@@ -3954,6 +3972,7 @@ if not exist "!OS_COPY!\index\" goto :eof
 if not exist "!OS_COPY!\snapshots\" goto :eof
 call :read_left_off "%OS_SRC%"
 if not defined LO_N goto :eof
+set "RT_N=%LO_N%"
 set "OS_N=0"
 set "OS_M=0"
 set "OS_BAD="
@@ -3961,6 +3980,10 @@ for /f "delims=" %%F in ('dir /b /a-d "%OS_SRC%\snapshots" 2^>nul') do call :old
 if defined OS_BAD goto :eof
 for /f "delims=" %%F in ('dir /b /a-d "%OS_COPY%\snapshots" 2^>nul') do set /a OS_M+=1
 if %OS_M% leq %OS_N% goto :eof
+call :read_left_off "%OS_COPY%"
+if not defined LO_N goto :retake_take
+if %LO_N% geq %RT_N% goto :eof
+:retake_take
 set "RL_LABEL="
 for /f "usebackq delims=" %%A in ("%TOOLS%\metadata\%~1.from.txt") do if not defined RL_LABEL set "RL_LABEL=%%A"
 call :label_ok

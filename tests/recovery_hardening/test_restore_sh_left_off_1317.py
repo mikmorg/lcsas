@@ -373,18 +373,41 @@ def test_the_other_locations_disc_replaces_a_copy_that_left_backups_out(
     assert "left_off" not in (copy / "LCSAS_BACKUP_SET.txt").read_text()
 
 
-@pytest.mark.parametrize("case", ["same-location", "nothing-left-off", "other-list"])
+def test_a_disc_that_is_less_behind_replaces_the_copy_and_says_its_own_note(
+        tmp_path: Path, shell: list[str]) -> None:
+    """The disc put in lists more and says it leaves out fewer backups
+    than the copy's disc did: it is used, and its own note is said."""
+    _meta_root, recovery = _single_drive(tmp_path)
+    copy = _tools_copy(tmp_path, BEHIND, ("old",), left_off=3)
+    _disc(tmp_path / "media", AHEAD, ("old", "new"), left_off=2)
+    res = _run(shell, recovery, _given(tmp_path, STUB_RC="1"),
+               target=tmp_path / "out")
+    assert res.returncode == 1, res.stderr
+    assert f"{AHEAD} lists more, and its list is used.\n" in res.stderr, res.stderr
+    assert "\n" + _note(AHEAD, 2) + STEPS in res.stderr, res.stderr
+    assert _listed(copy) == {"snapshots-old", "snapshots-new"}
+    assert "left_off=2\n" in (copy / "LCSAS_BACKUP_SET.txt").read_text()
+
+
+@pytest.mark.parametrize("case", [
+    "same-location", "nothing-left-off", "other-list", "as-far-behind",
+    "further-behind"])
 def test_a_lower_disc_does_not_replace_the_copy_otherwise(
         tmp_path: Path, shell: list[str], case: str) -> None:
     """A lower-numbered disc of the same location lists no more than
     the copy; a copy that left nothing out is the newest word (#952);
-    and a disc that lacks a backup the copy lists is not "more"."""
+    a disc that lacks a backup the copy lists is not "more" (after a
+    prune the two lists can each hold a backup the other lacks); and a
+    disc whose own marker says it leaves out as many backups, or more,
+    is not the disc the person was sent for (review V4)."""
     _meta_root, recovery = _single_drive(tmp_path)
     copy = _tools_copy(tmp_path, BEHIND, ("old",),
                        left_off=0 if case == "nothing-left-off" else 2)
     tags = {"same-location": ("old",), "nothing-left-off": ("old", "new"),
-            "other-list": ("new", "newer")}[case]
-    _disc(tmp_path / "media", SAME, tags)
+            "other-list": ("new", "newer"), "as-far-behind": ("old", "new"),
+            "further-behind": ("old", "new")}[case]
+    _disc(tmp_path / "media", SAME, tags,
+          left_off={"as-far-behind": 2, "further-behind": 5}.get(case, 0))
     res = _run(shell, recovery, _given(tmp_path, STUB_RC="1"),
                target=tmp_path / "out")
     assert res.returncode == 1, res.stderr
@@ -640,18 +663,28 @@ def test_switching_discs_takes_the_other_sets_from_the_new_disc_too(
         assert want in run, nxt.stderr
 
 
-def test_switching_discs_keeps_a_copy_the_new_disc_lists_less_of(
-        tmp_path: Path, shell: list[str]) -> None:
-    """The disc given up lists MORE backups of the photos than the disc
-    now used: that copy stays the newest word on the photos, as the
-    older-disc question would leave it."""
+@pytest.mark.parametrize("given_up, now_used", [
+    (("old", "new"), ("old",)),
+    (("old",), ("old",)),
+    (("old", "pruned-there"), ("old", "pruned-here")),
+], ids=["fewer", "the-same", "other-ones"])
+def test_switching_discs_keeps_a_copy_the_new_disc_does_not_list_more_of(
+        tmp_path: Path, shell: list[str], given_up: tuple[str, ...],
+        now_used: tuple[str, ...]) -> None:
+    """A copy is replaced only when the disc now used lists every backup
+    it lists and at least one more (review V4).  The disc given up lists
+    MORE backups of the photos, the same ones, or (after a prune) one
+    the disc now used lacks while that disc has one of its own: the
+    copy stays the word on the photos, as the older-disc question would
+    leave it."""
     recovery = _meta(tmp_path / "meta")
     shelf = tmp_path / "shelf"
     behind = _disc(shelf, BEHIND, ())
-    _set(behind, PHOTOS_ID, PHOTOS, tag="old")
-    _set(behind, PHOTOS_ID, PHOTOS, tag="new")
+    for tag in given_up:
+        _set(behind, PHOTOS_ID, PHOTOS, tag=tag)
     ahead = _disc(shelf, AHEAD, ("a",))
-    _set(ahead, PHOTOS_ID, PHOTOS, tag="old")
+    for tag in now_used:
+        _set(ahead, PHOTOS_ID, PHOTOS, tag=tag)
     (tmp_path / "media").mkdir()
     _put_in(tmp_path, behind)
     tools = tmp_path / "tools"
@@ -669,7 +702,7 @@ def test_switching_discs_keeps_a_copy_the_new_disc_lists_less_of(
     assert s.finish() == 1, s.text
     assert (tools / "metadata" / ".from" / PHOTOS_ID).read_text().strip() == BEHIND
     assert _listed(tools / "metadata" / PHOTOS_ID) == {
-        "snapshots-old", "snapshots-new"}
+        f"snapshots-{tag}" for tag in given_up}
 
 
 # ── item 7: a later tier reads the tools folder's copy ──────────────

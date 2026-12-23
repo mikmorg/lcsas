@@ -2894,11 +2894,23 @@ older_sets() {
 # before the older-disc question: when the newest labelled data disc in
 # now is another disc than the one a set's copy was read from, that
 # copy's marker says newer backups were left off it, and the disc in
-# now lists every backup the copy lists and more, the copy's tag goes.
-# The disc's copy then replaces it (below), whatever its number.  A
-# lower-numbered disc of the same location lists no more than the copy
-# does, and changes nothing.  Not in a resumed run, and not for a copy
-# the person chose to keep (S at the older-disc question).
+# now lists every backup the copy lists and at least one more, the
+# copy's tag goes.  The disc's copy then replaces it (below), whatever
+# its number.  Only for a disc whose own marker says it leaves out
+# nothing, or fewer backups than the copy's does: a disc that is as far
+# behind is not the one the person was sent for.
+# What the script cannot see without the password is the DATE of a
+# backup: the disc's extra backups are taken to be newer ones.  A
+# lower-numbered disc of the SAME location usually lists no more than
+# the copy and changes nothing; after a prune it can list a backup the
+# copy no longer does (VOLUME_INFO.txt sends the reader to such a disc
+# when the newest lists none).  When it also lists every backup of the
+# copy it is taken, and the note is not said again.  The backup
+# restored is then the same one, unless a backup newer than it was
+# removed on purpose after that disc was made: a limit of this rule.
+# Not in a resumed run (resume.sh sets LCSAS_RESUME=1 whenever the copy
+# is the one the stopped run used), and not for a copy the person chose
+# to keep (S at the older-disc question).
 if [ -n "$TOOLS" ] && [ "${LCSAS_RESUME:-0}" != 1 ] \
    && [ -d "$TOOLS/metadata/.from" ]; then
     top_disc
@@ -2911,18 +2923,21 @@ if [ -n "$TOOLS" ] && [ "${LCSAS_RESUME:-0}" != 1 ] \
         [ "$_lo_from" != "$TOP_LABEL" ] || continue
         left_off "$TOOLS/metadata/$_lo_id"
         [ -n "$LEFT_OFF_N" ] || continue
+        _lo_n="$LEFT_OFF_N"
         if [ ! -d "$TOP_DIR/metadata/$_lo_id/keys" ] \
            || [ ! -d "$TOP_DIR/metadata/$_lo_id/index" ]; then
             continue
         fi
         fewer_backups "$TOOLS/metadata/$_lo_id" "$TOP_DIR/metadata/$_lo_id" || continue
+        left_off "$TOP_DIR/metadata/$_lo_id"
+        if [ -n "$LEFT_OFF_N" ] && [ "$LEFT_OFF_N" -ge "$_lo_n" ]; then continue; fi
         rm -f "$_lo_tag"
         printf "\nThe list of backups of '%s' read from the disc labelled\n" \
                "$(set_label "$TOP_DIR/metadata/$_lo_id")" >&2
         printf '%s left out newer backups.  The disc labelled\n' "$_lo_from" >&2
         printf '%s lists more, and its list is used.\n' "$TOP_LABEL" >&2
     done
-    unset _lo_tag _lo_id _lo_from
+    unset _lo_tag _lo_id _lo_from _lo_n
 fi
 
 if [ "${LCSAS_RESUME:-0}" != 1 ]; then
@@ -3673,11 +3688,13 @@ if [ -n "$_el_lab" ]; then
     # Tagged with its label, which is the higher one, they went on
     # ranking above the disc now used: "Restore another backup set"
     # restored that disc's older list of the next set with nothing
-    # said.  Each is made again from the disc now used, as if the
-    # restore had started with it.  Not a set of which this disc lists
-    # fewer backups than the copy does (the copy stays the newest word
-    # on that set, as the older-disc question would leave it), nor one
-    # the person chose to keep, nor one this disc does not hold.
+    # said.  Each is made again from the disc now used, when that disc
+    # lists every backup the copy lists and at least one more.  A set
+    # of which it lists the same backups, fewer, or other ones (after a
+    # prune the two lists can each hold a backup the other lacks, and
+    # without the password the script cannot tell which is newer) keeps
+    # its copy, as the older-disc question would leave it; so does one
+    # the person chose to keep, and one this disc does not hold.
     if [ -n "$TOOLS" ] && [ -d "$TOOLS/metadata/.from" ]; then
         for _el_tag in "$TOOLS/metadata/.from"/*; do
             [ -f "$_el_tag" ] || continue
@@ -3687,7 +3704,7 @@ if [ -n "$_el_lab" ]; then
             kept "$_el_other" && continue
             _el_src="$TOP_DIR/metadata/$_el_other"
             if [ ! -d "$_el_src/keys" ] || [ ! -d "$_el_src/index" ]; then continue; fi
-            fewer_backups "$_el_src" "$TOOLS/metadata/$_el_other" && continue
+            fewer_backups "$TOOLS/metadata/$_el_other" "$_el_src" || continue
             rm -f "$_el_tag"
             merge_set_metadata "$_el_src" "$TOP_LABEL" || true
         done

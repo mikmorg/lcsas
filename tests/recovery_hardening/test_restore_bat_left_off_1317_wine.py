@@ -413,18 +413,29 @@ def test_the_run_again_with_the_other_locations_disc_restores_the_newest(
         discs.done()
 
 
-def test_a_lower_disc_of_the_same_location_changes_nothing(
-        request: pytest.FixtureRequest, tmp_path: Path) -> None:
+@pytest.mark.parametrize("case", ["no-more", "as-far-behind"])
+def test_a_lower_disc_that_is_not_ahead_changes_nothing(
+        request: pytest.FixtureRequest, tmp_path: Path, case: str) -> None:
     """A lower-numbered disc that lists no more than the copy does (the
     same location's earlier disc) leaves the copy as it was read from
-    the higher one, as before rc17."""
+    the higher one, as before rc17.  So does one that lists more but
+    says itself that it leaves out as many backups as the copy's disc
+    did: it is not the disc the reader was sent for (review V4)."""
+    from lcsas.staging.repo_marker import RepoMarker, write_repo_marker
+
     prefix = _prefix(request)
     discs = _TwoLocations(tmp_path)
     docs = discs.docs
     try:
-        # The other disc lists what the behind disc lists, no more.
-        (discs.other / "metadata" / docs.repo_id / "snapshots" / discs.newer).unlink()
-        tools = discs.tools(prefix, "lcsas-1317k")
+        other_set = discs.other / "metadata" / docs.repo_id
+        if case == "no-more":
+            # The other disc lists what the behind disc lists, no more.
+            (other_set / "snapshots" / discs.newer).unlink()
+        else:
+            write_repo_marker(other_set, RepoMarker(
+                repo_id=docs.repo_id, name=docs.name,
+                left_off=1, left_off_newest=NEWEST))
+        tools = discs.tools(prefix, f"lcsas-1317k-{case}")
         copy = tools / "metadata" / docs.repo_id
         shutil.rmtree(copy)
         shutil.copytree(discs.behind / "metadata" / docs.repo_id, copy)
@@ -432,7 +443,8 @@ def test_a_lower_disc_of_the_same_location_changes_nothing(
         tag.write_bytes(f"{LABEL_B}\r\n".encode())
         (tools / "merged-from.txt").write_bytes(f"{LABEL_B}\r\n".encode())
         _map_drive(prefix.prefix, "d", discs.meta)
-        run = _Run(prefix, "C:\\lcsas-1317k\\recovery\\scripts\\restore.bat",
+        run = _Run(prefix,
+                   f"C:\\lcsas-1317k-{case}\\recovery\\scripts\\restore.bat",
                    discs.env(LCSAS_RELOCATED="D:\\"))
         try:
             run.expect("Newest data disc: ")
@@ -550,30 +562,32 @@ class _NoneListed:
         _make_writable(self.meta)
 
 
-@pytest.mark.parametrize("case", ["as-many", "fewer"])
+@pytest.mark.parametrize("case", ["more", "as-many", "fewer"])
 def test_the_switch_of_discs_reads_the_other_sets_again(
         request: pytest.FixtureRequest, tmp_path: Path, case: str) -> None:
     """The highest-numbered disc lists no backup of the documents set;
     the other location's disc, put in at the question, does.  Up to rc17
     the photos set's copy stayed as read from the first disc, and
     "Restore another backup set" restored that disc's list of it with
-    nothing said.  It is read again from the disc now used ("as-many").
-    Not when that disc lists fewer backups of the set than the copy
-    ("fewer"): the copy stays, as the older-disc question would leave
-    it."""
+    nothing said.  It is read again from the disc now used when that
+    disc lists every backup the copy lists and one more ("more").  Not
+    when it lists the same backups ("as-many": nothing to gain) or
+    fewer ("fewer"): the copy stays, as the older-disc question would
+    leave it (review V4)."""
     prefix = _prefix(request)
     discs = _NoneListed(tmp_path)
     docs, photos = discs.docs, discs.photos
     try:
+        first = discs.behind / "metadata" / photos.repo_id / "snapshots"
+        other = discs.other / "metadata" / photos.repo_id / "snapshots"
+        if case != "as-many":
+            (newer,) = _listed(photos.repo)
+            older = _add_older_backup(photos)
+            shutil.copy2(photos.repo / "snapshots" / older, other / older)
         if case == "fewer":
             # The first disc lists two backups of the photos set; the
             # other location's disc only the older of them.
-            (newer,) = _listed(photos.repo)
-            older = _add_older_backup(photos)
-            first = discs.behind / "metadata" / photos.repo_id / "snapshots"
             shutil.copy2(photos.repo / "snapshots" / older, first / older)
-            other = discs.other / "metadata" / photos.repo_id / "snapshots"
-            shutil.copy2(photos.repo / "snapshots" / older, other / older)
             (other / newer).unlink()
         tools = discs.tools(prefix, f"lcsas-1317s-{case}")
         _map_drive(prefix.prefix, "d", discs.meta)
@@ -605,15 +619,17 @@ def test_the_switch_of_discs_reads_the_other_sets_again(
         tag = (meta / f"{photos.repo_id}.from.txt").read_text().strip()
         index = [p.name for p in (meta / photos.repo_id / "index").iterdir()]
         reading = f"[lcsas-restore] reading the other backup sets on {LABEL_A}:\r\n"
-        if case == "as-many":
+        if case == "more":
             assert reading in took, took
             assert tag == LABEL_A
             assert "0" * 64 in index, index
+            assert len(_listed(meta / photos.repo_id)) == 2
         else:
             assert reading not in out, out
             assert tag == LABEL_B
             assert "0" * 64 not in index, index
-            assert len(_listed(meta / photos.repo_id)) == 2
+            assert len(_listed(meta / photos.repo_id)) == (
+                2 if case == "fewer" else 1)
         assert not (tools / "metadata-new").exists()
     finally:
         discs.done()
