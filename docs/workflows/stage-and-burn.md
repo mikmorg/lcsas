@@ -158,6 +158,16 @@ The end-to-end flow inside a single session:
      right after the ISO data, or the stage fails (#1098). A full
      `dvdisaster -t` is not run: about 3 min per CD image, over an hour
      for a BD25.
+     One line is printed before this step (`Adding RS03 error correction
+     to <label> ...: this can take hours`) and one after it with the time
+     it took; nothing in between. The step is stopped as hung only after
+     a limit computed from the image (#1318, `rs03_augment_timeout`): the
+     time to read and write the padded image plus the time to encode it,
+     which grows with the parity share, both on a slow computer, and
+     never less than two hours. A full 100 GB image gets over eight
+     hours; a volume of about 50 GB on a 100 GB disc, the slowest there
+     is, over a day. When the limit is reached the message says to look
+     for what held dvdisaster up and to stage again.
    - Before the hash is taken, the finished ISO and its folder are
      fsynced (#1098). The one read that hashes the whole ISO also
      hashes every pack file inside it, located with one

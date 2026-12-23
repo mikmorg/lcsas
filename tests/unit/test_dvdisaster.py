@@ -15,6 +15,7 @@ from lcsas.ecc.dvdisaster import (
     LcsasEccRunner,
     SubprocessDVDisasterRunner,
     _log_effective_redundancy,
+    rs03_augment_timeout,
     rs03_pad_target_bytes,
     rs03_redundancy_pct,
     rs03_staged_image_bytes,
@@ -418,6 +419,135 @@ class TestPadTarget:
         # No padding possible: the unpadded image's size.
         assert rs03_staged_image_bytes(
             self._sectors(23.1e9), self.BD25) == 24_219_924_480
+
+
+# The sectors of one RS03 layer on a 100 GB medium, and the largest image
+# dvdisaster still puts on it (8 roots are left).
+_BDXL_LAYER = RS03_MEDIUM_SECTORS[-1] // 255
+_FULL_100GB = (246 * _BDXL_LAYER - 2) * 2048
+
+
+class TestAugmentTimeLimit:
+    """#1318: the RS03 step had a fixed two-hour limit.  Its work grows
+    with the parity share, so a part-full 100 GB volume, which media_types
+    and a minimum fill of 50 make ordinary, is the slowest image there is;
+    the stage died after two hours and planned the same volume again."""
+
+    @pytest.mark.parametrize("size", [0, 1024, 600_000_000, 4_000_000_000])
+    def test_never_below_the_two_hours_it_was(self, size):
+        assert rs03_augment_timeout(size) == 7200
+
+    def test_a_full_100gb_image_gets_at_least_eight_hours(self):
+        assert rs03_augment_timeout(_FULL_100GB) >= 8 * 3600
+
+    def test_the_slowest_part_full_image_gets_at_least_a_day(self):
+        sizes = range(47_000_000_000, 71_000_000_000, 1_000_000_000)
+        assert max(rs03_augment_timeout(s) for s in sizes) >= 24 * 3600
+        # Half a 100 GB disc: far more than a full one, not less.
+        assert (rs03_augment_timeout(50_000_000_000)
+                > 2 * rs03_augment_timeout(_FULL_100GB))
+
+    def test_the_limit_follows_the_parity_share_not_the_size_alone(self):
+        half, most = 50_000_000_000, 85_000_000_000
+        assert (rs03_augment_timeout(half) > rs03_augment_timeout(most)
+                > rs03_augment_timeout(_FULL_100GB))
+        # A part-full 25 GB disc gets more than a full one too.
+        assert (rs03_augment_timeout(12_000_000_000)
+                > rs03_augment_timeout(23_000_000_000))
+
+    def test_an_image_beyond_every_medium_keeps_the_floor(self):
+        """The augment itself refuses it; the limit does not raise."""
+        assert rs03_augment_timeout(101_000_000_000) == 7200
+
+    @pytest.mark.parametrize("runner_cls",
+                             [SubprocessDVDisasterRunner, LcsasEccRunner])
+    def test_the_runner_uses_the_limit_of_its_image(self, tmp_path, runner_cls):
+        iso = tmp_path / "VOL_HALF.unfinished"
+        iso.write_bytes(b"\x00" * 4096)
+        size = 50_000_000_000
+
+        def _run(cmd, **kw):
+            if "--out" in cmd:  # lcsas-ecc writes the copy itself
+                with open(cmd[cmd.index("--out") + 1], "wb") as fh:
+                    fh.write(b"\x00" * 4096)
+            return MagicMock(returncode=0)
+
+        with (
+            patch("lcsas.ecc.dvdisaster.subprocess.run",
+                  side_effect=_run) as run,
+            patch("lcsas.ecc.dvdisaster._require_augment_space",
+                  return_value=size),
+        ):
+            runner_cls().augment_iso(iso)
+        assert run.call_args.kwargs["timeout"] == rs03_augment_timeout(size)
+        assert run.call_args.kwargs["timeout"] > 24 * 3600
+
+    @patch("lcsas.ecc.dvdisaster._require_augment_space", return_value=4096)
+    @patch("lcsas.ecc.dvdisaster.subprocess.run")
+    def test_no_thread_option_is_passed(self, mock_run, _space, tmp_path):
+        mock_run.return_value = MagicMock(returncode=0)
+        iso = tmp_path / "VOL_X.unfinished"
+        iso.write_bytes(b"\x00" * 4096)
+        SubprocessDVDisasterRunner().augment_iso(iso)
+        cmd = mock_run.call_args[0][0]
+        assert cmd[1:] == ["-i", str(iso.with_suffix(".iso.ecc.tmp")),
+                           "-mRS03", "-c"]
+
+    @patch("lcsas.ecc.dvdisaster._require_augment_space", return_value=4096)
+    @patch("lcsas.ecc.dvdisaster.subprocess.run")
+    def test_one_line_before_the_step_and_one_after(
+        self, mock_run, _space, tmp_path, caplog,
+    ):
+        """Nothing was printed when RS03 started: hours of silence."""
+        mock_run.return_value = MagicMock(returncode=0)
+        iso = tmp_path / "ARCHIVE_MD100_2026_0007.unfinished"
+        iso.write_bytes(b"\x00" * 4096)
+        with caplog.at_level(logging.INFO, logger="lcsas.ecc.dvdisaster"):
+            SubprocessDVDisasterRunner().augment_iso(iso)
+        lines = [r.getMessage() for r in caplog.records]
+        [before] = [n for n, line in enumerate(lines) if line.startswith(
+            "Adding RS03 error correction to ARCHIVE_MD100_2026_0007 (")]
+        assert "this can take hours" in lines[before]
+        assert "It is stopped as hung after 2 h 00 min." in lines[before]
+        [after] = [n for n, line in enumerate(lines) if line.startswith(
+            "RS03 error correction added to ARCHIVE_MD100_2026_0007 in ")]
+        assert after > before
+
+    @pytest.mark.parametrize(("runner_cls", "tool"), [
+        (SubprocessDVDisasterRunner, "dvdisaster"),
+        (LcsasEccRunner, "lcsas-ecc"),
+    ])
+    def test_the_time_out_says_what_to_do(
+        self, tmp_path, caplog, runner_cls, tool,
+    ):
+        import subprocess as sp
+
+        iso = tmp_path / "VOL_SLOW.unfinished"
+        iso.write_bytes(b"\x00" * 4096)
+        with (
+            patch("lcsas.ecc.dvdisaster.subprocess.run",
+                  side_effect=sp.TimeoutExpired(tool, 101_079)),
+            patch("lcsas.ecc.dvdisaster._require_augment_space",
+                  return_value=4096),
+            caplog.at_level(logging.INFO, logger="lcsas.ecc.dvdisaster"),
+            pytest.raises(RuntimeError) as raised,
+        ):
+            runner_cls().augment_iso(iso)
+        assert str(raised.value) == (
+            f"{tool} timed out after 28 h 04 min during ECC augmentation "
+            "of VOL_SLOW. The process was killed. Find what held it up "
+            "(another heavy job, a failing disk, too little memory), then "
+            "run the same 'lcsas stage' again."
+        )
+        text = " ".join(caplog.text.split())
+        assert (
+            f"{tool} timed out: it had not finished adding RS03 error "
+            "correction to VOL_SLOW after 28 h 04 min, and was stopped."
+        ) in text
+        assert "Then run the same 'lcsas stage' again: it plans this " \
+               "volume again." in text
+        assert "consider a higher timeout" not in text
+        assert not iso.with_suffix(".iso.ecc.tmp").exists()
 
 
 class TestLcsasEccRunner:
