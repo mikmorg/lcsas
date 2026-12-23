@@ -225,9 +225,10 @@ options:
 ===== lcsas stage --help =====
 usage: lcsas stage [-h] [--media MEDIA] [--for-location FOR_LOCATION]
                    [--repo [REPO ...]] [--collection NAME] [--min-fill PCT]
-                   [--max-volumes N] [--partial] [--clean] [--session SESSION]
-                   [--dry-run] [--allow-split-drift]
-                   [--allow-no-password-hint] [--allow-low-redundancy]
+                   [--max-volumes N] [--partial] [--fill | --no-fill]
+                   [--clean] [--session SESSION] [--dry-run]
+                   [--allow-split-drift] [--allow-no-password-hint]
+                   [--allow-low-redundancy]
 
 options:
   -h, --help            show this help message and exit
@@ -253,6 +254,11 @@ options:
                         collection's max_volumes.
   --partial             Stage the last volume even if it is below the minimum
                         fill.
+  --fill, --no-fill     Fill the space left on the last volume with extra
+                        copies of packs the location already has on another
+                        disc, those with the fewest copies there first, or do
+                        not. Overrides fill_last_volume in the config
+                        (default: fill).
   --clean               After a burn: delete a burn session's ISO images and
                         staging folders; its volumes and discs stay in the
                         catalog. For a session never burned, 'lcsas session
@@ -346,15 +352,19 @@ options:
   --force     Skip confirmation prompt.
 ===== lcsas location --help =====
 usage: lcsas location [-h]
-                      {list,add,status,discs,rename,remove,move,merge} ...
+                      {list,add,status,discs,copies,rename,remove,move,merge}
+                      ...
 
 positional arguments:
-  {list,add,status,discs,rename,remove,move,merge}
+  {list,add,status,discs,copies,rename,remove,move,merge}
     list                List all locations and their status.
     add                 Register a new location.
     status              Show packs present/missing at a location.
     discs               List the discs kept at a location, with their status,
                         burn date, last read-back and media batch.
+    copies              Show how many discs at a location hold each pack, and
+                        the fewest copies any pack of each repository's newest
+                        backup has there.
     rename              Rename a location; its discs and history follow.
     remove              Remove a location that no disc record or history
                         names.
@@ -396,6 +406,18 @@ positional arguments:
 
 options:
   -h, --help  show this help message and exit
+===== lcsas location copies --help =====
+usage: lcsas location copies [-h] [--repo NAME] [--max N] [--packs] name
+
+positional arguments:
+  name         Location name.
+
+options:
+  -h, --help   show this help message and exit
+  --repo NAME  Only the packs of this repository.
+  --max N      Only the packs on N discs or fewer.
+  --packs      List each pack, with the labels of the discs there that hold
+               it, the fewest copies first.
 ===== lcsas location rename --help =====
 usage: lcsas location rename [-h] old_name new_name
 

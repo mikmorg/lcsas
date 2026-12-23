@@ -486,6 +486,14 @@ def build_parser() -> argparse.ArgumentParser:
     stage_p.add_argument("--partial", action="store_true", default=False,
                          help="Stage the last volume even if it is below "
                               "the minimum fill.")
+    stage_p.add_argument("--fill", action=argparse.BooleanOptionalAction,
+                         default=None,
+                         help="Fill the space left on the last volume with "
+                              "extra copies of packs the location already "
+                              "has on another disc, those with the fewest "
+                              "copies there first, or do not. Overrides "
+                              "fill_last_volume in the config (default: "
+                              "fill).")
     stage_p.add_argument("--clean", action="store_true",
                          help="After a burn: delete a burn session's ISO "
                               "images and staging folders; its volumes and "
@@ -620,6 +628,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="List the discs kept at a location, with their status, burn "
              "date, last read-back and media batch.")
     loc_discs_p.add_argument("name", help="Location name.")
+
+    loc_copies_p = loc_sub.add_parser(
+        "copies",
+        help="Show how many discs at a location hold each pack, and the "
+             "fewest copies any pack of each repository's newest backup "
+             "has there.")
+    loc_copies_p.add_argument("name", help="Location name.")
+    loc_copies_p.add_argument("--repo", type=str, default=None,
+                              metavar="NAME",
+                              help="Only the packs of this repository.")
+    loc_copies_p.add_argument("--max", type=int, default=None, metavar="N",
+                              help="Only the packs on N discs or fewer.")
+    loc_copies_p.add_argument("--packs", action="store_true", default=False,
+                              help="List each pack, with the labels of the "
+                                   "discs there that hold it, the fewest "
+                                   "copies first.")
 
     loc_rename_p = loc_sub.add_parser(
         "rename", help="Rename a location; its discs and history follow.")
