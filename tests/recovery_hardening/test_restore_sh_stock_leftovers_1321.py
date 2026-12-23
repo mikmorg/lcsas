@@ -1,5 +1,4 @@
-"""Hardening (#1321): what a rustic or restic that failed left behind is
-never taken for a restored file.
+"""Hardening (#1321): a file that a failed rustic or restic left is never kept as restored.
 
 On a damaged pack restic exits 1 but leaves the file at its name, with
 holes, and with the right size and date.  Tiers 1 and 3 keep a file with
