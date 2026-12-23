@@ -774,3 +774,53 @@ def test_a_later_tier_does_not_read_another_discs_list(
     assert len(tier3) == 1, f"tier 3 did not run:\n{res.stderr}"
     assert tier3[0] == (f"TIER3 repo={tmp_path}/tools/metadata/{DOCS_ID} "
                         "lists=snapshots-a "), (tier3, res.stderr)
+
+
+def test_a_later_tier_reads_the_copy_of_the_disc_chosen_with_o(
+        tmp_path: Path, shell: list[str]) -> None:
+    """The same, after O at the older-disc question.  The META disc's
+    copy of the set lists two backups and disc A one of them: the person
+    types O, to restore the older backup on disc A.  The tools folder's
+    copy is then made from disc A and carries its label, so it is the
+    copy a later tier is given: tier 1 has the disc changed for disc B
+    and fails, and tier 3 must still read disc A's list."""
+    meta = tmp_path / "meta"
+    recovery = _meta(meta)
+    (recovery / "bin").joinpath(*[p.name for p in (recovery / "bin").iterdir()],
+                                "lcsas-restore").write_text(SWAPPING_STUB)
+    (meta / "python_reader.py").write_text("# stub\n")
+    for tag in ("a", "newer"):
+        _set(meta, DOCS_ID, DOCS, tag=tag)
+    stubbin = tmp_path / "stubbin"
+    stubbin.mkdir()
+    (stubbin / "python3").write_text(TIER3_STUB)
+    (stubbin / "python3").chmod(0o755)
+    drive = _disc(tmp_path / "media", "drive", ("a",))        # disc A, in
+    (drive / "VOLUME_INFO.txt").write_text(
+        f"ABOUT THIS DISC\n===============\n\n  Label:         {AHEAD}\n")
+    other = _disc(tmp_path / "shelf", "b", ("b",))            # disc B
+    (other / "VOLUME_INFO.txt").write_text(
+        f"ABOUT THIS DISC\n===============\n\n  Label:         {SAME}\n")
+    env = _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_NEWEST_DISC_PROMPT="0",
+               LCSAS_PASSWORD=GOOD_PW, LCSAS_BACKUP_SET=DOCS_ID,
+               LCSAS_ANOTHER_SET="0", STUB_RC="1", LCSAS_TIER_FALLBACK="1",
+               STUB_SWAP_FROM=str(other), STUB_SWAP_DRIVE=str(drive),
+               PATH=f"{stubbin}:/usr/bin:/bin")
+    s = _ShellSession(
+        shell, [str(RESTORE_SH), "--restore-folder", str(tmp_path / "out"),
+                str(recovery)], env)
+    s.expect(f"This disc carries 1 backup of '{DOCS}'; the copy from the META "
+             "disc knows 2.\n")
+    s.expect("O then ENTER: I have neither: restore the OLDER backup on this one.\n")
+    s.expect("ENTER, O, S or Q: ")
+    s.send("o\n")
+    s.finish()
+    log = _log(tmp_path)
+    assert "You chose an older disc." in s.text, s.text
+    assert f"repo={drive}/metadata/{DOCS_ID} " in _runs(tmp_path)[0], s.text
+    # The swap happened: the mount folder shows disc B.
+    assert _listed(drive / "metadata" / DOCS_ID) == {"snapshots-b"}
+    tier3 = [ln for ln in log if ln.startswith("TIER3 ")]
+    assert len(tier3) == 1, f"tier 3 did not run:\n{s.text}"
+    assert tier3[0] == (f"TIER3 repo={tmp_path}/tools/metadata/{DOCS_ID} "
+                        "lists=snapshots-a "), (tier3, s.text)
