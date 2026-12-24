@@ -68,6 +68,11 @@ class LCSASConfig:
     # unproven at burn time and may be unrestorable.
     allow_unverified_repo_format: bool = False
 
+    # #1322: ``lcsas stage`` fills the space left on its last volume with
+    # extra copies of packs the location already has.  A collection's own
+    # ``fill_last_volume`` overrides it.
+    fill_last_volume: bool = True
+
     # Repository definitions (populated from config file)
     repositories: dict[str, RepositoryConfig] = field(default_factory=dict)
 
@@ -148,6 +153,9 @@ class CollectionConfig:
     # #1312: the ``media_types`` list, in the order written.  Empty
     # when the table has ``media_type`` (a list of one) or neither key.
     media_types: tuple[MediaType, ...] = ()
+    # #1322: fill the last volume with extra copies.  None = the
+    # [defaults] fill_last_volume.
+    fill_last_volume: bool | None = None
 
     def __post_init__(self) -> None:
         if self.media_types and self.media_type is None:
@@ -226,7 +234,7 @@ def unknown_toml_keys(raw: dict[str, Any]) -> list[str]:
         "media_type", "ecc_redundancy_pct", "location",
         "optical_device", "label_prefix", "metadata_reserve_mb",
         "split_threshold", "split_shares", "split",
-        "allow_unverified_repo_format",
+        "allow_unverified_repo_format", "fill_last_volume",
     }
     known_survive = {
         "archive_owner", "archive_description",
@@ -288,7 +296,7 @@ _DEFAULTS_TYPES = {
     "optical_device": "str", "label_prefix": "str",
     "metadata_reserve_mb": "number", "split_threshold": "int",
     "split_shares": "int", "split": "bool",
-    "allow_unverified_repo_format": "bool",
+    "allow_unverified_repo_format": "bool", "fill_last_volume": "bool",
 }
 _SURVIVE_TYPES = {
     "archive_owner": "str", "archive_description": "str",
@@ -302,6 +310,7 @@ _REPO_TYPES = {
 _COLLECTION_TYPES = {
     "location": "str", "media_type": "str", "media_types": "strlist",
     "min_fill_pct": "number", "max_volumes": "int", "repos": "strlist",
+    "fill_last_volume": "bool",
 }
 _TYPE_WORDS = {
     "str": "a quoted string",
@@ -405,6 +414,7 @@ def load_config(config_path: Path) -> LCSASConfig:  # noqa: C901
         optical_device = "/dev/sr0"
         label_prefix = "LCSAS"
         metadata_reserve_mb = 100
+        fill_last_volume = true
 
         [survivability]
         archive_owner = "John Doe"
@@ -575,6 +585,7 @@ def load_config(config_path: Path) -> LCSASConfig:  # noqa: C901
         allow_unverified_repo_format=bool(
             defaults.get("allow_unverified_repo_format", False)
         ),
+        fill_last_volume=bool(defaults.get("fill_last_volume", True)),
         repositories=repos,
         collections=collections,
         archive_owner=survive.get("archive_owner", ""),
@@ -656,6 +667,7 @@ def _load_collections(
             min_fill_pct=float(min_fill),
             max_volumes=max_volumes,
             media_types=listed,
+            fill_last_volume=cfg.get("fill_last_volume"),
         )
     if errors:
         raise ValueError("; ".join(errors))

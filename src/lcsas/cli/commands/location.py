@@ -3,15 +3,21 @@
 from __future__ import annotations
 
 import argparse
-from typing import Any
+import sqlite3
+from typing import TYPE_CHECKING, Any
 
 from lcsas.cli.common import (
     _load_config_opt,
     _log_no_config,
     _oldest_pack_text,
     _open_catalog,
+    _resolve_repo_names_to_ids,
+    _size_text,
 )
 from lcsas.log import get_logger
+
+if TYPE_CHECKING:
+    from lcsas.config.settings import LCSASConfig
 
 logger = get_logger()
 
@@ -41,9 +47,10 @@ def cmd_location(args: argparse.Namespace) -> int:
     from lcsas.utils.labels import sanitize_name
 
     config = _load_config_opt(args)
-    # #1096: list, status and discs only read.  They run with --catalog
-    # and no config, and take neither the catalog lock nor a migration.
-    reads = args.location_command in ("list", "status", "discs")
+    # #1096: list, status, discs and copies only read.  They run with
+    # --catalog and no config, and take neither the catalog lock nor a
+    # migration.
+    reads = args.location_command in ("list", "status", "discs", "copies")
     if config is None and not (reads and getattr(args, "db", None)):
         _log_no_config("location")
         return 1
@@ -51,6 +58,11 @@ def cmd_location(args: argparse.Namespace) -> int:
     with _open_catalog(args, config, mode="read" if reads else "write") as conn:
         if args.location_command == "list":
             from lcsas.db.locations import list_locations
+            from lcsas.db.pack_copies import (
+                copies_histogram,
+                copies_text,
+                packs_only_on_failed,
+            )
             from lcsas.db.queries import (
                 get_location_summary,
                 retired_packs_missing,
@@ -88,6 +100,15 @@ def cmd_location(args: argparse.Namespace) -> int:
                     "  %-20s %d volumes, %d packs, %s",
                     loc.name, s["volumes"], s["packs"], status,
                 )
+                # #1322: how many discs there hold each pack.
+                if s["packs"]:
+                    logger.info("  %-20s copies: %s", "", copies_text(
+                        copies_histogram(conn, loc.name)))
+                    bad = packs_only_on_failed(conn, loc.name)
+                    if bad:
+                        logger.info(
+                            "  %-20s %d pack(s) only on discs whose last "
+                            "check failed", "", bad)
             _log_retired_absent(conn)
             for gap in gaps:
                 # A location with no disc of the set at all has the line
@@ -151,6 +172,9 @@ def cmd_location(args: argparse.Namespace) -> int:
         elif args.location_command == "discs":
             return _log_discs_at(conn, args.name)
 
+        elif args.location_command == "copies":
+            return _log_copies_at(conn, config, args)
+
         elif args.location_command == "rename":
             from lcsas.db.locations import rename_location
             new_name = sanitize_name(args.new_name, "location name")
@@ -183,7 +207,7 @@ def cmd_location(args: argparse.Namespace) -> int:
         else:
             logger.error(
                 "Usage: lcsas location "
-                "{list|add|status|discs|rename|remove|move|merge}"
+                "{list|add|status|discs|copies|rename|remove|move|merge}"
             )
             return 1
     return 0
@@ -429,3 +453,125 @@ def _log_discs_at(conn: Any, name: str) -> int:
         logger.info(f"  {gone} more disc record(s) at {name} are destroyed "
                     "or lost, so not kept there.")
     return 0
+
+
+def _log_copies_at(
+    conn: sqlite3.Connection, config: LCSASConfig | None,
+    args: argparse.Namespace,
+) -> int:
+    """``lcsas location copies NAME`` (#1322): how many discs in service
+    at one location hold each pack, for each repository the fewest copies
+    any pack of its newest backup has there, and with ``--packs`` every
+    pack with the labels of its discs, the fewest copies first."""
+    from lcsas.db.locations import get_location
+    from lcsas.db.pack_copies import pack_discs
+    from lcsas.db.repos import list_repos
+
+    name = args.name
+    try:
+        get_location(conn, name)
+    except ValueError as exc:
+        logger.error(f"{exc}. See `lcsas location list`.")
+        return 1
+    if args.max is not None and args.max < 1:
+        logger.error(f"--max must be 1 or more, not {args.max}")
+        return 1
+    try:
+        repo_ids = _resolve_repo_names_to_ids(
+            conn, [args.repo] if args.repo else None, config)
+    except ValueError as exc:
+        logger.error(str(exc))
+        return 1
+
+    held = pack_discs(conn, name, repo_ids)
+    of_set = f" of repository '{args.repo}'" if args.repo else ""
+    if not held:
+        logger.info(f"No disc in service at {name} holds a pack{of_set}.")
+        return 0
+    shown = [d for d in held if args.max is None or d.copies <= args.max]
+    logger.info(f"Packs{of_set} at {name}, by the number of discs in service "
+                f"there that hold each:")
+    totals: dict[int, tuple[int, int]] = {}
+    for d in shown:
+        packs, size = totals.get(d.copies, (0, 0))
+        totals[d.copies] = (packs + 1, size + d.pack.size_bytes)
+    for copies, (packs, size) in sorted(totals.items()):
+        logger.info(f"  on {copies} disc(s): {packs} pack(s), "
+                    f"{_size_text(size)}")
+    if not shown:
+        logger.info(f"  None is on {args.max} disc(s) or fewer.")
+    # Of every pack held, whatever --max shows.
+    bad = [d for d in held if d.only_on_failed]
+    if bad:
+        on = sorted({label for d in bad for label, _n, _bad in d.volumes})
+        logger.info(f"  {len(bad)} pack(s) only on discs whose last check "
+                    f"failed: {', '.join(on)}")
+
+    names = {r.repo_id: r.name for r in list_repos(conn)}
+    copies_of: dict[str, dict[str, int]] = {}
+    for d in held:
+        copies_of.setdefault(d.pack.repo_id, {})[d.pack.sha256] = d.copies
+    logger.info(f"The newest backup of each repository, at {name}:")
+    for repo_id in sorted(copies_of, key=lambda r: names.get(r, r)):
+        logger.info("  %s: %s", names.get(repo_id, repo_id),
+                    _newest_backup_copies(conn, config, repo_id, name,
+                                          copies_of[repo_id]))
+
+    if args.packs and shown:
+        logger.info(f"  {'PACK':<12} {'REPOSITORY':<20} {'SIZE':>10} "
+                    f"{'COPIES':>6}  DISCS")
+        for d in shown:
+            logger.info(
+                f"  {d.pack.sha256[:12]:<12} "
+                f"{names.get(d.pack.repo_id, d.pack.repo_id):<20} "
+                f"{_size_text(d.pack.size_bytes):>10} {d.copies:>6}  "
+                f"{d.labels_text}")
+    return 0
+
+
+def _newest_backup_copies(
+    conn: sqlite3.Connection, config: LCSASConfig | None, repo_id: str,
+    location: str, copies: dict[str, int],
+) -> str:
+    """The fewest discs at *location* that any pack of *repo_id*'s newest
+    backup is on; *copies* maps the pack IDs held there to their number.
+
+    Which packs a snapshot needs is in the mirror, behind the password:
+    the walk of ``volume impact --snapshots`` (#948).  Without them it
+    says that it cannot tell, and what is missing.
+    """
+    from lcsas.packs.snapshot_coverage import SnapshotPacksError, snapshot_packs
+
+    if config is None:
+        return ("cannot tell how many copies its packs have: that needs "
+                "the mirror and the password file (pass --config).")
+    from lcsas.config.table_join import Reads, TableJoin
+
+    table = TableJoin.of(conn, config, reads=Reads.KEY_FILES).table(repo_id)
+    if table is None or table.password_file is None:
+        return ("cannot tell how many copies its packs have: the config "
+                "has no password_file for it.")
+    if not table.mirror_path.is_dir():
+        return (f"cannot tell how many copies its packs have: its mirror "
+                f"{table.mirror_path} is not there.")
+    try:
+        walked = snapshot_packs(table.mirror_path, table.password_file)
+    except SnapshotPacksError as exc:
+        return f"cannot tell how many copies its packs have: {exc}"
+    if not walked:
+        return "its mirror has no snapshot."
+    newest = walked[-1]
+    which = f"{newest.snapshot_id[:8]}, {newest.time[:16]}"
+    if newest.unreadable:
+        return (f"cannot tell how many copies the packs of its newest "
+                f"backup ({which}) have: part of that backup cannot be "
+                f"read in the mirror.")
+    absent = sum(1 for sha in newest.packs if sha not in copies)
+    if absent:
+        return (f"{absent} of the {len(newest.packs)} pack(s) of its newest "
+                f"backup ({which}) are on no disc there.")
+    if not newest.packs:
+        return f"its newest backup ({which}) needs no pack."
+    fewest = min(copies[sha] for sha in newest.packs)
+    return (f"every pack of its newest backup ({which}) is on at least "
+            f"{fewest} disc(s) there.")

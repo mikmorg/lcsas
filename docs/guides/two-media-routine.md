@@ -121,6 +121,15 @@ What the stages print:
   then half of that smaller disc, so `offsite` waits less often; without
   `min_fill_pct` it never waits
   ([collections.md](../workflows/collections.md#several-disc-sizes-media_types)).
+- `Extra copies on ...`: the room left on the last disc is filled with
+  second copies of packs that the location already has, those with the
+  fewest copies first. When one disc there fails, the files with a second
+  copy still come back from the other discs at that place. The error
+  correction and the burn then take as long as for a full disc, up to
+  several hours for a 100 GB one. To leave the rest of the disc blank,
+  add `--no-fill` to the stage, or `fill_last_volume = false` to the
+  collection
+  ([collections.md](../workflows/collections.md#extra-copies-on-the-last-disc)).
 
 Each stage makes a burn session and prints its ID. `lcsas status` lists the
 new volumes, each with the location it is for: `(for offsite)`. The label
@@ -261,7 +270,8 @@ and says what to do: burn it, or import its receipt.
 `location list` shows `home-shelf` as `all current`. `offsite` may be
 behind by the packs that wait for its next disc; `lcsas status` then has a
 line that starts `Next: offsite is behind`, with the number of packs and the
-date of the oldest. With `max_volumes`, a location that is behind by more
+date of the oldest. Under each location a line says how many of its packs are
+on one disc, on two, and on three or more. With `max_volumes`, a location that is behind by more
 than that needs the next round now ([step 3](#3-stage-each-collection-on-the-server)).
 
 Print the estate card, one for each location, and keep it with the discs.

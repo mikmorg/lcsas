@@ -348,6 +348,11 @@ class StagingBuilder:
 
         return staged
 
+    def discard_pack(self, pack: Pack) -> None:
+        """Take *pack* out of the staging tree, if it is there (#1322: an
+        extra copy that could not be staged whole)."""
+        pack_dest_path(self._data_dir, pack.sha256).unlink(missing_ok=True)
+
     def assert_staged_complete(self, packs: list[Pack]) -> None:
         """Post-stage invariant: the staged data tree holds exactly ``packs``.
 

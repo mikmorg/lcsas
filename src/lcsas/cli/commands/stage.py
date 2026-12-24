@@ -135,14 +135,30 @@ def _stage_max_volumes(
     return int(max_volumes)
 
 
+def _stage_fill(
+    args: argparse.Namespace, config: LCSASConfig,
+    collection: CollectionConfig | None,
+) -> bool:
+    """Whether the last volume is filled with extra copies (#1322):
+    ``--fill``/``--no-fill``, else the collection's ``fill_last_volume``,
+    else that of ``[defaults]``."""
+    typed: bool | None = getattr(args, "fill", None)
+    if typed is not None:
+        return typed
+    if collection is not None and collection.fill_last_volume is not None:
+        return collection.fill_last_volume
+    return config.fill_last_volume
+
+
 def _stage_again_command(
     args: argparse.Namespace, collection: CollectionConfig | None,
 ) -> str:
     """The command that runs this stage again (#1312), for the messages
     that name it: a last volume left out for its fill, the next round
     of ``--max-volumes``.  The collection, or the flags that choose the
-    packs and the media type, and the ``--min-fill`` and
-    ``--max-volumes`` typed; never ``--partial`` or ``--dry-run``."""
+    packs and the media type, and the ``--min-fill``,
+    ``--max-volumes`` and ``--fill``/``--no-fill`` typed; never
+    ``--partial`` or ``--dry-run``."""
     words = ["lcsas stage"]
     if collection is not None:
         words.append(f"--collection {collection.name}")
@@ -159,6 +175,9 @@ def _stage_again_command(
     max_volumes = getattr(args, "max_volumes", None)
     if max_volumes is not None:
         words.append(f"--max-volumes {max_volumes}")
+    fill = getattr(args, "fill", None)
+    if fill is not None:
+        words.append("--fill" if fill else "--no-fill")
     return " ".join(words)
 
 
@@ -425,6 +444,7 @@ def cmd_stage(args: argparse.Namespace) -> int:
                     media_types=media_types,
                     again=_stage_again_command(args, collection),
                     collection=collection.name if collection else None,
+                    fill_last_volume=_stage_fill(args, config, collection),
                 )
             except KeyboardInterrupt:
                 # #968: stage() names the volumes it kept; with none kept,
@@ -462,11 +482,20 @@ def cmd_stage(args: argparse.Namespace) -> int:
             # smaller one, and the burn needs that blank.
             for m in result.manifests:
                 iso_size = m.iso_path.stat().st_size if m.iso_path and m.iso_path.exists() else 0
+                extra = len(m.extra_copies)
                 logger.info(
-                    "  %s  (%s, %d packs) on %s",
-                    m.iso_path, _size_text(iso_size), len(m.selected_packs),
+                    "  %s  (%s, %d packs%s) on %s",
+                    m.iso_path, _size_text(iso_size),
+                    len(m.selected_packs) - extra,
+                    (f" + {extra} extra cop{'y' if extra == 1 else 'ies'}"
+                     if extra else ""),
                     m.media_type.name,
                 )
+            if result.extra_copies is not None:
+                logger.info(
+                    "Extra copies on %s: %s '--no-fill' stages without them.",
+                    result.manifests[-1].volume_label,
+                    result.extra_copies.describe())
             logger.info(f"Manifest: {result.staging_dir / 'session.json'}")
             logger.info(
                 "To burn on another computer with 'lcsas burn-iso', copy "

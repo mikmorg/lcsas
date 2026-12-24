@@ -253,7 +253,8 @@ The other keys a config may hold, none of which you need now:
 |---|---|
 | `[defaults] split`, `split_threshold`, `split_shares` | The same three keys as under `[repos.family]`, for every repository at once. |
 | `[repos.NAME]` | One table for each repository, with the keys shown above. |
-| `[collections.NAME] location`, `repos`, `media_type` or `media_types`, `min_fill_pct`, `max_volumes` | A named plan for `lcsas stage --collection NAME`: which repositories go to which location, on which media type, whether a last disc that is not full enough waits for more data (by default it is staged however full), and how many discs to stage at once. `media_types` is a list of the disc sizes you have blanks for, such as `["MDISC100", "MDISC25"]`: the last disc of a stage then goes on the smallest that holds it. |
+| `[collections.NAME] location`, `repos`, `media_type` or `media_types`, `min_fill_pct`, `max_volumes`, `fill_last_volume` | A named plan for `lcsas stage --collection NAME`: which repositories go to which location, on which media type, whether a last disc that is not full enough waits for more data (by default it is staged however full), and how many discs to stage at once. `media_types` is a list of the disc sizes you have blanks for, such as `["MDISC100", "MDISC25"]`: the last disc of a stage then goes on the smallest that holds it. |
+| `[defaults] fill_last_volume` | `true` when left out: the room left on the last disc of a stage is filled with extra copies of packs already on other discs at that location, so that one bad disc costs less. `false` leaves it blank. The same key in a `[collections.NAME]` table decides for that collection. |
 | `[defaults] ecc_redundancy_pct` | Ignored. Old configs had it. |
 | `[defaults] allow_unverified_repo_format` | Leave it out. It turns off a check that `lcsas stage` makes on each mirror. |
 

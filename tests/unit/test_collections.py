@@ -80,7 +80,10 @@ def _setup(
     register: tuple[str, ...] = ("fam", "work"),
     extra: str = "",
 ) -> tuple[Path, Path]:
-    """Config + catalog: repositories fam and work, their packs scanned."""
+    """Config + catalog: repositories fam and work, their packs scanned.
+
+    ``fill_last_volume`` is off in its ``[defaults]``: a volume holds just
+    the new packs (#1322 has its own tests, test_extra_copies_1322.py)."""
     sizes = sizes if sizes is not None else {"fam": [64, 64], "work": [64]}
     staging = tmp_path / "staging"
     staging.mkdir()
@@ -100,6 +103,7 @@ def _setup(
         metadata_reserve_mb = 0.5
         label_prefix = "T"
         allow_unverified_repo_format = true
+        fill_last_volume = false
 
         [repos.fam]
         mirror_path = "{mirrors['fam']}"

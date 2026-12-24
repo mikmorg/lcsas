@@ -157,6 +157,9 @@ def write_config(work: Path) -> Path:
         'media_type = "CD700"',
         'label_prefix = "LCSAS"',
         'location = "Drill_Shelf"',
+        # #1322: no extra copies: the second session's disc would hold the
+        # first session's packs too, and the drill is about changing discs.
+        "fill_last_volume = false",
         "",
         "[survivability]",
         'archive_owner = "the drill organiser (this is a TEST archive)"',

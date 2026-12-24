@@ -44,10 +44,11 @@ shows them. The owner accepted this on 2026-11-13. See
 3. [`lcsas config check`](#lcsas-config-check)
 4. [`lcsas stage --collection`](#lcsas-stage---collection)
 5. [Minimum fill: `--min-fill` and `--partial`](#minimum-fill---min-fill-and---partial)
-6. [`status --json`](#status---json)
-7. [A routine](#a-routine)
-8. [Test coverage](#test-coverage)
-9. [Source refs](#source-refs)
+6. [Extra copies on the last disc](#extra-copies-on-the-last-disc)
+7. [`status --json`](#status---json)
+8. [A routine](#a-routine)
+9. [Test coverage](#test-coverage)
+10. [Source refs](#source-refs)
 
 ---
 
@@ -86,6 +87,7 @@ repos        = ["family"]
 | `media_types` | no | In place of `media_type`: a list of the disc types you have blanks for, such as `["MDISC100", "MDISC50", "MDISC25"]`. Volumes are planned on the largest; the last volume of a stage goes on the smallest listed type that holds it ([below](#several-disc-sizes-media_types)). |
 | `min_fill_pct` | no | 0 to 100. A last volume filled less than this is not staged; its packs wait. Default: 0 (no minimum: the last volume is staged however full). |
 | `max_volumes` | no | 1 or more. Stage at most this many volumes per run; the rest of the packs wait for the next run ([stage-and-burn.md](stage-and-burn.md#staging-space-and---max-volumes)). `--max-volumes` overrides it. Default: no limit. |
+| `fill_last_volume` | no | `true` or `false`. Fill the space left on the last volume with extra copies of packs the location already has ([below](#extra-copies-on-the-last-disc)). `--fill` and `--no-fill` override it. Default: `[defaults] fill_last_volume`, which is `true` when it is not set. |
 
 The location's name is printed on the estate card and on the discs, so
 register an offsite location under a neutral name (`offsite`, not the
@@ -103,8 +105,8 @@ collection has no location or no repositories, names a repository with
 no `[repos.<name>]` table, has an unknown media type, both `media_type`
 and `media_types`, a `media_types` list that is empty, names a type
 twice or names a test type (`TEST_TINY`, `TEST_SMALL`) beside real
-ones, a minimum fill outside 0 to 100, or a `max_volumes` below 1. The
-error names the collection and the key.
+ones, a minimum fill outside 0 to 100, a `max_volumes` below 1, or a `fill_last_volume` that is not `true` or
+`false`. The error names the collection and the key.
 
 **Source refs:** `load_config`, `_load_collections`,
 `_collection_media_types`, `CollectionConfig`
@@ -245,6 +247,9 @@ This is `stage --for-location Bank_Box --repo family --media MDISC100
   `--min-fill` overrides it; `--partial` turns it off for one run.
 - The collection's `max_volumes`, if set, caps the volumes staged;
   `--max-volumes` overrides it.
+- The last volume is filled with extra copies
+  ([below](#extra-copies-on-the-last-disc)), unless the collection has
+  `fill_last_volume = false`. `--fill` and `--no-fill` override it.
 
 `--collection` cannot be combined with `--repo`, `--for-location` or
 `--media`: the collection sets them. Stage stops, before it does
@@ -353,6 +358,86 @@ final disc before a drill, or when a backup must reach a location now.
 `_warn_sets_without_backup`, `_tail_left_out_text`
 (`src/lcsas/burn/orchestrator.py`); `trim_underfilled`, `tail_media`,
 `pack_space_bytes`, `UnderfilledVolume` in `src/lcsas/burn/planning.py`.
+
+---
+
+## Extra copies on the last disc
+
+The last disc of a stage is usually part full. The rest of it is filled
+with extra copies of packs that other discs at the same location already
+hold (#1322). When a disc there fails, a pack with a second copy there is
+not lost, and nobody has to fetch the discs of the other location.
+
+```bash
+lcsas --config lcsas.toml stage --collection bank            # fills it
+lcsas --config lcsas.toml stage --collection bank --no-fill  # does not
+```
+
+It is on by default. `fill_last_volume = false` in a collection turns it
+off for that collection, and in `[defaults]` for every stage whose
+collection does not say. `--fill` or `--no-fill` decides for one stage.
+
+What is filled:
+
+- Only the last volume that is staged. It is chosen first, with its media
+  type: a stage never takes a larger disc, or one disc more, to make
+  extra copies.
+- Extra copies are not new data. A stage with nothing new still stages
+  nothing, and `min_fill_pct` looks at the new packs only. So does the
+  fill that a dry run prints.
+- A filled disc is a full disc. The ISO image, the error correction and
+  the burn take as long as for a full disc of that size, and so does the
+  space in the staging area. When the staging area has room for the stage
+  only without the extra copies, it goes on without them and says so.
+
+Which packs are copied:
+
+- Packs of the stage's repositories, not pruned, whose repository is not
+  retired, and whose file is in the mirror. Each is on a disc in service
+  at the location, or on another volume of the same stage.
+- First those with the fewest copies at the location. A volume that waits
+  to be burned for the location counts as a copy; a disc whose last check
+  failed does not, so a pack that only such discs hold comes first. Then
+  those whose disc was read back, or burned, longest ago. Then the larger
+  ones.
+- Never a pack twice on one volume, and none that is on 6 volumes
+  already: a restore names at most 8 discs for a pack.
+- A stage with no location counts the copies on all discs in service.
+
+Each pack file is read and checked before it goes on a disc. An extra copy
+whose file in the mirror is damaged is left out, and a warning names the
+file and the discs that hold a good copy. The stage goes on: its new packs
+are not affected. A repository that does not pass the check stage makes on
+each mirror before it burns new packs of it gets no extra copies, and a
+warning says why.
+
+The stage says what it added, and so does a dry run:
+
+```
+Extra copies on ARCHIVE_MD100_2026_0007: 210 pack(s), 41.3 GB, that
+another disc for Bank_Box also holds. Once these discs are burned, 95
+pack(s) are on only one disc there, instead of 305. '--no-fill' stages
+without them.
+```
+
+To see how many copies a location has:
+
+```bash
+lcsas location list                                 # packs on 1, 2, 3 or more discs
+lcsas location copies Bank_Box                      # and for the newest backup
+lcsas location copies Bank_Box --packs --max 1      # each pack on one disc only
+```
+
+([location-management.md](location-management.md#lcsas-location-copies))
+
+`lcsas consolidate --execute` makes no extra copies: the discs it replaces
+are about to be deprecated.
+
+**Source refs:** `ExtraCopyChooser` (`src/lcsas/burn/extra_copies.py`);
+`extra_copies` (`src/lcsas/burn/planning.py`); `pack_copies`
+(`src/lcsas/db/pack_copies.py`); `_stage_extra_copies`
+(`src/lcsas/burn/orchestrator.py`); `_stage_fill`
+(`src/lcsas/cli/commands/stage.py`).
 
 ---
 
@@ -599,6 +684,12 @@ Exit codes of `stage --collection`, for a script:
   minimum-fill tail or a `max_volumes` trim, and a volume waiting for
   another location does not refuse it:
   `tests/unit/test_stage_full_copy_1292.py`.
+- `[covered]` Extra copies on the last volume (#1322): what fits, the
+  counts at each location, the order, the config key and the flags, the
+  minimum fill, a damaged file, and `location copies`:
+  `tests/unit/test_extra_copies_1322.py`. Two stages on real rustic, the
+  first disc lost, and a restore with one drive:
+  `tests/integration/test_extra_copies_1322.py`.
 - `[gap]` A real burn of a collection's session with production media.
 
 ## Source refs

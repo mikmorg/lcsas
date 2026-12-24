@@ -95,6 +95,11 @@ A pack's name: the hex SHA-256 of its contents. A catalog row number is not a
 pack ID.
 _Avoid_: pack hash, pack SHA
 
+**Extra copy**:
+A pack put on the last volume of a stage although another disc at the
+location already holds it, to use the space left on the disc.
+_Avoid_: filler, padding, duplicate
+
 **Location**:
 A named place where discs are kept, such as an offsite safe or a home shelf.
 Only discs have a location; where a card or a password is kept is not one.
