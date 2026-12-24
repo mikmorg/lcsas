@@ -854,3 +854,33 @@ def test_disc_loader_refuses_while_swap_loop_runs(tmp_path: Path) -> None:
     gone.wait(timeout=60)
     pid_file.write_text(f"{gone.pid}\n")
     assert run("eject") == (0, "robot eject\n")
+
+
+def test_swap_loop_stops_at_a_question_and_shows_it(
+    swap_env: dict[str, str],
+) -> None:
+    """Started too early it said nothing for 120 s, stopped with 0 swaps,
+    and the agent swapped by hand (red runs of 2026-12-22/23)."""
+    _start(swap_env, "sh", "-c",
+           f'printf "ENTER, S or Q: "; read q; {_fake_restore(1)}')
+    asked = _swap_loop_within(swap_env, 60)
+    assert asked.returncode == 1, f"{asked.stdout}\n{asked.stderr}"
+    assert "asking a question, not for a disc: 'ENTER, S or Q:" in asked.stderr
+    assert _last_line(asked.stdout) == _end_line("SWAP_LOOP_STOPPED")
+    assert _inserts(swap_env) == []
+    # Answered, the same command does the swaps.
+    assert _rs(swap_env, "send", "").returncode == 0
+    done = _swap_loop_within(swap_env, 60)
+    assert done.returncode == 0, f"{done.stdout}\n{done.stderr}"
+    assert _inserts(swap_env) == ["LCSAS_D1"]
+
+
+def test_swap_loop_waits_while_the_restore_works(
+    swap_env: dict[str, str],
+) -> None:
+    """Silence with the cursor at the start of a line is no question."""
+    _start(swap_env, "sh", "-c",
+           f'echo "copying disc"; sleep 12; {_fake_restore(1)}')
+    done = _swap_loop_within(swap_env, 60)
+    assert done.returncode == 0, f"{done.stdout}\n{done.stderr}"
+    assert _inserts(swap_env) == ["LCSAS_D1"]
