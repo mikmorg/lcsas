@@ -765,7 +765,7 @@ def _kill_loop(loop: subprocess.Popen[str]) -> None:
     """With the `expect` it waits in, which would take the next box."""
     if loop.poll() is None:
         os.killpg(loop.pid, signal.SIGKILL)
-    loop.wait(timeout=10)
+    loop.wait(timeout=60)
 
 
 @pytest.fixture
@@ -851,6 +851,6 @@ def test_disc_loader_refuses_while_swap_loop_runs(tmp_path: Path) -> None:
         assert run(*args, RESTORE_SHELL_IN_SWAP_LOOP="1")[0] == 0
     assert run("status")[0] == 0 and run("list")[0] == 0
     gone = subprocess.Popen(["true"])
-    gone.wait(timeout=10)
+    gone.wait(timeout=60)
     pid_file.write_text(f"{gone.pid}\n")
     assert run("eject") == (0, "robot eject\n")
