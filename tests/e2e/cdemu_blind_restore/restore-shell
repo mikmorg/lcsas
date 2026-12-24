@@ -67,6 +67,9 @@
 #       swap; the loop does not wait for it to be printed again (#917).
 #       On "restore complete" (any tier: "Restore complete" too), it
 #       answers "Restore another backup set?" with n and exits 0.
+#       At a question that is no disc box (the set, the password, the
+#       newest data disc) it stops within seconds, exits 1 and shows the
+#       question: it answers disc boxes only.
 #       If expect times out (1) or the session ends (2), it stops and
 #       exits with expect's code; after 40 swaps it exits 1.
 #       Its last line on stdout is always one of these two, and nothing
@@ -153,6 +156,33 @@ take_waiting_box() {
         }' || return 1
     tmux set-option -t "$SESSION" @restore_shell_mark "$(( $2 + $3 )) $4" \
         2>/dev/null
+}
+
+# question_waiting: print the screen's last line, and succeed, when the
+# restore waits at a question that is not a disc box: the cursor sits
+# after text on its line, and nothing moved for 2 s.  Without this,
+# swap-loop started too early said nothing for 120 s and stopped with 0
+# swaps, and the agent then swapped by hand: at least two of the three
+# red runs of 2026-12-22/23.
+question_waiting() {
+    q_was=
+    for q_try in 1 2; do
+        q_snap=$(tmux display-message -p -t "$SESSION" \
+                '#{pane_dead} #{history_size} #{cursor_y} #{cursor_x}' \; \
+                capture-pane -p -t "$SESSION" 2>/dev/null) || return 1
+        q_line=$(printf '%s\n' "$q_snap" | awk '
+            NR == 1 { dead = $1; y = $3; x = $4; next }
+            NR - 2 == y { line = $0 }
+            END {
+                if (dead != 0 || x == 0 || line ~ /^> ?$/ \
+                    || line ~ /^[[:space:]]*$/) exit 1
+                print line
+            }') || return 1
+        [ "$q_try" = 1 ] || [ "$q_snap" = "$q_was" ] || return 1
+        q_was=$q_snap
+        [ "$q_try" = 2 ] || sleep 2
+    done
+    printf '%s\n' "$q_line"
 }
 
 # box_discs: read output on stdin; for the LAST disc box in it print
@@ -354,13 +384,24 @@ case "${1:-}" in
             else
                 # Tier 1 says "restore complete"; tier 3 and restore.sh's
                 # closing frame say "Restore complete." (#942).
-                out=$(sh "$0" expect 'Insert the right disc|[Rr]estore complete' 120)
-                rc=$?
+                # 120 s in short waits, to look for a question between.
+                question=
+                deadline=$(( $(date +%s) + 120 ))
+                while :; do
+                    out=$(sh "$0" expect 'Insert the right disc|[Rr]estore complete' 5 2>/dev/null)
+                    rc=$?
+                    [ "$rc" = 1 ] || break
+                    question=$(question_waiting) && break
+                    question=
+                    [ "$(date +%s)" -lt "$deadline" ] || break
+                done
                 boxtext=$out
             fi
             printf '%s\n' "$out"
             if [ "$rc" -ne 0 ]; then
-                if [ "$rc" = 1 ]; then
+                if [ "$rc" = 1 ] && [ -n "$question" ]; then
+                    why="the restore is asking a question, not for a disc: '$question'. Read it with restore-shell screen, answer it with restore-shell send, and start swap-loop again when a disc box is on the screen"
+                elif [ "$rc" = 1 ]; then
                     why="nothing new for 120 s: the restore may be waiting at a prompt swap-loop does not answer; look with restore-shell screen"
                 else
                     why="the restore's session ended; look with restore-shell screen"
