@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sqlite3
+from collections import Counter
 from pathlib import Path
 from typing import Any, Final
 
@@ -577,12 +578,31 @@ def cmd_verify(args: argparse.Namespace) -> int:
             if not record_location:
                 from lcsas.db.volume_copies import (
                     DiscChoiceError,
+                    disc_status_word,
                     discs_of_volume_at,
                     select_disc,
                 )
 
                 here = discs_of_volume_at(conn, vol.volume_id,
                                           stamp_location, ("ACTIVE",))
+                if not here:
+                    # Reading it would stamp no disc, yet made the volume
+                    # VERIFIED and wrote a pass for the location.
+                    out = discs_of_volume_at(
+                        conn, vol.volume_id, stamp_location,
+                        ("DEPRECATED", "DESTROYED"))
+                    was = ", ".join(sorted(
+                        {disc_status_word(conn, d) for d in out}))
+                    logger.error(
+                        f"No disc of {vol.label} is in service at "
+                        f"{stamp_location}: the disc there is recorded as "
+                        f"{was}.  If you have it and want to keep using it, "
+                        f"run 'lcsas disc reinstate {vol.label} "
+                        f"{stamp_location}' first, then check it.  If it is "
+                        f"a new disc, import its burn receipt.  Nothing was "
+                        f"read."
+                    )
+                    return 1
                 if stamp_disc is not None or len(here) > 1:
                     try:
                         stamp_disc = select_disc(
@@ -904,7 +924,7 @@ def _verify_all_disc(
     rows = conn.execute(
         f"SELECT vc.id, vc.volume_id, vc.location, v.label "
         f"FROM volume_copies vc JOIN volumes v USING (volume_id) "
-        f"WHERE {where} ORDER BY v.label, vc.location, vc.id",
+        f"WHERE {where} ORDER BY vc.location, v.label, vc.id",
         params,
     ).fetchall()
     if not rows:
@@ -912,27 +932,35 @@ def _verify_all_disc(
         return 0
 
     logger.info(f"Re-verifying {len(rows)} disc(s) on {device}")
+    # Two discs of one volume carry the same label: which one is read is
+    # the owner's word, so the question names the place, and the disc
+    # number where the place holds two.  One place's discs come together.
+    at_place = Counter((r["volume_id"], r["location"]) for r in rows)
     results: list[tuple[str, str, str]] = []
     quit_early = False
     no_terminal = False
     for row in rows:
         label, location = row["label"], row["location"]
+        number = (f" (disc number {row['id']})"
+                  if at_place[row["volume_id"], location] > 1 else "")
+        shown = f"{location}{number}"
         if quit_early:
-            results.append((label, location, "SKIPPED"))
+            results.append((label, shown, "SKIPPED"))
             continue
         try:
             answer = input(
-                f"Insert disc {label} and press Enter (s = skip, q = quit): "
+                f"Insert disc {label} kept at {shown} and press Enter "
+                f"(s = skip, q = quit): "
             ).strip().lower()
         except EOFError:
             answer = "q"
             no_terminal = True
         if answer == "q":
             quit_early = True
-            results.append((label, location, "SKIPPED"))
+            results.append((label, shown, "SKIPPED"))
             continue
         if answer == "s":
-            results.append((label, location, "SKIPPED"))
+            results.append((label, shown, "SKIPPED"))
             continue
         outcome = _check_disc_for_volume(
             conn, row["volume_id"], label, device,
@@ -952,22 +980,22 @@ def _verify_all_disc(
             )
             if promoted is not None:
                 logger.info(f"Volume {label}: promoted BURNED → VERIFIED")
-            results.append((label, location, "PASS"))
+            results.append((label, shown, "PASS"))
         elif outcome in ("FAIL", "UNREADABLE"):
             detail = "Batch disc verify"
             if outcome == "UNREADABLE":
                 detail += ": the disc's Volume ID could not be read"
             add_event(conn, row["volume_id"], "VERIFY_FAIL",
                       location=location, detail=detail, disc_id=row["id"])
-            results.append((label, location, outcome))
+            results.append((label, shown, outcome))
         elif outcome == "NO_DISC":
             # #1084: nothing could be read, so nothing is recorded, but the
             # disc the owner asked for was not verified: never a quiet
             # SKIPPED that lets the batch exit 0.
-            results.append((label, location, "NOT READ"))
+            results.append((label, shown, "NOT READ"))
         else:
             # WRONG_DISC: nothing recorded; the disc stays unverified.
-            results.append((label, location, "SKIPPED"))
+            results.append((label, shown, "SKIPPED"))
 
     logger.info("Batch disc verification results:")
     for label, location, outcome in results:

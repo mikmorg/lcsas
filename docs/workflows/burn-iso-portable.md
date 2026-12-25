@@ -178,8 +178,14 @@ What the import does with a `verify_only` receipt (#1318; before, a
 failing one was recorded as a failed new burn and the disc on record
 stayed in service, #1216):
 
-- passing: the disc is recorded under a new disc number, burned on the
-  day of the check, and the old number is shown as deprecated;
+- passing, while one disc of the volume is in service at that location:
+  the check is recorded on that disc (`last_verified_at`, a `VERIFY_PASS`
+  naming it); its disc number and burn date stay (#1216; before, it was
+  recorded as a new disc and the old number was deprecated). With two or
+  more in service there no disc is stamped, and the message names `lcsas
+  verify <label> --location <location> --disc-number N`;
+- passing, with no disc of the volume in service there: the disc is
+  recorded, burned on the day of the check (a lost burn receipt);
 - failing, while a disc of the volume is in service at that location: a
   `VERIFY_FAIL` is recorded against that disc, the message names `lcsas
   disc deprecate <label> <location>` and the stage that replaces it, and
@@ -654,7 +660,8 @@ the command exits non-zero (#669).
       receipt writes a `VERIFY_PASS` event, as the direct burn does,
       naming the disc it recorded (schema v12, #1183), so
       `lcsas status` sees the newest verify result of each disc.
-   12. Unless the verify failed, add a `volume_copies` row for this
+   12. Unless the verify failed, or the receipt is a `verify_only` one of
+      a disc in service there (#1216), add a `volume_copies` row for this
       `(volume_id, location)` pair, stamping the burn date, `iso_sha256`,
       and `iso_size_bytes` from the receipt.  For a receipt with
       `verify_passed: true` it also sets `last_verified_at` to the

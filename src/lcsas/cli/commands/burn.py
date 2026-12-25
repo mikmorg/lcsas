@@ -570,7 +570,16 @@ def cmd_burn_iso(args: argparse.Namespace) -> int:
     # writes <session>/<LABEL>.iso, so that gave the session name and the
     # identity check below then failed.  The ISO's PVD volume ID is the
     # label it was mastered with, wherever the file sits.
-    label = args.label or _iso_volume_id(iso_path) or iso_path.parent.name
+    volume_id = _iso_volume_id(iso_path)
+    if args.label and volume_id and args.label != volume_id:
+        # The disc is identified by the ISO's volume ID after the burn, so
+        # another --label was refused only once the disc was spent.
+        logger.error(
+            "--label says %s, but %s holds the volume %s. Leave --label "
+            "out: it is only for an ISO that has no volume ID. Nothing was "
+            "burned or read.", args.label, iso_path, volume_id)
+        return 1
+    label = args.label or volume_id or iso_path.parent.name
     from lcsas.db.meta_discs import META_LABEL
 
     # #1318: 'stage' writes the .iso.staged file when the whole stage has
