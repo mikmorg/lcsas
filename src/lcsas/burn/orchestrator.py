@@ -3132,6 +3132,13 @@ class BurnOrchestrator:
                 moved = injector.session_position() not in (None, position)
                 if not extra and not lists and notes is None and not moved:
                     continue
+                # #1216: it looks hung otherwise, and a second Ctrl-C
+                # here gives up the volumes that were finished.
+                _logger.warning(
+                    "Making the disc image of %s again, to fit the volumes "
+                    "that were staged. This takes about as long as the "
+                    "first time; do not interrupt it.", label,
+                )
                 update_session_volume_iso(
                     self._conn, session_id=session_id, volume_id=volume_id,
                     iso_path=str(iso_output), iso_sha256="",
