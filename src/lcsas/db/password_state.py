@@ -872,6 +872,9 @@ class PasswordStates(Sequence[PasswordState]):
                 continue
             if not found or recorded in found:
                 continue
+            if len(recorded) != 64 <= len(found[0]):
+                # #1220: 'repo add' once took a stray file for the key.
+                continue
             record = self.record_for(repo_id)
             changes.append(PasswordChange(
                 repo_id, names.get(repo_id, repo.name),

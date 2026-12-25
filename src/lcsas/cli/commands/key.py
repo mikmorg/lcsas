@@ -359,10 +359,11 @@ def _verify_password_unlocks_repo(
             )
         from lcsas.db.password_state import KEEP_OLD_PASSWORD
         return msg + (
+            "Check for a typing error or the wrong file first. "
             f"If the password of '{repo}' was changed (rustic key add and "
-            f"key remove), this is the old one, and share cards made before "
-            f"the change rebuild it too: split the new password (lcsas "
-            f"password split --repo {repo}) and hand out new cards. "
+            f"key remove), this is the old one; if it is split, share cards "
+            f"made before the change rebuild it too: split the new password "
+            f"(lcsas password split --repo {repo}) and hand out new cards. "
             f"{KEEP_OLD_PASSWORD}"
         )
     except IntegrityError as e:
@@ -1366,7 +1367,9 @@ def cmd_key_split(args: argparse.Namespace) -> int:
     )
     print(
         "  Each share and its plain-language card is mode 0600.\n"
-        f"  Give the {shares} shares to separate share holders."
+        f"  Give the {shares} shares to separate share holders.\n"
+        f"  Once the cards are printed, delete {out_dir}: together these "
+        "files are the password."
     )
     # #1220: only when lcsas.toml does not say it already.
     if config is None or config.repo_split(args.repo) != (

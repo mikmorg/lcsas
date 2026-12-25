@@ -2361,6 +2361,7 @@ class BurnOrchestrator:
             self._after_failed_stage(
                 session_id, session_dir, manifests, len(volume_plans),
                 snapshot_needs, key_before, left_off_ctx=left_off_ctx,
+                all_or_nothing=pack_sha256s is not None,
             )
             raise
 
@@ -2917,8 +2918,15 @@ class BurnOrchestrator:
         snapshot_needs: dict[str, dict[str, frozenset[str]]],
         key_before: Mapping[str, str] | None = None,
         left_off_ctx: _LeftOffCtx | None = None,
+        *,
+        all_or_nothing: bool = False,
     ) -> None:
         """Clean up after :meth:`stage` failed inside its session (#753).
+
+        *all_or_nothing* (a consolidation, #1215): the finished volumes are
+        removed too.  Their sources are not tied to them yet, and every
+        pack is still on the sources' discs, so nothing is lost and the
+        same command can be run again.
 
         Each kept volume carries the snapshots the whole planned session
         would complete (#657).  It is re-finalised first (#813,
@@ -2940,8 +2948,16 @@ class BurnOrchestrator:
         """
         try:
             self._conn.rollback()
-            self._refinalise_kept(session_id, session_dir, snapshot_needs,
-                                  left_off_ctx)
+            if all_or_nothing:
+                lifecycle = VolumeLifecycle(self._conn)
+                for (vid,) in self._conn.execute(
+                    "SELECT volume_id FROM session_volumes "
+                    "WHERE session_id = ?", (session_id,),
+                ).fetchall():
+                    lifecycle.never_burned_deleted(int(vid))
+            else:
+                self._refinalise_kept(session_id, session_dir,
+                                      snapshot_needs, left_off_ctx)
             kept = [
                 str(r[0]) for r in self._conn.execute(
                     "SELECT v.label FROM session_volumes sv "
@@ -4649,8 +4665,20 @@ class BurnOrchestrator:
                 label, vol.status, summary.packs_reclaimed,
             )
             return summary
+        from lcsas.consolidate.merger import (
+            release_emptied_sessions,
+            sessions_of,
+        )
+
+        sessions = sessions_of(self._conn, [vol.volume_id])
         VolumeLifecycle(self._conn).never_burned_deleted(
             vol.volume_id, never_burned=never_burned)
+        released = release_emptied_sessions(self._conn, sessions)
+        if released:
+            logger.info(
+                "Returned %d consolidation source volume(s) to VERIFIED: %s",
+                len(released), ", ".join(released),
+            )
 
         logger.info(
             "Aborted volume %s: reclaimed %d pack(s), %s bytes returned "

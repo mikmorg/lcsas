@@ -106,7 +106,11 @@ def cmd_estate_card(args: argparse.Namespace) -> int:
         )
     else:
         print(card, end="")
-    if db_path.exists():
+    if args.output is None and sys.stdout.isatty():
+        # #1220: looked at on the screen, not printed.
+        print("\nThis card was not recorded as printed. To print it, write "
+              "it to a file with --output FILE.", file=sys.stderr)
+    elif db_path.exists():
         # #1044: what 'lcsas status' compares with, to say when the
         # printed card is out of date.
         _record_card_printed(

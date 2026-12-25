@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 from lcsas.config.media import MediaType
@@ -60,6 +60,36 @@ def consolidation_sources(
         (consolidation_note(session_id),),
     ).fetchall()
     return [(int(r[0]), str(r[1])) for r in rows]
+
+
+def sessions_of(
+    conn: sqlite3.Connection, volume_ids: Iterable[int],
+) -> list[str]:
+    """The burn sessions *volume_ids* belong to."""
+    found: set[str] = set()
+    for volume_id in volume_ids:
+        found.update(str(r[0]) for r in conn.execute(
+            "SELECT session_id FROM session_volumes WHERE volume_id = ?",
+            (volume_id,),
+        ))
+    return sorted(found)
+
+
+def release_emptied_sessions(
+    conn: sqlite3.Connection, session_ids: Iterable[str],
+) -> list[str]:
+    """Release the sources of each of *session_ids* that has no volume
+    left (#1215): its new volumes were deleted one by one (``session abort
+    --volume``, ``catalog reconcile --fix``), so nothing will finish the
+    consolidation.  Returns their labels."""
+    released: list[str] = []
+    for session_id in session_ids:
+        if conn.execute(
+            "SELECT 1 FROM session_volumes WHERE session_id = ? LIMIT 1",
+            (session_id,),
+        ).fetchone() is None:
+            released.extend(release_consolidation_sources(conn, session_id))
+    return released
 
 
 @dataclass

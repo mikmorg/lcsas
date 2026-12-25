@@ -388,9 +388,20 @@ def cmd_catalog_reconcile(args: argparse.Namespace) -> int:
                 logger.info("Reconcile canceled — no changes made.")
                 return 0
 
+        from lcsas.consolidate.merger import (
+            release_emptied_sessions,
+            sessions_of,
+        )
+        sessions = sessions_of(conn, [v.volume_id for v in ghosts])
         for v in ghosts:
             logger.info("Deleting ghost volume %s", v.label)
             lifecycle.never_burned_deleted(v.volume_id)
+        released = release_emptied_sessions(conn, sessions)
+        if released:
+            logger.info(
+                "Returned %d consolidation source volume(s) to VERIFIED: %s",
+                len(released), ", ".join(released),
+            )
         logger.info(
             "Deleted %d ghost volume(s); %d pack(s) returned to the "
             "unarchived pool (re-run 'lcsas stage' to re-select them).",
