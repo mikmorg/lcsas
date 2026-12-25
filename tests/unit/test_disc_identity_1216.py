@@ -72,7 +72,7 @@ def test_a_yearly_check_keeps_the_disc_s_record(one, caplog) -> None:  # noqa: F
     assert _events(one, label, "VERIFY_PASS") == [(disc, "Home")] * 2
     # The burn's receipt beside the catalog is not replaced by the check's.
     kept = {p.name: json.loads(p.read_text())["burn_date"][:10]
-            for p in (one["db"].parent / "receipts").glob("*.json")}
+            for p in (Path(one["db"]).parent / "receipts").glob("*.json")}
     assert sorted(kept.values()) == ["2020-02-01", "2022-02-01"]
     [checked] = [name for name in kept if "_CHECKED_" in name]
     assert kept[checked] == "2022-02-01"

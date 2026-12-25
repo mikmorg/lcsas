@@ -49,7 +49,9 @@ def consolidation_sources(
     """The CONSOLIDATING sources of *session_id*, as (volume_id, label).
 
     Read only: what :func:`release_consolidation_sources` would release
-    (``session abort --dry-run`` names them, #1085, #1208).
+    (``session abort --dry-run`` names them, #1085, #1208).  Only a
+    volume whose newest consolidation is this one: after an undone one it
+    may be a source of another session (#1215 review).
     """
     rows = conn.execute(
         """SELECT DISTINCT v.volume_id, v.label FROM volumes v
@@ -57,8 +59,14 @@ def consolidation_sources(
            WHERE v.status = 'CONSOLIDATING'
              AND e.event_type = 'NOTE'
              AND e.detail = ?
+             AND NOT EXISTS (
+                 SELECT 1 FROM volume_events newer
+                 WHERE newer.volume_id = e.volume_id
+                   AND newer.event_type = 'NOTE'
+                   AND newer.event_id > e.event_id
+                   AND newer.detail LIKE ?)
            ORDER BY v.label""",
-        (consolidation_note(session_id),),
+        (consolidation_note(session_id), consolidation_note("%")),
     ).fetchall()
     return [(int(r[0]), str(r[1])) for r in rows]
 

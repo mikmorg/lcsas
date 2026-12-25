@@ -91,11 +91,10 @@ def test_deleting_the_last_new_volume_releases_the_sources(
     assert _consolidate(cfg)[0] == 0
     (new,) = [v for v in _state(db)[0] if v.startswith("NEW")]
     argv = (["session", "abort", "--volume", new, "--yes"] if way == "abort"
-            else ["catalog", "reconcile", "--fix", "--yes"])
+            else ["catalog", "reconcile", "--fix", "--include-waiting", "--yes"])
     if way == "reconcile":
-        # A ghost: its session was closed without it.
+        # Old enough to be a ghost.
         conn = get_connection(db)
-        conn.execute("UPDATE burn_sessions SET status = 'CLEANED'")
         conn.execute("UPDATE volumes SET created_at = "
                      "'2020-01-01T00:00:00.000+00:00' WHERE label = ?", (new,))
         conn.commit()
