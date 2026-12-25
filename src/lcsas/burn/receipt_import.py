@@ -321,7 +321,8 @@ class ReceiptImport:
         self._options = options or ImportOptions()
         # (volume_id, receipt file, receipt, failed, a disc of the volume
         # stays in service at the receipt's location) of each import.
-        self._recorded: list[tuple[int, Path, ReceiptFile, bool, bool]] = []
+        self._recorded: list[
+            tuple[int, Path, ReceiptFile, bool, bool, bool]] = []
         # #1152: the volume labels of the receipts refused, but for a
         # refusal whose message ends with the split's fix (#1265: the
         # warning would otherwise say to do that fix, then its own).
@@ -808,8 +809,14 @@ class ReceiptImport:
             commit=False,
         )
         conn.commit()
+        # A passed 'burn-iso --verify-only' of a disc already in service
+        # there: no new disc, whatever its receipt's date says.
+        rechecked = (not verify_failed
+                     and receipt.raw.get("verify_only") is True
+                     and old_copy is not None
+                     and old_copy.status == "ACTIVE")
         self._recorded.append((vol.volume_id, Path(receipt_file), receipt,
-                               verify_failed, disc_kept))
+                               verify_failed, disc_kept, rechecked))
         return Imported.FAILED_DISC if verify_failed else Imported.DISC
 
     def finish(self, receipts_dir: Path) -> None:
@@ -842,16 +849,22 @@ class ReceiptImport:
         failed_in: dict[str, bool] = {}
         # (session, location) -> [(label, burn date)] of the discs recorded.
         discs_from: dict[tuple[str, str], list[tuple[str, str]]] = {}
-        for volume_id, source, receipt, failed, kept in self._recorded:
+        for (volume_id, source, receipt, failed, kept,
+             rechecked) in self._recorded:
             session_id = receipt_session(conn, volume_id,
                                          receipt.raw.get("session_id"))
             if session_id is None:
                 continue
             failed_in[session_id] = (failed_in.get(session_id, False)
                                      or (failed and not kept))
-            if not failed:
+            if not failed and not rechecked:
                 # A failed disc is not recorded; its message already
-                # gives the fix of a refused re-burn (reburn_hint).
+                # gives the fix of a refused re-burn (reburn_hint).  A
+                # yearly read-back that passed carries the date of the
+                # check as its burn date: a disc burned before the split
+                # looked burned after it, and the warning told the owner
+                # to deprecate a good disc.  The disc was judged when it
+                # was first recorded.
                 discs_from.setdefault(
                     (session_id, receipt.location), [],
                 ).append((receipt.volume_label, receipt.burn_date))

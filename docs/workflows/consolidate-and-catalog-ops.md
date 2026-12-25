@@ -1059,7 +1059,7 @@ disc of it exists, and `STAGING` would let `session abort` or `catalog
 reconcile --fix` delete it.  `burn --session` burns a `BURNED` volume
 without changing its status, then makes it `VERIFIED` when the new disc
 passes.  A failed verify returns a never-burned volume to `STAGING`
-(#483).)  The CHECK constraint in the schema (currently v10) enumerates
+(#483).)  The CHECK constraint in the schema (currently v12) enumerates
 the legal statuses (`src/lcsas/db/schema.py`).  The `CONSOLIDATING`
 status was added by the v4→v5 migration in the same module.  The
 volume-wide `DESTROYED` status left the graph (#907): no command wrote

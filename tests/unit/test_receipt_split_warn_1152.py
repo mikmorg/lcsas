@@ -13,6 +13,7 @@ replayed onto a rebuilt catalog), is not warned of.
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 
@@ -389,3 +390,43 @@ def test_a_failed_replacement_disc_imports_the_other_receipts_first(
             f"password. {RECEIPTS_FIRST.format(sid=sid + FLAG)}"
             f"{ABORT_FLAG_WHY}") in text
     assert "Discard it and stage again" not in text
+
+
+def _readback(path: Path, *, burn_date: str | None = None) -> Path:
+    """*path* as ``burn-iso --verify-only --emit-receipt`` writes it."""
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    raw["verify_only"] = True
+    if burn_date is not None:
+        raw["burn_date"] = burn_date
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    return path
+
+
+def test_a_yearly_check_of_a_disc_burned_before_the_split_is_not_warned_of(
+        one, caplog):
+    """Its receipt carries the date of the check as its burn date, so the
+    disc looked burned after the split: the warning said to deprecate a
+    good disc.  The next year's check says nothing either."""
+    [label] = one["labels"]
+    code, _ = _import(one, caplog, _receipt(
+        one, label, burn_date="2020-02-01T00:00:00.000+00:00"))
+    assert code == 0
+    _split(one, when=SPLIT)
+    for year in ("2022", "2023"):
+        code, _ = _import(one, caplog, _readback(
+            _receipt(one, label, name=f"-check-{year}"),
+            burn_date=f"{year}-02-01T00:00:00.000+00:00"))
+        assert code == 0
+        assert _warnings(caplog) == []
+        assert ("Home", "ACTIVE") in _discs(one, label)
+
+
+def test_a_check_that_first_records_the_disc_is_warned_of(one, caplog):
+    """Burned after the split with no receipt kept, then read back with
+    --verify-only: the import records the disc, so it is judged now."""
+    [label] = one["labels"]
+    _split(one, when=SPLIT)
+    code, _ = _import(one, caplog, _readback(_receipt(one, label)))
+    assert code == 0
+    assert _discs(one, label) == [("Home", "ACTIVE")]
+    assert len(_warnings(caplog)) == 1

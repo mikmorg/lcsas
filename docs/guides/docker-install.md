@@ -213,7 +213,8 @@ export LCSAS_STAGE_ORDER="offsite home"
 Two more keys a collection may have: `media_types`, a list of blank sizes
 in place of `media_type` (the last disc of a stage goes on the smallest
 that holds it), and `max_volumes`, when the staging area holds only a few
-ISO images (a location then needs several rounds of stage and burn).
+ISO images (a location then needs several rounds of stage and burn; do
+them all before you stage `home`).
 [collections.md](../workflows/collections.md) has both.
 
 Last, make the cards (step 10 of the getting-started page) before you stage

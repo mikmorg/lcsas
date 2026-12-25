@@ -217,6 +217,11 @@ The warning for packs on only one disc does not say to burn the same
 volumes at the other location when the config has collections: each
 collection has its own volumes, media type and backup sets.
 
+A pack can also have two discs at one location and none at the other: the
+extra copies on a stage's last disc do that. `status` warns of those apart
+(`have two or more discs, but all at one location`), for a repository that
+collections of two or more locations list.
+
 **Source refs:** `cmd_config_check`, `_config_check_collections`,
 `_collection_catalog_check` (`src/lcsas/cli/commands/config.py` and `src/lcsas/cli/commands/stage.py`);
 `collection_password_errors` (`src/lcsas/config/settings.py`).

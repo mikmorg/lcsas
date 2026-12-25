@@ -654,6 +654,33 @@ def get_redundancy_report(
     return [_row_to_pack(r) for r in rows]
 
 
+def get_one_location_packs(conn: sqlite3.Connection) -> list[Pack]:
+    """The packs of active repositories on two or more discs in service
+    that are all at one location.
+
+    :func:`get_redundancy_report` counts discs, wherever they are: since
+    a stage fills its last disc with extra copies (#1322), a pack can be
+    on two discs of one location, which one fire takes together.  A
+    durable volume with no disc record is at no known location, so a
+    pack on one is left out.
+    """
+    rows = conn.execute(
+        f"""SELECT p.* FROM packs p
+           JOIN repositories r ON r.repo_id = p.repo_id
+           JOIN volume_packs vp ON vp.pack_id = p.pack_id
+           JOIN volumes v ON v.volume_id = vp.volume_id
+               AND v.status IN {_DURABLE_SQL}
+           LEFT JOIN volume_copies vc ON vc.volume_id = v.volume_id
+           WHERE p.is_pruned = 0 AND r.status = 'active'
+             AND (vc.status = 'ACTIVE' OR vc.id IS NULL)
+           GROUP BY p.pack_id
+           HAVING COUNT(vc.id) >= 2 AND COUNT(vc.id) = COUNT(*)
+              AND COUNT(DISTINCT vc.location) = 1
+           ORDER BY p.sha256""",
+    ).fetchall()
+    return [_row_to_pack(r) for r in rows]
+
+
 def get_live_volumes_for_packs(
     conn: sqlite3.Connection,
     pack_ids: list[int],

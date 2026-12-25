@@ -690,14 +690,21 @@ def half_burned(
     a later stage for the location is burned.  A volume staged by rc7 or
     older is for no known location (#1204): any location with a
     sibling's disc counts.
+
+    Not a volume whose every pack a disc in service at the location
+    holds by now: its first disc failed, say, and a later stage put its
+    packs on another volume.  The location restores those backups then,
+    and its deletion takes nothing away.
     """
     if not volume_ids:
         return []
     from lcsas.db.first_disc import STAGED_FOR_UNKNOWN_SQL
+    from lcsas.db.queries import volume_packs_missing_at
 
     ids = ",".join("?" * len(volume_ids))
     rows = conn.execute(
-        f"""SELECT DISTINCT vc.location, sv.session_id, v.label, b.label
+        f"""SELECT DISTINCT vc.location, sv.session_id, v.label, b.label,
+                   v.volume_id
             FROM volumes v
             JOIN session_volumes sv ON sv.volume_id = v.volume_id
             JOIN session_volumes bsv ON bsv.session_id = sv.session_id
@@ -710,7 +717,13 @@ def half_burned(
             ORDER BY vc.location, sv.session_id, v.label, b.label""",
         [*volume_ids, *volume_ids]).fetchall()
     found: dict[tuple[str, str], tuple[list[str], list[str]]] = {}
-    for location, session_id, waiting, burned in rows:
+    lacks: dict[tuple[int, str], bool] = {}
+    for location, session_id, waiting, burned, volume_id in rows:
+        key = (int(volume_id), str(location))
+        if key not in lacks:
+            lacks[key] = volume_packs_missing_at(conn, [key[0]], key[1]) > 0
+        if not lacks[key]:
+            continue
         mine = found.setdefault((str(location), str(session_id)), ([], []))
         if waiting not in mine[0]:
             mine[0].append(str(waiting))

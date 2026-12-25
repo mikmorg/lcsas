@@ -231,3 +231,50 @@ def test_reconcile_keeps_the_ghost_without_the_flag(tmp_path, capsys) -> None:
     assert f"Deleting ghost volume {WAITING}" in out
     assert "by any restore tier" in out
     assert _labels(db) == [BURNED]
+
+
+def _waiting_packs_on_a_later_disc(db: str, disc_at: str) -> None:
+    """The unburned volume's packs, on a newer volume with a disc at
+    *disc_at*: its first disc failed, and they were staged again."""
+    from lcsas.db.volume_copies import add_volume_copy
+    from lcsas.db.volume_packs import bulk_link_packs
+    from lcsas.db.volumes import create_volume, get_volume_by_label
+
+    conn = get_connection(db)
+    try:
+        old = get_volume_by_label(conn, WAITING)
+        assert old is not None
+        packs = [int(r[0]) for r in conn.execute(
+            "SELECT pack_id FROM volume_packs WHERE volume_id = ?",
+            (old.volume_id,))]
+        assert packs
+        new = create_volume(conn, label="TEST_VOL_0003", uuid="uuid-0003",
+                            media_type="TEST_TINY", capacity_bytes=2_097_152,
+                            status="VERIFIED")
+        bulk_link_packs(conn, new.volume_id, packs)
+        conn.execute("INSERT OR IGNORE INTO locations (name) VALUES (?)",
+                     (disc_at,))
+        add_volume_copy(conn, new.volume_id, disc_at)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_not_refused_once_the_packs_are_on_another_disc_there(
+        tmp_path, capsys) -> None:
+    """The refusal said the backups could not be restored from the discs
+    at Home_Shelf, and asked for a disc nobody needs."""
+    cfg, db = _half_burned(tmp_path)
+    _waiting_packs_on_a_later_disc(db, "Home_Shelf")
+    assert main(["--config", cfg, "session", "abort", "--yes", SID]) == 0
+    assert "Not deleting" not in _out(capsys)
+    assert _labels(db) == [BURNED, "TEST_VOL_0003"]
+
+
+def test_still_refused_when_that_disc_is_at_another_location(
+        tmp_path, capsys) -> None:
+    cfg, db = _half_burned(tmp_path)
+    _waiting_packs_on_a_later_disc(db, "Bank_Box")
+    assert main(["--config", cfg, "session", "abort", "--yes", SID]) != 0
+    assert REFUSAL in _out(capsys)
+    assert _labels(db) == [BURNED, WAITING, "TEST_VOL_0003"]
