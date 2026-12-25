@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 import tomllib
 from dataclasses import dataclass, field
@@ -406,7 +407,7 @@ def load_config(config_path: Path) -> LCSASConfig:  # noqa: C901
         [paths]
         mirror_base = "/mnt/mirror"
         staging = "/mnt/staging"
-        catalog = "~/.local/share/lcsas/catalog.db"
+        catalog = "/srv/lcsas/catalog.db"
 
         [defaults]
         media_type = "BD25"
@@ -469,13 +470,13 @@ def load_config(config_path: Path) -> LCSASConfig:  # noqa: C901
     retired = retired_toml_key_errors(raw)
     if retired:
         raise ValueError("; ".join(retired))
-    # Validate known sections and keys
-    _validate_toml_keys(raw)
     # Wrong value types are errors, named by key (#682).  _load_config_opt
     # turns the ValueError into a ConfigError: no traceback.
     type_errors = _type_errors(raw)
     if type_errors:
         raise ValueError("; ".join(type_errors))
+    # Validate known sections and keys
+    _validate_toml_keys(raw)
 
     paths = raw.get("paths", {})
     defaults = raw.get("defaults", {})
@@ -492,6 +493,14 @@ def load_config(config_path: Path) -> LCSASConfig:  # noqa: C901
         paths were already returned untouched, so this only makes the two
         branches consistent.
         """
+        if not p.strip():
+            raise ValueError("a path in lcsas.toml is empty; write the full "
+                             "path, or remove the line")
+        if p.startswith("~"):
+            # It made a folder named "~" beside lcsas.toml, and for root
+            # (cron) it would be another home folder.
+            raise ValueError(f"'~' is not expanded in lcsas.toml: write the "
+                             f"full path instead of '{p}'")
         path = Path(p)
         if path.is_absolute():
             return path
@@ -567,6 +576,11 @@ def load_config(config_path: Path) -> LCSASConfig:  # noqa: C901
             config_path,
         )
 
+    reserve_mb = defaults.get("metadata_reserve_mb", 100)
+    if not math.isfinite(reserve_mb):
+        raise ValueError(f"[defaults] metadata_reserve_mb must be a number "
+                         f"of megabytes, not {reserve_mb}")
+
     config = LCSASConfig(
         mirror_base_path=resolve(paths.get("mirror_base", "/mnt/mirror")),
         staging_path=resolve(paths.get("staging", "/mnt/staging")),
@@ -576,9 +590,7 @@ def load_config(config_path: Path) -> LCSASConfig:  # noqa: C901
         default_location=defaults.get("location", "Home_Shelf"),
         optical_device=defaults.get("optical_device", "/dev/sr0"),
         label_prefix=defaults.get("label_prefix", "LCSAS"),
-        metadata_reserve_bytes=int(
-            defaults.get("metadata_reserve_mb", 100) * 1_048_576
-        ),
+        metadata_reserve_bytes=int(reserve_mb * 1_048_576),
         key_threshold=defaults.get("split_threshold", 2),
         key_shares=defaults.get("split_shares", 5),
         key_split=bool(defaults.get("split", False)),
@@ -923,36 +935,36 @@ def validate_config(config: LCSASConfig) -> list[str]:
     # mirror_base_path
     if not config.mirror_base_path.exists():
         errors.append(
-            f"mirror_base_path does not exist: {config.mirror_base_path}"
+            f"[paths] mirror_base does not exist: {config.mirror_base_path}"
         )
     elif not config.mirror_base_path.is_dir():
         errors.append(
-            f"mirror_base_path is not a directory: {config.mirror_base_path}"
+            f"[paths] mirror_base is not a folder: {config.mirror_base_path}"
         )
 
     # staging_path
     if not config.staging_path.exists():
         errors.append(
-            f"staging_path does not exist: {config.staging_path}"
+            f"[paths] staging does not exist: {config.staging_path}"
         )
     elif not config.staging_path.is_dir():
         errors.append(
-            f"staging_path is not a directory: {config.staging_path}"
+            f"[paths] staging is not a folder: {config.staging_path}"
         )
     elif not _is_writable(config.staging_path):
         errors.append(
-            f"staging_path is not writable: {config.staging_path}"
+            f"[paths] staging is not writable: {config.staging_path}"
         )
 
     # db_path parent
     db_parent = config.db_path.parent
     if not db_parent.exists():
         errors.append(
-            f"db_path parent directory does not exist: {db_parent}"
+            f"[paths] catalog: its folder does not exist: {db_parent}"
         )
     elif not _is_writable(db_parent):
         errors.append(
-            f"db_path parent directory is not writable: {db_parent}"
+            f"[paths] catalog: its folder is not writable: {db_parent}"
         )
 
     # ecc_redundancy_pct
@@ -1019,6 +1031,29 @@ def validate_config(config: LCSASConfig) -> list[str]:
                     "ISO 9660 label limit)",
                     config.label_prefix, ", ".join(too_long),
                 )
+
+    # Each collection's own disc types: 'stage --collection' uses these,
+    # and failed on them after 'config check' had called the config valid.
+    if config.label_prefix:
+        for coll_name, coll in sorted(config.collections.items()):
+            on = coll.media_types or (
+                (coll.media_type,) if coll.media_type else ())
+            for medium in on:
+                where = f"[collections.{coll_name}] {medium.name}"
+                try:
+                    generate_volume_label(
+                        config.label_prefix, medium.label_name, 1)
+                except ValueError:
+                    errors.append(
+                        f"{where}: label_prefix '{config.label_prefix}' is "
+                        f"too long for it; volume labels would exceed the "
+                        f"ISO 9660 32-character limit. Use a shorter prefix.")
+                if config.metadata_reserve_bytes >= medium.usable_bytes:
+                    errors.append(
+                        f"{where}: metadata_reserve_mb "
+                        f"({config.metadata_reserve_bytes / 1_048_576:g}) "
+                        f"leaves no space on it for backups "
+                        f"({medium.usable_bytes:,} bytes)")
 
     # Per-repository checks
     for name, repo in config.repositories.items():

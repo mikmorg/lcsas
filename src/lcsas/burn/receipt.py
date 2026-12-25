@@ -28,6 +28,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from lcsas.exceptions import LcsasError
 from lcsas.utils.labels import file_name_part
 
 
@@ -252,7 +253,7 @@ def _write_json(data: object, path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-class InvalidReceiptError(Exception):
+class InvalidReceiptError(LcsasError):
     """A receipt file that cannot be imported; the message says why."""
 
 

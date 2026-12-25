@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 
-from lcsas.exceptions import LcsasError
+from lcsas.exceptions import CatalogError, LcsasError
 
 _logger = logging.getLogger(__name__)
 
@@ -27,7 +27,7 @@ class SchemaVersionError(LcsasError, RuntimeError):
     older than the oldest it migrates (#822)."""
 
 
-class WedgedMigrationError(RuntimeError):
+class WedgedMigrationError(CatalogError, RuntimeError):
     """Catalog holds ``*_old`` leftovers from an interrupted migration."""
 
 # ---------------------------------------------------------------------------

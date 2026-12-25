@@ -6,9 +6,10 @@ import difflib
 import sqlite3
 
 from lcsas.db.models import Location
+from lcsas.exceptions import InputError
 
 
-class UnknownLocationError(ValueError):
+class UnknownLocationError(InputError):
     """Raised when a location name does not match any registered row.
 
     Carries the offending name and an optional list of close matches so
@@ -54,6 +55,7 @@ def create_location(
             f"Location '{name}' already exists.",
             recovery_hint="See 'lcsas location list'.",
         )
+    _refuse_other_case(conn, name)
     conn.execute(
         "INSERT INTO locations (name, description, created_at) "
         "VALUES (?, ?, ?)",
@@ -69,7 +71,7 @@ def get_location(conn: sqlite3.Connection, name: str) -> Location:
         "SELECT * FROM locations WHERE name = ?", (name,)
     ).fetchone()
     if row is None:
-        raise ValueError(f"Location '{name}' not found")
+        raise InputError(f"Location '{name}' not found")
     return _row_to_location(row)
 
 
@@ -95,6 +97,18 @@ def check_new_location_name(name: str) -> str:
     return name
 
 
+def _refuse_other_case(conn: sqlite3.Connection, name: str) -> None:
+    """Refuse a new location whose name is a registered one's but for
+    upper and lower case: discs would be counted at two places."""
+    for row in conn.execute("SELECT name FROM locations ORDER BY name"):
+        if str(row[0]).casefold() == name.casefold():
+            raise InputError(
+                f"Location '{row[0]}' is already registered; use that name, "
+                f"not '{name}'.",
+                recovery_hint=f"To spell it another way: 'lcsas location "
+                              f"rename {row[0]} {name}'.")
+
+
 def ensure_location(
     conn: sqlite3.Connection,
     name: str,
@@ -115,6 +129,7 @@ def ensure_location(
         "SELECT 1 FROM locations WHERE name = ?", (name,)
     ).fetchone() is None:
         check_new_location_name(name)
+        _refuse_other_case(conn, name)
     conn.execute(
         "INSERT OR IGNORE INTO locations (name, description, created_at) "
         "VALUES (?, ?, ?)",
@@ -217,7 +232,7 @@ def delete_location(conn: sqlite3.Connection, name: str) -> None:
     get_location(conn, name)
     refs = location_references(conn, name)
     if refs["discs"] or refs["events"]:
-        raise ValueError(
+        raise InputError(
             f"Location '{name}' is still named by {refs['discs']} disc "
             f"record(s) and {refs['events']} audit event(s); move the discs "
             "with `lcsas location move`, or rename the location instead."
@@ -241,7 +256,7 @@ def rename_location(conn: sqlite3.Connection, old: str, new: str) -> int:
     if conn.execute(
         "SELECT 1 FROM locations WHERE name = ?", (new,)
     ).fetchone() is not None:
-        raise ValueError(f"Location '{new}' already exists")
+        raise InputError(f"Location '{new}' already exists")
     conn.commit()  # start from a clean transaction boundary
     try:
         # Explicit BEGIN: the deferral lasts until the transaction ends.
@@ -284,7 +299,7 @@ def merge_location(conn: sqlite3.Connection, old: str, into: str) -> int:
     from lcsas.utils.timestamps import utc_now
 
     if old == into:
-        raise ValueError("A location cannot be merged into itself")
+        raise InputError("A location cannot be merged into itself")
     get_location(conn, old)
     get_location(conn, into)
     conn.commit()  # start from a clean transaction boundary

@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 from typing import NoReturn, Protocol
 
+from lcsas.exceptions import EccImageError, ToolError
 from lcsas.utils.subprocess import SubprocessRunnerBase
 
 _logger = logging.getLogger(__name__)
@@ -275,7 +276,7 @@ def _augment_timed_out(
         "here once more, report it with this message.",
         tool, iso_path.stem, limit,
     )
-    raise RuntimeError(
+    raise ToolError(
         f"{tool} timed out after {limit} during ECC augmentation of "
         f"{iso_path.stem}. The process was killed. Find what held it up "
         f"(another heavy job, a failing disk, too little memory), then "
@@ -639,7 +640,7 @@ class LcsasEccRunner(SubprocessRunnerBase):
             detail = "no RS03 ECC header (not an augmented image)"
         else:
             detail = stderr or "structural or I/O error"
-        raise RuntimeError(
+        raise EccImageError(
             f"lcsas-ecc {op} failed on '{iso_path.name}' "
             f"(exit {result.returncode}): {detail}"
         )

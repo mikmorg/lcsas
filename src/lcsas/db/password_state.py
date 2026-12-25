@@ -28,6 +28,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, overload
 
+from lcsas.exceptions import StagingError
 from lcsas.utils.timestamps import parse_utc, utc_now
 
 if TYPE_CHECKING:
@@ -49,7 +50,7 @@ KEEP_OLD_PASSWORD = (
 )
 
 
-class SplitDriftError(RuntimeError):
+class SplitDriftError(StagingError, RuntimeError):
     """Config split/K/N disagrees with the recorded split (KEY-08).
 
     Burning would print share instructions that contradict the split that was

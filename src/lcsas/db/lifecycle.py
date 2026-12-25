@@ -41,7 +41,7 @@ from lcsas.db.volumes import (
     get_volume_by_id,
     mark_closed,
 )
-from lcsas.exceptions import DeprecationRefusedError
+from lcsas.exceptions import DeprecationRefusedError, InputError
 from lcsas.utils.timestamps import utc_now
 
 _logger = logging.getLogger(__name__)
@@ -103,7 +103,7 @@ def _update_status(
     if not force:
         allowed = _TRANSITIONS.get(current, set())
         if status not in allowed:
-            raise ValueError(
+            raise InputError(
                 f"Invalid status transition for {volume.label}: "
                 f"{current} → {status} (allowed: {sorted(allowed)})"
             )
@@ -121,7 +121,7 @@ def _update_status(
                 at_risk = check_deprecation_safe(conn, volume_id)
                 if at_risk:
                     conn.execute("ROLLBACK TO deprecate_check")
-                    raise ValueError(_at_risk_text(volume.label, len(at_risk)))
+                    raise InputError(_at_risk_text(volume.label, len(at_risk)))
                 conn.execute(
                     "UPDATE volumes SET status = ? WHERE volume_id = ?",
                     (status, volume_id),
@@ -667,7 +667,7 @@ class VolumeLifecycle:
 
         refusal = self.may_burn(volume_id)
         if refusal is not None:
-            raise ValueError(refusal)
+            raise InputError(refusal)
         vol = get_volume_by_id(self._conn, volume_id)
         reburn = vol.status == STATUS_VERIFIED or (
             vol.status == STATUS_DEPRECATED
@@ -1211,7 +1211,7 @@ class VolumeLifecycle:
         be deleted.  Commits."""
         refusal = self.may_delete(volume_id, never_burned=never_burned)
         if refusal is not None:
-            raise ValueError(
+            raise InputError(
                 f"{get_volume_by_id(self._conn, volume_id).label} may not "
                 f"be deleted ({refusal.kind}: "
                 f"{refusal.status})"

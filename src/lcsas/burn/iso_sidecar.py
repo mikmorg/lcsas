@@ -24,12 +24,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from lcsas.burn.receipt import _write_json
+from lcsas.exceptions import LcsasError
 
 _SUFFIX = ".staged"
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
-class IsoSidecarError(Exception):
+class IsoSidecarError(LcsasError):
     """A ``.iso.staged`` file that cannot be used; the message says why."""
 
 

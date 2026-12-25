@@ -24,6 +24,7 @@ from typing import NamedTuple
 
 from lcsas.db.lifecycle import VolumeLifecycle
 from lcsas.db.models import VolumeCopy
+from lcsas.exceptions import InputError
 from lcsas.utils.timestamps import utc_now
 
 
@@ -103,7 +104,7 @@ def describe_disc(conn: sqlite3.Connection, disc: VolumeCopy) -> str:
             f"burned {(disc.burn_date or '?')[:10]}{batch}")
 
 
-class DiscChoiceError(ValueError):
+class DiscChoiceError(InputError):
     """No disc, or more than one, fits what the owner named."""
 
 
@@ -548,7 +549,7 @@ def _require_location(conn: sqlite3.Connection, location: str) -> None:
         "SELECT 1 FROM locations WHERE name = ?", (location,)
     ).fetchone()
     if registered is None:
-        raise ValueError(
+        raise InputError(
             f"Location '{location}' is not registered. Add it with "
             f"'lcsas location add {location}', then run the move again."
         )
@@ -924,10 +925,10 @@ def clean_media_batch(text: str) -> str:
     character (a newline would break every listing)."""
     name = text.strip()
     if not name:
-        raise ValueError("--media-batch: give the batch a name, for "
+        raise InputError("--media-batch: give the batch a name, for "
                          "example the lot number on the spindle.")
     if any(ord(c) < 32 or ord(c) == 127 for c in name):
-        raise ValueError("--media-batch: the name may not contain a "
+        raise InputError("--media-batch: the name may not contain a "
                          "control character such as a newline or tab.")
     return name
 

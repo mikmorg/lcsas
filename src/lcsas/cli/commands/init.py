@@ -36,6 +36,11 @@ def cmd_init(args: argparse.Namespace) -> int:
     if db_path is None:
         db_path = _resolve_db_path(args, config)
 
+    existed = db_path.is_file() and db_path.stat().st_size > 0
+    done = (f"The LCSAS catalog at {db_path} already exists; its records "
+            "were not changed." if existed else
+            f"Initialized the LCSAS catalog at {db_path}")
+
     # Ensure parent directory exists (XDG paths may not exist yet)
     db_path.parent.mkdir(parents=True, exist_ok=True)
     with _open_catalog(args, db_path=db_path, mode="create") as conn:
@@ -49,7 +54,7 @@ def cmd_init(args: argparse.Namespace) -> int:
                     config.default_location, "[defaults] location",
                 )
             except ValueError as exc:
-                logger.info(f"Initialized the LCSAS catalog at {db_path}")
+                logger.info(done)
                 logger.error(f"{exc} Fix it in the config, then run "
                              "'lcsas init' again.")
                 return 1
@@ -60,5 +65,5 @@ def cmd_init(args: argparse.Namespace) -> int:
                 logger.info(
                     f"Registered the default location from the config: {name}"
                 )
-    logger.info(f"Initialized the LCSAS catalog at {db_path}")
+    logger.info(done)
     return 0

@@ -9,6 +9,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from lcsas.exceptions import ToolError
+
 _logger = logging.getLogger(__name__)
 
 
@@ -107,7 +109,7 @@ class SubprocessRunnerBase:
         pipeline.
         """
         if shutil.which(self._binary) is None:
-            raise RuntimeError(
+            raise ToolError(
                 f"Required tool '{self._binary}' not found on PATH. "
                 f"Install it before continuing."
             )
@@ -139,7 +141,7 @@ class SubprocessRunnerBase:
             exc.timeout,
             operation,
         )
-        raise RuntimeError(
+        raise ToolError(
             f"{tool_name} timed out after {exc.timeout}s during {operation}. "
             f"The process was killed."
         ) from exc

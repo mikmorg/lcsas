@@ -15,6 +15,7 @@ from lcsas.cli.common import (
     _resolve_device,
     _unknown_location_msg,
 )
+from lcsas.exceptions import EccImageError
 from lcsas.log import get_logger
 
 logger = get_logger()
@@ -717,6 +718,11 @@ def cmd_verify(args: argparse.Namespace) -> int:
                 ok = ecc_runner.verify_iso(iso_path)
                 iso_how = "ECC"
                 logger.info(f"  ECC verify: {'PASS' if ok else 'FAIL'}")
+            except EccImageError as e:
+                # The image is at fault, not the tool.
+                ok = False
+                iso_how = "ECC"
+                logger.info(f"  ECC verify: FAIL ({e})")
             except (FileNotFoundError, RuntimeError) as e:
                 # No usable ECC tool — fall back to SHA-256.
                 logger.info(
@@ -858,7 +864,11 @@ def _verify_all(conn: sqlite3.Connection, args: argparse.Namespace, config: Any)
 
         if ecc_available:
             assert ecc_runner is not None  # mypy hint
-            ok = ecc_runner.verify_iso(iso_path)
+            try:
+                ok = ecc_runner.verify_iso(iso_path)
+            except EccImageError as e:
+                ok = False
+                logger.info(f"  {vol.label}: {e}")
             verify_kind = "ECC"
         else:
             # SHA-256 fallback path.  No recorded hash → skip (don't

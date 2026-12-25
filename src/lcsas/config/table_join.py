@@ -75,7 +75,7 @@ from lcsas.db.repos import (
     holds_recorded_key,
     same_mirror_path,
 )
-from lcsas.exceptions import ConfigError
+from lcsas.exceptions import ConfigError, InputError
 
 if TYPE_CHECKING:
     from lcsas.config.settings import LCSASConfig, RepositoryConfig
@@ -96,7 +96,7 @@ class Reads(enum.IntEnum):
     KEY_FILES = 2
 
 
-class TableRefusedError(ValueError):
+class TableRefusedError(InputError):
     """Joining a repository table would be a guess.  ``str()`` is the
     whole owner sentence; it names every candidate."""
 

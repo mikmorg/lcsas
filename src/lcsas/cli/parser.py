@@ -365,26 +365,27 @@ def build_parser() -> argparse.ArgumentParser:
     # --- status ---
     status_p = subparsers.add_parser("status", help="Show archive status summary.")
     status_p.set_defaults(func=cmd_status)
-    status_p.add_argument("--stale-discs", dest="stale_copies",
+    status_mode = status_p.add_mutually_exclusive_group()
+    status_mode.add_argument("--stale-discs", dest="stale_copies",
                           action="store_true", default=False,
                           help="List discs never verified or not "
                                "verified within the threshold.")
     status_p.add_argument("--older-than-days", type=int, default=365,
                           help="Staleness threshold in days for --stale-discs "
                                "and the summary warning (default: 365).")
-    status_p.add_argument("--media-batch", type=str, default=None,
+    status_mode.add_argument("--media-batch", type=str, default=None,
                           metavar="NAME",
                           help="List every disc from this media batch, "
                                "with its location and status: after a "
                                "read error, the discs that may fail "
                                "next.")
-    status_p.add_argument("--redundancy", action="store_true", default=False,
+    status_mode.add_argument("--redundancy", action="store_true", default=False,
                           help="Blast-radius report: under-replicated packs "
                                "grouped by the volume holding them.")
     status_p.add_argument("--min-copies", type=int, default=2,
                           help="The fewest copies (discs in service) of each "
                                "pack --redundancy accepts (default: 2).")
-    status_p.add_argument("--json", action="store_true", default=False,
+    status_mode.add_argument("--json", action="store_true", default=False,
                           help="Print the summary as one JSON document on "
                                "stdout (messages go to stderr), with the "
                                "volumes waiting to be burned per location. "
@@ -1093,11 +1094,11 @@ def build_parser() -> argparse.ArgumentParser:
     verify_p.add_argument("--device", default=None,
                           help="Optical drive device (overrides config; "
                                "default /dev/sr0 when neither is set).")
-    verify_p.add_argument("--mark-verified", action="store_true", default=False,
+    verify_mode.add_argument("--mark-verified", action="store_true", default=False,
                           help="Manually mark the volume as verified (remote "
                                "workflow). Needs --location when the volume "
                                "has no disc recorded.")
-    verify_p.add_argument("--mark-failed", action="store_true", default=False,
+    verify_mode.add_argument("--mark-failed", action="store_true", default=False,
                           help="Record that a disc of the volume failed a "
                                "check done elsewhere, without reading it. "
                                "Needs --location when the volume has discs "

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 
 from lcsas.config.media import ISO_MAX_FILE_BYTES
+from lcsas.exceptions import InputError
 
 _logger = logging.getLogger(__name__)
 
@@ -113,7 +114,7 @@ def estimate_volumes_needed(
 
     usable = int(capacity * (100 - ecc_overhead_pct) / 100) - reserved
     if usable <= 0:
-        raise ValueError(
+        raise InputError(
             f"No usable capacity: capacity={capacity}, "
             f"ecc={ecc_overhead_pct}%, reserved={reserved}"
         )

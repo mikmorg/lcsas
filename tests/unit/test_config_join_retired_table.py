@@ -292,7 +292,7 @@ def test_retire_names_the_set_by_its_catalog_id_once_retired(
         "catalog ID joins it to it, and a retired repository is never "
         "joined to a table by its name alone, so 'lcsas stage' and 'lcsas "
         "meta build' refuse while the block is there. To keep it retired, "
-        "remove the block.")
+        "remove the table.")
 
     caplog.clear()
     assert main([*base, "repo", "retire", "photos"]) == 0
@@ -300,7 +300,7 @@ def test_retire_names_the_set_by_its_catalog_id_once_retired(
     assert (f"Re-enable with `lcsas repo activate {repo_id}`."
             in caplog.text)
     assert refused_block in caplog.text
-    assert "block can stay in your config" not in caplog.text
+    assert "table can stay in your config" not in caplog.text
 
     # Now the name is refused; the catalog ID reaches it.
     caplog.clear()

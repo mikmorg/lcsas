@@ -25,8 +25,8 @@ You need:
   and two more for the META discs.
 - A printer, for the cards.
 - Free space on one filesystem for the mirrors (about the size of your
-  backed-up data) and for the staging area (up to the size of one blank
-  disc for each volume you stage in one go).
+  backed-up data) and for the staging area (the size of one blank disc for
+  each volume you stage in one go, and one more).
 
 The words this page uses:
 
@@ -280,7 +280,8 @@ archive. Then it says that it registered the location `Home_Shelf` (the
 `location` of the config) and where it made the master catalog.
 
 Run `lcsas init` once, for a new archive. Never run it again to "repair" an
-archive that already has discs: it makes an empty catalog. If the master
+archive that already has discs: where the catalog file is gone, it makes an
+empty one. If the master
 catalog is ever lost, it is rebuilt from the discs; see "The master catalog
 is lost" in [occasional-tasks.md](occasional-tasks.md).
 
@@ -436,6 +437,9 @@ command only shows the plan and the space it needs:
 lcsas stage --dry-run
 lcsas stage
 ```
+
+When it needs more space than is free, stage a few volumes at a time: `lcsas
+stage --max-volumes 2`, burn them, clear the staging area, and stage again.
 
 `stage` prints the burn session and the ISO images it made. For a 25 GB
 disc this takes a while: every pack is read and checked. An ISO image is

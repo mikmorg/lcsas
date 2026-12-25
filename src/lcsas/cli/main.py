@@ -9,9 +9,12 @@ recovery and estate cards) stays here: it is frozen.
 from __future__ import annotations
 
 import argparse
+import sqlite3
+import subprocess
 import sys
 import textwrap
 import traceback
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from lcsas.cli.commands.key import _write_private_file  # noqa: F401 - re-exported
@@ -615,6 +618,21 @@ def main(argv: list[str] | None = None) -> int:
             logger.error("%s", e)
             if e.recovery_hint:
                 logger.error("Hint: %s", e.recovery_hint)
+        elif isinstance(e, _worded_errors()):
+            logger.error("%s", e)
+        elif isinstance(e, subprocess.CalledProcessError):
+            # The program's own messages were logged where it was run.
+            program = e.cmd if isinstance(e.cmd, str) else str(e.cmd[0])
+            logger.error("%s failed (exit code %s). Its messages are above.",
+                         Path(program).name, e.returncode)
+        elif isinstance(e, sqlite3.Error):
+            logger.error("The catalog could not be read or written: %s.", e)
+            logger.error(
+                "Hint: check the free space and the permissions of the "
+                "catalog's folder ([paths] catalog in lcsas.toml), and "
+                "whether another program has the file open.")
+            if getattr(args, "verbose", False):
+                traceback.print_exc()
         elif isinstance(e, OSError) and e.filename is not None:
             # #968: a file or folder the owner named that cannot be read
             # or written: say which and why, not "Unexpected error".
@@ -633,6 +651,19 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     finally:
         use_collections(None)
+
+
+def _worded_errors() -> tuple[type[Exception], ...]:
+    """The refusals that are no :class:`LcsasError` because their modules
+    are also run without the rest of LCSAS: each message is a sentence
+    for the owner."""
+    from lcsas.keyshare.slip39 import KeyShareError
+    from lcsas.meta.builder import MetaBuildError
+    from lcsas.meta.upstream import UpstreamError
+    from lcsas.staging.builder import CorruptPacksError, MissingPacksError
+
+    return (CorruptPacksError, KeyShareError, MetaBuildError,
+            MissingPacksError, UpstreamError)
 
 
 if __name__ == "__main__":

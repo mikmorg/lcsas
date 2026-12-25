@@ -8,6 +8,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 from lcsas.db.models import Repository
+from lcsas.exceptions import InputError
 
 # Valid values for ``repositories.status`` (schema v10).
 #
@@ -76,7 +77,7 @@ def get_repo(conn: sqlite3.Connection, repo_id: str) -> Repository:
         "SELECT * FROM repositories WHERE repo_id = ?", (repo_id,)
     ).fetchone()
     if row is None:
-        raise ValueError(f"Repository '{repo_id}' not found")
+        raise InputError(f"Repository '{repo_id}' not found")
     return _row_to_repo(row)
 
 
@@ -95,7 +96,7 @@ def get_repo_by_name(conn: sqlite3.Connection, name: str) -> Repository | None:
         return None
     if len(rows) > 1:
         ids = ", ".join(r["repo_id"] for r in rows)
-        raise ValueError(
+        raise InputError(
             f"More than one repository in the catalog is named '{name}' "
             f"(IDs: {ids})."
         )
@@ -157,7 +158,7 @@ def set_repo_status(
             the repository does not exist.
     """
     if status not in REPO_STATUSES:
-        raise ValueError(
+        raise InputError(
             f"Invalid repository status '{status}'. "
             f"Expected one of: {', '.join(REPO_STATUSES)}"
         )
@@ -200,7 +201,7 @@ def delete_repo(conn: sqlite3.Connection, repo_id: str) -> None:
         "SELECT COUNT(*) FROM packs WHERE repo_id = ?", (repo_id,)
     ).fetchone()
     if row and row[0] > 0:
-        raise ValueError(
+        raise InputError(
             f"Repository '{repo_id}' has {row[0]} associated pack(s). "
             "Remove all packs before deleting the repository."
         )

@@ -17,6 +17,7 @@ import sqlite3
 from collections.abc import Sequence
 
 from lcsas.db.models import MetaDisc
+from lcsas.exceptions import InputError
 from lcsas.utils.timestamps import utc_now
 
 #: The label of every meta disc: its ISO volume ID, and what the owner
@@ -97,7 +98,7 @@ def record_meta_disc(
 
     if conn.execute("SELECT 1 FROM locations WHERE name = ?",
                     (location,)).fetchone() is None:
-        raise ValueError(
+        raise InputError(
             f"Location '{location}' is not registered. Add it with "
             f"'lcsas location add {location}', or name a registered one "
             f"('lcsas location list')."
@@ -193,7 +194,7 @@ def move_meta_disc(
     Commits."""
     if conn.execute("SELECT 1 FROM locations WHERE name = ?",
                     (to_location,)).fetchone() is None:
-        raise ValueError(
+        raise InputError(
             f"Location '{to_location}' is not registered. Add it with "
             f"'lcsas location add {to_location}', then run the move again."
         )

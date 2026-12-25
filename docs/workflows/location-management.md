@@ -617,8 +617,8 @@ Key behaviours derived from the schema (the `locations` and
 `volume_copies` table DDL in `src/lcsas/db/schema.py`):
 
 - `locations.name` is the primary key, used directly as the foreign key
-  in `volume_copies` and `volume_events`. Renaming a location requires a
-  cascading update (not implemented — see Gaps).
+  in `volume_copies` and `volume_events`. `lcsas location
+  rename` updates them all in one transaction.
 - `volumes.location` is the location the volume was **staged for**
   (`stage --for-location`, a collection's location, or
   `[defaults] location`; the DDL default is `Home_Shelf`). Where the

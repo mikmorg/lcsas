@@ -16,6 +16,7 @@ from lcsas.cli.common import (
     _validate_config_or_exit,
 )
 from lcsas.config.restage import ANY_LOCATION, stage_command
+from lcsas.exceptions import InputError
 from lcsas.log import get_logger
 
 if TYPE_CHECKING:
@@ -99,25 +100,25 @@ def _stage_collection_and_fill(
             ) if given
         ]
         if clash:
-            raise ValueError(
+            raise InputError(
                 f"--collection {name} sets the repositories, the location "
                 f"and the media type; do not also pass {', '.join(clash)}."
             )
         collection = config.collections.get(name)
         if collection is None:
             known = ", ".join(sorted(config.collections)) or "none"
-            raise ValueError(
+            raise InputError(
                 f"Unknown collection '{name}': the config has no "
                 f"[collections.{name}] table (its collections: {known})."
             )
         problems = collection_password_errors(config, [name])
         if problems:
-            raise ValueError("; ".join(problems))
+            raise InputError("; ".join(problems))
     min_fill = getattr(args, "min_fill", None)
     if min_fill is None:
         return collection, collection.min_fill_pct if collection else 0.0
     if not 0 <= min_fill <= 100:
-        raise ValueError(f"--min-fill must be between 0 and 100, not {min_fill:g}")
+        raise InputError(f"--min-fill must be between 0 and 100, not {min_fill:g}")
     return collection, float(min_fill)
 
 
@@ -131,7 +132,7 @@ def _stage_max_volumes(
     if max_volumes is None:
         return collection.max_volumes if collection else None
     if max_volumes < 1:
-        raise ValueError(f"--max-volumes must be 1 or more, not {max_volumes}")
+        raise InputError(f"--max-volumes must be 1 or more, not {max_volumes}")
     return int(max_volumes)
 
 
@@ -364,6 +365,14 @@ def cmd_stage(args: argparse.Namespace) -> int:
                 valid = ", ".join(m.name for m in MediaType)
                 logger.error(f"Unknown media type '{args.media}'. "
                              f"Valid types: {valid}")
+                return 1
+            if config.metadata_reserve_bytes >= media_type.usable_bytes:
+                logger.error(
+                    f"--media {media_type.name}: metadata_reserve_mb "
+                    f"({config.metadata_reserve_bytes / 1_048_576:g}) leaves "
+                    f"no space on it for backups "
+                    f"({media_type.usable_bytes:,} bytes). Nothing was "
+                    f"staged.")
                 return 1
 
         for_location = args.for_location

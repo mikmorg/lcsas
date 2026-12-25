@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Protocol
 
 from lcsas.config.media import ISO_MAX_FILE_BYTES
+from lcsas.exceptions import StagingError, ToolError
 from lcsas.utils.subprocess import SubprocessRunnerBase
 
 _logger = logging.getLogger(__name__)
@@ -36,7 +37,7 @@ class MediaStatus(StrEnum):
     UNKNOWN = "unknown"
 
 
-class OversizeFileError(Exception):
+class OversizeFileError(StagingError):
     """A file in the staging tree is too large to store single-extent in ISO 9660.
 
     ISO 9660 Level 3 splits a >4 GiB file across multiple extents, which
@@ -421,12 +422,12 @@ class SubprocessXorrisoRunner(SubprocessRunnerBase):
         except subprocess.TimeoutExpired as exc:
             self._handle_timeout("xorriso", "listing the ISO's files", exc)
         except FileNotFoundError:
-            raise RuntimeError(
+            raise ToolError(
                 f"Required tool '{self._binary}' not found on PATH."
             ) from None
         if result.returncode != 0:
             tail = " ".join((result.stderr or "").strip().splitlines()[-3:])
-            raise RuntimeError(
+            raise ToolError(
                 f"xorriso could not list the files of {iso_path.name} "
                 f"(exit {result.returncode}): {tail}"
             )
@@ -479,7 +480,7 @@ class SubprocessXorrisoRunner(SubprocessRunnerBase):
             _translate_burn_error(exc.stderr or "", device)
             raise
         except FileNotFoundError:
-            raise RuntimeError(
+            raise ToolError(
                 f"Required tool '{self._binary}' not found on PATH. "
                 f"Install xorriso before burning."
             ) from None

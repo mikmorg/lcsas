@@ -149,6 +149,12 @@ for arg in "$@"; do
 done
 
 if [ "$inject_config" -eq 1 ] && [ -f "$CONFIG" ]; then
+    in_a_mount "$CONFIG" || {
+        echo "lcsas: LCSAS_CONFIG ($CONFIG) is outside the folders the" \
+             "container sees. Keep it under LCSAS_ROOT ($ROOT), or add its" \
+             "folder to LCSAS_EXTRA." >&2
+        exit 2
+    }
     exec docker run "${args[@]}" "$IMAGE" --config "$CONFIG" "$@"
 fi
 

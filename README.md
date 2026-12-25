@@ -537,14 +537,13 @@ lcsas disc destroy --lost ARCHIVE_MD100_2026_0001 Offsite_Safe
 
 #### Restoring a Single Directory
 
-Rustic supports path-based filters at restore time:
+Restore the snapshot as above, but name a folder that keeps the pack cache. Then rustic restores a folder of it from that cache, written `SNAPSHOT:FOLDER`:
 
 ```bash
-# Restore only /srv/family2 from the snapshot
-rustic restore abc123def456 /srv/restored \
-  --repo /path/to/restore/cache \
-  --password-file /root/passwords/family.txt \
-  --filter /srv/family2
+lcsas restore exec abc123def456 /srv/restored --repo family --cache-dir /srv/restore-cache
+rustic restore abc123def456:/srv/family2 /srv/family2-restored \
+  --repo /srv/restore-cache \
+  --password-file /root/passwords/family.txt
 ```
 
 ### The master catalog is lost
@@ -577,7 +576,7 @@ The rebuild makes a new catalog: it refuses a file at `--output` that already ho
 
 ## Restoring After a Disaster (Meta Disc)
 
-LCSAS archive discs are encrypted and deduplicated — restoring from them requires `rustic`, `xorriso`, Python, and the LCSAS source code. If your archival machine is lost, those tools may not be available on the machine you restore on.
+LCSAS archive discs are encrypted and deduplicated — restoring from them needs a program that can read them. If your archival machine is lost, the machine you restore on may have none.
 
 The **meta disc** solves this by bundling *everything* needed for a restore onto a single extra disc, burned alongside your data volumes and kept at each location. The **only** thing not included is your password, which must be stored separately.
 
@@ -670,11 +669,8 @@ make fetch-recovery   # one-time: ~600 MB download (6 targets × rustic + python
 lcsas meta build --output /mnt/staging/meta
 ```
 
-If you skip `make fetch-recovery`, the meta disc falls back to a
-single-arch build that only contains binaries for the host architecture
-(today's behavior).  A cross-arch restore from that meta disc requires
-the heir to install `rustic` + `python3` from the target
-platform's package manager.
+If you skip `make fetch-recovery`, the build stops and lists what is
+missing.
 
 ### Tier 1 (`lcsas-restore`) cross-platform coverage
 

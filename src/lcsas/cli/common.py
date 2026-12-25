@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+from lcsas.exceptions import InputError
 from lcsas.log import get_logger
 
 if TYPE_CHECKING:
@@ -525,9 +526,9 @@ def _resolve_repo_names_to_ids(
     #1156): a ``[repos.<name>]`` table name means its table's repository,
     any other word a catalog name or ID.  Nothing but the catalog and
     lcsas.toml is read (#427).  Returns ``None`` when *names* is ``None``
-    (no filter).  Logs a warning for names that don't map to any
-    registered repository.  Raises ValueError when a name matches more
-    than one repository (#685), or names a refused table.
+    (no filter).  Raises InputError when a name maps to no registered
+    repository, with a warning for each such name; when one matches more
+    than one repository (#685); or when it names a refused table.
     """
     if names is None:
         return None
@@ -535,18 +536,23 @@ def _resolve_repo_names_to_ids(
 
     join = TableJoin.of(conn, config, reads=Reads.NONE)
     ids: list[str] = []
+    bad: list[str] = []
     for n in names:
         repo = join.find(n)
         if repo is None:
+            bad.append(n)
             logger.warning("%s", _unresolved_repo_warning(conn, n, config))
         else:
-            ids.append(repo.repo_id)
-    if not ids:
-        # #1009: the warnings above say why for each (#997: one may be
-        # registered and wait for 'lcsas scan'), so not "none exist".
-        raise ValueError(
-            f"None of the repositories given can be used: "
-            f"{', '.join(names)} (see above). Nothing was done."
+            if repo.repo_id not in ids:
+                ids.append(repo.repo_id)
+    if bad:
+        # As 'scan --repo' (#516): a stage without the mistyped one made
+        # discs that lack a repository the owner asked for.  #1009: the
+        # warnings above say why for each (#997: one may be registered and
+        # wait for 'lcsas scan'), so not "none exist".
+        raise InputError(
+            f"These repositories cannot be used: "
+            f"{', '.join(bad)} (see above). Nothing was done."
         )
     return ids
 

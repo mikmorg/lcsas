@@ -851,7 +851,8 @@ class ReceiptImport:
         return Imported.FAILED_DISC if verify_failed else Imported.DISC
 
     def _record_passed_check(
-        self, vol: Volume, discs: Sequence[VolumeCopy], receipt_file: str,
+        self, vol: Volume, discs: Sequence[VolumeCopy],
+        receipt_file: str | Path,
         detail: str, *, checked_at: str, iso_sha256: str | None,
         iso_size_bytes: int | None, media_batch: str,
     ) -> None:
