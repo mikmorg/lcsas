@@ -147,6 +147,23 @@ longer prints that line and `lcsas location list` shows the location as
 the newest backup**; `lcsas status` says so in a line that starts `Next:
 offsite is behind`. Do the rounds one after the other, not a month apart.
 
+**Finish the rounds of `offsite` first, then stage `home`.** A later round
+gets higher numbers than the discs staged before it. With `home` staged in
+between, it has nothing new after the last round, and the highest number
+of the archive is then a disc of `offsite`, which can be behind. So while
+`offsite` needs more than one round, do not use `lcsas-stage-all`: repeat
+
+```bash
+lcsas stage --collection offsite
+```
+
+with steps 4 to 7 for each round, until it no longer says `Staging ... of
+the ... planned volumes`. Then `lcsas stage --collection home`. When that
+would leave `home` without the new backups for too long, stage `home` first
+as well; when it then has nothing new after the last round, the estate card
+still names the location to start with (print it again when `lcsas status`
+asks for it), and a disc that lacks newer backups says so on the screen.
+
 ### 4. Copy the ISO images to the writer computer
 
 On the server, write down the hash of every ISO image:
@@ -338,7 +355,8 @@ The same steps, from 1. What is different:
   the oldest.
 - With `max_volumes`, one cycle can be several rounds
   ([step 3](#3-stage-each-collection-on-the-server)): go on until `lcsas
-  location list` shows the location as `all current`.
+  location list` shows the location as `all current`, and stage `home`
+  after the last one.
 - After a password change ([how](occasional-tasks.md#change-a-password)), stage
   each collection once with `--partial`, as soon as a backup has added
   something: until a location has a disc staged after the change, every disc

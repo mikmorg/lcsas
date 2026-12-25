@@ -626,6 +626,42 @@ def _outside_collections(
     return found
 
 
+def _one_location_packs(
+    conn: sqlite3.Connection, config: LCSASConfig | None,
+    join: TableJoin | None,
+) -> list[Pack]:
+    """The packs with two or more discs, all at one location, that are
+    meant to be at a second one too.
+
+    With collections: those of a repository that collections of two or
+    more locations list.  Without: every one, once the archive keeps
+    discs at two or more locations.  An archive, or a repository, kept
+    at one place on purpose is not named at every ``status``."""
+    from lcsas.db.queries import get_one_location_packs
+
+    packs = get_one_location_packs(conn)
+    if not packs:
+        return []
+    if config is None or not config.collections:
+        (places,) = conn.execute(
+            "SELECT COUNT(DISTINCT location) FROM volume_copies "
+            "WHERE status = 'ACTIVE'").fetchone()
+        return packs if places > 1 else []
+    if join is None:
+        return []
+    listed: dict[str, set[str]] = {}
+    for collection in config.collections.values():
+        for name in collection.repos:
+            try:
+                repo = join.find(name)
+            except ValueError:
+                continue
+            if repo is not None:
+                listed.setdefault(repo.repo_id, set()).add(
+                    collection.location)
+    return [p for p in packs if len(listed.get(p.repo_id, ())) > 1]
+
+
 class LocationBehind(NamedTuple):
     """#1314: a collection's location that lacks packs a stage for it
     would take now."""
@@ -1133,6 +1169,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
         to_stage = stageable_pack_count(conn)
         # #1314: the collections whose location lacks packs.
         behind = locations_behind(conn, config, status_join)
+        one_location = _one_location_packs(conn, config, status_join)
         # #1318: the active repositories no collection lists.
         outside = _outside_collections(config, status_join)
         # #1318: what a location that keeps discs lacks of a retired
@@ -1461,6 +1498,17 @@ def _cmd_status(args: argparse.Namespace) -> int:
             _size_text(sum(p.size_bytes for p in single_disc_packs)),
             stage_command(ANY_LOCATION),
             single_tail,
+        )
+    if one_location:
+        # Two discs, so not in the lines above (#1322: the extra copies
+        # on a stage's last disc are at its own location).
+        logger.warning(
+            "WARNING: %d pack(s) (%s) have two or more discs, but all at "
+            "one location: one fire or theft there takes every copy. "
+            "'lcsas location list' shows which location lacks packs; the "
+            "second place gets them from a stage for it, then a burn.",
+            len(one_location),
+            _size_text(sum(p.size_bytes for p in one_location)),
         )
     if stale_count > 0:
         logger.warning(

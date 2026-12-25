@@ -124,7 +124,7 @@ libSystem. See [`../history/CROSS_PLATFORM_META_RFC.md`](../history/CROSS_PLATFO
   interoperability.
 - **KEY-08 — Shamir password split:** the `key_escrow` table records a Shamir
   split (K/N threshold + SLIP-0039 identifier); `lcsas-shares` performs the
-  split/combine. The catalog (schema v10) includes this table.
+  split/combine. The catalog (schema v12) includes this table.
 
 ---
 

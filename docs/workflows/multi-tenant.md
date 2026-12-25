@@ -7,7 +7,7 @@ pack is rustic-encrypted with the repository's own key before LCSAS
 sees it. The catalog tags every pack, snapshot, and volume link
 with `repo_id` so burn, restore, and consolidation scope cleanly.
 
-The `repositories` table (schema v10) holds `repo_id` (UUID), `name`,
+The `repositories` table (schema v12) holds `repo_id` (UUID), `name`,
 `mirror_path`, `encryption_key_id` (auto-detected from the mirror's
 `keys/` directory — `read_repo_key_ids` in `src/lcsas/utils/fs.py`), and
 `status` (`active` | `retired` — see

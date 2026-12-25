@@ -2,7 +2,7 @@
 
 First-time setup and ongoing config management: create the SQLite catalog and validate a TOML config. These run before any scan/stage/burn cycle.
 
-Schema version is 10 (`CURRENT_SCHEMA_VERSION` in `src/lcsas/db/schema.py`); the TOML loader resolves relative paths against the config file's parent dir (`src/lcsas/config/settings.py`).
+Schema version is 12 (`CURRENT_SCHEMA_VERSION` in `src/lcsas/db/schema.py`); the TOML loader resolves relative paths against the config file's parent dir (`src/lcsas/config/settings.py`).
 
 **Where the config and the catalog come from (#964).** Every command finds its config the same way, before it runs (`_look_up_config` in `src/lcsas/cli/common.py`, called once by `main`):
 
@@ -51,7 +51,7 @@ An empty catalog gives every repository a new id on `repo add`, and `scan` then 
 
 **Expected outcome:**
 - A valid SQLite file exists at `--catalog` with tables `schema_version`, `volumes`, `repositories`, `packs`, `volume_packs`, `snapshots`, `locations`, `volume_copies`, `burn_sessions`, `session_volumes`, `volume_events`, `key_escrow`.
-- `SELECT MAX(version) FROM schema_version` returns `CURRENT_SCHEMA_VERSION` (currently `10`).
+- `SELECT MAX(version) FROM schema_version` returns `CURRENT_SCHEMA_VERSION` (currently `12`).
 - Idempotent — re-running against an existing catalog is a no-op and returns 0.
 
 **Variant axes that apply:**
