@@ -193,11 +193,11 @@ def test_a_location_differing_only_in_case_is_refused() -> None:
 
 def test_one_wrong_repo_name_stops_the_command() -> None:
     from lcsas.cli.common import _resolve_repo_names_to_ids
-    from lcsas.db.repos import create_repo
+    from lcsas.db.repos import register_repo
 
     conn = get_connection(":memory:")
     create_all(conn)
-    create_repo(conn, "id-fam", "fam", "/m/fam", "k")
+    register_repo(conn, "id-fam", "fam", "/m/fam", "k")
     assert _resolve_repo_names_to_ids(conn, ["fam", "fam"]) == ["id-fam"]
     with pytest.raises(exc.InputError, match="cannot be used: fma"):
         _resolve_repo_names_to_ids(conn, ["fam", "fma"])

@@ -1141,11 +1141,13 @@ class TestKeyRouter:
 class TestWritePrivateFile:
     def test_refuses_existing(self, tmp_path: Path) -> None:
         from lcsas.cli.main import _write_private_file
+        from lcsas.exceptions import InputError
 
         target = tmp_path / "exists"
         target.write_bytes(b"old")
-        with pytest.raises(FileExistsError):
+        with pytest.raises(InputError, match="never overwritten"):
             _write_private_file(target, b"new")
+        assert target.read_bytes() == b"old"
 
 
 # --------------------------------------------------------------------------

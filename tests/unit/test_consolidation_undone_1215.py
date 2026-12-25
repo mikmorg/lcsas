@@ -96,6 +96,8 @@ def test_deleting_the_last_new_volume_releases_the_sources(
         # A ghost: its session was closed without it.
         conn = get_connection(db)
         conn.execute("UPDATE burn_sessions SET status = 'CLEANED'")
+        conn.execute("UPDATE volumes SET created_at = "
+                     "'2020-01-01T00:00:00.000+00:00' WHERE label = ?", (new,))
         conn.commit()
         conn.close()
     assert main(["--config", cfg, *argv]) == 0, caplog.text

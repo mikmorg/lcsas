@@ -195,8 +195,8 @@ def test_all_with_a_retired_repository_whose_mirror_is_gone(
 
 def test_named_volume_with_a_gone_mirror_is_refused_cleanly(
         archive, caplog, tmp_path):  # noqa: F811
-    """Named by label, the same volume is refused with the stage's reason
-    and nothing changes (it used to end as an 'Unexpected error')."""
+    """Named by label, the same volume is refused before the question and
+    nothing changes (#1215; it used to end as an 'Unexpected error')."""
     cfg, db = archive
     conn = get_connection(db)
     register_repo(conn, "old", "Old", str(tmp_path / "gone-mirror"))
@@ -215,7 +215,7 @@ def test_named_volume_with_a_gone_mirror_is_refused_cleanly(
 
     rc = _run(cfg, "RET_0", "--media-type", "TEST_TINY", "--execute")
     assert rc == 1
-    assert "Staging failed: Mirror for repository 'old' is unavailable" in caplog.text
-    assert "The source volumes were not changed" in caplog.text
+    assert "RET_0 hold(s) packs of a retired repository" in caplog.text
+    assert "Nothing was staged" in caplog.text
     assert "Unexpected error" not in caplog.text
     assert _statuses(db)["RET_0"] == "VERIFIED"

@@ -643,8 +643,9 @@ class TestStatusJson:
 
     def test_json_with_report_flags_is_refused(self, tmp_path, capsys):
         cfg, _db = _setup(tmp_path)
-        assert main(["--config", str(cfg), "status", "--json",
-                     "--redundancy"]) == 1
+        with pytest.raises(SystemExit) as stop:
+            main(["--config", str(cfg), "status", "--json", "--redundancy"])
+        assert stop.value.code == 2
 
 
 # --- repo list ---------------------------------------------------------------

@@ -177,13 +177,13 @@ class TestResolveRepoNamesToIds:
         with pytest.raises(ValueError, match="These repositories cannot be used"):
             _resolve_repo_names_to_ids(conn, ["typo_name", "bogus"])
 
-    def test_partial_valid_returns_valid_only(self):
+    def test_one_unknown_name_refuses_them_all(self):
+        """#1222: it went on without the unknown one."""
         from lcsas.cli.main import _resolve_repo_names_to_ids
 
         conn = _mem_conn()
         register_repo(conn, "family", "Family", "/mnt/mirror/family")
         register_repo(conn, "work", "Work", "/mnt/mirror/work")
 
-        ids = _resolve_repo_names_to_ids(conn, ["Family", "nonexistent"])
-        assert ids is not None
-        assert len(ids) == 1
+        with pytest.raises(ValueError, match="cannot be used: nonexistent"):
+            _resolve_repo_names_to_ids(conn, ["Family", "nonexistent"])

@@ -37,7 +37,7 @@ def _validate_config_or_exit(config: object, skip_staging: bool = False) -> bool
 
     errors = validate_config(config)
     if skip_staging:
-        errors = [e for e in errors if "staging_path" not in e]
+        errors = [e for e in errors if not e.startswith("[paths] staging ")]
     if errors:
         logger.error(
             "Configuration has %d error(s) — fix before running this command:",
