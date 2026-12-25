@@ -2297,7 +2297,9 @@ class TestFailedBurnNextStep:
     ):
         """A check that failed and a later one that passed, given newest
         first, before the burn's receipt: the pass is the newest result,
-        so nothing needs a re-burn."""
+        so nothing needs a re-burn.  A check burns nothing: the one disc
+        keeps its burn date (#1216; it was recorded as a second disc that
+        replaced it)."""
         tmp_path, cfg, db = staged_env
         passed = _good("VOL_NEW", "Bank_Box")
         _receipt(tmp_path, "pass.json", passed)
@@ -2312,9 +2314,9 @@ class TestFailedBurnNextStep:
         conn = get_connection(db)
         try:
             assert [tuple(r) for r in conn.execute(
-                "SELECT status, burn_date FROM volume_copies ORDER BY id"
-            )] == [("DEPRECATED", "2026-04-14T12:00:00+00:00"),
-                   ("ACTIVE", "2026-04-25T12:00:00+00:00")]
+                "SELECT status, substr(burn_date, 1, 19), "
+                "substr(last_verified_at, 1, 19) FROM volume_copies"
+            )] == [("ACTIVE", "2026-04-14T12:00:00", "2026-04-25T12:00:00")]
         finally:
             conn.close()
         capsys.readouterr()
