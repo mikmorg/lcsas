@@ -216,9 +216,9 @@ class TestRetireWarnsWhenStillInConfig:
             ["--config", str(cfg), "--catalog", str(db), "repo", "retire", repo_id]
         ) == 0
         assert "still listed as" not in caplog.text
-        assert ("Its [repos.family] block can stay in your config while you "
+        assert ("Its [repos.family] table can stay in your config while you "
                 "keep the mirror") in caplog.text
-        assert "If you delete the mirror, remove that block too" in caplog.text
+        assert "If you delete the mirror, remove that table too" in caplog.text
         assert "gone for good" not in caplog.text
         assert "no longer backed up" in caplog.text
         assert ("Next: print the estate card again (lcsas --config "
