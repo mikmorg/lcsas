@@ -15,7 +15,7 @@ from lcsas.cli.common import (
     _resolve_device,
     _unknown_location_msg,
 )
-from lcsas.exceptions import EccImageError
+from lcsas.exceptions import EccImageError, ToolError
 from lcsas.log import get_logger
 
 logger = get_logger()
@@ -828,8 +828,7 @@ def _verify_all(conn: sqlite3.Connection, args: argparse.Namespace, config: Any)
     from lcsas.restore.executor import verify_iso_sha256
 
     ecc_runner = select_ecc_runner()
-    ecc_available = ecc_runner is not None
-    if not ecc_available:
+    if ecc_runner is None:
         logger.info(
             "  no ECC tool (dvdisaster / lcsas-ecc) available; falling "
             "back to portable SHA-256 verify for all volumes."
@@ -862,13 +861,18 @@ def _verify_all(conn: sqlite3.Connection, args: argparse.Namespace, config: Any)
             )
             continue
 
-        if ecc_available:
-            assert ecc_runner is not None  # mypy hint
+        checked: bool | None = None
+        if ecc_runner is not None:
             try:
-                ok = ecc_runner.verify_iso(iso_path)
+                checked = ecc_runner.verify_iso(iso_path)
             except EccImageError as e:
-                ok = False
+                checked = False
                 logger.info(f"  {vol.label}: {e}")
+            except ToolError as e:
+                logger.info(f"  {vol.label}: {e}; falling back to portable "
+                            "SHA-256 verify")
+        if checked is not None:
+            ok = checked
             verify_kind = "ECC"
         else:
             # SHA-256 fallback path.  No recorded hash → skip (don't
@@ -876,8 +880,8 @@ def _verify_all(conn: sqlite3.Connection, args: argparse.Namespace, config: Any)
             expected = get_iso_sha256_for_label(conn, vol.label)
             if not expected:
                 logger.info(
-                    f"  {vol.label}: no recorded SHA-256 and no ECC tool "
-                    f"available — skipped"
+                    f"  {vol.label}: no recorded SHA-256 and no usable "
+                    f"ECC tool — skipped"
                 )
                 continue
             ok = verify_iso_sha256(iso_path, expected)

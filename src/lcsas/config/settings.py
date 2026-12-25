@@ -958,7 +958,12 @@ def validate_config(config: LCSASConfig) -> list[str]:
 
     # db_path parent
     db_parent = config.db_path.parent
-    if not db_parent.exists():
+    if config.db_path.is_dir():
+        errors.append(
+            f"[paths] catalog must name the catalog file, not a folder: "
+            f"{config.db_path}"
+        )
+    elif not db_parent.exists():
         errors.append(
             f"[paths] catalog: its folder does not exist: {db_parent}"
         )

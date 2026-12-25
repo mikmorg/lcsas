@@ -103,3 +103,41 @@ def test_the_header_says_what_a_warn_line_means(tmp_path: Path) -> None:
     assert "[WARN] ignoring error" in result.stdout
     assert "LCSAS_ROOT is a single mount on purpose." in result.stdout
     assert "set -euo pipefail" not in result.stdout
+
+
+def _refusal(tmp_path: Path, wrapper: str, *args: str,
+             **env: str) -> subprocess.CompletedProcess[str]:
+    """Run *wrapper* again with *env* changed (after :func:`_run`)."""
+    base = {**os.environ,
+            "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+            "LCSAS_ROOT": str(tmp_path / "root")}
+    base.pop("LCSAS_EXTRA", None)
+    return subprocess.run(
+        ["bash", str(DOCKER / wrapper), *args], env={**base, **env},
+        capture_output=True, text=True, timeout=60, check=False)
+
+
+def test_a_config_outside_the_mounts_is_refused(tmp_path: Path) -> None:
+    """#1226: it was named to a container that could not see it.  A
+    relative LCSAS_CONFIG is taken from LCSAS_ROOT."""
+    _run(tmp_path, "lcsas", "status")
+    (tmp_path / "root" / "lcsas.toml").write_text("")
+    (tmp_path / "away.toml").write_text("")
+    ok = _refusal(tmp_path, "lcsas", "status", LCSAS_CONFIG="lcsas.toml")
+    assert ok.returncode == 0, ok.stderr
+    words = (tmp_path / "docker.log").read_text().splitlines()
+    assert _values(words, "--config") == [
+        str(tmp_path / "root" / "lcsas.toml")]
+    bad = _refusal(tmp_path, "lcsas", "status",
+                   LCSAS_CONFIG=str(tmp_path / "away.toml"))
+    assert bad.returncode == 2
+    assert "is outside the folders" in bad.stderr
+
+
+def test_only_a_backup_needs_every_source(tmp_path: Path) -> None:
+    _run(tmp_path, "rustic-c", "snapshots")
+    gone = str(tmp_path / "gone")
+    assert _refusal(tmp_path, "rustic-c", "snapshots",
+                    LCSAS_SRC=gone).returncode == 0
+    assert _refusal(tmp_path, "rustic-c", "backup", "x",
+                    LCSAS_SRC=gone).returncode == 1

@@ -424,12 +424,13 @@ def _deprecate(conn: Any, merger: Any, args: argparse.Namespace) -> int:
 
 
 def _holding_retired_packs(conn: Any) -> set[int]:
-    """The volumes that hold a pack of a retired repository."""
+    """The volumes that hold a pack of a retired repository, but for
+    pruned ones, which no consolidation carries over."""
     return {int(r[0]) for r in conn.execute(
         """SELECT DISTINCT vp.volume_id FROM volume_packs vp
            JOIN packs p ON p.pack_id = vp.pack_id
            JOIN repositories r ON r.repo_id = p.repo_id
-           WHERE r.status = 'retired'"""
+           WHERE r.status = 'retired' AND p.is_pruned = 0"""
     )}
 
 

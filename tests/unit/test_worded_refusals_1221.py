@@ -94,6 +94,44 @@ def test_a_folder_as_the_catalog(tmp_path, capsys) -> None:
     cfg = _config(tmp_path, catalog=str(folder))
     assert main(["--config", str(cfg), "status"]) == 1
     assert f"{folder} is a folder" in _out(capsys)
+    assert main(["--config", str(cfg), "config", "check"]) == 1
+    assert "[paths] catalog must name the catalog file" in _out(capsys)
+
+
+def test_a_wedged_catalog_is_not_a_missing_one(
+        tmp_path, monkeypatch, capsys) -> None:
+    from lcsas.db.schema import WedgedMigrationError
+
+    (tmp_path / "pw").write_text("synthetic\n")
+    cfg = _config(tmp_path, tail='[repos.a]\nmirror_path = "mirror"\n'
+                                 f'password_file = "{tmp_path / "pw"}"')
+    assert main(["--config", str(cfg), "init"]) == 0
+
+    def _wedged(*_a: object, **_k: object) -> None:
+        raise WedgedMigrationError("leftover table(s): volumes_old")
+    monkeypatch.setattr("lcsas.cli.commands.key._open_catalog", _wedged)
+    capsys.readouterr()
+    assert main(["--config", str(cfg), "password", "split", "--repo", "a",
+                 "--no-verify-repo", "-k", "2", "-n", "3",
+                 "--output", str(tmp_path / "cards")]) == 1
+    out = _out(capsys)
+    assert "leftover table(s): volumes_old" in out
+    assert "No catalog at" not in out
+    assert not (tmp_path / "cards").exists()
+
+
+@pytest.mark.parametrize(("code", "error", "image"), [
+    (2, exc.EccImageError, True), (3, exc.ToolError, False),
+    (-9, exc.ToolError, False)])
+def test_only_a_missing_ecc_header_blames_the_image(
+        code, error, image) -> None:
+    from lcsas.ecc.dvdisaster import LcsasEccRunner
+
+    with pytest.raises(error) as said:
+        LcsasEccRunner._raise_for_ecc_error(
+            "verify", Path("V1.iso"),
+            subprocess.CompletedProcess(["lcsas-ecc"], code, "", ""))
+    assert isinstance(said.value, exc.EccImageError) is image
 
 
 # -- the config ---------------------------------------------------------------

@@ -347,6 +347,9 @@ class ReceiptImport:
                  options: ImportOptions | None = None) -> None:
         self._conn = conn
         self._options = options or ImportOptions()
+        #: Passed checks that no disc could be marked with (two or more
+        #: discs of the volume at the location).
+        self.unmarked = 0
         # (volume_id, receipt file, receipt, failed, a disc of the volume
         # stays in service at the receipt's location) of each import.
         self._recorded: list[
@@ -506,6 +509,15 @@ class ReceiptImport:
             resolve_location(conn, location)
         except UnknownLocationError as exc:
             known = [loc.name for loc in list_locations(conn)]
+            same = [n for n in known if n.casefold() == location.casefold()]
+            if same:
+                logger.error(
+                    f"Receipt '{receipt_file}': the location '{location}' "
+                    f"is registered as '{same[0]}'. In the receipt file, "
+                    f"change \"location\" to \"{same[0]}\" and import it "
+                    "again; skipping."
+                )
+                return Imported.REFUSED
             hint = (f" Did you mean: {', '.join(exc.suggestions)}?"
                     if exc.suggestions else "")
             logger.error(
@@ -872,6 +884,7 @@ class ReceiptImport:
         conn = self._conn
         location = discs[0].location
         if len(discs) > 1:
+            self.unmarked += 1
             logger.warning(
                 f"Receipt '{receipt_file}': the check of a disc of "
                 f"'{vol.label}' at {location} passed, but {len(discs)} discs "
@@ -950,6 +963,7 @@ class ReceiptImport:
             target = receipts_dir / durable_name_of(
                 session_id, receipt.volume_label, receipt.location,
                 receipt.verify_passed, receipt.burn_date,
+                rechecked=rechecked,
             )
             if target.exists() and target.resolve() == source.resolve():
                 continue

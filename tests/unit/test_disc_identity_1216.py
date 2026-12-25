@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -69,6 +70,12 @@ def test_a_yearly_check_keeps_the_disc_s_record(one, caplog) -> None:  # noqa: F
     assert _rows(one, label) == [
         (disc, "ACTIVE", "2020-02-01", "2022-02-01")]
     assert _events(one, label, "VERIFY_PASS") == [(disc, "Home")] * 2
+    # The burn's receipt beside the catalog is not replaced by the check's.
+    kept = {p.name: json.loads(p.read_text())["burn_date"][:10]
+            for p in (one["db"].parent / "receipts").glob("*.json")}
+    assert sorted(kept.values()) == ["2020-02-01", "2022-02-01"]
+    [checked] = [name for name in kept if "_CHECKED_" in name]
+    assert kept[checked] == "2022-02-01"
     # Again: nothing changes.
     assert _import(one, caplog, check)[0] == 0
     assert len(_events(one, label, "VERIFY_PASS")) == 2
@@ -118,8 +125,10 @@ def test_a_check_beside_two_discs_marks_neither(one, caplog) -> None:  # noqa: F
     before = _rows(one, label)
     assert len(before) == 2
     caplog.clear()
-    assert _import(one, caplog, _readback(
-        _receipt(one, label, name="-check"), burn_date=_CHECKED))[0] == 0
+    check = _readback(_receipt(one, label, name="-check"), burn_date=_CHECKED)
+    assert main(["--config", str(one["cfg"]), "catalog", "import-receipts",
+                 "--media-batch", "LOT7", str(check)]) == 0
+    assert "Recorded media batch" not in caplog.text
     assert _rows(one, label) == before
     assert "No disc was marked as checked" in caplog.text
 

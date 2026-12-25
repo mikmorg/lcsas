@@ -39,6 +39,7 @@ set -euo pipefail
 IMAGE="${LCSAS_IMAGE:-lcsas:host-a}"
 ROOT="${LCSAS_ROOT:-/srv/lcsas}"
 CONFIG="${LCSAS_CONFIG:-$ROOT/lcsas.toml}"
+case "$CONFIG" in /*) ;; *) CONFIG="$ROOT/$CONFIG" ;; esac  # the container starts in $ROOT
 
 if [ "$#" -eq 0 ]; then
     sed -n '3,33p' "$0" | sed 's/^# \{0,1\}//'

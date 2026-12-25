@@ -70,7 +70,7 @@ def cmd_catalog_import(args: argparse.Namespace) -> int:
         run.finish(_resolve_db_path(args, config).parent / "receipts")
 
     imported = counts[Imported.DISC] + counts[Imported.FAILED_DISC]
-    batch_discs = counts[Imported.DISC] if media_batch else 0
+    batch_discs = counts[Imported.DISC] - run.unmarked if media_batch else 0
     already = counts[Imported.ALREADY]
     superseded = counts[Imported.SUPERSEDED]
     refused = counts[Imported.REFUSED]

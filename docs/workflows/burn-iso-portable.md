@@ -478,7 +478,8 @@ B.
   a `CLEANED` one stays `CLEANED`. Each imported receipt is also copied
   to `<catalog dir>/receipts/<session>_<label>_<location>.json` (a
   failing one to `..._<location>_FAILED_<burn date>.json`, so it never
-  replaces a good disc's receipt, #1207), the name
+  replaces a good disc's receipt, #1207; one of a later check that passed
+  to `..._<location>_CHECKED_<date>.json`, #1216), the name
   the local burn gives its own, with the session filled in, so the
   documented replay of that folder covers remote burns too. A receipt
   imported from that folder is not copied onto itself.

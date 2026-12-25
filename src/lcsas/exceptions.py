@@ -35,8 +35,8 @@ class ToolError(BinaryError, RuntimeError):
 
 
 class EccImageError(ToolError):
-    """An ISO image has no RS03 error-correction data, or its structure
-    is broken: the image is at fault, not the tool."""
+    """An ISO image has no RS03 error-correction data: the image is at
+    fault, not the tool."""
 
 
 class BurnError(LcsasError):

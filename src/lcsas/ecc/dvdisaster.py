@@ -634,13 +634,18 @@ class LcsasEccRunner(SubprocessRunnerBase):
         iso_path: Path,
         result: subprocess.CompletedProcess[str],
     ) -> NoReturn:
-        """Translate a non-{0,1} lcsas-ecc exit into a loud RuntimeError."""
+        """Translate a non-{0,1} lcsas-ecc exit into a loud RuntimeError.
+
+        Only exit 2 blames the image.  Exit 3 is also out of memory or an
+        I/O error, and a killed process ends up here too (#1221 review)."""
         stderr = (result.stderr or "").strip()
+        error: type[ToolError] = ToolError
         if result.returncode == 2:
+            error = EccImageError
             detail = "no RS03 ECC header (not an augmented image)"
         else:
             detail = stderr or "structural or I/O error"
-        raise EccImageError(
+        raise error(
             f"lcsas-ecc {op} failed on '{iso_path.name}' "
             f"(exit {result.returncode}): {detail}"
         )

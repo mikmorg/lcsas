@@ -10,6 +10,7 @@ from lcsas.config.media import MediaType
 from lcsas.db.lifecycle import VolumeLifecycle
 from lcsas.db.models import Pack
 from lcsas.db.queries import get_packs_on_volumes
+from lcsas.db.sessions import update_session_status
 from lcsas.db.volumes import get_volume_by_id
 
 #: Plans the volumes a stage makes of some packs on a media type
@@ -88,7 +89,12 @@ def release_emptied_sessions(
             "SELECT 1 FROM session_volumes WHERE session_id = ? LIMIT 1",
             (session_id,),
         ).fetchone() is None:
-            released.extend(release_consolidation_sources(conn, session_id))
+            sources = release_consolidation_sources(conn, session_id)
+            if sources:
+                # Done with: a later 'session abort' of it must not release
+                # these volumes from another consolidation.
+                update_session_status(conn, session_id, "CLEANED")
+            released.extend(sources)
     return released
 
 

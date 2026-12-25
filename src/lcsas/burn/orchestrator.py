@@ -3715,6 +3715,7 @@ class BurnOrchestrator:
         # a disc recorded (#668), one that may not be burned (#905), an
         # ISO not on this computer (#958; skip_burn reads no ISO).
         from lcsas.burn.next_step import RefusalKind, Why, burn_command, plan_burn
+        from lcsas.db.first_disc import staged_elsewhere
 
         plan = plan_burn(self._conn, session_id, location, reburn=reburn)
         refusals = [r for r in plan.refusals
@@ -3786,9 +3787,20 @@ class BurnOrchestrator:
                 except KeyboardInterrupt:
                     _logger.info(
                         "Stopped before volume %s: %d of %d disc(s) of this "
-                        "run are burned and recorded. To go on: %s",
-                        vol.label, idx - 1, total,
-                        burn_command(session_id, location))
+                        "run are burned and recorded. To go on: %s%s",
+                        vol.label,
+                        sum(r.verify_passed is not False for r in receipts),
+                        total,
+                        burn_command(
+                            session_id, location, reburn=reburn,
+                            allow_other_location=any(
+                                staged_elsewhere(
+                                    self._conn,
+                                    get_volume_by_id(self._conn, v.volume_id),
+                                    location)
+                                for v in session_vols[idx - 1:])),
+                        " (with --reburn it burns every volume of the "
+                        "session again)" if reburn else "")
                     raise
 
             if not skip_burn and not iso_path.exists():

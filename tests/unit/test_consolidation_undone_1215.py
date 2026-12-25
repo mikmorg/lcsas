@@ -103,6 +103,23 @@ def test_deleting_the_last_new_volume_releases_the_sources(
     assert "Returned 2 consolidation source volume(s)" in caplog.text
 
 
+def test_an_emptied_session_releases_no_other_consolidation(
+        archive) -> None:  # noqa: F811
+    cfg, db = archive
+    assert _consolidate(cfg)[0] == 0
+    conn = get_connection(db)
+    first = conn.execute("SELECT session_id FROM burn_sessions").fetchone()[0]
+    conn.close()
+    (new,) = [v for v in _state(db)[0] if v.startswith("NEW")]
+    assert main(["--config", cfg, "session", "abort", "--volume", new,
+                 "--yes"]) == 0
+    assert _state(db) == UNCHANGED
+    assert _consolidate(cfg)[0] == 0
+    main(["--config", cfg, "session", "abort", first, "--yes"])
+    states = _state(db)[0]
+    assert states["OLD_0"] == states["OLD_1"] == "CONSOLIDATING"
+
+
 def test_a_named_source_of_a_retired_repository_is_refused(
         archive, caplog) -> None:  # noqa: F811
     cfg, db = archive
@@ -120,6 +137,12 @@ def test_a_named_source_of_a_retired_repository_is_refused(
     prompt.assert_not_called()
     assert "OLD_1 hold(s) packs of a retired repository" in caplog.text
     assert _state(db) == UNCHANGED
+    # Pruned, they are left behind anyway: nothing to refuse.
+    conn = get_connection(db)
+    conn.execute("UPDATE packs SET is_pruned = 1 WHERE repo_id = 'gone'")
+    conn.commit()
+    conn.close()
+    assert _consolidate(cfg)[0] == 0
 
 
 def test_a_stray_file_in_keys_is_no_key(tmp_path) -> None:
