@@ -13,6 +13,8 @@ import subprocess
 import sys
 from typing import Protocol
 
+from lcsas.exceptions import BurnError
+
 
 class OperatorPrompt(Protocol):
     """Blocks until the owner confirms a physical disc action."""
@@ -27,7 +29,14 @@ class ConsoleOperatorPrompt:
 
     def checkpoint(self, message: str) -> None:
         print(message, file=sys.stderr)
-        input("Press ENTER when ready... ")
+        try:
+            input("Press ENTER when ready... ")
+        except EOFError:
+            raise BurnError(
+                "There is no terminal to answer the disc questions, so the "
+                "burn stopped here. Run it again from a terminal, or add "
+                "--no-prompt when each disc is loaded without asking."
+            ) from None
 
 
 class NullOperatorPrompt:

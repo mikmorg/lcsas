@@ -28,6 +28,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from lcsas.exceptions import LcsasError
 from lcsas.utils.labels import file_name_part
 
 
@@ -115,6 +116,7 @@ class BurnReceipt:
 def durable_receipt_name(
     session_id: str, label: str, location: str,
     *, failed_burn_date: str | None = None,
+    checked_date: str | None = None,
 ) -> str:
     """The name of a receipt kept beside the master catalog, in
     ``<catalog dir>/receipts`` (BURN-08): ``lcsas burn`` writes it, and
@@ -127,24 +129,32 @@ def durable_receipt_name(
     (#1207).  So it never replaces the receipt of a disc that passed
     there (a ``burn --reburn`` whose new disc failed), and each failed
     attempt keeps its own file.  ``import-receipts`` takes any name.
+    One of a later check that passed is named with *checked_date*,
+    ``..._CHECKED_<date>.json`` (#1216): it must not replace the receipt
+    of the burn, which alone says when the disc was burned.
     """
     base = (f"{session_id.replace(':', '-')}_{label}_"
             f"{file_name_part(location)}")
     if failed_burn_date is not None:
         stamp = file_name_part(failed_burn_date.replace(":", "-")) or "undated"
         base += f"_FAILED_{stamp}"
+    if checked_date is not None:
+        stamp = file_name_part(checked_date.replace(":", "-")) or "undated"
+        base += f"_CHECKED_{stamp}"
     return f"{base}.json"
 
 
 def durable_name_of(
     session_id: str, label: str, location: str,
-    verify_passed: bool | None, burn_date: str,
+    verify_passed: bool | None, burn_date: str, *, rechecked: bool = False,
 ) -> str:
     """:func:`durable_receipt_name` of a receipt: with its burn date when
-    its disc failed its read-back (``verify_passed`` false)."""
+    its disc failed its read-back (``verify_passed`` false), or when it is
+    of a later check of a recorded disc (*rechecked*)."""
     return durable_receipt_name(
         session_id, label, location,
         failed_burn_date=burn_date if verify_passed is False else None,
+        checked_date=burn_date if rechecked else None,
     )
 
 
@@ -252,7 +262,7 @@ def _write_json(data: object, path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-class InvalidReceiptError(Exception):
+class InvalidReceiptError(LcsasError):
     """A receipt file that cannot be imported; the message says why."""
 
 

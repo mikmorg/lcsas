@@ -161,9 +161,11 @@ every disc of one location in one sitting, run this instead:
 lcsas verify --all --location Home_Shelf
 ```
 
-For each disc it asks `Insert disc LABEL and press Enter (s = skip, q = quit)`,
-and at the end it lists each disc with its result. Without `--location`
-it asks for every disc of every location.
+For each disc it asks `Insert disc LABEL kept at Home_Shelf and press Enter
+(s = skip, q = quit)`, and at the end it lists each disc with its result.
+Without `--location` it asks for every disc of every location, one location
+after the other. Put in the disc of the place it names: two discs of one
+volume have the same label, and the check is recorded for that one.
 
 With no disc in the drive, these commands read nothing and say so.
 `lcsas verify LABEL --iso` checks only the ISO image in the staging area
@@ -422,7 +424,9 @@ lcsas disc destroy --lost ARCHIVE_BD25_2026_0001 Home_Shelf
 
 If you keep two discs of one volume at the same location, each of these
 commands asks which one you mean: `lcsas location discs Home_Shelf` lists
-them with their disc numbers, and `--disc-number N` names one.
+them with their disc numbers, and `--disc-number N` names one. `disc
+destroy` also asks when one disc is in service and an older one there is
+deprecated, as after a re-burn.
 
 Each command says how many packs the location now lacks, and names the
 stage to run. If a collection in `lcsas.toml` names the location, that is
@@ -712,8 +716,7 @@ run `lcsas repo list`, find the ID of `photos`, and run
 Print the new estate card for every location. `lcsas repo activate photos`
 alone is not enough: without the table, `lcsas repo list` shows the
 repository as `active`, but `lcsas scan` leaves it out without a word, and
-`lcsas stage` stops with `Unexpected error: repo 'photos': no
-password_file configured`.
+`lcsas stage` refuses until the table is there.
 
 ## Back up the master catalog
 
@@ -1073,9 +1076,8 @@ discs hold little that is still in use (after `rustic forget --prune`
 removed old backups), or to move to larger discs. The packs must still be
 in the mirror.
 
-Show the plan. Name the volumes, and name the media type of the new
-volume: without `--media-type` the plan is for `MDISC100`, not for the
-media type of your config. Start with the oldest volumes in `lcsas status`:
+Show the plan. Name the volumes, and the media type of the new volume when
+it is not the `media_type` of your config (`--media-type`). Start with the oldest volumes in `lcsas status`:
 the plan shows how many of their packs are still in use (`Active packs`)
 and how many new volumes would hold them (`Volumes needed`). When it needs
 about as many volumes as you named, consolidating them gains nothing.
@@ -1108,8 +1110,7 @@ lcsas stage --clean --session latest
 lcsas status
 ```
 
-`--deprecate` prints the plan again, with the default media type; that
-line does not matter here. It then names the old volumes and their discs,
+`--deprecate` prints the plan again. It then names the old volumes and their discs,
 says that this cannot be undone, and asks you to type `yes` (`--yes` skips
 the question, for scripts).
 

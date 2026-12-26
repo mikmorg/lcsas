@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 from lcsas.config.media import MediaType
 from lcsas.db.lifecycle import VolumeLifecycle
 from lcsas.db.models import Pack
 from lcsas.db.queries import get_packs_on_volumes
+from lcsas.db.sessions import update_session_status
 from lcsas.db.volumes import get_volume_by_id
 
 #: Plans the volumes a stage makes of some packs on a media type
@@ -48,7 +49,9 @@ def consolidation_sources(
     """The CONSOLIDATING sources of *session_id*, as (volume_id, label).
 
     Read only: what :func:`release_consolidation_sources` would release
-    (``session abort --dry-run`` names them, #1085, #1208).
+    (``session abort --dry-run`` names them, #1085, #1208).  Only a
+    volume whose newest consolidation is this one: after an undone one it
+    may be a source of another session (#1215 review).
     """
     rows = conn.execute(
         """SELECT DISTINCT v.volume_id, v.label FROM volumes v
@@ -56,10 +59,51 @@ def consolidation_sources(
            WHERE v.status = 'CONSOLIDATING'
              AND e.event_type = 'NOTE'
              AND e.detail = ?
+             AND NOT EXISTS (
+                 SELECT 1 FROM volume_events newer
+                 WHERE newer.volume_id = e.volume_id
+                   AND newer.event_type = 'NOTE'
+                   AND newer.event_id > e.event_id
+                   AND newer.detail LIKE ?)
            ORDER BY v.label""",
-        (consolidation_note(session_id),),
+        (consolidation_note(session_id), consolidation_note("%")),
     ).fetchall()
     return [(int(r[0]), str(r[1])) for r in rows]
+
+
+def sessions_of(
+    conn: sqlite3.Connection, volume_ids: Iterable[int],
+) -> list[str]:
+    """The burn sessions *volume_ids* belong to."""
+    found: set[str] = set()
+    for volume_id in volume_ids:
+        found.update(str(r[0]) for r in conn.execute(
+            "SELECT session_id FROM session_volumes WHERE volume_id = ?",
+            (volume_id,),
+        ))
+    return sorted(found)
+
+
+def release_emptied_sessions(
+    conn: sqlite3.Connection, session_ids: Iterable[str],
+) -> list[str]:
+    """Release the sources of each of *session_ids* that has no volume
+    left (#1215): its new volumes were deleted one by one (``session abort
+    --volume``, ``catalog reconcile --fix``), so nothing will finish the
+    consolidation.  Returns their labels."""
+    released: list[str] = []
+    for session_id in session_ids:
+        if conn.execute(
+            "SELECT 1 FROM session_volumes WHERE session_id = ? LIMIT 1",
+            (session_id,),
+        ).fetchone() is None:
+            sources = release_consolidation_sources(conn, session_id)
+            if sources:
+                # Done with: a later 'session abort' of it must not release
+                # these volumes from another consolidation.
+                update_session_status(conn, session_id, "CLEANED")
+            released.extend(sources)
+    return released
 
 
 @dataclass

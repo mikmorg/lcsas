@@ -28,6 +28,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, overload
 
+from lcsas.exceptions import StagingError
 from lcsas.utils.timestamps import parse_utc, utc_now
 
 if TYPE_CHECKING:
@@ -49,7 +50,7 @@ KEEP_OLD_PASSWORD = (
 )
 
 
-class SplitDriftError(RuntimeError):
+class SplitDriftError(StagingError, RuntimeError):
     """Config split/K/N disagrees with the recorded split (KEY-08).
 
     Burning would print share instructions that contradict the split that was
@@ -870,6 +871,9 @@ class PasswordStates(Sequence[PasswordState]):
             except OSError:
                 continue
             if not found or recorded in found:
+                continue
+            if len(recorded) != 64 <= len(found[0]):
+                # #1220: 'repo add' once took a stray file for the key.
                 continue
             record = self.record_for(repo_id)
             changes.append(PasswordChange(

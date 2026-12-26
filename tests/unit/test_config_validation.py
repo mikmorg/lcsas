@@ -41,7 +41,7 @@ class TestMirrorBasePath:
             **{**cfg.__dict__, "mirror_base_path": tmp_path / "no_such_dir"}
         )
         errors = validate_config(cfg)
-        assert any("mirror_base_path" in e for e in errors)
+        assert any("[paths] mirror_base" in e for e in errors)
 
     def test_mirror_base_path_is_file(self, tmp_path):
         f = tmp_path / "not_a_dir"
@@ -49,7 +49,7 @@ class TestMirrorBasePath:
         cfg = _base_config(tmp_path)
         cfg = LCSASConfig(**{**cfg.__dict__, "mirror_base_path": f})
         errors = validate_config(cfg)
-        assert any("mirror_base_path" in e for e in errors)
+        assert any("[paths] mirror_base" in e for e in errors)
 
 
 class TestStagingPath:
@@ -59,7 +59,7 @@ class TestStagingPath:
             **{**cfg.__dict__, "staging_path": tmp_path / "no_staging"}
         )
         errors = validate_config(cfg)
-        assert any("staging_path" in e for e in errors)
+        assert any("[paths] staging" in e for e in errors)
 
     def test_staging_path_is_file(self, tmp_path):
         f = tmp_path / "staging_file"
@@ -67,7 +67,7 @@ class TestStagingPath:
         cfg = _base_config(tmp_path)
         cfg = LCSASConfig(**{**cfg.__dict__, "staging_path": f})
         errors = validate_config(cfg)
-        assert any("staging_path" in e for e in errors)
+        assert any("[paths] staging" in e for e in errors)
 
 
 class TestDbPath:
@@ -77,7 +77,7 @@ class TestDbPath:
             **{**cfg.__dict__, "db_path": tmp_path / "no_such_dir" / "catalog.db"}
         )
         errors = validate_config(cfg)
-        assert any("db_path" in e for e in errors)
+        assert any("[paths] catalog" in e for e in errors)
 
 
 class TestEccRedundancy:

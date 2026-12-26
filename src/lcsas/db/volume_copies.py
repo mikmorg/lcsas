@@ -16,6 +16,7 @@ read-only owner commands never migrate, #1096).
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
@@ -23,6 +24,7 @@ from typing import NamedTuple
 
 from lcsas.db.lifecycle import VolumeLifecycle
 from lcsas.db.models import VolumeCopy
+from lcsas.exceptions import InputError
 from lcsas.utils.timestamps import utc_now
 
 
@@ -102,7 +104,7 @@ def describe_disc(conn: sqlite3.Connection, disc: VolumeCopy) -> str:
             f"burned {(disc.burn_date or '?')[:10]}{batch}")
 
 
-class DiscChoiceError(ValueError):
+class DiscChoiceError(InputError):
     """No disc, or more than one, fits what the owner named."""
 
 
@@ -464,14 +466,15 @@ def get_disc_retired_at(
     deprecated, destroyed or lost (the event date of the newest NOTE
     written by ``_record_disc_fate``), or None if there is no such
     record (#666)."""
-    prefix = _disc_fate_prefix(location)
+    # 'location rename' and 'location merge' change an event's location,
+    # not its text: the name in the text can be an older one.
     for row in conn.execute(
         """SELECT event_date, detail FROM volume_events
            WHERE volume_id = ? AND event_type = 'NOTE' AND location = ?
            ORDER BY julianday(event_date) DESC, event_id DESC""",
         (volume_id, location),
     ):
-        if str(row["detail"]).startswith(prefix):
+        if _FATE_NOTE.match(str(row["detail"])):
             return str(row["event_date"])
     return None
 
@@ -546,7 +549,7 @@ def _require_location(conn: sqlite3.Connection, location: str) -> None:
         "SELECT 1 FROM locations WHERE name = ?", (location,)
     ).fetchone()
     if registered is None:
-        raise ValueError(
+        raise InputError(
             f"Location '{location}' is not registered. Add it with "
             f"'lcsas location add {location}', then run the move again."
         )
@@ -643,6 +646,23 @@ def touch_last_verified(
     if commit:
         conn.commit()
     return True
+
+
+def stamp_disc_read(
+    conn: sqlite3.Connection, disc: VolumeCopy, read_at: str,
+    media_batch: str = "",
+) -> None:
+    """*disc* was read back and passed at *read_at* (UTC ISO-8601), on
+    another computer: stamp it unless a later read is on record.  A
+    *media_batch* given is recorded too.  In the caller's transaction."""
+    conn.execute(
+        "UPDATE volume_copies SET last_verified_at = CASE "
+        "WHEN last_verified_at IS NULL OR julianday(?) > "
+        "julianday(last_verified_at) THEN ? ELSE last_verified_at END, "
+        "media_serial = CASE WHEN ? != '' THEN ? ELSE media_serial END "
+        "WHERE id = ?",
+        (read_at, read_at, media_batch, media_batch, disc.id),
+    )
 
 
 def fill_missing_iso(
@@ -749,6 +769,10 @@ def _disc_number_tag(conn: sqlite3.Connection, disc: VolumeCopy) -> str:
     return f"; disc number {disc.id}" if others else ""
 
 
+#: A per-disc fate NOTE, whatever its location was called then.
+_FATE_NOTE = re.compile(r"disc at .* recorded as (\w+)", re.DOTALL)
+
+
 def _disc_fate_prefix(location: str) -> str:
     """The start of every per-disc fate NOTE (see get_disc_retired_at)."""
     return f"disc at {location} recorded as "
@@ -781,12 +805,16 @@ def disc_to_destroy(
     conn: sqlite3.Connection, volume_id: int, location: str,
     disc_number: int | None = None,
 ) -> VolumeCopy:
-    """The disc ``disc destroy`` means: one in service before a
-    deprecated one, before one already destroyed or lost (its record is
-    then corrected, e.g. from destroyed to lost)."""
+    """The disc ``disc destroy`` means: the one in service or deprecated
+    there, before one already destroyed or lost (its record is then
+    corrected, e.g. from destroyed to lost).
+
+    With one in service and a deprecated one, the owner says which: after
+    a re-burn it is mostly the old, deprecated disc that is thrown away,
+    and taking the one in service recorded the good disc as destroyed."""
     return select_disc(
         conn, volume_id, location, disc_number,
-        prefer=(("ACTIVE",), ("DEPRECATED",), ("DESTROYED",)),
+        prefer=(("ACTIVE", "DEPRECATED"), ("DESTROYED",)),
         none_message=_none_recorded(conn, volume_id, location),
     )
 
@@ -897,10 +925,10 @@ def clean_media_batch(text: str) -> str:
     character (a newline would break every listing)."""
     name = text.strip()
     if not name:
-        raise ValueError("--media-batch: give the batch a name, for "
+        raise InputError("--media-batch: give the batch a name, for "
                          "example the lot number on the spindle.")
     if any(ord(c) < 32 or ord(c) == 127 for c in name):
-        raise ValueError("--media-batch: the name may not contain a "
+        raise InputError("--media-batch: the name may not contain a "
                          "control character such as a newline or tab.")
     return name
 
@@ -1003,16 +1031,15 @@ def disc_status_word(conn: sqlite3.Connection, disc: VolumeCopy) -> str:
         return "deprecated"
     if disc.uuid:
         return "lost" if disc.lost else "destroyed"
-    prefix = _disc_fate_prefix(disc.location)
     for row in conn.execute(
         """SELECT detail FROM volume_events
            WHERE volume_id = ? AND event_type = 'NOTE' AND location = ?
            ORDER BY julianday(event_date) DESC, event_id DESC""",
         (disc.volume_id, disc.location),
     ):
-        detail = str(row["detail"])
-        if detail.startswith(prefix):
-            return "lost" if detail[len(prefix):].startswith("lost") else "destroyed"
+        fate = _FATE_NOTE.match(str(row["detail"]))
+        if fate is not None:
+            return "lost" if fate.group(1) == "lost" else "destroyed"
     return "destroyed"
 
 

@@ -6,6 +6,8 @@ import re
 import uuid
 from datetime import UTC, datetime
 
+from lcsas.exceptions import InputError
+
 _MAX_NAME_LENGTH = 128
 _UNSAFE_PATTERN = re.compile(r'[/\\]|\.\.|[\x00]')
 
@@ -85,7 +87,7 @@ def generate_volume_label(
     width = max(4, len(str(seq_num)))
     label = f"{prefix}_{media_short}_{year}_{seq_num:0{width}d}"
     if len(label) > _ISO9660_LABEL_MAX_LEN:
-        raise ValueError(
+        raise InputError(
             f"Generated volume label '{label}' exceeds ISO 9660 maximum "
             f"of {_ISO9660_LABEL_MAX_LEN} characters ({len(label)} chars). "
             f"Shorten label_prefix or use a shorter media type name."

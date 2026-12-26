@@ -28,6 +28,17 @@ class BinaryError(LcsasError):
     """A required external binary is missing or too old."""
 
 
+class ToolError(BinaryError, RuntimeError):
+    """An external tool is missing, timed out or could not do its work.
+
+    A RuntimeError too, as these were raised before."""
+
+
+class EccImageError(ToolError):
+    """An ISO image has no RS03 error-correction data: the image is at
+    fault, not the tool."""
+
+
 class BurnError(LcsasError):
     """An error occurred during the burn pipeline."""
 

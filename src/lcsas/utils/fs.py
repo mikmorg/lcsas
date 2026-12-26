@@ -6,6 +6,7 @@ import contextlib
 import errno
 import logging
 import os
+import re
 import shutil
 import signal
 import stat
@@ -153,10 +154,16 @@ def safe_remove_tree(path: Path) -> None:
         shutil.rmtree(path)
 
 
+#: The name of a key file: the SHA-256 of its content.
+_KEY_ID = re.compile(r"[0-9a-f]{64}")
+
+
 def read_repo_key_ids(repo_path: Path) -> list[str]:
     """Read key IDs from a rustic/restic repository.
 
-    Key IDs are the filenames in the ``keys/`` subdirectory.
+    Key IDs are the filenames in the ``keys/`` subdirectory: 64 hex
+    digits.  Where one is there, any other file (``.DS_Store``, an
+    editor's backup) is left out: it is no key (#1220).
 
     Returns:
         Sorted list of key ID strings. Empty list if no keys found.
@@ -164,7 +171,8 @@ def read_repo_key_ids(repo_path: Path) -> list[str]:
     keys_dir = repo_path / "keys"
     if not keys_dir.is_dir():
         return []
-    return sorted(f.name for f in keys_dir.iterdir() if f.is_file())
+    names = sorted(f.name for f in keys_dir.iterdir() if f.is_file())
+    return [n for n in names if _KEY_ID.fullmatch(n)] or names
 
 
 #: Seconds a mirror probe waits before it reports the mirror unknown

@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 
 from lcsas.db.schema import CURRENT_SCHEMA_VERSION, get_schema_version
-from lcsas.exceptions import CatalogLockTimeout, CatalogUnreadableError
+from lcsas.exceptions import CatalogError, CatalogLockTimeout, CatalogUnreadableError
 
 # Command label written into the lock file so a waiter can name the holder.
 # Set by the CLI before taking the lock; falls back to a generic label.
@@ -72,6 +72,10 @@ def get_connection(db_path: Path | str) -> sqlite3.Connection:
     # Skip the filesystem setup and connect in-memory directly.
     if db_str != ":memory:":
         db = Path(db_path)
+        if db.is_dir():
+            raise CatalogError(
+                f"{db} is a folder. [paths] catalog and --catalog name the "
+                f"catalog file, for example {db / 'catalog.db'}.")
         db.parent.mkdir(parents=True, exist_ok=True)
         # Atomically create the file with restricted permissions so there is
         # no window where it is readable by other users (TOCTOU-safe).

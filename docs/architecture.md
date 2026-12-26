@@ -83,7 +83,7 @@ The on-disc restic/rustic pack format LCSAS reads and restores is specified in
 
 ### SQLite Catalog Schema
 
-The catalog is at **schema version 11** (`CURRENT_SCHEMA_VERSION` in
+The catalog is at **schema version 12** (`CURRENT_SCHEMA_VERSION` in
 `src/lcsas/db/schema.py`) and defines **13 tables**: `schema_version`,
 `volumes`, `repositories`, `packs`, `volume_packs`, `snapshots`,
 `locations`, `volume_copies`, `burn_sessions`, `session_volumes`,

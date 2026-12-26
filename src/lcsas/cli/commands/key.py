@@ -22,6 +22,7 @@ from lcsas.cli.common import (
     _typed_globals,
     estate_card_reminder,
 )
+from lcsas.exceptions import InputError
 from lcsas.log import get_logger, log_to_stderr
 
 if TYPE_CHECKING:
@@ -41,7 +42,16 @@ def _write_private_file(path: Path, data: bytes) -> None:
     existing file is a hard error rather than a silent overwrite — share files
     are sensitive and clobbering them could destroy the only copy.
     """
-    fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    if path.is_dir():
+        raise InputError(f"{path} is a folder: give the file's name too, for "
+                         f"example {path / 'password-card.txt'}.")
+    try:
+        fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        raise InputError(
+            f"{path} already exists, and a file with a password, a card or a "
+            f"share is never overwritten. Move the old one away (destroy it "
+            f"if it is out of date), or give another name.") from None
     try:
         os.write(fd, data)
     finally:
@@ -349,10 +359,11 @@ def _verify_password_unlocks_repo(
             )
         from lcsas.db.password_state import KEEP_OLD_PASSWORD
         return msg + (
+            "Check for a typing error or the wrong file first. "
             f"If the password of '{repo}' was changed (rustic key add and "
-            f"key remove), this is the old one, and share cards made before "
-            f"the change rebuild it too: split the new password (lcsas "
-            f"password split --repo {repo}) and hand out new cards. "
+            f"key remove), this is the old one; if it is split, share cards "
+            f"made before the change rebuild it too: split the new password "
+            f"(lcsas password split --repo {repo}) and hand out new cards. "
             f"{KEEP_OLD_PASSWORD}"
         )
     except IntegrityError as e:
@@ -503,6 +514,7 @@ def _check_split_repo_registered(
     """
     from lcsas.config.table_join import Reads, TableJoin, TableRefusedError
     from lcsas.db.password_state import password_states
+    from lcsas.db.schema import WedgedMigrationError
     from lcsas.exceptions import (
         CatalogError,
         CatalogLockTimeout,
@@ -521,13 +533,14 @@ def _check_split_repo_registered(
                         if repo is not None else None)
     except CatalogLockTimeout:
         raise  # main() names the holder; nothing was written
-    except CatalogUnreadableError as e:  # a damaged file: there, not missing
-        raise ValueError(_unopenable_catalog(db_path, e)) from None
+    except (CatalogUnreadableError, WedgedMigrationError) as e:
+        # The file is there, damaged or half migrated: not missing.
+        raise InputError(_unopenable_catalog(db_path, e)) from None
     except CatalogError:  # no file, or never initialised
         # An unmounted drive looks the same as a new archive here, so the
         # mount check comes first: 'init' on an empty mount point would
         # make a second catalog.
-        raise ValueError(
+        raise InputError(
             f"No catalog at {db_path}, so the split would not be recorded. "
             f"If the catalog is on a drive that is not mounted, mount it and "
             f"split again. If this is a new archive, run 'lcsas --config ... "
@@ -539,9 +552,9 @@ def _check_split_repo_registered(
         # "[repos.X]: ..." sentence) is two candidates, as below.
         two = ("" if str(e).startswith("[repos.") else
                " The split cannot tell which one to record.")
-        raise ValueError(f"{e}{two} No shares were written.") from None
+        raise InputError(f"{e}{two} No shares were written.") from None
     except ValueError as e:  # two repositories share the name
-        raise ValueError(
+        raise InputError(
             f"{e} The split cannot tell which one to record. No shares were "
             f"written."
         ) from None
@@ -549,9 +562,9 @@ def _check_split_repo_registered(
     # schema, a failed integrity check): refused before any share exists,
     # where it used to split first and then fail to record.
     except (sqlite3.Error, OSError, RuntimeError) as e:
-        raise ValueError(_unopenable_catalog(db_path, e)) from None
+        raise InputError(_unopenable_catalog(db_path, e)) from None
     if repo is None:
-        raise ValueError(
+        raise InputError(
             f"Repository '{name}' is not registered in the catalog at "
             f"{db_path}. Register it first with 'lcsas --config ... repo add "
             f"{name} {mirror}', then split again. No shares were written."
@@ -707,7 +720,7 @@ def _record_existing_table(
             repo = join.find(word)
             cfg = join.table(repo.repo_id) if repo is not None else None
     except sqlite3.Error as e:
-        raise ValueError(
+        raise InputError(
             f"The catalog cannot be read to find repository '{word}': "
             f"{e}.") from None
     if repo is None:
@@ -774,10 +787,10 @@ def _record_split_by_name(
     join = TableJoin.of(conn, config, reads=Reads.NONE)
     repo = join.find(name)
     if repo is None:
-        raise ValueError(f"repository '{name}' is not registered in the catalog")
+        raise InputError(f"repository '{name}' is not registered in the catalog")
     doubt = _split_key_doubt(join, name, repo, key_file, key_file is not None)
     if doubt is not None:  # checked before any share exists; never written
-        raise ValueError(doubt)
+        raise InputError(doubt)
     _say_old_discs_need_old_password(
         name, repo.encryption_key_id, _table_mirror(join, repo.repo_id))
     if made is None:
@@ -1356,7 +1369,9 @@ def cmd_key_split(args: argparse.Namespace) -> int:
     )
     print(
         "  Each share and its plain-language card is mode 0600.\n"
-        f"  Give the {shares} shares to separate share holders."
+        f"  Give the {shares} shares to separate share holders.\n"
+        f"  Once the cards are printed, delete {out_dir}: together these "
+        "files are the password."
     )
     # #1220: only when lcsas.toml does not say it already.
     if config is None or config.repo_split(args.repo) != (

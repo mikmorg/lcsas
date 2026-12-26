@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import enum
 import json
+import re
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
@@ -57,7 +58,7 @@ from lcsas.log import get_logger
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from lcsas.db.models import VolumeCopy
+    from lcsas.db.models import Volume, VolumeCopy
 
 logger = get_logger()
 
@@ -152,6 +153,33 @@ def _failed_check_date(
         (volume_id, location)).fetchone()
     newest = parse_utc(row[0]) if row is not None else None
     return utc_now() if newest is not None and newest >= when else checked_at
+
+
+def _passed_check_date(
+    conn: sqlite3.Connection, disc: VolumeCopy, checked_at: str,
+) -> str:
+    """The date of the VERIFY_PASS event for a check of *disc* made at
+    *checked_at*: now, as an import dates a pass, unless a failed check of
+    it is newer, then *checked_at*, so that the failure still counts.
+
+    A failure is as old as its event, or as the "(checked DATE)" in its
+    detail when :func:`_failed_check_date` had to date it later."""
+    from lcsas.utils.timestamps import parse_utc, utc_now
+
+    when = parse_utc(checked_at)
+    if when is None:
+        return utc_now()
+    for row in conn.execute(
+            "SELECT event_date, detail FROM volume_events "
+            "WHERE volume_id = ? AND event_type = 'VERIFY_FAIL' "
+            "AND (disc_id = ? OR (disc_id IS NULL "
+            "AND (location = ? OR location IS NULL)))",
+            (disc.volume_id, disc.id, disc.location)):
+        said = re.search(r"\(checked ([^)]+)\)$", str(row["detail"] or ""))
+        failed = parse_utc(said.group(1) if said else row["event_date"])
+        if failed is not None and failed > when:
+            return checked_at
+    return utc_now()
 
 
 def _receipt_verified_at(burn_date: object) -> str:
@@ -319,6 +347,9 @@ class ReceiptImport:
                  options: ImportOptions | None = None) -> None:
         self._conn = conn
         self._options = options or ImportOptions()
+        #: Passed checks that no disc could be marked with (two or more
+        #: discs of the volume at the location).
+        self.unmarked = 0
         # (volume_id, receipt file, receipt, failed, a disc of the volume
         # stays in service at the receipt's location) of each import.
         self._recorded: list[
@@ -478,6 +509,15 @@ class ReceiptImport:
             resolve_location(conn, location)
         except UnknownLocationError as exc:
             known = [loc.name for loc in list_locations(conn)]
+            same = [n for n in known if n.casefold() == location.casefold()]
+            if same:
+                logger.error(
+                    f"Receipt '{receipt_file}': the location '{location}' "
+                    f"is registered as '{same[0]}'. In the receipt file, "
+                    f"change \"location\" to \"{same[0]}\" and import it "
+                    "again; skipping."
+                )
+                return Imported.REFUSED
             hint = (f" Did you mean: {', '.join(exc.suggestions)}?"
                     if exc.suggestions else "")
             logger.error(
@@ -704,13 +744,20 @@ class ReceiptImport:
         disc_kept = verify_failed and old_copy is not None and (
             old_copy.status == "ACTIVE")
         # #1318: a check of a disc burned earlier (burn-iso --verify-only,
-        # the yearly read-back) that failed, while a disc of the volume is
-        # in service there: it is that disc that failed, not a new one.
+        # the yearly read-back) while a disc of the volume is in service
+        # there: it is that disc that passed or failed, not a new one.
         checked = (
             discs_of_volume_at(conn, vol.volume_id, location, ("ACTIVE",))
-            if verify_failed and receipt.raw.get("verify_only") is True
+            if (verify_failed or verify_passed)
+            and receipt.raw.get("verify_only") is True
             else [])
-        if checked:
+        if checked and verify_passed:
+            self._record_passed_check(
+                vol, checked, receipt_file, event_detail,
+                checked_at=_receipt_verified_at(burn_date),
+                iso_sha256=receipt_hash or None, iso_size_bytes=receipt_size,
+                media_batch=opts.media_batch)
+        elif checked:
             # The failure 'verify --mark-failed' records (#1183): against
             # the disc, when the location has one disc of the volume.
             disc = checked[0] if len(checked) == 1 else None
@@ -809,15 +856,59 @@ class ReceiptImport:
             commit=False,
         )
         conn.commit()
-        # A passed 'burn-iso --verify-only' of a disc already in service
-        # there: no new disc, whatever its receipt's date says.
-        rechecked = (not verify_failed
-                     and receipt.raw.get("verify_only") is True
-                     and old_copy is not None
-                     and old_copy.status == "ACTIVE")
+        # No new disc was recorded, whatever the receipt's date says.
+        rechecked = bool(checked) and verify_passed
         self._recorded.append((vol.volume_id, Path(receipt_file), receipt,
                                verify_failed, disc_kept, rechecked))
         return Imported.FAILED_DISC if verify_failed else Imported.DISC
+
+    def _record_passed_check(
+        self, vol: Volume, discs: Sequence[VolumeCopy],
+        receipt_file: str | Path,
+        detail: str, *, checked_at: str, iso_sha256: str | None,
+        iso_size_bytes: int | None, media_batch: str,
+    ) -> None:
+        """A ``burn-iso --verify-only`` that passed, of a disc in service.
+
+        Such a receipt carries the time of the check as its burn date.
+        It was recorded as a new disc: the yearly check of the guide put
+        the disc's real record out of service as "replaced", with its burn
+        date, and where two discs are kept it recorded a third one that
+        does not exist.  Now the disc in service there gets the check, as
+        ``verify --disc`` gives it.  With two or more there the receipt
+        does not say which was read, so none is stamped.  Uncommitted."""
+        from lcsas.db.lifecycle import VolumeLifecycle
+        from lcsas.db.volume_copies import fill_missing_iso, stamp_disc_read
+        from lcsas.db.volume_events import add_event
+
+        conn = self._conn
+        location = discs[0].location
+        if len(discs) > 1:
+            self.unmarked += 1
+            logger.warning(
+                f"Receipt '{receipt_file}': the check of a disc of "
+                f"'{vol.label}' at {location} passed, but {len(discs)} discs "
+                f"of it are in service there and a receipt does not say "
+                f"which was in the drive. No disc was marked as checked. "
+                f"To record it, read the disc on this computer: 'lcsas "
+                f"verify {vol.label} --location {location} --disc-number N' "
+                f"('lcsas location discs {location}' lists the numbers).")
+            return
+        [disc] = discs
+        fill_missing_iso(conn, disc, iso_sha256, iso_size_bytes)
+        stamp_disc_read(conn, disc, checked_at, media_batch)
+        lifecycle = VolumeLifecycle(conn)
+        lifecycle.disc_back_in_service(vol.volume_id, location=location,
+                                       verified=True)
+        add_event(conn, vol.volume_id, "VERIFY_PASS", location=location,
+                  detail=detail, disc_id=disc.id,
+                  event_date=_passed_check_date(conn, disc, checked_at),
+                  commit=False)
+        lifecycle.disc_check_passed(vol.volume_id)
+        logger.info(
+            f"Receipt '{receipt_file}': the check of the disc of "
+            f"'{vol.label}' at {location} passed; recorded on that disc "
+            f"(checked {checked_at[:10]}).")
 
     def finish(self, receipts_dir: Path) -> None:
         """What a local burn leaves that an import of its receipts did
@@ -872,6 +963,7 @@ class ReceiptImport:
             target = receipts_dir / durable_name_of(
                 session_id, receipt.volume_label, receipt.location,
                 receipt.verify_passed, receipt.burn_date,
+                rechecked=rechecked,
             )
             if target.exists() and target.resolve() == source.resolve():
                 continue

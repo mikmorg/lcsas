@@ -182,6 +182,19 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
             logger.error("Nothing was staged.")
             return 1
 
+        # #1215: --all leaves these out; named, they are refused, before
+        # the prompt (the stage would refuse them after it).
+        held = _holding_retired_packs(conn)
+        held_labels = [get_volume_by_id(conn, vid).label
+                       for vid in args.volume_ids if vid in held]
+        if held_labels:
+            logger.error(
+                "%s hold(s) packs of a retired repository, which a stage "
+                "never burns again. Leave it out and keep its discs. "
+                "Nothing was staged.", ", ".join(held_labels),
+            )
+            return 1
+
         # #960, #1009: consolidation discs carry the owner text too.
         from lcsas.config.owner_text import PrintedOn, require_owner_text
         require_owner_text(
@@ -266,6 +279,10 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
                 )
             logger.error("The source volumes were not changed.")
             return 1
+        except KeyboardInterrupt:
+            logger.error("Stopped. Nothing was staged, and the source "
+                         "volumes were not changed.")
+            raise
 
         # Mark the sources CONSOLIDATING, tied to the new burn session:
         # 'lcsas session abort' of it returns them to VERIFIED.
@@ -406,6 +423,17 @@ def _deprecate(conn: Any, merger: Any, args: argparse.Namespace) -> int:
     return 0
 
 
+def _holding_retired_packs(conn: Any) -> set[int]:
+    """The volumes that hold a pack of a retired repository, but for
+    pruned ones, which no consolidation carries over."""
+    return {int(r[0]) for r in conn.execute(
+        """SELECT DISTINCT vp.volume_id FROM volume_packs vp
+           JOIN packs p ON p.pack_id = vp.pack_id
+           JOIN repositories r ON r.repo_id = p.repo_id
+           WHERE r.status = 'retired' AND p.is_pruned = 0"""
+    )}
+
+
 def _all_volume_ids(conn: Any, *, deprecate: bool) -> list[int] | None:
     """The volumes ``consolidate --all`` takes (#1097): every VERIFIED
     volume, oldest first, to re-burn the whole archive onto fresh discs,
@@ -419,12 +447,7 @@ def _all_volume_ids(conn: Any, *, deprecate: bool) -> list[int] | None:
     if not deprecate:
         # A stage never burns a retired repository again (#1020), and its
         # mirror may be gone: its volumes keep their discs.
-        retired = {int(r[0]) for r in conn.execute(
-            """SELECT DISTINCT vp.volume_id FROM volume_packs vp
-               JOIN packs p ON p.pack_id = vp.pack_id
-               JOIN repositories r ON r.repo_id = p.repo_id
-               WHERE r.status = 'retired'"""
-        )}
+        retired = _holding_retired_packs(conn)
         left_out = [v.label for v in volumes if v.volume_id in retired]
         if left_out:
             logger.info(

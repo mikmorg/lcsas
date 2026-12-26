@@ -526,13 +526,14 @@ def _burn_error(iso: Any, device: Any) -> None:
     raise RuntimeError("drive error")
 
 
-def _receipt(env: Env, verify_passed: bool | None) -> int:
+def _receipt(env: Env, verify_passed: bool | None, **more: Any) -> int:
     path = env.root / "receipt.json"
     path.write_text(json.dumps({
         "volume_label": env.label, "location": "Home",
         "iso_sha256": env.iso_sha256, "iso_size_bytes": env.iso_size,
         "burn_date": _ts(), "verify_passed": verify_passed,
         "session_id": env.session_id, "device": "/dev/sr0", "pack_ids": [],
+        **more,
     }))
     return _main("--config", env.cfg, "catalog", "import-receipts", str(path))
 
@@ -636,7 +637,13 @@ def _stage_fails(env: Env) -> int:
     return 0
 
 
-def _stage_stops_remaster_fails(env: Env) -> int:
+def _consolidation_stops(env: Env) -> int:
+    """#1215: a consolidation keeps none of its new volumes when it
+    stops, not even the finished first one."""
+    return _stage_stops_remaster_fails(env, consolidate=True)
+
+
+def _stage_stops_remaster_fails(env: Env, *, consolidate: bool = False) -> int:
     """#813: the stage stops after the first of three volumes; the kept
     volume carries a snapshot it cannot restore and cannot be mastered
     again (``test_stage_partial_snapshots`` recipe, its own catalog,
@@ -645,10 +652,12 @@ def _stage_stops_remaster_fails(env: Env) -> int:
 
     with pytest.MonkeyPatch.context() as mp:
         orch, conn, _x = _env(env.root / "partial", mp, fail_on=2,
-                              fail_remaster=True)
+                              fail_remaster=not consolidate)
         _watch_label(env, orch)
         try:
-            orch.stage()
+            orch.stage(pack_sha256s=[
+                str(r[0]) for r in conn.execute("SELECT sha256 FROM packs")
+            ] if consolidate else None)
         finally:
             env.close()
             dst = sqlite3.connect(env.db)
@@ -685,6 +694,9 @@ EVENTS: dict[str, Event] = {
     "stage stops part-way; a kept volume cannot be mastered again": Event(
         "lcsas stage (2nd of 3 volumes fails, then the re-master of the "
         "1st)", _stage_stops_remaster_fails, (NEW,), "packs"),
+    "a consolidation's stage stops part-way": Event(
+        "lcsas consolidate ... --execute (2nd of 3 new volumes fails)",
+        _consolidation_stops, (NEW,), "packs"),
     # --- burning ------------------------------------------------------
     "a burn starts, and is killed while the disc is written": Event(
         "lcsas burn --session S --location Home (killed in the burn)",
@@ -728,6 +740,10 @@ EVENTS: dict[str, Event] = {
     "a passing receipt is imported": Event(
         "lcsas catalog import-receipts r.json (verify_passed: true)",
         lambda env: _receipt(env, True)),
+    "a passing yearly check is imported": Event(
+        "lcsas catalog import-receipts r.json (verify_passed: true, "
+        "burn-iso --verify-only)",
+        lambda env: _receipt(env, True, verify_only=True)),
     "a failing receipt is imported": Event(
         "lcsas catalog import-receipts r.json (verify_passed: false)",
         lambda env: _receipt(env, False)),
@@ -1016,6 +1032,11 @@ TABLE: dict[str, list[dict[str, str]]] = {
           says="xorriso failed"),
     ],
     "stage stops part-way; a kept volume cannot be mastered again": [
+        R("(no volume yet)", "deleted",
+          rc="RuntimeError",
+          says="xorriso failed"),
+    ],
+    "a consolidation's stage stops part-way": [
         R("(no volume yet)", "deleted",
           rc="RuntimeError",
           says="xorriso failed"),
@@ -1577,6 +1598,47 @@ TABLE: dict[str, list[dict[str, str]]] = {
         R("DESTROYED + disc", "DESTROYED", "Home DEPRECATED; Home ACTIVE",
           events=("VERIFY_PASS@Home, NOTE disc at Home recorded as deprecated (replaced by disc "
                   "numbe…, BURN_RECEIPT_IMPORTED@Home")),
+        R("DESTROYED", "DESTROYED", "Home ACTIVE",
+          events="VERIFY_PASS@Home, BURN_RECEIPT_IMPORTED@Home"),
+    ],
+    "a passing yearly check is imported": [
+        R("STAGING", "VERIFIED", "Home ACTIVE",
+          events=("NOTE STAGING → BURNING, NOTE BURNING → VERIFIED, VERIFY_PASS@Home, "
+                  "BURN_RECEIPT_IMPORTED@Home")),
+        R("STAGING, rebuilt", "VERIFIED", "Home ACTIVE",
+          events=("NOTE STAGING → BURNING, NOTE BURNING → VERIFIED, VERIFY_PASS@Home, "
+                  "BURN_RECEIPT_IMPORTED@Home")),
+        R("STAGING, burn evidence", "VERIFIED", "Home ACTIVE",
+          events=("NOTE STAGING → BURNING, NOTE BURNING → VERIFIED, VERIFY_PASS@Home, "
+                  "BURN_RECEIPT_IMPORTED@Home")),
+        R("STAGING + disc", "STAGING", "Home ACTIVE",
+          events="VERIFY_PASS@Home, BURN_RECEIPT_IMPORTED@Home"),
+        R("BURNING", "VERIFIED", "Home ACTIVE",
+          events="NOTE BURNING → VERIFIED, VERIFY_PASS@Home, BURN_RECEIPT_IMPORTED@Home"),
+        R("BURNING, was BURNED", "VERIFIED", "Home ACTIVE",
+          events="NOTE BURNING → VERIFIED, VERIFY_PASS@Home, BURN_RECEIPT_IMPORTED@Home"),
+        R("BURNING + disc", "BURNING", "Home ACTIVE",
+          events="VERIFY_PASS@Home, BURN_RECEIPT_IMPORTED@Home"),
+        R("BURNED, rebuilt", "VERIFIED", "Home ACTIVE",
+          events="NOTE BURNED → VERIFIED, VERIFY_PASS@Home, BURN_RECEIPT_IMPORTED@Home"),
+        R("BURNED + disc", "VERIFIED", "Home ACTIVE",
+          events="VERIFY_PASS@Home, NOTE BURNED → VERIFIED, BURN_RECEIPT_IMPORTED@Home"),
+        R("VERIFIED + disc", "VERIFIED", "Home ACTIVE",
+          events="VERIFY_PASS@Home, BURN_RECEIPT_IMPORTED@Home"),
+        R("VERIFIED", "VERIFIED", "Home ACTIVE",
+          events="VERIFY_PASS@Home, BURN_RECEIPT_IMPORTED@Home"),
+        R("CONSOLIDATING + disc", "CONSOLIDATING", "Home ACTIVE",
+          events="VERIFY_PASS@Home, BURN_RECEIPT_IMPORTED@Home"),
+        R("CONSOLIDATING", "CONSOLIDATING", "Home ACTIVE",
+          events="VERIFY_PASS@Home, BURN_RECEIPT_IMPORTED@Home"),
+        R("DEPRECATED + disc", "DEPRECATED", "Home ACTIVE",
+          events="VERIFY_PASS@Home, BURN_RECEIPT_IMPORTED@Home"),
+        R("DEPRECATED", "DEPRECATED", "Home ACTIVE",
+          events="VERIFY_PASS@Home, BURN_RECEIPT_IMPORTED@Home"),
+        R("DEPRECATED, lost", "VERIFIED", "Home DESTROYED; Home ACTIVE",
+          events="VERIFY_PASS@Home, NOTE DEPRECATED → VERIFIED, BURN_RECEIPT_IMPORTED@Home"),
+        R("DESTROYED + disc", "DESTROYED", "Home ACTIVE",
+          events="VERIFY_PASS@Home, BURN_RECEIPT_IMPORTED@Home"),
         R("DESTROYED", "DESTROYED", "Home ACTIVE",
           events="VERIFY_PASS@Home, BURN_RECEIPT_IMPORTED@Home"),
     ],
@@ -2657,9 +2719,11 @@ def test_status_write_sites_are_the_ones_the_table_was_written_for():
     #1242 removed ``disc_catalog_status_adopted`` (1 call, 1 status
     write): a rebuild reads its sources newest first into an output
     with no volumes, so no later source can take a status over.
+    #1216 added the import of a passed yearly check (2 calls), #1215 the
+    clean-up of a consolidation's stage that stopped (1 call).
     A new one needs rows that reach it."""
     counts = Counter(site.kind for site in status_write_sites())
-    assert counts == {"lifecycle event": 26, "_update_status": 17,
+    assert counts == {"lifecycle event": 29, "_update_status": 17,
                       "_delete_volume": 2, "status write": 8}
 
 

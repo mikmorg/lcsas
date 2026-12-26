@@ -226,8 +226,9 @@ The end-to-end flow inside a single session:
      (`SubprocessXorrisoRunner.burn_iso`). xorriso's output is shown as
      it comes, its "N of M MB written" progress every 30 seconds
      (#1098).
-   - `verify_disc` reads the disc back and compares against the ISO
-     (`SubprocessXorrisoRunner.verify_disc`); on pass, transition `BURNING →
+   - The disc's volume ID is compared with the volume's label, then
+     exactly the ISO's length is read back and its SHA-256 compared with
+     the recorded one (`src/lcsas/burn/device_verify.py`); on pass, transition `BURNING →
      VERIFIED`; on fail, emit a `VERIFY_FAIL` event and return the volume
      to `STAGING` (#483), so its packs are unarchived again and the next
      `lcsas stage` offers them.  A failed disc is not recorded
@@ -242,13 +243,13 @@ The end-to-end flow inside a single session:
      unchanged and still in service` with the command to try again
      (`--reburn` when that disc is verified) (#1207).
    - `add_volume_copy` records the location + burn timestamp.
-   - Emit a `BurnReceipt` JSON (`src/lcsas/burn/receipt.py`) to
-     `<session_dir>/receipts/`, and a copy beside the catalog,
-     `<catalog dir>/receipts/<session>_<label>_<location>.json`; a
+   - Emit a `BurnReceipt` JSON (`src/lcsas/burn/receipt.py`) beside the
+     catalog, `<catalog dir>/receipts/<session>_<label>_<location>.json`; a
      receipt of a failed burn is named
      `<session>_<label>_<location>_FAILED_<burn date>.json`, so it never
      replaces the receipt of a good disc of the volume there (#1207).
-   - On success, delete the ISO file to reclaim space in the staging area.
+   - The ISO stays in the staging area, for the discs of other
+     locations, until `lcsas stage --clean`.
 8. **Finalize session** — `update_session_status(... "COMPLETE")` on success,
    `PARTIAL` if any volume failed mid-session
    (`BurnOrchestrator.burn_session`).

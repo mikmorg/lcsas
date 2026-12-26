@@ -146,10 +146,12 @@ def test_status_with_an_unknown_batch_names_the_known_ones(catalog: Path, caplog
     assert "LOT-A (1 disc(s))" in caplog.text
 
 
-def test_status_json_refuses_media_batch(catalog: Path, caplog):
-    assert main(["--catalog", str(catalog), "status", "--json",
-                 "--media-batch", "LOT-A"]) == 1
-    assert "--media-batch" in caplog.text
+def test_status_json_refuses_media_batch(catalog: Path, capsys):
+    with pytest.raises(SystemExit) as stop:
+        main(["--catalog", str(catalog), "status", "--json",
+              "--media-batch", "LOT-A"])
+    assert stop.value.code == 2
+    assert "--media-batch" in capsys.readouterr().err
 
 
 # ---------------------------------------------------------------------

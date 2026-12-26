@@ -33,6 +33,7 @@ the disc then says no hint was given.
 from __future__ import annotations
 
 import enum
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -66,7 +67,8 @@ class PrintedOn(enum.Enum):
 
 
 def _is_placeholder(text: str) -> bool:
-    return "edit me" in text.lower()
+    # The words, not the letters: "Credit me" is an owner's own text.
+    return re.search(r"\bedit me\b", text, re.IGNORECASE) is not None
 
 
 def _usable_hint(hint: str) -> str:

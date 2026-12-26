@@ -124,7 +124,7 @@ An empty catalog gives every repository a new id on `repo add`, and `scan` then 
 **Variant axes that apply:**
 - Media type: `defaults.media_type` gates `metadata_reserve_bytes` against `usable_bytes`; the test media type (`TEST_TINY`) is accepted (`MediaType` in `src/lcsas/config/media.py`).
 - Multi-repository: each `[repos.<name>]` block validated independently; one error per failing repository.
-- OS: filesystem semantics of `Path.resolve()` and `os.access(..., W_OK)` matter; read-only mounts trip `staging_path is not writable`.
+- OS: filesystem semantics of `Path.resolve()` and `os.access(..., W_OK)` matter; read-only mounts trip `[paths] staging is not writable`.
 - Multi-copy: N/A.
 - ECC: `[defaults] ecc_redundancy_pct` is ignored (BURN-07). It has no
   effect on RS03 augmented images (dvdisaster pads to the smallest

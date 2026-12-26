@@ -284,15 +284,15 @@ def test_retire_names_the_set_by_its_catalog_id_once_retired(
 ) -> None:
     """Joined by its name alone, the table is refused once the set is
     retired: the advice names the set by its catalog ID, and says that
-    stage and meta build refuse while the block is there."""
+    stage and meta build refuse while the table is there."""
     db, cfg, repo_id = _cli_state(tmp_path)
     base = ["--config", str(cfg), "--catalog", str(db)]
     refused_block = (
-        "Its [repos.photos] block has its name, but no mirror path or "
+        "Its [repos.photos] table has its name, but no mirror path or "
         "catalog ID joins it to it, and a retired repository is never "
         "joined to a table by its name alone, so 'lcsas stage' and 'lcsas "
-        "meta build' refuse while the block is there. To keep it retired, "
-        "remove the block.")
+        "meta build' refuse while the table is there. To keep it retired, "
+        "remove the table.")
 
     caplog.clear()
     assert main([*base, "repo", "retire", "photos"]) == 0
@@ -300,7 +300,7 @@ def test_retire_names_the_set_by_its_catalog_id_once_retired(
     assert (f"Re-enable with `lcsas repo activate {repo_id}`."
             in caplog.text)
     assert refused_block in caplog.text
-    assert "block can stay in your config" not in caplog.text
+    assert "table can stay in your config" not in caplog.text
 
     # Now the name is refused; the catalog ID reaches it.
     caplog.clear()

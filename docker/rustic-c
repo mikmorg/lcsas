@@ -103,8 +103,15 @@ done
 args+=( --hostname "${LCSAS_HOSTNAME:-$(uname -n)}" )
 
 read -r -a src_paths <<< "${LCSAS_SRC:-/srv/data}"
+is_backup=0
+for arg in "$@"; do
+    [ "$arg" = backup ] && is_backup=1
+done
 for path in "${src_paths[@]}"; do
     [ -n "$path" ] || continue
+    # Only a backup reads the sources: "rustic-c snapshots" must work on a
+    # computer where one of them is not mounted.
+    [ -d "$path" ] || [ "$is_backup" -eq 1 ] || continue
     [ -d "$path" ] || {
         echo "rustic-c: source path '$path' not found (set LCSAS_SRC)" >&2
         exit 1

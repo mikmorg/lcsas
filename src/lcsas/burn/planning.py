@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from lcsas.binpack.algorithm import first_fit_decreasing
 from lcsas.config.media import MediaType
 from lcsas.db.models import Pack
-from lcsas.exceptions import StagingError
+from lcsas.exceptions import InputError, StagingError
 from lcsas.staging.metadata import (
     EXTRA_COPY_METADATA_BYTES,
     DiscMetadataSize,
@@ -372,13 +372,13 @@ def _bin_pack(
                 details = ", ".join(
                     f"{p.sha256[:12]} ({p.size_bytes:,} bytes)" for p in oversized
                 )
-                raise ValueError(
+                raise InputError(
                     f"{len(oversized)} pack(s) exceed {media_type.name} usable "
                     f"capacity ({usable:,} bytes) and can never be archived on "
                     f"this media type: {details}. "
                     f"Consider using a larger media type (e.g. BDXL100)."
                 )
-            raise ValueError(
+            raise InputError(
                 f"Cannot fit remaining packs into {media_type.name} "
                 f"(usable={media_type.usable_bytes}, "
                 f"reserved={reserve})"

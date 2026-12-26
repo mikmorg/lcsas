@@ -88,8 +88,8 @@ def cmd_repo_add(args: argparse.Namespace) -> int:
                     f"that id, so it is not registered again under a new "
                     f"one. Nothing was registered. To back it up again, run "
                     f"`lcsas repo activate {word}`; if its mirror "
-                    f"has moved, put it back at {existing.mirror_path} "
-                    f"first."
+                    f"has moved, set mirror_path of its [repos] table to "
+                    f"where it is now, then run `lcsas scan`."
                 )
                 return 1
 
@@ -338,33 +338,33 @@ def _warn_if_still_in_config(
         logger.warning(
             "Repository '%s' is still listed as [repos.%s] in your config, "
             "and its mirror %s is not there. Retirement is recorded in the "
-            "catalog, not the config: until you remove that block, commands "
-            "that read mirrors (scan, burn, verify, status) fail with "
+            "catalog, not the config: until you remove that table, 'lcsas "
+            "scan' and 'lcsas stage' fail with "
             "'mirror_path does not exist'.",
             repo_name, table, mirror,
         )
         return
     if refused:
         scan = (f" If its mirror {mirror} holds the key files of "
-                f"'{repo_name}', 'lcsas scan' instead joins the block to it "
+                f"'{repo_name}', 'lcsas scan' instead joins the table to it "
                 f"by them and records its mirror path."
                 if repo.encryption_key_id else "")
         # Activating it again is the line before (its word).  No 'repo
         # add' way out: the block was joined to this set by its name
         # until now, so it is this set's (#1166 review).
         logger.warning(
-            "Its [repos.%s] block has its name, but no mirror path or "
+            "Its [repos.%s] table has its name, but no mirror path or "
             "catalog ID joins it to it, and a retired repository is never "
             "joined to a table by its name alone, so 'lcsas stage' and "
-            "'lcsas meta build' refuse while the block is there.%s To keep "
-            "it retired, remove the block.",
+            "'lcsas meta build' refuse while the table is there.%s To keep "
+            "it retired, remove the table.",
             table, scan,
         )
         return
     logger.info(
-        "Its [repos.%s] block can stay in your config while you keep the "
-        "mirror. If you delete the mirror, remove that block too: commands "
-        "that read mirrors (scan, burn, verify, status) fail with "
+        "Its [repos.%s] table can stay in your config while you keep the "
+        "mirror. If you delete the mirror, remove that table too: 'lcsas "
+        "scan' and 'lcsas stage' fail with "
         "'mirror_path does not exist' while it names a mirror that is gone.",
         table,
     )

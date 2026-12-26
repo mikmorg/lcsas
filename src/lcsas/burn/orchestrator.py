@@ -100,7 +100,7 @@ from lcsas.ecc.dvdisaster import (
     rs03_staged_image_bytes,
     smallest_fitting_medium_bytes,
 )
-from lcsas.exceptions import BurnError, StagingError
+from lcsas.exceptions import BurnError, InputError, StagingError
 from lcsas.iso.xorriso import (
     XORRISO_DEFAULT_PADDING_BYTES,
     MediaStatus,
@@ -1386,7 +1386,7 @@ class BurnOrchestrator:
                 ),
             )
         if estimated_bytes > media_type.capacity_bytes:
-            raise ValueError(
+            raise InputError(
                 f"Staging directory for {vol_label} is too large: "
                 f"{estimated_bytes:,} bytes > {media_type.capacity_bytes:,} bytes "
                 f"capacity ({media_type.name}). Reduce pack count or use larger media."
@@ -1424,7 +1424,7 @@ class BurnOrchestrator:
             )
         iso_size = work_iso.stat().st_size
         if iso_size > media_type.capacity_bytes:
-            raise ValueError(
+            raise InputError(
                 f"ISO {iso_output.name} is {iso_size:,} bytes, exceeds "
                 f"{media_type.name} capacity of "
                 f"{media_type.capacity_bytes:,} bytes"
@@ -1917,7 +1917,7 @@ class BurnOrchestrator:
             self._staged_sets(repo_ids) if self._held_location is not None
             else frozenset())
         if max_volumes is not None and max_volumes < 1:
-            raise ValueError(f"max_volumes must be 1 or more, not {max_volumes}")
+            raise InputError(f"max_volumes must be 1 or more, not {max_volumes}")
 
         # #1180: a catalog copied back from a backup older than a disc
         # burned since would number new volumes as discs already burned.
@@ -2361,6 +2361,7 @@ class BurnOrchestrator:
             self._after_failed_stage(
                 session_id, session_dir, manifests, len(volume_plans),
                 snapshot_needs, key_before, left_off_ctx=left_off_ctx,
+                all_or_nothing=pack_sha256s is not None,
             )
             raise
 
@@ -2917,8 +2918,15 @@ class BurnOrchestrator:
         snapshot_needs: dict[str, dict[str, frozenset[str]]],
         key_before: Mapping[str, str] | None = None,
         left_off_ctx: _LeftOffCtx | None = None,
+        *,
+        all_or_nothing: bool = False,
     ) -> None:
         """Clean up after :meth:`stage` failed inside its session (#753).
+
+        *all_or_nothing* (a consolidation, #1215): the finished volumes are
+        removed too.  Their sources are not tied to them yet, and every
+        pack is still on the sources' discs, so nothing is lost and the
+        same command can be run again.
 
         Each kept volume carries the snapshots the whole planned session
         would complete (#657).  It is re-finalised first (#813,
@@ -2940,8 +2948,16 @@ class BurnOrchestrator:
         """
         try:
             self._conn.rollback()
-            self._refinalise_kept(session_id, session_dir, snapshot_needs,
-                                  left_off_ctx)
+            if all_or_nothing:
+                lifecycle = VolumeLifecycle(self._conn)
+                for (vid,) in self._conn.execute(
+                    "SELECT volume_id FROM session_volumes "
+                    "WHERE session_id = ?", (session_id,),
+                ).fetchall():
+                    lifecycle.never_burned_deleted(int(vid))
+            else:
+                self._refinalise_kept(session_id, session_dir,
+                                      snapshot_needs, left_off_ctx)
             kept = [
                 str(r[0]) for r in self._conn.execute(
                     "SELECT v.label FROM session_volumes sv "
@@ -3116,6 +3132,13 @@ class BurnOrchestrator:
                 moved = injector.session_position() not in (None, position)
                 if not extra and not lists and notes is None and not moved:
                     continue
+                # #1216: it looks hung otherwise, and a second Ctrl-C
+                # here gives up the volumes that were finished.
+                _logger.warning(
+                    "Making the disc image of %s again, to fit the volumes "
+                    "that were staged. This takes about as long as the "
+                    "first time; do not interrupt it.", label,
+                )
                 update_session_volume_iso(
                     self._conn, session_id=session_id, volume_id=volume_id,
                     iso_path=str(iso_output), iso_sha256="",
@@ -3691,7 +3714,8 @@ class BurnOrchestrator:
         # a stage that did not finish (#665, #862), a volume BURNING with
         # a disc recorded (#668), one that may not be burned (#905), an
         # ISO not on this computer (#958; skip_burn reads no ISO).
-        from lcsas.burn.next_step import RefusalKind, Why, plan_burn
+        from lcsas.burn.next_step import RefusalKind, Why, burn_command, plan_burn
+        from lcsas.db.first_disc import staged_elsewhere
 
         plan = plan_burn(self._conn, session_id, location, reburn=reburn)
         refusals = [r for r in plan.refusals
@@ -3754,12 +3778,30 @@ class BurnOrchestrator:
             if not skip_burn:
                 # #1312: the volumes of one session may be on different
                 # disc sizes, so the blank is named with each.
-                prompt.checkpoint(
-                    f"=== Disc {idx} of {total} — volume {vol.label} ===\n"
-                    f"Insert a BLANK disc into {device}: "
-                    f"{media_type_text(vol.media_type)}."
-                )
-                self._assert_blank_media(device, vol.label)
+                try:
+                    self._ask_for_blank(
+                        prompt, device, vol.label,
+                        f"=== Disc {idx} of {total} — volume {vol.label} "
+                        f"===\nInsert a BLANK disc into {device}: "
+                        f"{media_type_text(vol.media_type)}.")
+                except KeyboardInterrupt:
+                    _logger.info(
+                        "Stopped before volume %s: %d of %d disc(s) of this "
+                        "run are burned and recorded. To go on: %s%s",
+                        vol.label,
+                        sum(r.verify_passed is not False for r in receipts),
+                        total,
+                        burn_command(
+                            session_id, location, reburn=reburn,
+                            allow_other_location=any(
+                                staged_elsewhere(
+                                    self._conn,
+                                    get_volume_by_id(self._conn, v.volume_id),
+                                    location)
+                                for v in session_vols[idx - 1:])),
+                        " (with --reburn it burns every volume of the "
+                        "session again)" if reburn else "")
+                    raise
 
             if not skip_burn and not iso_path.exists():
                 raise FileNotFoundError(
@@ -4089,6 +4131,24 @@ class BurnOrchestrator:
         )
         return True
 
+    def _ask_for_blank(
+        self, prompt: OperatorPrompt, device: str, label: str, ask: str,
+    ) -> None:
+        """Ask for a blank disc and check that it is one.  A disc that is
+        not blank (the one just burned, still in the drive) is asked for
+        again, twice, before the burn stops; with ``--no-prompt`` nobody
+        can change it, so it stops at once."""
+        tries = 1 if isinstance(prompt, NullOperatorPrompt) else 3
+        for left in range(tries - 1, -1, -1):
+            prompt.checkpoint(ask)
+            try:
+                self._assert_blank_media(device, label)
+                return
+            except InputError as exc:
+                if not left:
+                    raise
+                ask = f"{exc}"
+
     def _assert_blank_media(self, device: str, label: str) -> None:
         """Refuse to burn onto a disc that already carries data (FUP-01).
 
@@ -4100,7 +4160,7 @@ class BurnOrchestrator:
         """
         status = self._xorriso.media_status(device)
         if status is MediaStatus.CLOSED:
-            raise ValueError(
+            raise InputError(
                 f"Disc in {device} is not blank (it already contains data) "
                 f"— cannot burn {label}. Remove it and insert a blank disc."
             )
@@ -4296,7 +4356,7 @@ class BurnOrchestrator:
                                          never_burned=never_burned)
         if strandable and not force:
             labels = ", ".join(label for _vid, label in strandable)
-            raise ValueError(
+            raise InputError(
                 f"Session {session_id} has {len(strandable)} volume(s) with "
                 f"no verified disc ({labels}) — never burned, or burned "
                 f"but post-burn verification failed. Cleaning now would "
@@ -4372,13 +4432,13 @@ class BurnOrchestrator:
         # not.  Checked first: nothing is deleted when any is found.
         unrecorded = self._unrecorded_burned_session_volumes(session_id)
         if unrecorded:
-            raise ValueError(
+            raise InputError(
                 _unrecorded_burn_refusal(f"session {session_id}", unrecorded)
             )
         # #758: checked next, also before anything is deleted.
         unknown = self._burn_unknown_session_volumes(session_id)
         if unknown and not never_burned:
-            raise ValueError(_burn_unknown_refusal(
+            raise InputError(_burn_unknown_refusal(
                 f"session {session_id}", unknown,
                 f"lcsas session abort {session_id}",
             ))
@@ -4412,7 +4472,7 @@ class BurnOrchestrator:
             return
         refusal = half_burned_refusal(self._conn, volume_ids)
         if refusal:
-            raise ValueError(f"{refusal} Nothing was deleted.")
+            raise InputError(f"{refusal} Nothing was deleted.")
 
     def abort_plan(
         self, session_ref: str = "latest", *, never_burned: bool = False,
@@ -4579,11 +4639,11 @@ class BurnOrchestrator:
 
         vol = get_volume_by_label(self._conn, label)
         if vol is None:
-            raise ValueError(f"Volume '{label}' not found in catalog.")
+            raise InputError(f"Volume '{label}' not found in catalog.")
         refusal = VolumeLifecycle(self._conn).may_delete(
             vol.volume_id, never_burned=never_burned)
         if refusal is not None:
-            raise ValueError(_abort_volume_refusal(label, refusal))
+            raise InputError(_abort_volume_refusal(label, refusal))
         self._refuse_half_burned([vol.volume_id],
                                  allow=allow_incomplete_location)
         return vol
@@ -4624,8 +4684,20 @@ class BurnOrchestrator:
                 label, vol.status, summary.packs_reclaimed,
             )
             return summary
+        from lcsas.consolidate.merger import (
+            release_emptied_sessions,
+            sessions_of,
+        )
+
+        sessions = sessions_of(self._conn, [vol.volume_id])
         VolumeLifecycle(self._conn).never_burned_deleted(
             vol.volume_id, never_burned=never_burned)
+        released = release_emptied_sessions(self._conn, sessions)
+        if released:
+            logger.info(
+                "Returned %d consolidation source volume(s) to VERIFIED: %s",
+                len(released), ", ".join(released),
+            )
 
         logger.info(
             "Aborted volume %s: reclaimed %d pack(s), %s bytes returned "
@@ -4815,7 +4887,7 @@ class BurnOrchestrator:
             else:
                 packs.append(pack)
         if unknown:
-            raise ValueError(
+            raise InputError(
                 f"{len(unknown)} pack(s) are not in the catalog: "
                 + ", ".join(unknown[:5])
                 + (" …" if len(unknown) > 5 else "")

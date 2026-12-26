@@ -793,7 +793,7 @@ options:
                         of its packs on no disc (the new volumes have no disc
                         there). Recorded as a volume event.
 ===== lcsas verify --help =====
-usage: lcsas verify [-h] [--iso [PATH] | --disc] [--device DEVICE]
+usage: lcsas verify [-h] [--iso [PATH]] [--disc] [--device DEVICE]
                     [--mark-verified] [--mark-failed] [--detail DETAIL]
                     [--all] [--location LOCATION] [--allow-other-location]
                     [--allow-incomplete-staging] [--allow-unhashed]

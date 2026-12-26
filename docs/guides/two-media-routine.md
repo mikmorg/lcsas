@@ -418,9 +418,8 @@ every three years. That page also says how long a disc takes.
    disc that has changed is refused: `does not match the ISO staged`. That
    disc has failed too.
 
-   The import records the disc under a new disc number, burned on the day of
-   the check, and shows the old number as `deprecated`. It is the same disc:
-   keep it. Give its `--media-batch` again if it had one.
+   The import records the check on the disc in service at that location:
+   its disc number, burn date and media batch stay as they are.
 
 5. **A disc that failed.** When step 3 ended with `Verify: FAIL`, it still
    wrote a receipt: send it and import it like the others. The import
