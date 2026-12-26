@@ -87,6 +87,12 @@ for group in $(id -G); do
     [ "$group" = "$primary_group" ] || args+=( --group-add "$group" )
 done
 
+# #1302: this host's time zone.  Without it the container runs in UTC,
+# and so would each snapshot's time.
+if [ -e /etc/localtime ]; then
+    args+=( -v /etc/localtime:/etc/localtime:ro )
+fi
+
 # The image has no user or home folder for your uid, so rustic has nowhere
 # to keep its cache and would say so on every run.  A warning printed every
 # time teaches the reader to skip warnings, and the one that matters is a

@@ -141,3 +141,17 @@ def test_only_a_backup_needs_every_source(tmp_path: Path) -> None:
                     LCSAS_SRC=gone).returncode == 0
     assert _refusal(tmp_path, "rustic-c", "backup", "x",
                     LCSAS_SRC=gone).returncode == 1
+
+
+@pytest.mark.skipif(not Path("/etc/localtime").exists(),
+                    reason="this computer has no /etc/localtime")
+@pytest.mark.parametrize("wrapper", ["rustic-c", "lcsas"])
+def test_the_container_runs_in_the_hosts_time_zone(
+    tmp_path: Path, wrapper: str,
+) -> None:
+    """#1302: it ran in UTC, so a card printed late could be dated the
+    next day."""
+    words = _run(tmp_path, wrapper, "snapshots")
+    zone = "/etc/localtime:/etc/localtime:ro"
+    assert zone in _values(words, "-v")
+    assert words.index(zone) < words.index("lcsas:host-a")

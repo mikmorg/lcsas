@@ -149,10 +149,10 @@ An RS03-augmented ISO has this structure:
 │ Original ISO 9660 image                         │
 │ (data sectors 0 .. N-1)                         │
 ├─────────────────────────────────────────────────┤
-│ RS03 ECC Header (1 sector = 2048 bytes)         │
+│ RS03 ECC Header (2 sectors = 4096 bytes)        │
 ├─────────────────────────────────────────────────┤
 │ CRC sectors                                     │
-│ (checksums for each data sector)                │
+│ (one CrcBlock per codeword position, §3.3)      │
 ├─────────────────────────────────────────────────┤
 │ RS03 Parity sectors                             │
 │ (Reed-Solomon parity data)                      │
@@ -162,12 +162,11 @@ An RS03-augmented ISO has this structure:
 ### 3.2 ECC Header
 
 The RS03 ECC header is the `EccHeader` C struct (`src/dvdisaster.h`,
-`typedef struct _EccHeader`).  In an augmented image it occupies **one
-2048-byte sector** located at sector `dataSectors` — i.e. immediately
-after the last ISO 9660 data sector (see §4 for the formula).  The
-struct is 4096 bytes wide in memory, but only the first 2048 bytes land
-in the header sector; bytes 2048+ hold a copy of the first ecc block's
-CRC sums and are not part of the field table.
+`typedef struct _EccHeader`).  It is 4096 bytes and occupies **two
+2048-byte sectors**, `dataSectors` and `dataSectors+1` — i.e. immediately
+after the last ISO 9660 data sector (see §4 for the formula).  All its
+fields are in the first one.  The second one is the rest of the struct's
+padding (`lcsas-ecc` writes zeros there); `selfCRC` covers both.
 
 **This is the definitive, byte-exact layout** for the pinned 0.79.x
 source.  Offsets account for the natural C alignment of the two
@@ -308,13 +307,12 @@ dataPadding = ndata * sectorsPerLayer - dataSectors - 2
 ndata  = ndata + 1        # the CRC layer is protected too → counts as data
 nroots = 255 - ndata
 
-eccHeaderPos = dataSectors                       # the header sector
+eccHeaderPos = dataSectors                       # the first header sector
 firstCrcPos  = (ndata - 1) * sectorsPerLayer     # first CRC sector
 firstEccPos  = firstCrcPos + sectorsPerLayer     # first parity sector
 ```
 
-The `+2` accounts for the ECC header sector plus one sector reserved for
-chaining CRC sums.  Note `sectorsPerLayer` and `ndata`/`nroots` from the
+The `+2` accounts for the two ECC header sectors (§3.2).  Note `sectorsPerLayer` and `ndata`/`nroots` from the
 header (`sectorsPerLayer`, `dataBytes`, `eccBytes`) are authoritative;
 the equations above let you re-derive them and the layer positions.
 
@@ -322,9 +320,9 @@ the equations above let you re-derive them and the layer positions.
 
 ```
 0                         .. dataSectors-1     : ISO 9660 data
-dataSectors (eccHeaderPos)                     : ECC header (1 sector)
-dataSectors+1 .. firstCrcPos-1                 : data padding
-firstCrcPos   .. firstCrcPos+sectorsPerLayer-1 : CRC layer (one per data sector)
+dataSectors   .. dataSectors+1                 : ECC header (2 sectors)
+dataSectors+2 .. firstCrcPos-1                 : data padding
+firstCrcPos   .. firstCrcPos+sectorsPerLayer-1 : CRC layer
 firstEccPos   .. totalSectors-1                : nroots parity layers
 ```
 
@@ -548,9 +546,9 @@ lcsas-ecc augment <image> [--out F]   # dvdisaster equivalent: dvdisaster -i ima
 
 Computes RS03 parity data and appends it to the ISO file, padding the
 image up to the smallest medium that leaves at least 8 roots (no
-redundancy knob: augmented-image redundancy is not settable — see §2.2).  This is what
-the burn pipeline (`src/lcsas/ecc/dvdisaster.py`) calls to ECC-protect
-each volume.
+redundancy knob: augmented-image redundancy is not settable — see §2.2).
+`lcsas stage` does not use it: it runs `dvdisaster` itself
+(`src/lcsas/ecc/dvdisaster.py`, #1098), whose images have the same format.
 
 ### 5.4 Geometry
 
@@ -610,8 +608,9 @@ If dvdisaster is no longer available, a replacement tool needs to:
 2. **Parse the header** — read `dataBytes` (ndata), `eccBytes` (nroots),
    `sectors` (dataSectors), and `sectorsPerLayer` at the offsets in §3.2;
    re-derive `firstCrcPos`/`firstEccPos`/`totalSectors` per §4.1.
-3. **Read CRC sectors** — the CRC layer starts at `firstCrcPos`; CRC
-   sector `i` holds 512 CRC-32 values (one per data sector of layer `i`).
+3. **Read CRC sectors** — the CRC layer starts at `firstCrcPos`. CRC
+   sector `i` holds the CRC-32 of the data sectors at position `i + 1` of
+   each layer, one slot per layer, and a CrcBlock from slot 256 on (§3.3).
 4. **Identify bad sectors** — compute each data sector's CRC-32 and
    compare against the stored value, OR take the drive's read-error
    reports directly as erasures.
