@@ -797,8 +797,9 @@ def _lost_discs(
         on_way, sessions = waiting_packs_of(conn, vids, loc)
         if on_way:
             steps = []
-            if running is not None and sessions.pop(
-                    str(running["session_id"]), None):
+            now = "" if running is None else str(running["session_id"])
+            if now in sessions:
+                del sessions[now]
                 steps.append("the stage running now is making a volume of "
                              "them; burn it when the stage has finished.")
             if sessions:
