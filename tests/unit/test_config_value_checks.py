@@ -189,3 +189,17 @@ def test_one_repository_split_into_one_share_is_refused(tmp_path):
     cfg = _write(tmp_path, defaults=one, repos=repos + "split = true\n")
     with pytest.raises(ValueError, match=r"\[repos\.work\].*one share"):
         load_config(cfg)
+
+
+def test_config_check_names_a_catalog_file_that_is_no_catalog(
+    tmp_path, capsys,
+):
+    """#1221: with no collections, it said the config was valid."""
+    cfg = _write(tmp_path)
+    (tmp_path / "mirror" / "family").mkdir(parents=True, exist_ok=True)
+    db = tmp_path / "catalog.db"
+    db.write_bytes(b"not a database at all" * 100)
+    assert main(["--config", str(cfg), "config", "check"]) == 1
+    out = capsys.readouterr().out
+    assert f"The catalog at {db} is damaged or is not a catalog" in out
+    assert "Configuration is valid." not in out
