@@ -360,7 +360,7 @@ def build_parser() -> argparse.ArgumentParser:
     pack_unprune_p.set_defaults(func=cmd_pack_unprune)
     pack_unprune_p.add_argument(
         "sha256", metavar="PACK_ID",
-        help="The pack's SHA-256 (a unique prefix is accepted).",
+        help="Pack ID: the pack's SHA-256 (a unique prefix is accepted).",
     )
 
     # --- status ---

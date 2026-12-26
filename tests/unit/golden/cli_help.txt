@@ -157,7 +157,7 @@ options:
 usage: lcsas pack unprune [-h] PACK_ID
 
 positional arguments:
-  PACK_ID     The pack's SHA-256 (a unique prefix is accepted).
+  PACK_ID     Pack ID: the pack's SHA-256 (a unique prefix is accepted).
 
 options:
   -h, --help  show this help message and exit
