@@ -1146,6 +1146,28 @@ class TestForgottenSnapshots:
             capsys.readouterr().out
         )
 
+    def test_a_mirror_put_back_from_an_older_copy_is_named(
+        self, tmp_path, capsys,
+    ):
+        """#1218: at each scan, until a newer backup is there."""
+        env = self._env(tmp_path)
+        self._add_volume(env, "2036-03-01 00:00:00")
+        conn = get_connection(env.db_path)
+        (newest, other) = (r[0] for r in conn.execute(
+            "SELECT snapshot_id FROM snapshots "
+            "ORDER BY julianday(timestamp) DESC"))
+        conn.close()
+        assert (newest, other) == ("kept2222", "old11111")
+        for _ in range(2):
+            assert self._scan(env, [self.OLD]) == 0
+            out = capsys.readouterr().out
+            assert "its newest snapshot, kept2222 of " in out
+            assert "Was the mirror put back from an older copy?" in out
+        assert self._scan(env, [self.OLD, self.KEPT]) == 0
+        capsys.readouterr()
+        assert self._scan(env, [self.KEPT]) == 0
+        assert "put back from an older copy" not in capsys.readouterr().out
+
     def test_forgotten_snapshot_a_disc_may_hold_is_kept_and_noted(
         self, tmp_path, capsys,
     ):

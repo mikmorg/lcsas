@@ -119,6 +119,18 @@ class TestLocationRenameRemove:
             delete_location(conn, "Vault")
         assert [loc.name for loc in list_locations(conn)] == ["Vault"]
 
+    def test_remove_refuses_while_a_staged_volume_waits(self, conn):
+        """#1227: its first disc is for this location."""
+        from lcsas.db.volumes import create_volume
+
+        create_location(conn, "Vault")
+        create_volume(conn, "LCSAS_BD25_2026_0002", "uuid-2", "BD25",
+                      25_000_000_000, location="Vault")
+        with pytest.raises(ValueError, match=(
+                "1 volume.*staged for.*'Vault'.*LCSAS_BD25_2026_0002")):
+            delete_location(conn, "Vault")
+        assert [loc.name for loc in list_locations(conn)] == ["Vault"]
+
     def test_remove_unknown_raises(self, conn):
         with pytest.raises(ValueError, match="not found"):
             delete_location(conn, "Nope")

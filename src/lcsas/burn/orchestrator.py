@@ -3349,6 +3349,9 @@ class BurnOrchestrator:
             held = (on_discs if location is None
                     else get_archived_pack_ids(self._conn, repo_id,
                                                location))
+            # #1225: a large repository's walk is long and silent.
+            _logger.info("Checking which snapshots of '%s' are fully on "
+                         "discs ...", repo.name)
             try:
                 cov = snapshot_coverage(mirror, password_file, held)
             except (IntegrityError, OSError, ValueError, KeyError) as exc:

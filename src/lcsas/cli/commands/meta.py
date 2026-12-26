@@ -380,6 +380,10 @@ def cmd_meta_verify(args: argparse.Namespace) -> int:
     upstream files with their pinned archives (#832).
     """
     out = args.output.resolve()
+    if not out.is_dir():
+        logger.error("%s is not a folder that exists. Is the META disc "
+                     "mounted? Nothing was checked.", out)
+        return 1
     # #1223: a build that stopped part way, or that `meta build` refused,
     # leaves .incomplete; its manifests may still pass every check.
     from lcsas.meta.builder import INCOMPLETE_MARKER

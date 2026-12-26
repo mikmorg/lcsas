@@ -2,12 +2,6 @@
 
 ## Architecture Reference
 
-> Synthesized from the four-document research progression:
-> 1. Cold Backup Workflow for Terabytes
-> 2. Encrypted Pack File Volume Management
-> 3. Decentralized Content-Addressable Archival Architecture
-> 4. LCSAS: Decentralized Immutable Archival Architecture
-
 ---
 
 ## 1. Mission Statement
@@ -432,7 +426,7 @@ rustic.
 Over time, volumes accumulate pruned (dead) packs as Rustic's forget/prune
 cycle removes old snapshots. Consolidation reclaims space:
 
-1. **Analyse** — identify volumes where >N% of packs are pruned
+1. **Choose** — you name the source volumes (or `--all`)
 2. **Plan** — collect all *active* packs from source volumes, estimate target volume count
 3. **Re-burn** — run the standard burn pipeline with the active pack set
 4. **Deprecate** — mark source volumes as DEPRECATED (do not physically destroy yet)
@@ -793,7 +787,7 @@ lcsas catalog import-receipts RECEIPT_FILES...     Import burn receipts
 
 | Type | Capacity | ECC | Purpose |
 |------|----------|-----|---------|
-| `TEST_TINY` | 1 MB | 0% | Unit + integration tests — fast, fits in RAM |
+| `TEST_TINY` | 2 MB | 0% | Unit + integration tests — fast, fits in RAM |
 
 ### Test Categories
 

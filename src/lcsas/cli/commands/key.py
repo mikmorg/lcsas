@@ -489,7 +489,7 @@ def _warn_if_weak_password(password: bytes) -> None:
         logger.warning(
             "Weak password: ~%d chars / ~%.0f bits estimated. Every burned "
             "disc carries the password-locked key files, so a disc thief can "
-            "brute-force this password offline forever (scrypt N=2^15). Use a "
+            "brute-force this password offline forever. Use a "
             "generated diceware passphrase of 7+ words. See "
             "docs/DISC_CONFIDENTIALITY.md.",
             chars, bits,
@@ -1280,7 +1280,9 @@ def cmd_key_split(args: argparse.Namespace) -> int:
         logger.error("Could not read share identifier: %s", e)
         return 1
 
-    out_dir.mkdir(parents=True, exist_ok=True)
+    # #1220: together the files are the password, so a new folder is
+    # the owner's alone.
+    out_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     for i, mnemonic in enumerate(mnemonics, start=1):
         share_path = out_dir / f"{args.repo}-share-{i}.txt"

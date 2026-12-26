@@ -277,6 +277,8 @@ holder-identity stamp the next waiter would have read.
 
 `lcsas` exits 0 on success, 1 on a failure its message names, 2 on a usage error (a wrong or renamed flag or command, or `lcsas restore` refusing an older disc), 75 for "try again later" (the catalog lock was not free in time, or `lcsas scan` must run again), 130 after Ctrl-C and 141 when the program reading its output went away (`lcsas ... | head`); `lcsas recovery verify` exits with `make`'s code.
 
+`lcsas restore from-disc` exits as the Python reader on the discs does: 4 when it finished but could not restore some items (`RESTORE_FAILURES.txt` in the restore folder lists them), 74 when the disk is full, 75 when you stopped it at a disc prompt, and 77 for a wrong password. Its 75 also means "run the same command again".
+
 ---
 
 ## `lcsas scan` exits 75

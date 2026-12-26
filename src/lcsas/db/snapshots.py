@@ -217,6 +217,22 @@ def _newest_disc_time(conn: sqlite3.Connection) -> float | None:
     return float(row[0]) if row is not None and row[0] is not None else None
 
 
+def newest_snapshot_gone(
+    conn: sqlite3.Connection, repo_id: str,
+) -> tuple[str, str] | None:
+    """(snapshot id, time) of *repo_id*'s newest snapshot when it is noted
+    as no longer in the mirror, else None (#1218)."""
+    row = conn.execute(
+        "SELECT snapshot_id, timestamp, description FROM snapshots "
+        "WHERE repo_id = ? AND julianday(timestamp) IS NOT NULL "
+        "ORDER BY julianday(timestamp) DESC, snapshot_id LIMIT 1",
+        (repo_id,),
+    ).fetchone()
+    if row is None or not str(row[2] or "").startswith(FORGOTTEN_NOTE_PREFIX):
+        return None
+    return str(row[0]), str(row[1])
+
+
 def sync_forgotten_snapshots(
     conn: sqlite3.Connection,
     repo_id: str,

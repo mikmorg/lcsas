@@ -222,7 +222,15 @@ def _missing_hint(row: _Row) -> str:
     )
 
 
-def _placeholder_hint(row: _Row) -> str:
+def _placeholder_hint(row: _Row, *, waivable: bool) -> str:
+    if waivable:
+        return (
+            "[survivability] password_hints still holds a placeholder (EDIT "
+            "ME or the example text). It is printed on every disc and is "
+            "how the heir finds the password. Replace it in lcsas.toml with "
+            "where the password is kept, or pass --allow-no-password-hint "
+            f"{row.override}."
+        )
     return (
         "[survivability] password_hints still holds a placeholder (EDIT ME "
         f"or the example text). It is printed on {row.printed_on} and on "
@@ -245,8 +253,9 @@ def _hint_problem(
     if rule is _Hint.REFUSE_WAIVABLE:
         if waived:
             return None, True
-        return _missing_hint(row), False
-    return _placeholder_hint(row), False
+        return (_placeholder_hint(row, waivable=True) if hint.strip()
+                else _missing_hint(row)), False
+    return _placeholder_hint(row, waivable=False), False
 
 
 def _with_tail(message: str, row: _Row) -> str:

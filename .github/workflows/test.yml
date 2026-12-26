@@ -104,6 +104,14 @@ jobs:
       - name: Install LCSAS (editable, with dev deps)
         run: make dev
 
+      # First: they take a minute, and a type error used to show only
+      # after the 50 minutes of tests below.
+      - name: Type-check (mypy strict)
+        run: make typecheck
+
+      - name: Lint (ruff)
+        run: make lint
+
       - name: C smoke (build all recovery binaries + run C unit tests)
         # Always-on, unconditional: audit-gate's path filter can drift again
         # (GATE-04), but this cheap gcc-only build cannot be filtered out of a
@@ -266,12 +274,6 @@ jobs:
           python3 scripts/ci_min_passed.py /tmp/e2e.xml --min-passed 36 --max-skipped 7 --max-xfailed 0 \
             --require tests/e2e/test_scripts.py::test_e2e_pipeline \
             --require tests/e2e/test_ecc_selfrepair_no_dvdisaster.py::test_selfrepair_byte_identical_without_dvdisaster
-
-      - name: Type-check (mypy strict)
-        run: make typecheck
-
-      - name: Lint (ruff)
-        run: make lint
 
   # The recovery-hardening suite is where every behavioral test of
   # recovery/scripts/restore.sh lives (tier fallback, disc discovery,

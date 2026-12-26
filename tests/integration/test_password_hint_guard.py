@@ -36,7 +36,10 @@ _NO_HINTS = {
     "example": _BASE + 'password_hints = "Sealed envelope with the family '
                        'attorney (see my will)"\n',
 }
-_MESSAGE = "[survivability] password_hints is not set"
+_NOT_SET = "[survivability] password_hints is not set"
+_EDIT_ME = "[survivability] password_hints still holds a placeholder"
+_MESSAGES = {"placeholder": _EDIT_ME, "example": _EDIT_ME,
+             "empty": _NOT_SET, "missing": _NOT_SET}
 
 
 def _install(root: Path, survivability: str) -> ScratchInstall:
@@ -60,14 +63,14 @@ def test_no_hint_is_refused(
     before = inst.snapshot()
     with caplog.at_level(logging.INFO):
         assert inst.lcsas("stage") == 1
-        assert _MESSAGE in caplog.text
+        assert _MESSAGES[kind] in caplog.text
         assert inst.snapshot() == before
         caplog.clear()
         assert inst.lcsas("config", "check") == 1
-        assert _MESSAGE in caplog.text
+        assert _MESSAGES[kind] in caplog.text
         caplog.clear()
         assert inst.lcsas("estate", "card") == 1
-        assert _MESSAGE in caplog.text
+        assert _MESSAGES[kind] in caplog.text
 
 
 def test_the_flag_stages_records_it_and_the_disc_says_so(

@@ -87,8 +87,9 @@ def cmd_catalog_import(args: argparse.Namespace) -> int:
         )
     if refused:
         logger.error(
-            f"Rejected {refused} receipt(s); see the messages above.  The "
-            "other receipts were imported."
+            f"Rejected {refused} receipt(s); see the messages above.  "
+            + ("The other receipts were imported." if imported
+               else "Nothing was imported.")
         )
         return 1
     return 0

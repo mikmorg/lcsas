@@ -227,7 +227,9 @@ def delete_location(conn: sqlite3.Connection, name: str) -> None:
     Raises ValueError if it doesn't exist, or if any disc record or audit
     event still names it: those rows are history, and deleting them to
     free the name would lose it (#491).  Move the discs with
-    ``location move``, or rename the location instead.
+    ``location move``, or rename the location instead.  Refused too while
+    a volume staged for it is not burned yet (#1227): its first disc
+    goes there.
     """
     get_location(conn, name)
     refs = location_references(conn, name)
@@ -236,6 +238,16 @@ def delete_location(conn: sqlite3.Connection, name: str) -> None:
             f"Location '{name}' is still named by {refs['discs']} disc "
             f"record(s) and {refs['events']} audit event(s); move the discs "
             "with `lcsas location move`, or rename the location instead."
+        )
+    staged = [str(r[0]) for r in conn.execute(
+        "SELECT label FROM volumes WHERE location = ? "
+        "AND status IN ('STAGING', 'BURNING') ORDER BY label", (name,))]
+    if staged:
+        raise InputError(
+            f"{len(staged)} volume(s) not burned yet are staged for "
+            f"location '{name}' ({', '.join(staged)}). Burn them or abort "
+            "their burn session first ('lcsas status' names it), or rename "
+            "the location instead."
         )
     conn.execute("DELETE FROM locations WHERE name = ?", (name,))
     conn.commit()

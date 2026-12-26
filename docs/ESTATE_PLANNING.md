@@ -51,7 +51,7 @@ This document provides a checklist and templates to make that possible.
   hardware that only gets faster. The only defense is entropy. **Generate** the
   password — do not invent it: use a diceware passphrase of **7+ words**
   (≈ 90 bits) or an equivalent random string from a password manager. You are
-  betting against scrypt `N=2^15, r=8, p=1` (tens of ms/guess). See
+  betting against scrypt (a fraction of a second for each guess). See
   [DISC_CONFIDENTIALITY.md](DISC_CONFIDENTIALITY.md) for the full stolen-disc
   threat model, the entropy table, and why changing the password later does
   nothing for discs already burned.

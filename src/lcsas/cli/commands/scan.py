@@ -261,6 +261,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
             from lcsas.db.snapshots import (
                 bulk_upsert_snapshots,
                 delete_blank_snapshots,
+                newest_snapshot_gone,
                 sync_forgotten_snapshots,
             )
             from lcsas.exceptions import BinaryError
@@ -357,6 +358,21 @@ def cmd_scan(args: argparse.Namespace) -> int:
                         f"  {repo_name}: {len(noted)} snapshot(s) are no "
                         "longer in the mirror but a disc may hold them; "
                         "their catalog rows now say so."
+                    )
+                # #1218: rustic forget keeps the newest snapshot, so a
+                # mirror without it was put back from an older copy: the
+                # next disc would be the newest, with an older "latest"
+                # than the disc before it.  Said at each scan until a
+                # newer backup is there.
+                gone = newest_snapshot_gone(conn, repo_id)
+                if gone is not None:
+                    logger.warning(
+                        "  WARNING: %s: its newest snapshot, %s of %s, is "
+                        "no longer in the mirror. Was the mirror put back "
+                        "from an older copy? Discs staged now would hold an "
+                        "older newest backup than a disc you may have. Run "
+                        "a backup before you stage.",
+                        repo_name, gone[0][:8], gone[1][:10],
                     )
 
             if total_snaps:
