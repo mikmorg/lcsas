@@ -12,7 +12,7 @@ from lcsas.cli.parser import build_parser
     ("argv", "label"),
     [
         (["session", "abort"], "lcsas session abort"),
-        (["disc", "destroy", "V"], "lcsas disc destroy"),
+        (["disc", "destroy", "V", "A"], "lcsas disc destroy"),
         (["catalog", "rebuild", "disc", "--output", "out.db"],
          "lcsas catalog rebuild"),
         (["location", "move", "V", "--from", "A", "--to", "B"],

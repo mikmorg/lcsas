@@ -1158,6 +1158,7 @@ class TestForgottenSnapshots:
             "ORDER BY julianday(timestamp) DESC"))
         conn.close()
         assert (newest, other) == ("kept2222", "old11111")
+        capsys.readouterr()  # the setup's scan
         for _ in range(2):
             assert self._scan(env, [self.OLD]) == 0
             out = capsys.readouterr().out

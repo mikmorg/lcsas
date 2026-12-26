@@ -959,16 +959,18 @@ class TestSplitErrors:
         self, tmp_path: Path, capsys,
     ) -> None:
         """#1220: lcsas-shares reads lines of up to 4095 bytes."""
-        for size, code in ((650, 0), (720, 1)):
+        for size, fits in ((650, True), (720, False)):
             pw_file = tmp_path / f"pw{size}"
             pw_file.write_bytes(b"x" * size)
             out_dir = tmp_path / f"s{size}"
+            # 1 for both: with no config the split is not recorded.
             assert main([
                 "password", "split", "--repo", "alpha",
                 "--password-file", str(pw_file), "--output", str(out_dir),
-            ]) == code
-            assert out_dir.exists() is (code == 0)
-        assert "too long for share cards" in capsys.readouterr().out
+            ]) == 1
+            assert out_dir.exists() is fits
+            out = capsys.readouterr().out
+            assert ("too long for share cards" in out) is not fits
 
     def test_missing_repo_arg_exits(self, tmp_path: Path) -> None:
         # argparse 'required=True' -> SystemExit(2).
