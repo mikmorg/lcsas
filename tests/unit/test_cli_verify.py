@@ -1260,3 +1260,25 @@ def test_all_with_an_iso_path_is_refused(tmp_path, caplog):
     assert main(["--catalog", str(db), "verify", "--all", "--iso",
                  str(tmp_path / "x.iso")]) == 1
     assert "with --all, give --iso alone" in caplog.text
+
+
+@pytest.mark.parametrize("mark", ["--mark-verified", "--mark-failed"])
+def test_verify_all_refuses_a_mark(tmp_path, capsys, mark):
+    """#1222: ``verify --all`` read every disc and ignored the mark."""
+    from unittest.mock import patch
+
+    from lcsas.db.connection import get_connection
+    from lcsas.db.volume_events import get_events_for_volume
+
+    db = tmp_path / "test.db"
+    ids = _fma05_catalog(db, {"VOL_A": ("Vault", b"image")})
+    with patch("builtins.input", side_effect=AssertionError("asked")):
+        rc = main(["--catalog", str(db), "verify", "--all", mark])
+    assert rc == 2
+    captured = capsys.readouterr()
+    assert f"{mark} records a check of one volume's disc" in (
+        captured.out + captured.err)
+    conn = get_connection(db)
+    assert not get_events_for_volume(conn, ids["VOL_A"], "VERIFY_PASS")
+    assert not get_events_for_volume(conn, ids["VOL_A"], "VERIFY_FAIL")
+    conn.close()

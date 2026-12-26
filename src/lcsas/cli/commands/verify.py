@@ -420,6 +420,16 @@ def cmd_verify(args: argparse.Namespace) -> int:
     with _open_catalog(args, db_path=db_path) as conn:
         # --- All volumes: verify --all ---
         if args.verify_all:
+            if args.mark_verified or args.mark_failed:
+                # #1222: it read every disc and ignored the mark.
+                logger.error(
+                    "%s records a check of one volume's disc, so it does "
+                    "not go with --all. Give the volume's label instead. "
+                    "Nothing was checked or recorded.",
+                    "--mark-verified" if args.mark_verified
+                    else "--mark-failed",
+                )
+                return 2
             if args.location is not None:
                 # #1088: a mistyped --location matched no disc, so the
                 # batch verified nothing and exited 0 (a cron job passed
@@ -843,12 +853,11 @@ def _verify_all(conn: sqlite3.Connection, args: argparse.Namespace, config: Any)
         ).fetchone()
 
         if not row or not row["iso_path"]:
-            # FMA-05: burn_session() deletes the ISO after a verified
-            # burn — for a burned volume this is the NORMAL state, so
-            # point at the disc check (plain --all) instead of leaving
-            # a bare skip.
+            # FMA-05: 'stage --clean' removes the ISO images, so for a
+            # burned volume this is the NORMAL state: point at the disc
+            # check (plain --all) instead of leaving a bare skip.
             logger.info(
-                f"  {vol.label}: ISO deleted after burn — use "
+                f"  {vol.label}: no ISO image recorded — use "
                 f"'lcsas verify --all' to read the disc"
             )
             continue
@@ -856,7 +865,7 @@ def _verify_all(conn: sqlite3.Connection, args: argparse.Namespace, config: Any)
         iso_path = Path(row["iso_path"])
         if not iso_path.exists():
             logger.info(
-                f"  {vol.label}: ISO deleted after burn ({iso_path}) — use "
+                f"  {vol.label}: its ISO image was removed ({iso_path}) — use "
                 f"'lcsas verify --all' to read the disc"
             )
             continue

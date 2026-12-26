@@ -65,6 +65,8 @@ def cmd_config_check(args: argparse.Namespace) -> int:
             )
     if config.collections:
         errors.extend(_config_check_collections(args, config))
+    else:
+        errors.extend(_config_check_catalog_file(args, config))
     defaults = raw.get("defaults")
     errors.extend(_config_check_default_location(
         args, config,
@@ -92,6 +94,36 @@ def cmd_config_check(args: argparse.Namespace) -> int:
     for err in errors:
         logger.error(f"  {err}")
     return 1
+
+
+def _config_check_catalog_file(
+    args: argparse.Namespace, config: LCSASConfig,
+) -> list[str]:
+    """``config check`` error for a catalog file that is damaged or no
+    catalog (#1221).  :func:`_config_check_collections` says it for a
+    config with collections; the other checks skip such a catalog.
+    Nothing to say while there is no catalog; none is created here."""
+    from lcsas.exceptions import CatalogError, CatalogUnreadableError
+
+    try:
+        with _open_catalog(args, mode="read",
+                           db_path=_resolve_db_path(args, config)):
+            return []
+    except CatalogUnreadableError as e:
+        return [str(e)]
+    except CatalogError:
+        return _no_catalog_in(_resolve_db_path(args, config))
+
+
+def _no_catalog_in(db_path: Path) -> list[str]:
+    """The error for a file at the catalog's path that opens as no
+    catalog: an empty one, or another program's database (#1221).  None
+    when no file is there."""
+    if not db_path.is_file():
+        return []
+    return [f"The file at the catalog's path, {db_path}, is not an LCSAS "
+            f"catalog: it is empty, another program's, or too old. If the "
+            f"catalog is somewhere else, correct 'catalog' under [paths]."]
 
 
 def _folders_above(path: Path) -> list[Path]:
@@ -274,6 +306,8 @@ def _config_check_collections(
         except CatalogUnreadableError as e:  # #968: there, but damaged
             return [*errors, str(e)]
         except CatalogError as e:
+            if db_path.is_file():
+                return [*errors, *_no_catalog_in(db_path)]
             # Pre-tag D4-4: the hint every other command gives (#1004): a
             # lost master catalog is rebuilt from the discs, not init'ed.
             logger.warning(
