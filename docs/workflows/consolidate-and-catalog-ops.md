@@ -211,8 +211,11 @@ post-verification step.
    are already on discs (#677: it used to intersect them with the
    unarchived pool, which never holds them, so it always ended with
    "No packs need staging.").  Each new volume records the location.
-8. **On staging failure:** log the error and exit 1.  The sources
-   were not changed yet, so they stay `VERIFIED`.
+8. **On staging failure** (or Ctrl-C): log the error and exit 1.  A
+   consolidation's stage keeps all of its new volumes or none (#1215):
+   the volumes it had finished are removed with their burn session, and
+   every pack is still on the sources.  The sources were not changed
+   yet, so they stay `VERIFIED`, and the same command can be run again.
 9. **On success:** `merger.mark_sources_consolidating(volume_ids,
    session_id=...)` flips every source `VERIFIED → CONSOLIDATING` and
    records a `NOTE` event on it naming the new burn session
@@ -547,7 +550,7 @@ longer hashes to its filename (CORRUPT).
 ## `lcsas catalog reconcile`
 
 **Purpose:**  Report (and optionally repair) disagreements between the
-catalog and physical reality (FMA-01).  Two independent checks:
+catalog and physical reality (FMA-01).  Three independent checks:
 
 1. **Ghost volumes** — `STAGING`/`BURNING` volumes with **zero**
    `volume_copies` rows, older than the cutoff.  These claim packs but
@@ -575,6 +578,11 @@ catalog and physical reality (FMA-01).  Two independent checks:
 2. **Durable volumes without an ACTIVE disc** — status says a disc
    exists but no disc record backs it (status/`volume_copies` drift).
    Report-only; never auto-fixed.
+3. **Stranded consolidation sources** — volumes still `CONSOLIDATING`
+   although their consolidation's burn session has no volume left
+   (#1215; an LCSAS before v1.0.0-rc17 left them so).  `--fix` returns
+   them to `VERIFIED`.  Nothing is deleted, so it asks only when there are
+   ghosts to delete too (`stranded_consolidations` in `src/lcsas/consolidate/merger.py`).
 
 **Prerequisites:**
 - Master catalog reachable (`--catalog` / config `db_path`).
@@ -593,8 +601,10 @@ catalog and physical reality (FMA-01).  Two independent checks:
    list) those with burn evidence (`burn_evidence`, always), then those
    a rebuild left with an unknown burn state (`burn_unknown`,
    always), then those whose staged ISO still exists (`staged_iso_present`,
-   `src/lcsas/db/sessions.py`) unless `--include-waiting`; if no ghost
-   is left, log the all-clear and return 0 (`src/lcsas/db/queries.py`).
+   `src/lcsas/db/sessions.py`) unless `--include-waiting`.  Name the
+   stranded consolidation sources (with `--fix`, release them).  If no
+   ghost is left, return 0, or 1 when stranded sources were only named
+   (`src/lcsas/db/queries.py`).
 5. For each ghost, tally per-repository pack/byte stats via
    `get_volume_pack_stats_by_repo` and warn
    (`src/lcsas/db/queries.py`).
@@ -608,7 +618,8 @@ catalog and physical reality (FMA-01).  Two independent checks:
    and report the reclaimed pack count.
 
 **Expected outcome:**
-- Report-only run: exit 0 if no ghosts; exit 1 if any ghost exists
+- Report-only run: exit 0 if no ghosts and no stranded consolidation
+  source; exit 1 if there is any
   (drifted-but-durable volumes are warnings, not a failure on their
   own).
 - `--fix` run: ghost volumes deleted, their packs returned to the

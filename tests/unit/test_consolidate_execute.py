@@ -362,3 +362,227 @@ def test_split_drift_is_a_staging_failure_not_an_unexpected_error(
     assert "The source volumes were not changed." in caplog.text
     assert "Unexpected error" not in caplog.text
     assert _statuses(db) == {"OLD_0": "VERIFIED", "OLD_1": "VERIFIED"}
+
+
+# -- #1215: what is left of an undone consolidation, and a lost source --------
+
+def _staged_consolidation(cfg: str, db, caplog) -> tuple[str, str]:
+    """Consolidate OLD_0 and OLD_1 at Home; the session and new label."""
+    rc, _prompt = _consolidate(cfg)
+    assert rc == 0, caplog.text
+    conn = get_connection(db)
+    try:
+        [(session_id, label)] = conn.execute(
+            "SELECT sv.session_id, v.label FROM session_volumes sv "
+            "JOIN volumes v USING (volume_id)").fetchall()
+    finally:
+        conn.close()
+    caplog.clear()
+    return session_id, label
+
+
+def _strand(db, label: str) -> None:
+    """Delete the consolidation's new volume as an LCSAS before
+    v1.0.0-rc17 did: its sources stay CONSOLIDATING."""
+    from lcsas.db.lifecycle import VolumeLifecycle
+
+    conn = get_connection(db)
+    try:
+        VolumeLifecycle(conn).never_burned_deleted(
+            get_volume_by_label(conn, label).volume_id)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_reconcile_names_and_releases_stranded_sources(archive, caplog):
+    cfg, db = archive
+    _session, label = _staged_consolidation(cfg, db, caplog)
+    _strand(db, label)
+    assert _statuses(db) == {"OLD_0": "CONSOLIDATING",
+                             "OLD_1": "CONSOLIDATING"}
+
+    assert main(["--config", cfg, "catalog", "reconcile"]) == 1
+    assert "2 volume(s) are still CONSOLIDATING" in caplog.text
+    assert "OLD_0, OLD_1" in caplog.text
+    assert "'lcsas catalog reconcile --fix'" in caplog.text
+    assert set(_statuses(db).values()) == {"CONSOLIDATING"}
+
+    # Nothing is deleted, so nothing is asked.
+    caplog.clear()
+    with patch("builtins.input", side_effect=AssertionError("asked")):
+        assert main(["--config", cfg, "catalog", "reconcile", "--fix"]) == 0
+    assert ("Returned 2 consolidation source volume(s) to VERIFIED: "
+            "OLD_0, OLD_1") in caplog.text
+    assert set(_statuses(db).values()) == {"VERIFIED"}
+
+    caplog.clear()
+    assert main(["--config", cfg, "catalog", "reconcile"]) == 0
+    assert "CONSOLIDATING" not in caplog.text
+
+
+def test_reconcile_leaves_a_staged_consolidation_alone(archive, caplog):
+    cfg, db = archive
+    _staged_consolidation(cfg, db, caplog)
+    assert main(["--config", cfg, "catalog", "reconcile", "--fix"]) == 0
+    assert "still CONSOLIDATING" not in caplog.text
+    assert _statuses(db)["OLD_0"] == "CONSOLIDATING"
+
+
+def test_abort_does_not_say_the_sources_packs_are_unarchived(
+    archive, caplog,
+):
+    """The packs of an aborted consolidation are still on its sources."""
+    cfg, db = archive
+    session_id, _label = _staged_consolidation(cfg, db, caplog)
+    assert main(["--config", cfg, "session", "abort", session_id,
+                 "--yes"]) == 0, caplog.text
+    assert "0 pack(s)" in caplog.text
+    assert "4 pack(s)" not in caplog.text
+
+
+def test_losing_a_source_names_the_volume_that_waits(archive, caplog):
+    """A stage leaves out packs a waiting volume holds, so the step is
+    its burn, not another stage."""
+    cfg, db = archive
+    session_id, label = _staged_consolidation(cfg, db, caplog)
+    assert main(["--config", cfg, "disc", "destroy", "--lost", "--yes",
+                 "OLD_0", "Home"]) == 0
+    text = caplog.text
+    assert f"Home lacks 2 pack(s) that are on {label}, staged for Home" in text
+    assert f"Burn session {session_id} ({label}): Burn it" in text
+    assert "will burn them again" not in text
+    assert "nothing needs burning" not in text
+    assert "stage --for-location Home" not in text
+
+    caplog.clear()
+    assert main(["--config", cfg, "status"]) == 0
+    [line] = [r.getMessage() for r in caplog.records
+              if "recorded as lost" in r.getMessage()]
+    assert "Home lacks 2 of their pack(s) that are staged for it" in line
+    assert f"Burn session {session_id}" in line
+    assert "stage --for-location Home" not in line
+
+
+def test_losing_a_source_whose_packs_wait_for_another_place(archive, caplog):
+    """Waiting for Vault, they do not come to Home: a stage for Home
+    takes them again, a plain one leaves them out (#672)."""
+    cfg, db = archive
+    rc, _prompt = _consolidate(cfg, "--location", "Vault")
+    assert rc == 0, caplog.text
+    caplog.clear()
+    assert main(["--config", cfg, "disc", "destroy", "--lost", "--yes",
+                 "OLD_0", "Home"]) == 0
+    assert "will burn them again" not in caplog.text
+    assert "a plain 'lcsas stage' leaves them out" in caplog.text
+    assert "stage --for-location Home" in caplog.text
+
+    caplog.clear()
+    assert main(["--config", cfg, "volume", "impact", "OLD_0"]) == 0
+    assert "will burn them again" not in caplog.text
+    assert "a plain 'lcsas stage' leaves them out" in caplog.text
+
+
+def _vault_disc_too(db, label: str) -> None:
+    conn = get_connection(db)
+    try:
+        add_volume_copy(conn, get_volume_by_label(conn, label).volume_id,
+                        "Vault")
+    finally:
+        conn.close()
+
+
+def test_losing_one_of_two_discs_names_the_volume_that_waits(archive, caplog):
+    """The source stays in service at Vault; what Home lacks waits."""
+    cfg, db = archive
+    _vault_disc_too(db, "OLD_0")
+    session_id, label = _staged_consolidation(cfg, db, caplog)
+    assert main(["--config", cfg, "disc", "destroy", "--lost", "--yes",
+                 "OLD_0", "Home"]) == 0
+    assert f"Home lacks 2 pack(s) that are on {label}" in caplog.text
+    assert f"Burn session {session_id}" in caplog.text
+    assert "stage --for-location Home" not in caplog.text
+
+
+def test_a_lost_source_whose_packs_another_place_holds(archive, caplog):
+    """Its packs are on a volume at Vault as well: not on "no disc", but
+    Home still needs the volume that waits."""
+    cfg, db = archive
+    conn = get_connection(db)
+    try:
+        twin = create_volume(
+            conn, label="TWIN", uuid="uuid-twin", media_type="TEST_TINY",
+            capacity_bytes=2_097_152, status="VERIFIED")
+        old = get_volume_by_label(conn, "OLD_0").volume_id
+        bulk_link_packs(conn, twin.volume_id, [
+            int(r[0]) for r in conn.execute(
+                "SELECT pack_id FROM volume_packs WHERE volume_id = ?",
+                (old,)).fetchall()])
+        add_volume_copy(conn, twin.volume_id, "Vault")
+    finally:
+        conn.close()
+    session_id, label = _staged_consolidation(cfg, db, caplog)
+    assert main(["--config", cfg, "disc", "destroy", "--lost", "--yes",
+                 "OLD_0", "Home"]) == 0
+    assert "nothing needs burning again" not in caplog.text
+    assert "now on no disc in service" not in caplog.text
+    assert f"Home lacks 2 pack(s) that are on {label}" in caplog.text
+    assert f"Burn session {session_id}" in caplog.text
+
+
+@pytest.mark.parametrize("how", [["destroy", "--lost"], ["deprecate"]])
+def test_the_question_names_the_volume_that_waits(archive, caplog, how):
+    cfg, db = archive
+    _session, label = _staged_consolidation(cfg, db, caplog)
+    with patch("builtins.input", return_value="no"):
+        assert main(["--config", cfg, "disc", *how, "OLD_0", "Home"]) == 0
+    assert (f"puts its packs on a new volume, except 2 that {label}, not "
+            f"burned yet, holds already.") in caplog.text
+
+
+def test_status_names_no_step_for_the_stage_running_now(archive, caplog):
+    """#968: its volumes are being made; "abort it" would throw them away."""
+    from lcsas.cli.commands.status import _lost_discs
+
+    cfg, db = archive
+    session_id, _label = _staged_consolidation(cfg, db, caplog)
+    assert main(["--config", cfg, "disc", "destroy", "--lost", "--yes",
+                 "OLD_0", "Home"]) == 0
+    conn = get_connection(db)
+    try:
+        packs, step = _lost_discs(
+            conn, {"session_id": session_id}).waiting["Home"]
+        assert packs == 2
+        assert "the stage running now" in step
+        assert "abort" not in step
+        assert "abort" in _lost_discs(conn, None).waiting["Home"][1]
+    finally:
+        conn.close()
+
+
+def test_a_canceled_reconcile_releases_nothing(archive, caplog):
+    """Stranded sources and a ghost: a cancel really changes nothing."""
+    cfg, db = archive
+    _session, label = _staged_consolidation(cfg, db, caplog)
+    _strand(db, label)
+    conn = get_connection(db)
+    try:
+        create_volume(conn, label="GHOST", uuid="uuid-ghost",
+                      media_type="TEST_TINY", capacity_bytes=2_097_152,
+                      status="STAGING")
+        conn.execute("UPDATE volumes SET created_at = '2026-01-01 00:00:00' "
+                     "WHERE label = 'GHOST'")
+        conn.commit()
+    finally:
+        conn.close()
+    fix = ["--config", cfg, "catalog", "reconcile", "--fix"]
+    with patch("builtins.input", return_value="no"):
+        assert main(fix) == 0
+    assert "no changes made" in caplog.text
+    assert "Returned" not in caplog.text
+    assert _statuses(db) == {"GHOST": "STAGING", "OLD_0": "CONSOLIDATING",
+                             "OLD_1": "CONSOLIDATING"}
+
+    assert main([*fix, "--yes"]) == 0
+    assert "Returned 2 consolidation source volume(s)" in caplog.text
+    assert _statuses(db) == {"OLD_0": "VERIFIED", "OLD_1": "VERIFIED"}

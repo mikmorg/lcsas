@@ -1508,6 +1508,23 @@ class TestKeyVerify:
         assert rc == 0
         assert "OK: the password unlocks 'alpha'" in capsys.readouterr().out
 
+    def test_key_verify_does_not_count_a_stray_file(
+        self, tmp_path: Path, capsys
+    ) -> None:
+        """#1220: a file beside the key files is no key file."""
+        cfg = _config_file(tmp_path)
+        keys = tmp_path / "mirror" / "keys"
+        [key] = keys.iterdir()
+        key.rename(keys / ("ab" * 32))
+        (keys / ".DS_Store").write_bytes(b"not a key")
+        rc = main([
+            "--config", str(cfg),
+            "password", "verify", "--repo", "alpha",
+            "--password-file", str(tmp_path / "alpha.pw"),
+        ])
+        assert rc == 0
+        assert "(1 key file(s) checked" in capsys.readouterr().out
+
     def test_key_verify_detects_stale_shares(
         self, tmp_path: Path, capsys
     ) -> None:

@@ -51,6 +51,8 @@ _BAD_DEFAULTS = [
     ("k-one-n-five", "split_threshold = 1\nsplit_shares = 5\n", "split_threshold"),
     ("n-forty", "split_threshold = 2\nsplit_shares = 40\n", "split_shares"),
     ("k-n-zero", "split_threshold = 0\nsplit_shares = 0\n", "split_threshold"),
+    ("split-of-one", "split = true\nsplit_threshold = 1\nsplit_shares = 1\n",
+     "one share splits nothing"),
     ("key-split-string", 'split = "false"\n', "split"),
     ("threshold-quoted", 'split_threshold = "3"\n', "split_threshold"),
     ("shares-quoted", 'split_shares = "5"\n', "split_shares"),
@@ -171,3 +173,58 @@ def test_valid_split_config_still_loads(tmp_path):
     config = load_config(cfg)
     assert config.repo_split("family") == (True, 2, 3)
     assert config.metadata_reserve_bytes == 0
+
+
+def test_one_repository_split_into_one_share_is_refused(tmp_path):
+    """#1221: split = true of the [defaults]' 1-of-1 splits nothing."""
+    mirror = tmp_path / "mirror"
+    repos = textwrap.dedent(f"""\
+        [repos.work]
+        mirror_path = "{mirror / 'work'}"
+        """)
+    one = "split_threshold = 1\nsplit_shares = 1\n"
+    config = load_config(_write(tmp_path, defaults=one, repos=repos))
+    assert config.repo_split("work") == (False, 1, 1)
+
+    cfg = _write(tmp_path, defaults=one, repos=repos + "split = true\n")
+    with pytest.raises(ValueError, match=r"\[repos\.work\].*one share"):
+        load_config(cfg)
+
+
+def test_config_check_names_a_catalog_file_that_is_no_catalog(
+    tmp_path, capsys,
+):
+    """#1221: with no collections, it said the config was valid."""
+    cfg = _write(tmp_path)
+    (tmp_path / "mirror" / "family").mkdir(parents=True, exist_ok=True)
+    db = tmp_path / "catalog.db"
+    db.write_bytes(b"not a database at all" * 100)
+    assert main(["--config", str(cfg), "config", "check"]) == 1
+    out = capsys.readouterr().out
+    assert f"The catalog at {db} is damaged or is not a catalog" in out
+    assert "Configuration is valid." not in out
+
+
+def test_config_check_names_an_empty_file_at_the_catalogs_path(
+    tmp_path, capsys,
+):
+    cfg = _write(tmp_path)
+    (tmp_path / "mirror" / "family").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "catalog.db").touch()
+    assert main(["--config", str(cfg), "config", "check"]) == 1
+    out = capsys.readouterr().out
+    assert "is not an LCSAS catalog" in out
+    assert "Configuration is valid." not in out
+
+
+def test_defaults_one_share_is_fine_when_every_repository_differs(tmp_path):
+    mirror = tmp_path / "mirror"
+    cfg = _write(
+        tmp_path,
+        defaults="split = true\nsplit_threshold = 1\nsplit_shares = 1\n",
+        repos=textwrap.dedent(f"""\
+            [repos.work]
+            mirror_path = "{mirror / 'work'}"
+            split = false
+            """))
+    assert load_config(cfg).repo_split("work") == (False, 1, 1)

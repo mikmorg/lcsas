@@ -1666,6 +1666,7 @@ def cmd_key_verify(args: argparse.Namespace) -> int:
         recover_secret,
         share_identifier,
     )
+    from lcsas.utils.fs import read_repo_key_ids
 
     config = _load_config_opt(args)
     if config is None:
@@ -1732,7 +1733,8 @@ def cmd_key_verify(args: argparse.Namespace) -> int:
     if n_shares:
         # #1211: cards of a split other than the one the discs name.
         _say_other_split(args, config, share_identifier(mnemonics[0]))
-    n_keys = sum(1 for p in keys_dir.iterdir() if p.is_file())
+    # #1220: not a stray file beside them (.DS_Store).
+    n_keys = len(read_repo_key_ids(repo_cfg.mirror_path))
     # #1003: say what was checked.  The mirror holds today's key files.
     checked = (
         f"({n_keys} key file(s) checked against the mirror; a disc burned "

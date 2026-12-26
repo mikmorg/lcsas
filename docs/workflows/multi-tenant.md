@@ -87,9 +87,10 @@ activate <catalog ID>` brings it back; a table named after a retired
 repository is never joined to it by that name alone. Register each
 repository once;
 if its mirror moves, keep its catalog row. A retired repository is
-brought back with `lcsas repo activate`, never with `repo add`; nothing
-yet updates a recorded mirror path, so put a moved mirror back at the path
-`lcsas repo list` shows before activating it.
+brought back with `lcsas repo activate`, never with `repo add`. If its
+mirror has moved, set `mirror_path` of its `[repos.<name>]` table to where
+the mirror is now (put the table back if you removed it when you retired
+the repository), activate it, then run `lcsas scan` (#958).
 
 **Variant axes that apply:**
 

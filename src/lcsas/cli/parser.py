@@ -837,8 +837,9 @@ def build_parser() -> argparse.ArgumentParser:
     cat_reconcile_p = cat_sub.add_parser(
         "reconcile",
         help="Report (and optionally fix) catalog/physical disagreements: "
-             "ghost volumes that were never burned, and durable volumes "
-             "with no ACTIVE disc recorded.",
+             "ghost volumes that were never burned, durable volumes "
+             "with no ACTIVE disc recorded, and volumes left CONSOLIDATING "
+             "by a consolidation with no new volume left.",
     )
     cat_reconcile_p.set_defaults(func=cmd_catalog_reconcile)
     cat_reconcile_p.add_argument(
@@ -846,8 +847,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Delete ghost volumes (never-burned STAGING/BURNING volumes "
              "with zero copies whose staged ISO is gone), returning their "
              "packs to the unarchived pool. A volume whose events show a "
-             "disc of it was burned is never deleted. Asks for "
-             "confirmation unless --yes is given.",
+             "disc of it was burned is never deleted. Asks before it "
+             "deletes, unless --yes is given. Also returns volumes left "
+             "CONSOLIDATING to VERIFIED.",
     )
     cat_reconcile_p.add_argument(
         "--include-waiting", action="store_true", default=False,
