@@ -1083,6 +1083,11 @@ def _record_existing_split(args: argparse.Namespace) -> int:
     return 0
 
 
+#: The longest share the C combiner reads (MAX_LINE in
+#: recovery/src/lcsas-keyshare/main.c, less the end of the line).
+_LONGEST_SHARE = 4094
+
+
 def cmd_key_split(args: argparse.Namespace) -> int:
     """Split a repository password into K-of-N SLIP-0039 shares."""
     from datetime import date
@@ -1211,6 +1216,15 @@ def cmd_key_split(args: argparse.Namespace) -> int:
         # KeyShareError: oversized password / bad master secret.
         # ValueError: invalid threshold/shares (e.g. K>N, non-positive).
         logger.error("Could not split password: %s", e)
+        return 1
+    # #1220: lcsas-shares on the META disc reads lines of 4095 bytes, and
+    # nobody types a card of 500 words.
+    if max(map(len, mnemonics)) > _LONGEST_SHARE:
+        logger.error(
+            "Could not split password: at %d bytes it is too long for share "
+            "cards (each would have %d words, more than the tools on the "
+            "META disc read). Use a shorter password: seven random words "
+            "are enough.", len(password), len(mnemonics[0].split()))
         return 1
 
     key_file: str | None = None

@@ -1,5 +1,5 @@
 ===== lcsas --help =====
-usage: lcsas [-h] [--version] [--config CONFIG] [--catalog DB] [--verbose]
+usage: lcsas [-h] [--version] [--config CONFIG] [--catalog PATH] [--verbose]
              [--lock-timeout LOCK_TIMEOUT]
              {init,repo,scan,pack,status,burn,stage,burn-iso,staging,location,disc,volume,catalog,restore,consolidate,verify,session,config,meta,recovery,password,estate}
              ...
@@ -46,19 +46,19 @@ options:
   --config CONFIG       Path to the TOML config. Default: $LCSAS_CONFIG, else
                         ~/.config/lcsas/lcsas.toml
                         ($XDG_CONFIG_HOME/lcsas/lcsas.toml) when it is there.
-  --catalog DB          Path to the master catalog (overrides config).
+  --catalog PATH        Path to the master catalog (overrides config).
   --verbose, -v         Show full tracebacks on errors.
   --lock-timeout LOCK_TIMEOUT
                         Seconds to wait for the catalog lock before failing
                         with exit code 75 (default: wait forever). Overrides
                         LCSAS_LOCK_TIMEOUT.
 ===== lcsas init --help =====
-usage: lcsas init [-h] [--catalog DB_PATH]
+usage: lcsas init [-h] [--catalog PATH]
 
 options:
-  -h, --help         show this help message and exit
-  --catalog DB_PATH  Path for the master catalog. Overrides the config's
-                     [paths].catalog when set.
+  -h, --help      show this help message and exit
+  --catalog PATH  Path for the master catalog. Overrides the config's
+                  [paths].catalog when set.
 ===== lcsas repo --help =====
 usage: lcsas repo [-h] {add,list,remove,retire,activate} ...
 
@@ -154,10 +154,10 @@ positional arguments:
 options:
   -h, --help  show this help message and exit
 ===== lcsas pack unprune --help =====
-usage: lcsas pack unprune [-h] sha256
+usage: lcsas pack unprune [-h] PACK_ID
 
 positional arguments:
-  sha256      Pack ID: the pack's SHA-256 (a unique prefix is accepted).
+  PACK_ID     The pack's SHA-256 (a unique prefix is accepted).
 
 options:
   -h, --help  show this help message and exit
@@ -563,7 +563,7 @@ positional arguments:
                         disc catalog.
     reconcile           Report (and optionally fix) catalog/physical
                         disagreements: ghost volumes that were never burned,
-                        durable volumes with no ACTIVE disc recorded, and
+                        durable volumes with no disc in service recorded, and
                         volumes left CONSOLIDATING by a consolidation with no
                         new volume left.
     rebuild             Rebuild the master catalog by merging disc catalogs.
@@ -754,7 +754,7 @@ options:
                         here the first time the disc is read, so each disc is
                         needed once.
 ===== lcsas consolidate --help =====
-usage: lcsas consolidate [-h] [--all] [--media-type TARGET_MEDIA] [--execute]
+usage: lcsas consolidate [-h] [--all] [--media-type TYPE] [--execute]
                          [--deprecate] [--yes] [--location LOCATION]
                          [--allow-no-password-hint] [--allow-fewer-locations]
                          [VOLUME ...]
@@ -768,8 +768,7 @@ options:
   --all                 Every VERIFIED volume: re-burn the whole archive onto
                         fresh discs. With --deprecate: every CONSOLIDATING
                         volume, the sources a consolidation staged.
-  --media-type TARGET_MEDIA
-                        Media type for the consolidated volumes (default:
+  --media-type TYPE     Media type for the consolidated volumes (default:
                         media_type in [defaults] of lcsas.toml; MDISC100 with
                         no config).
   --execute             Stage the active packs on new volumes (without
@@ -836,7 +835,7 @@ options:
                         their ISO images instead, asking nothing.
   --location LOCATION   Filter --all to discs/volumes at this location; with
                         single-volume --disc, stamp the disc at this location
-                        (defaults to the volume's only ACTIVE disc when
+                        (defaults to the volume's only disc in service when
                         unambiguous); with --disc, record the disc there when
                         none of the volume is recorded at it (required with
                         --disc and with --mark-verified on a volume with no

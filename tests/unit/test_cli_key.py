@@ -955,6 +955,21 @@ class TestSplitErrors:
         ]) == 1
         assert "Could not split password" in capsys.readouterr().out
 
+    def test_password_too_long_for_a_card_is_refused(
+        self, tmp_path: Path, capsys,
+    ) -> None:
+        """#1220: lcsas-shares reads lines of up to 4095 bytes."""
+        for size, code in ((650, 0), (720, 1)):
+            pw_file = tmp_path / f"pw{size}"
+            pw_file.write_bytes(b"x" * size)
+            out_dir = tmp_path / f"s{size}"
+            assert main([
+                "password", "split", "--repo", "alpha",
+                "--password-file", str(pw_file), "--output", str(out_dir),
+            ]) == code
+            assert out_dir.exists() is (code == 0)
+        assert "too long for share cards" in capsys.readouterr().out
+
     def test_missing_repo_arg_exits(self, tmp_path: Path) -> None:
         # argparse 'required=True' -> SystemExit(2).
         with pytest.raises(SystemExit):

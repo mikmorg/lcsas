@@ -309,8 +309,8 @@ def cmd_catalog_reconcile(args: argparse.Namespace) -> int:
 
         if drifted:
             logger.warning(
-                "%d volume(s) have a durable status but no ACTIVE disc "
-                "recorded (status/disc drift — investigate, not auto-fixed):",
+                "%d volume(s) have a durable status but no disc in "
+                "service recorded (status/disc drift — investigate, not auto-fixed):",
                 len(drifted),
             )
             lost_ids = get_lost_volume_ids(conn)

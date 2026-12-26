@@ -184,7 +184,7 @@ def cmd_copy(args: argparse.Namespace) -> int:
 
     config = _load_config_opt(args)
     db_path = _resolve_db_path(args, config)
-    lost = args.copy_command == "destroy" and getattr(args, "lost", False)
+    lost = args.disc_command == "destroy" and getattr(args, "lost", False)
     number = getattr(args, "disc_number", None)
 
     with _open_catalog(args, db_path=db_path) as conn:
@@ -194,9 +194,9 @@ def cmd_copy(args: argparse.Namespace) -> int:
         if vol is None:
             logger.error(f"Volume '{args.volume_label}' not found.")
             return 1
-        if args.copy_command == "reinstate":
+        if args.disc_command == "reinstate":
             return _reinstate(conn, vol.volume_id, args)
-        pick = (disc_to_deprecate if args.copy_command == "deprecate"
+        pick = (disc_to_deprecate if args.disc_command == "deprecate"
                 else disc_to_destroy)
         try:
             disc = pick(conn, vol.volume_id, args.location, number)
@@ -217,12 +217,12 @@ def cmd_copy(args: argparse.Namespace) -> int:
                 # ask, as --lost does.
                 answer = _confirm_last_disc(
                     conn, disc, args.volume_label,
-                    deprecate=args.copy_command == "deprecate",
+                    deprecate=args.disc_command == "deprecate",
                 )
             if answer is not None:
                 return answer
         try:
-            if args.copy_command == "deprecate":
+            if args.disc_command == "deprecate":
                 demoted = deprecate_copy(conn, vol.volume_id, args.location,
                                          disc_number=disc.id)
                 recorded = "DEPRECATED (out of service)"
@@ -490,10 +490,10 @@ def _meta_disc_fate(
     location = args.location
     where = f"No meta disc recorded at '{location}'"
     prefer: tuple[tuple[str, ...], ...]
-    if args.copy_command == "deprecate":
+    if args.disc_command == "deprecate":
         prefer, status = (("ACTIVE",),), "DEPRECATED"
         where = f"No meta disc in service at '{location}'"
-    elif args.copy_command == "destroy":
+    elif args.disc_command == "destroy":
         prefer, status = (("ACTIVE",), ("DEPRECATED",), ("DESTROYED",)), "DESTROYED"
     else:
         prefer, status = (("DEPRECATED", "DESTROYED"),), "ACTIVE"
