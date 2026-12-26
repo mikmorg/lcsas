@@ -406,9 +406,8 @@ def test_repo_add_names_the_card(tmp_path, capsys, split, line):
     assert main(["--config", str(cfg), "repo", "add", "music",
                  str(mirror)]) == 0
     lines = capsys.readouterr().out.rstrip("\n").splitlines()
-    assert lines[-2] == line.format(cfg=cfg)
-    # The estate card stays the last line (#1032 Q7).
-    assert lines[-1].startswith("Next: print the estate card again")
+    # No estate card was printed yet, so there is none to print again.
+    assert lines[-1] == line.format(cfg=cfg)
 
 
 @pytest.mark.parametrize("table", ["", "[repos.music]\nmirror_path = '{m}'\n"])

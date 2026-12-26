@@ -18,18 +18,18 @@ ISO images in the staging area (stage-and-burn, burn-iso-portable, consolidate)
 belong to the **staging area**. Workflows that produce, verify, or restore from
 discs (location-management, the five restore variants, meta-disc,
 verify-and-audit) belong to the **discs**. Workflows that span stages (init,
-multi-tenant, recovery-toolchain) are called out as such in their detail files.
+multi-repository, recovery-toolchain) are called out as such in their detail files.
 
 ## Workflow catalog
 
 | Category | File | One-line description |
 |----------|------|----------------------|
 | init-and-config | [workflows/init-and-config.md](workflows/init-and-config.md) | First-time setup and TOML config validation. |
-| multi-tenant | [workflows/multi-tenant.md](workflows/multi-tenant.md) | Repo add/list/remove and per-repository passwords. |
+| multi-repository | [workflows/multi-tenant.md](workflows/multi-tenant.md) | Repo add/list/retire/activate/remove and per-repository passwords. |
 | backup-and-scan | [workflows/backup-and-scan.md](workflows/backup-and-scan.md) | Rustic backup integration and `lcsas scan` of the mirror. |
 | stage-and-burn | [workflows/stage-and-burn.md](workflows/stage-and-burn.md) | Burn-session-based stage + burn pipeline across every media type. |
 | burn-iso-portable | [workflows/burn-iso-portable.md](workflows/burn-iso-portable.md) | Standalone `burn-iso`, remote burner, `catalog import-receipts`. |
-| location-management | [workflows/location-management.md](workflows/location-management.md) | `location add/list/status/move` and multi-copy sync. |
+| location-management | [workflows/location-management.md](workflows/location-management.md) | `location add/list/status/discs/move/merge/rename/remove` and a second set of discs. |
 | restore-host-linux | [workflows/restore-host-linux.md](workflows/restore-host-linux.md) | Restore from a running Linux host with `lcsas restore`. |
 | restore-host-macos | [workflows/restore-host-macos.md](workflows/restore-host-macos.md) | Restore from a running macOS host (Apple Silicon or Intel). |
 | restore-live-usb | [workflows/restore-live-usb.md](workflows/restore-live-usb.md) | No-OS restore: boot a live-Linux USB (discs are not bootable), then restore. The route that works today. |

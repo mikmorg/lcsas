@@ -51,3 +51,17 @@ def test_a_minimum_fill_tail_is_never_refused_for_another_location(
     assert len(orch.stage(for_location=BANK,
                           min_fill_pct=100.0).manifests) == 2
     assert "pass --partial to stage it now" in caplog.text
+
+
+def test_a_dry_run_is_refused_like_the_stage(tmp_path, monkeypatch, caplog):
+    """#1221: it showed a clean plan for a stage that is then refused."""
+    orch, conn, _order, _home = _env(tmp_path, monkeypatch)
+    # Nothing waits yet: the plan is shown, and nothing is recorded.
+    assert orch.stage(for_location=HOME, dry_run=True).session_id == "dry-run"
+    orch.stage(for_location=HOME, max_volumes=2)
+    before = conn.execute("SELECT COUNT(*) FROM volumes").fetchone()[0]
+    caplog.clear()
+    text = _refusal(orch, for_location=HOME, dry_run=True)
+    assert "[DRY RUN]" in caplog.text  # after the plan
+    assert text == _refusal(orch, for_location=HOME)
+    assert conn.execute("SELECT COUNT(*) FROM volumes").fetchone()[0] == before

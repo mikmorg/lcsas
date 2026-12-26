@@ -26,6 +26,12 @@ def _last_line(out: str) -> str:
 
 def test_repo_add_reminds_last_on_stdout(tmp_path: Path, capsys) -> None:
     db = _init(tmp_path)
+    # Before the first card there is none to print again (#1227).
+    assert main(["--catalog", str(db), "repo", "add", "--force", "first",
+                 str(tmp_path / "first")]) == 0
+    assert LEAD not in capsys.readouterr().out
+    assert main(["--catalog", str(db), "estate", "card", "--output",
+                 str(tmp_path / "card.txt")]) == 0
     capsys.readouterr()
     assert main(["--catalog", str(db), "repo", "add", "--force", "photos",
                  str(tmp_path / "photos")]) == 0

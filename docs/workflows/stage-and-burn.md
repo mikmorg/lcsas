@@ -350,7 +350,9 @@ machines, or when staging in advance for an unattended burn.
    free now, then exit without touching the staging area, the catalog,
    or the disc (`BurnOrchestrator.stage`). It checks for password split drift like a
    real run: on drift it refuses with exit code 1, unless
-   `--allow-split-drift`.
+   `--allow-split-drift`. After the plan it refuses where a session that
+   waits to be burned would keep snapshots off the new discs (#946), as
+   the real run does.
 6. `--allow-split-drift` — proceed even when `lcsas.toml`'s `split`/K/N
    disagrees with the recorded split (KEY-08); the override is logged
    as a volume event. Without it, a `SplitDriftError` aborts the stage so a

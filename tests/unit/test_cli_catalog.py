@@ -1486,6 +1486,7 @@ class TestMixedBatch:
         out = capsys.readouterr().out
         assert rc == 1
         assert "does not match previously recorded hash" in out
+        assert "read it with 'lcsas burn-iso ISO --verify-only'" in out
         assert "Rejected 1 receipt(s)" in out
         assert "Imported 1 receipt(s)." in out
         _assert_imported(db, "VOL_OTHER", "Vault_C")

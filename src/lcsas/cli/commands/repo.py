@@ -141,7 +141,11 @@ def cmd_repo_add(args: argparse.Namespace) -> int:
         _warn_if_not_in_config(join, repo)
         # #1032 Q7: the estate card lists the backup sets.
         _remind_password_card(args, config, join.table(repo_id))
-    logger.info(estate_card_reminder(args, f"so it names set {args.name}"))
+    # Only once a card was printed: the first one comes after the first
+    # burn (getting-started.md, #1227).
+    from lcsas.cli.commands.estate import card_record_path
+    if card_record_path(_resolve_db_path(args)).exists():
+        logger.info(estate_card_reminder(args, f"so it names set {args.name}"))
     return 0
 
 

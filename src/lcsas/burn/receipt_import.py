@@ -628,7 +628,10 @@ class ReceiptImport:
                 logger.error(
                     f"Receipt '{receipt_file}' iso_size_bytes "
                     f"{receipt_size} does not match the ISO staged for "
-                    f"volume '{label}' ({staged_size} bytes); rejecting."
+                    f"volume '{label}' ({staged_size} bytes), although the "
+                    "hash does: the receipt file was changed or damaged; "
+                    "rejecting.  Copy it again from the computer that "
+                    "burned the disc."
                 )
                 hash_mismatch = True
         # Issue #18: receipt-vs-prior-receipt hash check. If a previous
@@ -652,7 +655,11 @@ class ReceiptImport:
                         f"Receipt '{receipt_file}' iso_sha256 "
                         f"{receipt_hash} does not match previously "
                         f"recorded hash {prior_hash} for volume "
-                        f"'{label}'; rejecting."
+                        f"'{label}'; rejecting.  Find out which ISO is on "
+                        "this disc: read it with 'lcsas burn-iso ISO "
+                        "--verify-only' against the ISO you burned the "
+                        "volume's other disc from. If it does not match, "
+                        "burn that ISO on a new disc."
                     )
                     hash_mismatch = True
                     break
