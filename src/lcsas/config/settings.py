@@ -812,7 +812,8 @@ def collection_password_errors(
 
 #: #1221: ``split = true`` with 1-of-1.
 _ONE_SHARE = ("split = true with one share splits nothing: that share is the "
-              "whole password. Set split_shares to 2 or more, or split = false")
+              "whole password. Set split_threshold and split_shares to 2 or more, "
+              "or split = false")
 
 
 def _split_and_mirror_errors(config: LCSASConfig) -> list[str]:
@@ -825,7 +826,11 @@ def _split_and_mirror_errors(config: LCSASConfig) -> list[str]:
     problem = key_split_pair_error(config.key_threshold, config.key_shares)
     if problem is not None:
         errors.append(f"[defaults] split_threshold/split_shares: {problem}")
-    elif config.key_split and config.key_shares == 1:
+    elif config.key_split and config.key_shares == 1 and (
+            not config.repositories or any(
+                (r.key_split, r.key_threshold, r.key_shares)
+                == (None, None, None) for r in config.repositories.values())):
+        # Not when each repository's own table says otherwise.
         errors.append(f"[defaults] split_threshold/split_shares: {_ONE_SHARE}")
     for name, repo in config.repositories.items():
         if (repo.key_threshold is None and repo.key_shares is None

@@ -563,7 +563,9 @@ positional arguments:
                         disc catalog.
     reconcile           Report (and optionally fix) catalog/physical
                         disagreements: ghost volumes that were never burned,
-                        and durable volumes with no ACTIVE disc recorded.
+                        durable volumes with no ACTIVE disc recorded, and
+                        volumes left CONSOLIDATING by a consolidation with no
+                        new volume left.
     rebuild             Rebuild the master catalog by merging disc catalogs.
     backup              Copy the master catalog to a file; safe while cron
                         runs scan or stage.
@@ -620,7 +622,9 @@ options:
                         volumes with zero copies whose staged ISO is gone),
                         returning their packs to the unarchived pool. A volume
                         whose events show a disc of it was burned is never
-                        deleted. Asks for confirmation unless --yes is given.
+                        deleted. Asks before it deletes, unless --yes is
+                        given. Also returns volumes left CONSOLIDATING to
+                        VERIFIED.
   --include-waiting     With --fix: also delete volumes whose staged ISO still
                         exists (waiting to be burned, e.g. on another
                         machine). A receipt for a deleted volume can no longer

@@ -112,7 +112,18 @@ def _config_check_catalog_file(
     except CatalogUnreadableError as e:
         return [str(e)]
     except CatalogError:
+        return _no_catalog_in(_resolve_db_path(args, config))
+
+
+def _no_catalog_in(db_path: Path) -> list[str]:
+    """The error for a file at the catalog's path that opens as no
+    catalog: an empty one, or another program's database (#1221).  None
+    when no file is there."""
+    if not db_path.is_file():
         return []
+    return [f"The file at the catalog's path, {db_path}, is not an LCSAS "
+            f"catalog: it is empty, another program's, or too old. If the "
+            f"catalog is somewhere else, correct 'catalog' under [paths]."]
 
 
 def _folders_above(path: Path) -> list[Path]:
@@ -295,6 +306,8 @@ def _config_check_collections(
         except CatalogUnreadableError as e:  # #968: there, but damaged
             return [*errors, str(e)]
         except CatalogError as e:
+            if db_path.is_file():
+                return [*errors, *_no_catalog_in(db_path)]
             # Pre-tag D4-4: the hint every other command gives (#1004): a
             # lost master catalog is rebuilt from the discs, not init'ed.
             logger.warning(

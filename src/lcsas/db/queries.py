@@ -1013,8 +1013,8 @@ def waiting_pack_count(
 
 def waiting_packs_of(
     conn: sqlite3.Connection,
-    volume_ids: Collection[int],
-    location: str,
+    volume_ids: Collection[int] | None,
+    location: str | None,
 ) -> tuple[set[int], dict[str, list[str]]]:
     """The packs of the volumes *volume_ids* that *location* lacks and a
     never-burned volume staged for it holds (#1215), by ``pack_id``, and
@@ -1024,11 +1024,35 @@ def waiting_packs_of(
     A stage for *location* leaves these packs out
     (:func:`get_unarchived_or_missing_at_location`, #642), so a message
     about *volume_ids*' lost discs must not say that it burns them again.
+
+    *volume_ids* None: whatever volume holds them.  *location* None: on a
+    never-burned volume staged for any location, held somewhere or not (a
+    plain stage leaves them out while its ISO waits, #672).
     """
-    if not volume_ids:
+    from lcsas.db.volume_events import legacy_iso_check_sql
+
+    if volume_ids is not None and not volume_ids:
         return set(), {}
-    where, args = _waiting_for_location_sql(location, None)
-    marks = ",".join("?" * len(volume_ids))
+    if location is not None:
+        where, args = _waiting_for_location_sql(location, None)
+    else:
+        where, args = f"""FROM volumes v
+           JOIN volume_packs vp ON vp.volume_id = v.volume_id
+           JOIN packs p ON p.pack_id = vp.pack_id
+           WHERE v.status IN ('STAGING', 'BURNING')
+             AND NOT EXISTS (
+                 SELECT 1 FROM volume_events e
+                 WHERE e.volume_id = v.volume_id
+                   AND e.event_type = 'VERIFY_FAIL'
+                   AND NOT {legacy_iso_check_sql("e")}
+             )
+             AND p.is_pruned = 0""", []
+    only = ""
+    if volume_ids is not None:
+        marks = ",".join("?" * len(volume_ids))
+        only = f"""
+              AND p.pack_id IN (SELECT lp.pack_id FROM volume_packs lp
+                                WHERE lp.volume_id IN ({marks}))"""
     packs: set[int] = set()
     labels: dict[str, set[str]] = {}
     for row in conn.execute(
@@ -1039,10 +1063,8 @@ def waiting_packs_of(
                              ORDER BY julianday(bs.created_at) DESC,
                                       sv.rowid DESC
                              LIMIT 1), '')
-            {where}
-              AND p.pack_id IN (SELECT lp.pack_id FROM volume_packs lp
-                                WHERE lp.volume_id IN ({marks}))""",
-        [*args, *volume_ids],
+            {where}{only}""",
+        [*args, *(volume_ids or ())],
     ):
         packs.add(int(row[0]))
         labels.setdefault(str(row[2]), set()).add(str(row[1]))

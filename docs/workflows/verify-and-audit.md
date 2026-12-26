@@ -117,12 +117,12 @@ one place that decides it
 
 **Prerequisites:**
 - Same catalog prerequisites as the single-volume form.
-- ISO mode: a reachable ISO image recorded in `session_volumes.iso_path`. After a verified burn the orchestrator deletes the ISO image, so for burned volumes the *normal* state is "ISO gone" — those are reported and you're pointed at `lcsas verify --all` (not silently failed).
+- ISO mode: a reachable ISO image recorded in `session_volumes.iso_path`. `lcsas stage --clean` removes the ISO images after the burn, so for burned volumes the *normal* state is "ISO gone" — those are reported and you're pointed at `lcsas verify --all` (not silently failed).
 - ISO mode ECC: an ECC tool is *preferred* but not required — `select_ecc_runner()` picks `dvdisaster` or the in-house `lcsas-ecc` (FMT-01); with neither, it falls back to SHA-256 against the catalog-recorded hash (volumes with no recorded hash are skipped, never silently passed).
 - Disc mode: an optical drive at `--device`; `xorriso` on `$PATH`.
 
 **Steps (ISO mode):**
-1. `cmd_verify` checks `args.verify_all`; with `--iso` it calls `_verify_all`, else `_verify_all_disc` (`src/lcsas/cli/commands/verify.py`).
+1. `cmd_verify` checks `args.verify_all`; `--mark-verified` or `--mark-failed` with it is refused (exit `2`, #1222); with `--iso` it calls `_verify_all`, else `_verify_all_disc` (`src/lcsas/cli/commands/verify.py`).
 2. `_verify_all` pulls all `BURNED` + `VERIFIED` volumes (optionally filtered by `--location` via `volume_copies`).
 3. Probe the ECC tool ONCE up front with `select_ecc_runner()` (FMT-01); if absent, log that the whole sweep falls back to SHA-256.
 4. For each candidate, look up the most-recent `session_volumes.iso_path`; if missing/gone, report and point at `lcsas verify --all`.

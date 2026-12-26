@@ -581,8 +581,8 @@ catalog and physical reality (FMA-01).  Three independent checks:
 3. **Stranded consolidation sources** — volumes still `CONSOLIDATING`
    although their consolidation's burn session has no volume left
    (#1215; an LCSAS before v1.0.0-rc17 left them so).  `--fix` returns
-   them to `VERIFIED` without asking: nothing is deleted
-   (`stranded_consolidations` in `src/lcsas/consolidate/merger.py`).
+   them to `VERIFIED`.  Nothing is deleted, so it asks only when there are
+   ghosts to delete too (`stranded_consolidations` in `src/lcsas/consolidate/merger.py`).
 
 **Prerequisites:**
 - Master catalog reachable (`--catalog` / config `db_path`).

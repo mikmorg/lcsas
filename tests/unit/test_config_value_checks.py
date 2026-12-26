@@ -203,3 +203,28 @@ def test_config_check_names_a_catalog_file_that_is_no_catalog(
     out = capsys.readouterr().out
     assert f"The catalog at {db} is damaged or is not a catalog" in out
     assert "Configuration is valid." not in out
+
+
+def test_config_check_names_an_empty_file_at_the_catalogs_path(
+    tmp_path, capsys,
+):
+    cfg = _write(tmp_path)
+    (tmp_path / "mirror" / "family").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "catalog.db").touch()
+    assert main(["--config", str(cfg), "config", "check"]) == 1
+    out = capsys.readouterr().out
+    assert "is not an LCSAS catalog" in out
+    assert "Configuration is valid." not in out
+
+
+def test_defaults_one_share_is_fine_when_every_repository_differs(tmp_path):
+    mirror = tmp_path / "mirror"
+    cfg = _write(
+        tmp_path,
+        defaults="split = true\nsplit_threshold = 1\nsplit_shares = 1\n",
+        repos=textwrap.dedent(f"""\
+            [repos.work]
+            mirror_path = "{mirror / 'work'}"
+            split = false
+            """))
+    assert load_config(cfg).repo_split("work") == (False, 1, 1)

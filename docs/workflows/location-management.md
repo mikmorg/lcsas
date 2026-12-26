@@ -425,13 +425,18 @@ META disc's fate (`meta_discs`).
    - the packs that are now on no disc in service, only in the mirror
      (`get_lost_volume_packs` in `src/lcsas/db/queries.py`, the same rule
      as the `lcsas stage` pool): the next `lcsas stage` burns them again
-     onto a new volume;
+     onto a new volume, except those that a volume not burned yet holds
+     already, which a stage leaves out while it waits; that volume is
+     named (`waiting_packs_of`, #1215);
    - separately, as `DATA LOSS`, any pack that was also pruned from the
      mirror: neither the mirror nor any disc in service holds it, so an
      older snapshot that still needs it can no longer be fully restored.
 
    It then suggests `lcsas stage --for-location <location>` to bring that
-   location back up to date.
+   location back up to date.  For packs on a volume staged for that
+   location and not burned yet, it names that volume's own step (burn it,
+   import its receipt, or abort it) instead, whether or not the volume
+   that lost the disc still has another one.
 
 **Expected outcome:** One `volume_copies` row transitions to
 `DEPRECATED` / `DESTROYED` and one `NOTE` event records the disc's fate.

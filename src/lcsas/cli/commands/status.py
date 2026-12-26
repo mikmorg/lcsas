@@ -774,9 +774,13 @@ class _LostDiscs(NamedTuple):
     waiting: dict[str, tuple[int, str]] = {}
 
 
-def _lost_discs(conn: sqlite3.Connection) -> _LostDiscs:
+def _lost_discs(
+    conn: sqlite3.Connection, running: dict[str, Any] | None = None,
+) -> _LostDiscs:
     """#1009: the lost discs ``status`` names, and per location the packs
-    of them it lacks."""
+    of them it lacks.  *running* is the stage running now
+    (:func:`_running_stage`): its volumes are being made, so no step is
+    named for them (#968)."""
     from lcsas.burn.next_step import on_their_way_steps
     from lcsas.db.queries import volume_packs_missing_at, waiting_packs_of
     from lcsas.db.volume_copies import lost_discs
@@ -792,8 +796,14 @@ def _lost_discs(conn: sqlite3.Connection) -> _LostDiscs:
         # #1215: a stage leaves out what a waiting volume holds.
         on_way, sessions = waiting_packs_of(conn, vids, loc)
         if on_way:
-            waiting[loc] = (len(on_way),
-                            on_their_way_steps(conn, sessions, loc))
+            steps = []
+            if running is not None and sessions.pop(
+                    str(running["session_id"]), None):
+                steps.append("the stage running now is making a volume of "
+                             "them; burn it when the stage has finished.")
+            if sessions:
+                steps.append(on_their_way_steps(conn, sessions, loc))
+            waiting[loc] = (len(on_way), " ".join(steps))
         # #1318: not a retired repository's packs: no stage gives them
         # back.
         live = volume_packs_missing_at(conn, vids, loc, live_only=True,
@@ -971,7 +981,10 @@ def _cmd_status(args: argparse.Namespace) -> int:
         ):
             disc_locations.setdefault(row["volume_id"], []).append(row["location"])
         lost_ids = get_lost_volume_ids(conn)
-        lost = _lost_discs(conn)
+        # #968: a stage running now (it holds the catalog lock) is making
+        # its volumes: they are neither incomplete nor killed.
+        running = _running_stage(conn, db_path)
+        lost = _lost_discs(conn, running)
         partial_sessions = list_sessions(conn, status_filter="PARTIAL")
         # #647: never-burned volumes split by whether their ISO is still in
         # the staging area (waiting to be burned) or gone (a ghost).
@@ -1050,9 +1063,6 @@ def _cmd_status(args: argparse.Namespace) -> int:
                 unread.append(v)
         burned_unrecorded.sort()
         unburned = unread
-        # #968: a stage running now (it holds the catalog lock) is making
-        # its volumes: they are neither incomplete nor killed.
-        running = _running_stage(conn, db_path)
         if running is not None:
             unburned = [v for v in unburned
                         if v.label not in running["labels"]]

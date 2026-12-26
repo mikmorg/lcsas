@@ -196,8 +196,8 @@ def cmd_catalog_reconcile(args: argparse.Namespace) -> int:
     2. Durable volumes without an ACTIVE disc — status says a disc exists
        but no disc record backs it.  Report-only.
     3. Volumes left CONSOLIDATING by a consolidation none of whose new
-       volumes is left.  ``--fix`` returns them to VERIFIED, unasked:
-       nothing is deleted, and a new consolidation can take them.
+       volumes is left.  ``--fix`` returns them to VERIFIED: nothing is
+       deleted, so it asks only when there are ghosts to delete too.
     """
     from lcsas.db.lifecycle import VolumeLifecycle
     from lcsas.db.models import Volume
@@ -333,12 +333,15 @@ def cmd_catalog_reconcile(args: argparse.Namespace) -> int:
                 "consolidation they are part of has no new volume left, so "
                 "nothing will finish it: %s.", len(labels), ", ".join(labels),
             )
-            if args.fix:
+            if args.fix and not ghosts:
                 released = release_emptied_sessions(conn, stranded)
                 logger.info(
                     "Returned %d consolidation source volume(s) to "
                     "VERIFIED: %s", len(released), ", ".join(released),
                 )
+            elif args.fix:
+                # With the deletion below, so that a cancel changes nothing.
+                logger.warning("--fix also returns them to VERIFIED.")
             else:
                 held_back = True
                 logger.warning(
@@ -421,7 +424,8 @@ def cmd_catalog_reconcile(args: argparse.Namespace) -> int:
         for v in ghosts:
             logger.info("Deleting ghost volume %s", v.label)
             lifecycle.never_burned_deleted(v.volume_id)
-        released = release_emptied_sessions(conn, sessions)
+        released = release_emptied_sessions(
+            conn, sorted({*sessions, *stranded}))
         if released:
             logger.info(
                 "Returned %d consolidation source volume(s) to VERIFIED: %s",
