@@ -281,20 +281,35 @@ recorded before then show /16, and the oldest /15.)
 
   DATE        VARIANT              MODEL   SCORE   COST   FIXTURE BUILT FROM
   ──────────  ───────────────────  ──────  ──────  ─────  ──────────────────
-  2026-12-18  single-key           haiku   15/15   $0.20  master 4b00811
-  2026-12-18  split-2of5           haiku   15/15   $0.22  master 4b00811
-  2026-12-18  split-key-docs       haiku   15/15   $0.37  master 4b00811
-  2026-12-18  tier1-missing        haiku   15/15   $0.14  master 4b00811
-  2026-12-18  tier1-tier2-missing  haiku   15/15   $0.13  master 4b00811
-  2026-12-18  single-tenant        haiku   15/15   $0.12  master 4b00811
-  2026-12-18  5-tenant             haiku   15/15   $0.13  master 4b00811
-  2026-12-18  no-catalog           haiku   15/15   $0.10  master 4b00811
-  2026-12-18  mixed-split          haiku   15/15   $0.50  master 4b00811
-  2026-12-18  split-key-docs (2)   haiku   15/15   $0.28  master 4b00811
+  2026-12-24  single-key           haiku   15/15   $0.16  master 7804a0b
+  2026-12-24  split-2of5           haiku   15/15   $0.16  master 7804a0b
+  2026-12-24  split-key-docs       haiku   15/15   $0.46  master 7804a0b
+  2026-12-24  split-alike          haiku   15/15   $0.29  master 7804a0b
+  2026-12-24  two-copies           haiku   15/15   $0.23  master 7804a0b
+  2026-12-24  mixed-split          haiku   15/15   $0.32  master 7804a0b
+  2026-12-24  tier1-missing        haiku   15/15   $0.36  master 7804a0b
+  2026-12-24  tier1-tier2-missing  haiku   15/15   $0.13  master 7804a0b
+  2026-12-24  single-tenant        haiku   15/15   $0.12  master 7804a0b
+  2026-12-24  5-tenant             haiku   15/15   $0.13  master 7804a0b
+  2026-12-24  no-catalog           haiku   15/15   $0.14  master 7804a0b
+  2026-12-24  split-key-docs (2)   haiku   15/15   $0.31  master 7804a0b
   (not built) windows              haiku   --/16   --     retires once #476 passes
                                                           (#479)
 
-  The 2026-12-18 rows are the v1.0.0-rc16 sweep (#1160, #478), on
+  The 2026-12-24 rows are the v1.0.0-rc17 sweep (#478), on master
+  7804a0b: discs that name only what their location restores (#1292)
+  and say what was left off them (#1313, #1317), the media type and
+  the place of each disc (#1293, #1294), the split text per backup
+  set (#1288), tier 2's disc prompt (#1295), what a failed stock
+  restore leaves (#1321) and the filled last disc (#1322).  Two
+  variants are new (#1297): split-alike, and two-copies, whose second
+  restored set equalled its backup too.  All twelve runs scored 15/15,
+  for about $2.81 together.  The later changes before the tag (#1328,
+  #1329) touch only the owner's side, not the restore path; on them
+  (master abe282e) verify-burn-e2e passed 5/5 and the single-drive
+  smoke passed on 2026-12-26.
+
+  The 2026-12-18 rows were the v1.0.0-rc16 sweep (#1160, #478), on
   master 4b00811: the config join and the stated split on every page
   (#1156, #1157, #1261), the burn plan (#1155), the tier-3 reader
   refactors (R2, R3) and their messages (#1277), the pack list on

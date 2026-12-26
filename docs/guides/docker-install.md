@@ -446,4 +446,7 @@ In scripts: `lcsas key` was renamed to `lcsas password`, `--db` to `--catalog`,
   another release (record the new META discs after the upgrade, not
   before); `lcsas config check` names a repository that is in no
   collection.
+- `lcsas stage --repo` with several names stops when one of them is wrong,
+  instead of leaving that one out. Two `verify` modes at once, and
+  `status --json` with a report flag, exit 2 where they exited 1.
 - New, optional: `media_types` in a collection.
