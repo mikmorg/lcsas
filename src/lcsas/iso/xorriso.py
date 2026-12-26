@@ -109,6 +109,9 @@ def optical_timeout(size_bytes: int | None, floor: int) -> int:
     return max(floor, int(2 * size / SLOWEST_DRIVE_BYTES_PER_S) + 900)
 
 
+#: The shortest time limit for mastering one ISO.
+ISO_TIMEOUT_FLOOR_S = 7200
+
 ISO_SECTOR_BYTES = 2048
 
 # One line of ``-exec report_lba``:
@@ -217,7 +220,7 @@ class XorrisoRunner(Protocol):
         source_dir: Path,
         output_iso: Path,
         volume_label: str,
-        timeout: int = 7200,
+        timeout: int | None = None,
         expected_bytes: int = 0,
         progress_interval: int = 30,
         padding_bytes: int | None = None,
@@ -283,7 +286,7 @@ class SubprocessXorrisoRunner(SubprocessRunnerBase):
         source_dir: Path,
         output_iso: Path,
         volume_label: str,
-        timeout: int = 7200,
+        timeout: int | None = None,
         expected_bytes: int = 0,
         progress_interval: int = 30,
         padding_bytes: int | None = None,
@@ -325,6 +328,10 @@ class SubprocessXorrisoRunner(SubprocessRunnerBase):
             # "-as mkisofs" it is overridden by the emulation's -pad.
             cmd += ["--", "-padding", str(padding_bytes)]
 
+        # A fixed two hours needed 14 MB/s for a 100 GB image.
+        limit = timeout if timeout is not None else (
+            optical_timeout(expected_bytes, ISO_TIMEOUT_FLOOR_S)
+            if expected_bytes > 0 else ISO_TIMEOUT_FLOOR_S)
         stop_event = threading.Event()
 
         def _log_progress() -> None:
@@ -358,11 +365,11 @@ class SubprocessXorrisoRunner(SubprocessRunnerBase):
                 env=self._env(),
             )
             try:
-                stdout, stderr = proc.communicate(timeout=timeout)
+                stdout, stderr = proc.communicate(timeout=limit)
             except subprocess.TimeoutExpired as exc:
                 proc.kill()
                 proc.communicate()
-                raise subprocess.TimeoutExpired(cmd, timeout) from exc
+                raise subprocess.TimeoutExpired(cmd, limit) from exc
             finally:
                 stop_event.set()
                 progress_thread.join(timeout=2)

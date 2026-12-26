@@ -228,7 +228,7 @@ def build_parser() -> argparse.ArgumentParser:
              "when it is there.",
     )
     parser.add_argument(
-        "--catalog", dest="db", type=Path, default=None,
+        "--catalog", dest="db", type=Path, default=None, metavar="PATH",
         help="Path to the master catalog (overrides config).",
     )
     parser.add_argument(
@@ -250,6 +250,7 @@ def build_parser() -> argparse.ArgumentParser:
     # #1009: the same name as the top-level --catalog, here or before
     # 'init' (its own dest, as 'restore from-disc --catalog' has).
     init_p.add_argument("--catalog", dest="db_path", type=Path, default=None,
+                        metavar="PATH",
                         help="Path for the master catalog. "
                              "Overrides the config's [paths].catalog when set.")
 
@@ -358,8 +359,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     pack_unprune_p.set_defaults(func=cmd_pack_unprune)
     pack_unprune_p.add_argument(
-        "sha256",
-        help="Pack ID: the pack's SHA-256 (a unique prefix is accepted).",
+        "sha256", metavar="PACK_ID",
+        help="The pack's SHA-256 (a unique prefix is accepted).",
     )
 
     # --- status ---
@@ -692,7 +693,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     copy_p.set_defaults(func=_usage(
         "Usage: lcsas disc {deprecate,destroy,reinstate}"))
-    copy_sub = copy_p.add_subparsers(dest="copy_command")
+    copy_sub = copy_p.add_subparsers(dest="disc_command")
 
     copy_dep_p = copy_sub.add_parser(
         "deprecate",
@@ -837,8 +838,9 @@ def build_parser() -> argparse.ArgumentParser:
     cat_reconcile_p = cat_sub.add_parser(
         "reconcile",
         help="Report (and optionally fix) catalog/physical disagreements: "
-             "ghost volumes that were never burned, and durable volumes "
-             "with no ACTIVE disc recorded.",
+             "ghost volumes that were never burned, durable volumes "
+             "with no disc in service recorded, and volumes left CONSOLIDATING "
+             "by a consolidation with no new volume left.",
     )
     cat_reconcile_p.set_defaults(func=cmd_catalog_reconcile)
     cat_reconcile_p.add_argument(
@@ -846,8 +848,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Delete ghost volumes (never-burned STAGING/BURNING volumes "
              "with zero copies whose staged ISO is gone), returning their "
              "packs to the unarchived pool. A volume whose events show a "
-             "disc of it was burned is never deleted. Asks for "
-             "confirmation unless --yes is given.",
+             "disc of it was burned is never deleted. Asks before it "
+             "deletes, unless --yes is given. Also returns volumes left "
+             "CONSOLIDATING to VERIFIED.",
     )
     cat_reconcile_p.add_argument(
         "--include-waiting", action="store_true", default=False,
@@ -1023,6 +1026,7 @@ def build_parser() -> argparse.ArgumentParser:
                              "every CONSOLIDATING volume, the sources a "
                              "consolidation staged.")
     cons_p.add_argument("--media-type", dest="target_media", type=str, default=None,
+                        metavar="TYPE",
                         help="Media type for the consolidated volumes "
                              "(default: media_type in [defaults] of "
                              "lcsas.toml; MDISC100 with no config).")
@@ -1115,7 +1119,7 @@ def build_parser() -> argparse.ArgumentParser:
                           help="Filter --all to discs/volumes at this location; "
                                "with single-volume --disc, stamp the disc at "
                                "this location (defaults to the volume's only "
-                               "ACTIVE disc when unambiguous); with --disc, "
+                               "disc in service when unambiguous); with --disc, "
                                "record the disc there when none of the volume "
                                "is recorded at it (required with --disc and "
                                "with --mark-verified on a volume with no disc "

@@ -41,7 +41,8 @@ This document provides a checklist and templates to make that possible.
     binder. A retired backup set is listed with the disc it is restored
     from (#959): print the card again after `lcsas repo retire`.
   - Or print a list of all disc labels and what they contain by hand.
-  - Update it each time you burn new discs.
+  - Print the estate card again when `lcsas status` says it is out of
+    date; update a list made by hand each time you burn new discs.
 
 ### 2. Password Management
 
@@ -51,7 +52,7 @@ This document provides a checklist and templates to make that possible.
   hardware that only gets faster. The only defense is entropy. **Generate** the
   password — do not invent it: use a diceware passphrase of **7+ words**
   (≈ 90 bits) or an equivalent random string from a password manager. You are
-  betting against scrypt `N=2^15, r=8, p=1` (tens of ms/guess). See
+  betting against scrypt (a fraction of a second for each guess). See
   [DISC_CONFIDENTIALITY.md](DISC_CONFIDENTIALITY.md) for the full stolen-disc
   threat model, the entropy table, and why changing the password later does
   nothing for discs already burned.
@@ -358,8 +359,9 @@ To access the files on these discs:
    step-by-step instructions for each system.
 
 4. For a complete walkthrough (including how to boot a free Linux USB
-   stick if that turns out to be easiest), see RECOVERY_GUIDE.md on
-   the META disc, or the printed copy in this binder.
+   stick if that turns out to be easiest), see
+   source/docs/RECOVERY_GUIDE.md on the META disc, or the printed copy
+   in this binder.
 
 5. If you are not comfortable doing this yourself, take ALL the discs
    AND the password to a computer professional.  The instructions
@@ -522,24 +524,16 @@ Why this is acceptable:
 
 ## Quick Reference: What's on Each Disc
 
-| File | Purpose |
-|------|---------|
-| `START_HERE.txt` | Plain-language guide for heirs |
-| `RESTORE_INSTRUCTIONS.txt` | Step-by-step technical restore procedure |
-| `PASSWORD_INFO.txt` | Which password unlocks which repository |
-| `volume_info.json` | Machine-readable disc identity |
-| `catalog.db` | Disc catalog (SQLite): which volume holds each pack |
-| `data/` | Encrypted backup data (pack files) |
-| `metadata/` | Repository metadata (index, snapshots, keys) |
+Every disc has a `START_HERE.txt`: open that first. The files of a data disc
+and of the META disc are listed in [RECOVERY_GUIDE.md](RECOVERY_GUIDE.md),
+Appendix B. In short:
 
-The **META disc** holds no catalog. It contains:
-
-| File | Purpose |
-|------|---------|
-| `restore.sh` | Automated restore script |
-| `tools/` | Portable Linux binaries (rustic, xorriso, python3) |
-| `lcsas/` | Full LCSAS source code |
-| `source/docs/` | Architecture docs, format specifications, recovery guide |
+- A **data disc** holds encrypted backup data, the disc catalog (which disc
+  holds what) and the pages an heir reads: `START_HERE.txt`,
+  `RESTORE_INSTRUCTIONS.txt` and `PASSWORD_INFO.txt`.
+- The **META disc** holds the restore programs for Linux, macOS and Windows
+  (`restore.sh`, `restore.bat`) and the LCSAS source. It holds no catalog and
+  no backup data.
 
 > **Print and include** `docs/RECOVERY_GUIDE.md` in your disc binder.
 > It covers all restore scenarios step by step, including how to get

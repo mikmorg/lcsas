@@ -87,8 +87,10 @@ def cmd_catalog_import(args: argparse.Namespace) -> int:
         )
     if refused:
         logger.error(
-            f"Rejected {refused} receipt(s); see the messages above.  The "
-            "other receipts were imported."
+            f"Rejected {refused} receipt(s); see the messages above.  "
+            + ("The other receipts were imported." if imported
+               else "No other disc was recorded." if superseded
+               else "Nothing was imported.")
         )
         return 1
     return 0
@@ -186,7 +188,7 @@ def cmd_catalog_validate(args: argparse.Namespace) -> int:
 def cmd_catalog_reconcile(args: argparse.Namespace) -> int:
     """Report and optionally repair catalog/physical-state disagreements.
 
-    Two checks (FMA-01):
+    Three checks (FMA-01, #1215):
 
     1. Ghost volumes — STAGING/BURNING with zero ``volume_copies`` rows,
        older than the cutoff.  These claim packs but correspond to no
@@ -195,6 +197,9 @@ def cmd_catalog_reconcile(args: argparse.Namespace) -> int:
        (the migration path for catalogs predating the FMA-01 semantics).
     2. Durable volumes without an ACTIVE disc — status says a disc exists
        but no disc record backs it.  Report-only.
+    3. Volumes left CONSOLIDATING by a consolidation none of whose new
+       volumes is left.  ``--fix`` returns them to VERIFIED: nothing is
+       deleted, so it asks only when there are ghosts to delete too.
     """
     from lcsas.db.lifecycle import VolumeLifecycle
     from lcsas.db.models import Volume
@@ -304,8 +309,8 @@ def cmd_catalog_reconcile(args: argparse.Namespace) -> int:
 
         if drifted:
             logger.warning(
-                "%d volume(s) have a durable status but no ACTIVE disc "
-                "recorded (status/disc drift — investigate, not auto-fixed):",
+                "%d volume(s) have a durable status but no disc in "
+                "service recorded (status/disc drift — investigate, not auto-fixed):",
                 len(drifted),
             )
             lost_ids = get_lost_volume_ids(conn)
@@ -315,6 +320,35 @@ def cmd_catalog_reconcile(args: argparse.Namespace) -> int:
                 recorded = f" (recorded as {v.status})" if shown != v.status else ""
                 logger.warning("  %s  status=%s%s  location=%s",
                                v.label, shown, recorded, v.location)
+
+        from lcsas.consolidate.merger import (
+            release_emptied_sessions,
+            sessions_of,
+            stranded_consolidations,
+        )
+
+        stranded = stranded_consolidations(conn)
+        if stranded:
+            labels = sorted(v for found in stranded.values() for v in found)
+            logger.warning(
+                "%d volume(s) are still CONSOLIDATING, but the "
+                "consolidation they are part of has no new volume left, so "
+                "nothing will finish it: %s.", len(labels), ", ".join(labels),
+            )
+            if args.fix and not ghosts:
+                released = release_emptied_sessions(conn, stranded)
+                logger.info(
+                    "Returned %d consolidation source volume(s) to "
+                    "VERIFIED: %s", len(released), ", ".join(released),
+                )
+            elif args.fix:
+                # With the deletion below, so that a cancel changes nothing.
+                logger.warning("--fix also returns them to VERIFIED.")
+            else:
+                held_back = True
+                logger.warning(
+                    "Run 'lcsas catalog reconcile --fix' to return them to "
+                    "VERIFIED; their discs stay in service.")
 
         if not ghosts and held_back:
             return 1  # said above: the owner has a step to take
@@ -388,15 +422,12 @@ def cmd_catalog_reconcile(args: argparse.Namespace) -> int:
                 logger.info("Reconcile canceled — no changes made.")
                 return 0
 
-        from lcsas.consolidate.merger import (
-            release_emptied_sessions,
-            sessions_of,
-        )
         sessions = sessions_of(conn, [v.volume_id for v in ghosts])
         for v in ghosts:
             logger.info("Deleting ghost volume %s", v.label)
             lifecycle.never_burned_deleted(v.volume_id)
-        released = release_emptied_sessions(conn, sessions)
+        released = release_emptied_sessions(
+            conn, sorted({*sessions, *stranded}))
         if released:
             logger.info(
                 "Returned %d consolidation source volume(s) to VERIFIED: %s",

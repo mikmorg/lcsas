@@ -367,11 +367,10 @@ where its discs will be kept (B).
    to the ISO's PVD volume ID, the label it was mastered with, so it can
    be left out for ISOs from `lcsas stage` (#514; before that the default
    was the session directory's name and the identity check failed).
-   `--session` is free-form metadata that ends up in the receipt's
-   `session_id` field; note that `ReceiptImport` does **not**
-   consult it (it reads only `volume_label`, `location`,
-   `verify_passed`, `burn_date`, `iso_sha256`, and `iso_size_bytes`),
-   though the value is preserved verbatim in the
+   `--session` ends up in the receipt's `session_id` field and may be
+   left out. The import finds the volume by its label. It uses this field
+   only to pick the burn session to update when the volume is in more
+   than one (else the newest one), and keeps the value verbatim in the
    `BURN_RECEIPT_IMPORTED` audit event (`build_parser()`, `cmd_burn_iso`).
 5. **On B — collect receipts.** Each burn writes one JSON receipt to
    the directory passed to `--emit-receipt`, auto-named
@@ -454,22 +453,16 @@ B.
 
 **Gaps in coverage:**
 
-- No test chains the two halves end-to-end through the real handlers
-  (stage on a temp catalog, run `burn-iso --emit-receipt` against the
-  staged ISO, then `catalog import-receipts` against that catalog).
-  `tests/unit/test_cli_catalog.py::test_import_receipts_from_durable_dir`
-  replays receipts written by the *session* burn pipeline
-  (`BurnOrchestrator.burn_session`), not by `burn-iso`, so the
-  `burn-iso` receipt format is only pinned by the two halves' separate
-  unit tests, and the staged-ISO label mismatch described under Gaps went
-  unnoticed.
+- (Resolved, #517) The two halves are chained through the real handlers
+  (stage, `burn-iso --emit-receipt`, `catalog import-receipts`) by
+  `tests/integration/test_portable_burn_loop.py`.
 - (Resolved) The `session_id` carried by a remote-burn receipt is
   preserved verbatim in the `BURN_RECEIPT_IMPORTED` audit event and
   asserted by `tests/unit/test_cli_catalog.py::TestCmdCatalogImport::test_import_persists_receipt_provenance`.
   For volume status transitions `ReceiptImport` consults only
   `volume_label`, `location`, `verify_passed`, `burn_date`, `iso_sha256`,
-  and `iso_size_bytes` (a session id is free-form metadata on the
-  portable path).
+  and `iso_size_bytes`. The `session_id` picks the burn session whose
+  status is updated, when that session holds the volume.
 - (Resolved, #968) An import leaves what a local `lcsas burn` leaves. The
   burn session (the one the receipt names when it holds the volume, else
   the volume's newest) becomes `PARTIAL` when a disc of it failed
@@ -511,8 +504,8 @@ pipeline.
 
 **Prerequisites:**
 
-- An LCSAS config file (`--config` is required —
-  `cmd_catalog_import`).
+- An LCSAS config file: from `--config`, `$LCSAS_CONFIG` or the default
+  path (`cmd_catalog_import`).
 - Read/write access to the master `catalog.db` (defaults from config;
   overridable via `--catalog`).
 - One or more receipt JSON files with the keys `volume_label`,
@@ -1014,9 +1007,8 @@ and how the code responds today.
 - **Fix:** Pack membership for portable-burn volumes must already
   be present in the catalog at the time `lcsas stage` ran on A. If you
   imported a `burn-iso` receipt for a volume that was never staged
-  through the session pipeline (e.g. an ISO produced out-of-band), run
-  `lcsas scan` against the mirror or backfill `volume_packs` rows
-  manually. This is the explicitly deferred half of issue #18 — the
+  through the session pipeline (e.g. an ISO produced out-of-band), stage
+  its packs with `lcsas stage` and burn that volume. This is the explicitly deferred half of issue #18 — the
   fix in that issue persists provenance (`iso_sha256`, `session_id`,
   `device`, `pack_ids` verbatim) but does **not** expand `burn-iso` to
   track pack membership, which would require giving the burner host

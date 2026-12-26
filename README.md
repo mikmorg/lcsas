@@ -69,9 +69,9 @@ Why this is acceptable:
 
 ```
 src/lcsas/
-├── cli/          # argparse CLI interface (22 top-level subcommands)
+├── cli/          # argparse CLI interface
 ├── config/       # Settings, media types, TOML config loading
-├── db/           # SQLite schema (v9), connection, CRUD, queries
+├── db/           # SQLite schema, connection, CRUD, queries
 ├── rustic/       # Rustic subprocess wrapper (Protocol-based)
 ├── packs/        # Pack scanner and delta analysis
 ├── binpack/      # First-fit-decreasing bin packing algorithm

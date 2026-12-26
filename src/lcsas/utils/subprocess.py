@@ -121,10 +121,18 @@ class SubprocessRunnerBase:
 
     @staticmethod
     def _log_stderr(tool_name: str, exc: subprocess.CalledProcessError) -> None:
-        """Log stderr lines from a failed subprocess call."""
-        if exc.stderr:
-            for line in exc.stderr.strip().splitlines():
-                _logger.error("  %s: %s", tool_name, line)
+        """Log what a failed subprocess call printed: its stderr, else the
+        end of its stdout (dvdisaster prints its errors there, #1221)."""
+        if exc.stderr and exc.stderr.strip():
+            lines = exc.stderr.strip().splitlines()
+        elif isinstance(exc.stdout, str):
+            # A progress display redraws one line with \r or \b.
+            text = exc.stdout.replace("\b", "")
+            lines = [ln for ln in text.splitlines() if ln.strip()][-10:]
+        else:
+            lines = []
+        for line in lines:
+            _logger.error("  %s: %s", tool_name, line.strip())
 
     @staticmethod
     def _handle_timeout(
@@ -135,8 +143,8 @@ class SubprocessRunnerBase:
         """Log and re-raise a TimeoutExpired as a RuntimeError with a clear message."""
         _logger.error(
             "%s timed out after %s seconds during %s. "
-            "If the operation legitimately takes this long, consider a higher timeout. "
-            "Otherwise the process may be hung — check the device and try again.",
+            "The process hung, or the device or disk is too slow (another "
+            "heavy job can slow it down): check it and try again.",
             tool_name,
             exc.timeout,
             operation,

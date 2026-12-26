@@ -105,6 +105,12 @@ A named place where discs are kept, such as an offsite safe or a home shelf.
 Only discs have a location; where a card or a password is kept is not one.
 _Avoid_: site, vault, storage location
 
+**Collection**:
+A named staging plan in `lcsas.toml`: which repositories are staged for
+which location, on which media types, and how full a disc must be. The
+discs it makes are "the collection's discs".
+_Avoid_: disc set, backup set
+
 **Media batch**:
 Blank discs from one manufacturing lot, which may age and fail together.
 _Avoid_: batch, for a burn session

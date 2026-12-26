@@ -82,6 +82,8 @@ Task-oriented walkthroughs for running an archive and restoring from it:
   - [0004](adr/0004-status-changes-go-through-volume-lifecycle-events.md) —
     a volume's status changes only through `VolumeLifecycle` events
     (`src/lcsas/db/lifecycle.py`).
+  - [0005](adr/0005-interface-names-follow-the-glossary.md) — commands,
+    flags and config keys use the glossary's names, with no aliases.
 
 ## History
 

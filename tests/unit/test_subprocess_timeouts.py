@@ -91,3 +91,19 @@ class TestRusticTimeouts:
 
         kwargs = mock_run.call_args[1]
         assert kwargs["timeout"] == 3600
+
+
+@pytest.mark.parametrize(("expected", "limit"), [
+    (0, 7200), (700_000_000, 7200), (100_000_000_000, 23122)])
+def test_the_iso_time_limit_grows_with_the_image(tmp_path, expected, limit):
+    """Two hours for any image needed 14 MB/s for a 100 GB one."""
+    source = tmp_path / "src"
+    source.mkdir()
+    with patch("lcsas.iso.xorriso.subprocess.Popen") as popen:
+        popen.return_value.communicate.side_effect = [
+            subprocess.TimeoutExpired("xorriso", limit), ("", "")]
+        with pytest.raises(RuntimeError, match=f"after {limit}s"):
+            SubprocessXorrisoRunner().create_iso(
+                source, tmp_path / "o.iso", "V", expected_bytes=expected)
+        first = popen.return_value.communicate.call_args_list[0]
+    assert first.kwargs["timeout"] == limit

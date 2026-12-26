@@ -955,6 +955,23 @@ class TestSplitErrors:
         ]) == 1
         assert "Could not split password" in capsys.readouterr().out
 
+    def test_password_too_long_for_a_card_is_refused(
+        self, tmp_path: Path, capsys,
+    ) -> None:
+        """#1220: lcsas-shares reads lines of up to 4095 bytes."""
+        for size, fits in ((650, True), (720, False)):
+            pw_file = tmp_path / f"pw{size}"
+            pw_file.write_bytes(b"x" * size)
+            out_dir = tmp_path / f"s{size}"
+            # 1 for both: with no config the split is not recorded.
+            assert main([
+                "password", "split", "--repo", "alpha",
+                "--password-file", str(pw_file), "--output", str(out_dir),
+            ]) == 1
+            assert out_dir.exists() is fits
+            out = capsys.readouterr().out
+            assert ("too long for share cards" in out) is not fits
+
     def test_missing_repo_arg_exits(self, tmp_path: Path) -> None:
         # argparse 'required=True' -> SystemExit(2).
         with pytest.raises(SystemExit):
@@ -1507,6 +1524,23 @@ class TestKeyVerify:
         ])
         assert rc == 0
         assert "OK: the password unlocks 'alpha'" in capsys.readouterr().out
+
+    def test_key_verify_does_not_count_a_stray_file(
+        self, tmp_path: Path, capsys
+    ) -> None:
+        """#1220: a file beside the key files is no key file."""
+        cfg = _config_file(tmp_path)
+        keys = tmp_path / "mirror" / "keys"
+        [key] = keys.iterdir()
+        key.rename(keys / ("ab" * 32))
+        (keys / ".DS_Store").write_bytes(b"not a key")
+        rc = main([
+            "--config", str(cfg),
+            "password", "verify", "--repo", "alpha",
+            "--password-file", str(tmp_path / "alpha.pw"),
+        ])
+        assert rc == 0
+        assert "(1 key file(s) checked" in capsys.readouterr().out
 
     def test_key_verify_detects_stale_shares(
         self, tmp_path: Path, capsys

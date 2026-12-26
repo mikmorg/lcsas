@@ -130,7 +130,7 @@ class RepositoryConfig:
 class CollectionConfig:
     """One ``[collections.<name>]`` table (#701).
 
-    A collection is the set of discs kept at one location: which
+    A collection is what one location is meant to hold: which
     repositories go there, on which media type, and how full the last
     volume of a stage must be.  ``lcsas stage --collection <name>``
     applies all four.
@@ -810,6 +810,12 @@ def collection_password_errors(
     return errors
 
 
+#: #1221: ``split = true`` with 1-of-1.
+_ONE_SHARE = ("split = true with one share splits nothing: that share is the "
+              "whole password. Set split_threshold and split_shares to 2 or more, "
+              "or split = false")
+
+
 def _split_and_mirror_errors(config: LCSASConfig) -> list[str]:
     """Impossible K/N pairs and shared mirror paths (#682).
 
@@ -820,11 +826,21 @@ def _split_and_mirror_errors(config: LCSASConfig) -> list[str]:
     problem = key_split_pair_error(config.key_threshold, config.key_shares)
     if problem is not None:
         errors.append(f"[defaults] split_threshold/split_shares: {problem}")
+    elif config.key_split and config.key_shares == 1 and (
+            not config.repositories or any(
+                (r.key_split, r.key_threshold, r.key_shares)
+                == (None, None, None) for r in config.repositories.values())):
+        # Not when each repository's own table says otherwise.
+        errors.append(f"[defaults] split_threshold/split_shares: {_ONE_SHARE}")
     for name, repo in config.repositories.items():
-        if repo.key_threshold is None and repo.key_shares is None:
+        if (repo.key_threshold is None and repo.key_shares is None
+                and repo.key_split is None):
             continue  # uses [defaults], checked above
-        _, k, n = config.repo_split(name)
-        problem = key_split_pair_error(k, n)
+        split, k, n = config.repo_split(name)
+        own_pair = not (repo.key_threshold is None and repo.key_shares is None)
+        problem = key_split_pair_error(k, n) if own_pair else None
+        if problem is None and split and n == 1:
+            problem = _ONE_SHARE
         if problem is not None:
             errors.append(
                 f"[repos.{name}] split_threshold/split_shares: {problem}"

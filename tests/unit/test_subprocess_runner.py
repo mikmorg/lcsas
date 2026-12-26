@@ -87,3 +87,14 @@ class TestInit:
     def test_tmpdir_defaults_to_none(self):
         runner = SubprocessRunnerBase("xorriso")
         assert runner._tmpdir is None
+
+
+def test_a_tool_that_prints_its_error_on_stdout_is_heard(caplog):
+    """#1221: dvdisaster does; only stderr was logged."""
+    exc = subprocess.CalledProcessError(
+        1, "dvdisaster", output="Encoding: 10%\rEncoding: 20%\n"
+        "\n* Can't write to the image: No space left\n", stderr="")
+    with caplog.at_level("ERROR"):
+        SubprocessRunnerBase._log_stderr("dvdisaster", exc)
+    assert caplog.messages[-1] == (
+        "  dvdisaster: * Can't write to the image: No space left")

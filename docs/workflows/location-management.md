@@ -425,13 +425,18 @@ META disc's fate (`meta_discs`).
    - the packs that are now on no disc in service, only in the mirror
      (`get_lost_volume_packs` in `src/lcsas/db/queries.py`, the same rule
      as the `lcsas stage` pool): the next `lcsas stage` burns them again
-     onto a new volume;
+     onto a new volume, except those that a volume not burned yet holds
+     already, which a stage leaves out while it waits; that volume is
+     named (`waiting_packs_of`, #1215);
    - separately, as `DATA LOSS`, any pack that was also pruned from the
      mirror: neither the mirror nor any disc in service holds it, so an
      older snapshot that still needs it can no longer be fully restored.
 
    It then suggests `lcsas stage --for-location <location>` to bring that
-   location back up to date.
+   location back up to date.  For packs on a volume staged for that
+   location and not burned yet, it names that volume's own step (burn it,
+   import its receipt, or abort it) instead, whether or not the volume
+   that lost the disc still has another one.
 
 **Expected outcome:** One `volume_copies` row transitions to
 `DEPRECATED` / `DESTROYED` and one `NOTE` event records the disc's fate.
@@ -674,7 +679,7 @@ Key behaviours derived from the schema (the `locations` and
   the new name, repoints every disc record, audit event and volume in one
   transaction, and drops the old name; `lcsas location remove <name>`
   refuses while any disc record or audit event still names the location
-  (#491).  The config names locations too (`[defaults] location`, each
+  (#491), or a volume staged for it is not burned yet (#1227).  The config names locations too (`[defaults] location`, each
   `[collections.<name>] location`), which the catalog cannot change: a
   rename prints each config line that still names the old location, and
   `config check` reports a `[defaults] location` that is not registered
@@ -700,7 +705,8 @@ operating LCSAS in a multi-location production setup:
    `locations.name` is the FK target with no cascade, a rename repoints
    `volume_copies`, `volume_events` and `volumes` itself, in one
    transaction; a remove refuses while any disc record or audit event
-   still names the location.
+   still names the location, or a volume staged for it waits for its
+   first disc (#1227).
 
 3. **`location status` doesn't check that the location exists.**
    The `"status"` branch of `cmd_location()` passes an arbitrary name

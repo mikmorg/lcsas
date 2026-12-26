@@ -39,20 +39,48 @@ def _log_pack_ids(
         log("      ... and %d more", len(packs) - len(shown))
 
 
+def _say_waiting(
+    conn: sqlite3.Connection, location: str, volume_id: int | None,
+) -> tuple[set[int], set[str]]:
+    """#1215: the packs *location* lacks (of *volume_id*, or of any
+    volume) that a never-burned volume staged for it holds: name that
+    volume and its step.  A stage for *location* leaves them out, so it
+    is not the step.  Returns their ``pack_id`` and the volumes' labels."""
+    from lcsas.burn.next_step import on_their_way_steps
+    from lcsas.db.queries import waiting_packs_of
+
+    packs, sessions = waiting_packs_of(
+        conn, None if volume_id is None else [volume_id], location)
+    labels = {v for found in sessions.values() for v in found}
+    if packs:
+        logger.warning(
+            "  %s lacks %d pack(s) that are on %s, staged for %s with no "
+            "disc recorded yet. A stage for %s leaves them out. %s",
+            location, len(packs), ", ".join(sorted(labels)), location,
+            location,
+            on_their_way_steps(conn, sessions, location),
+        )
+    return packs, labels
+
+
 def _print_lost_volume_packs(
     conn: sqlite3.Connection,
     label: str,
     volume_id: int,
     *,
     limit: int | None = _LOST_PACK_LIST_LIMIT,
+    location: str | None = None,
 ) -> None:
     """Tell the owner what a lost volume leaves on no disc (Q33).
 
     Two groups, by repository: packs now only in the mirror (the next
     ``lcsas stage`` burns them again) and, loudly, packs pruned from the
     mirror too, which neither the mirror nor any disc in service holds.
+    Packs that a never-burned volume holds are said apart (#1215): a stage
+    leaves them out.  For those staged for *location*,
+    :func:`_say_waiting` names the step.
     """
-    from lcsas.db.queries import get_lost_volume_packs
+    from lcsas.db.queries import get_lost_volume_packs, waiting_packs_of
     from lcsas.db.repos import REPO_STATUS_RETIRED, list_repos
 
     left = get_lost_volume_packs(conn, volume_id)
@@ -62,6 +90,14 @@ def _print_lost_volume_packs(
     # _warn_retired_on_no_disc says what became of them.
     retired = {r.repo_id for r in repos if r.status == REPO_STATUS_RETIRED}
     mirror_only = [p for p in left.mirror_only if p.repo_id not in retired]
+    here: set[int] = set()
+    here_on: set[str] = set()
+    if location is not None:
+        here, here_on = _say_waiting(conn, location, volume_id)
+    anywhere, sessions = waiting_packs_of(conn, [volume_id], None)
+    waiting = [p for p in left.mirror_only
+               if p.pack_id in anywhere and p.pack_id not in here]
+    mirror_only = [p for p in mirror_only if p.pack_id not in anywhere]
 
     def by_repo(packs: list[Pack]) -> dict[str, list[Pack]]:
         groups: dict[str, list[Pack]] = {}
@@ -69,8 +105,20 @@ def _print_lost_volume_packs(
             groups.setdefault(repo_names.get(p.repo_id, p.repo_id), []).append(p)
         return groups
 
+    if waiting:
+        labels = sorted({v for found in sessions.values() for v in found}
+                        - here_on)
+        logger.warning(
+            "  %d pack(s) (%.2f GB) from %s are now on no disc in service. "
+            "A volume not burned yet holds them (%s), so a plain 'lcsas "
+            "stage' leaves them out while it waits: 'lcsas status' names "
+            "its next step.",
+            len(waiting), sum(p.size_bytes for p in waiting) / 1e9, label,
+            ", ".join(labels),
+        )
+
     if not mirror_only and not left.gone:
-        if left.mirror_only:
+        if left.mirror_only or here:
             return
         logger.info(
             "  Every pack on %s is also on another volume in service; "
@@ -136,7 +184,7 @@ def cmd_copy(args: argparse.Namespace) -> int:
 
     config = _load_config_opt(args)
     db_path = _resolve_db_path(args, config)
-    lost = args.copy_command == "destroy" and getattr(args, "lost", False)
+    lost = args.disc_command == "destroy" and getattr(args, "lost", False)
     number = getattr(args, "disc_number", None)
 
     with _open_catalog(args, db_path=db_path) as conn:
@@ -146,9 +194,9 @@ def cmd_copy(args: argparse.Namespace) -> int:
         if vol is None:
             logger.error(f"Volume '{args.volume_label}' not found.")
             return 1
-        if args.copy_command == "reinstate":
+        if args.disc_command == "reinstate":
             return _reinstate(conn, vol.volume_id, args)
-        pick = (disc_to_deprecate if args.copy_command == "deprecate"
+        pick = (disc_to_deprecate if args.disc_command == "deprecate"
                 else disc_to_destroy)
         try:
             disc = pick(conn, vol.volume_id, args.location, number)
@@ -169,12 +217,12 @@ def cmd_copy(args: argparse.Namespace) -> int:
                 # ask, as --lost does.
                 answer = _confirm_last_disc(
                     conn, disc, args.volume_label,
-                    deprecate=args.copy_command == "deprecate",
+                    deprecate=args.disc_command == "deprecate",
                 )
             if answer is not None:
                 return answer
         try:
-            if args.copy_command == "deprecate":
+            if args.disc_command == "deprecate":
                 demoted = deprecate_copy(conn, vol.volume_id, args.location,
                                          disc_number=disc.id)
                 recorded = "DEPRECATED (out of service)"
@@ -212,13 +260,25 @@ def cmd_copy(args: argparse.Namespace) -> int:
                 "status' shows it as LOST.",
                 args.volume_label,
             )
-            _print_lost_volume_packs(conn, args.volume_label, vol.volume_id)
+            _print_lost_volume_packs(conn, args.volume_label, vol.volume_id,
+                                     location=args.location)
             _warn_retired_on_no_disc(conn, config, vol.volume_id)
-            logger.info(
-                "  To also bring %s back up to date, run: "
-                "%s",
-                args.location, restage_command(args.location),
+            from lcsas.db.queries import (
+                volume_packs_missing_at,
+                waiting_packs_of,
             )
+
+            # #1215: not when all it lacks of them waits to be burned:
+            # that stage would take nothing.
+            on_way, _sessions = waiting_packs_of(
+                conn, [vol.volume_id], args.location)
+            if not on_way or volume_packs_missing_at(
+                    conn, [vol.volume_id], args.location, leave_out=on_way):
+                logger.info(
+                    "  To also bring %s back up to date, run: "
+                    "%s",
+                    args.location, restage_command(args.location),
+                )
         else:
             # #968: another disc keeps the volume in service, so a plain
             # stage has nothing to do; only --for-location burns its packs
@@ -226,6 +286,10 @@ def cmd_copy(args: argparse.Namespace) -> int:
             from lcsas.db.queries import get_packs_missing_at_location
 
             behind = get_packs_missing_at_location(conn, args.location)
+            if behind:
+                # #1215: what waits to be burned there no stage takes.
+                on_way, _on = _say_waiting(conn, args.location, None)
+                behind = [p for p in behind if p.pack_id not in on_way]
             if behind:
                 logger.info(
                     "  %s now lacks %d pack(s) that discs elsewhere hold. "
@@ -268,6 +332,21 @@ def _other_discs_in_service(conn: sqlite3.Connection, disc: VolumeCopy) -> int:
     ).fetchone()[0])
 
 
+def _after_the_loss(conn: sqlite3.Connection, volume_id: int) -> str:
+    """What becomes of a volume's packs when its last disc goes, for the
+    question before it is recorded: the next stage burns them again, but
+    not those a volume waiting to be burned holds already (#1215)."""
+    from lcsas.db.queries import waiting_packs_of
+
+    stage = "the next 'lcsas stage' puts its packs on a new volume"
+    packs, sessions = waiting_packs_of(conn, [volume_id], None)
+    if not packs:
+        return stage
+    labels = sorted(v for found in sessions.values() for v in found)
+    return (f"{stage}, except {len(packs)} that {', '.join(labels)}, not "
+            f"burned yet, holds already")
+
+
 def _confirm_lost(
     conn: sqlite3.Connection, disc: VolumeCopy, label: str,
 ) -> int | None:
@@ -281,8 +360,7 @@ def _confirm_lost(
     last = ("" if (disc.status != "ACTIVE"
                    or _other_discs_in_service(conn, disc)) else
             f" It is the last disc of {label} in service, so {label} becomes "
-            f"a lost volume and the next 'lcsas stage' puts its packs on a "
-            f"new volume.")
+            f"a lost volume and {_after_the_loss(conn, disc.volume_id)}.")
     flag = _disc_flag(conn, disc.volume_id, location, disc.id)
     logger.warning(
         "This records the disc of %s at %s as lost (disc status "
@@ -323,10 +401,11 @@ def _confirm_last_disc(
     flag = _disc_flag(conn, volume_id, location, disc.id)
     logger.warning(
         "This records the disc of %s at %s as %s. It is the last disc of %s "
-        "in service, so %s becomes a lost volume and the next 'lcsas stage' "
-        "puts its packs on a new volume. If this is a mistake, 'lcsas disc "
-        "reinstate %s %s%s' puts the disc back in service.",
-        label, location, recorded, label, label, label, location, flag,
+        "in service, so %s becomes a lost volume and %s. If this is a "
+        "mistake, 'lcsas disc reinstate %s %s%s' puts the disc back in "
+        "service.",
+        label, location, recorded, label, label,
+        _after_the_loss(conn, volume_id), label, location, flag,
     )
     return _ask("Type 'yes' to record it, or anything else to cancel: ")
 
@@ -411,10 +490,10 @@ def _meta_disc_fate(
     location = args.location
     where = f"No meta disc recorded at '{location}'"
     prefer: tuple[tuple[str, ...], ...]
-    if args.copy_command == "deprecate":
+    if args.disc_command == "deprecate":
         prefer, status = (("ACTIVE",),), "DEPRECATED"
         where = f"No meta disc in service at '{location}'"
-    elif args.copy_command == "destroy":
+    elif args.disc_command == "destroy":
         prefer, status = (("ACTIVE",), ("DEPRECATED",), ("DESTROYED",)), "DESTROYED"
     else:
         prefer, status = (("DEPRECATED", "DESTROYED"),), "ACTIVE"
@@ -493,15 +572,18 @@ def _warn_retired_on_no_disc(
     in service.  A stage does not burn them again."""
     from lcsas.config.mirrors import retired_mirror_line
     from lcsas.config.table_join import Reads, TableJoin
-    from lcsas.db.queries import get_lost_volume_packs
+    from lcsas.db.queries import get_lost_volume_packs, waiting_packs_of
     from lcsas.db.repos import REPO_STATUS_RETIRED
 
     left = get_lost_volume_packs(conn, volume_id)
+    # #1215: a volume waiting to be burned gives those back.
+    on_way, _sessions = waiting_packs_of(conn, [volume_id], None)
     join = TableJoin.of(conn, config, reads=Reads.PATHS)
     for repo in join.repositories:
         if repo.status != REPO_STATUS_RETIRED:
             continue
-        k = sum(1 for p in left.mirror_only if p.repo_id == repo.repo_id)
+        k = sum(1 for p in left.mirror_only
+                if p.repo_id == repo.repo_id and p.pack_id not in on_way)
         if k:
             logger.warning(
                 "WARNING: %d pack(s) of retired repository '%s' are now on "
