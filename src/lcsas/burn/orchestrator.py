@@ -2223,14 +2223,17 @@ class BurnOrchestrator:
             # #1221: the walk of a real stage, so that a waiting session
             # refuses the dry run too.  Where the walk cannot be made (a
             # set it cannot read) the real stage has its own message.
+            # Only when it can matter: it reads every snapshot.
             needs: dict[str, dict[str, frozenset[str]]] | None = None
-            try:
-                needs = self._snapshot_coverage(planned)[0]
-            except (StagingError, OSError):
-                pass
-            finally:
-                self._index_packs = {}
-                self._snapshot_times = {}
+            if (underfilled is not None or trimmed
+                    or self._waiting_pack_holders(None)):
+                try:
+                    needs = self._snapshot_coverage(planned)[0]
+                except (StagingError, OSError):
+                    pass
+                finally:
+                    self._index_packs = {}
+                    self._snapshot_times = {}
             if needs is not None:
                 if underfilled is not None or trimmed:
                     self._warn_sets_without_backup(
