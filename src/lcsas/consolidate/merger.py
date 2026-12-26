@@ -84,6 +84,28 @@ def sessions_of(
     return sorted(found)
 
 
+def stranded_consolidations(conn: sqlite3.Connection) -> dict[str, list[str]]:
+    """The burn sessions with no volume left whose sources are still
+    CONSOLIDATING (session -> the sources' labels): nothing will finish
+    them.  An LCSAS before v1.0.0-rc17 left them so (#1215);
+    :func:`release_emptied_sessions` releases them.
+
+    Not a source whose session the catalog does not know (a catalog
+    rebuilt from discs may lack it): its new volumes may have discs.
+    """
+    found: dict[str, list[str]] = {}
+    for (session_id,) in conn.execute(
+        """SELECT bs.session_id FROM burn_sessions bs
+           WHERE NOT EXISTS (SELECT 1 FROM session_volumes sv
+                             WHERE sv.session_id = bs.session_id)
+           ORDER BY bs.session_id""",
+    ).fetchall():
+        sources = consolidation_sources(conn, str(session_id))
+        if sources:
+            found[str(session_id)] = [label for _vid, label in sources]
+    return found
+
+
 def release_emptied_sessions(
     conn: sqlite3.Connection, session_ids: Iterable[str],
 ) -> list[str]:

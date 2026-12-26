@@ -1011,6 +1011,44 @@ def waiting_pack_count(
         f"SELECT COUNT(DISTINCT p.pack_id) {where}", args).fetchone()[0])
 
 
+def waiting_packs_of(
+    conn: sqlite3.Connection,
+    volume_ids: Collection[int],
+    location: str,
+) -> tuple[set[int], dict[str, list[str]]]:
+    """The packs of the volumes *volume_ids* that *location* lacks and a
+    never-burned volume staged for it holds (#1215), by ``pack_id``, and
+    those waiting volumes: burn session -> labels, "" for no session, as
+    :func:`~lcsas.burn.next_step.on_their_way_steps` takes them.
+
+    A stage for *location* leaves these packs out
+    (:func:`get_unarchived_or_missing_at_location`, #642), so a message
+    about *volume_ids*' lost discs must not say that it burns them again.
+    """
+    if not volume_ids:
+        return set(), {}
+    where, args = _waiting_for_location_sql(location, None)
+    marks = ",".join("?" * len(volume_ids))
+    packs: set[int] = set()
+    labels: dict[str, set[str]] = {}
+    for row in conn.execute(
+        f"""SELECT p.pack_id, v.label,
+                   COALESCE((SELECT sv.session_id FROM session_volumes sv
+                             JOIN burn_sessions bs USING (session_id)
+                             WHERE sv.volume_id = v.volume_id
+                             ORDER BY julianday(bs.created_at) DESC,
+                                      sv.rowid DESC
+                             LIMIT 1), '')
+            {where}
+              AND p.pack_id IN (SELECT lp.pack_id FROM volume_packs lp
+                                WHERE lp.volume_id IN ({marks}))""",
+        [*args, *volume_ids],
+    ):
+        packs.add(int(row[0]))
+        labels.setdefault(str(row[2]), set()).add(str(row[1]))
+    return packs, {sid: sorted(found) for sid, found in labels.items()}
+
+
 def waiting_volumes_for_location(
     conn: sqlite3.Connection,
     location: str,
@@ -1088,27 +1126,29 @@ def get_packs_missing_at_location(
 
 def volume_packs_missing_at(
     conn: sqlite3.Connection, volume_ids: Collection[int], location: str,
-    *, live_only: bool = False,
+    *, live_only: bool = False, leave_out: Collection[int] = (),
 ) -> int:
     """How many packs of the volumes *volume_ids* (not pruned) no
     in-service disc at *location* holds (#1009): what *location* lacks of
     them since their discs there went out of service, whether or not
     another location has them.  With *live_only*, a retired repository's
     packs are not counted (#1318): no stage burns them again, so they
-    are not what a new volume gives back."""
+    are not what a new volume gives back.  Nor are the packs
+    *leave_out* (``pack_id``): those of :func:`waiting_packs_of`."""
     if not volume_ids:
         return 0
     marks = ",".join("?" * len(volume_ids))
     live = ("" if not live_only else
             " AND p.repo_id NOT IN (SELECT repo_id FROM repositories "
             "WHERE status = 'retired')")
-    return int(conn.execute(
-        f"""SELECT COUNT(DISTINCT p.pack_id) FROM packs p
+    rows = conn.execute(
+        f"""SELECT DISTINCT p.pack_id FROM packs p
            JOIN volume_packs vp ON vp.pack_id = p.pack_id
            WHERE vp.volume_id IN ({marks}) AND p.is_pruned = 0
              AND NOT {_HELD_AT_LOCATION}{live}""",
         (*volume_ids, location),
-    ).fetchone()[0])
+    ).fetchall()
+    return len({int(r[0]) for r in rows} - set(leave_out))
 
 
 def get_location_summary(

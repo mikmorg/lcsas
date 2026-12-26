@@ -45,14 +45,19 @@ def _print_lost_volume_packs(
     volume_id: int,
     *,
     limit: int | None = _LOST_PACK_LIST_LIMIT,
+    location: str | None = None,
 ) -> None:
     """Tell the owner what a lost volume leaves on no disc (Q33).
 
     Two groups, by repository: packs now only in the mirror (the next
     ``lcsas stage`` burns them again) and, loudly, packs pruned from the
     mirror too, which neither the mirror nor any disc in service holds.
+    Packs that a never-burned volume staged for *location* holds are a
+    group of their own (#1215): a stage leaves them out, so the step is
+    that volume's burn.
     """
-    from lcsas.db.queries import get_lost_volume_packs
+    from lcsas.burn.next_step import on_their_way_steps
+    from lcsas.db.queries import get_lost_volume_packs, waiting_packs_of
     from lcsas.db.repos import REPO_STATUS_RETIRED, list_repos
 
     left = get_lost_volume_packs(conn, volume_id)
@@ -62,12 +67,29 @@ def _print_lost_volume_packs(
     # _warn_retired_on_no_disc says what became of them.
     retired = {r.repo_id for r in repos if r.status == REPO_STATUS_RETIRED}
     mirror_only = [p for p in left.mirror_only if p.repo_id not in retired]
+    waiting: list[Pack] = []
+    sessions: dict[str, list[str]] = {}
+    if location is not None:
+        on_way, sessions = waiting_packs_of(conn, [volume_id], location)
+        waiting = [p for p in left.mirror_only if p.pack_id in on_way]
+        mirror_only = [p for p in mirror_only if p.pack_id not in on_way]
 
     def by_repo(packs: list[Pack]) -> dict[str, list[Pack]]:
         groups: dict[str, list[Pack]] = {}
         for p in packs:
             groups.setdefault(repo_names.get(p.repo_id, p.repo_id), []).append(p)
         return groups
+
+    if waiting:
+        labels = sorted(v for found in sessions.values() for v in found)
+        logger.warning(
+            "  %d pack(s) (%.2f GB) from %s are now on no disc in service. "
+            "They are on %s, staged for %s with no disc recorded yet, so a "
+            "stage does not take them again. %s",
+            len(waiting), sum(p.size_bytes for p in waiting) / 1e9, label,
+            ", ".join(labels), location,
+            on_their_way_steps(conn, sessions, location or ""),
+        )
 
     if not mirror_only and not left.gone:
         if left.mirror_only:
@@ -212,13 +234,25 @@ def cmd_copy(args: argparse.Namespace) -> int:
                 "status' shows it as LOST.",
                 args.volume_label,
             )
-            _print_lost_volume_packs(conn, args.volume_label, vol.volume_id)
+            _print_lost_volume_packs(conn, args.volume_label, vol.volume_id,
+                                     location=args.location)
             _warn_retired_on_no_disc(conn, config, vol.volume_id)
-            logger.info(
-                "  To also bring %s back up to date, run: "
-                "%s",
-                args.location, restage_command(args.location),
+            from lcsas.db.queries import (
+                volume_packs_missing_at,
+                waiting_packs_of,
             )
+
+            # #1215: not when all it lacks of them waits to be burned:
+            # that stage would take nothing.
+            on_way, _sessions = waiting_packs_of(
+                conn, [vol.volume_id], args.location)
+            if not on_way or volume_packs_missing_at(
+                    conn, [vol.volume_id], args.location, leave_out=on_way):
+                logger.info(
+                    "  To also bring %s back up to date, run: "
+                    "%s",
+                    args.location, restage_command(args.location),
+                )
         else:
             # #968: another disc keeps the volume in service, so a plain
             # stage has nothing to do; only --for-location burns its packs
