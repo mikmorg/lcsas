@@ -2256,6 +2256,8 @@ class BurnOrchestrator:
         # reads, so their names are taken first (the snapshot names
         # before them, for a repository the walk does not filter).
         checked_index, recorded_snaps = self._metadata_names()
+        # #1225: a large repository's walk is long and silent.
+        _logger.info("Checking which snapshots are fully on discs ...")
         snapshot_needs, left_out, unchecked, source_gaps = (
             self._snapshot_coverage(session_packs))
         left_out_at = self._left_out_at(snapshot_needs, left_out)
@@ -3349,9 +3351,6 @@ class BurnOrchestrator:
             held = (on_discs if location is None
                     else get_archived_pack_ids(self._conn, repo_id,
                                                location))
-            # #1225: a large repository's walk is long and silent.
-            _logger.info("Checking which snapshots of '%s' are fully on "
-                         "discs ...", repo.name)
             try:
                 cov = snapshot_coverage(mirror, password_file, held)
             except (IntegrityError, OSError, ValueError, KeyError) as exc:

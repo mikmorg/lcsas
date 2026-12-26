@@ -89,6 +89,7 @@ def cmd_catalog_import(args: argparse.Namespace) -> int:
         logger.error(
             f"Rejected {refused} receipt(s); see the messages above.  "
             + ("The other receipts were imported." if imported
+               else "No other disc was recorded." if superseded
                else "Nothing was imported.")
         )
         return 1

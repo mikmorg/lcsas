@@ -143,8 +143,8 @@ class SubprocessRunnerBase:
         """Log and re-raise a TimeoutExpired as a RuntimeError with a clear message."""
         _logger.error(
             "%s timed out after %s seconds during %s. "
-            "Unless another heavy job slowed this computer down, the process "
-            "was probably hung: check the device or disk and try again.",
+            "The process hung, or the device or disk is too slow (another "
+            "heavy job can slow it down): check it and try again.",
             tool_name,
             exc.timeout,
             operation,

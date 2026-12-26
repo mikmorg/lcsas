@@ -367,9 +367,10 @@ where its discs will be kept (B).
    to the ISO's PVD volume ID, the label it was mastered with, so it can
    be left out for ISOs from `lcsas stage` (#514; before that the default
    was the session directory's name and the identity check failed).
-   `--session` is free-form metadata that ends up in the receipt's
-   `session_id` field. The import finds the volume by its label, not by
-   this field, and keeps the value verbatim in the
+   `--session` ends up in the receipt's `session_id` field and may be
+   left out. The import finds the volume by its label. It uses this field
+   only to pick the burn session to update when the volume is in more
+   than one (else the newest one), and keeps the value verbatim in the
    `BURN_RECEIPT_IMPORTED` audit event (`build_parser()`, `cmd_burn_iso`).
 5. **On B — collect receipts.** Each burn writes one JSON receipt to
    the directory passed to `--emit-receipt`, auto-named
@@ -460,8 +461,8 @@ B.
   asserted by `tests/unit/test_cli_catalog.py::TestCmdCatalogImport::test_import_persists_receipt_provenance`.
   For volume status transitions `ReceiptImport` consults only
   `volume_label`, `location`, `verify_passed`, `burn_date`, `iso_sha256`,
-  and `iso_size_bytes` (a session id is free-form metadata on the
-  portable path).
+  and `iso_size_bytes`. The `session_id` picks the burn session whose
+  status is updated, when that session holds the volume.
 - (Resolved, #968) An import leaves what a local `lcsas burn` leaves. The
   burn session (the one the receipt names when it holds the volume, else
   the volume's newest) becomes `PARTIAL` when a disc of it failed

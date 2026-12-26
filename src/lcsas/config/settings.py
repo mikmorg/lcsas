@@ -130,7 +130,7 @@ class RepositoryConfig:
 class CollectionConfig:
     """One ``[collections.<name>]`` table (#701).
 
-    A collection is the set of discs kept at one location: which
+    A collection is what one location is meant to hold: which
     repositories go there, on which media type, and how full the last
     volume of a stage must be.  ``lcsas stage --collection <name>``
     applies all four.

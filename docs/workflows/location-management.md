@@ -705,7 +705,8 @@ operating LCSAS in a multi-location production setup:
    `locations.name` is the FK target with no cascade, a rename repoints
    `volume_copies`, `volume_events` and `volumes` itself, in one
    transaction; a remove refuses while any disc record or audit event
-   still names the location.
+   still names the location, or a volume staged for it waits for its
+   first disc (#1227).
 
 3. **`location status` doesn't check that the location exists.**
    The `"status"` branch of `cmd_location()` passes an arbitrary name

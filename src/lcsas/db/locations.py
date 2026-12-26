@@ -228,8 +228,8 @@ def delete_location(conn: sqlite3.Connection, name: str) -> None:
     event still names it: those rows are history, and deleting them to
     free the name would lose it (#491).  Move the discs with
     ``location move``, or rename the location instead.  Refused too while
-    a volume staged for it is not burned yet (#1227): its first disc
-    goes there.
+    a volume staged for it waits for its first disc (#1227), which goes
+    there.
     """
     get_location(conn, name)
     refs = location_references(conn, name)
@@ -239,15 +239,22 @@ def delete_location(conn: sqlite3.Connection, name: str) -> None:
             f"record(s) and {refs['events']} audit event(s); move the discs "
             "with `lcsas location move`, or rename the location instead."
         )
+    # FIRST_DISC_STATUSES; a BURNED one with a disc elsewhere
+    # (--allow-other-location) waits for none here.
     staged = [str(r[0]) for r in conn.execute(
-        "SELECT label FROM volumes WHERE location = ? "
-        "AND status IN ('STAGING', 'BURNING') ORDER BY label", (name,))]
+        "SELECT label FROM volumes v WHERE location = ? "
+        "AND (status IN ('STAGING', 'BURNING') OR (status = 'BURNED' "
+        "AND NOT EXISTS (SELECT 1 FROM volume_copies c "
+        "WHERE c.volume_id = v.volume_id))) ORDER BY label", (name,))]
     if staged:
         raise InputError(
-            f"{len(staged)} volume(s) not burned yet are staged for "
-            f"location '{name}' ({', '.join(staged)}). Burn them or abort "
-            "their burn session first ('lcsas status' names it), or rename "
-            "the location instead."
+            f"{len(staged)} volume(s) staged for location '{name}' wait for "
+            f"their first disc ({', '.join(staged)}); 'lcsas status' says "
+            "what each one needs. To remove the location, abort them first "
+            "with 'lcsas session abort --volume LABEL' (once one is burned, "
+            "its history keeps the location). Or keep them, and use "
+            "'lcsas location rename', or 'lcsas location merge' into "
+            "another location."
         )
     conn.execute("DELETE FROM locations WHERE name = ?", (name,))
     conn.commit()
