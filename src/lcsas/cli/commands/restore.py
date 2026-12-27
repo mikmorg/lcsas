@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import builtins
+import os
 import re
 import sqlite3
 from collections.abc import Callable
@@ -308,7 +309,13 @@ def _disc_checking_prompt() -> Callable[[str], str]:
             answer = builtins.input(text)
             if match is None or answer.strip().lower() == "skip":
                 return answer
-            why = _wrong_disc(Path(answer.strip()), match.group(1))
+            path = Path(answer.strip())
+            if not path.exists():
+                # Typed as the messages show it: ~ or /media/$USER/...
+                path = Path(os.path.expandvars(os.path.expanduser(str(path))))
+                if path.exists():
+                    answer = str(path)
+            why = _wrong_disc(path, match.group(1))
             if why is None:
                 return answer
             logger.info("%s", why)

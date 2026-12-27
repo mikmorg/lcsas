@@ -83,6 +83,12 @@ for group in $(id -G); do
     [ "$group" = "$primary_group" ] || args+=( --group-add "$group" )
 done
 
+# #1302: this host's time zone.  Without it the container runs in UTC,
+# and a date LCSAS prints for you (a card's) can be a day off.
+if [ -e /etc/localtime ]; then
+    args+=( -v /etc/localtime:/etc/localtime:ro )
+fi
+
 for path in ${LCSAS_EXTRA:-}; do
     [ -d "$path" ] || {
         echo "lcsas: LCSAS_EXTRA path '$path' not found" >&2

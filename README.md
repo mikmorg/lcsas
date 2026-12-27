@@ -69,7 +69,7 @@ Why this is acceptable:
 
 ```
 src/lcsas/
-├── cli/          # argparse CLI interface (22 top-level subcommands)
+├── cli/          # argparse CLI interface
 ├── config/       # Settings, media types, TOML config loading
 ├── db/           # SQLite schema, connection, CRUD, queries
 ├── rustic/       # Rustic subprocess wrapper (Protocol-based)

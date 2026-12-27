@@ -79,6 +79,11 @@ HINT_UNSET = (
     "[survivability] password_hints is not set. It is printed on every "
     "disc and is how the heir finds the password. Set it in lcsas.toml, or "
     "pass --allow-no-password-hint {}.")
+HINT_PLACEHOLDER_WAIVABLE = (
+    "[survivability] password_hints still holds a placeholder (EDIT ME or "
+    "the example text). It is printed on every disc and is how the heir "
+    "finds the password. Replace it in lcsas.toml with where the password "
+    "is kept, or pass --allow-no-password-hint {}.")
 HINT_PLACEHOLDER = (
     "[survivability] password_hints still holds a placeholder (EDIT ME or "
     "the example text). It is printed on {} and on every disc, and it is "
@@ -111,15 +116,16 @@ def outcome(printed_on: PrintedOn, scenario: str,
         if no_hint or placeholder:
             if waived:
                 return "made", WAIVED
-            return ("refused", HINT_UNSET.format("to stage without one")
+            said = HINT_PLACEHOLDER_WAIVABLE if placeholder else HINT_UNSET
+            return ("refused", said.format("to stage without one")
                     + " Nothing was staged.")
         return "made", None
     if printed_on is PrintedOn.ESTATE_CARD:
         if owner:
             return "refused", owner
         if (no_hint or placeholder) and not waived:
-            return "refused", HINT_UNSET.format(
-                "to print the card without one")
+            said = HINT_PLACEHOLDER_WAIVABLE if placeholder else HINT_UNSET
+            return "refused", said.format("to print the card without one")
         return "made", None
     if printed_on is PrintedOn.META_DISC:
         if owner:
@@ -204,8 +210,10 @@ def test_config_check_reports_the_data_disc_refusals(scenario):
     """I6: hint first, then the owner fields; no flag and no tail."""
     report = owner_text_report(config_of(scenario))
     want = []
-    if scenario in _HINT_NONE or scenario in _HINT_PLACEHOLDER:
+    if scenario in _HINT_NONE:
         want.append(HINT_UNSET.format("to stage without one"))
+    if scenario in _HINT_PLACEHOLDER:
+        want.append(HINT_PLACEHOLDER_WAIVABLE.format("to stage without one"))
     if scenario in OWNER:
         want.append(OWNER[scenario])
     assert report.errors == tuple(want)

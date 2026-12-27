@@ -1,6 +1,6 @@
 # Collections
 
-A **collection** is the set of discs kept at one location: which
+A **collection** is a staging plan for one location: which
 repositories go there, on which media type, and how full a disc must be
 before it is worth burning. You describe each collection once, in
 `lcsas.toml`, and `lcsas stage --collection <name>` applies it (#701).

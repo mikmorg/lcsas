@@ -183,10 +183,8 @@ lcsas restore plan latest --repo family
 ```
 
 Then restore it into an empty folder. The command names each disc it needs
-and asks where it is mounted: put the disc in and type its path, with your
-own user name in place of `$USER`, such as
-`/media/ann/ARCHIVE_BD25_2026_0001`. The prompt takes the path as typed:
-it does not expand `$USER` or `~`.
+and asks where it is mounted: put the disc in and type its path, such as
+`/media/ann/ARCHIVE_BD25_2026_0001` (`/media/$USER/...` works too).
 
 ```bash
 lcsas restore exec latest ~/lcsas/restore-test --repo family

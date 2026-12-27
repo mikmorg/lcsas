@@ -2,12 +2,6 @@
 
 ## Architecture Reference
 
-> Synthesized from the four-document research progression:
-> 1. Cold Backup Workflow for Terabytes
-> 2. Encrypted Pack File Volume Management
-> 3. Decentralized Content-Addressable Archival Architecture
-> 4. LCSAS: Decentralized Immutable Archival Architecture
-
 ---
 
 ## 1. Mission Statement
@@ -325,36 +319,18 @@ verified, self-describing volumes burned onto discs.
 5. METADATA    Inject repository metadata (index, snapshots, keys, config) + disc catalog
 6. ISO         Create ISO 9660 image (Rock Ridge + Joliet, ISO level 3) via xorriso
 7. ECC         Augment ISO with RS03 error correction via dvdisaster
-8. BURN        Write to physical media via cdrecord (DAO mode)
-9. VERIFY      Read-back verification (SHA-256 comparison or dvdisaster verify)
-10. CATALOG    Update SQLite: create volume record, link packs, mark closed
+8. BURN        Write the ISO to a blank disc via xorriso
+9. VERIFY      Read the whole disc back and compare its SHA-256 with the ISO's
+10. RECORD     Record the disc and its location in the catalog; the volume was
+               registered with its packs at step 4
 ```
 
 ### Staging Area Layout (one volume)
 
-```
-LCSAS_BD25_2026_0003/
-├── data/                          # Pack files (hardlinked from mirror)
-│   ├── aa/                        # Two-level layout (first 2 hex chars)
-│   │   ├── aabbccdd...            # Full pack ID as filename
-│   │   └── ...
-│   ├── bb/
-│   │   └── ...
-│   └── ...
-├── metadata/
-│   ├── family/                    # Repository metadata, one folder per repository
-│   │   ├── config
-│   │   ├── index/
-│   │   ├── keys/
-│   │   └── snapshots/
-│   └── work/
-│       ├── config
-│       ├── index/
-│       ├── keys/
-│       └── snapshots/
-├── catalog.db                     # Disc catalog (SQLite)
-└── volume_info.json               # Volume identity + manifest
-```
+The staging tree is the disc's content. The files of a data disc are listed
+in [RECOVERY_GUIDE.md](RECOVERY_GUIDE.md), Appendix B; the packs are in
+`data/<first two hex digits>/<pack ID>`, hardlinked from the mirror, and each
+repository's metadata is in `metadata/<repository ID>/`.
 
 ### volume_info.json
 
@@ -432,7 +408,7 @@ rustic.
 Over time, volumes accumulate pruned (dead) packs as Rustic's forget/prune
 cycle removes old snapshots. Consolidation reclaims space:
 
-1. **Analyse** — identify volumes where >N% of packs are pruned
+1. **Choose** — you name the source volumes (or `--all`)
 2. **Plan** — collect all *active* packs from source volumes, estimate target volume count
 3. **Re-burn** — run the standard burn pipeline with the active pack set
 4. **Deprecate** — mark source volumes as DEPRECATED (do not physically destroy yet)
@@ -463,7 +439,9 @@ Each repository maintains its own encryption independently:
   `recovery/src/lcsas-ecc/`) reads and repairs the same RS03 format with **no
   dvdisaster binary required** — keeping the durable restore path
   dependency-free
-- Typical overhead: 15% for optical media
+- Parity fills the image up to a medium size (a CD, DVD or Blu-ray size):
+  about 12% of a disc planned full, more for most part-filled ones, never
+  below about 4%. `lcsas-ecc info <image>` prints an image's own figure
 - Repairs damage from surface scratches and partial media degradation
 - Format details: [docs/DVDISASTER_RS03_FORMAT.md](DVDISASTER_RS03_FORMAT.md)
 
@@ -565,9 +543,9 @@ counts each pack's in-service discs across all locations.
 Multi-volume staging is managed through **burn sessions** rather than
 individual volume operations:
 
-1. `cmd_burn()` creates a `burn_session` record with a UUID
-2. The `BurnOrchestrator` stages all packs, bin-packs them into volumes,
-   creates ISOs, and optionally applies ECC
+1. `lcsas stage` creates a `burn_sessions` row with a UUID
+2. The `BurnOrchestrator` bin-packs the packs into volumes, stages them,
+   creates the ISOs and adds ECC (test media have none)
 3. Each generated volume is linked via `session_volumes` with its ISO path
    and SHA-256
 4. Burn sessions progress through states: `STAGED → PARTIAL → COMPLETE → CLEANED`
@@ -614,13 +592,13 @@ An empty listing leaves every row as it is.
 
 
 
-The Python source lives under `src/lcsas/` and is organised into **16
-packages plus 5 top-level modules**:
+The Python source lives under `src/lcsas/` and is organised into
+packages and a few top-level modules:
 
 ```
 lcsas/
 ├── config/          # MediaType enum, TOML settings, repo definitions
-├── db/              # SQLite: schema (v12), connection, models, CRUD, queries
+├── db/              # SQLite: schema, connection, models, CRUD, queries
 ├── utils/           # Hashing, filesystem ops, two-level hex layout, label generation
 ├── binpack/         # First-fit-decreasing volume packing
 ├── packs/           # Mirror scanner, pack-to-snapshot delta analysis
@@ -634,7 +612,7 @@ lcsas/
 ├── meta/            # META disc builder (bundled per-target tools, source, restore.sh)
 ├── recovery/        # Recovery-bundle build driver for the tier-1/2/3 cascade
 ├── keyshare/        # SLIP-0039 share split/recombine, codec, printed share cards
-├── cli/             # argparse CLI entry point (22 top-level + 33 nested subcommands)
+├── cli/             # argparse CLI entry point
 ├── constants.py     # Shared constants
 ├── exceptions.py    # Typed exception hierarchy
 └── log.py           # Logging configuration
@@ -793,7 +771,7 @@ lcsas catalog import-receipts RECEIPT_FILES...     Import burn receipts
 
 | Type | Capacity | ECC | Purpose |
 |------|----------|-----|---------|
-| `TEST_TINY` | 1 MB | 0% | Unit + integration tests — fast, fits in RAM |
+| `TEST_TINY` | 2 MB | 0% | Unit + integration tests — fast, fits in RAM |
 
 ### Test Categories
 

@@ -1146,6 +1146,47 @@ class TestForgottenSnapshots:
             capsys.readouterr().out
         )
 
+    def test_a_mirror_put_back_from_an_older_copy_is_named(
+        self, tmp_path, capsys,
+    ):
+        """#1218: at each scan, until a newer backup is there."""
+        env = self._env(tmp_path)
+        self._add_volume(env, "2036-03-01 00:00:00")
+        conn = get_connection(env.db_path)
+        (newest, other) = (r[0] for r in conn.execute(
+            "SELECT snapshot_id FROM snapshots "
+            "ORDER BY julianday(timestamp) DESC"))
+        conn.close()
+        assert (newest, other) == ("kept2222", "old11111")
+        capsys.readouterr()  # the setup's scan
+        for _ in range(2):
+            assert self._scan(env, [self.OLD]) == 0
+            out = capsys.readouterr().out
+            assert "(snapshot kept2222 of 2026-02-02)" in out
+            assert "Was the mirror put back from an older copy?" in out
+            assert "Next: stage" not in out  # a backup comes first
+        # The same backup under a new ID (rustic tag), before and after
+        # the old ID by name; then a newer backup.
+        for sid, time in (("aaaa3333", self.KEPT.timestamp),
+                          ("zzzz4444", self.KEPT.timestamp),
+                          ("newer555", "2026-02-03T03:04:05Z")):
+            again = SnapshotInfo(sid, time, "nas", ["/d"], [])
+            assert self._scan(env, [self.OLD, again]) == 0
+            out = capsys.readouterr().out
+            assert "put back" not in out
+            assert "Next: stage" in out
+
+    def test_a_retired_repository_asks_for_no_backup(self, tmp_path, capsys):
+        env = self._env(tmp_path)
+        self._add_volume(env, "2036-03-01 00:00:00")
+        conn = get_connection(env.db_path)
+        conn.execute("UPDATE repositories SET status = 'retired'")
+        conn.commit()
+        conn.close()
+        capsys.readouterr()
+        self._scan(env, [self.OLD])
+        assert "put back" not in capsys.readouterr().out
+
     def test_forgotten_snapshot_a_disc_may_hold_is_kept_and_noted(
         self, tmp_path, capsys,
     ):

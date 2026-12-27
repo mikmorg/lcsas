@@ -87,8 +87,10 @@ def cmd_catalog_import(args: argparse.Namespace) -> int:
         )
     if refused:
         logger.error(
-            f"Rejected {refused} receipt(s); see the messages above.  The "
-            "other receipts were imported."
+            f"Rejected {refused} receipt(s); see the messages above.  "
+            + ("The other receipts were imported." if imported
+               else "No other disc was recorded." if superseded
+               else "Nothing was imported.")
         )
         return 1
     return 0
@@ -307,8 +309,8 @@ def cmd_catalog_reconcile(args: argparse.Namespace) -> int:
 
         if drifted:
             logger.warning(
-                "%d volume(s) have a durable status but no ACTIVE disc "
-                "recorded (status/disc drift — investigate, not auto-fixed):",
+                "%d volume(s) have a durable status but no disc in "
+                "service recorded (status/disc drift — investigate, not auto-fixed):",
                 len(drifted),
             )
             lost_ids = get_lost_volume_ids(conn)

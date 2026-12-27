@@ -238,6 +238,29 @@ def rs03_augment_timeout(image_bytes: int) -> int:
     return max(AUGMENT_TIMEOUT_FLOOR_S, int(seconds))
 
 
+#: A check or a repair of an image is never stopped sooner than this
+#: (the fixed limit both had).
+CHECK_TIMEOUT_FLOOR_S = 3600
+# A repair also decodes: as slow against the read of the image as the
+# slowest encode is (see the rates above).
+_REPAIR_READS = 6
+
+
+def rs03_check_timeout(image_bytes: int, *, repair: bool = False) -> int:
+    """Seconds a check (or a *repair*) of an augmented image of
+    *image_bytes* may take before it is taken for hung (#1226).
+
+    It was a fixed hour, which a good 100 GB image can need: the whole
+    image is read.  At the storage rate of :func:`rs03_augment_timeout`
+    such a check gets over five hours, a repair more than a day.  A guard
+    against a hang, not an estimate.
+    """
+    seconds = image_bytes / _AUGMENT_IO_BYTES_PER_S
+    if repair:
+        seconds *= _REPAIR_READS
+    return max(CHECK_TIMEOUT_FLOOR_S, int(seconds))
+
+
 def _duration_text(seconds: float) -> str:
     """A time span for the owner: ``3 h 05 min``, ``12 min`` or ``40 s``."""
     whole = int(seconds)
@@ -411,11 +434,13 @@ class SubprocessDVDisasterRunner(SubprocessRunnerBase):
     def verify_iso(
         self,
         iso_path: Path,
-        timeout: int = 3600,
+        timeout: int | None = None,
     ) -> bool:
         """Verify the ECC integrity of an ISO image."""
         if not iso_path.exists():
             raise FileNotFoundError(f"ISO file not found: {iso_path}")
+        if timeout is None:
+            timeout = rs03_check_timeout(iso_path.stat().st_size)
         cmd = [
             self._binary,
             "-i", str(iso_path),
@@ -433,7 +458,7 @@ class SubprocessDVDisasterRunner(SubprocessRunnerBase):
     def repair_iso(
         self,
         iso_path: Path,
-        timeout: int = 3600,
+        timeout: int | None = None,
     ) -> bool:
         """Attempt to repair a damaged ISO using its embedded ECC data.
 
@@ -451,6 +476,9 @@ class SubprocessDVDisasterRunner(SubprocessRunnerBase):
         """
         if not iso_path.exists():
             raise FileNotFoundError(f"ISO file not found: {iso_path}")
+        if timeout is None:
+            timeout = rs03_check_timeout(
+                iso_path.stat().st_size, repair=True)
         cmd = [
             self._binary,
             "-i", str(iso_path),
@@ -567,7 +595,7 @@ class LcsasEccRunner(SubprocessRunnerBase):
     def verify_iso(
         self,
         iso_path: Path,
-        timeout: int = 3600,
+        timeout: int | None = None,
     ) -> bool:
         """Return True iff the image's RS03 data sectors verify clean.
 
@@ -578,6 +606,8 @@ class LcsasEccRunner(SubprocessRunnerBase):
         """
         if not iso_path.exists():
             raise FileNotFoundError(f"ISO file not found: {iso_path}")
+        if timeout is None:
+            timeout = rs03_check_timeout(iso_path.stat().st_size)
         cmd = [self._binary, "verify", str(iso_path)]
         try:
             result = subprocess.run(
@@ -593,7 +623,7 @@ class LcsasEccRunner(SubprocessRunnerBase):
     def repair_iso(
         self,
         iso_path: Path,
-        timeout: int = 3600,
+        timeout: int | None = None,
     ) -> bool:
         """Repair the image in place using its embedded RS03 parity.
 
@@ -609,6 +639,9 @@ class LcsasEccRunner(SubprocessRunnerBase):
         """
         if not iso_path.exists():
             raise FileNotFoundError(f"ISO file not found: {iso_path}")
+        if timeout is None:
+            timeout = rs03_check_timeout(
+                iso_path.stat().st_size, repair=True)
         cmd = [self._binary, "fix", str(iso_path)]
         try:
             result = subprocess.run(

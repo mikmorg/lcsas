@@ -21,6 +21,7 @@ jobs:
     # drops qemu-user-static and ships a shellcheck the ratchet baseline
     # doesn't match.  Moving is #538.  Same pin in every workflow.
     runs-on: ubuntu-24.04
+    timeout-minutes: 120  # takes about 55
 
     # actions: read is for the workflow-state check below.  Spelled out
     # because a job-level block replaces the default token scopes, and a
@@ -103,6 +104,14 @@ jobs:
 
       - name: Install LCSAS (editable, with dev deps)
         run: make dev
+
+      # First: they take a minute, and a type error used to show only
+      # after the 50 minutes of tests below.
+      - name: Type-check (mypy strict)
+        run: make typecheck
+
+      - name: Lint (ruff)
+        run: make lint
 
       - name: C smoke (build all recovery binaries + run C unit tests)
         # Always-on, unconditional: audit-gate's path filter can drift again
@@ -267,12 +276,6 @@ jobs:
             --require tests/e2e/test_scripts.py::test_e2e_pipeline \
             --require tests/e2e/test_ecc_selfrepair_no_dvdisaster.py::test_selfrepair_byte_identical_without_dvdisaster
 
-      - name: Type-check (mypy strict)
-        run: make typecheck
-
-      - name: Lint (ruff)
-        run: make lint
-
   # The recovery-hardening suite is where every behavioral test of
   # recovery/scripts/restore.sh lives (tier fallback, disc discovery,
   # tier-3 swap, doc-parity, UX).  `make gate` runs it as the final
@@ -283,6 +286,7 @@ jobs:
   # tests/recovery_hardening/test_ci_workflow_parity.py.)
   recovery-hardening:
     runs-on: ubuntu-24.04
+    timeout-minutes: 180  # takes about 100
 
     env:
       # Skip-rot floor and ceiling.  qemu-user-static + wine + stock restic

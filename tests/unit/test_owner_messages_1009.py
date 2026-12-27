@@ -122,6 +122,19 @@ def test_skip_a_missing_folder_and_other_questions_pass_through(tmp_path):
         assert ask("Continue anyway? [y/N] ") == "y"
 
 
+def test_the_mount_prompt_takes_the_path_the_messages_show(
+    tmp_path, monkeypatch,
+):
+    """#1227: ``/media/$USER/LABEL`` and ``~``, as its own example."""
+    disc = _disc(tmp_path / "ann" / "VOL_A", "VOL_A")
+    monkeypatch.setenv("USER", "ann")
+    monkeypatch.setenv("HOME", str(tmp_path / "ann"))
+    ask = _disc_checking_prompt()
+    for typed in (f"{tmp_path}/$USER/VOL_A", "~/VOL_A"):
+        with patch("builtins.input", return_value=typed):
+            assert ask("Mount 'VOL_A' and enter path: ") == str(disc)
+
+
 def test_restore_exec_passes_the_checking_prompt():
     from lcsas.cli.commands import restore as cmd
 

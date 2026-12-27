@@ -578,7 +578,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
                 else:
                     locs = ", ".join(sorted(c.location for c in active))
                     logger.error(
-                        f"Volume {vol.label} has ACTIVE discs at {locs} — "
+                        f"Volume {vol.label} has discs in service at {locs} — "
                         f"pass --location to record which disc is being "
                         f"verified."
                     )
@@ -697,7 +697,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
                                     "on it")
                 else:
                     logger.warning(
-                        f"  No ACTIVE disc of {vol.label} at {stamp_location} — "
+                        f"  No disc of {vol.label} in service at {stamp_location} — "
                         f"last_verified_at not updated"
                     )
         else:
@@ -951,7 +951,7 @@ def _verify_all_disc(
         params,
     ).fetchall()
     if not rows:
-        logger.info("No ACTIVE discs to verify.")
+        logger.info("No discs in service to verify.")
         return 0
 
     logger.info(f"Re-verifying {len(rows)} disc(s) on {device}")

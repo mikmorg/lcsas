@@ -16,6 +16,7 @@ from lcsas.ecc.dvdisaster import (
     SubprocessDVDisasterRunner,
     _log_effective_redundancy,
     rs03_augment_timeout,
+    rs03_check_timeout,
     rs03_pad_target_bytes,
     rs03_redundancy_pct,
     rs03_staged_image_bytes,
@@ -481,6 +482,28 @@ class TestAugmentTimeLimit:
             runner_cls().augment_iso(iso)
         assert run.call_args.kwargs["timeout"] == rs03_augment_timeout(size)
         assert run.call_args.kwargs["timeout"] > 24 * 3600
+
+    @pytest.mark.parametrize("runner_cls",
+                             [SubprocessDVDisasterRunner, LcsasEccRunner])
+    def test_a_check_and_a_repair_get_time_for_the_image(
+        self, tmp_path, runner_cls,
+    ):
+        """#1226: both stopped a 100 GB image after a fixed hour."""
+        assert rs03_check_timeout(4096) == 3600
+        assert rs03_check_timeout(_FULL_100GB) > 5 * 3600
+        iso = tmp_path / "VOL.iso"
+        with open(iso, "wb") as fh:
+            fh.truncate(_FULL_100GB)  # sparse
+        with patch("lcsas.ecc.dvdisaster.subprocess.run",
+                   return_value=MagicMock(returncode=0)) as run:
+            assert runner_cls().verify_iso(iso)
+            assert (run.call_args_list[0].kwargs["timeout"]
+                    == rs03_check_timeout(_FULL_100GB))
+            run.reset_mock()
+            assert runner_cls().repair_iso(iso)
+            assert (run.call_args_list[0].kwargs["timeout"]
+                    == rs03_check_timeout(_FULL_100GB, repair=True)
+                    > 24 * 3600)
 
     @patch("lcsas.ecc.dvdisaster._require_augment_space", return_value=4096)
     @patch("lcsas.ecc.dvdisaster.subprocess.run")

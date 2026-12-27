@@ -217,6 +217,31 @@ def _newest_disc_time(conn: sqlite3.Connection) -> float | None:
     return float(row[0]) if row is not None and row[0] is not None else None
 
 
+def newest_snapshot_gone(
+    conn: sqlite3.Connection, repo_id: str,
+) -> tuple[str, str] | None:
+    """(snapshot id, time) of *repo_id*'s newest snapshot when it is noted
+    as no longer in the mirror, else None (#1218).
+
+    Only when it is newer than every snapshot still there: one of the
+    same time is the same backup under a new ID (``rustic tag``)."""
+    rows = conn.execute(
+        "SELECT snapshot_id, timestamp, description, julianday(timestamp) "
+        "FROM snapshots WHERE repo_id = ? "
+        "AND julianday(timestamp) IS NOT NULL "
+        "ORDER BY julianday(timestamp) DESC, snapshot_id",
+        (repo_id,),
+    ).fetchall()
+    newest: tuple[str, str] | None = None
+    for row in rows:
+        if row[3] < rows[0][3]:
+            break
+        if not str(row[2] or "").startswith(FORGOTTEN_NOTE_PREFIX):
+            return None
+        newest = newest or (str(row[0]), str(row[1]))
+    return newest
+
+
 def sync_forgotten_snapshots(
     conn: sqlite3.Connection,
     repo_id: str,

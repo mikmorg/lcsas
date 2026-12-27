@@ -151,7 +151,7 @@ _SWEEP: list[tuple[list[str], str]] = [
     (["password", "unsplit", "--repo", "nosuch", "--yes"],
      "not registered in the catalog"),
     (["catalog", "validate", "ROOT/missing"], "Disc path does not exist"),
-    (["meta", "verify", "ROOT/missing"], "is this really a meta disc"),
+    (["meta", "verify", "ROOT/missing"], "Is the META disc mounted?"),
     (["session", "abort", "--volume", "999"], "Volume '999' not found"),
 ]
 

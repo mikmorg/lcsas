@@ -2218,10 +2218,27 @@ class BurnOrchestrator:
                 "failed (another file system, another mount of it, or a "
                 "link the system refuses)." if copied else "",
             )
-            if underfilled is not None or trimmed:
-                self._warn_sets_without_backup(
-                    {p.sha256 for _packs, _b in volume_plans
-                     for p in _packs}, dry_run=True)
+            planned = {p.sha256 for _packs, _b in volume_plans
+                       for p in _packs}
+            # #1221: the walk of a real stage, so that a waiting session
+            # refuses the dry run too.  Where the walk cannot be made (a
+            # set it cannot read) the real stage has its own message.
+            # Only when it can matter: it reads every snapshot.
+            needs: dict[str, dict[str, frozenset[str]]] | None = None
+            if (underfilled is not None or trimmed
+                    or self._waiting_pack_holders(None)):
+                try:
+                    needs = self._snapshot_coverage(planned)[0]
+                except (StagingError, OSError):
+                    pass
+                finally:
+                    self._index_packs = {}
+                    self._snapshot_times = {}
+            if needs is not None:
+                if underfilled is not None or trimmed:
+                    self._warn_sets_without_backup(
+                        planned, snapshot_needs=needs, dry_run=True)
+                self._refuse_waiting_gap(needs, planned)
             return StageResult(
                 session_id="dry-run", media_type=mt,
                 staging_dir=Path("/dev/null"), underfilled=underfilled,
@@ -2256,6 +2273,8 @@ class BurnOrchestrator:
         # reads, so their names are taken first (the snapshot names
         # before them, for a repository the walk does not filter).
         checked_index, recorded_snaps = self._metadata_names()
+        # #1225: a large repository's walk is long and silent.
+        _logger.info("Checking which snapshots are fully on discs ...")
         snapshot_needs, left_out, unchecked, source_gaps = (
             self._snapshot_coverage(session_packs))
         left_out_at = self._left_out_at(snapshot_needs, left_out)

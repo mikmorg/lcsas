@@ -99,6 +99,14 @@ HINT_UNSET_CARD = (
     "[survivability] password_hints is not set. It is printed on every "
     "disc and is how the heir finds the password. Set it in lcsas.toml, or "
     "pass --allow-no-password-hint to print the card without one.")
+#: #1220: a placeholder is named as one where the flag waives it too.
+_HINT_EDIT = (
+    "[survivability] password_hints still holds a placeholder (EDIT ME or "
+    "the example text). It is printed on every disc and is how the heir "
+    "finds the password. Replace it in lcsas.toml with where the password "
+    "is kept, or pass --allow-no-password-hint ")
+HINT_EDIT_STAGE = _HINT_EDIT + "to stage without one."
+HINT_EDIT_CARD = _HINT_EDIT + "to print the card without one."
 HINT_PLACEHOLDER_CARD = (
     "[survivability] password_hints still holds a placeholder (EDIT ME or "
     "the example text). It is printed on the password card and on every "
@@ -130,7 +138,8 @@ def expected(maker: str, scenario: str) -> list[tuple[str, str]]:
     if maker == "config check":
         records = []
         if hint_bad:
-            records.append((E, "  " + HINT_UNSET))
+            records.append((E, "  " + (
+                HINT_EDIT_STAGE if placeholder else HINT_UNSET)))
         if owner:
             records.append((E, "  " + owner))
         if scenario == "owner_unset":
@@ -147,13 +156,15 @@ def expected(maker: str, scenario: str) -> list[tuple[str, str]]:
             return [(E, f"{owner} Nothing was staged.")]
         if hint_bad:
             return ([(W, WAIVED)] if maker.endswith("waived")
-                    else [(E, f"{HINT_UNSET} Nothing was staged.")])
+                    else [(E, (HINT_EDIT_STAGE if placeholder else
+                               HINT_UNSET) + " Nothing was staged.")])
         return []
     if maker in ("estate card", "estate card waived"):
         if owner:
             return [(E, owner)]
         if hint_bad and maker == "estate card":
-            return [(E, HINT_UNSET_CARD)]
+            return [(E, HINT_EDIT_CARD if placeholder
+                     else HINT_UNSET_CARD)]
         return []
     if maker == "meta build":
         if owner:

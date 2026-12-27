@@ -49,8 +49,6 @@ Task-oriented walkthroughs for running an archive and restoring from it:
   restore context. The heir's steps are `recovery/docs/RESTORE.txt`.
 - [TROUBLESHOOTING.md](TROUBLESHOOTING.md) — diagnosing and
   fixing common failures.
-- [guides/survivability.md](guides/survivability.md) — durability rationale:
-  why the cascade and disc-integrity layers survive decades.
 - [RECOVERY_GUIDE.md](RECOVERY_GUIDE.md) — emergency router to the OS-specific
   restore path (Linux, macOS, Windows, live USB, disc-only fallback).
 - [ESTATE_PLANNING.md](ESTATE_PLANNING.md) — handing the archive to an heir.
@@ -82,6 +80,8 @@ Task-oriented walkthroughs for running an archive and restoring from it:
   - [0004](adr/0004-status-changes-go-through-volume-lifecycle-events.md) —
     a volume's status changes only through `VolumeLifecycle` events
     (`src/lcsas/db/lifecycle.py`).
+  - [0005](adr/0005-interface-names-follow-the-glossary.md) — commands,
+    flags and config keys use the glossary's names, with no aliases.
 
 ## History
 
@@ -92,6 +92,9 @@ Dated records, kept as written. They are not current descriptions. See
   review at `f181f11` (2026-07-01) that seeded the #361–#415 remediation.
 - [history/READINESS_ASSESSMENT_2026-06.md](history/READINESS_ASSESSMENT_2026-06.md) —
   "is it ready?" assessment against the decades-long survivability bar.
+- [history/SURVIVABILITY_AUDIT_2026-02.md](history/SURVIVABILITY_AUDIT_2026-02.md) —
+  the first durability audit; its findings are resolved. Today's design is in
+  [architecture.md](architecture.md).
 - [history/CROSS_PLATFORM_META_RFC.md](history/CROSS_PLATFORM_META_RFC.md) — the
   design RFC for the cross-platform META disc (implemented 2026-05).
 

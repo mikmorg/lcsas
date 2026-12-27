@@ -105,7 +105,7 @@ def test_new_flags_and_commands_parse():
     assert p.parse_args(["--catalog", "c.db", "init"]).db == Path("c.db")
     assert p.parse_args(["status", "--stale-discs"]).stale_copies is True
     d = p.parse_args(["disc", "destroy", "V1", "Home", "--lost"])
-    assert (d.command, d.copy_command, d.lost) == ("disc", "destroy", True)
+    assert (d.command, d.disc_command, d.lost) == ("disc", "destroy", True)
     for cmd in (["password", "split", "--repo", "r"],
                 ["password", "combine"],
                 ["password", "card", "--repo", "r"]):

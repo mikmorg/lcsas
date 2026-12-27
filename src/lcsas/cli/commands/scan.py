@@ -61,6 +61,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
         # backup is what should notice a half-mounted mirror.
         repos_incomplete: list[str] = []
         repos_prune_refused: list[str] = []
+        put_back: list[str] = []  # #1218: "NAME (snapshot ID of DATE)"
         # #1299: tables whose mirror was made again as another repository.
         repos_recreated: list[str] = []
 
@@ -258,9 +259,11 @@ def cmd_scan(args: argparse.Namespace) -> int:
         # Persist snapshots (unless --no-snapshots)
         if not getattr(args, "no_snapshots", False):
             from lcsas.db.models import Snapshot
+            from lcsas.db.repos import REPO_STATUS_RETIRED, get_repo
             from lcsas.db.snapshots import (
                 bulk_upsert_snapshots,
                 delete_blank_snapshots,
+                newest_snapshot_gone,
                 sync_forgotten_snapshots,
             )
             from lcsas.exceptions import BinaryError
@@ -358,6 +361,18 @@ def cmd_scan(args: argparse.Namespace) -> int:
                         "longer in the mirror but a disc may hold them; "
                         "their catalog rows now say so."
                     )
+                # #1218: rustic forget keeps the newest snapshot, so a
+                # mirror without it was put back from an older copy: the
+                # next disc would be the newest, with an older "latest"
+                # than the disc before it.  Said at the end of each scan
+                # until a newer backup is there.  A retired repository is
+                # staged no more.
+                gone = newest_snapshot_gone(conn, repo_id)
+                if (gone is not None and get_repo(conn, repo_id).status
+                        != REPO_STATUS_RETIRED):
+                    put_back.append(
+                        f"{repo_name} (snapshot {gone[0][:8]} of "
+                        f"{gone[1][:10]})")
 
             if total_snaps:
                 logger.info(f"  Snapshots persisted: {total_snaps}")
@@ -416,6 +431,14 @@ def cmd_scan(args: argparse.Namespace) -> int:
                f"{summary['unarchived']} unarchived")
     for sentence in unplaced:
         logger.error("%s", sentence)
+    if put_back:
+        logger.warning(
+            "WARNING: the newest snapshot is no longer in the mirror of: %s. "
+            "Was the mirror put back from an older copy? A disc staged now "
+            "would be your newest disc with an older backup than one you may "
+            "have. Run a backup, then 'lcsas scan' again, before you stage.",
+            ", ".join(put_back),
+        )
     if repos_damaged:
         # #947: scan found a problem the owner must act on.
         logger.error(
@@ -471,6 +494,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
         )
     if gaps or unplaced:
         return 1 if unplaced else 0
+    if put_back:
+        return 0  # no "Next: stage" line: a backup comes first
     # #1314: one line for each location that is behind; they cover the
     # packs on no disc yet (each collection that lists their repository
     # lacks them).
