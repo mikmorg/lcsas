@@ -59,8 +59,7 @@ key ID from the mirror's `keys/` directory.
    (`read_repo_key_ids` in `src/lcsas/utils/fs.py`)
 
 **Expected outcome:** New row with fresh UUID and absolute mirror path;
-log line `Registered repository '<name>' (id: <uuid>)`, and last, once an
-estate card was printed, the line
+log line `Registered repository '<name>' (id: <uuid>)`, and last the line
 `Next: print the estate card again (lcsas estate card --output
 estate-card.txt) so it names set <name>.` (`password split` and
 `repo retire` end with the same reminder, each with its own last

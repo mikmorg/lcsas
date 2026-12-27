@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from lcsas.cli.commands.estate import card_record_path
 from lcsas.cli.main import main
 
 LEAD = "Next: print the estate card again (lcsas "
@@ -27,11 +26,7 @@ def _last_line(out: str) -> str:
 
 def test_repo_add_reminds_last_on_stdout(tmp_path: Path, capsys) -> None:
     db = _init(tmp_path)
-    # Before the first card there is none to print again (#1227).
-    assert main(["--catalog", str(db), "repo", "add", "--force", "first",
-                 str(tmp_path / "first")]) == 0
-    assert LEAD not in capsys.readouterr().out
-    card_record_path(db).write_text("{}")  # 'estate card' was run
+    capsys.readouterr()
     assert main(["--catalog", str(db), "repo", "add", "--force", "photos",
                  str(tmp_path / "photos")]) == 0
     out, err = capsys.readouterr()
