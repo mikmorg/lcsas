@@ -1361,9 +1361,10 @@ before invoking restore.sh.
   LCSAS_TIER_FALLBACK=1
       Fall through to the next tier on a non-zero exit.  Default
       (unset or 0): restore.sh runs tier 1 and exits with its exit
-      code, so a tier-1 crash ends the run.  Use this when you
-      suspect a tier-1 bug and want the cascade to try tier 2 /
-      tier 3 instead.  Tier 3 is the last resort: nothing comes
+      code, so a tier-1 crash ends the run.  Use this when the
+      restore stops the same way twice (restore.sh then prints the
+      command to type): the cascade goes on to tier 2 / tier 3
+      instead.  Tier 3 is the last resort: nothing comes
       after it.  With no tier 1 here (missing, or it will not run),
       tiers 2 and 2b fall through without this setting.  Exception:
       a wrong password (tier-1

@@ -552,6 +552,12 @@ LCSAS_TIER_FALLBACK
             carry-on command it prints is
             LCSAS_TIER_FALLBACK=1 sh <tools folder>/resume.sh
             (resume.sh takes the switch from in front of it).
+            When a tier failed in another way and there is a next one,
+            the plain carry-on command comes first, and then "If it
+            stops the same way again, run:" with the same command and
+            the switch in front (since rc18, #1224).  Not after exit
+            4, 74, 75 or 77, where another tier does not help, nor
+            after Ctrl-C.
             1 → run each non-last tier as a subprocess; fall through to
             the next tier (tier 2, then tier 3) on non-zero exit.
             Never after tier-1 exit 77 (wrong password) or 75 (q at

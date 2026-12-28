@@ -1637,6 +1637,15 @@ To carry on later (the META disc is not needed), run:
 It asks for the $_eh_asks again.  When everything is restored you may
 delete the tools folder $TOOLS (not your restored files).
 EOF
+            # A tier that failed with another one after it (#1224,
+            # say_failed).
+            if [ "${TIER_FAILED:-0}" = 1 ]; then
+                cat >&2 <<EOF
+If it stops the same way again, run:
+    LCSAS_TIER_FALLBACK=1 sh $(sh_word "$TOOLS/resume.sh")
+That tries the other restore programs on the disc.
+EOF
+            fi
         elif [ -d "$TOOLS/recovery" ] || [ -d "$TOOLS/pack-cache" ]; then
             printf '[restore.sh] the tools copied from the disc stay in %s for the next run\n' \
                    "$TOOLS" >&2
@@ -6658,6 +6667,24 @@ say_crashed() {
     fi
 }
 
+# say_failed: the tier failed in another way, and with
+# LCSAS_TIER_FALLBACK=0 the run ends with other tiers untried.  Nothing
+# named that switch, so the reader ran the same tier again and again
+# (#1224).  The exit handler says it, after the resume.sh command
+# (TIER_FAILED); with no resume.sh it is said here.  Not after a crash
+# (say_crashed), nor for a code of 128 and up: a signal stopped it.  The
+# codes tier_ended reports itself (4, 74, 75, 77) do not come here.
+say_failed() {
+    [ "$TIER_RC" -lt 128 ] || return 0
+    TIER_FAILED=1
+    if [ -z "${TOOLS:-}" ] || [ ! -f "$TOOLS/resume.sh" ]; then
+        printf '\nRun the same command again.  If it stops the same way again, put\n' >&2
+        printf 'LCSAS_TIER_FALLBACK=1 in front, for example\n' >&2
+        printf '    LCSAS_TIER_FALLBACK=1 sh %s\n' "$(sh_word "$SCRIPT")" >&2
+        printf 'That tries the other restore programs on the disc.\n' >&2
+    fi
+}
+
 # tier_exit: end the run after a failed last tier, with its exit code,
 # unless that code means something else here: 4 (not all restored) and
 # 2 (this script's usage error; a tier's 2 is its own usage error, owner
@@ -6924,7 +6951,10 @@ try_tier() {
         printf '[tier %s] exited %d, falling through to tier %s\n' \
                "$_tt_tier" "$TIER_RC" "$_tt_next" >&2
     else
-        if [ -n "$_tt_next" ]; then say_crashed "$_tt_tier" "$(basename "$1")"; fi
+        if [ -n "$_tt_next" ]; then
+            say_crashed "$_tt_tier" "$(basename "$1")"
+            say_failed
+        fi
         tier_exit
     fi
 }
