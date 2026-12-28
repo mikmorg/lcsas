@@ -632,7 +632,8 @@ to do:
   * "blob not in index: <id>": the backup's index does not list this
     data.  Re-run from the newest META disc.
   * "the folder has too many entries for this program
-    (LCSAS_MAX_JSON_MIB)": more than a million items in one folder.
+    (LCSAS_MAX_JSON_MIB)": more than a million items in one folder
+    (about 400,000 with the 32-bit ARM program).
     Nothing in it was restored.  On a computer with 8 GB of memory or
     more, run the same restore again, into the same folder, with a
     higher limit:
@@ -640,6 +641,13 @@ to do:
     or, on Windows, in a Command Prompt window:
         set LCSAS_MAX_JSON_MIB=4096
         restore.bat
+    On a 32-bit ARM computer (ARMv7) the limit is about 400,000 items,
+    and a higher one hardly helps: use a 64-bit computer instead.
+  * "not enough memory to read what is in this folder": the folder has
+    very many items, and this computer had too little free memory for
+    its list.  Nothing in it was restored.  Close the other programs,
+    or use a computer with more memory (a 64-bit one), and run the same
+    restore again into the same folder.
   * "part of the backup is too big for this program": this item needs
     more memory at once than the program takes.  Restore the set with
     rustic or restic instead (RESTORE_STANDARD_TOOLS.txt).

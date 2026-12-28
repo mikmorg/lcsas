@@ -2900,6 +2900,113 @@ static void test_1187_target_errors(void)
     rmrf(target);
 }
 
+#if defined(__SANITIZE_ADDRESS__)
+#define NO_AS_LIMIT 1       /* its own maps would fail too */
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define NO_AS_LIMIT 1
+#endif
+#endif
+
+#ifndef NO_AS_LIMIT
+static struct rlimit g_as;
+static int g_as_set;
+
+static void as_unlimit(void)
+{
+    if (g_as_set) setrlimit(RLIMIT_AS, &g_as);
+}
+
+/* From here on the program may take 16 MiB more memory, not more. */
+static void as_limit(void)
+{
+    struct rlimit rl;
+    unsigned long pages = 0;
+    void *volatile p;
+    FILE *f = fopen("/proc/self/statm", "r");
+    if (!f) return;
+    if (fscanf(f, "%lu", &pages) != 1) pages = 0;
+    fclose(f);
+    if (pages == 0 || getrlimit(RLIMIT_AS, &g_as) != 0) return;
+    rl = g_as;
+    rl.rlim_cur = (rlim_t)pages * (rlim_t)sysconf(_SC_PAGESIZE)
+        + ((rlim_t)16 << 20);
+    if (setrlimit(RLIMIT_AS, &rl) != 0) return;
+    g_as_set = 1;
+    /* Where the limit is taken but does nothing: no test. */
+    p = malloc((size_t)32 << 20);
+    if (p) {
+        free(p);
+        as_unlimit();
+        g_as_set = 0;
+    }
+}
+
+/* A root folder with "big" and z; big's list is 600,000 tokens, whose
+ * buffer (20 MiB or more) goes over the limit set with it. */
+#define MANY 600000L
+static char *no_memory_blob(int call, size_t *len_out)
+{
+    char *blob;
+    long k;
+    if (call == 1) {
+        blob = (char *)malloc(16 + 2 * (size_t)MANY);
+        if (!blob) return NULL;
+        strcpy(blob, "{\"nodes\":[");
+        *len_out = strlen(blob);
+        for (k = 0; k < MANY; k++) {
+            blob[(*len_out)++] = '0';
+            blob[(*len_out)++] = k + 1 < MANY ? ',' : ']';
+        }
+        blob[(*len_out)++] = '}';
+        as_limit();
+        return blob;
+    }
+    as_unlimit();
+    blob = strdup(call == 0
+        ? "{\"nodes\":[{\"name\":\"big\",\"type\":\"dir\",\"mode\":493,"
+          "\"subtree\":\"" TREE_ID "\"}," FILE_NODE("z", 2) "]}"
+        : "Z\n");
+    if (!blob) return NULL;
+    *len_out = strlen(blob);
+    return blob;
+}
+#endif
+
+static void test_1219_no_memory_is_listed(void)
+{
+    /* No memory for a folder's tokens (lcsas_json_parse_alloc: -3) ended
+     * the whole restore: the folder is listed, z after it restored. */
+#ifndef NO_AS_LIMIT
+    char *target = mktarget();
+    lcsas_master_key mk;
+    lcsas_blob_index ix;
+    int rc;
+    memset(&mk, 0, sizeof mk);
+    memset(&ix, 0, sizeof ix);
+    g_blob_fn = no_memory_blob;
+    g_call = 0;
+    g_as_set = 0;
+    lcsas_tree_max_depth = 1000;
+    rc = lcsas_tree_restore("/repo", &mk, &ix, TREE_ID,
+                            target, target, NULL, NULL);
+    as_unlimit();
+    if (!g_as_set) {
+        fprintf(stderr, "SKIP 1219_no_memory: no memory limit here\n");
+    } else {
+        if (rc != LCSAS_TREE_INCOMPLETE) {
+            fprintf(stderr, "FAIL 1219_no_memory: rc %d\n", rc);
+            fails++;
+        }
+        listed(target, "big/",
+               "not enough memory to read what is in this folder",
+               "1219_no_memory");
+        file_is(target, "z", "Z\n", "1219_no_memory");
+    }
+    rmrf(target);
+#endif
+}
+
 int main(void)
 {
     test_path_too_long();
@@ -2963,6 +3070,7 @@ int main(void)
     test_1219_resume_by_content();
     test_1219_inode_of_two_files();
     test_1219_too_big_is_listed();
+    test_1219_no_memory_is_listed();
     if (fails) {
         fprintf(stderr, "test_tree: %d FAIL\n", fails);
         return 1;

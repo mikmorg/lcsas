@@ -550,9 +550,11 @@ TIER-1 LIMITS
      memory, in MiB, for one JSON structure.  It is enough for about 1.6
      million (400,000) entries in one folder.  A folder over it is
      listed in RESTORE_FAILURES.txt, "the folder has too many entries for
-     this program (LCSAS_MAX_JSON_MIB)", and the restore goes on.  An
-     index or snapshot file over it stops the restore, which names the
-     file and points at tier-2 (rustic).  See ENV_VARS.txt.
+     this program (LCSAS_MAX_JSON_MIB)", and the restore goes on.  So
+     is one under it that the computer has no memory for: "not enough
+     memory to read what is in this folder".  An index or snapshot
+     file over it stops the restore, which names the file and points at
+     tier-2 (rustic).  See ENV_VARS.txt.
    - one blob, and one repository file, may have 1 GiB (256 MiB) once
      decompressed.  A file or folder that needs a bigger blob is listed,
      "part of the backup is too big for this program", and the restore

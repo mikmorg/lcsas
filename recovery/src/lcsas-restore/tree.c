@@ -1906,21 +1906,21 @@ tree_restore_recurse(const char *repo_path,
      * (~40 KB) for typical directories while still scaling to wide
      * folders / long blob lists. */
     ntoks = lcsas_json_parse_alloc((const char *)blob, blob_len, &toks, 1024);
-    if (ntoks == -2) {
-        /* #1219: over the token ceiling: listed and left empty, as a
-         * folder whose listing cannot be read; the walk goes on. */
-        nr_report_entry(rep, NR_FAILED, target_dir, NULL, 0,
-                        "the folder has too many entries for this program "
-                        "(LCSAS_MAX_JSON_MIB)", NR_FOLDER);
+    if (ntoks < -1) {
+        /* #1219: over the token ceiling (-2), or no memory for the
+         * tokens (-3), which is given back here.  Listed and left
+         * empty, as a folder whose listing cannot be read; the walk
+         * goes on. */
         free(blob);
+        nr_report_entry(rep, NR_FAILED, target_dir, NULL, 0,
+                        ntoks == -2
+                        ? "the folder has too many entries for this program "
+                          "(LCSAS_MAX_JSON_MIB)"
+                        : "not enough memory to read what is in this folder",
+                        NR_FOLDER);
         return 0;
     }
-    if (ntoks < -1) {           /* out of memory */
-        fprintf(stderr, "ERROR: tree blob %.64s: out of memory\n",
-                tree_id_hex);
-        free(blob);
-        return -1;
-    }
+
     /* Issue #1133 -- not JSON, not an object, or "nodes" that is not a
      * list of objects: the folder is listed and left empty, and the
      * walk goes on, as for a tree blob that cannot be read (#909).

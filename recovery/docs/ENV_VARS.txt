@@ -505,8 +505,10 @@ LCSAS_MAX_JSON_MIB
             more fails LOUD (names the file, points at tier-2).  Nothing
             is silently skipped.  Raise it to 4096 when a folder is listed
             for it and the computer has that much memory (more is of no
-            use: a folder's list may have 1 GiB); lower it on a computer
-            with very little.
+            use: a folder's list may have 1 GiB; nor is it much use to
+            the ARMv7 program, with its 32-bit addresses).  A folder the
+            computer has no memory for is listed too, "not enough memory
+            to read what is in this folder".
   Why:      Opt-IN override of an always-safe default.  The
             ceiling bounds heap growth so a pathological or malicious
             JSON blob can't exhaust a small address space; overriding it
